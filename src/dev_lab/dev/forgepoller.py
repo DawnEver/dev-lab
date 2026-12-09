@@ -122,3 +122,6 @@ def polls(built: Client, host: str, ttl: timedelta, say: Callable[[str], None]) 
         return False
     say(f'[serve] poller: {holder}' + ('' if here else '; this host claims and produces only'))
     return here
+
+
+__provenance__ = ('original',)

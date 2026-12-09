@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,7 +46,7 @@ from dev_lab.dev.hook_install import read_hooks
 from dev_lab.dev.lanepolicy import declares_no_test_roots
 from dev_lab.dev.logref import LogRef
 from dev_lab.dev.pytestout import strip_ansi
-from dev_lab.dev.reports import StepReport, read_lint, read_stages
+from dev_lab.dev.reports import StepReport, read_lint, read_stages, read_types
 from dev_lab.dev.selection import census_scope, is_targeted
 from dev_lab.dev.serialpass import PLUGIN, SEEN_ENV, SERIAL_BANNER, STAGE_ENV
 from dev_lab.dev.skipallowance import declared_skips, stale_declarations, vanished_shortfall
@@ -64,7 +65,10 @@ from dev_lab.dev.verdict import Proof, Result, Selector, Verdict
 from dev_lab.dev.verdictenv import verdict_env
 from dev_lab.dev.verifybox import (
     WAIT_S,
+    announced_queue,
+    box_what,
     boxed,
+    claimed_mem_gb,
     ended_in_the_box,
     learn_ended,
     serial_width,
@@ -99,6 +103,10 @@ LINT_STEPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ('pyright', ('dev_lab.dev.typecheck',)),
     ('cargo lints', ('dev_lab.dev.cargolints',)),
 )
+
+
+#: A lint step read other than by :func:`read_lint`: a pyright crash is its own red, never a truncation.
+_READERS: Final = {'pyright': read_types}
 
 
 def lint_arguments(root: Path, arguments: tuple[str, ...]) -> tuple[str, ...]:
@@ -166,6 +174,7 @@ def _tee(
     handle: IO[str],
     extra_env: dict[str, str] | None = None,
     stall_s: float | None = None,
+    queued: AbstractContextManager[None] | None = None,
 ) -> int:
     r"""Run *command*, streaming its merged output to *handle* AND to this process's stdout.
 
@@ -227,23 +236,29 @@ def _tee(
     The console loses them too, because it is a view of that text and a view that disagrees with its
     evidence is the same defect one layer up. The VIEW is what degrades, again.
 
+    *queued* is held for the child's life: a boxed step's queue announcement (:func:`_queued`), so a wait for
+    admission is never silent.
+
     A LONE CARRIAGE RETURN IS LEFT ALONE. Universal-newline translation already splits a progress
     bar into lines -- ugly in a log, never fatal to a parse -- and the CSI grammar cannot match it.
     """
     handle.write(f'$ {" ".join(command)}\n')
     handle.flush()
     env = child_env({'PYTHONUNBUFFERED': '1', 'PYTHONIOENCODING': 'utf-8'}, extra_env or {})
-    with _door.popen(
-        command,
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        bufsize=1,
-        env=env,
-    ) as process:
+    with (
+        queued or nullcontext(),
+        _door.popen(
+            command,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            bufsize=1,
+            env=env,
+        ) as process,
+    ):
         watch = (
             None if stall_s is None else watch_process(process, window_s=stall_s, handle=handle, clock=time.monotonic)
         )
@@ -255,6 +270,11 @@ def _tee(
             handle.flush()
             emit(line.rstrip('\n'), flush=True)
     return process.returncode
+
+
+def _queued(root: Path, record: Path | None, wait_s: float) -> AbstractContextManager[None]:
+    """The box's queue announced while a boxed step waits (:func:`announced_queue`); nothing for an unboxed one."""
+    return nullcontext() if record is None else announced_queue(box_what(root), wait_s)
 
 
 def build_verdict(reports: tuple[StepReport, ...], *, tree: str, env: str, spec: str, log: LogRef) -> Verdict:
@@ -389,7 +409,7 @@ def run_verify(
                 reports.append(read_hooks(root, handle=handle))
             for name, arguments in LINT_STEPS:
                 reports.append(
-                    read_lint(
+                    _READERS.get(name, read_lint)(
                         name, _tee([sys.executable, '-m', *lint_arguments(root, arguments)], cwd=root, handle=handle)
                     )
                 )
@@ -420,10 +440,11 @@ def run_verify(
                             SEEN_ENV: str(seen),
                         },
                         stall_s=stall_window(root, pytest_args),
+                        queued=_queued(root, record, wait_s),
                     )
                 ]
-                learn_ended(root, pytest, record)
-                cut = ended_in_the_box(record)
+                starved = learn_ended(root, pytest, record, claim_gb=claimed_mem_gb(argv))
+                cut = ended_in_the_box(record) + starved
                 if seen.exists():  # the parallel stage deselected a `serial` test: it runs now, alone
                     handle.write(SERIAL_BANNER)
                     appended = [*covered, '--cov-append', *serial_width()]
@@ -440,6 +461,7 @@ def run_verify(
                                 STAGE_ENV: 'serial',
                             },
                             stall_s=stall_window(root, pytest_args),
+                            queued=_queued(root, record, wait_s),
                         )
                     )
                     cut += ended_in_the_box(record)

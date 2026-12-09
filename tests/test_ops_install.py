@@ -153,9 +153,8 @@ def test_break_glass_contention_returns_a_named_refusal(
         raise StateBusy(msg)
 
     monkeypatch.setattr(hostverbs.breakglass, 'exclusive', busy)
-    assert hostverbs.breakglass_verb(host, verb) == 2
+    assert hostverbs.breakglass_verb(host, verb) == 1
     captured = capsys.readouterr()
-    assert 'BREAKGLASS-ROLE-BUSY' in captured.err
-    assert 'forge breakglass status' in captured.err
+    assert captured.err.startswith('busy: ')
+    assert 'send it again' in captured.err
     assert 'pid 7 on box (break-glass tick)' in captured.err  # the holder, named
-    assert not (tmp_path / 'audit.log').exists()

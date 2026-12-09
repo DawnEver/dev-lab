@@ -113,3 +113,7 @@ def incomplete(description: str) -> str:
     if len(description) == FORGE_CUT:
         return f"cut at {FORGE_CUT} characters, the forge's description limit"
     return ''
+
+
+# ORIGINAL: 2026-11-27, a status description longer than its forge stores continues, never cut.
+__provenance__ = ('original',)

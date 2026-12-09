@@ -2,7 +2,7 @@
 
 ``preflight <request.json>`` proves, with no code, that the request's grant can succeed and writes its receipt
 (:func:`dev_lab.ops.consent.client.preflight`); exit 0 green -- only then is the user asked for the code -- 2 naming
-the blocker. ``grant --code`` (or a code on stdin) without a fresh receipt of the same request is refused before any
+the blocker. ``grant`` without a fresh receipt of the same request is refused before any
 network call; with one it sends the code FIRST, re-running the preflight only to report a refusal (the receipt
 stands :data:`dev_lab.ops.consent.door.RECEIPT_FRESH_S`).
 ``receipts`` lists the fresh receipts -- a lone request's and a plan's green preflight, with the seconds it still
@@ -16,15 +16,21 @@ lost or deleted one), with no code: re-delivery, never a new grant (:meth:`.issu
 user certificate over the public key *K* (no code: the credential is the proof; :mod:`dev_lab.ops.sshca`), kept beside
 it; the next ssh call to an account it names presents it (``-o CertificateFile=``).
 
-``grant`` grants one credential. ``plan`` prints what a plan's ONE code would open and consent to, and the digest to
+``grant`` grants one credential; ``grant --via telegram`` asks no code -- the user taps Approve on the message the
+issuer posts to the declared chat, and the grant waits for it, bounded (:mod:`dev_lab.ops.consent.tap`, PROPOSED).
+
+``plan`` prints what a plan's ONE code would open and consent to, and the digest to
 name, and OFFERS it for a code only when :func:`dev_lab.ops.consent.door.offer` passes (a green ``planrun
 preflight`` of this plan, an issuer this client agrees with); else it exits 2 naming the blocker, and no code is
 asked. It needs no code, so it is the check to run right BEFORE asking: it says the seconds the preflight still
 stands, and a stale one exits 2 naming ``re-run preflight``. The code itself is given to
 ``python -m dev_lab.dev.sshhold open --plan <plan.json> --digest <D>``, which opens every plan host not already held.
 
-The code is the USER's: they give it, the agent runs this with it (user ruling 2026-11-08) -- as ``--code``, on stdin,
-or typed at a terminal prompt that shows it as typed. Never invented, logged or reused. Writes the credential under
+The code is the USER's (user ruling 2026-11-08). With no terminal, ``grant`` checks everything local, says READY,
+and waits for the agent to write the user's code to ``--code-from FILE`` (default
+:func:`dev_lab.ops.consent.client.code_file` ``("consent")``): the agent asks the user only then, so the 30 s step is
+not spent in a chat (``--code`` was removed 2026-12-08). At a terminal it is typed at a prompt that shows it as
+typed. Never invented, logged or reused. Writes the credential under
 ``<machine home>/state/consent/``. Exit 0 granted, 2 refused.
 """
 
@@ -33,7 +39,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -41,10 +47,9 @@ from lab_commons.config import section
 from lab_commons.log import emit
 
 from dev_lab.ops.consent.certificate import certify
-from dev_lab.ops.consent.client import TABLE, grant, preflight, recover
+from dev_lab.ops.consent.client import TABLE, await_code, code_file, grant, interactive_stdin, preflight, recover
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import (
-    CODE_PREFLIGHT_FRESH_S,
     PLAN_PREFLIGHT_DOOR,
     PREFLIGHT_DOOR,
     PREFLIGHT_FRESH_S,
@@ -56,6 +61,7 @@ from dev_lab.ops.consent.door import (
     plan_preflights,
 )
 from dev_lab.ops.consent.plan import parsed, show
+from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
 
 __all__ = ['main']
 
@@ -66,9 +72,14 @@ def main(
     """Route ``grant``, ``plan`` and ``recover``; see the module docstring."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.ops.consent', description=__doc__.splitlines()[0])
     verbs = parser.add_subparsers(dest='verb', required=True)
-    granting = verbs.add_parser('grant')
+    granting = verbs.add_parser('grant', allow_abbrev=False)
     granting.add_argument('request', type=Path, help='the request JSON an agent prepared')
-    granting.add_argument('--code', default=None, help='the cluster code the USER gave (else stdin or a prompt)')
+    granting.add_argument(
+        '--code-from', type=Path, default=None, metavar='FILE', help='without a terminal: say READY, then send the '
+        f'code the moment the agent writes it to FILE (default: {code_file("consent")}); a terminal is asked instead'
+    )  # fmt: skip
+    granting.add_argument('--via', choices=(TELEGRAM,), default=None,
+                          help='telegram: no code; the user taps Approve on the message the issuer posts')  # fmt: skip
     verbs.add_parser('preflight', help='prove a request can be granted, with no code; writes its receipt').add_argument(
         'request', type=Path, help='the request JSON an agent prepared'
     )
@@ -88,18 +99,18 @@ def main(
         if args.verb == 'preflight':
             request = json.loads(args.request.read_text(encoding='utf-8'))
             written = preflight(request, table=table, send=send)
-            emit(f'[consent] preflight green ({written}): ask the user for the code now. `grant --code` on this same '
-                 f'request sends the code first, with no round trip before it; this receipt admits '
-                 f'{request["action"]} for {RECEIPT_FRESH_S:.0f} s')  # fmt: skip
+            emit(f'[consent] preflight green ({written}): now run `grant {args.request.as_posix()}`: it '
+                 f'says READY, and only then ask the user for the code and write it to {code_file("consent")}; it is '
+                 f'sent first, with no round trip before it; this receipt admits {request["action"]} for '
+                 f'{RECEIPT_FRESH_S:.0f} s')  # fmt: skip
             return 0
         if args.verb == 'plan':
             emit(show(args.plan))
             plan = parsed(json.loads(args.plan.read_text(encoding='utf-8')))
             left = offer(plan, section(TABLE) if table is None else table, send=send)
-            emit(f'[consent] offered: ask the user for the one code now -- `sshhold open --plan --code` sends it '
-                 f'at once on a green recorded within {CODE_PREFLIGHT_FRESH_S:.0f} s, else re-runs this preflight '
-                 f'itself first and sends it only if green; this recorded green is valid {left:.0f} s more, and '
-                 'past that, re-run preflight BEFORE asking')  # fmt: skip
+            emit(f'[consent] offered: now run `sshhold open --plan {args.plan.as_posix()} --digest <digest> --hours H`'
+                 ' -- it re-runs this preflight, says READY, and only then ask the user for the one code and write it '
+                 f'to {code_file("sshhold")}; this recorded green is valid {left:.0f} s more')  # fmt: skip
             return 0
         if args.verb == 'recover':
             written = recover(args.plan, args.digest)
@@ -109,13 +120,36 @@ def main(
         if args.verb == 'certify':
             kept = certify(args.credential, args.principal, public_key_file=args.public_key, table=table, send=send)
             said = f'[consent] certified: {kept}'
+        elif args.via:
+            said = f'[consent] granted: {_tapped(args, table, send)}'
         else:
-            said = f'[consent] granted: {grant(args.request, code=args.code)}'
+            said = f'[consent] granted: {grant(args.request, code=_awaited(args))}'
     except (ConsentRefused, OSError, ValueError) as refused:
         emit(f'[consent] refused: {refused}', err=True)
         return 2
     emit(said)
     return 0
+
+
+def _awaited(args: argparse.Namespace) -> Callable[[], str] | None:
+    """The read of the code an agent relays: READY, then the file (``None`` at an interactive console: asked).
+
+    The only agent path (2026-12-08): a code given in advance on argv reached the issuer past its 30 s step. An
+    explicit ``--code-from`` always wins: a Windows background shell's stdin claims a tty (measured 2026-12-08).
+    """
+    if args.code_from is None and interactive_stdin():
+        return None
+    path = args.code_from or code_file('consent')
+    return lambda: await_code(path, who='consent grant')
+
+
+def _tapped(args: argparse.Namespace, table: Mapping[str, Any] | None, send: Send) -> Path:
+    """``grant --via telegram``: the credential the user's press approved; a code beside it is refused."""
+    if args.code_from is not None:
+        msg = 'a code file and --via telegram are two ways to approve: give one'
+        raise ConsentRefused(msg)
+    request = json.loads(args.request.read_text(encoding='utf-8'))
+    return tap_grant(request, table=table, send=send)[0]
 
 
 def _receipts() -> int:

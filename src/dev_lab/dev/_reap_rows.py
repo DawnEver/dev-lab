@@ -17,8 +17,9 @@ from dataclasses import dataclass
 from typing import Final
 
 from dev_lab.dev.agent_wiring import BACKGROUND_BOUND_S
+from dev_lab.dev.backgroundrun import STALE_LOCK_S
 
-__all__ = ['BOX_HOLDER', 'HOOK_ROWS', 'IDLE_SESSION', 'ORPHANS', 'Signature']
+__all__ = ['BOX_HOLDER', 'DETACHED_VERB_S', 'HOOK_ROWS', 'IDLE_SESSION', 'ORPHANS', 'Signature']
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +37,9 @@ def _row(name: str, pattern: str, budget_s: float) -> Signature:
 
 #: A hook, once its harness has gone, has nothing left to answer: a minute is twelve hook ceilings.
 _HOOK_S: Final = 60.0
+#: The ceiling of a detached family verb's orphaned life: a merge wave or promotion runs its whole queue and the
+#: forge's checks (MEASURED 2026-12-05: a wave under ``timeout 1500``), so twice the longest measured wave and more.
+DETACHED_VERB_S: Final = 2 * 3600.0
 
 ORPHANS: Final = (
     _row('hook-dispatch', r'-m dev_lab\.dev\.hookdispatch (?!--background)', _HOOK_S),
@@ -43,6 +47,23 @@ ORPHANS: Final = (
     _row('walls', r'-m dev_lab\.dev\.walls ', _HOOK_S),
     _row('usage-record', r'-m ai_lab\.usage record ', 5 * _HOOK_S),
     _row('node-hook', r'[\\/](?:py|deny-commands|hud-hook|claude-hook|codex-hook|agy-hook)\.m?js\b', _HOOK_S),
+    # A reclaim run is detached on purpose and judges every worktree of its repo: MEASURED 2026-12-04, ~250 trees on
+    # a consumer kept one running past 18 min, and the catch-all's 600 s killed it at the next session start before
+    # it wrote its log. Its own lock calls it crashed only at STALE_LOCK_S; the reaper agrees.
+    _row('reclaim-run', r'-m dev_lab\.dev\.reclaimrun\b', STALE_LOCK_S),
+    # A fleet deploy is run detached on purpose (its shell gone at once) and its tree holds each account's ssh: it
+    # waits for a live serve tick (up to 45 min), then up to DEPLOY_S (dev_lab.dev.hpcaccount.transport, 3600 s; not
+    # imported -- it would load the box ledger and the forge into every live-run guard) for its remotes. MEASURED
+    # 2026-12-04: a deploy ran 45 min still waiting on two accounts' ticks; the catch-all's 600 s cuts it mid-deploy.
+    _row('deploy-fleet', r'-m dev_lab\.dev\.hpcaccount deploy-fleet\b', 2 * 3600.0),
+    # A family verb DESIGNED to outlive its launcher: an integrator's merge wave (``forge [pr] breakglass``), a trunk
+    # promotion, a consent watcher. 2026-12-05: four landings under ``timeout 1500`` were cut by the catch-all's
+    # 600 s once their per-call shell exited. Orphaned, it is a leak only past DETACHED_VERB_S.
+    _row(
+        'detached-verb',
+        r'-m dev_lab\.(?:dev\.forge (?:pr )?breakglass|dev\.integrate promote|(?:dev|ops)\.consent grant)\b',
+        DETACHED_VERB_S,
+    ),
     # Any family module run by a family venv's interpreter, a RETIRED ``.venvs/<name>`` included (2026-12-01: one
     # hung hook from an old checkout's retired venv was read as a live run and blocked every git change). A forge
     # watch is detached on purpose and holds its venv open: its orphan is live work, never a leak.
@@ -55,10 +76,15 @@ ORPHANS: Final = (
 )
 
 #: The rows whose orphan is never live work: a hook or ledger writer has no one left to answer once its parent is
-#: gone. Two rows are excluded, and the live-run guard keeps protecting their tree while the reaper still lists them
-#: past their budget: a scratch script (an orphan may be a run detached on purpose, ``nohup``) and the catch-all
-#: family module (a ``dep --bootstrap`` whose launcher exited still builds and holds the worktree's build lock, #1002).
-HOOK_ROWS: Final = tuple(row for row in ORPHANS if row.name not in {'scratch-monitor', 'family-module'})
+#: gone. The rows below are excluded, and the live-run guard keeps protecting their tree while the reaper still lists
+#: them past their budget: a scratch script (an orphan may be a run detached on purpose, ``nohup``), the catch-all
+#: family module (a ``dep --bootstrap`` whose launcher exited still builds and holds the worktree's build lock, #1002),
+#: and the reclaim run, fleet deploy and detached verbs, each detached on purpose.
+HOOK_ROWS: Final = tuple(
+    row
+    for row in ORPHANS
+    if row.name not in {'scratch-monitor', 'family-module', 'reclaim-run', 'deploy-fleet', 'detached-verb'}
+)
 
 #: An agent session root resumed by a handoff (``claude --resume <id>``): idle when its transcript is this old.
 IDLE_SESSION: Final = _row('idle-session', r'\bclaude(?:\.exe)?"?\s(?:.*\s)?--resume[ =](\S+)', 6 * 3600.0)

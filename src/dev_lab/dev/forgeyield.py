@@ -185,3 +185,7 @@ def _clocked(
         subject = f'the integration run of {run.sha[:12]} is starved on its seat'
         alarm(Alarm(RUN, run.repo_url, subject, body, about=f'queued {run.sha[:12]}', context=Context(sha=run.sha)))
     return run
+
+
+# ORIGINAL: 2026-12-02, dev-lab #1305 P1, a queued integration run preempts its seat's PR runs
+__provenance__ = ('original',)

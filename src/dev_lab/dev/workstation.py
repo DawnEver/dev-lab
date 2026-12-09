@@ -41,8 +41,8 @@ A REFUSAL IN STEPS 3-5 BELONGS TO ITS REPO (incident 2026-10-13, the cluster dep
 reported with its reason and skipped by the later steps; the deploy finishes for the others, raises one forge
 ``run`` alarm per refused repo (:mod:`dev_lab.dev.forgealarm`), and exits 2 naming each.
 
-A RETIRED VERB OR FLAG is refused by name with its ruling and its door (:data:`RETIRED_VERBS`,
-:data:`RETIRED_FLAGS`).
+A RETIRED VERB OR FLAG is refused by name with its ruling and its door, read from the family registry
+(:mod:`dev_lab.dev.retired`, scopes ``workstation`` and ``workstation deploy``).
 """
 
 from __future__ import annotations
@@ -64,6 +64,7 @@ from dev_lab.dev.forgealarm import RUN, Alarm, sound
 from dev_lab.dev.hostrefresh import Moved, follow, network, read, sync_venv
 from dev_lab.dev.hpcaccount.spec import KIT
 from dev_lab.dev.hpcaccount.steps import Step, Tools
+from dev_lab.dev.retired import family
 from dev_lab.dev.servelock import forge_home
 from dev_lab.dev.toolrelease import RELEASES, ToolAbsent, resolve, tool_dir
 from dev_lab.dev.venvfollow import venv_python
@@ -71,24 +72,10 @@ from dev_lab.dev.workstationfile import ROLES, capabilities, deploy_tables, mach
 from dev_lab.dev.workstationprobe import CREDENTIAL_REMEDY, com_server, missing, refused_credentials
 from dev_lab.dev.workstationregistry import forge_refusal, this_computer
 
-__all__ = ['RETIRED_FLAGS', 'RETIRED_TASK', 'RETIRED_VERBS', 'Programs', 'checkout', 'deploy', 'main', 'repos']
+__all__ = ['RETIRED_TASK', 'Programs', 'checkout', 'deploy', 'main', 'repos']
 
 #: The Scheduled Task an older deploy registered to serve from this box; a deploy deletes it where installed.
 RETIRED_TASK: Final = 'lab-forge-serve'
-
-_PRODUCERS: Final = (
-    "a workstation never serves a merge's parts (user ruling 2026-11-16): the executors the family layer binds "
-    'each role to produce them (dev_lab.dev.roles)'
-)
-#: A retired ``workstation`` verb -> its ruling and door; refused by name, never parsed.
-RETIRED_VERBS: Final = {
-    'serve': f'{_PRODUCERS}; read where a sha stands with `python -m dev_lab.dev.forge queue`, and re-run '
-    f'`python -m dev_lab.dev.workstation deploy` to delete a {RETIRED_TASK} Task still installed',
-}
-#: A retired ``workstation deploy`` flag -> its remedy; refused by name, never silently ignored.
-RETIRED_FLAGS: Final = {
-    '--root': 'checkouts are derived as <forge home>/repos/<repo> (dev_lab.dev.servelock.forge_home); drop the flag',
-}
 
 
 def repos(home: Path) -> Path:
@@ -103,10 +90,9 @@ def checkout(home: Path, repo: str) -> Path:
 
 def _retired(word: str) -> str | None:
     """The refusal of *word* when it is a retired ``workstation`` verb or flag, naming its door."""
-    if word in RETIRED_VERBS:
-        return f'`workstation {word}` is retired: {RETIRED_VERBS[word]}'
-    if word in RETIRED_FLAGS:
-        return f'`workstation {word}` is retired: {RETIRED_FLAGS[word]}'
+    registry = family()
+    if said := registry.refusal('verb', word, 'workstation') or registry.refusal('option', word, 'workstation deploy'):
+        return said
     return refusal('workstation', word)
 
 

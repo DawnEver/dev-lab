@@ -18,13 +18,16 @@ import shutil
 from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
+
+from dev_lab.dev.footprint import Footprints
+from dev_lab.dev.irschema import changed_reach
+from dev_lab.dev.producer import ProducerExit
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from dev_lab.dev.footprint import Footprints
-
-__all__ = ['changed_paths', 'select']
+__all__ = ['changed_paths', 'changed_selection', 'select']
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 120
@@ -67,3 +70,27 @@ def changed_paths(root: Path, range_spec: str) -> list[str]:
         )
         names.update(filter(None, extra.stdout.split('\0')))
     return sorted(names)
+
+
+def changed_selection(root: Path, range_spec: str) -> tuple[str, ...] | int:
+    """The paths ``--changed`` selects, or the exit code when it selects nothing to run."""
+    try:
+        changed = changed_paths(root, range_spec)
+        changed = changed_reach(root, changed, range_spec)  # an IR change reaches by its class (dev.irschema)
+    except ValueError as why:
+        emit(f'verify: refused -- --changed: {why}', err=True)
+        return ProducerExit.USAGE
+    try:
+        footprints = Footprints.working(root)
+        picked = select(footprints, changed)
+    except ValueError as why:
+        emit(f'verify: refused -- --changed: {why}', err=True)
+        return ProducerExit.USAGE
+    if not picked:
+        emit(f'verify: --changed selects no test -- {len(changed)} changed path(s) reach none; nothing ran.')
+        return ProducerExit.PASS
+    if len(picked) == len(footprints.tests()):
+        emit('verify: --changed reaches every test file: this is the whole suite, not a selection', err=True)
+        return ()
+    emit(f'verify: --changed selects {len(picked)} test file(s) from {len(changed)} change(s)')
+    return picked

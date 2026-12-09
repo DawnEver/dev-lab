@@ -19,8 +19,8 @@ import pytest
 
 from dev_lab.dev import codeplace
 from dev_lab.dev._deny_outputcode_row import OUTPUT_HOLDS_NO_CODE
-from dev_lab.dev._layout_table import LayoutNotDeclared, declared_layout
 from dev_lab.dev.layout import layout_violations, refuse_layout
+from dev_lab.dev.layout_table import LayoutNotDeclared, declared_layout
 from dev_lab.dev.outputcode import refuse_code_in_output
 from tests.test_dev_layout import _HOMES, _checkout, _plant
 

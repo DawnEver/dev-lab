@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from dev_lab.dev import forgecli
+from dev_lab.dev import forgeissuepr
 from dev_lab.dev.issuekind import KIND_MEANINGS
 
 if TYPE_CHECKING:
@@ -20,9 +20,9 @@ def test_issue_create_help_names_each_kind_and_makes_no_forge_call(
         msg = '--help made a forge call'
         raise AssertionError(msg)
 
-    monkeypatch.setattr(forgecli, 'client_for', no_forge)
+    monkeypatch.setattr(forgeissuepr, 'client_for', no_forge)
     with pytest.raises(SystemExit) as done:
-        forgecli.issue_and_pr(['issue', 'create', '--help'], cwd=tmp_path)
+        forgeissuepr.issue_and_pr(['issue', 'create', '--help'], cwd=tmp_path)
     assert done.value.code == 0
     said = ' '.join(capsys.readouterr().out.split())
     for kind, meaning in KIND_MEANINGS.items():

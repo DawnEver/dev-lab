@@ -11,9 +11,11 @@ that does not is a mechanism gap. A gap nobody records is met again next session
   :func:`refused_text`, so no refusal path writes either log on its own;
 * ``walls post-tool`` -- a ``PostToolUse``/``PostToolUseFailure`` hook: a denial in a tool's error text that
   carries no family ``details:`` pointer (a classifier, a tool's own refusal) is a wall NO family emit path saw,
-  recorded with no remedy;
+  recorded with no remedy and the tool that said it -- except a harness refusal dev-lab cannot change, which
+  :func:`harness_exclusion` names and skips (the harness's foreground ``sleep`` block names its own door);
 * ``walls stop`` -- the ``Stop``/``SubagentStop`` hook: while this session's ledger holds a wall with no remedy
-  that no ``walls close`` line answers, the stop is refused ONCE, naming the walls and the gap loop;
+  that no ``walls close`` line answers, the stop is refused ONCE, naming the walls and the gap loop and quoting each
+  one's latest recorded cause, tool and time, so an ``UNNAMED-*`` wall can be traced to the call that hit it;
 * ``walls close --rule R --by <sha|issue|path>`` -- the gap is closed (a row, a remedy, a test committed) or
   recorded (an issue, a memory task); the line names which;
 * :func:`standby` -- the forge door's record of a standby this session posted (:mod:`dev_lab.dev.standby`): while
@@ -37,12 +39,13 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, TextIO
+from typing import Any, Final, TextIO
 
 from lab_commons import launch
 from lab_commons.log import emit
@@ -55,7 +58,6 @@ from dev_lab.dev._walls_text import (
     UNNAMED,
     cause_line,
     family_lines,
-    has_remedy,
     hook_rule,
     is_family_refusal,
     is_refusal,
@@ -79,10 +81,11 @@ __all__ = [
     'cause_line',
     'close',
     'digest',
-    'has_remedy',
+    'harness_exclusion',
     'hook_rule',
     'ledger',
     'main',
+    'names_its_door',
     'open_walls',
     'record',
     'refused',
@@ -96,6 +99,18 @@ RULE: Final = 'WALLS-ARE-RECORDED'
 LOG_KIND: Final = 'walls'
 #: Hex characters of a command's sha256 kept on a line: enough to tell two commands apart, never the command.
 DIGEST_CHARS: Final = 16
+#: Harness refusals dev-lab cannot change, never recorded as walls: ``(pattern, the named reason)``.
+_HARNESS_EXCLUDED: Final = (
+    (
+        re.compile(r'(?im)^(?:<tool_use_error>)?Blocked: sleep\b.*run_in_background'),
+        (
+            "the harness's own foreground-sleep block: not a dev-lab mechanism, and it names its door (Monitor, "
+            'run_in_background)'
+        ),
+    ),
+)
+#: The longest cause quoted per wall in the stop notice.
+_QUOTE_CHARS: Final = 160
 #: The most the stop hook waits on git for the last commit's time (HOOK-UNDER-FIVE-SECONDS).
 _GIT_TIMEOUT_S: Final = 3.0
 
@@ -135,6 +150,11 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def harness_exclusion(text: str) -> str:
+    """Why *text* is a harness refusal dev-lab cannot change and records no wall, else ``''``."""
+    return next((reason for pattern, reason in _HARNESS_EXCLUDED if pattern.search(text)), '')
+
+
 def record(
     root: Path,
     *,
@@ -144,19 +164,20 @@ def record(
     command_sha256: str = '',
     cause: str = '',
     session: str | None = None,
+    tool: str = '',
 ) -> Path:
-    """Append one wall *rule* (a refused *command*'s digest, its *cause* line) for *session*; the ledger file."""
-    return _append(
-        root,
-        {
-            'ts': _now(),
-            'session': _session(session),
-            'rule': rule or f'{UNNAMED}-REFUSAL',
-            'command_sha256': command_sha256 or (digest(command) if command else ''),
-            'cause': cause_line(cause),
-            'remedy_present': remedy,
-        },
-    )
+    """Append one wall *rule* (a refused *command*'s digest, its *cause* line, the *tool*) for *session*."""
+    line: dict[str, object] = {
+        'ts': _now(),
+        'session': _session(session),
+        'rule': rule or f'{UNNAMED}-REFUSAL',
+        'command_sha256': command_sha256 or (digest(command) if command else ''),
+        'cause': cause_line(cause),
+        'remedy_present': remedy,
+    }
+    if tool:
+        line['tool'] = tool
+    return _append(root, line)
 
 
 def refused(
@@ -181,7 +202,7 @@ def refused(
 def refused_text(root: Path, text: str, *, reason: str, rule: str = '', session: str | None = None) -> Path:
     """A family refusal's *text* through :func:`refused`: its *rule* (else the first rule id it names) and remedy.
 
-    The remedy is :func:`has_remedy` of the text the agent was shown, the same test every refusal path takes.
+    The remedy is :func:`names_its_door` of the text the agent was shown, the same test every refusal path takes.
     """
     named = rule or rule_of(text)
     return refused(
@@ -189,7 +210,7 @@ def refused_text(root: Path, text: str, *, reason: str, rule: str = '', session:
         repo=metrics.repo_of(root),
         rule=named,
         reason=reason,
-        remedy=has_remedy(text),
+        remedy=names_its_door(text),
         cause=text,
         session=session or None,
     )
@@ -279,7 +300,12 @@ def _read(root: Path, session: str) -> list[dict[str, object]]:
 
 def open_walls(root: Path, session: str) -> tuple[str, ...]:
     """The rules of *session*'s walls with no remedy that no later closure answers, first seen first."""
-    still: dict[str, None] = {}
+    return tuple(_open_lines(root, session))
+
+
+def _open_lines(root: Path, session: str) -> dict[str, dict[str, object]]:
+    """Each open wall's rule and its LATEST recorded line, first seen first."""
+    still: dict[str, dict[str, object]] = {}
     for line in _read(root, session):
         if line.get('session') != session:
             continue
@@ -287,18 +313,25 @@ def open_walls(root: Path, session: str) -> tuple[str, ...]:
         if 'closed_by' in line:
             still.pop(rule, None)
         elif line.get('remedy_present') is False:
-            still[rule] = None
-    return tuple(still)
+            still[rule] = line
+    return still
 
 
-def _post_tool(payload: dict) -> None:
+def _quoted(rule: str, line: dict[str, object]) -> str:
+    """``RULE (tool T, at TS): "cause"`` -- what was recorded, so the wall can be traced to its call."""
+    cause = str(line.get('cause') or '(no text recorded)')[:_QUOTE_CHARS]
+    tool = f'tool {line["tool"]}, ' if line.get('tool') else ''
+    return f'{rule} ({tool}at {line.get("ts", "?")}): "{cause}"'
+
+
+def _post_tool(payload: dict[str, Any]) -> None:
     """Record a door-less refusal in the call's outcome: every pattern on FAILED, the structured ones on UNKNOWN."""
     ended, texts = outcome(payload)
     if door := next((said for text in texts if (said := indexlock.remedy(text))), ''):
         emit(door)
     judge = is_refusal if ended is Outcome.FAILED else is_family_refusal
     for text in map(family_lines, texts):
-        if not judge(text) or names_its_door(text):
+        if harness_exclusion(text) or not judge(text) or names_its_door(text):
             continue
         record(
             Path(payload.get('cwd') or Path.cwd()),
@@ -307,23 +340,26 @@ def _post_tool(payload: dict) -> None:
             command=str((payload.get('tool_input') or {}).get('command') or ''),
             cause=text,
             session=str(payload.get('session_id') or ''),
+            tool=str(payload.get('tool_name') or ''),
         )
         return
 
 
-def _stop(payload: dict) -> dict[str, str] | None:
+def _stop(payload: dict[str, Any]) -> dict[str, str] | None:
     if payload.get('stop_hook_active'):
         return None
     session = str(payload.get('session_id') or '')
     root = Path(payload.get('cwd') or Path.cwd())
     if resting(root, session):
         return None  # STANDBY-IS-RESTING: a posted standby newer than the last commit is a resting state
-    found = open_walls(root, session)
-    if not found:
+    lines = _open_lines(root, session)
+    if not lines:
         return None
+    found = tuple(lines)
+    quoted = '; '.join(_quoted(rule, line) for rule, line in lines.items())
     return {
         'decision': 'block',
-        'reason': f'{RULE}: this session hit walls that named no door: {", ".join(found)}. '
+        'reason': f'{RULE}: this session hit walls that named no door: {quoted}. '
         'close the gap: add the row/remedy, or record the gap (an issue, a task); then '
         f'{running_interpreter()} -m dev_lab.dev.walls close --rule {found[0]} --by <sha|issue|path> '
         '(docs-src/dev/feedback.md).',

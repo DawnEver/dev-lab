@@ -25,7 +25,7 @@ import math
 import secrets
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -150,12 +150,25 @@ class Issuer:
         """The public half of the signing key: what a verifier on this host checks with."""
         return self._private().public_key()
 
-    def _record(self, event: str, credential: Credential, amount: int | None = None, plan: str | None = None) -> None:
+    def _record(
+        self, event: str, credential: Credential, amount: int | None = None, plan: str | None = None,
+        extra: Mapping[str, str] | None = None,
+    ) -> None:  # fmt: skip
         line = {'event': event, 'id': credential.id, 'action': credential.action, 'subject': credential.subject}
         line |= ({} if amount is None else {'amount': amount}) | ({} if plan is None else {'plan': plan})
+        self._append(line | dict(extra or {}))
+
+    def _append(self, line: dict[str, Any]) -> None:
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
         with self.ledger.open('a', encoding='utf-8') as out:
             out.write(json.dumps(line, sort_keys=True) + '\n')
+
+    def note(self, event: str, request: object, **fields: object) -> None:
+        """Record a tap decision that grants nothing (:mod:`.tap`): *event*, the request's action and subject."""
+        found = cast('dict[str, Any]', request) if isinstance(request, dict) else {}
+        line = {'event': event, 'action': found.get('action'), 'subject': found.get('subject')}
+        with exclusive(self.state):
+            self._append(line | fields)
 
     def _events(self, ident: str) -> list[dict[str, Any]]:
         if not self.ledger.is_file():
@@ -177,6 +190,14 @@ class Issuer:
         """The signed credential *request* asks for, paid for with the user's TOTP *code*."""
         return self._issue([requested(request)], code, plan=None)[0]  # before the code: a refused request spends none
 
+    def issue_tapped(self, request: object, *, approver: str) -> dict[str, Any]:
+        """The signed credential *request* asks for, granted by *approver*'s Approve press instead of a code.
+
+        Only :class:`.tap.TapDoor` calls it, after the press passed its checks; the ledger line carries ``via`` and
+        ``approver`` on top of what a TOTP grant records.
+        """
+        return self._issue([requested(request)], None, plan=None, via='telegram', approver=approver)[0]
+
     def issue_plan(self, plan: object, code: str) -> list[dict[str, Any]]:
         """One single-use credential per grant of *plan* (:mod:`.plan`), all paid for with ONE TOTP *code*.
 
@@ -192,10 +213,12 @@ class Issuer:
             raise ConsentRefused(msg)
         return self._issue([requested(request(grant)) for grant in found.grants], code, plan=found.digest)
 
-    def _issue(self, rows: list[_Row], code: str, *, plan: str | None) -> list[dict[str, Any]]:
+    def _issue(self, rows: list[_Row], code: str | None, *, plan: str | None, **audit: str) -> list[dict[str, Any]]:
+        """Sign *rows*; *code* is checked first unless ``None`` (a tap grant, whose *audit* fields the ledger adds)."""
         with exclusive(self.state, what='consent issue'):
             key = self._private()
-            self._code(code)
+            if code is not None:
+                self._code(code)
             now = self.now()
             issued = []
             for row, subject, params, cap, ttl in rows:
@@ -203,7 +226,7 @@ class Issuer:
                           'params_hash': params_hash(params), 'scope': row.scope, 'cap': cap, 'plan': plan,
                           'issued': now, 'expires': now + ttl, 'issuer': self.name}  # fmt: skip
                 credential = sign(fields, key)
-                self._record('granted', verify(credential, key.public_key(), now=now), plan=plan)
+                self._record('granted', verify(credential, key.public_key(), now=now), plan=plan, extra=audit)
                 if plan is not None:
                     write_private(self._kept(credential['id']), json.dumps(credential, sort_keys=True) + '\n')
                 issued.append(credential)

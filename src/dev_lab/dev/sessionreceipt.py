@@ -72,3 +72,7 @@ def unread(session: str, key: str, read: Callable[[str | None], Sequence[IssueCo
         _path(session).parent.mkdir(parents=True, exist_ok=True)
         _path(session).write_text(json.dumps(held), encoding='utf-8')
     return [_said(one) for one in fresh]
+
+
+# ORIGINAL: 2026-11-30, read receipts: the newest comment each session read (D314)
+__provenance__ = ('original',)

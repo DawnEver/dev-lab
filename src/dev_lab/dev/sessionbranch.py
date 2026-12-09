@@ -71,8 +71,8 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics
-from dev_lab.dev._rename_door import rename_remedy, rename_to
+from dev_lab.dev import metrics, taskmodules
+from dev_lab.dev._rename_door import holder, rename_remedy, rename_to
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
 from dev_lab.dev.lanepolicy import Policy, policy_at
@@ -264,8 +264,12 @@ def _undeclared(root: Path, declared: BranchSet, branch: str) -> list[str]:
     ]
 
 
-def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str]) -> list[str]:
-    """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task."""
+def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
+    """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task.
+
+    A *new* head (none on origin) on the umbrella task is refused naming the module tasks
+    (:func:`dev_lab.dev.taskmodules.umbrella_refusal`); a head already on origin is exempt.
+    """
     namespace = declared.task_namespace
     try:
         judged = bool(namespace) and branch.startswith(namespace) and bool(session_of(env))
@@ -287,10 +291,11 @@ def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str]) -> list[
         return [f'{P7}: {branch} names task {slug}, and the task ledger cannot be read: {unresolved}']
     except ValueError as closed:
         return [f'{P7}: {branch} names task {slug}, which the task ledger does not hold open: {closed}.\nDoor: {DOOR}.']
-    return []
+    umbrella = taskmodules.umbrella_refusal(ledger(), slug, feature) if new else None
+    return [] if umbrella is None else [f'{P7}: {umbrella}']
 
 
-def _misnamed(root: Path, local: str, target: str) -> list[str]:
+def _misnamed(root: Path, local: str, target: str, sha: str) -> list[str]:
     """P2 for a branch no session declares: a local branch lands only as itself, a detached tip only on a machine's."""
     named = _local(root, local)
     if named == f'{_HEADS}{target}':
@@ -302,12 +307,21 @@ def _misnamed(root: Path, local: str, target: str) -> list[str]:
         return [f'{P2}: the local branch {branch} is published only as {branch}, not {target}; {exit_text}']
     if target in MACHINE_BRANCHES:
         return []
-    return [
-        (
-            f'{P2}: {target} is published only from a local branch, not {named}; check out the branch whose work it is '
-            f'and push it as itself: `git switch -c {target}` then `push -u origin {target}`'
+    return [f'{P2}: {target} is published only from a local branch, not {named}; {_publish_door(root, target, sha)}']
+
+
+def _publish_door(root: Path, target: str, sha: str) -> str:
+    """The door for a tip pushed bare onto *target*: point the local branch at it, or push from its worktree."""
+    tree = holder(root, target)
+    if tree is not None:
+        return (
+            f'{target} is checked out in the worktree {tree.as_posix()}; move it there to {sha[:12]} and push from '
+            f'there: `git -C {tree.as_posix()} push origin {target}`'
         )
-    ]
+    return (
+        f'point the local branch at the tip and push it as itself: `git branch -f {target} {sha}` '
+        f'then `git push origin {target}`'
+    )
 
 
 def _deletion_rev(root: Path) -> str:
@@ -369,12 +383,12 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
             policy = None
         if not _zero(fields[1]):
             found += _undeclared(root, declared, fields[2][len(_HEADS) :])
-            found += _off_task(declared, fields[2][len(_HEADS) :], env)
+            found += _off_task(declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
         if fields[2] in {f'{_HEADS}{name}' for name in declared.sessions | {declared.trunk}}:
             if (judged := _trusted(root, policy, fields[3])) is not None:
                 found += _judge_ref(root, judged, fields)
         elif not _zero(fields[1]):
-            found += _misnamed(root, fields[0], fields[2][len(_HEADS) :])
+            found += _misnamed(root, fields[0], fields[2][len(_HEADS) :], fields[1])
     return found
 
 

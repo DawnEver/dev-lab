@@ -63,7 +63,7 @@ def test_tidy_deletes_machine_duplicates_closes_the_rest_and_leaves_humans_alone
         'red': 'open',
         'green': 'closed',
         'old': 'closed',
-        'young': 'open',
+        'young': 'closed',  # every request issue is drained (D525), whatever its age
         'other': 'open',
         'idle': 'closed',
         'touched': 'open',
@@ -100,6 +100,7 @@ def test_a_dry_run_writes_nothing() -> None:
         'would close',
         'would close',
         'would close',
+        'would close',
     ]
     assert set(_states(forge, named).values()) == {'open', 'closed'}
     assert len(forge.issues_by_number) == len(named)
@@ -124,9 +125,12 @@ def test_a_failed_listing_removes_nothing() -> None:
 
 def test_planted_control_a_rule_that_is_off_removes_nothing_of_its_kind() -> None:
     forge, named = _flooded()
-    tidy(forge, Hygiene(green_areas=False, request_max_age=10_000 * 86400.0, work_max_idle=10_000 * 86400.0))
+    tidy(
+        forge,
+        Hygiene(green_areas=False, request_max_age=10_000 * 86400.0, work_max_idle=10_000 * 86400.0),
+    )
     assert _states(forge, named)['green'] == 'open'
-    assert _states(forge, named)['old'] == 'open'
+    assert _states(forge, named)['old'] == 'closed', 'the D525 drain has no off switch: no host reads a request issue'
     assert _states(forge, named)['idle'] == 'open'
     assert _states(forge, named)['dup'] == GONE
 
@@ -144,3 +148,14 @@ def test_the_declaration_is_read_from_pyproject_and_an_unknown_key_refused(tmp_p
     manifest.write_text('[tool.dev_lab.forge.issue_hygiene]\ndelete = true\n', encoding='utf-8')
     with pytest.raises(ValueError, match='unknown key'):
         load_hygiene(tmp_path)
+
+
+def test_a_home_too_long_to_list_skips_only_its_scan_and_its_summary_and_says_so() -> None:
+    """A consumer's hosts home held past 5000 comments: the bounded listing refused, and every rule with it."""
+    forge, named = _flooded()
+    home = forge.comments[named['home']]
+    home += [{'id': 100 + n, 'body': 'card', 'html_url': 'c', 'user': {'login': 'a'}} for n in range(50 * 100)]
+    lines = tidy(forge, ALL)
+    assert _states(forge, named)['idle'] == 'closed', 'every other rule still ran'
+    assert any(line.startswith(f'retired markers on #{named["home"]} not scanned: ') for line in lines)
+    assert lines[-1].startswith(f'summary not said on #{named["home"]}: ')

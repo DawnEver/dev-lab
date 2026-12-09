@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import forgecli
+from dev_lab.dev import forgecli, forgeserve
 from dev_lab.dev.servelock import default_lock, forge_home, held, note_stopped, was_stopped
 
 _HOLD = (
@@ -73,7 +73,7 @@ def test_a_stop_note_is_read_once(tmp_path: Path) -> None:
 
 def test_a_second_serve_on_a_held_lock_exits_zero_doing_nothing(monkeypatch, tmp_path: Path, capsys) -> None:
     called: list[list[str]] = []
-    monkeypatch.setattr(forgecli.forgeserve, 'main', lambda argv: called.append(argv) or 0)
+    monkeypatch.setattr(forgeserve, 'main', lambda argv: called.append(argv) or 0)
     lock = tmp_path / 'serve.lock'
     with held(lock) as mine:
         assert mine

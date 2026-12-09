@@ -299,3 +299,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None, client: 
         return 2
     emit(f'[headgate] {said}')
     return 0
+
+
+# ORIGINAL: lock freshness and branch set as forge statuses on a PR head (2026-10-24).
+__provenance__ = ('original',)

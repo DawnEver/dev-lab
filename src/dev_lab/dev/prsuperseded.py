@@ -34,6 +34,7 @@ from dev_lab.dev.native_session import current
 from dev_lab.dev.prlanded import landing
 
 if TYPE_CHECKING:
+    from dev_lab.dev._forge_records import PullRequest
     from dev_lab.dev.forgework import Client
 
 __all__ = ['EVENT', 'close_superseded', 'main']
@@ -87,8 +88,7 @@ def close_superseded(
         if not sha:
             refused.append(f'{by}: refused -- not a PR number and no commit resolves it')
     pulls = [client.pr_view(n) for n in dict.fromkeys(numbers)]  # once each, in the order given
-    refused += [f'#{pr.number}: refused -- it is {pr.state}' for pr in pulls if pr.state != 'open']
-    refused += [f'#{number}: refused -- a PR does not supersede itself' for pr in pulls if pr.number == number]
+    refused += _target_refusals(root, pulls, number, replacement.head_sha if number is not None else '')
     if refused:
         for why in refused:
             say(why)
@@ -105,6 +105,23 @@ def close_superseded(
         record = {'event': EVENT, 'pr': pr.number, 'by': carrier, 'head': pr.head, 'session': session or None}
         say(json.dumps(record))
     return 0
+
+
+def _target_refusals(root: Path, pulls: Sequence[PullRequest], number: int | None, tip: str) -> list[str]:
+    """Why each named PR is refused: not open, the carrier itself, or a stack base of the carrier at *tip*."""
+    refused = [f'#{pr.number}: refused -- it is {pr.state}' for pr in pulls if pr.state != 'open']
+    refused += [f'#{number}: refused -- a PR does not supersede itself' for pr in pulls if pr.number == number]
+    return refused + [
+        f'#{pr.number}: refused -- #{number} is stacked on #{pr.number} (its head contains this one): a stack base '
+        'lands before its tip and closes as landed then (`forge pr close-landed`); it is not superseded'
+        for pr in pulls
+        if number is not None and pr.number != number and _contains(root, tip, pr.head_sha)
+    ]
+
+
+def _contains(root: Path, tip: str, base: str) -> bool:
+    """*base* is an ancestor of *tip*: the PR at *tip* is built on the one at *base* (a stack, not a copy)."""
+    return bool(tip and base) and git_out(root, 'merge-base', '--is-ancestor', base, tip) is not None
 
 
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
@@ -138,3 +155,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
         emit(f'[forge] pr close-superseded: {failed}', err=True)
         return 2
+
+
+__provenance__ = ('original',)
