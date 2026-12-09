@@ -81,7 +81,7 @@ def test_a_failed_lease_is_named_with_its_cause_and_the_rest_of_its_chunk_still_
         return real | {'pr/a/moved': real['integrate/main']}  # the remote moved since this answer
 
     said: list[str] = []
-    code = delete_landed(work, client=StateForge(), session='s', say=said.append, remote_tips=lying)
+    code = delete_landed(work, client=StateForge(), session='s', say=said.append, remote_heads=lying)
     assert code == 1, said
     assert 'pr/a/moved' in _heads(bare), 'a lease that failed deletes nothing'
     assert not {'pr/a/one', 'pr/a/two', 'pr/a/three'} & _heads(bare), 'the rest of its atomic chunk is retried'
