@@ -86,7 +86,6 @@ GITIGNORE_FAMILY_LINES: Final[dict[str, str]] = {
     '/build/': 'the build backend`s staging directory, at the root of every repo that builds a wheel.',
     '/dist/': 'the built wheels and sdists, at the root of every repo that builds one.',
     '/src/*.egg-info/': 'the metadata every setuptools editable install (dep --bootstrap) writes beside the package.',
-    '/src/**/*.pdb': 'the MSVC debug symbols maturin develop writes beside a native module on Windows (consumer O53).',
     '/src/**/__version__.py': 'the version file hatch-vcs / setuptools-scm write into the package at build time.',
     '/output/': 'the dated artifact tree (dev_lab.dev.datedlog) and every redirected tool cache.',
     '/temp/': 'the root temporary directory a run may create; a source package named `temp` is not it.',
