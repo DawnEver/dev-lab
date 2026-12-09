@@ -19,7 +19,7 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.ops import hostverbs, install
 from dev_lab.ops.clones import read_only_helper
 from dev_lab.ops.config import OpsConfig
-from dev_lab.ops.relock import Outcome, credential_overlay, run
+from dev_lab.ops.relock import Outcome, credential_overlay, credentials_for, run
 
 
 def _host(tmp_path: Path, repos: list[str]) -> OpsConfig:
@@ -197,3 +197,43 @@ def test_the_promote_credential_is_read_and_never_written(tmp_path: Path) -> Non
         assert (done.returncode, done.stderr) == (0, '')
     assert store.read_bytes() == before
     assert sorted(path.name for path in store.parent.iterdir()) == ['git-credentials'], 'no lock file, no write'
+
+
+def test_a_github_repo_relocks_as_the_hosts_github_app(tmp_path: Path) -> None:
+    """ONE RELOCK PRODUCER (user ruling 2026-12-09): a GitHub repo relocks on the ops host as its App, never Actions."""
+    host = _host(tmp_path, [])
+    minted: list[tuple[str, int, Path]] = []
+
+    def mint(url: str, app_id: int, key_file: Path) -> str:
+        minted.append((url, app_id, key_file))
+        return 'installation-token'
+
+    held = tmp_path / 'held'
+    held.mkdir()
+    store = credentials_for(host, 'https://github.com/owner/alpha.git', held, mint=mint)
+    assert minted == [('https://github.com/owner/alpha.git', 4242, tmp_path / 'app-github.com.pem')]
+    assert Path(store).parent == held, 'the minted token lives only in the pass'
+    user, token, host_name = 'x-access-token', 'installation-token', 'github.com'  # composed: no credential-shaped URL
+    assert Path(store).read_text(encoding='utf-8') == f'https://{user}:{token}@{host_name}\n'
+
+
+def test_a_forge_with_no_app_relocks_with_the_promote_credential(tmp_path: Path) -> None:
+
+    host = _host(tmp_path, [])
+    assert host.promote is not None
+
+    def unminted(*_args: object) -> str:
+        msg = 'a token forge mints nothing'
+        raise AssertionError(msg)
+
+    for url in ('https://gitea.example/owner/alpha.git', (tmp_path / 'o' / 'r.git').as_uri()):
+        assert credentials_for(host, url, tmp_path, mint=unminted) == host.promote.credentials
+
+
+def test_every_git_reads_the_repos_own_forge_first_then_the_promote_credential(tmp_path: Path) -> None:
+    """A GitHub repo's lock may float a Gitea sibling: both stores answer, each for its own host."""
+    env = {'PATH': os.environ['PATH'], **credential_overlay('/srv/app', '/srv/creds')}
+    argv = [shutil.which('git') or 'git', 'config', '--get-all', 'credential.helper']
+    said = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
+    assert said.stdout.splitlines()[-2:] == [read_only_helper('/srv/app'), read_only_helper('/srv/creds')]
+    assert credential_overlay('/srv/creds', '/srv/creds') == credential_overlay('/srv/creds'), 'one store once'

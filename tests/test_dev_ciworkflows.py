@@ -56,7 +56,7 @@ _NO_MEASURE = "inputs.measurement_paths == '' && inputs.measurement_sha == ''"
 #: A judge repo's identity; its review is bound to a host by the kinds the test carries (CI_REPO).
 _JUDGE_REVIEW = '[tool.dev_lab.review]\njudge_login = "judge"\n'
 
-_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review-again.yml'}
+_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review-again.yml'}
 _GITEA_BASE = {'review.yml', 'merge.yml', 'gates.yml'}
 
 
@@ -1097,7 +1097,7 @@ def test_every_workflow_that_installs_from_the_family_source_declares_it_once(tm
     )
     rendered = workflows(tmp_path)
     readers = {name for name, workflow in rendered.items() if '${FAMILY_SOURCE}' in render(workflow)}
-    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review.yml', 'review-again.yml'}
+    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review.yml', 'review-again.yml'}
     for name in readers:
         assert rendered[name]['env'].get('FAMILY_SOURCE'), f'{name} reads FAMILY_SOURCE but declares none'
         assert 'FAMILY_SOURCE:-' not in render(rendered[name]), f'{name}: a second source'

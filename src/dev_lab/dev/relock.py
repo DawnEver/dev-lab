@@ -5,11 +5,10 @@ dev-lab's uv pin, which is written by the uv it raises to (a host without that u
 
 FRESHNESS IS ONE PARTY'S JOB (2026-10-21). Every commit is judged on its PIN alone, on the forge
 (:mod:`dev_lab.dev.famtests.lockpin`), and :func:`main` runs where the family binds the ``relock`` role
-(:mod:`dev_lab.dev.roles`): for a GitHub repo in GitHub Actions by default (user rulings D129, D131) -- the rendered
-``relock.yml`` (:mod:`dev_lab.dev.ciworkflows`), hourly and on ``workflow_dispatch`` -- and for a Gitea repo, which
-carries no workflow for it, on its bound ops host's hourly ``[ops.relock]`` duty (user ruling D139,
-:mod:`dev_lab.ops.relock`); no serve tick, HPC account or workstation relocks itself -- a lock past ``lock/lag``
-makes the tick TRIGGER this executor (user ruling D79, :mod:`dev_lab.dev.relocktrigger`). Either is small, so it is
+(:mod:`dev_lab.dev.roles`): for every repo, GitHub and Gitea alike, its bound ops host's hourly ``[ops.relock]``
+duty (user rulings D139, 2026-12-09: the ONE relock producer, :mod:`dev_lab.ops.relock`; GitHub's ``relock.yml``
+is retired after Actions skipped its schedule for weeks); no serve tick, HPC account or workstation relocks itself,
+and a lock past ``lock/lag`` is alerted by the break-glass tick (:mod:`dev_lab.ops.relockwatch`). It is small, so it is
 LOCK-ONLY: the door resolves ``uv.lock`` (and ``Cargo.lock``, ``rust-toolchain.toml``, the uv pin with it) with
 ``--lock-only`` from the job's own kit and builds no environment of the repo; a render due in the tree runs under
 a dev-lab-only kit of the NEW pin (:func:`render_kit`), never the repo's environment. A relock that did not happen
@@ -45,8 +44,8 @@ A step that cannot finish RAISES :class:`RelockFailed` naming why (no integratio
 not run, the door failed or moved nothing, the push lost its lease); :func:`main` alarms it and the next run
 tries afresh.
 
-``python -m dev_lab.dev.relock [--root R] [--github-output FILE]``: carry R's relock (the one verb of the CI job and
-the ops duty); exit 1 on a :class:`RelockFailed` or a ``relock`` drift finding, each named with its door.
+``python -m dev_lab.dev.relock [--root R]``: carry R's relock (the one verb of the ops duty); exit 1 on a
+:class:`RelockFailed` or a ``relock`` drift finding, each named with its door.
 """
 
 from __future__ import annotations
@@ -574,15 +573,6 @@ def carry(
     return f'relocked {policy.integration} at {tip[:SHORT]} onto {BRANCH} ({scope}, {len(lines)} move(s)): {opened.url}'
 
 
-def _said_pr(said: str) -> str:
-    """The rolling pull request's number a :func:`carry` line names when it pushed one, else ``''``."""
-    if said.startswith('rebuilt #'):
-        return said.removeprefix('rebuilt #').split(' ', 1)[0]
-    if said.startswith('relocked '):
-        return said.rstrip('/').rpartition('/')[2]
-    return ''
-
-
 def failure_line(subject: str, failed: BaseException) -> str:
     """The ``relock failed`` annotation of *failed*: ONE line, its own lines joined by `` | ``.
 
@@ -593,11 +583,7 @@ def failure_line(subject: str, failed: BaseException) -> str:
 
 
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
-    """Carry the relock of ``--root`` (the CI job's and the ops duty's verb); then raise a silent relock as drift.
-
-    ``--github-output FILE`` appends ``pr=<n>`` when a relock commit was pushed, so the job can start the pull
-    request's run (a push the job token makes starts no workflow).
-    """
+    """Carry the relock of ``--root`` (the ops duty's verb, :mod:`dev_lab.ops.relock`); then raise a silent relock."""
     from lab_commons.log import emit  # noqa: PLC0415 -- the CLI's own; the module stays importable without it
 
     from dev_lab.dev.drift import alarm_of, relock_finding  # noqa: PLC0415 -- drift reads this module's TITLE
@@ -608,7 +594,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.relock', description=main.__doc__)
     parser.add_argument('--root', type=Path, default=cwd or Path.cwd())
-    parser.add_argument('--github-output', type=Path)
     args = parser.parse_args(argv)
     root: Path = args.root
     repo = _git(root, 'remote', 'get-url', 'origin')[1]
@@ -622,9 +607,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
             now=time.time(),
         )  # fmt: skip
         emit(f'[relock] {said}')
-        if args.github_output is not None and (number := _said_pr(said)):
-            with args.github_output.open('a', encoding='utf-8') as out:
-                out.write(f'pr={number}\n')
     except (OSError, ValueError) as failed:  # RelockFailed, a forge call, a refused cadence
         subject = f'the {policy.integration} lock could not be relocked'
         sound(Alarm(DRIFT, repo, subject, f'{failed}\nthe next scheduled run tries afresh', about='relock'), root=root)
