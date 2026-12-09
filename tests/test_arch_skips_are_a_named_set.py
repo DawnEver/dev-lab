@@ -5,8 +5,8 @@ and work that was never reachable produce the identical green dot. In a package 
 on, that is worse than elsewhere: a capability skipped on this box is a capability a consumer
 believes it has.
 
-THE PIN IS A NAMED SET AND IT IS CURRENTLY EMPTY, which is a claim rather than an absence: the floor
-below proves the scan reached this repo's test modules, so "no skips" is measured and not merely
+THE PIN IS A NAMED SET, each entry with its reason, which is a claim rather than an absence: the floor
+below proves the scan reached this repo's test modules, so the set is measured and not merely
 unobserved. An `xfail` is NOT scanned for -- it is the sanctioned disposition, and pinning it would
 make the honest choice the expensive one.
 """
@@ -20,8 +20,11 @@ from _arch_corpus import TEST_FLOOR, assert_floor, parse, rel, suite_modules
 
 from dev_lab.dev.failprint import subject_lines, subjects_of
 
-#: Test modules permitted to skip, each with the reason. EMPTY, measured 2026-09-15.
-ALLOWED_SKIPS: dict[str, str] = {}
+#: Test modules permitted to skip, each with the reason. Measured 2026-12-09.
+ALLOWED_SKIPS: dict[str, str] = {
+    'tests/test_dev_hpcaccount_look.py': 'the reads are POSIX shell scripts run under a local bash; a box without '
+    'bash cannot execute them, and their text is still pinned by the bash-free tests in the same module',
+}
 
 
 def skip_sites(paths: tuple[Path, ...]) -> tuple[str, ...]:
