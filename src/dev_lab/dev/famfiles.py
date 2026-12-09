@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import re
+import subprocess
 import sys
 import tomllib
 from collections.abc import Callable
@@ -70,6 +71,7 @@ __all__ = [
     'is_member',
     'main',
     'managed_sections',
+    'migrate_receipt',
     'plan',
     'render_agent_files',
     'render_all',
@@ -88,6 +90,8 @@ def due_renderers(root: Path) -> tuple[Renderer, ...]:
     return tuple(renderer for renderer, why in plan(root) if why is None)
 
 
+#: How many trailing lines a failing renderer's refusal quotes: a traceback's last lines name its cause.
+_SAID_LINES: Final = 6
 #: Each renderer by name: what a :attr:`Renderer.needs` names.
 _NAMED: Final = {renderer.name: renderer for renderer in RENDERERS}
 
@@ -179,30 +183,69 @@ def render_argv(renderer: Renderer, root: Path, python: str) -> list[str]:
 
 
 def render_repo(
-    root: Path, python: str, run: Callable[[list[str], Path], int], kit: Kit | None = None
+    root: Path, python: str, run: Callable[[list[str], Path], tuple[int, str]], kit: Kit | None = None
 ) -> tuple[str, ...]:
-    """THE ONE DOOR: run every renderer due in *root* under *python* (``run(argv, root)``).
+    """THE ONE DOOR: run every renderer due in *root* under *python* (``run(argv, root)`` -> its exit and stderr).
 
     Answers one line per renderer of :data:`RENDERERS`, ``"<name>: rendered"`` or ``"<name>: skipped -- <why>"``.
-    RAISES :class:`ValueError` naming the renderer when a declared input is missing or it exits non-zero, before
-    any later renderer runs. A TRACKED file moves only under the checkout's own kit in a linked worktree
+    RAISES :class:`ValueError` naming the renderer when a declared input is missing or it exits non-zero -- with the
+    last :data:`_SAID_LINES` lines it said, one line -- before any later renderer runs. A TRACKED file moves only
+    under the checkout's own kit in a linked worktree
     (:mod:`dev_lab.dev.trackedrender`): *kit* is the one rendering, default the one *python* runs; otherwise every
     moved tracked file is put back and :class:`~dev_lab.dev.trackedrender.RenderRefused` names files, kit and door.
     """
+    migrate_receipt(root, python, run)
     steps = [(r, why, None if why else render_argv(r, root, python)) for r, why in plan(root)]
 
     def render() -> tuple[str, ...]:
         for renderer, _why, argv in steps:
-            if argv is not None and (exited := run(argv, root)) != 0:
+            if argv is None:
+                continue
+            exited, said = run(argv, root)
+            if exited != 0:
+                tail = ' | '.join([line.strip() for line in said.splitlines() if line.strip()][-_SAID_LINES:])
                 msg = f'the renderer {renderer.name} exited {exited} in {root}: {" ".join(argv[1:])}'
-                raise ValueError(msg)
+                raise ValueError(f'{msg} -- it said: {tail}' if tail else msg)
         return tuple(f'{r.name}: skipped -- {why}' if why else f'{r.name}: rendered' for r, why, _argv in steps)
 
     return guard_render(root, render, lambda: kit or interpreter_kit(python), RENDER_COMMAND)
 
 
-def _run(argv: list[str], root: Path) -> int:
-    return _door.run(argv, cwd=root, check=False).returncode
+def migrate_receipt(root: Path, python: str, run: Callable[[list[str], Path], tuple[int, str]]) -> bool:
+    """FORMATS-MIGRATE-ONCE for the freeze receipt: a legacy one is converted under the NEW pin; whether it was.
+
+    #1775 retired the bare whole-file credential for ``{"receipts": [...]}``. Every relock and lock upgrade
+    re-renders through :func:`render_repo` under the interpreter holding the new pin, so the conversion rides the
+    same commit as the bump: ``frozen receipt`` takes the credential as a whole-file approval of the freeze file it
+    signed and verifies it before writing -- no new user code. RAISES :class:`ValueError` naming the door when it
+    cannot (no new interpreter, or the credential no longer approves the freeze file as it stands).
+    """
+    from dev_lab.dev._frozen_receipts import is_legacy  # noqa: PLC0415
+    from dev_lab.dev.frozen import RECEIPT_FILE  # noqa: PLC0415
+
+    placed = root / RECEIPT_FILE
+    if not (placed.is_file() and is_legacy(placed.read_bytes())):
+        return False
+    argv = [python, '-m', 'dev_lab.dev.frozen', 'receipt', RECEIPT_FILE]
+    if not python:
+        msg = (
+            f'{root / RECEIPT_FILE} is the retired receipt format and no new-pin interpreter is at hand: convert it '
+            f'under the new pin, `python -m dev_lab.dev.frozen receipt {RECEIPT_FILE}`'
+        )
+        raise ValueError(msg)
+    exited, said = run(argv, root)
+    if exited != 0 or is_legacy(placed.read_bytes()):
+        msg = f'the receipt conversion exited {exited} in {root}: {" ".join(argv[1:])}'
+        raise ValueError(f'{msg} -- it said: {said.strip()}' if said.strip() else msg)
+    emit(f'[famfiles] converted {RECEIPT_FILE} to the receipt list (FORMATS-MIGRATE-ONCE); commit it with the lock')
+    return True
+
+
+def _run(argv: list[str], root: Path) -> tuple[int, str]:
+    """*argv* in *root*; its stdout stays live, its stderr is echoed and returned for the refusal to carry."""
+    done = _door.run(argv, cwd=root, check=False, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace')
+    sys.stderr.write(done.stderr or '')
+    return done.returncode, done.stderr or ''
 
 
 def delta_base(artifact: str) -> Base:

@@ -156,3 +156,7 @@ def app_client(
         built.forge, token, transport=transport, stamp=built.stamp, journal=built.journal, cache_dir=built.cache_dir,
         app=app,
     )  # fmt: skip
+
+
+# a GitHub App as a forge identity (the judge's), new here
+__provenance__ = ('original',)

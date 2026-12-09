@@ -5,7 +5,7 @@ reader who writes ``32768`` meaning megabytes is never told. The family writes `
 every reader turns the value into a number through :func:`lab_commons.quantity.parse`, the one boundary where a
 unit is read; an old key is refused by name with its new line (:func:`lab_commons.quantity.refuse_renamed`).
 
-WHY A SECOND TOKEN TABLE BESIDE :mod:`dev_lab.dev._unit_tokens`. That table governs NAMES in code and deliberately
+WHY A SECOND TOKEN TABLE BESIDE :mod:`dev_lab.dev.unit_tokens`. That table governs NAMES in code and deliberately
 leaves out the size and duration tokens (``_s`` is a plural, ``_d`` a derivative, ``_mb`` a megabyte or nothing),
 because over a Python tree they collide too often to refuse. A config key is a smaller, human-typed vocabulary in
 which those very tokens are the defect -- ``tick_minutes``, ``max_idle_hours``, ``wall_s`` -- so this rule carries

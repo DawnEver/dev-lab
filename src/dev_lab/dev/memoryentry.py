@@ -11,15 +11,17 @@ approved move into the root (:func:`move_approved`). An added entry must carry :
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
-    from datetime import date
 
 __all__ = [
     'AMENDMENT_NOTE',
+    'DATED_MEMORY',
     'FRONTMATTER',
+    'MEMORY_CUTOFF',
     'MEMORY_DIR',
     'REDACTION_NOTE',
     'REDACTION_ROLES',
@@ -33,10 +35,12 @@ __all__ = [
     'is_attachment',
     'is_memory',
     'lf',
+    'memory_history',
     'merged_entry_problems',
     'missing_keys',
     'move_approved',
     'only_amended',
+    'only_dated',
     'only_redacted',
     'only_renamed_redacting',
     'only_volatile_stripped',
@@ -103,6 +107,51 @@ def only_volatile_stripped(old: str, new: str) -> bool:
         return False
     head = '\n'.join(line for line in match.group(1).splitlines() if not _VOLATILE.match(line))
     return f'---\n{head}\n---\n' + old[match.end() :] == new
+
+
+#: A dated memory path, ``.claude/memory/<yyyy>/<mm>/<dd>/...`` at any depth, the date captured: the ONE statement
+#: of what dated memory is. An entry is an immutable record of what happened (MEMORY-SHAPE; integrator ruling
+#: 2026-11-02). :mod:`dev_lab.dev.ephemeralrefs`, :mod:`dev_lab.dev.spelling` and :mod:`dev_lab.dev.cjk` derive from it.
+DATED_MEMORY: Final = re.compile(r'(?:^|/)\.claude/memory/(\d{4})/(\d{2})/(\d{2})/')
+
+#: The cutoff (US-SPELLING-IS-CHECKED, user ruling 2026-11-24; extended to NO-CJK-IN-TRACKED-SOURCE by the user
+#: ruling 2026-12-06, option A): dated memory before it is history, exempt from the typos check and the CJK guard.
+#: New entries stay English only (D26), a user's words translated and marked ``(user, translated)``.
+MEMORY_CUTOFF: Final = date(2026, 11, 24)
+
+
+def memory_history(path: str) -> bool:
+    """Whether *path* (repo-relative, ``/``-separated) is dated memory before :data:`MEMORY_CUTOFF`."""
+    day = DATED_MEMORY.search(path)
+    return day is not None and date(int(day[1]), int(day[2]), int(day[3])) < MEMORY_CUTOFF
+
+
+#: A dated entry's path: ``.md`` directly in its ``<yyyy>/<mm>/<dd>/`` directory, the date captured.
+_DATED_ENTRY: Final = re.compile(r'(?:^|/)\.claude/memory/(\d{4})/(\d{2})/(\d{2})/[^/]+\.md$')
+
+
+def only_dated(path: str, old: str, new: str) -> bool:
+    """DATE-COMPLETION (user ruling 2026-11-26): *new* is *old* with only the missing ``created:`` its directory states.
+
+    The added line is ``created: <yyyy-mm-dd>`` with the entry's own directory date, so it repeats what the path
+    already said and needs no approved note. Either *old* has frontmatter without ``created:`` and *new*'s holds
+    exactly that one line more, the body unchanged; or *old* has none and *new* is a frontmatter of that one line
+    (and at most one blank line after it) put before *old*'s text. Any other date, key or line is an edit.
+    """
+    day = _DATED_ENTRY.search(path)
+    if day is None:
+        return False
+    line = f'created: {day[1]}-{day[2]}-{day[3]}'
+    old, new = lf(old), lf(new)
+    head = FRONTMATTER.match(old)
+    if head is None:
+        return new in (f'---\n{line}\n---\n\n{old}', f'---\n{line}\n---\n{old}')
+    kept = head.group(1).splitlines()
+    added = FRONTMATTER.match(new)
+    if added is None or any(key.startswith('created:') for key in kept) or new[added.end() :] != old[head.end() :]:
+        return False
+    lines = added.group(1).splitlines()
+    return lines.count(line) == 1 and [key for key in lines if key != line] == kept
 
 
 def frontmatter(name: str, description: str, created: date) -> str:

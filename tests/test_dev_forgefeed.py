@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from _forge_state import FORGE, StateForge
 from _task_ledger import on_branch, open_task, plant_ledger
+from lab_commons.liveness import creation_stamp
 
 from dev_lab.dev import (
     _forgefeed_hear,
@@ -111,8 +112,16 @@ def test_run_polls_until_it_yields_its_venv() -> None:
     _open(forge)
     status_post(forge, SHA, context='tests/base', state='failure', description='boom')
     polls = iter(['', '', 'venv update pending'])
-    code = forgefeed.run(clients=lambda _f: forge, every_s=0, sleep=lambda _s: None, yielding=lambda: next(polls))
+    swept: list[int] = []
+    code = forgefeed.run(
+        clients=lambda _f: forge,
+        every_s=0,
+        sleep=lambda _s: None,
+        yielding=lambda: next(polls),
+        sweep=lambda: swept.append(1) or ['reap: stopped 7 hook-dispatch and its tree (1 gone)'],
+    )
     assert code == forgefeed.YIELDED
+    assert swept == [1, 1], 'the orphan reap runs on every tick: leaks never wait for a session start'
     assert len(_forgefeed_inbox.take_unread('s1')) == 1
     assert not forgefeed.running(), 'the lock is released on exit'
 
@@ -380,7 +389,7 @@ def test_start_reports_a_hearer_that_dies_in_its_first_tick(
         return True
 
     monkeypatch.setattr(forgefeed, 'ensure', spawn_and_die)
-    monkeypatch.setattr(forgefeed, 'START_WAIT_S', 0.5)
+    monkeypatch.setattr(forgefeed, 'HEARTBEAT_S', 0.5)
     assert forgefeed.main(['start']) == 1
     said = capsys.readouterr()
     assert 'started' not in said.out
@@ -416,3 +425,245 @@ def test_help_on_each_subverb_prints_the_usage_and_exits_0(
 def test_a_malformed_subscription_names_the_invocation(capsys: pytest.CaptureFixture[str]) -> None:
     assert forgefeed.main(['subscribe', 'nonsense']) == 2
     assert 'subscribe [--session <id>] task:<slug>' in capsys.readouterr().err
+
+
+def test_await_subscribes_a_session_deaf_to_its_task_and_then_delivers_its_events(
+    tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #705: a seat subscribed only to PR threads awaited deaf to its task; await now subscribes it, in one line."""
+    open_task(plant_ledger(), 'gamma')
+    monkeypatch.chdir(on_branch(Path(tmp_path) / 'work', 'pr/gamma/x'))
+    sessionfeed.subscribe('s5', threads=('f/o/r#1',))
+    sessionfeed.subscribe('s6', tasks=('alpha',))
+    assert forgefeed.main(['await', '--session', 's5', '--timeout', '1 s']) == 0
+    assert 'subscribed it to task:gamma' in capsys.readouterr().out
+    assert sessionfeed.subscriptions('s5').tasks == {'gamma'}
+    _hear(RepoForge([_row(9, '2026-11-18T10:00:00Z', ('task:gamma',))]))
+    assert forgefeed.main(['await', '--session', 's5', '--timeout', '1 s']) == 0
+    said = capsys.readouterr().out
+    assert '#9' in said
+    assert 'subscribed it' not in said, 'heard once: no second line'
+    assert forgefeed.main(['await', '--session', 's6', '--timeout', '1 s']) == 0
+    assert 'subscribed it' not in capsys.readouterr().out
+    assert sessionfeed.subscriptions('s6').tasks == {'alpha'}, 'PLANTED CONTROL: a session hearing a task is unchanged'
+
+
+def test_await_names_the_subscribe_door_when_no_task_resolves(
+    tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plant_ledger()
+    monkeypatch.chdir(on_branch(Path(tmp_path) / 'work', 'pr/flat'))
+    assert forgefeed.main(['await', '--session', 's7', '--timeout', '1 s']) == 0
+    assert 'forgefeed subscribe --session s7 task:<slug>' in capsys.readouterr().out
+    assert not sessionfeed.subscriptions('s7').tasks
+
+
+# --- WS5 2026-12-04: the hearer said "running" for 3.6 h while no tick ended (unbounded ticks under a rate limit) -----
+
+
+def test_a_tick_past_its_budget_beats_and_resumes_the_next_tick_where_it_stopped() -> None:
+    """One tick reads at most its budget; the sessions it did not reach are read first by the next tick."""
+    forge = StateForge()
+    first, second = _open(forge, 's1'), _open(forge, 's2', 'pr/y')
+    status_post(forge, SHA, context='tests/base', state='failure', description='boom')
+    ticks = iter(range(1000))
+    forgefeed.poll_once(clients=lambda _f: forge, now=100.0, budget_s=0.5, clock=lambda: float(next(ticks)))
+    beat = json.loads(forgefeedstatus.beat_path().read_text(encoding='utf-8'))
+    assert beat['at'] == 100.0, 'a tick past its budget still beats'
+    assert beat['resume'] == 's2'
+    assert any('budget' in fault and 's2' in fault for fault in beat['faults']), 'the deferral is said, with whom'
+    assert any(line.startswith(first) for line in _forgefeed_inbox.take_unread('s1'))
+    assert _forgefeed_inbox.take_unread('s2') == [], 'PLANTED CONTROL: the budget stopped before s2'
+    forgefeed.poll_once(clients=lambda _f: forge, now=200.0, budget_s=0.5, clock=lambda: float(next(ticks)))
+    assert any(line.startswith(second) for line in _forgefeed_inbox.take_unread('s2')), 'the next tick starts at s2'
+    forgefeed.poll_once(clients=lambda _f: forge, now=300.0)
+    beat = json.loads(forgefeedstatus.beat_path().read_text(encoding='utf-8'))
+    assert 'resume' not in beat, 'a whole tick resumes none'
+
+
+def test_the_budget_stops_inside_a_session_before_its_next_row() -> None:
+    forge = StateForge()
+    _open(forge, 's1')
+    _open(forge, 's1', 'pr/y')
+    read: list[str] = []
+    real = sessionpoll.pull_of
+
+    def pull_of(session: str, row: sessionprs.Row, client: Client) -> tuple[sessionprs.Row, PullRequest | None]:
+        read.append(row.branch)
+        return real(session, row, client)
+
+    ticks = iter(range(1000))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sessionpoll, 'pull_of', pull_of)
+        forgefeed.poll_once(clients=lambda _f: forge, now=100.0, budget_s=0.5, clock=lambda: float(next(ticks)))
+    assert len(read) == 1, 'one row read, then the budget was spent'
+
+
+def test_run_holds_the_lock_with_its_start_and_its_watchdog() -> None:
+    seen: list[dict] = []
+
+    def yielding() -> str:
+        seen.append(json.loads(forgefeedstatus.lock_path().read_text(encoding='utf-8')))
+        return 'stop'
+
+    forgefeed.run(clients=lambda _f: StateForge(), every_s=7, sleep=lambda _s: None, yielding=yielding)
+    assert seen[0]['stall_s'] == forgefeed.STALL_INTERVALS * 7
+    assert isinstance(seen[0]['at'], float)
+
+
+def _plant_lock(at: float) -> None:
+    forgefeedstatus.lock_path().parent.mkdir(parents=True, exist_ok=True)
+    held = {'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'at': at}
+    forgefeedstatus.lock_path().write_text(json.dumps(held), encoding='utf-8')
+
+
+def test_start_says_started_at_the_hearers_first_heartbeat_not_its_first_tick(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def spawn_and_lock() -> bool:
+        _plant_lock(4e9)
+        return True
+
+    monkeypatch.setattr(forgefeed, 'ensure', spawn_and_lock)
+    monkeypatch.setattr(forgefeed, 'HEARTBEAT_S', 0.5)
+    assert forgefeed.main(['start']) == 0
+    assert 'forgefeed: started' in capsys.readouterr().out
+
+
+def test_start_with_no_heartbeat_fails_loud_with_the_hearers_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def spawn_and_vanish() -> bool:
+        forgefeed.stderr_path().parent.mkdir(parents=True, exist_ok=True)
+        said = 'Traceback' + chr(10) + 'OSError: the box is gone' + chr(10)
+        forgefeed.stderr_path().write_text(said, encoding='utf-8')
+        return True
+
+    monkeypatch.setattr(forgefeed, 'ensure', spawn_and_vanish)
+    monkeypatch.setattr(forgefeed, 'HEARTBEAT_S', 0.3)
+    assert forgefeed.main(['start']) == 1
+    said = capsys.readouterr()
+    assert 'started' not in said.out
+    assert 'OSError: the box is gone' in said.err
+    assert 'no heartbeat within' in said.err
+
+
+def test_already_running_is_said_only_of_a_hearer_that_serves(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(forgefeed, 'ensure', lambda: False)
+    assert forgefeed.main(['start']) == 1, 'no live hearer: never "already running"'
+    assert 'already running' not in capsys.readouterr().out
+    _plant_lock(4e9)
+    assert forgefeed.main(['start']) == 0
+    assert f'already running (pid {os.getpid()}' in capsys.readouterr().out, 'PLANTED CONTROL'
+
+
+def test_a_hearer_dying_before_its_loop_records_its_cause(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(_root: Path) -> object:
+        msg = 'no forge credentials'
+        raise ValueError(msg)
+
+    monkeypatch.setattr(forgefeed, 'clients_at', broken)
+    monkeypatch.setattr(forgefeed.sys, 'stderr', forgefeed.sys.stderr)
+    with pytest.raises(ValueError, match='no forge credentials'):
+        forgefeed.main(['run'])
+    assert 'no forge credentials' in json.loads(forgefeed.crash_path().read_text(encoding='utf-8'))['error']
+    assert 'no forge credentials' in forgefeed.stderr_path().read_text(encoding='utf-8')
+
+
+def test_a_dead_hearer_is_named_in_the_deaf_cause_with_the_restart_door() -> None:
+    forgefeed.record_crash(RuntimeError('boom'))
+    ((cause, door),) = forgefeedstatus.hearer_faults(1e10)
+    assert 'it died: RuntimeError: boom' in cause
+    assert 'forgefeed start' in door
+
+
+# --- a seat named by role in a board comment is woken (BOARD-SEAT-WAKE) -------------------------------------------
+
+
+class BoardForge(RepoForge):
+    """A repository whose listing holds board issues, and which answers each board's comments since a cursor."""
+
+    def __init__(self, rows: list[dict], comments: dict[int, list[dict]], **kwargs: object) -> None:
+        """*comments* maps an issue number to its comments, oldest first."""
+        super().__init__(rows, **kwargs)  # type: ignore[arg-type]
+        self.backend = SimpleNamespace(api_root='/api/v1', page_param='limit')
+        self.comments = comments
+
+    def call(self, method: str, path: str, body: object = None, durable: object = None) -> object:
+        assert method == 'GET'
+        self.calls.append(path)
+        route = path.partition('?')[0]
+        if '/issues/comments/' in route:
+            wanted = int(route.rsplit('/', 1)[1])
+            return next(c for rows in self.comments.values() for c in rows if c['id'] == wanted)
+        number = int(route.removeprefix(f'{self.repo}/issues/').split('/')[0])
+        return self.comments.get(number, [])
+
+
+def _comment(ident: int, number: int, body: str, created: str = '2026-12-08T10:00:00Z') -> dict:
+    return {'id': ident, 'issue_url': f'/repos/o/r/issues/{number}', 'user': {'login': 'u'}, 'body': body,
+            'created_at': created}  # fmt: skip
+
+
+def _seated(**sessions: str) -> None:
+    """A ledger whose task ``t-<seat>`` is held by each seat, each session subscribed to its seat's task."""
+    ledger = plant_ledger()
+    for session, seat in sessions.items():
+        slug = f't-{seat.lower()}'
+        open_task(ledger, slug, extra=f'seat: {seat}\n')
+        sessionfeed.subscribe(session, tasks=(slug,))
+
+
+def test_seat_labels_are_read_from_the_bold_line_grammar_against_the_ledger() -> None:
+    seats = frozenset({'WSa-2', 'WS5-1', 'WS5-4'})
+    named = _forgefeed_hear.named_seats
+    assert named('**WSa-2:** please rebase', seats) == {'WSa-2'}
+    assert named('intro\n**WS5-1 or WS5-4:** take #12', seats) == {'WS5-1', 'WS5-4'}
+    assert named('text **WSa-2:** mid-line', seats) == set(), 'PLANTED CONTROL: only at the start of a line'
+    assert named('**Note:** nothing', seats) == set(), 'PLANTED CONTROL: a label the ledger does not seat'
+    assert named('WSa-2: plain', seats) == set(), 'PLANTED CONTROL: not bold'
+
+
+def test_a_board_comment_naming_a_seat_wakes_that_seats_sessions_once() -> None:
+    _seated(s_eng='WSa-2', s_five='WS5-1', s_other='WS9')
+    board = _row(3408, '2026-12-08T10:00:00Z', ('board',))
+    plain = _row(77, '2026-12-08T10:00:00Z')
+    forge = BoardForge(
+        [board, plain],
+        {3408: [_comment(501, 3408, '**WSa-2:** rebase on #12\nmore'), _comment(502, 3408, '**WS5-1 or WS9:** go')],
+         77: [_comment(503, 77, '**WSa-2:** not a board')]},
+    )  # fmt: skip
+    _hear(forge)
+    eng = _forgefeed_inbox.take_unread('s_eng')
+    assert len(eng) == 1
+    assert 'comment 501' in eng[0]
+    assert 'rebase on #12' in eng[0]
+    assert 'more' not in eng[0], 'the first line only'
+    assert [line for line in _forgefeed_inbox.take_unread('s_five') if 'comment 502' in line]
+    assert [line for line in _forgefeed_inbox.take_unread('s_other') if 'comment 502' in line]
+    assert not any('503' in c for c in forge.calls), 'PLANTED CONTROL: a non-board issue reads no comments'
+    forge.etag = 'v2'
+    forge.rows = [board | {'updated_at': '2026-12-08T10:05:00Z'}]
+    _hear(forge)
+    assert _forgefeed_inbox.take_unread('s_eng') == [], 'PLANTED CONTROL: a comment wakes a session once'
+
+
+def test_notify_wakes_the_named_seat_and_refuses_an_unseated_label(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _seated(s_eng='WSa-2', s_five='WS5-1')
+    forge = BoardForge([], {3408: [_comment(601, 3408, 'please look\nat #9')]})
+    monkeypatch.setattr(forgefeed, 'clients_at', lambda _root: lambda _f: forge)
+    url = f'https://{HOST}/o/r/issues/3408#issuecomment-601'
+    assert forgefeed.main(['notify', 'WSa-2', url]) == 0
+    (line,) = _forgefeed_inbox.take_unread('s_eng')
+    assert 'comment 601' in line
+    assert 'please look' in line
+    assert _forgefeed_inbox.take_unread('s_five') == [], 'PLANTED CONTROL: another seat is not woken'
+    assert forgefeed.main(['notify', 'WSa-2', url]) == 0
+    assert _forgefeed_inbox.take_unread('s_eng') == [], 'delivered once per session'
+    capsys.readouterr()
+    assert forgefeed.main(['notify', 'Nobody', url]) == 1
+    assert 'Nobody' in capsys.readouterr().err, 'an unseated label is refused by name'

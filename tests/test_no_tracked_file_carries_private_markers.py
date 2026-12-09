@@ -13,8 +13,8 @@ from pathlib import Path
 import lab_commons.launch as _door
 import pytest
 
-from dev_lab.dev import forgecli, privatemarkers
-from dev_lab.dev.forgecli import issue_and_pr
+from dev_lab.dev import forgeissuepr, privatemarkers
+from dev_lab.dev.forgeissuepr import issue_and_pr
 from dev_lab.dev.privatemarkers import load_markers, scan_text, scan_tree
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -310,7 +310,7 @@ def test_a_pr_body_with_a_marker_is_refused_only_for_a_public_repo(
         argv = ['pr', 'create', '--title', 't', '--body', 'ran on secrethost', '--head', 'x', '--base', 'y']
         assert issue_and_pr(argv, cwd=tmp_path, env={}) == 1
     else:  # past the scan the door opens the PR: stop at the first forge write
-        monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError('opened')))
+        monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError('opened')))
         argv = ['pr', 'create', '--title', 't', '--body', 'ran on secrethost', '--head', 'x', '--base', 'y']
         with pytest.raises(RuntimeError, match='opened'):
             issue_and_pr(argv, cwd=tmp_path, env={})
@@ -370,7 +370,7 @@ def test_every_forge_text_write_refuses_a_marker_for_a_public_target_before_any_
         msg = 'opened'
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(forgecli, 'client_for', no_network)
+    monkeypatch.setattr(forgeissuepr, 'client_for', no_network)
     filled = [word.replace('{text}', text) for word in argv]
     if refused:
         assert issue_and_pr(filled, cwd=tmp_path, env={}) == 1

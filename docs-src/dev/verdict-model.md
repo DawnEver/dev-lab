@@ -44,8 +44,10 @@ gh workflow run ci.yml --ref pr/my-feature \
 ```
 
 `SHA` is the full 40-hex commit at that branch. The checked-out HEAD and Actions event SHA must both match it.
-Selectors are a nonempty JSON array of repository-relative test files or `file.py::node` IDs, including parameter
-IDs. They are validated against the commit and checkout bytes, then passed as argv to the canonical
+Selectors are a nonempty JSON array of repository-relative files or Python `file.py::node` IDs, including
+parameter IDs. A Rust `.rs` file selects its owning Cargo package, not an individual test. The file and the
+manifests used to find that package must match the pinned commit; an extra nearer manifest is refused.
+Selectors are then passed as argv to the canonical
 `python -m dev_lab.dev.verify -- <selectors>` door, never interpolated into shell source. Empty, half-filled,
 outside-root, modified or escaping-symlink requests are named refusals. Do not combine these fields with `pr` or
 `smoke`. Supplying either measurement field disables **every normal job**, including consumer-added jobs.
@@ -91,7 +93,7 @@ complete part or the forge's acceptance gates.
 - A measure waits at most `verifybox.MEASURE_WAIT_S` for the box and then refuses naming the holder.
 - Before pytest, the lint steps run unboxed (`verifysteps.LINT_STEPS`): ruff check, ruff format, and typos in
   locale en-us (`dev_lab.dev.spelling`, US-SPELLING-IS-CHECKED, user ruling 2026-11-24) over every checked file,
-  configured by the one family file `dev_lab/dev/typos.toml`; dated memory before `spelling.MEMORY_CUTOFF` is
+  configured by the one family file `dev_lab/dev/typos.toml`; dated memory before `memoryentry.MEMORY_CUTOFF` is
   history and unchecked, and `python -m dev_lab.dev.spelling --write` fixes what is unambiguous.
 - A measure's pytest step runs in the box at its declared claim (`verifybox.selection_demand`: one core per
   worker its `-n` runs, from `verifybox.selection_workers` -- one when serial, else

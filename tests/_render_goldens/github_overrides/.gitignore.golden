@@ -10,6 +10,7 @@
 /dist/
 /output/
 /rust/target/
+/src/**/*.pdb
 /src/**/__version__.py
 /src/*.egg-info/
 /target/

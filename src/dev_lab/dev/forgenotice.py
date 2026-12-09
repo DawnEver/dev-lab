@@ -268,3 +268,6 @@ def _ack(client: Client, blocks: Sequence[tuple[int, Block, Any]], wanted: str) 
             return 0
     emit(f'[notices] no open notice {wanted}', err=True)
     return 2
+
+
+__provenance__ = ('original',)

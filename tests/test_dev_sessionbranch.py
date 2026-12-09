@@ -128,6 +128,30 @@ def test_a_branch_needs_no_checkout_to_be_published(repo: Path) -> None:
     assert done.returncode == 0, done.stderr
 
 
+def test_a_bare_tip_is_told_to_point_the_local_branch_at_it(repo: Path) -> None:
+    """The door works when the branch already exists here: ``git branch -f``, never ``git switch -c``."""
+    _git(repo, 'branch', 'pr/t/y', 'stable')
+    _git(repo, 'checkout', '--detach')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: y')
+    sha = _git(repo, 'rev-parse', 'HEAD')
+    done = _push(repo, f'{sha}:refs/heads/pr/t/y')
+    assert done.returncode != 0, done.stderr
+    assert f'`git branch -f pr/t/y {sha}` then `git push origin pr/t/y`' in done.stderr
+    assert 'switch -c' not in done.stderr
+    _git(repo, 'branch', '-f', 'pr/t/y', sha)
+    assert _push(repo, 'pr/t/y').returncode == 0
+
+
+def test_a_bare_tip_of_a_branch_checked_out_elsewhere_names_that_worktree(repo: Path, tmp_path: Path) -> None:
+    other = tmp_path / 'other'
+    _git(repo, 'worktree', 'add', '-b', 'pr/t/z', str(other), 'stable')
+    _git(repo, 'checkout', '--detach')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: z')
+    done = _push(repo, 'HEAD:refs/heads/pr/t/z')
+    assert done.returncode != 0, done.stderr
+    assert f'`git -C {other.resolve().as_posix()} push origin pr/t/z`' in done.stderr
+
+
 def test_a_feature_pushed_under_another_pr_name_is_told_to_rename_to_that_name(repo: Path) -> None:
     """v1 #1646: the remedy renamed the branch to the name it already had (old == new), a door to nowhere."""
     _git(repo, 'checkout', '-b', 'pr/t/x-sync')
@@ -723,3 +747,15 @@ def test_task_heads_is_policy_in_the_branch_set() -> None:
     assert branchset_from(table + "task_heads = ''\n", 't').task_namespace == ''
     with pytest.raises(ValueError, match='task_heads'):
         branchset_from(table + "task_heads = 'pr/<feature>'\n", 't')
+
+
+def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(repo: Path) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='umbrella: true\numbrella_features: ["frozen-"]\n')
+    [said] = _p7(repo, 'pr/toolchain/x', _AGENT)
+    assert said.endswith('(open module tasks: other)')
+    assert _p7(repo, 'pr/toolchain/frozen-receipt', _AGENT) == [], 'a declared feature prefix'
+    assert _p7(repo, 'pr/other/x', _AGENT) == [], 'a module task: no seat check'
+    tip = _git(repo, 'rev-parse', 'stable')
+    updated = f'refs/heads/pr/toolchain/x {tip} refs/heads/pr/toolchain/x {tip}'
+    assert not [line for line in refusals(repo, updated, env=_AGENT) if line.startswith(P7)], 'on origin: exempt'

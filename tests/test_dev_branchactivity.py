@@ -8,10 +8,11 @@ never "idle since its commit".
 
 from __future__ import annotations
 
+import threading
 import urllib.parse
 from datetime import UTC, datetime
 
-from dev_lab.dev.branchactivity import idle_hours, last_activity
+from dev_lab.dev.branchactivity import ForgeActivity, idle_hours, last_activity
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgework import Client
@@ -98,3 +99,30 @@ def test_a_commit_inside_the_bound_never_asks_the_forge() -> None:
     young = datetime(2026, 11, 26, 10, 0, tzinfo=UTC)
     assert idle_hours('pr/a', young, now=NOW, bound=24, activity=activity) == 2.0
     assert asked == []
+
+
+def test_prefetch_reads_every_branch_once_and_concurrently() -> None:
+    """v1 2026-12-08: one PR read per idle branch, serially -- 367 GETs, 38 s of ``forge queue``.
+
+    The reads overlap (a two-party barrier a serial read would never pass) and a branch read in the prefetch is
+    never asked again.
+    """
+    meet = threading.Barrier(2, timeout=10)
+    route = '/api/v1/repos/o/r/pulls/integrate/main/'
+
+    class Meeting(Answering):
+        def call(self, method: str, path: str, body: object = None, landed: object = None) -> object:
+            meet.wait()
+            return super().call(method, path, body, landed)
+
+    answers: dict[str, object] = {
+        f'{route}pr/a': {'updated_at': '2026-11-25T09:00:00Z'},
+        f'{route}pr/b': {'updated_at': ''},
+    }
+    forge = Meeting(GITEA, answers)
+    activity = ForgeActivity(forge, 'integrate/main')
+    activity.prefetch(['pr/a', 'pr/b', 'pr/a'])
+    meet.abort()  # any further read now fails loudly instead of waiting
+    assert activity('pr/a') == datetime(2026, 11, 25, 9, 0, tzinfo=UTC)
+    assert activity('pr/b') is None
+    assert sorted(map(urllib.parse.unquote, forge.asked)) == [f'{route}pr/a', f'{route}pr/b']

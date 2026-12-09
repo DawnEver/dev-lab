@@ -21,9 +21,11 @@ from pathlib import Path
 
 from lab_commons.census import Process
 
+from dev_lab.dev import reclaim as reclaim_module
 from dev_lab.dev.branchset import BranchSet, apply_local
+from dev_lab.dev.diskusage import held_file
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
-from dev_lab.dev.reclaim import occupancy, reclaim, reclaimable, runtime_of
+from dev_lab.dev.reclaim import delete_whole, occupancy, reclaim, reclaimable, runtime_of
 
 if sys.platform == 'win32':
     import _winapi  # a junction needs no symlink privilege
@@ -297,3 +299,89 @@ def _link_dir(link: Path, target: Path) -> None:
         _winapi.CreateJunction(str(target), str(link))
     else:
         link.symlink_to(target, target_is_directory=True)
+
+
+def test_a_tree_a_process_holds_an_image_of_is_kept_untouched(tmp_path: Path, monkeypatch) -> None:
+    """Measured 2026-12-04: a directory whose ``python.exe`` ran was moved aside and gutted around it.
+
+    The OS's held-image probe is faked (``diskusage.held_file`` takes it), so the keep runs on every OS.
+    PLANTED CONTROL: released, the same tree is deleted whole.
+    """
+    tree = tmp_path / 'lane'
+    (tree / '.venvs' / 'x' / 'Scripts').mkdir(parents=True)
+    python = tree / '.venvs' / 'x' / 'Scripts' / 'python.exe'
+    python.write_bytes(b'')
+    (tree / 'notes.txt').write_text('untracked work', encoding='utf-8')
+    monkeypatch.setattr(reclaim_module, 'held_file', lambda t: held_file(t, probe=lambda path: path == python))
+    said = delete_whole(tree)
+    assert said.startswith('kept     {label}  (in use'), said
+    assert str(python) in said
+    assert (tree / 'notes.txt').is_file(), 'nothing of a held tree is deleted'
+    assert not tree.with_name('lane.reclaiming').exists(), 'nor moved aside'
+    monkeypatch.undo()
+    monkeypatch.setattr(reclaim_module, 'held_file', lambda t: held_file(t, probe=lambda _path: False))
+    assert delete_whole(tree) == ''
+    assert not tree.exists()
+
+
+def test_held_file_names_the_first_image_its_probe_says_is_held_and_skips_other_files(tmp_path: Path) -> None:
+    tree = tmp_path / 'env'
+    (tree / 'Lib').mkdir(parents=True)
+    image, text = tree / 'Lib' / 'mod.pyd', tree / 'Lib' / 'mod.py'
+    image.write_bytes(b'')
+    text.write_text('', encoding='utf-8')
+    probed: list[Path] = []
+    assert held_file(tree, probe=lambda path: probed.append(path) or True) == image
+    assert probed == [image], 'only a mapped image is probed'
+    assert held_file(tree, probe=lambda _path: False) is None, 'PLANTED CONTROL: nothing held'
+    assert held_file(tree, probe=None) is None, 'no probe (POSIX): nothing is held'
+    assert held_file(tmp_path / 'absent', probe=lambda _path: True) is None
+
+
+def test_each_lease_is_said_before_the_next_tree_is_judged(tmp_path: Path) -> None:
+    """Measured 2026-12-06 (v1, 175 trees): judging every tree before the first line was 40 silent minutes."""
+    work = _planted(tmp_path)
+    events: list[str] = []
+
+    def occupied(path: Path) -> bool:
+        events.append('judge')
+        return _occupied(path)
+
+    reclaim(work, _HOLDERS, occupied=occupied, apply=False, say=lambda _line: events.append('say'))
+    first_say = events.index('say')
+    assert 'judge' in events[first_say:], f'every tree was judged before the first verdict was said: {events}'
+
+
+def test_past_its_deadline_a_run_judges_nothing_more_and_defers_every_tree(tmp_path: Path) -> None:
+    work = _planted(tmp_path)
+    home = work / '.claude' / 'worktrees'
+    lines = reclaim(work, _HOLDERS, occupied=_occupied, deadline=time.monotonic() - 1)
+    assert lines is not None
+    trees = [line for line in lines if '[' in line]
+    assert trees, lines
+    assert all(line.startswith('deferred') and 'time budget' in line for line in trees), trees
+    assert all((home / name).is_dir() for name in ('landed', 'squashed')), 'a deferred tree is never removed'
+    assert 'deferred 9' in lines[-1] or 'deferred' in lines[-1], lines[-1]
+
+
+def test_a_half_removed_tree_resumes_in_place_never_renamed_twice(tmp_path: Path, monkeypatch) -> None:
+    """An interrupted removal left ``lane.reclaiming``; deleting it again must not make ``.reclaiming.reclaiming``."""
+    monkeypatch.setattr(reclaim_module, 'held_file', lambda t: held_file(t, probe=lambda _path: False))
+    aside = tmp_path / 'lane.reclaiming'
+    (aside / 'sub').mkdir(parents=True)
+    (aside / 'sub' / 'f.txt').write_text('x', encoding='utf-8')
+    assert delete_whole(aside) == ''
+    assert not aside.exists()
+    assert not (tmp_path / 'lane.reclaiming.reclaiming').exists()
+
+
+def test_a_tree_whose_earlier_aside_still_stands_finishes_it_first(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(reclaim_module, 'held_file', lambda t: held_file(t, probe=lambda _path: False))
+    tree, stale = tmp_path / 'lane', tmp_path / 'lane.reclaiming'
+    tree.mkdir()
+    (tree / 'a.txt').write_text('a', encoding='utf-8')
+    stale.mkdir()
+    (stale / 'b.txt').write_text('b', encoding='utf-8')
+    assert delete_whole(tree) == ''
+    assert not tree.exists()
+    assert not stale.exists()

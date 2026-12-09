@@ -88,7 +88,7 @@ ATTEMPTS: Final = 3
 #: The wait before retrying a transient (``netverb.DEFAULT_BACKOFF_S``).
 BACKOFF_S: Final = 3.0
 #: The longest rate-limit wait slept through (``forgefailure.RATE_WAIT_CAP_S``); past it the call is reported.
-RATE_WAIT_CAP_S: Final = 60.0
+RATE_WAIT_CAP_S: Final = 15 * 60.0
 #: The statuses :func:`verdict` reads: an answer, unauthenticated, forbidden, rate limited, request timeout.
 _OK, _UNAUTHENTICATED, _FORBIDDEN, _TOO_MANY, _TIMEOUT = 200, 401, 403, 429, 408
 #: The floor of a server error, which a later attempt may clear.

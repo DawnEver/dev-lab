@@ -14,7 +14,7 @@ import pytest
 from dev_lab.dev import agenthooks, disclosure, rules
 from dev_lab.dev.famtests import injectedtext
 from dev_lab.dev.hook_adoption import HookAdoption, render
-from dev_lab.dev.hooks import DENY_RULES, DenyRule, Remedy
+from dev_lab.dev.hooks import DENY_RULES, DenyRule, Remedy, bypass_door
 
 ROOT = Path(__file__).resolve().parents[1]
 DOOR = '.venv/Scripts/python.exe -m dev_lab.dev.verify'
@@ -65,10 +65,10 @@ def test_a_pointer_to_a_missing_anchor_is_unresolved(tmp_path: Path) -> None:
     assert disclosure.unresolved_pointers(texts, tmp_path) == ['bad']
 
 
-def test_a_repo_row_without_details_renders_two_lines() -> None:
-    """A consumer's own row with no pointer still renders the short shape: the clause, then the exit."""
+def test_a_repo_row_without_details_renders_no_pointer() -> None:
+    """A consumer's own row with no pointer renders the clause, the exit and its bypass door -- no pointer line."""
     rule = DenyRule(id='PLANTED', pattern='x', hazard='it is planted', remedy='do this')
-    assert rule.reason() == 'PLANTED: it is planted\ndo this'
+    assert rule.reason() == f'PLANTED: it is planted\ndo this\n{bypass_door("PLANTED")}'
 
 
 def test_the_cross_repo_refusal_fits_its_budget(tmp_path: Path) -> None:

@@ -12,6 +12,7 @@ import functools
 import subprocess
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,40 @@ def test_a_reset_past_the_cap_is_reported_at_once_and_names_no_credential() -> N
     assert 'credential' not in str(failed.value)
 
 
+def test_the_cap_sleeps_through_a_reset_minutes_away() -> None:
+    """A primary limit resetting in minutes is waited out, not reported: the cap is fifteen minutes."""
+    assert RATE_WAIT_CAP_S == 15 * 60
+    reset = str(int(time.time()) + 300)
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': reset})
+    wire, slept = _Wire({_ISSUE: [limited, (200, b'{}', {})]}), []
+    assert _client(wire, slept).call('GET', _ISSUE) == {}
+    assert len(slept) == 1
+    assert 290 < slept[0] <= 300
+
+
+def test_a_reset_past_the_cap_names_the_reset_time_and_the_door() -> None:
+    reset = int(time.time() + RATE_WAIT_CAP_S) + 600
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(reset)})
+    wire, slept = _Wire({_ISSUE: [limited]}), []
+    with pytest.raises(ForgeCallFailed) as failed:
+        _client(wire, slept).call('PATCH', _ISSUE)
+    stamp = datetime.fromtimestamp(reset, UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+    assert stamp in str(failed.value)
+    assert 're-run after it' in str(failed.value)
+
+
+def test_a_permission_403_without_a_rate_limit_signal_stays_hard() -> None:
+    """PLANTED CONTROL: a 403 with requests left, no Retry-After and no rate-limit words is never slept on."""
+    denied = (403, b'{"message": "Resource not accessible by integration"}', {'X-RateLimit-Remaining': '4999'})
+    wire, slept = _Wire({_ISSUE: [denied], '/user': [(200, b'{"login": "me"}', {})]}), []
+    with pytest.raises(ForgeCallFailed) as failed:
+        _client(wire, slept).call('PATCH', _ISSUE)
+    assert failed.value.report.diagnosis is not Diagnosis.RATE_LIMITED
+    assert slept == [], 'a refusal is answered once, never waited on'
+    assert wire.asked.count(_ISSUE) == 1
+    assert 're-run after it' not in str(failed.value)
+
+
 @pytest.mark.parametrize('planted', [(502, b'bad gateway', {}), ConnectionResetError('connection reset by peer')])
 def test_a_5xx_and_a_dropped_connection_are_retried_after_the_backoff(planted: object) -> None:
     wire, slept = _Wire({_ISSUE: [planted, (200, b'{"ok": true}', {})]}), []
@@ -186,3 +221,48 @@ def test_a_gh_secret_set_is_retried_through_netverb_and_its_output_never_reporte
     monkeypatch.setattr(forgesecrets, 'run_network_verb', functools.partial(run_network_verb, sleep=lambda _: None))
     forgesecrets.set_secret(Target('hub', Path(), _GITHUB), 'AI_LAB_KEYS_LIVE', 'bundle')
     assert [call['input'] for call in calls] == ['bundle', 'bundle']
+
+
+def test_a_rate_limit_names_its_reset_its_remaining_quota_and_the_retry_after_door() -> None:
+    """THE INCIDENT (2026-12-07): `forge pr breakglass` died on a 403 rate limit inside `paused(client)`."""
+    reset = int(time.time() + RATE_WAIT_CAP_S) + 600
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(reset)})
+    wire, slept = _Wire({_ISSUE: [limited]}), []
+    with pytest.raises(ForgeCallFailed) as failed:
+        _client(wire, slept).call('GET', _ISSUE)
+    clock = datetime.fromtimestamp(reset, UTC).strftime('%H:%M:%S')
+    assert failed.value.rate_limited
+    assert 'FORGE-RATE-LIMITED' in str(failed.value)
+    assert '0 request(s) remaining' in str(failed.value)
+    assert f'retry after {clock} UTC' in str(failed.value)
+
+
+def test_a_rate_limit_that_outlasts_the_attempts_inside_the_cap_names_its_reset_too() -> None:
+    reset = int(time.time()) + 2
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(reset)})
+    wire, slept = _Wire({_ISSUE: [limited]}), []
+    with pytest.raises(ForgeCallFailed) as failed:
+        _client(wire, slept).call('GET', _ISSUE)
+    clock = datetime.fromtimestamp(reset, UTC).strftime('%H:%M:%S')
+    assert f'retry after {clock} UTC' in str(failed.value)
+
+
+def test_every_forge_verb_turns_a_rate_limit_into_a_named_refusal_never_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The forge CLI's one route catches it, so `pr breakglass` (and every verb) refuses by name with exit 1."""
+    from dev_lab.dev import forgecli  # noqa: PLC0415
+
+    reset = int(time.time() + RATE_WAIT_CAP_S) + 600
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(reset)})
+
+    def verb(_argv: list[str]) -> int:
+        _client(_Wire({_ISSUE: [limited]}), []).call('GET', _ISSUE)
+        return 0
+
+    monkeypatch.setitem(forgecli.PR_VERBS, 'breakglass', verb)
+    assert forgecli.main(['pr', 'breakglass', '1', '--reason', 'r']) == 1
+    said = capsys.readouterr().err
+    assert 'FORGE-RATE-LIMITED' in said
+    assert 'retry after' in said
+    assert 'Traceback' not in said
