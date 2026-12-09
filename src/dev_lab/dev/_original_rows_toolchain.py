@@ -15,6 +15,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'lockreach',
     'lockpins',
     'lockwait',
+    'nativelock',  # ORIGINAL: a native build resolves crates from its committed Cargo.lock, --locked (2026-12-03)
     # ORIGINAL: each Rust repo pinned its own toolchain; the family fact had no source (2026-11-24).
     'rusttoolchain',
     # ORIGINAL: each repo and runner chose its own Python; the family interpreter had no source (2026-11-27).
@@ -27,4 +28,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     # ORIGINAL: the lock PIN moved from a pre-push row into the repo's own forge-judged suite (2026-10-24).
     'lockpin',
     'uvfollow',  # uv follows the version its pin needs, through the route it was installed by, new here
+    # ORIGINAL: a native path dependency synced by name and version kept a stale build (v1 #1 67154, 2026-12-01).
+    'buildidentity',
 )

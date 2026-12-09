@@ -21,7 +21,7 @@ from dev_lab.dev import agent_guard, agenthooks, venvpath, venvpointer
 from dev_lab.dev.jsrun import node_path
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 
-RESOLVER = Path(venvpointer.__file__).with_name('venv_resolver.js')
+RESOLVER = Path(venvpointer.__file__).with_name('venv_resolver.cjs')
 SH = shutil.which('sh')
 TAIL = VENV_LAYOUTS[os.name][1:]
 
@@ -41,7 +41,7 @@ def _linked(root: Path) -> None:
 
 def _dangling(root: Path) -> None:
     env = linked_env(root, 'gone')
-    env.rmdir()
+    shutil.rmtree(env)
 
 
 #: Each way a checkout can hold its pointer, and the environment the rule answers.
@@ -81,15 +81,15 @@ def test_the_three_resolvers_agree_on_every_layout(tmp_path: Path) -> None:
 
 def test_the_shell_twin_in_with_venv_is_the_rendering_of_the_js_rule() -> None:
     rendered = _run([str(node_path()), str(RESOLVER), '--shell'])
-    assert venvpointer.shell_function() == rendered, 're-render: node venv_resolver.js --shell into with-venv.sh'
+    assert venvpointer.shell_function() == rendered, 're-render: node venv_resolver.cjs --shell into with-venv.sh'
     assert '%' not in rendered, 'a crontab line embeds it, and cron reads % as a newline'
 
 
 def test_no_door_carries_its_own_pointer_reader() -> None:
     dev = RESOLVER.parent
-    for door in (dev / 'agent_launcher.js', dev / 'agenthooks' / 'deny-commands.js'):
+    for door in (dev / 'agent_launcher.cjs', dev / 'agenthooks' / 'deny-commands.cjs'):
         text = door.read_text(encoding='utf-8')
-        assert 'venv_resolver.js' in text, door
+        assert 'venv_resolver.cjs' in text, door
         assert 'realpath' not in text, f'{door} resolves the pointer itself'
 
 
@@ -97,7 +97,7 @@ def test_the_installer_puts_the_resolver_beside_the_launcher_and_the_engine(tmp_
     agent_guard.install_guard(tmp_path)
     hooks = tmp_path / '.claude' / 'hooks'
     # As text, as the launcher's install is compared: a checkout's line endings are git's (autocrlf), not the kit's.
-    assert (hooks / 'venv_resolver.js').read_text(encoding='utf-8') == RESOLVER.read_text(encoding='utf-8')
+    assert (hooks / 'venv_resolver.cjs').read_text(encoding='utf-8') == RESOLVER.read_text(encoding='utf-8')
 
 
 def test_a_watch_yields_only_an_environment_a_newer_one_superseded(tmp_path: Path) -> None:
@@ -147,15 +147,13 @@ def test_a_printed_door_names_the_pointer_alike_in_python_and_in_the_hook(tmp_pa
     root = tmp_path / 'repo'
     (root / '.git').mkdir(parents=True)
     env = linked_env(root, 'x')
-    python = env.joinpath(*TAIL)
-    python.parent.mkdir(parents=True)
-    python.write_bytes(b'')
+    python = env.joinpath(*TAIL)  # linked_env leaves it built: publish refuses an env with no interpreter
     rules = root / '.claude' / 'hooks' / 'rules.json'
     rules.parent.mkdir(parents=True)
     rules.write_text(
         json.dumps([{'name': 'PLANTED', 'pattern': 'boom', 'reason': 'run {door} -m x'}]), encoding='utf-8'
     )
-    engine = Path(agenthooks.__file__).with_name('deny-commands.js')
+    engine = Path(agenthooks.__file__).with_name('deny-commands.cjs')
     hook = agenthooks.run_engine(engine, 'boom', rules, cwd=root)
     door = venvpath.door_interpreter(python)
     assert door == root.absolute().joinpath(venvpointer.POINTER, *TAIL).as_posix()

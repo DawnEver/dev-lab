@@ -6,8 +6,10 @@ door could view, open and close a PR but never change its body -- the wall named
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 
 import pytest
@@ -18,8 +20,9 @@ from _forge_fake import client as _client
 from _forge_fake import credential_env, serve
 from _forge_fake import make_repo as _repo
 
+from dev_lab.dev import _forgecli_args
 from dev_lab.dev.forge import Forge
-from dev_lab.dev.forgecli import issue_and_pr
+from dev_lab.dev.forgeissuepr import issue_and_pr
 from dev_lab.dev.forgepr import pr_edit
 
 CASES = (
@@ -76,12 +79,108 @@ def test_an_edit_naming_neither_a_body_nor_a_line_is_refused_before_any_call(ser
     env = credential_env(tmp_path)
     with pytest.raises(SystemExit):
         issue_and_pr(['pr', 'edit', '9'], cwd=repo, env=env, transport=_Loopback(server))
-    with pytest.raises(ValueError, match='body'):
+    with pytest.raises(ValueError, match='nothing to write'):
         pr_edit(_client(Forge('f.example', 'o', 'r'), _Loopback(server)), 9)
     assert _Recorder.received == []
     body = tmp_path / 'body.md'
-    body.write_text('from a file\n', encoding='utf-8')
+    body.write_bytes(b'from a file\r\n')
     _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     argv = ['pr', 'edit', '9', '--body-file', str(body)]
     assert issue_and_pr(argv, cwd=repo, env=env, transport=_Loopback(server)) == 0
-    assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'body': 'from a file\n'})]
+    assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'body': 'from a file\r\n'})]
+
+
+@pytest.mark.parametrize(('forge', 'host', 'root'), CASES)
+def test_a_title_alone_retitles_in_one_patch_leaving_the_body(server, forge, host, root) -> None:
+    """Consumer v1 #1735: a first review asking for a retitle had no door."""
+    del host
+    _answer('GET', f'{root}/pulls/9', (200, _PR))
+    _answer('PATCH', f'{root}/pulls/9', (200, {**_PR, 'title': 'fix(x): what it does now'}))
+    pr_edit(_client(forge, _Loopback(server)), 9, title='fix(x): what it does now')
+    assert _writes() == [('PATCH', f'{root}/pulls/9', {'title': 'fix(x): what it does now'})]
+
+
+def test_pr_edit_reads_stdin_once_and_sends_the_exact_utf8_body(server, tmp_path: Path, monkeypatch) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    body = 'Review \u00b7 \u540c\u610f\r\nsecond line\n'
+    with TextIOWrapper(BytesIO(body.encode('utf-8')), encoding='ascii') as stdin:
+        monkeypatch.setattr('sys.stdin', stdin)
+        _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
+        argv = ['pr', 'edit', '9', '--body-file', '-']
+        assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
+    assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'body': body})]
+
+
+def test_pr_edit_refuses_invalid_utf8_stdin_before_writing(server, tmp_path: Path, monkeypatch, capsys) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    with TextIOWrapper(BytesIO(b'\xff')) as stdin:
+        monkeypatch.setattr('sys.stdin', stdin)
+        argv = ['pr', 'edit', '9', '--body-file', '-']
+        assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    assert '--body-file - cannot be read as UTF-8' in capsys.readouterr().err
+    assert _writes() == []
+
+
+def test_the_cli_retitles_and_scans_the_title_for_private_markers(server, tmp_path: Path) -> None:
+    """`pr edit N --title T` reaches the forge; the title is published text, so the private-marker scan reads it."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    env = credential_env(tmp_path)
+    _answer('GET', '/api/v1/repos/o/r/pulls/9', (200, _PR))
+    _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
+    assert (
+        issue_and_pr(['pr', 'edit', '9', '--title', 'fix: plain'], cwd=repo, env=env, transport=_Loopback(server)) == 0
+    )
+    assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'title': 'fix: plain'})]
+    what, texts = _forgecli_args._PUBLISHED_TEXT['pr', 'edit']
+    assert 'title' in what
+    assert 'fix: plain' in texts(argparse.Namespace(title='fix: plain', body=None, body_file=None, append_line=[]))
+
+
+@pytest.mark.parametrize(('forge', 'host', 'root'), CASES)
+def test_a_retitle_of_a_draft_keeps_its_wip_prefix(server, forge, host, root) -> None:
+    """A retitle never readies a Gitea draft: marking ready is its own decision (``forge pr ready``)."""
+    del host
+    _answer('GET', f'{root}/pulls/9', (200, {**_PR, 'title': 'WIP: a fix'}))
+    _answer('PATCH', f'{root}/pulls/9', (200, _PR))
+    pr_edit(_client(forge, _Loopback(server)), 9, title='fix(x): what it does now')
+    assert _writes() == [('PATCH', f'{root}/pulls/9', {'title': 'WIP: fix(x): what it does now'})]
+
+
+def test_the_cli_body_sets_the_body_text(server, tmp_path: Path) -> None:
+    """`pr edit N --body B` writes B, as `pr create --body` does; argparse once read B as a --body-file path."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
+    argv = ['pr', 'edit', '9', '--body', 'typed text']
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
+    assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'body': 'typed text'})]
+
+
+@pytest.mark.parametrize(
+    'argv',
+    [
+        ['pr', 'edit', '9', '--body-f', 'x'],
+        ['pr', 'create', '--title', 't', '--base', 'b', '--head', 'h', '--bod', 'x'],
+    ],
+)
+def test_an_abbreviated_option_is_refused(server, tmp_path: Path, argv: list[str], capsys) -> None:
+    """No prefix silently selects another option: allow_abbrev is off on every forge parser."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    with pytest.raises(SystemExit):
+        issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server))
+    assert 'unrecognized arguments' in capsys.readouterr().err
+    assert _Recorder.received == []
+
+
+def test_a_missing_body_file_names_the_stdin_door_on_a_door_line(tmp_path: Path) -> None:
+    """MEASURED on a consumer: the write hooks refused every home the body file tried, then the read said only Errno 2.
+
+    A body needs no file at all: the refusal names ``--body-file -`` (stdin) on a door line the wall ledger reads.
+    """
+    from dev_lab.dev._walls_text import names_its_door  # noqa: PLC0415
+
+    args = argparse.Namespace(noun='issue', verb='comment', body='', body_file=str(tmp_path / 'absent.md'))
+    refused = _forgecli_args._body_read(args)
+    assert refused is not None
+    assert 'cannot be read' in refused
+    assert '--body-file -' in refused.splitlines()[-1], refused
+    assert names_its_door(refused), refused

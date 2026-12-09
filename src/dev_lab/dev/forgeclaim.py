@@ -228,7 +228,7 @@ def assess(
     """
     posts = [status for status in history if status.context == context]
     if posts and posts[-1].state != 'pending':  # a release its class requeues is open again (requeue.RETRIES)
-        return (OPEN if requeued(posts, newest=newest) else DONE), None
+        return (OPEN if requeued(posts, newest=newest, now=now) else DONE), None
     settled = max((index for index, status in enumerate(posts) if status.state != 'pending'), default=-1)
     held = holder(posts[settled + 1 :], now=now)
     if held is None:
@@ -310,3 +310,6 @@ def refuse(client: Client, work: Work, why: str) -> Work:
     description = owned(Owner.CODE, f'{REFUSED_AT_COMMIT} {why}')
     status_post(client, work.sha, context=work.context, state='error', description=description)
     return dataclasses.replace(work, state=DONE)
+
+
+__provenance__ = ('original',)

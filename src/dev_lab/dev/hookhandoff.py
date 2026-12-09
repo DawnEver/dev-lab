@@ -35,6 +35,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from lab_commons.compute.durable import durable_text
 from lab_commons.liveness import creation_stamp, still_the_same_process
 
 from dev_lab.dev.backgroundrun import detach_argv
@@ -138,9 +139,7 @@ def _write(cwd: Path, event: str, text: str, wires: Sequence[Wire], *, root: Pat
     body: dict[str, Any] = {'event': event, 'payload': text, 'rows': [w.name for w in wires], 'root': str(root or cwd)}
     if suffix == PENDING:
         body['writer'] = {'pid': os.getpid(), 'created': creation_stamp(os.getpid())}
-    part = path.with_suffix('.part')
-    part.write_text(json.dumps(body), encoding='utf-8')
-    part.replace(path)
+    durable_text(path, json.dumps(body))
     return path
 
 
@@ -175,9 +174,7 @@ def settle(record: Path | None, late: Sequence[Wire], root: Path) -> None:
 
 def _adopt(record: Path, body: dict[str, Any]) -> None:
     """*record* becomes a job holding *body*, through a rename, and is gone."""
-    part = record.with_suffix('.part')
-    part.write_text(json.dumps(body), encoding='utf-8')
-    part.replace(record.with_suffix('.json'))
+    durable_text(record.with_suffix('.json'), json.dumps(body))
     record.unlink(missing_ok=True)
 
 

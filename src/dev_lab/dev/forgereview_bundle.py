@@ -375,3 +375,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None, client: 
         emit(f'[review] refused: {failed}', err=True)
         return 2
     return 0
+
+
+__provenance__ = ('original',)

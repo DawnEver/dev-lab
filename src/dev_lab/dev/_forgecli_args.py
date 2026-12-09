@@ -1,6 +1,6 @@
 """THE ISSUE/PR DOOR'S ARGUMENTS: the ``issue`` and ``pr`` verb parser, and what a write verb refuses to publish.
 
-Read by :func:`dev_lab.dev.forgecli.issue_and_pr` before any forge call.
+Read by :func:`dev_lab.dev.forgeissuepr.issue_and_pr` before any forge call.
 """
 
 from __future__ import annotations
@@ -15,11 +15,23 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, privatemarkers
+from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
 from dev_lab.dev.forge import Transport
+from dev_lab.dev.forgepublish import issue_refusal
+from dev_lab.dev.forgework import ATTACH_MAX_BYTES
 from dev_lab.dev.issuekind import KIND_HELP, KINDS
 
-__all__ = ['PR_MEANINGS', 'STDIN_WAIT_S', 'parser', 'pr_verbs', 'refused', 'stdin_bytes', 'unknown_pr_verb']
+__all__ = [
+    'PR_MEANINGS',
+    'STDIN_WAIT_S',
+    'declared_body',
+    'labels',
+    'parser',
+    'pr_verbs',
+    'refused',
+    'stdin_bytes',
+    'unknown_pr_verb',
+]
 
 
 #: The help of every ``--body-file``: the door for text a console cannot carry through argv.
@@ -32,9 +44,10 @@ PR_MEANINGS: Final = {
     'list': 'list pull requests (--state, --head, --limit)',
     'view': 'show one pull request',
     'create': 'open a pull request: a DRAFT unless --ready',
-    'edit': 'replace the body from a file, or append lines to it',
+    'edit': 'replace the body from a file or stdin, or append lines to it',
     'retarget': 'move a pull request to another declared base, with the reason',
     'close': 'close a pull request with a reason (no branch is deleted)',
+    'reopen': 'reopen a closed pull request with the reason it comes back',
     'ready': 'mark a DRAFT ready for review and merge',
     'draft': 'turn a READY pull request back into a draft: nothing reviews or merges it',
     'hold': 'keep a pull request out of the merge tick (where the forge refuses a draft)',
@@ -48,10 +61,49 @@ PR_MEANINGS: Final = {
 STDIN_WAIT_S: Final = 10.0
 
 
-def _verb(group: argparse._SubParsersAction, name: str, said: str | None = None) -> argparse.ArgumentParser:
-    sub = group.add_parser(name, help=said)
+def _verb(
+    group: argparse._SubParsersAction[argparse.ArgumentParser], name: str, said: str | None = None
+) -> argparse.ArgumentParser:
+    sub = group.add_parser(name, help=said, allow_abbrev=False)
     sub.add_argument('--json', action='store_true', help='print the normalized result as JSON')
+    sub.add_argument(
+        '--repo', default='', metavar='OWNER/NAME',
+        help="the repository to act on, for one outside the family catalogue (default: the catalogue's home, "
+        "else origin)",
+    )  # fmt: skip
     return sub
+
+
+#: The verbs whose ``--reason`` must say why: a close and a reopen are records someone reads later.
+_REASONED: Final = frozenset({('pr', 'close'), ('pr', 'reopen'), ('issue', 'reopen')})
+
+
+def _reopen_args(reopening: argparse.ArgumentParser) -> None:
+    """``issue|pr reopen N --reason R``: what comes back, and why, posted as a comment first."""
+    reopening.add_argument('number', type=int)
+    reopening.add_argument('--reason', required=True, help='why it comes back; posted as a comment first')
+
+
+def _edit_args(editing: argparse.ArgumentParser) -> None:
+    """``pr edit N``: a retitle (``--title``), one body change (``--body``, ``--body-file`` or ``--append-line``)."""
+    editing.add_argument('number', type=int)
+    editing.add_argument('--title', help='retitle the PR (with or without a body change)')
+    edits = editing.add_mutually_exclusive_group()
+    edits.add_argument('--body', default=None, help='replace the body with this text')
+    edits.add_argument('--body-file', help=_BODY_FILE)
+    edits.add_argument(
+        '--append-line', action='append', default=[], help='add this line after the current body (repeatable)'
+    )
+
+
+def _issue_number(sub: argparse.ArgumentParser, verb: str) -> None:
+    """``issue view|close N``; a close also takes the verification line CLOSE-ON-VERIFIED-ORIGIN reads."""
+    sub.add_argument('number', type=int)
+    if verb == 'close':
+        sub.add_argument(
+            '--verified', default=None,
+            help=f'a {issuetracked.TRACKED} issue closes only with `{issuetracked.LINE_FORMAT}`',
+        )  # fmt: skip
 
 
 def pr_verbs(names: Iterable[str]) -> str:
@@ -59,33 +111,43 @@ def pr_verbs(names: Iterable[str]) -> str:
     return '\n'.join(f'  {name:<17} {PR_MEANINGS[name]}' for name in names)
 
 
+#: ``pr`` words that are ``issue`` verbs, which act on a PR by its number (the forge numbers both alike).
+PR_BY_ISSUE: Final = {'comment': 'issue comment N --body B (a PR is an issue: it comments on PR N)'}
+
+
 def unknown_pr_verb(words: Sequence[str]) -> str | None:
-    """The refusal for ``forge pr <word>`` naming no verb: every verb with its meaning; ``None`` for a verb."""
+    """The refusal for ``forge pr <word>`` naming no verb: every verb with its meaning; ``None`` for a verb.
+
+    A word that is an ``issue`` verb serving PRs (:data:`PR_BY_ISSUE`) is answered with that door first.
+    """
     if not words or words[0].startswith('-') or words[0] in PR_MEANINGS:
         return None
-    return f'[forge] pr {words[0]} is not a verb; the `forge pr` verbs are:\n{pr_verbs(PR_MEANINGS)}'
+    door = f'\nDoor: python -m dev_lab.dev.forge {PR_BY_ISSUE[words[0]]}' if words[0] in PR_BY_ISSUE else ''
+    return f'[forge] pr {words[0]} is not a verb{door}\nThe `forge pr` verbs are:\n{pr_verbs(PR_MEANINGS)}'
 
 
 def parser() -> argparse.ArgumentParser:
     """The issue/PR verbs; ``pr --help`` names EVERY ``pr`` verb, a door module's included."""
     built = argparse.ArgumentParser(
+        allow_abbrev=False,  # a prefix never selects an option: --body once became --body-file
         prog='dev_lab.dev.forge',
         description='issue and PR verbs on the forge',
         epilog=(
-            'also: pr breakglass N --reason R, breakglass open|close|ack|status, pr close-landed [N...], '
+            'also: pr breakglass N --reason R, breakglass open|close|ack|status|audit, pr close-landed [N...], '
             'pr close-superseded N... --by <M|sha|ref>, '
             'issue claim|status N, label create --name N --color C, status post|list SHA, '
             'ci logs|artifact <sha|pr:N|run:ID> (read a CI run); token: auth login|status'
         ),
     )
     nouns = built.add_subparsers(dest='noun', required=True)
-    issue = nouns.add_parser('issue').add_subparsers(dest='verb', required=True)
+    issue = nouns.add_parser('issue', allow_abbrev=False).add_subparsers(dest='verb', required=True)
     listing = _verb(issue, 'list')
     listing.add_argument('--state', choices=('open', 'closed', 'all'), default='open')
     listing.add_argument('--limit', type=int, default=30)
     listing.add_argument('--label', action='append', default=[], help='only issues carrying it (repeatable)')
     for name in ('view', 'close'):
-        _verb(issue, name).add_argument('number', type=int)
+        _issue_number(_verb(issue, name), name)
+    _reopen_args(_verb(issue, 'reopen'))
     create = _verb(issue, 'create')
     create.add_argument('--title', required=True)
     create.add_argument('--body', default='')
@@ -100,8 +162,18 @@ def parser() -> argparse.ArgumentParser:
     comment.add_argument('number', type=int)
     comment.add_argument('--body', default='')
     comment.add_argument('--body-file', help=_BODY_FILE)
+    comment.add_argument(
+        '--attach',
+        nargs='+',
+        action='extend',
+        default=[],
+        metavar='PATH',
+        help=f'files attached to the comment (Gitea; at most {ATTACH_MAX_BYTES >> 20} MiB each); '
+        'repeatable, each prints its link and sha256',
+    )
     pr = nouns.add_parser(
         'pr',
+        allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog='every `forge pr` verb (`pr <verb> --help` for its arguments):\n' + pr_verbs(PR_MEANINGS),
     ).add_subparsers(dest='verb', required=True, metavar='{' + ','.join(PR_MEANINGS) + '}')
@@ -119,13 +191,8 @@ def parser() -> argparse.ArgumentParser:
     closing.add_argument(
         '--reason', required=True, help='why; posted as a comment before the close (no branch deleted)'
     )
-    editing = _verb(pr, 'edit', PR_MEANINGS['edit'])
-    editing.add_argument('number', type=int)
-    edits = editing.add_mutually_exclusive_group(required=True)
-    edits.add_argument('--body-file', help='replace the body with this UTF-8 file')
-    edits.add_argument(
-        '--append-line', action='append', default=[], help='add this line after the current body (repeatable)'
-    )
+    _reopen_args(_verb(pr, 'reopen', PR_MEANINGS['reopen']))
+    _edit_args(_verb(pr, 'edit', PR_MEANINGS['edit']))
     moving = _verb(pr, 'retarget', PR_MEANINGS['retarget'])
     moving.add_argument('number', type=int)
     moving.add_argument('--base', required=True, help='the integration branch or a declared branch; nothing else')
@@ -144,6 +211,10 @@ def parser() -> argparse.ArgumentParser:
         '--ready-when-current', action='store_true',
         help=f'open a DRAFT the serve marks ready once its head is current (`{forgedraft.READY_WHEN}` in the body)',
     )  # fmt: skip
+    opened.add_argument(
+        '--stacked-on', type=int, action='append', default=[], metavar='N',
+        help='declare PR N the lower layer: the serve marks this draft ready once N merges (`Stacked-On: #N`)',
+    )  # fmt: skip
     return built
 
 
@@ -159,8 +230,12 @@ def refused(
     Every verb in :data:`_PUBLISHED_TEXT` publishes what a person typed; a private repository is where private
     names belong, and an unreadable visibility is scanned (fail closed).
     """
-    if (args.noun, args.verb) == ('pr', 'close') and not args.reason.strip():
-        parser.error('pr close: --reason must say why')
+    if (args.noun, args.verb) in _REASONED and not args.reason.strip():
+        parser.error(f'{args.noun} {args.verb}: --reason must say why')
+    if (args.noun, args.verb) == ('pr', 'edit') and not (
+        args.title or args.body is not None or args.body_file or args.append_line
+    ):
+        parser.error('pr edit: nothing to write -- give --title T, --body B, --body-file F or --append-line L')
     if (args.noun, args.verb) == ('pr', 'create') and args.ready and args.ready_when_current:
         parser.error('pr create: --ready opens it ready; --ready-when-current opens a draft -- choose one')
     if (args.noun, args.verb) == ('pr', 'retarget') and (
@@ -171,6 +246,8 @@ def refused(
         return None
     what, texts = published
     if said := _body_read(args) or _lost(what, texts(args)):
+        return said
+    if (args.noun, args.verb) == ('issue', 'create') and (said := issue_refusal(root, args.label)):
         return said
     private, why = privatemarkers.repo_is_private(root, env=env, transport=transport)
     if private:
@@ -185,7 +262,12 @@ def refused(
 _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace], tuple[str, ...]]]] = {
     ('pr', 'create'): ('PR title or body', lambda a: (a.title, a.body)),
     ('pr', 'close'): ('close reason', lambda a: (a.reason,)),
-    ('pr', 'edit'): ('PR body', lambda a: (forgepr.edit_text(a),)),
+    ('pr', 'reopen'): ('reopen reason', lambda a: (a.reason,)),
+    ('issue', 'reopen'): ('reopen reason', lambda a: (a.reason,)),
+    ('pr', 'edit'): (
+        'PR title or body',
+        lambda a: (a.title or '', a.body if a.body is not None else '\n'.join(a.append_line)),
+    ),
     ('pr', 'retarget'): ('retarget reason', lambda a: (a.reason,)),
     ('issue', 'create'): ('issue title or body', lambda a: (a.title, a.body)),
     ('issue', 'comment'): ('comment body', lambda a: (a.body,)),
@@ -193,8 +275,8 @@ _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace],
 }
 
 
-#: The verbs whose ``--body-file`` loads into ``--body``; ``pr edit`` has no ``--body`` and reads its file itself.
-_BODY_FROM_FILE = frozenset({('pr', 'create'), ('issue', 'create'), ('issue', 'comment')})
+#: The verbs whose ``--body-file`` loads the text once before checking and publishing it.
+_BODY_FROM_FILE = frozenset({('pr', 'create'), ('pr', 'edit'), ('issue', 'create'), ('issue', 'comment')})
 
 
 def stdin_bytes(stream: TextIO | None = None, wait_s: float = STDIN_WAIT_S) -> bytes:
@@ -231,7 +313,11 @@ def _body_read(args: argparse.Namespace) -> str | None:
         except TimeoutError as waited:
             return f'[forge] {args.noun} {args.verb}: --body-file - {waited}'
         except (OSError, UnicodeDecodeError) as unread:
-            return f'[forge] {args.noun} {args.verb}: --body-file {named} cannot be read as UTF-8 ({unread})'
+            return (
+                f'[forge] {args.noun} {args.verb}: --body-file {named} cannot be read as UTF-8 ({unread})\n'
+                f'Door: pipe the body on stdin, no file needed: `... | python -m dev_lab.dev.forge {args.noun} '
+                f'{args.verb} ... --body-file -` (a file must exist and be UTF-8)'
+            )
     if (args.noun, args.verb) == ('issue', 'comment') and not args.body.strip():
         return '[forge] issue comment: a body is required (--body "<text>" or --body-file <utf-8 file>)'
     return None
@@ -246,3 +332,19 @@ def _lost(what: str, texts: Iterable[str]) -> str | None:
         'carry a character such as " · " or CJK through argv), so it is not sent. Door: write the text to a UTF-8 '
         'file and pass --body-file <path> (or - for stdin)'
     )
+
+
+def labels(args: argparse.Namespace) -> Sequence[str]:
+    """The labels an issue verb names: ``label --add`` and ``list``/``create --label``; the other verbs name none."""
+    if args.verb == 'label':
+        return args.add
+    return args.label if args.verb in {'list', 'create'} else ()
+
+
+def declared_body(args: argparse.Namespace) -> str:
+    """*args*' PR body, ending with the declared :data:`~dev_lab.dev.forgedraft.STACKED_ON` and ``READY_WHEN`` lines."""
+    lines = [forgedraft.STACKED_ON.format(n=n) for n in args.stacked_on]
+    lines += [forgedraft.READY_WHEN] if args.ready_when_current else []
+    if not lines:
+        return args.body
+    return '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])

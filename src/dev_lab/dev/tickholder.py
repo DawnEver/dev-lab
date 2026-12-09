@@ -17,13 +17,15 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+from lab_commons.compute.durable import durable_text
 from lab_commons.liveness import still_the_same_process
+from lab_commons.log import emit
 
 __all__ = ['ENV', 'Holder', 'age', 'alive', 'describe', 'forget', 'phase', 'read', 'record_of', 'span', 'write']
 
@@ -33,7 +35,10 @@ ENV: Final = 'LAB_TICK_HOLDER'
 
 @dataclass(frozen=True)
 class Holder:
-    """One tick holding its lock: who (pid, creation stamp), since when (ISO UTC), its wall, and its phase now."""
+    """One tick holding its lock: who (pid, creation stamp), since when (ISO UTC), its wall, its phase and its start.
+
+    *phase_since* is ``''`` until a phase is named: the first phase is then timed from *since*.
+    """
 
     pid: int
     created: int | None
@@ -41,6 +46,7 @@ class Holder:
     wall_s: float
     repo: str
     phase: str = 'starting'
+    phase_since: str = ''
 
     def started(self) -> datetime:
         """When the holder took the lock."""
@@ -63,10 +69,7 @@ def read(record: Path) -> Holder | None:
 
 def write(record: Path, holder: Holder) -> None:
     """Replace *record* with *holder*, atomically: a reader never sees half a record."""
-    record.parent.mkdir(parents=True, exist_ok=True)
-    partial = record.with_name(f'{record.name}.{os.getpid()}.tmp')
-    partial.write_text(json.dumps(asdict(holder)), encoding='utf-8')
-    partial.replace(record)
+    durable_text(record, json.dumps(asdict(holder)))
 
 
 def forget(record: Path) -> None:
@@ -74,16 +77,28 @@ def forget(record: Path) -> None:
     record.unlink(missing_ok=True)
 
 
-def phase(text: str, *, env: Mapping[str, str] | None = None) -> None:
+def phase(
+    text: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    say: Callable[[str], None] = lambda line: emit(line, err=True),
+) -> None:
     """Name the phase the running tick is in, in the record :data:`ENV` names; nothing outside a tick.
 
+    The phase it ends is said with its seconds (``[tick] phase '<name>' took <s> s``, Ada 2026-12-02: ticks hit
+    their wall and only the last phase was named), so the cron log alone says where a tick's time went.
     Only the record's own holder or the serve it runs calls this, so the read-modify-write never races a writer.
     """
     path = (os.environ if env is None else env).get(ENV)
     if not path or (holder := read(Path(path))) is None:
         return
+    at = now()
+    with contextlib.suppress(ValueError):  # a torn stamp only loses the line, never the phase
+        began = datetime.fromisoformat(holder.phase_since or holder.since)
+        say(f"[tick] phase '{holder.phase}' took {(at - began).total_seconds():.0f} s")
     with contextlib.suppress(OSError):  # a phase that cannot be written never stops the work it names
-        write(Path(path), replace(holder, phase=text))
+        write(Path(path), replace(holder, phase=text, phase_since=at.isoformat()))
 
 
 def alive(holder: Holder) -> bool:

@@ -8,14 +8,14 @@ or removes are candidates, joined by the interpreter half (:func:`dev_lab.dev._f
 from __future__ import annotations
 
 import re
-import shlex
+from pathlib import Path
 from typing import Final
 
 from dev_lab.dev._frozen_python import python_targets
+from dev_lab.dev._writeroots_shell import command_segments
 
 __all__ = ['shell_targets']
 
-_SEGMENTS: Final = re.compile(r'&&|\|\||[;|\n]')
 _REMOVERS: Final = frozenset({'mv', 'rm', 'touch', 'tee', 'truncate', 'Move-Item', 'Remove-Item', 'New-Item'})
 _SETTERS: Final = frozenset({'Set-Content', 'Out-File', 'Add-Content', 'Clear-Content'})
 
@@ -53,16 +53,27 @@ def _verb_targets(words: list[str]) -> list[str]:
     return []
 
 
-def shell_targets(command: str) -> list[str]:
-    """The paths *command* writes, moves or removes: redirect targets and the write verbs' operands."""
-    found: list[str] = []
-    for segment in _SEGMENTS.split(command):
-        try:
-            words = [w.strip('"\'') for w in shlex.split(segment, posix=False)]
-        except ValueError:
-            continue
+def _git_dir(words: list[str], here: Path) -> tuple[list[str], Path]:
+    """*words* without git's ``-C <dir>`` options, and the directory they move *here* to."""
+    while words[:1] and words[0].rsplit('/', 1)[-1] == 'git' and words[1:2] == ['-C'] and words[2:3]:
+        here, words = here / words[2], ['git', *words[3:]]
+    return words, here
+
+
+def shell_targets(command: str, cwd: Path) -> list[Path]:
+    """The paths *command* writes, moves or removes, run from *cwd*: redirect targets and the write verbs' operands.
+
+    Each is read from the directory its segment runs in (:func:`~dev_lab.dev._writeroots_shell.command_segments`:
+    a ``cd`` chain, inside a bounded ``bash -c`` too, then git's ``-C``), so the tree judged is the one the line
+    TARGETS (#1199). An interpreter's literals are read from the directory its line runs in: the one a leading
+    ``cd <dir> &&`` moves to, else *cwd* -- so a heredoc writing another repo's file is judged in THAT repo, never
+    against a same-named frozen path of the session's own checkout.
+    """
+    found: list[Path] = []
+    segments = command_segments(command)
+    for spelled, where in segments:
+        words, here = _git_dir(spelled, cwd / where)
         targets, rest = _redirects(words)
-        found.extend(targets)
-        if rest:
-            found.extend(_verb_targets(rest))
-    return [*found, *python_targets(command)]
+        found.extend(here / Path(token).expanduser() for token in [*targets, *(_verb_targets(rest) if rest else [])])
+    moved = next((where for spelled, where in segments if spelled[:1] not in (['cd'], ['pushd'], ['Set-Location'])), '')
+    return [*found, *(cwd / moved / Path(token).expanduser() for token in python_targets(command))]

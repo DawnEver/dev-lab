@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from lab_commons.census import Process
 
-from dev_lab.dev import agenthooks, forgecred, forgeoutbox, liverun
+from dev_lab.dev import agenthooks, forgecred, forgeoutbox, liverun, scratchrecords, writeroots
 from dev_lab.dev._deny_interpreter_row import INTERPRETER_REMEDY
 from dev_lab.dev.famtests.remedypaths import (
     assert_a_planted_relative_remedy_is_convicted,
@@ -26,6 +26,7 @@ from dev_lab.dev.venvpath import (
     current_os_name,
     expand_interpreter,
     remedy_interpreter,
+    running_interpreter,
     venv_interpreter,
 )
 
@@ -53,10 +54,19 @@ def test_a_linked_worktree_without_a_venv_names_the_main_checkouts(tmp_path: Pat
     assert remedy_interpreter(lane, os_name=_OS) == python.as_posix()
 
 
-def test_no_venv_anywhere_still_spells_an_absolute_path(tmp_path: Path) -> None:
+def test_no_venv_anywhere_names_the_running_interpreter_which_exists(tmp_path: Path) -> None:
+    """dev-lab #1306: a printed door names an EXISTING interpreter, never the missing ``<root>/.venv`` one."""
     said = remedy_interpreter(tmp_path, os_name=_OS)
-    assert Path(said).is_absolute()
-    assert said == (tmp_path / venv_interpreter(os_name=_OS)).as_posix()
+    assert said == running_interpreter()
+    assert Path(said).is_file()
+
+
+def test_a_linked_worktree_whose_main_has_no_venv_names_an_existing_interpreter(tmp_path: Path) -> None:
+    main = tmp_path / 'main'
+    lane = main / '.claude' / 'worktrees' / 'lane'
+    lane.mkdir(parents=True)
+    (lane / '.git').write_text(f'gitdir: {(main / ".git" / "worktrees" / "lane").as_posix()}\n', encoding='utf-8')
+    assert Path(remedy_interpreter(lane, os_name=_OS)).is_file()
 
 
 def test_both_tokens_expand_to_the_absolute_interpreter(tmp_path: Path) -> None:
@@ -102,6 +112,8 @@ def test_every_remedy_this_kit_prints_names_an_absolute_interpreter(tmp_path: Pa
         'forge credential gone': forgecred.AUTH_GONE,
         'forge credential kept': forgecred.AUTH_KEPT,
         'forge outbox': forgeoutbox._REMEDY,
+        'write-root live door': writeroots._door('x.txt', root),
+        'scratch record live refusal': scratchrecords._refusal(root / 'scratch' / 'x.log', root, 'a log'),
     }
     assert_remedies_name_absolute_interpreters(texts, floor=len(DENY_RULES))
 
@@ -138,3 +150,46 @@ def test_an_absolute_remedy_command_renders_unchanged() -> None:
     command = 'C:/r/.venv/Scripts/python.exe -m dev_lab.dev.verify'
     rule = next(rule for rule in DENY_RULES if rule.id == 'BARE-TEST-INVOCATION')
     assert command in rule.reason(Remedy(rule.needs or '', command))
+
+
+def _lane_of(main: Path) -> Path:
+    """A linked worktree of *main* (whose ``.git`` is a directory) with a rules file at the engine's seat."""
+    (main / '.git').mkdir(parents=True, exist_ok=True)
+    lane = main / '.claude' / 'worktrees' / 'lane'
+    lane.mkdir(parents=True)
+    (lane / '.git').write_text(f'gitdir: {(main / ".git" / "worktrees" / "lane").as_posix()}\n', encoding='utf-8')
+    return lane
+
+
+def _engine_says(lane: Path) -> str | None:
+    rules = lane / '.claude' / 'hooks' / 'deny-rules.json'
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rules.write_text(
+        json.dumps([{'name': 'X', 'pattern': 'boom', 'reason': f'X: h\ndoor {PYTHON_SLOT} -m d'}]), 'utf-8'
+    )
+    return agenthooks.decide('boom', rules, cwd=lane)
+
+
+def test_a_lane_with_its_own_venv_names_the_lanes(tmp_path: Path) -> None:
+    lane = _lane_of(tmp_path / 'main')
+    python = _venv(lane).as_posix()
+    assert remedy_interpreter(lane, os_name=_OS) == python
+    assert _engine_says(lane) == f'X: h\ndoor {python} -m d'
+
+
+def test_a_main_without_a_venv_never_names_mains_absent_one(tmp_path: Path) -> None:
+    """v1 #705: main had no venv, and the hint named ``<main>/.venv/.../python`` -- a door that is not there."""
+    main = tmp_path / 'main'
+    lane = _lane_of(main)
+    assert (main / '.venv').as_posix() not in (_engine_says(lane) or '')
+    python = _venv(lane).as_posix()
+    assert remedy_interpreter(lane, os_name=_OS) == python
+    assert _engine_says(lane) == f'X: h\ndoor {python} -m d'
+
+
+def test_no_interpreter_anywhere_names_the_bootstrap_first(tmp_path: Path) -> None:
+    lane = _lane_of(tmp_path / 'main')
+    said = _engine_says(lane) or ''
+    target = lane.resolve().as_posix()
+    assert f'bootstrap first: cd {target} && <any python with dev_lab> -m dev_lab.dev.dep --bootstrap {target}' in said
+    assert '.venv' not in said

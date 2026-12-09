@@ -26,6 +26,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'disposable',  # a throwaway worktree's lease: scratch and discard without a landing (split from reclaim)
     'scratchtree',  # the scratch worktree door, --scratch and --discard (split from reclaim)
     'scratchorphans',  # scratch entries no live session owns, read for the integrator (2026-11-25)
+    'scratchrecords',  # RECORDS-NEVER-LAND-IN-SCRATCH (PROPOSED): a record is refused under scratch, new here
+    'scratchcensus',  # the read-only scratch census and the hearer's once-per-record report (D500), new here
     'tomlleaves',  # the TOML leaf reader devhost renders through, split from devhost
     'vendordetect',  # detect installed vendor tools for the machine file, split from devhost
     'devsource',  # the config source's forge URL, split from devhost at the module-size band (2026-11-21)
@@ -40,6 +42,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'agent_guard',
     'launcherplan',  # ORIGINAL: split from agent_guard: keep, keep-own or rewrite the agent launcher (2026-11-19)
     'agent_wiring',  # the hook wiring table split from agent_guard (module-size band)
+    'kitretired',  # ORIGINAL: the kit's earlier-layout hook files, removed by the follow (v1 #1829, 2026-12-03)
     'backgroundrun',  # the background hooks' detach and per-repo lock, split from reclaimrun (dev-lab #640)
     'hookdispatch',  # one interpreter per hook event, reading WIRING from its own install (dev-lab #640)
     'gitdirs',  # a checkout's git and common dir read off .git without starting git (ruling D24)
@@ -83,9 +86,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'reviewturn',
     # ORIGINAL (2026-11-05): a host's ai-lab was a hand-built venv the machine file named; CI alone built it locked.
     'reviewruntime',
-    # ORIGINAL (2026-11-05): a task's key bundle moved whole -- no consumer named a task's secret or set one on a
-    # forge; each box stored provider keys by hand.
-    'taskkeys',
     'integrate',
     'trialmerge',
     'labsession',
@@ -109,6 +109,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'artifactfolder',  # the folder store's verified publication
     'selection',
     'breakglass',
+    # ORIGINAL: break-glass met an unreceipted frozen change only after it landed, refusing every later commit.
+    'breakglassfrozen',
     'retention',
     'retentionplan',
     # ORIGINAL: no rule kept a rust toolchain by its pins; 135 k files per account sat in unpinned ones.
@@ -175,6 +177,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'stopsignatures',
     'stopapproved',
     'proctable',
+    # ORIGINAL: a lane's own processes proven by place, not signature (a runaway test binary, 2026-12-03).
+    'lanerun',
     # ORIGINAL: the agent background-shell sweep, a session's shell lives fifty minutes (demand 2026-11-15).
     'shellreaper',
     # ORIGINAL: the launch-time bound of a background shell and its user grant (ruling 2026-11-15).
@@ -189,17 +193,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     # ORIGINAL: user ruling 2026-10-30, a resource a repo produces no part for.
     'unproduced',
     'hostrefresh',
-    # ORIGINAL: no gate read a task ledger; the opt-in task-bound row (user ruling 2026-11-14) is new.
-    'taskgate',
-    # ORIGINAL: the one reader of the global task ledger and of the task a branch names (user ruling 2026-11-23).
-    'taskledger',
-    'task',  # the task door, the ledger's one writer (rem's task CLI retired, 2026-11-23), new here
-    'taskclaim',  # the claim: one branch, one PR, one owner at a time (user design 2026-11-29), new here
-    'taskremind',  # the claim's end-of-turn push reminder, a light Stop row (2026-11-29), new here
-    'taskjournal',  # a task's record read: the journal grammar and the union-duplicate reader, new here
-    'taskauthority',  # the user's grant to open/close a task, from their own prompt only, new here
-    'taskmigrate',  # the one-time move of a checkout's retired task store into the ledger, new here
-    'taskpublish',  # ORIGINAL: 2026-11-27, the ledger pushes its own write (v1 FAM-15), new here
     # ORIGINAL: no door brought a main checkout to its branch tip losslessly; agents did it by hand.
     'mainsync',
     # ORIGINAL: the clean-only removal door is new; it encodes a consumer's incident, not its code.
@@ -325,6 +318,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'filechecks',
     'ciworkflows',
     'heavybox',  # ORIGINAL: cargo builds and native syncs take the host box at a declared cost (2026-11-29)
+    'cargobox',  # ORIGINAL: an agent's bare cargo build held 17.6 GB outside the box (consumer #705, 2026-12-03)
     'ciworkflowrefusals',  # the render refusals and their placeholders, split from ciworkflows (2026-11-29)
     'ciworkflowshape',  # a rendered workflow's pure transforms, split from ciworkflows (2026-11-20)
     'backedup',  # a file replaced whole, its previous content kept: the machine-file doors' one write (2026-11-20)
@@ -359,10 +353,13 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'accountsweep',  # ORIGINAL: the caller's retention rules streamed to an account too full to update (2026-11-22)
     'checkoutfollow',  # ORIGINAL: a clean primary checkout follows its integration branch (2026-11-12)
     'liverun',
+    'processkinds',  # split out of liverun (MODULE-SIZE-ALARM), 2026-12-02
+    'nativelane',  # 2026-12-03, consumer v1 #1319/#1813: Python env first, native queued; a source-only lane
+    'nativescope',  # 2026-12-02, consumer v1 #1634: a targeted run over a stale native it never imports
     'codexdeny',  # ORIGINAL: the deny registry rendered as Codex execpolicy rules, and its gaps (2026-11-16)
     'trackedrender',  # ORIGINAL: split from agent_guard: a tracked render needs the checkout's kit (2026-11-17)
     'retiredfiles',  # ORIGINAL: split from codeplace: a checkout's own declared retired-file rows (2026-11-17)
-    'retirementclass',  # ORIGINAL: keep-valuable-options -- each retirement classified (O55, 2026-11-20)
+    'retired',  # ORIGINAL: D625 -- one layered retired-name registry, classified rows, one refusal point
     'strays',  # ORIGINAL: split from codeplace: the STRAY-FILE-REFUSED census and its hooks (2026-11-17)
     'metrics',
     'metrics_compute',
@@ -430,6 +427,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'changeselect',  # ORIGINAL: 2026-11-24, the tests a change reaches, run by verify --changed
     'stallwatch',  # ORIGINAL: 2026-11-24, a test run ends when it is dead, not when the wall says so
     'worktreeseeds',  # ORIGINAL: 2026-11-24, the gitignored files a worktree is gated with, as data
+    'worktreeunbare',  # ORIGINAL: 2026-12-08, a linked worktree of a shared core.bare=true repo gets bare = false
     'cratefresh',  # ORIGINAL: 2026-11-24, the Rust side of dependency freshness
     'toolchain',  # ORIGINAL: 2026-11-24, what a checkout needs on this host before its environment can build
     'docrows',  # ORIGINAL: 2026-11-24, a repo's documentation site built from data
@@ -438,6 +436,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'secretkit',  # ORIGINAL: 2026-11-24, TYPED-VALUES-ARE-SHOWN, the kit half: a stale kit never prompts
     'machineroutes',  # ORIGINAL: 2026-11-24, MACHINES-MEET-ONLY-THROUGH-THE-FORGE
     'githubtests',  # ORIGINAL: 2026-11-27, GITHUB-TESTS-ON-ACTIONS
+    'gpuneeds',  # ORIGINAL: 2026-12-06, learn/symbolic hosts chosen by probed GPU memory
     'notices',  # ORIGINAL: 2026-11-24, the third-party license notice generated from the environment
     'portmeasure',  # ORIGINAL: 2026-11-24, MEASURE-BEFORE-PORTING, a new native crate carries its measured reason
     'priorart',  # ORIGINAL: 2026-11-24, PRIOR-ART-FIRST, a new product module named like an existing one cites it
@@ -450,4 +449,5 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'branchcensus',  # the branch census and its two ref readers, split from branchset (2026-11-26)
     'repodeltas',  # loading a repo's DELTAS module, split from famfiles (2026-11-26)
     'standby',  # ORIGINAL: 2026-11-28, v1 ruling D218, a posted standby is a resting state
+    'diskfull',  # ORIGINAL: 2026-12-04, v1 #2743, DISK-FULL names the full volume, its holders and the door
 )

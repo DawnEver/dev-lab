@@ -5,13 +5,13 @@ The pins are :func:`dev_lab.dev._relock_lockfile.floated`.
 :func:`lag_of` is THE one measure of "behind": the first-parent landings a line holds that a commit lacks, aged from
 the OLDEST of them (now minus its committer time). A line quiet for days does not make an old pin stale; a pin
 passed over hours ago is, however few commits passed it. :data:`LAG_WINDOW` is THE one "current enough"
-(DECISION 14), declared here once: the forge's ``lock/lag`` status (:func:`within_window` on a sibling's line) and
-PR-HEAD-IS-CURRENT (:mod:`dev_lab.dev.prcurrent`: the forge's ``pr-current`` status, ``forge pr ready`` and the
-pre-push row, on the repo's own integration AND the floated siblings) all read it. User ruling 2026-11-15: a
-20-commit window expired within hours on a sibling landing 70+ commits a day, so it is a time window now. It reads
-lock TEXT and never writes; :mod:`dev_lab.dev.relock` is the party that moves a pin, these only judge one. A line
-that cannot be read is an :data:`~dev_lab.dev.lockcheck.UNRESOLVED` sentence naming the fetch: it refuses, never
-admits.
+(DECISION 14), declared here once: the forge's ``lock/lag`` status (:func:`floating_lag` on a sibling's line) and
+PR-HEAD-IS-CURRENT (:mod:`dev_lab.dev.prcurrent`: the forge's ``pr-current`` status and the
+pre-push row, on the repo's own integration -- never on a sibling: a pin's lag is integration's to carry) read it.
+User ruling 2026-11-15: a 20-commit window expired within hours on a sibling landing 70+ commits a day, so it is a
+time window now. It reads lock TEXT and never writes; :mod:`dev_lab.dev.relock` is the party that moves a pin, these
+only judge one. A line that cannot be read is an :data:`~dev_lab.dev.lockcheck.UNRESOLVED` sentence naming the
+fetch: it refuses, never admits.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from dev_lab.dev.lockcheck import LOCK, UNRESOLVED
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.relock import SHORT, RelockFailed
 
-__all__ = ['LAG_WINDOW', 'LOCAL_ONLY', 'Lag', 'floating_lag', 'hours', 'lag_of', 'within_window']
+__all__ = ['LAG_WINDOW', 'LOCAL_ONLY', 'Lag', 'floating_lag', 'hours', 'lag_of']
 
 #: How long a line may hold a landing a commit lacks and the commit still be current enough -- THE one window. The
 #: relock pull request follows every sibling push within a serve tick or two, so a carried lock lags minutes; past
@@ -128,8 +128,3 @@ def floating_lag(lock: str, window: timedelta, *, behind: Callable[[str, str, st
         if lag.past(window):
             found.append(f'{LOCK} pins {one.name} {lag} behind its {one.branch} (window {hours(window)})')
     return tuple(found)
-
-
-def within_window(lock: str, *, behind: Callable[[str, str, str], Lag] = _behind) -> tuple[str, ...]:
-    """:func:`floating_lag` at :data:`LAG_WINDOW`: why lock text *lock* is not current enough, one sentence each."""
-    return floating_lag(lock, LAG_WINDOW, behind=behind)

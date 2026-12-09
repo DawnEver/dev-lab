@@ -27,7 +27,7 @@ def _wired(tmp_path: Path, monkeypatch, *, code: int | None, part: str = 'base')
     posted: list[dict[str, Any]] = []
     (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noutput = "out/logs"\n', encoding='utf-8')
 
-    def run(argv: list[str], **kwargs: object) -> object:
+    def run(argv: list[str], **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         if argv[:2] == ['git', 'rev-parse']:
             return type('Done', (), {'returncode': 0, 'stdout': _SHA + '\n'})()
         _ENVS.append(cast('dict[str, str]', kwargs.get('env')))
@@ -104,7 +104,7 @@ def test_a_family_command_cannot_pass_with_a_malformed_layout_policy(tmp_path: P
     started: list[list[str]] = []
     execute = commandpart._door.run
 
-    def run(argv: list[str], **kwargs: object) -> object:
+    def run(argv: list[str], **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         started.append(list(argv))
         return execute(argv, **kwargs)
 
@@ -139,7 +139,7 @@ def test_a_non_pytest_command_must_execute_the_same_family_guards(tmp_path: Path
     posted: list[dict[str, Any]] = []
     execute = commandpart._door.run
 
-    def run(argv: list[str], **kwargs: object) -> object:
+    def run(argv: list[str], **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         if argv[-1:] == ['test']:
             started.append(list(argv))
             return type('Done', (), {'returncode': 0})()
@@ -166,7 +166,7 @@ def test_the_program_is_resolved_on_path_so_a_windows_cmd_shim_runs(tmp_path: Pa
     posted = _wired(tmp_path, monkeypatch, code=0)
     wired_run = commandpart._door.run
 
-    def run(argv: list[str], **kwargs: object) -> object:
+    def run(argv: list[str], **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         started.append(list(argv))
         return wired_run(argv, **kwargs)
 

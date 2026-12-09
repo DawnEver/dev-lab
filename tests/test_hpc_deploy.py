@@ -7,6 +7,7 @@ box: it logs its argv to ``calls.log`` and keeps its state in files under the te
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import sys
@@ -32,6 +33,7 @@ from dev_lab.dev.hpcaccount.declaration import declaration, parser
 from dev_lab.dev.hpcaccount.grantslice import grant_slice
 from dev_lab.dev.hpcaccount.steps import Tools
 from dev_lab.dev.roles import ROLES_ENV
+from dev_lab.dev.venvpath import VENV_LAYOUTS
 
 URL: Final = 'https://forge.example/team'
 LAB: Final = ('--repo', f'dev-lab={URL}/dev-lab.git@trunk')
@@ -48,6 +50,8 @@ DECLARE: Final = (
     '--host', 'login02', *LAB, '--repo', f'alpha={URL}/alpha.git@trunk', '--repo', f'beta={URL}/beta.git@trunk', *GRANT
 )  # fmt: skip
 SACCT: Final = 'acct-free|cpu=96,mem=360G\nacct-free|cpu=96,mem=360G\n'
+
+TAIL: Final = '/'.join(VENV_LAYOUTS[os.name][1:])
 
 FAKE_CRONTAB: Final = r"""
 import os, pathlib, sys
@@ -99,6 +103,19 @@ import pathlib, sys
 with pathlib.Path(sys.argv[1]).open('a') as f: f.write(sys.argv[2] + ' ' + ' '.join(sys.argv[3:]) + '\n')
 """
 
+#: The job's shell: logs as FAKE_LOGGER does, and a ``uv sync`` leaves its interpreter as uv does -- publish refuses an
+#: environment holding none (#1252), and runs (#1252's reds on Linux). argv[1] is its path inside an environment.
+FAKE_SH: Final = r"""
+import os, pathlib, sys
+with pathlib.Path(sys.argv[2]).open('a') as f: f.write(sys.argv[3] + ' ' + ' '.join(sys.argv[4:]) + '\n')
+env = os.environ.get('UV_PROJECT_ENVIRONMENT')
+if env and 'uv sync' in ' '.join(sys.argv[4:]):
+    python = pathlib.Path(env, sys.argv[1])
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')  # runs and knows no verb: the migration skips
+    python.chmod(0o755)  # the deploy's box-ledger migration probes it: an empty file exec's as PermissionError
+"""
+
 
 @dataclass(frozen=True)
 class Box:
@@ -134,8 +151,11 @@ class Box:
             submit=self.submit,
         )
 
-    def submit(self, checkout: Path, key: str, **kw: str) -> str:
-        self.jobs.append((checkout, key, kw['script']))
+    def submit(  # prep.submit's own signature: a caller missing a keyword fails here too
+        self, checkout: Path, key: str, *, python: str, root: str, script: str, kit: str, retry: bool = False
+    ) -> str:
+        del python, root, kit, retry
+        self.jobs.append((checkout, key, script))
         return f'submitted job {len(self.jobs)}'
 
     def prep(self, name: str) -> int:
@@ -185,7 +205,7 @@ def box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Box:
         git=(sys.executable, str(_write(tmp_path / 'git.py', FAKE_GIT)), str(calls)),
         crontab=(sys.executable, str(_write(tmp_path / 'crontab.py', FAKE_CRONTAB)), str(crontab)),
         uv=(sys.executable, logger, str(calls), 'uv'),
-        sh=(sys.executable, logger, str(calls), 'sh'),
+        sh=(sys.executable, str(_write(tmp_path / 'sh.py', FAKE_SH)), TAIL, str(calls), 'sh'),
         id=(sys.executable, answer, 'FAKE_ID', str(calls), 'id'),
         sacctmgr=(sys.executable, answer, 'FAKE_SACCT', str(calls), 'sacctmgr'),
     )
@@ -200,7 +220,7 @@ def test_twice_gives_the_one_marked_line_and_keeps_the_users_own(box: Box) -> No
     assert lines[0] == '0 1 * * * echo mine'
     assert _ticked_names(lines) == {'dev-lab', 'alpha', 'beta'}
     [line] = [line for line in lines if cronline.MARK in line]
-    assert line.split(' ', 1)[0].endswith('-59/5'), 'the schedule default period'
+    assert line.split(' ', 1)[0].endswith('-59/30'), 'the schedule default period'
     assert 'flock -n' not in line, 'the tick takes its own lock, which names its holder'
     lock = shlex.quote(str(box.root / 'serve' / deploy_spec.TICK_LOCK))
     assert line.split(' >> ')[0].endswith(
@@ -265,7 +285,7 @@ def test_the_declaration_is_stored_once_and_a_disagreeing_one_is_refused(
 
 def test_an_undeclared_box_names_the_flags(box: Box, capsys: pytest.CaptureFixture[str]) -> None:
     assert box.run() == 2
-    assert '--host <login host> --repo' in capsys.readouterr().err
+    assert 'declare it once with --repo' in capsys.readouterr().err
 
 
 def test_remove_deletes_only_the_marked_lines(box: Box) -> None:
@@ -327,6 +347,34 @@ def test_the_deploy_builds_nothing_and_asks_each_prep_job_once(box: Box) -> None
     box.jobs.clear()
     assert box.run() == 0
     assert box.jobs == [], 'every environment is current: no job is asked'
+
+
+def test_a_prep_job_sbatch_refused_refuses_that_repo_naming_why(
+    box: Box, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EVERY-WALL-TEACHES: ``sbatch`` refusing the prep job refuses THAT repo with sbatch's words, the rest go on.
+
+    Measured 2026-12-02 (three research accounts): the job door's RuntimeError escaped the deploy as a traceback
+    whose block-buffered stdout landed after it, so the log ended at the [prep] title. PLANTED CONTROL: alpha alone
+    is refused; the others are still asked and the deploy reports the refusal at its end.
+    """
+    said = 'bash exited 1: sbatch: error: Batch job submission failed: Invalid account or account/partition'
+
+    asked = Box.submit
+
+    def submit(  # Box.submit's own signature, forwarded
+        self: Box, checkout: Path, key: str, *, python: str, root: str, script: str, kit: str, retry: bool = False
+    ) -> str:
+        if checkout.name == 'alpha':
+            raise RuntimeError(said)
+        return asked(self, checkout, key, python=python, root=root, script=script, kit=kit, retry=retry)
+
+    monkeypatch.setattr(Box, 'submit', submit)
+    assert box.run(*DECLARE) == 2
+    err = capsys.readouterr().err
+    assert f'alpha: its prep job could not be asked: {said}' in err
+    assert f'deploy refused alpha (not served, no crontab line): prep job not asked: {said}' in err
+    assert sorted(path.name for path, _key, _script in box.jobs) == ['beta', 'dev-lab']
 
 
 def test_a_changed_key_builds_beside_and_publishes_never_syncing_the_live_venv(box: Box) -> None:
@@ -391,6 +439,23 @@ def test_a_token_the_api_refuses_is_refused_before_anything_changes(
     assert box.run(*DECLARE) == 0
 
 
+def test_an_account_wide_phase_that_fails_alarms_every_repo_it_would_serve(box: Box) -> None:
+    """A failed upgrade is never only a log line: the stopped phase raises one ``run`` alarm per repo it would serve.
+
+    PLANTED CONTROL: the same deploy with the API allowed raises none.
+    """
+    box.refused_api['beta'] = 'GET /api/v1/user refused'
+    assert box.run(*DECLARE) == 2
+    alarmed = [repo for repo, _subject, _body in box.alarms]
+    assert len(alarmed) == 3, 'the kit and both repos'
+    assert {f'{URL}/alpha.git', f'{URL}/beta.git'} <= set(alarmed)
+    assert all('[credentials]' in subject for _repo, subject, _body in box.alarms)
+    box.refused_api.clear()
+    box.alarms.clear()
+    assert box.run(*DECLARE) == 0
+    assert box.alarms == []
+
+
 def test_a_repo_the_family_binds_elsewhere_is_never_api_checked_even_before_its_first_clone(
     box: Box, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -447,10 +512,13 @@ def test_a_missing_tool_is_installed_or_refused_by_name(
         return True
 
     monkeypatch.setattr(tick, '_runs', runs)
+    monkeypatch.setattr(tick, '_said', lambda *_a: '')
     monkeypatch.setattr(tick, 'declared', lambda _c: deploy_steps.Builds(install='uv sync', needs=('cargo',)))
     start = len(box.logged())
     assert box.prep('alpha') == 0
-    installs = [line for line in box.logged()[start:].splitlines() if line.startswith('sh curl')]
+    installs = [
+        line for line in box.logged()[start:].splitlines() if 'curl ' in line
+    ]  # behind the uv cache lock (14c4094f)
     assert len(installs) == 2
     assert 'UV_NO_MODIFY_PATH=1' in installs[0]
     assert '--no-modify-path' in installs[1]
@@ -600,7 +668,9 @@ def test_a_repo_row_declares_the_parts_this_account_produces_first_and_it_reads_
     spec = deploy_spec.Deployment('h', '/r/src', '3.13', (affined, deploy_spec.Repo('b', 'https://x/b', 'r')))
     path = _write(tmp_path / 'config.toml', deploy_spec.render(spec))
     assert deploy_spec.load(path) == spec
-    assert [repo.verify for repo in deploy_spec.load(path).repos] == [('tests/*',), ()], 'PLANTED CONTROL: b has none'
+    loaded = deploy_spec.load(path)
+    assert loaded is not None
+    assert [repo.verify for repo in loaded.repos] == [('tests/*',), ()], 'PLANTED CONTROL: b has none'
 
 
 def test_the_retired_serve_key_is_refused_by_name_with_its_remedy(tmp_path: Path) -> None:
@@ -811,7 +881,9 @@ def test_a_tick_whose_refresh_spent_its_wall_serves_nothing_and_says_so(
     left = tickwall.Wall(record, 3600.0)
     assert tick.tick('alpha', home=box.home, config=box.machine, tools=box.tools, run=run, wall=left) == 0
     assert served == [left]
-    assert tickholder.read(record).phase == 'serving alpha'
+    held = tickholder.read(record)
+    assert held is not None
+    assert held.phase == 'serving alpha'
 
 
 def test_the_tick_wall_is_the_schedule_tick_wall_default_40_minutes(tmp_path: Path) -> None:
@@ -836,6 +908,19 @@ def test_a_tick_wall_that_is_no_positive_whole_minute_duration_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match=rf'\[schedule\] tick_wall = .*{named}'):
         _cron_spec(f'\n[schedule]\ntick_wall = {wall}\n', tmp_path)
+
+
+def test_a_research_account_never_reads_a_stale_schedule(tmp_path: Path) -> None:
+    """User ruling 2026-12-02: a research account has no cron, so a stale [schedule] (even a retired key) is not read.
+
+    PLANTED CONTROL: the same table on a verification account is refused (the test below).
+    """
+    lab = deploy_spec.Repo(deploy_spec.KIT, f'{URL}/dev-lab.git', 'trunk')
+    base = deploy_spec.render(deploy_spec.Deployment('h', '/r/src', '3.13', (lab,), role=deploy_spec.RESEARCH))
+    spec = deploy_spec.load(_write(tmp_path / 'config.toml', base + '\n[schedule]\ntick_minutes = 15\n'))
+    assert spec is not None
+    assert spec.role == deploy_spec.RESEARCH
+    assert (spec.tick, spec.tick_wall) == (deploy_spec.DEFAULT_TICK, deploy_spec.DEFAULT_TICK_WALL)
 
 
 def test_the_retired_tick_keys_are_refused_with_their_new_line(tmp_path: Path) -> None:
@@ -927,7 +1012,7 @@ def test_the_cron_period_is_the_schedule_tick_staggered_per_account(
         assert lines == cronline.cron_lines(spec, Path('/home') / user), 'deterministic'
         offsets.add(offset)
     assert len(offsets) > 1, 'accounts are staggered'
-    assert _cron_spec('', tmp_path).tick == 5 * 60
+    assert _cron_spec('', tmp_path).tick == 30 * 60
 
 
 @pytest.mark.parametrize('period', ['"7 min"', '"0 min"', '"2.5 min"', '"15"', '15', '"90 s"'])
@@ -999,12 +1084,12 @@ def _marked(box: Box) -> set[str]:
     return _ticked_names(box.crontab.read_text(encoding='utf-8').splitlines() if box.crontab.exists() else [])
 
 
-def test_a_research_account_carries_no_serve_line_and_leaves_crontab_untouched(
+def test_a_research_deploy_installs_no_cron_and_removes_a_marked_line(
     box: Box, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """User ruling 2026-11-06: only a Forge Verification account serves; a research deploy never touches crontab.
+    """User rulings 2026-11-06 and 2026-12-02: only a Forge Verification account serves; a research account has NO cron.
 
-    A role switched away from verification drops its lines through the explicit door (``deploy --remove``).
+    Its deploy installs no marked line and REMOVES one a former role left, every other line kept.
     PLANTED CONTROL: verification writes them.
     """
     _write(box.crontab, '0 1 * * * echo mine\n')
@@ -1015,11 +1100,11 @@ def test_a_research_account_carries_no_serve_line_and_leaves_crontab_untouched(
     box.calls.unlink(missing_ok=True)
     assert box.run() == 0
     calls = box.logged()
-    assert 'crontab' not in calls
     assert 'hpcaccount tick' not in calls, 'a research account is never ticked'
     assert 'fetch -q origin' in calls, 'its checkouts are still kept for research'
-    assert box.run('--remove') == 0
     assert _marked(box) == set()
+    assert 'crontab: remove' in capsys.readouterr().out
+    assert box.run() == 0, 'a second research deploy finds nothing to remove'
     assert box.crontab.read_text(encoding='utf-8') == '0 1 * * * echo mine\n', 'every other line kept'
 
 
@@ -1086,7 +1171,11 @@ def test_a_role_beyond_the_defaults_needs_the_workstations_table(box: Box, capsy
     assert 'deploy-fleet' in capsys.readouterr().err
     box.calls.unlink(missing_ok=True)
     assert box.run(*_fleet('batch', serves=False, read_only=True)) == 0
-    assert 'crontab' not in box.logged(), 'its table says it does not serve: no scheduler step at all'
+    assert _marked(box) == set(), 'its table says it does not serve: the line its verification past left is removed'
+    box.calls.unlink(missing_ok=True)
+    assert box.run(*_fleet('batch', serves=False, read_only=True)) == 0
+    written = [line for line in box.logged().splitlines() if line.strip() == 'crontab -']
+    assert written == [], 'no line written, nothing left to remove'
 
 
 def test_a_serve_tick_on_a_research_account_refuses_naming_the_role(
@@ -1194,7 +1283,9 @@ def _alias_declare(role: str) -> tuple[str, ...]:
 def test_a_research_deploy_through_the_login_alias_passes_on_any_node_and_records_the_alias(box: Box) -> None:
     """A research account installs no cron line, so it needs no node pin: its host is the grant's alias."""
     assert box.run(*_alias_declare(deploy_spec.RESEARCH), host='login04.int.cluster') == 0
-    assert deploy_spec.load(box.machine).host == 'login.example'
+    loaded = deploy_spec.load(box.machine)
+    assert loaded is not None
+    assert loaded.host == 'login.example'
     assert box.run(host='login07.int.cluster') == 0, 'the alias landed on another node: still the same account'
 
 
@@ -1270,8 +1361,9 @@ def test_a_research_deploy_has_nothing_of_serving(
     assert box.run() == 0
     out = capsys.readouterr().out
     calls = box.logged()
-    assert 'crontab' not in calls
-    assert '[cron]' not in out
+    written = [line for line in calls.splitlines() if line.strip() == 'crontab -']
+    assert written == [], 'a forbidden crontab holds no line: nothing written'
+    assert 'none removed' in out, 'the refusal is said, never a deploy failure'
     assert '[tick]' not in out
     assert 'merge-tree' not in calls
     assert 'fetch -q origin' in calls, 'its checkouts are still kept for research'

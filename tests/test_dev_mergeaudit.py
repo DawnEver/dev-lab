@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -372,7 +373,7 @@ def test_a_blobless_clone_fetches_the_audited_blobs_before_reading_them(
     run = mergeaudit._door.run
     absent: list[str] = []
 
-    def guarded(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def guarded(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:  # noqa: ANN401 -- subprocess keywords, passed through
         if argv[3:5] == ['cat-file', '--batch']:
             check = subprocess.run(
                 [_GIT, '-C', str(clone), 'cat-file', '--batch-check'],
@@ -431,7 +432,7 @@ def test_a_hand_resolved_merge_in_a_blobless_clone_fetches_only_what_is_missing(
     run = mergeaudit._door.run
     wanted: list[str] = []
 
-    def spy(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def spy(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:  # noqa: ANN401 -- subprocess keywords, passed through
         if 'fetch' in argv:
             wanted.extend(argv)
         return run(argv, **kwargs)
@@ -456,7 +457,7 @@ def test_the_audit_reads_each_distinct_blob_once_with_a_timeout_scaled_to_their_
     head = _git(repo, 'rev-parse', 'HEAD')
     batches, real = [], mergeaudit._door.run
 
-    def spy(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def spy(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:  # noqa: ANN401 -- subprocess keywords, passed through
         if 'cat-file' in argv:
             batches.append((kwargs['input'].decode().split(), kwargs['timeout']))
         return real(argv, **kwargs)
@@ -472,9 +473,71 @@ def test_the_audit_reads_each_distinct_blob_once_with_a_timeout_scaled_to_their_
 def test_a_git_that_times_out_is_the_audits_refusal_naming_its_limit(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def slow(argv: list[str], **kwargs: object) -> None:
+    def slow(argv: list[str], **kwargs: Any) -> None:  # noqa: ANN401 -- subprocess keywords, passed through
         raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
 
     monkeypatch.setattr(mergeaudit._door, 'run', slow)
     with pytest.raises(mergeaudit.MergeAuditError, match=r'git cat-file --batch timed out after \d+ s'):
         mergeaudit._git(repo, 'cat-file', '--batch', data=b'', timeout=7)
+
+
+def test_the_refusal_ends_with_ready_to_paste_trailers_that_pass_once_reasoned(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _pending_merge_dropping_b(repo)
+    monkeypatch.chdir(repo)
+    message = repo / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeaudit.main([str(message)]) == 1
+    _, marker, block = capsys.readouterr().err.partition(mergeaudit.PASTE_HEADER)
+    assert marker
+    pasted = block.strip().splitlines()
+    assert pasted == [f'{mergeaudit.TRAILER}: LOST test_b -- <reason>']
+    filled = [line.replace('<reason>', 'moved upstream') for line in pasted]
+    message.write_text('merge lane\n\n' + '\n'.join(filled) + '\n', encoding='utf-8')
+    assert mergeaudit.main([str(message)]) == 0
+
+
+def _failing_batch(monkeypatch: pytest.MonkeyPatch, failures: int) -> list[int]:
+    """Make the first *failures* ``cat-file --batch`` calls fail as git would; the calls are counted."""
+    calls, real = [], mergeaudit._door.run
+
+    def flaky(argv: list[str], **kwargs: Any) -> Any:  # noqa: ANN401 -- subprocess keywords, passed through
+        if 'cat-file' in argv and '--batch' in argv:
+            calls.append(1)
+            if len(calls) <= failures:
+                return subprocess.CompletedProcess(argv, 128, b'', b'fatal: planted batch failure')
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(mergeaudit._door, 'run', flaky)
+    return calls
+
+
+def test_a_batch_read_that_fails_once_is_retried(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _pending_merge_dropping_b(repo)
+    monkeypatch.chdir(repo)
+    calls = _failing_batch(monkeypatch, 1)
+    message = repo / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeaudit.main([str(message)]) == 1
+    assert len(calls) == 2
+    assert 'LOST test_b' in capsys.readouterr().err, 'the retry judged the merge'
+
+
+def test_a_batch_read_that_fails_twice_names_the_audit_as_the_cause_and_the_door(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _pending_merge_dropping_b(repo)
+    monkeypatch.chdir(repo)
+    calls = _failing_batch(monkeypatch, 2)
+    message = repo / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeaudit.main([str(message)]) == 1
+    err = capsys.readouterr().err
+    assert len(calls) == 2
+    assert 'the audit could not read' in err, err
+    assert 'planted batch failure' in err, err
+    assert 'Door: rerun the commit' in err, err
+    assert 'lost or rewrote tests' not in err, 'its own failure is never blamed on the merge'

@@ -16,3 +16,14 @@ def test_the_row_refuses_its_examples_and_permits_its_controls() -> None:
 
 def test_the_row_is_registered() -> None:
     assert NO_BACKUP_COPIES in DENY_ROWS
+
+
+def test_a_worktree_named_with_scratch_in_it_is_not_a_scratch_root() -> None:
+    """A task worktree `.claude/worktrees/scratch-wall-real-door` was refused as a copy into scratch/ (2026-12-08)."""
+    import re  # noqa: PLC0415
+
+    from dev_lab.dev import _deny_nobackup_row  # noqa: PLC0415
+
+    root = re.compile(_deny_nobackup_row._ROOT)
+    assert not root.fullmatch('.claude/worktrees/scratch-wall-real-door')
+    assert root.fullmatch('scratch/x'), 'the control: a real scratch path still matches'

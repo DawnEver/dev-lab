@@ -139,7 +139,9 @@ def unowned_console_writes(paths: tuple[Path, ...], *, exempt: dict[str, str] = 
         if name == THE_ONE_WRITER or name in exempt:
             continue
         out.extend(
-            f'{name}:{node.lineno}' for node in ast.walk(parse(path)) if _writes_a_stream(node) or _is_print(node)
+            f'{name}:{node.lineno}'
+            for node in ast.walk(parse(path))
+            if isinstance(node, ast.expr) and (_writes_a_stream(node) or _is_print(node))
         )
     return tuple(sorted(out))
 

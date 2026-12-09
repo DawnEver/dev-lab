@@ -10,13 +10,14 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'ONE-BRANCH-ONE-OWNER',
         (
             # Why: user design 2026-11-29 (multi-session part C): ownership is per branch, never per session.
-            'One branch, one PR, one owner at a time: THE CLAIM IS THE BRANCH. `python -m dev_lab.dev.task start '
-            '<slug>/<feature>` pushes `pr/<slug>/<feature>` as a NEW ref (never forced; the forge refusing an '
+            'One task, one branch, one PR: THE CLAIM IS THE BRANCH, the task`s `pr/<slug>/integration` (D558), '
+            'which every seat on the task shares. `python -m dev_lab.dev.task start '
+            '<slug>/integration` pushes `pr/<slug>/integration` as a NEW ref (never forced; the forge refusing an '
             'existing ref is the atomic claim, naming holder and time), then makes its worktree and draft PR. The '
             'owner is the tip`s `Lab-Session: <agent>:<native id>` trailer, the lease its time (no heartbeat); '
             '`start --take` takes over a branch with no push for `[tasks] takeover_after` (default 2 h) in its '
             'worktree when held here, else after `[tasks] remote_takeover_after` (default twice that), by '
-            'fast-forward. A session may hold several PRs, one per branch; the Stop row asks a dirty or unpushed '
+            'fast-forward. A session may hold several tasks, one branch each; the Stop row asks a dirty or unpushed '
             'task branch to push.'
         ),
         ('tests/test_dev_taskclaim.py', 'tests/test_dev_labsession.py', 'tests/test_dev_pradmit.py'),
@@ -24,8 +25,21 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'NO-STACKED-PRS',
         (
-            'Every PR is cut from and targets integration: `forge pr create` tells a head holding another open '
-            "PR's unmerged commits that it is stacked and lands only after that PR, and opens it anyway."
+            'Every task PR is cut from and targets integration: `forge pr create` tells a task branch holding '
+            "another open task PR's unmerged commits that it is stacked and lands only after that PR, and opens it "
+            'anyway (D558).'
+        ),
+        ('tests/test_dev_pradmit.py',),
+    ),
+    (
+        'STACKED-ON-DECLARED',
+        (
+            # Why: user ruling D505 (2026-12-04); the --stacked-on flag is #1506's.
+            'A task PR built on another task`s open PR (its `pr/<other>/integration` watched through '
+            '`labSyncFrom`) declares it with `forge pr create --stacked-on N`. It still targets '
+            'integration and lands only after N; `forge pr create` names a head holding another open PR`s unmerged '
+            'commits as stacked (`pradmit`, NO-STACKED-PRS). An undeclared stack is NOT ENFORCED until #1506 '
+            'refuses it (D505, D558).'
         ),
         ('tests/test_dev_pradmit.py',),
     ),
@@ -62,9 +76,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             # Why: v1 ruling D320 (#442): the author's own run is the merge evidence, bound to the sha it ran on.
             'A PR is marked ready only with its evidence at its head: on a repo declaring `[tool.dev_lab.ready] '
             'evidence_at_head = true`, `forge pr ready <N>` is refused unless the head sha carries a `success` '
-            'commit status under `evidence/` (`forgegates`).'
+            "commit status under `evidence/` or its body carries the author's passing `VERDICT` line, plus a cargo "
+            'test or clippy summary line when the diff touches Rust (D394) (`forgegates`).'
         ),
-        ('tests/test_dev_forgegates.py',),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py'),
     ),
     (
         'D323-REVIEWER',
@@ -72,11 +87,12 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             # Why: v1 rulings D323 and D335 (2) (#442): a contracts-tier change is reviewed BEFORE merge, only it.
             'A contracts-tier head is reviewed before it merges: on a repo declaring `[tool.dev_lab.ready] '
             'reviewer_at_head = true`, a head changing a guarded path (a frozen path, a declared IR schema, a '
-            'contracts tree: `forgereview_independent.guarded`, read from the declarations) is refused at `forge pr '
+            'contracts tree: `forgereview_independent.guarded`, read from the declarations -- or exactly the globs '
+            'of `[tool.dev_lab.ready] substantive` where a repo declares them, D394) is refused at `forge pr '
             'ready` and waits in the merge decision until a forge review APPROVED that exact head; any other head is '
             'free of it (`forgegates`).'
         ),
-        ('tests/test_dev_forgegates.py',),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py'),
     ),
     (
         'BREAK-GLASS-NEEDS-EVIDENCE',
@@ -134,7 +150,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             '`task:<slug>`, and every PR a session of the task opened or pushed. ONE machine hearer (`forgefeed`) '
             'reads each declared repository`s issues and PRs updated since a saved cursor ONCE per tick -- never a '
             'request per thread -- and routes each change to its task`s queue, which each session whose checkout is on '
-            'a head of the task (`pr/<task>/<feature>`) reads once through its own cursor; open PRs` commit '
+            'the task`s branch (`pr/<task>/integration`) reads once through its own cursor; open PRs` commit '
             'statuses are still read per PR. Each is said at the next prompt. '
             'Detail: docs-src/dev/forgefeed.md.'
         ),

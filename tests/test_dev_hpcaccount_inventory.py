@@ -81,7 +81,7 @@ def test_a_path_that_is_not_home_relative_names_is_refused(path: str) -> None:
 def test_inventory_is_a_read_of_look_and_takes_a_path() -> None:
     assert 'inventory' in look.READS
     assert look.command_of('inventory', 'work/src', '/root') == inventory.command('work/src')
-    with pytest.raises(ValueError, match='take one home-relative path'):
+    with pytest.raises(ValueError, match='inventory takes one path'):
         look.command_of('inventory', '', '/root')
 
 
@@ -154,3 +154,9 @@ def test_the_family_generated_lab_ci_is_never_unpushed_work(home: Path) -> None:
     (pushed / 'notes.txt').write_text('mine', encoding='utf-8')
     (checkout,) = (c for c in inventory.parse(_read(home, 'work')).checkouts if Path(c.path).name == 'pushed')
     assert checkout.reasons() == ['1 changed or untracked path(s)'], 'PLANTED CONTROL: a real untracked file counts'
+
+
+def test_a_job_read_without_its_id_names_the_job_door() -> None:
+    """every-wall-teaches: `look job` without an id names `job <job id or name>`, never a false 'no other read'."""
+    with pytest.raises(ValueError, match=r'job takes one job id or name \(job <job id or name>\)'):
+        look.command_of('job', '', '/root')

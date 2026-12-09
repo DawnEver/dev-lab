@@ -10,7 +10,7 @@
    file refuses the WHOLE run, by name, before any write. A unit with nothing new is skipped;
 2. the planned files are written into :func:`~dev_lab.dev.taskledger.ledger` and committed there (local only);
 3. each checkout's retired rem authority history (``~/.claude/rem/authority/<key>.jsonl``, keyed by the checkout's
-   path or its store's) is folded into the one store (:func:`dev_lab.dev.taskauthority.fold`);
+   path or its store's) is folded into the one store (:func:`dev_lab.dev.taskgrantstore.fold`);
 4. the retired per-session binding records, ``<machine home>/state/sessions/*.json``, are deleted -- except a record
    whose ``ledger.path`` names a retired store still holding a task (:func:`_live`): a session bound under the
    retired gate still reads it, and only the user's prompt can bind it again, so it is kept, and named, while that
@@ -36,7 +36,7 @@ from typing import Final
 
 from lab_commons.home import part
 
-from dev_lab.dev import taskauthority, taskjournal
+from dev_lab.dev import taskgrantstore, taskjournal
 from dev_lab.dev._task_io import Forge, ForgeIssues, TaskRefused, commit
 from dev_lab.dev.taskledger import RETIRED_STORE, ledger
 
@@ -234,7 +234,7 @@ def migrate(*checkouts: Path, dry_run: bool = False, user_home: Path | None = No
     if not dry_run:
         _write(root, planned, f'chore(tasks): migrate the task stores of {", ".join(c.name for c in resolved)}')
         for history in histories:
-            taskauthority.fold(root, history.read_text(encoding='utf-8').splitlines())
+            taskgrantstore.fold(root, history.read_text(encoding='utf-8').splitlines())
         for record in sessions:
             record.unlink()
         if unnamed:

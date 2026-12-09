@@ -93,9 +93,9 @@ def test_the_hatch_vcs_version_file_stays_ignored() -> None:
 #: control: one base must say yes to one and no to the other.
 _TRACKED: Final = (
     '.claude/settings.json',
-    '.claude/hooks/deny-commands.js',
-    '.claude/hooks/venv_resolver.js',
-    '.claude/hooks/py.js',
+    '.claude/hooks/deny-commands.cjs',
+    '.claude/hooks/venv_resolver.cjs',
+    '.claude/hooks/py.cjs',
     '.claude/hooks/deny-rules.json',
     '.claude/hooks/native_session.json',
     '.claude/memory/2026/06/01/a-finding.md',
@@ -110,6 +110,7 @@ _IGNORED: Final = (
     'build/lib/x.py',
     'dist/x-1.0-py3-none-any.whl',
     'src/pkg/__version__.py',
+    'src/pkg/_native.pdb',
     'output/logs/26/11/24/verify/x.log',
     'output/cache/pytest/v/cache/nodeids',
     'temp/x.txt',

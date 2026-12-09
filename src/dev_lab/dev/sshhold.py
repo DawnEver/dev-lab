@@ -5,8 +5,8 @@ master") and WSL was ruled out, so the session is a DETACHED holder process (:mo
 owning ONE ``ssh -T <dest> bash --noprofile --norc -s``. It listens on 127.0.0.1 behind a random token; this
 module is the client and the CLI::
 
-    python -m dev_lab.dev.sshhold open <dest> --hours H [--code CODE]   # code on stdin when omitted
-    python -m dev_lab.dev.sshhold open --hours H --plan <plan.json> --digest <D> [--steps S] [--code CODE]
+    python -m dev_lab.dev.sshhold open <dest> --hours H [--code-from FILE]   # READY, then the code in FILE
+    python -m dev_lab.dev.sshhold open --hours H --plan <plan.json> --digest <D> [--steps S] [--code-from FILE]
     python -m dev_lab.dev.sshhold open <dest> --hours H --jump <bastion> [...]   # through a ProxyJump
     python -m dev_lab.dev.sshhold run <dest> -- <command...>            # exits with the remote status
     python -m dev_lab.dev.sshhold credential <dest> --url <https url> --login <login>   # token on stdin
@@ -16,6 +16,12 @@ module is the client and the CLI::
 * The keyboard-interactive answer is the user's single-use code from THIS conversation
   (CONSENT-CODE-FROM-THE-USER). It reaches the holder on a pipe and the ssh child through ``SSH_ASKPASS``;
   never argv, disk or a log. An empty code is allowed (a host's trusted window accepts an empty answer).
+* WARM BEFORE THE CODE, the only path (``--code-from FILE``, default :func:`~dev_lab.ops.consent.client.code_file`
+  ``("sshhold")``; ``--code`` was removed 2026-12-08 after codes given in advance kept expiring; incident
+  2026-12-05: a 30 s TOTP code reached pam stale behind a
+  93 s import): the holder imports and prepares everything, then says it is warm; only then does the door say
+  READY and wait for the code in FILE (:func:`dev_lab.ops.consent.client.await_code`), and ssh spawns the moment
+  it lands. A keyboard-interactive denial names its likely causes in order, with the code-to-ssh seconds measured.
 * ONE CODE, ONE PLAN (``--plan``): :mod:`dev_lab.dev.sshholdplan` -- the code first opens
   every plan host not already held, then buys the plan's credentials. Before the code is read the door runs the
   plan's preflight ITSELF (the steps file its last green preflight recorded, or ``--steps``); not green now
@@ -48,6 +54,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -64,15 +71,19 @@ from dev_lab.dev import msyspath, remote, sshholdplan, sshholdprobe
 from dev_lab.dev.devschema import RENAMED
 from dev_lab.dev.sshholdrun import DEFAULT_TIMEOUT_S, run_command, store_credential
 from dev_lab.dev.sshholdstate import audit, forget, read_session, state_dir, state_path
-from dev_lab.dev.sshholdwire import HoldRefused, held, live, ping, request
-from dev_lab.ops.consent.client import given_code
+from dev_lab.dev.sshholdwire import HoldRefused, PendingCode, held, live, ping, request
+from dev_lab.ops.consent.client import await_code, code_file, given_code
 from dev_lab.ops.consent.credential import ConsentRefused
+
+#: A remote refusal of the privilege itself: sudo's (no row matched) and polkit's (``systemctl`` without sudo).
+_SUDO_REFUSED: Final = re.compile(r'(?i)sudo: a password is required|interactive authentication required')
 
 __all__ = [
     'DEFAULT_MAX_HOURS',
     'ceiling',
     'check_hours',
     'close_session',
+    'denial_causes',
     'idle_s',
     'main',
     'open_session',
@@ -149,33 +160,74 @@ def check_hours(hours: float, limit: float) -> None:
         raise HoldRefused(msg)
 
 
-def open_session(dest: str, hours: float, code: str, *, ssh: tuple[str, ...] = ('ssh',)) -> str:
-    """Start the holder for *dest*, answer the prompt with *code*, and return once it authenticated."""
+def _word(child: subprocess.Popen[bytes], wait_s: float) -> dict[str, Any]:
+    """The holder's next JSON word on its stdout, or an error word when it ends or stays silent *wait_s*."""
+    said: list[bytes] = []
+    reader = threading.Thread(target=lambda: said.append(child.stdout.readline()), daemon=True)
+    reader.start()
+    reader.join(wait_s)
+    if reader.is_alive():
+        child.kill()
+        return {'error': f'the holder said nothing within {wait_s:.0f} s'}
+    return json.loads(said[0]) if said and said[0] else {'error': 'the holder ended without a word'}
+
+
+def denial_causes(why: str, code_s: float | None) -> str:
+    """*why* with the likely causes of a keyboard-interactive denial, in order; any other *why* unchanged.
+
+    *code_s* is the measured seconds from the code given to ssh spawned (incident 2026-12-05: a holder that imported
+    after the code was read sent it stale, and the refusal said only "Permission denied").
+    """
+    if 'keyboard-interactive' not in why:
+        return why
+    age = 'unmeasured' if code_s is None else f'{code_s:.1f} s'
+    return (
+        f'{why} -- likely causes, in order: (1) the code expired in its 30 s TOTP window: it reached ssh {age} after '
+        'it was given -- open again and ask the user only once it says READY; (2) a wrong '
+        "authenticator entry: the code is not this host's account (check the entry's name), so a fresh code from the "
+        'same entry fails again'
+    )
+
+
+def open_session(dest: str, hours: float, code: str | PendingCode, *, ssh: tuple[str, ...] = ('ssh',)) -> str:
+    """Start and WARM the holder for *dest*, then answer the prompt with *code*; return once it authenticated.
+
+    The holder imports and prepares everything before it asks for the code (``{"warm": true}``); only then is a
+    :class:`PendingCode` read -- with ``--code-from`` the user is asked at that moment -- and sent.
+    """
     check_hours(hours, ceiling())
     if held(dest):  # a dead hold's record is removed here, so the open below is clean
         msg = f'{dest} already has a held session; close it first'
         raise HoldRefused(msg)
+    pending = code if isinstance(code, PendingCode) else PendingCode.given(code)
     argv = [sys.executable, '-m', 'dev_lab.dev._sshholder', dest, '--hours', str(hours), '--ssh', json.dumps(ssh)]
-    pipes = {'stdin': subprocess.PIPE, 'stdout': subprocess.PIPE, 'stderr': subprocess.DEVNULL}
+    pipes: dict[str, Any] = {'stdin': subprocess.PIPE, 'stdout': subprocess.PIPE, 'stderr': subprocess.DEVNULL}
+    # outlive: a held session outlives its opener -- its own session (POSIX), out of the door's kill job (Windows)
     if sys.platform != 'win32':
-        child = _door.popen(argv, start_new_session=True, **pipes)
+        child = _door.popen(argv, outlive=True, **pipes)
     else:
-        child = _door.popen(argv, creationflags=0x08000000 | 0x00000200, **pipes)  # no window, own group
+        child = _door.popen(argv, outlive=True, creationflags=0x08000000 | 0x00000200, **pipes)  # no window, own group
     started = time.monotonic()
-    child.stdin.write(code.encode('utf-8') + b'\n')
+    if 'error' in (warm := _word(child, _OPEN_WAIT_S)):  # no code read yet: nothing is spent
+        msg = remote.named(dest, f'{dest}: the holder did not warm, no code sent: {warm["error"]}')
+        raise HoldRefused(msg)
+    try:
+        answer = pending.get()
+    except BaseException:
+        child.kill()
+        raise
+    sent = time.monotonic()
+    child.stdin.write(answer.encode('utf-8') + b'\n')
     child.stdin.close()
-    said: list[bytes] = []
-    reader = threading.Thread(target=lambda: said.append(child.stdout.readline()), daemon=True)
-    reader.start()
-    reader.join(_OPEN_WAIT_S)
-    word = json.loads(said[0]) if said and said[0] else {'error': 'the holder ended without a word'}
+    word = _word(child, _OPEN_WAIT_S)
+    spawn_s = word.get('code_to_spawn_s')
+    code_s = None if pending.received is None or spawn_s is None else sent - pending.received + float(spawn_s)
     if 'error' in word:
-        if reader.is_alive():
-            child.kill()
-        msg = remote.named(dest, f'{dest} did not authenticate: {word["error"]}')
+        msg = remote.named(dest, f'{dest} did not authenticate: {denial_causes(word["error"], code_s)}')
         raise HoldRefused(msg)
     audit('open', dest, command=f'--hours {hours:g}', status=0, duration_s=time.monotonic() - started)
-    return f'{dest}: session open for {hours:g} h (holder pid {word["pid"]})'
+    timing = '' if code_s is None else f'; code given to ssh spawn {code_s:.1f} s'
+    return f'{dest}: session open for {hours:g} h (holder pid {word["pid"]}{timing})'
 
 
 def close_session(dest: str) -> str:
@@ -211,10 +263,14 @@ def status_lines() -> list[str]:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.sshhold', description=__doc__.split('\n')[0])
     verbs = parser.add_subparsers(dest='verb', required=True)
-    opening = verbs.add_parser('open', help='authenticate once and hold the connection')
+    opening = verbs.add_parser('open', help='authenticate once and hold the connection', allow_abbrev=False)
     opening.add_argument('dest', nargs='?', help='the host to open; omitted with --plan, which names its hosts')
     opening.add_argument('--hours', type=float, required=True)
-    opening.add_argument('--code', help='the code the user gave; read from stdin when omitted')
+    opening.add_argument(
+        '--code-from', type=Path, metavar='FILE', default=None, help='wait for the code in FILE (default: '
+        f'{code_file("sshhold")}), asked of the user only after READY (the holder warm), so a 30 s TOTP code is never '
+        'dead on arrival; the file is removed once read'
+    )  # fmt: skip
     opening.add_argument(
         '--plan', type=Path, help='a plan the same code consents to (python -m dev_lab.ops.consent plan)'
     )
@@ -258,23 +314,48 @@ def _unopenable(dest: str | None, plan: Path | None) -> str:
     )
 
 
+def _pending(args: argparse.Namespace) -> PendingCode:
+    """The code as the opener will read it: from ``--code-from`` (default :func:`code_file`) once a holder is warm.
+
+    The only path (2026-12-08: a code given in advance reached ssh past its 30 s step, again and again).
+    """
+    path = args.code_from or code_file('sshhold')
+    return PendingCode(lambda: given_code(await_code(path, who='sshhold')))
+
+
 def _open(args: argparse.Namespace) -> int:
     """``open``: everything that can refuse does so BEFORE the code is read; then one host, or a plan's hosts."""
-    jump, started = args.jump, time.monotonic()  # a code given in advance is already counting down
-    if args.plan is not None:  # the preflight (it probes the plan's hosts); a fresh recorded green stands in for it
-        emit(sshholdplan.offered(args.plan, args.steps, code_given=args.code is not None))
+    jump = args.jump
+    if args.plan is not None:  # the preflight (it probes the plan's hosts), before READY asks for the code
+        emit(sshholdplan.offered(args.plan, args.steps))
     check_hours(args.hours, ceiling())
     if args.plan is None:
         emit(sshholdprobe.probe(args.dest, route(args.dest, jump)))  # partial success PROVEN, with no code
-        emit(open_session(args.dest, args.hours, given_code(args.code), ssh=route(args.dest, jump)))
+    code = _pending(args)
+    if args.plan is None:
+        emit(open_session(args.dest, args.hours, code, ssh=route(args.dest, jump)))
         return 0
-    code = given_code(args.code)
     opened, lines = sshholdplan.open_planned(
-        args.hours, code, args.plan, args.digest, routes=lambda dest: route(dest, jump), opener=open_session,
-        received=started if args.code is not None else time.monotonic(),
-    )  # fmt: skip
+        args.hours, code, args.plan, args.digest, routes=lambda dest: route(dest, jump), opener=open_session
+    )
     emit('\n'.join(lines))
     return 0 if opened else 2
+
+
+def _run(args: argparse.Namespace) -> int:
+    """``run``: the command on the held session, its output said; a refused privilege names the allowed forms."""
+    words = args.command[1:] if args.command[:1] == ['--'] else args.command
+    if why := msyspath.refusal(words):
+        emit(f'sshhold: {why}', err=True)
+        return 2
+    output, status = run_command(args.dest, ' '.join(words), args.timeout)
+    if output:
+        emit(output.removesuffix('\n'))  # emit ends the line itself
+    if status and _SUDO_REFUSED.search(output):
+        from dev_lab.ops.installunits import SUDO_DOOR  # noqa: PLC0415 -- read only on that refusal
+
+        emit(f'sshhold: the host refused the privilege, not the session. {SUDO_DOOR}', err=True)
+    return status
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -287,14 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.verb == 'open':
             return _open(args)
         if args.verb == 'run':
-            words = args.command[1:] if args.command[:1] == ['--'] else args.command
-            if why := msyspath.refusal(words):
-                emit(f'sshhold: {why}', err=True)
-                return 2
-            output, status = run_command(args.dest, ' '.join(words), args.timeout)
-            if output:
-                emit(output.removesuffix('\n'))  # emit ends the line itself
-            return status
+            return _run(args)
         if args.verb == 'credential':
             emit(store_credential(args.dest, args.url, args.login, sys.stdin.readline().strip()))
         elif args.verb == 'probe':  # the open's first step alone: no code is read

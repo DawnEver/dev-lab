@@ -5,12 +5,17 @@ Split from :mod:`dev_lab.dev.devhost` at the module-size band (2026-11-20) so th
 render. It owns ``OWN_TABLE``, the machine file's record of the host and clone it was rendered from. A host
 with no host file falls back to the family's default profile (:mod:`dev_lab.dev.devprofile`).
 
-It also derives, in ONE place, the environment of every uv this machine runs (:func:`uv_env`). A workstation whose
-user profile is a mounted profile disk cannot hold uv's default cache: a venv rebuild there fails with os error 1224
-(a file with a user-mapped section open). Its host file declares ``[dev] uv_cache`` (an absolute path on a local
-disk), rendered as the machine file's ``[devhost] uv_cache``; :mod:`dev_lab.dev.dep` and :mod:`dev_lab.dev.netverb`
-run uv with ``UV_CACHE_DIR`` set to it. Undeclared, the environment is handed on untouched (uv's default). An HPC
-account's cache is its own (:func:`dev_lab.dev.hpcaccount.spec.uv_cache`).
+It also derives, in ONE place, the environment of every uv this machine runs (:func:`uv_env`) and where its cache
+lives (:func:`uv_cache`). The cache must share a filesystem with the venvs: uv hardlinks every installed file from
+it, and across volumes it falls back to a full copy per venv (2026-12-05: cache on C:, checkouts on D:, every
+venv a copy). So a workstation's cache is ``<parent of its [repos] dev-lab checkout>/.uv-cache`` -- beside the
+checkouts, on their volume -- unless its host file declares ``[dev] uv_cache`` (an absolute path on a local disk,
+rendered as the machine file's ``[devhost] uv_cache``), which wins; a profile on a mounted disk (os error 1224)
+needs no declaration any more once its checkouts are local. :mod:`dev_lab.dev.dep` and :mod:`dev_lab.dev.netverb`
+run uv with ``UV_CACHE_DIR`` set to it, and workstation retention prunes that same cache. A uv that still printed
+``Failed to hardlink files`` is turned into one named notice (:func:`hardlink_notice`). An HPC account's cache is
+its own (:func:`dev_lab.dev.hpcaccount.spec.uv_cache`): its environment already carries ``UV_CACHE_DIR``, which the
+derived default never overrides.
 """
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ from __future__ import annotations
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from lab_commons import config as machineconfig
 
@@ -31,9 +36,11 @@ __all__ = [
     'UvCacheRefused',
     'declared',
     'declared_by',
+    'hardlink_notice',
     'layered',
     'merge',
     'this_machine',
+    'uv_cache',
     'uv_env',
 ]
 
@@ -43,6 +50,10 @@ OWN_TABLE: Final = 'devhost'
 UV_CACHE: Final = 'uv_cache'
 #: The variable uv reads its cache location from.
 UV_CACHE_ENV: Final = 'UV_CACHE_DIR'
+#: The derived cache's name, beside this machine's dev-lab checkout (on the checkouts' volume).
+DERIVED_CACHE: Final = '.uv-cache'
+#: What uv prints when the cache and the venv sit on different filesystems.
+HARDLINK_FAILED: Final = 'Failed to hardlink files'
 
 
 class UvCacheRefused(ValueError):
@@ -57,8 +68,12 @@ def merge(under: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
     """*under* with *over* laid on top, tables merged key by key and every other value replaced."""
     out = dict(under)
     for key, value in over.items():
-        both = isinstance(value, Mapping) and isinstance(out.get(key), Mapping)
-        out[key] = merge(out[key], value) if both else value
+        below: object = out.get(key)
+        out[key] = (
+            merge(cast('Mapping[str, Any]', below), cast('Mapping[str, Any]', value))
+            if isinstance(value, Mapping) and isinstance(below, Mapping)
+            else value
+        )
     return out
 
 
@@ -68,9 +83,10 @@ def layered(live: Mapping[str, Any]) -> dict[str, Any]:
     A rendered machine file holds the host and local layers only; a caller handed the whole file (drift, the
     family-repo census) reads family facts through this view, never from a copy in the machine file.
     """
-    declared_family = live.get(machineconfig.FAMILY_TABLE)
-    if not isinstance(declared_family, Mapping) or 'source' not in declared_family:
+    declared: object = live.get(machineconfig.FAMILY_TABLE)
+    if not isinstance(declared, Mapping) or 'source' not in declared:
         return dict(live)
+    declared_family = cast('Mapping[str, Any]', declared)
     source = Path(str(declared_family['source'])).expanduser()
     path = source / str(declared_family.get('file', 'family.toml')) if source.is_dir() else source
     family = {k: v for k, v in _read(path).items() if k != 'dev'} if path.is_file() else {}
@@ -102,15 +118,19 @@ def this_machine(host_config: Path | None = None) -> dict[str, Any]:
     return declared_by(machineconfig.machine().get(OWN_TABLE, {}))
 
 
-def uv_env(base: Mapping[str, str], *, door: str, live: Mapping[str, Any] | None = None) -> dict[str, str]:
-    """*base* with ``UV_CACHE_DIR`` set to the declared uv cache; *base* unchanged when none is declared.
+def uv_cache(*, door: str, live: Mapping[str, Any] | None = None) -> tuple[Path, bool] | None:
+    """The machine's uv cache and whether it was declared: ``[devhost] uv_cache``, else beside ``[repos] dev-lab``.
 
-    *live* is a machine file's tables (default: this machine's); *door* names the caller in a refusal.
+    ``None`` when neither is known (no declaration and no dev-lab checkout recorded). *live* is a machine file's
+    tables (default: this machine's); *door* names the caller in a refusal.
     """
-    table: Mapping[str, Any] = (machineconfig.machine() if live is None else live).get(OWN_TABLE) or {}
+    tables = machineconfig.machine() if live is None else live
+    table: Mapping[str, Any] = tables.get(OWN_TABLE) or {}
     declared_cache: object = table.get(UV_CACHE)
     if declared_cache is None:
-        return dict(base)
+        repos: Mapping[str, Any] = tables.get('repos') or {}
+        checkout: object = repos.get('dev-lab')
+        return None if not checkout else (Path(str(checkout)).expanduser().parent / DERIVED_CACHE, False)
     path = Path(str(declared_cache))
     if not path.is_absolute() or not path.parent.is_dir():
         msg = (
@@ -119,4 +139,28 @@ def uv_env(base: Mapping[str, str], *, door: str, live: Mapping[str, Any] | None
             'machine file'
         )
         raise UvCacheRefused(msg)
-    return {**base, UV_CACHE_ENV: str(path)}
+    return path, True
+
+
+def uv_env(base: Mapping[str, str], *, door: str, live: Mapping[str, Any] | None = None) -> dict[str, str]:
+    """*base* with ``UV_CACHE_DIR`` set to :func:`uv_cache`.
+
+    A declared cache always wins; the derived one only fills an unset ``UV_CACHE_DIR`` (an HPC account's
+    environment exports its own). Neither known: *base* unchanged (uv's default).
+    """
+    found = uv_cache(door=door, live=live)
+    if found is None or (not found[1] and base.get(UV_CACHE_ENV)):
+        return dict(base)
+    return {**base, UV_CACHE_ENV: str(found[0])}
+
+
+def hardlink_notice(output: str, env: Mapping[str, str]) -> str | None:
+    """The named notice for a uv that fell back to copying (*output* names :data:`HARDLINK_FAILED`); else ``None``."""
+    if HARDLINK_FAILED not in output:
+        return None
+    cache = env.get(UV_CACHE_ENV) or "uv's default cache"
+    return (
+        f'UV-CACHE-OFF-VOLUME: uv printed "{HARDLINK_FAILED}": its cache ({cache}) and the venvs are on different '
+        'filesystems, so every venv is a full copy. Door: declare [dev] uv_cache = "<absolute path on the venvs '
+        'volume>" in this host file and re-render the machine file (docs-src/dev/topology.md, a workstation).'
+    )

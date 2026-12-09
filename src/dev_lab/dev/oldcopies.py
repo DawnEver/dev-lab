@@ -17,23 +17,27 @@ account not yet moved to its declared root still LIVES in its old copy. A cronta
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from lab_commons.census import Process
 
-from dev_lab.dev.liverun import label, removal_holders
-from dev_lab.dev.retentionplan import Doomed
+from dev_lab.dev._retention_paths import Doomed
+from dev_lab.dev.familymanifest import family_rows
+from dev_lab.dev.liverun import removal_holders
+from dev_lab.dev.processkinds import label
 from dev_lab.dev.venvpointer import RETIRED_POINTER
 
-__all__ = ['DOOR', 'RULE', 'STRAYS_IN_HOME', 'STRAYS_IN_ROOT', 'left_behind', 'plan']
+__all__ = ['DOOR', 'RETIRED_RULE', 'RULE', 'STRAYS_IN_HOME', 'STRAYS_IN_ROOT', 'left_behind', 'plan']
 
 #: Where the layout before the declared root kept the forge, home-relative and root-relative.
 STRAYS_IN_HOME: Final = ('.local/share/lab-forge', 'ci', 'src/dev-lab')
 STRAYS_IN_ROOT: Final = ('dev-lab', 'src')
 #: The retention rule an old copy goes by.
 RULE: Final = 'old-copy'
+#: The rule a repo's clone goes by once no current ``[family_repos]`` row declares it (absent, or ``retired``).
+RETIRED_RULE: Final = 'repo-retired'
 #: The door that removes them, from the workstation.
 DOOR: Final = 'python -m dev_lab.dev.hpcaccount retention --account <user> [--apply]'
 
@@ -83,12 +87,23 @@ def plan(
     cwd: Path,
     crontab: Callable[[], str | None],
     holders: Callable[[Path], Sequence[Process]] = removal_holders,
+    family: Mapping[str, Any] | None = None,
 ) -> tuple[list[Doomed], list[str]]:
     """The old copies that go (rule :data:`RULE`), and one line per copy kept because something references it.
+
+    With *family* (``[family_repos]``) each ``repos/<name>`` no current row declares is a copy too, rule
+    :data:`RETIRED_RULE`, kept by the same references; an unread family judges no clone.
 
     *crontab* reads the account's crontab (``None``: unreadable) -- only when there is an old copy to judge.
     """
     found = left_behind(home, root)
+    rows = family_rows({'family_repos': family}) if family else {}
+    current = {name for name, row in rows.items() if not row.get('retired')}
+    repos = root / 'repos'
+    clones = (
+        [c for c in sorted(repos.iterdir()) if c.is_dir() and c.name not in current] if rows and repos.is_dir() else []
+    )
+    found += clones
     listed = crontab() if found else ''
     doomed: list[Doomed] = []
     kept: list[str] = []
@@ -96,5 +111,5 @@ def plan(
         if why := _kept(copy, home=home, root=root, cwd=cwd, crontab=listed, holders=holders):
             kept.append(f'[retention] old copy kept: {copy.as_posix()} -- {why}')
         else:
-            doomed.append(Doomed(copy, RULE))
+            doomed.append(Doomed(copy, RETIRED_RULE if copy in clones else RULE))
     return doomed, kept

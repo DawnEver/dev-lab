@@ -67,7 +67,7 @@ def test_the_engine_refuses_a_hash_named_tree_by_name_and_names_the_door(rules: 
     assert reason is not None, f'allowed: {shape} with {name}'
     assert RULE in reason, reason
     assert DOOR in reason, reason
-    assert f'{WORKTREES_REL}/<feature>' in reason, reason
+    assert f'{WORKTREES_REL}/<task>' in reason, reason
     assert reason.splitlines()[-1] == details_for(RULE)
     assert problems(reason, 'refusal') == []
 

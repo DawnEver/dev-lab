@@ -17,11 +17,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.forgeissue import issue_comments
 from dev_lab.dev.forgeorigin import ORIGIN_HOST
 from dev_lab.dev.forgereview_declared import CONTRACTS
 from dev_lab.dev.frozen import frozen_paths
 from dev_lab.dev.irmodel import declaration
+from dev_lab.dev.issuecomments import issue_comments
 from dev_lab.dev.labsession import TRAILER, Signature, signature, signatures
 from dev_lab.dev.reviewcode import matches
 
@@ -132,3 +132,7 @@ def independence(root: Path, client: Client, number: int, *, base: str, head: st
         return Independence()
     touched = guarded(root, _changed(root, base, head))
     return judge(approved, signatures(root, base, head), touched, head)
+
+
+# an author's own session never approves its head, new here
+__provenance__ = ('original',)

@@ -44,7 +44,10 @@ owning it and that layer's door, then the family-repo census (:func:`dev_lab.dev
 (``[repos]``, ``[user]``): it refuses a rendered table, backs the file up, re-renders and prints what changed. Every
 other write is refused by MACHINE-FILE-IS-RENDERED (:mod:`dev_lab.dev.machineguard`);
 ``python -m dev_lab.dev.devhost render --host NAME --from CLONE [--write]`` -- prints the render; ``--write``
-refuses a render that does not parse, else backs the live file up under the output tree and replaces it.
+refuses a render that does not parse, else backs the live file up under the output tree and replaces it. The source
+must be a main clone: a worktree or a detached HEAD is refused (:func:`source_refusal`), and the render records the
+commit it was made from as ``[devhost] source_sha``. At session start :func:`stale_render` compares the header's
+digests and ``source_sha`` with the clone here -- cheap, no render -- and names ``render --host <H> --write``.
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ import argparse
 import hashlib
 import json
 import platform
+import re
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -72,6 +76,7 @@ from dev_lab.dev import (
     forgecredential,
     forgeenroll,
     tomlleaves,
+    uvpin,
     vendordetect,
     vendorrow,
     volumefloor,
@@ -83,11 +88,26 @@ from dev_lab.dev.backedup import backups_dir, replace_backed_up
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.devdeclared import OWN_TABLE, declared, declared_by, layered, merge
 from dev_lab.dev.devschema import CHANNELS_TABLE, hpc_reach
+from dev_lab.dev.harness import context
 from dev_lab.dev.hpcaccount.grantslice import Unreadable, read_machine
 from dev_lab.dev.vendorhome import fill_remedy, unfilled
 from dev_lab.dev.venvpath import running_interpreter
 
-__all__ = ['LOCAL_DOOR', 'RENDER_DOOR', 'drift', 'host_file', 'local_set', 'main', 'notice', 'render']
+__all__ = [
+    'LOCAL_DOOR',
+    'MAIN_CLONE_DOOR',
+    'RENDER_DOOR',
+    'SOURCE_SHA',
+    'drift',
+    'host_file',
+    'local_set',
+    'main',
+    'notice',
+    'render',
+    'source_refusal',
+    'stale_reach_door',
+    'stale_render',
+]
 
 #: A key one side lacks (``None`` is not a TOML value, but a sentinel says so outright).
 _ABSENT: Final = object()
@@ -132,6 +152,30 @@ def cluster_reach(clone: Path, own: Mapping[str, str], family: Mapping[str, Any]
     }
 
 
+def _host_render_door(host: str, source: str | None = None) -> str:
+    """The door that re-renders *host*'s machine file (from *source* when named), the one copy of its spelling."""
+    origin = f' --from {source}' if source else ''
+    return f'{running_interpreter()} -m dev_lab.dev.devhost render --host {host}{origin} --write'
+
+
+def stale_reach_door(own: Mapping[str, Any], clusters: list[str]) -> str | None:
+    """The render door when the machine file lacks *clusters*' reach that its config source declares, else ``None``.
+
+    *own* is the machine file's ``[devhost]``: the host file it names declaring every cluster's ``[dev] hpc_reach``
+    makes the machine file a stale render; no source here, or one lacking a cluster, is ``None``.
+    """
+    host, source = own.get('host'), own.get('source')
+    if not host or not source or not (path := Path(source) / host_file(host)).is_file():
+        return None
+    try:
+        declared_reach = _reach_of(host, _read(path), _read(Path(source) / 'family.toml'))
+    except OSError, tomllib.TOMLDecodeError:
+        return None
+    if not set(clusters) <= set(declared_reach):
+        return None
+    return _host_render_door(host, source)
+
+
 def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     """The machine file for *host*: family ⊕ host (``[dev]`` aside) ⊕ the *live* file's local-only tables."""
     family_file, host_file = _sources(clone, host)
@@ -145,12 +189,15 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     reach = cluster_reach(clone, _reach_of(host, parsed, family), family) if 'hpc' in layered else {}
     layered = merge(layered, {'hpc': {'cluster_reach': reach}} if reach else {})
     layered = merge(layered, accounthost.derived(host, family) if accounthost.is_account(parsed) else {})
+    if accounthost.is_account(parsed) and 'repos' in parsed['deploy']:  # each row naming a family repo, whole
+        layered = merge(layered, {'deploy': {'repos': accounthost.resolved_repos(parsed['deploy'], family)}})
     if not accounthost.is_account(parsed):
         dev = declared(host_file, family_file)
         layered = merge(layered, devprofile.bridge_tables(dev, live))
         layered = merge(layered, {OWN_TABLE: {'hooks': dev['hooks']}} if 'hooks' in dev else {})
         layered = merge(layered, {OWN_TABLE: {'forge_reach': dev['forge_reach']}} if 'forge_reach' in dev else {})
         layered = merge(layered, {OWN_TABLE: {'uv_cache': dev['uv_cache']}} if 'uv_cache' in dev else {})
+        layered = merge(layered, {OWN_TABLE: {uvpin.DECLARED: dev[uvpin.DECLARED]}} if uvpin.DECLARED in dev else {})
         if (
             not unmanaged and devservers.joins(dev) and (servers := dev.get(devservers.KEY))
         ):  # a registered workstation operates them all
@@ -161,7 +208,10 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     layered = family_facts_stay_home(layered, shared, clone, door=RENDER_DOOR)
     # a local table never holds a family table: an older render's copy of one is dropped, not kept as local
     local = {k: v for k, v in live.items() if k not in layered and k not in shared and k != OWN_TABLE}
+    if accounthost.is_account(parsed):  # an account table is its layer's: a stale copy (a research [schedule]) drops
+        local = {k: v for k, v in local.items() if k not in accounthost.TABLES}
     own = {'host': host, 'source': clone.resolve().as_posix()}  # absolute: never the reader's CWD (#556)
+    own |= {SOURCE_SHA: sha} if (sha := _head(clone)) else {}  # what stale_render compares with the clone's HEAD
     own |= {devprofile.UNMANAGED: host} if unmanaged else {}
     own = {OWN_TABLE: {**layered.pop(OWN_TABLE, {}), **own}}
     declaration = 'is the family default (unmanaged)' if unmanaged else f'sha256:{_digest(host_file)}'
@@ -171,6 +221,38 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
         f'this machine keeps {sorted(local)}.\n\n'
     )
     return header + dumps({**layered, **local, **own})
+
+
+#: The ``[devhost]`` key recording the config-source commit a render was made from.
+SOURCE_SHA: Final = 'source_sha'
+
+#: Where a render's source must come from, and how to make one (named by every refusal of a source).
+MAIN_CLONE_DOOR: Final = (
+    'render from a hosts-config main clone with main checked out and fetched '
+    '(git -C <clone> switch main && git -C <clone> pull --ff-only), then '
+    f'{running_interpreter()} -m dev_lab.dev.devhost render --host <machine> --from <clone> --write'
+)
+
+
+def _head(clone: Path) -> str | None:
+    """The commit *clone* has checked out; ``None`` when it is not a git checkout."""
+    if not (clone / '.git').exists():
+        return None
+    return (git_out(clone, 'rev-parse', 'HEAD') or '').strip() or None
+
+
+def source_refusal(clone: Path) -> str | None:
+    """Why *clone* may not be a render's source -- a worktree or a detached HEAD -- else ``None``.
+
+    A worktree or a detached HEAD does not follow main: hosts-config pull requests merged after it was made never
+    reach a machine rendered from it (a machine rendered from a detached worktree, 2026-12-07).
+    """
+    dot_git = clone / '.git'
+    if dot_git.is_file():
+        return f'{clone.as_posix()} is a worktree (.git is a file): it does not follow main -- {MAIN_CLONE_DOOR}'
+    if dot_git.is_dir() and git_out(clone, 'symbolic-ref', '-q', 'HEAD') is None:
+        return f'{clone.as_posix()} is on a detached HEAD: it does not follow main -- {MAIN_CLONE_DOOR}'
+    return None
 
 
 def _branch(checkout: str) -> str | None:
@@ -240,12 +322,51 @@ def _layered(clone: Path, host: str) -> set[str]:
     return (set(tomllib.loads(render(clone, host, stand_in))) | family) - {OWN_TABLE, familyrepos.LOCAL_TABLE}
 
 
+#: The render header's digest line (:func:`render`): family.toml's, then the host file's or "the family default".
+_HEADER: Final = re.compile(
+    r'^# family\.toml sha256:(?P<family>[0-9a-f]+); hosts/(?P<host>[^/\s]+)\.toml '
+    r'(?:sha256:(?P<own>[0-9a-f]+)|is the family default)',
+    re.MULTILINE,
+)
+
+
+def stale_render(text: str) -> list[str]:
+    """One ``HOST-CONFIG STALE`` line when the sources moved since the machine file *text* was rendered; else ``[]``.
+
+    CHEAP, so session start always says it (2026-12-08: a stale render on two workstations was noticed only when a
+    refusal tripped): the header's family.toml and host-file digests against the clone's files, then ``[devhost]
+    source_sha`` against the clone's HEAD -- two hashes and one local git read, no render and no network. A source that
+    is not a clone here is :func:`drift`'s to name.
+    """
+    found, own = _HEADER.search(text), tomllib.loads(text).get(OWN_TABLE, {})
+    if found is None or not own.get('source') or not (clone := Path(own['source'])).joinpath('family.toml').is_file():
+        return []
+    host = found['host']
+    own_file = clone / host_file(host)
+    moved = [
+        f'{name} changed since the render'
+        for name, path, want in (('family.toml', clone / 'family.toml', found['family']), (host_file(host), own_file,
+                                                                                          found['own']))
+        if (want is None and path.is_file()) or (want is not None and (not path.is_file() or _digest(path) != want))
+    ]  # fmt: skip
+    if not moved and (recorded := own.get(SOURCE_SHA)) and (head := _head(clone)) and head != recorded:
+        moved.append(f'rendered from {recorded[:12]}, the config source {clone.as_posix()} is now at {head[:12]}')
+    door = _host_render_door(host)
+    return [f'HOST-CONFIG STALE: {"; ".join(moved)} -- re-render: {door}'] if moved else []
+
+
 def notice(live: Mapping[str, Any] | None = None) -> str | None:
-    """One SessionStart line when the machine file drifted from its render; else ``None`` (or not a render)."""
+    """One SessionStart line when the machine file drifted from its render; else ``None`` (or not a render).
+
+    A drift check that raises is SAID with its door, never a silent session start.
+    """
     try:
         found = drift(machineconfig.machine() if live is None else live)
     except OSError, tomllib.TOMLDecodeError:
         return None
+    except Exception as failed:  # noqa: BLE001 -- a notice that dies says nothing: the wall names itself instead
+        return (f'HOST-CONFIG: the drift check failed ({type(failed).__name__}: {failed}); see it whole: '
+                f'{running_interpreter()} -m dev_lab.dev.devhost drift')  # fmt: skip
     first = [line for line in found if line.startswith('install home not filled')]
     rest = [line for line in found if line not in first]
     lines = [f'HOST-CONFIG FIRST: {line}' for line in first] + bringup.stale_kit(live or machineconfig.machine())
@@ -290,11 +411,14 @@ def _render_verb(args: argparse.Namespace, path: Path, live: Mapping[str, Any]) 
     own = live.get(OWN_TABLE, {})
     host, clone = args.host or own.get('host') or platform.node(), _source(args.clone, own)
     if not host or clone is None:
-        emit(
-            "refused: render needs --from <the config source's checkout> (no [devhost] in the machine file): "
-            'clone the config source as a family repo and set its path -- ' + familyrepos.SET_DOOR,
-            err=True,
+        refused = (
+            "render needs --from <the config source's checkout> (no [devhost] in the machine file): "
+            'clone the config source as a family repo and set its path -- ' + familyrepos.SET_DOOR
         )
+    else:
+        refused = source_refusal(clone)
+    if refused or clone is None:
+        emit(f'refused: {refused}; {path} is unchanged', err=True)
         return 2
     try:
         text = render(clone, host, live)
@@ -371,14 +495,23 @@ def _local_verb(args: argparse.Namespace, path: Path, live: Mapping[str, Any]) -
     return 0
 
 
-def _vendor_row_verb(args: argparse.Namespace) -> int:
-    proposal = vendorrow.Proposal(args.host, args.program, args.program_version, args.home)
+def _session_start(path: Path, live: Mapping[str, Any]) -> int:
+    """``session-start``: the session's machine notices, each said only when it applies; always 0."""
+    own: Mapping[str, Any] = live.get(OWN_TABLE) or {}
+    if where := familyrepos.notice():
+        emit(where)  # every session starts knowing where the family's checkouts live
+    if low := volumefloor.notice(Path.cwd()):
+        emit(low)  # and whether its volume is under the [storage] floor (dev-lab#46)
+    if pinned := uvpin.notice(Path.cwd(), context().uv_python, intended=str(own.get(uvpin.DECLARED, ''))):
+        emit(pinned)  # an inherited UV_PYTHON the checkout refuses, before uv warns
     try:
-        tree, sha = vendorrow.write(args.clone, proposal, confirmed=args.confirmed, base=args.base)
-    except (vendorrow.Unconfirmed, ValueError, RuntimeError) as refused:
-        emit(f'refused: {refused}', err=True)
-        return 2
-    emit(f'vendor-row: {vendorrow.branch_for(proposal)} at {sha[:12]} in {tree}; push it and open its pull request')
+        stale = stale_render(path.read_text(encoding='utf-8'))
+    except OSError, tomllib.TOMLDecodeError:
+        stale = []
+    for line in stale:
+        emit(line)  # the cheap check first: it needs no render
+    if said := notice(live):
+        emit(said)
     return 0
 
 
@@ -392,19 +525,13 @@ def main(argv: list[str] | None = None) -> int:
         emit(f'refused: {broken}', err=True)
         return 0 if args.verb == 'session-start' else 2
     if args.verb == 'session-start':
-        if where := familyrepos.notice():
-            emit(where)  # every session starts knowing where the family's checkouts live
-        if low := volumefloor.notice(Path.cwd()):
-            emit(low)  # and whether its volume is under the [storage] floor (dev-lab#46)
-        if said := notice(live):
-            emit(said)
-        return 0
+        return _session_start(path, live)
     plain = {
         'channels': lambda: _channels(live),
         'drift': lambda: _drift(path, live, args.clone),
         'use-store': lambda: forgecredential.use_declared(declared_by(live.get(OWN_TABLE, {})), args.host),
         'bringup': lambda: bringup.main(live),
-        'vendor-row': lambda: _vendor_row_verb(args),
+        'vendor-row': lambda: vendorrow.run(args),
         'admit': lambda: devhostadmit.run(args, live, live.get(OWN_TABLE, {})),
         'enroll': lambda: forgeenroll.run(args, live.get(OWN_TABLE, {}), declared_by(live.get(OWN_TABLE, {}))),
     }

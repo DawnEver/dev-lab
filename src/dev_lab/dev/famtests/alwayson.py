@@ -18,15 +18,18 @@ is the registry's half: an adoption may neither list these rules nor declare the
 A DECLARED CHECKOUT ALSO GETS THE TREE CHECKS (:mod:`dev_lab.dev.famtests.treechecks`, user ruling D42,
 2026-11-17): the famtests bodies whose every argument the checkout answers, each where its population exists.
 
-ONE ``git grep`` FINDS THE CANDIDATES (coordinator ruling 2026-11-07): a per-file Python read took
-331 s over acme-consumer's 22k files. The PCRE class is built from :data:`dev_lab.dev.cjk.CJK_RANGES` and
-the exclusions from :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES`; ``-I`` skips binaries. The translation
-exemption and orphan check run in Python on the short list, and only hit files are re-read to name
-line and column. The floor: ``git ls-files`` lists at least one file.
+ONE STREAMED SCAN FINDS THE CANDIDATES (:func:`dev_lab.dev.rules.tracked_texts`): not ``git grep -P``,
+which a git built without PCRE (the HPC verification hosts) refuses, so the row never ran there. The
+coordinator ruling of 2026-11-07 stands on cost: a pure-ASCII file is dropped by a C-speed byte test before
+any decode, so only non-ASCII text meets the character class built from
+:data:`dev_lab.dev.cjk.CJK_RANGES`; binaries and :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES` are skipped. The
+translation exemption and orphan check run on the short list, and only hit files are re-read to name line
+and column. The floor: ``git ls-files`` lists at least one file.
 """
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tomllib
@@ -39,10 +42,21 @@ from lab_commons.hpc.testcells import TestCell
 from lab_commons.launch import run
 from lab_commons.outcomes import Cell, Reason, Status
 
-from dev_lab.dev import cjk, corechange, deptable, envreads, frozen, nativefirst, ownerdag, passthrough, remretired
+from dev_lab.dev import (
+    cjk,
+    corechange,
+    deptable,
+    envreads,
+    frozen,
+    nativefirst,
+    nativewheels,
+    ownerdag,
+    passthrough,
+    remretired,
+)
 from dev_lab.dev.family import declared_table, is_member
 from dev_lab.dev.famtests import hiddenintake, modulealarm, treechecks
-from dev_lab.dev.rules import ALWAYS_ON, tracked_files
+from dev_lab.dev.rules import ALWAYS_ON, tracked_files, tracked_texts
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -54,7 +68,6 @@ __all__ = [
     'check_no_cjk',
     'cjk_pattern',
     'declared_cjk',
-    'exclude_pathspecs',
     'required_ids',
     'resource_nodes',
     'rows',
@@ -65,21 +78,9 @@ _GIT_TIMEOUT_S: Final = 60
 _GIT: Final = shutil.which('git') or 'git'
 
 
-def cjk_pattern(ranges: tuple[tuple[int, int], ...] = cjk.CJK_RANGES) -> str:
-    """A PCRE character class over *ranges* -- DERIVED from :data:`dev_lab.dev.cjk.CJK_RANGES`, never copied."""
-    return '(*UTF)[' + ''.join(f'\\x{{{lo:04x}}}-\\x{{{hi:04x}}}' for lo, hi in ranges) + ']'
-
-
-def exclude_pathspecs(prefixes: tuple[str, ...] = cjk.EXEMPT_PREFIXES) -> tuple[str, ...]:
-    """Git pathspecs excluding *prefixes* with :func:`dev_lab.dev.cjk.exempted`'s semantics.
-
-    A leading ``/`` anchors at the root; any other prefix matches as a segment at any depth.
-    """
-    specs: list[str] = []
-    for prefix in prefixes:
-        body = prefix.strip('/')
-        specs.append(f':(exclude,glob){body}/**' if prefix.startswith('/') else f':(exclude,glob)**/{body}/**')
-    return tuple(specs)
+def cjk_pattern(ranges: tuple[tuple[int, int], ...] = cjk.CJK_RANGES) -> re.Pattern[str]:
+    """A character class over *ranges* -- DERIVED from :data:`dev_lab.dev.cjk.CJK_RANGES`, never copied."""
+    return re.compile('[' + ''.join(f'{chr(lo)}-{chr(hi)}' for lo, hi in ranges) + ']')
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -87,17 +88,14 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
 
 
 def candidates(root: Path) -> tuple[str, ...]:
-    """Tracked, text, non-exempt files under *root* holding a CJK character: ONE ``git grep``.
+    """Tracked, text, non-exempt files under *root* holding a CJK character, sorted. Raises when git fails."""
+    pattern = cjk_pattern()
+    judged = partial(_not_exempt, cjk.EXEMPT_PREFIXES)
+    return tuple(name for name, text in tracked_texts(root, judged, ascii_too=False) if pattern.search(text))
 
-    ``-I`` skips binaries, which is the scanner's "undecodable is not read". Raises when git fails.
-    """
-    out = _git(
-        root, '-c', 'core.quotepath=off', 'grep', '-I', '-l', '-z', '-P', cjk_pattern(), '--', '.', *exclude_pathspecs()
-    )
-    if out.returncode not in (0, 1):  # 1 means no match
-        msg = f'git grep failed in {root}: {out.stderr.decode("utf-8", "replace").strip()}'
-        raise AssertionError(msg)
-    return tuple(sorted(name for name in out.stdout.decode('utf-8').split('\0') if name))
+
+def _not_exempt(prefixes: tuple[str, ...], name: str) -> bool:
+    return not cjk.exempted(name, prefixes)
 
 
 def declared_cjk(root: Path) -> tuple[str, ...]:
@@ -170,7 +168,16 @@ def _declares_layout(root: Path) -> bool:
     return declared_table(data, 'layout') is not None
 
 
-def _applicable(root: Path) -> dict[str, Callable[[Path], None]]:
+def _builds_native(root: Path) -> bool:
+    """A manifest whose build backend builds a native extension (:func:`dev_lab.dev.nativewheels.builds_native`)."""
+    try:
+        return nativewheels.builds_native((root / 'pyproject.toml').read_text(encoding='utf-8'))
+    except OSError, ValueError:
+        return False
+
+
+def _applicable(root: Path, *, corpus: bool = True) -> dict[str, Callable[[Path], None]]:
+    """Every check *root* opts into; ``corpus=False`` omits the tree checks, whose population is read from git."""
     checks = rows()
     if _declared_checkout(root):
         if _declares_layout(root):
@@ -186,7 +193,10 @@ def _applicable(root: Path) -> dict[str, Callable[[Path], None]]:
             checks[passthrough.RULE_ID] = passthrough.check
         if envreads.applies(root):  # family policy 2026-11-25: every checkout holding source, no opt-out
             checks[envreads.RULE_ID] = envreads.check
-        checks.update(treechecks.applicable(root))
+        if _builds_native(root):  # user-approved 2026-12-06 (D17/D19/D36): a native repo declares its wheels
+            checks[nativewheels.RULE_ID] = nativewheels.check
+        if corpus:
+            checks.update(treechecks.applicable(root))
     return checks
 
 
@@ -297,14 +307,16 @@ def append_rows(session: pytest.Session, config: pytest.Config, items: list[pyte
     """Append one item per row when the session is rooted at a git toplevel.
 
     Called at collection by :mod:`dev_lab.pytest_family`, the ``pytest11`` entry point.
-    A declared family with unreadable Git retains failed runtime items, never an empty guard set.
+    A declared family with unreadable Git retains failed runtime items, never an empty guard set: each
+    git-free opt-in fails naming the refusal, and the tree checks -- whose applicability is itself a git
+    read -- are not consulted, so the broken git never escapes collection as an INTERNALERROR.
     """
     root = Path(config.rootpath).resolve()
     if _declared_checkout(root):
         try:
             required_ids(root)
         except ValueError as exc:
-            checks = dict.fromkeys(_applicable(root), partial(_unreadable_root, reason=str(exc)))
+            checks = dict.fromkeys(_applicable(root, corpus=False), partial(_unreadable_root, reason=str(exc)))
         else:
             checks = _applicable(root)
     else:

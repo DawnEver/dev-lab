@@ -29,13 +29,14 @@ from typing import IO, Any, Final, Protocol
 
 from lab_commons.hpc.cluster import CONNECT_TIMEOUT, Runner, Unreachable, failover_runner, ssh_runner
 from lab_commons.hpc.grants import Grant
+from lab_commons.hpc.sshgate import Gate
 
 from dev_lab.dev import remote, sshholdrun, sshholdstate, sshholdwire
 from dev_lab.dev.sshholdwire import HoldRefused
 
 __all__ = [
     'DEPLOY_S', 'PROBE_S', 'TAIL', 'HoldRefused', 'Started', 'describe', 'door', 'grant_runner', 'held', 'host_runner',
-    'ordered_targets', 'outcomes', 'start',
+    'live_host', 'ordered_targets', 'outcomes', 'proven', 'start',
 ]  # fmt: skip
 
 #: How long one deploy may take on a held session (it runs in the foreground there: the holder owns the stream).
@@ -84,9 +85,21 @@ def _held_runner(dest: str, timeout: float) -> Runner:
     return run
 
 
+class _KeyedGate(Gate):
+    """The host's shared-connection gate, plus its DECLARED host key checked strictly (SSH-HOST-KEY-DECLARED).
+
+    2026-12-01: hpcaccount's ssh read only this machine's known_hosts, so a host declared in the family's
+    ``[ssh.host_keys]`` was never checked against that key (:func:`dev_lab.dev.remote.host_key_options`).
+    """
+
+    def options(self) -> list[str]:
+        """The gate's options and the declared host key's (none for an undeclared host: ssh's default stands)."""
+        return [*super().options(), *remote.host_key_options(self.host)]
+
+
 def _ssh(dest: str, timeout: float) -> Runner:
     """Key-only ssh to *dest*; a second-factor refusal names the held-session door instead of the bare ssh error."""
-    plain = ssh_runner(dest, timeout)
+    plain = ssh_runner(dest, timeout, gate=_KeyedGate(dest))
 
     def run(command: str, stdin: str | None = None) -> str:
         try:
@@ -95,6 +108,8 @@ def _ssh(dest: str, timeout: float) -> Runner:
             if _SECOND_FACTOR in str(refused):
                 msg = f'{dest} asks a second factor and no session is held: ' + door(dest)
                 raise HoldRefused(msg) from refused
+            if (said := remote.named(dest, str(refused))) != str(refused):
+                raise RuntimeError(said) from refused
             raise
 
     return run
@@ -137,8 +152,8 @@ def _probed(dest: str, runner: Runner) -> Runner:
 def grant_runner(grant: Grant, timeout: float = _TIMEOUT, *, first: str = '') -> Runner:
     """The grant's login hosts, *first* leading: the first with a live held session, else key-only ssh in order.
 
-    A host failed over TO is probed first with a short bound (:data:`PROBE_S`), so a silent one costs seconds,
-    never the full *timeout*.
+    Every host, the lead included, is probed first with a short bound (:data:`PROBE_S`), so a silent one (hpclogin01,
+    2026-12-05: it authenticates and never answers) costs seconds, never the full *timeout*.
     """
     order = ordered_targets(grant, first)
     for dest in order:
@@ -146,8 +161,36 @@ def grant_runner(grant: Grant, timeout: float = _TIMEOUT, *, first: str = '') ->
     for dest in order:
         if held(dest):
             return _held_runner(dest, timeout)
-    lead, *rest = order
-    return failover_runner([(lead, _ssh(lead, timeout)), *((d, _probed(d, _ssh(d, timeout))) for d in rest)])
+    return failover_runner([(d, _probed(d, _ssh(d, timeout))) for d in order])
+
+
+def live_host(grant: Grant, *, answers: Callable[[str], bool] | None = None) -> str:
+    """The first of *grant*'s login hosts (declared order) that answers ``echo ok`` within :data:`PROBE_S`.
+
+    One declaration covers every login node of the cluster (user 2026-12-05): no account names a node, the probe
+    picks the live one at use time. A node that authenticates but never answers (hpclogin01, 2026-12-05) is dead.
+    Both alive: the first declared wins, so the choice is deterministic. None answering raises naming each.
+    """
+    ask = answers or _answers
+    tried = []
+    for dest in ordered_targets(grant):
+        require(dest)
+        if ask(dest):
+            return dest.partition('@')[2]
+        tried.append(dest)
+    msg = f'no login host of {grant.user} answered `echo ok` within {PROBE_S:.0f} s: {", ".join(tried)}'
+    raise Unreachable(msg)
+
+
+def _answers(dest: str) -> bool:
+    """Whether *dest* answers ``echo ok`` within :data:`PROBE_S` (a held session counts when its holder answers)."""
+    try:
+        run = _held_runner(dest, PROBE_S) if held(dest) else _ssh(dest, PROBE_S)
+        return run('echo ok', None).strip() == 'ok'
+    except HoldRefused:
+        raise  # a held session gone silent is refused by its door, never skipped as a dead node
+    except subprocess.TimeoutExpired, Unreachable, RuntimeError, OSError:
+        return False
 
 
 def describe(dest: str, command: str) -> str:
@@ -179,7 +222,25 @@ def start(dest: str, command: str, log: IO[Any]) -> int | Started:
         output, status = sshholdrun.run_command(dest, command, DEPLOY_S)
         log.write(f'{output}\n[held session {dest}] exit {status}\n')
         return status
+    proven(dest)
     return remote.detached(remote.ssh_argv(dest, command, batch=True), log)
+
+
+def proven(dest: str) -> None:
+    """Prove *dest* answers a BatchMode ``true`` within :data:`PROBE_S` before anything starts there; else refuse.
+
+    Measured 2026-12-06: ``deploy-fleet`` printed nothing and hung until its caller's 50 min timeout -- a remote
+    step started on a path never proven. A second-factor host with no warm hold refuses naming the sshhold door; a
+    silent one names its overrun. Never a prompt, never a wait past the bound.
+    """
+    try:
+        _ssh(dest, PROBE_S)('true', None)
+    except HoldRefused as wants_code:
+        msg = f'no warm SSH hold for {dest} (it asks a second factor BatchMode cannot type): ' + door(dest)
+        raise HoldRefused(msg) from wants_code
+    except subprocess.TimeoutExpired as silent:
+        msg = f'{dest} did not answer a BatchMode probe within {PROBE_S:.0f} s, so nothing was started there'
+        raise Unreachable(msg) from silent
 
 
 #: The lines of an account's log said with its outcome: the remote's last words, where a failure names itself.
@@ -201,11 +262,15 @@ def outcomes(
     Measured 2026-11-27: ``deploy-fleet`` exited 0 with every log holding only its "started" line, so a remote that
     crashed was never said (EVERY-WALL-TEACHES). No barrier: an account is reported when IT ends, never after the
     slowest. One still running after *wait_s* is reported unfinished and counts as not 0: its log keeps filling.
+    While it runs, each new ``[deploy]`` progress line its remote writes (a Slurm queue state, a lock wait, a reap)
+    is said as it lands -- 2026-12-06: a kit job PENDING in Slurm left the deploy silent for its whole wait.
     """
     pending, failed, waited = list(started), 0, 0.0
+    seen: dict[Path, int] = {}
     while pending:
         for item in list(pending):
             user, log, handle = item
+            _progress(log, seen, say)
             status = handle if isinstance(handle, int) else handle.poll()
             if status is not None:
                 pending.remove(item)
@@ -219,6 +284,20 @@ def outcomes(
             nap(1.0)
             waited += 1.0
     return failed
+
+
+def _progress(log: Path, seen: dict[Path, int], say: Callable[[str], None]) -> None:
+    """Say the ``[deploy]`` lines *log* gained since *seen* last read it (complete lines only)."""
+    if not log.is_file():
+        return
+    with log.open('rb') as read:
+        read.seek(seen.get(log, 0))
+        data = read.read()
+    complete = data[: data.rfind(b'\n') + 1]
+    seen[log] = seen.get(log, 0) + len(complete)
+    for line in complete.decode('utf-8', errors='replace').splitlines():
+        if line.startswith('[deploy] '):
+            say(f'  {line}')
 
 
 def _said(user: str, log: Path, outcome: str, say: Callable[[str], None], kind: str) -> None:

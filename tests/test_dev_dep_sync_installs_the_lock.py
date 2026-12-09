@@ -12,11 +12,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _venv_fake import built_env
 
 from dev_lab.dev import _dep_project, dep
 from dev_lab.dev.lockcheck import uv_version
 
 _LOCK = 'version = 1\n[[package]]\nname = "dev-lab"\nversion = "1"\nsource = { git = "https://x/dev-lab?rev=aaa" }\n'
+
+
+@pytest.fixture(autouse=True)
+def _built_env_is_read_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake sync's interpreter is an empty file: the env key reads it by path, never runs it."""
+    monkeypatch.setattr(dep, '_snapshot', lambda python: (str(Path(python).parent.parent), 'same-versions'))
 
 
 def _project(root: Path) -> bytes:
@@ -34,7 +41,7 @@ def _runner(calls: list[tuple[str, ...]], *, sync: int = 0, check: int = 0) -> C
         calls.append(tuple(argv))
         env = kwargs.get('env')
         if isinstance(env, dict) and argv[1] == 'sync' and env.get('UV_PROJECT_ENVIRONMENT'):
-            Path(env['UV_PROJECT_ENVIRONMENT']).mkdir(parents=True, exist_ok=True)  # what a real sync builds
+            built_env(Path(env['UV_PROJECT_ENVIRONMENT']))  # what a real sync builds: the env and its interpreter
         code = check if argv[1:3] == ['lock', '--check'] else sync if argv[1] == 'sync' else 0
         return SimpleNamespace(returncode=code, stdout='', stderr='')
 
@@ -64,6 +71,29 @@ def test_planted_control_a_relock_does_move_the_lock(tmp_path: Path, monkeypatch
     assert dep.main(['--lock-upgrade', '--upgrade-package', 'dev-lab'], cwd=tmp_path, run=_runner(calls)) == 0
     (lock,) = _verb(calls, 'lock')
     assert '--check' not in lock
+
+
+def test_lock_only_uses_the_lock_writer_without_syncing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _project(tmp_path)
+    monkeypatch.setattr(_dep_project, 'installed_uv_version', lambda _uv: uv_version())
+    monkeypatch.setattr(dep._dep_bootstrap, 'unbuildable', lambda *_a, **_kw: 'no local native builder')
+    calls: list[tuple[str, ...]] = []
+    argv = ['--lock-upgrade', '--upgrade-package', 'dev-lab', '--lock-only']
+    assert dep.main(argv, cwd=tmp_path, run=_runner(calls)) == 0
+    (lock,) = _verb(calls, 'lock')
+    moved = {lock[i + 1] for i, word in enumerate(lock) if word == '--upgrade-package'}
+    assert moved == {'dev-lab', 'lab-commons'}
+    assert not _verb(calls, 'sync')
+    assert not (tmp_path / '.venv').exists()
+
+
+@pytest.mark.parametrize('argv', [['--sync'], ['--lock-upgrade', '--extra', 'dev']])
+def test_lock_only_refuses_install_options(tmp_path: Path, argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[tuple[str, ...]] = []
+    with pytest.raises(SystemExit):
+        dep.main([*argv, '--lock-only'], cwd=tmp_path, run=_runner(calls))
+    assert '--lock-only requires --lock-upgrade' in capsys.readouterr().err
+    assert not calls
 
 
 def test_a_stale_lock_is_refused_by_name_with_the_relock_door(

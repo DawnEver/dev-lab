@@ -5,16 +5,24 @@ Measured 2026-11-23: a hung tick on a key-only account could not be seen at all.
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
+import shutil
+import subprocess
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TypedDict
 
 import pytest
 from lab_commons.hpc.cluster import Runner
+from lab_commons.hpc.grants import Grant
 
-from dev_lab.dev.hpcaccount import look
+from dev_lab.dev.hpcaccount import look, lookcheckout, lookmodule, lookslurm
 from dev_lab.dev.hpcaccount.fleet import Target
+from dev_lab.dev.hpcaccount.lookmodule import LICENSE_SOURCE
+from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND, NO_ROUTE
 from dev_lab.dev.hpcaccount.storage import Pin
 
 ROOT = '/scratch/u1/lab'
@@ -23,7 +31,7 @@ ROOT = '/scratch/u1/lab'
 @pytest.mark.parametrize(('what', 'repo', 'wanted'), [
     ('processes', '', 'ps -u "$(id -un)"'),
     ('ticks', '', f'cd {ROOT}/serve'),
-    ('log', '', f'tail -n {look.LOG_LINES} {ROOT}/serve/tick.log'),
+    ('log', '', f'tail -n {lookslurm.LOG_LINES} {ROOT}/serve/tick.log'),
     ('crontab', '', 'crontab -l'),
     ('stuck', 'ci/experiments/x', 'p="$HOME"/ci/experiments/x'),
 ])  # fmt: skip
@@ -46,13 +54,14 @@ class _Fleet(TypedDict):
     pin: Pin
 
 
-def _unreached(_grant: object) -> Runner:
+def _unreached(_grant: object, **_kw: object) -> Runner:
     """A connect the refusal under test must never reach."""
     raise AssertionError
 
 
 def _fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> _Fleet:
     grant = SimpleNamespace(user='u1')
+    monkeypatch.setattr(look, 'declared_login', lambda _g: '')
     monkeypatch.setattr(look, 'reached_machine', lambda _users: SimpleNamespace(grants=[grant]))
     monkeypatch.setattr(look, 'declared_target', lambda _g, _shell: Target('login1', ROOT))
 
@@ -60,7 +69,7 @@ def _fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> _Fleet:
         ran.append(command)
         return '== alpha.lock\n{"pid": 4242}\n'
 
-    return {'connect': lambda _g: runner, 'pin': lambda _g, _host: runner}
+    return {'connect': lambda _g, **_kw: runner, 'pin': lambda _g, _host: runner}
 
 
 def test_a_read_returns_what_the_account_printed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -96,9 +105,9 @@ def test_modules_sends_exactly_the_module_query_and_lists_names(monkeypatch: pyt
     listing = '/opt/modulefiles/apps:\nansys/2023R2\nansys/2024R1\n\n'
     fleet['pin'] = lambda _g, _host: lambda command, _stdin: ran.append(command) or listing
     assert look.look('u1', 'modules', 'ansys', say=said.append, **fleet) == 0
-    assert ran == [look.modules_command('ansys')]
-    assert 'module -t avail ansys' in ran[0]
-    assert 'module -t spider ansys' in ran[0]
+    assert ran == [lookmodule.modules_command('ansys')]
+    assert 'module -t avail 2>&1 | grep -iF -e ansys' in ran[0]
+    assert 'module -t spider 2>&1 | grep -iF -e ansys' in ran[0]
     assert not _WRITES.search(ran[0])
     assert said == ['u1@login1: modules ansys', 'ansys/2023R2', 'ansys/2024R1']
 
@@ -156,9 +165,47 @@ def test_job_reads_its_sacct_row_and_the_log_its_kind_writes(job: str) -> None:
     assert not _WRITES.search(line)
 
 
+def test_a_prep_job_shows_its_log_and_every_step_output_from_its_workdir(tmp_path: Path) -> None:
+    """A prep job's read shows its log and every step's output, never "--output=/dev/null".
+
+    v1 #442: half the forge prep jobs exited 1 in seconds and ``look job`` said only that. A prep job
+    (``lab_commons.hpc.prep``) keeps ``prep.log`` and one ``<step>.txt`` per step in its submit
+    directory, which ``sacct`` names as its WorkDir: the read shows them.
+    """
+    prep = tmp_path / 'runs' / 'abc' / 'base' / 'prep'
+    prep.mkdir(parents=True)
+    (prep / 'prep.sbatch').write_text('#!/bin/bash\n', encoding='utf-8')
+    (prep / 'prep.log').write_text('slurm said\n', encoding='utf-8')
+    (prep / 'fetch.txt').write_text("error: cannot lock ref 'refs/remotes/origin/main'\nmissing\n", encoding='utf-8')
+    # sacct stands in as a shell function: it names the job and the WorkDir the prep was submitted from
+    sacct = 'sacct() { case "$*" in *WorkDir*) echo "' + prep.as_posix() + '";; *JobName*) echo run-abc-base;; '
+    sacct += '*) echo 7;; esac; }; '
+    line = look.command_of('job', '7', tmp_path.as_posix())
+    bash = shutil.which('bash') or 'bash'
+    done = subprocess.run([bash, '-c', sacct + line], capture_output=True, text=True, encoding='utf-8', check=False)
+    assert 'slurm said' in done.stdout, done.stdout
+    assert "cannot lock ref 'refs/remotes/origin/main'" in done.stdout, done.stdout
+    assert '/dev/null' not in done.stdout, 'a prep job keeps its output; the read never says it was discarded'
+
+
 def test_failed_lists_the_last_day_of_jobs_failed_first() -> None:
     line = look.command_of('failed', '', ROOT)
     for read in ('sacct', 'now-24hours', 'State', 'TotalCPU', 'AllocCPUS'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+def test_assoc_reads_this_users_account_partition_pairs() -> None:
+    line = look.command_of('assoc', '', ROOT)
+    for read in ('sacctmgr', 'show assoc', 'user="$(id -un)"', 'format=account,partition,qos'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+def test_preps_reads_each_env_prep_sbatch_lines_job_and_kit() -> None:
+    """The exact ``#SBATCH`` lines a prep asked: what sbatch refused is read, never reconstructed (Ada 2026-12-02)."""
+    line = look.command_of('preps', '', ROOT)
+    for read in (f'{ROOT}/jobs/envprep', 'prep.sbatch', '^#SBATCH', '/job', '/kit'):
         assert read in line
     assert not _WRITES.search(line)
 
@@ -169,7 +216,7 @@ def test_a_shell_shaped_job_is_refused(job: str) -> None:
         look.command_of('job', job, ROOT)
 
 
-@pytest.mark.parametrize('what', ['log', 'ticks', 'failed'])
+@pytest.mark.parametrize('what', ['log', 'ticks', 'failed', 'assoc'])
 def test_an_empty_read_says_why_it_is_empty(monkeypatch: pytest.MonkeyPatch, what: str) -> None:
     ran: list[str] = []
     said: list[str] = []
@@ -182,3 +229,591 @@ def test_an_empty_read_says_why_it_is_empty(monkeypatch: pytest.MonkeyPatch, wha
 
 def test_every_read_names_why_it_could_be_empty() -> None:
     assert set(look.EMPTY) == set(look.READS)
+
+
+def test_the_read_reaches_the_accounts_declared_login_host_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-01 (a consumer's look on a research account declared on login02): the read led with login01.
+
+    The grant's host order put login01 first, whose host key this machine had never been given, and ssh refused
+    there before the account's own host was tried. The account layer's ``[deploy] host`` leads the connect.
+    PLANTED CONTROL: an account whose layer cannot be read keeps the grant's order (no ``first``).
+    """
+    ran: list[str] = []
+    fleet = _fleet(monkeypatch, ran)
+    firsts: list[object] = []
+    fleet['connect'] = lambda _g, **kw: firsts.append(kw.get('first')) or (lambda _c, _s: '')
+    monkeypatch.setattr(look, 'declared_login', lambda _g: 'u1@login2')
+    assert look.look('u1', 'ticks', say=lambda _line: None, **fleet) == 0
+    monkeypatch.setattr(look, 'declared_login', lambda _g: '')
+    assert look.look('u1', 'ticks', say=lambda _line: None, **fleet) == 0
+    assert firsts == ['u1@login2', None]
+
+
+def test_declared_login_reads_the_account_layer_and_answers_empty_when_it_cannot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grant = Grant(user='u1', hosts=('login1', 'login2'), slurm_account='acct')
+    monkeypatch.setattr(look, 'config_source_of', lambda _live: 'src')
+    monkeypatch.setattr(look.machineconfig, 'machine', dict)
+    monkeypatch.setattr(look, 'layer_target', lambda _g, _src: Target('login2', ROOT))
+    assert look.declared_login(grant) == 'u1@login2'
+    monkeypatch.setattr(look, 'layer_target', lambda _g, _src: 'u1: refused -- no layer')
+    assert look.declared_login(grant) == ''
+
+
+def test_runs_shows_each_runs_ages_repo_record_and_the_run_files_and_queue() -> None:
+    """Measured 2026-12-01: a verification account kept 926 k files of one retired repo's run and no read said why."""
+    line = look.command_of('runs', '', ROOT)
+    for read in (f'{ROOT}/runs/', 'state.json', 'f repo', 'record', '.lab-ci', 'forge-runs', 'job_ids',
+                 'squeue --me'):  # fmt: skip
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+_LMSTAT = """lmutil - Copyright (c) 1989-2023 Flexera. All Rights Reserved.
+License server status: 1055@lic01
+Users of electronics_desktop:  (Total of 10 licenses issued;  Total of 3 licenses in use)
+  "electronics_desktop" v2026.0101, vendor: ansyslmd
+    alice node12 /dev/tty (v2026.0101) (lic01/1055 1201), start Wed 12/3 9:14
+Users of anshpc:  (Total of 512 licenses issued;  Total of 0 licenses in use)
+Users of cfd_base:  (Total of 1 license issued;  Total of 1 license in use)
+"""
+
+
+def test_licenses_summarizes_each_feature_total_and_in_use_then_the_raw_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _fleet(monkeypatch, ran)
+    fleet['pin'] = lambda _g, _host: lambda command, _stdin: ran.append(command) or _LMSTAT
+    assert look.look('u1', 'licenses', 'ansys-uon/2026R1', say=said.append, **fleet) == 0
+    assert ran == [lookmodule.licenses_command('ansys-uon/2026R1')]
+    assert said[:5] == [
+        'u1@login1: licenses ansys-uon/2026R1',
+        '== features: name total in_use',
+        'electronics_desktop 10 3',
+        'anshpc 512 0',
+        'cfd_base 1 1',
+    ]
+    assert said[5] == '== raw'
+    assert 'License server status: 1055@lic01' in said
+
+
+def test_license_rows_bound_the_raw_lines() -> None:
+    rows = lookmodule.license_rows('\n'.join(f'line {i}' for i in range(5000)))
+    assert rows[0] == '== features: name total in_use'
+    assert len(rows) <= lookmodule.LICENSE_RAW_LINES + 4
+
+
+def test_licenses_loads_the_module_and_queries_lmstat_and_the_lstc_server() -> None:
+    line = look.command_of('licenses', 'ansys-uon/2026R1', ROOT)
+    for read in (
+        'module load ansys-uon/2026R1', 'ANSYS_INC', 'ansys_inc/v[0-9]', 'licensing/linx64/lmutil',
+        'lmstat -a -c "$srv"', 'LSTC_LICENSE_SERVER', 'lstc_qrun', '-R', 'head -n',
+    ):  # fmt: skip
+        assert read in line, read
+    assert not _WRITES.search(line)
+
+
+def test_find_searches_the_modules_install_roots_bounded() -> None:
+    line = look.command_of('find', 'ansys-uon/2026R1 ansysedt', ROOT)
+    for read in (
+        'module load ansys-uon/2026R1', 'ANSYS_INC', '-maxdepth 6', '-iname ansysedt', '-type f', '-perm -u+x',
+        'head -n',
+    ):  # fmt: skip
+        assert read in line, read
+    assert not _WRITES.search(line)
+
+
+@pytest.mark.parametrize(('what', 'arg'), [
+    ('licenses', ''), ('licenses', 'a;id'), ('licenses', '../x'), ('licenses', 'ansys x'),
+    ('licenses', '$(id)'), ('find', ''), ('find', 'ansys'), ('find', 'ansys a/b'), ('find', 'ansys ..'),
+    ('find', 'ansys *'), ('find', 'ansys a;b'), ('find', 'a`id` ansysedt'), ('find', 'ansys a b'),
+])  # fmt: skip
+def test_a_shell_shaped_license_or_find_request_is_refused(what: str, arg: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of(what, arg, ROOT)
+
+
+#: A captured ``shared_files/licensing/ansyslmd.ini`` (CRLF, as the installer writes it).
+_ANSYSLMD_INI = 'SERVER=1055@lic01\r\nSERVER=1055@lic02\r\nANSYSLI_SERVERS=2325@lic01\r\n'
+
+
+def _bash(script: str, cwd: str) -> str:
+
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash on this machine to run the read')
+    done = subprocess.run(
+        [bash, '-c', script], cwd=cwd, capture_output=True, text=True, encoding='utf-8', check=False, timeout=30
+    )
+    return done.stdout
+
+
+def test_an_unset_license_file_takes_the_server_from_the_installs_ansyslmd_ini(tmp_path: Path) -> None:
+    root = tmp_path / 'ansys_inc' / 'v261'
+    ini = tmp_path / 'ansys_inc' / 'shared_files' / 'licensing' / 'ansyslmd.ini'
+    root.mkdir(parents=True)
+    ini.parent.mkdir(parents=True)
+    ini.write_bytes(_ANSYSLMD_INI.encode())
+    out = _bash(f'unset ANSYSLMD_LICENSE_FILE; HOME=/nonexistent; roots=v261; {LICENSE_SOURCE}; echo "srv=$srv"',
+                str(root.parent))  # fmt: skip
+    assert '== license source: v261/../shared_files/licensing/ansyslmd.ini' in out
+    assert 'srv=1055@lic01:1055@lic02' in out.splitlines()
+    assert '== ANSYSLI_SERVERS=2325@lic01' in out
+
+
+def test_no_license_source_names_the_files_it_looked_in(tmp_path: Path) -> None:
+    out = _bash(f'unset ANSYSLMD_LICENSE_FILE; HOME=/nonexistent; roots=v261; {LICENSE_SOURCE}', str(tmp_path))
+    assert '== license source: (none found; looked in ' in out
+    assert 'v261/../shared_files/licensing/ansyslmd.ini' in out
+    assert '/nonexistent/.ansys/v*/licensing/ansyslmd.ini' in out
+
+
+def test_a_set_license_file_is_the_source() -> None:
+    out = _bash(f'ANSYSLMD_LICENSE_FILE=1055@x; roots=; {lookmodule.LICENSE_SOURCE}; echo "srv=$srv"', '.')
+    assert '== license source: ANSYSLMD_LICENSE_FILE' in out
+    assert 'srv=1055@x' in out
+
+
+def test_licenses_leads_with_the_source_it_used() -> None:
+    source = '== license source: /a/../shared_files/licensing/ansyslmd.ini\n'
+    rows = lookmodule.license_rows('== roots\n/a\n' + source + _LMSTAT)
+    assert rows[0] == '== license source: /a/../shared_files/licensing/ansyslmd.ini'
+    assert rows[1] == '== features: name total in_use'
+
+
+def test_licenses_lmstat_reads_the_found_server_and_lsdyna_falls_back_to_ansys() -> None:
+    line = look.command_of('licenses', 'ansys-uon/2026R1', ROOT)
+    for read in ('lmstat -a -c "$srv"', 'module show ansys-uon/2026R1', 'LSTC_LICENSE', 'ANSYS server'):
+        assert read in line, read
+
+
+def test_find_lists_the_ansysem_executables_and_matches_edt_for_ansysedt() -> None:
+    line = look.command_of('find', 'ansys-uon/2026R1 ansysedt', ROOT)
+    for read in ('AnsysEM/*/Linux64', "-iname '*edt*'", '-maxdepth 1'):
+        assert read in line, read
+    assert "-iname '*edt*'" not in look.command_of('find', 'ansys-uon/2026R1 lmutil', ROOT)
+
+
+def test_modules_filters_names_case_insensitively_as_a_plain_token() -> None:
+    line = lookmodule.modules_command('EDT')
+    assert '| grep -iF -e EDT' in line
+    assert 'module -t avail 2>&1' in line
+    assert 'module -t spider 2>&1' in line
+    assert not _WRITES.search(line)
+
+
+@pytest.mark.parametrize('pattern', ['ansys/2026', 'a b', '-x', '.*', '$(id)'])
+def test_a_modules_pattern_that_is_not_a_plain_token_is_refused(pattern: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: .*plain token'):
+        lookmodule.modules_command(pattern)
+
+
+_ASSOC = 'acct1|short|short,normal\nacct1|gpu|gpu\nother|defq|x\n'
+
+
+def _compute_fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> _Fleet:
+    fleet = _fleet(monkeypatch, ran)
+    grant = Grant(user='u1', hosts=('login1',), slurm_account='acct1', partitions=('short', 'gpu'))
+    monkeypatch.setattr(look, 'reached_machine', lambda _users: SimpleNamespace(grants=[grant]))
+
+    def runner(command: str, _stdin: str | None) -> str:
+        ran.append(command)
+        return _ASSOC if command == ASSOC_COMMAND else _LMSTAT
+
+    fleet['pin'] = lambda _g, _host: runner
+    return fleet
+
+
+def test_a_compute_step_asks_every_routed_partition_and_names_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The step's ``--partition`` is the routed list, never its first entry (2026-12-08: shortq drained, defq idle)."""
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    grant = Grant(user='u1', hosts=('login1',), slurm_account='acct1', partitions=('short', 'defq'))
+    monkeypatch.setattr(look, 'reached_machine', lambda _users: SimpleNamespace(grants=[grant]))
+
+    def runner(command: str, _stdin: str | None) -> str:
+        ran.append(command)
+        return 'acct1||normal\n' if command == ASSOC_COMMAND else _LMSTAT
+
+    fleet['pin'] = lambda _g, _host: runner
+    assert look.look('u1', 'licenses', 'ansys-uon/2026R1', on_compute=True, say=said.append, **fleet) == 0
+    assert 'srun --partition short,defq --account acct1 ' in ran[1]
+    assert said[0] == 'u1@login1: licenses ansys-uon/2026R1 (on a compute node: short,defq)'
+
+
+def test_licenses_on_compute_runs_the_same_probe_in_a_short_step_on_the_routed_partition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    assert look.look('u1', 'licenses', 'ansys-uon/2026R1', on_compute=True, say=said.append, **fleet) == 0
+    assert ran[0] == ASSOC_COMMAND
+    step = ran[1]
+    for part in ('srun --partition short --qos short --account acct1 --time 00:05:00 --ntasks 1',
+                 '--cpus-per-task 1 --mem 1G', '--immediate=', 'timeout ', 'bash -lc '):  # fmt: skip
+        assert part in step
+    assert shlex.quote(lookmodule.licenses_command('ansys-uon/2026R1')) in step
+    assert not _WRITES.search(step)
+    assert said[0] == 'u1@login1: licenses ansys-uon/2026R1 (on a compute node: short)'
+    assert any('electronics_desktop' in line for line in said)
+
+
+def test_on_compute_without_a_legal_route_refuses_before_any_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    fleet['pin'] = lambda _g, _host: lambda command, _stdin: ran.append(command) or 'other|defq|x\n'
+    assert look.look('u1', 'licenses', 'ansys-uon/2026R1', on_compute=True, say=said.append, **fleet) == 2
+    assert ran == [ASSOC_COMMAND]
+    assert NO_ROUTE in said[0]
+
+
+def test_on_compute_is_only_for_licenses() -> None:
+    said: list[str] = []
+    assert look.look('u1', 'ticks', on_compute=True, say=said.append, connect=_unreached) == 2
+    assert '--on-compute' in said[0]
+
+
+@pytest.mark.parametrize(('tool', 'run'), [
+    ('mapdl', 'mapdl -b -np 1 -i in.dat'),
+    ('fluent', 'fluent 3ddp -g -t1 -i "$PWD/run.jou" -wait < /dev/null'),
+    ('lsdyna', 'lsdyna i=in.k ncpu=1'),
+])  # fmt: skip
+def test_checkout_runs_the_tools_embedded_deck_in_a_cleaned_scratch_dir_under_the_root(tool: str, run: str) -> None:
+    line = look.command_of('checkout', f'ansys-uon/2026R1 {tool}', ROOT)
+    assert f'mktemp -d {ROOT}/scratch/look-checkout.' in line
+    assert 'trap \'cd /; rm -rf "$d"\' EXIT' in line
+    assert 'module load ansys-uon/2026R1' in line
+    assert shlex.quote(lookcheckout.CHECKOUT_DECKS[tool][1]) in line
+    assert run in line
+    assert f'timeout {lookcheckout.CHECKOUT_SOLVER_S}' in line
+    verdicts = (lookcheckout.CHECKED_OUT, lookcheckout.UNREACHABLE, lookcheckout.DENIED, lookcheckout.SOLVER_FAILED)
+    for said in ('== exit status', '== wall', *verdicts):
+        assert said in line
+    assert 'lmstat -a -c "$srv"' in line
+
+
+def test_the_decks_are_small() -> None:
+    assert set(lookcheckout.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'lsdyna'}
+    assert all(len(deck.splitlines()) <= 40 for _, deck in lookcheckout.CHECKOUT_DECKS.values())
+
+
+@pytest.mark.parametrize(
+    'arg', ['', 'ansys-uon/2026R1', 'ansys-uon/2026R1 cfx', 'ansys-uon/2026R1 mapdl;id', '$(id) mapdl']
+)
+def test_checkout_takes_a_module_and_one_of_the_three_tools(arg: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of('checkout', arg, ROOT)
+
+
+@pytest.mark.parametrize(('log', 'verdict'), [
+    ('== exit status 0\n', 'CHECKED_OUT'),
+    ('License server machine is down or not responding (-96,7:2)\n', 'UNREACHABLE'),
+    ('Licensed number of users already reached (-4,342)\n', 'DENIED'),
+    ('*** ERROR *** singular matrix\n', 'SOLVER_FAILED'),
+])  # fmt: skip
+def test_the_verdict_separates_checkout_unreachable_denied_and_solver_failure(
+    tmp_path: Path, log: str, verdict: str
+) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    (tmp_path / 'solver.log').write_text(log, encoding='utf-8')
+    rc = '0' if 'status 0' in log else '1'
+    out = subprocess.run(
+        [bash, '-c', f'cd {tmp_path.as_posix()} && rc={rc} && logfeats= && seats= && {lookcheckout.CHECKOUT_VERDICT}'],
+        capture_output=True, text=True, encoding='utf-8', check=False,
+    ).stdout  # fmt: skip
+    assert getattr(lookcheckout, verdict) in out
+
+
+def test_checkout_always_runs_on_a_compute_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    assert look.look('u1', 'checkout', 'ansys-uon/2026R1 mapdl', say=said.append, **fleet) == 0
+    assert ran[0] == ASSOC_COMMAND
+    assert ran[1].startswith(f'timeout {lookcheckout.COMPUTE_WAIT_S} srun --partition short')
+    assert said[0] == 'u1@login1: checkout ansys-uon/2026R1 mapdl (on a compute node: short)'
+
+
+def test_checkout_names_the_feature_from_the_solver_log_and_says_when_lmstat_cannot_count(tmp_path: Path) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    (tmp_path / 'solver.log').write_text('Checked out license feature: acfd_solver\n', encoding='utf-8')
+    out = subprocess.run(
+        [bash, '-c', (f'cd {tmp_path.as_posix()} && rc=0 && logfeats=$({lookcheckout.LOG_FEATURES}) '
+         f'&& seats="{lookcheckout.LMSTAT_UNKNOWN}" && {lookcheckout.CHECKOUT_VERDICT}')],
+        capture_output=True, text=True, encoding='utf-8', check=False,
+    ).stdout  # fmt: skip
+    assert f'{lookcheckout.CHECKED_OUT} (features: acfd_solver; lmstat: {lookcheckout.LMSTAT_UNKNOWN})' in out
+
+
+def test_checkout_reads_lmstat_down_as_unknown_never_as_the_verdict() -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent', ROOT)
+    assert 'grep -q "^Users of " || lmdown=1' in line
+    assert lookcheckout.LMSTAT_UNKNOWN in line
+    assert lookcheckout.CHECKOUT_DECKS['fluent'][1] == '/file/set-batch-options no yes yes no\n/exit yes\n'
+
+
+def _verdict(tmp_path: Path, log: str, rc: int) -> str:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    (tmp_path / 'solver.log').write_text(log, encoding='utf-8')
+    script = f'cd {tmp_path.as_posix()} && rc={rc} && logfeats= && seats= && {lookcheckout.CHECKOUT_VERDICT}'
+    return subprocess.run([bash, '-c', script], capture_output=True, text=True, encoding='utf-8', check=False).stdout
+
+
+def test_a_crash_after_the_license_reads_as_solver_failed_never_unreachable_or_refused(tmp_path: Path) -> None:
+    log = 'Your license enables 4-way parallel execution.\nreceived a fatal signal (-7, Bus error)\nno license\n'
+    out = _verdict(tmp_path, log, 124)
+    assert lookcheckout.SOLVER_FAILED in out
+    assert lookcheckout.UNREACHABLE not in out
+    assert lookcheckout.DENIED not in out
+
+
+def test_license_enables_n_way_with_a_clean_exit_is_checked_out(tmp_path: Path) -> None:
+    assert lookcheckout.CHECKED_OUT in _verdict(tmp_path, 'Your license enables 4-way parallel execution.\n', 0)
+
+
+def test_checkout_takes_any_module_version() -> None:
+    assert 'module load ansys/2024R1 ' in look.command_of('checkout', 'ansys/2024R1 fluent', ROOT)
+
+
+def test_openfoam_copies_the_cavity_tutorial_runs_blockmesh_and_two_steps_and_says_ran_or_failed() -> None:
+    line = look.command_of('checkout', 'openfoam/v2312 openfoam', ROOT)
+    assert 'module load openfoam/v2312' in line
+    assert f'mktemp -d {ROOT}/scratch/look-checkout.' in line
+    for part in ('icoFoam/cavity/cavity', 'simpleFoam/pitzDaily', 'blockMesh > ../log.blockMesh', '2 * d',
+                 'command -v foamRun', 'incompressibleFluid/cavity', 'foamRun -solver incompressibleFluid',
+                 '$s > ../log.solver', '== exit status', '== wall'):  # fmt: skip
+        assert part in line
+    assert f'echo "== checkout: {lookcheckout.RAN}"' in line
+    assert f'echo "== checkout: {lookcheckout.FAILED} (status $rc)"' in line
+    assert 'lmstat' not in line
+
+
+def test_seats_tries_each_read_only_path_and_never_checks_a_seat_out() -> None:
+    line = look.command_of('seats', 'ansys-uon/2026R1', ROOT)
+    for part in ('"$li" -printavail', '"$li" -liusage', 'licensingclient/linx64/ansysli_util',
+                 'getent hosts', 'lmstat -a -c "$port@${ip:-$host}"', 'lmdiag -n -c "$port@$host"',
+                 lookmodule.LSDYNA_SKIPPED):  # fmt: skip
+        assert part in line
+    assert 'mktemp' not in line
+    assert 'lsdyna i=' not in line
+    assert not _WRITES.search(line)
+
+
+@pytest.mark.parametrize(('out', 'rc', 'said'), [
+    ('Users of anshpc:  (Total of 512 licenses issued;  Total of 3 licenses in use)', 0, '== probe: ok'),
+    ('License server machine is down or not responding (-96,7:2)', 0, '== probe: failed (status 0: (-96,7:2))'),
+    ('no such file', 2, '== probe: failed (status 2: no such file)'),
+])  # fmt: skip
+def test_each_seats_path_is_marked_ok_or_failed_with_its_error(out: str, rc: int, said: str) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    probe = shlex.quote(f'echo {shlex.quote(out)}; exit {rc}')
+    script = f'{lookmodule._ATTEMPT}attempt probe sh -c {probe}'
+    assert (
+        said
+        in subprocess.run([bash, '-c', script], capture_output=True, text=True, encoding='utf-8', check=False).stdout
+    )
+
+
+def test_seats_runs_on_a_compute_node_and_summarizes_features(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    assert look.look('u1', 'seats', 'ansys-uon/2026R1', say=said.append, **fleet) == 0
+    assert ran[1].startswith(f'timeout {lookcheckout.COMPUTE_WAIT_S} srun --partition short')
+    assert 'electronics_desktop 10 3' in said
+
+
+@pytest.mark.parametrize(
+    'arg', ['ansys-uon/2026R1 mapdl', 'ansys-uon/2026R1 fluent', 'openfoam-uoneasy/11-foss-2023a openfoam']
+)
+def test_the_verdict_is_the_last_line_printed(arg: str) -> None:
+    line = look.command_of('checkout', arg, ROOT)
+    assert line.rindex('== checkout: ') > line.rindex('tail -n ')
+
+
+def test_a_failed_openfoam_run_shows_its_blockmesh_and_solver_logs() -> None:
+    line = look.command_of('checkout', 'openfoam-uoneasy/11-foss-2023a openfoam', ROOT)
+    assert 'if [ "$rc" != 0 ]; then for f in log.blockMesh log.solver' in line
+    assert f'tail -n {lookcheckout.OPENFOAM_TAIL} "$f"' in line
+
+
+def test_every_run_reads_stdin_from_dev_null_and_fluent_journals_end_with_exit() -> None:
+    assert all('< /dev/null' in run for run in lookcheckout._CHECKOUT_RUNS.values())
+    assert all(lookcheckout.CHECKOUT_DECKS[tool][1].endswith('exit yes\n') for tool in ('fluent',))
+
+
+def test_openfoam_sources_its_environment_and_names_it_when_unset(tmp_path: Path) -> None:
+    line = lookcheckout.OPENFOAM_RUN
+    assert line.index('. "$FOAM_BASH"') < line.index('command -v foamRun')
+    assert '. "$WM_PROJECT_DIR/etc/bashrc"' in line
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    env = {'PATH': os.environ.get('PATH', '')}
+    done = subprocess.run(
+        [bash, '-c', line], capture_output=True, text=True, encoding='utf-8', check=False, cwd=tmp_path, env=env
+    )
+    assert done.returncode == 1
+    assert lookmodule.FOAM_UNSET in done.stdout
+    assert 'cp:' not in done.stdout + done.stderr
+
+
+def test_fluent_diag_reads_ldd_libstdcxx_display_and_gl_libs_and_solves_nothing() -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-diag', ROOT)
+    for part in ('-name "cortex*"', 'ldd "$b"', '"not found"', 'GLIBCXX_', 'ldconfig -p', '== DISPLAY=',
+                 'libGL libGLU libXt libXext', f'== checkout: {lookcheckout.DIAGNOSED}'):  # fmt: skip
+        assert part in line
+    assert 'mktemp' not in line
+    assert ' -i in.jou' not in line
+    assert line.rstrip().endswith(f'echo "== checkout: {lookcheckout.DIAGNOSED}"')
+
+
+@pytest.mark.parametrize(('bmax', 'smax', 'rel'), [
+    ('GLIBCXX_3.4.33', 'GLIBCXX_3.4.25', 'bundled newer than system'),
+    ('GLIBCXX_3.4.9', 'GLIBCXX_3.4.25', 'system newer than bundled'),
+    ('GLIBCXX_3.4.25', 'GLIBCXX_3.4.25', 'same'),
+    ('', 'GLIBCXX_3.4.25', 'unknown'),
+])  # fmt: skip
+def test_glibcxx_versions_compare_numerically(bmax: str, smax: str, rel: str) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    script = f'{lookcheckout._GMAX}bmax={bmax}; smax={smax}; {lookcheckout._GLIBCXX_RELATION}; echo "$rel"'
+    assert (
+        subprocess.run(
+            [bash, '-c', script], capture_output=True, text=True, encoding='utf-8', check=False
+        ).stdout.strip()
+        == rel
+    )
+
+
+def test_gmax_reads_the_highest_glibcxx_without_binutils(tmp_path: Path) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    lib = tmp_path / 'libstdc++.so.6.0.33'
+    lib.write_bytes(b'\x00GLIBCXX_3.4.9\x00GLIBCXX_3.4.33\x00GLIBCXX_3.4.25\x00')
+    script = f'{lookcheckout._GMAX}gmax {lib.as_posix()}'
+    assert subprocess.run(
+        [bash, '-c', script], capture_output=True, text=True, encoding='utf-8', check=False
+    ).stdout.strip() == ('GLIBCXX_3.4.33')
+
+
+def test_fluent_diag_reruns_ldd_under_fluents_environment_and_names_cortexs_glibcxx() -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-diag', ROOT)
+    for part in ('*/lnamd64/syslib', '*/fluent/fluent*/lnamd64*', '*/cortex/lnamd64*',
+                 "under fluent's library dirs: not found", '(none remain)',
+                 'GLIBCXX the cortex binary requires'):  # fmt: skip
+        assert part in line
+
+
+def test_the_bundled_libstdcxx_is_the_real_so_never_its_gdb_py(tmp_path: Path) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    syslib = tmp_path / 'lnamd64' / 'syslib'
+    syslib.mkdir(parents=True)
+    (syslib / 'libstdc++.so.6.0.33-gdb.py').write_text('# gdb', encoding='utf-8')
+    (syslib / 'libstdc++.so.6.0.33').write_bytes(b'\x00GLIBCXX_3.4.33\x00')
+    find = lookcheckout._GLIBCXX.split('bundled=$(', 1)[1].split('); ', 1)[0].replace('"$top"', tmp_path.as_posix())
+    out = subprocess.run(
+        [bash, '-c', find], capture_output=True, text=True, encoding='utf-8', check=False
+    ).stdout.strip()
+    assert out.endswith('lnamd64/syslib/libstdc++.so.6.0.33')
+
+
+def test_fluent_is_v0s_recipe_slurm_unset_hydra_by_fork_temp_in_the_run_dir() -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent', ROOT)
+    for part in ('compgen -e | grep "^SLURM_"', 'unset "$v"', 'export I_MPI_HYDRA_BOOTSTRAP=fork',
+                 'export TEMP="$PWD/tmp" TMP="$PWD/tmp"',
+                 'fluent 3ddp -g -t1 -i "$PWD/run.jou" -wait < /dev/null'):  # fmt: skip
+        assert part in lookcheckout._FLUENT_RUN
+    assert shlex.quote(lookcheckout._FLUENT_RUN) in line
+    for gone in ('-gu', '-driver', '-nm', '-mpi', 'LD_LIBRARY_PATH', 'LD_PRELOAD'):
+        assert gone not in lookcheckout._FLUENT_RUN
+    journal = lookcheckout.CHECKOUT_DECKS['fluent'][1].splitlines()
+    assert journal[0] == '/file/set-batch-options no yes yes no'
+    assert journal[-1] == '/exit yes'
+
+
+def test_fluent_diag_reports_facts_only() -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-diag', ROOT)
+    assert 'satisfies' not in line
+
+
+@pytest.mark.parametrize('tool', ['mapdl', 'fluent', 'lsdyna'])
+def test_every_deck_line_survives_intact_through_the_step_shells(tmp_path: Path, tool: str) -> None:
+    """Measured 2026-12-03 on Ada: Fluent reported ``/define/m`` + ``odels/...``; the writer must not split a line."""
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    name, deck = lookcheckout.CHECKOUT_DECKS[tool]
+    write = f'printf %s {shlex.quote(deck)} > {name}'
+    assert write in look.command_of('checkout', f'ansys-uon/2026R1 {tool}', ROOT)
+    step = f'bash -lc {shlex.quote(write)}'  # as the srun step nests it
+    subprocess.run([bash, '-c', step], cwd=tmp_path, check=True)
+    assert (tmp_path / name).read_bytes().decode('utf-8').splitlines() == deck.splitlines()
+
+
+def _tutorials(tmp_path: Path, cases: dict[str, str]) -> str:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    for case, text in cases.items():
+        (tmp_path / case / 'system').mkdir(parents=True)
+        (tmp_path / case / 'system' / 'controlDict').write_text(text, encoding='utf-8')
+    env = {'PATH': os.environ.get('PATH', ''), 'FOAM_TUTORIALS': tmp_path.as_posix()}
+    return subprocess.run(
+        [bash, '-c', lookmodule.TUTORIALS_WALK], capture_output=True, text=True, encoding='utf-8', check=False, env=env
+    ).stdout
+
+
+def test_tutorials_lists_each_case_with_its_solver_else_application_else_dash(tmp_path: Path) -> None:
+    out = _tutorials(tmp_path, {
+        'incompressibleFluid/cavity': 'solver          incompressibleFluid;\napplication foamRun;\n',
+        'incompressible/icoFoam/cavity/cavity': 'application     icoFoam;\n',
+        'misc/bare': 'startFrom latestTime;\n',
+    })  # fmt: skip
+    assert out.splitlines() == [
+        'incompressible/icoFoam/cavity/cavity\ticoFoam',
+        'incompressibleFluid/cavity\tincompressibleFluid',
+        'misc/bare\t-',
+        f'== 3 cases under {tmp_path.as_posix()}',
+    ]
+
+
+def test_tutorials_stops_at_its_cap_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    capped = lookmodule.TUTORIALS_WALK.replace(str(lookmodule.TUTORIALS_CAP), '2')
+    monkeypatch.setattr(lookmodule, 'TUTORIALS_WALK', capped)
+    out = _tutorials(tmp_path, {f'c{i}': 'application a;\n' for i in range(3)}).splitlines()
+    assert out[-2:] == ['== truncated at 2 cases', f'== 2 cases under {tmp_path.as_posix()}']
+
+
+def test_tutorials_is_a_bounded_read_only_login_read() -> None:
+    line = look.command_of('tutorials', 'openfoam-uoneasy/11-foss-2023a', ROOT)
+    assert 'module load openfoam-uoneasy/11-foss-2023a' in line
+    assert f'echo "== {lookmodule.FOAM_UNSET}"; exit 1' in line
+    assert f'timeout {lookmodule.TUTORIALS_S} find' in line
+    for write in ('mktemp', 'srun', 'cp ', 'sed -i'):
+        assert write not in line
+    assert not _WRITES.search(line.replace('> /dev/null', ''))
+
+
+@pytest.mark.parametrize('arg', ['', 'a b', '$(id)', '../x'])
+def test_tutorials_takes_one_module(arg: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of('tutorials', arg, ROOT)

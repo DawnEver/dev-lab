@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -18,10 +19,13 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 __all__ = [
+    'GIT_TIMEOUT_S',
     'ZERO_SHA',
     'PushLine',
+    'clean_merge',
     'git',
     'parse_push_lines',
+    'push_range',
     'pushed_paths',
     'rewritten_paths',
     'staged_paths',
@@ -35,7 +39,8 @@ ZERO_SHA: Final = '0' * 40
 _PUSH_FIELDS: Final = 4
 
 _GIT: Final = shutil.which('git') or 'git'
-_GIT_TIMEOUT_S: Final = 120
+#: The wall on one git read of the runner (:mod:`dev_lab.dev.githooks.gitfailure` names it on expiry).
+GIT_TIMEOUT_S: Final = 120
 
 
 @dataclass(frozen=True)
@@ -73,7 +78,7 @@ def git(root: Path, *args: str) -> str:
         encoding='utf-8',
         errors='replace',
         check=True,
-        timeout=_GIT_TIMEOUT_S,
+        timeout=GIT_TIMEOUT_S,
     ).stdout
 
 
@@ -102,25 +107,60 @@ def _merge_heads(root: Path) -> tuple[str, ...]:
     return tuple(path.read_text(encoding='utf-8').split()) if path.is_file() else ()
 
 
-def pushed_paths(root: Path, lines: Sequence[PushLine], remote: str) -> tuple[str, ...]:
+def clean_merge(root: Path) -> bool:
+    """The commit in progress is a CLEAN merge: one merged head, and the index tree is git's own merge of the two.
+
+    ``git merge-tree --write-tree HEAD <head>`` writes the tree a conflict-free merge yields (exit 1 on a conflict);
+    the index tree equal to it carries no resolution and no hand edit, only content its parents already held. An
+    octopus, a conflict or git failing to answer is not clean, so every row runs.
+    """
+    heads = _merge_heads(root)
+    if len(heads) != 1:
+        return False
+    try:
+        written = git(root, 'merge-tree', '--write-tree', 'HEAD', heads[0]).split()
+        merged = written[0] if written else ''
+        return merged == git(root, 'write-tree').strip()
+    except subprocess.CalledProcessError:
+        return False
+
+
+def pushed_paths(
+    root: Path, lines: Sequence[PushLine], walked: dict[PushLine, tuple[str, ...]] | None = None
+) -> tuple[str, ...]:
     """The paths the pushed commits change: commits the remote lacks, a merge counting only its own content.
 
     ``--cc`` (dense combined diff) names a merge's path only when it differs from every parent, so a merge of the
-    integration branch into a lane carries none of integration's files. The remote's old sha and its
-    remote-tracking refs bound the walk: a commit already published is not this push's.
+    integration branch into a lane carries none of integration's files. A ref the remote already holds walks only
+    its own FIRST-PARENT range, ``<remote sha>..<local sha>``: what a merge brings in stays behind it, and the cost
+    is the pushed range, never the number of refs (MEASURED: ``--not --remotes`` on a large repo outran the git
+    wall). Only a NEW ref (no remote sha) walks past every remote-tracking ref (``--remotes``), its only bound; those
+    refs are named whatever git was handed (a remote name or a URL, v1 D394: a URL matched none). A
+    stage hands every hook's call the same *walked* memo, so each line is walked once however many hooks read it.
     """
     found: dict[str, None] = {}
+    walked = {} if walked is None else walked
     for line in lines:
-        if line.deleted:
-            continue
-        known = [line.remote_sha] if line.remote_sha != ZERO_SHA and _has_commit(root, line.remote_sha) else []
-        exclude = [f'--remotes={remote}'] if remote else []
-        out = git(
-            root, 'log', '--cc', '--name-only', '--diff-filter=ACMR', '-z', '--format=', line.local_sha, '--not',
-            *known, *exclude,
-        )  # fmt: skip
-        found.update(dict.fromkeys(path.strip() for path in out.split('\0') if path.strip()))
+        if line not in walked:
+            walked[line] = _line_paths(root, line)
+        found.update(dict.fromkeys(walked[line]))
     return tuple(found)
+
+
+def _line_paths(root: Path, line: PushLine) -> tuple[str, ...]:
+    """The paths one pushed ref line changes (:func:`pushed_paths`)."""
+    if line.deleted:
+        return ()
+    out = git(root, 'log', *push_range(line, known=_has_commit(root, line.remote_sha)))
+    return tuple(dict.fromkeys(path.strip() for path in out.split('\0') if path.strip()))
+
+
+def push_range(line: PushLine, *, known: bool) -> tuple[str, ...]:
+    """The ``git log`` arguments naming what *line* pushes (:func:`pushed_paths`); *known*: the remote sha is here."""
+    head = ('--name-only', '--diff-filter=ACMR', '-z', '--format=')
+    if known and line.remote_sha != ZERO_SHA:
+        return ('--first-parent', '--cc', *head, line.local_sha, '--not', line.remote_sha)
+    return ('--cc', *head, line.local_sha, '--not', '--remotes')
 
 
 def _has_commit(root: Path, sha: str) -> bool:
@@ -128,7 +168,7 @@ def _has_commit(root: Path, sha: str) -> bool:
         [_GIT, '-C', str(root), 'cat-file', '-e', f'{sha}^{{commit}}'],
         capture_output=True,
         check=False,
-        timeout=_GIT_TIMEOUT_S,
+        timeout=GIT_TIMEOUT_S,
     )
     return done.returncode == 0
 

@@ -40,7 +40,7 @@ beside a ``src/`` (an exported tree), or a :data:`BACKUP_SUFFIXES` file (a bundl
 its door MERGE-OR-DELETE: land the work through its branch, or delete it; and THE FAMILY'S DATED KINDS
 (:data:`dev_lab.dev.datedlog.FAMILY_KINDS`, the kinds dev-lab's own mechanisms write under
 ``output/logs/<yy>/<mm>/<dd>/``) are rows of every repo's table without being listed there
-(:data:`~dev_lab.dev._layout_table.FAMILY_ROWS`, with the dated levels above them): a repo row naming one is
+(:data:`~dev_lab.dev.layout_table.FAMILY_ROWS`, with the dated levels above them): a repo row naming one is
 refused, and inside one only the family's rows judge, so a repo's open ``<day>/*`` row never widens it. A repo
 lists only its own kinds.
 
@@ -66,8 +66,9 @@ ONE TABLE, ONE PREDICATE, THREE CALLERS: the scan :func:`layout_violations`, the
 THE SCAN IS INCREMENTAL, so it is cheap enough for every ``verify``, every measure and every forge tick: a
 directory whose mtime is unchanged since the last scan (its entries are the same -- a create, delete or rename in
 it moves its mtime) reuses its recorded entries and verdict without being listed. The journal lives in the
-checkout's own git dir (``<git-dir>/dev-lab/layout-scan.json``), keyed by the declaration, so a changed table
-rescans everything. A copy is reported once and never descended into.
+checkout's own git dir (``<git-dir>/dev-lab/layout-scan.json``), keyed by the declaration AND the judge (the
+installed dev-lab and its kit-installed names), so a changed table or a refreshed kit rescans everything -- a
+verdict an older kit journalled is never replayed (v1 #891). A copy is reported once and never descended into.
 
 THE CLI: ``python -m dev_lab.dev.layout [--root DIR] [--full] [--floor N]`` prints every violation; exit 1 when
 any, 2 when the checkout declares no layout.
@@ -77,16 +78,24 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import sys
+from importlib import metadata
 from pathlib import Path
 from typing import Final
 
+from lab_commons.compute.durable import durable_text
 from lab_commons.log import emit
 
 from dev_lab.dev import floors, gitdirs
-from dev_lab.dev._layout_table import (
+from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
+from dev_lab.dev.agent_wiring import KIT_INSTALLED
+from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
+from dev_lab.dev.disclosure import details_for
+from dev_lab.dev.kitretired import RETIRED, door
+from dev_lab.dev.layout_table import (
     RULE_ID,
     TABLE,
     AmbiguousRowError,
@@ -97,9 +106,6 @@ from dev_lab.dev._layout_table import (
     declared_layout,
     row_for,
 )
-from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
-from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
-from dev_lab.dev.disclosure import details_for
 
 __all__ = [
     'BACKUP_SUFFIXES',
@@ -131,6 +137,8 @@ _SCOPED_CAUSE: Final = (
 )
 #: How many violations a run entry's refusal lists before it counts the rest.
 _SHOWN: Final = 20
+#: The cause of a file an earlier agent-kit layout wrote: the kit's follow removes it (:mod:`dev_lab.dev.kitretired`).
+RETIRED_CAUSE: Final = 'a file an earlier agent-kit layout wrote, which the checkout follow removes'
 _JOURNAL: Final = ('dev-lab', 'layout-scan.json')
 COPY_DOOR: Final = (
     'The door is MERGE-OR-DELETE: commit the work on its branch and land it through a PR, or delete it; a second '
@@ -205,6 +213,8 @@ def judge(rel: str, layout: Layout) -> str | None:
 
 def _row_verdict(rel_dir: str, name: str, layout: Layout) -> str | None:
     """Why the row judging *rel_dir* refuses file *name*: undeclared, ambiguous, or a format it does not allow."""
+    if f'{rel_dir}/{name}' in RETIRED:
+        return RETIRED_CAUSE
     try:
         row = row_for(rel_dir, layout)
     except AmbiguousRowError as exc:
@@ -212,7 +222,7 @@ def _row_verdict(rel_dir: str, name: str, layout: Layout) -> str | None:
     if row is None:
         return _undeclared(rel_dir)
     pattern, allows = row
-    if allowed(name, allows):
+    if allowed(name, allows) or f'{rel_dir}/{name}' in KIT_INSTALLED:  # a kit-installed file's name is the kit's
         return None
     return (
         f'{Path(name.lower()).suffix or name} is not allowed under {pattern} (allowed: {sorted(allows) or "nothing"})'
@@ -234,6 +244,16 @@ def _dir_verdicts(rel_dir: str, files: list[str], layout: Layout) -> list[str]:
     return lines
 
 
+def _journal_key(layout: Layout) -> str:
+    """What a journalled verdict was judged by: the declaration, the installed dev-lab, and the kit's names."""
+    try:
+        judge_version = metadata.version('dev-lab')
+    except metadata.PackageNotFoundError:
+        judge_version = ''
+    text = json.dumps([layout.digest, judge_version, sorted(KIT_INSTALLED), sorted(RETIRED)])
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
 def _journal_path(root: Path) -> Path | None:
     own = gitdirs.git_dir(root)
     return None if own is None else own.joinpath(*_JOURNAL)
@@ -253,10 +273,7 @@ def _write_journal(path: Path | None, digest: str, dirs: dict[str, list]) -> Non
     if path is None:
         return
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix('.tmp')
-        tmp.write_text(json.dumps({'digest': digest, 'dirs': dirs}), encoding='utf-8')
-        tmp.replace(path)
+        durable_text(path, json.dumps({'digest': digest, 'dirs': dirs}))
     except OSError:
         return  # a journal is a cache: an unwritable one costs the next scan a full walk, never a verdict
 
@@ -272,7 +289,20 @@ def _listing(folder: Path) -> tuple[list[str], list[str]]:
     return sorted(files), sorted(dirs)
 
 
+#: Directories an earlier dev-lab door wrote and the current one no longer does -> what to do with the leftover:
+#: untracked output, never committed, so deleting it loses nothing a door cannot write again.
+RETIRED_OUTPUT: Final = {
+    'output/consent': (
+        'the retired home of `dev_lab.dev.frozen` drafts and request sidecars (now dated consent records, '
+        'output/logs/<yy>/<mm>/<dd>/consent/): untracked output, so delete the directory; a draft still pending is '
+        'drafted again with `python -m dev_lab.dev.frozen draft <file> --from <path>`'
+    ),
+}
+
+
 def _undeclared(rel_dir: str) -> str:
+    if retired := RETIRED_OUTPUT.get('/'.join(rel_dir.split('/')[:2])):
+        return f'{rel_dir}/ is not declared: it is {retired}'
     return (
         f'{rel_dir}/ is not declared: no row of {TABLE} matches it (no inheritance -- every directory declares '
         f'its own row; an open level is an explicit glob row)'
@@ -316,7 +346,8 @@ def layout_violations(root: Path, layout: Layout | None = None, *, incremental: 
     """
     layout = declared_layout(root) if layout is None else layout
     journal = _journal_path(root) if incremental else None
-    before = _read_journal(journal, layout.digest)
+    key = _journal_key(layout)
+    before = _read_journal(journal, key)
     after: dict[str, list] = {}
     found: list[str] = []
     tops = 0
@@ -338,7 +369,7 @@ def layout_violations(root: Path, layout: Layout | None = None, *, incremental: 
         tops = len(subdirs) if rel_dir == '.' else tops
         stack += [c for name in subdirs if _descends(c := name if rel_dir == '.' else f'{rel_dir}/{name}', layout)]
     if incremental:
-        _write_journal(journal, layout.digest, after)
+        _write_journal(journal, key, after)
     return tops, sorted(found)
 
 
@@ -371,6 +402,8 @@ def scan_refusal(root: Path) -> str | None:
     """The incremental scan as a one-paragraph refusal for a run entry (``verify``, a tick); ``None`` when clean.
 
     A checkout declaring no layout has not adopted the rule and is not judged here (its famtest reds instead).
+    Its heading and doors name only the rules its violations break: an undeclared directory is DECLARED-LAYOUT
+    alone, never NO-BACKUP-COPIES (v1 #1473).
     """
     try:
         _, found = layout_violations(root, incremental=True)
@@ -380,10 +413,19 @@ def scan_refusal(root: Path) -> str | None:
         return None
     shown = '\n'.join(f'  {line}' for line in found[:_SHOWN])
     more = f'\n  ... and {len(found) - _SHOWN} more' if len(found) > _SHOWN else ''
+    copies = sum(f'{COPY_RULE_ID}:' in line for line in found)
+    retired = sum(RETIRED_CAUSE in line for line in found)
+    placed = copies < len(found)
+    rules = '/'.join(rule for rule, broken in ((RULE_ID, placed), (COPY_RULE_ID, copies > 0)) if broken)
+    doors = [
+        *([f'the retired kit files go by the checkout follow: {door(root)}'] if retired else []),
+        *(['Move each file home or delete it'] if copies + retired < len(found) else []),
+        *([f'a copy or backup is merged or deleted ({COPY_DOOR})'] if copies else []),
+        *([f'a new directory or format is declared in {TABLE} first'] if placed else []),
+    ]
     return (
-        f'{RULE_ID}/{COPY_RULE_ID}: {len(found)} violation(s) in {root.as_posix()}:\n{shown}{more}\nMove each '
-        f'file home or delete it; a copy or backup is merged or deleted ({COPY_DOOR}); a new directory or format '
-        f'is declared in {TABLE} first.\n{details_for(RULE_ID)}'
+        f'{rules}: {len(found)} violation(s) in {root.as_posix()}:\n{shown}{more}\n{"; ".join(doors)}.\n'
+        f'{details_for(RULE_ID if placed else COPY_RULE_ID)}'
     )
 
 

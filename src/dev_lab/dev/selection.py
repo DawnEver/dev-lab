@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['census_scope', 'is_targeted', 'missing_paths']
+__all__ = ['census_scope', 'is_targeted', 'missing_paths', 'selected_paths']
 
 
 def is_targeted(root: Path, pytest_args: tuple[str, ...]) -> bool:
@@ -37,9 +37,14 @@ def missing_paths(root: Path, pytest_args: tuple[str, ...]) -> tuple[str, ...]:
     Without this a path present only on another branch selects nothing, the run reads as untargeted, and the
     refusal it meets is the full-suite rule -- naming the wrong cause.
     """
+    return tuple(path for path in selected_paths(pytest_args) if not (root / path).exists())
+
+
+def selected_paths(pytest_args: tuple[str, ...]) -> tuple[str, ...]:
+    """Each SELECTED path (a positional argument, its ``::`` node part dropped), in argv order, once."""
     values = {i + 1 for i, arg in enumerate(pytest_args) if arg in _VALUED_OPTIONS}
     paths = (arg.split('::')[0] for i, arg in enumerate(pytest_args) if i not in values and not arg.startswith('-'))
-    return tuple(dict.fromkeys(path for path in paths if not (root / path).exists()))
+    return tuple(dict.fromkeys(paths))
 
 
 #: The pytest options (with its plugins') whose next argument is their value, not a selection: ``verify --serial``
@@ -50,12 +55,33 @@ _VALUED_OPTIONS: Final = frozenset({
 })  # fmt: skip
 
 
-def census_scope(arguments: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
-    """Only known presentation flags preserve a full-suite skip census.
+#: The valued options that shape HOW a run executes and never WHICH nodes it selects: the worker width and its
+#: distribution (pytest-xdist), and the two ``verify --price`` passes. ``verify --serial`` appends ``-n 0`` itself.
+_RUN_SHAPE_OPTIONS: Final = ('-n', '--numprocesses', '--maxprocesses', '--dist', '--timeout', '--durations')
 
-    This is not a pytest parser: it recognizes selection and the few display-only flags whose
-    semantics establish this proof. Unknown options refuse a census claim instead of silently
-    disabling the reverse ratchet. The original arguments still name the verdict's selector.
+
+def _run_shape(argument: str) -> bool | None:
+    """``True``: *argument* is a run-shape option whose value FOLLOWS; ``False``: one carrying its value; else ``None``.
+
+    The carried forms are ``--option=value`` and xdist's glued ``-n4`` / ``-nauto``.
+    """
+    if argument in _RUN_SHAPE_OPTIONS:
+        return True
+    glued = argument.startswith('-n') and not argument.startswith('--')
+    return False if glued or argument.startswith(tuple(f'{o}=' for o in _RUN_SHAPE_OPTIONS if o != '-n')) else None
+
+
+def census_scope(arguments: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
+    """Only known presentation and run-shape flags preserve a full-suite skip census.
+
+    This is not a pytest parser: it recognizes selection, the few display-only flags whose
+    semantics establish this proof, and the run-shape options (:data:`_RUN_SHAPE_OPTIONS`), which
+    change how many workers run the nodes and never which nodes run. Unknown options refuse a
+    census claim instead of silently disabling the reverse ratchet. The original arguments still
+    name the verdict's selector.
+
+    Measured 2026-11-30 (a consumer): ``verify --serial -- <one node>`` appended ``-n 0``, which was
+    unknown here, so a run pytest passed was answered INCONCLUSIVE by the door's own flag.
     """
     complete = True
     unknown: list[str] = []
@@ -67,6 +93,9 @@ def census_scope(arguments: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
                 unknown.append(argument)
         elif argument.startswith(('--deselect=', '-k=', '-m=')) or not argument.startswith('-'):
             complete = False
+        elif (valued := _run_shape(argument)) is not None:
+            if valued and next(arguments_left, None) is None:
+                unknown.append(argument)
         elif argument in ('--verbose', '--quiet', '-s') or (
             argument.startswith('-') and len(argument) > 1 and set(argument[1:]) <= {'v', 'q'}
         ):

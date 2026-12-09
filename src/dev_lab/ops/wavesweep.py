@@ -10,7 +10,7 @@ parts stand green (merge-ready's own reading, ``_waits_for_the_wave``) -- checke
 longer refuses on tests (user ruling 2026-11-11: an explicit break-glass merge waives them; the sweep never does).
 The sweep only decides WHICH PRs to ask for:
 
-- a draft is left alone (a draft runs nothing, so it is never judged);
+- a draft is left alone (a draft is never judged);
 - a PR whose ``tests/merge-ready`` already stands ``success`` lands by the normal path, which wins;
 - a PR the normal path has NOT YET JUDGED is the normal path's (W5, dev-lab#644): its newest ``tests/merge-ready``
   absent, ``pending``, or posted before its newest test part or security status. Measured 2026-11-26: 81 of the 129
@@ -129,8 +129,9 @@ def sweep(
     """Ask *land* for every green, non-draft PR of each of *repos* while *wave* names an open wave; what each said.
 
     *land* is the server's one admission and merge (``None``: held back, logged by it); a PR it refuses
-    with *refused*, or the forge refuses (:class:`ForgeCallFailed`), is skipped and logged, never forced. The
-    caller holds the role lock. No open wave: nothing is read and nothing merges.
+    with *refused*, or the forge refuses (:class:`ForgeCallFailed`), is skipped and logged, never forced. *wave* and
+    *land* take the role lock themselves; the forge reads between them hold none. No open wave: nothing is read and
+    nothing merges.
     """
     said: list[str] = []
     for url in repos:

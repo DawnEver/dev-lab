@@ -76,10 +76,10 @@ _can_run() {
 
 PYTHON=''
 _SAW_VENV=''
-# The current environment (dev-lab #641): rendered by `node venv_resolver.js --shell`, never edited here.
-# BEGIN venv_resolver.js --shell
+# The current environment (dev-lab #641): rendered by `node venv_resolver.cjs --shell`, never edited here.
+# BEGIN venv_resolver.cjs --shell
 _current_env() { if [ -d "$1/.venv" ]; then (cd -P "$1/.venv" && pwd -P); else echo "$1/.venv"; fi; }
-# END venv_resolver.js --shell
+# END venv_resolver.cjs --shell
 
 for root in "${THIS_ROOT}"; do
   _ENV="$(_current_env "${root}")"

@@ -16,12 +16,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _venv_fake import built_env
 
 from dev_lab.dev import _dep_local, dep
 from dev_lab.dev._dep_local import STAMP_FILE, Overlay, OverlayRefused, declared, install, resolve
 
 _GIT = shutil.which('git') or 'git'
 _LOCK = '[[package]]\nname = "lab-commons"\nversion = "0.3"\n\n[[package]]\nname = "product"\nversion = "0"\n'
+
+
+@pytest.fixture(autouse=True)
+def _built_env_is_read_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake sync's interpreter is an empty file: the env key reads it by path, never runs it."""
+    monkeypatch.setattr(dep, '_snapshot', lambda python: (str(Path(python).parent.parent), 'same-versions'))
 
 
 def _product(tmp_path: Path) -> Path:
@@ -98,7 +105,7 @@ def _runner(calls: list[tuple[str, ...]]) -> Callable[..., SimpleNamespace]:
         calls.append(tuple(argv))
         env = kwargs.get('env')
         if isinstance(env, dict) and 'sync' in argv and env.get('UV_PROJECT_ENVIRONMENT'):
-            Path(env['UV_PROJECT_ENVIRONMENT']).mkdir(parents=True, exist_ok=True)  # what a real sync builds
+            built_env(Path(env['UV_PROJECT_ENVIRONMENT']))  # what a real sync builds: the env and its interpreter
         return SimpleNamespace(returncode=0, stdout='', stderr='')
 
     return run

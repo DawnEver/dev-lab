@@ -7,7 +7,9 @@ it is the wave's ONE alert, sent only if the wave merged something (user rulings
 for opening or an empty wave, no reminder). ``summarized`` records that a channel delivered it, so it is sent once.
 Acknowledging it is a plain recorded acknowledgement (who, when), needs no code and NEVER blocks the next wave.
 
-Each wave is ``<state>/waves/<id>.json`` with its report beside it as ``<id>.md``; at most one is open.
+A merge records its head's test state at merge time (:func:`tests_at`): the wave waives the tests, so the record
+names what was waived. Each wave is ``<state>/waves/<id>.json`` with its report beside it as ``<id>.md``; at most
+one is open.
 """
 
 from __future__ import annotations
@@ -16,13 +18,46 @@ import json
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-__all__ = ['Merge', 'Wave', 'held', 'report', 'save']
+from lab_commons.compute.durable import durable_text
+
+from dev_lab.dev.forgemergewaits import green_waits
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Sequence
+
+    from dev_lab.dev.forgestatus import CommitStatus
+
+__all__ = ['Merge', 'Wave', 'held', 'merged_label', 'report', 'save', 'tests_at']
 
 
 def _iso(at: float) -> str:
     return datetime.fromtimestamp(at, UTC).isoformat(timespec='seconds')
+
+
+def tests_at(
+    posted: Sequence[CommitStatus], head: str, *, tests: str, systems: Collection[str], hosted: Collection[str]
+) -> str:
+    """*head*'s test state at merge time: ``passed``, ``red: <contexts>; <why>`` or ``untested: <why>``.
+
+    User ruling 2026-11-11: break-glass waives the tests as well as the review -- the open wave is the authorization
+    -- so this never refuses; it names what was waived, for the audit and the notice. The reading is merge-ready's
+    own, by the repo's *producer* (:func:`dev_lab.dev.forgemergewaits.green_waits`).
+    """
+    waits = green_waits(head, posted, tests=tests, systems=systems, hosted=hosted)
+    if not waits:
+        return 'passed'
+    latest = {one.context: one.state for one in reversed(posted)}  # newest first: the newest write wins
+    red = [ctx for ctx, state in latest.items() if state in {'failure', 'error'} and ctx.startswith('tests/')]
+    return f'red: {", ".join(red)}; {"; ".join(waits)}' if red else f'untested: {"; ".join(waits)}'
+
+
+def merged_label(tests: str) -> str:
+    """How a merge names its test state: ``merged``, ``merged red (<contexts>)`` or ``merged untested``."""
+    if tests.startswith('red: '):
+        return f'merged red ({tests.removeprefix("red: ").split("; ")[0]})'
+    return 'merged' if tests == 'passed' else 'merged untested'
 
 
 @dataclass(frozen=True)
@@ -36,7 +71,7 @@ class Merge:
     at: float
     #: The fingerprint of the ssh key that asked for it (:mod:`dev_lab.ops.sshkey`).
     key: str = ''
-    #: The head's test state at merge time (:func:`dev_lab.ops.breakglass.tests_at`): passed, red or untested.
+    #: The head's test state at merge time (:func:`tests_at`): passed, red or untested.
     tests: str = ''
     #: The trunk a break-glass promotion moved to *head* (``integrate promote --breakglass``); ``''`` for a merge.
     trunk: str = ''
@@ -101,9 +136,7 @@ def save(state: Path, wave: Wave) -> None:
     """Write *wave* atomically under *state*."""
     _dir(state).mkdir(parents=True, exist_ok=True)
     target = _dir(state) / f'{wave.id}.json'
-    partial = target.with_suffix('.partial')
-    partial.write_text(json.dumps(asdict(wave), indent=1), encoding='utf-8')
-    partial.replace(target)
+    durable_text(target, json.dumps(asdict(wave), indent=1))
 
 
 def report(state: Path, wave: Wave) -> str:

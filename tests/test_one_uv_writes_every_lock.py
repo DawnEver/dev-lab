@@ -13,11 +13,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from _venv_fake import uv_child
+from _venv_fake import own_snapshot, uv_child
 
 from dev_lab.dev import _dep_project, dep, toolrelease, uvrelease
 from dev_lab.dev.hpcaccount.checks import INSTALLERS
 from dev_lab.dev.lockcheck import UV_PIN, uv_version
+
+
+@pytest.fixture(autouse=True)
+def _built_interpreters_run_in_their_own_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fake build's interpreter is never executed: ``dep`` reads it through :func:`_venv_fake.own_snapshot`."""
+    monkeypatch.setattr(dep, '_snapshot', own_snapshot)
+
 
 _OTHER = '0.0.1'
 

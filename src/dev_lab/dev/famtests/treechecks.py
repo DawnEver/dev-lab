@@ -6,7 +6,7 @@ arguments with no default; the rows here have no fact left for a repo to name --
 ``tests/``, the repo's rules are the part of ``AGENTS.md`` outside its family section, the remedies are the rendered
 :data:`dev_lab.dev.agent_wiring.RULES_REL` -- so a consumer file could only be a copy, or a place to forget
 it. Each row reads with its body's own PURE reader (``platform_skips``, ``host_node_uses``, ``restated``,
-``relative_interpreters``).
+``relative_interpreters``, ``siblingprivates.findings``).
 
 APPLICABILITY IS THE TREE'S OWN SHAPE, never an opt-out: a row runs where its population exists, and a
 population that exists but reads EMPTY is refused (the floor is one, as for the CJK row).
@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Final
 from dev_lab.dev.agent_wiring import RULES_REL
 from dev_lab.dev.agentsection import AGENTS_REL, repo_text
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.famtests import siblingprivates
 from dev_lab.dev.famtests.hostnode import host_node_uses
 from dev_lab.dev.famtests.platformskips import platform_skips
 from dev_lab.dev.famtests.remedypaths import relative_interpreters
@@ -54,7 +55,7 @@ class TreeCheck:
 
     applies: Callable[[Path], bool]
     population: Callable[[Path], Mapping[str, str]]
-    findings: Callable[[str], dict[str, str]]  # text -> {key suffix: detail}
+    findings: Callable[[Path, str], dict[str, str]]  # (root, text) -> {key suffix: detail}
     remedy: str
 
 
@@ -73,20 +74,27 @@ def _deny_reasons(root: Path) -> dict[str, str]:
     return {row['name']: row['reason'] for row in rows}
 
 
-def _parsed(source: str, *, words: tuple[str, ...], reader: Callable[[str], tuple[int, ...]]) -> dict[str, str]:
+def _parsed(
+    _root: Path, source: str, *, words: tuple[str, ...], reader: Callable[[str], tuple[int, ...]]
+) -> dict[str, str]:
     """*reader*'s lines, parsing only a source that names one of *words*: every finding's AST reads one."""
     found = reader(source) if any(word in source for word in words) else ()
     return {'': ', '.join(f'line {line}' for line in found)} if found else {}
 
 
-def _restated(text: str) -> dict[str, str]:
+def _restated(_root: Path, text: str) -> dict[str, str]:
     counts = restated(text, n=RESTATED_N, max_shared=RESTATED_MAX_SHARED)
     return {f'::{rule}': f'restates {rule} ({count} shared {RESTATED_N}-word runs)' for rule, count in counts.items()}
 
 
-def _relative(text: str) -> dict[str, str]:
+def _relative(_root: Path, text: str) -> dict[str, str]:
     found = relative_interpreters(text)
     return {'': ' | '.join(line.strip() for line in found)} if found else {}
+
+
+def _has_python(root: Path) -> bool:
+    """A tracked Python source anywhere: the sibling-privates reading's population."""
+    return (root / '.git').exists() and any(name.endswith('.py') for name in tracked_files(root))
 
 
 def _has(relative: str) -> Callable[[Path], bool]:
@@ -117,6 +125,12 @@ TREE_CHECKS: Final[dict[str, TreeCheck]] = {
         partial(_parsed, words=LEAK_WORDS, reader=leaks),
         'write under tmp_path (TemporaryDirectory at most), never mkdtemp/mkstemp/gettempdir, '
         'NamedTemporaryFile(delete=False) or a host root like /tmp, /var/tmp, C:/ (dev_lab.dev.famtests.testleaks)',
+    ),
+    'siblingprivates': TreeCheck(
+        _has_python,
+        partial(_tracked, prefix='', suffix='.py'),
+        siblingprivates.findings,
+        siblingprivates.REMEDY,
     ),
     'restatedrules': TreeCheck(
         _has(AGENTS_REL),
@@ -155,7 +169,7 @@ def judge(root: Path, row: str) -> None:
     found = {
         f'{where}{suffix}': detail
         for where, text in population.items()
-        for suffix, detail in check.findings(text).items()
+        for suffix, detail in check.findings(root, text).items()
     }
     ledger = set(declared(root, row))
     problems = [f'{key}: {detail}' for key, detail in sorted(found.items()) if key not in ledger]

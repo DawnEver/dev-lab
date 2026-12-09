@@ -16,7 +16,16 @@ THE STABLE PYTHON API (other tools rely on exactly these):
 * :func:`read` ``(slug) -> Record | None`` -- the open task *slug* (:class:`~dev_lab.dev.taskjournal.Record`), its
   journal read STRICTLY (a duplicated id raises :class:`~dev_lab.dev.taskjournal.RepeatedId` naming its door);
 * :func:`append` ``(slug, verb, text, *, item=None) -> str`` -- append ONE journal line and commit; *verb* is one of
-  :data:`JOURNAL_VERBS` (``close-item`` takes *item*, the ``O<n>`` number); the line written is returned.
+  :data:`JOURNAL_VERBS` (``close-item`` takes *item*, the ``O<n>`` number); the line written is returned. A decision
+  of a task declaring ``deciders`` is refused from any other seat (TASK-DECIDER-DECLARED, :mod:`taskauthority`);
+* :func:`decide` -- a decision with its DATA (``--supersedes``, ``--standing``) and, with ``--broadcast``, the
+  regenerated standing-orders body of the task's broadcast issue in the same step (:mod:`._task_broadcast`); with
+  ``--reason "<the user's words>"`` it is a USER RULING when this session's transcript shows the user typed them
+  (:func:`ratify` marks a row already journaled, against a named session);
+* :func:`rulings` ``(slug, words) -> str`` -- the decisions on a topic, the live one first, a superseded one marked.
+
+A question awaiting the user's ruling is ONE journal record ``Q<n>`` (PROPOSED): ``ask``, ``asks``, ``present``,
+``withdraw`` and ``decide --answers`` are :mod:`dev_lab.dev.taskasks`.
 
 Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger resolver) naming its cause and door.
 """
@@ -24,17 +33,29 @@ Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger re
 from __future__ import annotations
 
 import argparse
-import hashlib
+import datetime as dt
 import re
 import shutil
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, NoReturn
 
 from lab_commons.log import emit
+from lab_commons.quantity import QuantityRefused, parse
 
-from dev_lab.dev import taskauthority, taskclaim, taskjournal, taskpublish
+from dev_lab.dev import (
+    _task_broadcast,
+    openfix,
+    taskasks,
+    taskauthority,
+    taskbacklog,
+    taskbatch,
+    taskclaim,
+    taskjournal,
+    taskmodules,
+    taskpublish,
+)
 from dev_lab.dev._task_distill import undistilled, undistilled_door
 from dev_lab.dev._task_io import (
     Branches,
@@ -43,28 +64,28 @@ from dev_lab.dev._task_io import (
     TaskRefused,
     checkout_branches,
     commit,
+    dry_run,
     git,
     locked,
     today,
 )
+from dev_lab.dev._task_journal import JOURNAL_VERBS, amend, append, decide, ratify, rebroadcast, rulings
 from dev_lab.dev._task_read import bound, listing, shown
 from dev_lab.dev._task_record import (
     ARCHIVE,
     append_line,
+    check_seat,
+    check_text,
     one_line,
     open_record,
     slug_of,
     task_head,
 )
-from dev_lab.dev.taskjournal import LINE
 from dev_lab.dev.taskledger import ledger
 from dev_lab.dev.taskmigrate import migrate
 
 __all__ = [
-    'JOURNAL_VERBS',
     'VERBS',
-    'amend',
-    'append',
     'close',
     'ledger',
     'main',
@@ -73,31 +94,132 @@ __all__ = [
 
 #: ``open <slug> <goal>`` and ``request open|close <slug>`` both need at least two words.
 _SLUG_AND_GOAL: Final = 2
-#: The append verbs and the tag each writes.
-JOURNAL_VERBS: Final = {
-    'log': 'progress',
-    'decide': 'D',
-    'open-item': 'O',
-    'close-item': 'closed',
-    'handoff': 'handoff',
-}
+#: ``withdraw <slug>:Q<n> <why>`` needs the question and at least one word of why.
+_REF_AND_WHY: Final = 2
 #: Every verb: ``(verb, who, arguments, what it does)``; ``help`` prints it.
 VERBS: Final = (
-    ('open', 'user', '<slug> "<goal>"', "open a task and its task:<slug> issue (spends the user's /task open grant)"),
+    (
+        'open',
+        'user',
+        '<slug> "<goal>" [--seat <seat>]',
+        "open a task and its task:<slug> issue (spends the user's /task open grant)",
+    ),
+    ('seat', 'user', '<slug> <seat>', "change the task's seat (spends the user's /task seat grant)"),
     (
         'close',
         'user',
         '<slug> ["<reason>"] [--journal-only D<n>,...]',
         'refused while a pr/<slug>/* head is unmerged; close its issue, archive, commit, prune its merged heads',
     ),
-    ('start', 'agent', '[--take] <slug>/<feature>', 'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR'),
-    ('request', 'agent', '<open|close> <slug> ["<goal>"]', 'ask the user: they reply `approve <code>`'),
+    (
+        'start',
+        'agent',
+        '[--take] <slug>/<feature>',
+        'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR; no slug: refused listing the module tasks',
+    ),
+    (
+        'request',
+        'agent',
+        (
+            'open <slug> "<goal>" [--seat <seat>] | close <slug>... | seat <slug> <seat> | modules <slug> <module>... '
+            '| allocate <slug> <host> <what> | batch <file.toml>'
+        ),
+        (
+            'ask the user: ONE `approve <code>` grants every item '
+            '(hooks off: `! python -m dev_lab.dev.taskauthority approve <code>`)'
+        ),
+    ),
+    (
+        'modules',
+        'agent',
+        '<slug> <module path>...',
+        "set the task's TASK.md modules (D506) under the user's `modules` grant; a module another task claims refuses",
+    ),
+    (
+        'allocate',
+        'agent',
+        '<slug> <host> <account|software>',
+        (
+            "add host:what to the task's TASK.md allocations under the user's `allocate` grant; hosts-config must "
+            'record the reach (CONFIG-IS-ACCESS-TASK-IS-ALLOCATION)'
+        ),
+    ),
+    ('apply', 'agent', '<code>', 'apply an approved request: every item checked first, then each in order'),
     ('log', 'branch', '"<progress>"', 'a progress line'),
-    ('decide', 'branch', '"<decision>"', 'a decision, numbered D<n>'),
+    (
+        'decide',
+        'branch',
+        (
+            '"<decision>" [--reason "<the user words>"] [--supersedes D<n>[:<item>|:<slug>:Q<n>]]... [--standing] '
+            '[--broadcast [--replace-hand-edit]] [--answers <slug>:Q<n>]...'
+        ),
+        (
+            "a decision, numbered D<n>; --reason marks it the user's ruling when the session transcript shows the "
+            'user typed those words; --broadcast also regenerates the broadcast issue body and comments there; '
+            '--answers closes each question as ruled by it, a user ruling only (PROPOSED)'
+        ),
+    ),
+    (
+        'ratify',
+        'branch',
+        'D<n> [--reason "<the user words>"] [--session <id>]',
+        "mark D<n> the user's ruling when that session's transcript (default this one) shows the user typed its words",
+    ),
+    (
+        'rulings',
+        'agent',
+        '[<topic words>...] [--live-only] [--broadcast]',
+        'the decisions on a topic, live first, superseded marked; --broadcast regenerates the body from the journal',
+    ),
+    (
+        'ask',
+        'agent',
+        (
+            '"<question>" --option "<a>" [--option "<b>"]... --recommend <letter> [--blocks <#pr|#issue|row>]... '
+            '[--frozen <path>]... [--why "<one line>"]'
+        ),
+        "a question awaiting the user's ruling, numbered Q<n> (state asked); one tap answers it (PROPOSED)",
+    ),
+    (
+        'asks',
+        'agent',
+        '[--older <age>] [<slug>]',
+        'every open question of the ledger, oldest first: age, state, recommendation, what it blocks (PROPOSED)',
+    ),
+    (
+        'present',
+        'agent',
+        '',
+        'every asked question as ONE numbered batch for the user, each marked presented (PROPOSED)',
+    ),
+    (
+        'withdraw',
+        'agent',
+        '<slug>:Q<n> "<why>"',
+        'withdraw a question: a duplicate, moot, or answered by the D<n> it names (PROPOSED)',
+    ),
     ('open-item', 'branch', '"<text>"', 'an open item, numbered O<n>'),
     ('close-item', 'branch', 'O<n> ["<how>"]', 'close an open item'),
     ('handoff', 'branch', '"<text>"', 'what the next session picks up'),
     ('amend', 'branch', '--line <n> "<line>" --reason "<why>"', 'correct a wrong line; renumber a repeated id'),
+    (
+        'backlog',
+        'agent',
+        (
+            '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
+            '| --check] [--module <path>]'
+        ),
+        "the task's work queue; --check names every open task under a week; --module: the task carrying a row's owner",
+    ),
+    (
+        'next',
+        'agent',
+        '[--module <path>] [--defer B<n>]... [--reason "<why>"]',
+        (
+            "this session's claimed item, else the first open one, claimed; --defer skips items this session cannot "
+            'take, journaled with --reason, while the item is unchanged (PROPOSED)'
+        ),
+    ),
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
     ('list', 'agent', '', 'every open task: slug, open items, decisions, goal'),
     ('show', 'agent', '[<slug>]', 'TASK.md and the whole journal (an archived task too)'),
@@ -105,89 +227,23 @@ VERBS: Final = (
 )
 
 
-def append(
-    slug: str, verb: str, text: str, *, item: int | None = None, date: str | None = None, dry_run: bool = False
-) -> str:
-    """Append ONE line of *verb* (:data:`JOURNAL_VERBS`) to *slug*'s journal and commit it; the line.
-
-    *dry_run* validates and returns the line it would write, writing nothing.
-    """
-    if verb not in JOURNAL_VERBS:
-        msg = f'{verb!r} is no journal verb; the verbs: {", ".join(JOURNAL_VERBS)}'
-        raise TaskRefused(msg)
-    root = ledger()
-    one_line(text, 'a journal line')
-    with locked(root):
-        found = open_record(root, slug)
-        journal = found.journal
-        if verb == 'decide':
-            label = journal.next_free('D')
-        elif verb == 'open-item':
-            label = f'{journal.next_free("O")} open'
-        elif verb == 'close-item':
-            if item is None or not any(i.n == item for i in found.open_items):
-                msg = f'O{item} is not an open item of {slug} (open: {[f"O{i.n}" for i in found.open_items]})'
-                raise TaskRefused(msg)
-            label = f'O{item} closed'
-        else:
-            label = JOURNAL_VERBS[verb]
-        line = append_line(found, label, text, date, dry_run=dry_run)
-        if not dry_run:
-            commit(root, f'chore(tasks): {slug} {label.split()[0]}', f'{slug}/JOURNAL.md')
-    return line
-
-
-def amend(
-    slug: str, number: int, replacement: str, *, reason: str, date: str | None = None, dry_run: bool = False
-) -> str:
-    """Rewrite journal line *number* of *slug*: same prefix, or a REPEATED id renumbered to the next free one.
-
-    One audit line records the reason and the old line's digest. A changed mind is a new decision, never an amend.
-    """
-    if not reason or re.search(r'[\r\n"]', reason):
-        msg = 'an amendment names its reason (--reason), one line without "'
-        raise TaskRefused(msg)
-    one_line(replacement, 'the amended line')
-    root = ledger()
-    with locked(root):
-        found = open_record(root, slug, strict=False)
-        file = found.dir / 'JOURNAL.md'
-        lines = file.read_text(encoding='utf-8').split('\n')
-        if not 1 <= number <= len(lines) or (m := LINE.match(old := lines[number - 1].rstrip('\r'))) is None:
-            msg = f'line {number} is not a journal line of {slug}'
-            raise TaskRefused(msg)
-        prefix = old[: len(old) - len(m[6])]
-        repeat = next((rid for rid, at in found.journal.repeats if at == number), None)
-        renumbered = repeat and re.sub(r'[DO]\d+', found.journal.next_free(repeat[0]), prefix, count=1)
-        keeps = replacement.startswith(prefix) or (renumbered and replacement.startswith(renumbered))
-        if not keeps or not LINE.match(replacement) or replacement == old:
-            also = f' or renumber it to the next free id ("{renumbered}")' if renumbered else ''
-            msg = f'the amendment must keep the prefix byte-identical ("{prefix}"){also} and change the line'
-            raise TaskRefused(msg)
-        digest = hashlib.sha256(old.encode('utf-8')).hexdigest()[:12]
-        audit = f'line {number} amended: {reason} (was sha256:{digest})'
-        if dry_run:
-            return f'{replacement}\n' + append_line(found, 'progress', audit, date, dry_run=True)
-        lines[number - 1] = replacement
-        file.write_text('\n'.join(lines), encoding='utf-8', newline='\n')
-        line = append_line(found, 'progress', audit, date)
-        commit(root, f'chore(tasks): {slug} amend line {number}', f'{slug}/JOURNAL.md')
-    return line
-
-
 def open_task(
-    slug: str, goal: str, *, forge: Forge | None = None, date: str | None = None, dry_run: bool = False
-) -> Path:
+    slug: str, goal: str, *, seat: str = '', modules: Sequence[str] = (), forge: Forge | None = None,
+    date: str | None = None, dry_run: bool = False,
+) -> Path:  # fmt: skip
     """Open task *slug*: spend the user's grant, open its issue, write TASK.md and the opened line, commit.
 
-    *dry_run* checks the slug, the goal and the grant, and reaches neither the forge nor the ledger.
+    *seat*, when given, is the TASK.md ``seat:`` field and *modules* its ``modules:`` (:mod:`dev_lab.dev.taskbatch`).
+    *dry_run* checks the slug, the goal, the seat, the modules and the grant, and reaches neither the forge nor the
+    ledger.
     """
     root, day = ledger(), date or today()
     slug_of(slug)
-    one_line(goal, 'the task goal')
-    if '"' in goal:
-        msg = 'the task goal holds no double quote'
-        raise TaskRefused(msg)
+    check_text(goal, 'the task goal')
+    if seat:
+        check_seat(seat)
+    if modules:
+        taskmodules.check_modules(root, slug, modules)
     with locked(root):
         if (root / slug).exists():
             msg = f'task {slug} exists in the ledger {root.as_posix()}; a closed one is under {ARCHIVE}/'
@@ -199,7 +255,9 @@ def open_task(
         authority = taskauthority.consume(root, 'open', slug)
         issue = identity.open(slug, goal)
         (root / slug).mkdir()
-        (root / slug / 'TASK.md').write_text(task_head(slug, goal, authority, issue, day), encoding='utf-8')
+        field = taskbatch.modules_field(modules) if modules else ''
+        head = task_head(slug, goal, authority, issue, day, seat=seat, modules=field)
+        (root / slug / 'TASK.md').write_text(head, encoding='utf-8')
         found = open_record(root, slug)
         append_line(found, 'opened', f'{goal} (authority {authority})', day)
         commit(root, f'chore(tasks): open {slug}', slug)
@@ -281,6 +339,19 @@ def _dry(said: str, *, dry: bool) -> str:
 
 def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PLR0912 -- one branch per verb
     verb, words, dry = args.verb, args.words, args.dry_run
+    if verb == 'decide':
+        slug = bound(cwd, args.task)
+        if args.broadcast and dry:
+            _task_broadcast.role_of(open_record(ledger(), slug))
+        sent = _task_broadcast.ForgeBroadcast(cwd) if args.broadcast and not dry else None
+        line = decide(slug, ' '.join(words), supersedes=args.supersedes or (), standing=args.standing,
+                      broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry,
+                      reason=args.reason or '', answers=args.answers or ())  # fmt: skip
+        return _dry(line, dry=dry)
+    if verb in {'ratify', 'rulings'}:
+        return _ruling_verbs(args, cwd)
+    if verb in {'ask', 'asks', 'present', 'withdraw'}:
+        return _ask_verbs(args, cwd)
     if verb in JOURNAL_VERBS:
         slug = bound(cwd, args.task)
         if verb == 'close-item':
@@ -296,7 +367,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
     if verb == 'open':
         if len(words) < _SLUG_AND_GOAL:
             raise _usage(verb)
-        where = open_task(words[0], ' '.join(words[1:]), dry_run=dry)
+        where = open_task(words[0], ' '.join(words[1:]), seat=args.seat or '', dry_run=dry)
         if dry:
             return _dry(f'[task] would open {words[0]} at {where.as_posix()} (the grant is live)', dry=dry)
         return f'[task] opened {words[0]} at {where.as_posix()}; work on it on a branch pr/{words[0]}/<feature>'
@@ -308,19 +379,19 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if dry:
             return _dry(f'[task] would close {words[0]} and archive it to {where.as_posix()}', dry=dry)
         return f'[task] closed {words[0]}; archived to {where.as_posix()}'
-    if verb == 'request':
-        if len(words) < _SLUG_AND_GOAL or words[0] not in {'open', 'close'}:
-            raise _usage(verb)
-        if dry:
-            return _dry(f'[task] would record a request to {words[0]} {slug_of(words[1])}', dry=dry)
-        code = taskauthority.request(ledger(), words[0], slug_of(words[1]), ' '.join(words[2:]))
-        return (
-            f'[task] ask the user to reply `approve {code}`; then run python -m dev_lab.dev.task {words[0]} {words[1]}'
-        )
+    if verb in {'request', 'apply', 'seat', 'modules', 'allocate'}:
+        try:
+            return _dry(taskbatch.run(verb, words, cwd=cwd, seat=args.seat or '', dry_run=dry), dry=dry)
+        except taskbatch.UsageError:
+            raise _usage(verb) from None
     if verb == 'start':
         if len(words) != 1:
             raise _usage(verb)
-        return taskclaim.claim(cwd, words[0], take=args.take)
+        if '/' not in words[0]:
+            raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
+        return _dry(taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry), dry=dry)
+    if verb in {'backlog', 'next'}:
+        return _backlog(args, cwd)
     if verb == 'list':
         return listing()
     if verb in {'status', 'show'}:
@@ -332,21 +403,154 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
     return _help()
 
 
+def _ruling_verbs(args: argparse.Namespace, cwd: Path) -> str:
+    """``ratify`` and ``rulings``: the verbs that read or ratify the task journal's rulings."""
+    verb, words, dry = args.verb, args.words, args.dry_run
+    if verb == 'ratify':
+        if len(words) != 1 or not re.fullmatch(r'D?\d+', words[0]):
+            raise _usage(verb)
+        number = int(words[0].lstrip('D'))
+        return _dry(ratify(bound(cwd, args.task), number, reason=args.reason or '', session=args.session,
+                           dry_run=dry), dry=dry)  # fmt: skip
+    slug = bound(cwd, args.task)
+    if args.broadcast and dry:
+        role = _task_broadcast.role_of(open_record(ledger(), slug))
+        return _dry(f'[task] would regenerate the {role} issue from the {slug} journal', dry=dry)
+    if args.broadcast:
+        return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
+    return rulings(slug, words, live_only=args.live_only)
+
+
+def _ask_verbs(args: argparse.Namespace, cwd: Path) -> str:
+    """The ruling-requests register (:mod:`dev_lab.dev.taskasks`, PROPOSED)."""
+    verb, words, dry = args.verb, args.words, args.dry_run
+    if verb == 'ask':
+        if not words:
+            raise _usage(verb)
+        line = taskasks.ask(bound(cwd, args.task), ' '.join(words), options=args.option or (),
+                            recommend=args.recommend or '', blocks=args.blocks or (), frozen=args.frozen or (),
+                            why=args.why or '', dry_run=dry)  # fmt: skip
+        return _dry(line, dry=dry)
+    if verb == 'asks':
+        older = dt.timedelta(seconds=parse('--older', args.older, 'duration', positive=True)) if args.older else None
+        slug = slug_of(words[0]) if words else None
+        return taskasks.listed(ledger(), older=older, slug=slug) or '[task] no open question awaits the user'
+    if verb == 'present':
+        return taskasks.present(ledger(), dry_run=dry)
+    if len(words) < _REF_AND_WHY:
+        raise _usage(verb)
+    here = None if ':' in words[0] else bound(cwd, args.task)
+    return _dry(taskasks.withdraw(words[0], ' '.join(words[1:]), here=here, dry_run=dry), dry=dry)
+
+
+def _backlog(args: argparse.Namespace, cwd: Path) -> str:
+    """The work-queue verbs (:mod:`dev_lab.dev.taskbacklog`)."""
+    root = ledger()
+    if args.verb == 'backlog' and args.check:
+        return taskbacklog.check(root) or '[task] every open task holds a week of work'
+    said = ''
+    if args.module:
+        owner = taskmodules.module_owner(root, args.module)
+        if owner is None:
+            msg = (
+                f'no open task carries {args.module}: no TASK.md modules: is a prefix of it (D506).\n'
+                f'Door: {taskmodules.MODULES_DOOR}'
+            )
+            raise TaskRefused(msg)
+        slug = owner.task
+        said = f'[task] {args.module} -> module {owner.module} -> task {owner.task} -> seat {owner.seat or "(none)"}\n'
+    else:
+        slug = bound(cwd, args.task)
+    return said + _queue(args, root, slug, cwd)
+
+
+def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
+    """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
+    words, dry = args.words, args.dry_run
+    if args.verb == 'next':
+        item = taskbacklog.claim(root, slug, taskbacklog.session(), defer=tuple(args.defer or ()),
+                                 reason=args.reason or '', dry_run=dry)  # fmt: skip
+        if dry:
+            return _dry(f'[task] next for {slug} would claim: {item.line}', dry=dry)
+        said = f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
+        fix = openfix.task_line(cwd, slug)
+        return f'{said}\n{fix}' if fix else said
+    if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
+        item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
+                               dry_run=dry)  # fmt: skip
+        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
+    if words[:1] == ['done'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
+        return _dry(f'[task] {slug} backlog: {taskbacklog.done(root, slug, words[1], dry_run=dry).line}', dry=dry)
+    if words[:1] == ['reopen'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
+        item = taskbacklog.reopen(root, slug, words[1], reason=args.reason or '', dry_run=dry)
+        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
+    if not words:
+        return taskbacklog.listed(root, slug)
+    raise _usage(args.verb)
+
+
+class _Parser(argparse.ArgumentParser):
+    """An unknown verb names its door: a verb the checkout knows but this install does not means a stale venv."""
+
+    def __init__(self, *args: object, root: Path, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self._root = root
+
+    def error(self, message: str) -> NoReturn:
+        if 'invalid choice' in message:
+            message += (
+                f'\nthis dev_lab ({Path(__file__).parent.as_posix()}) does not know that verb; when the checkout '
+                f'does, this venv is behind it -- follow the checkout: {sys.executable} -m dev_lab.dev.venvfollow '
+                f'--root {self._root.as_posix()}'
+            )
+        super().error(message)
+
+
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     """The CLI: one verb (:data:`VERBS`); a refusal is one stderr block naming its door, exit 1."""
-    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.task', add_help=False)
+    parser = _Parser(prog='python -m dev_lab.dev.task', add_help=False, root=cwd or Path.cwd())
     parser.add_argument('verb', choices=[*(v for v, _, _, _ in VERBS), 'help'])
     parser.add_argument('words', nargs='*')
     parser.add_argument('--task')
     parser.add_argument('--line', type=int)
-    parser.add_argument('--reason')
+    reasons = parser.add_mutually_exclusive_group()
+    reasons.add_argument('--reason')
+    reasons.add_argument('--reason-file', help="the reason read as UTF-8 from a file ('-': stdin); argv can lose it")
     parser.add_argument('--journal-only')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
+    parser.add_argument('--seat')
+    parser.add_argument('--session')
+    parser.add_argument('--supersedes', action='append')
+    parser.add_argument('--standing', action='store_true')
+    parser.add_argument('--broadcast', action='store_true')
+    parser.add_argument('--replace-hand-edit', action='store_true')
+    parser.add_argument('--live-only', action='store_true')
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--source')
+    parser.add_argument('--estimate')
+    parser.add_argument('--option', action='append')
+    parser.add_argument('--recommend')
+    parser.add_argument('--blocks', action='append')
+    parser.add_argument('--frozen', action='append')
+    parser.add_argument('--why')
+    parser.add_argument('--older')
+    parser.add_argument('--answers', action='append')
+    parser.add_argument('--module')
+    parser.add_argument('--defer', action='append')
     args = parser.parse_args(argv)
+    if args.reason_file:
+        args.reason = _read_reason(args.reason_file)
     try:
-        said = _run(args, cwd or Path.cwd())
-    except (TaskRefused, taskjournal.RepeatedId, taskauthority.AuthorityRefused, LookupError) as refused:
+        with dry_run(on=args.dry_run):
+            said = _run(args, cwd or Path.cwd())
+    except (
+        TaskRefused,
+        taskjournal.RepeatedId,
+        taskauthority.AuthorityRefused,
+        LookupError,
+        QuantityRefused,
+    ) as refused:
         emit(f'[task] {refused}', err=True)
         _warn_ahead()
         return 1
@@ -354,6 +558,13 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         emit(said)
     _warn_ahead()
     return 0
+
+
+def _read_reason(path: str) -> str:
+    """The reason in file *path* ('-': stdin), read as UTF-8 so no code page crosses it (argv on Windows can)."""
+    if path == '-':
+        return sys.stdin.buffer.read().decode('utf-8') if hasattr(sys.stdin, 'buffer') else sys.stdin.read()
+    return Path(path).read_text(encoding='utf-8')
 
 
 def _warn_ahead() -> None:

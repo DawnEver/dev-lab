@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+from _venv_fake import built_env
 from lab_commons.census import Process
 
 from dev_lab.dev import venvcurrent, venvprune
@@ -15,7 +16,7 @@ from dev_lab.dev.venvpointer import HOME
 
 def _checkout(root: Path, *names: str, current: str | None) -> Path:
     for name in names:
-        (root / HOME / name).mkdir(parents=True)
+        built_env(root / HOME / name)
         (root / HOME / name / 'payload').write_bytes(b'x' * 10)
     if current is not None:
         venvcurrent.publish(root, root / HOME / current, census=list)
@@ -149,3 +150,60 @@ def test_a_dead_builder_in_a_linked_checkout_is_reclaimed_not_kept_as_being_buil
     assert venvprune.main(['--apply', str(root)], census=tuple) == 0
     assert not env.exists()
     assert (root / HOME / 'a-20261101T000000Z').is_dir()
+
+
+def test_a_build_under_the_disk_floor_reclaims_superseded_envs_itself_then_proceeds(tmp_path: Path) -> None:
+    """User ruling: the floor wall's door was a manual ``venvprune --apply`` the harness denies; dep sweeps itself."""
+    root = _checkout(
+        tmp_path / 'repo',
+        'a-20261101T000000Z',
+        'a-20261102T000000Z',
+        'a-20261103T000000Z',
+        current='a-20261102T000000Z',
+    )
+    gone = root / HOME / 'a-20261101T000000Z'
+    floor = iter(('D: has 46.9 GiB free, below the floor 50.0 GiB', None))
+    said = venvprune.make_room(root, census=list, short=lambda _r: next(floor), family=lambda _r: tmp_path)
+    assert said is None, 'the floor holds after the sweep: the sync proceeds'
+    assert not gone.exists()
+    assert (root / HOME / 'a-20261102T000000Z').is_dir(), 'the current environment is never touched'
+
+
+def test_a_build_still_short_after_the_sweep_names_what_holds_the_space(tmp_path: Path) -> None:
+    root = _checkout(tmp_path / 'repo', 'a-20261101T000000Z', 'a-20261102T000000Z', 'a-20261103T000000Z',
+                     current='a-20261103T000000Z')  # fmt: skip
+    held = root / HOME / 'a-20261101T000000Z'
+    table = (Process(7, 0, str(held / 'Scripts' / 'python.exe'), 'python -m app', 3600.0, str(tmp_path)),)
+    said = venvprune.make_room(root, census=lambda: table, short=lambda _r: 'short', family=lambda _r: tmp_path)
+    assert said is not None
+    assert held.is_dir(), 'a live process runs from it'
+    assert str(held) in said
+    assert venvprune.make_room(root, census=list, short=lambda _r: None) is None, 'above the floor: nothing swept'
+
+
+def test_a_build_prunes_its_checkouts_abandoned_kits_first_and_spares_a_live_or_held_one(tmp_path: Path) -> None:
+    """v1 #2743: 10 GiB of abandoned ``.building`` kits filled a seat's disk; the next build removes them first."""
+    root = tmp_path / 'repo'
+    dead = _half_built(root, 'a-20261101T000000Z', 99999, lock=False)
+    live = _half_built(root, 'a-20261102T000000Z', 4242, lock=False)
+    held = _half_built(root, 'a-20261103T000000Z', 99998, lock=False)
+    runner = Process(7, 0, str(held / 'Scripts' / 'python.exe'), 'python -m app', 60.0, str(tmp_path))
+    table = (*_alive(4242, tmp_path)(), runner)
+    lines = venvprune.prune_builds(root, census=lambda: table)
+    assert not dead.exists()
+    assert not dead.with_name(dead.name + venvcurrent.BUILDING).exists()
+    assert any(line.startswith('reclaimed') and dead.name in line for line in lines), lines
+    assert live.is_dir(), 'a live build is never touched'
+    assert live.with_name(live.name + venvcurrent.BUILDING).is_file()
+    assert held.is_dir(), 'a process executes from it'
+    assert any(line.startswith('kept') and held.name in line for line in lines), lines
+
+
+def test_a_held_abandoned_build_is_kept_by_the_door_too(tmp_path: Path, capsys) -> None:
+    root = tmp_path / 'repo'
+    (root / '.venv').mkdir(parents=True)
+    held = _half_built(root, 'a-20261103T000000Z', 99998, lock=False)
+    runner = Process(7, 0, str(held / 'Scripts' / 'python.exe'), 'python -m app', 60.0, str(tmp_path))
+    assert venvprune.main(['--apply', str(root)], census=lambda: (runner,)) == 0
+    assert 'held by 1 process(es)' in capsys.readouterr().out
+    assert held.is_dir()

@@ -15,8 +15,14 @@ being too slow to run inline. So this module decides nothing; it RUNS that owner
   or fails the merge;
 * a background run has no console, survives its parent, and holds a PER-REPO lock in the git common dir, so a
   second session's run is a no-op; a lock older than :data:`STALE_LOCK_S` is a crashed run's and is taken over;
-* each run removes at most :data:`BATCH` trees and writes every line -- removed, kept with its reason (a real
-  edit is listed, never deleted), deferred -- to ``output/logs/<yy>/<mm>/<dd>/reclaim/``.
+* each run removes at most :data:`BATCH` trees, judges for at most :data:`BUDGET_S` (the rest is ``deferred`` to the
+  next run), and writes every line THE MOMENT IT IS DECIDED -- removed, kept with its reason (a real edit is listed,
+  never deleted), deferred -- to ``output/logs/<yy>/<mm>/<dd>/reclaim/``, so a run killed midway left its verdicts;
+* a detached run then sweeps ORIGIN (:func:`dev_lab.dev._branch_sweep.sweep`, budgeted): each landed branch is
+  lease-deleted through the network door, a closed-unmerged PR's head and a rescue branch are kept, and every
+  unmerged branch idle past a week is listed ``stale`` with its task and seat -- never deleted;
+* the same run is the repository's maintenance tick (:func:`dev_lab.dev.repomaint.tick`: over a threshold, once a
+  day per common dir).
 
 ``python -m dev_lab.dev.reclaimrun [--root R] [--batch N] [--background | --session-start]``; always exits 0.
 """
@@ -34,16 +40,19 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
+from dev_lab.dev import repomaint
 from dev_lab.dev.backgroundrun import detach_argv, held, main_checkout, repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset
 from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.reclaim import QUIET_S
 from dev_lab.dev.venvcurrent import reclaim as reclaim_envs
 
-__all__ = ['BATCH', 'detach', 'main', 'run']
+__all__ = ['BATCH', 'BUDGET_S', 'detach', 'main', 'run']
 
 #: Trees removed per run at most: a run stays minutes, and the next session start takes the next batch.
 BATCH: Final = 10
+#: Seconds one run judges before deferring the rest: the branch phase must be reached on a repo of hundreds of trees.
+BUDGET_S: Final = 600.0
 
 
 def run(
@@ -52,22 +61,59 @@ def run(
     batch: int = BATCH,
     occupied: Callable[[Path], bool] | None = None,
     quiet_s: float = QUIET_S,
+    budget_s: float | None = BUDGET_S,
+    origin: bool = False,
 ) -> Path | None:
-    """One locked reclaim of *root*; the log it wrote, or ``None`` when another run holds the lock (a no-op)."""
+    """One locked reclaim of *root*; the log it wrote, or ``None`` when another run holds the lock (a no-op).
+
+    With *origin* the landed-branch sweep of origin follows (:func:`dev_lab.dev._branch_sweep.sweep`, its own budget):
+    one forge listing, each landed branch lease-deleted through the network door, the stale ones listed.
+    """
     with held(root) as mine:
         if not mine:
             return None
-        try:
-            lines = apply_local(root, declared_branchset(root), occupied=occupied, limit=batch, quiet_s=quiet_s)
-        except BranchSetNotDeclared as exc:
-            lines = (f'nothing reclaimed: {exc}',)
-        lines = (*lines, *_envs(root)) if lines is not None else None
         now = datetime.now().astimezone()
         log = root / 'output' / 'logs' / now.strftime('%y/%m/%d') / 'reclaim' / f'{now:%H%M%S}-{os.getpid()}.log'
         log.parent.mkdir(parents=True, exist_ok=True)
-        body = lines if lines is not None else (f'git could not read the branches of {root}; nothing was deleted',)
-        log.write_text('\n'.join(body) + '\n', encoding='utf-8')
+        with log.open('w', encoding='utf-8') as sink:
+
+            def say(line: str) -> None:
+                sink.write(line + '\n')
+                sink.flush()
+
+            try:
+                lines = apply_local(
+                    root, declared_branchset(root), occupied=occupied, limit=batch, quiet_s=quiet_s, say=say,
+                    budget_s=budget_s,
+                )  # fmt: skip
+            except BranchSetNotDeclared as exc:
+                lines = ()
+                say(f'nothing reclaimed: {exc}')
+            if lines is None:
+                say(f'git could not read the branches of {root}; nothing was deleted')
+            else:
+                if origin:
+                    _origin(root, say, budget_s)
+                for line in (*_envs(root), *repomaint.tick(root)):
+                    say(line)
         return log
+
+
+def _origin(root: Path, say: Callable[[str], None], budget_s: float | None) -> None:
+    """Sweep origin's landed branches into the run's log; a forge or git failure is one line, never a crash."""
+    from dev_lab.dev._branch_sweep import sweep  # noqa: PLC0415 -- the forge client is built only for an origin run
+    from dev_lab.dev.forge import fetch_origin  # noqa: PLC0415
+    from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415
+    from dev_lab.dev.forgefailure import ForgeCallFailed  # noqa: PLC0415
+    from dev_lab.dev.forgepulls import ListingIncomplete  # noqa: PLC0415
+
+    try:
+        sweep(
+            root, client=client_for(root), session='reclaim', fetch=fetch_origin, say=say, budget_s=budget_s,
+            alarm=lambda raised: say(f'alarm    {raised}'),
+        )  # fmt: skip
+    except (BranchSetNotDeclared, ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
+        say(f'origin not swept: {failed}')
 
 
 def _envs(root: Path) -> tuple[str, ...]:
@@ -114,7 +160,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         root = main_checkout(args.root)
         if root is None:
             return 0
-        log = run(root, batch=args.batch)
+        log = run(root, batch=args.batch, origin=True)
     except OSError as exc:  # a hook never blocks the session it serves
         emit(f'reclaim did not run: {exc}')
         return 0

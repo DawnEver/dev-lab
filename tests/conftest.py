@@ -25,7 +25,17 @@ from lab_commons.box import BOX_ENV, CPU_ENV, INSIDE_ENV
 from lab_commons.config import CONFIG_ENV
 from lab_commons.hostenv import HOME_ENV
 
-from dev_lab.dev import _dep_project, forgeserve, metrics, reviewruntime, uvfollow
+from dev_lab.dev import (
+    _dep_project,
+    forgegates,
+    forgelanding,
+    forgemerge,
+    forgeserve,
+    metrics,
+    reviewruntime,
+    sessionlanes,
+    uvfollow,
+)
 from dev_lab.dev.lockcheck import uv_version
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 from dev_lab.dev.producer import OUTCOME_VAR
@@ -49,6 +59,7 @@ def _a_box_of_its_own(
     monkeypatch.delenv(INSIDE_ENV, raising=False)  # the verify running these tests is boxed; a test is not
     monkeypatch.delenv(CPU_ENV, raising=False)
     monkeypatch.delenv('CLAUDE_CODE_SESSION_ID', raising=False)  # a test plants the session it means
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'claude-config'))  # the harness's transcripts too
     monkeypatch.delenv('CODEX_THREAD_ID', raising=False)
     monkeypatch.delenv('CODEX_SESSION_ID', raising=False)
     monkeypatch.delenv('ANTIGRAVITY_CONVERSATION_ID', raising=False)
@@ -68,6 +79,29 @@ _CI_JOB_ENV: Final = re.compile(r'GITHUB_RUN_ID|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_
 def _roles_carried(monkeypatch: pytest.MonkeyPatch) -> None:
     """No family layer here (the machine file is empty): every test carries every role on CI unless it plants others."""
     carry(monkeypatch, EVERY_CI)
+
+
+@pytest.fixture(autouse=True)
+def _the_landing_gate_admits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A merge-decision or break-glass test judges its own condition, never admission or the HPC binding.
+
+    The landing gate (:mod:`dev_lab.dev.forgelanding`) is pinned on its own in test_dev_forgelanding, which imports
+    its functions before this stub; break-glass keeps its opt-in walls here.
+    """
+    monkeypatch.setattr(forgemerge, 'landing_walls', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgelanding, 'breakglass_landing', forgegates.breakglass_walls)
+
+
+@pytest.fixture(autouse=True)
+def _a_stop_reads_no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Stop hook test never counts THIS seat's open PRs on the real forge; the census is pinned in its own test."""
+    monkeypatch.setattr(sessionlanes, 'own_open_prs', lambda: ('', None))
+
+
+@pytest.fixture(autouse=True)
+def _the_session_is_the_integrator(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Break-glass is the integrator's alone; its refusal is pinned in test_dev_forgebreakglass, which plants none."""
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.roles', lambda: frozenset({'integrator'}))
 
 
 @pytest.fixture(autouse=True)

@@ -7,20 +7,23 @@ reopens it: the push would reach no integration branch.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from _forge_state import StateForge
 
 from dev_lab.dev.closedpush import RULE, refusals
 from dev_lab.dev.forge import Forge
-from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgepulls import pr_by_head
+from dev_lab.dev.forgefailure import ForgeCallFailed, RateLimit
+from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 _BASE = 'integrate/main'
 _SHA = 'a' * 40
 _OLD = 'b' * 40
+_PARTIAL = 'closed listing still full at its page bound'
 
 
 def _line(branch: str) -> str:
@@ -49,10 +52,12 @@ def test_a_closed_unmerged_prs_branch_is_refused_naming_the_remedy() -> None:
     assert len(found) == 1
     assert found[0].startswith(f'{RULE}:')
     assert 'closed' in found[0]
-    assert f'forge pr create --head pr/x --base {_BASE}' in found[0]
-    assert 'new branch name' in found[0]
-    assert f'merge-base --is-ancestor pr/x origin/{_BASE}' in found[0], 'an absorbed head names its ancestry check'
-    assert 'git branch -m pr/x' in found[0], 'and its rename onto a fresh feature head (#674)'
+    assert 'forge pr create --head pr/x ' not in found[0], 'never a new PR or a push onto the closed head (#1116)'
+    assert 'reopen' not in found[0].replace('never reopen', ''), found[0]
+    assert 'git merge pr/x' in found[0], "the door merges the work into the task's one branch (D558, #1264)"
+    assert 'pr/<task>/integration' in found[0], found[0]
+    assert f'merge-base --is-ancestor pr/x origin/{_BASE}' in found[0], 'a folded head names its ancestry check'
+    assert 'git branch -d pr/x' in found[0], 'and is deleted once folded (D558)'
 
 
 def test_an_open_prs_branch_passes() -> None:
@@ -109,6 +114,132 @@ def test_the_pair_lookup_alone_answered_the_closed_pr_planted_control() -> None:
     assert forge.call('GET', f'{forge.repo}/pulls/integrate%2Fmain/pr/x')['number'] == closed
 
 
+def test_a_closed_pr_whose_head_branch_was_deleted_is_judged_on_the_pair_routes_answer() -> None:
+    """v1 #1116: gitea rewrote #995's head.ref to refs/pull/995/head (label kept the branch); no listing matched."""
+    forge = StateForge()
+    number = forge.add_pull('pr/x', _BASE)
+    _close(forge, number)
+    forge.pulls[number]['head'] |= {'ref': f'refs/pull/{number}/head', 'label': 'pr/x'}
+    found = _judged(forge, 'pr/x')
+    assert len(found) == 1
+    assert f'PR #{number}' in found[0]
+    assert 'closed unmerged' in found[0]
+
+
+def test_a_landed_pr_whose_head_was_deleted_and_recreated_passes_on_the_pair_routes_answer() -> None:
+    """v1 #3342: a landed PR's deleted then re-created head (D558) is carried on the pair route's MERGED answer.
+
+    Gitea rewrote head.ref, so no listing matches; the pair route answers the merged PR and the push passes.
+    """
+    forge = StateForge()
+    number = forge.add_pull('pr/t/integration', _BASE)
+    forge._edit_pull(number, {'state': 'closed', 'merged': True})
+    forge.pulls[number]['head'] |= {'ref': f'refs/pull/{number}/head', 'label': 'pr/t/integration'}
+    landed = pr_by_head(forge, 'pr/t/integration', _BASE)
+    assert landed is not None
+    assert landed.merged
+    assert _judged(forge, 'pr/t/integration') == []
+
+
+def test_an_unknown_close_names_the_explicit_read_and_the_stale_venv_door() -> None:
+    """A refusal no current code words is a stale checkout venv: the door says how to tell and how to refresh.
+
+    An unreadable forge that is no rate limit still refuses (an incomplete listing fails open, below).
+    """
+
+    def unreadable() -> StateForge:
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 502, 'bad gateway', Diagnosis.FORGE_REFUSED),), 1))
+
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=unreadable)
+    assert 'python -m dev_lab.dev.forge pr list' in found[0], found[0]
+    assert 'dev_lab.dev.dep --bootstrap' in found[0], found[0]
+
+
+def test_an_unreadable_forge_refusal_pushes_nothing_and_names_the_retry_door() -> None:
+    """v1 #1116: an incomplete lookup is no confirmed close -- nothing is pushed, the push retries through netverb."""
+
+    def down() -> StateForge:
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 503, 'down', Diagnosis.FORGE_REFUSED),), 1))
+
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=down)
+    assert 'pr/task/new-feature' not in found[0], 'an unknown answer never sends the work elsewhere'
+    assert 'python -m dev_lab.dev.netverb git push origin pr/x' in found[0], found[0]
+
+
+def test_an_incomplete_listing_fails_open_with_a_warning_naming_the_disagreement(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A reachable forge whose listing and pair route disagree can never decide: the wall opens, loudly."""
+
+    def partial() -> StateForge:
+        raise ListingIncomplete(_PARTIAL)
+
+    assert refusals(Path(), _line('pr/x'), integration=_BASE, client=partial) == []
+    warned = capsys.readouterr().err
+    assert 'WARNING' in warned
+    assert 'ListingIncomplete' in warned
+    assert 'pr list --state all --head pr/x' in warned, warned
+
+
+_PRIOR = 'c' * 40
+
+
+def _incarnation(ancestors: set[tuple[str, str]]) -> Callable[[str, str], bool | None]:
+    return lambda old, new: (old, new) in ancestors
+
+
+def test_a_recreated_branch_whose_old_closed_pr_head_is_no_ancestor_passes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """D620/D598: the head was deleted then recreated; the old closed PR governs a previous incarnation only."""
+    forge = StateForge()
+    number = forge.add_pull('pr/t/integration', _BASE, sha=_PRIOR)
+    _close(forge, number)
+    forge.pulls[number]['head'] |= {'ref': f'refs/pull/{number}/head', 'label': 'pr/t/integration'}
+    found = refusals(
+        Path(), _line('pr/t/integration'), integration=_BASE, client=lambda: forge, is_ancestor=_incarnation(set())
+    )
+    assert found == []
+    assert f'#{number}' in capsys.readouterr().err
+
+
+def test_a_closed_pr_whose_head_is_an_ancestor_of_the_push_still_refuses() -> None:
+    """PLANTED CONTROL: the same closed PR, its head in the pushed history, still governs."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE, sha=_PRIOR))
+    found = refusals(
+        Path(), _line('pr/x'), integration=_BASE, client=lambda: forge, is_ancestor=_incarnation({(_PRIOR, _SHA)})
+    )
+    assert len(found) == 1
+    assert 'Door:' in found[0]
+
+
+def test_an_unknown_ancestry_still_refuses() -> None:
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE, sha=_PRIOR))
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=lambda: forge, is_ancestor=lambda _o, _n: None)
+    assert len(found) == 1
+
+
+def test_the_closed_listing_is_read_past_a_short_page_a_forge_capped_below_the_asked_size() -> None:
+    """A gitea serving fewer than asked per page (MAX_RESPONSE_ITEMS) ended the read on page 1: read to empty."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE))  # the pair route's answer: the pair's OLDEST PR
+    target = forge.add_pull('pr/x', _BASE, sha=_PRIOR)
+    _close(forge, target)
+    for n in range(40):
+        _close(forge, forge.add_pull(f'pr/later{n}', _BASE))
+    capped = forge._page
+
+    def page(items: list[dict[str, Any]], query: dict[str, str]) -> list[dict[str, Any]]:
+        return capped(items, query | {'limit': '30', 'page': query.get('page', '1')})
+
+    forge._page = page  # type: ignore[method-assign]
+    found = pr_by_head(forge, 'pr/x', _BASE)
+    assert found is not None
+    assert found.number == target
+
+
 def test_a_closed_pr_into_another_base_does_not_judge_the_branch() -> None:
     forge = StateForge()
     _close(forge, forge.add_pull('pr/x', 'elsewhere'))
@@ -152,3 +283,149 @@ def test_pr_by_head_answers_the_newest_pr_of_a_head_into_a_base_on_both_forges(h
     assert found is not None
     assert found.number == newest
     assert pr_by_head(forge, 'pr/none', _BASE) is None
+
+
+def test_a_closed_task_head_names_the_rescue_push_and_its_fold_into_the_task_branch() -> None:
+    """The rescue door: the work goes up under a NEW name and folds into the task's integration branch (D558)."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/t/feat', _BASE))
+    found = _judged(forge, 'pr/t/feat')
+    assert len(found) == 1
+    assert '`git branch pr/t/feat-2 pr/t/feat` then `git push origin pr/t/feat-2`' in found[0], found[0]
+    assert 'fold it into pr/t/integration' in found[0], found[0]
+
+
+def _down() -> StateForge:
+    raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 503, 'down', Diagnosis.FORGE_REFUSED),), 1))
+
+
+def _closed() -> StateForge:
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE))
+    return forge
+
+
+@pytest.mark.parametrize('client', [_closed, _down], ids=['confirmed-close', 'unreadable-forge'])
+def test_the_printed_refusal_names_its_door_on_a_line_the_wall_ledger_reads(
+    client: Callable[[], StateForge], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MEASURED on a consumer: the Door folded onto the REFUSED line was recorded as a doorless wall."""
+    import io  # noqa: PLC0415
+
+    from dev_lab.dev import closedpush  # noqa: PLC0415
+    from dev_lab.dev._walls_text import names_its_door  # noqa: PLC0415
+
+    forge = client
+    monkeypatch.setattr(
+        closedpush, 'refusals', lambda root, stdin, **_: refusals(root, stdin, integration=_BASE, client=forge)
+    )
+    monkeypatch.setattr('sys.stdin', io.StringIO(_line('pr/x')))
+    assert closedpush.main([]) == 1
+    printed = capsys.readouterr().err
+    assert f'REFUSED: {RULE}:' in printed
+    assert names_its_door(printed), printed
+
+
+def _spent(resets_at: float | None = 1_900_000_000.0) -> Callable[[], StateForge]:
+    def spent() -> StateForge:
+        attempt = Attempt(1, 403, 'API rate limit exceeded', Diagnosis.RATE_LIMITED)
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (attempt,), 1), rate=RateLimit(resets_at))
+
+    return spent
+
+
+def test_a_spent_quota_with_no_local_answer_lets_the_push_through_naming_the_reset(tmp_path, capsys) -> None:
+    """SHARED-CHECKOUT: pushing is an obligation, so a spent API quota alone never refuses a push."""
+    found = refusals(
+        tmp_path,
+        _line('pr/x'),
+        integration=_BASE,
+        record=tmp_path / 'closed.json',
+        client=_spent(),
+        is_ancestor=lambda *_: True,
+    )
+    assert found == []
+    warned = capsys.readouterr().err
+    assert 'rate limit' in warned
+    assert '2030-03-17T17:46:40Z' in warned, warned
+
+
+def test_a_spent_quota_still_refuses_a_close_the_forge_confirmed_before(tmp_path, capsys) -> None:
+    """PLANTED CONTROL: a close the forge answered is recorded, and judges the push while the quota is spent."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE))
+    assert refusals(
+        tmp_path,
+        _line('pr/x'),
+        integration=_BASE,
+        record=tmp_path / 'closed.json',
+        client=lambda: forge,
+        is_ancestor=lambda *_: True,
+    )
+    found = refusals(
+        tmp_path,
+        _line('pr/x'),
+        integration=_BASE,
+        record=tmp_path / 'closed.json',
+        client=_spent(),
+        is_ancestor=lambda *_: True,
+    )
+    assert len(found) == 1
+    assert found[0].startswith(f'{RULE}:')
+    assert 'last answered' in found[0], found[0]
+    assert (
+        refusals(
+            tmp_path,
+            _line('pr/y'),
+            integration=_BASE,
+            record=tmp_path / 'closed.json',
+            client=_spent(),
+            is_ancestor=lambda *_: True,
+        )
+        == []
+    )
+    capsys.readouterr()
+
+
+def test_a_recorded_close_is_forgotten_once_the_forge_answers_otherwise(tmp_path) -> None:
+    forge = StateForge()
+    number = forge.add_pull('pr/x', _BASE)
+    _close(forge, number)
+    assert refusals(
+        tmp_path,
+        _line('pr/x'),
+        integration=_BASE,
+        record=tmp_path / 'closed.json',
+        client=lambda: forge,
+        is_ancestor=lambda *_: True,
+    )
+    forge.add_pull('pr/x', _BASE)  # a newer open PR of the pair carries the push
+    assert (
+        refusals(
+            tmp_path,
+            _line('pr/x'),
+            integration=_BASE,
+            record=tmp_path / 'closed.json',
+            client=lambda: forge,
+            is_ancestor=lambda *_: True,
+        )
+        == []
+    )
+    assert (
+        refusals(
+            tmp_path,
+            _line('pr/x'),
+            integration=_BASE,
+            record=tmp_path / 'closed.json',
+            client=_spent(),
+            is_ancestor=lambda *_: True,
+        )
+        == []
+    )
+
+
+def test_another_unreadable_forge_still_refuses_and_records_nothing(tmp_path) -> None:
+    def down() -> StateForge:
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 503, 'down', Diagnosis.FORGE_REFUSED),), 1))
+
+    assert refusals(tmp_path, _line('pr/x'), integration=_BASE, record=tmp_path / 'closed.json', client=down)

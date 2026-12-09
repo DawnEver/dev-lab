@@ -10,6 +10,7 @@ Rendered by :mod:`dev_lab.ops.install` from ``[ops.access]``: an sshd ``Match Us
 targets, which a host reached by jumping through this one needs -- a PAM include that asks pam_oath for THIS account
 only (every other account skips it), and a sudoers line naming exactly the declared commands. :func:`ensure_include`
 puts that include above ``@include common-auth`` in the sshd PAM stack, refusing a stack of any other shape.
+:func:`ensure_groups` puts the account in its declared supplementary groups (a live install, from a consented config).
 
 ONE TOTP SECRET PER CLUSTER (user ruling 2026-11-04): the code the user types is the CLUSTER code, one Authenticator
 entry for every ops host, so pam_oath's users file is DERIVED from the host's copy of it (:func:`secret_file`:
@@ -21,9 +22,12 @@ from __future__ import annotations
 
 import base64
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+
+from lab_commons import launch
 
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consentrole import Access, SshCa
@@ -38,6 +42,7 @@ __all__ = [
     'Prepared',
     'adopt',
     'enroll',
+    'ensure_groups',
     'ensure_include',
     'files',
     'keys_file',
@@ -246,3 +251,12 @@ def ensure_include(stack: str) -> str | None:
         msg = f'{PAM_SSHD}: `{ours}` sits below `{_COMMON_AUTH}`, where it gates nothing; move it above'
         raise ValueError(msg)
     return ''.join([*lines[:first], f'{ours}\n', *lines[first:]])
+
+
+def _run(argv: list[str]) -> int:
+    return launch.run(argv, check=False).returncode
+
+
+def ensure_groups(role: Access, *, run: Callable[[list[str]], int] = _run) -> tuple[str, ...]:
+    """Append *role*'s account to each declared group (``usermod --append``, idempotent); the groups that failed."""
+    return tuple(group for group in role.groups if run(['usermod', '--append', '--groups', group, role.account]) != 0)

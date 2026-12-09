@@ -8,21 +8,22 @@ are each refused BY NAME; a valid selection runs the declared door over exactly 
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import lab_commons.launch as door
 import pytest
 from _forge_fake import git_out, run_git
 from lab_commons.hpc.retired import MOVED_TABLES
 
-from dev_lab.dev import forgerequestpaths
+from dev_lab.dev import forgepublish, forgerequestpaths
 from dev_lab.dev.forgerequest import (
     TESTS,
     UndeclaredRequest,
     declared_request,
-    parse_body,
-    parse_paths,
+    parse_line,
     prefetch_requests,
-    request_body,
+    request_line,
 )
 from dev_lab.dev.forgerequestpaths import placement
 
@@ -58,6 +59,20 @@ def test_a_valid_selection_runs_the_declared_door_over_exactly_its_files(repo: t
     assert declared.wall > 0
 
 
+def test_a_test_request_refuses_the_local_need_in_its_pinned_manifest(repo: tuple[Path, str]) -> None:
+    root, plain_sha = repo
+    manifest = root / 'pyproject.toml'
+    manifest.write_text(f'{_PYPROJECT}\n[tool.dev_lab.parts]\noptional_needs = ["linux"]\n', encoding='utf-8')
+    run_git(root, 'add', 'pyproject.toml')
+    run_git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'local only')
+    local_sha = git_out(root, 'rev-parse', 'HEAD')
+    manifest.write_text(_PYPROJECT, encoding='utf-8')
+    paths = ('tests/test_a.py',)
+    assert declared_request(root, plain_sha, TESTS, paths).needs == frozenset({'linux'})
+    with pytest.raises(UndeclaredRequest, match=rf'{local_sha[:12]} needs linux, a local need'):
+        declared_request(root, local_sha, TESTS, paths)
+
+
 @pytest.mark.parametrize(
     ('path', 'named'),
     [
@@ -83,11 +98,31 @@ def test_only_the_test_producer_takes_paths_and_it_needs_some(repo: tuple[Path, 
         declared_request(root, sha, TESTS)
 
 
-def test_the_body_carries_the_paths_and_reads_them_back() -> None:
-    body = request_body(TESTS, 'a' * 40, ('tests/test_a.py', 'tests/u/test_b.py'))
-    assert parse_body(body) == (TESTS, 'a' * 40)
-    assert parse_paths(body) == ('tests/test_a.py', 'tests/u/test_b.py')
-    assert parse_paths(request_body('femm', 'a' * 40)) == (), 'a producer row request names no paths'
+def test_the_asker_line_carries_the_paths_and_reads_them_back() -> None:
+    asked = parse_line(request_line('bob', ('tests/test_a.py', 'tests/u/test_b.py')))
+    assert asked is not None
+    assert asked.paths == ('tests/test_a.py', 'tests/u/test_b.py')
+    plain = parse_line(request_line('bob'))
+    assert plain is not None
+    assert plain.paths == (), 'a producer row request names no paths'
+
+
+def test_request_cli_keeps_all_path_groups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sha = 'a' * 40
+    outputs: list[str] = []
+
+    def publish(
+        _root: Path, _client: object, producer: str, commit: str, *, paths: tuple[str, ...], **_: object
+    ) -> SimpleNamespace:
+        outputs.append((producer, commit, paths))
+        return SimpleNamespace(context=f'request/{producer}', state='pending', description='')
+
+    monkeypatch.setattr(forgepublish, 'publish', publish)
+    monkeypatch.setattr(forgepublish, 'client_for', lambda *_args, **_kwargs: object())
+    first, second, third = ('tests/test_a.py', 'tests/test_b.py', 'tests/test_c.py')
+    args = [TESTS, '--sha', sha, '--paths', first, second, '--paths', third]
+    assert forgepublish.main(args, cwd=tmp_path, fetch=lambda _root: None) == 0
+    assert [paths for _producer, _commit, paths in outputs] == [(first, second, third)]
 
 
 def test_a_request_at_a_sha_whose_manifest_the_kit_retires_is_refused_by_name(repo: tuple[Path, str]) -> None:
@@ -124,7 +159,7 @@ def test_a_selection_reads_its_files_in_one_git_process_however_many_it_names(
     reads: list[list[str]] = []
     real = forgerequestpaths._door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         if 'cat-file' in argv or 'show' in argv:
             reads.append(list(argv))
         return real(argv, *args, **kwargs)
@@ -149,7 +184,7 @@ def test_a_selection_is_declared_from_one_git_child(repo: tuple[Path, str], monk
     spawned: list[list[str]] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.append([str(one) for one in argv])
         return real(argv, *args, **kwargs)
 
@@ -176,7 +211,7 @@ def test_the_same_selection_at_the_same_commit_is_read_once(
     spawned: list[list[str]] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.append([str(one) for one in argv])
         return real(argv, *args, **kwargs)
 
@@ -209,7 +244,7 @@ def test_every_request_of_a_queue_read_is_declared_from_one_git_child(
     spawned: list[list[str]] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.append([str(one) for one in argv])
         return real(argv, *args, **kwargs)
 
@@ -245,3 +280,38 @@ def test_a_jmag_selection_still_runs_on_windows() -> None:
     """PLANTED CONTROL: jmag keeps Windows, with every mark it carries."""
     got = placement({'tests/test_j.py': _src('jmag', 'heavy')}, 'a' * 40, _RESOURCES)
     assert got == frozenset({'jmag', 'heavy', 'windows'})
+
+
+@pytest.fixture
+def cargo_repo(repo: tuple[Path, str]) -> tuple[Path, str]:
+    """*repo* plus a Cargo workspace: a crate with an integration test, and a stray ``.rs`` no package owns."""
+    root, _sha = repo
+    (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["crates/numerics"]\n', encoding='utf-8')
+    crate = root / 'crates' / 'numerics'
+    (crate / 'tests').mkdir(parents=True)
+    (crate / 'Cargo.toml').write_text('[package]\nname = "numerics"\nversion = "0.1.0"\n', encoding='utf-8')
+    (crate / 'tests' / 'dynamic_stiffness.rs').write_text('#[test]\nfn it() {}\n', encoding='utf-8')
+    (root / 'tools' / 'stray.rs').write_text('fn main() {}\n', encoding='utf-8')
+    run_git(root, 'add', '-A')
+    run_git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'cargo')
+    return root, git_out(root, 'rev-parse', 'HEAD')
+
+
+def test_a_rust_test_file_selects_its_owning_crate_outside_the_pytest_roots(cargo_repo: tuple[Path, str]) -> None:
+    """v1 #1282: ``forge try crates/numerics/tests/dynamic_stiffness.rs`` was refused as outside the roots ``tests``.
+
+    A ``.rs`` file a Cargo package owns at the sha is a selector (verify runs its crate's ``cargo test``), placed on
+    Linux; one no package owns is refused by name.
+    """
+    root, sha = cargo_repo
+    rust = 'crates/numerics/tests/dynamic_stiffness.rs'
+    declared = declared_request(root, sha, TESTS, (rust,))
+    assert declared.argv == ('-m', 'dev_lab.dev.verify', '--', rust)
+    assert forgerequestpaths.LINUX in declared.needs
+    assert forgerequestpaths.owning_crate(
+        rust, forgerequestpaths.blobs(root, sha, forgerequestpaths.crate_manifests(rust))
+    ) == ('crates/numerics/Cargo.toml')
+    with pytest.raises(UndeclaredRequest, match='no Cargo package owns'):
+        declared_request(root, sha, TESTS, ('tools/stray.rs',))
+    with pytest.raises(UndeclaredRequest, match='does not exist'):
+        declared_request(root, sha, TESTS, ('crates/numerics/tests/missing.rs',))
