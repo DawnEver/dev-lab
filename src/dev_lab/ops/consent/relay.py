@@ -9,10 +9,11 @@ directory, :func:`relay_dir` (``python -m dev_lab.ops.consent relay`` prints it 
   bridge tells the Topic which request waits and for how long. :func:`withdraw` removes it when the wait ends.
 * ``code.json`` -- ``{"code", "at"}``, written ONLY by the bridge, and only for a six-digit message whose sender id is
   the declared one (an undeclared or relayed message never writes it). :func:`held_code` takes it: a code that
-  arrived EARLY (before READY) is held :data:`EARLY_HOLD_S` and used at READY; an older one is discarded unread.
+  arrived EARLY (before READY) is held :data:`EARLY_HOLD_S` (under one TOTP step) and used at READY; an older one
+  is discarded unsent, never spent toward the issuer's lockout.
 
 No new trust hole: the agent may already write the ``--code-from`` file; the relay only adds a writer that is a
-mechanism, not an agent's judgement of who sent a chat message.
+mechanism, not an agent's judgment of who sent a chat message.
 """
 
 from __future__ import annotations
@@ -24,13 +25,17 @@ from typing import Final
 
 from lab_commons.home import home as machine_home
 
+from dev_lab.dev.native_session import session_of
+
 __all__ = ['CODE', 'EARLY_HOLD_S', 'RELAY_PARTS', 'WAITING', 'announce', 'held_code', 'relay_dir', 'withdraw']
 
 RELAY_PARTS: Final = ('state', 'consent-relay')
 WAITING: Final = 'waiting.json'
 CODE: Final = 'code.json'
-#: How long a bridge-delivered code waits for its grant's READY (ruling: "e.g. 5 min").
-EARLY_HOLD_S: Final = 300.0
+#: How long a bridge-delivered code waits for its grant's READY: under one TOTP step (30 s). An older code would
+#: be stale at the issuer, and a wrong code counts toward its lockout (:mod:`dev_lab.ops.lockout`, 5 in a row), so
+#: it is discarded unsent rather than spent on a refusal.
+EARLY_HOLD_S: Final = 25.0
 #: A code stamped later than now by more than this is a clock fault, never a code.
 _SKEW_S: Final = 60.0
 
@@ -40,11 +45,19 @@ def relay_dir(home: Path | None = None) -> Path:
     return (machine_home() if home is None else home).joinpath(*RELAY_PARTS)
 
 
+def _session() -> str:
+    """The harness session's native id (the bridge's own id), ``''`` when none or unreadable: every Topic is told."""
+    try:
+        return session_of()
+    except ValueError:
+        return ''
+
+
 def announce(relay: Path, *, who: str, about: str, path: Path, deadline: float) -> None:
     """Say on the relay that *who* waits for a code about *about* until the epoch *deadline* (seconds)."""
     relay.mkdir(parents=True, exist_ok=True)
     doc = {'who': who, 'about': about, 'code_from': str(path), 'deadline': deadline,
-           'session': os.environ.get('CLAUDE_CODE_SESSION_ID', ''), 'pid': os.getpid()}  # fmt: skip
+           'session': _session(), 'pid': os.getpid()}  # fmt: skip
     tmp = relay / f'{WAITING}.{os.getpid()}.tmp'
     tmp.write_text(json.dumps(doc), encoding='utf-8')
     tmp.replace(relay / WAITING)

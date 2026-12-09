@@ -82,6 +82,7 @@ from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
 from dev_lab.ops.consent.client import await_code, code_file, grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, SSH_FAILED, Send, endpoint_send, reached, receipt_path
+from dev_lab.ops.consent.relay import relay_dir
 from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
 from dev_lab.ops.installunits import UPGRADE_NOW
 from dev_lab.ops.request import BOUNDS_JUDGED, server_version
@@ -311,7 +312,7 @@ def _granted(
             written, _approver = tap_(wave, home=home)
         else:
             code = await_code(Path(args.code_from) if args.code_from else code_file('breakglass'), who='breakglass',
-                              sleep=sleep)  # fmt: skip
+                              relay=relay_dir(home), about=f"{WAVE} {wave['subject']}", sleep=sleep)  # fmt: skip
             written = grant_(request, code=code, home=home)
     except (ConsentRefused, OSError, ValueError) as refused:
         emit(f'[breakglass] the {WAVE} grant was refused, nothing opened: {refused}', err=True)

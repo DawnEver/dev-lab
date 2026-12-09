@@ -88,3 +88,7 @@ def test_without_a_relay_the_file_alone_is_read(tmp_path: Path) -> None:
     path = tmp_path / 'c.code'
     clock = Clock(lambda _c: path.write_text('111222\n', encoding='utf-8'))
     assert await_code(path, who='g', wait_s=5, sleep=clock.sleep, clock=lambda: clock.t) == '111222'
+
+
+def test_the_early_hold_is_under_one_totp_step() -> None:
+    assert EARLY_HOLD_S < 30  # a code older than its step is wrong at the issuer and counts toward its lockout
