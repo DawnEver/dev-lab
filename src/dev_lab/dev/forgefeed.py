@@ -104,6 +104,7 @@ from dev_lab.dev.forgefeedstatus import (
     running,
     stable_python,
     status,
+    tool_kit_lag,
 )
 from dev_lab.dev.forgememo import remembering
 from dev_lab.dev.forgethreads import (
@@ -280,6 +281,9 @@ def poll_once(
     }  # fmt: skip
     for fault in faults:
         emit(f'{RULE}: a row the forge cannot answer, skipped this tick -- {fault}', err=True)
+    if lag := tool_kit_lag(started):
+        beat['kit_lag'] = lag
+        emit(f'{RULE}: the hearer kit lags -- {lag}', err=True)
     beat_path().parent.mkdir(parents=True, exist_ok=True)
     beat_path().write_text(json.dumps(beat), encoding='utf-8')
     return tuple(covers)
@@ -409,6 +413,8 @@ def _session_start(stdin: TextIO) -> None:
         emit(str(refused))
     except OSError as failed:
         emit(f'{RULE}: the hearer could not be started ({failed}); start it: python -m dev_lab.dev.forgefeed start')
+    if lag := tool_kit_lag(time.time()):
+        emit(f'{RULE}: the hearer kit lags -- {lag}')
     session = str(payload.get('session_id') or '') or _forgefeed_session.running_session()
     if not native_session.valid(session):
         return
