@@ -125,7 +125,9 @@ SOURCE = Path(__file__).resolve().parent.parent / 'src'
 #: outgrew the 40 margin).
 #: RE-TAKEN 2026-12-04 AT 957 (CI's walk on the 20261204T010923Z break-glass wave): floor 932 (957 - 913 = 44
 #: outgrew the 40 margin).
-FILE_FLOOR = 932
+#: RE-TAKEN 2026-12-09 AT 1033 (CI's walk on 98b077ed, the 12-05..06 break-glass waves): floor 1008
+#: (1033 - 932 = 101 outgrew the 40 margin).
+FILE_FLOOR = 1008
 
 
 def _tree() -> dict[str, str]:

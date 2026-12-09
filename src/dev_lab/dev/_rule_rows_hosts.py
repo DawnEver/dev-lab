@@ -73,14 +73,13 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         (
             # Why: user ruling 2026-12-07 (the allocation rule, approved verbatim) -- a task allocation put into
             # hosts-config, many times over, before it became a mechanism.
-            'hosts-config holds access only; who uses what for what is a TASK.md allocation. A host '
-            'file records which accounts a host reaches, what software it has and whether it builds; which host '
-            'USES which account or software for which task is that task`s `allocations:`, written by `task '
-            'allocate <task> <host> <account|software>` under the user`s grant, which first checks that hosts-config '
-            'records the reach and otherwise refuses naming the reach row to add. `configcheck` and `devschema` '
-            'refuse an allocation-shaped key (use, uses, for, allocate, allocation, scenario, assigned, task ...) or '
-            'a value naming an open task in a host or family file, naming the door (`allocation.key_refusals`, '
-            '`allocation.slug_refusals`); an edit of a host file is reminded by the `allocation` PreToolUse hint.'
+            'hosts-config holds access only; who uses what for what is a TASK.md allocation. A host file records which'
+            ' accounts a host reaches, what software it has and whether it builds; which host USES which account or '
+            'software for which task is that task`s `allocations:`, written by `task allocate <task> <host> '
+            '<account|software>` under the user`s grant, which first checks that hosts-config records the reach and '
+            'otherwise refuses naming the reach row to add. `configcheck` and `devschema` refuse an allocation-shaped '
+            'key or a value naming an open task in a host or family file, naming the door; an edit of a host file is '
+            'reminded by the `allocation` PreToolUse hint.'
         ),
         ('tests/test_dev_allocation.py',),
     ),

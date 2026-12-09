@@ -400,7 +400,7 @@ def test_claim_rekeys_one_claimed_row_to_a_seat(
     assert [(i.id, i.state) for i in taskbacklog.items(ledger, 'toolchain')] == [('B1', 'claimed:S-2')]
     git = shutil.which('git') or 'git'
     log = subprocess.run([git, '-C', str(ledger), 'log', '-1', '--format=%s'], capture_output=True, text=True,
-                         check=True).stdout.strip()  # fmt: skip
+                         encoding='utf-8', check=True).stdout.strip()  # fmt: skip
     assert log == 'chore(tasks): toolchain B1 claimed by S-2 (D164)'
 
 

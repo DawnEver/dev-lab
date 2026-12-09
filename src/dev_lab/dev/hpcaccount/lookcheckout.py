@@ -110,7 +110,7 @@ FLUENT_DIAG: Final = (
 #: ``fluent``'s environment and launch, v0's working recipe (v0's fluent ``run.py`` ``command()`` and
 #: ``launch_env`` ``solver_env()``): inside a Slurm step Intel MPI asks Slurm for a step of its own and hangs until
 #: the timeout kills Cortex (measured 2026-12-03 on Ada), so every ``SLURM_*`` is unset and Hydra bootstraps by
-#: fork; TEMP/TMP stay in the run dir; the license comes from ``ansyslmd.ini``.
+#: fork; TEMP and TMP stay in the run dir; the license comes from ``ansyslmd.ini``.
 _FLUENT_RUN: Final = (
     'for v in $(compgen -e | grep "^SLURM_"); do unset "$v"; done; export I_MPI_HYDRA_BOOTSTRAP=fork; '
     'mkdir -p "$PWD/tmp"; export TEMP="$PWD/tmp" TMP="$PWD/tmp"; '

@@ -76,7 +76,7 @@ _CMD_SHOWN: Final = 160
 #: The ``timeout [options] N[smhd]`` a command line starts with -- or a segment of its ``bash -c`` script starts with
 #: (BACKGROUND-SHELL-IS-BOUNDED's ``timeout 30m bash -c '...'``, nested) -- the bound its launcher declared. It is
 #: ``timeout`` or ``timeout.exe``, bare or by path, quoted when the path holds a space (Git for Windows':
-#: ``"C:\Program Files\Git\usr\bin\timeout.exe" 50m ...``); ``-k``/``-s``/``--kill-after``/``--signal`` may take
+#: ``"<Git for Windows>\usr\bin\timeout.exe" 50m ...``); ``-k``/``-s``/``--kill-after``/``--signal`` may take
 #: their value as the next word.
 _BOUND: Final = re.compile(
     r"""(?:^|(?:^|\s)-c\s+['"]?|[;&|(]\s*)(?:"(?:[^"]*[\\/])?timeout"""

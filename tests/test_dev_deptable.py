@@ -77,8 +77,14 @@ def test_every_table_of_the_shape_is_read(tmp_path: Path) -> None:
     ('text', 'named'),
     [
         ('[python.owners]\nalpha = ["beta"]\nbeta = ["alpha"]\n', 'cycle: alpha -> beta -> alpha'),
-        ('[rust.crates]\na = []\n', '[rust.crates] is retired: the crate graph derives from crate paths'),
-        ('[python.native]\nkernel = "beta"\n', '[python.native] is retired: a native crate is the stage its path'),
+        (
+            '[rust.crates]\na = []\n',
+            '`dependencies.toml rust.crates` is retired (baggage): the crate graph derives from crate paths',
+        ),
+        (
+            '[python.native]\nkernel = "beta"\n',
+            '`dependencies.toml python.native` is retired (baggage): a native crate is the stage its path',
+        ),
         ('[python.packages]\nx = { owners = [], load = "lazy", reason = "x" }\n', "load 'lazy', not one of"),
         ('[rust.external]\nx = { crates = [], load = "deferred", reason = "x" }\n', "unknown key(s) ['load']"),
         ('[python.owners]\nalpha = ["ghost"]\n', "alpha lists 'ghost', which is no [python.owners] row"),
