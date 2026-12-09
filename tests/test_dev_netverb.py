@@ -1145,7 +1145,7 @@ def test_a_rule_and_door_hook_refusal_is_hook_refused_before_remote_absent() -> 
 
 
 def test_a_rate_limit_that_does_not_clear_names_the_reset_door(tmp_path: Path) -> None:
-    """Exhausted on a rate limit, the remedy says to retry after the reset, not "looks transient"."""
+    """Out of retries on a rate limit, the remedy says to retry after the reset, not "looks transient"."""
     argv, _counter = _child(tmp_path, fails=99, message=_RATE_LIMITED_HOOK_REFUSAL, stream='stderr')
     report = run_network_verb(argv, backoff_s=0.0, sleep=_Clock())
     assert report.diagnosis is Diagnosis.RATE_LIMITED

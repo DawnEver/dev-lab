@@ -147,6 +147,8 @@ def test_break_glass_contention_returns_a_named_refusal(
     monkeypatch.delenv(CONFIG_ENV, raising=False)
     monkeypatch.setattr(sys, 'stdin', io.StringIO('{"action":"close"}\n'))  # a writer: status takes no lock
     monkeypatch.setattr(hostverbs.consentverbs, 'ends', lambda *_args, **_kwargs: (None, None))
+    # a tick derives its repos from [family_repos] before it locks (user ruling 2026-12-06): none to sweep here
+    monkeypatch.setattr(hostverbs.breakglass.Server, 'served', lambda *_args, **_kwargs: ())
 
     def busy(*_args: object, **_kwargs: object) -> None:
         msg = 'role.lock is held by pid 7 on box (break-glass tick)'

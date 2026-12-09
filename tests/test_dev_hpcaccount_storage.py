@@ -244,7 +244,7 @@ def test_the_timeout_reaches_the_ssh_runner(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(storage, 'reached_machine', lambda _a: SimpleNamespace(grants=_FLEET, roles=None))
     monkeypatch.setattr(storage, 'emit', lambda _line: None)
 
-    def runner(_grant: Grant, timeout: float) -> Runner:
+    def runner(_grant: Grant, timeout: float, **_where: object) -> Runner:
         got.append(timeout)
         return _census_account([])
 

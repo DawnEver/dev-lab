@@ -455,7 +455,7 @@ def test_the_retired_root_flag_is_refused_by_name(capsys: pytest.CaptureFixture[
     """Serve checkouts are DERIVED from the forge home; ``--root`` is retired, never silently ignored."""
     assert workstation.main(['deploy', *DEPLOY, '--root=C:/anywhere']) == 2
     err = capsys.readouterr().err
-    assert '`workstation --root` is retired' in err
+    assert '`workstation deploy --root` is retired' in err
     assert 'repos' in err
 
 
