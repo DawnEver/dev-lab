@@ -16,7 +16,8 @@ For each PR, in order, the FIRST gate that holds it says its outcome:
   (``rule``, ``added`` regex, optional ``paths`` globs, ``door``): a mechanized review lens, e.g. a new
   ``#[pyfunction]`` or an invented inventory status;
 * THE LANDING GATE -- :func:`dev_lab.dev.forgelanding.landing_walls` as the merge door asks it (break-glass's
-  reading with ``--wave``): admission and USER-FROZEN-FILES, and with no wave the tests and reviews too;
+  reading with ``--wave``): admission (never USER-FROZEN-FILES: promotion judges it, D82), and with no wave the
+  tests and reviews too;
 * PRE-MERGE CHECK -- the static judges (:mod:`dev_lab.dev._forgeland_checks`) on that merge's tree;
 * MERGE -- inside the open break-glass wave with ``--wave`` (:func:`dev_lab.dev.forgebreakglass.merge_main`
   ``--queue``: the stale head caught up first), else the forge's merge decision

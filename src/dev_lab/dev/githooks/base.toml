@@ -63,7 +63,9 @@ kit_only = true
 pass_files = true
 
 # USER-FROZEN-FILES (dev_lab.dev.frozen, user ruling 2026-11-24): in a repo declaring [tool.dev_lab.freeze], a
-# commit changing a frozen file's bytes, deleting it, or adding a path outside freeze.toml's `tracked` is refused.
+# commit changing a frozen file's bytes, deleting it, or adding a path outside freeze.toml's `tracked` is refused ON
+# THE REGISTERED TRUNK only; on every other branch it is said and admitted (user ruling D82: receipts gate
+# `integrate promote`, never landing on integration).
 # Opt-in; a repo that does not declare it is never judged. The always-on family check is the CI half.
 [[pre-commit]]
 id = "frozen-files"
@@ -106,7 +108,8 @@ skip_clean_merge = true
 
 # USER-FROZEN-FILES per row (dev_lab.dev.frozen, user ruling v1-migration D401): under a `{ mode = "rows" }` path, a
 # RULED row changed or deleted, or a row promoted to RULED, since merge-base(HEAD, origin/<integration>) needs a
-# `User-Ruling: D<n>` trailer (in this message or base..HEAD) citing a journal row in the user's own words.
+# `User-Ruling: D<n>` trailer (in this message or base..HEAD) citing a journal row in the user's own words; refused
+# on the registered trunk only, said elsewhere (user ruling D82: judged at `integrate promote`).
 [[commit-msg]]
 id = "frozen-rows"
 run = ["python", "-m", "dev_lab.dev.frozen", "commit-msg"]

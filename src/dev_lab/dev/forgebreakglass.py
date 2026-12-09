@@ -431,8 +431,9 @@ def merge_main(
 ) -> int:
     """``pr breakglass N [N...] --reason R [--queue]``: merge inside the open wave; exit 0 merged or was, 2 refused.
 
-    An open PR meets *gates* first -- the landing gate as break-glass asks it (admission and frozen files, never the
-    tests; :func:`dev_lab.dev.forgelanding.breakglass_landing`, when *gates* is not given), the same for ``--queue``:
+    An open PR meets *gates* first -- the landing gate as break-glass asks it (admission, never the tests
+    nor frozen files, which promotion judges, D82; :func:`dev_lab.dev.forgelanding.breakglass_landing`, when *gates*
+    is not given), the same for ``--queue``:
     each refusal is shown and recorded, and nothing is sent. ``--queue`` merges the PRs in order, each head first
     caught up with integration (:mod:`dev_lab.dev.prcatchup`), so a landing never makes the next one conflict; the
     queue stops at the first PR that does not merge, naming it. 1 is a server that failed or was unreachable, after

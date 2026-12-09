@@ -78,6 +78,12 @@ def issuer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(frozen, 'issuer_key', _ISSUER.public_key)
 
 
+@pytest.fixture(autouse=True)
+def judged_as_on_the_trunk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hooks' judgment itself, as the trunk meets it; off it they only warn (D82, test_dev_frozen_promotion)."""
+    monkeypatch.setattr(frozen, '_deferred_to', lambda _root: None)
+
+
 @pytest.fixture
 def repo(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A receipted freeze on ``main`` (also ``origin/main``), checked out on ``pr/v1-migration/integration``."""
