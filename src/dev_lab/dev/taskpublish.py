@@ -50,7 +50,8 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev._task_io import GIT, TaskRefused, git, locked, refuse_if_dry
+from dev_lab.dev._netverb_argv import spelled
+from dev_lab.dev._task_io import GIT, NON_INTERACTIVE, TaskRefused, git, locked, refuse_if_dry
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.taskjournal import LINE, QUESTION, scan
 from dev_lab.dev.taskledger import ledger
@@ -79,8 +80,10 @@ RACE_BACKOFF_S: Final = (0.5, 4.0)
 #: A reader's fetch: at most this many tries, each bounded, so a reader never hangs on a dead remote.
 READ_ATTEMPTS: Final = 2
 READ_TIMEOUT_S: Final = 30.0
-#: A publish's fetch or push: each attempt bounded, and the whole publish under one deadline, so the door can never
-#: hang silently on a dead remote, a stalled transfer or a held connection; the overrun is refused by name.
+#: A publish's fetch: each attempt bounded, and the whole publish (its push included) under one deadline, so the door
+#: can never hang silently on a dead remote, a stalled transfer or a held connection; the overrun is refused by name.
+#: The push has no per-attempt bound, as the netverb door's has none: a push killed at 60 s may still be landing on
+#: the forge, and its retry queued behind it (v1 2026-12-06/07: killed 3 of 3 while the door's push went at once).
 PUBLISH_TIMEOUT_S: Final = 60.0
 PUBLISH_DEADLINE_S: Final = 240.0
 _sleep = time.sleep
@@ -250,7 +253,7 @@ def publish(root: Path) -> str | None:
         fetched = run_network_verb(
             _fetch_argv(root),
             cwd=root,
-            env=unlocated(),
+            env=_network_env(),
             sleep=_sleep,
             timeout=PUBLISH_TIMEOUT_S,
             deadline=deadline,
@@ -265,11 +268,11 @@ def publish(root: Path) -> str | None:
             return refused or f'{unpublished}: {detached}.' + chr(10) + f'Door: {door(root)}'
         emit(f'[task] publishing {root.as_posix()}: pushing to {REMOTE} as {refspec}', err=True)
         report = run_network_verb(
-            [GIT, 'push', '-q', REMOTE, refspec],
+            spelled([GIT, 'push', REMOTE, refspec]),  # the netverb door's own spelling of a push
             cwd=root,
-            env=unlocated(),
+            env=_network_env(),
             sleep=_sleep,
-            timeout=PUBLISH_TIMEOUT_S,
+            timeout=None,
             deadline=deadline,
         )
         if report.ok:
@@ -285,6 +288,11 @@ def publish(root: Path) -> str | None:
         f"another seat's push landing first; {left} local commit(s) of {root.as_posix()} stay unpublished "
         f'(never force-pushed).\nDoor: {door(root)}'
     )
+
+
+def _network_env() -> dict[str, str]:
+    """A ledger network step's environment: no repository locator, and every prompt closed as for local git."""
+    return {**unlocated(), **NON_INTERACTIVE}
 
 
 def _refspec(root: Path) -> str | None:
@@ -399,7 +407,7 @@ def refresh(root: Path) -> str | None:
     fetched = run_network_verb(  # outside the ledger lock: a concurrent fetch's ref contention is retried
         _fetch_argv(root),
         cwd=root,
-        env=unlocated(),
+        env=_network_env(),
         attempts=READ_ATTEMPTS,
         timeout=READ_TIMEOUT_S,
         sleep=_sleep,

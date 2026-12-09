@@ -268,7 +268,8 @@ def test_every_publish_network_step_is_bounded_and_announced(
     _local_commit(clone, 'bounded')
     assert taskpublish.publish(clone) is None
     assert seen
-    assert all(timeout == taskpublish.PUBLISH_TIMEOUT_S and deadline is not None for timeout, deadline in seen)
+    assert all(deadline is not None for _, deadline in seen)
+    assert taskpublish.PUBLISH_TIMEOUT_S in {timeout for timeout, _ in seen}, 'the fetch keeps its per-attempt bound'
     said = capsys.readouterr().err
     assert 'fetching origin' in said
     assert 'pushing to origin' in said
