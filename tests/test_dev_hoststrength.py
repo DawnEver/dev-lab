@@ -21,8 +21,12 @@ def hosts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         'weakhost': 'cores = 4\nlogical_cores = 8',
         'stronghost': 'cores = 24\nlogical_cores = 24',
         'vmhost': 'logical_cores = 20',
+        'profiledhost': 'cores = 4\nlogical_cores = 8',
     }.items():
         (clone / 'hosts' / f'{host}.toml').write_text(f'[dev.resources]\n{resources}\n', encoding='utf-8')
+    profile = '[dev]\nnative_build_env = { CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_BUILD_JOBS = "1" }\n'
+    hostfile = clone / 'hosts' / 'profiledhost.toml'
+    hostfile.write_text(profile + hostfile.read_text(encoding='utf-8'), encoding='utf-8')
     monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: clone)
     return clone
 
@@ -77,3 +81,12 @@ def test_heavy_work_names_native_builds_long_solves_and_vendor_runs_case_insensi
     for title in ('Native build of the solver', 'cargo test', 'maturin develop', 'a LONG SOLVE sweep', 'JMAG run'):
         assert hoststrength.heavy_work(title), title
     assert not hoststrength.heavy_work('fix a docstring')
+
+
+@pytest.mark.usefixtures('hosts')
+def test_a_weak_host_declaring_a_build_profile_builds_and_one_without_is_refused_naming_the_row() -> None:
+    assert hoststrength.is_weak('profiledhost-1')
+    assert hoststrength.weak_here('profiledhost') == ''
+    said = hoststrength.weak_here('weakhost')
+    assert 'native_build_env' in said
+    assert 'hosts/weakhost.toml' in said

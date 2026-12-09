@@ -27,9 +27,10 @@ from typing import Any, Final, cast
 from lab_commons import config as machineconfig
 
 from dev_lab.dev._task_io import TaskRefused
-from dev_lab.dev.devdeclared import OWN_TABLE
+from dev_lab.dev.devdeclared import NATIVE_BUILD_ENV, OWN_TABLE
 
-__all__ = ['HEAVY_WORK', 'WEAK_BELOW_CORES', 'cores_of', 'heavy', 'heavy_work', 'host_of', 'hosts_clone', 'is_weak',
+__all__ = ['HEAVY_WORK', 'WEAK_BELOW_CORES', 'cores_of', 'declares_build_profile', 'heavy', 'heavy_work', 'host_of',
+           'hosts_clone', 'is_weak',
            'refuse_weak_heavy', 'strength', 'strong_hosts', 'strong_seats', 'weak_here']  # fmt: skip
 
 #: A host declaring fewer physical cores than this is weak (user ruling 2026-12-06).
@@ -64,6 +65,16 @@ def cores_of(host: str) -> tuple[int | None, str]:
     parsed: dict[str, Any] = tomllib.loads(path.read_text(encoding='utf-8'))
     cores: object = parsed.get('dev', {}).get('resources', {}).get('cores')
     return (cores, '') if isinstance(cores, int) else (None, 'no declared cores')
+
+
+def declares_build_profile(host: str) -> bool:
+    """Whether *host*'s hosts-config file declares ``[dev] native_build_env`` (a low-memory native build profile)."""
+    clone = hosts_clone()
+    path = None if clone is None else clone / 'hosts' / f'{host}.toml'
+    if path is None or not path.is_file():
+        return False
+    parsed: dict[str, Any] = tomllib.loads(path.read_text(encoding='utf-8'))
+    return bool(parsed.get('dev', {}).get(NATIVE_BUILD_ENV))
 
 
 def is_weak(seat: str) -> bool:
@@ -101,6 +112,9 @@ def strong_hosts() -> list[str]:
 def weak_here(machine: str | None = None) -> str:
     """The refusal of a native build on this machine (or *machine*) when its host is weak, else ``''``.
 
+    A weak host that declares ``[dev] native_build_env`` builds (user ruling 2026-12-09): the build runs
+    under that low-memory profile through :func:`dev_lab.dev.heavybox.fit_build`, which prices it by the profile.
+
     ``dep --bootstrap``/``--sync`` meets it before the native build's box claim (:mod:`dev_lab.dev.nativelane`): the
     Python-only env is still published and the native held back, as a source-only lane does.
     """
@@ -109,13 +123,15 @@ def weak_here(machine: str | None = None) -> str:
 
         machine = machine_name()
     cores, _ = cores_of(machine)
-    if cores is None or cores >= WEAK_BELOW_CORES:
+    if cores is None or cores >= WEAK_BELOW_CORES or declares_build_profile(machine):
         return ''
     strong = ', '.join(strong_hosts()) or '(no strong host declared in hosts-config)'
     return (
         f'weak host: {machine} has {cores} physical cores < {WEAK_BELOW_CORES} (user ruling 2026-12-06), so its native '
         'build is held back before any disk reservation; the Python env is published.\nDoor: native evidence comes '
-        f"from the forge's tests/rust part; push and read it (or move the work to a strong host: {strong})"
+        f"from the forge's tests/rust part; push and read it (or move the work to a strong host: {strong}; or, "
+        f'by a user ruling, declare a low-memory build profile in hosts-config hosts/{machine}.toml: [dev] '
+        f'{NATIVE_BUILD_ENV} = {{ CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_BUILD_JOBS = "1", ... }})'
     )
 
 
