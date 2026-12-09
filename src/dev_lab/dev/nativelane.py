@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'KEY',
+    'SCRATCH_KEY',
     'adopt',
     'bootstrap_line',
     'door_line',
@@ -64,6 +65,10 @@ __all__ = [
 
 #: The per-worktree git config key; ``false`` declares a source-only lane.
 KEY: Final = 'lab.nativeBuild'
+#: ``false`` (``git -c lab.venvFollow=false worktree add``) declares a scratch tree its creator bootstraps itself:
+#: the post-checkout follow detaches no bootstrap there. 2026-12-09: a relock's tree raced its own detached bootstrap
+#: for the build lock, and the relock's door was refused every time.
+SCRATCH_KEY: Final = 'lab.venvFollow'
 
 _GIT: Final = shutil.which('git') or 'git'
 #: How often a native build still waiting for box admission repeats :func:`queued` (seconds).

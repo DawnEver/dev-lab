@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -196,6 +197,25 @@ def test_a_branch_switch_starts_no_rebuild_but_a_new_worktree_gets_its_venv(tmp_
     venvfollow.venv_python(root).unlink()
     assert venvfollow.main(['--root', str(root), '--checkout']) == 0
     assert len(started) == 1, 'PLANTED CONTROL: a checkout with no venv (a new worktree) creates it'
+
+
+def test_a_worktree_added_as_scratch_detaches_no_follow(tmp_path: Path, monkeypatch) -> None:
+    """A relock's own scratch tree (``git -c lab.venvFollow=false worktree add``) is bootstrapped by the relock.
+
+    2026-12-09: the post-checkout follow detached a ``dep --bootstrap`` of the relock's fresh tree, whose build lock
+    then refused the relock's own door (4/4 relocks). PLANTED CONTROL: without the key the same tree detaches one.
+    """
+    root, started = _checkout(tmp_path), []
+    subprocess.run([shutil.which('git') or 'git', 'init', '-q', str(root)], check=True)
+    venvfollow.venv_python(root).unlink()
+    monkeypatch.setattr(venvfollow.nativelane, 'adopt', lambda _r: '')
+    monkeypatch.setattr(venvfollow, 'detach_argv', lambda _r, args: started.append(args))
+    monkeypatch.setenv('GIT_CONFIG_PARAMETERS', f"'{venvfollow.nativelane.SCRATCH_KEY}'='false'")
+    assert venvfollow.main(['--root', str(root), '--checkout']) == 0
+    assert started == [], 'a scratch tree declared at its add detaches nothing'
+    monkeypatch.delenv('GIT_CONFIG_PARAMETERS')
+    assert venvfollow.main(['--root', str(root), '--checkout']) == 0
+    assert len(started) == 1, 'PLANTED CONTROL: the undeclared new worktree is followed'
 
 
 def test_a_new_worktree_adopts_its_creation_time_native_opt_out_before_the_follow_detaches(
