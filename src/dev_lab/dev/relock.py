@@ -8,8 +8,9 @@ FRESHNESS IS ONE PARTY'S JOB (2026-10-21). Every commit is judged on its PIN alo
 (:mod:`dev_lab.dev.roles`): for a GitHub repo in GitHub Actions by default (user rulings D129, D131) -- the rendered
 ``relock.yml`` (:mod:`dev_lab.dev.ciworkflows`), hourly and on ``workflow_dispatch`` -- and for a Gitea repo, which
 carries no workflow for it, on its bound ops host's hourly ``[ops.relock]`` duty (user ruling D139,
-:mod:`dev_lab.ops.relock`); no serve tick, HPC account or workstation relocks. Either is small, so it is LOCK-ONLY:
-the door resolves ``uv.lock`` (and ``Cargo.lock``, ``rust-toolchain.toml``, the uv pin with it) with
+:mod:`dev_lab.ops.relock`); no serve tick, HPC account or workstation relocks itself -- a lock past ``lock/lag``
+makes the tick TRIGGER this executor (user ruling D79, :mod:`dev_lab.dev.relocktrigger`). Either is small, so it is
+LOCK-ONLY: the door resolves ``uv.lock`` (and ``Cargo.lock``, ``rust-toolchain.toml``, the uv pin with it) with
 ``--lock-only`` from the job's own kit and builds no environment of the repo; a render due in the tree runs under
 a dev-lab-only kit of the NEW pin (:func:`render_kit`), never the repo's environment. A relock that did not happen
 is the drift census's ``relock`` finding (:func:`dev_lab.dev.drift.relock_finding`), raised by :func:`main` too.

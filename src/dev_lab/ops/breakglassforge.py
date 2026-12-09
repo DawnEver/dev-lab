@@ -11,10 +11,9 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Final, Protocol, cast
+from typing import Final, Protocol
 
 import lab_commons.launch as _door
 from lab_commons.temp import TEMP_PREFIX
@@ -32,6 +31,7 @@ from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import Policy
+from dev_lab.dev.relocktrigger import ClientExecutor, Run
 from dev_lab.dev.reviewgate import file_at, manifest_at
 from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
@@ -248,8 +248,8 @@ class Forge(Protocol):
         """The text of *path* at *ref*; raises ``ValueError`` when it cannot be read."""
         ...
 
-    def workflow_runs(self, workflow: str) -> Sequence[float]:
-        """When each listed run of *workflow* was created (epoch seconds), newest first."""
+    def workflow_runs(self, workflow: str) -> Sequence[Run]:
+        """The newest listed runs of *workflow*, newest first."""
         ...
 
     def dispatch(self, workflow: str, ref: str) -> None:
@@ -319,16 +319,13 @@ class ClientForge:
         """The text of *path* at *ref*, as the forge holds it (:func:`dev_lab.dev.reviewgate.file_at`)."""
         return file_at(self._client, path, ref)
 
-    def workflow_runs(self, workflow: str) -> Sequence[float]:
-        """When the newest runs of *workflow* were created (epoch seconds), newest first (GitHub Actions)."""
-        answer: Any = self._client.call('GET', f'{self._client.repo}/actions/workflows/{workflow}/runs?per_page=5')
-        body = cast('dict[str, Any]', answer) if isinstance(answer, dict) else {}
-        runs: list[dict[str, Any]] = body.get('workflow_runs', [])
-        return [datetime.fromisoformat(one['created_at']).timestamp() for one in runs if one.get('created_at')]
+    def workflow_runs(self, workflow: str) -> Sequence[Run]:
+        """The newest runs of *workflow*, newest first (:func:`dev_lab.dev.relocktrigger.runs_of`)."""
+        return ClientExecutor(self._client).workflow_runs(workflow)
 
     def dispatch(self, workflow: str, ref: str) -> None:
         """Start *workflow* on *ref* by ``workflow_dispatch`` (the App needs ``actions: write``)."""
-        self._client.call('POST', f'{self._client.repo}/actions/workflows/{workflow}/dispatches', {'ref': ref})
+        ClientExecutor(self._client).dispatch(workflow, ref)
 
     @property
     def _header(self) -> str:
