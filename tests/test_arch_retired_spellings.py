@@ -21,8 +21,18 @@ from dev_lab.dev.famtests.retirednames import assert_no_retired_spelling, assert
 PROSE_FLOOR: Final = 100
 REGISTRY: Final = retired.family()
 _BASE: Final = Path(retired.__file__).with_name(retired.LAB_FILE)
-#: The registry and its tests: the only declared exemptions.
-EXEMPT: Final = (_BASE, Path(__file__), Path(__file__).with_name('test_dev_retired.py'))
+#: The registry and its tests -- its own, and each boundary's test proving that boundary refuses a retired spelling
+#: with the registry's message: the only declared exemptions.
+_REFUSAL_TESTS: Final = (
+    'test_dev_retired.py',
+    'test_dev_devhost.py',
+    'test_dev_forge_retired_table.py',
+    'test_dev_host_identity.py',
+    'test_dev_rustdeps.py',
+    'test_dev_workstation.py',
+    'test_hpc_retired.py',
+)
+EXEMPT: Final = (_BASE, Path(__file__), *(Path(__file__).with_name(name) for name in _REFUSAL_TESTS))
 
 
 def _corpus() -> tuple[Path, ...]:

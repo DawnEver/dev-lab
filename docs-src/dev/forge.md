@@ -89,7 +89,7 @@ What every host still reads, kept small:
   `--lock` is `<forge home>/serve.lock`. The FORGE HOME (`dev_lab.dev.servelock.forge_home`, the one place it is
   named) is `%LOCALAPPDATA%/lab-forge` on Windows, `${XDG_DATA_HOME:-~/.local/share}/lab-forge` elsewhere.
 - **A workstation never serves** (user ruling 2026-11-16): only the executors the family binds -- the forge's CI and the HPC
-  accounts (the roles the family binds to them, `dev_lab.dev.roles`) produce. `python -m dev_lab.dev.workstation serve` is
+  accounts (the roles the family binds to them, `dev_lab.dev.roles`) produce. the workstation's retired serve verb is
   refused by name with that ruling, and [the workstation deploy](#deploy-a-windows-workstation) deletes the
   retired `lab-forge-serve` Task where an older deploy registered it.
 - **The producer argv is declared ONCE**, never typed: `[tool.lab_commons.tests] produce`, the argv after the
