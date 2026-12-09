@@ -19,7 +19,7 @@ from _protect_fakes import GITEA_TEXT, FakeGitea
 from dev_lab.dev import forgeprotect
 from dev_lab.dev.forge import Forge as Remote
 from dev_lab.dev.forgefailure import Answer
-from dev_lab.dev.roles import ROLES, ROLES_ENV
+from dev_lab.dev.roles import RELOCK, ROLES, ROLES_ENV
 from dev_lab.ops import forgeaccounts, forgeprotection, redeemverbs
 from dev_lab.ops.config import ConfigSource, Forge
 from dev_lab.ops.consent.actions import ACTIONS, SINGLE
@@ -228,8 +228,10 @@ def test_the_local_subject_is_the_one_the_host_prints(tmp_path: Path, capsys: py
 
 # -- the roles a host renders under: the family file its own config places --------------------------------------------
 
-#: A family file binding every role of a Gitea repo to the forge's CI: the kinds every test here carries.
-FAMILY = '[roles.gitea]\n' + ''.join(f'{role} = "ci"\n' for role in ROLES)
+#: A family file binding every role of a Gitea repo to the forge's CI, but relock, which binds an ops host (D139).
+FAMILY = (
+    '[roles.gitea]\n' + ''.join(f'{role} = "ci"\n' for role in ROLES if role != RELOCK) + 'relock = { host = "ops" }\n'
+)
 
 
 def _source(tmp_path: Path, *, family: bool = True) -> ConfigSource:
