@@ -23,6 +23,7 @@ from lab_commons.hpc.grants import ACCESS_RULE, AccessRefused, load_grants
 from dev_lab.dev import taskledger
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.hpcaccount import session as hpcsession
+from dev_lab.dev.hpcaccount.division import granted
 from dev_lab.ops.consent.actions import ACTIONS
 from dev_lab.ops.consent.credential import params_hash, public_text, sign
 
@@ -250,3 +251,15 @@ def test_a_passed_checkout_still_needs_a_valid_grant(tmp_path: Path, monkeypatch
     assert _held(tmp_path) == frozenset(), 'expired: the child cannot self-claim by naming a path'
     _task_credential(tmp_path, task)
     assert _held(tmp_path) == {hpcsession.INTEGRATOR}
+
+
+def test_an_unreached_account_refusal_names_both_doors(verifier: Path) -> None:
+    """HPC-ACCESS-BY-ROLE names the session-role door and the machine-declaration door, not the rule alone."""
+    with pytest.raises(AccessRefused) as refused:
+        granted(load_grants(_declared(['research'])), 'ver')
+    said = str(refused.value)
+    assert ACCESS_RULE in said
+    assert 'pr/<task>/*' in said
+    assert 'python -m dev_lab.dev.hpcaccount.session status' in said
+    assert 'hosts-config [dev] hpc' in said
+    assert verifier.exists()

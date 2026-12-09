@@ -29,11 +29,20 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from lab_commons import config
-from lab_commons.hpc.grants import AccessRefused, Machine, load_grants
+from lab_commons.hpc.grants import AccessRefused, Grant, Machine, load_grants
 
 from dev_lab.dev import devprofile
 
-__all__ = ['DEFAULT_ROLES', 'ROLE_KEYS', 'Division', 'account_role', 'division_of', 'reached_machine']
+__all__ = [
+    'DEFAULT_ROLES',
+    'ROLE_DOORS',
+    'ROLE_KEYS',
+    'Division',
+    'account_role',
+    'division_of',
+    'granted',
+    'reached_machine',
+]
 
 #: The role table when the workstation declares none: verification serves and is reported; research is refused
 #: a writer.
@@ -41,6 +50,12 @@ DEFAULT_ROLES: Final[Mapping[str, Mapping[str, Any]]] = {
     'verification': {'serves': True, 'read_only': False},
     'research': {'serves': False, 'read_only': True},
 }
+#: The two doors of an HPC-ACCESS-BY-ROLE refusal: a session role granted for the task, or the machine's declaration.
+ROLE_DOORS: Final = (
+    'Doors: (1) the session role -- run as an integrator session from a pr/<task>/* worktree of the task holding the '
+    'grant ([hpc] session_reach lets that role add the account), `python -m dev_lab.dev.hpcaccount.session status` '
+    "shows it; (2) the machine's declaration -- its role in hosts-config [dev] hpc"
+)
 #: The keys one ``[hpc.roles.<name>]`` may carry.
 ROLE_KEYS: Final = frozenset({'serves', 'read_only', 'reader', 'config_reader'})
 
@@ -131,17 +146,28 @@ def reached_machine(accounts: Sequence[str] = ()) -> Machine:
         raise AccessRefused(why)
     machine = load_grants()
     for user in accounts:
-        try:
-            machine.grant(user)
-        except AccessRefused as refused:
-            from dev_lab.dev.hpcaccount.session import looked_for  # noqa: PLC0415 -- the consent stack only on refusal
-
-            # Name which identity the session role was looked for as, and whether a parent passed its checkout.
-            why = f'{refused} -- {looked_for()}'
-            raise AccessRefused(why) from refused
+        granted(machine, user)
     if why := session_reach_refusal(machine, config.section('hpc'), accounts, own=config.section('devhost')):
         raise AccessRefused(why)
     return machine
+
+
+def granted(machine: Machine, user: str) -> Grant:
+    """*user*'s grant on *machine*; an unreached one is refused naming where the role was looked for and both doors.
+
+    Raises:
+        lab_commons.hpc.grants.AccessRefused: *user*'s role is one this machine and session do not reach.
+        LookupError: no grant declares *user*.
+
+    """
+    try:
+        return machine.grant(user)
+    except AccessRefused as refused:
+        from dev_lab.dev.hpcaccount.session import looked_for  # noqa: PLC0415 -- the consent stack only on refusal
+
+        # Name which identity the session role was looked for as, whether a parent passed its checkout, and the doors.
+        why = f'{refused} -- {looked_for()}. {ROLE_DOORS}'
+        raise AccessRefused(why) from refused
 
 
 def session_reach_refusal(
