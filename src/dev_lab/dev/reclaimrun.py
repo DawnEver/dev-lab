@@ -22,7 +22,7 @@ being too slow to run inline. So this module decides nothing; it RUNS that owner
   lease-deleted through the network door, a closed-unmerged PR's head and a rescue branch are kept, and every
   unmerged branch idle past a week is listed ``stale`` with its task and seat -- never deleted;
 * the same run is the repository's maintenance tick (:func:`dev_lab.dev.repomaint.tick`: over a threshold, once a
-  day per common dir).
+  day per common dir), and an origin run is the board's rollover tick (:func:`dev_lab.dev.boardroll.tick`).
 
 ``python -m dev_lab.dev.reclaimrun [--root R] [--batch N] [--background | --session-start]``; always exits 0.
 """
@@ -40,7 +40,7 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import repomaint
+from dev_lab.dev import boardroll, repomaint
 from dev_lab.dev.backgroundrun import detach_argv, held, main_checkout, repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset
 from dev_lab.dev.checkout import worktrees
@@ -94,6 +94,8 @@ def run(
             else:
                 if origin:
                     _origin(root, say, budget_s)
+                    for line in boardroll.tick(root):
+                        say(line)
                 for line in (*_envs(root), *repomaint.tick(root)):
                     say(line)
         return log

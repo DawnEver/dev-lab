@@ -420,6 +420,30 @@ def test_an_unknown_extra_refuses_before_sync(tmp_path) -> None:
         dep.main(['--bootstrap', str(tmp_path), '--extra', 'undeclared'], cwd=tmp_path)
 
 
+def _link(alias: Path, target: Path) -> None:
+    if os.name == 'nt':
+        cmd = shutil.which('cmd')
+        assert cmd is not None
+        subprocess.run([cmd, '/c', 'mklink', '/J', str(alias), str(target)], check=True, capture_output=True)
+    else:
+        alias.symlink_to(target, target_is_directory=True)
+
+
+def test_a_venv_linked_into_a_bound_storage_root_is_its_own_environment_on_every_bootstrap(tmp_path) -> None:
+    """v1 #705: a checkout whose ``.venv`` links into the machine's bound venvs root re-reads as its own, twice."""
+    lane = tmp_path / 'profile' / 'lane'
+    lane.mkdir(parents=True)
+    (lane / 'pyproject.toml').write_text('[project]\nname="lane"\nversion="0"\n', encoding='utf-8')
+    home = tmp_path / 'products' / 'lane' / venvpointer.HOME
+    venv.EnvBuilder().create(home / 'env1')
+    (home / venvpointer.CHECKOUT_MARK).write_text(str(lane), encoding='utf-8')
+    _link(lane / venvpointer.POINTER, home / 'env1')
+
+    for _ in range(2):
+        python, _extras, _anchors = _dep_project.read_project(lane, None)
+        assert Path(python).resolve().is_relative_to((home / 'env1').resolve())
+
+
 def test_bootstrap_refuses_an_own_venv_alias_to_another_environment(tmp_path) -> None:
     owner = tmp_path / 'owner'
     lane = tmp_path / 'lane'
@@ -438,8 +462,11 @@ def test_bootstrap_refuses_an_own_venv_alias_to_another_environment(tmp_path) ->
     def run(_argv, **_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(returncode=0, stdout='', stderr='')
 
-    with pytest.raises(ValueError, match='own environment'):
-        dep.main(['--bootstrap', str(lane)], cwd=tmp_path, run=run)
+    said: list[str] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(dep, 'emit', said.append)
+        assert dep.main(['--bootstrap', str(lane)], cwd=tmp_path, run=run) == 1
+    assert any(line.startswith('REFUSED:') and 'own environment' in line and 'door:' in line for line in said)
 
 
 def test_sync_defaults_to_no_extras_and_installs_the_lock_without_moving_a_git_requirement(tmp_path) -> None:
