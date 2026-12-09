@@ -691,7 +691,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.sectionrender` -- renders a family section base into a TOML file, other keys left alone.
 * :mod:`dev_lab.dev.configkeys` -- CONFIG-VALUES-CARRY-UNITS: a config key never spells its unit; its value carries it.
 * :mod:`dev_lab.dev.tablequantity` -- a table schema's quantity fields, parsed by one reader.
-* :mod:`dev_lab.dev.oraclegc` -- the run-store objects no lock on any family branch names (ruling D86).
+* :mod:`dev_lab.dev.oraclegc` -- the object-store objects no lock on any family branch names (ruling D86).
 * :mod:`dev_lab.dev.envreads` -- ENV-IS-READ-ONCE: the environment is read only in a repo's declared entry modules;
   the pending ledger of existing reads only shrinks; a test switch is refused in every mode.
 * :mod:`dev_lab.dev.harness` -- dev-lab's ENV-IS-READ-ONCE entry: the harness context as a typed record, and the
@@ -900,7 +900,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.durations` -- what every test COST, as a ledger the runner merges rather than
   overwrites. A kill is filed at the test's deadline (else the wall): a naive reading acquits what the wall
   caught. NOT RE-EXPORTED -- ``read`` and ``write`` say nothing once flattened.
-* :mod:`dev_lab.dev.baselines` -- baselines live in the run store; the repo keeps ``tests/baselines.lock``; a
+* :mod:`dev_lab.dev.baselines` -- baselines live in the object store; the repo keeps its declared locks; a
   rewrite quotes old and new numbers; tracked data under ``tests/`` is refused (``get|put|verify``).
 * :mod:`dev_lab.dev.cargostep` -- each cargo workspace's ``fmt --check``, ``clippy``/``doc -D warnings``, ``test``:
   each its own verify step and result, produced as ``tests/cargo`` by a hosted job -- never wrapped in a pytest test.

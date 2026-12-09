@@ -574,11 +574,31 @@ def test_a_slow_local_judgment_is_not_judged_never_the_verb_deadline(server, tmp
 
     monkeypatch.setattr(forgequeue, 'behind', stalled)
     timed_out = forgequeue.view(repo, built, fetch=lambda _root: None)
-    assert [row['blocked'] for row in timed_out['queue']] == [
-        f'not judged (timed out after {forgequeue.JUDGE_BUDGET_S:g} s)'
-    ]
+    (said,) = [row['blocked'] for row in timed_out['queue']]
+    assert said.startswith('not judged: a local git read timed out (git merge-base, 60 s)'), said
+    assert 'door: python -m dev_lab.dev.netverb -- fetch --prune origin' in said, 'the door is named'
+    assert '--judge-s' in said, 'the longer-budget flag is named'
     spent = forgequeue.view(repo, built, fetch=lambda _root: None, judge_s=0.0)
-    assert [row['blocked'] for row in spent['queue']] == ['not judged (timed out after 0 s)']
+    (said,) = [row['blocked'] for row in spent['queue']]
+    assert said.startswith('not judged: the local git budget ran out after 0 s ('), said
+    assert 'door: python -m dev_lab.dev.netverb -- fetch --prune origin' in said
+    assert 'timed out after' not in said, 'never a bare timeout'
+
+
+def test_the_queue_says_each_phase_as_it_starts_and_ends(server, tmp_path: Path, monkeypatch) -> None:
+    """v1 2026-12-05: ``forge queue`` printed nothing for 482 s, so a shorter wait saw a finished-looking blank.
+
+    Each phase -- fetch, forge reads, local git, judge, compute -- is said as it starts and as it ends, with counts.
+    """
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'home' / 'config.toml'))
+    repo, tips = _origin(tmp_path)
+    _forge_of(tips, [_card('box-g', 'windows', NOW)])
+    said: list[str] = []
+    forgequeue.view(repo, client(FORGE, Loopback(server)), fetch=lambda _root: None, say=said.append)
+    starts = [line.split(' ', 2)[1] for line in said if line.startswith('[queue] ') and line.endswith('...')]
+    assert starts == ['fetch', 'hosts', 'listing', 'judge', 'compute'], said
+    assert any(line.startswith('[queue] judge done: 1 row') for line in said), said
+    assert any(line.startswith('[queue] listing done: 2 candidate(s), 1 waiting, 1 in flight') for line in said), said
 
 
 def test_a_branch_whose_idle_time_is_unknown_renders_unknown() -> None:

@@ -68,10 +68,17 @@ GLASS = ('https://gitea.example/owner/alpha.git', 'https://github.com/owner/alph
 ALPHA, MIRROR = 'gitea.example/owner/alpha', 'github.com/owner/alpha'
 
 
+def family_of(urls: tuple[str, ...], *, retired: tuple[str, ...] = ()) -> dict[str, dict[str, object]]:
+    """A ``[family_repos]`` table naming each of *urls* (``repo<i>``), those in *retired* marked ``retired``."""
+    return {f'repo{i}': {'remote': url, 'branch': 'integrate/main', **({'retired': True} if url in retired else {})}
+            for i, url in enumerate(urls)}  # fmt: skip
+
+
 def config(tmp: Path, repos: list[str], *, extra: str = '', glass: tuple[str, ...] = GLASS) -> OpsConfig:
     """An ``[ops]`` config under *tmp* with promote, break-glass and the consent issuer, its secret and key made.
 
-    Break-glass serves *glass*: one token file per Gitea host they name (``<tmp>/token-<host>``), and on GitHub the
+    Break-glass credentials the forges of *glass* (the repos it serves come from ``[family_repos]``, :func:`family_of`):
+    one token file per Gitea host they name (``<tmp>/token-<host>``), and on GitHub the
     ops App (``<tmp>/app-github.com.pem``) -- GitHub refuses a standing token.
     """
     hosts = sorted({url.split('/')[2] for url in glass})
@@ -81,7 +88,6 @@ def config(tmp: Path, repos: list[str], *, extra: str = '', glass: tuple[str, ..
         for host in hosts
         if host == 'github.com'
     )
-    served = ', '.join(f'"{url}"' for url in glass)
     (tmp / 'totp').write_text(RFC_KEY + '\n', encoding='utf-8')
     published = public_text(keygen(tmp / 'consent.key', force=True).public_key())
     home = (tmp / 'home').as_posix()
@@ -98,7 +104,6 @@ credentials = "{(tmp / 'creds').as_posix()}"
 [ops.breakglass]
 account = "breakglass"
 keys = ["ssh-ed25519 AAAA agent"]
-repos = [{served}]
 state = "{(tmp / 'state').as_posix()}"
 log = "{(tmp / 'audit.log').as_posix()}"
 {extra}
