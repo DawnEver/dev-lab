@@ -179,6 +179,21 @@ def test_list_names_entries_oldest_first_and_discard_deletes_only_scratch_one_of
     assert (tmp_path / 'src/keep.py').exists()
 
 
+def test_discard_takes_a_bare_entry_name_and_its_refusal_names_the_accepted_forms(tmp_path, monkeypatch) -> None:
+    _repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _plant(tmp_path, 'scratch/a.py', age_days=1.0)
+    _plant(tmp_path, 'scratch/probe/run.log', age_days=1.0)
+    old = (tmp_path / 'scratch/probe/run.log').stat().st_mtime
+    os.utime(tmp_path / 'scratch/probe', (old, old))  # quiet, so no live session holds it
+    assert main(['discard', 'a.py', '--as', 'promoted']) == 0
+    assert main(['discard', 'probe', '--as', 'promoted']) == 0
+    assert not (tmp_path / 'scratch/a.py').exists()
+    assert not (tmp_path / 'scratch/probe').exists()
+    with pytest.raises(ValueError, match=r'name the entry bare, as scratch/<entry>, or by its absolute path'):
+        discard_scratch('gone.py', 'run-output', root=tmp_path)
+
+
 def test_a_checkout_with_no_layout_uses_the_family_scratch(tmp_path, monkeypatch, capsys) -> None:
     """2026-11-26 (v1 #1): with no layout.toml every verb refused; the family default ``scratch/`` serves it."""
     launch.run(['git', 'init', '-q', str(tmp_path)], check=True)
