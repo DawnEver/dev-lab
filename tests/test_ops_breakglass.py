@@ -31,11 +31,13 @@ from dev_lab.dev.breakglass import reason
 from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR
+from dev_lab.dev.forgelandverdict import Resolved, resolve, verdicts
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import RESUME_DOOR as PAUSE_RESUME_DOOR
 from dev_lab.dev.forgepause import Pause
 from dev_lab.dev.forgestatus import CommitStatus
+from dev_lab.dev.forgework import PullRequest
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.netverb import Report
 from dev_lab.dev.relocktrigger import Run
@@ -44,7 +46,15 @@ from dev_lab.dev.servelock import held
 from dev_lab.ops import breakglass as breakglass_module
 from dev_lab.ops import hostverbs
 from dev_lab.ops.breakglass import BreakglassRefused, Server, merge_message
-from dev_lab.ops.breakglassforge import ClientForge, NotAncestor, NotFastForward, fast_forward, merge_at
+from dev_lab.ops.breakglassforge import (
+    ClientForge,
+    MergeRules,
+    NotAncestor,
+    NotFastForward,
+    Posted,
+    fast_forward,
+    merge_at,
+)
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES, Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
@@ -104,6 +114,39 @@ class FakeForge:
     def paused(self) -> Pause | None:
         return self.pause
 
+    def open_pulls(self) -> list[Pull]:
+        """No open PR unless a subclass lists some: the LAND tick reads every served repo's."""
+        return []
+
+    def posts(self, number: int) -> list[Posted]:
+        """The comments on issue *number*, each posted now."""
+        return [Posted(body, NOW) for body in self.comments(number)]
+
+    def labeled_issues(self, label: str) -> list[int]:
+        """No issue carries a label unless a subclass says so."""
+        del label
+        return []
+
+    def open_issue(self, title: str, body: str, label: str) -> int:
+        """An issue opened: recorded as a comment on issue 0."""
+        self.calls.append(('open_issue', 0, f'{title} [{label}]: {body}'))
+        return 0
+
+    def merge_rules(self, branch: str) -> MergeRules:
+        """A branch whose protection asks nothing this forge cannot carry."""
+        del branch
+        return MergeRules(can_merge=True)
+
+    def review(self, number: int, boards: Sequence[int]) -> Resolved:
+        """The verdicts of PR *number*'s thread and *boards*, resolved as main's reader resolves them (by head)."""
+        threads = (number, *boards)
+        bodies = [body for thread in threads for body in self.comments(thread)]
+        found = [one for order, (thread, body) in enumerate((t, b) for t in threads for b in self.comments(t))
+                 for one in verdicts(body, thread=thread, order=order)]  # fmt: skip
+        pull = cast('PullRequest', SimpleNamespace(number=number, head_sha=self.head))
+        said = resolve(pull, found, open_heads={self.head: number}, states={})
+        return dataclasses.replace(said, bodies=tuple(bodies))
+
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:
             raise ForgeCallFailed(Report(f'GET /pulls/{number}', (), 1))
@@ -146,9 +189,9 @@ class FakeForge:
     def comments(self, number: int) -> list[str]:
         return [str(call[2]) for call in self.calls if call[0] == 'comment' and call[1] == number]
 
-    def merge(self, number: int, *, head: str, message: str) -> str:
+    def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
         del head
-        self.calls.append(('merge', number, message))
+        self.calls.append(('merge' if force else 'merge-unforced', number, message))
         if self.refuse_merge is not None:
             raise self.refuse_merge
         return ''

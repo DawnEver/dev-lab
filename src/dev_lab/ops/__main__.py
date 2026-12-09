@@ -67,7 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     upgrading.add_argument('--follow', action='store_true', help='the timer: install [ops.upgrade] follow if it moved')
     verbs.add_parser('probe')
     glass = verbs.add_parser('breakglass')
-    glass.add_argument('action', choices=('serve', 'tick'))
+    glass.add_argument('action', choices=('serve', 'tick', 'landing'))
     issuing = verbs.add_parser('consent')
     issuing.add_argument('action', choices=consentverbs.VERBS)
     issuing.add_argument('--force', action='store_true', help='enroll / keygen: replace an existing secret / key')

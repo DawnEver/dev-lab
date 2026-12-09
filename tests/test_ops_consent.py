@@ -187,12 +187,13 @@ def test_a_request_the_registry_refuses_spends_no_code(host: Host, request_: dic
     assert longest['expires'] - longest['issued'] == 24 * 3600
 
 
-def test_the_ledger_records_id_action_and_subject_only(host: Host) -> None:
+def test_the_ledger_records_id_action_subject_and_a_grants_expiry_only(host: Host) -> None:
+    """The grant's expiry is what the board's expiry alarm reads (D586 M2); never the signature."""
     credential = host.issue(WAVE)
     host.issuer.register(credential)
     text = host.issuer.ledger.read_text(encoding='utf-8')
     lines = [json.loads(line) for line in text.splitlines()]
-    assert [set(line) for line in lines] == [{'event', 'id', 'action', 'subject'},
+    assert [set(line) for line in lines] == [{'event', 'id', 'action', 'subject', 'expires'},
                                              {'event', 'id', 'action', 'subject', 'amount'}]  # fmt: skip
     assert credential['sig'] not in text
     assert RFC_KEY not in text

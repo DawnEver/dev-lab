@@ -21,6 +21,7 @@ that did not arrive refuses the verb rather than letting it run with its alerts 
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
@@ -51,6 +52,7 @@ from dev_lab.supervise.config import ENV_PREFIX, load_config
 
 __all__ = [
     'OPS_KEYS',
+    'Board',
     'Breakglass',
     'ConfigSource',
     'Forge',
@@ -152,6 +154,32 @@ WAVE_MERGES: Final = 1000
 
 
 @dataclass(frozen=True)
+class Board:
+    """``[ops.breakglass.board]`` (D586, D637): the coordination issue the tick reads and posts on.
+
+    ``repo`` is the clone URL of the board's repository and ``issue`` the board issue: the LAND tick reads it as a
+    verdict thread of that repo's PRs (:mod:`dev_lab.ops.landtick`), and posts its alarms there
+    (:mod:`dev_lab.ops.boardalarm`). ``review_seat`` is the seat whose ``**LAND, pending ...**`` lines owe an ack.
+    ``requires`` are the pass lines (regular expressions) a head needs beside its LAND, each on a line naming that
+    head's sha -- a consumer's compile-check line (D632); dev-lab declares none. The alarm windows are seconds here,
+    declared as ``expiry_lead_hours`` (24), ``ack_owed_minutes`` (60) and ``idle_minutes`` (120).
+    """
+
+    repo: str
+    issue: int
+    review_seat: str
+    requires: tuple[str, ...] = ()
+    expiry_lead: float = 24 * 3600.0
+    ack_owed: float = 3600.0
+    idle: float = 120 * 60.0
+
+
+_BOARD_KEYS: Final = frozenset(
+    {'repo', 'issue', 'review_seat', 'requires', 'expiry_lead_hours', 'ack_owed_minutes', 'idle_minutes'}
+)
+
+
+@dataclass(frozen=True)
 class Breakglass(Placement, HttpsDoor):
     """The emergency merge: the restricted account and its keys, a credential per forge, the waves.
 
@@ -187,11 +215,14 @@ class Breakglass(Placement, HttpsDoor):
     max_merges_max: int = WAVE_MERGES
     tick: str = 'hourly'
     family: Mapping[str, Any] = field(default_factory=dict)
+    #: ``[ops.breakglass.board]`` (:class:`Board`, :meth:`board_of`); empty: no board, no pass lines, no alarms.
+    board: Mapping[str, Any] = field(default_factory=dict[str, Any])
 
     def __post_init__(self) -> None:
         """Refuse a declaration that lies (see the class docstring)."""
         HttpsDoor.__post_init__(self)
         credentials_shaped(self.tokens, self.apps, '[ops.breakglass]')
+        self.board_of()
         if self.family and not self.family.get('source'):
             msg = '[ops.breakglass.family] names no source (the family file on this host)'
             raise ValueError(msg)
@@ -201,6 +232,31 @@ class Breakglass(Placement, HttpsDoor):
         if self.max_merges_max < 0:
             msg = f'[ops.breakglass] max_merges_max ({self.max_merges_max}) must not be negative'
             raise ValueError(msg)
+
+    def board_of(self) -> Board | None:
+        """The declared board, ``None`` when none; a missing key, an unknown one or a bad pattern is refused."""
+        if not self.board:
+            return None
+        table = self.board
+        if unknown := sorted(set(table) - _BOARD_KEYS):
+            msg = f'[ops.breakglass.board] names unknown keys {unknown}; known: {sorted(_BOARD_KEYS)}'
+            raise ValueError(msg)
+        if missing := [key for key in ('repo', 'issue', 'review_seat') if not table.get(key)]:
+            msg = f'[ops.breakglass.board] names no {", ".join(missing)}: declare the board repo, issue and review_seat'
+            raise ValueError(msg)
+        requires = tuple(str(one) for one in table.get('requires', ()))
+        for pattern in requires:
+            try:
+                re.compile(pattern)
+            except re.error as bad:
+                msg = f'[ops.breakglass.board] requires `{pattern}` is no regular expression: {bad}'
+                raise ValueError(msg) from bad
+        return Board(
+            str(table['repo']), int(table['issue']), str(table['review_seat']), requires,
+            expiry_lead=float(table.get('expiry_lead_hours', 24)) * 3600.0,
+            ack_owed=float(table.get('ack_owed_minutes', 60)) * 60.0,
+            idle=float(table.get('idle_minutes', 120)) * 60.0,
+        )  # fmt: skip
 
     def token_file(self, url: str) -> str:
         """The file holding the break-glass token of *url*'s forge (a forge with no App: Gitea)."""

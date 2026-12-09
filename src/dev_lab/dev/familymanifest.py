@@ -17,10 +17,12 @@ from lab_commons import config as machineconfig
 
 from dev_lab.dev.checkout import git_out
 
-__all__ = ['FAMILY_TABLE', 'declaration', 'family_rows', 'live_config', 'manifest_text', 'remote_key']
+__all__ = ['FAMILY_TABLE', 'TOOLCHAIN', 'declaration', 'family_rows', 'live_config', 'manifest_text', 'remote_key']
 
 #: The shared layer's table: name -> ``{remote, branch}``.
 FAMILY_TABLE: Final = 'family_repos'
+#: The toolchain's own distribution, and the name of its ``[family_repos]`` row.
+TOOLCHAIN: Final = 'dev-lab'
 
 
 def remote_key(url: str) -> str:

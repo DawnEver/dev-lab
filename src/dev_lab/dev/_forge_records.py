@@ -45,6 +45,8 @@ class Comment:
     url: str
     #: The login the FORGE records as its writer -- never a claim the body makes about itself.
     author: str = ''
+    #: When the forge says it was posted (ISO 8601), empty unknown.
+    created: str = ''
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,8 @@ class PullRequest:
     fork: bool = False
     #: The commit its merge made on the base (``merge_commit_sha``); empty while it is not merged.
     merge_sha: str = ''
+    #: When the forge says it was OPENED (``created_at``, ISO 8601); empty when the answer names none.
+    created: str = ''
 
 
 #: Gitea's default title prefixes marking a PR work in progress (its ``WORK_IN_PROGRESS_PREFIXES``).
@@ -138,6 +142,7 @@ def pull_of(raw: Mapping[str, Any]) -> PullRequest:
         bool(raw.get('merged') or raw.get('merged_at')),
         fork=_forked(raw),
         merge_sha=(raw.get('merge_commit_sha') or '') if raw.get('merged') or raw.get('merged_at') else '',
+        created=raw.get('created_at') or '',
     )
 
 
@@ -151,4 +156,5 @@ def _forked(raw: Mapping[str, Any]) -> bool:
 
 def comment_of(raw: Mapping[str, Any]) -> Comment:
     """A forge's comment JSON as a :class:`Comment`."""
-    return Comment(raw['id'], raw.get('body') or '', raw['html_url'], (raw.get('user') or {}).get('login', ''))
+    return Comment(raw['id'], raw.get('body') or '', raw['html_url'], (raw.get('user') or {}).get('login', ''),
+                   raw.get('created_at') or '')  # fmt: skip

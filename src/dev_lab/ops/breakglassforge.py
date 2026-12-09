@@ -10,24 +10,31 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Any, Final, Protocol, cast
 
 import lab_commons.launch as _door
 from lab_commons.temp import TEMP_PREFIX
 
+from dev_lab.dev._protect_steps import absent
 from dev_lab.dev.branchsetmigrate import merge_branchset
 from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgeapp import installation
 from dev_lab.dev.forgecred import authorization
+from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgelabels import add_label, ensure_labels
+from dev_lab.dev.forgelandverdict import Resolved, sources
 from dev_lab.dev.forgemergecall import merge
 from dev_lab.dev.forgepause import Pause, paused
 from dev_lab.dev.forgepulls import comment_list, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
-from dev_lab.dev.forgework import Client, Transport, forge_transport
+from dev_lab.dev.forgework import GITHUB, Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import Policy
@@ -40,8 +47,10 @@ from dev_lab.ops.wavesweep import Pull
 __all__ = [
     'ClientForge',
     'Forge',
+    'MergeRules',
     'NotAncestor',
     'NotFastForward',
+    'Posted',
     'clean_folds_at',
     'contains',
     'credential',
@@ -194,6 +203,45 @@ def clean_folds_at(
         )  # fmt: skip
 
 
+def _map(value: object) -> Mapping[str, Any]:
+    """*value* as a JSON object; anything else as an empty one."""
+    return cast('Mapping[str, Any]', value) if isinstance(value, Mapping) else {}
+
+
+def _list(value: object) -> list[object]:
+    """*value* as a JSON array; anything else (Gitea's ``null``) as an empty one."""
+    return list(cast('list[object]', value)) if isinstance(value, list) else []
+
+
+def _rows(value: object) -> list[Mapping[str, Any]]:
+    """*value* as a JSON array of objects."""
+    return [_map(one) for one in _list(value)]
+
+
+def _epoch(created: str) -> float:
+    try:
+        return datetime.fromisoformat(created).timestamp()
+    except ValueError:
+        return 0.0
+
+
+@dataclass(frozen=True)
+class Posted:
+    """One comment of an issue as the board alarms take it: its body and when it was posted (epoch seconds)."""
+
+    body: str
+    at: float
+
+
+@dataclass(frozen=True)
+class MergeRules:
+    """What a forge's rules ask of a normal merge into one branch: may this identity merge, which contexts it needs."""
+
+    #: The identity's push (merge) permission; ``None`` when the forge did not say.
+    can_merge: bool | None
+    required: tuple[str, ...] = ()
+
+
 class Forge(Protocol):
     """The forge calls the role makes, on one repository, as the break-glass identity."""
 
@@ -228,8 +276,31 @@ class Forge(Protocol):
         """The body of every comment on PR *number*, oldest first."""
         ...
 
-    def merge(self, number: int, *, head: str, message: str) -> str:
-        """Merge PR *number* at *head* with a merge commit saying *message*; the head-delete line, else ``''``."""
+    def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
+        """Merge PR *number* at *head* with a merge commit saying *message*; the head-delete line, else ``''``.
+
+        *force* overrides the branch's unmet required checks (a wave); the LAND tick asks without it.
+        """
+        ...
+
+    def review(self, number: int, boards: Sequence[int]) -> Resolved:
+        """PR *number*'s verdicts read as ``forge land`` reads them (:func:`dev_lab.dev.forgelandverdict.sources`)."""
+        ...
+
+    def posts(self, number: int) -> Sequence[Posted]:
+        """Every comment on issue *number* with when it was posted, oldest first (the board, D586)."""
+        ...
+
+    def labeled_issues(self, label: str) -> Sequence[int]:
+        """The number of every open issue labeled *label*."""
+        ...
+
+    def open_issue(self, title: str, body: str, label: str) -> int:
+        """Open an issue *title* saying *body*, labeled *label* (the label made when absent); its number."""
+        ...
+
+    def merge_rules(self, branch: str) -> MergeRules:
+        """Whether this identity may merge, and every status context the forge requires on *branch*."""
         ...
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
@@ -289,7 +360,8 @@ class ClientForge:
 
     def open_pulls(self) -> Sequence[Pull]:
         """Every open PR (:func:`dev_lab.dev.forgepulls.pr_list`)."""
-        return [Pull(one.number, one.base, one.head_sha, one.draft) for one in pr_list(self._client)]
+        return [Pull(one.number, one.base, one.head_sha, one.draft, one.head, one.labels, one.created)
+                for one in pr_list(self._client)]  # fmt: skip
 
     def paused(self) -> Pause | None:
         """The repository's standing landing pause (:func:`dev_lab.dev.forgepause.paused`), else ``None``."""
@@ -306,6 +378,53 @@ class ClientForge:
     def comments(self, number: int) -> Sequence[str]:
         """The body of every comment on PR *number* (:func:`dev_lab.dev.forgepulls.comment_list`)."""
         return [one.body for one in comment_list(self._client, number)]
+
+    def review(self, number: int, boards: Sequence[int]) -> Resolved:
+        """PR *number*'s verdicts: its thread, its head branch's closed PRs and *boards*, resolved by head sha."""
+        return sources(self._client, self._client.pr_view(number), boards=boards)
+
+    def posts(self, number: int) -> Sequence[Posted]:
+        """Every comment on issue *number* and its posting time; one with no time reads as posted at epoch 0."""
+        return [Posted(one.body, _epoch(one.created)) for one in comment_list(self._client, number)]
+
+    def labeled_issues(self, label: str) -> Sequence[int]:
+        """Every open issue labeled *label* (the listing :func:`dev_lab.dev.forgepause.paused` reads too)."""
+        return [one.number for one in self._client.issue_list(state='open', labels=(label,))]
+
+    def open_issue(self, title: str, body: str, label: str) -> int:
+        """Open and label an issue as :func:`dev_lab.dev.forgepause.pause` does; its number."""
+        issue = self._client.issue_create(title, body)
+        ensure_labels(self._client, [label])
+        add_label(self._client, issue.number, label)
+        return issue.number
+
+    def merge_rules(self, branch: str) -> MergeRules:
+        """Read the merge permission and *branch*'s required contexts, as the forge answers them now.
+
+        GitHub: the repository's ``permissions.push`` and every ``required_status_checks`` rule that applies to the
+        branch (``rules/branches/<b>``: rulesets, inherited ones too) plus classic protection's contexts. Gitea: the
+        same permission and the matching ``branch_protections`` rule's ``status_check_contexts`` when it enables them.
+        """
+        client, quoted = self._client, urllib.parse.quote(branch, safe='')
+        push = _map(_map(client.call('GET', client.repo)).get('permissions')).get('push')
+        required: list[str] = []
+        if client.backend is GITHUB:
+            for rule in _rows(client.call('GET', f'{client.repo}/rules/branches/{quoted}')):
+                if rule.get('type') == 'required_status_checks':
+                    checks = _rows(_map(rule.get('parameters')).get('required_status_checks'))
+                    required += [str(one.get('context', '')) for one in checks]
+            try:
+                classic = _map(client.call('GET', f'{client.repo}/branches/{quoted}/protection'))
+            except ForgeCallFailed as failed:
+                if not absent(failed):
+                    raise
+                classic = _map(None)
+            required += [str(one) for one in _list(_map(classic.get('required_status_checks')).get('contexts'))]
+        else:
+            for rule in _rows(client.call('GET', f'{client.repo}/branch_protections')):
+                if (rule.get('rule_name') or rule.get('branch_name')) == branch and rule.get('enable_status_check'):
+                    required += [str(one) for one in _list(rule.get('status_check_contexts'))]
+        return MergeRules(None if push is None else bool(push), tuple(dict.fromkeys(required)))
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha* as the break-glass identity (:func:`fast_forward`); returns the trunk before."""
@@ -350,7 +469,7 @@ class ClientForge:
             ephemeral=declared.is_ephemeral,
         )  # fmt: skip
 
-    def merge(self, number: int, *, head: str, message: str) -> str:
+    def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
         """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend); the delete line.
 
         Its head branch is deleted exactly when the integration path would delete it (D18): when the branch set
@@ -358,9 +477,10 @@ class ClientForge:
         the head's when the base declares a retired key, #1115) puts the
         head name in an ephemeral namespace. A long-lived branch (the trunk, a declared session) is never deleted,
         and an ephemeral one only losslessly (:func:`~dev_lab.dev.forgemergecall.delete_merged_head`).
-        The forge refuses a *head* that moved, so a moved head is neither merged nor deleted. The merge is FORCED:
-        a wave waives the tests, so the branch's unmet required checks are overridden, which Gitea does only when
-        asked (:func:`~dev_lab.dev.forgemergecall.merge`).
+        The forge refuses a *head* that moved, so a moved head is neither merged nor deleted. A wave's merge is
+        FORCED: it waives the tests, so the branch's unmet required checks are overridden, which Gitea does only when
+        asked (:func:`~dev_lab.dev.forgemergecall.merge`). The LAND tick passes ``force=False``: the protection
+        judges its merge as it judges any other.
         """
         found = self._client.pr_view(number)
         declared = merge_branchset(
@@ -368,7 +488,7 @@ class ClientForge:
             lambda: manifest_at(self._client, head), f'pyproject.toml at {head}',
         )  # fmt: skip
         ephemeral = declared.is_ephemeral(found.head)
-        return merge(self._client, number, head=head, message=message, delete_branch=ephemeral, force=True)
+        return merge(self._client, number, head=head, message=message, delete_branch=ephemeral, force=force)
 
 
 def _installation_token(url: str, app_id: int, key_file: Path) -> str:
