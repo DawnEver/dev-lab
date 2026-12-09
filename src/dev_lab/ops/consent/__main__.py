@@ -19,6 +19,9 @@ it; the next ssh call to an account it names presents it (``-o CertificateFile=`
 ``grant`` grants one credential; ``grant --via telegram`` asks no code -- the user taps Approve on the message the
 issuer posts to the declared chat, and the grant waits for it, bounded (:mod:`dev_lab.ops.consent.tap`, PROPOSED).
 
+``relay`` prints the session bridge's relay directory: a grant waiting at READY is announced there and a six-digit
+reply from the machine's declared Telegram user lands there as its code (:mod:`dev_lab.ops.consent.relay`).
+
 ``plan`` prints what a plan's ONE code would open and consent to, and the digest to
 name, and OFFERS it for a code only when :func:`dev_lab.ops.consent.door.offer` passes (a green ``planrun
 preflight`` of this plan, an issuer this client agrees with); else it exits 2 naming the blocker, and no code is
@@ -61,6 +64,7 @@ from dev_lab.ops.consent.door import (
     plan_preflights,
 )
 from dev_lab.ops.consent.plan import parsed, show
+from dev_lab.ops.consent.relay import relay_dir
 from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
 
 __all__ = ['main']
@@ -84,6 +88,7 @@ def main(
         'request', type=Path, help='the request JSON an agent prepared'
     )
     verbs.add_parser('receipts', help='the fresh preflight receipts: exit 0 when one exists, 1 when none')
+    verbs.add_parser('relay', help="print the session bridge's relay directory (a waiting grant, a declared code)")
     verbs.add_parser('plan', help='show a plan and the digest its one code consents to').add_argument('plan', type=Path)
     fetching = verbs.add_parser('recover', help="fetch again a plan's granted, never-used credentials; no code")
     fetching.add_argument('plan', type=Path)
@@ -117,7 +122,9 @@ def main(
             said = '\n'.join(f'[consent] recovered: {path}' for path in written)
             emit(said or '[consent] nothing unspent to recover')
             return 0
-        if args.verb == 'certify':
+        if args.verb == 'relay':
+            said = str(relay_dir())
+        elif args.verb == 'certify':
             kept = certify(args.credential, args.principal, public_key_file=args.public_key, table=table, send=send)
             said = f'[consent] certified: {kept}'
         elif args.via:
@@ -140,7 +147,9 @@ def _awaited(args: argparse.Namespace) -> Callable[[], str] | None:
     if args.code_from is None and interactive_stdin():
         return None
     path = args.code_from or code_file('consent')
-    return lambda: await_code(path, who='consent grant')
+    request = json.loads(args.request.read_text(encoding='utf-8'))
+    about = f'{request.get("action", "?")} {str(request.get("subject", ""))[:60]}'.strip()
+    return lambda: await_code(path, who='consent grant', relay=relay_dir(), about=about)
 
 
 def _tapped(args: argparse.Namespace, table: Mapping[str, Any] | None, send: Send) -> Path:
