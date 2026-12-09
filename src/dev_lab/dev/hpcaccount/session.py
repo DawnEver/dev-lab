@@ -24,7 +24,7 @@ branch's task -- so an expired credential, another session's or task's, or a bra
 Granting it (the code is the USER's, CONSENT-CODE-FROM-THE-USER)::
 
     python -m dev_lab.dev.hpcaccount.session request [--task SLUG] [--hours H] > <request.json>
-    python -m dev_lab.ops.consent grant <request.json> --code <the user's code>
+    python -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code)
     python -m dev_lab.dev.hpcaccount.session status      # which identity gives this session the role
 """
 
@@ -41,6 +41,7 @@ from typing import Any, Final
 from lab_commons.log import emit
 
 from dev_lab.dev.consentguard import state_dir
+from dev_lab.dev.harness import ROLE_CHECKOUT_ENV, context
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.taskledger import ledger, task_in, task_of
 from dev_lab.ops.consent.actions import ACTIONS
@@ -48,7 +49,8 @@ from dev_lab.ops.consent.client import public_key
 from dev_lab.ops.consent.credential import ConsentRefused, verify
 
 __all__ = [
-    'ACTION', 'INTEGRATOR', 'TASK_ACTION', 'held', 'holder', 'main', 'request', 'roles',
+    'ACTION', 'CHECKOUT_ENV', 'INTEGRATOR', 'TASK_ACTION', 'held', 'holder', 'looked_for', 'main', 'proving_checkout',
+    'request', 'roles',
 ]  # fmt: skip
 
 #: The role this module proves.
@@ -59,12 +61,36 @@ ACTION: Final = 'session.integrator'
 TASK_ACTION: Final = 'task.integrator'
 
 
-def _cwd_task() -> str | None:
-    """The open task the cwd's branch works on, or ``None``: a branch naming no open task grants nothing."""
+#: The handshake a parent passes its proving checkout by (:data:`dev_lab.dev.harness.ROLE_CHECKOUT_ENV`).
+CHECKOUT_ENV: Final = ROLE_CHECKOUT_ENV
+
+
+def proving_checkout() -> tuple[Path, bool]:
+    """The checkout whose branch names this session's task, and whether a parent passed it (:data:`CHECKOUT_ENV`)."""
+    passed = context().role_checkout
+    return (Path(passed), True) if passed else (Path.cwd(), False)
+
+
+def _task() -> str | None:
+    """The open task the proving checkout's branch names, or ``None``: a branch naming no open task grants nothing."""
     try:
-        return task_of(Path.cwd())
-    except ValueError, LookupError:
+        return task_of(proving_checkout()[0])
+    except ValueError, LookupError, OSError:
         return None
+
+
+def looked_for(session: str | None = None) -> str:
+    """Which identities :func:`holder` looks for and where the task came from -- for a refusal that names its cause."""
+    session = session_of() if session is None else session
+    checkout, passed = proving_checkout()
+    task = _task()
+    how = f"the parent's checkout {checkout} ({CHECKOUT_ENV})" if passed else (
+        f"this checkout {checkout} -- no parent's checkout was passed ({CHECKOUT_ENV} unset)"
+    )  # fmt: skip
+    named = task or '(none: its branch names no open task)'
+    return (
+        f'the integrator role was looked for as session {session or "(none)"} or task {named}, the task read from {how}'
+    )
 
 
 def holder(
@@ -87,7 +113,7 @@ def holder(
         return None
     when = time.time() if now is None else now
     wanted = {(ACTION, session): f'session {session}'}
-    task = _cwd_task()
+    task = _task()
     if task:
         wanted[(TASK_ACTION, task)] = f'task {task}'
     for path in sorted(state_dir(home).glob('*.json')):
@@ -140,10 +166,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     session = session_of()
     if args.verb == 'status':
-        task = _cwd_task()
+        task = _task()
         found = holder(session=session)
         role = f'integrator, by {found}' if found else 'no session role'
-        emit(f'session {session or "(none)"} (task {task or "none bound"}) holds {role}')
+        emit(f'session {session or "(none)"} (task {task or "none bound"}) holds {role}; {looked_for(session)}')
         return 0
     try:
         task = task_in(ledger(), args.task) if args.task else None

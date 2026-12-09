@@ -105,6 +105,8 @@ _LINE: Final = re.compile(
     r'^(?P<path>[^\s:][^:\n]*?):[ \t]+(?P<cls>\S+)(?:[ \t]+--[ \t]*(?P<why>\S.*?))?[ \t]*$', re.MULTILINE
 )
 _GIT: Final = shutil.which('git') or 'git'
+#: Every class with the principles it grounds in, as each refusal line names them.
+_CLASSES_SAID: Final = ', '.join(f'{cls} ({"/".join(GROUNDS[cls])})' for cls in sorted(CLASSES))
 #: The refusal's last header; every line after it is a declaration to paste, ``<class>`` and ``<why>`` to fill.
 PASTE_HEADER: Final = 'merge-resolution: Paste into the message, filling <class> and <why>:'
 _GIT_TIMEOUT_S: Final = 120
@@ -148,7 +150,7 @@ def undeclared(conflicts: Sequence[str], message: str) -> tuple[str, ...]:
     wanted = set(conflicts)
     lines = [m for m in _LINE.finditer(message) if m['path'] in wanted or m['cls'] in CLASSES]
     counts = Counter(m['path'] for m in lines)
-    classes = ', '.join(f'{cls} ({"/".join(GROUNDS[cls])})' for cls in sorted(CLASSES))
+    classes = _CLASSES_SAID
     problems = [
         f'{path}: not declared -- add `{path}: <class> -- <why>` (class one of {classes})'
         for path in sorted(wanted - set(counts))
@@ -279,7 +281,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     lines = [
         'merge-resolution: commit REFUSED -- a conflicted file is not declared with how it was resolved.',
         *(f'merge-resolution:   {line}' for line in problems),
-        'merge-resolution: Remedy: one line per conflicted file, `<path>: <class> -- <why>`, then commit again.',
+        # the Remedy line is the one a summarizer keeps (netverb quotes Remedy/Door lines), so it carries the classes
+        (
+            f'merge-resolution: Remedy: one line per conflicted file, `<path>: <class> -- <why>` with <class> one of '
+            f'{_CLASSES_SAID}, then commit again.'
+        ),
     ]
     if lines_to_paste := paste(conflicts, message):
         lines += [PASTE_HEADER, *lines_to_paste]

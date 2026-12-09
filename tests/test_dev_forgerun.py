@@ -189,7 +189,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 #: The integration branch the ``home`` fixture declares, and a PR head: NEWEST-HEAD-ONLY differs between them (D111).
 INTEGRATION_REF = 'integrate/main'
-PR_REF = 'pr/lane'
+PR_REF = 'pr/lane/integration'  # D558: a task's integration branch, the one landing PR head
 
 
 def _start(
@@ -1315,7 +1315,7 @@ def test_untagged_counts_only_jobs_that_are_not_the_forges_own(tmp_path: Path, m
     )
     snapshot = dataclasses.replace(_snapshot_untagged(), usage=parse_usage(squeue))
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: snapshot)
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a')])
+    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     assert cluster.standing().facts['untagged'] == 2
 
@@ -1328,7 +1328,7 @@ def test_the_standing_carries_the_most_any_grant_gives(tmp_path: Path, monkeypat
     """
     capped = _snapshot_untagged()
     capped = dataclasses.replace(capped, quota=dataclasses.replace(capped.quota, mem_mb=240 * 1024))
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a')])
+    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: capped)
     assert cluster.standing().ceiling_gb == 240.0
@@ -1345,7 +1345,7 @@ def test_a_cargo_part_is_admitted_once_the_prep_job_stamped_cargo_proven(
     probes none. PLANTED CONTROL: before the stamp, the same part waits ``lacking cargo``.
     """
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot_untagged())
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a')])
+    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     part = Job('repo', 'a' * 40, 'tests/cargo', frozenset({'cargo'}))
     assert admit(part, {}, cluster.standing().supply).why == 'lacking cargo'
@@ -1364,7 +1364,7 @@ def test_a_proven_need_is_counted_as_well_as_listed(tmp_path: Path, monkeypatch:
     PLANTED CONTROL: before the stamp, the same demand waits ``lacking cargo``.
     """
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot_untagged())
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a')])
+    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     needs = frozenset({'cargo'})
     part, demand = Job('repo', 'a' * 40, 'tests/cargo', needs), learned.CLUSTER_PRIOR.demand(needs)
@@ -2182,3 +2182,29 @@ def test_the_submit_reports_the_prep_job_and_round_zero_is_planned_by_a_gather_w
     planned = _prep_cluster(tmp_path, monkeypatch, {'rounds': [{'job_ids': ['10']}], 'prep_job': {'job_id': 9}})
     assert planned.gather(run) is None
     assert (len(gathered), settled) == (1, ['settle'])
+
+
+def test_a_held_run_of_a_per_feature_ref_is_cancelled_and_released_as_no_landing_candidate(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D558 and the user, 2026-12-07: the hosts spent their claims on per-feature heads while task tips starved.
+
+    A held run whose ref lands nothing has every job cancelled, started ones too, and its claim released naming
+    why. PLANTED CONTROL: the same run of a task's integration branch is kept.
+    """
+    for ref, kept in (('pr/v1/old-feature', False), (PR_REF, True)):
+        store, alarms, slurm = _Store(), [], _Slurm(home / ref.replace('/', '-'))
+        _submitted_run(home, store, slurm, ref=ref)
+        monkeypatch.setattr(forgerun, 'tip_of', lambda _root, _ref: SHA)
+        monkeypatch.setattr(forgesupersede, 'tip_of', lambda _root, _ref: SHA)
+        slurm.started = ['4242']
+        after = _tick(store, slurm, alarms=alarms)
+        if kept:
+            assert after is not None
+            assert slurm.cancelled == []
+            continue
+        assert after is None
+        assert slurm.cancelled == ['4242']
+        post = store.posts[-1]
+        assert post['status'] == 'error'
+        assert 'released: pr/v1/old-feature is not a landing candidate (D558)' in post['description']

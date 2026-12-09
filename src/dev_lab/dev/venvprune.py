@@ -47,7 +47,8 @@ from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvcurrent import BUILD_LOCK, BUILDING, RECLAIMING, building, reclaimed
 from dev_lab.dev.venvcurrent import reclaim as reclaim_plain
-from dev_lab.dev.venvpointer import HOME, POINTER, is_link, named
+from dev_lab.dev.venvpointer import POINTER, is_link, named
+from dev_lab.dev.venvpointer import home as venv_home
 from dev_lab.dev.venvshare import borrowers
 
 __all__ = ['Row', 'builds', 'checkouts', 'family_dir', 'main', 'make_room', 'plan', 'prune_builds', 'sweep']
@@ -80,7 +81,7 @@ def checkouts(roots: Iterable[Path]) -> Iterator[Path]:
 
 
 def _is_checkout(path: Path) -> bool:
-    return is_link(path / POINTER) or (path / HOME).is_dir()
+    return is_link(path / POINTER) or venv_home(path).is_dir()
 
 
 def _stamp(env: Path) -> str:
@@ -91,7 +92,7 @@ def _stamp(env: Path) -> str:
 def plan(root: Path, *, census: Census = processes) -> tuple[Row, ...]:
     """Each environment of *root* with its bytes and keep reason; ``()`` for a checkout with no pointer."""
     root = Path(root)
-    live, home = named(root), root / HOME
+    live, home = named(root), venv_home(root)
     if live is None or not home.is_dir():
         return ()
     marked = {m.name.removesuffix(BUILDING) for m in home.glob(f'*{BUILDING}')}
@@ -125,7 +126,7 @@ def builds(root: Path, *, census: Census = processes) -> tuple[Row, ...]:
     abandoned, ``keep == ''`` -- unless a live process executes from it, then kept as held. Read for any checkout
     with a :data:`HOME`, pointer or not.
     """
-    home = Path(root) / HOME
+    home = venv_home(Path(root))
     if not home.is_dir():
         return ()
     table = tuple(census())
@@ -168,7 +169,7 @@ def _abandon(env: Path, *, apply: bool) -> str:
 
 def _stale_lock(root: Path) -> str:
     """Remove :data:`BUILD_LOCK` when no process holds it and no build marker is left; the line saying so, or ``''``."""
-    home = Path(root) / HOME
+    home = venv_home(Path(root))
     lock = home / BUILD_LOCK
     if not lock.is_file() or any(home.glob(f'*{BUILDING}')):
         return ''

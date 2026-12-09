@@ -128,7 +128,7 @@ declares (`dev_lab.ops.config.load`).
 
 | host role | tables it declares | what it runs |
 |---|---|---|
-| forge host | `[ops]`, `[ops.promote]`, `[ops.breakglass]` (+ `.tokens`, `.apps`), `[ops.consent]`, `[ops.backup]` (export), `[ops.forge]` (+ `.accounts.*`), `[ops.caddy]`, `[ops.gitea]` (+ `.app_ini.<section>`), `[ops.status]`, `[ops.access]`, `[ops.supervise]`, `[ops.upgrade]`, `[ops.config]` | the Gitea, promotion, the break-glass server and its `tick`, the consent issuer, backup export, the reverse proxy allowlist, the declared Gitea app.ini keys, supervision |
+| forge host | `[ops]`, `[ops.promote]`, `[ops.relock]`, `[ops.breakglass]` (+ `.tokens`, `.apps`), `[ops.consent]`, `[ops.backup]` (export), `[ops.forge]` (+ `.accounts.*`), `[ops.caddy]`, `[ops.gitea]` (+ `.app_ini.<section>`), `[ops.status]`, `[ops.access]`, `[ops.supervise]`, `[ops.upgrade]`, `[ops.config]` | the Gitea, promotion, the Gitea repos' relock, the break-glass server and its `tick`, the consent issuer, backup export, the reverse proxy allowlist, the declared Gitea app.ini keys, supervision |
 | backup host | `[ops.backup]` (pull, `.offsite`), `[ops.supervise]`, `[ops.access]`, `[ops.upgrade]`, `[ops.config]` | backup pull and offsite copy, mirrors, a health probe of the forge host |
 | judge host | `[ops.judge]` (+ `.tokens`, `.apps`), `[ops.access]`, `[ops.upgrade]`, `[ops.config]` | `forge review judge` per declared repo on its schedule |
 | workstation | the machine file's `[capabilities.*]`, `[workstation]` | never serves (user ruling 2026-11-16): `workstation deploy` declares it and keeps its checkouts current -- [adding a workstation](adding-a-workstation.md) |
@@ -146,7 +146,11 @@ declares (`dev_lab.ops.config.load`).
   that branch with no code per upgrade: a root timer (`schedule`, an `OnCalendar`, default every 15 min) runs
   `ops upgrade --follow`, which installs a moved tip by the same path, refuses one that is not a first-parent
   fast-forward from the installed sha, and audits every attempt (`dev_lab.ops.upgradefollow`). Absent: consented
-  upgrades only.
+  upgrades only. The timer already follows the branch; to run a tick now, the ops account starts its unit -- its
+  sudo allows only `/usr/bin/systemctl restart|reload|status`: `sudo -n /usr/bin/systemctl restart --no-block
+  dev-lab-ops-upgrade-follow.service` (the relock alike: `... dev-lab-ops-relock.service`), never `sudo -n <python>
+  -m dev_lab.ops ...` (a password is asked) nor plain `systemctl restart` (polkit asks: "Interactive authentication
+  required"). `sshhold run` names these forms when it meets either refusal (`dev_lab.ops.installunits.SUDO_DOOR`).
 
 ### 4.1 A host's status card: read without ssh
 

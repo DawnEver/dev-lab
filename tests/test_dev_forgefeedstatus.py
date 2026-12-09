@@ -82,6 +82,15 @@ def test_no_declared_tool_env_refuses_naming_the_door_and_starts_nothing(
     _main, lane = _empty_root_with_lane(tmp_path)
     with pytest.raises(NoStableInterpreter, match=r'\[repos\] dev-lab'):
         stable_python({})  # PLANTED CONTROL: nothing declared
+    with pytest.raises(
+        NoStableInterpreter, match=r'cd <that checkout> && <a python with dev_lab> -m dev_lab\.dev\.dep'
+    ):
+        stable_python({})
+    (tmp_path / 'bare').mkdir()
+    missing = _tool_checkout(tmp_path / 'bare', venv=False)
+    with pytest.raises(NoStableInterpreter) as bare:
+        stable_python({'dev-lab': str(missing)})
+    assert f'cd {missing} && <a python with dev_lab> -m dev_lab.dev.dep --bootstrap {missing}' in str(bare.value)
     tool = _tool_checkout(tmp_path, venv=False)
     started: list[object] = []
     monkeypatch.setattr(forgefeed, 'detach_argv', lambda *a, **_k: started.append(a))

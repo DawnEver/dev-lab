@@ -89,6 +89,17 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('no module named pre_commit', "no module named 'pre_commit'"),
     ),
     (
+        # A RATE LIMIT, ABOVE THE 403 ROW BECAUSE IT IS ANSWERED AS A 403. Measured 2026-11-05: GitHub's
+        # `403 API rate limit exceeded` read as a refused credential and was never retried. The limit
+        # resets on its own clock, so an attempt after the wait clears it; the forge door reads that
+        # wait off `Retry-After` / `X-RateLimit-Reset` (`forgefailure.pause`). ABOVE THE HOOK ROW too
+        # (2026-12-07): NO-PUSH-ONTO-A-CLOSED-PR refused a push because the forge answered this limit and the
+        # push was called remote-absent ("retrying cannot help"); the limit clears at its reset whoever reports it.
+        'rate-limited',
+        True,
+        ('rate limit exceeded', 'secondary rate limit', 'too many requests', 'error: 429', 'http 429'),
+    ),
+    (
         # A PRE-PUSH HOOK'S REFUSAL. Measured 2026-09-17 in this session: a repo's pre-push hook
         # refused a push and printed the identical refusal on all three attempts -- the same tree
         # re-judged by the same hook returns the same answer, and each re-judgment paid the hook's
@@ -183,15 +194,6 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         'permission-refused',
         False,
         ('permission denied (publickey',),
-    ),
-    (
-        # A RATE LIMIT, ABOVE THE 403 ROW BECAUSE IT IS ANSWERED AS A 403. Measured 2026-11-05: GitHub's
-        # `403 API rate limit exceeded` read as a refused credential and was never retried. The limit
-        # resets on its own clock, so an attempt after the wait clears it; the forge door reads that
-        # wait off `Retry-After` / `X-RateLimit-Reset` (`forgefailure.pause`).
-        'rate-limited',
-        True,
-        ('rate limit exceeded', 'secondary rate limit', 'too many requests', 'error: 429', 'http 429'),
     ),
     (
         # THE FORGE REFUSED THE IDENTITY IT ALREADY RESOLVED. A 403 is an answered request: the
@@ -353,6 +355,10 @@ REMEDIES: Final[dict[str, str]] = {
     'diverged': (
         'the branch and its upstream diverged, so no fast-forward moves it -- merge integration with '
         '`python -m dev_lab.dev.forge sync` (the tasks ledger: its publisher `python -m dev_lab.dev.taskpublish`)'
+    ),
+    'rate-limited': (
+        'the forge rate limit did not reset within the attempts -- retry after the rate limit resets (the time its '
+        'X-RateLimit-Reset names, quoted by the forge client as "resets at"), never in a loop before it'
     ),
     'ref-absent': 'the ref named does not exist there -- check the spelling with `git ls-remote <remote>`',
     'permission-refused': 'the server refused this credential -- fix the key or the grant it names, then retry once',

@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from dev_lab.dev.branchset import BranchSet, apply_local, main
+from dev_lab.dev.checkout import ancestry
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
 
 _GIT = shutil.which('git') or 'git'
@@ -112,3 +113,40 @@ def test_the_listing_streams_each_candidate_then_counts(tmp_path: Path, capsys) 
     assert out[0].startswith('branchset ')
     assert any(line.split()[-1] == 'landed' and line.startswith('delete') for line in out)
     assert out[-1].startswith('summary  delete')
+
+
+def test_a_spent_budget_defers_every_branch_deletes_nothing_and_names_the_door(tmp_path: Path) -> None:
+    work = plant_checkout(tmp_path, trunk='main').work
+    _run(work, 'branch', 'landed')
+    _run(work, 'branch', 'feat/session')
+    _run(work, 'worktree', 'add', '-q', str(tmp_path / 'lane'), '-b', 'lane')
+
+    lines = apply_local(work, _DECLARED, occupied=lambda _p: False, budget_s=0)
+    assert lines is not None
+
+    assert any(line.startswith('deferred local   landed') for line in lines), lines
+    assert any(line.startswith('deferred') and 'lane' in line for line in lines), 'a tree past the budget is deferred'
+    assert 'landed' in _run(work, 'branch', '--format=%(refname:short)').split(), 'a deferred branch is never deleted'
+    assert lines[-1].startswith('budget   0 s reached'), lines[-1]
+    assert 'python -m dev_lab.dev.branchset --apply' in lines[-1], 'the last line names the door that continues'
+
+
+def test_ancestry_is_one_batched_read_where_any_holder_holds(tmp_path: Path) -> None:
+    work = plant_checkout(tmp_path, trunk='main').work
+    _run(work, 'switch', '-q', '-c', 'side')
+    commit(work, 'side.txt')
+    _run(work, 'switch', '-q', '-c', 'on-side')
+    _run(work, 'switch', '-q', '-c', 'open')
+    commit(work, 'open.txt')
+    _run(work, 'switch', '-q', 'main')
+    _run(work, 'tag', '-a', '-m', 'parked', 'archive/side', 'side')
+
+    tips = ancestry(work, ('main', 'refs/heads/side'))
+
+    assert tips is not None
+    assert tips.held_ref('refs/heads/on-side'), 'held by the SECOND holder: repeated --merged is an OR'
+    assert tips.held_ref('refs/tags/archive/side'), 'an annotated tag is judged by the commit it names'
+    assert not tips.held_ref('refs/heads/open'), 'planted: a commit on no holder is not held'
+    open_sha = _run(work, 'rev-parse', 'open').strip()
+    assert not tips.held(open_sha)
+    assert tips.held(_run(work, 'rev-parse', 'side~1').strip()), 'a sha no ref names falls back to merge-base'

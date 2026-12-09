@@ -224,8 +224,9 @@ def stable_python(repos: Mapping[str, object] | None = None) -> tuple[Path, Path
     if not declared.get(TOOL_REPO):
         msg = (
             f'{RULE}: the machine file declares no [repos] {TOOL_REPO}, so no stable tool environment holds the '
-            f'hearer; declare the dev-lab checkout there, bootstrap it (python -m dev_lab.dev.dep --bootstrap '
-            '<that checkout>), then start the hearer: <its python> -m dev_lab.dev.forgefeed start'
+            f'hearer; declare the dev-lab checkout there, bootstrap it from inside it (cd <that checkout> && '
+            '<a python with dev_lab> -m dev_lab.dev.dep --bootstrap <that checkout>), '
+            'then start the hearer: <its python> -m dev_lab.dev.forgefeed start'
         )
         raise NoStableInterpreter(msg)
     tool = Path(str(declared[TOOL_REPO]))
@@ -233,8 +234,9 @@ def stable_python(repos: Mapping[str, object] | None = None) -> tuple[Path, Path
     if not python.is_file():
         msg = (
             f'{RULE}: the dev-lab tool checkout {tool} ([repos] {TOOL_REPO}) has no environment ({python} is '
-            f'missing), and the hearer never runs from a session tree; bootstrap it (python -m dev_lab.dev.dep '
-            f'--bootstrap {tool}), then start the hearer: {python} -m dev_lab.dev.forgefeed start'
+            f'missing), and the hearer never runs from a session tree; bootstrap it from inside it (cd {tool} && '
+            f'<a python with dev_lab> -m dev_lab.dev.dep --bootstrap {tool}), '
+            f'then start the hearer: {python} -m dev_lab.dev.forgefeed start'
         )
         raise NoStableInterpreter(msg)
     return tool, python
@@ -340,7 +342,9 @@ def hearer_faults(now: float) -> list[tuple[str, str]]:
     """Why no CURRENT, ticking hearer serves this machine, each with its door; ``[]`` when one does."""
     found: list[tuple[str, str]] = []
     if not running():
-        found.append(('no hearer runs on this machine', start_door()))
+        crash = cast('dict[str, object]', read_json(beat_path().with_name('crash.json')))
+        died = f' (it died: {crash["error"]})' if crash.get('error') else ''
+        found.append((f'no hearer runs on this machine{died}', f'restart it: {start_door()}'))
     elif cause := stale() or stalled(now):
         found.append((cause, f'{start_door()} (replaces it)'))
     return found

@@ -28,6 +28,8 @@ from dev_lab.dev.hook_adoption import HookAdoption, render
 from dev_lab.dev.hooks import DENY_RULES, denies, rules_by_id
 from dev_lab.dev.jsrun import node_path
 
+#: The real owner door, kept before the autouse fixture plants a stand-in.
+_TELL_OWNER = liverun.tell_owner
 _SCRIPTS = 'Scripts' if os.name == 'nt' else 'bin'
 _PYTHON = 'python.exe' if os.name == 'nt' else 'python'
 
@@ -43,6 +45,12 @@ def _proc(
     """A process; by default a sweep, whose cwd is the checkout its venv interpreter lives in."""
     where = str(Path(exe).parents[2]) if cwd is None and exe else str(cwd or '')
     return Process(pid, ppid, str(exe), cmd or f'{exe} -m app case sweep cases/x', age, where)
+
+
+@pytest.fixture(autouse=True)
+def _no_owner_is_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A planted pid may be a real process of this box: no test reads its environment or writes its inbox."""
+    monkeypatch.setattr(liverun, 'tell_owner', lambda _root, one: f'Owner: planted for pid {one.pid}.')
 
 
 @pytest.fixture
@@ -257,7 +265,8 @@ def test_the_hook_denies_an_edit_of_a_tree_with_a_live_run_and_names_it(
     assert decision['permissionDecision'] == 'deny'
     reason = decision['permissionDecisionReason']
     assert reason.startswith('TREE-HAS-A-LIVE-RUN:')
-    assert 'pid 4242 (app)' in reason
+    assert 'pid 4242 (python -m app deck run cases/x)' in reason
+    assert 'Owner: planted for pid 4242.' in reason
     assert 'another worktree' in reason
 
 
@@ -468,6 +477,9 @@ def test_a_live_run_probe_that_cannot_answer_refuses_and_names_the_target(tmp_pa
         'cd {tree} && git merge origin/integrate/main && cd {other}',
         'git -C {other} log -1; cd {tree} && uv sync',
         'python -m dev_lab.dev.dep --lock-upgrade {tree}',
+        # 2026-12-06: a worktree's own sync was judged against the session cwd, where another seat's watcher sat.
+        'python -m dev_lab.dev.dep --root {tree} --sync',
+        'python -m dev_lab.dev.dep --sync --root={tree}',
         # 2026-11-17: a wrapper hid the mutating command, and a `cd` inside `bash -c` was never followed.
         'timeout 50m python -m dev_lab.dev.dep --lock-upgrade {tree}',
         "timeout 50m bash -c 'cd {tree} && git merge origin/integrate/main'",
@@ -568,14 +580,43 @@ def test_an_argument_whose_stat_raises_is_no_path_and_the_census_survives(
 # ------------------------------------------------------------------------------------- the refusal's text
 
 
-def test_the_refusal_fits_the_budget_names_the_pid_and_a_short_label_not_the_command_line(tree: Path) -> None:
+def test_the_refusal_fits_the_budget_names_the_pid_and_its_command_line_cut_short(tree: Path) -> None:
 
     long_cmd = 'python.exe -m app deck run cases/x ' + '--flag value ' * 40
     text = liverun.refusal(tree, [_proc(4242, _venv_python(tree), cmd=long_cmd)])
     assert problems(_own_words(text, tree), 'refusal') == []
-    assert 'pid 4242 (app)' in text
-    assert '--flag value' not in text
+    assert 'pid 4242 (python -m app deck run cases/x --flag value' in text
+    assert long_cmd not in text
+    assert 'its owner stops it:' in text
     assert 'dev_lab.dev.stoprun --pid 4242' in text
+
+
+def test_the_owner_session_is_named_and_told_through_its_inbox(tree: Path) -> None:
+    """2026-12-06: another seat's watcher blocked a sync, and the refusal named neither its owner nor told it."""
+    watcher = _proc(4242, 'C:/py/python.exe', cmd='python.exe watch.py --poll 60', cwd=tree)
+    told: list[tuple[str, str]] = []
+    env = {'CLAUDE_CODE_SESSION_ID': '0d5a3f9e-1111-2222-3333-444455556666'}
+    line = _TELL_OWNER(tree, watcher, environ=lambda _pid: env, deliver=lambda s, t: told.append((s, t)))
+    assert told, told
+    assert told[0][0] == env['CLAUDE_CODE_SESSION_ID'], told
+    assert 'pid 4242' in told[0][1]
+    assert 'stoprun --pid 4242' in told[0][1]
+    assert env['CLAUDE_CODE_SESSION_ID'] in line
+    assert 'told' in line
+    assert 'outside the checkout' in line
+    text = liverun.refusal(tree, [watcher], line)
+    assert problems(_own_words(text, tree), 'refusal') == []
+    assert 'watch.py --poll 60' in text
+    assert line in text
+
+
+def test_an_owner_no_environment_names_is_said_plainly_and_told_nothing(tree: Path) -> None:
+    watcher = _proc(4242, 'C:/py/python.exe', cmd='python.exe watch.py', cwd=tree)
+    told: list[tuple[str, str]] = []
+    line = _TELL_OWNER(tree, watcher, environ=lambda _pid: None, deliver=lambda s, t: told.append((s, t)))
+    assert told == []
+    assert 'Owner: unknown' in line
+    assert 'no channel can tell it' in line
 
 
 def test_a_claude_session_holder_is_a_session_and_is_never_offered_to_stop(tree: Path) -> None:
@@ -622,7 +663,8 @@ def test_a_deep_interpreter_is_counted_once_per_line_so_every_door_fits_the_budg
 def test_several_holders_are_counted_not_listed(tree: Path) -> None:
     runs = [_proc(pid, _venv_python(tree)) for pid in (11, 12, 13)]
     text = liverun.refusal(tree, runs)
-    assert 'pid 11 (app) and 2 more' in text
+    assert 'pid 11 (' in text
+    assert 'and 2 more' in text
     assert len(text.splitlines()) == 3
 
 

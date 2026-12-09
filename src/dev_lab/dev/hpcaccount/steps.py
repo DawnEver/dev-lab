@@ -23,7 +23,7 @@ from dev_lab.dev.hpcaccount import selfclean
 from dev_lab.dev.hpcaccount.checkout import clone, converge, read_only
 from dev_lab.dev.hpcaccount.checks import LOGIN_MARK, login_files, login_line
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal, deployed, merge_crontab
-from dev_lab.dev.hpcaccount.spec import Deployment, Repo, checkout_of, uv_cache
+from dev_lab.dev.hpcaccount.spec import Deployment, Repo, checkout_of, uv_placement
 
 __all__ = [
     'STAMP',
@@ -164,8 +164,8 @@ def build(step: Step, spec: Deployment, _home: Path, repo: Repo) -> int:
     env = {
         'UV_PYTHON': spec.python,
         'UV_PYTHON_PREFERENCE': 'only-managed',
-        'UV_CACHE_DIR': str(uv_cache(spec.root)),
-        'UV_LINK_MODE': 'hardlink',
+        'UV_CACHE_DIR': str(uv_placement(spec).cache),
+        'UV_LINK_MODE': uv_placement(spec).link,
         **nativelock.LOCKED_ENV,  # maturin through uv runs cargo --locked: crates as the committed lock pins
     }
     key = env_key(step, spec, repo, builds)
@@ -222,7 +222,7 @@ def prune_uv(step: Step, spec: Deployment) -> int:
     Only under the cache lock held EXCLUSIVE without waiting (:func:`sharing_cache`): while any build -- a run's
     env, another deploy's -- holds it shared, the prune is skipped, never racing that build's extraction.
     """
-    cache, fd = uv_cache(spec.root), UV_CACHE_LOCK_FD
+    cache, fd = uv_placement(spec).cache, UV_CACHE_LOCK_FD
     prune = shlex.join([*step.tools.uv, 'cache', 'prune', '--cache-dir', str(cache)])
     script = (
         f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -xn {fd} || '
