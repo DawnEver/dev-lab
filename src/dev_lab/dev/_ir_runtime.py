@@ -13,7 +13,7 @@ import dataclasses
 import hashlib
 import json
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence, Sized
 from enum import Enum
 from pathlib import Path
 from typing import NamedTuple, NoReturn, Protocol, cast
@@ -88,6 +88,7 @@ class F(NamedTuple):
     gauge: str = ''
     db: tuple[float, int] | None = None
     attr: str = ''  # the Python attribute when the wire name is a keyword (``from`` -> ``from_``)
+    checks: tuple[tuple[str, object], ...] = ()  # (constraint key, its value), enforced by :func:`_constrain`
 
 
 # -- scalars ------------------------------------------------------------------------------------------------
@@ -219,6 +220,65 @@ def _csr(offsets: np.ndarray, values: np.ndarray, path: str) -> None:
         fail(f'{path}[-1]', str(values.shape[0]), str(offsets[-1]))
 
 
+def _shown(value: object) -> str:
+    """A number as a refusal shows it: a float its ``repr``, an int its digits (the generated Rust's ``shown``)."""
+    return repr(float(cast('float', value))) if isinstance(value, (float, np.floating)) else str(value)
+
+
+def _token(item: object) -> str:
+    """One list entry as JSON text, what ``unique_items`` compares: a record its canonical JSON."""
+    if isinstance(to_json := getattr(item, 'to_json', None), Callable) and hasattr(type(item), '_ir_fields'):
+        return cast('bytes', to_json()).decode()
+    return json.dumps(_plain(item), ensure_ascii=False)
+
+
+def _counted(key: str, want: object, value: object, other: object, path: str) -> None:
+    """``length``, ``minimum_items`` and ``status_of``: the number of entries."""
+    count = len(cast('Sized', value))
+    if key == 'length' and count != want:
+        fail(path, f'{want} entries (length)', str(count))
+    if key == 'minimum_items' and count < cast('int', want):
+        fail(path, f'at least {want} entries (minimum_items)', str(count))
+    if key == 'status_of' and other is not None and count != len(cast('Sized', other)):
+        fail(path, f'{len(cast("Sized", other))} entries, one per {want} entry (status_of)', str(count))
+
+
+def _ordered(key: str, _want: object, value: object, _other: object, path: str) -> None:
+    """``unique_items`` and ``strictly_increasing``: the entries against those before them."""
+    entries = cast('Sequence[float]', value)
+    tokens = [_token(item) for item in entries] if key == 'unique_items' else []
+    for i, token in enumerate(tokens):
+        if token in tokens[:i]:
+            fail(f'{path}[{i}]', 'no entry twice (unique_items)', f'{token}, a repeat of entry {tokens.index(token)}')
+    for i in range(1, len(entries) if key == 'strictly_increasing' else 0):
+        if not entries[i] > entries[i - 1]:
+            fail(f'{path}[{i}]', f'above {_shown(entries[i - 1])} (strictly_increasing)', _shown(entries[i]))
+
+
+def _bounded(key: str, want: object, value: object, other: object, path: str) -> None:
+    """``exclusive_minimum``, ``exclusive_maximum`` and ``exceeds``: strictly inside a bound or above a sibling."""
+    number, bound = cast('float', value), cast('float', want)
+    if key == 'exclusive_minimum' and not number > bound:
+        fail(path, f'above {_shown(want)} (exclusive_minimum)', _shown(value))
+    if key == 'exclusive_maximum' and not number < bound:
+        fail(path, f'below {_shown(want)} (exclusive_maximum)', _shown(value))
+    if key == 'exceeds' and other is not None and not number > cast('float', other):
+        fail(path, f'above {want} = {_shown(other)} (exceeds)', _shown(value))
+
+
+_CONSTRAINTS: dict[str, Callable[[str, object, object, object, str], None]] = {
+    'length': _counted, 'minimum_items': _counted, 'status_of': _counted, 'unique_items': _ordered,
+    'strictly_increasing': _ordered, 'exclusive_minimum': _bounded, 'exclusive_maximum': _bounded, 'exceeds': _bounded,
+}  # fmt: skip
+
+
+def _constrain(spec: F, values: dict[str, object], path: str) -> None:
+    """Refuse the value of *spec* breaking one of its constraint keys, naming the key (docs-src/dev/ir-schema.md)."""
+    for key, want in spec.checks:
+        other = values.get(cast('str', want)) if key in ('exceeds', 'status_of') else None
+        _CONSTRAINTS[key](key, want, values[spec.name], other, path)
+
+
 # -- records ------------------------------------------------------------------------------------------------
 
 
@@ -301,6 +361,8 @@ def post_init(record: object) -> None:
     for spec in fields_of(cls):
         if spec.csr_values and values[spec.name] is not None:
             _csr(values[spec.name], values[spec.csr_values], f'{head}.{spec.name}')
+        if spec.checks and values[spec.name] is not None:
+            _constrain(spec, values, f'{head}.{spec.name}')
     record._ir_set(tuple(values.values()), dims)  # noqa: SLF001 -- generated
 
 

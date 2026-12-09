@@ -120,6 +120,8 @@ class Field:
     #: quantity; :func:`dev_lab.dev.ircheck.bounds` gives them in absolute SI.
     minimum: object = None
     maximum: object = None
+    #: ``(key, value)`` per constraint key the row writes, in :data:`CONSTRAINTS` order; the generators enforce each.
+    constraints: tuple[tuple[str, object], ...] = ()
 
     @property
     def py_name(self) -> str:
@@ -310,6 +312,7 @@ def _field(module: str, record: str, name: str, row: dict[str, Any]) -> Field:
         registry=str(row.get('registry', '')),
         minimum=row.get('minimum'),
         maximum=row.get('maximum'),
+        constraints=tuple((key, row[key]) for key in CONSTRAINTS if key in row),
     )
 
 
