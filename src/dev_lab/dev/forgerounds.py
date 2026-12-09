@@ -30,7 +30,7 @@ from lab_commons.compute.model import Demand, Supply
 from lab_commons.compute.presence import cached
 from lab_commons.hpc.account import ClusterAccount
 
-from dev_lab.dev import forgerun, forgerunstate
+from dev_lab.dev import forgerun, forgerunstate, gpuneeds
 from dev_lab.dev._forgeproduce_box import box_claim
 from dev_lab.dev.forgealarm import AUTH, Alarm
 from dev_lab.dev.forgeclaim import Work
@@ -157,13 +157,16 @@ def supply_now(
     """What this round admits against: the cluster standing, else what lies outside the box ledger's claims.
 
     The box's providers read the ledger themselves (:func:`lab_commons.box.providers.box_engine`), so *held* -- the
-    round's own read of it -- is not read twice.
+    round's own read of it -- is not read twice. The box also lists :data:`dev_lab.dev.gpuneeds.NEEDS` when its
+    probed GPU qualifies.
     """
     del held
     if standing is not None:
         return dataclasses.replace(standing.supply, scope=name)
-    available = box_engine(capacity=capacity(), read=read, presence=cached()).available('box')
-    return dataclasses.replace(available, scope=name)
+    size = capacity()
+    available = box_engine(capacity=size, read=read, presence=cached()).available('box')
+    listed = available.present | gpuneeds.present(size)  # learn by the probed GPU (dev_lab.dev.gpuneeds)
+    return dataclasses.replace(available, scope=name, listed=listed)
 
 
 def box_now(

@@ -30,7 +30,7 @@ BACKGROUND_BOUNDED: dict[str, object] = {
     'remedy': f"Start the line with timeout {_MINUTES} <command> (compound: timeout {_MINUTES} bash -c '<line>'; "
     'forking with &: via lab_commons.launch, see refusals.md). '
     'Longer: ask the user to approve it; after the approval, given its code, run '
-    '{python} -m dev_lab.ops.consent grant <request.json> --code <code>.',
+    '{python} -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code).',
     'needs': None,
     'refuses': (
         'until test -f done; do sleep 30; done',

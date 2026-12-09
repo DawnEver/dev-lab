@@ -8,7 +8,9 @@ import pytest
 from _branch_repos import clone_pair, commit
 from _forge_fake import run_git
 from _forge_state import StateForge
+from lab_commons.outcomes import Conclusion
 
+from dev_lab.dev import forgegates
 from dev_lab.dev.forgeadmission import CONTEXT, admitted, main
 from dev_lab.dev.forgegates import (
     ADMISSIBLE,
@@ -18,10 +20,12 @@ from dev_lab.dev.forgegates import (
     NEEDS_REVIEW,
     REVIEWER,
     admission,
+    parts_gap,
     ready_walls,
     substantive,
 )
 from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.increment import Verdict
 
 #: The a product repo's declared substantive globs (ruling D394): a fixture, never a dev-lab default.
 V1 = (
@@ -216,3 +220,58 @@ def test_a_real_conflict_names_its_files(tmp_path: Path) -> None:
     _sha, record = admitted(root, forge, number)
     assert record.verdict == CONFLICT
     assert 'base.txt' in record.describe()
+
+
+def test_the_forges_parts_at_the_head_are_the_verdict_and_the_cargo_evidence() -> None:
+    """VERDICTS-FROM-THE-FORGE: a standing tests/<part> verdict admits a Rust head whose body has no line at all.
+
+    PLANTED CONTROL: a gap from the forge refuses, and only that gap is said (no demand for a body line).
+    """
+    paths = ('rust/crates/a/src/lib.rs', 'src/pkg/x.py')
+    assert admission(paths, '', conflict=False, substantive=V1, parts=lambda: '').verdict == ADMISSIBLE
+    gap = 'the forge tests/<part> verdict at head bbbb does not stand: tests/rust missing'
+    got = admission(paths, '', conflict=False, substantive=V1, parts=lambda: gap)
+    assert got.verdict == NEEDS_EVIDENCE
+    assert got.evidence_missing == (gap,)
+
+
+def test_a_body_verdict_is_corroboration_and_never_reads_the_forge() -> None:
+    """A complete body admits without asking the forge (the parts reader is never called)."""
+
+    def unread() -> str:
+        raise AssertionError
+
+    assert admission(('src/pkg/x.py',), VERDICT, conflict=False, substantive=V1, parts=unread).evidence_present
+
+
+def _gap(
+    monkeypatch: pytest.MonkeyPatch, judged: Verdict, *, reds: dict[str, frozenset[str]], base: frozenset[str]
+) -> str:
+    forge = StateForge()
+    pull = forge.pr_view(forge.add_pull('pr/v1/x', 'integrate/main', sha=HEAD))
+    monkeypatch.setattr(forgegates, 'known_reds', lambda _c, _s: reds)
+    return parts_gap(
+        Path(), forge, pull, judge=lambda _sha: judged, inherited=lambda: base, producer=lambda: 'the tests role, X'
+    )
+
+
+def test_parts_gap_stands_on_pass_or_on_reds_inherited_from_the_merge_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PASS (full, or incremental on a standing base, D141) stands; reds all red on the base too stand.
+
+    PLANTED CONTROL: one red new to the head, or a missing part, is named with head, producer and door.
+    """
+    assert _gap(monkeypatch, Verdict(Conclusion.PASS), reds={}, base=frozenset()) == ''
+    failed = Verdict(Conclusion.FAIL, ('tests/unit is FAIL',))
+    assert _gap(monkeypatch, failed, reds={'tests/unit': frozenset({'t::a'})}, base=frozenset({'t::a', 't::b'})) == ''
+    said = _gap(monkeypatch, failed, reds={'tests/unit': frozenset({'t::a', 't::new'})}, base=frozenset({'t::a'}))
+    assert 'tests/unit is FAIL' in said
+    missing = _gap(
+        monkeypatch,
+        Verdict(Conclusion.INCONCLUSIVE, ('tests/rust has no status at the head',)),
+        reds={},
+        base=frozenset(),
+    )
+    assert f'at head {HEAD[:12]}' in missing
+    assert 'tests/rust has no status at the head' in missing
+    assert 'the tests role, X' in missing
+    assert 'forge request full' in missing

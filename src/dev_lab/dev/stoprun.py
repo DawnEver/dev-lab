@@ -196,8 +196,8 @@ def owner_refusal(pid: int, table: Mapping[int, Proc], cwds: Mapping[int, str | 
     named = run_owner(owner) if owner is not None else f'unknown (cwd {cwd!r} is in no checkout)'
     return [
         (
-            f'refused: {pid} is not a run of {checkout} -- its owner is {named}, and its command line names neither '
-            f'that checkout nor its interpreter ({current(checkout)})'
+            f'refused: {pid} is not a run of {run_owner(checkout)} -- its owner is {named}, and its command line '
+            f'names neither that checkout nor its interpreter ({current(checkout)})'
         ),
         f'what: {table[pid][1][:200]!r}',
         (

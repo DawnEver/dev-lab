@@ -2,7 +2,7 @@
 
 D73 (:mod:`dev_lab.dev.roles`). :func:`repo_refusals` reads a repo's working tree under the family's binding:
 
-* a retired placement the repo still declares (:func:`~dev_lab.dev.roles.retired_placement`);
+* a retired key the repo still declares (:func:`~dev_lab.dev.roles.retired_keys`);
 * a workflow file on the repo's forge that nothing renders is refused: the family binds its role to another
   executor, so the forge's CI never runs it (a repo with no role on ``ci`` holds no workflow at all);
 * ``tests`` bound to ``ci`` renders :data:`CI_WORKFLOW`, its ``jobparts produce`` posting ``tests/base``, and the
@@ -40,7 +40,7 @@ from dev_lab.dev.ciworkflows import placed
 from dev_lab.dev.ciworkflowshape import WORKFLOW_DIRS
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.hostedparts import hosted_parts
-from dev_lab.dev.roles import CI, TESTS, Roles, Unbound, optional_needs_from, producible, retired_placement, roles_at
+from dev_lab.dev.roles import CI, TESTS, Roles, Unbound, optional_needs_from, producible, retired_keys, roles_at
 
 __all__ = ['CI_WORKFLOW', 'HPC_ONLY', 'POSTS_BASE', 'host_refusals', 'repo_refusals']
 
@@ -127,7 +127,7 @@ def repo_refusals(root: Path, forge: str, roles: Roles | None = None) -> list[st
     """
     origin = str(root / 'pyproject.toml')
     text = (root / 'pyproject.toml').read_text(encoding='utf-8')
-    found = retired_placement(text, origin)
+    found = retired_keys(text, origin)
     try:
         roles = roles_at(root) if roles is None else roles
     except Unbound as unbound:

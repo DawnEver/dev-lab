@@ -153,17 +153,17 @@ def _complete(tmp_path: Path, run: _Run, placed: int = 0) -> tuple[int, list[str
         places.append(dict(kwargs))
         return placed
 
-    status = complete(plan, code='123456', dev=_DEV, forge=_FORGE, python='py', run=run, say=said.append,
+    status = complete(plan, dev=_DEV, forge=_FORGE, python='py', run=run, say=said.append,
                       home=run.home, place=place)  # fmt: skip
     return status, said, places
 
 
-def test_the_code_opens_the_plan_mints_and_places_then_deletes_the_minted_file(tmp_path: Path) -> None:
+def test_the_hold_opens_the_plan_mints_and_places_then_deletes_the_minted_file(tmp_path: Path) -> None:
     run = _Run(tmp_path / 'home')
     status, said, places = _complete(tmp_path, run)
     assert status == 0
     assert run.calls[0][:4] == ['py', '-m', 'dev_lab.dev.sshhold', 'open']
-    assert run.calls[0][-2:] == ['--code', '123456']
+    assert '--code' not in run.calls[0]  # sshhold says READY and waits for the code the agent writes
     assert run.calls[1][:4] == ['py', '-m', 'dev_lab.dev.planrun', 'run']
     assert [(p['login'], p['token']) for p in places] == [('dev-user', _PLANTED)]
     assert not stdout_path('dev-user-WS9.token', run.home).exists()

@@ -101,12 +101,12 @@ def test_the_one_door_renders_hook_adoption_from_the_table_alone(tmp_path: Path)
     PLANTED CONTROL: without the table both skip, naming the two ways to declare it.
     """
     (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.render]\ndeltas = "d.py"\n', encoding='utf-8')
-    lines = render_repo(tmp_path, 'py', lambda _argv, _root: 0)
+    lines = render_repo(tmp_path, 'py', lambda _argv, _root: (0, ''))
     why = 'hook_adoption: skipped -- [tool.dev_lab.render] adoption is not declared, nor [tool.dev_lab.hook_adoption]'
     assert why in lines
     (tmp_path / 'pyproject.toml').write_text(_TABLE, encoding='utf-8')
     ran: list[list[str]] = []
-    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or 0)
+    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or (0, ''))
     assert {'agent_guard: rendered', 'hook_adoption: rendered'} <= set(lines)
     named = {renderer.name: renderer for renderer in RENDERERS}
     assert render_argv(named['hook_adoption'], tmp_path, 'py') == [

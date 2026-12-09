@@ -146,7 +146,11 @@ declares (`dev_lab.ops.config.load`).
   that branch with no code per upgrade: a root timer (`schedule`, an `OnCalendar`, default every 15 min) runs
   `ops upgrade --follow`, which installs a moved tip by the same path, refuses one that is not a first-parent
   fast-forward from the installed sha, and audits every attempt (`dev_lab.ops.upgradefollow`). Absent: consented
-  upgrades only.
+  upgrades only. The timer already follows the branch; to run a tick now, the ops account starts its unit -- its
+  sudo allows only `/usr/bin/systemctl restart|reload|status`: `sudo -n /usr/bin/systemctl restart --no-block
+  dev-lab-ops-upgrade-follow.service` (the relock alike: `... dev-lab-ops-relock.service`), never `sudo -n <python>
+  -m dev_lab.ops ...` (a password is asked) nor plain `systemctl restart` (polkit asks: "Interactive authentication
+  required"). `sshhold run` names these forms when it meets either refusal (`dev_lab.ops.installunits.SUDO_DOOR`).
 
 ### 4.1 A host's status card: read without ssh
 

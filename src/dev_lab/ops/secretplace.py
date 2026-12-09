@@ -63,7 +63,7 @@ from dev_lab.dev.toolrelease import resolve
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.ops import secretdistribute
 from dev_lab.ops.config import OpsConfig
-from dev_lab.ops.consent.client import grant, verify_held
+from dev_lab.ops.consent.client import grant, interactive_stdin, verify_held
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.served import credential_files
 
@@ -372,7 +372,7 @@ def _by_remote(action: str, remote: str) -> int:
         return 0
     for line in enter(
         path_of(storage_declared(), remote), storage=storage_declared(), ask=input, say=emit,
-        tty=sys.stdin.isatty(), grant=lambda asked: grant(asked, ask=input),
+        tty=interactive_stdin(), grant=lambda asked: grant(asked, ask=input),
         check=lambda name: check(name, repo=Path.cwd()), tool=lambda: resolve('rclone'),
         requests=Path('output/logs') / f'{datetime.now(UTC):%y/%m/%d}' / 'consent',
     ):  # fmt: skip
@@ -390,7 +390,10 @@ def _by_path(action: str, path: str, held: str) -> int:
         emit(json.dumps(request(str(Path(path).expanduser()), content)))
         return 0
     if not held:
-        msg = 'place needs --grant <id> (python -m dev_lab.ops.consent grant <request.json> --code <code>)'
+        msg = (
+            'place needs --grant <id> (python -m dev_lab.ops.consent grant <request.json>; it says READY: only '
+            'then ask for the code)'
+        )
         raise SecretRefused(msg)
     emit(place(
         workstation_declared(), 'this machine file ([storage.reach.<remote>] credentials_file)', path, content,

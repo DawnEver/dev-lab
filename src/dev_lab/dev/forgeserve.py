@@ -128,7 +128,7 @@ from lab_commons.config import section
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.log import emit
 
-from dev_lab.dev import forgerunstate, forgesubmit, retention
+from dev_lab.dev import forgerunstate, forgesubmit, gpuneeds, retention
 from dev_lab.dev._forgebackends import FORGE_SERVE, NotWired, require_producer
 from dev_lab.dev._forgeserve_advance import advance_runs
 from dev_lab.dev._forgeserve_tidy import tidy_when_due
@@ -226,7 +226,10 @@ def serve(
     host: str | None = None,
     table: Mapping[str, Any] | None = None,
     supplied: Callable[..., Supply] = supply_now,
-    present: Callable[[Path], Mapping[str, Presence]] = lambda here: refresh(declared_versions(here)),
+    present: Callable[[Path], Mapping[str, Presence]] = lambda here: {
+        **refresh(declared_versions(here)),
+        **gpuneeds.presences(),
+    },
     holding: Callable[[], Sequence[Holding]] = holdings,
     retain: Callable[..., retention.Freed | None] = retention.serve_pass,
     reserving: Callable[..., int | str] = reserve,
@@ -236,8 +239,9 @@ def serve(
 ) -> ServeReport:
     """The module docstring's sequence. *table* is the machine file's ``[schedule]`` (weights, tick).
 
-    *present* re-probes this host's tools where due (:func:`lab_commons.compute.presence.refresh`), before
-    anything reads them; *supplied* is what a round admits against
+    *present* re-probes this host's tools where due (:func:`lab_commons.compute.presence.refresh`), and reads
+    whether its GPU qualifies for :data:`dev_lab.dev.gpuneeds.NEEDS`, before anything reads them; *supplied* is
+    what a round admits against
     (:func:`~dev_lab.dev.forgerounds.supply_now`), *holding* the box ledger's claims now, *retain* the
     retention pass, *reserving* what takes a local part's box claim before the tick claims it
     (:func:`~dev_lab.dev.forgerounds.reserve`; none on a cluster seat), *boxed* this box as a round's pass sees

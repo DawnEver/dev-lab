@@ -9,10 +9,12 @@ research account never ticks at all; a deploy read no quota.
 THE TWO LINES ARE DECLARED ONCE, in ``[retention]`` (:class:`dev_lab.dev.retentionplan.Policy`), as the box
 free-space floor is declared once in ``[storage]``:
 
-* ``pressure`` (default 0.85) -- the WARNING line, :data:`NEAR`. It is the line retention already gets harder
-  at, so "warned" and "retention is trying harder" are one fact, never two thresholds that can disagree.
-* ``refuse`` (default 0.95) -- the REFUSE-NEW-WORK line, :data:`FULL`: a deploy builds nothing, a tick refreshes
-  nothing and a serve claims nothing until retention has brought usage back under it.
+* ``pressure`` (default 0.80, lab_commons' ``QUOTA.soft``) -- the WARNING line, :data:`NEAR`. It is the line
+  retention already gets harder at, so "warned" and "retention is trying harder" are one fact, never two thresholds
+  that can disagree.
+* ``refuse`` (default 0.90, ``QUOTA.hard``: the line lab_commons refuses ``run submit`` at) -- the REFUSE-NEW-WORK
+  line, :data:`FULL`: a deploy builds nothing, a tick refreshes nothing and a serve claims nothing until retention has
+  brought usage back under it.
 
 Both are fractions of the SOFT quota of whichever of files and bytes is nearer its ceiling (a cluster home's
 binding one is files), and every line says which. Every verb that reads an account's quota states it through

@@ -37,7 +37,7 @@ from dev_lab.dev.forgework import GITHUB, Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import Policy
-from dev_lab.dev.reviewgate import manifest_at
+from dev_lab.dev.reviewgate import file_at, manifest_at
 from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
 from dev_lab.ops.wavesweep import Pull
@@ -307,6 +307,18 @@ class Forge(Protocol):
         """The repository's standing landing pause (:func:`dev_lab.dev.forgepause.paused`), else ``None``."""
         ...
 
+    def file_at(self, path: str, ref: str) -> str:
+        """The text of *path* at *ref*; raises ``ValueError`` when it cannot be read."""
+        ...
+
+    def workflow_runs(self, workflow: str) -> Sequence[float]:
+        """When each listed run of *workflow* was created (epoch seconds), newest first."""
+        ...
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        """Start *workflow* on *ref* (``workflow_dispatch``)."""
+        ...
+
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """``(tip, held)``: *branch* re-read now, and whether it holds *sha*; raises ``OSError`` when unread."""
         ...
@@ -409,6 +421,21 @@ class ClientForge:
     def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
         """A merge of *sha* pushed as the break-glass identity (:func:`merge_at`); the PR stays open."""
         return merge_at(self._url, self._header, number, sha=sha, integration=integration, message=message)
+
+    def file_at(self, path: str, ref: str) -> str:
+        """The text of *path* at *ref*, as the forge holds it (:func:`dev_lab.dev.reviewgate.file_at`)."""
+        return file_at(self._client, path, ref)
+
+    def workflow_runs(self, workflow: str) -> Sequence[float]:
+        """When the newest runs of *workflow* were created (epoch seconds), newest first (GitHub Actions)."""
+        answer: Any = self._client.call('GET', f'{self._client.repo}/actions/workflows/{workflow}/runs?per_page=5')
+        body = cast('dict[str, Any]', answer) if isinstance(answer, dict) else {}
+        runs: list[dict[str, Any]] = body.get('workflow_runs', [])
+        return [datetime.fromisoformat(one['created_at']).timestamp() for one in runs if one.get('created_at')]
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        """Start *workflow* on *ref* by ``workflow_dispatch`` (the App needs ``actions: write``)."""
+        self._client.call('POST', f'{self._client.repo}/actions/workflows/{workflow}/dispatches', {'ref': ref})
 
     @property
     def _header(self) -> str:

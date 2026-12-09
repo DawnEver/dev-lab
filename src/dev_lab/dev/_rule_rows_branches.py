@@ -87,10 +87,12 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'DOWNSTREAM-SYNCS-INTEGRATION',
         (
+            # The first sentence is what AGENTS.md renders (2026-12-07: shortened to pay for a new rule's line).
             'A task`s integration branch `pr/<task>/integration` (and any local fan-out branch below it) merges '
-            'ONLY the integration branch, so another task`s work reaches it once, through integration, unless the '
-            'owner opts in to watch named refs (another task`s integration branch it depends on) recorded in the '
-            'checkout`s own git config (`branch.<child>.labSyncFrom`), never in a file, and `forge sync` merges '
+            'ONLY the integration branch, unless its owner opts in to watch named refs. So another task`s work '
+            'reaches it once, through integration; a watched ref (another task`s integration branch it depends on) '
+            'is recorded in the checkout`s own git config (`branch.<child>.labSyncFrom`), never in a file, and '
+            '`forge sync` merges '
             'integration first, then the watched refs, refusing any other ref by name; a seat syncs with its task '
             'by pulling `pr/<task>/integration`, which needs no PR to have landed (D558).'
         ),
@@ -208,6 +210,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'the forge continues it (LANDED-BRANCH-CONTINUES).'
         ),
         ('tests/test_dev_closedpush.py',),
+    ),
+    (
+        'PUSH-WAITS-FOR-ITS-LAND',
+        (
+            'PROPOSED: a push updating `pr/<task>/integration` is refused at pre-push while that branch`s open PR '
+            'holds a LAND for the head origin holds (the latest verdict line naming that sha says LAND) and is not '
+            'merged: the push would move the head and restart the landing (a LAND matches by sha). A FIX never '
+            'blocks -- a push resolves it -- nor does a LAND for an older head. The forge read is bounded and fails '
+            'open with a warning.'
+        ),
+        ('tests/test_dev_landwait.py',),
     ),
     (
         'LANDED-BRANCH-CONTINUES',

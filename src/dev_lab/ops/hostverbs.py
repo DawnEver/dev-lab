@@ -34,6 +34,7 @@ from dev_lab.ops import (
     probe,
     promote,
     relock,
+    retireunits,
     sshkey,
     totp,
     upgrade,
@@ -115,6 +116,23 @@ def _as_root() -> bool:
     return os.geteuid() == 0
 
 
+def _retire_and_join(config: OpsConfig, root: Path, *, live: bool) -> tuple[str, ...]:
+    """Retire ``[ops] retired_units`` and join ``[ops.access] groups``: done when *live*, else the operator's steps."""
+    role = config.access
+    groups = role.groups if role is not None else ()
+    if not live:
+        joins = tuple(f'usermod --append --groups {group} {role.account}' for group in groups if role)
+        return retireunits.steps(config.retired_units) + joins
+    steps: tuple[str, ...] = ()
+    for unit, state in retireunits.retire(config.retired_units, root).items():
+        emit(f'{state:9} {unit} (retired_units)')
+        steps += (f'journalctl --no-pager -u {unit}  (it did not disable)',) * (state == 'FAILED')
+    missed = access.ensure_groups(role) if role is not None else ()
+    for group in groups:
+        emit(f'{"FAILED" if group in missed else "ensured":9} {role.account if role else ""} in group {group}')
+    return steps + tuple(f'usermod --append --groups {group} {role.account}' for group in missed if role)
+
+
 def install_verb(config: OpsConfig, root: Path) -> int:
     """``install``: render this host's role files (as root: owned as the role declares); 2 when refused."""
     as_root = _as_root()
@@ -134,6 +152,7 @@ def install_verb(config: OpsConfig, root: Path) -> int:
         for unit in units:
             emit(f'{"FAILED" if unit in failed else "enabled":9} {unit}')
         steps += tuple(f'journalctl --no-pager -u {unit}  (it did not enable)' for unit in failed)
+        steps += _retire_and_join(config, root, live=True)
         if config.gitea is not None and (owed := gitea_restart_step(config.gitea)) in steps:
             restarted = gitea_restart(config.gitea, root, lambda argv: launch.run(argv, check=False).returncode)
             emit(f'{"restarted" if restarted else "FAILED":9} {config.gitea.service} (app.ini changed)')
@@ -143,8 +162,10 @@ def install_verb(config: OpsConfig, root: Path) -> int:
             roles = ', '.join(sorted(config.postgres.roles))
             emit(f'{"ensured" if ensured else "FAILED":9} [ops.postgres] roles {roles}')
             steps += () if ensured else (pgroles.step(config.postgres),)
-    elif config.postgres is not None:
-        steps += (pgroles.step(config.postgres),)
+    else:
+        steps += _retire_and_join(config, root, live=False)
+        if config.postgres is not None:
+            steps += (pgroles.step(config.postgres),)
     if steps:
         emit('\n'.join(['next, on the live host:', *(f'  {step}' for step in steps)]))
     return 0

@@ -44,28 +44,33 @@ from dev_lab.dev import forgedeadline, forgegittimeout
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from types import ModuleType
 
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = ['ISSUE_VERBS', 'NOUNS', 'PR_VERBS', 'Door', 'main']
 
 
+def _main(module: ModuleType) -> Callable[[list[str]], int]:
+    return module.main
+
+
 class Door:
-    """The door *attr* of ``dev_lab.dev.<module>``, imported only when its verb runs (see the module docstring).
+    """The door *pick* takes from ``dev_lab.dev.<module>`` (``main`` by default), imported only when its verb runs.
 
     A plain class: :mod:`dataclasses` alone cost 0.35-0.7 s to import on the measured box.
     """
 
-    __slots__ = ('attr', 'module')
+    __slots__ = ('module', 'pick')
 
-    def __init__(self, module: str, attr: str = 'main') -> None:
-        """*module* under ``dev_lab.dev`` and its door *attr*."""
+    def __init__(self, module: str, pick: Callable[[ModuleType], Callable[[list[str]], int]] | None = None) -> None:
+        """*module* under ``dev_lab.dev`` and *pick*, which names its door (``main`` when none)."""
         self.module = module
-        self.attr = attr
+        self.pick = pick or _main
 
     def target(self) -> Callable[[list[str]], int]:
         """The door itself, its module imported now."""
-        return getattr(import_module(f'dev_lab.dev.{self.module}'), self.attr)
+        return self.pick(import_module(f'dev_lab.dev.{self.module}'))
 
     def __call__(self, argv: list[str]) -> int:
         """Run the door on *argv*; its exit code."""
@@ -97,7 +102,7 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'admission': Door('forgeadmission'),
     'asks': Door('forgeasks'),
     'auth': Door('forgeauth'),
-    'breakglass': Door('forgebreakglass', 'wave_main'),
+    'breakglass': Door('forgebreakglass', lambda module: module.wave_main),
     'ci': Door('forgeci'),
     'status': Door('forgestatus'),
     'protect': Door('forgeprotect'),
@@ -108,7 +113,7 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'serve': _serve,
     'tick': Door('forgetick'),
     'queue': Door('forgequeue'),
-    'task': Door('forgetaskplan', 'task_main'),
+    'task': Door('forgetaskplan', lambda module: module.task_main),
     'sync': Door('forgesync'),
     'integration': Door('forgeintegration'),
     'land': Door('forgeland'),
@@ -149,7 +154,7 @@ def _drafted(verb: str, argv: list[str]) -> int:
 
 #: The ``pr`` verbs owned by a door module of their own; every other ``pr`` verb is the issue/PR door's.
 PR_VERBS: dict[str, Callable[[list[str]], int]] = {
-    'breakglass': Door('forgebreakglass', 'merge_main'),
+    'breakglass': Door('forgebreakglass', lambda module: module.merge_main),
     'close-landed': Door('prlanded'),
     'close-superseded': Door('prsuperseded'),
     'continue': Door('prcontinue'),
@@ -171,7 +176,7 @@ def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -
     if behind := env_behind_lock(argv, Path.cwd()):  # local and quick: said before the deadline clock starts
         emit(behind, err=True)
     code = forgedeadline.bounded(
-        lambda: forgegittimeout.bounded(lambda: _route(list(argv))),
+        lambda: forgegittimeout.bounded(lambda: _rate_limit_refused(list(argv))),
         argv,
         deadline_s=deadline_s,
     )
@@ -204,6 +209,23 @@ def env_behind_lock(args: Sequence[str], cwd: Path) -> str | None:
             '(a forge verb runs on: the env blocks only verbs that run the checkout code)')  # fmt: skip
 
 
+def _rate_limit_refused(args: list[str]) -> int:
+    """*args* routed; a forge call that ended on a spent rate limit, from ANY verb, is refused by name with exit 1.
+
+    MEASURED 2026-12-07: ``pr breakglass`` in a batch died with a raw traceback inside ``paused(client)`` on GitHub's
+    403 rate limit; the refusal names the reset, the quota left and the door (``retry after HH:MM:SS UTC``).
+    """
+    from dev_lab.dev.forgefailure import ForgeCallFailed  # noqa: PLC0415 -- kept off the light start
+
+    try:
+        return _route(args)
+    except ForgeCallFailed as failed:
+        if failed.rate is None:
+            raise
+        emit(f'forge {" ".join(args[:2])}: {failed.rate.refusal()}', err=True)
+        return 1
+
+
 def _route(args: list[str]) -> int:
     unknown = _unknown_pr_verb(args[1:2]) if args[:1] == ['pr'] else None
     if args[:1] and (retired := refusal('forge', args[0]) or unknown):
@@ -218,7 +240,7 @@ def _route(args: list[str]) -> int:
         return PR_VERBS[args[1]](args[2:])
     if args[:1] == ['issue'] and ((args[1:2] and args[1] in ISSUE_VERBS) or _threaded(args)):
         return Door('forgeissue')(args[1:])
-    return Door('forgeissuepr', 'issue_and_pr')(args)
+    return Door('forgeissuepr', lambda module: module.issue_and_pr)(args)
 
 
 def _unknown_pr_verb(words: list[str]) -> str | None:
