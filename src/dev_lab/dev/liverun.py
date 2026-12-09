@@ -403,7 +403,7 @@ def refusal(root: Path | str, runs: Sequence[Process], owner: str = '') -> str:
     first, more = runs[0], len(runs) - 1
     shown = label(first) if is_session(first) or ssh_holder_dest(first) or is_bridge_server(first) else command(first)
     who = f'pid {first.pid} ({shown})' + (f' and {more} more' if more else '')
-    clause = f'{RULE_ID}: {Path(root).as_posix()} is in use by {who}; changing it or its .venv now corrupts that work.'
+    clause = f'{RULE_ID}: {Path(root).as_posix()} is in use by {who}; editing it or its .venv corrupts that run.'
     stoppable = next((one for one in runs if not is_session(one)), None)
     if stoppable is None:
         exit_text = (

@@ -46,7 +46,6 @@ import os
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -57,6 +56,7 @@ from lab_commons.storage import declared as storage_declared
 
 from dev_lab.dev.ask import PASTE_NOTE, AskRefused
 from dev_lab.dev.ask import value as asked_value
+from dev_lab.dev.datedlog import consent_dir
 from dev_lab.dev.devdeclared import OWN_TABLE
 from dev_lab.dev.storage import check
 from dev_lab.dev.toolrelease import resolve
@@ -359,7 +359,7 @@ def unreached(remote: str, *, machine: Mapping[str, Any] | None = None, family: 
 def _distribute(remote: str) -> int:
     """Send the secret placed here to every account that declares *remote*, under one consent code."""
     content = Path(path_of(storage_declared(), remote)).expanduser().read_bytes()
-    requests = Path('output/logs') / f'{datetime.now(UTC):%y/%m/%d}' / 'consent'
+    requests = consent_dir(Path.cwd())
     return secretdistribute.run(remote, content, requests=requests, say=emit)
 
 
@@ -374,7 +374,7 @@ def _by_remote(action: str, remote: str) -> int:
         path_of(storage_declared(), remote), storage=storage_declared(), ask=input, say=emit,
         tty=interactive_stdin(), grant=lambda asked: grant(asked, ask=input),
         check=lambda name: check(name, repo=Path.cwd()), tool=lambda: resolve('rclone'),
-        requests=Path('output/logs') / f'{datetime.now(UTC):%y/%m/%d}' / 'consent',
+        requests=consent_dir(Path.cwd()),
     ):  # fmt: skip
         emit(line)
     return 0

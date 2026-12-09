@@ -86,7 +86,7 @@ from dev_lab.dev._frozen_since import (
     row_problems,
     rows_parse,
 )
-from dev_lab.dev.datedlog import dated_found, dated_log
+from dev_lab.dev.datedlog import CONSENT_BASE, CONSENT_KIND, dated_found, dated_log
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
@@ -133,8 +133,7 @@ _OID: Final = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 HAZARD: Final = 'a file or directory the user finalized is frozen: its content changes only with their consent.'
 #: The dated records ``draft``, ``request`` and ``receipt`` keep their state in: the family's consent kind
 #: (``output/logs/<yy>/<mm>/<dd>/consent/``, :data:`dev_lab.dev.datedlog.FAMILY_KINDS`), untracked output.
-_BASE: Final = 'output/logs'
-CONSENT_KIND: Final = 'consent'
+_BASE: Final = CONSENT_BASE
 #: The draft record: ``{"freeze": <drafted freeze file>, "files": {<path>: <base64 bytes>}}`` until ``apply``; the
 #: newest of any day is the draft, so a draft made today is applied tomorrow.
 DRAFT_NAME: Final = 'frozen-draft.json'
