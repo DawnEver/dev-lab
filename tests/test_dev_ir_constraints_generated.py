@@ -59,6 +59,10 @@ exclusive_maximum = 1.0
 type = "int"
 optional = true
 exclusive_minimum = 0
+[record.Row.field.gap]
+type = "float"
+quantity = "length"
+exclusive_minimum = "0 mm"
 [record.Row.field.values]
 type = "list:float"
 [record.Row.field.statuses]
@@ -69,7 +73,7 @@ status_of = "values"
 
 VALID: dict[str, Any] = {
     'pair': [0.0, 1.0], 'names': ['a', 'b'], 'time': [0.0, 0.5], 'grid': [0.0, 1.0], 'start': 0.0, 'end': 1.0,
-    'share': 0.5, 'count': 1, 'values': [2.0, 3.0], 'statuses': ['ok', 'ok'],
+    'share': 0.5, 'count': 1, 'gap': 1e-6, 'values': [2.0, 3.0], 'statuses': ['ok', 'ok'],
 }  # fmt: skip
 
 #: (key, field, violating value, what the refusal reads)
@@ -85,6 +89,7 @@ VIOLATIONS: list[tuple[str, str, object, str]] = [
     ('exclusive_minimum', 'share', 0.0, 'Row.share: expected above 0.0 (exclusive_minimum), got 0.0'),
     ('exclusive_maximum', 'share', 1.0, 'Row.share: expected below 1.0 (exclusive_maximum), got 1.0'),
     ('exclusive_minimum', 'count', 0, 'Row.count: expected above 0 (exclusive_minimum), got 0'),
+    ('exclusive_minimum', 'gap', 0.0, 'Row.gap: expected above 0.0 (exclusive_minimum), got 0.0'),
     ('status_of', 'statuses', ['ok'], 'Row.statuses: expected 2 entries, one per values entry (status_of), got 1'),
 ]
 

@@ -77,7 +77,7 @@ nonempty = true                       # lists only: at least one entry
 requires = "<field>"                  # optional fields only: written only beside that sibling
 minimum = "0.5 mm"                    # int/float only; "<number> <unit>" of the field's quantity, a bare number
 maximum = 1                           #   without one (TOLERANCE-CARRIES-A-UNIT); generated in absolute SI
-exclusive_minimum = 0.0               # int/float only: a bare number, strictly inside (and exclusive_maximum)
+exclusive_minimum = "0 mm"            # as minimum (unit with a quantity), strictly inside (and exclusive_maximum)
 length = 2                            # list or 1-d array: exactly this many entries (minimum_items: at least)
 unique_items = true                   # lists only: no entry twice
 finite = true                         # float, list:float or float array
@@ -125,7 +125,8 @@ status_of = "<list field>"            # a status list aligned entry by entry wit
   `exclusive_minimum`, `exclusive_maximum`, `status_of`) are checked in shape and GENERATED: the Python reader and
   the Rust `validate()` refuse a violating value alike, `<Record>.<field>[<i>]: expected <rule> (<key>), got
   <value>` (`finite` is the float rule every float obeys, IR-NON-FINITE; `exceeds` and `status_of` apply when the
-  sibling is present; `status_of` means one entry per entry of that list). A consumer's reader never repeats them.
+  sibling is present; `status_of` means one entry per entry of that list; an exclusive bound takes `minimum`'s
+  grammar, crosses to absolute SI once and is compared and shown there). A consumer's reader never repeats them.
   Any other key is refused (IR-FIELD-SPEC), naming every key the row holds.
 - A `quantity` on a `list:float` (or `list:complex`) applies to each item: each crosses the unit boundary.
 - **Metadata** (`default`, `default_from`, `one_of`, `requires`, `nonempty`, `string`, `array`, `fill`,
