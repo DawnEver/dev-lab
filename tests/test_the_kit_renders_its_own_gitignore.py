@@ -110,7 +110,6 @@ _IGNORED: Final = (
     'build/lib/x.py',
     'dist/x-1.0-py3-none-any.whl',
     'src/pkg/__version__.py',
-    'src/pkg/_native.pdb',
     'output/logs/26/11/24/verify/x.log',
     'output/cache/pytest/v/cache/nodeids',
     'temp/x.txt',
@@ -145,6 +144,7 @@ _VISIBLE: Final = (
     'src/pkg/output/x.py',
     'src/pkg/temp/x.py',
     'src/pkg/x.c',
+    'src/pkg/_native.pdb',  # debug symbols are derived from a repo's native placement; dev-lab places none
     'config/x.toml',  # D113: no family repo tracks a config/ root; a stray one stays visible
 )
 

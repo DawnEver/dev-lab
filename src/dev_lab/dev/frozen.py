@@ -103,6 +103,7 @@ __all__ = [
     'DRAFT_NAME',
     'FREEZE_FILE',
     'HAZARD',
+    'LIVE_DOORS',
     'RECEIPT_FILE',
     'REMEDY',
     'RULE_ID',
@@ -148,6 +149,13 @@ REMEDY: Final = (
     '`{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code), '
     '`frozen receipt <credential.json>`, `frozen apply`; or a forum pass (D656).'
 )
+#: The live wall's second door line: the deny row's :data:`REMEDY` fits its one-line budget, and a refusal met at
+#: write or commit time also names how the question reaches the user and the provisional pass's exact spelling.
+LIVE_DOORS: Final = (
+    'No receipt yet: `{python} -m dev_lab.dev.task ask "<question>" --frozen <path> --blocks <pr>`; on '
+    'pr/<task>/integration, `frozen apply --forum-pass <task>/D<n>` and the trailer `Forum-Pass: <task>/D<n>` '
+    f'(D656); a receipt commits as {RECEIPT_FILE}.'
+)
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
 #: measured cause, so the door is the venv following the lock.
@@ -173,8 +181,9 @@ def _python() -> str:
 
 def _refusal(what: str) -> str:
     remedy = REMEDY.replace('{python}', _python())
+    more = LIVE_DOORS.replace('{python}', _python())
     cause = f'{RULE_ID}: {what} -- {HAZARD}'
-    return f'{cause}\nDoor: {remedy}\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
+    return f'{cause}\nDoor: {remedy}\n{more}\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
 
 
 def parse(text: str) -> Freeze:

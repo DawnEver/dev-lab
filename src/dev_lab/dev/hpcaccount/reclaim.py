@@ -44,7 +44,7 @@ from lab_commons.hpc.cluster import Runner, Unreachable
 from lab_commons.hpc.grants import AccessRefused, Grant, Machine
 from lab_commons.log import emit
 
-from dev_lab.dev.hpcaccount.division import reached_machine
+from dev_lab.dev.hpcaccount.division import granted, reached_machine
 from dev_lab.dev.hpcaccount.lookwords import home_path
 from dev_lab.dev.hpcaccount.transport import grant_runner
 
@@ -296,7 +296,7 @@ def _owner_grants(machine: Machine, owners: list[str], say: Callable[[str], None
     grants, refused = {}, []
     for owner in owners:
         try:
-            grants[owner] = machine.grant(owner)
+            grants[owner] = granted(machine, owner)
         except (AccessRefused, LookupError) as why:
             refused.append(f'  {owner}: {why}')
     if not refused:
