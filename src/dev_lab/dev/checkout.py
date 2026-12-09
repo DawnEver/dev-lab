@@ -52,8 +52,6 @@ from typing import Final
 
 import lab_commons.launch as _door
 
-from dev_lab.dev.storage import worktrees_root
-
 __all__ = [
     'DEFAULT_PROTECTED',
     'SUBMODULE_DOOR',
@@ -398,6 +396,8 @@ def orphan_directories(root: Path, *, home: Path | None = None) -> tuple[Path, .
     Nested ONE level, because a lane may be named ``feat/<slug>`` and land two directories down: a
     directory whose CHILD is a registered worktree is not itself an orphan.
     """
+    from dev_lab.dev.storage import worktrees_root  # noqa: PLC0415 -- storage is heavy; only this sweep reads it
+
     listed = git_out(root, 'worktree', 'list', '--porcelain')
     if listed is None:
         return None
