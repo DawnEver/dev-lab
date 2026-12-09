@@ -81,6 +81,15 @@ def test_the_rust_carries_every_record_enum_and_id(repo: Path) -> None:
     assert 'const BOUNDS: &ir_runtime::Bounds = &[("n", Some(1), None)];' in text
 
 
+def test_a_self_reference_is_boxed_when_optional_and_a_vec_when_a_list(repo: Path) -> None:
+    ir = load(_ir_fixture_repo.add_node(repo))
+    assert ir is not None
+    text = irrust.render(ir)
+    assert 'pub parent: Option<Box<Node>>,' in text
+    assert 'pub children: Vec<Node>,' in text
+    assert 'pub source: Option<super::ir_widgets::Widget>,' in text, 'a non-recursive optional stays unboxed'
+
+
 def test_the_rust_carries_every_constant_with_the_python_literal(repo: Path) -> None:
     ir = load(repo)
     assert ir is not None

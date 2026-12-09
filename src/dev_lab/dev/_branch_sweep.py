@@ -5,10 +5,14 @@ Split from :mod:`dev_lab.dev.branchdelete` along its seam: that module judges an
 
 Origin's branches are judged ONE AT A TIME and each verdict is said at once (measured 2026-12-06, v1: 924 origin
 branches; the ancestry of every tip is one batched read, :func:`dev_lab.dev.checkout.ancestry`). A run is bounded by
-a time budget, past which every branch not yet judged is said ``deferred`` and the next run takes it. Never deleted,
-whatever its content: the head of an open PR, the head of a PR CLOSED UNMERGED (a refusal is a decision, never
-cleaned away) -- unless its task's ``pr/<slug>/integration`` PR MERGED and its content is all on integration (it was
-folded into the task PR that landed) -- and a rescue branch (:data:`RESCUE`). A run begins where the last one's
+a time budget, past which every branch not yet judged is said ``deferred`` and the next run takes it. A branch whose
+tip is an ANCESTOR of integration or the trunk goes losslessly, whatever its PR's state (an open PR is closed
+first). A head whose PR CLOSED UNMERGED with unlanded commits stays (a refusal is a decision, never cleaned away)
+unless it was FOLDED: its task's ``pr/<slug>/integration`` PR merged with its content all on integration, or its PR's
+body or a comment says ``folded into #N`` (D558) of a MERGED #N whose merge commit already holds its changes (a
+``merge-tree`` of the tip into it changes nothing); a fold note whose merge lacks them keeps it, said so. The PR
+comments are read ONCE per sweep, in one repo-wide listing, and only when a fold note is needed. Never deleted: a
+rescue branch (:data:`RESCUE`). A run begins where the last one's
 budget stopped (a cursor in the git common dir), so a repository larger than one budget is still covered in turn.
 An unmerged branch idle past :data:`STALE_AFTER_S` with no open PR is LISTED ``stale`` with its owning task and seat
 -- never deleted: only the user's discard door drops unlanded work. The last line counts every class.
@@ -16,6 +20,7 @@ An unmerged branch idle past :data:`STALE_AFTER_S` with no open PR is LISTED ``s
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import time
@@ -32,6 +37,7 @@ from dev_lab.dev.deletejudge import ORIGIN, Verdict
 from dev_lab.dev.forgealarm import PRUNED, Alarm, sound
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
+from dev_lab.dev.issuecomments import comments_since
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.prlanded import close_pr
 from dev_lab.dev.taskledger import INTEGRATION_FEATURE, PREFIX, slug_on
@@ -41,12 +47,17 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
 __all__ = [
+    'NOT_IN_MERGE',
+    'REFUSAL',
     'RESCUE',
     'STALE_AFTER_S',
     'SWEEP_BUDGET_S',
+    'Closed',
     'Judge',
     'closed_listing',
+    'comment_notes',
     'fold_list',
+    'fold_note',
     'owner_of',
     'pr_holds',
     'serve_sweep',
@@ -62,6 +73,19 @@ SWEEP_BUDGET_S: Final = 600.0
 RESCUE: Final = 'rescue'
 #: A task PR's fold list: a body line ``Folds: #12, #34`` naming the PRs its branch took in (D558).
 _FOLDS: Final = re.compile(r'^\s*folds\b:?(?P<named>.*)$', re.IGNORECASE | re.MULTILINE)
+#: A closed PR's fold note: ``folded into #N`` in its body or a comment, the integrator's closing words (D558).
+_FOLDED_INTO: Final = re.compile(r'folded into #(\d+)', re.IGNORECASE)
+#: How many pages of the repo-wide comment listing one sweep reads at most (50 comments a page).
+_NOTE_PAGES: Final = 400
+#: The kinds a fold note keeps a branch under.
+REFUSAL: Final = 'kept (refusal)'
+NOT_IN_MERGE: Final = 'kept (folded, changes not in the merged tree)'
+
+
+def fold_note(text: str) -> int | None:
+    """The PR number *text* says it was ``folded into``, the last one named; ``None``: no note."""
+    found = _FOLDED_INTO.findall(text or '')
+    return int(found[-1]) if found else None
 
 
 def fold_list(body: str) -> frozenset[int]:
@@ -79,7 +103,7 @@ def owner_of(branch: str) -> str:
         from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
 
         found = taskjournal.record(ledger() / slug, strict=False)
-    except OSError, ValueError:
+    except LookupError, OSError, ValueError:  # an unresolved ledger names no task here
         found = None
     seat = found.fields.get('seat', '') if found is not None else ''
     return f'task {slug}, seat {seat or "unassigned"}'
@@ -109,11 +133,14 @@ def sweep(
     policy = load_policy(root)
     keep = declared_branchset(root).declared | {policy.integration, policy.trunk, 'HEAD'}
     opened = {pr.head: pr for pr in pr_list(client)}
-    refused_prs, merged_heads, folds = closed_listing(client, opened)
+    closed = closed_listing(client, opened)
     tip = (git_out(root, 'rev-parse', f'{ORIGIN}{policy.integration}') or '').strip()
     tips = ancestry(root, tuple(f'{ORIGIN}{name}' for name in (policy.integration, policy.trunk)))
     deadline = None if budget_s is None else time.monotonic() + budget_s
-    judge = Judge(root, policy, opened, refused_prs, merged_heads, tips, _push_times(root), clock, deadline, folds)
+    judge = Judge(
+        root, policy, opened, closed.refused, closed.merged_heads, tips, _push_times(root), clock, deadline,
+        closed.folds, closed.merges, closed.noted, functools.cache(lambda: comment_notes(client)),
+    )  # fmt: skip
     deleted: list[Verdict] = []
     counts: dict[str, int] = {}
 
@@ -130,9 +157,10 @@ def sweep(
             say(line)
             count(kind)
             continue
+        why_goes = kind.removeprefix('landed ')
         if dry_run:
             say(f'would delete origin  {name}  ({found.sha[:10]}, held by {found.container})')
-            count('would delete')
+            count(f'would delete {why_goes}')
             continue
         if why := pr_holds(root, client, opened, found, tip=tip, session=session, say=say):
             say(f'{name}: kept -- {why}')
@@ -145,7 +173,7 @@ def sweep(
         record = {'event': DELETED_EVENT, 'ref': name, 'sha': found.sha, 'container': found.container}
         say(json.dumps(record | {'session': session or None}))
         deleted.append(found)
-        count('deleted')
+        count(f'deleted {why_goes}')
     _set_cursor(root, deferred, dry_run=dry_run)
     say('summary  origin ' + (', '.join(f'{kind} {n}' for kind, n in sorted(counts.items())) or 'none judged'))
     if deleted:
@@ -184,7 +212,9 @@ def pr_holds(
 class Judge:
     """What one sweep reads once -- the PR listings, the batched ancestry, the push clock -- to judge each branch.
 
-    *folds* maps a head to the merged task PR whose fold list (:func:`fold_list`) names it.
+    *folds* maps a head to the merged task PR whose fold list (:func:`fold_list`) names it; *merges* a merged PR to
+    its merge commit; *noted* a refused head to the PR its body says it was folded into; *comments* reads, once and
+    only when asked, every refused PR's comment fold note (:func:`comment_notes`).
     """
 
     root: Path
@@ -197,6 +227,39 @@ class Judge:
     clock: Callable[[], float]
     deadline: float | None
     folds: Mapping[str, int] = field(default_factory=dict[str, int])
+    merges: Mapping[int, str] = field(default_factory=dict[int, str])
+    noted: Mapping[str, int] = field(default_factory=dict[str, int])
+    comments: Callable[[], Mapping[int, int]] = dict
+
+    def _held(self, name: str) -> str:
+        """The tip of origin's *name* when integration or the trunk holds it (an ancestor), else ``''``."""
+        ref = f'{ORIGIN}{name}'
+        if self.tips is None or not self.tips.held_ref(ref):
+            return ''
+        return self.tips.commits.get(ref, '')
+
+    def _note(self, name: str, refused: int) -> int | None:
+        """The MERGED PR *name*'s closed PR says it was folded into (its body, else a comment); ``None``: none."""
+        number = self.noted.get(name)
+        if number is None or number not in self.merges:
+            number = self.comments().get(refused)
+        return number if number in self.merges else None
+
+    def _by_note(self, name: str, refused: int, folded: int) -> tuple[str, str, Verdict | None]:
+        """Landed when #*folded*'s merge commit already holds *name*'s changes (merge-tree is a no-op), else kept."""
+        ref = f'{ORIGIN}{name}'
+        sha = (git_out(self.root, 'rev-parse', '--verify', '--quiet', ref) or '').strip()
+        merge = self.merges[folded]
+        merged = (git_out(self.root, 'merge-tree', '--write-tree', merge, sha) or '').split('\n', 1)[0].strip()
+        before = (git_out(self.root, 'rev-parse', '--verify', '--quiet', f'{merge}^{{tree}}') or '').strip()
+        if sha and merged and merged == before:
+            return 'landed (folded)', '', Verdict(name, sha, container=f'folded into merged #{folded} ({merge[:12]})')
+        why = 'its changes are not in that merge' if before else f'its merge {merge[:12]} is not fetched here'
+        return (
+            NOT_IN_MERGE,
+            f'kept     origin  {name}  (PR #{refused} says folded into #{folded}, merged, but {why}; not in #{folded})',
+            None,
+        )
 
     def _landed(self, name: str) -> Verdict:
         """The batched ancestry answer when a holder contains the tip, else the content judge."""
@@ -206,21 +269,45 @@ class Judge:
             return Verdict(name, sha, container=self.policy.integration)
         return landed(self.root, self.policy, ref)
 
-    def verdict(self, name: str) -> tuple[str, str, Verdict | None]:
-        """``(kind, line, None)``: the branch stays (deferred, kept, stale); ``('landed', '', verdict)``: it goes."""
+    def _before_content(self, name: str) -> tuple[str, str, Verdict | None] | None:
+        """The verdict read before any content judge: deferred, rescue, ancestor, a fold note or a refusal."""
         if self.deadline is not None and time.monotonic() > self.deadline:
             return 'deferred', f'deferred origin  {name}  (time budget reached; the next run takes it)', None
+        if RESCUE in name.lower():
+            return (
+                'kept (rescue)',
+                f'kept     origin  {name}  (a rescue branch (D533): dropped only by the user discard door)',
+                None,
+            )
+        if sha := self._held(name):
+            return 'landed (ancestor)', '', Verdict(name, sha, container=self.policy.integration)
         refused = self.refused_prs.get(name) if name not in self.opened else None
         folded = self.folds.get(name) or (
             self.merged_heads.get(f'{PREFIX}{slug}/{INTEGRATION_FEATURE}') if (slug := slug_on(name)) else None
         )
-        if why := _unjudged(name, refused, folded):
-            return 'kept', f'kept     origin  {name}  ({why})', None
+        if refused is not None and folded is None:
+            if (noted := self._note(name, refused)) is not None:
+                return self._by_note(name, refused, noted)
+            why = f'its PR #{refused} was closed unmerged with no fold note and unlanded commits: a refusal stays'
+            return REFUSAL, f'kept     origin  {name}  ({why})', None
+        return None
+
+    def verdict(self, name: str) -> tuple[str, str, Verdict | None]:
+        """``(kind, line, None)``: the branch stays (deferred, kept, stale); ``('landed (..)', '', verdict)``: it goes.
+
+        The kind names the reason, counted per reason in the sweep's summary.
+        """
+        if (early := self._before_content(name)) is not None:
+            return early
+        refused = self.refused_prs.get(name) if name not in self.opened else None
+        folded = self.folds.get(name) or (
+            self.merged_heads.get(f'{PREFIX}{slug}/{INTEGRATION_FEATURE}') if (slug := slug_on(name)) else None
+        )
         found = self._landed(name)
         if not found.refused:
             if refused is not None:
                 found = Verdict(name, found.sha, container=f'{found.container}; folded into merged task PR #{folded}')
-            return 'landed', '', found
+            return 'landed (content)', '', found
         if refused is not None:
             return (
                 'kept',
@@ -238,35 +325,47 @@ class Judge:
         )
 
 
-def _unjudged(name: str, refused: int | None, folded: int | None) -> str:
-    """Why *name* stays whatever its content: a rescue branch, or a PR closed unmerged no merged task PR folds."""
-    if RESCUE in name.lower():
-        return 'a rescue branch (D533): dropped only by the user discard door'
-    if refused is not None and folded is None:
-        return f'its PR #{refused} was closed unmerged and no merged task PR folds it: a refusal stays'
-    return ''
+@dataclass(frozen=True)
+class Closed:
+    """What ONE closed listing says: ``{head: number}`` refused, merged and folded; merge commits; body fold notes.
 
-
-def closed_listing(
-    client: Client, opened: Mapping[str, PullRequest]
-) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
-    """From ONE closed listing, three ``{head: number}`` maps: refused, merged, and folded.
-
-    Refused: whose latest PR closed UNMERGED (no open PR); merged: of MERGED PRs; folded: every PR a MERGED PR's
-    fold list names (:func:`fold_list`), mapped to that merged PR.
+    Refused: whose latest PR closed UNMERGED (no open PR); merged: of MERGED PRs; folds: every PR a MERGED PR's fold
+    list names (:func:`fold_list`), mapped to that merged PR; merges: ``{merged PR: its merge commit}``; noted:
+    ``{refused head: the PR its body says it was folded into}`` (:func:`fold_note`).
     """
-    latest: dict[str, tuple[int, bool]] = {}
+
+    refused: dict[str, int]
+    merged_heads: dict[str, int]
+    folds: dict[str, int]
+    merges: dict[int, str]
+    noted: dict[str, int]
+
+
+def closed_listing(client: Client, opened: Mapping[str, PullRequest]) -> Closed:
+    """The :class:`Closed` of *client*'s closed PRs, read in one listing."""
+    latest: dict[str, PullRequest] = {}
     merged_heads: dict[str, int] = {}
     closed = pr_list(client, state='closed')
     heads = {pr.number: pr.head for pr in (*opened.values(), *closed)}
     folds = {heads[n]: pr.number for pr in closed if pr.merged for n in fold_list(pr.body) if n in heads}
     for pr in closed:
-        if pr.number > latest.get(pr.head, (0, False))[0]:
-            latest[pr.head] = (pr.number, pr.merged)
+        if pr.number > (latest[pr.head].number if pr.head in latest else 0):
+            latest[pr.head] = pr
         if pr.merged:
             merged_heads[pr.head] = max(pr.number, merged_heads.get(pr.head, 0))
-    refused = {head: number for head, (number, merged) in latest.items() if not merged and head not in opened}
-    return refused, merged_heads, folds
+    refused = {head: pr.number for head, pr in latest.items() if not pr.merged and head not in opened}
+    merges = {pr.number: pr.merge_sha for pr in closed if pr.merged}
+    noted = {head: n for head in refused if (n := fold_note(latest[head].body)) is not None}
+    return Closed(refused, merged_heads, folds, merges, noted)
+
+
+def comment_notes(client: Client) -> dict[int, int]:
+    """``{PR: the PR a comment says it was folded into}``, from ONE repo-wide comment listing (the newest wins)."""
+    notes: dict[int, int] = {}
+    for one in sorted(comments_since(client, '1970-01-01T00:00:00Z', pages=_NOTE_PAGES), key=lambda c: c.id):
+        if (number := fold_note(one.body)) is not None:
+            notes[one.issue] = number
+    return notes
 
 
 def _cursor_path(root: Path) -> Path | None:

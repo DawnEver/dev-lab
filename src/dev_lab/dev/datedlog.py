@@ -45,10 +45,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     'FAMILY_KINDS',
+    'HOST_KIND',
     'OUTPUT_KEY',
     'UndeclaredOutput',
     'date_parts',
     'dated_base',
+    'dated_found',
     'dated_log',
     'declared_output',
     'output_dir',
@@ -56,6 +58,10 @@ __all__ = [
 
 #: The one key a repo answers "where does dated output live" with.
 OUTPUT_KEY: Final = '[tool.dev_lab.parts] output'
+
+#: The kind devlab-host's Rust supervisor writes each child's ``<name>.log`` under; the scan reads no Rust, so it is
+#: named here, where the family declares its kinds.
+HOST_KIND: Final = 'host'
 
 #: THE FAMILY'S DATED KINDS, declared ONCE: every ``<output>/<yy>/<mm>/<dd>/<kind>/`` a dev-lab mechanism writes, ->
 #: its shapes (``'.'`` the kind directory itself, else a per-segment glob below it) -> the suffixes a file there may
@@ -75,7 +81,9 @@ FAMILY_KINDS: Final[dict[str, dict[str, frozenset[str]]]] = {
     'parts': {'.': frozenset(), '*': frozenset({'.gz', '.tmp'})},  # platformparts: run records per head, durable
     'metrics': {'.': frozenset({'.jsonl'})},  # metrics: one line per event, by event kind
     'walls': {'.': frozenset({'.jsonl'})},  # walls: one line per wall an agent hit
-    'consent': {'.': frozenset({'.json'})},  # devhostadmit, forgeenroll, frozen, ops.secretplace: requests
+    # consent requests, frozen's draft and its per-request sidecars (frozen-*.json); .code: a code awaited at READY
+    'consent': {'.': frozenset({'.json', '.code'})},
+    HOST_KIND: {'.': frozenset({'.log'})},  # devlab-host (rust/crates/dev/host): each supervised child's log
     'units': {'.': frozenset({'.json'})},  # unit_slices: the slice table
     'purge': {'.': frozenset({'.jsonl'})},  # purge: one line per removed directory
     'land': {'.': frozenset({'.jsonl'})},  # forgeland: one line per PR outcome of a landing pass
@@ -176,6 +184,16 @@ def dated_log(root: Path, name: str, *, base: str, kind: str) -> Path:
     dated = dated_base(root, base).joinpath(*date_parts(), kind)
     dated.mkdir(parents=True, exist_ok=True)
     return dated / given.name
+
+
+def dated_found(root: Path, name: str, *, base: str, kind: str) -> list[Path]:
+    """Every existing ``root/<base>/<yy>/<mm>/<dd>/<kind>/<name>``, oldest day first: a record written on any day.
+
+    The reader's half of :func:`dated_log`, for state a door keeps across days (a consent draft drafted today and
+    applied tomorrow): the writer writes today's, the reader finds the newest, whatever day wrote it.
+    """
+    days = dated_base(root, base).glob(f'[0-9][0-9]/[0-9][0-9]/[0-9][0-9]/{kind}/{name}')
+    return sorted(days, key=lambda found: found.parts[-5:-2])
 
 
 def dated_base(root: Path, base: str, *, declared: _storage.Storage | None = None) -> Path:

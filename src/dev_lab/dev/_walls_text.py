@@ -53,7 +53,7 @@ _GITHOOKS: Final = re.compile(r'(?m)^\[githooks\] [\w-]+: refused\b')
 _HOOK_ERROR: Final = re.compile(r'(?m)^\w+:\w+ hook error:')
 #: A refusal's own door line after its cause line: ``Door:`` or ``Remedy:`` (any case) at a line start, past the
 #: speaker's own prefix (``merge-resolution:   Remedy:``, ``[pushgate] Remedy:``), or a line that runs a family
-#: module (``... then python -m dev_lab.dev.scratch clear``). MEASURED 2026-12-07: merge-resolution, merge-audit,
+#: module (``... then python -m dev_lab.dev.scratch discard``). MEASURED 2026-12-07: merge-resolution, merge-audit,
 #: memory-adds and SCRATCH-IS-NEVER-COMMITTED printed exactly these and were recorded as naming no door.
 DOOR_LINE: Final = re.compile(
     r'(?i)^(?:(?:\[[\w.-]+\]|[\w.-]+:)[ \t]+)?(?:door|remedy):|\bpython\S*[ \t]+-m[ \t]+dev_lab\.'

@@ -13,13 +13,23 @@ from lab_commons.launch import run
 from lab_commons.log import emit
 
 from dev_lab.dev import _frozen_rows
+from dev_lab.dev._frozen_receipts import Row, covered
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from dev_lab.dev.frozen import Freeze
 
-__all__ = ['GIT_TIMEOUT_S', 'GitTimedOut', 'change_base', 'git', 'git_or_none', 'row_problems', 'rows_parse']
+__all__ = [
+    'GIT_TIMEOUT_S',
+    'GitTimedOut',
+    'branch_log',
+    'change_base',
+    'git',
+    'git_or_none',
+    'row_problems',
+    'rows_parse',
+]
 
 #: The budget of one git read of the frozen judgment (v1 #3027: a cold `git log` on a busy box overran it).
 GIT_TIMEOUT_S: Final = 60
@@ -96,7 +106,7 @@ def change_base(root: Path) -> str:
     return _EMPTY_TREE
 
 
-def _branch_log(root: Path, base: str, *, exclude: str | None = None, unpublished: bool = False) -> bytes:
+def branch_log(root: Path, base: str, *, exclude: str | None = None, unpublished: bool = False) -> bytes:
     """The messages of the commits this change carries past *base* (and past *exclude*, the pushed tip, if named).
 
     Both parents' side of a merge in progress. *unpublished*: only commits no remote-tracking ref holds -- a commit
@@ -152,8 +162,19 @@ def _merge_made(root: Path, needs: list[str]) -> list[str]:
     return needs
 
 
+def _receipted(root: Path) -> set[Row]:
+    """The rows the staged receipt file covers; none when the repo names none or the file covers nothing."""
+    from dev_lab.dev import frozen  # noqa: PLC0415 -- the freeze module imports this one
+
+    try:
+        repo = frozen.repo_name(root)
+    except ValueError:
+        return set()
+    return covered(repo, git_or_none(root, 'show', f':{frozen.RECEIPT_FILE}'), frozen.issuer_key())[0]
+
+
 def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
-    """The row changes in *root*'s index since :func:`change_base` that lack a user ruling.
+    """The row changes in *root*'s index since :func:`change_base` that lack a user ruling or a covering receipt.
 
     *message*: the commit's own message, whose citations (with those of ``base..HEAD``) are judged against the task
     journal; ``None`` (the always-on check, where a host may hold no ledger) requires a citation present only.
@@ -162,14 +183,17 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
         return []
     base = change_base(root)
     names = git(root, '-c', 'core.quotepath=off', 'diff', '--cached', '--name-only', '-z', base, '--', *freeze.rows)
-    needs = [
-        need
+    changed = [
+        (need, Row(path, key, digest))
         for path in sorted(p for p in names.decode('utf-8').split('\0') if p.endswith('.toml'))
-        for need in _frozen_rows.row_changes(path, _at(root, base, path), _at(root, '', path))
+        for need, key, digest in _frozen_rows.changes(path, _at(root, base, path), _at(root, '', path))
     ]
-    if not (needs := _merge_made(root, needs)):
+    if changed:  # a row a per-row receipt covers needs no ruling (PROPOSED, dev_lab.dev._frozen_receipts)
+        held = _receipted(root)
+        changed = [(need, row) for need, row in changed if row not in held]
+    if not (needs := _merge_made(root, [need for need, _ in changed])):
         return []
-    log = _branch_log(root, base)
+    log = branch_log(root, base)
     cites = _frozen_rows.citations([message or '', *log.decode('utf-8').split('\0')])
     if not cites:
         return needs
@@ -180,7 +204,7 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
     # A commit a remote ref already holds (merged in from another branch) was judged under ITS branch's task.
     pushed = git_or_none(root, 'rev-parse', '--verify', '-q', '@{u}')
     exclude = pushed.decode().strip() if pushed is not None else None
-    new_log = _branch_log(root, base, exclude=exclude, unpublished=True)
+    new_log = branch_log(root, base, exclude=exclude, unpublished=True)
     fresh = _frozen_rows.citations([message, *new_log.decode('utf-8').split('\0')])
     old = [cite for cite in cites if cite not in fresh]
     from dev_lab.dev import taskledger, taskpublish  # noqa: PLC0415 -- only a citing commit pays for the ledger

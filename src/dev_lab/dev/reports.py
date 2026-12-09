@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
     from lab_commons.hpc.testcells import TestCell
 
-__all__ = ['StepReport', 'read_lint', 'read_pytest', 'read_stages']
+__all__ = ['StepReport', 'read_lint', 'read_pytest', 'read_stages', 'read_types']
 
 #: pytest's documented exit codes, and what each one means for a PROOF. 0 and 1 are the only two
 #: that describe a run which reached its tests; every other one is a reason the run was cut short,
@@ -97,6 +97,18 @@ def read_lint(name: str, returncode: int) -> StepReport:
         name=name,
         truncated=(f'{name} exited {returncode}, which is the checker erroring rather than reporting',),
     )
+
+
+def read_types(name: str, returncode: int) -> StepReport:
+    """The report for the type step: :func:`read_lint`, except a crash is pyright's own named failure.
+
+    The type step judges the tree's types, not the tests: a pyright that crashed (``2``; its stderr, cause and door
+    are already in the log, :mod:`dev_lab.dev.typecheck`) is a red on ``pyright`` alone, so the pytest proof stays
+    complete and every test still reports its own outcome rather than reading INCONCLUSIVE behind the crash.
+    """
+    if returncode in (0, 1):
+        return read_lint(name, returncode)
+    return StepReport(name=name, reported=(name,), failures=(name,))
 
 
 def _executed_count(counts: dict[str, int]) -> int:

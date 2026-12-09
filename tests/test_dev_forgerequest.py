@@ -739,3 +739,15 @@ def test_a_claim_and_a_verdict_keep_the_asker_line_readable() -> None:
             unclaimed, fails, 'bob', ('tests/test_a.py',)
         )  # fmt: skip
     assert Claim.parse(claimed.description) is not None
+
+
+def test_an_undeclared_producer_is_refused_with_the_table_to_add(tmp_path: Path) -> None:
+    """EVERY-WALL-TEACHES: the refusal is the door -- the row shape, its wall the repo's own verify wall."""
+    repo, tips = _origin(tmp_path)
+    sha = _declare(repo, tips, GOLDENS + '\n[tool.dev_lab.verify]\nwall = "3 h"\n')
+    with pytest.raises(UndeclaredRequest) as refused:
+        declared_request(repo, sha, 'goldens')
+    said = str(refused.value)
+    assert 'declares no [tool.dev_lab.requests.goldens]' in said
+    for line in ('[tool.dev_lab.requests.goldens]', 'argv = [', 'needs = [', 'cpu = ', 'mem = "', 'wall = "3 h"'):
+        assert line in said, f'the door names {line!r}: {said}'

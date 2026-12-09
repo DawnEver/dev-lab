@@ -49,11 +49,11 @@ def _main(tmp_path: Path, *, pin: str) -> Path:
     return root
 
 
-def _writes(text: str) -> Callable[[list[str], Path], int]:
-    def run(_argv: list[str], root: Path) -> int:
+def _writes(text: str) -> Callable[[list[str], Path], tuple[int, str]]:
+    def run(_argv: list[str], root: Path) -> tuple[int, str]:
         (root / _TRACKED).write_text(text, encoding='utf-8')
         (root / _UNTRACKED).write_text('any\n', encoding='utf-8')
-        return 0
+        return 0, ''
 
     return run
 
