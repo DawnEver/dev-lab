@@ -2381,7 +2381,7 @@ def test_a_worker_dead_at_its_memory_claim_is_named_and_the_next_run_asks_the_ne
     (tmp_path / 'tests' / 'test_a.py').write_text('', encoding='utf-8')
     files = verifybox.selection_files(tmp_path, ['tests'])
     boxed_argv = ['py', '-m', 'lab_commons.box', 'run', '--cpu', '1', '--mem-gb', '1.453', '--wall', '9', '--', 'x']
-    assert verifybox.claimed_mem_gb(boxed_argv) == pytest.approx(1.453)
+    assert verifybox.claimed_mem_gb(boxed_argv) == pytest.approx(1.453, abs=1e-9)
     assert verifybox.claimed_mem_gb(['py', '-m', 'pytest']) == 0.0
     record = tmp_path / 'o.json'
     write_ended(record, box.ProcessEnd(1, 'exit', int(1.40 * GB), 1.0, 10.0, 'fake', 'k', None))
