@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import on_branch, plant_ledger, typed, typed_payload
 
-from dev_lab.dev import task, taskauthority, taskbatch, taskgrantstore
+from dev_lab.dev import hoststrength, task, taskauthority, taskbatch, taskgrantstore
 from dev_lab.dev._task_io import TaskRefused
 
 _DAY = '2026-12-02'
@@ -428,3 +428,43 @@ def test_an_allocate_batch_file_records_one_request(tmp_path: Path, monkeypatch:
 def test_task_help_lists_allocate(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     assert task.main(['help'], cwd=tmp_path) == 0
     assert 'allocate <slug> <host> <account|software>' in capsys.readouterr().out
+
+
+def _weak_ws3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = tmp_path / 'hosts-config'
+    (clone / 'hosts').mkdir(parents=True)
+    (clone / 'hosts' / 'weakhost.toml').write_text('[dev.resources]\ncores = 4\n', encoding='utf-8')
+    (clone / 'hosts' / 'stronghost.toml').write_text('[dev.resources]\ncores = 24\n', encoding='utf-8')
+    monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: clone)
+
+
+@pytest.mark.usefixtures('ledger')
+def test_a_weak_host_seat_is_refused_a_native_heavy_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _weak_ws3(tmp_path, monkeypatch)
+    _open('strong', _Forge(), seat='stronghost-4')
+    batch = tmp_path / 'batch.toml'
+    batch.write_text('[[open]]\nslug = "a"\ngoal = "g"\nseat = "weakhost-1"\nmodules = ["rust/crates/solve"]\n',
+                     encoding='utf-8')  # fmt: skip
+    assert task.main(['request', 'batch', str(batch)], cwd=tmp_path) == 1
+    said = capsys.readouterr().err
+    assert 'weakhost-1' in said
+    assert 'reassign' in said
+    assert 'stronghost-4' in said
+
+
+@pytest.mark.usefixtures('ledger')
+def test_a_weak_host_seat_is_refused_on_a_task_already_holding_heavy_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _weak_ws3(tmp_path, monkeypatch)
+    _open('toolchain', _Forge(), seat='stronghost-4')
+    assert task.main(['request', 'modules', 'toolchain', 'rust/crates/solve'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['modules', 'toolchain', 'rust/crates/solve'], cwd=tmp_path) == 0
+    assert task.main(['request', 'seat', 'toolchain', 'weakhost-1'], cwd=tmp_path) == 1
+    assert 'weak' in capsys.readouterr().err
+    _open('light', _Forge(), seat='weakhost-1')
+    assert task.main(['request', 'modules', 'light', 'rust/crates/mesh'], cwd=tmp_path) == 1
+    assert 'weakhost-1' in capsys.readouterr().err
