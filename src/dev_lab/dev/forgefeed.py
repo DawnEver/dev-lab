@@ -129,9 +129,11 @@ __all__ = [
     'RULE',
     'YIELDED',
     'ensure',
+    'entry',
     'heard',
     'held',
     'main',
+    'neutral_dir',
     'poll_once',
     'run',
     'running',
@@ -565,10 +567,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         case _ if {'-h', '--help'} & set(args):  # help on any verb is the usage, never a target (v1 #1465)
             emit(USAGE)
         case ['run']:
-            os.chdir(neutral_dir())
             return _run_logged()
         case ['start']:
-            os.chdir(neutral_dir())
             return _start()
         case ['status'] | ['status', _]:
             root = Path.cwd()
@@ -593,8 +593,19 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     return 0
 
 
+def entry(argv: list[str] | None = None) -> int:
+    """The process entry: ``run`` and ``start`` leave the launching tree for :func:`neutral_dir`, then :func:`main`.
+
+    The chdir is the PROCESS's, so it lives here and never in :func:`main`, which tests call in-process.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args in (['run'], ['start']):
+        os.chdir(neutral_dir())
+    return main(args)
+
+
 if __name__ == '__main__':
-    raise SystemExit(main())
+    raise SystemExit(entry())
 
 
 # ORIGINAL: one machine hearer reads declared repos' updated issues into task inboxes (D79, D81)

@@ -92,7 +92,7 @@ def test_the_hearer_leaves_the_checkout_it_was_launched_from_for_a_neutral_dir(
     seen: list[Path] = []
     monkeypatch.setattr(forgefeed, '_run_logged', lambda: seen.append(Path.cwd()) or 0)
     monkeypatch.setattr(forgefeed, '_start', lambda: seen.append(Path.cwd()) or 0)
-    assert forgefeed.main([verb]) == 0
+    assert forgefeed.entry([verb]) == 0
     assert [one.resolve() for one in seen] == [(tmp_path / 'home' / 'state').resolve()]
     assert lane.resolve() not in seen[0].resolve().parents
     monkeypatch.setattr(forgefeed, 'part', lambda _name: (_ for _ in ()).throw(OSError('no home')))
