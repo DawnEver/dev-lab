@@ -279,6 +279,7 @@ def tick(
     only: int = 0,
     clock: Callable[[], float] = time.monotonic,
     say: Callable[[str], None] = lambda _line: None,
+    cores_held: str = '',
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
 
@@ -321,6 +322,8 @@ def tick(
     (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first. *only*, a PR number, narrows the
     pass to the requests its head carries (D124(1): a research seat's one on-demand pass, ``forge request --run``).
     *say* hears each line the moment the tick adds it.
+    *cores_held* is the cluster standing's concurrent-core line (:func:`dev_lab.dev.forgeslurm.cores_held`), said
+    on a ``cpu`` refusal; ``''`` on a box.
     """
     began = clock()
     lines = _Said(say, status_flushed(root, client))
@@ -374,6 +377,7 @@ def tick(
         seat_role=role, allocation=_allocation(built) if serve.hpc else None,
         request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
         seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
+        cores_held=cores_held,
         runs_tests=bool(serve.hpc) and (seat_runs_tests(root) if runs_tests is None else runs_tests),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches

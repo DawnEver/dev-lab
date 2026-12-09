@@ -28,6 +28,7 @@ from typing import Any, Final, cast
 from lab_commons import config as machineconfig
 
 from dev_lab.dev import devprofile
+from dev_lab.dev.devprofile import merge
 
 __all__ = [
     'OWN_TABLE',
@@ -38,7 +39,6 @@ __all__ = [
     'declared_by',
     'hardlink_notice',
     'layered',
-    'merge',
     'this_machine',
     'uv_cache',
     'uv_env',
@@ -64,19 +64,6 @@ def _read(path: Path) -> dict[str, Any]:
     return tomllib.loads(path.read_text(encoding='utf-8'))
 
 
-def merge(under: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
-    """*under* with *over* laid on top, tables merged key by key and every other value replaced."""
-    out = dict(under)
-    for key, value in over.items():
-        below: object = out.get(key)
-        out[key] = (
-            merge(cast('Mapping[str, Any]', below), cast('Mapping[str, Any]', value))
-            if isinstance(value, Mapping) and isinstance(below, Mapping)
-            else value
-        )
-    return out
-
-
 def layered(live: Mapping[str, Any]) -> dict[str, Any]:
     """*live* over the family file its ``[family] source`` names (``[dev]`` aside): the whole machine a reader sees.
 
@@ -100,7 +87,7 @@ def declared(host_file: Path, family_file: Path) -> dict[str, Any]:
     if not host_file.is_file():
         host, _ = devprofile.host_declaration(family_file.parent, host_file.stem)
         return {**shared, **host['dev']}  # the profile REPLACES a shared key: its forges = {} grants no account
-    return merge(shared, _read(host_file).get('dev', {}))
+    return merge(shared, devprofile.with_profile(_read(host_file), family).get('dev', {}))
 
 
 def declared_by(own: Mapping[str, Any]) -> dict[str, Any]:

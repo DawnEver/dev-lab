@@ -12,6 +12,7 @@ ONE place that spells the namespace; ``[tool.lab_commons.<name>]`` holds only wh
 
 from __future__ import annotations
 
+import re
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -19,7 +20,7 @@ from typing import Any, Final
 
 from lab_commons.hpc.declared import RetiredTable, kit_tables
 
-__all__ = ['NAMESPACE', 'declared_in', 'declared_table', 'declares_membership', 'is_member']
+__all__ = ['NAMESPACE', 'declared_in', 'declared_table', 'declares_membership', 'is_member', 'retired_table_wall']
 
 #: The ``[tool.<NAMESPACE>]`` dev-lab's own configuration tables live under.
 NAMESPACE: Final = 'dev_lab'
@@ -73,3 +74,25 @@ def declares_membership(text: str) -> bool:
     except tomllib.TOMLDecodeError:
         return False
     return isinstance(tool.get(NAMESPACE), dict) or isinstance(tool.get('lab_commons'), dict)
+
+
+_RETIRED_CLAUSE: Final = re.compile(r'(\[tool\.[^\]]+\]) is retired: (.*)')
+_DECLARE_AS: Final = re.compile(r'declare it as (\[tool\.[^\]]+\])')
+
+
+def retired_table_wall(why: RetiredTable, root: Path) -> str:
+    """The RETIRED-TABLE refusal of *why* raised reading *root*'s ``pyproject.toml``: cause, file and door, one line.
+
+    Both raisers (:func:`declared_table` and lab-commons' ``kit_tables``) word each clause
+    ``<table> is retired: <replacement>``; a clause in another shape is said whole rather than dropped.
+    """
+    manifest = (root / 'pyproject.toml').as_posix()
+    said = []
+    for clause in str(why).split('; '):
+        if not (hit := _RETIRED_CLAUSE.fullmatch(clause)):
+            said.append(f'RETIRED-TABLE: {manifest}: {clause}; door: migrate the table and commit')
+            continue
+        table, replacement = hit.groups()
+        door = f'rename the table to {to[1]}' if (to := _DECLARE_AS.fullmatch(replacement)) else replacement
+        said.append(f'RETIRED-TABLE: {manifest} declares {table}, retired; door: {door} and commit')
+    return '\n'.join(said)

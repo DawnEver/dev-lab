@@ -288,6 +288,7 @@ def serve(
         ticking={
             'client': client, 'machine': machine, 'seat': seat, 'lease': lease, 'fetch': fetched, 'host': host,
             'usage': standing.usage if standing else None, 'weights': host_weights(table),
+            'cores_held': standing.cores_held if standing else '',
             'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify, 'yields': yields,
             'role': role, 'slice_s': beat_s, 'only': only,
             'reserve': None if seat is not None else functools.partial(reserving, root=root),

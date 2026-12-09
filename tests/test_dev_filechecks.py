@@ -174,6 +174,22 @@ def test_line_ending_and_eof_doors_name_a_normalize_command(tmp_path: Path, caps
         assert f'{(tmp_path / name).as_posix()}`' in said, 'the command names the failing path'
 
 
+def test_a_mixed_line_ending_door_names_the_declared_eol_and_the_renormalize_add(tmp_path: Path, capsys) -> None:
+    """v1 2026-12-06: a mixed-CRLF .toml refused at pre-commit; the door names its declared EOL and git's own door."""
+    git = shutil.which('git')
+    if git is None:
+        pytest.skip('git is not installed')
+    subprocess.run([git, 'init', '-q', str(tmp_path)], check=True, capture_output=True)
+    (tmp_path / '.gitattributes').write_text('* text=auto eol=lf\n*.bat text eol=crlf\n', encoding='utf-8')
+    for name, eol in (('c.toml', 'lf'), ('run.bat', 'crlf')):
+        path = tmp_path / name
+        path.write_bytes(b'a = 1\r\nb = 2\n')
+        assert main(['mixed-line-ending', str(path)]) == 1
+        door = capsys.readouterr().out.strip().splitlines()[-1]
+        assert f'declared EOL {eol}' in door, door
+        assert f'git add --renormalize {path.as_posix()}' in door, door
+
+
 def test_the_large_file_door_names_where_the_data_goes(tmp_path: Path, capsys) -> None:
     path = tmp_path / 'big.bin'
     path.write_bytes(b'x' * 3 * 1024)
