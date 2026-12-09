@@ -31,14 +31,18 @@ _REFS = [
 
 def _found(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, spent: bool) -> tuple[set[str], list[str]]:
     monkeypatch.setattr(forgeschedule, 'roles_at', lambda _root: SimpleNamespace(kind=lambda _role: HPC))
-    monkeypatch.setattr(forgeschedule, '_part_refs', lambda *_a, **_k: list(_REFS))
-    monkeypatch.setattr(forgeschedule, '_requests', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgeschedule, 'served_refs', lambda *_a, **_k: list(_REFS))
+    monkeypatch.setattr(forgeschedule, 'request_candidates', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgeschedule, 'commit_times', lambda *_a: {})
+    monkeypatch.setattr(forgeschedule, 'origin_hosts', lambda *_a: {})
+    monkeypatch.setattr(forgeschedule.cargostep, 'prefetch', lambda *_a: None)
+    monkeypatch.setattr(forgeschedule, 'optional_needs_each', lambda *_a: {})
+    monkeypatch.setattr(forgeschedule, 'walks', lambda *_a: {})
+    monkeypatch.setattr(forgeschedule, 'waiting_since', lambda *_a, **_k: {})
     monkeypatch.setattr(forgeschedule, '_with_cargo', lambda _r, _c, _sha, needed: list(needed))
     monkeypatch.setattr(forgeschedule, '_scarce', lambda *_a: frozenset())
     monkeypatch.setattr(forgeschedule, 'train_refs', lambda _root: ())
     monkeypatch.setattr(forgeschedule, 'head_login', lambda *_a: 'bob')
-    monkeypatch.setattr(forgeschedule, 'origin_host_of', lambda *_a: '')
-    monkeypatch.setattr(forgeschedule, '_when', lambda _root, _sha, now: now)
     monkeypatch.setattr(forgeschedule, '_ref_served', lambda *_a: True)
     said: list[str] = []
     found = forgeschedule.candidates(
