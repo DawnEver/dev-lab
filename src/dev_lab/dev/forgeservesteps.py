@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from lab_commons.compute.presence import demote
 from lab_commons.compute.toolchecks import CHECKS
+from lab_commons.config import machine
 from lab_commons.hpc.account import ClusterAccount
 
 from dev_lab.dev import ciworkflows, escapes, forgerunstate, forgeship, hostalarm, metrics, retention
@@ -33,6 +34,7 @@ from dev_lab.dev.forgedataruns import serve_step as data_runs
 from dev_lab.dev.forgedraft import alarms as idle_drafts
 from dev_lab.dev.forgedraft import ready_when_current, upper_ready
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgefleet import watch_servers
 from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgeintegration import alarms as sync_alarms
@@ -307,8 +309,9 @@ def repo_wide(
     In order: open the continuations of landed branches (:mod:`dev_lab.dev.prcontinue`) -- before anything prunes a
     branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, the request-door
     reply (:func:`malformed_requests`), the request carry (:func:`dev_lab.dev.forgerequestreap.serve_step`), starve,
-    prompt, the trunk-behind alarm (:mod:`dev_lab.dev.trunkbehind`), and the drift census
-    (:mod:`dev_lab.dev.drift`). No tick relocks: the bound relock executor does (:mod:`dev_lab.dev.relock`). The
+    prompt, the trunk-behind alarm (:mod:`dev_lab.dev.trunkbehind`), the drift census (:mod:`dev_lab.dev.drift`),
+    and every declared server's supervisor card (:func:`dev_lab.dev.forgefleet.watch_servers`: a dead supervisor
+    cannot alarm about itself). No tick relocks: the bound relock executor does (:mod:`dev_lab.dev.relock`). The
     family watch is per machine, not here (:func:`family`). The prune duty is the ``prune`` role's, run here only
     where the family binds it to ``hpc`` (:mod:`dev_lab.dev.roles`, D70).
     """
@@ -330,6 +333,10 @@ def repo_wide(
         drift_step(root, repo, say=say, alarm=alarm, now=clock())
     except (OSError, ValueError) as why:
         say(f'[serve] the drift census did not run: {why}')
+    try:
+        watch_servers(machine(), clock(), alarm=alarm, repo=repo, say=say)
+    except (OSError, ValueError) as why:
+        say(f'[serve] the server supervisor watch did not run: {why}')
 
 
 def every_host(

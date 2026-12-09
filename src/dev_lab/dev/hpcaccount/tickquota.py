@@ -93,3 +93,7 @@ def guard(
         subject = f'{who} storage is still at {watch.name} on {watch.binding} after the full retention pass'
         alarm(Alarm(STORAGE, repo, subject, watch.text))
     return watch.name
+
+
+# ORIGINAL: 2026-12-05, the HPC tick reads its quota before anything runs
+__provenance__ = ('original',)

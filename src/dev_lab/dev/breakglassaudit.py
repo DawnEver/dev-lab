@@ -139,3 +139,7 @@ def main(
         emit(f'[breakglass audit] {why}', err=True)
     emit(f'[breakglass audit] {found.claims} merged claim(s) in {read}: {len(found.unheld)} not on their target')
     return 1 if found.unread else 2 if found.unheld else 0
+
+
+# ORIGINAL: 2026-12-04, break-glass merged claims audited against the branch that should hold their heads
+__provenance__ = ('original',)

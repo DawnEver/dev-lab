@@ -211,6 +211,7 @@ def _publish(
         upgrade=card.last_audit(Path(args.card_audit)) if args.card_audit else None,
         memory=card.own_memory(),
         history=tuple(args.card_history),
+        started=args.started,
     )
     try:
         card.write(path, found)
@@ -239,6 +240,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         '--card-history', action='append', default=[], help='a metric whose hourly history the card keeps (repeat)'
     )
     args = parser.parse_args(argv)
+    args.started = now().isoformat()  # the card's ``started``: what proves a post-upgrade process cycled
 
     config, registry, store, project = _context(args)
     if args.verb == 'digest':
