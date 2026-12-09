@@ -12,7 +12,7 @@ import lab_commons.launch as _door
 from lab_commons import extras
 from lab_commons.log import emit
 
-from dev_lab.dev import uvrelease
+from dev_lab.dev import uvrelease, venvpointer
 from dev_lab.dev._dep_network import CHILD_WALL_S, run_change
 from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python, env_fits, env_version, requires_python
 from dev_lab.dev.family import declared_table
@@ -31,6 +31,7 @@ from dev_lab.dev.lockcheck import (
 from dev_lab.dev.uvfollow import follow
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import current
+from dev_lab.dev.worktreeunbare import unbare
 
 #: The package every family kit builds on: a kit moved without it imports modules its floor does not carry (#994).
 FAMILY_FLOOR: Final = 'lab-commons'
@@ -66,12 +67,16 @@ def target_root(root: Path | None, cwd: Path) -> Path:
     if git_binary is None:
         msg = 'git is required to identify the target worktree safely'
         raise FileNotFoundError(msg)
+    unbare((cwd / root).resolve() if root is not None else cwd)  # a shared core.bare=true tree runs no git first
     current = _checkout(cwd, git_binary)
     target = (cwd / root).resolve() if root is not None else current[0] if current else cwd.resolve()
     checkout = _checkout(target, git_binary)
     if checkout is not None and target == checkout[1].parent and (current is None or current[0] != target):
         if current is not None and current[1] == checkout[1]:
-            msg = f'a worktree may not mutate main at {target}; bootstrap its own environment'
+            msg = (
+                f'a worktree may not mutate main at {target}; bootstrap its own environment, or build the primary '
+                f"checkout's from inside it: cd {target} && {sys.executable} -m dev_lab.dev.dep --bootstrap {target}"
+            )
         else:
             msg = (
                 f"{target} is another primary checkout, and a primary checkout's environment moves only from that "
@@ -147,7 +152,8 @@ def own_interpreter(root: Path, python: str) -> str:
     """
     candidate = Path(python) if Path(python).is_file() else Path(sys.executable)
     resolved = candidate.absolute()
-    owned = tuple(base / name for base in {root.absolute(), root.resolve()} for name in ('.venvs', '.venv'))
+    in_tree = (base / name for base in {root.absolute(), root.resolve()} for name in ('.venvs', '.venv'))
+    owned = (*in_tree, venvpointer.home(root).absolute())
     if Path(python).is_file() and any(resolved.is_relative_to(home) for home in owned):
         if env_fits(root, python):
             return python

@@ -17,7 +17,7 @@ from dev_lab.dev.forgeclaim import MINE, Work
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgeschedule import NOT_ADMITTED
 from dev_lab.dev.forgestatus import CommitStatus
-from dev_lab.dev.forgewait import NEVER_FITS, Box, card_budgets, nowhere, tell, wait_context
+from dev_lab.dev.forgewait import NEVER_FITS, WAIT_DOOR, Box, card_budgets, nowhere, tell, wait_context
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.platformparts import part_context
 
@@ -127,26 +127,32 @@ class _Posts:
 _NO_CLIENT = cast('Client', None)
 
 
-def test_a_part_waiting_past_the_bound_is_told_once_an_hour_and_settled_when_claimed() -> None:
-    """PLANTED CONTROLS: under the bound, a request (told on its issue), or a fleet hold -- nothing is posted."""
+def test_a_ranked_part_not_admitted_is_told_at_the_first_tick_once_an_hour_and_settled_when_claimed() -> None:
+    """Measured 2026-12-07: a head ranked 41/46 carried no ``waits/`` status, its tip moved before a bound passed.
+
+    Every part blocked ``not admitted`` is told at once, naming its position, why and the door.
+    PLANTED CONTROLS: a request (told on its issue) or a fleet hold -- nothing is posted.
+    """
     post = _Posts()
-    blocked = f'{NOT_ADMITTED}: lacking mem_gb (12.4 asked, 0 free); earliest start 2026-10-25T13:00Z'
+    why = 'lacking mem_gb (12.4 asked, 0 free); earliest start 2026-10-25T13:00Z'
+    blocked = f'{NOT_ADMITTED}: {why}'
     queue = [
         _ranked('base', 7.2, blocked),
-        _ranked('base', 1.0, blocked, sha='b' * 40),
+        _ranked('base', 0.0, blocked, sha='b' * 40),
         _ranked('base', 9.0, blocked, kind=REQUEST, sha='c' * 40),
         _ranked('base', 9.0, 'waiting behind its ref run', sha='d' * 40),
     ]
-    said = tell(_NO_CLIENT, queue, [], history=lambda _sha: (), hours=6.0, host='gbox', post=post)
-    head = 'waited 7 h on gbox: lacking mem_gb (12.4 asked, 0 free); earliest start 2026-10-25T13:00Z'
-    assert post.made == [('a' * 40, 'waits/base', 'pending', head)]
-    assert len(said) == 1
+    said = tell(_NO_CLIENT, queue, [], history=lambda _sha: (), host='gbox', post=post)
+    head = f'waited 7 h on gbox, position 1/4: {why} -- {WAIT_DOOR}'
+    fresh = f'waited 0 h on gbox, position 2/4: {why} -- {WAIT_DOOR}'
+    assert post.made == [('a' * 40, 'waits/base', 'pending', head), ('b' * 40, 'waits/base', 'pending', fresh)]
+    assert len(said) == 2
     told = CommitStatus(wait_context('base'), 'pending', head, '', id=7)
     post.made.clear()
-    tell(_NO_CLIENT, queue[:1], [], history=lambda _sha: (told,), hours=6.0, host='gbox', post=post)
+    tell(_NO_CLIENT, queue[:1], [], history=lambda _sha: (told,), host='gbox', post=post)
     assert post.made == [], 'told this hour already'
     claimed = Work('pr/x', 'a' * 40, 'base', MINE)
-    tell(_NO_CLIENT, [], [claimed], history=lambda _sha: (told,), hours=6.0, host='gbox', post=post)
+    tell(_NO_CLIENT, [], [claimed], history=lambda _sha: (told,), host='gbox', post=post)
     assert post.made == [('a' * 40, 'waits/base', 'success', 'claimed by gbox')]
 
 

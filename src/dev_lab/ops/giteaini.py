@@ -17,12 +17,17 @@ reload does (:func:`dev_lab.ops.caddy.install_caddy`): an unchanged file whose s
 write whose restart never ran is named again. On the live host ``install`` runs that restart itself
 (:func:`restart`).
 
+``gitea show`` READS WITHOUT A GRANT (:func:`show`): each declared key's live value beside its declaration, and
+whether it holds -- ``holds``, ``DIFFERS`` or ``ABSENT``. A key whose name carries a secret word (:data:`SECRET_KEY`:
+``TOKEN``, ``SECRET``, ``KEY``, ``PASSW``) is masked on both sides, its verdict still said; no other key is read.
+
 A section, key or value that could widen the file it lands in -- a newline, a bracket in a key, an ``=`` in a key --
 is refused at load, as is a non-scalar value.
 """
 
 from __future__ import annotations
 
+import argparse
 import difflib
 import hashlib
 import re
@@ -32,13 +37,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, cast
 
-__all__ = ['Gitea', 'install_gitea', 'merged', 'plan', 'restart', 'restart_step']
+__all__ = [
+    'SECRET_KEY',
+    'Gitea',
+    'add_parser',
+    'install_gitea',
+    'live_values',
+    'merged',
+    'plan',
+    'restart',
+    'restart_step',
+    'show',
+]
 
 #: A section or key name that lands in ``app.ini``: plain characters only (``cron.git_gc_repos``, ``core.commitGraph``).
 _NAME: Final = re.compile(r'[A-Za-z0-9_.-]+')
 #: Beside the file: ``sha256sum``'s line for the file the last restart loaded.
 _STAMP: Final = '.restarted-sha256'
 _BACKUP: Final = '.bak-dev-lab'
+#: A key whose value ``show`` never prints: its name carries a secret word (``SECRET_KEY``, ``PASSWD``).
+SECRET_KEY: Final = re.compile(r'TOKEN|SECRET|KEY|PASSW', re.IGNORECASE)
+_MASK: Final = '***'
 
 type Runner = Callable[[list[str]], int]
 
@@ -192,3 +211,39 @@ def restart(role: Gitea, root: Path, run: Runner) -> bool:
     stamp = live.with_name(f'{live.name}{_STAMP}')
     stamp.write_text(f'{hashlib.sha256(live.read_bytes()).hexdigest()}  {role.file}\n', encoding='utf-8')
     return True
+
+
+def add_parser(add: Callable[..., argparse.ArgumentParser]) -> None:
+    """``gitea show [--root <dir>]``, through *add* (the verbs' ``add_parser``)."""
+    gitea = add('gitea', help='read the declared [ops.gitea] app.ini keys, live against declared')
+    gitea.add_argument('action', choices=('show',))
+    gitea.add_argument('--root', type=Path, default=Path('/'), help='read the app.ini under this root (a test root)')
+
+
+def live_values(text: str, declared: Mapping[str, Mapping[str, str]]) -> dict[str, dict[str, str | None]]:
+    """``{section: {key: live value or None}}`` for every declared key, read from the section's first span."""
+    lines = text.splitlines()
+    starts = [(i, name) for i, line in enumerate(lines) if (name := _header(line)) is not None]
+    out: dict[str, dict[str, str | None]] = {}
+    for section, keys in declared.items():
+        span = next(((i, starts[n + 1][0] if n + 1 < len(starts) else len(lines))
+                     for n, (i, name) in enumerate(starts) if name == section), None)  # fmt: skip
+        found = {} if span is None else {
+            key: lines[j].split('=', 1)[1].strip() for j in range(span[0] + 1, span[1]) if (key := _key(lines[j]))
+        }  # fmt: skip
+        out[section] = {key: found.get(key) for key in keys}
+    return out
+
+
+def show(role: Gitea, root: Path) -> list[str]:
+    """One line per declared key: its live value, its declaration and whether it holds; secret values masked."""
+    declared = role.lines()
+    lines: list[str] = []
+    for section, keys in live_values(_live(role, root).read_text(encoding='utf-8'), declared).items():
+        for key, live in keys.items():
+            want = declared[section][key]
+            verdict = 'ABSENT' if live is None else 'holds' if live == want else 'DIFFERS'
+            masked = SECRET_KEY.search(key) is not None
+            said = 'absent' if live is None else f'live {_MASK if masked else live}'
+            lines.append(f'[{section}] {key}: {said}, declared {_MASK if masked else want} -- {verdict}')
+    return lines

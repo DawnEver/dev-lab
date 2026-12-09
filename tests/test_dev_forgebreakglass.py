@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 from _ops_fixtures import git
 
-from dev_lab.dev import remote
+from dev_lab.dev import forgebreakglass, remote
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forgebreakglass import merge_main, promote_trunk, wave_main
@@ -50,15 +50,14 @@ def test_open_sends_the_granted_credential(tmp_path: Path) -> None:
 def test_open_without_a_granted_credential_is_refused_and_sends_nothing(tmp_path: Path) -> None:
     send = _Recorder()
     assert wave_main(['open', '--credential', 'missing'], table=_TABLE, send=send, home=tmp_path) == 2
-    assert wave_main(['open'], table=_TABLE, send=send, home=tmp_path) == 2
     assert send.sent == []
 
 
 def test_the_open_refusal_names_both_doors_and_the_window(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert wave_main(['open'], table=_TABLE, send=_Recorder(), home=tmp_path) == 2
+    assert wave_main(['open', '--credential', 'missing'], table=_TABLE, send=_Recorder(), home=tmp_path) == 2
     said = capsys.readouterr().err
-    assert '--code <code>' in said
-    assert 'python -m dev_lab.ops.consent grant <request.json> --code <code>' in said
+    assert 'ask for the code when it says READY' in said
+    assert '--code' not in said
     assert '"action": "breakglass.wave"' in said
     assert '30 s' in said
 
@@ -77,9 +76,10 @@ class _Grant:
         return written
 
 
-def test_open_with_a_code_grants_then_opens_once_each(tmp_path: Path) -> None:
+def test_open_with_a_code_grants_then_opens_once_each(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '123456')  # written at READY
     send, grant_ = _Recorder(), _Grant()
-    argv = ['open', '--code', '123456', '--hours', '2', '--max-merges', '3']
+    argv = ['open', '--hours', '2', '--max-merges', '3']
     assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 0
     [(request, code)] = grant_.calls
     assert code == '123456'
@@ -106,17 +106,19 @@ def test_open_via_telegram_grants_on_the_press_then_opens(tmp_path: Path) -> Non
     assert send.sent == [{'action': 'open', 'credential': {'id': 'g1'}}]
 
 
-def test_an_expired_code_is_refused_before_anything_opens(tmp_path: Path) -> None:
+def test_an_expired_code_is_refused_before_anything_opens(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '000000')  # written at READY
     send, grant_ = _Recorder(), _Grant('the code is wrong or outside its 30-second window')
-    argv = ['open', '--code', '000000', '--hours', '1', '--max-merges', '1']
+    argv = ['open', '--hours', '1', '--max-merges', '1']
     assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 2
     assert len(grant_.calls) == 1
     assert send.sent == []
 
 
-def test_open_with_a_code_and_no_bounds_asks_for_the_d495_week(tmp_path: Path) -> None:
+def test_open_with_a_code_and_no_bounds_asks_for_the_d495_week(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '123456')  # written at READY
     send, grant_ = _Recorder(), _Grant()
-    assert wave_main(['open', '--code', '123456'], table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 0
+    assert wave_main(['open'], table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 0
     [(request, _)] = grant_.calls
     assert request['params'] == {'max_merges': WAVE_MERGES, 'hours': WAVE_HOURS}
     assert (WAVE_HOURS, WAVE_MERGES) == (168.0, 1000)  # D495: a week, a thousand merges
@@ -155,6 +157,10 @@ def test_a_merge_sends_the_shown_head_and_no_code(tmp_path: Path) -> None:
 
 class _Shut:
     """A fake forge holding PR 7 merged by someone else, and PR 8 closed unmerged."""
+
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
 
     def pr_view(self, number: int) -> PullRequest:
         merged = number == 7
@@ -255,6 +261,10 @@ def test_promote_trunk_sends_the_repo_sha_and_reason_and_no_credential(tmp_path:
 class _Queue:
     """A fake forge holding open PRs 1, 2 and 3 on heads pr/t/one, pr/t/two, pr/t/three."""
 
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
+
     def __init__(self) -> None:
         self.views: dict[int, int] = {}
 
@@ -332,6 +342,10 @@ def test_preflight_asks_the_server_to_judge_the_bounds(tmp_path: Path) -> None:
 
 class _AfterMerge:
     """PR 7 open when shown; *merged* says whether the forge holds it merged once the server answered."""
+
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
 
     def __init__(self, *, merged: bool) -> None:
         self.merged, self.views = merged, 0
@@ -520,6 +534,10 @@ def _origin(tmp_path: Path) -> Path:
 class _Landing:
     """PR 7 open until its *after*-th read past the first, then merged (the forge's state, read fresh each time)."""
 
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
+
     def __init__(self, *, after: int) -> None:
         self.after, self.views = after, 0
 
@@ -557,8 +575,9 @@ def test_preflight_refuses_an_old_server_asked_above_the_old_limits(
 
 
 def test_preflight_clamps_a_wave_to_an_old_servers_limits_and_open_says_it_again(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '123456')  # written at READY
     old, calls = _Recorder(said='no wave'), []
     assert wave_main(['open', '--preflight'], table=_TABLE, send=old, home=tmp_path,
                      preflight_=_recording(calls)) == 0  # fmt: skip
@@ -570,7 +589,7 @@ def test_preflight_clamps_a_wave_to_an_old_servers_limits_and_open_says_it_again
                        .read_text(encoding='utf-8'))  # fmt: skip
     assert 'clamped to them' in stamp['clamped']
     grant_ = _Grant()
-    assert wave_main(['open', '--code', '123456'], table=_TABLE, send=_Recorder(), home=tmp_path, grant_=grant_) == 0
+    assert wave_main(['open'], table=_TABLE, send=_Recorder(), home=tmp_path, grant_=grant_) == 0
     assert 'the wave is clamped to them: sending 24 h, 100 merges' in capsys.readouterr().out
     assert grant_.calls[0][0]['params'] == {'hours': 24.0, 'max_merges': 100}
 
@@ -595,12 +614,13 @@ def test_preflight_on_a_new_server_is_not_clamped(tmp_path: Path, capsys: pytest
 
 
 def test_an_open_refusal_is_the_last_line_named_as_the_outcome(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The ssh answer joins the server's stderr notices and its refusal; the outcome lifts the refusal out, last."""
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '123456')  # written at READY
     refusal = f'refused: hours above wave_ceiling = 24 h [{version_line("a" * 40)}]'
     send = _Recorder(status=2, said=f'[ops] repos warning: a config notice\n{refusal}\n[ops] a trailing note')
-    argv = ['open', '--code', '123456', '--hours', '168', '--max-merges', '1000']
+    argv = ['open', '--hours', '168', '--max-merges', '1000']
     assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=_Grant()) == 2
     last = capsys.readouterr().err.strip().splitlines()[-1]
     assert last == f'[breakglass] open REFUSED: {refusal}'
@@ -629,7 +649,7 @@ def test_code_from_says_ready_first_then_sends_the_code_the_moment_it_lands(
 
 def test_code_from_with_no_code_in_time_spends_nothing_and_names_the_door() -> None:
     clock = iter(range(0, 10_000, 100))
-    with pytest.raises(ConsentRefused, match='none was spent; door: run breakglass open --code-from again'):
+    with pytest.raises(ConsentRefused, match='none was spent; door: run the same breakglass command again'):
         await_code(
             Path('never-written.txt'),
             who='breakglass',
@@ -637,3 +657,105 @@ def test_code_from_with_no_code_in_time_spends_nothing_and_names_the_door() -> N
             sleep=lambda _s: None,
             clock=lambda: float(next(clock)),
         )
+
+
+class _Moving:
+    """A fake forge holding open PR 7 whose head moved past the reviewed commit; it never holds it merged."""
+
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
+
+    def __init__(self, head: str) -> None:
+        self.head = head
+
+    def pr_view(self, number: int) -> PullRequest:
+        return PullRequest(number, 'fix', 'open', '', 'u', 'a', 'pr/fix', 'integrate/main', head_sha=self.head)
+
+
+def _moved_branch(tmp_path: Path) -> tuple[str, str, str]:
+    """``(reviewed, head, stray)``: a branch two commits past *reviewed*, and a commit off it."""
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    commit = ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--no-verify', '--allow-empty', '-m']
+    git(tmp_path, *commit, 'root')
+    git(tmp_path, *commit, 'reviewed')
+    reviewed = git(tmp_path, 'rev-parse', 'HEAD')
+    git(tmp_path, *commit, 'later')
+    head = git(tmp_path, 'rev-parse', 'HEAD')
+    git(tmp_path, 'checkout', '-q', '-b', 'side', 'HEAD~2')
+    git(tmp_path, *commit, 'stray')
+    return reviewed, head, git(tmp_path, 'rev-parse', 'HEAD')
+
+
+def _at(tmp_path: Path, at: str, head: str, send: Send, judged: list[str] | None = None) -> int:
+    def gates(_root: Path, _client: Client, pull: PullRequest) -> tuple[()]:
+        if judged is not None:
+            judged.append(pull.head_sha)
+        return ()
+
+    return merge_main(['7', '--reason', 'review-bot is down', '--at', at], cwd=tmp_path,
+                      client=cast('Client', _Moving(head)), table=_TABLE, send=send, gates=gates,
+                      sleep=_no_sleep)  # fmt: skip
+
+
+def test_at_an_ancestor_of_the_head_sends_it_and_the_gates_judge_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #3315: the reviewed sha lands though the head moved on; the gates (admission, verdict) judge THAT sha."""
+    reviewed, head, _stray = _moved_branch(tmp_path)
+    send, judged = _Recorder(said=f'merged at {reviewed[:12]}'), []
+    assert _at(tmp_path, reviewed[:10], head, send, judged) == 0
+    assert judged == [reviewed]
+    assert send.sent == [{'action': 'merge', 'repo': 'forge.example/owner/alpha', 'pr': 7, 'head': head,
+                          'at': reviewed, 'reason': 'review-bot is down'}]  # fmt: skip
+    out = capsys.readouterr().out
+    assert f'LANDED forge.example/owner/alpha#7 at {reviewed[:12]}' in out
+    assert 'stays open' in out
+
+
+def test_at_a_commit_off_the_head_is_refused_naming_the_cause_and_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _reviewed, head, stray = _moved_branch(tmp_path)
+    send = _Recorder()
+    assert _at(tmp_path, stray, head, send) == 2
+    assert send.sent == []
+    err = capsys.readouterr().err
+    assert f'{stray[:12]} is not an ancestor of #7 head {head[:12]}' in err
+    assert 'Door:' in err
+
+
+def test_at_the_head_itself_still_sends_the_exact_sha(tmp_path: Path) -> None:
+    """v1 #3364: --at equal to the head at view time was collapsed to a PR merge, which landed a later push."""
+    _reviewed, head, _stray = _moved_branch(tmp_path)
+    send = _Recorder(said='merged')
+    assert _at(tmp_path, head, head, send) == 0
+    assert [request.get('at') for request in send.sent] == [head]
+    assert send.sent[0]['head'] == head
+
+
+def test_at_is_one_pr_never_a_queue() -> None:
+    with pytest.raises(SystemExit):
+        merge_main(['1', '2', '--queue', '--reason', 'r', '--at', 'a' * 40], table=_TABLE, send=_Recorder())
+
+
+def test_a_merge_is_refused_before_sending_while_landing_is_paused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """User ruling D132: the client refuses a paused repository's merge and sends nothing; resumed, it sends."""
+    from _forge_state import StateForge  # noqa: PLC0415 -- the stateful forge, read by this test alone
+
+    from dev_lab.dev.forgepause import RESUME_DOOR, pause, paused, resume  # noqa: PLC0415
+
+    forge = StateForge()
+    pause(forge, 'the merge job double-merged', by='alice@box')
+    send = _Recorder()
+    code = merge_main(['7', '--reason', 'r'], cwd=tmp_path, client=cast('Client', forge), table=_TABLE, send=send)
+    assert code == 2
+    assert send.sent == []
+    err = capsys.readouterr().err
+    for part in ('LANDING-PAUSED', 'alice@box', 'double-merged', RESUME_DOOR):
+        assert part in err
+    resume(forge)  # PLANTED CONTROL: resumed, the same forge pauses nothing
+    assert paused(forge) is None

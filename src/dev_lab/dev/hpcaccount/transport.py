@@ -36,7 +36,7 @@ from dev_lab.dev.sshholdwire import HoldRefused
 
 __all__ = [
     'DEPLOY_S', 'PROBE_S', 'TAIL', 'HoldRefused', 'Started', 'describe', 'door', 'grant_runner', 'held', 'host_runner',
-    'live_host', 'ordered_targets', 'outcomes', 'start',
+    'live_host', 'ordered_targets', 'outcomes', 'proven', 'start',
 ]  # fmt: skip
 
 #: How long one deploy may take on a held session (it runs in the foreground there: the holder owns the stream).
@@ -152,8 +152,8 @@ def _probed(dest: str, runner: Runner) -> Runner:
 def grant_runner(grant: Grant, timeout: float = _TIMEOUT, *, first: str = '') -> Runner:
     """The grant's login hosts, *first* leading: the first with a live held session, else key-only ssh in order.
 
-    A host failed over TO is probed first with a short bound (:data:`PROBE_S`), so a silent one costs seconds,
-    never the full *timeout*.
+    Every host, the lead included, is probed first with a short bound (:data:`PROBE_S`), so a silent one (hpclogin01,
+    2026-12-05: it authenticates and never answers) costs seconds, never the full *timeout*.
     """
     order = ordered_targets(grant, first)
     for dest in order:
@@ -222,7 +222,25 @@ def start(dest: str, command: str, log: IO[Any]) -> int | Started:
         output, status = sshholdrun.run_command(dest, command, DEPLOY_S)
         log.write(f'{output}\n[held session {dest}] exit {status}\n')
         return status
+    proven(dest)
     return remote.detached(remote.ssh_argv(dest, command, batch=True), log)
+
+
+def proven(dest: str) -> None:
+    """Prove *dest* answers a BatchMode ``true`` within :data:`PROBE_S` before anything starts there; else refuse.
+
+    Measured 2026-12-06: ``deploy-fleet`` printed nothing and hung until its caller's 50 min timeout -- a remote
+    step started on a path never proven. A second-factor host with no warm hold refuses naming the sshhold door; a
+    silent one names its overrun. Never a prompt, never a wait past the bound.
+    """
+    try:
+        _ssh(dest, PROBE_S)('true', None)
+    except HoldRefused as wants_code:
+        msg = f'no warm SSH hold for {dest} (it asks a second factor BatchMode cannot type): ' + door(dest)
+        raise HoldRefused(msg) from wants_code
+    except subprocess.TimeoutExpired as silent:
+        msg = f'{dest} did not answer a BatchMode probe within {PROBE_S:.0f} s, so nothing was started there'
+        raise Unreachable(msg) from silent
 
 
 #: The lines of an account's log said with its outcome: the remote's last words, where a failure names itself.
@@ -244,11 +262,15 @@ def outcomes(
     Measured 2026-11-27: ``deploy-fleet`` exited 0 with every log holding only its "started" line, so a remote that
     crashed was never said (EVERY-WALL-TEACHES). No barrier: an account is reported when IT ends, never after the
     slowest. One still running after *wait_s* is reported unfinished and counts as not 0: its log keeps filling.
+    While it runs, each new ``[deploy]`` progress line its remote writes (a Slurm queue state, a lock wait, a reap)
+    is said as it lands -- 2026-12-06: a kit job PENDING in Slurm left the deploy silent for its whole wait.
     """
     pending, failed, waited = list(started), 0, 0.0
+    seen: dict[Path, int] = {}
     while pending:
         for item in list(pending):
             user, log, handle = item
+            _progress(log, seen, say)
             status = handle if isinstance(handle, int) else handle.poll()
             if status is not None:
                 pending.remove(item)
@@ -262,6 +284,20 @@ def outcomes(
             nap(1.0)
             waited += 1.0
     return failed
+
+
+def _progress(log: Path, seen: dict[Path, int], say: Callable[[str], None]) -> None:
+    """Say the ``[deploy]`` lines *log* gained since *seen* last read it (complete lines only)."""
+    if not log.is_file():
+        return
+    with log.open('rb') as read:
+        read.seek(seen.get(log, 0))
+        data = read.read()
+    complete = data[: data.rfind(b'\n') + 1]
+    seen[log] = seen.get(log, 0) + len(complete)
+    for line in complete.decode('utf-8', errors='replace').splitlines():
+        if line.startswith('[deploy] '):
+            say(f'  {line}')
 
 
 def _said(user: str, log: Path, outcome: str, say: Callable[[str], None], kind: str) -> None:

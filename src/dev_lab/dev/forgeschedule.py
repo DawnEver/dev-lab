@@ -14,11 +14,13 @@ EVERY HOST SERVES EVERY CLASS, from this one queue: ORDER is the rank, FIT is th
 (:mod:`lab_commons.compute.priority`). A candidate's class comes from where it is: the declared
 integration branch is ``integration`` -- its TIP alone (user ruling 2026-12-02, replacing D395's every
 first-parent commit: an older head is superseded like any coalesced ref's, :mod:`dev_lab.dev.forgesupersede`) --,
-the head of an open PR into it ``pr`` (a draft too: it gets a verdict, never readiness), a pushed branch a
-declared TRAIN pattern names (``[tool.dev_lab.forge] train_refs``, globs: :func:`train_refs`) ``pr`` too,
-for its cargo part alone -- the integrator's train runs ``cargo test`` and clippy on the fleet, its verdict read by
-``forge watch <sha>`` --, a request status on any of those heads ``request``, and any other origin branch the class
-ONE ORDERED RULE names (``classes_by_ref``, first match); a branch no pattern matches is not served.
+every task's integration branch ``pr/<task>/integration`` ``pr`` (D558; a draft PR too: it gets a verdict, never
+readiness) -- the head of an open PR from any other branch is a retired per-feature head and NO candidate
+(:func:`landing`, D558) --, a pushed branch a declared TRAIN pattern names (``[tool.dev_lab.forge] train_refs``, globs:
+:func:`train_refs`) ``pr`` too, for its cargo part alone -- the integrator's train runs ``cargo test`` and
+clippy on the fleet, its verdict read by ``forge watch <sha>`` --, a request status on any of those heads
+``request``, and any other origin branch the class ONE ORDERED RULE names (``classes_by_ref``, first match); a
+branch no pattern matches is not served.
 
 ``base`` is an OPEN table of classes (``integration``, ``pr``, ``feature``, ``branch``, ``request`` by family default),
 ``boost`` is what the user attached on the forge (a declared label such as ``priority:user``, or an
@@ -82,15 +84,15 @@ from lab_commons.compute.model import (
     Candidate,
     Ranked,
     Schedule,
-    starved,
 )
-from lab_commons.hpc.needsets import scarce_parts, vocabulary_at
+from lab_commons.hpc.needsets import scarce_parts
 from lab_commons.hpc.retired import RETIRED
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
 from dev_lab.dev import cargostep
 from dev_lab.dev._forgeschedule_issues import optional
 from dev_lab.dev._forgeschedule_requests import request_candidates
+from dev_lab.dev._forgeschedule_since import waiting_since, walks
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.fetchedrefs import commit_times, origin_tips, ref_usage
 from dev_lab.dev.forgealarm import STARVED, Alarm
@@ -107,7 +109,8 @@ from dev_lab.dev.forgework import GITEA, Client
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
-from dev_lab.dev.roles import HPC, TESTS, optional_needs_at, optional_parts, roles_at
+from dev_lab.dev.roles import HPC, TESTS, optional_needs_each, optional_parts, roles_at
+from dev_lab.dev.vocabularies import vocabulary
 
 __all__ = [
     'NOT_ADMITTED',
@@ -116,15 +119,18 @@ __all__ = [
     'OVER_BUDGET',
     'SERVED_FIRST',
     'SLICE_SPENT',
+    'TASK_INTEGRATION',
     'candidates',
     'coalesced',
     'held',
     'host_weights',
+    'landing',
     'load_schedule',
     'over_budget',
     'repo_name',
     'served_refs',
     'starved_alarms',
+    'starving',
     'train_refs',
 ]
 
@@ -140,6 +146,10 @@ SLICE_SPENT: Final = "this tick's time slice is spent"
 #: is small and a person waits on it; ranked below every PR head it waited hours behind a seat's PR runs. A repository
 #: still declares its own ``served_first``.
 SERVED_FIRST: Final = (INTEGRATION, REQUEST, PR)
+#: A task's integration branch (D558: a task lands as ONE PR whose head is it): a ``pr`` head whether or not its PR
+#: is open. Any other PR head is a retired per-feature head (:func:`landing`): measured 2026-12-07, oldest-first
+#: they took every claim from the task tips, some unclaimed for 31 h.
+TASK_INTEGRATION: Final = 'pr/*/integration'
 
 
 def load_schedule(root: Path) -> Schedule:
@@ -190,18 +200,35 @@ def host_weights(table: Mapping[str, Any]) -> dict[str, float]:
     return {str(repo): float(weight) for repo, weight in dict(table.get('weights', {})).items()}
 
 
+def starving(queue: Sequence[Ranked], schedule: Schedule) -> list[tuple[int, Ranked]]:
+    """``(rank, item)`` of every candidate of *queue* past its class's ``starve_after``, blocked or not.
+
+    A candidate merely ranked below a full pool counts; one held behind its own ref's run in flight does not.
+
+    Measured 2026-12-07: every task integration tip waited unclaimed up to 31 h with no alarm: the alarm read only
+    parts no host admits, and a tip ranked below a full pool carries no ``blocked`` reason at all.
+    """
+    found: list[tuple[int, Ranked]] = []
+    for position, item in enumerate(queue, start=1):
+        bound = schedule.starve_after_hours.get(item.candidate.kind)
+        if bound is not None and item.wait_h > bound and not item.blocked.startswith(WAITING_BEHIND):
+            found.append((position, item))
+    return found
+
+
 def starved_alarms(queue: Sequence[Ranked], schedule: Schedule, repo: str) -> list[Alarm]:
-    """A ``starved`` alarm for every candidate of *queue* past its class's bound, naming why it waits."""
+    """A ``starved`` alarm for every :func:`starving` candidate of *queue*, naming its rank and why it waits."""
     return [
         Alarm(
             STARVED,
             repo,
             f'{item.candidate.key} is starved',
             f'class {item.candidate.kind} waited {item.wait_h:.1f} h, past its '
-            f'{schedule.starve_after_hours[item.candidate.kind]:g} h bound; not claimed: {item.blocked}',
+            f'{schedule.starve_after_hours[item.candidate.kind]:g} h bound; ranked {position}/{len(queue)}, '
+            f'not claimed: {item.blocked or "below a full pool"}',
             about=item.candidate.key,
         )
-        for item in starved(queue, {one.candidate.repo: schedule for one in queue})
+        for position, item in starving(queue, schedule)
     ]
 
 
@@ -256,6 +283,21 @@ def _is_train(ref: str, trains: Sequence[str]) -> bool:
     return any(fnmatch.fnmatchcase(ref, one) for one in trains)
 
 
+def landing(root: Path, ref: str, schedule: Schedule, policy: Policy) -> bool:
+    """Whether *ref* is a LANDING candidate under D558.
+
+    The integration branch, a task's ``pr/<task>/integration``, a declared train, or a branch ``classes_by_ref``
+    classes. A per-feature ref is not, PR open or not: it is never offered, and a held run of it is cancelled and
+    released (:func:`dev_lab.dev.forgesupersede.superseding_tip`).
+    """
+    return (
+        ref == policy.integration
+        or fnmatch.fnmatchcase(ref, TASK_INTEGRATION)
+        or _is_train(ref, train_refs(root))
+        or schedule.class_of(ref) is not None
+    )
+
+
 def served_refs(
     root: Path, client: Client, schedule: Schedule, policy: Policy, *, say: Callable[[str], None]
 ) -> list[tuple[str, str, str, tuple[str, ...], int, str]]:
@@ -268,8 +310,13 @@ def served_refs(
     # A draft is served as any PR (D395 overrides D53 for queuing): it gets a verdict, never readiness.
     for pull in optional('open pull requests', lambda: pr_list(client), say):
         sha = tips.get(pull.head, pull.head_sha)
-        if pull.base == policy.integration and pull.head != policy.integration and sha:
+        into = pull.base == policy.integration and pull.head != policy.integration and sha
+        if into and landing(root, pull.head, schedule, policy):  # D558: a per-feature PR head lands nothing
             refs.append((pull.head, sha, PR, pull.labels, pull.number, pull.author))
+    served = {ref for ref, *_ in refs}
+    for branch, sha in sorted(tips.items()):  # D558: a task's integration branch is its PR head, PR opened or not
+        if fnmatch.fnmatchcase(branch, TASK_INTEGRATION) and branch not in served:
+            refs.append((branch, sha, PR, (), 0, ''))
     served = {ref for ref, *_ in refs}
     trains = train_refs(root)
     for branch, sha in sorted(tips.items()):
@@ -294,6 +341,7 @@ def candidates(
     declare: Callable[..., Declared] = declared_request,
     judging: Callable[[], bool] = lambda: True,
     history: Callable[[str], Sequence[CommitStatus]] = lambda _: (),
+    prefetch_ages: Callable[[Iterable[str]], None] = lambda _: None,
 ) -> tuple[Candidate, ...]:
     """Every candidate, ONE per ref and part: the ref's newest sha (coalesced). Fetches nothing.
 
@@ -320,8 +368,13 @@ def candidates(
     On Gitea a commit tracking a Cargo workspace also needs :data:`~dev_lab.dev.cargostep.PART` (:func:`_with_cargo`):
     no Actions job derives it there (user ruling 2026-11-27).
 
+    A part's age runs from when its REF first waited for it, not from the tip's commit
+    (:func:`~dev_lab.dev._forgeschedule_since.waiting_since`): a push never restarts a candidate's aging term.
+    Every ref's walk is read in one git pass (:func:`~dev_lab.dev._forgeschedule_since.walks`) and its commits are
+    handed to *prefetch_ages* before any row asks *history* of them (the reads it may make concurrently).
+
     A part needing a resource the sha's ``[tool.dev_lab.parts] optional_needs`` names is a LOCAL need, never a
-    candidate (user ruling 2026-12-04, :func:`~dev_lab.dev.roles.optional_needs_at`): never claimed nor starved.
+    candidate (user ruling 2026-12-04, :func:`~dev_lab.dev.roles.optional_needs_each`): never claimed nor starved.
 
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
@@ -348,6 +401,10 @@ def candidates(
     trains = train_refs(root)
     whens = commit_times(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
     hosts = origin_hosts(root, (sha for _, sha, *_ in served))
+    cargostep.prefetch(root, (sha for _, sha, *_ in served))  # a few git processes for every sha's workspaces
+    optional_needs = optional_needs_each(root, (sha for _, sha, *_ in served))  # one git for every sha's declaration
+    walked = walks(root, {sha: '' if ref == policy.integration else policy.integration for ref, sha, *_ in served})
+    prefetch_ages(sha for walk in walked.values() for sha, _ in walk)
     unjudged = 0
     for ref, sha, kind, labels, number, pr_author in served:
         judged = judging()
@@ -359,7 +416,9 @@ def candidates(
             needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
         else:
             needed = _with_cargo(root, client, sha, parts(sha))
-        local = optional_parts(needed, optional_needs_at(root, sha))  # a local need: never forge work (2026-12-04)
+        local = optional_parts(
+            needed, optional_needs.get(sha, frozenset())
+        )  # a local need: never forge work (2026-12-04)
         needed = [row for row in needed if row not in local]
         if kind == PR and judged:
             skipped = waived(sha)
@@ -367,6 +426,13 @@ def candidates(
             scarce = scarce_parts({row_part(row) for row in needed}, _scarce(root, sha))  # a row names its part
             reached |= {(ref, sha, row) for row in needed if row_part(row) in scarce}
         by = (pr_author or head_login(client, sha)) if needed else ''
+        stop = '' if ref == policy.integration else policy.integration
+        tip_at = whens.get(sha, now)
+        since = (
+            waiting_since(root, sha, needed, history, integration=stop, tip_at=tip_at, walked=walked.get(sha))
+            if judged
+            else {}
+        )
         found += [
             Candidate(
                 repo,
@@ -374,7 +440,7 @@ def candidates(
                 sha,
                 platform,
                 kind,
-                whens.get(sha, now),
+                since.get(platform, tip_at),
                 scope_of(kind, labels),
                 labels=labels,
                 number=number,
@@ -404,7 +470,7 @@ def _with_cargo(root: Path, client: Client, sha: str, needed: Sequence[str]) -> 
 def _scarce(root: Path, sha: str) -> frozenset[str]:
     """The scarce resources commit *sha* declares (:mod:`dev_lab.dev.forgescarce`); none when unreadable."""
     try:
-        return frozenset(vocabulary_at(root, sha).scarce)
+        return frozenset(vocabulary(root, sha).scarce)
     except ValueError, OSError, subprocess.SubprocessError:
         return frozenset()
 

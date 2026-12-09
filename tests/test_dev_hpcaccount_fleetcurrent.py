@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from lab_commons.hpc.grants import ACCESS_RULE, AccessRefused
 
 from dev_lab.dev.hpcaccount import fleetcurrent
-from dev_lab.dev.hpcaccount.fleetcurrent import AT_INTEGRATION, RULE, at_integration, kit_behind
+from dev_lab.dev.hpcaccount import session as hpcsession
+from dev_lab.dev.hpcaccount.fleetcurrent import AT_INTEGRATION, RULE, at_integration, kit_behind, role_refusal
 
 
 def _git(root: Path, *argv: str) -> str:
@@ -229,9 +232,65 @@ def test_every_phase_says_a_line_and_the_inner_deploy_runs_unbuffered(tmp_path: 
     deploy = calls[3]
     assert deploy[1:4] == ['-u', '-m', 'dev_lab.dev.hpcaccount']
     phases = [line.split(' -- ', 1)[0] for line in said]
-    assert phases[:4] == [
+    assert phases[:6] == [
+        '[deploy] fetch',
+        '[deploy] worktree',
         'deploy-fleet: deploying origin/main ' + calls[0][-1] + ' from ' + calls[0][6],
         'deploy-fleet: bootstrapping the worktree',
         'deploy-fleet: bootstrapped; starting the deploy',
         'deploy-fleet: the deploy exited 0',
     ]
+
+
+def _reach_refusing_verification(accounts: Sequence[str]) -> None:
+    if 'v1' in accounts:
+        msg = f"v1 is a 'verification' account and this machine reaches ['research'] -- {ACCESS_RULE}"
+        raise AccessRefused(msg)
+
+
+def test_a_verification_account_without_the_role_is_refused_before_any_worktree(tmp_path: Path) -> None:
+    root, _, _ = _repo(tmp_path)
+    calls: list[object] = []
+    said: list[str] = []
+    code = at_integration(
+        root, [], say=said.append, fetch=lambda _r, _n: None, integration_of=lambda _r: 'main',
+        run=lambda argv, **_: calls.append(argv) or SimpleNamespace(returncode=0),
+        admit=lambda: role_refusal(['r1', 'v1'], reach=_reach_refusing_verification),
+    )  # fmt: skip
+    assert code == 2
+    assert calls == [], 'refused before the slow worktree and bootstrap'
+    assert ACCESS_RULE in said[-1]
+    assert 'python -m dev_lab.dev.hpcaccount.session status' in said[-1]
+    assert 'session request --task' in said[-1]
+
+
+def test_a_research_only_deploy_without_the_role_proceeds(tmp_path: Path) -> None:
+    root, _, _ = _repo(tmp_path)
+    assert role_refusal(['r1'], reach=_reach_refusing_verification) is None
+    calls: list[object] = []
+    code = at_integration(
+        root, [], say=lambda _l: None, fetch=lambda _r, _n: None, integration_of=lambda _r: 'main',
+        run=lambda argv, **_: calls.append(argv) or SimpleNamespace(returncode=0),
+        admit=lambda: role_refusal(['r1'], reach=_reach_refusing_verification),
+    )  # fmt: skip
+    assert code == 0
+    assert len(calls) == 5, 'worktree, bootstrap, import, deploy, remove'
+
+
+def test_the_child_receives_the_parents_proving_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _, _ = _repo(tmp_path)
+    monkeypatch.delenv(hpcsession.CHECKOUT_ENV, raising=False)
+    parent = tmp_path / 'consumer'
+    parent.mkdir()
+    monkeypatch.chdir(parent)
+    envs: list[object] = []
+
+    def run(_argv: list[str], **kw: object) -> SimpleNamespace:
+        envs.append(kw.get('env'))
+        return SimpleNamespace(returncode=0)
+
+    assert at_integration(root, [], say=lambda _l: None, fetch=lambda _r, _n: None, run=run,
+                          integration_of=lambda _r: 'main') == 0  # fmt: skip
+    deploy_env = envs[3]
+    assert isinstance(deploy_env, dict)
+    assert deploy_env[hpcsession.CHECKOUT_ENV] == str(parent), 'the parent checkout, not the detached worktree'

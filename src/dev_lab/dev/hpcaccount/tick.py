@@ -27,8 +27,9 @@ from __future__ import annotations
 import getpass
 import shlex
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from lab_commons.config import config_path
 from lab_commons.hpc.declared import REFUSALS
@@ -40,8 +41,8 @@ from dev_lab.dev.forgeclaim import this_machine, this_seat
 from dev_lab.dev.forgefleet import serve_off
 from dev_lab.dev.forgehosts import card_host, mark_held
 from dev_lab.dev.forgeoutbox import unprompted_client
-from dev_lab.dev.hpcaccount import prep, tickquota
-from dev_lab.dev.hpcaccount.checks import ALWAYS, PINNED_RUST, follow_uv, runs, tool_plan
+from dev_lab.dev.hpcaccount import prep, tickload, tickquota
+from dev_lab.dev.hpcaccount.checks import ALWAYS, PINNED_RUST, broken_toolchain, follow_uv, runs, said, tool_plan
 from dev_lab.dev.hpcaccount.grantslice import RERENDER
 from dev_lab.dev.hpcaccount.spec import (
     RESEARCH,
@@ -53,7 +54,7 @@ from dev_lab.dev.hpcaccount.spec import (
     load,
     served,
     serves_here,
-    uv_cache,
+    uv_placement,
 )
 from dev_lab.dev.hpcaccount.steps import Step, Tools, build, declared, env_key, prune_uv, sharing_cache, update
 from dev_lab.dev.hpcaccount.tickwall import WALL, Wall, within
@@ -61,7 +62,7 @@ from dev_lab.dev.lockcheck import TOOLCHAIN
 from dev_lab.dev.roles import Unbound
 from dev_lab.dev.tickholder import Holder
 
-__all__ = ['account', 'announce_held', 'prep_build', 'prep_retry', 'tick']
+__all__ = ['account', 'announce_held', 'prep_build', 'prep_retry', 'skipped', 'tick']
 
 
 def account() -> str:
@@ -95,6 +96,70 @@ def _refresh(step: Step, spec: Deployment, home: Path, repo: Repo, submit: prep.
 
 
 _runs = runs
+_said = said
+
+#: The tools a broken rust toolchain stops: their probe's message names it (:func:`~.checks.broken_toolchain`).
+_RUST: Final = ('cargo', 'rustc')
+
+
+class _Heal:
+    """ONE reinstall of a rust toolchain rustup reports broken, in the checkout (its pin applies); then refused by name.
+
+    Measured 2026-12-06: an install a full quota cut short left ``missing manifest in toolchain 'stable-...'``, and
+    every env build failed in maturin's ``cargo metadata`` until the toolchain was reinstalled. The reinstall runs at
+    most once per job whatever reported it (a probe, the pinned install, the build); a toolchain still broken after
+    it is the quota's to answer, so the refusal names that door and the retry.
+    """
+
+    def __init__(self, step: Step, here: str, name: str) -> None:
+        self.step, self.here, self.name, self.done = step, here, name, ''
+
+    def __call__(self, text: str) -> bool:
+        """Whether *text* reports a broken toolchain and it was reinstalled now; a second report raises the refusal."""
+        if not (tc := broken_toolchain(text)):
+            return False
+        if self.done:
+            raise _StillBroken(self.refusal(tc, text))
+        self.done = tc
+        emit(f'[prep-build] {self.name}: broken rust toolchain {tc} (an interrupted install); reinstalling it once')
+        quoted = shlex.quote(tc)
+        reinstall = f'rustup toolchain uninstall {quoted} && rustup toolchain install {quoted} --profile minimal'
+        self.step.change(f'reinstall the rust toolchain {tc}', [*self.step.tools.sh, f'{self.here} && {reinstall}'])
+        return True
+
+    def found(self, tool: str) -> bool:
+        """Whether *tool* runs in the checkout; a rust tool whose probe names a broken toolchain heals, re-probed."""
+        sh = self.step.tools.sh
+        if _runs(sh, self.here, tool):
+            return True
+        if tool not in _RUST or not self(_said(sh, self.here, tool)):
+            return False
+        if _runs(sh, self.here, tool):
+            return True
+        self(_said(sh, self.here, tool))  # still broken: refused by name
+        return False
+
+    def again(self, rc: int, what: str, rerun: Callable[[], int]) -> int:
+        """*rc* of a step; a failure naming a broken toolchain heals it and runs *what* once more (refused if still)."""
+        if not rc or not self(self.step.output):
+            return rc
+        emit(f'[prep-build] {self.name}: {what} once more after the toolchain reinstall')
+        if rc := rerun():
+            self(self.step.output)  # still broken: refused by name
+        return rc
+
+    def refusal(self, tc: str, text: str) -> str:
+        first = next((line.strip() for line in text.splitlines() if tc in line), tc)
+        user = account()
+        return (
+            f'the rust toolchain {tc} is still broken after one reinstall ({first}) -- an install cut '
+            f'short by a full quota leaves it so: read the quota with `python -m dev_lab.dev.hpcaccount retention '
+            f'--account {user} --census`, free space, then `{prep.RETRY.format(account=user, repo=self.name)}`'
+        )
+
+
+class _StillBroken(Exception):
+    """A rust toolchain still broken after its one reinstall; the message is the refusal with its door."""
 
 
 def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tools | None = None) -> int:
@@ -103,11 +168,12 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
     The tools are ``uv``, ``rclone`` and the repo's ``needs``, each probed by its ``--version`` IN THE CHECKOUT on the
     node (so its ``rust-toolchain.toml`` applies) and one that does not run installed through its one installer
     (:func:`~dev_lab.dev.hpcaccount.checks.tool_plan`), else refused by name. A ``cargo`` need of a checkout pinning
-    its toolchain gets that toolchain (``rustup toolchain install`` reads the pin). Every tool is probed again after
-    the installs; then :func:`~dev_lab.dev.hpcaccount.steps.build`, the needs stamped as proven
-    (:func:`~dev_lab.dev.hpcaccount.prep.stamp_tools`, what admits a part needing them) and the account's ONE uv cache
-    pruned. 0 built (or already current); 2 refused, the reason printed -- the job's log is what the tick's next
-    submit names.
+    its toolchain gets that toolchain (``rustup toolchain install`` reads the pin). A toolchain rustup reports broken
+    -- by a rust probe, the pinned install or the build -- is reinstalled once (:class:`_Heal`) and the step taken
+    again. Every tool is probed again after the installs; then :func:`~dev_lab.dev.hpcaccount.steps.build`, the needs
+    stamped as proven (:func:`~dev_lab.dev.hpcaccount.prep.stamp_tools`, what admits a part needing them) and the
+    account's ONE uv cache pruned. 0 built (or already current); 2 refused, the reason printed -- the job's log is
+    what the tick's next submit names.
     """
     path = config or config_path()
     try:
@@ -124,14 +190,19 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
         emit(f'[prep-build] {lagging}', err=True)
     checkout = checkout_of(spec, repo)
     here = f'cd {shlex.quote(str(checkout))}'  # a pinned toolchain applies in its checkout
+    heal = _Heal(step, here, name)
     try:
         needs = declared(checkout).needs
-        installs, uninstallable = tool_plan(needs, found=lambda tool: _runs(step.tools.sh, here, tool))
-        cache = {'UV_CACHE_DIR': str(uv_cache(spec.root))}  # `uv tool install`: the ONE cache, not the user default
+        installs, uninstallable = tool_plan(needs, found=heal.found)
+        cache = {
+            'UV_CACHE_DIR': str(uv_placement(spec).cache)
+        }  # `uv tool install`: the ONE cache, not the user default
         for tool, script in installs:
             step.change(f'install {tool}: {script}', [*step.tools.sh, sharing_cache(script)], env=cache)
         if 'cargo' in needs and (checkout / TOOLCHAIN).is_file():
-            step.change(f'install the toolchain {TOOLCHAIN} pins', [*step.tools.sh, f'{here} && {PINNED_RUST}'])
+            pin = [*step.tools.sh, f'{here} && {PINNED_RUST}']
+            pinned = partial(step.change, f'install the toolchain {TOOLCHAIN} pins', pin)
+            heal.again(pinned(), 'installing the pinned toolchain', pinned)
         if lacking := [tool for tool in dict.fromkeys([*ALWAYS, *needs]) if not _runs(step.tools.sh, here, tool)]:
             none = f' ({", ".join(uninstallable)} has no installer)' if uninstallable else ''
             emit(
@@ -141,8 +212,9 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
             )
             return 2
         nativelock.refuse(checkout)
-        rc = build(step, spec, home, repo)
-    except (*REFUSALS, nativelock.UnlockedNative) as why:
+        rebuild = partial(build, step, spec, home, repo)
+        rc = heal.again(rebuild(), 'building', rebuild)
+    except (*REFUSALS, nativelock.UnlockedNative, _StillBroken) as why:
         emit(f'[prep-build] {name} refused: {why}', err=True)
         return 2
     if rc:
@@ -204,6 +276,23 @@ def _ours(spec: Deployment, repo: Repo) -> bool | str:
         return str(undeclared)
     except ValueError as refused:  # the layered reader's own refusal (lab_commons.config.section)
         return f'{refused} -- {RERENDER}'
+
+
+def skipped(
+    names: list[str], *, home: Path, config: Path | None = None, slow: Callable[..., str] = tickload.slow
+) -> str:
+    """Why this whole tick of *names* is skipped because the cluster is slow (:mod:`.tickload`); ``''`` runs it.
+
+    The lines are the account's ``[schedule]``; a declaration that cannot be read decides nothing here -- each
+    repo's own tick names it.
+    """
+    found = _declared(names[0], config or config_path()) if names else ''
+    if isinstance(found, str):
+        return ''
+    spec, _repo = found
+    if why := slow(home, Path(spec.root), spec.slow):
+        emit(f'[tick] skipped, nothing refreshed or served this tick: {why} (tickload; the next tick reads again)')
+    return why
 
 
 def tick(

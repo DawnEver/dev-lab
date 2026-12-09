@@ -1146,6 +1146,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'def spy(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:',
     ): _LAUNCH_KEYWORDS,
     (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def counted(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def slow_probe(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
         'tests/test_dev_mergeaudit.py',
         'ANN401',
         'def guarded(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
@@ -1191,6 +1201,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'the SessionStart/Stop trampoline runs on every event under HOOK-UNDER-FIVE-SECONDS; the forge imports '
         'load only to find the stable interpreter'
     ),
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev import sessioncheck',
+    ): 'same trampoline: Stop never pays the SessionStart checks (repomaint, the venv and dep imports: seconds cold)',
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev import sessionlanes',
+    ): 'same trampoline: SessionStart never pays the Stop census and its forge-stamp imports',
     (
         'src/dev_lab/dev/taskdecider.py',
         'PLC0415',

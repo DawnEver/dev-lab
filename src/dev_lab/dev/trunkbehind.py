@@ -1,4 +1,4 @@
-"""THE TRUNK FALLING BEHIND INTEGRATION IS AN ALARM (PROPOSED): a promotion nobody makes must reach a human.
+"""THE TRUNK FALLING BEHIND INTEGRATION IS AN ALARM (user ruling D130): a promotion nobody makes reaches a human.
 
 The trunk moves ONLY by fast-forward through ``integrate promote`` (TRUNK-MOVES-BY-FAST-FORWARD), so when no
 integration commit stands full PASS the trunk silently stays behind while integration keeps moving. Each poller

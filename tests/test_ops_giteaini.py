@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from dev_lab.ops.__main__ import main
 from dev_lab.ops.config import load
-from dev_lab.ops.giteaini import merged, plan, restart, restart_step
+from dev_lab.ops.giteaini import Gitea, merged, plan, restart, restart_step, show
 from dev_lab.ops.install import install
 
 _INI = """APP_NAME = Forge
@@ -112,3 +113,30 @@ def test_an_unchanged_file_owes_no_restart_once_stamped_and_a_missing_file_is_re
     live.unlink()
     with pytest.raises(ValueError, match=r'\[ops.gitea\] file .* does not exist'):
         install(config, root)
+
+
+def test_show_reports_each_declared_key_live_and_whether_it_holds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``gitea show``: each declared key's live value and verdict; a secret-named key is masked, never printed."""
+    root, _ = _root(tmp_path, _INI.replace('ROOT_URL', 'INTERNAL_TOKEN = t0ken\nROOT_URL'))
+    table = (
+        _TABLE
+        + '[ops.gitea.app_ini.security]\nSECRET_KEY = "s3cret"\n[ops.gitea.app_ini.server]\nINTERNAL_TOKEN = "x"\n'
+    )
+    assert main(['--config', str(_config(tmp_path, table)), 'gitea', 'show', '--root', str(root)]) == 0
+    out = capsys.readouterr().out
+    assert '[git.timeout] DEFAULT: live 360, declared 900 -- DIFFERS' in out
+    assert '[git.timeout] GC: absent, declared 3600 -- ABSENT' in out
+    assert '[cron.git_gc_repos] ENABLED: absent, declared true -- ABSENT' in out
+    assert '[security] SECRET_KEY: live ***, declared *** -- holds' in out
+    assert '[server] INTERNAL_TOKEN: live ***, declared *** -- DIFFERS' in out
+    assert 's3cret' not in out, 'a secret value is never printed'
+    assert 't0ken' not in out, 'a secret value is never printed'
+
+
+def test_show_of_a_file_holding_every_key_says_so(tmp_path: Path) -> None:
+    role = Gitea(app_ini={'git.timeout': {'DEFAULT': 900}})
+    root, live = _root(tmp_path)
+    live.write_text(merged(_INI, role.lines()), encoding='utf-8')
+    assert show(role, root) == ['[git.timeout] DEFAULT: live 900, declared 900 -- holds']

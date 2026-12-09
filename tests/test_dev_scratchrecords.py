@@ -161,3 +161,16 @@ def test_the_prefilter_fires_on_every_refused_shape_and_is_a_cheap_gate() -> Non
         assert pattern.search(command), command
     assert not pattern.search('git status'), 'a line naming no scratch starts no interpreter'
     assert not pattern.search('echo x > output/logs/26/12/04/run/run.log')
+
+
+def test_every_write_refusal_a_forge_body_file_meets_names_the_stdin_door() -> None:
+    """A forge body file has no admitted home, so every write refusal it meets names stdin.
+
+    MEASURED on a consumer: a board-comment body was refused in scratch/, output/logs and the job temp dir, and no
+    refusal named the door that needs no file -- ``--body-file -`` (stdin).
+    """
+    from dev_lab.dev._deny_report_row import REPORTS_LIVE_IN_MEMORY  # noqa: PLC0415
+    from dev_lab.dev._deny_writeroots_row import WRITES_STAY_IN_THE_TREE  # noqa: PLC0415
+
+    for row in (RECORDS_NEVER_LAND_IN_SCRATCH, REPORTS_LIVE_IN_MEMORY, WRITES_STAY_IN_THE_TREE):
+        assert '--body-file -' in str(row['remedy']), row['remedy']

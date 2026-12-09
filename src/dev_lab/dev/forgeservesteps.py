@@ -1,4 +1,4 @@
-"""The STEPS one ``forge serve`` tick runs after its rounds: alarms, cleanup, hygiene, retention, relock, drift.
+"""The STEPS one ``forge serve`` tick runs after its rounds: alarms, cleanup, hygiene, retention, drift.
 
 Each step is failure-contained -- a forge or disk failure is said or alarmed, never raised into the tick --
 so one broken step never stops the others (:func:`dev_lab.dev.forgeserve.serve` calls them in order).
@@ -10,7 +10,6 @@ import contextlib
 import os
 import signal
 import subprocess
-import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -26,7 +25,7 @@ from dev_lab.dev.branchpolicy import prune_duty
 from dev_lab.dev.breakglass import notices as break_glass
 from dev_lab.dev.drift import step as drift_step
 from dev_lab.dev.family.watch import step as family_step
-from dev_lab.dev.forgealarm import DRIFT, RUN, STORAGE, Alarm
+from dev_lab.dev.forgealarm import RUN, STORAGE, Alarm
 from dev_lab.dev.forgebacklog import alarms as late_reviews
 from dev_lab.dev.forgebacklog import declared_wait
 from dev_lab.dev.forgeclaim import forge_now
@@ -39,8 +38,8 @@ from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgeintegration import alarms as sync_alarms
 from dev_lab.dev.forgeintegration import tick as integration_tick
 from dev_lab.dev.forgeorphan import alarms as orphans
-from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
-from dev_lab.dev.forgequeue import forge_queue, unadmitted
+from dev_lab.dev.forgepulls import ListingIncomplete
+from dev_lab.dev.forgequeue import forge_queue
 from dev_lab.dev.forgerequesthost import NEED_VERIFY, answer_malformed
 from dev_lab.dev.forgerequestreap import serve_step as request_statuses
 from dev_lab.dev.forgereview import step as review_step
@@ -57,7 +56,6 @@ from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.prcontinue import serve_continue_landed
 from dev_lab.dev.prcurrent import ready_refusals
 from dev_lab.dev.producer import ProducerExit
-from dev_lab.dev.relock import carry
 from dev_lab.dev.roles import HPC, MERGE, PRUNE, REVIEW, roles_at
 from dev_lab.dev.trunkbehind import step as trunk_step
 
@@ -76,7 +74,6 @@ __all__ = [
     'hygiene',
     'pressed',
     'prompt',
-    'relock',
     'repo_wide',
     'retain_storage',
     'review',
@@ -112,11 +109,11 @@ def starved(
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
 ) -> None:
-    """A ``starved`` alarm per part NO host admits, read across every card: on the host card, never an issue."""
+    """A ``starved`` alarm per part unclaimed past its bound, across every card: on the host card, never an issue."""
     schedule = load_schedule(root)
     try:
         queue, _ = forge_queue(root, built, cards, now=forge_now(built), schedule=schedule)
-        found = starved_alarms([item for item in queue if unadmitted(item.blocked)], schedule, repo)
+        found = starved_alarms(queue, schedule, repo)
         for one in found:
             alarm(one)
     except (ForgeCallFailed, subprocess.CalledProcessError) as failed:
@@ -294,30 +291,6 @@ def pressed(root: Path, repo: str, *, who: str, say: Callable[[str], None], alar
         say(f'[serve] the escape census did not run: {why}')
 
 
-def relock(
-    root: Path, repo: str, built: Client, *, say: Callable[[str], None], alarm: Callable[[Alarm], object]
-) -> None:
-    """Keep integration's lock at the newest resolution through THE rolling relock (:func:`dev_lab.dev.relock.carry`).
-
-    Only where the forge merges PRs into integration (``pr_merges_since`` declared): there the relock lands like
-    any other PR, and nowhere else would it land by itself. A failure is a ``drift`` alarm keyed ``relock`` -- a
-    failure, never the ``integration`` prompt, so it pages and counts as a host failure; the next tick tries afresh.
-    """
-    policy = load_policy(root)
-    if not policy.pr_merges_since:
-        return
-    try:
-        pulls = [pull for pull in pr_list(built) if pull.base == policy.integration]
-        said = carry(
-            root, policy, pulls=lambda: pulls, create=built.pr_create, edit=built.issue_edit, close=built.issue_close,
-            now=time.time(),
-        )  # fmt: skip
-        say(f'[serve] relock: {said}')
-    except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:  # ValueError: a refused cadence
-        subject = f'the {policy.integration} lock could not be relocked'
-        alarm(Alarm(DRIFT, repo, subject, f'{failed}\nthe next tick tries afresh', about='relock'))
-
-
 def repo_wide(
     root: Path,
     repo: str,
@@ -334,8 +307,8 @@ def repo_wide(
     In order: open the continuations of landed branches (:mod:`dev_lab.dev.prcontinue`) -- before anything prunes a
     branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, the request-door
     reply (:func:`malformed_requests`), the request carry (:func:`dev_lab.dev.forgerequestreap.serve_step`), starve,
-    prompt, relock, the trunk-behind alarm (:mod:`dev_lab.dev.trunkbehind`), and the drift census
-    (:mod:`dev_lab.dev.drift`) -- after the relock, so it reads what the relock left. The
+    prompt, the trunk-behind alarm (:mod:`dev_lab.dev.trunkbehind`), and the drift census
+    (:mod:`dev_lab.dev.drift`). No tick relocks: the bound relock executor does (:mod:`dev_lab.dev.relock`). The
     family watch is per machine, not here (:func:`family`). The prune duty is the ``prune`` role's, run here only
     where the family binds it to ``hpc`` (:mod:`dev_lab.dev.roles`, D70).
     """
@@ -351,7 +324,6 @@ def repo_wide(
     request_statuses(root, client(root), say=say)
     starved(root, repo, client(root), cards, say=say, alarm=alarm)
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
-    relock(root, repo, client(root), say=say, alarm=alarm)
     trunk_step(root, repo, client(root), say=say, alarm=alarm, now=clock())  # the trunk behind integration
     data_runs(root, say=say, alarm=alarm)  # a data PR this checkout consumes runs its tests here
     try:

@@ -27,7 +27,7 @@ a refusal of a second root can name that door.
 from __future__ import annotations
 
 import urllib.parse
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +43,7 @@ __all__ = [
     'ORIGIN',
     'PROTECTED',
     'Verdict',
+    'ancestry',
     'discarded',
     'grant',
     'granted',
@@ -59,7 +60,8 @@ LOSSY: Final = '{branch}: refused -- {count} commit(s) exist on it alone ({commi
 PROTECTED: Final = '{branch}: refused -- it is {why}, never deleted'
 DISCARDED: Final = (
     '{branch}: refused -- {holder} holds its commits only as ancestors: merge {merge} kept none of its content in: '
-    '{files}'
+    '{files} (each a blob the integration line never held; a stale snapshot it superseded does not count). Door: '
+    'merge those files into the integration branch, or the user approves the discard (branchset --discard)'
 )
 _UNFETCHED: Final = '{branch}: refused -- {sha} is not a commit this clone holds, so what it carries is unknown'
 _FIRST: Final = 5
@@ -149,15 +151,34 @@ def would_discard(root: Path, sha: str, integration: str) -> str:
     return f'{len(commits)} commit(s) ({shown or "none"}) with content in: {", ".join(files) or "none"}'
 
 
-def landed(root: Path, sha: str, holders: Sequence[str]) -> bool:
+def landed(
+    root: Path, sha: str, holders: Sequence[str], *, ancestors: Mapping[str, frozenset[str]] | None = None
+) -> bool:
     """*sha* is an ancestor of one of *holders*, and the merge bringing it there kept its content (:func:`discarded`).
 
     The landed predicate every survey, policy and queue reads: ancestry alone reads an ``-s ours`` discard as landed.
+    *ancestors* (:func:`ancestry`) answers the ancestry of many shas without a git process each.
     """
-    return any(
-        git_out(root, 'merge-base', '--is-ancestor', sha, holder) is not None and discarded(root, sha, holder) is None
-        for holder in holders
-    )
+
+    def under(holder: str) -> bool:
+        if ancestors is not None and holder in ancestors:
+            return sha in ancestors[holder]
+        return git_out(root, 'merge-base', '--is-ancestor', sha, holder) is not None
+
+    return any(under(holder) and discarded(root, sha, holder) is None for holder in holders)
+
+
+def ancestry(root: Path, holders: Sequence[str], refs: str) -> dict[str, frozenset[str]]:
+    """``{holder: the tips under *refs* it contains}`` -- ONE ``for-each-ref --merged`` per holder, not one per ref.
+
+    A holder git cannot answer for is left out, so :func:`landed` asks it per sha.
+    """
+    found: dict[str, frozenset[str]] = {}
+    for holder in holders:
+        listed = git_out(root, 'for-each-ref', f'--merged={holder}', '--format=%(objectname)', refs)
+        if listed is not None:
+            found[holder] = frozenset(listed.split())
+    return found
 
 
 def discarded(root: Path, sha: str, holder: str) -> tuple[str, tuple[str, ...]] | None:
@@ -168,7 +189,8 @@ def discarded(root: Path, sha: str, holder: str) -> tuple[str, tuple[str, ...]] 
     arrives, so ``merge-base --is-ancestor`` reads the work as landed. The LANDING MERGE is the oldest commit on
     *holder*'s first-parent chain that reaches *sha*; when *sha* is itself on that chain it landed directly. A file
     the branch changed since its merge base with the landing merge's first parent was DISCARDED when the merge kept
-    the first parent's entry and that entry is not the branch's. A false "discarded" is safe; a false "landed" loses
+    the first parent's entry and that entry is not the branch's -- unless the branch's entry is a historical version on
+    the first parent's line (:func:`_superseded`). A false "discarded" is safe; a false "landed" loses
     work. Fails closed: git failing to answer names every file the branch wrote.
     """
     chain = (git_out(root, 'rev-list', '--first-parent', '--ancestry-path', f'{sha}..{holder}') or '').split()
@@ -189,8 +211,32 @@ def discarded(root: Path, sha: str, holder: str) -> tuple[str, tuple[str, ...]] 
     if any(tree is None for tree in trees):
         return merge, tuple(paths)
     kept, before, branch = (tree or {} for tree in trees)
-    files = tuple(path for path in paths if kept.get(path) == before.get(path) != branch.get(path))
+    dropped = [path for path in paths if kept.get(path) == before.get(path) != branch.get(path)]
+    files = tuple(sorted(set(dropped) - _superseded(root, first.strip(), dropped, branch)))
     return (merge, files) if files else None
+
+
+def _superseded(root: Path, line: str, paths: Sequence[str], branch: Mapping[str, str]) -> frozenset[str]:
+    """The *paths* whose *branch* entry is a historical version on *line*: SUPERSEDED, NOT LOST.
+
+    A lane carrying an old integration-side snapshot (its blob was once written on *line*, which later moved on)
+    loses nothing when the landing merge keeps *line*'s newer entry; ``-m`` counts a blob a merge resolution wrote.
+    A deleted path, or a blob that never appeared on *line*, is not superseded; git failing to answer supersedes
+    nothing (fails closed).
+    """
+    wanted = {path: entry.split()[1] for path, entry in branch.items() if path in paths}
+    if not wanted:
+        return frozenset()
+    raw = git_out(root, 'log', '-m', '--raw', '--no-abbrev', '--no-renames', '--format=', line, '--', *wanted)
+    if raw is None:
+        return frozenset()
+    seen: set[tuple[str, str]] = set()
+    for record in raw.splitlines():
+        if not record.startswith(':') or '	' not in record:
+            continue
+        meta, path = record.split('	', 1)
+        seen.add((path, meta.split()[3]))
+    return frozenset(path for path, blob in wanted.items() if (path, blob) in seen)
 
 
 def _grant_path(root: Path, branch: str) -> Path:

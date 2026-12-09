@@ -18,12 +18,12 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
-from lab_commons.hpc.declared import pyproject_at
 from lab_commons.hpc.needsets import read_vocabulary
 
 from dev_lab.dev.family import declared_in
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import UndeclaredPart, derived
+from dev_lab.dev.vocabularies import pyproject
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Sequence
@@ -46,7 +46,7 @@ def unproduced(text: str) -> frozenset[str]:
 
 def unproduced_at(root: Path, sha: str) -> frozenset[str]:
     """:func:`unproduced` of the declaration commit *sha* of *root* carries."""
-    return unproduced(pyproject_at(root, sha))
+    return unproduced(pyproject(root, sha))
 
 
 def unproduced_parts(names: Iterable[str], resources: Collection[str]) -> frozenset[str]:

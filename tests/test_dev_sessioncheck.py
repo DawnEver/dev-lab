@@ -125,14 +125,14 @@ def test_stop_reads_untouched_stamps_without_git(tmp_path: Path, monkeypatch: py
     for lane in (first, second):
         _git(root, 'worktree', 'add', '-q', '--detach', str(lane))
     (first / 'pyproject.toml').write_text('dirty\n', encoding='utf-8')
-    original = sessionlanes.git_out
+    original = sessionlanes.git_answer
     calls: list[Path] = []
 
-    def counted(tree: Path, *args: str) -> str | None:
+    def counted(tree: Path, *args: str, **kwargs: float) -> tuple[str | None, str]:
         calls.append(tree)
-        return original(tree, *args)
+        return original(tree, *args, **kwargs)
 
-    monkeypatch.setattr(sessionlanes, 'git_out', counted)
+    monkeypatch.setattr(sessionlanes, 'git_answer', counted)
     assert sessionlanes.leftovers(root, since=4e9) == []
     assert not {first, second}.intersection(calls)
     shared = sessionlanes.leftovers(root, since=0.0, own=root)
@@ -166,3 +166,26 @@ def test_trampoline_runs_in_process_when_no_stable_interpreter(tmp_path: Path) -
     payload = json.dumps({'cwd': str(root)})
     machinehooks.main(['SessionStart'], stdin=StringIO(payload), out=out, stable=lambda: sys.executable)
     assert 'detached' in out.getvalue()
+
+
+def test_the_leftover_census_runs_only_read_only_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A census killed at its budget mid ``git status`` left a stale ``index.lock`` in a lane (2026-12-07).
+
+    PLANTED CONTROL: the lane is dirty, so the census does run its status there.
+    """
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
+    (lane / 'pyproject.toml').write_text(_DECLARED + '# edit\n', encoding='utf-8')
+    original = sessionlanes.git_answer
+    argvs: list[tuple[str, ...]] = []
+
+    def recorded(tree: Path, *args: str, **kwargs: float) -> tuple[str | None, str]:
+        argvs.append(args)
+        return original(tree, *args, **kwargs)
+
+    monkeypatch.setattr(sessionlanes, 'git_answer', recorded)
+    said = sessionlanes.leftovers(root, since=0.0, budget_s=60.0)
+    assert any('uncommitted' in line for line in said), said
+    assert any('status' in args for args in argvs)
+    assert all(args[0] == '--no-optional-locks' for args in argvs), argvs

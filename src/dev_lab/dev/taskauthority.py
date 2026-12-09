@@ -98,7 +98,7 @@ __all__ = [
 
 #: How long a grant or request lives, in seconds.
 TTL_S: Final = 30 * 60
-_COMMAND: Final = re.compile(r'^\s*/task\s+(open|close|seat|modules)\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)')
+_COMMAND: Final = re.compile(r'^\s*/task\s+(open|close|seat|modules|allocate)\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)')
 _APPROVE: Final = re.compile(
     r'^\s*(?:/task\s+)?(?:approve|\u6279\u51c6|\u540c\u610f)\s+([0-9a-f]{6})\s*$',
     re.IGNORECASE,
@@ -127,6 +127,12 @@ _NOT_LIVE: Final = (
     "--lock-upgrade <repo>` in a lane, or take the forge's relock PR with `python -m dev_lab.dev.forge sync`), "
     're-sync its .venv (`python -m dev_lab.dev.dep --bootstrap <repo>`), and the user types the prompt again'
 )
+
+
+#: Why an ``approve`` typed while the agent works records nothing: the harness hands a message queued mid-turn to the
+#: running turn, and no ``UserPromptSubmit`` hook fires for it (only a prompt that starts a turn does), so the row
+#: never sees it and no grant is written. The door is a fresh prompt.
+_MID_TURN: Final = 'an approve sent while a turn runs is not seen -- send it as a fresh prompt after the turn ends'
 
 
 class AuthorityRefused(PermissionError):
@@ -178,7 +184,10 @@ def _why_absent(history: list[dict[str, object]], verb: str, slug: str, at: floa
         return f'request {code} was approved, and its grant is spent or past its {TTL_S // 60}-min life'
     if not _live(last, at):
         return f'request {code} is {_age(last, at)}, past its {TTL_S // 60}-min life: `approve {code}` grants nothing'
-    return f'request {code} ({_age(last, at)}) has no grant: the user has not replied `approve {code}`, or {_NOT_LIVE}'
+    return (
+        f'request {code} ({_age(last, at)}) has no grant: the user has not replied `approve {code}` as a prompt '
+        f'({_MID_TURN}), or {_NOT_LIVE}'
+    )
 
 
 def request(ledger: Path, items: Sequence[dict[str, str]], *, now: float | None = None) -> str:

@@ -122,3 +122,39 @@ def test_the_cli_measures_without_apply(tmp_path: Path, capsys) -> None:
     out = capsys.readouterr().out
     assert 'loose' in out
     assert _measured(root).loose > 0
+
+
+def test_a_fresh_maintenance_lock_keeps_the_run_off_named(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    lock = root / '.git' / 'objects' / 'maintenance.lock'
+    lock.write_text('', encoding='utf-8')
+    lines = repomaint.maintain(root, census=list)
+    assert any(line.startswith('kept') and 'objects/maintenance.lock held since' in line for line in lines), lines
+    assert lock.exists()
+    assert repomaint.main(['--repo', str(root), '--apply']) == 1
+
+
+def test_a_stale_maintenance_lock_no_git_holds_is_cleared_and_the_run_proceeds(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    lock = root / '.git' / 'objects' / 'maintenance.lock'
+    lock.write_text('', encoding='utf-8')
+    old = time.time() - repomaint._RUN_S - 60
+    os.utime(lock, (old, old))
+    lines = repomaint.maintain(root, census=list)
+    assert any(line.startswith('cleared') and 'maintenance.lock' in line for line in lines), lines
+    assert _measured(root).loose == 0
+
+
+def test_a_run_that_changes_nothing_while_due_fails_loud(tmp_path: Path, monkeypatch) -> None:
+    root = _repo(tmp_path)
+
+    real = repomaint._door.run
+
+    def _skips(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if 'maintenance' in argv:  # git's own silent skip on a held objects/maintenance.lock: exit 0, nothing done
+            return subprocess.CompletedProcess(argv, 0, '', '')
+        return real(argv, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(repomaint._door, 'run', _skips)
+    lines = repomaint.maintain(root, max_loose=1, census=list)
+    assert any(line.startswith('FAILED') and 'changed nothing' in line for line in lines), lines

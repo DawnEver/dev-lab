@@ -83,10 +83,13 @@ def pr_edit(
     """
     retitle = (title or '').strip()
     if body is not None and append:
-        said = f'pr edit {number}: give one body change, a body (--body-file F) or lines to add (--append-line L)'
+        said = f'pr edit {number}: give one body change, a body (--body B, --body-file F) or lines (--append-line L)'
         raise ValueError(said)
     if body is None and not append and not retitle:
-        said = f'pr edit {number}: nothing to write -- give a title (--title T), a body (--body-file F) or lines'
+        said = (
+            f'pr edit {number}: nothing to write -- give a title (--title T), a body (--body B, --body-file F) '
+            'or lines (--append-line L)'
+        )
         raise ValueError(said)
     if retitle and client.pr_view(number).title.upper().startswith(WIP_PREFIXES):
         retitle = draft_title(retitle)  # a retitle never readies a draft: ready is its own decision

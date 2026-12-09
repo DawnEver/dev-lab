@@ -95,10 +95,10 @@ from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.roles import local_need_refusal, optional_needs_at, optional_needs_from
 from dev_lab.dev.treedirt import status_paths
 from dev_lab.dev.venvpath import running_interpreter
-from dev_lab.dev.verifybox import selection_files, selection_mem_gb, selection_width, wall_of
+from dev_lab.dev.verifybox import SELECTION_WALL_S, selection_files, selection_mem_gb, selection_width, wall_of
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 __all__ = [
@@ -288,7 +288,9 @@ def prefetch_requests(root: Path, requests: Sequence[tuple[str, str, Sequence[st
     prefetch(root, [(sha, _selection(paths)) for sha, producer, paths in requests if producer == TESTS and paths])
 
 
-def _tests_request(root: Path, sha: str, paths: Sequence[str]) -> Declared:
+def _tests_request(
+    root: Path, sha: str, paths: Sequence[str], capacity: Callable[[], Capacity] = Capacity.read
+) -> Declared:
     """The repository's test producer over *paths*, each validated at *sha* (D5)."""
     if not paths:
         msg = f'producer {TESTS!r} runs named test files: the body names `paths = ["tests/test_x.py", ...]`'
@@ -328,7 +330,7 @@ def _tests_request(root: Path, sha: str, paths: Sequence[str]) -> Declared:
     except ValueError as why:
         raise UndeclaredRequest(str(why)) from why
     _refuse_local_needs(TESTS, sha, needs, optional)
-    size = Capacity.read()
+    size = capacity()
     room = Resources(cpu=size.cpu, mem_gb=size.mem_bytes / GB)
     workers = selection_width(room, files=len(paths), per_gb=selection_mem_gb(repo, paths, 1))
     mem_gb = selection_mem_gb(repo, paths, workers)
@@ -339,7 +341,9 @@ def _tests_request(root: Path, sha: str, paths: Sequence[str]) -> Declared:
     return Declared(TESTS, (*door, '--', *paths), needs, float(workers), mem_gb * GB, float(wall_s))
 
 
-def _unit_request(_root: Path, _sha: str, paths: Sequence[str]) -> Declared:
+def _unit_request(
+    _root: Path, _sha: str, paths: Sequence[str], _capacity: Callable[[], Capacity] = Capacity.read
+) -> Declared:
     from dev_lab.dev.forgeunit import unit_request  # noqa: PLC0415 -- forgeunit publishes through this module
 
     return unit_request(paths)
@@ -349,10 +353,13 @@ def _unit_request(_root: Path, _sha: str, paths: Sequence[str]) -> Declared:
 _BUILT_IN: Final = {TESTS: _tests_request, UNIT: _unit_request}
 
 
-def declared_request(root: Path, sha: str, name: str, paths: Sequence[str] = ()) -> Declared:
+def declared_request(
+    root: Path, sha: str, name: str, paths: Sequence[str] = (), *, capacity: Callable[[], Capacity] = Capacity.read
+) -> Declared:
     """The producer *name* as commit *sha* declares it under ``[tool.dev_lab.requests.<name>]``.
 
     :data:`TESTS` is the repository's test producer over *paths* (validated; the module docstring).
+    *capacity* reads this box's size (a reader asking many requests passes one that reads it once).
 
     Raises:
         UndeclaredRequest: absent, malformed, or the sha unreadable; the message names the key. Also a
@@ -360,7 +367,7 @@ def declared_request(root: Path, sha: str, name: str, paths: Sequence[str] = ())
         OutdatedKit: the sha declares a table this kit does not know.
 
     """
-    found = _declared(root, sha, name, paths)
+    found = _declared(root, sha, name, paths, capacity)
     if sha and name != TESTS:  # selected tests already read and checked their batched manifest
         _refuse_local_needs(name, sha, found.needs, optional_needs_at(root, sha))
     return found
@@ -372,11 +379,11 @@ def _refuse_local_needs(name: str, sha: str, needs: frozenset[str], optional: fr
         raise UndeclaredRequest(msg)
 
 
-def _declared(root: Path, sha: str, name: str, paths: Sequence[str]) -> Declared:
+def _declared(root: Path, sha: str, name: str, paths: Sequence[str], capacity: Callable[[], Capacity]) -> Declared:
     """The producer *name* as *sha* declares it, before the local-need refusal of :func:`declared_request`."""
     table = f'[tool.dev_lab.requests.{name}]'
     if sha and name in _BUILT_IN:
-        return _BUILT_IN[name](root, sha, paths)
+        return _BUILT_IN[name](root, sha, paths, capacity)
     if paths:
         msg = f'only producers {TESTS!r} and {UNIT!r} take paths; {name!r} runs exactly what its row declares'
         raise UndeclaredRequest(msg)
@@ -384,14 +391,18 @@ def _declared(root: Path, sha: str, name: str, paths: Sequence[str]) -> Declared
         msg = f'a request body names `producer = "<declared name>"` and `sha = "<40-hex>"`; got {name!r} at {sha!r}'
         raise UndeclaredRequest(msg)
     try:
-        row = declared_in(pyproject_at(root, sha), 'requests').get(name)
+        text = str(pyproject_at(root, sha))
+        row = declared_in(text, 'requests').get(name)
     except OutdatedKit:  # the READER is older than the sha: this host's defect, never the commit's
         raise
     except (ValueError, OSError) as why:  # an unknown sha, an unreadable or retired declaration
         msg = f'{table} unreadable at {sha[:12]}: {why}'
         raise UndeclaredRequest(msg) from why
     if not isinstance(row, dict):
-        msg = f'{sha[:12]} declares no {table}: a request runs only a producer its repository commits'
+        msg = (
+            f'{sha[:12]} declares no {table}: a request runs only a producer its repository commits; '
+            f'door: commit the row to pyproject.toml, then ask at that commit:\n{_row_shape(table, text, sha)}'
+        )
         raise UndeclaredRequest(msg)
     argv, needs = row.get('argv'), row.get('needs', [])
     if not isinstance(argv, list) or not argv or not all(isinstance(one, str) and one for one in argv):
@@ -402,6 +413,23 @@ def _declared(root: Path, sha: str, name: str, paths: Sequence[str]) -> Declared
         raise UndeclaredRequest(msg)
     mem, wall = _size(row, table, sha)
     return Declared(name, tuple(argv), frozenset(needs), float(row['cpu']), mem, wall)
+
+
+def _row_shape(table: str, text: str, sha: str) -> str:
+    """The row a producer declares (module docstring), its ``wall`` the repository's own verify wall."""
+    try:
+        wall_s = wall_of(declared_table(tomllib.loads(text), 'verify', {}), f'pyproject.toml at {sha[:12]}')
+    except ValueError:  # an unreadable verify table: the default wall still shows the shape
+        wall_s = SELECTION_WALL_S
+    wall = f'{wall_s // 3600} h' if wall_s % 3600 == 0 else f'{wall_s} s'
+    return (
+        f'    {table}\n'
+        '    argv = ["-m", "<module>", "<arg>", ...]   # after the tree python\n'
+        '    needs = ["<os>", ...]                     # its need-set: resource names, an OS among them\n'
+        '    cpu = 1                                   # its size until a run of it is measured\n'
+        '    mem = "2 GiB"\n'
+        f'    wall = "{wall}"'
+    )
 
 
 def _size(row: dict[str, Any], table: str, sha: str) -> tuple[float, float]:

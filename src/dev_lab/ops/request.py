@@ -64,12 +64,21 @@ class Open:
 
 @dataclass(frozen=True)
 class Merge:
-    """``merge``: which PR, at which head, why."""
+    """``merge``: which PR, at which head, why -- and *at*, the EXACT commit that lands.
+
+    *at* is the head or its ancestor, landed as a merge commit of that very sha; ``''``: the forge's own PR merge.
+    """
 
     repo: str
     pr: int
     head: str
     reason: str
+    at: str = ''
+
+    @property
+    def landed(self) -> str:
+        """The commit this merge lands: *at* when named, else the head itself."""
+        return self.at or self.head
 
 
 @dataclass(frozen=True)
@@ -137,7 +146,8 @@ def _open(data: dict[str, Any]) -> Open:
 
 def _merge(data: dict[str, Any]) -> Merge:
     head = _sha(data, 'head')
-    return Merge(_str(data, 'repo'), _int(data.get('pr'), 'pr'), head, _str(data, 'reason'))
+    at = _sha(data, 'at') if 'at' in data else ''
+    return Merge(_str(data, 'repo'), _int(data.get('pr'), 'pr'), head, _str(data, 'reason'), at)
 
 
 def _promote(data: dict[str, Any]) -> Promote:

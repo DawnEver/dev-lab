@@ -18,6 +18,7 @@ from _roles_fixtures import HPC_REPO, carry
 from dev_lab.dev import drift, forgeservesteps
 from dev_lab.dev.forgealarm import DRIFT, Alarm
 from dev_lab.dev.lockpins import Installed
+from dev_lab.dev.relock import TITLE as RELOCK_TITLE
 
 _GIT = shutil.which('git') or 'git'
 _NOW = datetime(2026, 11, 3, 12, tzinfo=UTC)
@@ -156,23 +157,22 @@ def test_the_serve_step_reads_integration_and_sounds_one_alarm_per_finding(
     sounded: list[Alarm] = []
     said: list[str] = []
     drift.step(clone, 'o/x', say=said.append, alarm=sounded.append, now=_NOW, installed=(), schemes=('https', 'file'))
-    assert [(a.kind, a.about) for a in sounded] == [(DRIFT, 'dev-lab')]
+    assert [(a.kind, a.about) for a in sounded] == [(DRIFT, 'dev-lab'), (DRIFT, 'relock')], 'no relock ever: silent'
     said.clear()
     drift.step(clone, 'o/x', say=said.append, alarm=sounded.append, now=_NOW, installed=())
     assert any('refused' in line for line in said), 'a refused pin is said, and the step does not crash'
     assert _git(clone, 'status', '--porcelain') == '', 'the serving checkout is never written'
 
 
-def test_the_repo_wide_pass_runs_the_census_after_the_relock_and_a_failure_is_said(
+def test_the_repo_wide_pass_runs_the_census_and_never_relocks_and_a_failure_is_said(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The census rides the elected poller's repo-wide pass; one that cannot run is said, never a crash."""
     order: list[str] = []
     for name in ('serve_continue_landed', 'prune_duty', 'hygiene', 'malformed_requests', 'request_statuses', 'starved',
-                 'prompt'):  # fmt: skip
+                 'prompt', 'trunk_step'):  # fmt: skip
         monkeypatch.setattr(forgeservesteps, name, lambda *_a, **_k: None)
     carry(monkeypatch, HPC_REPO)  # the hpc tick prunes: prune is bound to hpc
-    monkeypatch.setattr(forgeservesteps, 'relock', lambda *_a, **_k: order.append('relock'))
 
     def census(*_a: object, **_k: object) -> None:
         order.append('drift')
@@ -184,7 +184,7 @@ def test_the_repo_wide_pass_runs_the_census_after_the_relock_and_a_failure_is_sa
     forgeservesteps.repo_wide(
         tmp_path, 'r', lambda _r: None, 'h', (), clock=lambda: _NOW, say=said.append, alarm=lambda _a: None
     )  # fmt: skip
-    assert order == ['relock', 'drift']
+    assert order == ['drift'], 'no tick relocks: the CI relock job does (D129)'
     assert said == ['[serve] the drift census did not run: git show failed']
 
 
@@ -252,3 +252,57 @@ def test_a_git_timeout_is_an_oserror_so_the_drift_step_stays_contained(monkeypat
     monkeypatch.setattr(drift._door, 'run', hang)
     with pytest.raises(OSError, match='timed out'):
         drift._git(tmp_path, 'status')
+
+
+def _consumer(tmp_path: Path, url: str, pinned: str, *, relocked: datetime | None = None) -> Path:
+    """A clone whose ``origin/integrate/main`` locks *url* at *pinned*; with a relock commit made *relocked*."""
+    seed, origin, clone = tmp_path / 'seed', tmp_path / 'o.git', tmp_path / 'clone'
+    _git(tmp_path, 'init', '-q', '-b', 'integrate/main', str(seed))
+    (seed / 'pyproject.toml').write_text(
+        '[project]\nname = "x"\nversion = "0"\n[tool.dev_lab.integrator]\nintegration = "integrate/main"\n',
+        encoding='utf-8',
+    )
+    (seed / 'uv.lock').write_text(_lock(url, pinned), encoding='utf-8')
+    _git(seed, 'add', '-A')
+    _git(
+        seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'seed', when=_NOW - timedelta(days=30)
+    )
+    if relocked is not None:
+        _git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', RELOCK_TITLE,
+             when=relocked)  # fmt: skip
+    _git(tmp_path, 'clone', '-q', '--bare', str(seed), str(origin))
+    _git(tmp_path, 'clone', '-q', str(origin), str(clone))
+    return clone
+
+
+def test_a_silent_relock_is_a_drift_finding_keyed_relock_naming_the_dispatch(
+    dependency: tuple[str, str, str], tmp_path: Path
+) -> None:
+    """D129: a sibling ahead past the bound and no relock commit inside it -- the CI job did not run."""
+    url, pinned, _ = dependency
+    clone = _consumer(tmp_path, url, pinned, relocked=_NOW - timedelta(days=4))
+    lag = drift.lag('dev-lab', url, pinned, cache=tmp_path / 'cache', schemes=_LOCAL)
+    found = drift.relock_finding(clone, now=_NOW, lags=[lag], bound=timedelta(days=2))
+    assert found is not None
+    assert found.about == 'relock'
+    assert 'dev-lab' in found.subject
+    assert 'relock.yml' in found.action
+    assert 'workflow_dispatch' in found.action
+    alarm = drift.alarm_of('o/x', found)
+    assert (alarm.kind, alarm.about) == (DRIFT, 'relock')
+
+
+def test_planted_control_a_relock_inside_the_bound_is_no_finding(
+    dependency: tuple[str, str, str], tmp_path: Path
+) -> None:
+    url, pinned, _ = dependency
+    clone = _consumer(tmp_path, url, pinned, relocked=_NOW - timedelta(hours=3))
+    lag = drift.lag('dev-lab', url, pinned, cache=tmp_path / 'cache', schemes=_LOCAL)
+    assert drift.relock_finding(clone, now=_NOW, lags=[lag], bound=timedelta(days=2)) is None
+
+
+def test_planted_control_no_sibling_moved_is_no_finding(dependency: tuple[str, str, str], tmp_path: Path) -> None:
+    url, _pinned, head = dependency
+    clone = _consumer(tmp_path, url, head)
+    lag = drift.lag('dev-lab', url, head, cache=tmp_path / 'cache', schemes=_LOCAL)
+    assert drift.relock_finding(clone, now=_NOW, lags=[lag], bound=timedelta(days=2)) is None

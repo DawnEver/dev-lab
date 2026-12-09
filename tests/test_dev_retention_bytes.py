@@ -120,7 +120,7 @@ def test_an_unread_unpushed_check_decides_no_venv(tmp_path: Path) -> None:
 def _git(counts: dict[str, str]) -> object:
     def run(argv: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         out = counts[Path(argv[2]).name]
-        return subprocess.CompletedProcess(argv, 0 if out.isdigit() else 128, out, '')
+        return subprocess.CompletedProcess(argv, 0 if out.strip().isdigit() else 128, out, '')
 
     return run
 

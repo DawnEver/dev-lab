@@ -9,7 +9,8 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
   Asked first and alone, and never waived by break-glass.
 * :data:`ADMISSION` -- the PR passes its admission (:func:`dev_lab.dev.forgeadmission.admitted`, read live from the
   forge, the record ``forge admission`` posts): no textual conflict with the target and the evidence its diff asks
-  for in the body. Admission's review clause is judged by :data:`REVIEW` below, never twice.
+  for in the body -- a manifest gated by its own ``merge_checks`` shows its evidence through those checks, never a
+  body line it cannot produce. Admission's review clause is judged by :data:`REVIEW` below, never twice.
 * ``USER-FROZEN-FILES`` -- no unreceipted change to a frozen path (:func:`dev_lab.dev.forgegates.frozen_walls`, #1269).
 * ``OWNER-DAG`` and ``DECLARED-LAYOUT`` at break-glass -- the trial-merge tree passes both static checks
   (:func:`dev_lab.dev.forgegates.static_walls`, user ruling 2026-12-02); a normal landing meets them in the tests.
@@ -71,7 +72,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     *breakglass*: the door is a user wave, which waives the tests (the producer and the body's test evidence) and the
     review, never a merge conflict, frozen files, an owner-DAG or a layout violation.
     """
-    head, record = admitted(root, client, pull.number)
+    head, record = admitted(root, client, pull.number, at=pull.head_sha)  # an --at pull is judged at its sha
     if record.empty:  # never waived, not even by a wave: there is nothing to land, and landing closes the PR
         return [Wall(
             CLAIM_ONLY,
@@ -80,8 +81,11 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             'push the feature commits to the branch; the PR lands once its head carries them',
         )]  # fmt: skip
     walls: list[Wall] = []
-    if record.conflict or (not breakglass and not record.evidence_present):
-        said = record.conflict_line if breakglass else record.describe()
+    # A manifest gated by its own merge_checks runs no verify: those checks ARE its evidence, which the merge
+    # decision reads; a body VERDICT line it cannot produce is never asked of it.
+    checked = bool(load_policy(root).merge_checks)
+    if record.conflict or (not breakglass and not checked and not record.evidence_present):
+        said = record.conflict_line if breakglass or checked else record.describe()
         walls.append(Wall(
             ADMISSION,
             f'#{pull.number} head {head[:12]} is not admitted -- {said}',
@@ -94,7 +98,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     accepted = ACCEPTED.get(client.backend.name, HPC)
     # THE ONE DECLARED EXCEPTION (user ruling 2026-12-02): a manifest gated by its own merge_checks (the config repo,
     # rulings 2026-11-12/-16) lands on those checks, which the merge decision reads in place of the test parts.
-    if not load_policy(root).merge_checks and (kind := roles_at(root).kind(TESTS)) != accepted:
+    if not checked and (kind := roles_at(root).kind(TESTS)) != accepted:
         walls.append(Wall(
             PRODUCER,
             f'{client.forge.owner}/{client.forge.repo} on {client.backend.name} lands only on {accepted} '

@@ -123,7 +123,8 @@ def offer(
         return 2
     shown, python = digest(plan)[:DIGEST_SHOWN], running_interpreter()
     say(f'admit: plan {plan_path} applies {source} main on {dest} (admits {machine}): ask the user for one code, then '
-        f'{python} -m dev_lab.dev.sshhold open --hours 1 --plan {plan_path} --digest {shown} --code <the code>; '
+        f'{python} -m dev_lab.dev.sshhold open --hours 1 --plan {plan_path} --digest {shown} (it says READY: '
+        'only then ask for the code); '
         f'{python} -m dev_lab.dev.planrun run --plan {plan_path} --digest {shown} --steps {steps_path}')  # fmt: skip
     return 0
 

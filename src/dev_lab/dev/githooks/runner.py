@@ -49,8 +49,8 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics, venvpointer, walls
-from dev_lab.dev.githooks import fitting, inprocess
+from dev_lab.dev import familyroot, lockpins, metrics, venvpointer, walls
+from dev_lab.dev.githooks import fitting, inprocess, kitlag
 from dev_lab.dev.githooks._gitread import (
     PushLine,
     clean_merge,
@@ -207,7 +207,7 @@ def missing_executable(hook: Hook, executable: str, root: Path) -> str:
     """Row *hook* names an *executable* that is not there (a half-built venv): the row, the file, the door."""
     return (
         f'{hook.wall_rule()}: {hook.stage} row {hook.id} could not start: its executable {executable} does not exist '
-        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --sync in {root.as_posix()}\n'
+        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()}\n'
     )
 
 
@@ -277,12 +277,36 @@ def _selected(
             err=True,
         )
         return None
+    if said := _kit_behind_lock(stage, root, door):
+        emit(said, err=True)
+        return ()
     for hook in chosen:
         if hook.bootstraps:
             emit(
                 f'[githooks] {stage}: this checkout has no venv -- {hook.id} bootstraps it; else run: {door}', err=True
             )
     return tuple(hook for hook in chosen if hook.bootstraps)
+
+
+def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:
+    """ENV-BEHIND-LOCK at the borrowed fallback: the borrowed kit's git deps against *root*'s ``uv.lock``.
+
+    Consumer v1 #1557: a new worktree's post-checkout fell back to the main checkout's stale kit, whose follow
+    ignored ``lab.nativeBuild=false`` and detached a native build. A kit behind the target's lock launches nothing.
+    """
+    stale = lockpins.mismatches(lockpins.installed_git(), lockpins.locked_git(root / 'uv.lock'))
+    if not stale:
+        return None
+    lagging = '; '.join(f'{one.name} {one.commit[:12]}, lock pins {pin[:12]}' for one, pin in stale)
+    try:
+        main = familyroot.main_checkout(root).as_posix()
+    except RuntimeError:
+        main = '<main checkout>'
+    return (
+        f"[githooks] {stage}: ENV-BEHIND-LOCK -- the borrowed kit {sys.executable} is behind {root.as_posix()}'s "
+        f'lock ({lagging}), so nothing was launched. Bring the kit current: {sys.executable} -m '
+        f'dev_lab.dev.venvfollow --root {main}; then bootstrap this checkout with that current kit: {door}'
+    )
 
 
 def _report(stage: str, hook: Hook, code: int, output: str) -> int:
@@ -335,6 +359,9 @@ def run_stage(
         msg = f'unknown hook stage {stage!r}; the family runs {list(STAGES)}'
         raise ValueError(msg)
     try:
+        if lagging := kitlag.kit_behind_integration(stage, root):
+            emit(lagging, err=True)
+            return 1
         return _run_stage(
             stage, git_args, root=root, stdin=stdin, hooks=hooks, runner=runner, env=env, borrowed=borrowed
         )
