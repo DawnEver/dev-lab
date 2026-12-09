@@ -39,6 +39,7 @@ __all__ = [
     'commit',
     'dry_run',
     'git',
+    'holding',
     'locked',
     'refuse_if_dry',
     'today',
@@ -214,6 +215,11 @@ def _publish(root: Path) -> None:
     except OSError as failed:  # the local write still stands; every later verb names the clone ahead
         emit(f'[task] the ledger write committed locally but its publisher did not start ({failed}).\n'
              'Door: python -m dev_lab.dev.taskpublish', err=True)  # fmt: skip
+
+
+def holding(root: Path) -> bool:
+    """Whether this process holds the ledger lock of *root* (:func:`locked`): a commit then needs no second take."""
+    return root in _HELD
 
 
 @contextlib.contextmanager

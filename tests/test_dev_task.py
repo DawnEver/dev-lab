@@ -100,7 +100,8 @@ def test_open_needs_the_users_grant_and_spends_it_once(ledger: Path) -> None:
     assert found.authority in head
     assert forge.opened == ['toolchain']
     assert f'opened: build the door (authority {found.authority})' in (ledger / 'toolchain' / 'JOURNAL.md').read_text()
-    assert _log(ledger) == ['chore(tasks): open toolchain']
+    shared = [f'chore(tasks): authority {found.authority} {event}' for event in ('consumed', 'granted')]
+    assert _log(ledger) == ['chore(tasks): open toolchain', *shared], 'the grant and its spend reach the shared ledger'
     assert taskauthority.problem(ledger, 'toolchain', found.authority) is None
     assert taskauthority.problem(ledger, 'toolchain', 'forged')[0] == 'error'
     with pytest.raises(TaskRefused, match='exists'):
@@ -201,7 +202,7 @@ def test_appends_mint_the_next_id_and_commit(ledger: Path, tmp_path: Path) -> No
     for bad in ('two\nlines', '\u4e2d\u6587'):
         with pytest.raises(TaskRefused):
             task.append('toolchain', 'log', bad)
-    assert len(_log(ledger)) == 5
+    assert len(_log(ledger)) == 7  # the open, its grant and its spend (D163), four appends
     work = on_branch(tmp_path / 'work', 'pr/toolchain/door')
     assert current(work) == 'toolchain'
     assert task.main(['log', 'from the branch'], cwd=work) == 0
