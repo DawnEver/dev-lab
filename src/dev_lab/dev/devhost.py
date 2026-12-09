@@ -48,7 +48,8 @@ owning it and that layer's door, then the family-repo census (:func:`dev_lab.dev
 other write is refused by MACHINE-FILE-IS-RENDERED (:mod:`dev_lab.dev.machineguard`);
 ``python -m dev_lab.dev.devhost render --host NAME --from CLONE [--write]`` -- prints the render; ``--write``
 refuses a render that does not parse, else backs the live file up under the output tree and replaces it. The source
-must be a main clone: a worktree or a detached HEAD is refused (:func:`source_refusal`), and the render records the
+must be a main clone: a worktree or a detached HEAD is refused (:func:`source_refusal`); a preview (no ``--write``)
+reads any checkout and names the draft's branch and sha as NOT main (:func:`preview_note`), and the render records the
 commit it was made from as ``[devhost] source_sha``. At session start :func:`stale_render` compares the header's
 digests and ``source_sha`` with the clone here -- cheap, no render -- and names ``render --host <H> --write``.
 """
@@ -107,6 +108,7 @@ __all__ = [
     'local_set',
     'main',
     'notice',
+    'preview_note',
     'render',
     'source_refusal',
     'stale_reach_door',
@@ -260,6 +262,15 @@ def source_refusal(clone: Path) -> str | None:
     if dot_git.is_dir() and git_out(clone, 'symbolic-ref', '-q', 'HEAD') is None:
         return f'{clone.as_posix()} is on a detached HEAD: it does not follow main -- {MAIN_CLONE_DOOR}'
     return None
+
+
+def preview_note(clone: Path) -> str:
+    """The one line a preview of a draft *clone* (a worktree or detached HEAD) says: its branch and sha, NOT main."""
+    branch = (git_out(clone, 'symbolic-ref', '-q', '--short', 'HEAD') or '').strip() or 'a detached HEAD'
+    return (
+        f'previewed draft {branch} at {_head(clone)} from {clone.as_posix()} -- this is NOT main; '
+        '--write renders only from a main clone'
+    )
 
 
 def _branch(checkout: str) -> str | None:
@@ -430,7 +441,7 @@ def _render_verb(args: argparse.Namespace, path: Path, live: Mapping[str, Any]) 
             'clone the config source as a family repo and set its path -- ' + familyrepos.SET_DOOR
         )
     else:
-        refused = source_refusal(clone)
+        refused = source_refusal(clone) if args.write else None
     if refused or clone is None:
         emit(f'refused: {refused}; {path} is unchanged', err=True)
         return 2
@@ -447,6 +458,8 @@ def _render_verb(args: argparse.Namespace, path: Path, live: Mapping[str, Any]) 
     if names := unfilled(declared(clone / 'hosts' / f'{host}.toml', clone / 'family.toml')):
         emit(f'render: {fill_remedy(names)}', err=True)
     if not args.write:
+        if source_refusal(clone):  # a preview reads a draft; only --write needs main
+            emit(f'render: {preview_note(clone)}', err=True)
         emit(text)
         return 0
     try:
