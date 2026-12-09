@@ -21,6 +21,13 @@ earliest start and the claims that end first, or no start while the room is used
 part with a start is PROTECTED: a lower-ranked one is claimed past it only when that does not delay its start
 (:meth:`~dev_lab.dev.forgewait.Box.delays`, the ledger's backfill rule), so a stream of small parts never
 starves a large one.
+
+ON A CLUSTER SEAT ``cpu`` IS THE CONCURRENT-CORE CEILING (U-HPC-CONCURRENT, user rulings 2026-12-03: "not a 24 h
+total -- at most 16 cores at once", and 2026-12-04: 16 because verification's main job is testing, no cap on a
+research account): the supply's ``cpu`` is each ceilinged grant's ``concurrent_cores`` (16 by default on a
+``verification`` grant, none on research unless declared) less what its pending and running tasks hold
+(:func:`lab_commons.hpc.plan.headroom`), and a ``cpu`` refusal names the ceiling, the use
+(:attr:`ClaimPass.cores_held`) and the door (:data:`CORES_DOOR`).
 """
 
 from __future__ import annotations
@@ -31,6 +38,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Final
 
 from lab_commons.box import Claim as BoxClaim
 from lab_commons.box import release
@@ -86,7 +94,14 @@ from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context, producer_argv
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
 
-__all__ = ['ClaimPass', 'seat_runs', 'skips']
+__all__ = ['CORES_DOOR', 'ClaimPass', 'seat_runs', 'skips']
+
+#: What a part refused ``cpu`` under a grant's concurrent-core ceiling may do: wait, or raise the declared ceiling.
+CORES_DOOR: Final = (
+    "it starts as held cores end; to run more at once, raise concurrent_cores on that account's [[hpc.grant]] "
+    'in the family declaration (hosts-config family.toml; a verification grant defaults to 16, U-HPC-CONCURRENT '
+    '2026-12-04)'
+)
 
 
 def skips(serves: Serves, kind: str, needs: Collection[str]) -> str:
@@ -151,6 +166,9 @@ class ClaimPass:
     #: Who holds a cluster account's files (:func:`dev_lab.dev.retentionheld.files_held`), counted once per pass and
     #: only for a ``files`` refusal: ``lacking files`` alone read as a silent stall (v1 #1 61252).
     files_held: Callable[[], str] = lambda: ''
+    #: Each grant's concurrent-core ceiling against its pending and running cores
+    #: (:func:`dev_lab.dev.forgeslurm.cores_held`), said with its door on a cluster ``cpu`` refusal (U-HPC-CONCURRENT).
+    cores_held: str = ''
     #: Whether the family's roles binding names THIS cluster seat's grant role as the repo's ``tests`` executor
     #: (:func:`dev_lab.dev.roles.performs_on`, D73): only then does the seat run the repo's test requests.
     runs_tests: bool = False
@@ -392,6 +410,8 @@ class ClaimPass:
         if self.box is None:
             if self.serve.hpc and wanted.kind != REQUEST:
                 self.parts_waiting = self.parts_waiting or wanted.key  # parts keep the seat ahead of requests
+            if 'cpu' in verdict.lacking and self.cores_held:
+                return f'{NOT_ADMITTED}: {verdict.why}; {self.cores_held}; {CORES_DOOR}'
             if 'files' not in verdict.lacking:
                 return f'{NOT_ADMITTED}: {verdict.why}'
             self._held = self.files_held() if self._held is None else self._held

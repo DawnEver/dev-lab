@@ -25,11 +25,13 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
+import lab_commons.launch as _door
 from lab_commons.config import section
 from lab_commons.liveness import still_the_same_process
 from lab_commons.log import emit
@@ -48,6 +50,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
 __all__ = [
+    'KIT_RULE',
     'RULE',
     'NoStableInterpreter',
     'alive',
@@ -56,7 +59,9 @@ __all__ = [
     'foreign_env',
     'hearer_faults',
     'hearer_retired',
+    'kit_fault',
     'lock_path',
+    'refresh_door',
     'running',
     'stable_python',
     'stale',
@@ -74,6 +79,10 @@ TOOL_REPO: Final = 'dev-lab'
 _LISTED: Final = 100
 #: The watchdog of a lock that records none (a hearer started before the watchdog existed): 20 min.
 STALL_DEFAULT_S: Final = 1200.0
+#: The rule a machine-kit verb that cannot import serves: it says so by name, never dies silently.
+KIT_RULE: Final = 'KIT-IMPORTS-OR-SAYS-SO'
+#: The bound of the import probe a detached machine-kit verb is preceded by.
+_PROBE_S: Final = 60
 
 
 class NoStableInterpreter(LookupError):
@@ -240,6 +249,41 @@ def start_door() -> str:
     except NoStableInterpreter:
         python = '<[repos] dev-lab python>'
     return f'{python} -m dev_lab.dev.forgefeed start'
+
+
+def refresh_door(tool: Path | None = None, python: Path | None = None) -> str:
+    """The commands that refresh the machine kit: fast-forward the ``[repos] dev-lab`` checkout, then sync its env."""
+    if tool is None or python is None:
+        try:
+            tool, python = stable_python()
+        except NoStableInterpreter:
+            return f'declare and bootstrap [repos] {TOOL_REPO} (python -m dev_lab.dev.dep --bootstrap <that checkout>)'
+    return (
+        f'python -m dev_lab.dev.netverb -- git -C {tool.as_posix()} pull --ff-only, then from that checkout '
+        f'{python.as_posix()} -m dev_lab.dev.dep --sync'
+    )
+
+
+def kit_fault(tool: Path, python: Path, module: str) -> str:
+    """The named line saying *python* cannot import *module* (a stale or broken machine kit); ``''`` when it can.
+
+    A verb started DETACHED from the kit has no stderr anyone reads: measured on a seat whose kit lagged 2241 commits,
+    an old ``lab-commons`` without ``lab_commons.quantity`` killed the hearer at import with no word. The probe runs
+    first, bounded, and its failure is said with the module and the door (:func:`refresh_door`). An interpreter that
+    cannot even be launched is not judged here: the detach that follows reports its own OSError.
+    """
+    try:
+        done = _door.run([str(python), '-c', f'import {module}'], capture_output=True, text=True, encoding='utf-8',
+                         errors='replace', check=False, timeout=_PROBE_S)  # fmt: skip
+    except OSError, subprocess.SubprocessError:
+        return ''
+    if done.returncode == 0:
+        return ''
+    said = next((line for line in reversed(str(done.stderr).splitlines()) if line.strip()), f'exit {done.returncode}')
+    return (
+        f'{KIT_RULE}: {module} cannot start in the machine kit {python.as_posix()} -- {said.strip()}. '
+        f'Door: refresh the kit: {refresh_door(tool, python)}'
+    )
 
 
 def unheard_notice(labels: Iterable[str]) -> str | None:

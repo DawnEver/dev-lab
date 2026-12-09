@@ -22,7 +22,8 @@
 * :func:`main` -- ``python -m dev_lab.dev.taskpublish``, the publish door by hand and THE READER'S DOOR to origin's
   state: it joins (waits for) a running publisher, then publishes in the foreground and says the outcome; the one a
   diverged ledger clone is sent to (:func:`dev_lab.dev._netverb_diverged.diverged_door`);
-* :func:`ahead_warning` -- every task verb names a clone ahead of its origin: the count and the same door;
+* :func:`ahead_warning` -- every task verb reports local commits ahead of the branch it publishes, and how
+  many that branch has the clone lacks, with the same door (which fetches and merges before the normal push);
 * :func:`refresh` -- THE READ SIDE (v1, 2026-12-04: a clone 18 rulings behind origin answered D505 "not found"):
   every reader that answers from the ledger (``task rulings``, ``decide``'s numbering, ``ratify``, the
   ``User-Ruling`` trailer guard, the SessionStart rulings digest) first fetches ``origin`` through the same netverb
@@ -49,7 +50,8 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev._task_io import GIT, TaskRefused, git, locked, refuse_if_dry
+from dev_lab.dev._netverb_argv import spelled
+from dev_lab.dev._task_io import GIT, NON_INTERACTIVE, TaskRefused, git, locked, refuse_if_dry
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.taskjournal import LINE, QUESTION, scan
 from dev_lab.dev.taskledger import ledger
@@ -78,8 +80,10 @@ RACE_BACKOFF_S: Final = (0.5, 4.0)
 #: A reader's fetch: at most this many tries, each bounded, so a reader never hangs on a dead remote.
 READ_ATTEMPTS: Final = 2
 READ_TIMEOUT_S: Final = 30.0
-#: A publish's fetch or push: each attempt bounded, and the whole publish under one deadline, so the door can never
-#: hang silently on a dead remote, a stalled transfer or a held connection; the overrun is refused by name.
+#: A publish's fetch: each attempt bounded, and the whole publish (its push included) under one deadline, so the door
+#: can never hang silently on a dead remote, a stalled transfer or a held connection; the overrun is refused by name.
+#: The push has no per-attempt bound, as the netverb door's has none: a push killed at 60 s may still be landing on
+#: the forge, and its retry queued behind it (v1 2026-12-06/07: killed 3 of 3 while the door's push went at once).
 PUBLISH_TIMEOUT_S: Final = 60.0
 PUBLISH_DEADLINE_S: Final = 240.0
 _sleep = time.sleep
@@ -201,6 +205,17 @@ def _has_origin(root: Path) -> bool:
     return git(root, 'remote', 'get-url', REMOTE)[0] == 0
 
 
+def _origin_tip(root: Path) -> str | None:
+    """The fetched origin branch the clone publishes to, if it exists."""
+    code, branch = git(root, 'symbolic-ref', '--short', '-q', 'HEAD')
+    upstream = f'{REMOTE}/{branch}'
+    return upstream if code == 0 and git(root, 'rev-parse', '--verify', '-q', upstream)[0] == 0 else None
+
+
+def _merge_door(root: Path, upstream: str) -> str:
+    return f'git -C {root.as_posix()} merge {upstream}'
+
+
 #: What a ledger fetch never pays for: tags, FETCH_HEAD, a forced-update walk, submodules, auto-maintenance.
 NARROW_FLAGS: Final = (
     '--no-tags', '--no-write-fetch-head', '--no-show-forced-updates', '--no-recurse-submodules',
@@ -238,7 +253,7 @@ def publish(root: Path) -> str | None:
         fetched = run_network_verb(
             _fetch_argv(root),
             cwd=root,
-            env=unlocated(),
+            env=_network_env(),
             sleep=_sleep,
             timeout=PUBLISH_TIMEOUT_S,
             deadline=deadline,
@@ -253,11 +268,11 @@ def publish(root: Path) -> str | None:
             return refused or f'{unpublished}: {detached}.' + chr(10) + f'Door: {door(root)}'
         emit(f'[task] publishing {root.as_posix()}: pushing to {REMOTE} as {refspec}', err=True)
         report = run_network_verb(
-            [GIT, 'push', '-q', REMOTE, refspec],
+            spelled([GIT, 'push', REMOTE, refspec]),  # the netverb door's own spelling of a push
             cwd=root,
-            env=unlocated(),
+            env=_network_env(),
             sleep=_sleep,
-            timeout=PUBLISH_TIMEOUT_S,
+            timeout=None,
             deadline=deadline,
         )
         if report.ok:
@@ -273,6 +288,11 @@ def publish(root: Path) -> str | None:
         f"another seat's push landing first; {left} local commit(s) of {root.as_posix()} stay unpublished "
         f'(never force-pushed).\nDoor: {door(root)}'
     )
+
+
+def _network_env() -> dict[str, str]:
+    """A ledger network step's environment: no repository locator, and every prompt closed as for local git."""
+    return {**unlocated(), **NON_INTERACTIVE}
 
 
 def _refspec(root: Path) -> str | None:
@@ -293,9 +313,7 @@ def _merged(root: Path) -> str | None:
     Nothing to merge (no branch, no origin tip yet, or the tip already contained) is ``None``. A conflicting merge
     is aborted, so the clone is left as it was, and the refusal names the merge as the door.
     """
-    code, branch = git(root, 'symbolic-ref', '--short', '-q', 'HEAD')
-    upstream = f'{REMOTE}/{branch}'
-    if code != 0 or git(root, 'rev-parse', '--verify', '-q', upstream)[0] != 0:
+    if not (upstream := _origin_tip(root)):
         return None
     if git(root, 'merge-base', '--is-ancestor', upstream, 'HEAD')[0] == 0:
         return None
@@ -306,7 +324,7 @@ def _merged(root: Path) -> str | None:
     reason = said.splitlines()[-1] if said else f'exit {code}'
     return (
         f'[task] the ledger {root.as_posix()} diverged from {upstream} and merging it conflicts ({reason}); '
-        f'the local write stands, unpublished.\nDoor: git -C {root.as_posix()} merge {upstream} '
+        f'the local write stands, unpublished.\nDoor: {_merge_door(root, upstream)} '
         f'(resolve, commit), then {door(root)}'
     )
 
@@ -389,7 +407,7 @@ def refresh(root: Path) -> str | None:
     fetched = run_network_verb(  # outside the ledger lock: a concurrent fetch's ref contention is retried
         _fetch_argv(root),
         cwd=root,
-        env=unlocated(),
+        env=_network_env(),
         attempts=READ_ATTEMPTS,
         timeout=READ_TIMEOUT_S,
         sleep=_sleep,
@@ -431,7 +449,16 @@ def ahead_warning(root: Path) -> str | None:
     """The warning naming how far the ledger clone at *root* is ahead of its origin; ``None`` when in sync."""
     if not _has_origin(root):
         return None
-    code, said = git(root, 'rev-list', '--count', 'HEAD', '--not', f'--remotes={REMOTE}')
+    upstream = _origin_tip(root)
+    behind = 0
+    if upstream:
+        code, counts = git(root, 'rev-list', '--left-right', '--count', f'HEAD...{upstream}')
+        if code != 0:
+            return None
+        said, incoming = counts.split()
+        behind = int(incoming)
+    else:
+        code, said = git(root, 'rev-list', '--count', 'HEAD', '--not', f'--remotes={REMOTE}')
     if code != 0 or not said.isdigit() or int(said) == 0:
         return None
     count = int(said)
@@ -440,8 +467,9 @@ def ahead_warning(root: Path) -> str | None:
     except OSError, IndexError:
         last = ''
     why = f' -- the last background publish failed: {last}' if last else ''
+    relation = f'ahead and {behind} behind {upstream}' if behind else f'ahead of {upstream or REMOTE}'
     return (
-        f'[task] the ledger {root.as_posix()} is {count} commit{"s" if count != 1 else ""} ahead of {REMOTE}: '
+        f'[task] the ledger {root.as_posix()} is {count} commit{"s" if count != 1 else ""} {relation}: '
         f'its writes are unpublished{why}.\nDoor: {door(root)}'
     )
 
