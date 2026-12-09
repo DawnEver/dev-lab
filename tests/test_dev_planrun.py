@@ -54,7 +54,7 @@ class FakeHost:
     def __init__(self) -> None:
         """The green host: every door, a ready verifier, the plan's subjects."""
         self.doors = {('config', 'apply'), ('secret', 'place')}
-        self.ready = (0, '[ops consent] ready: key abcdef, uses register at the local issuer')
+        self.ready: tuple[int, str] = (0, '[ops consent] ready: key abcdef, uses register at the local issuer')
         self.subjects = {'config': APPLY['subject'], 'secret': PLACE['subject']}
         self.refusals: dict[str, str] = {}  # verb -> what its ``--subject`` read refuses with (exit 2)
         self.commands: list[str] = []
@@ -685,7 +685,8 @@ def test_a_multi_line_step_echoes_every_line_and_keeps_the_whole_output(tmp_path
     assert "    [ops config] applied; changed ['app.ini']" in shown
     assert '    restarted gitea (app.ini changed)' in shown
     assert '    install -d -m 0755 -o root /var/lib/dev-lab' in shown
-    kept = next((tmp_path / 'state' / 'consent' / 'outputs' / 'steps').iterdir())
+    records = (tmp_path / 'state' / 'consent' / 'outputs' / 'steps').iterdir()
+    kept = next(path for path in records if path.name.startswith('secret-'))  # step 1 keeps its own record
     assert kept.read_text(encoding='utf-8') == said
     assert f'whole output: {kept}' in shown[0]
 
@@ -700,7 +701,8 @@ def test_a_long_step_output_is_bounded_and_names_its_whole_record(tmp_path: Path
     assert len(shown) <= 62
     assert '    line 0' in shown
     assert '    line 199' in shown
-    kept = next((tmp_path / 'state' / 'consent' / 'outputs' / 'steps').iterdir())
+    records = (tmp_path / 'state' / 'consent' / 'outputs' / 'steps').iterdir()
+    kept = next(path for path in records if path.name.startswith('secret-'))
     assert any(f'lines omitted -- whole output: {kept}' in line for line in shown)
     assert kept.read_text(encoding='utf-8') == said
 

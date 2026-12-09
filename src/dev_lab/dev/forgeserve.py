@@ -306,6 +306,7 @@ def serve(
         ),
         room=(lambda _held: None) if seat is not None else boxed, cards=cards,
     )  # fmt: skip
+    host_rounds.opening('claiming and producing')  # a serve inside a long tick reads SERVING, never stale
     rounds, produced = host_rounds.serve(beat_s)
     demote_unreachable(produced)
     runs, card, ticked = host_rounds.runs, host_rounds.card, rounds[-1]

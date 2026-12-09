@@ -86,3 +86,7 @@ def declared(root: Path, sha: str) -> tuple[Vocabulary, str]:
         raise OutdatedKit(msg) from why
     except ValueError as why:
         return Vocabulary(), f'declaration at {sha[:12]} refused: {why}'
+
+
+# ORIGINAL: 2026-12-03, the vocabulary many commits declare, read in one git process
+__provenance__ = ('original',)

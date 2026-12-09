@@ -62,7 +62,7 @@ nightly = true
 branches = ["@integration@"]
 
 # ready_for_review (D52/D53): a DRAFT RUNS NOTHING (user ruling 2026-11-05) -- every job of a PR-started workflow is
-# guarded at render by forgedraft.READY_ONLY -- so marking it ready is what starts every job.
+# guarded at render by _forge_records.READY_ONLY -- so marking it ready is what starts every job.
 ["ci.yml".on.pull_request]
 types = ["opened", "synchronize", "reopened", "ready_for_review"]
 
@@ -699,7 +699,7 @@ git checkout -q --detach "${HEAD_SHA:-origin/@integration@}"
 # every other condition stands (reviewturn.review_turn, run by a serve: Gitea starts no workflow for its Actions
 # user's event). Still a pull_request_target run at the head, so the trust chain and reviewgate's run binding are
 # unchanged; a label anyone else adds reviews nothing (forgereview.review_pull reads the decision's DUE).
-# The draft guard (forgedraft.READY_ONLY) still ANDs onto the job. NEVER `edited` (F-6adfea8621bf). The concurrency
+# The draft guard (_forge_records.READY_ONLY) still ANDs onto the job. NEVER `edited` (F-6adfea8621bf). The concurrency
 # group is keyed on the label NAME, so any other label's run lands in its own group and cannot cancel a live review.
 ["review.yml"]
 forge = "gitea"

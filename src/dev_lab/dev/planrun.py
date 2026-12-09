@@ -89,7 +89,7 @@ from dev_lab.dev import sshholdwire, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.planremote import remote_for
 from dev_lab.dev.planrunoffer import offered
-from dev_lab.dev.planrunpreflight import RULE, UNREAD, Readers, config_subject, preflight
+from dev_lab.dev.planrunpreflight import BLOCKED_DOOR, RULE, UNREAD, Readers, config_subject, preflight
 from dev_lab.dev.planrunsteps import (
     CONFIG_ACTION,
     REMOTE_DIR,
@@ -319,6 +319,7 @@ def main(argv: Sequence[str] | None = None, *, readers: Readers | None = None) -
         else:
             green, lines = offered(plan, preflight(plan, steps, remote_for), steps=args.steps)
             if not green:
+                lines = [*lines, BLOCKED_DOOR]
                 walls.refused_text(Path.cwd(), '\n'.join(lines), reason='preflight', rule=RULE)
     except (ConsentRefused, sshholdwire.HoldRefused, OSError, ValueError) as refused:
         emit(f'planrun: refused: {refused}', err=True)

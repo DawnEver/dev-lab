@@ -1,9 +1,10 @@
 """DRAFT-UNTIL-READY (D53, user ruling 2026-11-01): a PR opens as a draft, and only a ready PR is reviewed or merged.
 
 A DRAFT RUNS NOTHING (user ruling 2026-11-05): no test part, no merge-ready, no review, on either forge, until an
-agent marks it ready. Every job of a PR-triggered workflow is guarded by :data:`READY_ONLY` (rendered by
-:mod:`dev_lab.dev.ciworkflows`), and the serve produces no part, syncs and gates no head of a draft
-(:func:`dev_lab.dev.forgeschedule.candidates`, :func:`dev_lab.dev.forgeintegration.tick`).
+agent marks it ready. Every job of a PR-triggered workflow is guarded by
+:data:`~dev_lab.dev._forge_records.READY_ONLY` (rendered by :mod:`dev_lab.dev.ciworkflows`), and the serve
+produces no part, syncs and gates no head of a draft (:func:`dev_lab.dev.forgeschedule.candidates`,
+:func:`dev_lab.dev.forgeintegration.tick`).
 
 A PR is reviewed once, at its first ready head (D52, user ruling 2026-11-06): an author mid-task pushes many heads,
 and a review of an unfinished one is spent on work its author had not finished. So the DOOR opens a draft --
@@ -73,7 +74,7 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.log import emit
 
 from dev_lab.dev import walls
-from dev_lab.dev._forge_records import WIP_PREFIXES, draft_title, ready_title
+from dev_lab.dev._forge_records import draft_title, ready_title
 from dev_lab.dev._ready_approval import approval_refusals
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm, pull_context
 from dev_lab.dev.forgeclient import client_for
@@ -96,7 +97,6 @@ if TYPE_CHECKING:
 __all__ = [
     'READY_ACTION',
     'READY_DOOR',
-    'READY_ONLY',
     'READY_WHEN',
     'STACKED_ON',
     'STALE_DRAFT',
@@ -131,16 +131,6 @@ _STACKED: Final = re.compile(r'^Stacked-On: #(\d+)\s*$')
 #: What a draft head's ``tests/merge-ready`` says (``pending``), and what the merge decision names as missing.
 WAITING: Final = 'draft: mark ready with `' + READY_DOOR + '` -- nothing reviews or merges a draft'
 
-
-def _wip(field: str) -> str:
-    return ' || '.join(f"startsWith({field}, '{prefix}')" for prefix in WIP_PREFIXES)  # startsWith is case-blind
-
-
-#: The Actions guard of every job a PR event starts: the PR is no draft as :func:`~dev_lab.dev._forge_records.pull_of`
-#: reads one (GitHub's ``draft``, Gitea's work-in-progress title). An event with no PR (a push, a schedule) passes.
-#: No workflow subscribes ``edited``: Gitea readies by a title edit, but an edit of any kind joins the PR's
-#: cancel-in-progress group and would cancel a live review for nothing, so a Gitea ready is the serve's next tick.
-READY_ONLY: Final = f'!(github.event.pull_request.draft || {_wip("github.event.pull_request.title")})'
 
 #: How long a draft's head may go without a push before the integrator is told it waits on its author.
 STALE_DRAFT: Final = timedelta(hours=24)
