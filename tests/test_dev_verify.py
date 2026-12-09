@@ -1569,10 +1569,10 @@ def test_a_held_box_exits_3_from_a_real_process(tmp_path: Path) -> None:
         assert 'box unenforced' in done.stderr, done.stdout + done.stderr
         # The probe selects no node, so the unboxed run is INCONCLUSIVE on its own proof (exit 3 too):
         # what an unenforced box rules out is the HELD refusal, not the exit code it shares.
-        assert 'this box is held' not in done.stderr, 'an unenforced box cannot hold the step'
+        assert 'VERIFY REFUSED' not in done.stderr, 'an unenforced box cannot hold the step'
         return
-    assert done.returncode == ProducerExit.INCONCLUSIVE, done.stdout + done.stderr
-    assert 'this box is held and nothing was measured' in done.stderr
+    assert done.returncode == ProducerExit.REFUSED, done.stdout + done.stderr
+    assert done.stderr.rstrip().splitlines()[-1].startswith('VERIFY REFUSED, will not run:'), done.stderr
     assert 'planted-holder' in done.stderr, 'the refusal names the holder'
 
 
