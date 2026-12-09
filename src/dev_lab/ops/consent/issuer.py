@@ -167,7 +167,7 @@ class Issuer:
         """Record a tap decision that grants nothing (:mod:`.tap`): *event*, the request's action and subject."""
         found = cast('dict[str, Any]', request) if isinstance(request, dict) else {}
         line = {'event': event, 'action': found.get('action'), 'subject': found.get('subject')}
-        with exclusive(self.state):
+        with exclusive(self.state, what=f'consent note {event}'):
             self._append(line | fields)
 
     def _events(self, ident: str) -> list[dict[str, Any]]:
