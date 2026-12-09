@@ -4,8 +4,9 @@
 ``open <slug> "<goal>" [--seat <seat>]``, ``close <slug> [<slug> ...]``, ``seat <slug> <seat>``, ``modules <slug>
 <module>...``, ``allocate <slug> <host> <what>``, or ``batch <file.toml>`` holding ``[[open]] slug=.. goal=..
 [seat=..] [modules=[..]]``, ``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]``, ``[[seat]]``, ``[[modules]]``
-and ``[[allocate]] slug=.. host=.. what=..`` tables (:func:`parse_file`); ``journal_only`` keeps those
-decisions in the journal only, as ``task close --journal-only`` does.
+and ``[[allocate]] slug=.. host=.. what=..`` tables (:func:`parse_file`; D145: one code reseats
+or remodules many tasks); ``journal_only`` keeps those decisions in the journal only, as ``task close
+--journal-only`` does.
 The user's ONE ``approve <code>`` grants every item (:func:`dev_lab.dev.taskauthority.grant_from_prompt`), and
 ``task apply <code>`` (:func:`apply`) applies them in order through the ordinary verbs, so each item lands as its own
 journal line and commit -- history reads exactly as N single requests.
