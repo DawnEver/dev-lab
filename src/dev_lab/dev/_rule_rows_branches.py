@@ -241,6 +241,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'INTEGRATION-IS-MERGES-ONLY',
         (
             'Every new first-parent commit of the integration branch, from the declared `merges_only_since` '
+            '(a sha, or `root`: after the branch`s first-parent root commit, the start a new repo declares) '
             'forward, is a two-parent merge naming its branch in a `Merged-Branch:` trailer whose merge audit '
             'passes (the same judgment the commit-msg hook makes), refused at pre-push, until `pr_merges_since` '
             'stands and INTEGRATION-TAKES-ONLY-FORGE-MERGES replaces this with the forge`s own merge.'

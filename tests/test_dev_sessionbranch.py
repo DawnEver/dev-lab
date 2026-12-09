@@ -351,6 +351,36 @@ def test_creating_the_integration_branch_judges_only_commits_after_the_declared_
     assert done.returncode == 0, done.stderr
 
 
+def test_a_new_repo_creates_its_integration_branch_from_a_root_commit_declaring_root(tmp_path: Path) -> None:
+    """A lone root commit declaring ``merges_only_since = 'root'`` creates the branch; a non-merge past it is not."""
+    origin = tmp_path / 'fresh.git'
+    _git(tmp_path, 'init', '--bare', '-b', 'stable', str(origin))
+    work = tmp_path / 'fresh'
+    _git(tmp_path, 'clone', str(origin), str(work))
+    _git(work, 'checkout', '-b', 'int/line')
+    (work / 'pyproject.toml').write_text(_DECL + "merges_only_since = 'root'\n", encoding='utf-8')
+    _git(work, 'add', '.')
+    _git(work, 'commit', '-m', 'chore: family root')
+    hooks = tmp_path / 'hooks'
+    hooks.mkdir()
+    (hooks / 'pre-push').write_text(
+        f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" -m dev_lab.dev.sessionbranch "$@"\n',
+        encoding='utf-8',
+        newline='\n',
+    )
+    (hooks / 'pre-push').chmod(0o755)
+    _git(work, 'config', 'core.hooksPath', hooks.as_posix())
+    _git(work, 'branch', 'keep')
+    _git(work, 'commit', '--allow-empty', '-m', 'feat: not a merge')
+    refused = _push(work, 'int/line')
+    assert refused.returncode != 0
+    assert 'INTEGRATION-IS-MERGES-ONLY' in refused.stderr
+    _git(work, 'reset', '--hard', 'keep')
+    done = _push(work, 'int/line')
+    assert done.returncode == 0, done.stderr
+    assert _remote(work, 'int/line') == _git(work, 'rev-parse', 'int/line')
+
+
 def test_a_push_that_drops_the_integrator_table_is_judged_by_the_table_origin_held(repo: Path) -> None:
     """PLANTED: a plain commit deleting the declaration cannot switch the merges-only audit off on its own push."""
     _git(repo, 'checkout', 'int/line')

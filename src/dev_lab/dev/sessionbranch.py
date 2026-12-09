@@ -24,7 +24,9 @@ The invariants refused here by name, with NO network call beyond the push itself
 * ``INTEGRATION-IS-MERGES-ONLY`` (P4) -- every new first-parent commit of the integration branch is a
   two-parent merge naming its branch in a ``Merged-Branch:`` trailer, and the merge audit
   (:func:`dev_lab.dev.mergeaudit.judge`, the SAME judgment the commit-msg hook makes) passes on it.
-  Judged from ``[tool.dev_lab.integrator] merges_only_since`` forward: no retroactive check.
+  Judged from ``[tool.dev_lab.integrator] merges_only_since`` forward: no retroactive check. ``"root"`` (:data:`ROOT`)
+  starts it after the branch's first-parent root commit -- the one start a new repo's family-root commit can
+  declare, since no commit can name its own sha.
 * ``INTEGRATION-TAKES-ONLY-FORGE-MERGES`` (P5) -- once ``[tool.dev_lab.integrator] pr_merges_since`` is
   declared, the integration branch moves ONLY by the forge's server-side merge of a pull request
   (:mod:`dev_lab.dev.forgemerge`). Such a merge is on origin before any client holds it, so a client push
@@ -110,6 +112,8 @@ HOOK_ID: Final = 'session-branch'
 MACHINE_BRANCHES: Final = frozenset({RELOCK_BRANCH})
 #: The trailer an integration merge names its merged branch under.
 MERGED_BRANCH: Final = 'Merged-Branch'
+#: The ``merges_only_since`` value starting P4 after the integration branch's first-parent root commit.
+ROOT: Final = 'root'
 
 _GIT: Final = shutil.which('git') or 'git'
 _HEADS: Final = 'refs/heads/'
@@ -147,9 +151,13 @@ def _merges_only(root: Path, policy: Policy, old: str, new: str) -> list[str]:
         return [
             (
                 f'{P4}: this push CREATES {policy.integration}, so its whole history would be judged; declare '
-                f'[tool.dev_lab.integrator] merges_only_since = "<sha>" to start the rule there'
+                f'[tool.dev_lab.integrator] merges_only_since = "<sha>" to start the rule there (a new repo: '
+                f'"{ROOT}", declared in its root commit, starts it after that commit)'
             )
         ]
+    if since == ROOT:
+        roots = _git(root, 'rev-list', '--first-parent', '--max-parents=0', new).stdout.split()
+        since = roots[0] if roots else ''
     excluded = [f'^{sha}' for sha in (old, since) if sha and not _zero(sha)]
     listed = _git(root, 'rev-list', '--first-parent', '--reverse', new, *excluded)
     if listed.returncode != 0:
