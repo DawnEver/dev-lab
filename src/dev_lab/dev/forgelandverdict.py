@@ -20,8 +20,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev.forgepulls import comment_list, pr_list
-
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
@@ -116,6 +114,9 @@ def _state(pull: PullRequest) -> str:
 
 def sources(client: Client, pull: PullRequest, *, boards: Sequence[int] = ()) -> Resolved:
     """*pull*'s verdicts read from its thread, its head branch's closed PRs and the *boards*, resolved by head."""
+    # The forge client stays off the hook path: the walls read only the verdict grammar (test_dev_hook_budget).
+    from dev_lab.dev.forgepulls import comment_list, pr_list  # noqa: PLC0415
+
     opened = pr_list(client)
     closed = [one for one in pr_list(client, state='closed') if one.head == pull.head and one.number != pull.number]
     states = {one.number: _state(one) for one in (*opened, *closed, pull)}

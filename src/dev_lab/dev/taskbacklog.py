@@ -53,7 +53,6 @@ from dev_lab.dev import native_session, taskjournal, taskledger, taskmodules, ta
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
-from dev_lab.dev.mainsync import tracking
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -221,6 +220,9 @@ def map_rows(checkout: Path) -> list[Row]:
     Read at the remote tip of the registered integration branch (:func:`~dev_lab.dev.mainsync.tracking`), never the
     checkout's possibly stale branch; a checkout registering none has no maps to serve.
     """
+    # mainsync pulls the forge and box stacks; this module sits on the hook path (test_dev_hook_budget).
+    from dev_lab.dev.mainsync import tracking  # noqa: PLC0415
+
     try:
         ref = tracking(checkout)
     except ValueError:
