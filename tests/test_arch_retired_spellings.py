@@ -25,6 +25,7 @@ _BASE: Final = Path(retired.__file__).with_name(retired.LAB_FILE)
 #: with the registry's message: the only declared exemptions.
 _REFUSAL_TESTS: Final = (
     'test_dev_retired.py',
+    'test_dev_deptable.py',
     'test_dev_devhost.py',
     'test_dev_forge_retired_table.py',
     'test_dev_host_identity.py',
