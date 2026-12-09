@@ -215,8 +215,9 @@ def stable_python(repos: Mapping[str, object] | None = None) -> tuple[Path, Path
     if not declared.get(TOOL_REPO):
         msg = (
             f'{RULE}: the machine file declares no [repos] {TOOL_REPO}, so no stable tool environment holds the '
-            f'hearer; declare the dev-lab checkout there, bootstrap it (python -m dev_lab.dev.dep --bootstrap '
-            '<that checkout>), then start the hearer: <its python> -m dev_lab.dev.forgefeed start'
+            f'hearer; declare the dev-lab checkout there, bootstrap it from inside it (cd <that checkout> && '
+            '<a python with dev_lab> -m dev_lab.dev.dep --bootstrap <that checkout>), '
+            'then start the hearer: <its python> -m dev_lab.dev.forgefeed start'
         )
         raise NoStableInterpreter(msg)
     tool = Path(str(declared[TOOL_REPO]))
@@ -224,8 +225,9 @@ def stable_python(repos: Mapping[str, object] | None = None) -> tuple[Path, Path
     if not python.is_file():
         msg = (
             f'{RULE}: the dev-lab tool checkout {tool} ([repos] {TOOL_REPO}) has no environment ({python} is '
-            f'missing), and the hearer never runs from a session tree; bootstrap it (python -m dev_lab.dev.dep '
-            f'--bootstrap {tool}), then start the hearer: {python} -m dev_lab.dev.forgefeed start'
+            f'missing), and the hearer never runs from a session tree; bootstrap it from inside it (cd {tool} && '
+            f'<a python with dev_lab> -m dev_lab.dev.dep --bootstrap {tool}), '
+            f'then start the hearer: {python} -m dev_lab.dev.forgefeed start'
         )
         raise NoStableInterpreter(msg)
     return tool, python
