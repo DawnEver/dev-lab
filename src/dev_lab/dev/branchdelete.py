@@ -39,11 +39,12 @@ their own names this door (:func:`second_root`).
 from __future__ import annotations
 
 import json
-import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
+
+import lab_commons.launch as _door
 
 from dev_lab.dev.branchlocal import main, reclaim_gone
 from dev_lab.dev.branchset import checked_out, declared_branchset
@@ -191,7 +192,7 @@ def ls_remote_heads(root: Path) -> dict[str, str]:
 
 def _missing(root: Path, shas: Sequence[str]) -> set[str]:
     """The commits of *shas* this clone does not hold, read in one ``cat-file --batch-check``."""
-    done = subprocess.run(
+    done = _door.run(
         [_GIT, 'cat-file', '--batch-check'], cwd=root, input='\n'.join(shas) + '\n', capture_output=True,
         text=True, encoding='utf-8', check=False, timeout=300,
     )  # fmt: skip
