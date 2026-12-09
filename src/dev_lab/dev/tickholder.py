@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+from lab_commons.compute.durable import durable_text
 from lab_commons.liveness import still_the_same_process
 from lab_commons.log import emit
 
@@ -68,10 +69,7 @@ def read(record: Path) -> Holder | None:
 
 def write(record: Path, holder: Holder) -> None:
     """Replace *record* with *holder*, atomically: a reader never sees half a record."""
-    record.parent.mkdir(parents=True, exist_ok=True)
-    partial = record.with_name(f'{record.name}.{os.getpid()}.tmp')
-    partial.write_text(json.dumps(asdict(holder)), encoding='utf-8')
-    partial.replace(record)
+    durable_text(record, json.dumps(asdict(holder)))
 
 
 def forget(record: Path) -> None:

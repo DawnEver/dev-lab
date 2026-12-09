@@ -15,6 +15,15 @@ no role to (a research account) stopped serving by ruling, and its last card nev
 ONE ALARM PER EPISODE: an episode starts when the condition first holds and ends when it no longer does (a host of
 the platform ticks again; the tick serves a repo). The open episodes live in ``forge-fleet.json`` beside the
 machine file; inside one nothing is raised again, whatever the alarm channel's own repeat window.
+
+A DEAD SERVER SUPERVISOR IS SOUNDED FROM ELSEWHERE (:func:`watch_servers`, 2026-12-07): forge-a1's supervisor stopped
+cycling right after its own dev-lab upgrade and its card said STALE for 10.8 days to nobody, because a card is read
+only by whoever runs ``opsserver all card`` -- and a dead supervisor cannot alarm about itself. So the elected poller
+of every serving host's tick reads each ``[[server]]`` card its machine file declares
+(:mod:`dev_lab.dev.opsserver`); one stale past :data:`~dev_lab.supervise.card.STALE_CYCLES` of its own intervals
+opens an episode raising ONE ``fleet`` alarm -- the server, its last cycle, its last event, and the door (the ops
+session, then the ops door's restart of the supervisor unit) -- and the episode's close raises one more saying it
+recovered. A card that cannot be read is said and judged on a later tick; it neither opens nor closes an episode.
 """
 
 from __future__ import annotations
@@ -22,7 +31,9 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
+from http import HTTPStatus
 from pathlib import Path
+from typing import Any, Final
 
 from lab_commons.compute.durable import durable_text, read_table
 from lab_commons.config import config_path
@@ -31,22 +42,30 @@ from lab_commons.log import emit
 from dev_lab.dev.forgealarm import FLEET, Alarm
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgeprovides import supplied
+from dev_lab.dev.opsserver import Server, declared_servers
+from dev_lab.ops.installunits import SUPERVISE
+from dev_lab.supervise import card as status_card
+from dev_lab.supervise.transport import fetch_json, https_only
 
-__all__ = ['dark_platforms', 'dark_resources', 'serve_off', 'watch']
+__all__ = ['dark_platforms', 'dark_resources', 'serve_off', 'stale_supervisor', 'watch', 'watch_servers']
+
+_CARD_TIMEOUT_S: Final = 15
 
 
 def _state() -> Path:
     return config_path().parent / 'forge-fleet.json'
 
 
-def _episode(key: str, *, on: bool, raise_: Callable[[], object]) -> bool:
-    """Open *key*'s episode (raising once) while *on*; close it when not. Returns *on*."""
+def _episode(key: str, *, on: bool, raise_: Callable[[], object], close: Callable[[], object] | None = None) -> bool:
+    """Open *key*'s episode (raising once) while *on*; close it when not (calling *close*, if any). Returns *on*."""
     path = _state()
     open_ = dict(read_table(path))
     if on and key not in open_:
         raise_()
         open_[key] = 'open'
     elif not on and key in open_:
+        if close is not None:
+            close()
         del open_[key]
     else:
         return on
@@ -103,6 +122,56 @@ def watch(cards: Iterable[HostCard], now: datetime, *, alarm: Callable[[Alarm], 
         ))  # fmt: skip
 
 
+def stale_supervisor(server: Server, found: Mapping[str, Any], now: datetime) -> str:
+    """Why *server*'s supervisor is dead -- its card *found* stale -- with the door; ``''`` while it cycles."""
+    if not status_card.is_stale(found, now):
+        return ''
+    error = found.get('last_error') or {}
+    event = f'{error.get("at")} {error.get("source")}: {error.get("message")}' if error else 'none recorded'
+    return (
+        f'last cycle {found["at"]} (interval {found["interval_s"]} s, stale past {status_card.STALE_CYCLES}); '
+        f'dev-lab {found.get("dev_lab") or "unknown"}; last event: {event}; last upgrade: '
+        f'{json.dumps(found.get("upgrade"), sort_keys=True)}\n'
+        f'door: python -m dev_lab.dev.sshhold open {server.target} --hours 1 --code <code>, read '
+        f'python -m dev_lab.dev.opsserver {server.name} logs {SUPERVISE}, then '
+        f'python -m dev_lab.dev.opsserver {server.name} restart {SUPERVISE}'
+    )
+
+
+def _fetch_card(url: str) -> tuple[int, object, str]:
+    return fetch_json(https_only, url, _CARD_TIMEOUT_S)
+
+
+def watch_servers(
+    file: Mapping[str, Any],
+    now: datetime,
+    *,
+    alarm: Callable[[Alarm], object],
+    repo: str,
+    say: Callable[[str], None],
+    fetch: Callable[[str], tuple[int, object, str]] = _fetch_card,
+) -> None:
+    """Alarm once per declared server whose supervisor stopped cycling; once more when it cycles again.
+
+    *file* is the machine file (its ``[[server]]`` tables); a server declaring no ``status`` card is not watched.
+    """
+    for server in declared_servers(file).values():
+        if not server.status:
+            continue
+        status, body, detail = fetch(server.status)
+        if status != HTTPStatus.OK or not isinstance(body, dict) or 'at' not in body or 'interval_s' not in body:
+            say(f'[serve] {server.name}: its status card was not read ({status or "no answer"}: {detail})')
+            continue
+        why = stale_supervisor(server, body, now)
+        subject = f'{server.name}: its supervisor stopped cycling at {body["at"]}'
+        back = f'{server.name}: its supervisor cycles again (last cycle {body["at"]})'
+        _episode(f'supervisor:{server.name}', on=bool(why), raise_=lambda s=subject, w=why, n=server.name: alarm(
+            Alarm(FLEET, repo, s, w, about=f'supervisor:{n}')
+        ), close=lambda b=back, n=server.name: alarm(
+            Alarm(FLEET, repo, b, 'the stale-supervisor episode is closed', about=f'supervisor-back:{n}')
+        ))  # fmt: skip
+
+
 def serve_off(serves: Mapping[str, bool], account: str, *, alarm: Callable[[Alarm], object], repo: str) -> bool:
     """Whether a tick of *account* serves nothing (the family binds no role of *serves* to it); says so loudly.
 
@@ -122,3 +191,6 @@ def serve_off(serves: Mapping[str, bool], account: str, *, alarm: Callable[[Alar
     return _episode(f'serve-off:{account}', on=off, raise_=lambda: alarm(
         Alarm(FLEET, repo, subject, body, about=f'serve-off:{account}')
     ))  # fmt: skip
+
+
+__provenance__ = ('original',)

@@ -9,14 +9,16 @@ start one. Each adapter (:data:`ADAPTERS`) names that surface and the line that 
   Under each changed thread it prints every comment the session has not read yet, and moves the session's read
   receipt past them (:mod:`dev_lab.dev.sessionreceipt`, read through the reader :mod:`dev_lab.dev.forgefeed` gives).
   Every harness that re-enters an idle session when a background command exits wakes on it.
-* THE STREAM: ``await --follow`` (:func:`follow`) prints each event as ONE line as it lands and never exits, so a
-  harness that wakes on a streamed line (a Claude Code Monitor) arms it once per session -- no re-arm loop.
+* THE STREAM: ``await --follow`` (:func:`follow`) prints each event as ONE line as it lands, so a harness that wakes
+  on a streamed line (a Claude Code Monitor) hears every event. With ``--timeout`` it ends CLEANLY at its bound,
+  naming the line that continues it -- the form a background shell runs under BACKGROUND-SHELL-IS-BOUNDED.
 * The session-start hook arms the running harness's adapter by naming its line (:func:`arm_notice`).
 * THE GOAL CHECK: a Claude Code session with an unmet goal is re-invoked when a background command exits, so its
   wake is the await door running in the background. The Stop hook (:func:`stop_check`) says, once per stop, that a
   session with an active goal and no live await for its own id is deaf, naming the exact arm line; ANY live process
   running ``forgefeed await`` for that id counts (:func:`await_armed`), with or without ``--follow``, whoever
-  launched it (a Monitor, PowerShell, Bash). A session without a goal is never held.
+  launched it (a Monitor, PowerShell, Bash). Every line it names is bounded, and it says to re-arm after each
+  expiry, so it never contradicts BACKGROUND-SHELL-IS-BOUNDED. A session without a goal is never held.
 
 A harness surface dev-lab does not own (a channel server, a resume command) is a contract the harness config meets:
 it reads the same queue through the same door, so nothing is delivered twice.
@@ -75,9 +77,9 @@ def await_line(session: str) -> str:
     return f'{running_interpreter()} -m dev_lab.dev.forgefeed await --session {session}'
 
 
-def bounded_await_line(session: str) -> str:
-    """The bounded background form: an outer ``timeout`` the await's own ``--timeout`` always beats."""
-    return f'timeout 30m {await_line(session)} --timeout "25 min"'
+def bounded_await_line(session: str, *, follow: bool = False) -> str:
+    """The bounded background form (*follow*: the stream): an outer ``timeout`` the own ``--timeout`` always beats."""
+    return f'timeout 30m {await_line(session)}{" --follow" if follow else ""} --timeout "25 min"'
 
 
 @dataclass(frozen=True)
@@ -131,19 +133,46 @@ def arm_notice(env: Mapping[str, str] | None = None) -> str | None:
     return f'{RULE}: arm the wake for this idle session ({ADAPTERS[agent].surface}): {ADAPTERS[agent].arm(native)}'
 
 
+_QUEUED_GOAL = re.compile(r'\A\s*(?:<pasted_content[^>]*>\s*)?/goal(?:\s+(?P<text>\S.*))?\Z', re.DOTALL)
+
+
+def _queued_goal(record: Mapping[str, object]) -> bool | None:
+    """Whether a queued ``/goal`` record is met: ``False`` for a goal, ``True`` for ``/goal clear``, else ``None``.
+
+    A ``/goal`` typed or pasted while a turn ran is queued and delivered as text, so Claude Code never runs it and
+    writes no ``goal_status`` (measured v1 #705, 2026-12-07).
+    """
+    if record.get('type') != 'queue-operation' or record.get('operation') != 'enqueue':
+        return None
+    matched = _QUEUED_GOAL.match(str(record.get('content') or ''))
+    if not matched:
+        return None
+    return (matched.group('text') or '').strip().lower() in {'', 'clear'}
+
+
 def goal_active(transcript: Path) -> bool:
-    """Whether *transcript*'s last ``goal_status`` attachment is unmet: Claude Code's record of an active goal."""
+    """Whether *transcript*'s last goal record is unmet.
+
+    A goal record is Claude Code's ``goal_status`` attachment or a ``/goal`` the user queued mid-turn
+    (:func:`_queued_goal`); the later one rules.
+    """
     met: bool | None = None
     try:
         with transcript.open(encoding='utf-8', errors='replace') as lines:
             for line in lines:
-                if '"goal_status"' not in line:
+                if '"goal_status"' not in line and '/goal' not in line:
                     continue
                 try:
                     record: object = json.loads(line)
                 except ValueError:
                     continue
-                found = cast('dict[str, object]', record).get('attachment') if isinstance(record, dict) else None
+                if not isinstance(record, dict):
+                    continue
+                entry = cast('dict[str, object]', record)
+                if (queued := _queued_goal(entry)) is not None:
+                    met = queued
+                    continue
+                found = entry.get('attachment')
                 attachment = cast('dict[str, object]', found) if isinstance(found, dict) else {}
                 if attachment.get('type') == 'goal_status':
                     met = bool(attachment.get('met'))
@@ -173,8 +202,9 @@ def stop_check(
         return None
     return (
         f'{RULE}: this session has an active goal but no wake armed -- a forge event would not re-invoke it. '
-        f'Arm it once as a Monitor (or any background process): {await_line(session)} --follow ; or as a bounded '
-        f'background command: {bounded_await_line(session)}'
+        'Arm it, and re-arm it after each expiry (an expiring await prints the line that continues it; this hold '
+        f'stays quiet while one runs), as a Monitor or a background command: {bounded_await_line(session, follow=True)}'
+        f' ; or one event at a time: {bounded_await_line(session)}'
     )
 
 
@@ -184,11 +214,16 @@ def follow(
     poll_s: float = POLL_S,
     sleep: Callable[[float], None] = time.sleep,
     unread: Callable[[str, str], list[str]] | None = None,
+    bound_s: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Stream *session*'s events, each as one line the moment it lands; never returns (its caller bounds it)."""
+    """Stream *session*'s events, each as one line the moment it lands; returns at *bound_s* (``None``: never)."""
+    deadline = None if bound_s is None else clock() + bound_s
     while True:
         for line in _said(session, _forgefeed_inbox.take_events(session), unread):
             emit(line, flush=True)  # a pipe block-buffers: unflushed, a follower hears nothing (v1 #705)
+        if deadline is not None and clock() >= deadline:
+            return
         sleep(poll_s)
 
 
@@ -209,7 +244,8 @@ def _said(
 def cli(args: Sequence[str], *, unread: Callable[[str, str], list[str]] | None = None) -> int:
     """``await [--session <id>] [--timeout <duration> | --follow]``: the events as a prompt, or the re-arm line.
 
-    ``--follow`` streams each event as one line and never exits (:func:`follow`).
+    ``--follow`` streams each event as one line (:func:`follow`): without ``--timeout`` it never exits; with it, it
+    ends at the bound naming the line that continues it.
 
     *unread* (session, thread key) says the thread's comments the session has not read, moving its read receipt.
     """
@@ -222,16 +258,18 @@ def cli(args: Sequence[str], *, unread: Callable[[str, str], list[str]] | None =
         if flag in {'--session', '--timeout'} and words:
             session, timeout = (words.pop(0), timeout) if flag == '--session' else (session, words.pop(0))
         else:
-            emit(f'{RULE}: await takes --session <id>, --timeout <duration> and --follow, not {flag!r}', err=True)
+            emit(f'{RULE}: await takes --session <id>, --follow and --timeout <duration>, not {flag!r}', err=True)
             return 2
     if not session and (running := native_session.current()):
         session = native_session.split(running)[1]
     if not native_session.valid(session):
         emit(f'{RULE}: no session to wake; run inside a harness or pass --session <native id>', err=True)
         return 1
-    if streams:
-        follow(session, unread=unread)
     bound = parse('--timeout', timeout, 'duration', positive=True) if timeout else DEFAULT_TIMEOUT_S
+    if streams:
+        follow(session, unread=unread, bound_s=bound if timeout else None)
+        emit(f'{RULE}: the follow reached its {bound:.0f} s bound; re-arm: {bounded_await_line(session, follow=True)}')
+        return 0
     if found := await_events(session, timeout_s=bound):
         emit(f"{RULE}: news on this session's task:\n" + '\n'.join(_said(session, found, unread)))
     else:
@@ -260,3 +298,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL: an idle session woken from its one queue, one adapter per harness (D319)
+__provenance__ = ('original',)

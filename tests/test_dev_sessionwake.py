@@ -14,7 +14,15 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from dev_lab.dev import _forgefeed_inbox, _forgefeed_session, agenthooks, forgefeed, native_session, sessionwake
+from dev_lab.dev import (
+    _forgefeed_inbox,
+    _forgefeed_session,
+    agenthooks,
+    forgefeed,
+    native_session,
+    sessionwake,
+    shelllife,
+)
 from dev_lab.dev._deny_background_row import SLEEP_POLL
 from dev_lab.dev.forgeissue import IssueComment
 from dev_lab.dev.hook_adoption import HookAdoption, render
@@ -112,6 +120,28 @@ def test_no_goal_a_met_goal_or_a_second_stop_is_never_held(tmp_path: Path) -> No
     assert sessionwake.stop_check({'session_id': _SID, 'transcript_path': str(tmp_path / 'gone')}, table=dict) is None
 
 
+def _queued(tmp_path: Path, *contents: str, met: tuple[bool, ...] = ()) -> Path:
+    """A transcript where each of *contents* was typed while a turn ran (queued), then *met* goal_status attachments."""
+    lines = [json.dumps({'type': 'queue-operation', 'operation': 'enqueue', 'content': c}) for c in contents]
+    lines += [json.dumps({'type': 'attachment', 'attachment': {'type': 'goal_status', 'met': m}}) for m in met]
+    path = tmp_path / 'q.jsonl'
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return path
+
+
+def test_a_goal_typed_mid_turn_is_still_a_goal(tmp_path: Path) -> None:
+    """A /goal queued mid-turn is the user's goal.
+
+    Measured v1 #705, 2026-12-07: a /goal typed or pasted while a turn ran was queued and delivered as text, never
+    run, so no goal_status was written and the Stop hook let a seat idle.
+    """
+    assert sessionwake.goal_active(_queued(tmp_path, '<pasted_content id="f74b">\n/goal land the module'))
+    assert sessionwake.goal_active(_queued(tmp_path, '/goal land the module'))
+    assert not sessionwake.goal_active(_queued(tmp_path, 'see /goal in the docs')), 'PLANTED CONTROL: a mention'
+    assert not sessionwake.goal_active(_queued(tmp_path, '/goal land it', '/goal clear')), 'a queued clear ends it'
+    assert not sessionwake.goal_active(_queued(tmp_path, '/goal land it', met=(True,))), 'a later goal_status rules'
+
+
 def test_the_stop_hook_blocks_with_the_reason(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -202,7 +232,7 @@ def test_the_wake_door_the_stop_hook_prints_passes_every_guard(tmp_path: Path) -
     """#1903: the printed door said bare ``python`` and ``timeout 25m``, both refused; each form must run as printed."""
     rules = tmp_path / 'deny-rules.json'
     rules.write_text(render(HookAdoption(app_name='suite', remedies={})), encoding='utf-8')
-    doors = (f'{sessionwake.await_line(_SID)} --follow', sessionwake.bounded_await_line(_SID))
+    doors = (sessionwake.bounded_await_line(_SID, follow=True), sessionwake.bounded_await_line(_SID))
     payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
     reason = sessionwake.stop_check(payload, table=dict)
     assert reason is not None
@@ -211,6 +241,7 @@ def test_the_wake_door_the_stop_hook_prints_passes_every_guard(tmp_path: Path) -
         assert agenthooks.decide(door, rules) is None, door
         assert not re.match(r'python(?:\.exe)?\s', door), f'a bare interpreter is refused: {door}'
         assert 'timeout 25m' not in door, door
+        assert shelllife.admission(door, 0.0) is None, f'BACKGROUND-SHELL-IS-BOUNDED admits it: {door}'
     polling = cast('tuple[str, ...]', SLEEP_POLL['refuses'])[0]
     assert agenthooks.decide(polling, rules), 'PLANTED CONTROL: the engine refuses'
 
@@ -262,3 +293,26 @@ def test_await_follow_flushes_each_line_so_a_piped_follower_hears_it(monkeypatch
     with pytest.raises(KeyboardInterrupt):
         sessionwake.follow('s8', sleep=sleep)
     assert 'forge#1 (pr) changed: a' in pipe.flushed, 'the line is flushed before the follower sleeps'
+
+
+def test_a_bounded_follow_ends_cleanly_at_its_bound_naming_the_line_that_continues_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """TASK-HEARS-ITS-FORGE-EVENTS vs BACKGROUND-SHELL-IS-BOUNDED: a follow must live within a bound and say so."""
+    clock = iter(float(n) for n in range(1000))
+    _forgefeed_inbox.deliver('s11', 'forge#4 (pr) changed: d')
+    sessionwake.follow('s11', poll_s=1, sleep=lambda _s: None, bound_s=3, clock=lambda: next(clock))
+    assert capsys.readouterr().out.splitlines() == ['forge#4 (pr) changed: d'], 'streams, then returns at its bound'
+    assert forgefeed.main(['await', '--session', _SID, '--follow', '--timeout', '0.01 s']) == 0
+    said = capsys.readouterr().out
+    assert 're-arm' in said
+    assert sessionwake.bounded_await_line(_SID, follow=True) in said, 'the expiry names the exact line to continue'
+
+
+def test_the_hold_says_re_arm_after_each_expiry_and_stays_quiet_while_a_bounded_wake_runs(tmp_path: Path) -> None:
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    reason = sessionwake.stop_check(payload, table=dict) or ''
+    assert 're-arm it after each expiry' in reason, reason
+    for door in (sessionwake.bounded_await_line(_SID, follow=True), sessionwake.bounded_await_line(_SID)):
+        cmd = door.replace('timeout 30m ', '', 1)
+        assert sessionwake.stop_check(payload, table=lambda c=cmd: {9: (1, c)}) is None, door

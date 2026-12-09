@@ -132,13 +132,14 @@ NEVER_BYPASSED: Final[Mapping[str, str]] = MappingProxyType(
         'RECURSIVE-DELETE': 'deletes recursively',
         'RAW-PROCESS-KILL': 'kills processes destructively',
         'CONSENT-CODE-FROM-THE-USER': 'forges a credential',
+        'TASK-AUTHORITY-FROM-THE-HARNESS': "forges or destroys the user's task authority",
         'CI-CRON-NEEDS-CONSENT': 'asks its own consent already',
     }
 )
 #: The door every bypassable refusal names, its rule id in place of ``{rule}``: one line, rendered once, here.
 _BYPASS_DOOR: Final = (
     "Bypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight "
-    '{rule}:<host-or-target> --hours <=8, then its grant --code <their code>.'
+    '{rule}:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).'
 )
 
 

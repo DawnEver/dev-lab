@@ -11,8 +11,8 @@ remedy (:class:`ForeignSchema`) -- finish the run with the tool that started it,
 jobs are gone -- and a tick hears that refusal for the one file and reads the rest (Ada, 2026-10-17: one
 refused file stopped every tick of four accounts). No older schema is read: FORMATS-MIGRATE-ONCE.
 
-A KEY A RENAME RETIRED (:data:`RETIRED_KEYS`) is refused the same way, naming the file, the key and the one-time
-door that rewrites it (:data:`MIGRATE`, :func:`migrate`); a key no schema declares is refused, never a crash
+A KEY A RENAME RETIRED (registry scope :data:`RECORD`) is refused the same way, naming the file, the key and the
+one-time door that rewrites it (:data:`MIGRATE`, :func:`migrate`); a key no schema declares is refused, never a crash
 (Ada, 2026-11-25: one record still keyed by the British spelling stopped every serve tick of the family).
 """
 
@@ -38,13 +38,15 @@ from lab_commons.hpc.shell import FULL
 from lab_commons.log import emit
 
 from dev_lab.dev.forgeclaim import Claim
+from dev_lab.dev.platformparts import part_context
+from dev_lab.dev.retired import family
 
 __all__ = [
     'CLAIMED_PHASE',
     'GATHERED',
     'MIGRATE',
     'PUBLISHED',
-    'RETIRED_KEYS',
+    'RECORD',
     'SCHEMA',
     'SUBMITTED',
     'SUBMITTING',
@@ -73,8 +75,8 @@ __all__ = [
 #: The state file's schema. Bump it whenever a field changes meaning; a live run of another is refused.
 #: 2: the ``submitting`` phase (intent before sbatch); jobs named ``run-<sha12>-<part>`` (were ``run-<sha12>``).
 SCHEMA: Final = 2
-#: Run-record keys a rename retired -> their successor (US spelling, user ruling 2026-11-24). Refused, never read.
-RETIRED_KEYS: Final = {'artefact': 'artifact'}  # spelling-ignore-line
+#: The registry scope of a run file's keys (:mod:`dev_lab.dev.retired`); a renamed one is refused, never read.
+RECORD: Final = 'run record'
 #: The one-time door that rewrites every retired key here (:func:`migrate`); without ``--apply`` it only lists.
 MIGRATE: Final = 'python -m dev_lab.dev.forgerunstate migrate --apply'
 
@@ -103,13 +105,16 @@ class Standing:
     """What this account can take on, read locally on the login node: its supply, the last day's use, facts.
 
     *ceiling_gb* is the most memory one task may ask of any grant (:func:`lab_commons.hpc.plan.grantable_gb`;
-    ``None``: no ceiling), the bound a cluster part's demand is held to.
+    ``None``: no ceiling), the bound a cluster part's demand is held to. *cores_held* names each grant's
+    concurrent-core ceiling against what its pending and running tasks hold (:func:`dev_lab.dev.forgeslurm.cores_held`;
+    ``''``: no ceiling), what a ``cpu`` refusal says.
     """
 
     supply: Supply
     usage: dict[str, float] = dataclasses.field(default_factory=dict)
     facts: dict[str, object] = dataclasses.field(default_factory=dict)
     ceiling_gb: float | None = None
+    cores_held: str = ''
 
 
 @dataclass(frozen=True)
@@ -246,6 +251,19 @@ class Run:
     yielded_to: str = ''
     #: When this integration run was first seen queued with no task started, on the cluster's clock; ``0.0`` else.
     queued_at: float = 0.0
+    #: The ``request/<n>`` context of a request a verification seat runs (:mod:`dev_lab.dev.forgeseatrequest`); ''
+    #: for a part. A request is pinned to its sha: never superseded, settled on its own context.
+    request: str = ''
+    #: The cores a request run holds (its claimed demand), counted against ``[serve.requests] max_cores``.
+    cpu: float = 0.0
+    #: An integration run's BASE (:mod:`dev_lab.dev.increment`, D141): the nearest first parent standing PASS, whose
+    #: diff to the run's sha selects what it runs; ``''`` runs everything.
+    base: str = ''
+
+    @property
+    def context(self) -> str:
+        """The status context its claim and result live in: the request's, else ``tests/<part>``."""
+        return self.request or part_context(self.platform)
 
     @property
     def claim(self) -> Claim:
@@ -264,7 +282,7 @@ def directory() -> Path:
 
 def _path(run: Run) -> Path:
     repo = hashlib.sha256(run.repo_url.encode('utf-8')).hexdigest()[:12]
-    return directory() / f'{repo}-{run.sha}-{run.platform}-{run.scope}.json'
+    return directory() / f'{repo}-{run.sha}-{run.platform}-{run.scope}.json'  # one run per commit on a seat
 
 
 def name_of(run: Run) -> str:
@@ -337,9 +355,8 @@ def _read(path: Path) -> Run:
             'its jobs -- delete the file; the next tick claims the commit afresh'
         )
         raise ForeignSchema(msg)
-    if retired := sorted(set(raw) & set(RETIRED_KEYS)):
-        keys = ', '.join(f'{key!r} (now {RETIRED_KEYS[key]!r})' for key in retired)
-        msg = f'{path} carries retired key(s) {keys}; migrate the run files once: {MIGRATE}'
+    if retired := family().refusals('field', sorted(raw), RECORD):
+        msg = f'{path} carries retired key(s): {"; ".join(retired)}; migrate the run files once: {MIGRATE}'
         raise RetiredKeys(msg)
     if unknown := sorted(set(raw) - {field.name for field in dataclasses.fields(Run)}):
         msg = (
@@ -378,7 +395,7 @@ def live(repo_url: str, *, refused: Callable[[str], None] | None = None) -> tupl
 
 
 def migrate(*, apply: bool) -> tuple[str, ...]:
-    """Each run file here carrying a :data:`RETIRED_KEYS` key, named; with *apply*, rewritten to its successor.
+    """Each run file here carrying a retired ``run record`` key, named; with *apply*, rewritten to its successor.
 
     The one-time migration FORMATS-MIGRATE-ONCE owes the rename. A rewrite keeps the file's mtime, so the run
     keeps its place in :func:`live`'s order. A file carrying both a retired key and its successor is named and
@@ -386,20 +403,21 @@ def migrate(*, apply: bool) -> tuple[str, ...]:
     """
     lines = []
     paths = sorted(directory().glob('*.json')) if directory().is_dir() else ()
+    renamed = {row.old: row.new for row in family().rows_in('field', RECORD)}
     for path in paths:
         raw = json.loads(path.read_text(encoding='utf-8'))
-        retired = sorted(set(raw) & set(RETIRED_KEYS))
+        retired = sorted(set(raw) & set(renamed))
         if not retired:
             continue
-        renames = ', '.join(f'{key} -> {RETIRED_KEYS[key]}' for key in retired)
-        if clash := [key for key in retired if RETIRED_KEYS[key] in raw]:
+        renames = ', '.join(f'{key} -> {renamed[key]}' for key in retired)
+        if clash := [key for key in retired if renamed[key] in raw]:
             lines.append(f'{path}: carries both {clash} and their successors; settle it by hand, nothing written')
             continue
         if not apply:
             lines.append(f'{path}: would rename {renames} (add --apply)')
             continue
         stamp = path.stat().st_mtime_ns
-        durable_write(path, json.dumps({RETIRED_KEYS.get(key, key): value for key, value in raw.items()}, indent=2)
+        durable_write(path, json.dumps({renamed.get(key, key): value for key, value in raw.items()}, indent=2)
                       .encode('utf-8'))  # fmt: skip
         os.utime(path, ns=(stamp, stamp))
         lines.append(f'{path}: renamed {renames}')
@@ -424,3 +442,6 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+__provenance__ = ('original',)

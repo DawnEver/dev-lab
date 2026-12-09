@@ -236,6 +236,28 @@ def test_a_lane_add_cut_short_rolls_back_its_branch_lock_and_tree(
     assert not (work / '.git' / 'worktrees' / 'cut').exists(), 'no lock or admin directory is left'
 
 
+def test_a_scratch_tree_git_refuses_quotes_git_and_names_the_retry_door(tmp_path: Path) -> None:
+    """MEASURED on a consumer: ``--scratch`` said only ``git worktree add --detach ... failed``; git's error lost."""
+    work = _repo(tmp_path)
+    made = scratch(work, 'nosha', 'no-such-sha')
+    assert _refused(made, 'no-such-sha'), made
+    assert 'invalid reference' in made, made
+    assert '--scratch nosha <sha>' in made, made
+    assert not (work / '.claude' / 'worktrees' / 'nosha').exists()
+
+
+def test_a_scratch_add_cut_short_rolls_back_its_lock_and_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """MEASURED on a consumer: ``--scratch`` ran git under the 30 s ref-read bound and left a tree locked mid-add."""
+    work = _repo(tmp_path)
+    monkeypatch.setattr(door, 'ADD_TIMEOUT_S', 0.001)
+    made = scratch(work, 'cut', 'HEAD')
+    assert _refused(made, 'did not answer within'), made
+    tree = work / '.claude' / 'worktrees' / 'cut'
+    assert tree.as_posix() not in {Path(p).as_posix() for p in _registered(work)}
+    assert not tree.exists()
+    assert not (work / '.git' / 'worktrees' / 'cut').exists(), 'no lock or admin directory is left'
+
+
 def test_a_lane_never_deletes_a_branch_it_did_not_create(tmp_path: Path) -> None:
     work = _repo(tmp_path)
     _run(work, 'branch', 'pr/x/held')
@@ -315,3 +337,93 @@ def test_a_bootstrap_cut_off_while_its_build_still_holds_the_lock_names_the_hold
     assert '-m dev_lab.dev.hook_install --repo' in made, made
     assert tree.is_dir(), 'the lane is kept'
     assert _run(tree, 'branch', '--show-current').strip() == 'pr/x/staged', 'its branch is kept'
+
+
+class _Child:
+    """A bootstrap child that runs for *runs_s* of the fake clock, then exits *code*."""
+
+    def __init__(self, clock: list[float], runs_s: float, code: int = 0) -> None:
+        self.clock, self.ends, self.code, self.pid = clock, clock[0] + runs_s, code, 4242
+
+    def wait(self, timeout: float) -> int:
+        if self.clock[0] >= self.ends:
+            return self.code
+        self.clock[0] += timeout
+        raise subprocess.TimeoutExpired(['dep'], timeout)
+
+
+def _bootstrapped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, runs_s: float, admitted_at: float
+) -> tuple[int | subprocess.TimeoutExpired, list[int]]:
+    clock = [0.0]
+    killed: list[int] = []
+    monkeypatch.setattr(door._door, 'popen', lambda *_a, **_k: _Child(clock, runs_s))
+    monkeypatch.setattr(door, 'kill_process_tree', lambda pid: killed.append(pid) or frozenset())
+    try:
+        got: int | subprocess.TimeoutExpired = door.bootstrap(
+            tmp_path, admitted=lambda: clock[0] >= admitted_at, clock=lambda: clock[0]
+        )
+    except subprocess.TimeoutExpired as expired:
+        got = expired
+    return got, killed
+
+
+def test_the_box_queue_does_not_count_against_the_bootstrap_work_deadline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """v1 #2366 122692: a build queued in the box most of its bound, then working, is not cut by the outer timer."""
+    queued = door.heavybox.BUILD_WAIT_S - 60
+    got, killed = _bootstrapped(
+        monkeypatch, tmp_path, runs_s=queued + door.BOOTSTRAP_TIMEOUT_S - 60, admitted_at=queued
+    )
+    assert got == 0, got
+    assert not killed
+
+
+def test_a_bootstrap_working_past_its_deadline_after_admission_is_stopped_with_its_tree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The work deadline starts at admission and still fires: the child's tree is killed and the timeout raised."""
+    got, killed = _bootstrapped(monkeypatch, tmp_path, runs_s=10 * door.BOOTSTRAP_TIMEOUT_S, admitted_at=30.0)
+    assert isinstance(got, subprocess.TimeoutExpired), got
+    assert killed == [4242]
+
+
+def test_a_bootstrap_never_admitted_is_backstopped_past_the_box_own_queue_bound(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Never admitted: the box refuses within its bound, so the outer timer fires only after work plus that bound."""
+    bound = door.BOOTSTRAP_TIMEOUT_S + door.heavybox.BUILD_WAIT_S
+    got, _ = _bootstrapped(monkeypatch, tmp_path, runs_s=bound - 30, admitted_at=float('inf'))
+    assert got == 0, got
+    got, killed = _bootstrapped(monkeypatch, tmp_path, runs_s=bound + 60, admitted_at=float('inf'))
+    assert isinstance(got, subprocess.TimeoutExpired), got
+    assert killed == [4242]
+
+
+def test_a_session_at_its_worktree_cap_is_refused_a_new_lane_naming_the_cap_and_door(tmp_path: Path) -> None:
+    """SESSION-WORKTREE-CAP: ``[dev] session_worktrees`` bounds the live lanes one session holds in a checkout."""
+    work = _repo(tmp_path)
+
+    def cut(name: str, session: str) -> str:
+        return lane(work, name, f'pr/x/{name}', 'HEAD', venv=lambda _: 0, session=lambda: session, cap=lambda: 1)
+
+    assert cut('first', 'sess-a').startswith('made')
+    refused = cut('second', 'sess-a')
+    assert _refused(refused, 'session_worktrees = 1'), refused
+    assert 'first' in refused
+    assert '--remove first' in refused
+    assert not (work / '.claude' / 'worktrees' / 'second').exists()
+    assert cut('other', 'sess-b').startswith('made'), 'another session holds its own count'
+    _run(work, 'worktree', 'remove', '--force', str(work / '.claude' / 'worktrees' / 'first'))
+    assert cut('second', 'sess-a').startswith('made'), 'a removed lane frees its seat'
+
+
+def test_no_declared_cap_or_no_session_cuts_freely(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    for name in ('a', 'b'):
+        made = lane(work, name, f'pr/x/{name}', 'HEAD', venv=lambda _: 0, session=lambda: 's', cap=lambda: None)
+        assert made.startswith('made'), made
+    for name in ('c', 'd'):
+        made = lane(work, name, f'pr/x/{name}', 'HEAD', venv=lambda _: 0, session=lambda: '', cap=lambda: 1)
+        assert made.startswith('made'), made

@@ -63,7 +63,51 @@ def test_a_wall_line_carries_a_digest_never_the_command(tmp_path: Path) -> None:
 )
 def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: str, *, expected: bool) -> None:
     """PLANTED both ways: a one-line refusal, or one whose only second line is ``details:``, names no door."""
-    assert walls.has_remedy(text) is expected
+    assert walls.names_its_door(text) is expected
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        (
+            'merge-resolution: commit REFUSED -- a conflicted file is not declared.\n'
+            'merge-resolution:   a.py: undeclared\n'
+            'merge-resolution: Remedy: one line per conflicted file, `<path>: <class> -- <why>`, then commit again.'
+        ),
+        'memory-adds: commit REFUSED -- an entry was rewritten.\nmemory-adds:   Remedy: commit each entry back.',
+        '[pushgate] refused.\n[pushgate] Remedy: the trunk WAITS for the forge.',
+        'SOME-RULE: refused.\nsome context\nDoor: python -m dev_lab.dev.thing fix',
+        (
+            'SCRATCH-IS-NEVER-COMMITTED: this session left 1 entry: x.\nPromote what is useful into src/ with tests '
+            '(a finding into memory), then python -m dev_lab.dev.scratch discard x --as one-off'
+        ),
+    ],
+)
+def test_a_door_on_a_hook_prefixed_or_later_line_is_a_door(text: str) -> None:
+    """MEASURED: merge-resolution and scratch walls that printed their door were recorded door-less."""
+    assert walls.names_its_door(text)
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'merge-resolution: commit REFUSED -- a conflicted file is not declared. Remedy: declare it.',
+        'merge-resolution: commit REFUSED -- a conflicted file is not declared.\nmerge-resolution:   a.py: undeclared',
+        'SOME-RULE: refused.\nsee the remedy section of the manual',
+    ],
+)
+def test_a_refusal_with_no_door_line_stays_doorless(text: str) -> None:
+    """Sound both ways: a door folded onto the cause line, or a later line naming none, is no door."""
+    assert not walls.names_its_door(text)
+
+
+def test_the_live_and_recorded_paths_take_one_door_test(tmp_path: Path) -> None:
+    """ONE DOOR TEST: ``names_its_door`` is the only one; a pointer-only refusal read live is door-less too."""
+    assert not hasattr(walls, 'has_remedy')
+    text = 'PreToolUse:Bash hook error: SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule'
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {}, 'error': text}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
 
 
 def test_a_refusal_lands_in_both_the_metrics_and_the_ledger_through_one_call(tmp_path: Path) -> None:
@@ -136,6 +180,10 @@ def test_a_foreign_denial_seen_after_a_tool_call_is_an_unremedied_wall(tmp_path:
         ('box: refused -- verify:x: not admitted -- no room within the queue limit', 'UNNAMED-BOX'),
         ('Exit code 1\nsomething was refused upstream', 'UNNAMED-REFUSAL'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
+        ('FIRST-REVIEW: fix -- the earlier mesh was refused\nbox: refused -- no room', 'UNNAMED-BOX'),
+        ('<tool_use_error>Blocked: sleep 60 followed by: ls x. Use Monitor</tool_use_error>', 'HARNESS-REFUSAL'),
+        ('Blocked: sleep 60 followed by: ls x', 'HARNESS-REFUSAL'),
+        ('This action was blocked by auto mode: pushing is not allowed for a subagent', 'HARNESS-REFUSAL'),
     ],
 )
 def test_every_wall_names_a_rule_never_unknown(text: str, rule: str) -> None:
@@ -145,6 +193,23 @@ def test_every_wall_names_a_rule_never_unknown(text: str, rule: str) -> None:
     (``UNNAMED-<DOOR>`` -- that door is the gap), else ``UNNAMED-REFUSAL``.
     """
     assert walls.rule_of(text) == rule
+
+
+def test_a_harness_refusal_is_recorded_as_such_with_its_text(tmp_path: Path) -> None:
+    """A subagent's tool refusal from the harness names no rule dev-lab could add: HARNESS-REFUSAL, its text kept."""
+    said = '<tool_use_error>Blocked: sleep 60 followed by: ls x</tool_use_error>'
+    payload = {
+        'hook_event_name': 'PostToolUseFailure',
+        'tool_name': 'Bash',
+        'tool_input': {'command': 'sleep 60; ls x'},
+        'error': said,
+        'cwd': str(tmp_path),
+        'session_id': SESSION,
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    (line,) = _lines(tmp_path)
+    assert line['rule'] == walls.HARNESS_REFUSAL
+    assert 'Blocked: sleep 60' in str(line['cause'])
 
 
 @pytest.mark.parametrize(
@@ -540,6 +605,7 @@ _UNKNOWN_QUIET = {
     'netverb narration': _NETVERB,
     'merge-tree': _MERGE_TREE,
     'review verdict line': 'FIRST-REVIEW: land -- the seat approves\nfindings: none\n',
+    'review verdict describing a refusal': 'FIRST-REVIEW: fix -- the earlier mesh was refused\n',
 }
 
 
@@ -558,6 +624,7 @@ def test_a_statusless_codex_call_is_unknown_and_nothing_is_inferred_from_what_it
     [
         ('OTHER-RULE: refused -- a family refusal that names no door', 'OTHER-RULE'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
+        ('LANDING-NEEDS-FIRST-REVIEW-ANSWERED: refused -- unresolved review', 'LANDING-NEEDS-FIRST-REVIEW-ANSWERED'),
         ('[githooks] pre-commit: refused -- the checkout has no venv of its own', 'UNNAMED-REFUSAL'),
     ],
 )
@@ -651,5 +718,40 @@ def test_text_the_session_wrote_is_never_a_refusal(tmp_path: Path, extra: dict) 
         'tool_input': {'description': 'fix scratch', 'prompt': f'{_QUOTED}\nfix it'},
         **extra,
     }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert not walls.ledger(tmp_path).exists()
+
+
+def test_the_stop_quotes_each_open_walls_refusal_text_tool_and_time(tmp_path: Path) -> None:
+    """MEASURED 2026-12-07: an UNNAMED-REFUSAL wall no session could trace: the notice named only the rule."""
+    payload = {
+        'session_id': SESSION,
+        'cwd': str(tmp_path),
+        'tool_name': 'Bash',
+        'tool_input': {'command': 'x'},
+        'error': 'PreToolUse:Bash hook error: some plugin said no -- blocked',
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    (line,) = _lines(tmp_path)
+    assert (line['rule'], line['tool']) == ('UNNAMED-REFUSAL', 'Bash')
+    reason = str((_stop(tmp_path) or {})['reason'])
+    assert 'UNNAMED-REFUSAL' in reason
+    assert 'some plugin said no -- blocked' in reason
+    assert 'tool Bash' in reason
+    assert str(line['ts']) in reason
+
+
+_HARNESS_SLEEP_BLOCK = (
+    'Blocked: sleep 60 followed by: tail -30 out.txt. To wait for a condition, use Monitor with an until-loop '
+    '(e.g. `until <check>; do sleep 2; done`). To wait for a command you started, use run_in_background: true. '
+    'Do not chain shorter sleeps to work around this block.'
+)
+
+
+@pytest.mark.parametrize('text', [_HARNESS_SLEEP_BLOCK, f'<tool_use_error>{_HARNESS_SLEEP_BLOCK}</tool_use_error>'])
+def test_the_harness_foreground_sleep_block_is_excluded_with_a_named_reason(tmp_path: Path, text: str) -> None:
+    """The harness's own sleep block is no dev-lab wall: dev-lab cannot change it, and it names its own door."""
+    assert walls.harness_exclusion(text)
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'error': text}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
     assert not walls.ledger(tmp_path).exists()

@@ -375,6 +375,26 @@ def test_the_memory_original_file_is_read_too(tmp_path: Path) -> None:
     assert provenance_rows(tmp_path) == {'forge': ('original',), 'memo': ('original',)}
 
 
+def test_a_module_declares_its_own_provenance_and_a_central_row_too_is_refused(tmp_path: Path) -> None:
+    """O54 (D87): ``__provenance__`` in the module itself is a row read as source; a second row for it is refused."""
+    (tmp_path / 'forge.py').write_text("__provenance__ = ('original',)\n", encoding='utf-8')
+    (tmp_path / 'checkout.py').write_text(
+        "__provenance__ = ('supersedes', 'scripts/repo/debris.py')\n", encoding='utf-8'
+    )
+    (tmp_path / '_private.py').write_text("__provenance__ = ('original',)\n", encoding='utf-8')
+    assert provenance_rows(tmp_path) == {'checkout': ('supersedes', 'scripts/repo/debris.py'), 'forge': ('original',)}
+    (tmp_path / '_original_rows.py').write_text("ORIGINAL_MODULES = ('forge',)\n", encoding='utf-8')
+    with pytest.raises(ValueError, match='forge'):
+        provenance_rows(tmp_path)
+
+
+def test_a_package_declares_its_provenance_in_its_init(tmp_path: Path) -> None:
+    """A package module is named by its directory, so its ``__init__`` carries the declaration."""
+    (tmp_path / 'agenthooks').mkdir()
+    (tmp_path / 'agenthooks' / '__init__.py').write_text("__provenance__ = ('original',)\n", encoding='utf-8')
+    assert provenance_rows(tmp_path) == {'agenthooks': ('original',)}
+
+
 def test_every_published_kit_module_declares_its_provenance() -> None:
     """THE RATCHET, live. A module that forgets to say what it replaced is itself the red now.
 

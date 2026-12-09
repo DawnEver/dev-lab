@@ -104,3 +104,6 @@ def what_it_does(summary: Mapping[str, Any] | None, repo: str, head: str, backen
         if items := summary.get(key):
             parts.append(f'**{title}**:\n' + '\n'.join(f'- {one}' for one in items))
     return '\n\n'.join(parts)
+
+
+__provenance__ = ('original',)

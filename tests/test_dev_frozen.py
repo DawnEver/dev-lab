@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import _frozen_index, codeplace, frozen
+from dev_lab.dev import _frozen_receipts, codeplace, frozen, indextree, walls
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
 from dev_lab.dev.famtests import alwayson
 from dev_lab.ops.consent.actions import ACTIONS
@@ -41,6 +41,12 @@ def _credential(subject: str, *, key: Ed25519PrivateKey = _ISSUER, action: str =
     return json.dumps(sign(fields, key)).encode()
 
 
+def _whole_file(freeze: bytes, **kwargs: object) -> bytes:
+    """The receipt file holding the user's whole-file approval of *freeze* (per-row receipts, PROPOSED)."""
+    credential = json.loads(_credential(frozen.subject(_REPO, freeze), **kwargs))  # type: ignore[arg-type]
+    return _frozen_receipts.add(None, {'freeze': freeze.decode('utf-8'), 'credential': credential})
+
+
 def _git(root: Path, *args: str) -> None:
     subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)  # noqa: S607
 
@@ -52,8 +58,7 @@ def _freeze(root: Path, **kwargs: object) -> None:
     lines = [f'"{path}" = "{oid}"' for path, oid in rows.items()]
     text = '[frozen]\n' + '\n'.join([*lines, f'"{frozen.FREEZE_FILE}" = "{frozen.SELF}"']) + '\n'
     (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
-    want = frozen.subject(_REPO, (root / frozen.FREEZE_FILE).read_bytes())
-    (root / frozen.RECEIPT_FILE).write_bytes(_credential(want, **kwargs))  # type: ignore[arg-type]
+    (root / frozen.RECEIPT_FILE).write_bytes(_whole_file((root / frozen.FREEZE_FILE).read_bytes(), **kwargs))
     _git(root, 'add', '.')
 
 
@@ -104,6 +109,25 @@ def test_parse_refuses_a_frozen_row_without_an_object_id() -> None:
         frozen.parse(f'[frozen]\n"a" = "abc"\n"{frozen.FREEZE_FILE}" = "self"\n')
 
 
+def test_parse_accepts_a_real_freeze_with_self_rows_mode_and_object_ids() -> None:
+    """A consumer repo's real freeze.toml shape: ``self``, a rows-mode path and object ids all parse."""
+    oid = 'bb860d1a03127353b8cad851de76393da212bef8'
+    text = f'[frozen]\n"{frozen.FREEZE_FILE}" = "self"\n"cfg" = "{oid}"\n"src/schema" = {{ mode = "rows" }}   # D401\n'
+    found = frozen.parse(text)
+    assert found.frozen == {frozen.FREEZE_FILE: 'self', 'cfg': oid}
+    assert found.rows == frozenset({'src/schema'})
+
+
+def test_a_bad_row_is_named_with_its_value_and_door() -> None:
+    with pytest.raises(ValueError, match=r'"a" = "abc".*door: set each to `git rev-parse :<path>`'):
+        frozen.parse(f'[frozen]\n"a" = "abc"\n"{frozen.FREEZE_FILE}" = "self"\n')
+
+
+def test_self_on_another_path_is_refused_by_name() -> None:
+    with pytest.raises(ValueError, match=r"\['CLAUDE\.md'\] = \"self\": only"):
+        frozen.parse(f'[frozen]\n"CLAUDE.md" = "self"\n"{frozen.FREEZE_FILE}" = "self"\n')
+
+
 def test_parse_refuses_a_retired_inventory() -> None:
     with pytest.raises(ValueError, match='only \\[frozen\\]'):
         frozen.parse(f'tracked = []\n[frozen]\n"{frozen.FREEZE_FILE}" = "self"\n')
@@ -127,6 +151,7 @@ def test_commit_refuses_a_modified_frozen_file(repo: Path, monkeypatch: pytest.M
     assert f'{_SETTINGS} is frozen and its blob changed' in said
     assert 'Only the USER approves' in said
     assert '-m dev_lab.dev.frozen request' in said  # the door
+    assert walls.names_its_door(said)
 
 
 def test_commit_refuses_a_deleted_frozen_file(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -141,18 +166,18 @@ def test_a_failed_inspection_of_a_present_directory_is_not_a_deletion(
 
     PLANTED: write-tree exits nonzero while the directory's files are staged. CONTROL: a removed file is deleted.
     """
-    real = _frozen_index.run
+    real = indextree.run
 
     def failing(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        """Only ``write-tree`` reaches ``run`` in an inspection (``ls-files`` goes through ``git``): it fails."""
+        """Only the scratch-index ``write-tree`` (and a ``rev-parse``) reaches ``run``: it fails."""
         return subprocess.CompletedProcess(argv, 128, b'', b'fatal: unable to write tree')
 
-    monkeypatch.setattr(_frozen_index, 'run', failing)
+    monkeypatch.setattr(indextree, 'run', failing)
     freeze = frozen.parse((repo / frozen.FREEZE_FILE).read_text(encoding='utf-8'))
     said = frozen.judge(freeze, lambda path: frozen.index_object(repo, path))
     assert any(f'{_DOCS} is frozen and could not be inspected' in line and 'exited 128' in line for line in said)
     assert not any(f'{_DOCS} is frozen and was deleted' in line for line in said)
-    monkeypatch.setattr(_frozen_index, 'run', real)
+    monkeypatch.setattr(indextree, 'run', real)
     _git(repo, 'rm', '-q', '-f', _SETTINGS)
     assert f'{_SETTINGS} is frozen and was deleted' in _commit_refusal(repo, monkeypatch)
 
@@ -188,7 +213,7 @@ def test_commit_refuses_a_receipt_for_another_digest(repo: Path, monkeypatch: py
     _freeze(repo)
     (repo / frozen.RECEIPT_FILE).write_bytes(old)  # the user approved the OLD freeze file
     _git(repo, 'add', '.')
-    assert 'the user approved another freeze.toml' in _commit_refusal(repo, monkeypatch)
+    assert f'no receipt covers the changed frozen row {_SETTINGS}' in _commit_refusal(repo, monkeypatch)
 
 
 def test_commit_refuses_a_forged_receipt(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,7 +250,8 @@ def test_a_repo_that_does_not_declare_is_never_judged(repo: Path, monkeypatch: p
 def test_request_writes_the_consent_request_for_the_draft(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(repo)
     out = io.BytesIO()
-    assert frozen.main(['request'], stdout=out) == 0
+    assert frozen.main(['request'], stdout=io.BytesIO()) == 1  # every changed row is already receipted
+    assert frozen.main(['request', '--whole-file'], stdout=out) == 0
     written = next((repo / 'output').rglob('freeze-*.json'))
     request = json.loads(written.read_text(encoding='utf-8'))
     assert request == {
@@ -236,6 +262,23 @@ def test_request_writes_the_consent_request_for_the_draft(repo: Path, monkeypatc
     assert '-m dev_lab.ops.consent grant' in out.getvalue().decode()
 
 
+@pytest.mark.parametrize('stage', [False, True])
+def test_request_refuses_a_draft_whose_blob_does_not_match_the_tree(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, *, stage: bool
+) -> None:
+    """The frozen file edited, freeze.toml not yet updated: a receipt would approve the unchanged file."""
+    monkeypatch.chdir(repo)
+    (repo / _SETTINGS).write_bytes(b'{"editor.rulers": [100]}\n')
+    if stage:
+        _git(repo, 'add', _SETTINGS)
+    out = io.BytesIO()
+    assert frozen.main(['request'], stdout=out) == 1
+    said = out.getvalue().decode()
+    assert _SETTINGS in said, said
+    assert f'git hash-object {_SETTINGS}' in said, said
+    assert not (repo / 'output').exists(), 'no request is written'
+
+
 def test_receipt_places_only_a_credential_for_the_draft(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(repo)
     stale = repo / 'stale.json'
@@ -244,7 +287,8 @@ def test_receipt_places_only_a_credential_for_the_draft(repo: Path, monkeypatch:
     good = repo / 'good.json'
     good.write_bytes(_credential(frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes())))
     assert frozen.main(['receipt', str(good)], stdout=io.BytesIO()) == 0
-    assert (repo / frozen.RECEIPT_FILE).read_bytes() == good.read_bytes()
+    entries = _frozen_receipts.entries_of((repo / frozen.RECEIPT_FILE).read_bytes())
+    assert json.loads(good.read_bytes()) in [entry['credential'] for entry in entries]
 
 
 # ---- layer 3: the always-on family check ----------------------------------------------------------------------------
@@ -402,8 +446,7 @@ def rows_repo(repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch:
     _git(repo, 'add', '.')
     text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') + f'"{_SCHEMA}" = {{ mode = "rows" }}\n'
     (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
-    want = frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes())
-    (repo / frozen.RECEIPT_FILE).write_bytes(_credential(want))
+    (repo / frozen.RECEIPT_FILE).write_bytes(_whole_file((repo / frozen.FREEZE_FILE).read_bytes()))
     _git(repo, 'add', '.')
     _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'chore: freeze')
     _git(repo, 'switch', '-qc', 'pr/v1-migration/rows')
@@ -450,6 +493,7 @@ def test_a_ruled_row_changed_without_a_citation_is_refused_naming_it(rows_repo: 
     assert 'schema/case.toml [enum.Kind]' in said
     assert 'RULED D90' in said
     assert 'User-Ruling: D' in said
+    assert walls.names_its_door(said)
     with pytest.raises(AssertionError, match=r'\[enum\.Kind\]'):
         frozen.check(rows_repo)
 
@@ -580,3 +624,166 @@ def test_a_ruling_journaled_only_upstream_in_the_ledger_is_found(
     monkeypatch.setattr('dev_lab.dev.taskledger.ledger', lambda: ledger)
     _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
     assert _message_refusal(rows_repo, 'feat: x' + NL + NL + 'User-Ruling: D403' + NL) == ''
+
+
+# ---- the door owns the draft: draft -> request -> receipt -> apply --------------------------------------------------
+
+_NEW = b'{"editor.rulers": [100]}\n'
+
+
+def _draft(repo: Path, path: str, data: bytes) -> int:
+    source = repo / 'scratch' / 'proposed'
+    source.parent.mkdir(exist_ok=True)
+    source.write_bytes(data)
+    return frozen.main(['draft', path, '--from', str(source)], stdout=io.BytesIO())
+
+
+def _drafted_subject(repo: Path) -> str:
+    draft = frozen.drafted(repo)
+    assert draft is not None
+    return frozen.subject(_REPO, draft['freeze'].encode('utf-8'))
+
+
+def test_draft_request_receipt_apply_writes_the_exact_bytes(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(repo)
+    assert _draft(repo, _SETTINGS, _NEW) == 0
+    assert _draft(repo, f'{_DOCS}/b.md', b'# B\n') == 0
+    assert (repo / _SETTINGS).read_bytes() == _BYTES  # the draft never touches the frozen file
+    assert frozen.main(['request'], stdout=io.BytesIO()) == 0
+    request = json.loads(next((repo / 'output' / 'logs').rglob('freeze-*.json')).read_text(encoding='utf-8'))
+    assert request['subject'] != _drafted_subject(repo)  # it names the changed rows, not the drafted file
+    credential = repo / 'granted.json'
+    credential.write_bytes(_credential(request['subject']))
+    assert frozen.main(['receipt', str(credential)], stdout=io.BytesIO()) == 0
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
+    assert (repo / _SETTINGS).read_bytes() == _NEW
+    assert (repo / _DOCS / 'b.md').read_bytes() == b'# B\n'
+    assert frozen.drafted(repo) is None
+    _git(repo, 'add', '.')
+    assert _commit_refusal(repo, monkeypatch) == ''
+
+
+def test_apply_refuses_without_a_draft_or_a_matching_receipt(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(repo)
+    out = io.BytesIO()
+    assert frozen.main(['apply'], stdout=out) == 1
+    assert 'frozen draft' in out.getvalue().decode()
+    assert _draft(repo, _SETTINGS, _NEW) == 0
+    out = io.BytesIO()
+    assert frozen.main(['apply'], stdout=out) == 1  # the old receipt approves the old freeze.toml
+    assert f'no receipt covers the changed frozen row {_SETTINGS}' in out.getvalue().decode()
+    (repo / frozen.RECEIPT_FILE).write_bytes(_credential(frozen.subject(_REPO, b'another draft')))
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 1
+    assert (repo / _SETTINGS).read_bytes() == _BYTES
+
+
+def test_the_shell_judge_admits_the_door_and_still_refuses_a_hand_write(repo: Path) -> None:
+    assert _admit(f'python -m dev_lab.dev.frozen draft {_SETTINGS} --from scratch/proposed', repo) == 0
+    assert _admit('python -m dev_lab.dev.frozen apply', repo) == 0
+    assert _admit(f'cp scratch/proposed {_SETTINGS}', repo) == 1
+    assert 'frozen draft' in frozen.REMEDY
+
+
+def test_a_git_timeout_is_a_named_refusal_with_its_door_never_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 #3027 gap E: a 60 s `git log` overrun killed the commit hook with a raw TimeoutExpired traceback."""
+    from dev_lab.dev import _frozen_since  # noqa: PLC0415
+
+    def hung(argv: list[str], **_: object) -> object:
+        raise subprocess.TimeoutExpired(argv, _frozen_since.GIT_TIMEOUT_S)
+
+    monkeypatch.setattr(_frozen_since, 'run', hung)
+    monkeypatch.setattr(frozen, 'declared', lambda _root: True)
+    monkeypatch.chdir(tmp_path)
+    out = io.BytesIO()
+    assert frozen.main(['commit'], stdout=out) == 1
+    said = out.getvalue().decode('utf-8')
+    assert said.startswith('USER-FROZEN-FILES: could not judge the frozen paths -- `git ')
+    assert 'timed out after 60 s' in said
+    assert 'Door: retry the commit' in said
+    assert 'Traceback' not in said
+    with pytest.raises(AssertionError, match='could not judge the frozen paths'):
+        frozen.check(tmp_path)
+
+
+@pytest.fixture
+def fold(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """v1 D558: a receipted PR (its RULED row changed, judged when committed) folds into a NON-integration branch."""
+    monkeypatch.setattr('dev_lab.dev.checkoutfollow.integration', lambda _root: 'integ')
+    _git(rows_repo, 'update-ref', 'refs/remotes/origin/integ', 'HEAD')
+    _git(rows_repo, 'branch', '-q', 'pr/v1-migration/fold')
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    _commit(rows_repo, 'feat: change a ruled row')  # its receipt was judged at its own commit, not re-read here
+    _git(rows_repo, 'switch', '-q', 'pr/v1-migration/fold')
+    (rows_repo / 'other.txt').write_text('fold work\n', encoding='utf-8')
+    _git(rows_repo, 'add', 'other.txt')
+    _commit(rows_repo, 'feat: fold work')
+    _git(rows_repo, 'merge', '-q', '--no-commit', '--no-ff', 'pr/v1-migration/rows')
+    return rows_repo
+
+
+def test_a_merge_bringing_a_parents_receipted_rows_passes(fold: Path) -> None:
+    """The fold changes nothing frozen: the index holds the row exactly as the merged parent carries it."""
+    assert _message_refusal(fold, 'Merge pr/v1-migration/rows into the fold\n\nUser-Ruling: v1-migration/D448\n') == ''
+    assert _message_refusal(fold, 'Merge pr/v1-migration/rows into the fold\n') == ''
+    frozen.check(fold)
+
+
+def test_a_merge_that_itself_changes_a_frozen_row_is_refused_naming_the_door(fold: Path) -> None:
+    """PLANTED CONTROL: a resolution differing from EVERY parent is the merge's own change, judged and refused."""
+    _stage_schema(fold, _RULED.replace('"b"', '"q"'))
+    said = _message_refusal(fold, 'Merge pr/v1-migration/rows into the fold\n')
+    assert 'schema/case.toml [enum.Kind]' in said
+    assert 'User-Ruling: D' in said
+    assert walls.names_its_door(said)
+
+
+@pytest.fixture
+def pushed_stale(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An already-pushed commit whose citation went stale (D402 is no user ruling) under its upstream ref."""
+    monkeypatch.setattr('dev_lab.dev.checkoutfollow.integration', lambda _root: 'integ')
+    _git(rows_repo, 'update-ref', 'refs/remotes/origin/integ', 'HEAD')
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    _commit(rows_repo, 'feat: change a ruled row\n\nUser-Ruling: D402')
+    branch = 'pr/v1-migration/rows'
+    _git(rows_repo, 'update-ref', f'refs/remotes/origin/{branch}', 'HEAD')
+    _git(rows_repo, 'config', f'branch.{branch}.remote', 'origin')
+    _git(rows_repo, 'config', f'branch.{branch}.merge', f'refs/heads/{branch}')
+    (rows_repo / 'other.txt').write_text('later work\n', encoding='utf-8')
+    _git(rows_repo, 'add', 'other.txt')
+    return rows_repo
+
+
+def test_a_stale_citation_already_pushed_is_a_notice_not_a_wall(
+    pushed_stale: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 D558: one stale citation on origin blocked every later commit of a long branch."""
+    assert _message_refusal(pushed_stale, 'feat: later clean work\n') == ''
+    assert 'notice (USER-FROZEN-FILES, already pushed' in capsys.readouterr().err
+
+
+def test_a_new_commit_with_a_stale_citation_is_still_refused(pushed_stale: Path) -> None:
+    """PLANTED CONTROL: a citation this push adds is judged."""
+    said = _message_refusal(pushed_stale, 'feat: later work\n\nUser-Ruling: v1-migration/D402\n')
+    assert 'not a user ruling' in said
+
+
+@pytest.fixture
+def foreign_fold(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A merge from origin brings in a commit citing ANOTHER task's ruling bare (judged there when it was pushed)."""
+    monkeypatch.setattr('dev_lab.dev.checkoutfollow.integration', lambda _root: 'integ')
+    _git(rows_repo, 'update-ref', 'refs/remotes/origin/integ', 'HEAD')
+    _git(rows_repo, 'branch', '-q', 'pr/v1-migration/fold')
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    _commit(rows_repo, 'feat: change a ruled row' + NL + NL + 'User-Ruling: D457')
+    _git(rows_repo, 'update-ref', 'refs/remotes/origin/pr/other-task/integration', 'HEAD')
+    _git(rows_repo, 'switch', '-q', 'pr/v1-migration/fold')
+    _git(rows_repo, 'merge', '-q', '--no-commit', '--no-ff', 'origin/pr/other-task/integration')
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"q"'))  # the resolution changes the row itself
+    return rows_repo
+
+
+def test_a_merged_in_published_citation_is_not_judged_against_this_task(foreign_fold: Path) -> None:
+    """2026-12-05: a merged-in commit's bare `User-Ruling: D457` was judged as this task's D457 and refused."""
+    assert _message_refusal(foreign_fold, 'Merge other-task' + NL + NL + 'User-Ruling: D401' + NL) == ''

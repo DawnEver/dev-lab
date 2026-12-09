@@ -18,6 +18,7 @@ untouched, so a live verb elsewhere is safe; the index itself is never touched, 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import time
@@ -30,7 +31,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.checkout import git_out
 
-__all__ = ['BOUND_S', 'DOOR', 'LANE_DOOR', 'clear', 'lane_locks', 'locks', 'main', 'reap', 'remedy']
+__all__ = ['BOUND_S', 'DOOR', 'LANE_DOOR', 'clear', 'git_running', 'lane_locks', 'locks', 'main', 'reap', 'remedy']
 
 #: Older than this, a lock is no live verb's: git holds the index lock for the length of one write.
 BOUND_S: Final = 300.0
@@ -67,6 +68,12 @@ def _inside(cwd: str, trees: Iterable[Path]) -> bool:
     return any(here == tree or tree in here.parents for tree in (t.resolve() for t in trees))
 
 
+def git_running(trees: Iterable[Path], census: Callable[[], Iterable[Process]] = processes) -> Process | None:
+    """A git process working in any of *trees* (an unreadable working directory counts); ``None`` when none does."""
+    trees = tuple(trees)
+    return next((one for one in census() if _is_git(one) and _inside(one.cwd, trees)), None)
+
+
 def clear(
     root: Path, *, census: Callable[[], Iterable[Process]] = processes, now: float | None = None
 ) -> tuple[str, ...]:
@@ -87,8 +94,8 @@ def clear(
     if not old:
         return ()
     trees = [common.parent, *(tree for _, tree in found)]
-    if running := [one for one in census() if _is_git(one) and _inside(one.cwd, trees)]:
-        return tuple(f'kept     {lock}  (a git process runs in this repo: pid {running[0].pid})' for lock, _ in old)
+    if running := git_running(trees, census):
+        return tuple(f'kept     {lock}  (a git process runs in this repo: pid {running.pid})' for lock, _ in old)
     lines: list[str] = []
     for lock, age in old:
         try:
@@ -116,6 +123,29 @@ def lane_locks(lane: Path) -> tuple[Path, ...]:
     return tuple(owned)
 
 
+def _family(table: Iterable[Process], me: int) -> set[int]:
+    """*me*, every ancestor and every descendant: the reap's own launch (``uv run``, a shell) and its children.
+
+    None of them writes the lane's index while the reap runs -- an ancestor waits on it, a child is its own probe
+    -- so counting one refused the reap with a pid gone by the next run (a downstream incident, 2026-12).
+    """
+    rows = tuple(table)
+    parent = {one.pid: one.ppid for one in rows}
+    below, grew = {me}, True
+    while grew:
+        grew = False
+        for one in rows:
+            if one.ppid in below and one.pid not in below and one.pid != one.ppid:
+                below.add(one.pid)
+                grew = True
+    above: set[int] = set()
+    at = me
+    while (up := parent.get(at)) is not None and up not in above and up not in below:
+        above.add(up)
+        at = up
+    return below | above
+
+
 def reap(
     lane: Path,
     *,
@@ -138,8 +168,12 @@ def reap(
         return ()
     from dev_lab.dev import liverun  # noqa: PLC0415 -- indexlock.remedy is on the hook path; only a reap pays for liverun
 
-    if held := liverun.removal_holders(lane, census=census or processes, me=me):
-        return tuple(f'kept     {lock}  (a live process holds this lane: pid {held[0].pid})' for lock, _ in stale)
+    table = tuple((census or processes)())
+    family = _family(table, os.getpid() if me is None else me)
+    held = [one for one in liverun.removal_holders(lane, census=lambda: table, me=me) if one.pid not in family]
+    if held:
+        who = f'pid {held[0].pid}: {held[0].command_line or held[0].executable}'
+        return tuple(f'kept     {lock}  (a live process holds this lane: {who})' for lock, _ in stale)
     lines: list[str] = []
     for lock, why in stale:
         try:

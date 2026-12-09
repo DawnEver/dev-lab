@@ -38,7 +38,7 @@ written: no `[reserve]`, no seats. Every other table, key and comment of the fil
    (`winget install --id OpenJS.NodeJS.LTS -e`) and `codex` (`npm install -g @openai/codex`) on `PATH`. The
    deploy probes each and refuses all that are missing together, each with its remedy.
 2. **The registry role.** This machine's entry in the synced `hosts.json` carries role `"forge"`, and the
-   machine file names it: `[workstation] registry = "<path to hosts.json>"`. Without it the deploy refuses (the rule: [the forge](forge.md#deploy-a-windows-workstation)).
+   registry is synced under this user's OneDrive sync root (`Sync/workstation/jmag-job-system/hosts.json`, found from `OneDriveCommercial`, `OneDrive` or `OneDriveConsumer`, never declared). Without it the deploy refuses (the rule: [the forge](forge.md#deploy-a-windows-workstation)).
 3. **The dev-lab kit checkout**, cloned where the deploy keeps it, and its venv:
 
    ```

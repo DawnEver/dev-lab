@@ -304,3 +304,10 @@ def main(
     else:
         emit(result.url if isinstance(result, Comment) else _render(result))
     return 0
+
+
+__provenance__ = ('original',)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

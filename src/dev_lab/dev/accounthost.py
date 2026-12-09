@@ -7,7 +7,9 @@ account, role) once; ``hosts/<cluster>-<user>.toml`` declares only what is true 
 - ``[deploy]`` -- where and what it deploys (:mod:`dev_lab.dev.hpcaccount.spec`), WITHOUT ``role``: the role is the
   grant's, and the render derives it (:func:`derived`);
 - ``[schedule]`` (its tick), ``[hpc.paging]`` (its pages), ``[capabilities.*]`` (what it runs), ``[priority]``
-  (whose jobs it serves first).
+  (whose jobs it serves first). An HPC account is GENERAL (user ruling 2026-12-06): a verification account holds the
+  same programs and seats as a research one; what D510 forbids -- a vendor program run INSIDE a forge test run on a
+  verification account -- is refused by the serve (:func:`dev_lab.dev.forgeservedeclared.in_house`), not here.
 
 The file's NAME names its grant: an account file whose ``<cluster>-<user>`` is no family grant is refused, and so is
 a key the family file already holds. :func:`dev_lab.ops.configcheck.check_host` calls :func:`check`;
@@ -20,6 +22,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, Final, cast
 
+from dev_lab.dev.allocation import is_allocation_key
 from dev_lab.dev.devschema import app_tables
 from dev_lab.dev.hpcaccount.grantslice import granted_root
 from dev_lab.dev.hpcaccount.spec import parse, scheduled
@@ -38,6 +41,8 @@ TABLES: Final[Mapping[str, Any]] = {
     'hpc': {'paging': {}},
     'writeroots': {},  # the account's writable-root allowlist (dev_lab.dev.writeroots, ruling R8)
     'test_budget': {},  # the account's test budget (dev_lab.dev.testcost.budget_defects checks its keys)
+    'serve': {'requests': {}},  # a verification seat's request bound (dev_lab.dev.forgeseatrequest), PROPOSED
+    'requests': {},  # whose requests the account runs off the trunks (dev_lab.dev.forgerequesthost.request_authors)
 }
 #: Where an account table is opened: the door an undeclared one's refusal names.
 TABLES_DOOR: Final = 'dev_lab.dev.accounthost.TABLES'
@@ -132,6 +137,8 @@ def _leaves(table: Mapping[str, Any], prefix: str = '') -> Iterator[str]:
 def _undeclared(table: Mapping[str, Any], schema: Mapping[str, Any], prefix: str = '') -> Iterator[str]:
     """Each undeclared dotted key of *table*, with the keys its level declares and where one is opened."""
     for key, value in table.items():
+        if is_allocation_key(key):  # allocation.key_refusals names its door
+            continue
         if key not in schema:
             level = f'[{prefix[:-1]}] declares' if prefix else 'an account file declares'
             tables = ', '.join(sorted(schema))

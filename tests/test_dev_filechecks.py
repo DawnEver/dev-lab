@@ -188,6 +188,22 @@ def test_line_ending_and_eof_doors_name_a_normalize_command(tmp_path: Path, caps
         assert f'{(tmp_path / name).as_posix()}`' in said, 'the command names the failing path'
 
 
+def test_a_mixed_line_ending_door_names_the_declared_eol_and_the_renormalize_add(tmp_path: Path, capsys) -> None:
+    """v1 2026-12-06: a mixed-CRLF .toml refused at pre-commit; the door names its declared EOL and git's own door."""
+    git = shutil.which('git')
+    if git is None:
+        pytest.skip('git is not installed')
+    subprocess.run([git, 'init', '-q', str(tmp_path)], check=True, capture_output=True)
+    (tmp_path / '.gitattributes').write_text('* text=auto eol=lf\n*.bat text eol=crlf\n', encoding='utf-8')
+    for name, eol in (('c.toml', 'lf'), ('run.bat', 'crlf')):
+        path = tmp_path / name
+        path.write_bytes(b'a = 1\r\nb = 2\n')
+        assert main(['mixed-line-ending', str(path)]) == 1
+        door = capsys.readouterr().out.strip().splitlines()[-1]
+        assert f'declared EOL {eol}' in door, door
+        assert f'git add --renormalize {path.as_posix()}' in door, door
+
+
 def test_the_large_file_door_names_where_the_data_goes(tmp_path: Path, capsys) -> None:
     path = tmp_path / 'big.bin'
     path.write_bytes(b'x' * 3 * 1024)
@@ -217,3 +233,23 @@ def test_ast_parses_at_the_floor_the_project_declares(tmp_path: Path, monkeypatc
     assert main(['ast', 'm.py']) == 1, 'match is 3.10 syntax: a >=3.9 project refuses it'
     (tmp_path / 'pyproject.toml').write_text('[project]\nrequires-python = ">=3.10"\n', encoding='utf-8')
     assert main(['ast', 'm.py']) == 0
+
+
+def test_a_memory_entry_without_frontmatter_is_refused_at_commit_naming_its_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1737 item 4: the push-time MEMORY-SHAPE wall is met at commit, with the frontmatter to add and the door."""
+    entry = tmp_path / '.claude' / 'memory' / '2026' / '12' / '07' / 'note.md'
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b'a finding\n')
+    assert main(['memory-shape', str(entry)]) == 1
+    said = capsys.readouterr().out
+    assert 'name' in said
+    assert 'description' in said
+    assert f'git add {entry.as_posix()}' in said
+    entry.write_bytes(b'---\nname: note\ndescription: a finding\n---\n\na finding\n')
+    assert main(['memory-shape', str(entry)]) == 0
+    other = tmp_path / 'docs' / 'note.md'
+    other.parent.mkdir()
+    other.write_bytes(b'a finding\n')
+    assert main(['memory-shape', str(other)]) == 0, 'only memory entries are judged'

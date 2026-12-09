@@ -14,12 +14,19 @@ Every ``forge serve`` tick runs it over every open PR (:func:`serve_close_landed
 ``python -m dev_lab.dev.forge pr close-landed [<n>...]`` or ``python -m dev_lab.dev.prlanded [<n>...]``
 (:func:`main`; Gitea's light merge job runs the latter, which imports the family alone), which refuses a named PR
 whose head is not contained. Each close writes one :data:`EVENT` line.
+
+A RESCUE PR (user ruling D533: the integrator preserves a seat's local-only work as a DRAFT PR titled
+``rescue: ... (D533)``, and nothing rescued is discarded without the user) is read by its title (:func:`rescued`). When
+its head lands it is closed only after one ``progress`` line, cited ``D533 batch``, is appended to its branch's task
+journal through the task door (:func:`record_rescue`), so the user's D533 batch lists it; its comment names the landing
+commit. A record that fails keeps the PR open and says the cause and door -- never silently.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -38,11 +45,42 @@ from dev_lab.dev.native_session import current
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['EVENT', 'close_landed', 'close_pr', 'landing', 'main', 'moved_beyond', 'serve_close_landed']
+__all__ = [
+    'EVENT',
+    'close_landed',
+    'close_pr',
+    'landing',
+    'main',
+    'moved_beyond',
+    'record_rescue',
+    'rescued',
+    'serve_close_landed',
+]
 
 #: The ``event`` of the one structured line each close writes.
 EVENT: Final = 'lab_commons.forge.pr-close-landed'
 _ORIGIN: Final = 'refs/remotes/origin/'
+#: D533's rescue mark: a title segment ``rescue:`` (after any ``WIP:`` and ``[tag]`` prefixes) or a ``(D533)`` cite.
+_RESCUE: Final = re.compile(r'^(?:WIP:\s*|\[[^\]]*\]\s*)*rescue:|\(D533\)', re.IGNORECASE)
+
+#: Records one journal line for a landed rescue PR; returns the line written (raises on failure).
+Recorder = Callable[['PullRequest', str], str]
+
+
+def rescued(pr: PullRequest) -> bool:
+    """Whether *pr* is a D533 rescue PR, read from its title (how the integrator's rescue titles it)."""
+    return bool(_RESCUE.search(pr.title))
+
+
+def record_rescue(pr: PullRequest, text: str) -> str:
+    """Append *text* as a ``progress`` line to the journal of *pr*'s branch task ``pr/<task>/...``; the line."""
+    from dev_lab.dev import task as door  # noqa: PLC0415 -- the door's imports only when a rescue lands
+
+    parts = pr.head.split('/')
+    if len(parts) < 3 or parts[0] != 'pr':  # noqa: PLR2004 -- pr/<task>/<feature>
+        msg = f'branch {pr.head!r} names no task (pr/<task>/<feature>)'
+        raise LookupError(msg)
+    return door.append(parts[1], 'log', text)
 
 
 def _head_sha(root: Path, pr: PullRequest) -> str:
@@ -86,21 +124,42 @@ def close_pr(
     merged_by: str,
     session: str,
     say: Callable[[str], None],
+    record: Recorder = record_rescue,
+    text: str = '',
 ) -> str:
     """Close *pr*, whose *head* landed on its base (*merged_by*: the commit or content holding it), commenting once.
+
+    *text* is the comment (a landing that folds it says ``folded into #N``); empty: the landed evidence line.
 
     Every closer comes here; the PR's CURRENT head is re-read and must be on its base (:func:`moved_beyond`).
     ``''`` when the forge's answer holds it closed; else the refusal naming what stopped it and the door.
     """
     if moved := moved_beyond(root, client, pr, judged=head):
         return moved
-    text = f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
+    text = text or f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
+    if rescued(pr):
+        cited = (
+            f'D533 batch: rescue PR #{pr.number} ({pr.head}) closed -- head {head[:12]} landed on {pr.base} by '
+            f'{merged_by[:12]}; nothing lost, the user confirms or reopens'
+        )
+        try:
+            written = record(pr, cited)
+        except (LookupError, OSError, ValueError) as failed:
+            return (
+                f'#{pr.number}: NOT closed -- a rescue (D533) whose record for the user failed: {failed}. '
+                f'Door: fix the task ledger, then re-run pr close-landed {pr.number}'
+            )
+        say(f'#{pr.number}: recorded for the D533 batch: {written}')
+        text = (
+            f'landed: head {head[:12]} landed on {pr.base} by {merged_by[:12]}. This is a rescue (D533): '
+            "closed and recorded for the user's D533 batch -- nothing rescued is discarded without the user."
+        )
     comment_upsert(client, pr.number, kind=Marker.LANDED, key=head, text=text)
     answer = client.call('PATCH', f'{client.repo}/pulls/{pr.number}', {'state': 'closed'})
     if (state := cast('dict[str, object]', answer).get('state') if isinstance(answer, dict) else None) != 'closed':
         return f'#{pr.number}: NOT closed -- the forge answered state {state!r}. Door: {_close_door(pr.number)}'
-    record = {'event': EVENT, 'pr': pr.number, 'head': pr.head, 'sha': head, 'base': pr.base}
-    say(json.dumps(record | {'merged_by': merged_by, 'session': session or None}))
+    line = {'event': EVENT, 'pr': pr.number, 'head': pr.head, 'sha': head, 'base': pr.base}
+    say(json.dumps(line | {'merged_by': merged_by, 'session': session or None}))
     return ''
 
 
@@ -117,6 +176,7 @@ def close_landed(
     fetch: Callable[[Path], None],
     say: Callable[[str], None],
     summarize: bool = False,
+    record: Recorder = record_rescue,
 ) -> int:
     """Close every open PR (or those *numbers*) whose head is on its base; 1 when a named PR was refused.
 
@@ -134,7 +194,7 @@ def close_landed(
                 refused.append(f'#{pr.number}: refused -- head {_head_sha(root, pr)[:12]} is not on {pr.base}')
             continue
         if unclosed := close_pr(
-            root, client, pr, head=_head_sha(root, pr), merged_by=merged_by, session=session, say=say
+            root, client, pr, head=_head_sha(root, pr), merged_by=merged_by, session=session, say=say, record=record
         ):
             refused.append(unclosed)
             continue
@@ -181,3 +241,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+__provenance__ = ('original',)

@@ -87,9 +87,10 @@ from lab_commons.log import emit
 
 from dev_lab.dev import sshholdwire, walls
 from dev_lab.dev.consentguard import state_dir
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.planremote import remote_for
 from dev_lab.dev.planrunoffer import offered
-from dev_lab.dev.planrunpreflight import RULE, UNREAD, Readers, config_subject, preflight
+from dev_lab.dev.planrunpreflight import BLOCKED_DOOR, RULE, UNREAD, Readers, config_subject, preflight
 from dev_lab.dev.planrunsteps import (
     CONFIG_ACTION,
     REMOTE_DIR,
@@ -241,13 +242,16 @@ def run_plan(
             held.unlink()
         kept = 'spent, deleted' if used else f'NOT spent, kept: {held}'
         shown, handled = shown_output(step, said, status, home)
+        shown, echoed = shown.partition('\n')[::2]
+        echoed = f'\n{echoed}' if echoed else ''
         if status or not handled:
             how = f'refused (exit {status}): {shown}' if status else f'ran, but {shown}'
-            lines.append(f'{name}: STOPPED -- {how}; credential {kept} -- {_GRANT_SPENT if used else _GRANT_KEPT}')
+            door = _GRANT_SPENT if used else _GRANT_KEPT
+            lines.append(f'{name}: STOPPED -- {how}; credential {kept} -- {door}{echoed}')
             return False, lines
         done.add(index)
         write_private(record, json.dumps({'done': sorted(done)}) + '\n')
-        lines.append(f'{name}: ran ({shown}); credential {kept}')
+        lines.append(f'{name}: ran ({shown}); credential {kept}{echoed}')
     return True, [*lines, 'plan: every step ran']
 
 
@@ -271,7 +275,7 @@ def _parser() -> argparse.ArgumentParser:
     which.add_argument('--account', metavar='LOGIN', help=f'{ACCOUNT_ACTION}: the login `forge account ensure` makes')
     deriving.add_argument('--dest', help=f'{ACCOUNT_ACTION}: the forge host (user@host) its grant names')
     deriving.add_argument('--repo', help=f'{forgeprotection.ACTION}: owner/name')
-    deriving.add_argument('--ref', help=f'protect: default {forgeprotection.DEFAULT_REF}; config: default main')
+    deriving.add_argument('--ref', help=f'protect: default {FAMILY_INTEGRATION}; config: default main')
     return parser
 
 
@@ -293,7 +297,7 @@ def _subject(args: argparse.Namespace, readers: Readers) -> str:
         msg = '--forge needs --repo owner/name'
         raise ConsentRefused(msg)
     read = partial(readers.declared, args.forge, args.repo)
-    return forgeprotection.local_subject(args.repo, args.ref or forgeprotection.DEFAULT_REF, args.forge, read)
+    return forgeprotection.local_subject(args.repo, args.ref or FAMILY_INTEGRATION, args.forge, read)
 
 
 def main(argv: Sequence[str] | None = None, *, readers: Readers | None = None) -> int:
@@ -316,6 +320,7 @@ def main(argv: Sequence[str] | None = None, *, readers: Readers | None = None) -
         else:
             green, lines = offered(plan, preflight(plan, steps, remote_for), steps=args.steps)
             if not green:
+                lines = [*lines, BLOCKED_DOOR]
                 walls.refused_text(Path.cwd(), '\n'.join(lines), reason='preflight', rule=RULE)
     except (ConsentRefused, sshholdwire.HoldRefused, OSError, ValueError) as refused:
         emit(f'planrun: refused: {refused}', err=True)

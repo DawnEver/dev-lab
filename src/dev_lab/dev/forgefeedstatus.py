@@ -2,9 +2,12 @@
 
 :mod:`dev_lab.dev.forgefeed` is the hearer; this module answers about it without importing it:
 
-* THE LOCK AND THE BEAT. The hearer holds ``lock.json`` (pid, creation stamp, interpreter) and writes
-  ``beat.json`` after every tick, both under :func:`~dev_lab.dev.forgethreads.feed_dir`. A recycled pid reads as
-  gone (:func:`alive`).
+* THE LOCK AND THE BEAT. The hearer holds ``lock.json`` (pid, creation stamp, interpreter, start, watchdog) and
+  writes ``beat.json`` after every tick, both under :func:`~dev_lab.dev.forgethreads.feed_dir`. A recycled pid reads
+  as gone (:func:`alive`).
+* THE WATCHDOG. A live hearer with no beat for longer than its watchdog (the lock's ``stall_s``, measured from its
+  last beat or its start) is STALLED (:func:`stalled`): ``status`` says so instead of "running", a session starts
+  told, and ``start`` -- the session-start hook too -- replaces it (:func:`current_hearer`).
 * A DECLARED STABLE INTERPRETER. The hearer outlives every session, so it runs from the dev-lab TOOL environment:
   the current environment of the checkout the machine file declares as ``[repos] dev-lab`` (:func:`stable_python`)
   -- never the caller's tree, whose main may be an empty root with no pyproject (D319) or on any branch, and never a
@@ -22,13 +25,16 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
+import lab_commons.launch as _door
 from lab_commons.config import section
 from lab_commons.liveness import still_the_same_process
+from lab_commons.log import emit
 
 from dev_lab.dev import _forgefeed_inbox, sessionfeed, sessionprs
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -44,6 +50,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
 __all__ = [
+    'KIT_RULE',
     'RULE',
     'NoStableInterpreter',
     'alive',
@@ -52,12 +59,16 @@ __all__ = [
     'foreign_env',
     'hearer_faults',
     'hearer_retired',
+    'kit_fault',
     'lock_path',
+    'refresh_door',
     'running',
     'stable_python',
     'stale',
+    'stalled',
     'start_door',
     'status',
+    'tool_kit_lag',
     'unheard_notice',
 ]
 
@@ -67,6 +78,12 @@ RULE: Final = 'TASK-HEARS-ITS-FORGE-EVENTS'
 TOOL_REPO: Final = 'dev-lab'
 #: How many open issues one repository lists for a subscription.
 _LISTED: Final = 100
+#: The watchdog of a lock that records none (a hearer started before the watchdog existed): 20 min.
+STALL_DEFAULT_S: Final = 1200.0
+#: The rule a machine-kit verb that cannot import serves: it says so by name, never dies silently.
+KIT_RULE: Final = 'KIT-IMPORTS-OR-SAYS-SO'
+#: The bound of the import probe a detached machine-kit verb is preceded by.
+_PROBE_S: Final = 60
 
 
 class NoStableInterpreter(LookupError):
@@ -145,21 +162,43 @@ def foreign_env(python: str) -> str:
     )
 
 
-#: How long :func:`current_hearer` waits for a stale hearer it stopped to be gone.
+def stalled(now: float) -> str:
+    """Why the live hearer is STALLED -- no beat within its watchdog since its last beat or its start; ``''``.
+
+    MEASURED 2026-12-04 (WS5): a hearer whose ticks ran for hours under a forge rate limit read "running" for 3.6 h
+    and ``start`` answered "already running" while every session was deaf.
+    """
+    held = cast('dict[str, object]', read_json(lock_path()))
+    if not alive(held):
+        return ''
+    beat = cast('dict[str, object]', read_json(beat_path()))
+    stamps = [held.get('at'), beat.get('at') if beat.get('pid') == held.get('pid') else None]
+    seen = [float(at) for at in stamps if isinstance(at, int | float)]
+    limit = held.get('stall_s')
+    limit_s = float(limit) if isinstance(limit, int | float) else STALL_DEFAULT_S
+    last = max(seen, default=None)
+    if last is not None and now - last <= limit_s:
+        return ''
+    since = f'for {now - last:.0f} s' if last is not None else 'since it started'
+    return f'the hearer (pid {held.get("pid")}) is STALLED: no tick ended {since}, past its {limit_s:.0f} s watchdog'
+
+
+#: How long :func:`current_hearer` waits for a hearer it stopped to be gone.
 _STOP_WAIT_S: Final = 10.0
 
 
 def current_hearer() -> bool:
-    """Whether a hearer on CURRENT code runs; a :func:`stale` one is this machine's own daemon -- stopped here.
+    """Whether a CURRENT, ticking hearer runs; a :func:`stale` or :func:`stalled` one is stopped here, said once.
 
-    The designed upgrade path: the stale hearer is ended (bounded wait) so ``start`` takes its lock over, never a
+    The designed replacement path: the hearer is ended (bounded wait) so ``start`` takes its lock over, never a
     second hearer beside it.
     """
     if not running():
         return False
-    if not stale():
+    if not (cause := stale() or stalled(time.time())):
         return True
     holder = cast('dict[str, object]', read_json(lock_path()))
+    emit(f'{RULE}: {cause}; replacing it')
     _stop_hearer(int(str(holder['pid'])))
     return False
 
@@ -186,8 +225,9 @@ def stable_python(repos: Mapping[str, object] | None = None) -> tuple[Path, Path
     if not declared.get(TOOL_REPO):
         msg = (
             f'{RULE}: the machine file declares no [repos] {TOOL_REPO}, so no stable tool environment holds the '
-            f'hearer; declare the dev-lab checkout there, bootstrap it (python -m dev_lab.dev.dep --bootstrap '
-            '<that checkout>), then start the hearer: <its python> -m dev_lab.dev.forgefeed start'
+            f'hearer; declare the dev-lab checkout there, bootstrap it from inside it (cd <that checkout> && '
+            '<a python with dev_lab> -m dev_lab.dev.dep --bootstrap <that checkout>), '
+            'then start the hearer: <its python> -m dev_lab.dev.forgefeed start'
         )
         raise NoStableInterpreter(msg)
     tool = Path(str(declared[TOOL_REPO]))
@@ -195,8 +235,9 @@ def stable_python(repos: Mapping[str, object] | None = None) -> tuple[Path, Path
     if not python.is_file():
         msg = (
             f'{RULE}: the dev-lab tool checkout {tool} ([repos] {TOOL_REPO}) has no environment ({python} is '
-            f'missing), and the hearer never runs from a session tree; bootstrap it (python -m dev_lab.dev.dep '
-            f'--bootstrap {tool}), then start the hearer: {python} -m dev_lab.dev.forgefeed start'
+            f'missing), and the hearer never runs from a session tree; bootstrap it from inside it (cd {tool} && '
+            f'<a python with dev_lab> -m dev_lab.dev.dep --bootstrap {tool}), '
+            f'then start the hearer: {python} -m dev_lab.dev.forgefeed start'
         )
         raise NoStableInterpreter(msg)
     return tool, python
@@ -209,6 +250,41 @@ def start_door() -> str:
     except NoStableInterpreter:
         python = '<[repos] dev-lab python>'
     return f'{python} -m dev_lab.dev.forgefeed start'
+
+
+def refresh_door(tool: Path | None = None, python: Path | None = None) -> str:
+    """The commands that refresh the machine kit: fast-forward the ``[repos] dev-lab`` checkout, then sync its env."""
+    if tool is None or python is None:
+        try:
+            tool, python = stable_python()
+        except NoStableInterpreter:
+            return f'declare and bootstrap [repos] {TOOL_REPO} (python -m dev_lab.dev.dep --bootstrap <that checkout>)'
+    return (
+        f'python -m dev_lab.dev.netverb -- git -C {tool.as_posix()} pull --ff-only, then from that checkout '
+        f'{python.as_posix()} -m dev_lab.dev.dep --sync'
+    )
+
+
+def kit_fault(tool: Path, python: Path, module: str) -> str:
+    """The named line saying *python* cannot import *module* (a stale or broken machine kit); ``''`` when it can.
+
+    A verb started DETACHED from the kit has no stderr anyone reads: measured on a seat whose kit lagged 2241 commits,
+    an old ``lab-commons`` without ``lab_commons.quantity`` killed the hearer at import with no word. The probe runs
+    first, bounded, and its failure is said with the module and the door (:func:`refresh_door`). An interpreter that
+    cannot even be launched is not judged here: the detach that follows reports its own OSError.
+    """
+    try:
+        done = _door.run([str(python), '-c', f'import {module}'], capture_output=True, text=True, encoding='utf-8',
+                         errors='replace', check=False, timeout=_PROBE_S)  # fmt: skip
+    except OSError, subprocess.SubprocessError:
+        return ''
+    if done.returncode == 0:
+        return ''
+    said = next((line for line in reversed(str(done.stderr).splitlines()) if line.strip()), f'exit {done.returncode}')
+    return (
+        f'{KIT_RULE}: {module} cannot start in the machine kit {python.as_posix()} -- {said.strip()}. '
+        f'Door: refresh the kit: {refresh_door(tool, python)}'
+    )
 
 
 def unheard_notice(labels: Iterable[str]) -> str | None:
@@ -235,10 +311,33 @@ def _hearer(now: float) -> list[str]:
         hosts = beat.get('hosts')
         heard = len(cast('list[object]', hosts)) if isinstance(hosts, list) else 0
         said = f'hearer: running, pid {held["pid"]} ({python}), {ago}, {heard} repos heard'
+        if cause := stalled(now):
+            return [f'hearer: STALLED, pid {held["pid"]} ({python}), {ago} -- {cause}; replace it: {start_door()}']
         if cause := stale():
             said += f' -- STALE: {cause}; restart it on the current code: {start_door()}'
-        return [said, *skipped]
-    return [f'hearer: NOT running ({ago}); start it: {start_door()}', *skipped]
+        return [said, *skipped, *_lagging(now)]
+    if isinstance(tick, int | float) and now - tick > STALL_DEFAULT_S:
+        dead = f'hearer: DEAD -- {ago}, past the {STALL_DEFAULT_S:.0f} s watchdog; start it: {start_door()}'
+        return [dead, *skipped, *_lagging(now)]
+    return [f'hearer: NOT running ({ago}); start it: {start_door()}', *skipped, *_lagging(now)]
+
+
+def _lagging(now: float) -> list[str]:
+    return [f'hearer kit: {lag}'] if (lag := tool_kit_lag(now)) else []
+
+
+def tool_kit_lag(now: float) -> str:
+    """The hearer's tool checkout lagging integration past the window (:func:`dev_lab.dev.venvfollow.kit_lag`); ``''``.
+
+    The tool checkout is dev-lab itself: its kit is editable, so the lag is its HEAD behind the last-fetched trunk.
+    """
+    try:
+        tool = stable_python()[0]
+    except NoStableInterpreter:
+        return ''
+    from dev_lab.dev.venvfollow import kit_lag  # noqa: PLC0415 -- the follow's import set, kept off the light start
+
+    return kit_lag(tool, now=now, installed=()) or ''
 
 
 def _subscribed(slug: str, clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> list[str]:
@@ -265,16 +364,11 @@ def hearer_faults(now: float) -> list[tuple[str, str]]:
     """Why no CURRENT, ticking hearer serves this machine, each with its door; ``[]`` when one does."""
     found: list[tuple[str, str]] = []
     if not running():
-        found.append(('no hearer runs on this machine', start_door()))
-    elif cause := stale():
-        found.append((cause, start_door()))
-    else:
-        beat = cast('dict[str, object]', read_json(beat_path()))
-        at, fresh = beat.get('at'), beat.get('fresh_s')
-        if isinstance(at, int | float) and isinstance(fresh, int | float) and now - at > fresh:
-            holder = cast('dict[str, object]', read_json(lock_path()))
-            door = f'stop pid {holder.get("pid")}, then {start_door()}'
-            found.append((f'the hearer has not ticked since {_iso(at)}', door))
+        crash = cast('dict[str, object]', read_json(beat_path().with_name('crash.json')))
+        died = f' (it died: {crash["error"]})' if crash.get('error') else ''
+        found.append((f'no hearer runs on this machine{died}', f'restart it: {start_door()}'))
+    elif cause := stale() or stalled(now):
+        found.append((cause, f'{start_door()} (replaces it)'))
     return found
 
 
@@ -324,3 +418,7 @@ def status(
         kept = pending(slug)
         lines.append(f'queue: {len(kept)} event(s) kept for {slug} (forgefeed task-pending {slug})')
     return lines
+
+
+# the hearer's liveness, stable interpreter and a task's subscription (v1 #2)
+__provenance__ = ('original',)

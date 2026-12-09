@@ -89,6 +89,17 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('no module named pre_commit', "no module named 'pre_commit'"),
     ),
     (
+        # A RATE LIMIT, ABOVE THE 403 ROW BECAUSE IT IS ANSWERED AS A 403. Measured 2026-11-05: GitHub's
+        # `403 API rate limit exceeded` read as a refused credential and was never retried. The limit
+        # resets on its own clock, so an attempt after the wait clears it; the forge door reads that
+        # wait off `Retry-After` / `X-RateLimit-Reset` (`forgefailure.pause`). ABOVE THE HOOK ROW too
+        # (2026-12-07): NO-PUSH-ONTO-A-CLOSED-PR refused a push because the forge answered this limit and the
+        # push was called remote-absent ("retrying cannot help"); the limit clears at its reset whoever reports it.
+        'rate-limited',
+        True,
+        ('rate limit exceeded', 'secondary rate limit', 'too many requests', 'error: 429', 'http 429'),
+    ),
+    (
         # A PRE-PUSH HOOK'S REFUSAL. Measured 2026-09-17 in this session: a repo's pre-push hook
         # refused a push and printed the identical refusal on all three attempts -- the same tree
         # re-judged by the same hook returns the same answer, and each re-judgment paid the hook's
@@ -158,11 +169,19 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('no default is configured', 'no default toolchain is configured', 'no default toolchain configured'),
     ),
     (
+        # RUST DID NOT COMPILE. Measured 2026-12-04 (v1 #2397): a boxed native `dep --sync` stopped three times at the
+        # same rustc E0063 and was retried as unclassified. Above the build row, whose `failed to build` uv prints
+        # around it: the source is the cause, so the remedy names the first error and the code's door.
+        'compile-failed',
+        False,
+        ('error[e', 'could not compile `'),
+    ),
+    (
         # A BUILD STEP FAILED -- a compiler error, a build backend that exited non-zero. Measured 2026-11-26 (v1 #1):
         # a C compile error was retried 3x as "transient"; the same sources compile the same way every attempt.
         'build-failed',
         False,
-        ('failed to build', 'subprocess-exited-with-error', 'fatal error c', 'could not compile `'),
+        ('failed to build', 'subprocess-exited-with-error', 'fatal error c'),
     ),
     (
         # THE NAMED REF DOES NOT EXIST on the remote or locally: no attempt creates it.
@@ -175,15 +194,6 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         'permission-refused',
         False,
         ('permission denied (publickey',),
-    ),
-    (
-        # A RATE LIMIT, ABOVE THE 403 ROW BECAUSE IT IS ANSWERED AS A 403. Measured 2026-11-05: GitHub's
-        # `403 API rate limit exceeded` read as a refused credential and was never retried. The limit
-        # resets on its own clock, so an attempt after the wait clears it; the forge door reads that
-        # wait off `Retry-After` / `X-RateLimit-Reset` (`forgefailure.pause`).
-        'rate-limited',
-        True,
-        ('rate limit exceeded', 'secondary rate limit', 'too many requests', 'error: 429', 'http 429'),
     ),
     (
         # THE FORGE REFUSED THE IDENTITY IT ALREADY RESOLVED. A 403 is an answered request: the
@@ -337,10 +347,18 @@ REMEDIES: Final[dict[str, str]] = {
         '(`python -m dev_lab.dev.rusttoolchain render --repo <checkout>` writes the family rust-toolchain.toml; '
         'commit it), or give this host a default: `rustup default stable`'
     ),
+    'compile-failed': (
+        'the same source fails to compile the same way on every attempt -- fix the code; if the base itself is red, '
+        'sync the repaired integration branch with `python -m dev_lab.dev.forge sync` and build that instead'
+    ),
     'build-failed': 'a build step failed the same way it will fail again -- fix the error the build output names',
     'diverged': (
         'the branch and its upstream diverged, so no fast-forward moves it -- merge integration with '
         '`python -m dev_lab.dev.forge sync` (the tasks ledger: its publisher `python -m dev_lab.dev.taskpublish`)'
+    ),
+    'rate-limited': (
+        'the forge rate limit did not reset within the attempts -- retry after the rate limit resets (the time its '
+        'X-RateLimit-Reset names, quoted by the forge client as "resets at"), never in a loop before it'
     ),
     'ref-absent': 'the ref named does not exist there -- check the spelling with `git ls-remote <remote>`',
     'permission-refused': 'the server refused this credential -- fix the key or the grant it names, then retry once',

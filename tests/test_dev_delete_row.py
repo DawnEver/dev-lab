@@ -135,7 +135,7 @@ def test_the_refusal_names_the_scratch_door_and_what_follows_an_approval() -> No
     section = (Path(__file__).resolve().parents[1] / disclosure.REFUSALS_DOC).read_text(encoding='utf-8')
     section = section.split('\n## RECURSIVE-DELETE\n', 1)[1].split('\n## ', 1)[0]
     for text in (rule.remedy, section):
-        assert 'dev_lab.dev.scratch clear' in text
+        assert 'dev_lab.dev.scratch discard' in text
         assert 'approv' in text
 
 
@@ -148,17 +148,17 @@ def test_an_unlanded_lane_names_the_discard_door_never_a_move_under_output() -> 
     section = (Path(__file__).resolve().parents[1] / disclosure.REFUSALS_DOC).read_text(encoding='utf-8')
     section = section.split('\n## RECURSIVE-DELETE\n', 1)[1].split('\n## ', 1)[0]
     for text in (rule.remedy, section):
-        assert 'dev_lab.dev.branchset --discard <branch> --approved' in text
+        assert '--discard <branch> --approved' in text
         assert 'never a worktree' in text
 
 
 def test_an_approved_delete_is_staged_in_scratch_never_under_output() -> None:
-    """D104: output/ holds no code or checkout (OUTPUT-HOLDS-NO-CODE), so the approved-delete exit is scratch clear."""
+    """D104: output/ holds no code or checkout (OUTPUT-HOLDS-NO-CODE), so the approved-delete exit is discard."""
     rule = rules_by_id(DENY_RULES)['RECURSIVE-DELETE']
     section = (Path(__file__).resolve().parents[1] / disclosure.REFUSALS_DOC).read_text(encoding='utf-8')
     section = section.split('\n## RECURSIVE-DELETE\n', 1)[1].split('\n## ', 1)[0]
     for text in (rule.remedy, section):
-        assert 'scratch clear <NAME> --yes' in text
+        assert 'scratch discard <NAME> --as <reason>' in text
         assert 'moves the approved path under `output/`' not in text
 
 
@@ -237,4 +237,4 @@ def test_every_door_the_remedy_names_is_real() -> None:
 def test_one_unused_tree_has_a_narrow_door_whatever_its_head() -> None:
     """O26: ``git worktree remove`` is refused, so the remedy names the single-tree door for a tree on a branch too."""
     rule = rules_by_id(DENY_RULES)['RECURSIVE-DELETE']
-    assert 'one tree, on a branch or detached: dev_lab.dev.worktrees --remove <name>' in rule.remedy
+    assert 'one tree or detached: dev_lab.dev.worktrees --remove <name>' in rule.remedy

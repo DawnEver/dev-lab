@@ -176,3 +176,64 @@ def test_close_pr_rereads_the_current_head_before_closing(tmp_path: Path) -> Non
     assert f'#{done}' in why
     assert 'NOT closed' in why
     assert forge.pulls[done]['state'] == 'open'
+
+
+def _rescue_setup(tmp_path: Path) -> tuple[Path, StateForge, int, str]:
+    """``pr/done`` is landed and titled as D533's integrator rescue (a draft ``rescue: ... (D533)``)."""
+    work, forge, done, _, head = _setup(tmp_path)
+    forge.pulls[done]['title'] = 'WIP: [G-1] rescue: local-only work of done (D533)'
+    return work, forge, done, head
+
+
+def test_a_landed_rescue_pr_is_closed_naming_its_landing_and_recorded_for_the_users_d533_batch(
+    tmp_path: Path,
+) -> None:
+    """D533: nothing rescued is discarded without the user, so a landed rescue is closed AND recorded, never silently.
+
+    PLANTED CONTROL: the ordinary landed PR beside it is closed exactly as before and records nothing.
+    """
+    work, forge, done, head = _rescue_setup(tmp_path)
+    recorded: list[tuple[str, str]] = []
+    said: list[str] = []
+
+    def record(pr: PullRequest, text: str) -> str:
+        recorded.append((pr.head, text))
+        return f'- progress: {text}'
+
+    code = close_landed(work, forge, session='s', fetch=fetch_origin, say=said.append, record=record)
+    assert code == 0
+    assert forge.pulls[done]['state'] == 'closed'
+    landing = git_out(work, 'rev-parse', 'origin/integrate/main')
+    (comment,) = forge.comments[done]
+    assert 'rescue (D533)' in comment['body']
+    assert f'landed on integrate/main by {landing[:12]}' in comment['body']
+    ((branch, text),) = recorded
+    assert branch == 'pr/done'
+    assert 'D533' in text
+    assert f'#{done}' in text
+    assert head[:12] in text
+    assert landing[:12] in text
+    assert any('D533' in line for line in said), 'never silently: the record is said too'
+
+
+def test_a_rescue_pr_whose_record_fails_stays_open_naming_the_cause_and_door(tmp_path: Path) -> None:
+    work, forge, done, _ = _rescue_setup(tmp_path)
+    said: list[str] = []
+
+    def record(_pr: PullRequest, _text: str) -> str:
+        msg = 'no ledger here'
+        raise LookupError(msg)
+
+    code = close_landed(work, forge, session='s', fetch=fetch_origin, say=said.append, record=record)
+    assert code == 1
+    assert forge.pulls[done]['state'] == 'open', 'D533: an unrecorded rescue is never closed'
+    assert any(f'#{done}' in line and 'no ledger here' in line and 'Door:' in line for line in said)
+
+
+def test_rescue_marks_are_read_from_the_title() -> None:
+    def pr(title: str) -> PullRequest:
+        return PullRequest(1, title, 'open', '', 'u', 'a', 'pr/x/y', 'integrate/main')
+
+    assert prlanded.rescued(pr('WIP: [G-1] rescue: local-only work of f2 (D533)'))
+    assert prlanded.rescued(pr('Rescue: work of a seat'))
+    assert not prlanded.rescued(pr('fix: rescue the parser from a crash')), 'PLANTED: the word alone is no mark'

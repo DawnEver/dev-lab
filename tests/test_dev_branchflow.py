@@ -23,6 +23,7 @@ from dev_lab.dev.forgerecords import RECORDS_TAG, attach, listing
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.native_session import harness_keys
 from dev_lab.dev.relock import RelockFailed
+from dev_lab.dev.rules import RULES
 from dev_lab.dev.trialmerge import merged_at, trial
 
 _DECLARED = Policy(integration='integrate/main')  # every repo declares its integration branch (D83)
@@ -535,3 +536,23 @@ def test_a_sync_relock_says_each_pin_it_moved_and_why_integration_does_not_carry
     assert 'integration does not carry it' in said
     assert 'PR-HEAD-IS-CURRENT' in said
     assert 'git reset --keep HEAD~1' in said
+
+
+def test_the_branch_rows_state_one_integration_branch_per_task() -> None:
+    """D558: each task keeps ONE branch pr/<task>/integration; one PR per feature and train/<module> are retired."""
+    by_id = {rule.id: rule.statement for rule in RULES}
+    for rule_id in (
+        'ONE-BRANCH-PER-SESSION',
+        'PRS-TARGET-INTEGRATION',
+        'DOWNSTREAM-SYNCS-INTEGRATION',
+        'MERGE-OR-DELETE',
+        'STACKED-ON-DECLARED',
+        'ONE-BRANCH-ONE-OWNER',
+        'PUSHED-HEAD-CARRIES-ITS-TASK',
+    ):
+        assert '/integration`' in by_id[rule_id], rule_id
+        assert 'D558' in by_id[rule_id], f'{rule_id} cites the ruling it states'
+    assert 'folded into' in by_id['PRS-TARGET-INTEGRATION'], 'the integrator closes a folded PR by cause'
+    for rule_id, statement in by_id.items():
+        assert 'one feature per PR' not in statement, f'{rule_id} keeps the retired per-feature flow'
+        assert 'train/<module>' not in statement or 'no `train/<module>`' in statement, rule_id

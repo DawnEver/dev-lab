@@ -639,7 +639,7 @@ def _walls(root: Path, count: int) -> list[dict[str, object]]:
 def test_a_tool_refusal_is_a_wall_with_a_digest_and_whether_its_reason_names_a_door(tmp_path: Path) -> None:
     """WALLS-ARE-RECORDED through the real engine: a digest, never the command; whether the reason names a door.
 
-    ``D`` alone names no door, a reason with a door line does -- the same test as :func:`walls.has_remedy`.
+    ``D`` alone names no door, a reason with a door line does -- the same test as :func:`walls.names_its_door`.
     """
     session = tmp_path / 'session'
     (session / '.git').mkdir(parents=True)

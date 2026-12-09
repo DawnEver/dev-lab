@@ -29,6 +29,8 @@ from lab_commons.quantity import Renamed, refuse_renamed
 
 from dev_lab.dev.hpcaccount.division import DEFAULT_ROLES
 from dev_lab.dev.hpcaccount.grantslice import granted_root, machine_table
+from dev_lab.dev.hpcaccount.tickload import DEFAULT_SLOW_LOAD, DEFAULT_SLOW_STAT, Lines, lines
+from dev_lab.dev.hpcaccount.uvplacement import Placement, placed
 from dev_lab.dev.pythontoolchain import VERSION
 from dev_lab.dev.roles import HPC, ROLES, Roles, Unbound, roles_at, roles_of_url
 from dev_lab.dev.venvpointer import shell_interpreter
@@ -67,6 +69,7 @@ __all__ = [
     'ticked',
     'unserved',
     'uv_cache',
+    'uv_placement',
 ]
 
 #: The account's ONE tick lock and log (ONE-LOGIN-POLLER, user ruling 2026-11-27).
@@ -78,7 +81,10 @@ TICK_LOG: Final = 'tick.log'
 DEFAULT_PYTHON: Final = VERSION
 
 #: ``[schedule] tick`` when undeclared, in seconds -- the same default the host card is judged stale against.
-DEFAULT_TICK: Final = 5 * 60
+#: WHY 30 min (PROPOSED 2026-12-08): every tick costs the shared filesystem its fetches, lock checks and sweep;
+#: that week two verification accounts ticking every 15 min helped slow Ada's GPFS for every user. A busier
+#: account declares a shorter period; a cron step may also be whole hours dividing a day (``"2 h"``).
+DEFAULT_TICK: Final = 30 * 60
 
 #: ``[schedule] tick_wall`` when undeclared, in seconds: how long one tick may hold its lock before it ends itself
 #: (:mod:`dev_lab.dev.hpcaccount.tickwall`). WHY 40: a verification account ticks every 15 minutes and its card reads
@@ -136,6 +142,10 @@ class Repo:
     claims: str = ''
 
 
+#: ``[schedule] slow_stat``/``slow_load`` when undeclared (:mod:`dev_lab.dev.hpcaccount.tickload`).
+_DEFAULT_SLOW: Final = Lines(DEFAULT_SLOW_STAT, DEFAULT_SLOW_LOAD)
+
+
 @dataclass(frozen=True)
 class Deployment:
     """The ``[deploy]`` table of the machine file, plus the ``[schedule] tick`` its cron lines run at.
@@ -154,6 +164,9 @@ class Deployment:
     tick: int = DEFAULT_TICK  # seconds, from [schedule], never [deploy]: one period per host
     tick_wall: int = DEFAULT_TICK_WALL  # seconds, from [schedule]: how long one tick may hold its lock
     env: tuple[tuple[str, str], ...] = ()  # from [env]: this account's own tool paths, exported in every tick
+    slow: Lines = _DEFAULT_SLOW  # [schedule] slow_stat/slow_load (:mod:`.tickload`)
+    uv_cache: str = ''  # [deploy] uv_cache: the ONE uv cache when not <root>/cache/uv (:mod:`.uvplacement`)
+    uv_link_mode: str = ''  # [deploy] uv_link_mode: UV_LINK_MODE, derived from the cache's place when undeclared
 
 
 def load(path: Path, *, root: str = '') -> Deployment | None:
@@ -181,7 +194,7 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
         role = _role(path, raw.get('role', ''))
         schedule: dict[str, Any] = table.get('schedule', {}) if scheduled(role) else {}
         return Deployment(
-            host=raw['host'],
+            host=raw.get('host', ''),
             root=_root(path, raw, root or granted_root(table.get('hpc'), table.get('devhost', {}).get('host', ''))),
             python=raw.get('python', DEFAULT_PYTHON),
             repos=tuple(
@@ -193,11 +206,23 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
             role=role,
             tick=_tick(path, schedule),
             tick_wall=tick_wall_of(path, schedule),
+            slow=lines(schedule, f'{path}: [schedule]'),
             env=_env(path, table.get('env', {})),
+            uv_cache=raw.get('uv_cache', ''),
+            uv_link_mode=_link_mode(path, raw.get('uv_link_mode', '')),
         )
     except KeyError as missing:
         msg = f'[deploy] in {path} lacks {missing}'
         raise ValueError(msg) from None
+
+
+def _link_mode(path: Path, mode: str) -> str:
+    try:
+        placed(Path(), '', link=mode)
+    except ValueError as bad:
+        msg = f'{path}: {bad}'
+        raise ValueError(msg) from None
+    return mode
 
 
 def scheduled(role: str) -> bool:
@@ -263,6 +288,15 @@ def schedule_tick(schedule: Mapping[str, Any], where: str = '[schedule]') -> flo
 
 
 _MINUTE: Final = 60
+_HOUR: Final = 60  # minutes
+_DAY: Final = 24  # hours
+
+
+def _cron_step(minutes: int) -> bool:
+    """Whether a period of *minutes* is one cron step: minutes dividing an hour, or whole hours dividing a day."""
+    if minutes < _HOUR:
+        return not _HOUR % minutes
+    return not minutes % _HOUR and not _DAY % (minutes // _HOUR)
 
 
 def _whole_minutes(seconds: float) -> int | None:
@@ -273,9 +307,12 @@ def _tick(path: Path, schedule: Mapping[str, Any]) -> int:
     """``[schedule] tick`` in seconds, as a cron step: whole minutes dividing the hour, else refused naming the key."""
     seconds = schedule_tick(schedule, f'{path}: [schedule]')
     minutes = _whole_minutes(seconds)
-    if minutes is None or 60 % minutes:
+    if minutes is None or not _cron_step(minutes):
         declared = schedule.get('tick')
-        msg = f'{path}: [schedule] tick = {declared!r}: cron needs whole minutes dividing an hour, such as "15 min"'
+        msg = (
+            f'{path}: [schedule] tick = {declared!r}: cron needs whole minutes dividing an hour, such as "30 min", '
+            'or whole hours dividing a day, such as "2 h"'
+        )
         raise ValueError(msg)
     return int(seconds)
 
@@ -332,8 +369,11 @@ def render(spec: Deployment) -> str:
     )
     account = f'slurm_account = {_toml(spec.slurm_account)}\n' if spec.slurm_account else ''
     account += f'role = {_toml(spec.role)}\n' if spec.role else ''
+    account += f'uv_cache = {_toml(spec.uv_cache)}\n' if spec.uv_cache else ''
+    account += f'uv_link_mode = {_toml(spec.uv_link_mode)}\n' if spec.uv_link_mode else ''
+    host = f'host = {_toml(spec.host)}\n' if spec.host else ''  # none: every login node, the probe picks
     return (
-        f'\n[deploy]\nhost = {_toml(spec.host)}\nroot = {_toml(spec.root)}\npython = {_toml(spec.python)}\n'
+        f'\n[deploy]\n{host}root = {_toml(spec.root)}\npython = {_toml(spec.python)}\n'
         f'{account}partitions = {_list(spec.partitions)}\nrepos = [\n{repos}]\n'
     )
 
@@ -452,7 +492,7 @@ def tick_command(
     lab = next(one for one in spec.repos if one.name == KIT)
     names = ' '.join(shlex.quote(repo.name) for repo in repos)
     command = (
-        f'{tick_environment(home, spec.root, slurm, setup, spec.env)}; '
+        f'{tick_environment(home, spec.root, slurm, setup, spec.env, uv=uv_placement(spec))}; '
         f'cd {shlex.quote(str(checkout_of(spec, lab)))} && '
         f'{shell_interpreter(".")} -m dev_lab.dev.hpcaccount tick {names} '
         f'--lock {shlex.quote(str(serve / TICK_LOCK))} --wall-minutes {spec.tick_wall // 60}'
@@ -467,19 +507,24 @@ def tick_environment(
     slurm: Sequence[str] = (),
     setup: Sequence[str] = (),
     env: Sequence[tuple[str, str]] = (),
+    *,
+    uv: Placement | None = None,
 ) -> str:
     """The shell prefix of a tick's environment: cron's PATH, the account root, its *env*, then the grant *setup*.
+
+    *uv* is the account's declared cache placement (:func:`uv_placement`); ``None`` is the undeclared default.
 
     PATH is :func:`tick_dirs`; ``LAB_ROOT`` is the declared *root* every remote script of :mod:`lab_commons.hpc` names
     (cron reads no login profile); *env* is the account's ``[env]``, exported so every job the tick submits inherits
     it. The ONE definition of that environment: the cron line runs it, and the deploy proves the tick's git in it.
     """
+    cache, link = uv or placed(uv_cache(root), root)
     pairs = [
         (ROOT_VAR, root),
-        ('UV_CACHE_DIR', str(uv_cache(root))),
+        ('UV_CACHE_DIR', str(cache)),
         *((key, _homed(home, value)) for key, value in env),
     ]
-    exported = 'export ' + ' '.join(f'{key}={shlex.quote(value)}' for key, value in pairs) + ' UV_LINK_MODE=hardlink'
+    exported = 'export ' + ' '.join(f'{key}={shlex.quote(value)}' for key, value in pairs) + f' UV_LINK_MODE={link}'
     return '; '.join([f'PATH={":".join(tick_dirs(home, slurm))}', exported, *setup])
 
 
@@ -496,6 +541,11 @@ def uv_cache(root: str) -> Path:
     (census 2026-11-14), and retention removes it (:func:`dev_lab.dev.retentionplan`).
     """
     return Path(paths_of_root(root).root) / 'cache' / 'uv'
+
+
+def uv_placement(spec: Deployment) -> Placement:
+    """*spec*'s ONE uv cache and link mode: ``[deploy] uv_cache``/``uv_link_mode`` over :func:`uv_cache` (hardlink)."""
+    return placed(uv_cache(spec.root), spec.root, cache=spec.uv_cache, link=spec.uv_link_mode)
 
 
 def tick_dirs(home: Path, slurm: Sequence[str] = ()) -> list[str]:

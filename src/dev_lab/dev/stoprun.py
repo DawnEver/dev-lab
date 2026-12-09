@@ -110,8 +110,18 @@ from dev_lab.dev.stopsignatures import (
     orphan_role,
     why_stoppable,
 )
+from dev_lab.dev.venvpointer import current
 
-__all__ = ['SERVE_GRACE_S', 'main', 'orphans_of', 'owner_refusal', 'repo_root', 'stop', 'stop_subtree']
+__all__ = [
+    'SERVE_GRACE_S',
+    'main',
+    'names_checkout',
+    'orphans_of',
+    'owner_refusal',
+    'repo_root',
+    'stop',
+    'stop_subtree',
+]
 
 #: How long a serve whose producers were stopped may take to release its claim and exit, in seconds.
 SERVE_GRACE_S: Final = 60.0
@@ -181,15 +191,34 @@ def owner_refusal(pid: int, table: Mapping[int, Proc], cwds: Mapping[int, str | 
     owner = checkout_of(Path(cwd)) if cwd else None
     if owner is not None and same_owner(owner, checkout):
         return []
+    if names_checkout(table[pid][1], checkout):
+        return []
     named = run_owner(owner) if owner is not None else f'unknown (cwd {cwd!r} is in no checkout)'
     return [
-        f'refused: {pid} is not a run of this checkout -- its owner is {named}, the caller is {run_owner(checkout)}',
+        (
+            f'refused: {pid} is not a run of {run_owner(checkout)} -- its owner is {named}, and its command line '
+            f'names neither that checkout nor its interpreter ({current(checkout)})'
+        ),
         f'what: {table[pid][1][:200]!r}',
         (
-            f'exit: a run in a worktree you own: stoprun --pid {pid} --lane <worktree>; a leaked family process: '
-            f'{REAP_DOOR}; else ask the user to stop it -- a run of another checkout is never stopped from here'
+            f'exit: a run of a worktree you own: stoprun --pid {pid} --lane <that worktree> (the one its command '
+            f'line names); a leaked family process: {REAP_DOOR}; else ask the user to stop it -- a run of another '
+            f'checkout is never stopped from here'
         ),
     ]
+
+
+def _folded(text: str) -> str:
+    return text.replace('\\', '/').rstrip('/').casefold()
+
+
+def names_checkout(cmdline: str, checkout: Path) -> bool:
+    """*cmdline* runs *checkout*'s own interpreter or names the checkout's path: a run of it wherever its cwd is.
+
+    MEASURED (2026-12-05): a verify run's cwd is the temp dir, so its cwd named no checkout and ``--lane`` refused it.
+    """
+    line = _folded(cmdline)
+    return any(_folded(str(place)) in line for place in (checkout, current(checkout)))
 
 
 def _kill(pid: int) -> None:

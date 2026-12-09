@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from lab_commons.log import emit
 
-from dev_lab.dev._scratch_clear import DOOR, RULE, by_owner, hook_payload, minutes, plural, root_of, shown
+from dev_lab.dev._scratch_clear import RULE, by_owner, doors, hook_payload, minutes, plural, root_of, shown
 from dev_lab.dev._scratch_owners import RECENT_S, Owner, touched
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, held
 
@@ -38,16 +38,23 @@ def integrator(session: str) -> bool:
 def orphan_entries(root: Path, session: str, *, now: float | None = None) -> list[tuple[str, Owner | None]]:
     """``[(rel, owner), ...]``: *root*'s entries no live session owns or keeps, quiet :data:`RECENT_S`."""
     stamp = time.time() if now is None else now
-    return [(rel, o) for rel, o in by_owner(root, session, now=stamp)[1] if stamp - touched(root / rel) >= RECENT_S]
+    return [(rel, o) for rel, o in by_owner(root, session, now=stamp)[1] if stamp - _touched(root / rel) >= RECENT_S]
 
 
-def report(orphans: list[tuple[str, Owner | None]]) -> str:
-    """The integrator's notice naming each entry with its gone owner, and the doors."""
+def _touched(path: Path) -> float:
+    """:func:`touched`, or ``inf`` (never quiet: not reported) for an entry removed mid-scan -- already gone (#1442)."""
+    try:
+        return touched(path)
+    except FileNotFoundError:
+        return float('inf')
+
+
+def report(root: Path, orphans: list[tuple[str, Owner | None]]) -> str:
+    """The integrator's notice naming each entry with its gone owner, its suggested class and its door."""
     whose = [f'{rel} ({f"gone session {o.session}" if o else "no recorded owner"})' for rel, o in orphans]
     return (
-        f'{RULE}: as the integrator: {plural(whose)} of no live session, quiet {minutes(RECENT_S)}: {shown(whose)}.\n'
-        f'Promote what is useful into src/ with tests (a finding into memory), then {DOOR} NAME ... --yes, '
-        'or --keep NAME to leave it on purpose'
+        f'{RULE}: as the integrator: {plural(whose)} of no live session, quiet {minutes(RECENT_S)}: {shown(whose)}; '
+        + doors(root, [rel for rel, _ in orphans])
     )
 
 
@@ -62,7 +69,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     if found is None or not by_owner(found[0], session, now=time.time())[1] or not integrator(session):
         return 0
     if orphans := orphan_entries(found[0], session):
-        emit(json.dumps({'systemMessage': report(orphans)}))
+        emit(json.dumps({'systemMessage': report(found[0], orphans)}))
     return 0
 
 

@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from _box_fake import ended, record
@@ -365,3 +366,87 @@ def test_a_pr_head_reaches_only_the_test_files_its_diff_from_the_integration_bra
     assert forgecarry.reached_tests(tmp_path, REF, docs) == frozenset({'tests/test_a.py'}), 'the PR diff, whole'
     run_git(tmp_path, 'checkout', '-q', '-b', 'docs-pr', base)
     assert forgecarry.reached_tests(tmp_path, REF, _commit(tmp_path, DOCS, 'only docs')) == frozenset()
+
+
+def test_the_carry_reads_earlier_statuses_a_window_at_a_time_and_stops_at_the_first_tested(tmp_path: Path) -> None:
+    """A consumer 2026-12-03: one status read per earlier tip, one after another (15.6 s of a queue read).
+
+    PLANTED CONTROL: the answer is the one without a prefetch; nothing past the tested tip's window is read.
+    """
+    a = _repo(tmp_path)
+    heads = [_commit(tmp_path, {f'docs/n{i}.md': f'{i}\n'}, f'd{i}') for i in range(6)]
+    head = heads[-1]
+    stand = cast('Callable[[str], CommitStatus | str]', _stand(**{a: _VERDICT}))
+    windows: list[list[str]] = []
+    carry = forgecarry.docs_only(tmp_path, head, stand, prefetch=lambda shas: windows.append(list(shas)))
+    assert carry == forgecarry.docs_only(tmp_path, head, stand)
+    earlier = [*reversed(heads[:-1]), a]  # newest first: five docs heads, then the tested a
+    size = forgecarry.STANDING_WINDOW
+    assert windows == [earlier[i : i + size] for i in range(0, len(earlier), size)]
+    assert sum(map(len, windows)) <= len(earlier) + size - 1
+
+
+def test_read_by_each_reads_history_once_whatever_the_runs_and_tips(tmp_path: Path, monkeypatch) -> None:
+    """Every tip's selection comes from ONE history read, never one ``merge-base`` per (run, tip).
+
+    Ada 2026-12-04: 578 runs times every origin tip held the tick at its wall for a day.
+
+    A merge makes the distance a set difference, not a line count: m's nearest are m, b1, a1 (one back each), then c0.
+    """
+    run_git(tmp_path, 'init', '-q', '-b', 'main')
+    ident = ('-c', 'user.name=t', '-c', 'user.email=t@t')
+
+    def commit(message: str) -> str:
+        run_git(tmp_path, *ident, 'commit', '-q', '--allow-empty', '-m', message)
+        return git_out(tmp_path, 'rev-parse', 'HEAD')
+
+    c0 = commit('c0')
+    a1 = commit('a1')
+    run_git(tmp_path, 'checkout', '-q', '-b', 'side', c0)
+    b1 = commit('b1')
+    run_git(tmp_path, 'checkout', '-q', 'main')
+    run_git(tmp_path, *ident, 'merge', '-q', '--no-ff', '-m', 'm', 'side')
+    m = git_out(tmp_path, 'rev-parse', 'HEAD')
+    runs = [c0, a1, b1, m]
+    calls: list[object] = []
+    real = forgecarry._door.run
+    monkeypatch.setattr(forgecarry._door, 'run', lambda *a, **k: calls.append(a) or real(*a, **k))
+    each = forgecarry.read_by_each(tmp_path, [m, a1, b1, c0], runs)
+    assert len(calls) == 1, 'one history read, not one git call per run and tip'
+    assert each[m][0] == m
+    assert set(each[m][1:]) == {a1, b1, c0}
+    assert each[a1] == [a1, c0]
+    assert each[c0] == [c0], 'PLANTED CONTROL: a root has no ancestor run'
+    assert forgecarry.read_by(tmp_path, m, runs[:3])[2] == c0, 'two back is behind every one-back ancestor'
+
+
+def test_an_equivalence_judged_once_is_kept_for_the_next_process_and_a_doubt_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 2026-12-08: every ``forge queue`` re-judged the same immutable (sha, sha) pairs -- 41 s of footprints.
+
+    Kept in the repository's git dir, keyed by the judging code: a new process answers without git; the judging code
+    changed, it judges again; a doubt (git could not read the pair) is never kept.
+    """
+    a = _repo(tmp_path)
+    docs = _commit(tmp_path, DOCS, 'docs')
+    code = _commit(tmp_path, {'src/a.py': 'x = 2\n'}, 'code')
+    assert forgecarry.equivalent(tmp_path, a, docs)
+    assert not forgecarry.equivalent(tmp_path, a, code)
+    forgecarry._EQUIVALENT.clear()  # a new process
+
+    def unjudged(*_args: object) -> None:
+        msg = 'a kept answer is not judged again'
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(forgecarry, '_judged', unjudged)
+    assert forgecarry.equivalent(tmp_path, a, docs)
+    assert not forgecarry.equivalent(tmp_path, a, code)
+
+    forgecarry._EQUIVALENT.clear()
+    monkeypatch.setattr(forgecarry, '_CODE', 'another judging code')
+    monkeypatch.setattr(forgecarry, '_judged', lambda *_args: None)  # a doubt
+    assert not forgecarry.equivalent(tmp_path, a, docs), 'another code judges again'
+    forgecarry._EQUIVALENT.clear()
+    monkeypatch.undo()
+    assert forgecarry.equivalent(tmp_path, a, docs), 'the doubt was not kept'

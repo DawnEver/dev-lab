@@ -107,7 +107,11 @@ def full_suite_refusal(what: str, env: Mapping[str, str], context: str) -> str |
 
 
 class ProducerExit(IntEnum):
-    """The five codes a producer may exit with; anything else is a crash."""
+    """The codes a producer may exit with; anything else is a crash.
+
+    ``REFUSED`` is a targeted verify's alone: the box refused admission and nothing will run (a producer reports the
+    same refusal UNREACHABLE, so its claim goes back to claimable).
+    """
 
     PASS = 0
     FAIL = 1
@@ -115,6 +119,7 @@ class ProducerExit(IntEnum):
     INCONCLUSIVE = 3
     UNREACHABLE = 4
     PART_REFUSED = 5
+    REFUSED = 6
 
 
 class Owner(StrEnum):

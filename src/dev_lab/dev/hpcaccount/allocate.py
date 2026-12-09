@@ -3,7 +3,9 @@
 The record, its reader and the share it sets are :mod:`lab_commons.hpc.allocation` -- a runtime fact every
 submitter reads (:func:`lab_commons.hpc.allocation.resolve`, through :func:`dev_lab.dev.forgerecords.read_allocation`).
 This is only its WRITER: the verb deciding shares -- and the ONLY cross-borrow between research and verify accounts,
-``--borrow research->verify|verify->research`` (user ruling 2026-10-30: none by default) -- and the store it lives
+``--borrow research->verify|verify->research`` (user ruling 2026-10-30: none by default) -- the research
+accounts each task's pinned requests run on, ``--assign <account>=<task>`` (user ruling 2026-12-03, #705) -- and
+the store it lives
 in (the forge's records home).
 """
 
@@ -15,7 +17,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 import lab_commons.launch as _door
-from lab_commons.hpc.allocation import BORROWS, RECORD, Allocation, parse, parse_shares, render
+from lab_commons.hpc.allocation import BORROWS, RECORD, Allocation, parse, parse_assigns, parse_shares, render
 from lab_commons.hpc.grants import Session
 from lab_commons.log import emit
 
@@ -65,7 +67,7 @@ def allocation_store() -> Store:
 
 
 def allocate(argv: list[str]) -> int:
-    """``allocate --until <iso> [name=cpus/mem_gb ...] [--borrow <direction>] | --show | --clear``."""
+    """``allocate --until <iso> [name=cpus/mem_gb ...] [--borrow D] [--assign <acct>=<task>] | --show | --clear``."""
     parser = argparse.ArgumentParser(
         prog='dev_lab.dev.hpcaccount allocate', description='the one expiring HPC allocation'
     )
@@ -80,6 +82,12 @@ def allocate(argv: list[str]) -> int:
         choices=sorted(BORROWS),
         default=[],
         help='allow this cross-borrow until --until (none by default, user ruling 2026-10-30); repeatable',
+    )
+    parser.add_argument(
+        '--assign',
+        action='append',
+        default=[],
+        help='research account=task: that seat runs the task pinned requests until --until (#705); repeatable',
     )
     args = parser.parse_args(argv)
     store = allocation_store()
@@ -98,18 +106,19 @@ def allocate(argv: list[str]) -> int:
         store.clear()
         emit('[allocate] cleared: every session share is derived from Slurm, and nothing is borrowed')
         return 0
-    if not args.shares and not args.borrow:
-        parser.error('name at least one share (name=cpus/mem_gb) or one --borrow direction')
+    if not args.shares and not args.borrow and not args.assign:
+        parser.error('name at least one share (name=cpus/mem_gb), --borrow direction or --assign account=task')
     try:
         expires = datetime.fromisoformat(args.until)
         shares: dict[str, Session] = parse_shares(args.shares)
+        accounts = parse_assigns(args.assign)
     except ValueError as bad:
         parser.error(str(bad))
     if expires.tzinfo is None:
         parser.error(f'--until {args.until!r} names no timezone; write it in UTC (...Z)')
     if expires <= datetime.now(UTC):
         parser.error(f'--until {args.until} is already past')
-    text = render(Allocation(expires, shares, frozenset(args.borrow)))
+    text = render(Allocation(expires, shares, frozenset(args.borrow), accounts))
     store.write(text)
     emit(text)
     return 0

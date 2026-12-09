@@ -35,3 +35,7 @@ def failed_shas(ci: Path, keep: timedelta, *, now: datetime) -> set[str]:
             if cells and conclude(cells) is Conclusion.FAIL and now - touched < keep:
                 out.add(run.name)
     return out
+
+
+# ORIGINAL: 2026-11-30, a failed run's tree kept the ruled 30 days (v1 #1 61252)
+__provenance__ = ('original',)

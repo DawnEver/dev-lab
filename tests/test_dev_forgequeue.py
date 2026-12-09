@@ -14,6 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _forge_fake import Loopback, Recorder, answer, client, credential_env, git_out, make_repo, run_git, serve
@@ -27,7 +28,7 @@ from dev_lab.dev.branchactivity import UNKNOWN
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgehosts import HostCard, card_owners, publish, read_cards
-from dev_lab.dev.forgerequest import UndeclaredRequest
+from dev_lab.dev.forgerequest import UndeclaredRequest, request_context, request_line
 from dev_lab.dev.hostsissue import HOSTS_TITLE
 from dev_lab.dev.platformparts import Part
 
@@ -55,7 +56,7 @@ def _comment(comment_id: int, card: HostCard) -> dict[str, object]:
 
 
 def _card(host: str, platform: str, ticked: datetime, **extra: object) -> HostCard:
-    return HostCard(host, 'alice', platform, ticked.isoformat(), **extra)
+    return dataclasses.replace(HostCard(host, 'alice', platform, ticked.isoformat()), **extra)
 
 
 def test_the_first_card_opens_the_hosts_issue_and_the_next_edits_it_in_place(server) -> None:
@@ -489,7 +490,7 @@ def _hpc_repo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_request_is_declared_once_per_queue_read(server, tmp_path: Path, monkeypatch) -> None:
-    """A request issue's declaration is read ONCE per queue read, though the listing and the refusal both need it.
+    """A request's declaration is read ONCE per queue read, though the listing and the refusal both need it.
 
     Each declaration reads git (the sha's pyproject and selected blobs) and the learned table; read twice it cost
     ``forge queue`` ~21 s of a 91 s read (2026-11-18). PLANTED CONTROL: the refusal the one read raised still
@@ -498,13 +499,18 @@ def test_a_request_is_declared_once_per_queue_read(server, tmp_path: Path, monke
     monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'home' / 'config.toml'))
     repo, tips = _origin(tmp_path)
     _forge_of(tips, [])
-    body = f'producer = "tests"\nsha = "{tips["feat/a"]}"\npaths = ["tests/test_x.py"]\n'
-    issue = {**_issue(9, 'request'), 'body': body, 'created_at': NOW.isoformat(), 'labels': []}
-    monkeypatch.setattr(forgeschedule, 'labeled_issues', lambda _client, _label: (issue,))
+    status = {  # D525: the request is the PR head's ``request/tests`` status
+        'id': 2, 'context': request_context('tests'), 'status': 'pending', 'creator': {'login': 'bob'},
+        'description': request_line('bob', ('tests/test_x.py',)), 'created_at': NOW.isoformat(),
+    }  # fmt: skip
+    answer('GET', f'{API}/statuses/{tips["feat/a"]}', (200, [status]))
     asked: list[tuple[str, str, tuple[str, ...]]] = []
+    sized: list[int] = []
+    monkeypatch.setattr(forgequeue, 'Capacity', SimpleNamespace(read=lambda: sized.append(1)))
 
-    def declared(_root: Path, sha: str, producer: str, paths=()) -> object:
+    def declared(_root: Path, sha: str, producer: str, paths=(), *, capacity=lambda: None) -> object:
         asked.append((sha, producer, tuple(paths)))
+        capacity()
         refusal = 'planted: no such producer'
         raise UndeclaredRequest(refusal)
 
@@ -512,7 +518,8 @@ def test_a_request_is_declared_once_per_queue_read(server, tmp_path: Path, monke
     monkeypatch.setattr(forgequeue, 'declared_request', declared)
     seen = forgequeue.view(repo, client(FORGE, Loopback(server)), fetch=lambda _root: None)
     assert asked == [(tips['feat/a'], 'tests', ('tests/test_x.py',))]
-    blocked = next(row['blocked'] for row in seen['queue'] if row['candidate'].startswith('issue/9'))
+    assert sized == [1], 'the box size is read once per queue read, not per request (72 GPU probes, 2026-12-03)'
+    blocked = next(row['blocked'] for row in seen['queue'] if row['candidate'].startswith('request/tests@'))
     assert blocked == 'planted: no such producer'
 
 
@@ -567,11 +574,31 @@ def test_a_slow_local_judgment_is_not_judged_never_the_verb_deadline(server, tmp
 
     monkeypatch.setattr(forgequeue, 'behind', stalled)
     timed_out = forgequeue.view(repo, built, fetch=lambda _root: None)
-    assert [row['blocked'] for row in timed_out['queue']] == [
-        f'not judged (timed out after {forgequeue.JUDGE_BUDGET_S:g} s)'
-    ]
+    (said,) = [row['blocked'] for row in timed_out['queue']]
+    assert said.startswith('not judged: a local git read timed out (git merge-base, 60 s)'), said
+    assert 'door: python -m dev_lab.dev.netverb -- fetch --prune origin' in said, 'the door is named'
+    assert '--judge-s' in said, 'the longer-budget flag is named'
     spent = forgequeue.view(repo, built, fetch=lambda _root: None, judge_s=0.0)
-    assert [row['blocked'] for row in spent['queue']] == ['not judged (timed out after 0 s)']
+    (said,) = [row['blocked'] for row in spent['queue']]
+    assert said.startswith('not judged: the local git budget ran out after 0 s ('), said
+    assert 'door: python -m dev_lab.dev.netverb -- fetch --prune origin' in said
+    assert 'timed out after' not in said, 'never a bare timeout'
+
+
+def test_the_queue_says_each_phase_as_it_starts_and_ends(server, tmp_path: Path, monkeypatch) -> None:
+    """v1 2026-12-05: ``forge queue`` printed nothing for 482 s, so a shorter wait saw a finished-looking blank.
+
+    Each phase -- fetch, forge reads, local git, judge, compute -- is said as it starts and as it ends, with counts.
+    """
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'home' / 'config.toml'))
+    repo, tips = _origin(tmp_path)
+    _forge_of(tips, [_card('box-g', 'windows', NOW)])
+    said: list[str] = []
+    forgequeue.view(repo, client(FORGE, Loopback(server)), fetch=lambda _root: None, say=said.append)
+    starts = [line.split(' ', 2)[1] for line in said if line.startswith('[queue] ') and line.endswith('...')]
+    assert starts == ['fetch', 'hosts', 'listing', 'judge', 'compute'], said
+    assert any(line.startswith('[queue] judge done: 1 row') for line in said), said
+    assert any(line.startswith('[queue] listing done: 2 candidate(s), 1 waiting, 1 in flight') for line in said), said
 
 
 def test_a_branch_whose_idle_time_is_unknown_renders_unknown() -> None:
