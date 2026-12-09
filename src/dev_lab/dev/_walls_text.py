@@ -9,6 +9,7 @@ import re
 from typing import Final
 
 from dev_lab.dev.disclosure import DETAILS_PREFIX
+from dev_lab.dev.forgelandverdict import is_verdict_line
 
 __all__ = [
     'CAUSE_CHARS',
@@ -24,6 +25,7 @@ __all__ = [
     'masked',
     'names_its_door',
     'rule_of',
+    'unquoted',
 ]
 
 #: The rule of a denial from the harness's permission layer (a classifier, a declined prompt), which names none.
@@ -48,10 +50,12 @@ _DOOR: Final = re.compile(r'(?im)^[ \t]*([a-z][\w.-]*):[ \t]+(?:refused|denied|b
 _DENIAL: Final = re.compile(r'(?i)\b(?:hook error|denied|refused|blocked|not permitted|not allowed)\b')
 #: A refusal line as the deny engine and the refusal printers emit one: ``<RULE-ID>: ...`` at the start of a line,
 #: after the harness's ``<Event>:<Tool> hook error:`` prefix if any. An id anywhere else is tool OUTPUT (a grep hit,
-#: quoted source) and names no wall -- measured: a docstring in grep output was recorded as a wall. The bare
-#: FIRST-REVIEW marker introduces review prose, even when that prose describes a refusal. A wrapped hook refusal or
-#: the actual LANDING-NEEDS-FIRST-REVIEW-ANSWERED rule still counts.
-_RULE_LINE: Final = re.compile(r'(?m)^(?!FIRST-REVIEW:)(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
+#: quoted source) and names no wall -- measured: a docstring in grep output was recorded as a wall. A reviewer's
+#: verdict line, in the grammar :mod:`dev_lab.dev.forgelandverdict` declares, is review data, never a rule line.
+_RULE_LINE: Final = re.compile(r'(?m)^(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
+#: Text a writer QUOTES -- a fenced block (its fences included) or a ``>`` line -- is data: a review finding that
+#: quotes an earlier refusal refused nothing (consumer #1831).
+_QUOTED: Final = re.compile(r'(?ms)^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[^\n]*$|\Z)|^[ \t]*>[^\n]*$')
 #: The harness's first line of a failed shell call, before the program's own text.
 _EXIT_LINE: Final = re.compile(r'^Exit code -?\d+[^\n]*\n?')
 #: The git hook runner's own refusal line (:mod:`dev_lab.dev.githooks.runner`), at a line start.
@@ -133,7 +137,8 @@ def rule_of(text: str) -> str:
     MEASURED consumer #2346: cargolints' clean ``RUST-LINTS: every workspace holds ...`` above another gate's
     ``box: refused``) yields to the harness and door lines, and names the wall only when nothing else does.
     """
-    rules = list(_RULE_LINE.finditer(text))
+    text = unquoted(text)
+    rules = [found for found in _RULE_LINE.finditer(text) if not is_verdict_line(_line_at(text, found))]
     if denying := next((found for found in rules if _denies(text, found)), None):
         return denying.group(1)
     if _HARNESS.search(text):
@@ -145,10 +150,20 @@ def rule_of(text: str) -> str:
     return rules[0].group(1) if rules else f'{UNNAMED}-REFUSAL'
 
 
+def unquoted(text: str) -> str:
+    """*text* with every quoted region (:data:`_QUOTED`) removed, so no refusal pattern reads into it."""
+    return _QUOTED.sub('', text)
+
+
+def _line_at(text: str, found: re.Match[str]) -> str:
+    """The line of *text* that *found* starts on."""
+    end = text.find('\n', found.start())
+    return text[found.start() : end if end >= 0 else len(text)]
+
+
 def _denies(text: str, found: re.Match[str]) -> bool:
     """Whether the rule line *found* in *text* is itself a denial: a hook's error wrapper or a denial word."""
-    end = text.find('\n', found.start())
-    line = text[found.start() : end if end >= 0 else len(text)]
+    line = _line_at(text, found)
     return bool(_HOOK_ERROR.match(line) or _DENIAL.search(line))
 
 
@@ -161,11 +176,15 @@ def _leads_with_denying_rule(text: str) -> bool:
     recorded as a wall too.
     """
     first = _EXIT_LINE.sub('', text.lstrip(), count=1).lstrip().split('\n', 1)[0]
-    return bool(_RULE_LINE.match(first) and _DENIAL.search(first))
+    return bool(_RULE_LINE.match(first) and not is_verdict_line(first) and _DENIAL.search(first))
 
 
 def is_refusal(text: str) -> bool:
-    """Whether *text* carries a refusal LINE (a hook, harness or door line, or a leading denying rule line)."""
+    """Whether *text* carries a refusal LINE (a hook, harness or door line, or a leading denying rule line).
+
+    Quoted text (:func:`unquoted`) is data and is not read.
+    """
+    text = unquoted(text)
     if _leads_with_denying_rule(text):
         return True
     return bool(_DENIAL.search(text)) and any(
@@ -177,9 +196,11 @@ def is_family_refusal(text: str) -> bool:
     """Whether *text* carries a STRUCTURED family refusal: a leading denying rule line, or ``[githooks] ...: refused``.
 
     The only reading of a call whose outcome is UNKNOWN (:mod:`dev_lab.dev._walls_outcome`): no heuristic pattern.
-    A leading ``<ID>: ...`` line that denies nothing -- a review verdict ``FIRST-REVIEW: land`` (consumer #1831), a
-    ratchet at its record -- refused nothing.
+    A leading ``<ID>: ...`` line that denies nothing -- a ratchet at its record -- refused nothing. A verdict line
+    (:func:`dev_lab.dev.forgelandverdict.is_verdict_line`) is review data whatever its word, and so is quoted text
+    (:func:`unquoted`): a review finding quoting an earlier refusal (consumer #1831).
     """
+    text = unquoted(text)
     return _leads_with_denying_rule(text) or bool(_GITHOOKS.search(text))
 
 
