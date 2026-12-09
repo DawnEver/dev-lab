@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Final
 
 from dev_lab.dev._irrust_canonical import CANONICAL_RS
+from dev_lab.dev._irrust_constraints import CONSTRAINTS_RS
 
 __all__ = ['RUNTIME_RS']
 
@@ -292,6 +293,7 @@ pub mod ir_runtime {
     }
 """
     + CANONICAL_RS
+    + CONSTRAINTS_RS
     + '}'
     + chr(10)
 )

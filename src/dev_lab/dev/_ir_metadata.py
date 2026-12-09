@@ -19,7 +19,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     'CONSTRAINTS', 'NUMERIC', 'PROVENANCE', 'DefaultFrom', 'check_constraints', 'check_default', 'check_metadata',
-    'check_provenance', 'check_siblings', 'default_from', 'foreign', 'member', 'number', 'rest', 'signed', 'string',
+    'check_provenance', 'check_siblings', 'default_from', 'enforced', 'foreign', 'member', 'number', 'rest', 'signed',
+    'string',
 ]  # fmt: skip
 
 _DEFAULT_FROM_KEYS: Final = frozenset({'facet', 'scale', 'offset'})
@@ -126,11 +127,12 @@ def string(row: dict[str, Any], by_name: dict[str, Field], where: str) -> str:
 #: A row's provenance (``decided_by``, the rulings that froze it, D401; a record's ``status``): admitted and checked in
 #: shape, never generated -- it changes no type.
 PROVENANCE: Final = frozenset({'decided_by', 'status'})
-#: Constraint metadata a consumer's reader enforces: admitted and checked in shape, never generated.
-CONSTRAINTS: Final = frozenset({
+#: Constraint keys, in the order the generated readers apply them: checked in shape here and GENERATED as enforcement
+#: by every target (``finite`` is the float rule every float already obeys, IR-NON-FINITE).
+CONSTRAINTS: Final = (
     'length', 'minimum_items', 'unique_items', 'finite', 'strictly_increasing', 'exceeds',
     'exclusive_minimum', 'exclusive_maximum', 'status_of',
-})  # fmt: skip
+)  # fmt: skip
 _RULING: Final = re.compile(r'^D\d+$')
 
 
@@ -164,6 +166,20 @@ def check_constraints(row: dict[str, Any], kind: TypeRef, where: str) -> None:
             refuse('IR-FIELD-SPEC', where, f'`{key}` is a number bounding an int or float field, got {value!r}')
     if None not in bounds and cast('float', bounds[0]) >= cast('float', bounds[1]):
         refuse('IR-FIELD-SPEC', where, f'`exclusive_minimum` {bounds[0]!r} leaves no room below {bounds[1]!r}')
+
+
+def enforced(f: Field) -> tuple[tuple[str, object], ...]:
+    """The constraints a generator enforces: ``finite`` omitted (the float rule), a bound of the field's kind.
+
+    A float field's exclusive bound is a float, so both targets show it as Python ``repr`` writes it (``0.0``).
+    """
+    bound = ('exclusive_minimum', 'exclusive_maximum')
+    real = f.type.kind == 'float'
+    return tuple(
+        (key, float(cast('float', value)) if key in bound and real else value)
+        for key, value in f.constraints
+        if key != 'finite'
+    )
 
 
 def check_siblings(fields: dict[str, dict[str, Any]], by_name: dict[str, Field], where: str) -> None:
