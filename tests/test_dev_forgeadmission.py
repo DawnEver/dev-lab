@@ -275,3 +275,31 @@ def test_parts_gap_stands_on_pass_or_on_reds_inherited_from_the_merge_base(monke
     assert 'tests/rust has no status at the head' in missing
     assert 'the tests role, X' in missing
     assert 'forge request full' in missing
+
+
+def test_the_rolling_relock_changing_only_pinned_inputs_is_admitted_on_its_frozen_resolution() -> None:
+    gap = lambda: 'the forge tests/<part> verdict at head bbbbbbbbbbbb does not stand: MISSING'  # noqa: E731
+    got = admission(('uv.lock',), 'relocked', conflict=False, substantive=V1, parts=gap, relock=True)
+    assert got.verdict == ADMISSIBLE
+    pinned = admission(('uv.lock', 'rust-toolchain.toml'), '', conflict=False, substantive=V1, parts=gap, relock=True)
+    assert pinned.verdict == ADMISSIBLE
+
+
+def test_a_relock_that_also_rerenders_a_file_still_needs_the_forge_verdict() -> None:
+    gap = lambda: 'the forge tests/<part> verdict does not stand'  # noqa: E731
+    got = admission(('uv.lock', '.github/workflows/ci.yml'), '', conflict=False, substantive=(), parts=gap, relock=True)
+    assert got.verdict == NEEDS_EVIDENCE
+    plain = admission(('uv.lock',), '', conflict=False, substantive=(), parts=gap)
+    assert plain.verdict == NEEDS_EVIDENCE
+
+
+def test_only_the_producers_own_branch_and_title_count_as_the_rolling_relock() -> None:
+    from dataclasses import replace  # noqa: PLC0415
+
+    from dev_lab.dev._forge_records import PullRequest  # noqa: PLC0415
+    from dev_lab.dev.relock import BRANCH, TITLE  # noqa: PLC0415
+
+    base = PullRequest(1, '', 'open', '', '', '', '', 'integrate/main')
+    assert forgegates.rolling_relock(replace(base, head=BRANCH, title=TITLE))
+    assert not forgegates.rolling_relock(replace(base, head='pr/x/integration', title=TITLE))
+    assert not forgegates.rolling_relock(replace(base, head=BRANCH, title='feat: something else'))

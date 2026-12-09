@@ -60,7 +60,10 @@ from dev_lab.dev.forgereview_independent import guarded
 from dev_lab.dev.forgestatus import known_reds, status_list
 from dev_lab.dev.increment import Verdict, stands
 from dev_lab.dev.issueref import REF_VERBS
+from dev_lab.dev.lockcheck import FRESHENED
 from dev_lab.dev.logref import MARKER
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
+from dev_lab.dev.relock import TITLE as RELOCK_TITLE
 from dev_lab.dev.roles import TESTS, roles_at
 
 if TYPE_CHECKING:
@@ -88,6 +91,7 @@ __all__ = [
     'merge_walls',
     'ready_walls',
     'reviewed_at',
+    'rolling_relock',
     'static_walls',
     'substantive',
 ]
@@ -290,6 +294,7 @@ def admission(
     conflict_note: str = '',
     inherited: Callable[[], frozenset[str]] | None = None,
     parts: Callable[[], str] | None = None,
+    relock: bool = False,
 ) -> Admission:
     """The :class:`Admission` of a head changing *paths* with PR *body*; *reviewed*: approved at this head.
 
@@ -297,14 +302,24 @@ def admission(
     *parts* reads the forge's ``tests/<part>`` verdict of the head (:func:`parts_gap`): ``''`` when it stands, which
     IS the verdict and the cargo evidence (VERDICTS-FROM-THE-FORGE); the body's lines are then only corroboration,
     and a head they do not cover needs only the parts -- its gap names the missing part, its producer and its door.
+    *relock* (:func:`rolling_relock`): a head changing only the pinned inputs (:data:`~dev_lab.dev.lockcheck.FRESHENED`)
+    is evidenced by its producer's frozen resolution itself, so it needs no verdict: integration's full parts judge
+    the lock before the trunk moves (TRUNK-MOVES-BY-FAST-FORWARD), and a relock waiting on parts never lands (D79).
     """
     review = tuple(p for p in paths if any(PurePosixPath(p).full_match(glob) for glob in substantive))
     missing = _verdict_gap(body, inherited)
     if any(_rust(p) for p in paths) and not _CARGO_LINE.search(body):
         missing.append(_NO_CARGO)
+    if relock and paths and set(paths) <= set(FRESHENED):
+        missing = []
     if missing and parts is not None:
         missing = [gap] if (gap := parts()) else []
     return Admission(review, reviewed, tuple(missing), conflict, conflict_note, empty=not paths)
+
+
+def rolling_relock(pull: PullRequest) -> bool:
+    """Whether *pull* is the one rolling relock its producer opened (:mod:`dev_lab.dev.relock`'s branch and title)."""
+    return pull.head == RELOCK_BRANCH and pull.title == RELOCK_TITLE
 
 
 def _table(root: Path) -> dict[str, object]:
@@ -400,7 +415,9 @@ def _evidence(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     inherited = lambda: base_reds(client, pull)  # noqa: E731 -- read only for a red
     parts = lambda: parts_gap(root, client, pull, inherited=inherited)  # noqa: E731 -- the forge's verdict
     paths = changed_paths(client, pull.number)
-    found = admission(paths, pull.body, conflict=False, substantive=(), inherited=inherited, parts=parts)
+    found = admission(
+        paths, pull.body, conflict=False, substantive=(), inherited=inherited, parts=parts, relock=rolling_relock(pull)
+    )
     if found.evidence_present:
         return []  # the forge's tests/<part> at the head, or the body's lines as corroboration (D394)
     held = [f'{one.context}={one.state}' for one in statuses if one.context.startswith(EVIDENCE_PREFIX)]
