@@ -14,7 +14,15 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from dev_lab.dev import _forgefeed_inbox, _forgefeed_session, agenthooks, forgefeed, native_session, sessionwake
+from dev_lab.dev import (
+    _forgefeed_inbox,
+    _forgefeed_session,
+    agenthooks,
+    forgefeed,
+    native_session,
+    sessionwake,
+    shelllife,
+)
 from dev_lab.dev._deny_background_row import SLEEP_POLL
 from dev_lab.dev.forgeissue import IssueComment
 from dev_lab.dev.hook_adoption import HookAdoption, render
@@ -224,7 +232,7 @@ def test_the_wake_door_the_stop_hook_prints_passes_every_guard(tmp_path: Path) -
     """#1903: the printed door said bare ``python`` and ``timeout 25m``, both refused; each form must run as printed."""
     rules = tmp_path / 'deny-rules.json'
     rules.write_text(render(HookAdoption(app_name='suite', remedies={})), encoding='utf-8')
-    doors = (f'{sessionwake.await_line(_SID)} --follow', sessionwake.bounded_await_line(_SID))
+    doors = (sessionwake.bounded_await_line(_SID, follow=True), sessionwake.bounded_await_line(_SID))
     payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
     reason = sessionwake.stop_check(payload, table=dict)
     assert reason is not None
@@ -233,6 +241,7 @@ def test_the_wake_door_the_stop_hook_prints_passes_every_guard(tmp_path: Path) -
         assert agenthooks.decide(door, rules) is None, door
         assert not re.match(r'python(?:\.exe)?\s', door), f'a bare interpreter is refused: {door}'
         assert 'timeout 25m' not in door, door
+        assert shelllife.admission(door, 0.0) is None, f'BACKGROUND-SHELL-IS-BOUNDED admits it: {door}'
     polling = cast('tuple[str, ...]', SLEEP_POLL['refuses'])[0]
     assert agenthooks.decide(polling, rules), 'PLANTED CONTROL: the engine refuses'
 
@@ -284,3 +293,26 @@ def test_await_follow_flushes_each_line_so_a_piped_follower_hears_it(monkeypatch
     with pytest.raises(KeyboardInterrupt):
         sessionwake.follow('s8', sleep=sleep)
     assert 'forge#1 (pr) changed: a' in pipe.flushed, 'the line is flushed before the follower sleeps'
+
+
+def test_a_bounded_follow_ends_cleanly_at_its_bound_naming_the_line_that_continues_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """TASK-HEARS-ITS-FORGE-EVENTS vs BACKGROUND-SHELL-IS-BOUNDED: a follow must live within a bound and say so."""
+    clock = iter(float(n) for n in range(1000))
+    _forgefeed_inbox.deliver('s11', 'forge#4 (pr) changed: d')
+    sessionwake.follow('s11', poll_s=1, sleep=lambda _s: None, bound_s=3, clock=lambda: next(clock))
+    assert capsys.readouterr().out.splitlines() == ['forge#4 (pr) changed: d'], 'streams, then returns at its bound'
+    assert forgefeed.main(['await', '--session', _SID, '--follow', '--timeout', '0.01 s']) == 0
+    said = capsys.readouterr().out
+    assert 're-arm' in said
+    assert sessionwake.bounded_await_line(_SID, follow=True) in said, 'the expiry names the exact line to continue'
+
+
+def test_the_hold_says_re_arm_after_each_expiry_and_stays_quiet_while_a_bounded_wake_runs(tmp_path: Path) -> None:
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    reason = sessionwake.stop_check(payload, table=dict) or ''
+    assert 're-arm it after each expiry' in reason, reason
+    for door in (sessionwake.bounded_await_line(_SID, follow=True), sessionwake.bounded_await_line(_SID)):
+        cmd = door.replace('timeout 30m ', '', 1)
+        assert sessionwake.stop_check(payload, table=lambda c=cmd: {9: (1, c)}) is None, door

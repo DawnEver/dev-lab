@@ -183,7 +183,7 @@ def follow(
         return 2, f'refused: {config.path} declares no follow in [ops.upgrade]; upgrades stay consented'
     old = upgrade.commit(config, probe)
     state = config.home / AUDIT
-    with exclusive(state.parent):
+    with exclusive(state.parent, what='upgrade follow'):
         if not old:  # [ops] python itself is broken or foreign: as loud as a failed install
             why = 'refused: no installed dev-lab commit is recordable (direct_url.json), so no rollback is possible'
             _record(config, alert, {'from': '', 'to': '', 'result': 'refused', 'detail': door(config, why)})
