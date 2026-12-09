@@ -30,8 +30,8 @@ remedy every ``stoprun`` refusal names. It stops ONLY what is past its bound or 
 background task whose parent shell exits by design is LIVE while its age is inside its own bound, read from the
 census -- the ``timeout N`` its command line or an ancestor's starts with (``timeout 3000 bash land.sh``: spared
 until 3000 s, whatever row's budget matches) -- or
-from a box claim held anywhere in its tree, as long as the holder's own parent lives (an orphaned holder is
-stopped, D503). With ``--apply`` it also
+from a box claim held anywhere in its tree, as long as the holder's own parent lives or its claim is inside its
+deadline (an orphaned holder past it is stopped, D503). With ``--apply`` it also
 clears the checkout's git index locks a killed hook left behind (:mod:`dev_lab.dev.indexlock`).
 """
 
@@ -263,10 +263,16 @@ def _orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Signature
     return Finding(one, row, f'{gone}, {one.age_s / 3600:.1f} h old (budget {budget:g} s)')
 
 
-def _box_holder(table: Mapping[int, Process], one: Process, held: Collection[int]) -> Finding | None:
-    if one.pid not in held or (gone := _parent_gone(table, one)) is None:
+def _box_holder(table: Mapping[int, Process], one: Process, held: Mapping[int, float], now: float) -> Finding | None:
+    """An orphaned holder past its claim's own deadline (D503); inside it, live work (D496: its bound is the claim).
+
+    Measured 2026-12-09: cargobox builds started from an agent tool shell that then exited were stopped mid-build
+    while their claims ran.
+    """
+    deadline = held.get(one.pid)
+    if deadline is None or now <= deadline or (gone := _parent_gone(table, one)) is None:
         return None
-    return Finding(one, BOX_HOLDER, f'holds a box claim and {gone}')
+    return Finding(one, BOX_HOLDER, f'holds a box claim and {gone}, past its claim deadline by {_span(now - deadline)}')
 
 
 def _idle(one: Process, row: Signature, transcripts: Path, now: float) -> Finding | None:
@@ -301,14 +307,15 @@ def find(
     idle: Signature = IDLE_SESSION,
     transcripts: Path,
     now: float,
-    held: Collection[int] = (),
+    held: Mapping[int, float] | None = None,
     claimed: Collection[int] = (),
     owner: Callable[[int], int | None] = lambda _pid: None,
 ) -> list[Finding]:
     """Every leaked ROOT in *census*: no finding sits inside another's tree, and none inside *me*'s own tree.
 
-    *held* are the pids holding a box claim that may not outlive their launcher; *claimed* every pid holding any claim
-    (:func:`_claims`): no orphan row matches a tree that contains one. *owner* names the session pid a process's
+    *held* maps each pid holding a box claim that may not outlive its launcher to that claim's deadline; *claimed*
+    every pid holding any claim (:func:`_claims`): no orphan row matches a tree that contains one. *owner* names the
+    session pid a process's
     environment inherited (:func:`dev_lab.dev.sessionowner.owner`): a tree whose owning session lives is never an
     orphan or a stray box holder -- a hook row excepted, whose orphan answers no one.
     """
@@ -322,7 +329,7 @@ def find(
         if one.pid in spared or one.pid in mine:
             continue
         orphan = None if claimed and _subtree(table, one.pid) & set(claimed) else _orphan(table, one, rows)
-        hit = orphan or _box_holder(table, one, held) or _idle(one, idle, transcripts, now)
+        hit = orphan or _box_holder(table, one, held or {}, now) or _idle(one, idle, transcripts, now)
         if hit is not None and hit.row not in HOOK_ROWS and hit.row is not idle and _session_lives(table, one, owner):
             continue
         if hit is not None:
@@ -350,14 +357,14 @@ def reap(findings: Iterable[Finding], *, kill: Callable[[int], frozenset[int]] =
             for hit in findings]  # fmt: skip
 
 
-def _claims() -> tuple[set[int], set[int]]:
-    """Every pid holding a box claim, and those whose claim dies with its launcher (not kept, not external)."""
+def _claims() -> tuple[set[int], dict[int, float]]:
+    """Every pid holding a box claim, and each launcher-bound one (not kept, not external) to its deadline."""
     try:
         rows = holdings()
     except (OSError, sqlite3.Error, Refused) as unread:
         emit(f'reap: the box ledger could not be read, so no box holder was judged: {unread}', err=True)
-        return set(), set()
-    return {one.pid for one in rows}, {one.pid for one in rows if not one.kept and one.probe is None}
+        return set(), {}
+    return {one.pid for one in rows}, {one.pid: one.deadline for one in rows if not one.kept and one.probe is None}
 
 
 def _transcripts() -> Path:
