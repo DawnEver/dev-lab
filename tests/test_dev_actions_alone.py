@@ -11,7 +11,7 @@ import pytest
 from _protect_fakes import GITEA_TEXT, GITHUB_TEXT
 from _roles_fixtures import CI_REPO, EVERY_CI, carry
 
-from dev_lab.dev import forgereview_gate, integrate
+from dev_lab.dev import forgereview_gate, increment
 from dev_lab.dev._forgebackends import (
     ACTIONS,
     ADVISORY,
@@ -98,8 +98,8 @@ def test_promotion_on_github_waives_a_heavy_part_no_actions_job_produces(
 ) -> None:
     """A heavy test is KEPT and off GitHub's gate; Gitea's promotion still waits on it (PLANTED CONTROL)."""
     monkeypatch.setattr(
-        integrate, 'pyproject_at', lambda _root, _sha: '[tool.lab_commons.tests]\nresources = ["femm"]\n'
+        increment, 'pyproject_at', lambda _root, _sha: '[tool.lab_commons.tests]\nresources = ["femm"]\n'
     )
     statuses = [CommitStatus('tests/base', 'success', 'scope=full ran=3 hands=femm:2', '')]
     client = SimpleNamespace(backend=backend)
-    assert integrate._off_gate(None, client, 'a' * 40, statuses) == waived
+    assert increment._off_gate(None, client, 'a' * 40, statuses) == waived
