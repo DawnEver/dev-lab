@@ -34,7 +34,7 @@ from __future__ import annotations
 import functools
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -73,6 +73,7 @@ from dev_lab.dev.forgerunstate import Cluster, Draining, Killed, Run, Stalled, S
 from dev_lab.dev.forgescope import ReachedFiles
 from dev_lab.dev.forgestuck import parse_duration, remote_path
 from dev_lab.dev.hpcaccount.prep import proven
+from dev_lab.dev.increment import affected
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.slurmkilled import KILLED_FIELDS, killed_jobs
@@ -91,8 +92,12 @@ def scoped_files(root: Path, run: Run) -> ReachedFiles | None:
     """What an INCREMENTAL *run* submits: the test files its diff reaches; ``None`` -- everything -- otherwise.
 
     A FULL run, a reach in doubt and a reach of nothing all run everything
-    (:func:`dev_lab.dev.forgecarry.reached_tests`).
+    (:func:`dev_lab.dev.forgecarry.reached_tests`). An integration run naming a base runs what ``git diff base sha``
+    reaches (:func:`dev_lab.dev.increment.affected`, D141).
     """
+    if run.base:
+        tests = affected(root, run.base, run.sha)
+        return ReachedFiles(tests) if tests else None
     if run.scope != INCREMENTAL:
         return None
     reached = reached_tests(root, load_policy(root).integration, run.sha)
@@ -184,7 +189,7 @@ class SlurmCluster:
         only the outcomes no moved distribution reaches.
         """
         runners = self._runners()
-        held = {}
+        held: dict[str, Mapping[str, tuple[dict[str, Any], str]]] = {}
         shas = run_shas(self.machine, runners, part)
         for ancestor in read_by(self.root, sha, shas):
             state, shell = load_state(ancestor, part, self.machine, runners)
@@ -362,11 +367,11 @@ class SlurmCluster:
         The supply also lists AND counts the needs this checkout's prep job proved on a compute node (:func:`proven`):
         a part's demand asks one of each need, and a proven tool is no seat -- every task may run it (``math.inf``).
         """
-        read: list[tuple[Snapshot, str]] = []
+        read: list[tuple[Snapshot, str, int | None]] = []
         probed: list[tuple[Grant, Snapshot]] = []
         for grant in self.machine.grants:
             snapshot = probe(self.connect(grant), grant.slurm_account)
-            read.append((snapshot, snapshot.quota.default_qos))
+            read.append((snapshot, snapshot.quota.default_qos, grant.concurrent_cores))
             probed.append((grant, snapshot))
         usage = self.quota()
         left = quotawatch.admitted_files(usage, policy := quotawatch.declared_lines())
@@ -376,22 +381,39 @@ class SlurmCluster:
         tools = proven(self.root)  # counted too: a part's demand asks one of each need, and a proven tool is no seat
         counted = {**supply.resources, **{tool: math.inf for tool in tools if not supply.resources[tool]}}
         supply = replace(supply, resources=type(supply.resources)(counted), listed=supply.present | tools)
-        snapshot, qos = read[0]
+        snapshot, qos, _ = read[0]
         shell = self.connect(self.machine.grants[0])
         facts: dict[str, object] = {
             'quota_cpus': snapshot.quota.cpus,
             'qos': qos,
             'partitions': {name: part.max_minutes for name, part in snapshot.partitions.items() if part.up},
             'storage': quotawatch.card(usage, policy),
-            'untagged': sum(s.usage[''].tasks for s, _ in read if '' in s.usage),  # hpc.slurm.stream_of
+            'untagged': sum(s.usage[''].tasks for s, _, _ in read if '' in s.usage),  # hpc.slurm.stream_of
         }
         day = hpcusage.parse(shell(hpcusage.COMMAND, None))  # the ONE sacct read: the budget's and the card's
-        return Standing(supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed))
+        return Standing(
+            supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed), cores_held(probed)
+        )
 
     @property
     def scope(self) -> str:
         """What this account's supply is named: ``slurm:<user>``."""
         return f'slurm:{self.machine.grants[0].user}'
+
+
+def cores_held(probed: Sequence[tuple[Grant, Snapshot]]) -> str:
+    """Each ceilinged grant's concurrent-core use, as a ``cpu`` refusal names it; ``''`` when no grant has a ceiling.
+
+    The use is every core the caller's pending and running tasks hold on the account (the standing's ``squeue``),
+    the figure admission judges against :attr:`~lab_commons.hpc.grants.Grant.concurrent_cores` (U-HPC-CONCURRENT).
+    """
+    said = [
+        f'{grant.user}/{grant.slurm_account} holds {sum(one.cpus for one in snapshot.usage.values()):g} '
+        f'of {grant.concurrent_cores}'
+        for grant, snapshot in probed
+        if grant.concurrent_cores is not None
+    ]
+    return f'concurrent_cores: {", ".join(said)} (pending + running)' if said else ''
 
 
 def entry_of(part: str) -> dict[str, str]:

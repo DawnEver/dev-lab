@@ -39,10 +39,10 @@ __all__ = ['import_names', 'lock_reach', 'resolve_lock']
 _GIT_TIMEOUT_S: Final = 120
 
 
-def _show(root: Path, spec: str) -> str:
-    """``git show <spec>`` in *root*: one side of the lock."""
+def _show(root: Path, *spec: str, verb: str = 'show') -> str:
+    """``git <verb> <spec>`` in *root*: one side of the lock (by default its text)."""
     return _door.run(
-        [_GIT, '-C', str(root), 'show', spec],
+        [_GIT, '-C', str(root), verb, *spec],
         capture_output=True,
         text=True,
         encoding='utf-8',
@@ -174,6 +174,13 @@ def lock_reach(
     return frozenset(found)
 
 
+#: ``(old lock blob, new lock blob, environment names) -> the imports the move reaches``: two blob ids name
+#: immutable texts, so a forge read judging many heads against one lock pair resolves it once (a consumer,
+#: 2026-12-03: 11.6 s of one queue read). Oldest dropped past :data:`_REACHES_HELD`.
+_REACHES: dict[tuple[str, str, bool], frozenset[str] | None] = {}
+_REACHES_HELD: Final = 256
+
+
 def resolve_lock(
     root: Path, a: str, b: str, changed: Iterable[str], names: Callable[[str], frozenset[str] | None] | None = None
 ) -> tuple[str, ...]:
@@ -182,9 +189,23 @@ def resolve_lock(
     if LOCK not in changed:
         return changed
     try:
-        reach = lock_reach(_show(root, f'{a}:{LOCK}'), _show(root, f'{b}:{LOCK}'), names)
+        sides = _show(root, f'{a}:{LOCK}', f'{b}:{LOCK}', verb='rev-parse').split()
     except subprocess.SubprocessError:  # added or deleted: no two sides to compare
         return changed
+    if len(sides) != 2:  # noqa: PLR2004 -- the two sides of the move
+        return changed
+    key = (sides[0], sides[1], names is None)
+    if names is not None or key not in _REACHES:  # a given *names* is the caller's own table: never held
+        try:
+            reach = lock_reach(_show(root, sides[0]), _show(root, sides[1]), names)
+        except subprocess.SubprocessError:
+            return changed
+        if names is None:
+            _REACHES[key] = reach
+            while len(_REACHES) > _REACHES_HELD:
+                _REACHES.pop(next(iter(_REACHES)))
+    else:
+        reach = _REACHES[key]
     if reach is None:
         return changed
     return tuple(sorted({*changed, *(IMPORT + top for top in reach)} - {LOCK}))

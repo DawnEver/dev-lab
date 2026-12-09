@@ -18,7 +18,19 @@ from typing import Any
 
 import pytest
 
-from dev_lab.dev.branchprune import DELETABLE, DELETE, EPHEMERAL, MERGED, STALE, UNMERGED, prune, serve_prune, survey
+from dev_lab.dev.branchprune import (
+    DELETABLE,
+    DELETE,
+    EPHEMERAL,
+    MERGED,
+    NOT_JUDGED,
+    STALE,
+    UNJUDGED,
+    UNMERGED,
+    prune,
+    serve_prune,
+    survey,
+)
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.forgealarm import PRUNED, STALE_BRANCH, Alarm
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -199,6 +211,32 @@ def test_the_survey_names_merged_idle_and_unmerged_stale_and_nothing_else(tmp_pa
     assert stale.idle_h == pytest.approx(72.0, abs=1e-9)  # hours; whole-second commit dates
 
 
+def test_the_survey_reads_ancestry_once_per_holder_and_a_spent_budget_acts_on_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A consumer 2026-12-03: one ``merge-base --is-ancestor`` per branch per holder (104 of them, 62 s).
+
+    PLANTED CONTROL: the same rows as before, with no per-branch ancestry spawn; then, its budget spent, every row
+    is UNJUDGED -- listed, never deleted, never alarmed.
+    """
+    root, _ = _planted(tmp_path)
+    spawned: list[str] = []
+    real = subprocess.run
+
+    def counted(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 -- subprocess.run's own signature
+        spawned.append(' '.join(map(str, args[0])))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'run', counted)
+    asked = {'root': root, 'branchset': declared_branchset(root), 'policy': load_policy(root)}
+    rows = survey(**asked, open_heads=frozenset({'lane/with-pr'}), now=NOW, activity=ACTIVITY)
+    assert {(r.ref, r.action) for r in rows} == {('lane/merged', DELETABLE), ('lane/unmerged', STALE)}
+    assert not [one for one in spawned if '--is-ancestor' in one and 'refs/remotes/origin/' in one], spawned
+    spent = survey(**asked, open_heads=frozenset(), now=NOW, activity=ACTIVITY, judging=lambda: False)
+    assert {r.action for r in spent} == {UNJUDGED}
+    assert {r.rule for r in spent} == {NOT_JUDGED}
+
+
 def test_opting_in_turns_deletable_into_delete(tmp_path: Path) -> None:
     root, _ = _planted(tmp_path)
     branchset = BranchSet('main', frozenset({'integrate/main', 'feat/session'}), prune_merged=True)
@@ -360,3 +398,17 @@ def test_a_branch_an_open_pr_took_as_head_since_the_survey_is_kept(tmp_path: Pat
     assert 'lane/merged' in _on_origin(origin)
     assert any('kept lane/merged' in line and 'open PR' in line for line in said), said
     assert PRUNED not in {a.kind for a in alarms}
+
+
+def test_the_survey_prefetches_the_activity_of_every_branch_past_its_commit_bound(tmp_path: Path) -> None:
+    """The forge reads the survey needs are handed over at once (concurrent there), never asked one by one."""
+    root, _ = _planted(tmp_path)
+    prefetched: list[list[str]] = []
+    survey(
+        root, declared_branchset(root), load_policy(root), open_heads=frozenset({'lane/with-pr'}), now=NOW,
+        activity=ACTIVITY, prefetch=lambda names: prefetched.append(sorted(names)),
+    )  # fmt: skip
+    (asked,) = prefetched
+    assert 'lane/merged' in asked
+    assert 'lane/unmerged' in asked
+    assert 'integrate/main' not in asked

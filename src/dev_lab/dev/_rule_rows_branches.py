@@ -9,23 +9,28 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'ONE-BRANCH-PER-SESSION',
         (
-            'The integration branch is the only long-lived branch a session works into: a pushed head is '
-            '`pr/<task-slug>/<feature>`, one feature per PR, and every other branch is merged and then deleted, '
-            'never left behind; a repo`s long-lived branches are DECLARED (the trunk plus the integration branch) '
-            'so anything else on origin or on this box is debt, and unpushed work is reported, never deleted '
-            'silently.'
+            # Why: user ruling D558 (2026-12-05) replaces one PR per feature and train/<module>.
+            'Each task keeps ONE integration branch, `pr/<task>/integration`, and every session on the task works '
+            'into it: seats commit there directly and push it normally (non-force, every local hook), with no '
+            'per-feature head, no lane write-back and no `train/<module>` (D558); it keeps iterating whether or not '
+            'its last land has reached integrate/main, and a missing verdict never blocks a commit or push to it '
+            '(D554). A repo`s long-lived branches are DECLARED (the trunk plus the integration branch) beside the '
+            'open tasks` `pr/<task>/integration` branches, so anything else on origin or on this box is debt, '
+            'merged and then deleted, and unpushed work is reported, never deleted silently.'
         ),
         ('tests/test_dev_branchset.py',),
     ),
     (
         'MERGE-OR-DELETE',
         (
-            'A merged branch is DELETED and an unmerged one is MERGED, no third state: an `archive/*` tag or '
-            'untracked rename hides work and is debt -- `branchset` lists it, deletes it when a declared branch '
-            'holds its tip, else names it to merge. A worktree is a lease for one task: `branchset --apply` (also run '
-            'at session start) reclaims a landed clean tree, and gives every other local branch or tree one of two '
-            'fates (ruling 2026-11-15) -- kept for a NAMED live owner, else cleaned when merged with nothing unlanded, '
-            'else listed with its doors, never parked (D31) '
+            'A merged branch is DELETED and an unmerged one is MERGED -- into its task`s `pr/<task>/integration`, '
+            'else into integration -- no third state: an `archive/*` tag or untracked rename hides work and is debt '
+            '-- `branchset` lists it, deletes it when a declared branch or a task`s integration branch holds its '
+            'tip, else names it to merge. A task`s integration branch outlives each land and continues from the '
+            'landed tip until its task closes (D558). A worktree is a lease for one task: `branchset --apply` '
+            '(also run at session start) reclaims a landed clean tree, and gives every other local branch or tree '
+            'one of two fates (ruling 2026-11-15) -- kept for a NAMED live owner, else cleaned when merged with '
+            'nothing unlanded, else listed with its doors, never parked (D31) '
             '(`dev_lab.dev.reclaim`, `dev_lab.dev.branchfate`).'
         ),
         ('tests/test_dev_branchset_apply.py', 'tests/test_dev_reclaim.py', 'tests/test_dev_branchfate.py'),
@@ -82,10 +87,14 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'DOWNSTREAM-SYNCS-INTEGRATION',
         (
-            'A child branch (a lane, a feat branch, a pull-request head) merges ONLY the integration branch, so '
-            'another child`s work reaches it once, through integration, unless the owner opts in to watch named '
-            'refs recorded in the checkout`s own git config (`branch.<child>.labSyncFrom`), never in a file, and '
-            '`forge sync` merges integration first, then the watched refs, refusing any other ref by name.'
+            # The first sentence is what AGENTS.md renders (2026-12-07: shortened to pay for a new rule's line).
+            'A task`s integration branch `pr/<task>/integration` (and any local fan-out branch below it) merges '
+            'ONLY the integration branch, unless its owner opts in to watch named refs. So another task`s work '
+            'reaches it once, through integration; a watched ref (another task`s integration branch it depends on) '
+            'is recorded in the checkout`s own git config (`branch.<child>.labSyncFrom`), never in a file, and '
+            '`forge sync` merges '
+            'integration first, then the watched refs, refusing any other ref by name; a seat syncs with its task '
+            'by pulling `pr/<task>/integration`, which needs no PR to have landed (D558).'
         ),
         ('tests/test_dev_branchflow.py',),
     ),
@@ -104,9 +113,12 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PRS-TARGET-INTEGRATION',
         (
-            'Every pull request targets the integration branch, one opened against the trunk is retargeted with a '
-            'comment saying why, and each child branch carries ONE integration comment (or, without a PR, one '
-            '`integration` commit status) updated in place by `forge integration`, never a new one per tick.'
+            'Every pull request targets the integration branch, and a task lands as ONE PR whose head is its '
+            '`pr/<task>/integration` (D558), never one PR per feature: the integrator lands it and closes each PR '
+            'folded into it with a comment naming the cause (folded into #<N>); one opened against the trunk is '
+            'retargeted with a comment saying why. Each task branch carries ONE integration comment (or, without a '
+            'PR, one `integration` commit status) updated in place by `forge integration`, never a new one per '
+            'tick; a missing or failing verdict gates only the land onto integrate/main (D554).'
         ),
         ('tests/test_dev_branchflow.py',),
     ),
@@ -115,7 +127,8 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         (
             'Every declared session branch (the integration branch included) has one writer at a time, and that '
             'is git`s own, never a host, directory or lease of ours: locally a branch is checked out in at most '
-            'one worktree, so the sessions of one host and repo never share one; remotely a plain push is '
+            'one worktree, so the seats of one host on a task share its `pr/<task>/integration` worktree '
+            '(SHARED-CHECKOUT, D558) or commit on a local fan-out branch merged into it; remotely a plain push is '
             'compare-and-swap, so a writer on a stale tip is refused as a non-fast-forward and must merge first, '
             'and SESSION-HISTORY-ONLY-GROWS refuses the force that would bypass it.'
         ),
@@ -135,11 +148,13 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PR-HEAD-IS-CURRENT',
         (
-            '`forge pr ready` refuses a `pr/*` head whose tip lacks a first-parent landing of `origin/<integration>` '
-            '(fetched afresh) older than `locklag.LAG_WINDOW` (a failed fetch refuses with its '
-            'reason), or whose `uv.lock` is not the blob `origin/<integration>` holds unless the branch declares '
-            'its own dependency change (`prcurrent.lock_differs`): lock lag is the integration branch`s, fixed there '
-            'by ONE relock PR, never per PR. A `pr/*` push is WARNED at pre-push on the same judgment '
+            'A `pr/*` head is STALE when its tip lacks a first-parent landing of `origin/<integration>` '
+            '(fetched afresh) older than `locklag.LAG_WINDOW`, or its `uv.lock` is not the blob '
+            '`origin/<integration>` holds unless the branch declares its own dependency change '
+            '(`prcurrent.lock_differs`): lock lag is the integration branch`s, fixed there by ONE relock PR, never '
+            'per PR. Staleness alone never refuses (D452, dev-lab #1372): `forge pr ready` refuses only a head '
+            'origin cannot serve, and the landing catches a stale head up itself (`prcatchup`, relocking after a '
+            'declared dependency change). A `pr/*` push is WARNED at pre-push on the judgment '
             'and on a stale pushing kit (`prcurrent.kit_stale`): the forge status `pr-current` is an alarm, never a '
             'merge gate (dev-lab #661). Each names `forge sync`, which merges integration and relocks only on the '
             'relock branch, never on a child.'
@@ -197,6 +212,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ('tests/test_dev_closedpush.py',),
     ),
     (
+        'PUSH-WAITS-FOR-ITS-LAND',
+        (
+            'PROPOSED: a push updating `pr/<task>/integration` is refused at pre-push while that branch`s open PR '
+            'holds a LAND for the head origin holds (the latest verdict line naming that sha says LAND) and is not '
+            'merged: the push would move the head and restart the landing (a LAND matches by sha). A FIX never '
+            'blocks -- a push resolves it -- nor does a LAND for an older head. The forge read is bounded and fails '
+            'open with a warning.'
+        ),
+        ('tests/test_dev_landwait.py',),
+    ),
+    (
         'LANDED-BRANCH-CONTINUES',
         (
             'A merged PR is an immutable record of what was reviewed and tested at its head, never reused: a push '
@@ -245,8 +271,8 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         (
             'A push that creates or updates `refs/heads/<X>` on origin is refused at pre-push unless the branch '
             'set its pushed tip declares admits `<X>` (the trunk, a `sessions` branch, or a branch in an '
-            '`ephemeral` namespace, default `pr/*`, whose `*` crosses `/`): a session publishes each feature as its '
-            'task`s `pr/<task>/<feature>` head (PUSHED-HEAD-CARRIES-ITS-TASK), and its fan-out `lane/` `feat/` '
+            '`ephemeral` namespace, default `pr/*`, whose `*` crosses `/`): a session publishes its work on its '
+            'task`s one `pr/<task>/integration` (PUSHED-HEAD-CARRIES-ITS-TASK, D558), and its fan-out `lane/` `feat/` '
             '`fix/` branches stay local. '
             'Deletions and tags are not judged, so an '
             'existing undeclared origin branch takes no new push and is deleted by a human.'
@@ -259,7 +285,8 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'Branch names follow the task (user ruling D25, 2026-11-17): an agent session creates or updates a '
             'head in the task namespace (`[tool.dev_lab.branchset] task_heads`, default `pr/<task>/<feature>`) '
             'only as `<task>/<feature>` of a task open in the machine`s one task ledger (`dev_lab.dev.taskledger`; '
-            'user ruling 2026-11-23: the branch IS the task, no binding store), one feature per PR. A flat '
+            'user ruling 2026-11-23: the branch IS the task, no binding store); a task`s one branch is '
+            '`pr/<task>/integration` (D558). A flat '
             '`pr/<feature>`, the bare `pr/<task>` (which git cannot hold beside its heads) and a head naming a task '
             'the ledger does not hold open are refused at pre-push in the `session-branch` row, naming the door. '
             'A human push and the forge are not judged.'

@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 def known_door(hook: Hook, paths: Sequence[str]) -> str:
-    """The door of a family tool row that declares none (ruff check, ruff format), else ``''`` (#1240)."""
+    """The door of a family tool row that declares none (ruff check, ruff format, commitmsg), else ``''`` (#1240)."""
     tool = hook.run[2:] if hook.run[:2] == ('python', '-m') else hook.run
     python, named = Path(sys.executable).as_posix(), ' '.join(paths) or '<paths>'
     if tool[:2] == ('ruff', 'check'):
@@ -23,6 +23,10 @@ def known_door(hook: Hook, paths: Sequence[str]) -> str:
         )
     if tool[:2] == ('ruff', 'format'):
         return f'{python} -m ruff format {named}, then git add {named} and commit again'
+    if tool[:1] == ('dev_lab.dev.commitmsg',):  # any failure of it, a crash included, still names the form
+        from dev_lab.dev.commitmsg import EXPECTED  # noqa: PLC0415 -- read only when that row failed
+
+        return f'reword the message: {EXPECTED} (git commit --amend for the last commit, else commit again)'
     return ''
 
 

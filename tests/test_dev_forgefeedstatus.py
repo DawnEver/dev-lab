@@ -13,6 +13,7 @@ import io
 import json
 import os
 import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -22,7 +23,7 @@ import pytest
 from _forge_fake import run_git
 from _forge_state import FORGE, StateForge
 
-from dev_lab.dev import _forgefeed_inbox, forgecli, forgefeed, forgefeedstatus, sessionfeed, sessionprs
+from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgeissuepr, sessionfeed, sessionprs
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.forgefeedstatus import NoStableInterpreter, stable_python, status, unheard_notice
 from dev_lab.dev.forgework import Client
@@ -81,6 +82,15 @@ def test_no_declared_tool_env_refuses_naming_the_door_and_starts_nothing(
     _main, lane = _empty_root_with_lane(tmp_path)
     with pytest.raises(NoStableInterpreter, match=r'\[repos\] dev-lab'):
         stable_python({})  # PLANTED CONTROL: nothing declared
+    with pytest.raises(
+        NoStableInterpreter, match=r'cd <that checkout> && <a python with dev_lab> -m dev_lab\.dev\.dep'
+    ):
+        stable_python({})
+    (tmp_path / 'bare').mkdir()
+    missing = _tool_checkout(tmp_path / 'bare', venv=False)
+    with pytest.raises(NoStableInterpreter) as bare:
+        stable_python({'dev-lab': str(missing)})
+    assert f'cd {missing} && <a python with dev_lab> -m dev_lab.dev.dep --bootstrap {missing}' in str(bare.value)
     tool = _tool_checkout(tmp_path, venv=False)
     started: list[object] = []
     monkeypatch.setattr(forgefeed, 'detach_argv', lambda *a, **_k: started.append(a))
@@ -134,11 +144,11 @@ def test_a_task_label_written_while_no_hearer_runs_names_the_start_door(
         assert unheard_notice(['task:v1']) is None, 'PLANTED CONTROL: a running hearer hears it'
     forge = StateForge()
     number = forge.add_issue('x')
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
-    assert forgecli.issue_and_pr(['issue', 'label', str(number), '--add', 'task:v1'], cwd=tmp_path, env={}) == 0
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    assert forgeissuepr.issue_and_pr(['issue', 'label', str(number), '--add', 'task:v1'], cwd=tmp_path, env={}) == 0
     assert 'forgefeed start' in capsys.readouterr().err
     argv = ['issue', 'create', '--title', 't', '--kind', 'need', '--label', 'task:v1']
-    assert forgecli.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
     assert 'forgefeed start' in capsys.readouterr().err
 
 
@@ -201,9 +211,9 @@ def test_a_hanging_read_ends_inside_its_budget_naming_the_cause(
         transport = given['transport']
         return Client(FORGE, 'T', transport=transport, sleep=lambda _s: None)
 
-    monkeypatch.setattr(forgecli, 'client_for', built)
+    monkeypatch.setattr(forgeissuepr, 'client_for', built)
     began = time.monotonic()
-    code = forgecli.issue_and_pr(['issue', 'view', '1'], cwd=tmp_path, env={}, transport=to_silent, budget_s=1.0)
+    code = forgeissuepr.issue_and_pr(['issue', 'view', '1'], cwd=tmp_path, env={}, transport=to_silent, budget_s=1.0)
     spent = time.monotonic() - began
     err = capsys.readouterr().err
     assert code == 1
@@ -216,8 +226,8 @@ def test_a_read_that_answers_is_untouched_by_the_budget(tmp_path: Path, monkeypa
     """PLANTED CONTROL beside the hang: an answering forge reads normally under the same budget."""
     forge = StateForge()
     number = forge.add_issue('x')
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
-    assert forgecli.issue_and_pr(['issue', 'view', str(number)], cwd=tmp_path, env={}, budget_s=1.0) == 0
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    assert forgeissuepr.issue_and_pr(['issue', 'view', str(number)], cwd=tmp_path, env={}, budget_s=1.0) == 0
     assert f'#{number}' in capsys.readouterr().out
 
 
@@ -397,3 +407,29 @@ def test_start_and_the_session_start_hook_replace_a_stalled_hearer_saying_so(
     said = capsys.readouterr().out
     assert 'STALLED' in said, 'the session sees the stalled hearer'
     assert 'replac' in said
+
+
+def test_a_kit_that_cannot_import_the_hearer_says_so_with_its_door(tmp_path: Path) -> None:
+    from dev_lab.dev.forgefeedstatus import kit_fault  # noqa: PLC0415
+
+    python = Path(sys.executable)
+    assert kit_fault(tmp_path, python, 'json') == '', 'PLANTED CONTROL: an importable module is silent'
+    said = kit_fault(tmp_path, python, 'lab_commons.no_such_module')
+    assert 'KIT-IMPORTS-OR-SAYS-SO' in said
+    assert "No module named 'lab_commons.no_such_module'" in said
+    assert f'git -C {tmp_path.as_posix()} pull --ff-only' in said
+    assert 'dep --sync' in said
+
+
+def test_ensure_refuses_and_records_a_hearer_its_kit_cannot_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[object] = []
+    monkeypatch.setattr(forgefeed, 'current_hearer', lambda: False)
+    monkeypatch.setattr(forgefeed, 'stable_python', lambda: (tmp_path, tmp_path / 'python'))
+    monkeypatch.setattr(forgefeed, 'kit_fault', lambda *_a: 'KIT-IMPORTS-OR-SAYS-SO: boom. Door: refresh the kit')
+    monkeypatch.setattr(forgefeed, 'detach_argv', lambda *a, **_k: started.append(a))
+    with pytest.raises(NoStableInterpreter, match='KIT-IMPORTS-OR-SAYS-SO'):
+        forgefeed.ensure()
+    assert started == []
+    assert 'KIT-IMPORTS-OR-SAYS-SO' in forgefeed.crash_path().read_text(encoding='utf-8')

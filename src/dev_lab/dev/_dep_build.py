@@ -10,11 +10,14 @@ box's record back: the measure is learned for the next claim, and a refusal or a
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from lab_commons.log import emit
 
 from dev_lab.dev import buildidentity, cargostep, heavybox, nativelock
 from dev_lab.dev.platformparts import origin_url
@@ -41,6 +44,8 @@ class NativeBuild:
     #: What the native build runs under: cargo ``--locked`` (:data:`nativelock.LOCKED_ENV`) at the cores the box claim
     #: declared (:func:`heavybox.build_env`); ``{}`` when nothing native builds.
     env: dict[str, str] = field(default_factory=dict[str, str])
+    #: The profile the build runs and is learned under (:func:`heavybox.fit_build`); ``''`` the default.
+    profile: str = ''
 
     @classmethod
     def of(cls, argv: list[str], cwd: Path | None, *, builds: bool = True) -> NativeBuild:
@@ -56,18 +61,24 @@ class NativeBuild:
         repo = _origin(cwd)
         source = ':'.join(buildidentity.identity((cwd / one).parent) for one in workspaces)
         cost = heavybox.build_cost(native=True, repo=repo, source=source)
-        if not cost or sys.platform in heavybox.UNENFORCED_PLATFORMS:
-            return cls(list(argv), repo, None, source, dict(nativelock.LOCKED_ENV))
+        unboxed = not cost or sys.platform in heavybox.UNENFORCED_PLATFORMS
+        reach = math.inf if unboxed else heavybox.build_reach_gb()  # no box: nothing to fit, a host profile still runs
+        cost, profile, profile_env, note = heavybox.fit_build(cost, repo=repo, source=source, reach_gb=reach)
+        if note:
+            emit(note, err=True)
+        if unboxed:
+            return cls(list(argv), repo, None, source, {**nativelock.LOCKED_ENV, **profile_env}, profile)
         record = Path(tempfile.gettempdir()) / f'dep-build-{os.getpid()}.json'
         record.unlink(missing_ok=True)
         boxed = heavybox.build_boxed(argv, cost, root=cwd, outcome=record)
-        return cls(boxed, repo, record, source, {**nativelock.LOCKED_ENV, **heavybox.build_env(cost)})
+        env = {**nativelock.LOCKED_ENV, **heavybox.build_env(cost), **profile_env}
+        return cls(boxed, repo, record, source, env, profile)
 
     def refusal(self) -> str | None:
         """After the run: learn what the box measured; why the build did not complete, or ``None``."""
         if self.record is None:
             return None
         try:
-            return heavybox.learn_build(self.repo, self.record, self.source)
+            return heavybox.learn_build(self.repo, self.record, self.source, profile=self.profile)
         finally:
             self.record.unlink(missing_ok=True)

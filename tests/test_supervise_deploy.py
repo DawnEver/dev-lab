@@ -9,9 +9,11 @@ from typing import Any
 import pytest
 from lab_commons.outcomes import Status
 
+from dev_lab.dev import mainsync
 from dev_lab.supervise import deploy as deploy_module
 from dev_lab.supervise.alert import Transport
 from dev_lab.supervise.component import ActionContext, CheckContext, Registry
+from dev_lab.supervise.components import deploy as deploy_component
 from dev_lab.supervise.components.deploy import Deploy, _settle
 from dev_lab.supervise.deploy import CANDIDATE, PhaseResult, Plan, activate, fetch, preflight, probe, verify
 from dev_lab.supervise.deploy import deploy as run_deploy
@@ -180,6 +182,60 @@ def _ctx(manager: _Scripted, config: dict[str, Any] | None = None) -> ActionCont
         manager=manager,
         registry=Registry(),
     )
+
+
+@pytest.fixture(autouse=True)
+def _registered_trunk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every fake checkout registers ``trunk``: a deploy follows the registered branch, never a literal ``main``."""
+    monkeypatch.setattr(deploy_module, 'registered', lambda _root: 'trunk')
+    monkeypatch.setattr(deploy_component, 'registered', lambda _root: 'trunk')
+
+
+def _declaring(root: Path, branch: str) -> str:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / 'pyproject.toml').write_text(f'[tool.dev_lab.integrator]\nintegration = "{branch}"\n', encoding='utf-8')
+    return str(root)
+
+
+def test_a_fetch_follows_each_repository_registered_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D82: the supervisor deploys what the deployed repo registers, never origin/main."""
+    monkeypatch.setattr(deploy_module, 'registered', mainsync.registered)
+    manager = _Scripted({'rev-parse': Ran(code=0, out='abc123\n')})
+    plan = _plan(
+        repositories={'a': _declaring(tmp_path / 'a', 'integrate/main'), 'b': _declaring(tmp_path / 'b', 'dev')}
+    )
+    assert fetch(plan, _ctx(manager)).ok is True
+    reads = [one for one in manager.ran if 'rev-parse' in one]
+    assert reads[0].endswith('origin/integrate/main')
+    assert reads[1].endswith('origin/dev')
+    assert not any(one.endswith('origin/main') for one in manager.ran)
+
+
+def test_a_repository_registering_no_branch_is_not_fetched_as_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An undeclared branch is refused naming the declaration's door, never guessed."""
+    monkeypatch.setattr(deploy_module, 'registered', mainsync.registered)
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname = "x"\n', encoding='utf-8')
+    outcome = fetch(_plan(repositories={'main': str(tmp_path)}), _ctx(_Scripted()))
+    assert outcome.ok is False
+    assert 'integration' in outcome.detail
+
+
+def test_activation_fast_forwards_to_the_fetched_commit_not_main() -> None:
+    """The fast-forward targets the commit the fetch read from the registered branch."""
+    manager = _Scripted()
+    assert activate(_plan(), _ctx(manager), {'main': 'abc123'}).ok is True
+    assert any(one.endswith('merge --ff-only abc123') for one in manager.ran)
+    assert not any('origin/main' in one for one in manager.ran)
+
+
+def test_the_remote_release_is_read_from_the_registered_branch() -> None:
+    """The check reads origin/<registered>; with trunk registered, origin/main is never asked."""
+    manager = _Scripted({'origin/trunk': Ran(code=0, out='new12345\n'), 'HEAD': Ran(code=0, out='old12345\n')})
+    Deploy().check(_ctx_with(manager))
+    assert any('rev-parse origin/trunk' in one for one in manager.ran)
+    assert not any('origin/main' in one for one in manager.ran)
 
 
 def test_a_failed_fetch_is_not_a_release_to_deploy() -> None:
@@ -385,7 +441,7 @@ def test_a_target_that_has_never_deployed_can_still_see_a_release() -> None:
     pushed release waited. The warning is about ROLLBACK -- there is no floor if this fails -- and
     it is not a reason to refuse the only action that can create one.
     """
-    manager = _Scripted({'origin/main': Ran(code=0, out='new12345\n'), 'HEAD': Ran(code=0, out='old12345\n')})
+    manager = _Scripted({'origin/trunk': Ran(code=0, out='new12345\n'), 'HEAD': Ran(code=0, out='old12345\n')})
     kinds = [one.kind for one in Deploy().check(_ctx_with(manager)).anomalies]
     assert 'release_available' in kinds
     assert 'no_verified_release' in kinds, 'the rollback warning must survive the fix'
@@ -393,7 +449,7 @@ def test_a_target_that_has_never_deployed_can_still_see_a_release() -> None:
 
 def test_a_target_already_running_the_remote_offers_nothing_to_deploy() -> None:
     """With no snapshot the baseline is WHAT IS RUNNING, or every cycle would redeploy the same commit."""
-    manager = _Scripted({'origin/main': Ran(code=0, out='same1234\n'), 'HEAD': Ran(code=0, out='same1234\n')})
+    manager = _Scripted({'origin/trunk': Ran(code=0, out='same1234\n'), 'HEAD': Ran(code=0, out='same1234\n')})
     kinds = [one.kind for one in Deploy().check(_ctx_with(manager)).anomalies]
     assert 'release_available' not in kinds
     assert 'no_verified_release' in kinds
@@ -401,7 +457,9 @@ def test_a_target_already_running_the_remote_offers_nothing_to_deploy() -> None:
 
 def test_an_unreadable_checkout_is_not_a_release_to_deploy() -> None:
     """A baseline that cannot be read says nothing about the remote, so nothing may be concluded."""
-    manager = _Scripted({'origin/main': Ran(code=0, out='new12345\n'), 'HEAD': Ran(code=1, err='not a git repository')})
+    manager = _Scripted(
+        {'origin/trunk': Ran(code=0, out='new12345\n'), 'HEAD': Ran(code=1, err='not a git repository')}
+    )
     kinds = [one.kind for one in Deploy().check(_ctx_with(manager)).anomalies]
     assert 'release_available' not in kinds
 
@@ -532,7 +590,7 @@ def test_an_unreadable_remote_is_reported_rather_than_called_no_release() -> Non
 
 def test_a_readable_remote_says_nothing_about_being_readable() -> None:
     """The refusal is for a remote that could not be read, not for every check."""
-    manager = _Scripted({'origin/main': Ran(code=0, out='same1234\n'), 'HEAD': Ran(code=0, out='same1234\n')})
+    manager = _Scripted({'origin/trunk': Ran(code=0, out='same1234\n'), 'HEAD': Ran(code=0, out='same1234\n')})
     kinds = [one.kind for one in Deploy().check(_ctx_with(manager)).anomalies]
     assert 'remote_unreadable' not in kinds
 

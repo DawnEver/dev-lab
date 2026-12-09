@@ -12,12 +12,11 @@ import tomllib
 from typing import Final, NamedTuple
 from urllib.parse import parse_qs
 
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.lockcheck import TOOLCHAIN, UV_PIN
 
-__all__ = ['DEFAULT_LINE', 'Floated', 'canon', 'dist_of', 'floated', 'in_house', 'line_of']
+__all__ = ['Floated', 'canon', 'dist_of', 'floated', 'in_house', 'line_of']
 
-#: The line a floated sibling follows when its git source names no ``branch``.
-DEFAULT_LINE: Final = 'integrate/main'
 #: The verbs a resolution's change line opens with, and where the distribution sits after one.
 _VERBS: Final = frozenset({'Update', 'Add', 'Remove'})
 _NAME_INDEX: Final = 2
@@ -64,7 +63,8 @@ def line_of(query: str, locked: str = '') -> str | None:
     Judged by what the ref IS, URL-decoded: a ``tag`` holds (a tag is declared a fixed point), a ``rev`` holds as a
     full 40-hex commit sha, or as an abbreviation of the commit the lock resolved it to (*locked*, the locator's
     ``#<sha>``: ``rev = "595b43eb"`` pins that commit and is never a branch to fetch) -- any other ``rev`` names a
-    branch and follows it, as ``branch`` does. No ref follows :data:`DEFAULT_LINE`.
+    branch and follows it, as ``branch`` does. No ref follows the family's integration line
+    (:data:`~dev_lab.dev.lanepolicy.FAMILY_INTEGRATION`).
     """
     refs = parse_qs(query)
     if 'tag' in refs:
@@ -72,7 +72,7 @@ def line_of(query: str, locked: str = '') -> str | None:
     rev = refs.get('rev', [''])[0]
     if _FULL_SHA.fullmatch(rev.lower()) or (_HEX.fullmatch(rev.lower()) and locked.lower().startswith(rev.lower())):
         return None
-    return refs.get('branch', [rev or DEFAULT_LINE])[0]
+    return refs.get('branch', [rev or FAMILY_INTEGRATION])[0]
 
 
 def floated(lock: str) -> tuple[Floated, ...]:

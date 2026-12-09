@@ -161,6 +161,11 @@ _FILES_AT = ((40, '/.cargo/bin'), (900, '/.cache/uv'), (300, '/ci/envs'), (50, '
 _FILES = '\n'.join(f'{n} {_HOME}{p}' for n, p in (*_FILES_AT, (420, '/ci'), (60, '/.cargo'), (1430, '')))
 
 
+_KIB = '\n'.join(
+    f'{kib}\t{_HOME}{p}' for kib, p in ((2 * 1024**2, '/ci'), (1024**2 // 2, '/.cache'), (3 * 1024**2, ''))
+)
+
+
 def _census_account(seen: list[str], *, slow: bool = False) -> Runner:
     def shell(cmd: str, _stdin: str | None = None) -> str:
         seen.append(cmd)
@@ -168,6 +173,8 @@ def _census_account(seen: list[str], *, slow: bool = False) -> Runner:
             if slow:
                 raise subprocess.TimeoutExpired(cmd, 3600)
             return _FILES
+        if cmd == storage.CENSUS_BYTES:
+            return _KIB
         if cmd.startswith('crontab'):
             return '2'
         if cmd.startswith('quota'):
@@ -198,7 +205,8 @@ def test_a_census_counts_files_per_directory_in_one_walk_and_deletes_nothing() -
     # PLANTED: a census is read-only -- no retention run, no apply, no deletion verb reaches the account
     assert not any('dev_lab.dev.retention' in cmd or '--apply' in cmd or 'rm ' in cmd for cmd in seen)
     assert [cmd for cmd in seen if 'du --inodes' in cmd] == [storage.CENSUS]  # ONE walk of the home
-    rows = said[said.index('alice: census (files, path; most files first)') + 1 :]
+    start, end = said.index('alice: census (files, path; most files first)'), said.index(_BYTES_HEAD)
+    rows = said[start + 1 : end]
     assert rows[0].split() == ['1430', '~']
     assert rows[1].split() == ['950', '~/.cache']  # dotdirs are counted
     assert [row.split()[-1] for row in rows] == [
@@ -211,6 +219,17 @@ def test_a_census_counts_files_per_directory_in_one_walk_and_deletes_nothing() -
         '~/ci/trees',
         '~/.cargo/bin',
     ]
+
+
+_BYTES_HEAD = 'alice: census (bytes, path; most bytes first)'
+
+
+def test_a_census_names_what_holds_the_bytes_most_bytes_first() -> None:
+    code, said, seen = _census()
+    assert code == 0
+    assert storage.CENSUS_BYTES in seen
+    rows = said[said.index(_BYTES_HEAD) + 1 :]
+    assert rows == ['3.0 GB  ~', '2.0 GB  ~/ci', '0.5 GB  ~/.cache']
 
 
 def test_a_walk_that_outlasts_the_timeout_is_one_line_naming_the_door() -> None:
@@ -332,7 +351,7 @@ def test_a_quota_tool_that_exits_non_zero_over_quota_is_still_the_answer() -> No
     """
     over = 'quota() { echo "/home 43G 1000G 1000G 2019980* 2000000 2000000"; return 1; }; '
     said = _quota(over)
-    assert said.startswith('quota by quota (exit 1: over quota, or the tool failed):\n')
+    assert said.startswith('quota by quota exited 1:\n')
     assert '2019980*' in said
     assert 'none of' not in said
     clean = _quota(over + 'lfs() { echo "lfs says 12 of 100"; }; ')
@@ -365,3 +384,39 @@ def test_the_fleet_read_prints_the_usage_line_per_account() -> None:
     _code, said, _seen = _run()
     assert any(line.startswith('alice: usage') for line in said)
     assert any(line.startswith('bob: usage') for line in said)
+
+
+#: mmlsquota (KB) with bytes and files well under their limits.
+_MML_UNDER = (
+    'Block Limits | File Limits\nFilesystem Fileset type KB quota limit in_doubt grace | files quota limit in_doubt '
+    'grace\nfs01 HOME USR 45088768 1048576000 1101004800 0 none | 500000 2000000 2020000 0 none\n'
+)
+#: The same account with files past their quota.
+_MML_OVER = _MML_UNDER.replace('| 500000 ', '| 2020000 ')
+
+
+def test_a_quota_tool_that_failed_with_usage_below_limit_says_it_failed_and_its_door() -> None:
+    """Measured 2026-12-06: "exit 19: over quota, or the tool failed" -- ambiguous; the usage read decides."""
+    quota = 'quota by mmlsquota exited 19:\nmmlsquota: unable to reach the daemon'
+    said = storage.quota_lines('alice', quota, _MML_UNDER)
+    assert said[0] == 'alice: mmlsquota failed (exit 19): mmlsquota: unable to reach the daemon'
+    assert 'mmlsquota -u alice --block-size auto' in said[1]
+    assert 'df -h $HOME' in said[1]
+    assert not any('over quota' in line for line in said)
+
+
+def test_a_quota_tool_that_exited_non_zero_over_its_limit_says_over_quota_and_the_retention_door() -> None:
+    said = storage.quota_lines('alice', 'quota by /usr/lpp/mmfs/bin/mmlsquota exited 19:\n(table)', _MML_OVER)
+    assert said[0].startswith('alice: over quota: bytes ')
+    assert 'files 2020000/2000000' in said[0]
+    assert 'hpcaccount retention --account alice --apply' in said[1]
+    assert not any('failed' in line for line in said)
+
+
+def test_a_failed_tool_with_no_usage_read_and_no_output_still_names_its_failure() -> None:
+    said = storage.quota_lines('alice', 'quota by mmlsquota exited 19:\n', '')
+    assert said[0] == 'alice: mmlsquota failed (exit 19): (no output)'
+
+
+def test_planted_control_a_clean_quota_answer_passes_through() -> None:
+    assert storage.quota_lines('alice', 'quota by lfs:\nok', '') == ['quota by lfs:', 'ok']

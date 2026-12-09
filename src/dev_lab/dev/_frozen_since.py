@@ -6,27 +6,62 @@ base -- where the change began, the commits it carries, and the citations they h
 
 from __future__ import annotations
 
-from subprocess import CalledProcessError
+from subprocess import CalledProcessError, TimeoutExpired
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.launch import run
+from lab_commons.log import emit
 
 from dev_lab.dev import _frozen_rows
+from dev_lab.dev._frozen_receipts import Row, covered
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from dev_lab.dev.frozen import Freeze
 
-__all__ = ['change_base', 'git', 'git_or_none', 'row_problems', 'rows_parse']
+__all__ = [
+    'GIT_TIMEOUT_S',
+    'GitTimedOut',
+    'branch_log',
+    'change_base',
+    'git',
+    'git_or_none',
+    'row_problems',
+    'rows_parse',
+]
+
+#: The budget of one git read of the frozen judgment (v1 #3027: a cold `git log` on a busy box overran it).
+GIT_TIMEOUT_S: Final = 60
+
+
+class GitTimedOut(Exception):
+    """A git read overran :data:`GIT_TIMEOUT_S`: the judgment is UNKNOWN, never absent (so not a RuntimeError)."""
 
 
 def git(root: Path, *args: str) -> bytes:
-    done = run(['git', *args], cwd=root, capture_output=True, check=False, timeout=60)
+    try:
+        done = run(['git', *args], cwd=root, capture_output=True, check=False, timeout=GIT_TIMEOUT_S)
+    except TimeoutExpired as expired:
+        msg = f'`git {" ".join(args)}` timed out after {GIT_TIMEOUT_S} s in {root}'
+        raise GitTimedOut(msg) from expired
     if done.returncode != 0:
         msg = f'git {" ".join(args)} failed in {root}: {done.stderr.decode("utf-8", "replace").strip()}'
         raise RuntimeError(msg)
     return done.stdout
+
+
+def ledger_journal(ledger: Path, slug: str) -> str:
+    """*slug*'s JOURNAL.md in the ledger clone at *ledger*, plus its last-fetched upstream copy when one exists.
+
+    A clone that could not fast-forward still reads a ruling its upstream tip holds. The read targets ANOTHER
+    repository from inside a hook, so it runs through :func:`dev_lab.dev._task_io.git`: no inherited ``GIT_DIR``.
+    """
+    from dev_lab.dev._task_io import git as ledger_git  # noqa: PLC0415 -- only a citing commit reads the ledger
+
+    local = (ledger / slug / 'JOURNAL.md').read_text(encoding='utf-8')
+    code, upstream = ledger_git(ledger, 'show', f'@{{u}}:{slug}/JOURNAL.md')
+    return local if code != 0 else f'{local}\n{upstream}'
 
 
 def rows_parse(root: Path, freeze: Freeze) -> list[str]:
@@ -71,14 +106,21 @@ def change_base(root: Path) -> str:
     return _EMPTY_TREE
 
 
-def _branch_log(root: Path, base: str) -> bytes:
-    """The messages of the commits this change carries past *base*: both parents' side of a merge in progress."""
+def branch_log(root: Path, base: str, *, exclude: str | None = None, unpublished: bool = False) -> bytes:
+    """The messages of the commits this change carries past *base* (and past *exclude*, the pushed tip, if named).
+
+    Both parents' side of a merge in progress. *unpublished*: only commits no remote-tracking ref holds -- a commit
+    merged in from origin was judged under its own branch's task when it was pushed, and its bare ``User-Ruling:
+    D<n>`` names THAT task, so judging it against this branch's task refuses a valid ruling.
+    """
     if base == _EMPTY_TREE:
         return b''
     tips = ['HEAD']
     if (merging := git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')) is not None:
         tips.append(merging.decode().strip())
-    return git(root, 'log', '--format=%B%x00', *tips, f'^{base}')
+    hidden = [f'^{exclude}'] if exclude else []
+    published = ['--not', '--remotes'] if unpublished else []
+    return git(root, 'log', '--format=%B%x00', *tips, f'^{base}', *hidden, *published)
 
 
 def git_or_none(root: Path, *args: str) -> bytes | None:
@@ -94,8 +136,45 @@ def _at(root: Path, ref: str, path: str) -> str | None:
     return None if found is None else found.decode('utf-8')
 
 
+def _table_of(need: str) -> tuple[str, str]:
+    """The ``(path, table)`` a need names -- never its label's key line, which carries the OLD row's content."""
+    path, rest = need.split(' ', 1)
+    top = '(top level)'
+    return path, top if rest.startswith(top) else rest.split(' ', 1)[0]
+
+
+def _merge_made(root: Path, needs: list[str]) -> list[str]:
+    """*needs* a merge in progress MAKES: a row the index holds exactly as a parent carries it changes nothing frozen.
+
+    Each parent's rows were judged (under its own ``User-Ruling`` receipt) when that parent was committed, so a fold
+    of receipted PRs into a non-integration branch (v1 D558, 2026-12-05) that only brings a parent's rows in needs no
+    second receipt; a row the merge resolution itself changes -- differing from EVERY parent -- is still judged. The
+    table's rows themselves are compared: a need's label names a row by its OLD content, which differs per parent.
+    """
+    merging = git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')
+    if not needs or merging is None:
+        return needs
+    paths = {_table_of(need)[0] for need in needs}
+    staged = {path: _frozen_rows.tables(_at(root, '', path) or '') for path in paths}
+    for parent in ('HEAD', merging.decode().strip()):
+        held = {path: _frozen_rows.tables(_at(root, parent, path) or '') for path in paths}
+        needs = [need for need in needs if held[(key := _table_of(need))[0]].get(key[1]) != staged[key[0]].get(key[1])]
+    return needs
+
+
+def _receipted(root: Path) -> set[Row]:
+    """The rows the staged receipt file covers; none when the repo names none or the file covers nothing."""
+    from dev_lab.dev import frozen  # noqa: PLC0415 -- the freeze module imports this one
+
+    try:
+        repo = frozen.repo_name(root)
+    except ValueError:
+        return set()
+    return covered(repo, git_or_none(root, 'show', f':{frozen.RECEIPT_FILE}'), frozen.issuer_key())[0]
+
+
 def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
-    """The row changes in *root*'s index since :func:`change_base` that lack a user ruling.
+    """The row changes in *root*'s index since :func:`change_base` that lack a user ruling or a covering receipt.
 
     *message*: the commit's own message, whose citations (with those of ``base..HEAD``) are judged against the task
     journal; ``None`` (the always-on check, where a host may hold no ledger) requires a citation present only.
@@ -104,27 +183,39 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
         return []
     base = change_base(root)
     names = git(root, '-c', 'core.quotepath=off', 'diff', '--cached', '--name-only', '-z', base, '--', *freeze.rows)
-    needs = [
-        need
+    changed = [
+        (need, Row(path, key, digest))
         for path in sorted(p for p in names.decode('utf-8').split('\0') if p.endswith('.toml'))
-        for need in _frozen_rows.row_changes(path, _at(root, base, path), _at(root, '', path))
+        for need, key, digest in _frozen_rows.changes(path, _at(root, base, path), _at(root, '', path))
     ]
-    if not needs:
+    if changed:  # a row a per-row receipt covers needs no ruling (PROPOSED, dev_lab.dev._frozen_receipts)
+        held = _receipted(root)
+        changed = [(need, row) for need, row in changed if row not in held]
+    if not (needs := _merge_made(root, [need for need, _ in changed])):
         return []
-    log = _branch_log(root, base)
+    log = branch_log(root, base)
     cites = _frozen_rows.citations([message or '', *log.decode('utf-8').split('\0')])
     if not cites:
         return needs
     if message is None:
         return []
-    from dev_lab.dev import taskledger  # noqa: PLC0415 -- only a citing commit pays for the ledger
+    # Only the citations this push ADDS are judged: one already on the remote-tracking ref was judged when it was
+    # pushed, so a later rename or stale row there is a NOTICE, never a wall on every later commit (v1 D558).
+    # A commit a remote ref already holds (merged in from another branch) was judged under ITS branch's task.
+    pushed = git_or_none(root, 'rev-parse', '--verify', '-q', '@{u}')
+    exclude = pushed.decode().strip() if pushed is not None else None
+    new_log = branch_log(root, base, exclude=exclude, unpublished=True)
+    fresh = _frozen_rows.citations([message, *new_log.decode('utf-8').split('\0')])
+    old = [cite for cite in cites if cite not in fresh]
+    from dev_lab.dev import taskledger, taskpublish  # noqa: PLC0415 -- only a citing commit pays for the ledger
 
     task = taskledger.task_of(root)
+    stale = taskpublish.refresh(taskledger.ledger())  # a ruling landed on origin counts: fetch it first
 
     def journal(slug: str) -> str:
-        # The ledger checkout may lag its upstream: a ruling landed there counts too (its last-fetched tip).
-        local = (taskledger.ledger() / slug / 'JOURNAL.md').read_text(encoding='utf-8')
-        upstream = git_or_none(taskledger.ledger(), 'show', f'@{{u}}:{slug}/JOURNAL.md')
-        return local if upstream is None else f'{local}\n{upstream.decode("utf-8")}'
+        return ledger_journal(taskledger.ledger(), slug)
 
-    return _frozen_rows.citation_problems(cites, taskledger.slug_of(task) if task else None, journal)
+    branch_task = taskledger.slug_of(task) if task else None
+    for notice in _frozen_rows.citation_problems(old, branch_task, journal, stale=stale):
+        emit(f'notice (USER-FROZEN-FILES, already pushed, not judged again): {notice}', err=True)
+    return _frozen_rows.citation_problems(fresh, branch_task, journal, stale=stale)

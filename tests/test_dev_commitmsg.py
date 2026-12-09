@@ -53,6 +53,23 @@ def test_planted_an_off_format_message_is_REFUSED(message: str) -> None:
     assert 'type(scope)!: subject' in said
 
 
+def test_a_refused_prefix_lists_every_allowed_type_and_gives_an_example() -> None:
+    """The wall teaches: every allowed type from TYPES, and a worked example built from the subject."""
+    said = refusal('data(femm): add the stator table')
+    assert said is not None
+    assert all(kind in said for kind in TYPES)
+    assert "e.g. 'feat(femm): add the stator table'" in said
+    assert "e.g. 'feat(scope): add a thing'" in (refusal('add a thing') or '')
+
+
+@pytest.mark.parametrize('subject', ['merge: sync origin/main into the lane', 'merge(lane): sync origin/main'])
+def test_a_refused_merge_subject_gets_the_merge_commit_example(subject: str) -> None:
+    """#1737 item 2: a hand-titled merge commit is shown the family's merge form, ``chore(merge): ...``."""
+    said = refusal(subject)
+    assert said is not None
+    assert "e.g. 'chore(merge): sync origin/main" in said
+
+
 @pytest.mark.parametrize(
     'message',
     ['Merge branch x into y', 'Revert "feat: x"', 'fixup! feat: x', 'squash! x', 'amend! x'],
@@ -251,3 +268,25 @@ def test_an_entry_the_base_already_holds_is_named_removable(
     capsys.readouterr()
     assert commitmsg.main(['--rev-range', f'{seed}..HEAD', '--published', 'base']) == 0
     assert 'removable' in capsys.readouterr().out
+
+
+def test_a_message_file_not_in_utf8_is_judged_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An editor that saved the message in a legacy codepage crashed the reader, and the refusal named no form."""
+    monkeypatch.chdir(tmp_path)
+    message = tmp_path / 'MSG'
+    message.write_bytes(b'r\xe9sum\xe9 off format\n')
+    assert commitmsg.main(['--commit-msg-file', str(message)]) == 1
+    assert commitmsg.EXPECTED in capsys.readouterr().out
+
+
+def test_the_hook_runner_names_the_form_on_any_failure_of_the_row() -> None:
+    """A row crash (a borrowed or half-built interpreter) prints no refusal line; the runner's door still names it."""
+    from dev_lab.dev.githooks._rowdoor import door_lines  # noqa: PLC0415 -- the runner's door, not this module's
+    from dev_lab.dev.githooks.table import Hook  # noqa: PLC0415
+
+    hook = Hook(stage='commit-msg', id='conventional-commit', run=('python', '-m', 'dev_lab.dev.commitmsg'))
+    door = door_lines('commit-msg', hook)
+    assert 'type(scope)!: subject' in door
+    assert all(kind in door for kind in TYPES)

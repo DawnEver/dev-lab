@@ -15,7 +15,7 @@ import json
 import time
 from functools import partial
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from _ops_fixtures import NOW, code
@@ -28,7 +28,6 @@ from dev_lab.dev import planrunoffer, sshhold, sshholdplan
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import public_text
 from dev_lab.ops.consent.door import (
-    CODE_PREFLIGHT_FRESH_S,
     PREFLIGHT_FRESH_S,
     RECEIPT_FRESH_S,
     preflighted_steps,
@@ -43,7 +42,7 @@ DAY_S = 24 * 3600.0
 WAS_PLAN_S, WAS_RECEIPT_S = 3600.0, 300.0
 #: A recorded green just past the window in which it stands in for the door's own re-run (ruling 2026-11-23,
 #: tests/test_dev_sshhold_code_freshness.py): the door re-runs the preflight, which is what these tests are about.
-RERUN_AGE_S = CODE_PREFLIGHT_FRESH_S + 1.0
+RERUN_AGE_S = 301.0
 
 
 def test_both_lifetimes_are_the_24_h_backstop() -> None:
@@ -67,47 +66,15 @@ def _door(monkeypatch: pytest.MonkeyPatch, issuer: Issuer, host: FakeHost) -> li
         sshholdplan, 'reproved', partial(planrunoffer.reproved, remotes=lambda _dest: host, table={}, send=Wire(issuer))
     )
     monkeypatch.setattr(
-        sshholdplan, 'open_planned', lambda _hours, given, *_a, **_k: spent.append(given) or (True, ['granted'])
+        sshholdplan, 'open_planned', lambda _hours, given, *_a, **_k: spent.append(given.get()) or (True, ['granted'])
     )
-    monkeypatch.setattr(sshhold, 'given_code', lambda given: code(0) if given is None else given)  # the prompt's answer
+    monkeypatch.setattr(sshhold, 'await_code', lambda _path, **_who: code(0))  # written once the door said READY
     return spent
 
 
 def _open(plan: Path, *more: str) -> int:
     """``sshhold open --plan`` with the code asked at its PROMPT: asked only after the door's own preflight."""
     return sshhold.main(['open', '--hours', '1', '--plan', str(plan), '--digest', 'abc', *more])
-
-
-def test_a_code_given_in_advance_on_a_stale_green_re_runs_the_preflight_then_is_used(
-    issuer: Issuer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Issue #1064: a stale green is re-run by the door itself, then the given code is used.
-
-    PLANTED CONTROLS: a host that blocks NOW refuses the given code, ``no code used``; a green recorded inside the
-    code window sends the given code with no re-run.
-    """
-    monkeypatch.setenv(HOME_ENV, str(tmp_path / 'home'))
-    plan, steps = _files(tmp_path)
-    record_preflight(STEPPED, steps=steps, now=time.time() - RERUN_AGE_S)
-    blocked = FakeHost()
-    blocked.ready = cast(Any, (1, '[ops consent] not ready: no consent key'))
-    spent = _door(monkeypatch, issuer, blocked)
-    assert _open(plan, '--code', code(0)) == 2
-    said = capsys.readouterr().err
-    assert 'no code used' in said
-    assert 'no consent key' in said
-    assert spent == []
-    host = FakeHost()
-    spent = _door(monkeypatch, issuer, host)
-    assert _open(plan, '--code', code(0)) == 0
-    assert spent == [code(0)]
-    assert host.commands, 'the door re-ran the preflight on the host itself'
-    record_preflight(STEPPED, steps=steps, now=time.time() - 1)
-    host = FakeHost()
-    spent = _door(monkeypatch, issuer, host)
-    assert _open(plan, '--code', code(0)) == 0
-    assert spent == [code(0)]
-    assert host.commands == []
 
 
 def test_a_plan_whose_host_blocks_now_refuses_before_the_code_is_used(

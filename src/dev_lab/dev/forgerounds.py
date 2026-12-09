@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import os
 import sys
 import threading
 import time
@@ -37,7 +38,7 @@ from lab_commons.compute.model import Demand, Supply
 from lab_commons.compute.presence import cached
 from lab_commons.hpc.account import ClusterAccount
 
-from dev_lab.dev import forgerun, forgerunstate, tickholder
+from dev_lab.dev import forgerun, forgerunstate, gpuneeds, tickholder
 from dev_lab.dev._forgeproduce_box import box_claim
 from dev_lab.dev.forgealarm import AUTH, WALL, Alarm
 from dev_lab.dev.forgeclaim import Work
@@ -48,6 +49,7 @@ from dev_lab.dev.forgeproduce import Produced
 from dev_lab.dev.forgetick import TickReport, tick
 from dev_lab.dev.forgewait import Box
 from dev_lab.dev.partrows import needs_of_row
+from dev_lab.dev.tickholder import phase
 
 __all__ = ['WALL_CARD_S', 'Producing', 'Rounds', 'box_now', 'locked_fetch', 'reserve', 'supply_now']
 
@@ -110,15 +112,17 @@ class Rounds:
         rounds: list[TickReport] = []
         try:
             with self.walling():  # the wall card goes out before the producers are joined
-                rounds.append(self.one())
+                rounds.append(self.one(1))
                 while self.producing.wait(beat_s) and not self.producing.stopped():
-                    rounds.append(self.one())
+                    rounds.append(self.one(len(rounds) + 1))
         finally:
+            phase('waiting on producers')
             produced = self.producing.join()
         return rounds, produced
 
-    def one(self) -> TickReport:
-        """One round: what this host admits against now, the tick, a start for everything it claimed, its card."""
+    def one(self, number: int = 1) -> TickReport:
+        """Round *number*: what this host admits against now, the tick, a start for everything it claimed, its card."""
+        phase(f'round {number}: claiming')
         held = tuple(self.holding())
         supply = self.supplied(held)
         # a run Slurm holds is in the standing already (every pending and running task): only an unsubmitted one is not
@@ -127,17 +131,17 @@ class Rounds:
         box = self.room(held)
         ticked = _tick(
             self.repo, self.root, self.alarm, **self.ticking,
-            supply=supply, running=running, box=box, cards=self.cards,
+            supply=supply, running=running, box=box, cards=self.cards, say=self.say,
         )  # fmt: skip
         self.latest.update(ticked=ticked, supply=supply, held=held, box=box)
-        for line in ticked.lines:
-            self.say(line)
         local = [item for item in ticked.claimed if item.cluster is None or item.holder is None]
         self.runs += [forgerun.start(item, item.holder) for item in ticked.claimed if item not in local and item.holder]
         for item in local:
             self.producing.start(item)
         self.claimed += ticked.claimed
         self.card(self.claimed)  # ONE upsert per round: a tick ended at its wall still leaves a fresh card
+        if self.producing.live():
+            phase(f'round {number}: producing {self.producing.live()} part(s)')
         return ticked
 
     @contextlib.contextmanager
@@ -174,6 +178,20 @@ class Rounds:
         if thread.is_alive():
             self.say(f'[serve] the wall card was not published within {WALL_CARD_S:.0f} s; the serve lets go anyway')
 
+    def opening(self, phase: str) -> None:
+        """Publish this host's card as SERVING, in *phase*, before any round: what it holds, no queue read yet.
+
+        Measured 2026-12-03 (Ada): a serve ran its 40-min wall inside its tick and published no card, so the queue
+        read every Ada card stale while it served. The card carries the serve as ``held`` (pid, since, phase, seen
+        now), the shape a cron tick that finds the lock held publishes (:func:`~dev_lab.dev.forgehosts.mark_held`).
+        """
+        now = datetime.now(UTC).isoformat()
+        publish_card(
+            self.root, (), (), **self.carding,
+            running=tuple(f'{run.sha[:12]} {run.platform}' for run in self.runs if forgerunstate.held(run)),
+            held={'pid': os.getpid(), 'since': now, 'phase': phase, 'seen': now},
+        )  # fmt: skip
+
     def card(self, claimed: Sequence[Work], progress: Mapping[tuple[str, str], str] | None = None) -> None:
         """Publish this host's card: *claimed* with their *progress*, and the last round's queue and supply.
 
@@ -202,13 +220,16 @@ def supply_now(
     """What this round admits against: the cluster standing, else what lies outside the box ledger's claims.
 
     The box's providers read the ledger themselves (:func:`lab_commons.box.providers.box_engine`), so *held* -- the
-    round's own read of it -- is not read twice.
+    round's own read of it -- is not read twice. The box also lists :data:`dev_lab.dev.gpuneeds.NEEDS` when its
+    probed GPU qualifies.
     """
     del held
     if standing is not None:
         return dataclasses.replace(standing.supply, scope=name)
-    available = box_engine(capacity=capacity(), read=read, presence=cached()).available('box')
-    return dataclasses.replace(available, scope=name)
+    size = capacity()
+    available = box_engine(capacity=size, read=read, presence=cached()).available('box')
+    listed = available.present | gpuneeds.present(size)  # learn by the probed GPU (dev_lab.dev.gpuneeds)
+    return dataclasses.replace(available, scope=name, listed=listed)
 
 
 def box_now(
@@ -300,6 +321,11 @@ class Producing:
                 self._live.pop(key, None)
                 self._progress.pop(key, None)
                 self._lock.notify_all()
+
+    def live(self) -> int:
+        """How many producers still run."""
+        with self._lock:
+            return len(self._live)
 
     def stopped(self) -> bool:
         """Whether a producer was stopped on purpose (:mod:`dev_lab.dev.stoprun`)."""

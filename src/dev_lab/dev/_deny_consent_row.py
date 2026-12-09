@@ -37,7 +37,7 @@ CONSENT_CODE_FROM_THE_USER: dict[str, object] = {
     ),
     'permits': (
         'python -m dev_lab.ops.consent grant output/req.json',
-        'python -m dev_lab.ops.consent grant output/req.json --code 123456',
+        'echo 123456 > output/logs/26/12/08/consent/consent.code',
         'echo 123456 | python -m dev_lab.ops.consent grant output/req.json',
         'python -m dev_lab.dev.forge breakglass open --credential 0b1c2d3e-aaaa-bbbb-cccc-1234567890ab',
         'python -m dev_lab.dev.forge pr breakglass 123456 --reason "review bot is down"',

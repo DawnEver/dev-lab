@@ -180,3 +180,23 @@ def test_a_trial_merge_past_its_own_bound_is_not_judged_and_the_create_proceeds(
     assert said == ('trial merge not judged (timed out after 5 s)',)
     assert bounds
     assert max(bounds) <= 5.0
+
+
+def test_one_walk_names_every_heads_fork_as_git_merge_base_does(repo: Path) -> None:
+    """A consumer 2026-12-03: ``forge queue`` asked one ``merge-base`` per open PR (seconds each on Windows).
+
+    PLANTED CONTROL, every shape against git's own answer: a head on an older integration tip, a head integration
+    already holds, and a head that merged integration in between (several edges: left to git, so absent).
+    """
+    old = _git(repo, 'rev-parse', _TIP)
+    plain = _head(repo, 'pr/a', ('a', ''))
+    _git(repo, 'checkout', '-q', 'integrate/main')
+    _git(repo, 'update-ref', _TIP, _commit(repo, 'moved on'))
+    held = old
+    _head(repo, 'pr/b', ('b1', ''), start=old)
+    _git(repo, 'merge', '-q', '--no-ff', '-m', 'sync', _TIP)
+    synced = _commit(repo, 'b2')
+    found = trialmerge.forks(repo, [plain, held, synced], _TIP)
+    assert found[plain] == _git(repo, 'merge-base', _TIP, plain) == old
+    assert found[held] == held
+    assert synced not in found, 'two edges into integration: git names the best, the caller asks it alone'

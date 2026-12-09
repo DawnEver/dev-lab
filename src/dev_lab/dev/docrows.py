@@ -32,13 +32,14 @@ from __future__ import annotations
 
 import argparse
 import html
+import importlib
 import importlib.metadata as imd
 import re
 import shutil
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from lab_commons.log import emit
 
@@ -107,15 +108,22 @@ def site_data(root: Path) -> SiteData:
     )
 
 
+class _Renderer(Protocol):
+    """What :func:`_markdown_tree` asks of a markdown renderer."""
+
+    def render(self, src: str) -> str: ...
+
+
 def _markdown_tree(source: Path, out_dir: Path, *, title: str) -> None:
     """Render every ``*.md`` under *source* to HTML under *out_dir*, the tree's shape kept, ``.md`` links rewritten."""
     pages = sorted(source.rglob('*.md'))
     if not pages:
         msg = f'{source} contains no .md files -- an empty render is not a successful one'
         raise FileNotFoundError(msg)
-    from markdown_it import MarkdownIt  # noqa: PLC0415 -- an optional docs dependency, gated by Module('markdown_it')
-
-    md = MarkdownIt('commonmark', {'html': True, 'linkify': True}).enable('table')
+    # An optional docs dependency, gated by Module('markdown_it'): imported by name, so a kit without it types the
+    # same as one with it, and the renderer is held through the one method used.
+    markdown_it = importlib.import_module('markdown_it')
+    md: _Renderer = markdown_it.MarkdownIt('commonmark', {'html': True, 'linkify': True}).enable('table')
     for page in pages:
         rel = page.relative_to(source)
         target = out_dir / rel.with_suffix('.html')

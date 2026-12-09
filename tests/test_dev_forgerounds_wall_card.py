@@ -70,7 +70,7 @@ def test_a_round_overrunning_the_wall_leaves_a_fresh_card_with_the_wall_alarm(
     assert len(published) == 1, 'the walled serve still publishes its card, once'
     walled = [one for one in alarms if one.kind == WALL]
     assert len(walled) == 1
-    assert walled[0].subject == 'tick ended at its wall in phase serving the repo'
+    assert walled[0].subject == 'tick ended at its wall in phase round 1: claiming'
     assert walled[0] in published[-1]['alarms'], 'the alarm is on the card it published'
 
 
@@ -82,7 +82,7 @@ def test_a_stop_before_the_wall_is_named_a_stop(
     monkeypatch.setattr(forgerounds, '_tick', _terminated)
     with pytest.raises(SystemExit):
         _rounds(alarms).serve(60.0)
-    assert [one.subject for one in alarms] == ['tick stopped in phase serving the repo']
+    assert [one.subject for one in alarms] == ['tick stopped in phase round 1: claiming']
     assert len(published) == 1
 
 

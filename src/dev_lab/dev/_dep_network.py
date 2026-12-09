@@ -18,10 +18,12 @@ from typing import Any, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev import devdeclared
 from dev_lab.dev._netverb_argv import is_network_verb
-from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.diskfull import DiskFull
+from dev_lab.dev.netverb import Diagnosis, run_network_verb
 
-__all__ = ['CHILD_WALL_S', 'init_submodules', 'run_change']
+__all__ = ['CHILD_WALL_S', 'failure_line', 'init_submodules', 'run_change']
 
 #: A HANG DETECTOR on the child process, not a performance bound. Thirty minutes is the wall the
 #: family's `gate` tier already declares for a whole verdict run: a dependency change still running
@@ -43,11 +45,20 @@ def run_change(
     """*argv*'s exit code; a resolving command goes through the ONE retry door (NETWORK-RETRY-THEN-REPORT).
 
     *verb* is the command *argv* runs when *argv* wraps it (a box run): it decides whether *argv* resolves.
+    A child that wrote into a full volume raises :class:`~dev_lab.dev.diskfull.DiskFull`: ``dep`` names it DISK-FULL.
     """
     if is_network_verb(verb or argv):
         report = run_network_verb(argv, run=_read(run), timeout=timeout, cwd=cwd, env=environment)
+        if report.diagnosis is Diagnosis.DISK_FULL:
+            raise DiskFull.of(report.attempts[-1].output)
+        said_output = '\n'.join(attempt.output for attempt in report.attempts)
+        if not _NOTICED and (notice := devdeclared.hardlink_notice(said_output, environment or {})):
+            _NOTICED.append(notice)
+            emit(f'[dep] {notice}', err=True)
         if not report.ok:
             emit(f'[netverb] {report.remedy}', err=True)
+            said = [line.strip() for line in report.attempts[-1].output.splitlines() if line.strip()]
+            _FAILED[:] = said[-1:] or [f'exit code {report.returncode}, no output']
         return report.returncode
     options: dict[str, Any] = {'check': False, 'timeout': timeout}
     if cwd is not None:
@@ -55,6 +66,18 @@ def run_change(
     if environment is not None:
         options['env'] = environment
     return run(list(argv), **options).returncode
+
+
+#: The off-volume cache notice, once said this process (a run spawns several uv commands; it is said once).
+_NOTICED: list[str] = []
+
+#: The last line a failed resolving child printed: the cause a bootstrap's closing refusal names.
+_FAILED: list[str] = []
+
+
+def failure_line() -> str:
+    """The last line the most recent failed resolving command printed; ``''`` when none failed."""
+    return _FAILED[-1] if _FAILED else ''
 
 
 def _read(run: Callable[..., Any]) -> Callable[..., Any]:

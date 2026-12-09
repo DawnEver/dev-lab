@@ -13,6 +13,11 @@ Measured 2026-11-26: ONE ``[capabilities.<vendor>]`` row without ``seats`` raise
 ``seat`` alarm); every other row still supplies. A malformed row is still a refused declaration. Whether a row is
 withheld is lab-commons' one rule (``lab_commons.box.machine.withheld``), which its own seat readers -- the cluster
 standing's ``account_seats`` among them -- ask too.
+
+A FORGE TEST RUN ON A VERIFICATION ACCOUNT RUNS ONLY IN-HOUSE CODE (D510, moved here by the user ruling 2026-12-06:
+an HPC account is general, so a verification account may hold the same programs and seats as a research one).
+:func:`in_house` withholds every vendor row from a verification serve's supply and names its cause and door to
+*withhold*: a part needing that program is never claimed there; a research account's serve runs it.
 """
 
 from __future__ import annotations
@@ -20,18 +25,21 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from lab_commons.box.machine import provided, withheld
+from lab_commons.box.machine import VENDOR_TOOLS, provided, withheld
 from lab_commons.compute.priority import PRIORITY_TABLE, Priority
 from lab_commons.compute.serves import SERVE_TABLE, Serves
 from lab_commons.config import config_path, section
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.hpc.retired import refuse_retired_keys
 
+from dev_lab.dev import gpuneeds
 from dev_lab.dev.forgeaffinity import declared
+from dev_lab.dev.forgeseatrequest import bound_of
+from dev_lab.dev.githubtests import serve_refusal
 from dev_lab.dev.hpcaccount.grantslice import refused_with_door
-from dev_lab.dev.hpcaccount.spec import load, schedule_tick
+from dev_lab.dev.hpcaccount.spec import VERIFICATION, load, schedule_tick
 
-__all__ = ['DeclarationRefused', 'declaration', 'supplied']
+__all__ = ['DeclarationRefused', 'declaration', 'in_house', 'supplied']
 
 
 class DeclarationRefused(ValueError):
@@ -57,6 +65,20 @@ def supplied(table: Mapping[str, Any], withhold: Callable[[str], object]) -> dic
     return rows
 
 
+def in_house(
+    rows: Mapping[str, dict[str, Any]], role: str, withhold: Callable[[str], object]
+) -> dict[str, dict[str, Any]]:
+    """*rows* a serve of *role* may run: on a VERIFICATION account every vendor row withheld, named to *withhold*."""
+    if role != VERIFICATION:
+        return dict(rows)
+    for name in sorted(set(rows) & VENDOR_TOOLS):
+        withhold(
+            f'{name}: a vendor program is never run inside a forge test run on a verification account (D510) -- '
+            f'its part is served by a research account declaring [capabilities.{name}]'
+        )
+    return {name: facts for name, facts in rows.items() if name not in VENDOR_TOOLS}
+
+
 def declaration(
     repo: str,
     seat: ClusterAccount | None,
@@ -70,19 +92,26 @@ def declaration(
     *withhold*; the rest is served.
 
     Raises:
-        DeclarationRefused: a reader refused the machine file (or the family file under it).
+        DeclarationRefused: a reader refused the machine file (or the family file under it), or a cluster seat
+            was asked to serve a GitHub repo (:func:`dev_lab.dev.githubtests.serve_refusal`).
 
     """
+    if seat is not None and (github := serve_refusal(repo)) is not None:
+        msg = f'released, not served this tick: {github}'
+        raise DeclarationRefused(msg)
     try:
         table = section('schedule') if table is None else table
         schedule_tick(table)  # its period, refused here by name rather than mid-tick
         refuse_retired_keys('serve', section('serve'))
         refuse_retired_keys('capabilities', section('capabilities'))
+        gpuneeds.refuse_declared(section('capabilities'))
         capable = supplied(section('capabilities'), withhold)
         priority = Priority.of(section(PRIORITY_TABLE))
         serves = Serves.of(section(SERVE_TABLE))
+        bound_of(section(SERVE_TABLE))  # [serve.requests], refused here by name rather than mid-tick
         verify = declared(config_path(), repo) if seat is not None else ()  # HPC account affinity
         role = deployed.role if seat is not None and (deployed := load(config_path())) else ''  # its card shows it
+        capable = in_house(capable, role, withhold)
     except ValueError as unread:
         cause = refused_with_door(unread) if seat is not None else str(unread)
         msg = f'released, not served this tick: {cause}'

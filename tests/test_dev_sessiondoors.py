@@ -207,6 +207,9 @@ def test_a_break_glass_merge_ends_the_pr_in_every_session_record_and_a_refused_o
     landed: set[int] = set()  # what the forge holds merged: the server merges exactly what it answers ok
 
     class _Client:
+        def issue_list(self, **_query: object) -> tuple[()]:
+            return ()  # no landing pause stands (D132)
+
         def pr_view(self, number: int) -> PullRequest:
             if number in landed:
                 return PullRequest(

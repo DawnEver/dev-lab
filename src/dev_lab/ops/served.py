@@ -1,9 +1,10 @@
 """WHAT A ROLE SERVES: its repos, and the ONE credential each of their forges names -- refused at load when it lies.
 
-Break-glass, the probe and the judge each declare their own ``repos`` (clone or web URLs on any forge) and, per forge
+The probe and the judge each declare their own ``repos`` (clone or web URLs on any forge) and, per forge
 host, a token file; the judge may name a GitHub App instead (``[ops.judge.apps]``, :mod:`dev_lab.dev.forgeapp`).
 An empty set, one repository twice, a forge with no credential, a credential no repo uses, a forge credentialed twice
-and a malformed App are refused here, once, for every role.
+and a malformed App are refused here, once, for every role. Break-glass declares none: its set derives from the
+family layer's ``[family_repos]`` (:func:`family_remotes`, user ruling 2026-12-06).
 """
 
 from __future__ import annotations
@@ -11,12 +12,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from dev_lab.dev.familymanifest import FAMILY_TABLE, family_rows
 from dev_lab.dev.forge import forge_of_url
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-__all__ = ['app_of_forge', 'credential_files', 'served', 'served_by']
+__all__ = ['app_of_forge', 'credential_files', 'credentials_shaped', 'family_remotes', 'served', 'served_by']
 
 
 def served(repos: tuple[str, ...], tokens: Mapping[str, str], where: str) -> None:
@@ -51,6 +53,16 @@ def served_by(
 
     An App is ``{app_id, key_file}``; a standing GitHub token is refused at load (:mod:`dev_lab.ops.configretired`).
     """
+    credentials_shaped(tokens, apps, where)
+    served(repos, {**tokens, **dict.fromkeys(apps, '')}, where)
+
+
+def credentials_shaped(tokens: Mapping[str, str], apps: Mapping[str, Mapping[str, Any]], where: str) -> None:
+    """Refuse a forge named by both a token and an App, and a malformed App.
+
+    The half of :func:`served_by` a role whose repos derive elsewhere (break-glass, from ``[family_repos]``) checks
+    at load.
+    """
     if twice := sorted(set(tokens) & set(apps)):
         msg = f'{where} forge {", ".join(twice)} names both a token and an app: one identity per forge'
         raise ValueError(msg)
@@ -58,7 +70,21 @@ def served_by(
         if not _app_entry(app):
             msg = f'{where[:-1]}.apps] {host} must be {{app_id = <positive integer>, key_file = "<path>"}}: {app}'
             raise ValueError(msg)
-    served(repos, {**tokens, **dict.fromkeys(apps, '')}, where)
+
+
+def family_remotes(family: Mapping[str, Any], *, retired: bool) -> tuple[str, ...]:
+    """The ``remote`` of every ``[family_repos]`` row of *family* (name -> ``{remote, branch, retired}``); by name.
+
+    A non-retired row is always one; a ``retired`` row only with *retired* -- break-glass's admission serves it while
+    it still has open PRs to merge, its LAND tick never sweeps it (user ruling 2026-12-06). A row with no remote and a
+    malformed table hold none.
+    """
+    rows = family_rows({FAMILY_TABLE: family})
+    return tuple(
+        str(row['remote'])
+        for _, row in sorted(rows.items())
+        if str(row.get('remote', '')).strip() and (retired or not row.get('retired'))
+    )
 
 
 def credential_files(tokens: Mapping[str, str], apps: Mapping[str, Mapping[str, Any]]) -> tuple[str, ...]:

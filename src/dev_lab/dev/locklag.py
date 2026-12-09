@@ -6,7 +6,7 @@ The pins are :func:`dev_lab.dev._relock_lockfile.floated`.
 the OLDEST of them (now minus its committer time). A line quiet for days does not make an old pin stale; a pin
 passed over hours ago is, however few commits passed it. :data:`LAG_WINDOW` is THE one "current enough"
 (DECISION 14), declared here once: the forge's ``lock/lag`` status (:func:`floating_lag` on a sibling's line) and
-PR-HEAD-IS-CURRENT (:mod:`dev_lab.dev.prcurrent`: the forge's ``pr-current`` status, ``forge pr ready`` and the
+PR-HEAD-IS-CURRENT (:mod:`dev_lab.dev.prcurrent`: the forge's ``pr-current`` status and the
 pre-push row, on the repo's own integration -- never on a sibling: a pin's lag is integration's to carry) read it.
 User ruling 2026-11-15: a 20-commit window expired within hours on a sibling landing 70+ commits a day, so it is a
 time window now. It reads lock TEXT and never writes; :mod:`dev_lab.dev.relock` is the party that moves a pin, these

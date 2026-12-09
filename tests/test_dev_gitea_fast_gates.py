@@ -71,6 +71,17 @@ def test_a_commit_s_workspaces_are_read_from_git_at_that_commit(tmp_path: Path) 
     assert len(spawned) == 2, (
         f'13 manifests are read in ONE cat-file, not one git show each (forge queue #2059): {spawned}'
     )
+    root_only = _commit(tmp_path / 'other', {'Cargo.toml': '[package]\nname = "p"\n'})
+    other = tmp_path / 'other'
+    spawned.clear()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(subprocess, 'run', counted)
+        cargostep.prefetch(tmp_path, [bare, rust, many, '0' * 40])
+        cargostep.prefetch(other, [root_only])
+        held = [cargostep.workspaces_at(tmp_path, sha) for sha in (bare, rust, many)]
+        held.append(cargostep.workspaces_at(other, root_only))
+    assert held == [(), ('rust/Cargo.toml',), ('rust/Cargo.toml',), ('Cargo.toml',)], 'prefetch answers as the read'
+    assert len(spawned) <= 8, f'at most four git processes per prefetch whatever the sha count, none per ask: {spawned}'
     assert cargostep.items(tmp_path, rust) == [
         {'manifest': 'rust/Cargo.toml', 'command': command, 'node': f'cargo {command} rust/Cargo.toml'}
         for command in cargostep.COMMANDS
@@ -197,6 +208,7 @@ def test_the_serve_tick_runs_security_and_head_gates_only_without_the_light_runn
 
     monkeypatch.setattr(forgeservesteps, 'integration_tick', ticked)
     monkeypatch.setattr(forgeservesteps, 'ready_when_current', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgeservesteps, 'upper_ready', lambda *_a, **_k: [])
     monkeypatch.setattr(forgeservesteps, 'security_step', lambda *_a, **_k: calls.setdefault('security', True))
     for name in ('break_glass', 'scarce_red', 'sync_alarms', 'idle_drafts', 'orphans', 'late_reviews'):
         monkeypatch.setattr(forgeservesteps, name, lambda *_a, **_k: [])

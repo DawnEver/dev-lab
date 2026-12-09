@@ -10,6 +10,7 @@ its forge (:mod:`dev_lab.ops.breakglass`).
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -20,7 +21,7 @@ import lab_commons.launch as _door
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.ops.config import OpsConfig
 
-__all__ = ['DECLARED_AT', 'CloneUnusable', 'declared', 'git', 'sync']
+__all__ = ['DECLARED_AT', 'CloneUnusable', 'declared', 'git', 'read_only_helper', 'sync']
 
 #: The ref every clone resolves its declaration at: the forge's default branch, which carries the repo's table.
 DECLARED_AT: Final = 'origin/HEAD'
@@ -38,13 +39,26 @@ def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def read_only_helper(credentials: str) -> str:
+    """The ``credential.helper`` answering ``get`` from the store file *credentials* and doing nothing else.
+
+    Git asks every helper to ``store`` after a success and ``erase`` after a refusal; the plain ``store`` helper then
+    locks a file beside *credentials*, which the ops user may only read (forge-a1 2026-12-08: ``/etc/promote`` is
+    ``root:promote 0750``, and every authenticated git said ``fatal: unable to get credential storage lock``).
+    """
+    return f'!f() {{ [ "$1" != get ] || git credential-store --file {shlex.quote(credentials)} get; }}; f'
+
+
 def sync(config: OpsConfig, url: str, *, credentials: str) -> Path:
-    """The clone of *url*, made when absent and fetched; raises :class:`CloneUnusable` with git's own words."""
+    """The clone of *url*, made when absent and fetched; raises :class:`CloneUnusable` with git's own words.
+
+    Its ``credential.helper`` is (re)set to :func:`read_only_helper` each time, so a clone made before it reads too.
+    """
     root = config.checkout(url)
+    helper = read_only_helper(credentials)
     if not root.is_dir():
         config.home.mkdir(parents=True, exist_ok=True)
-        helper = f'credential.helper=store --file={credentials}'
-        done = git(config.home, 'clone', '--no-checkout', '-c', helper, url, str(root))
+        done = git(config.home, 'clone', '--no-checkout', '-c', f'credential.helper={helper}', url, str(root))
         if done.returncode != 0:
             msg = f'clone {url}: {done.stderr.strip()}'
             raise CloneUnusable(msg)
@@ -52,6 +66,7 @@ def sync(config: OpsConfig, url: str, *, credentials: str) -> Path:
         if detached.returncode != 0:
             msg = f'detach {root}: {detached.stderr.strip()}'
             raise CloneUnusable(msg)
+    git(root, 'config', '--replace-all', 'credential.helper', helper)
     fetched = git(root, 'fetch', '--prune', 'origin')
     if fetched.returncode != 0:
         msg = f'fetch {root}: {fetched.stderr.strip()}'

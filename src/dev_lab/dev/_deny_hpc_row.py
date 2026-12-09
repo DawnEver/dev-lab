@@ -43,7 +43,7 @@ CAMPAIGN: Final[tuple[tuple[str, ...], ...]] = (
 USAGES: Final[Mapping[str, tuple[tuple[tuple[str, ...], ...], str]]] = {
     'TOTP host': (
         (('dev_lab.dev.sshhold', 'open'), ('dev_lab.dev.sshhold', 'run')),
-        '`sshhold open|run --code` (key-only: no code)',
+        '`sshhold open|run` (it says READY: only then ask for the code) (key-only: no code)',
     ),
     'deploy': (
         (
@@ -53,7 +53,6 @@ USAGES: Final[Mapping[str, tuple[tuple[tuple[str, ...], ...], str]]] = {
             ('dev_lab.dev.hpcaccount', 'credential'),
             ('dev_lab.dev.hpcaccount', 'keys'),
             ('dev_lab.dev.hpcaccount', 'deploy'),
-            ('dev_lab.dev.hpcaccount', 'archive'),
             ('dev_lab.dev.hpcaccount', 'archive-clean'),
         ),
         '`hpcaccount <verb>`',

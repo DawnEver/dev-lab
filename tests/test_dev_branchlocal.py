@@ -30,6 +30,11 @@ def _git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+def _declare(root: Path, integration: str) -> None:
+    text = f'[project]\nname = "x"\n\n[tool.dev_lab.integrator]\nintegration = "{integration}"\n'
+    (root / 'pyproject.toml').write_text(text, encoding='utf-8')
+
+
 def _commit(repo: Path, name: str) -> str:
     (repo / name).write_text(name, encoding='utf-8')
     _git(repo, 'add', name)
@@ -43,6 +48,7 @@ def repo(tmp_path: Path) -> Path:
     root = tmp_path / 'repo'
     root.mkdir()
     _git(root, 'init', '-q', '-b', 'main')
+    _declare(root, 'integrate/main')
     _commit(root, 'base')
     _git(root, 'branch', 'landed-int')
     _commit(root, 'on-int')
@@ -108,3 +114,13 @@ def test_the_cli(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(['--local', '--root', str(repo), '--keep', 'live/*', '--contained-in', 'declared', '--apply']) == 0
     assert 'deleted' in capsys.readouterr().out
     assert 'landed-int' not in _branches(repo)
+
+
+def test_the_registered_integration_branch_holds_not_a_hard_coded_one(repo: Path) -> None:
+    """D82: the holder is the repo's registered integration branch, read from its policy."""
+    _declare(repo, 'develop')
+    held = sweep_local(repo, keep=('live/*',), contained_in=(), apply=False)
+    assert not any('integrate/main' in line for line in held), held
+    _git(repo, 'update-ref', 'refs/remotes/origin/develop', 'refs/remotes/origin/integrate/main')
+    held = sweep_local(repo, keep=('live/*',), contained_in=(), apply=False)
+    assert any('landed-int' in line and 'origin/develop' in line for line in held), held

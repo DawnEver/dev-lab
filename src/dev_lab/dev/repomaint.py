@@ -10,6 +10,10 @@ SAFE FOR A SHARED CHECKOUT with concurrent agents:
 * ONE RUN PER COMMON DIR: every worktree shares the object store, so the reading, the stamp and the run are the
   common dir's, whichever worktree asked;
 * NEVER MID-WRITE: an ``index.lock`` of the main checkout or of any worktree keeps the run off, named;
+* NEVER A SILENT NO-OP: ``git maintenance run`` exits 0 having done nothing while ``objects/maintenance.lock``
+  exists, so that lock keeps the run off, named with its age; one older than :data:`_RUN_S` with no git process in
+  the repository is cleared (the :func:`dev_lab.dev.indexlock.clear` convention) and the run proceeds; a run that
+  leaves a due store's reading unchanged says FAILED;
 * NO AGGRESSIVE PRUNE: ``gc`` keeps git's own ``gc.pruneExpire`` (two weeks by default), so an object a concurrent
   verb just wrote and has not yet referenced survives; nothing here passes ``--prune=now`` or ``--aggressive``.
 
@@ -24,16 +28,18 @@ from __future__ import annotations
 import argparse
 import subprocess
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
+from lab_commons.census import Process, processes
 from lab_commons.log import emit
 
 from dev_lab.dev.backgroundrun import common_dir
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.indexlock import locks
+from dev_lab.dev.indexlock import git_running, locks
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = ['CADENCE_S', 'MAX_LOOSE', 'MAX_PACKS', 'STAMP', 'TASKS', 'Reading', 'main', 'maintain', 'measure', 'tick',
@@ -92,7 +98,36 @@ def _held(common: Path) -> tuple[Path, ...]:
     return tuple(lock for lock, _tree in locks(common) if lock.exists())
 
 
-def maintain(root: Path) -> tuple[str, ...]:
+def _maintenance_lock(
+    common: Path, trees: Iterable[Path], census: Callable[[], Iterable[Process]], now: float
+) -> tuple[str, bool]:
+    """``objects/maintenance.lock``: (what was said, whether the run may proceed)."""
+    lock = common / 'objects' / 'maintenance.lock'
+    try:
+        mtime = lock.stat().st_mtime
+    except OSError:
+        return '', True
+    since = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(mtime))
+    held = f'kept     {common}  (objects/maintenance.lock held since {since}; nothing was run'
+    if now - mtime <= _RUN_S:
+        return f'{held}, the next tick retries)', False
+    if running := git_running(trees, census):
+        return f'{held}; past the {_RUN_S} s run bound but git pid {running.pid} runs in this repo)', False
+    try:
+        lock.unlink()
+    except OSError as exc:
+        return f'{held}; STALE, removing it failed ({exc}): remove {lock.as_posix()}, then repomaint --apply)', False
+    return f'cleared  {lock}  ({(now - mtime) / 3600:.0f} h old, no git process in this repo)', True
+
+
+def maintain(
+    root: Path,
+    *,
+    max_packs: int | None = None,
+    max_loose: int | None = None,
+    census: Callable[[], Iterable[Process]] = processes,
+    now: float | None = None,
+) -> tuple[str, ...]:
     """Run :data:`TASKS` once for *root*'s common dir unless a tree is mid-write; one line per step."""
     before = measure(root)
     if before is None:
@@ -100,17 +135,30 @@ def maintain(root: Path) -> tuple[str, ...]:
     if held := _held(before.common):
         named = ', '.join(lock.as_posix() for lock in held)
         return (f'kept     {before.common}  (a git verb holds {named}; nothing was run, the next tick retries)',)
+    trees = [before.common.parent, *(tree for _lock, tree in locks(before.common))]
+    said, proceed = _maintenance_lock(before.common, trees, census, time.time() if now is None else now)
+    if not proceed:
+        return (said,)
+    cleared = (said,) if said else ()
     argv = ['git', '-C', str(root), 'maintenance', 'run', *(f'--task={task}' for task in TASKS)]
     try:
         done = _door.run(argv, capture_output=True, text=True, encoding='utf-8', check=False, timeout=_RUN_S)
     except (OSError, subprocess.TimeoutExpired) as failed:
-        return (f'before   {before.line()}', f'FAILED   git maintenance run ({failed})')
+        return (*cleared, f'before   {before.line()}', f'FAILED   git maintenance run ({failed})')
     (before.common / STAMP).touch()
     after = measure(root)
-    lines = [f'before   {before.line()}']
+    lines = [*cleared, f'before   {before.line()}']
     code, said = int(done.returncode), str(done.stderr or '').strip()[-400:]
     if code != 0:
         lines.append(f'FAILED   git maintenance run (exit {code}: {said})')
+    elif (
+        after is not None
+        and (after.packs, after.loose) == (before.packs, before.loose)
+        and (due := before.over(max_packs=max_packs, max_loose=max_loose))
+    ):
+        lines.append(
+            f'FAILED   git maintenance run changed nothing ({due} before and after; {said or "git said nothing"})'
+        )
     return (*lines, f'after    {after.line() if after else "unreadable"}')
 
 
@@ -125,7 +173,7 @@ def tick(
         age = (time.time() if now is None else now) - (reading.common / STAMP).stat().st_mtime
     except OSError:
         age = CADENCE_S + 1
-    return maintain(root) if age > CADENCE_S else ()
+    return maintain(root, max_packs=max_packs, max_loose=max_loose) if age > CADENCE_S else ()
 
 
 def wall(root: Path, *, max_packs: int | None = None, max_loose: int | None = None) -> str | None:
