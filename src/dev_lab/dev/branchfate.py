@@ -279,7 +279,11 @@ def _no_branch(trees: tuple[tuple[Path, str], ...], name: str) -> str:
             f'{detached[0]} is a DETACHED worktree, no branch; its door: python -m dev_lab.dev.worktrees '
             f'--remove {detached[0].name} --approved "<the user words>"'
         )
-    return 'no local branch of that name; origin is never discarded here'
+    return (
+        'no local branch of that name; an origin branch has its own doors: a landed one '
+        f'python -m dev_lab.dev.branchprune delete {name}; an unlanded one, on the user words, '
+        f'python -m dev_lab.dev.branchprune discard {name} --approved "<the user words>"'
+    )
 
 
 def _discard_refusal(

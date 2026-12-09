@@ -22,13 +22,11 @@ import pytest
 from _ops_fixtures import NOW, RFC_KEY, code
 from test_ops_consent_door import Wire
 
-from dev_lab.dev import sshholdplan
+from dev_lab.dev import forgebreakglass
 from dev_lab.dev.forgebreakglass import wave_main
-from dev_lab.dev.sshholdwire import HoldRefused
 from dev_lab.ops.consent.client import grant, grant_plan, preflight
 from dev_lab.ops.consent.credential import ConsentRefused, public_text
 from dev_lab.ops.consent.door import (
-    CODE_PREFLIGHT_FRESH_S,
     PREFLIGHT_DOOR,
     RECEIPT_FRESH_S,
     record_preflight,
@@ -139,8 +137,13 @@ def test_a_refused_code_is_reported_with_the_preflight_run_after_it(
 
 
 def test_breakglass_open_code_after_its_preflight_sends_the_code_first(
-    issuer: Issuer, table: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    issuer: Issuer,
+    table: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: code(0))  # written at READY
     server_sent: list[dict[str, Any]] = []
 
     def server(_t: object, request: dict[str, Any]) -> tuple[int, str]:
@@ -157,11 +160,11 @@ def test_breakglass_open_code_after_its_preflight_sends_the_code_first(
         )  # fmt: skip
 
     assert run('open', '--preflight', '--hours', '1', '--max-merges', '1') == 0
-    assert 'it is sent the moment it lands' in capsys.readouterr().out
-    assert run('open', '--code', code(0), '--hours', '2', '--max-merges', '1') == 2
+    assert 'sent the moment it lands' in capsys.readouterr().out
+    assert run('open', '--hours', '2', '--max-merges', '1') == 2
     assert PREFLIGHT_DOOR in capsys.readouterr().err
     assert wire.sent == []
-    assert run('open', '--code', code(0), '--hours', '1', '--max-merges', '1') == 0  # PLANTED CONTROL
+    assert run('open', '--hours', '1', '--max-merges', '1') == 0  # PLANTED CONTROL
     assert wire.sent == ['issue']
     assert wire.arrived == 0.0
     assert server_sent[-1]['action'] == 'open'
@@ -194,28 +197,76 @@ def test_a_plan_code_after_a_green_preflight_is_the_first_request(
     assert wire.arrived == 0.0
 
 
-def test_sshhold_re_runs_a_stale_green_before_a_given_code_and_refuses_on_red(tmp_path: Path) -> None:
-    """Issue #1064: a given code on a stale green is not refused with "re-run preflight"; the door re-runs it.
+def test_the_grant_asks_for_the_code_only_after_its_local_checks_pass(
+    issuer: Issuer, table: dict[str, Any], tmp_path: Path
+) -> None:
+    """READY-then-code (2026-12-08): the read that waits for the code runs only once nothing local can refuse.
 
-    PLANTED CONTROL: the same re-run red refuses the code, ``no code used``.
+    PLANTED CONTROL: with no fresh receipt the read never runs, so no user is asked for a code that would be refused.
     """
-    plan = _plan(tmp_path)
-    record_preflight(parsed(_PLAN), home=tmp_path / 'home', now=NOW - CODE_PREFLIGHT_FRESH_S - 1)
-    reran: list[str] = []
+    asked: list[str] = []
 
-    def rerun(_p: Path, _s: Path | None, *, red: bool) -> list[str]:
-        reran.append('x')
-        if red:
-            msg = 'no code used: the preflight this door ran itself is not green now'
-            raise ConsentRefused(msg)
-        return []
+    def awaited() -> str:
+        asked.append('READY')
+        return code(0)
 
-    def offered(*, red: bool) -> str:
-        return sshholdplan.offered(plan, None, code_given=True, rerun=lambda p, s: rerun(p, s, red=red),
-                                   held=lambda _d: False, home=tmp_path / 'home', now=NOW)  # fmt: skip
+    wire = Clocked(issuer)
+    with pytest.raises(ConsentRefused, match='no fresh preflight'):
+        grant(_request(tmp_path), table=table, code=awaited, tty=False, send=wire, home=tmp_path, now=lambda: NOW)
+    assert asked == []
+    preflight(WAVE, table=table, send=Wire(issuer), home=tmp_path, now=NOW)
+    assert grant(_request(tmp_path), table=table, code=awaited, tty=False, send=wire, home=tmp_path,
+                 now=lambda: NOW).is_file()  # fmt: skip
+    assert asked == ['READY']
+    assert wire.sent == ['issue']
 
-    assert 'code is sent now' in offered(red=False)
-    assert reran == ['x']
-    with pytest.raises(HoldRefused, match='no code used'):
-        offered(red=True)
-    assert reran == ['x', 'x']
+
+def test_the_grant_cli_has_no_code_argument(capsys: pytest.CaptureFixture[str]) -> None:
+    from dev_lab.ops.consent.__main__ import main  # noqa: PLC0415 -- the CLI under test
+
+    with pytest.raises(SystemExit):
+        main(['grant', 'request.json', '--code', '123456'])
+    assert 'unrecognized arguments: --code' in capsys.readouterr().err
+
+
+class _TtyStdin:
+    """A Windows background shell's stdin: NUL or a console handle, ``isatty()`` True (measured 2026-12-08)."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def test_an_explicit_code_from_is_read_even_when_stdin_claims_a_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--code-from`` always wins: READY, then the file -- never a prompt on a stdin that only claims a tty.
+
+    PLANTED CONTROL: with no ``--code-from`` at a real interactive console the user is asked (``None``).
+    """
+    import argparse  # noqa: PLC0415
+
+    from dev_lab.ops.consent import __main__ as cli  # noqa: PLC0415 -- the CLI under test
+
+    monkeypatch.setattr(cli.sys, 'stdin', _TtyStdin())
+    seen: list[Path] = []
+    monkeypatch.setattr(cli, 'await_code', lambda path, **_kw: (seen.append(path), code(0))[1])
+    path = tmp_path / 'grant.code'
+    read = cli._awaited(argparse.Namespace(code_from=path))
+    assert read is not None
+    assert read() == code(0)
+    assert seen == [path]
+    monkeypatch.setattr(cli, 'interactive_stdin', lambda: True)
+    assert cli._awaited(argparse.Namespace(code_from=None)) is None
+    monkeypatch.setattr(cli, 'interactive_stdin', lambda: False)
+    assert cli._awaited(argparse.Namespace(code_from=None)) is not None
+
+
+def test_a_non_console_stdin_is_not_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stdin that claims a tty but is no console (Windows NUL) is never prompted on. CONTROL: a real console."""
+    from dev_lab.ops.consent import client  # noqa: PLC0415
+
+    monkeypatch.setattr(client.sys, 'stdin', _TtyStdin())
+    monkeypatch.setattr(client, '_is_console', lambda _s: True)
+    assert client.interactive_stdin()
+    monkeypatch.setattr(client, '_is_console', lambda _s: False)
+    assert not client.interactive_stdin()

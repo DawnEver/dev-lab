@@ -339,3 +339,17 @@ def test_every_commit_shares_one_parse_per_blob_and_judges_exactly_as_a_fresh_pa
     footprint._PARSES.clear()
     footprint.Footprints.at(tmp_path, a).reaches('tests/test_core.py', ['x'])
     assert len(footprint._PARSES) == 2, 'the least recently used parses were dropped past the bound'
+
+
+def test_one_pass_reads_sites_and_the_breadth_first_dynamic_as_three_walks_did() -> None:
+    """The single walk keeps each reading the three walks gave.
+
+    Import sites come in source order with their enclosing function; the dynamic mechanism is the one ``ast.walk``
+    (breadth first) meets first -- the shallow ``import subprocess``, not the deeper
+    ``__import__`` a depth-first walk would meet before it.
+    """
+    text = 'def f():\n    y = __import__\n    import json\n\nimport subprocess\nfrom pkg import util\n'
+    parsed = footprint._parse('src/m.py', text, frozenset({'src'}))
+    assert parsed.dynamic == 'subprocess'
+    assert parsed.sites == (('json', 'inside f()'), ('subprocess', 'at module level'), ('pkg', 'at module level'))
+    assert 'src/pkg/util.py' in parsed.candidates

@@ -129,6 +129,16 @@ def test_an_unstamped_native_refuses_and_a_pure_editable_never_does(tmp_path: Pa
     assert buildidentity.refusal(_dists(_site(tmp_path / 'pure', 'lib', root / 'lib'))) is None
 
 
+def test_the_stale_native_refusal_names_a_door_a_seat_that_never_builds_native_can_use(tmp_path: Path) -> None:
+    """D73: a seat holding native builds back cannot take ``dep --sync``; the wall names push + forge verdict."""
+    root = _repo(tmp_path)
+    why = buildidentity.refusal(_dists(_site(tmp_path, 'native', root / 'rust' / 'pybind' / 'native')))
+    assert why is not None
+    assert 'push' in why
+    assert 'VERDICTS-FROM-THE-FORGE' in why
+    assert 'do not import' in why  # the import-scoped targeted run is named as the other door
+
+
 def test_dep_stamps_the_declared_natives_with_the_identity_it_built_from(tmp_path: Path) -> None:
     """The declared editable natives (``[tool.uv.sources]``) are read before the build and stamped after it."""
     root = _repo(tmp_path)

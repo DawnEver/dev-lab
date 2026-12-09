@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -239,7 +240,7 @@ MAPPED_SUFFIXES: Final = frozenset({'.exe', '.dll', '.pyd'})
 def refuses_write(path: Path) -> bool:
     """Whether the OS refuses to open *path* for writing: Windows' probe for a mapped image; it changes nothing."""
     try:
-        os.close(os.open(extended(path), os.O_RDWR | getattr(os, 'O_BINARY', 0)))
+        os.close(os.open(extended(path), os.O_RDWR | (os.O_BINARY if sys.platform == 'win32' else 0)))
     except PermissionError:
         return True
     except OSError:

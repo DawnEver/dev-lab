@@ -26,6 +26,14 @@ THE RULES THAT RUN IN THIS MODE -- the ones that matter on a full account:
 * the spec's ``cargo_rule``: an extracted crate under ``~/.cargo/registry/src/<index>/`` untouched for the spec's
   ``cargo_hours`` (the ``.crate`` download cache is never named; cargo re-extracts what a build needs).
 
+A PASS IS BOUNDED AND PACED (PROPOSED 2026-12-08: Ada's GPFS slowed for every user while ezxmw9 held ~943 k files
+under ``~/lab/runs`` and each tick removed finished trees as one mass delete, after a measuring walk of each): it
+removes at most the spec's ``delete_files`` entries (``[retention] sweep_files``; ``0``: unbounded), sleeps
+``batch_pause_s`` after every ``batch_files`` of them, counts while it removes (an applied pass walks no tree to
+measure it first) and names what it deferred. A tree the budget cut short is marked doomed (:data:`DOOMED`, beside
+its parts) so the next pass takes the rest whole whatever its age -- the partial delete touched it. A finished tree
+within its window whose build caches are gone is marked (:data:`SWEPT`) and never walked for them again.
+
 A PATH THAT CANNOT BE REMOVED IS NAMED AND KEPT (measured 2026-11-22: one directory the account could not chmod
 killed the whole pass with a traceback, nothing after it ran and no summary was printed). Entries that cannot go are
 NAMED PER TOP-MOST DIRECTORY holding them (measured next: 206,412 such entries sat under ONE directory, one line each
@@ -67,8 +75,8 @@ from pathlib import Path
 from typing import Any, cast
 
 __all__ = [
-    'EVENT', 'LEFT_BEHIND', 'UV_TMP', 'VENV', 'candidates', 'crontab', 'finished_runs', 'main', 'owner', 'processes',
-    'queue', 'referenced', 'sweep',
+    'DOOMED', 'EVENT', 'LEFT_BEHIND', 'SWEPT', 'UV_TMP', 'VENV', 'candidates', 'crontab', 'finished_runs', 'main',
+    'owner', 'processes', 'queue', 'referenced', 'sweep',
 ]  # fmt: skip
 
 EVENT = 'lab_commons.forge.retention'
@@ -76,6 +84,10 @@ LEFT_BEHIND = 'old-copy'
 VENV = 'venv-not-current'
 UV_TMP = 'uv-cache-tmp'
 _MB = 1024**2
+#: Beside a run's parts: its tree is being removed across passes (the budget cut it short); the rest goes whole.
+DOOMED = '.retention-doomed'
+#: Beside a run's parts: its finished tree's build caches are gone; the cache rule does not walk it again.
+SWEPT = '.retention-caches-swept'
 _OWNER = stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC
 
 
@@ -146,7 +158,7 @@ def _mtime(path: Path) -> float:
 
 def _parts_recorded(run: Path, record: str) -> bool:
     """Whether *run* holds parts and every part's ``state.json`` names *record* (unreadable: not recorded)."""
-    parts = [p for p in run.iterdir() if p.is_dir() and p.name != 'tree']
+    parts = [p for p in run.iterdir() if p.is_dir() and p.name != 'tree']  # the markers are files
     for part in parts:
         try:
             state = json.loads((part / 'state.json').read_text(encoding='utf-8'))
@@ -238,15 +250,48 @@ def candidates(
     busy = 'a uv process is running: its cache is in use' if installing else ''
     found += [(tmp, UV_TMP, busy) for tmp in sorted((root / 'cache' / 'uv').glob('.tmp*'))]
     if rule := spec.get('runs_rule'):
-        window = 0.0 if spec.get('full') else float(spec['keep_hours']) * 3600
-        for tree, idle in finished_runs(root, spec['record'], queue()):
-            old = idle >= window
-            found += [(tree, rule, '')] if old else [(c, spec['cache_rule'], '') for c in _tree_caches(tree, spec)]
+        found += _finished(spec, root, rule)
     if rule := spec.get('cargo_rule'):
         stale = time.time() - float(spec['cargo_hours']) * 3600
         crates = sorted((home / '.cargo' / 'registry' / 'src').glob('*/*'))
         found += [(crate, rule, '') for crate in crates if crate.lstat().st_mtime <= stale]
     return [(path, rule, why) for path, rule, why in found if path.exists() or path.is_symlink()]
+
+
+def _finished(spec: dict[str, Any], root: Path, rule: str) -> list[tuple[Path, str, str]]:
+    """The runs rule's candidates: a tree past its window (or marked doomed) whole, else its build caches."""
+    window = 0.0 if spec.get('full') else float(spec['keep_hours']) * 3600
+    found: list[tuple[Path, str, str]] = []
+    for tree, idle in finished_runs(root, spec['record'], queue()):
+        run = tree.parent
+        if idle >= window or (run / DOOMED).exists():
+            found.append((tree, rule, ''))
+        elif not (run / SWEPT).exists():
+            caches = _tree_caches(tree, spec)
+            if not caches and spec.get('apply'):
+                (run / SWEPT).touch()
+            found += [(cache, spec['cache_rule'], '') for cache in caches]
+    return found
+
+
+class _Spent(Exception):
+    """The pass's delete budget is spent: what is left waits for the next pass."""
+
+
+class _Pace:
+    """At most *budget* removals per pass (``0``: unbounded), a *pause* after every *batch* of them."""
+
+    def __init__(self, spec: dict[str, Any], sleep: Callable[[float], None]) -> None:
+        self.budget, self.batch = int(spec.get('delete_files') or 0), int(spec.get('batch_files') or 0)
+        self.pause, self.sleep, self.done = float(spec.get('batch_pause_s') or 0), sleep, 0
+
+    def take(self) -> None:
+        """Count one removal about to happen; raise :class:`_Spent` when the budget allows no more."""
+        if self.budget and self.done >= self.budget:
+            raise _Spent
+        self.done += 1
+        if self.batch and self.pause and not self.done % self.batch:
+            self.sleep(self.pause)
 
 
 def _measure(path: Path) -> tuple[int, int]:
@@ -302,11 +347,16 @@ def _grouped(kept: list[tuple[str, str]]) -> dict[tuple[str, str], int]:
     return tops
 
 
-def _gone(entry: Path, kept: list[tuple[str, str]]) -> None:
-    """Remove one *entry*; refused, its owner bits are set and it is tried once more, else it is kept.
+def _gone(entry: Path, kept: list[tuple[str, str]], pace: _Pace) -> int:
+    """Remove one *entry*, its bytes returned (``-1``: kept); refused, its owner bits are set and it is tried again.
 
     An entry or directory another account owns is never chmodded (it cannot be): it is kept naming that owner.
     """
+    try:
+        size = entry.lstat().st_size
+    except FileNotFoundError:
+        return 0
+    pace.take()
     remove = entry.rmdir if entry.is_dir() and not entry.is_symlink() else entry.unlink
     try:
         remove()
@@ -314,7 +364,7 @@ def _gone(entry: Path, kept: list[tuple[str, str]]) -> None:
         if theirs := owner(entry.parent) or owner(entry):
             if first.errno != errno.ENOTEMPTY:
                 kept.append((str(entry), _foreign(theirs)))
-            return
+            return -1
         try:
             for one in (entry.parent, entry) if not entry.is_symlink() else (entry.parent,):
                 one.chmod(_OWNER)
@@ -322,22 +372,36 @@ def _gone(entry: Path, kept: list[tuple[str, str]]) -> None:
         except OSError as why:
             if why.errno != errno.ENOTEMPTY:  # a parent of a kept entry: the entry itself is the one counted
                 kept.append((str(entry), why.strerror or str(why)))
+            return -1
+    return size
 
 
-def _remove(path: Path, say: Callable[[str], None]) -> tuple[int, int, int]:
-    """Remove *path*; what cannot go is named per top-most directory. The (bytes, files, entries) left behind."""
+def _remove(path: Path, say: Callable[[str], None], pace: _Pace) -> tuple[int, int, int, bool]:
+    """Remove *path* within *pace*; what cannot go is named per top-most directory.
+
+    The (bytes, files) removed, the entries kept, and whether the budget cut it short.
+    """
     kept: list[tuple[str, str]] = []
+    size = files = 0
+    spent = False
+
+    def gone(entry: Path) -> None:
+        nonlocal size, files
+        if (got := _gone(entry, kept, pace)) >= 0:
+            size, files = size + got, files + 1
 
     # bottom-up by hand, never shutil.rmtree: its error hook is ``onerror`` before 3.12 and ``onexc`` after
-    if path.is_dir() and not path.is_symlink():
-        for here, dirs, names in os.walk(path, topdown=False):
-            for name in (*names, *dirs):
-                _gone(Path(here, name), kept)
-    _gone(path, kept)
+    try:
+        if path.is_dir() and not path.is_symlink():
+            for here, dirs, names in os.walk(path, topdown=False):
+                for name in (*names, *dirs):
+                    gone(Path(here, name))
+        gone(path)
+    except _Spent:
+        spent = True
     for (top, cause), count in sorted(_grouped(kept).items()):  # os.walk order is the filesystem's, not stable
         say(f'[retention] kept {top} -- cannot remove {count} entries: {cause}')
-    left = _measure(path) if path.exists() or path.is_symlink() else (0, 0)
-    return (*left, len(kept))
+    return size, files, len(kept), spent
 
 
 def sweep(
@@ -348,17 +412,30 @@ def sweep(
     cron: str | None,
     live: list[dict[str, Any]] | None,
     say: Callable[[str], None] = print,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, tuple[int, int, int]]:
-    """Judge every candidate, delete the unreferenced when the spec says ``apply``; per rule (paths, bytes, files)."""
+    """Judge every candidate, delete the unreferenced when the spec says ``apply``; per rule (paths, bytes, files).
+
+    An applied pass is bounded and paced by the spec (module docstring); what its budget left is named, deferred.
+    """
     apply, by_rule, unremovable = bool(spec.get('apply')), {}, 0
+    pace, deferred = _Pace(spec, sleep), 0
     for path, rule, busy in candidates(spec, home, root, live):
         if why := busy or referenced(path, home=home, root=root, cron=cron, live=live):
             say(f'[retention] kept ({rule}): {path.as_posix()} -- {why}')
             continue
-        size, files = _measure(path)
+        if deferred:
+            deferred += 1
+            continue
         if apply:
-            left = _remove(path, say)
-            size, files, unremovable = size - left[0], files - left[1], unremovable + left[2]
+            size, files, kept, spent = _remove(path, say, pace)
+            unremovable += kept
+            if spent:
+                deferred += 1
+                if rule == spec.get('runs_rule') and path.parent.is_dir():
+                    (path.parent / DOOMED).touch()  # the partial delete touched it: the next pass takes the rest
+        else:
+            size, files = _measure(path)
         paths, total, count = by_rule.get(rule, (0, 0, 0))
         by_rule[rule] = (paths + 1, total + size, count + files)
         row = {'path': str(path), 'bytes': size, 'files': files, 'rule': rule, 'dry_run': not apply}
@@ -368,6 +445,11 @@ def sweep(
         say(f'[retention] {verb} {rule}: {paths} paths, {size / _MB:.1f} MB, {files} files')
     paths, size, files = (sum(row[at] for row in by_rule.values()) for at in range(3))
     held = f'; kept {unremovable} entries that cannot be removed' if unremovable else ''
+    if deferred:
+        say(
+            f'[retention] deferred {deferred} paths: the delete budget of {pace.budget} entries per pass is spent '
+            '([retention] sweep_files); the next pass goes on'
+        )
     say(f'[retention] {verb} {paths} paths, {size / _MB:.1f} MB, {files} files{held}')
     return by_rule
 

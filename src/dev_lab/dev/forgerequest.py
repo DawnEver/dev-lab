@@ -95,7 +95,7 @@ from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.roles import local_need_refusal, optional_needs_at, optional_needs_from
 from dev_lab.dev.treedirt import status_paths
 from dev_lab.dev.venvpath import running_interpreter
-from dev_lab.dev.verifybox import selection_files, selection_mem_gb, selection_width, wall_of
+from dev_lab.dev.verifybox import SELECTION_WALL_S, selection_files, selection_mem_gb, selection_width, wall_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -391,14 +391,18 @@ def _declared(root: Path, sha: str, name: str, paths: Sequence[str], capacity: C
         msg = f'a request body names `producer = "<declared name>"` and `sha = "<40-hex>"`; got {name!r} at {sha!r}'
         raise UndeclaredRequest(msg)
     try:
-        row = declared_in(pyproject_at(root, sha), 'requests').get(name)
+        text = str(pyproject_at(root, sha))
+        row = declared_in(text, 'requests').get(name)
     except OutdatedKit:  # the READER is older than the sha: this host's defect, never the commit's
         raise
     except (ValueError, OSError) as why:  # an unknown sha, an unreadable or retired declaration
         msg = f'{table} unreadable at {sha[:12]}: {why}'
         raise UndeclaredRequest(msg) from why
     if not isinstance(row, dict):
-        msg = f'{sha[:12]} declares no {table}: a request runs only a producer its repository commits'
+        msg = (
+            f'{sha[:12]} declares no {table}: a request runs only a producer its repository commits; '
+            f'door: commit the row to pyproject.toml, then ask at that commit:\n{_row_shape(table, text, sha)}'
+        )
         raise UndeclaredRequest(msg)
     argv, needs = row.get('argv'), row.get('needs', [])
     if not isinstance(argv, list) or not argv or not all(isinstance(one, str) and one for one in argv):
@@ -409,6 +413,23 @@ def _declared(root: Path, sha: str, name: str, paths: Sequence[str], capacity: C
         raise UndeclaredRequest(msg)
     mem, wall = _size(row, table, sha)
     return Declared(name, tuple(argv), frozenset(needs), float(row['cpu']), mem, wall)
+
+
+def _row_shape(table: str, text: str, sha: str) -> str:
+    """The row a producer declares (module docstring), its ``wall`` the repository's own verify wall."""
+    try:
+        wall_s = wall_of(declared_table(tomllib.loads(text), 'verify', {}), f'pyproject.toml at {sha[:12]}')
+    except ValueError:  # an unreadable verify table: the default wall still shows the shape
+        wall_s = SELECTION_WALL_S
+    wall = f'{wall_s // 3600} h' if wall_s % 3600 == 0 else f'{wall_s} s'
+    return (
+        f'    {table}\n'
+        '    argv = ["-m", "<module>", "<arg>", ...]   # after the tree python\n'
+        '    needs = ["<os>", ...]                     # its need-set: resource names, an OS among them\n'
+        '    cpu = 1                                   # its size until a run of it is measured\n'
+        '    mem = "2 GiB"\n'
+        f'    wall = "{wall}"'
+    )
 
 
 def _size(row: dict[str, Any], table: str, sha: str) -> tuple[float, float]:
