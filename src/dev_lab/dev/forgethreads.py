@@ -14,7 +14,7 @@ import re
 import time
 from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons import home as _home
 from lab_commons.config import section
@@ -57,13 +57,13 @@ def feed_dir() -> Path:
     return _home.home() / 'forgefeed'
 
 
-def read_json(path: Path) -> dict:
+def read_json(path: Path) -> dict[str, Any]:
     """*path*'s JSON object, or ``{}`` when it is missing, unreadable or not an object."""
     try:
         found = json.loads(path.read_text(encoding='utf-8'))
     except OSError, ValueError:
         return {}
-    return found if isinstance(found, dict) else {}
+    return cast('dict[str, Any]', found) if isinstance(found, dict) else {}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -228,3 +228,7 @@ def declared_seconds(table_name: str, key: str, default: float, table: object = 
     if key not in held:
         return float(default)
     return parse(f'[{table_name}] {key}', held[key], 'duration', positive=True)
+
+
+# the threads read, cursor and own comments, split from forgefeed (module-size band)
+__provenance__ = ('original',)

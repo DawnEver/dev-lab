@@ -211,3 +211,13 @@ def test_a_severed_worktree_is_kept_and_an_ordinary_orphan_goes(tmp_path: Path) 
     plain.mkdir()
     assert 'severed' in orphan_reason(severed, lambda _p: False)
     assert orphan_reason(plain, lambda _p: False) == '', 'CONTROL: an ordinary orphan directory may go'
+
+
+def test_a_spent_budget_still_logs_every_tree_as_deferred(planted: Path) -> None:
+    home = planted / '.claude' / 'worktrees'
+    log = run(planted, occupied=_free, budget_s=0)
+    assert log is not None
+    lines = log.read_text(encoding='utf-8').splitlines()
+    assert sum(line.startswith('deferred') and 'time budget' in line for line in lines) >= 4, lines
+    assert any(line.startswith('budget') for line in lines), 'the log says the run stopped on its budget'
+    assert (home / 'crlf').is_dir(), 'a deferred tree is never removed'

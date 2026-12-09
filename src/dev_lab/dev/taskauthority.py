@@ -3,8 +3,7 @@
 Opening or closing a task is REFUSED BY DEFAULT and DETECTABLE WHEN BYPASSED -- not preventable: this hook and the
 agent's shell run as one OS user, so the agent could write the store too (prevention needs a privilege boundary).
 
-ONE append-only JSONL store per task ledger, in machine-home state (:func:`store`, keyed by the ledger's resolved
-path), holding four events:
+ONE append-only JSONL store per task ledger (:mod:`dev_lab.dev.taskgrantstore`), holding four events:
 
 * ``requested`` -- an agent's ``python -m dev_lab.dev.task request ...`` (:func:`request`): a short code the user may
   approve, listing its ``items`` (each a ``verb``, ``slug`` and optional ``goal`` and ``seat``; several items are a
@@ -13,10 +12,13 @@ path), holding four events:
   :func:`main`) when the WHOLE prompt is ``/task open|close <slug> ...`` or ``approve <code>`` naming a live request
   (:func:`grant_from_prompt`): ONE grant per item of the request. A grant lives :data:`TTL_S` and names exactly one
   verb (``open``, ``close`` or ``seat``) and slug;
-* ``consumed`` -- :func:`consume`, by the task door's open/close: the newest live unspent grant for exactly that verb
-  and slug, under a lock; its id goes into ``TASK.md`` ``authority:`` and the opened/closed journal line;
-* ``folded`` history from the retired rem store arrives verbatim (:func:`fold`, the migration's), except that rem's
-  millisecond ``at`` becomes seconds: unconverted, an unspent folded grant read as live forever (measured 2026-11-25).
+* ``consumed`` -- :func:`consume`, by the task door's open/close: the newest live unspent PROVEN grant for exactly
+  that verb and slug, under a lock; its id goes into ``TASK.md`` ``authority:`` and the opened/closed journal line;
+* ``revoked`` -- ``python -m dev_lab.dev.taskauthority revoke <id> --reason "<why>"``, the USER's (an agent's call is
+  refused by the TASK-AUTHORITY-FROM-THE-HARNESS deny row): the grant is never spent, and :func:`problem` flags it;
+* ``folded`` history from the retired rem store arrives verbatim (:func:`~dev_lab.dev.taskgrantstore.fold`, the
+  migration's), except that rem's millisecond ``at`` becomes seconds: unconverted, an unspent folded grant read as
+  live forever (measured 2026-11-25).
   A request or grant is live only while dated no later than now and less than :data:`TTL_S` ago (:func:`_live`).
 
 EVERY ABSENT GRANT SAYS WHY (every-wall-teaches; measured 2026-11-25: ``approve 294277`` came 36 min after its request
@@ -25,17 +27,34 @@ nothing is answered at the prompt (:func:`_unapproved`); a refusal names the req
 or no approval reached the row -- which is live only where the session repo's own ``.venv`` dev-lab carries it
 (:data:`_NOT_LIVE`).
 
-THE DECIDER SEAT (TASK-DECIDER-DECLARED, workflow design section 1): a task whose ``TASK.md`` declares
-``deciders: <machine or login@machine>, ...`` takes a decision only from such a seat (:func:`refuse_undeclared_decider`,
-:func:`seat`); a task declaring none takes it from any session on its branch.
+THE DECIDER SEAT (TASK-DECIDER-DECLARED) is :mod:`dev_lab.dev.taskdecider`'s.
 
 :func:`problem` is the detection: an id the history does not hold as granted and consumed is an error; no history at
 all (another machine) is only a warning.
+
+A GRANT PROVES THE HARNESS (measured 2026-12-03: a synthetic ``UserPromptSubmit`` payload piped into the hook from an
+agent's shell recorded grant ``6197eca2e022``). The payload on stdin is the agent's to write, and a pipe from the hook
+runner cannot be told from a pipe from an agent's shell (both are children of the harness, same user, same env), so
+the payload alone proves nothing. The proof is the harness's own TRANSCRIPT (:mod:`dev_lab.dev.taskproof`): a grant
+is recorded only when the payload names it, and SPENT only when it holds the prompt as a message the user typed.
+The check runs at spend time because the harness writes the prompt to its transcript around the hook, not provably
+before it. An agent cannot write that transcript through its
+tools (WRITES-STAY-IN-THE-TREE refuses a Write/Edit and a shell redirect, ``cp``, ``tee``, ``Out-File`` there); an
+interpreter it starts can, as it can write this store -- the residual, closed only by a privilege boundary.
+
+THE USER-RUN APPROVE DOOR (user ruling D127): a session whose hooks are off has no prompt row, so the user grants a
+request from a ``!`` prompt instead: ``! python -m dev_lab.dev.taskauthority approve <code>`` (:func:`approve`). The
+session is this process's (:func:`~dev_lab.dev.native_session.session_of`, ``CLAUDE_CODE_SESSION_ID``) and its
+transcript is ``<harness config>/projects/*/<session>.jsonl``; the grant is recorded only when that transcript holds
+the user's bash input of exactly this command (``<bash-input>python -m dev_lab.dev.taskauthority approve
+<code></bash-input>``, the harness's shape, measured 2026-12-04) as a human, main-thread, non-tool line dated within
+the typed slack. Its ``prompt`` is that line, so :func:`consume` proves it the same way. An agent's own Bash
+call is refused by the deny row; were it not, its line in the transcript is a tool call and result, never bash input.
 """
 
 from __future__ import annotations
 
-import contextlib
+import argparse
 import getpass
 import hashlib
 import json
@@ -43,42 +62,63 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, cast
 
-from lab_commons.home import part
 from lab_commons.log import emit
 
+from dev_lab.dev.taskgrantstore import append, events, locked, store
+from dev_lab.dev.taskproof import (
+    belongs,
+    harness_projects,
+    off_harness,
+    session_here,
+    transcript_of,
+    typed_shell,
+    unproven,
+)
+
 __all__ = [
+    'APPROVE_DOOR',
     'TTL_S',
     'AuthorityRefused',
+    'applied',
+    'approve',
     'asks',
     'consume',
-    'events',
-    'fold',
     'grant_from_prompt',
-    'key_of',
     'main',
     'problem',
-    'refuse_undeclared_decider',
+    'proof_missing',
     'request',
     'requested',
-    'seat',
-    'store',
+    'revoke',
 ]
 
 #: How long a grant or request lives, in seconds.
 TTL_S: Final = 30 * 60
-_COMMAND: Final = re.compile(r'^\s*/task\s+(open|close|seat)\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)')
+_COMMAND: Final = re.compile(r'^\s*/task\s+(open|close|seat|modules|allocate)\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)')
 _APPROVE: Final = re.compile(
     r'^\s*(?:/task\s+)?(?:approve|\u6279\u51c6|\u540c\u610f)\s+([0-9a-f]{6})\s*$',
     re.IGNORECASE,
 )
-_LOCK_WAIT_S: Final = 30.0
-#: rem dated its events in epoch MILLISECONDS: an ``at`` above this is one (epoch seconds reach it in the year 5138).
-_MS_FLOOR: Final = 1e11
 _ROW: Final = 'python -m dev_lab.dev.taskauthority hook'
+_APPROVE_DOOR: Final = 'python -m dev_lab.dev.taskauthority approve'
+
+
+def _approve_line(code: str) -> re.Pattern[str]:
+    """The approve door for *code* as the user may type it: ANY python interpreter path, or ``uv run python``.
+
+    The proof is that the user typed the line (D127), not which interpreter it names: a box with hooks off has no
+    bare ``python`` (the Windows Store stub), so the user types the venv's.
+    """
+    return re.compile(
+        r'(?:uv\s+run\s+)?\S*python(?:3(?:\.\d+)?)?(?:\.exe)?\s+-m\s+dev_lab\.dev\.taskauthority\s+approve\s+'
+        + re.escape(code)
+    )
+
+
 #: Why a prompt the user typed wrote no grant: the row that writes grants did not run in the session it was typed in.
 _NOT_LIVE: Final = (
     f"the UserPromptSubmit row `{_ROW}` is not live in that session: the session repo's .claude/settings.json runs "
@@ -89,84 +129,14 @@ _NOT_LIVE: Final = (
 )
 
 
+#: Why an ``approve`` typed while the agent works records nothing: the harness hands a message queued mid-turn to the
+#: running turn, and no ``UserPromptSubmit`` hook fires for it (only a prompt that starts a turn does), so the row
+#: never sees it and no grant is written. The door is a fresh prompt.
+_MID_TURN: Final = 'an approve sent while a turn runs is not seen -- send it as a fresh prompt after the turn ends'
+
+
 class AuthorityRefused(PermissionError):
     """No live, unspent grant of the user's for this verb and slug."""
-
-
-def seat() -> tuple[str, str]:
-    """Session seat: its machine (:func:`~dev_lab.dev.native_session.machine_name`) and ``login@machine``."""
-    from dev_lab.dev.native_session import machine_name  # noqa: PLC0415 -- the machine file, only for a decider check
-
-    machine = machine_name()
-    return machine, f'{getpass.getuser()}@{machine}'
-
-
-def refuse_undeclared_decider(slug: str, fields: dict[str, str], here: tuple[str, str]) -> None:
-    """Refuse a decision of *slug* from the seat *here* (machine, login@machine) its ``deciders`` field omits.
-
-    Seats compare case-insensitively; a task declaring no ``deciders`` refuses nobody.
-    """
-    declared = [d.strip() for d in fields.get('deciders', '').split(',') if d.strip()]
-    if not declared or {d.lower() for d in declared} & {h.lower() for h in here}:
-        return
-    queue = fields.get('queue', '')
-    where = (
-        f'#{queue} with python -m dev_lab.dev.forge issue comment {queue} "<question>"'
-        if queue
-        else 'the task\'s queue issue with python -m dev_lab.dev.forge issue comment <number> "<question>"'
-    )
-    msg = (
-        f'task decide refused: {slug} decisions are recorded by the declared decider seat ({", ".join(declared)}); '
-        f'you are {here[0]} (TASK-DECIDER-DECLARED). Door: post the question on {where} and continue with '
-        'PROPOSED (D266, D267)'
-    )
-    raise AuthorityRefused(msg)
-
-
-def key_of(ledger: Path) -> str:
-    """The store's key for *ledger*: the first 16 hex of the SHA-256 of its resolved path."""
-    return hashlib.sha256(str(ledger.resolve()).encode('utf-8')).hexdigest()[:16]
-
-
-def store(ledger: Path) -> Path:
-    """The one authority history of *ledger*: ``<machine home>/state/task-authority/<key>.jsonl``."""
-    return part('state') / 'task-authority' / f'{key_of(ledger)}.jsonl'
-
-
-@contextlib.contextmanager
-def _locked(file: Path) -> Iterator[None]:
-    from dev_lab.dev.servelock import held  # noqa: PLC0415 -- the prompt hook imports nothing it does not use
-
-    deadline = time.monotonic() + _LOCK_WAIT_S
-    while True:
-        with held(file.with_suffix('.lock')) as mine:
-            if mine:
-                yield
-                return
-        if time.monotonic() > deadline:
-            msg = f'the authority store {file.as_posix()} stayed locked {_LOCK_WAIT_S:g} s; retry'
-            raise TimeoutError(msg)
-        time.sleep(0.02)
-
-
-def events(ledger: Path) -> list[dict[str, object]]:
-    """Every event of *ledger*'s history, in order; an unreadable line is skipped."""
-    try:
-        text = store(ledger).read_text(encoding='utf-8')
-    except OSError:
-        return []
-    out: list[dict[str, object]] = []
-    for line in text.splitlines():
-        with contextlib.suppress(ValueError):
-            if isinstance(event := json.loads(line), dict):
-                out.append(event)
-    return out
-
-
-def _append(file: Path, event: dict[str, object]) -> None:
-    file.parent.mkdir(parents=True, exist_ok=True)
-    with file.open('a', encoding='utf-8', newline='\n') as out:
-        out.write(json.dumps(event, ensure_ascii=False) + '\n')
 
 
 def _live(event: dict[str, object], at: float) -> bool:
@@ -214,7 +184,10 @@ def _why_absent(history: list[dict[str, object]], verb: str, slug: str, at: floa
         return f'request {code} was approved, and its grant is spent or past its {TTL_S // 60}-min life'
     if not _live(last, at):
         return f'request {code} is {_age(last, at)}, past its {TTL_S // 60}-min life: `approve {code}` grants nothing'
-    return f'request {code} ({_age(last, at)}) has no grant: the user has not replied `approve {code}`, or {_NOT_LIVE}'
+    return (
+        f'request {code} ({_age(last, at)}) has no grant: the user has not replied `approve {code}` as a prompt '
+        f'({_MID_TURN}), or {_NOT_LIVE}'
+    )
 
 
 def request(ledger: Path, items: Sequence[dict[str, str]], *, now: float | None = None) -> str:
@@ -223,8 +196,8 @@ def request(ledger: Path, items: Sequence[dict[str, str]], *, now: float | None 
     The user approves every item at once with ``approve <code>``.
     """
     file, code = store(ledger), secrets.token_hex(3)
-    with _locked(file):
-        _append(file, {'event': 'requested', 'code': code, 'items': [dict(i) for i in items],
+    with locked(file):
+        append(file, {'event': 'requested', 'code': code, 'items': [dict(i) for i in items],
                        'at': time.time() if now is None else now})  # fmt: skip
     return code
 
@@ -238,58 +211,203 @@ def requested(ledger: Path, code: str) -> list[dict[str, str]]:
 
 
 def grant_from_prompt(
-    ledger: Path, prompt: str, session: str = '', *, now: float | None = None
+    ledger: Path, prompt: str, session: str = '', *, transcript: str = '', now: float | None = None
 ) -> list[dict[str, object]] | None:
-    """The grants the user's *prompt* makes (written to the store, one per item), or ``None`` for any other prompt."""
+    """The grants the user's *prompt* makes (written to the store, one per item), or ``None`` for any other prompt.
+
+    :class:`AuthorityRefused` when *transcript* is not the harness's transcript of *session*: a payload naming none
+    was not handed over by the harness. The grant records both, and :func:`consume` spends it only once proven.
+    """
     at = time.time() if now is None else now
+    if (_COMMAND.match(prompt) or _APPROVE.match(prompt)) and (why := off_harness(transcript, session, prompting=True)):
+        msg = f"no grant recorded: {why}; a grant is recorded only from the harness's own prompt (its transcript)"
+        raise AuthorityRefused(msg)
     if command := _COMMAND.match(prompt):
         wanted, code = [(command[1], command[2])], None
-    elif approve := _APPROVE.match(prompt):
-        code = approve[1].lower()
-        history = events(ledger)
-        used = {e.get('code') for e in history if e.get('event') == 'granted'}
-        asked = [e for e in _of(history, 'requested', code=code) if code not in used and _live(e, at)]
-        if not asked:
+    elif approval := _APPROVE.match(prompt):
+        code = approval[1].lower()
+        if not (wanted := _asked(ledger, code, at)):
             return None
-        wanted = [(i['verb'], i['slug']) for i in asks(asked[-1])]
     else:
         return None
+    return _record(ledger, wanted, code=code, prompt=prompt, session=session, transcript=transcript, at=at)
+
+
+def _asked(ledger: Path, code: str, at: float) -> list[tuple[str, str]]:
+    """The ``(verb, slug)`` items of live, ungranted request *code*; ``[]`` when there is none."""
+    history = events(ledger)
+    used = {e.get('code') for e in history if e.get('event') == 'granted'}
+    asked = [e for e in _of(history, 'requested', code=code) if code not in used and _live(e, at)]
+    return [(i['verb'], i['slug']) for i in asks(asked[-1])] if asked else []
+
+
+def _record(
+    ledger: Path,
+    wanted: Sequence[tuple[str, str]],
+    *,
+    code: str | None,
+    prompt: str,
+    session: str,
+    transcript: str,
+    at: float,
+    door: str = '',
+) -> list[dict[str, object]]:
+    """Append one grant per *wanted* item, each carrying its proof (*prompt*, *session*, *transcript*, *door*)."""
     digest = hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]
     grants: list[dict[str, object]] = [
         {'event': 'granted', 'id': secrets.token_hex(6), 'verb': verb, 'slug': slug, 'session': session,
-         'promptHash': digest, 'at': at, **({'code': code} if code else {})}
+         'promptHash': digest, 'prompt': prompt, 'transcript': transcript, 'at': at,
+         **({'code': code} if code else {}), **({'door': door} if door else {})}
         for verb, slug in wanted
     ]  # fmt: skip
     file = store(ledger)
-    with _locked(file):
+    with locked(file):
         for grant in grants:
-            _append(file, grant)
+            append(file, grant)
     return grants
 
 
-def consume(ledger: Path, verb: str, slug: str, *, now: float | None = None, dry_run: bool = False) -> str:
+def approve(
+    ledger: Path, code: str, session: str | None = None, *, now: float | None = None
+) -> list[dict[str, object]]:
+    """The user-run door (D127): grant request *code* when *session*'s transcript shows the user's ``!`` input of it.
+
+    *session* defaults to this process's harness session (:func:`session_here`). :class:`AuthorityRefused` names why
+    nothing was granted: no session, no transcript, no such bash input of the user's within the typed slack, or
+    no live request *code*.
+    """
+    at = time.time() if now is None else now
+    here = session_here() if session is None else session
+    code = code.lower()
+    if not re.fullmatch(r'[0-9a-f]{6}', code):
+        msg = f'{code!r} is no request code (six hex digits)'
+        raise AuthorityRefused(msg)
+    if not here:
+        msg = 'this process runs in no harness session (CLAUDE_CODE_SESSION_ID is unset)'
+        raise AuthorityRefused(msg)
+    transcript = transcript_of(here)
+    if transcript is None:
+        msg = f'no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}'
+        raise AuthorityRefused(msg)
+    if not (wanted := _asked(ledger, code, at)):
+        why, _ = _unapproved(events(ledger), code, at)
+        msg = f'approve {code} granted nothing: {why}'
+        raise AuthorityRefused(msg)
+    # The harness writes a `!` input to the transcript only AFTER its command exits (measured 2026-12-04), so the
+    # line this run was started by is not there yet: the grant is recorded PENDING its proof, which every spend
+    # re-checks (:func:`proof_missing`) -- a grant no typed line ever backs is never spent.
+    prompt = (
+        typed_shell(transcript, here, at, _approve_line(code)) or f'<bash-input>{_APPROVE_DOOR} {code}</bash-input>'
+    )
+    return _record(
+        ledger, wanted, code=code, prompt=prompt, session=here, transcript=str(transcript), at=at, door=APPROVE_DOOR
+    )
+
+
+#: The ``door`` field of a grant :func:`approve` recorded: proven at spend time by the user's typed approve line.
+APPROVE_DOOR: Final = 'approve'
+
+
+def proof_missing(grant: Mapping[str, object]) -> str | None:
+    """Why *grant* is not proven typed by the user, ``None`` when it is.
+
+    A grant of the approve door (:data:`APPROVE_DOOR`) is proven by the user's ``!`` input of the door for its code
+    -- any interpreter path, matched whole (:func:`_approve_line`) -- within the typed slack of its time; every other
+    grant by its recorded prompt (:func:`~dev_lab.dev.taskproof.unproven`).
+    """
+    if grant.get('door') != APPROVE_DOOR:
+        return unproven(grant)
+    transcript, session, code = str(grant.get('transcript', '')), str(grant.get('session', '')), str(grant.get('code'))
+    if why := off_harness(transcript, session):
+        return why
+    if typed_shell(Path(transcript), session, float(cast('float', grant.get('at', 0))), _approve_line(code)):
+        return None
+    door = f'{Path(sys.executable).as_posix()} -m dev_lab.dev.taskauthority approve {code}'
+    return (
+        f'its transcript {Path(transcript).as_posix()} holds no `!` input the user typed reading the approve door for '
+        f'{code}: only the user typing `! {door}` in session {session!r} grants it (any python of this box that '
+        'imports dev_lab; a bare `python` may be the Store stub)'
+    )
+
+
+def _reads(here: str) -> str:
+    """Which transcript session *here* reads, for a refusal to name (every-wall-teaches)."""
+    if not here:
+        return 'this process runs in no harness session, so no transcript was read'
+    found = transcript_of(here)
+    where = found.as_posix() if found else f'none (no {harness_projects().as_posix()}/*/{here}.jsonl, none resumed)'
+    return f'the live session {here!r} reads the transcript {where}'
+
+
+def _other_session(grant: Mapping[str, object], here: str) -> str | None:
+    """Why *grant* may not be spent by session *here*: it was granted to another session, or *here* is none.
+
+    A session resumed under a new id writes its first transcript on (:mod:`dev_lab.dev.taskproof`): a grant whose
+    transcript the live session also writes (:func:`~dev_lab.dev.taskproof.belongs`) is that session's own.
+    """
+    granted = str(grant.get('session', ''))
+    if here == granted:
+        return None
+    if not here:
+        return f'it was granted to session {granted!r} and this process runs in no harness session'
+    transcript = str(grant.get('transcript', ''))
+    if transcript and belongs(Path(transcript), here):
+        return None
+    return (
+        f'it was granted to session {granted!r} (transcript {Path(transcript).as_posix()}), and session {here!r} '
+        f'spends it: only the granting session may; {_reads(here)}'
+    )
+
+
+def consume(
+    ledger: Path, verb: str, slug: str, *, now: float | None = None, dry_run: bool = False, session: str | None = None
+) -> str:
     """Spend the newest live unspent grant for exactly *verb* and *slug*; its id. :class:`AuthorityRefused` else.
 
-    *dry_run* finds the grant and refuses the same way, but spends nothing.
+    The grant must be the spending *session*'s (default: this process's harness session, :func:`session_here`) and
+    proven typed by the user (:func:`proof_missing`). *dry_run* finds the grant and refuses the same way, but spends
+    nothing.
     """
     at, file = time.time() if now is None else now, store(ledger)
-    with _locked(file):
+    with locked(file):
         history = events(ledger)
-        spent = {e.get('id') for e in history if e.get('event') == 'consumed'}
+        spent = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}
         live = [e for e in _of(history, 'granted', verb=verb, slug=slug) if e.get('id') not in spent and _live(e, at)]
+        here = session_here() if session is None else session
+        why = {str(e.get('id')): _other_session(e, here) or proof_missing(e) for e in live}
+        if live and all(why.values()):
+            last = str(max(live, key=lambda e: float(cast('float', e.get('at', 0)))).get('id'))
+            msg = (
+                f'no user authority to {verb} task {slug}: grant {last} cannot be spent here -- {why[last]}.\n'
+                f'Door: the user types `/task {verb} {slug}` in the spending session, or that session runs '
+                f'`python -m dev_lab.dev.task request {verb} {slug} "<goal>"` and the user replies `approve <code>`'
+            )
+            raise AuthorityRefused(msg)
+        live = [e for e in live if why[str(e.get('id'))] is None]
         if not live:
             msg = (
                 f"no user authority to {verb} task {slug}: a grant comes only from the user's own prompt, live "
-                f'{TTL_S // 60} min; {_why_absent(history, verb, slug, at)}.\nDoor: the user types `/task {verb} '
-                f'{slug}`, or run `python -m dev_lab.dev.task request {verb} {slug} "<goal>"` and the user replies '
-                f'`approve <code>`'
+                f'{TTL_S // 60} min; {_why_absent(history, verb, slug, at)}; {_reads(here)}.'
+                f'\nDoor: the user types `/task {verb} {slug}`, or run `python -m dev_lab.dev.task request {verb} '
+                f'{slug} "<goal>"` and the user replies `approve <code>`'
             )
             raise AuthorityRefused(msg)
         hit = max(live, key=lambda e: float(e.get('at', 0)))
         if dry_run:
             return str(hit['id'])
-        _append(file, {'event': 'consumed', 'id': hit['id'], 'verb': verb, 'slug': slug, 'at': at})
+        append(file, {'event': 'consumed', 'id': hit['id'], 'verb': verb, 'slug': slug, 'at': at})
     return str(hit['id'])
+
+
+def applied(ledger: Path, code: str) -> set[tuple[str, str]]:
+    """The ``(verb, slug)`` items of request *code* already applied: their grant from *code* is consumed.
+
+    A batch interrupted part way (a ledger lock timeout on item 2 after item 1 landed) resumes from here: the request
+    stays pending for its unapplied items instead of being burned by its applied ones.
+    """
+    history = events(ledger)
+    spent = {e.get('id') for e in _of(history, 'consumed')}
+    return {(str(g['verb']), str(g['slug'])) for g in _of(history, 'granted', code=code) if g.get('id') in spent}
 
 
 def problem(ledger: Path, slug: str, authority: str) -> tuple[str, str] | None:
@@ -300,56 +418,104 @@ def problem(ledger: Path, slug: str, authority: str) -> tuple[str, str] | None:
     mine = [e for e in history if e.get('id') == authority]
     if not any(e.get('event') == 'granted' for e in mine):
         return 'error', f'authority {authority} is not in the authority history'
+    if revoked := [e for e in mine if e.get('event') == 'revoked']:
+        return 'error', f'authority {authority} was revoked: {revoked[-1].get("reason", "")}'
     if not any(e.get('event') == 'consumed' and e.get('verb') == 'open' and e.get('slug') == slug for e in mine):
         return 'error', f'authority {authority} was not consumed by opening {slug}'
     return None
 
 
-def fold(ledger: Path, lines: Sequence[str]) -> int:
-    """Append each JSON event line of a retired history not already in the store; how many were added."""
+def revoke(ledger: Path, authority: str, reason: str, *, now: float | None = None) -> None:
+    """Record that grant *authority* is revoked for *reason*: it is never spent. ``LookupError`` for an unknown id."""
     file = store(ledger)
-    with _locked(file):
-        have = {json.dumps(e, sort_keys=True) for e in events(ledger)}
-        added = 0
-        for line in lines:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, dict):
-                continue
-            if isinstance(stamp := event.get('at'), int | float) and stamp > _MS_FLOOR:
-                event['at'] = stamp / 1000  # rem's milliseconds, migrated once here
-            if (canon := json.dumps(event, sort_keys=True)) not in have:
-                _append(file, event)
-                have.add(canon)
-                added += 1
-    return added
+    with locked(file):
+        if not _of(events(ledger), 'granted', id=authority):
+            msg = f'no grant {authority} in {file.as_posix()}: nothing to revoke'
+            raise LookupError(msg)
+        append(file, {'event': 'revoked', 'id': authority, 'reason': reason, 'by': getpass.getuser(),
+                       'at': time.time() if now is None else now})  # fmt: skip
 
 
-def main(argv: Sequence[str] | None = None, *, stdin: object = None) -> int:
-    """``hook``: the ``UserPromptSubmit`` row -- a prompt that IS a task command grants; always exit 0."""
-    del argv
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='python -m dev_lab.dev.taskauthority',
+        description="The user's authority to open, seat or close a task. Its verbs belong to the harness and the "
+        'user; an agent running any is refused (TASK-AUTHORITY-FROM-THE-HARNESS).',
+    )
+    verbs = parser.add_subparsers(dest='verb', required=True)
+    verbs.add_parser('hook', help="the UserPromptSubmit row: reads the harness's payload on stdin")
+    door = verbs.add_parser('approve', help='grant a request: the user, from a `!` prompt, when hooks are off (D127)')
+    door.add_argument('code', help='the request code, e.g. 2c4bd7')
+    gone = verbs.add_parser('revoke', help='revoke a recorded grant: the user, from a `!` prompt')
+    gone.add_argument('authority', help='the grant id, e.g. 6197eca2e022')
+    gone.add_argument('--reason', required=True, help='why, recorded with the revocation')
+    return parser
+
+
+def _approve_door(code: str) -> int:
+    """``approve <code>``, the user's `!` door (D127): 0 with the grants named, 1 with why none was recorded."""
     from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger  # noqa: PLC0415
 
     try:
-        payload = json.load(stdin or sys.stdin)  # type: ignore[arg-type]
-        prompt = payload.get('prompt') if isinstance(payload, dict) else None
+        grants = approve(ledger(), code)
+    except (AuthorityRefused, ValueError, OSError, LedgerUnresolvedError, TimeoutError) as failed:
+        emit(f'[task] approve refused: {failed}')
+        return 1
+    for grant in grants:
+        verb, slug = grant['verb'], grant['slug']
+        emit(f'[task] the user granted {verb} {slug} (authority {grant["id"]}, {TTL_S // 60} min)')
+    emit(f'[task] apply them in order: python -m dev_lab.dev.task apply {code.lower()}')
+    return 0
+
+
+def _hook(ledger: Callable[[], Path], stdin: object) -> None:
+    """The ``UserPromptSubmit`` row: grant the prompt on *stdin* when it is a task command; every outcome said."""
+    from dev_lab.dev.taskledger import LedgerUnresolvedError  # noqa: PLC0415
+
+    try:
+        raw: object = json.load(stdin or sys.stdin)  # type: ignore[arg-type]
+        payload = cast('dict[str, object]', raw) if isinstance(raw, dict) else {}
+        prompt = payload.get('prompt')
         if isinstance(prompt, str) and (_COMMAND.match(prompt) or _APPROVE.match(prompt)):
-            grants = grant_from_prompt(ledger(), prompt, str(payload.get('session_id', '')))
+            grants = grant_from_prompt(ledger(), prompt, str(payload.get('session_id', '')),
+                                       transcript=str(payload.get('transcript_path', '')))  # fmt: skip
             for grant in grants or ():
                 verb, slug = grant['verb'], grant['slug']
                 emit(f'[task] the user granted {verb} {slug} (authority {grant["id"]}, {TTL_S // 60} min): '
                      f'python -m dev_lab.dev.task {verb} {slug} ...')  # fmt: skip
             if grants and 'code' in grants[0]:
                 emit(f'[task] or apply them in order: python -m dev_lab.dev.task apply {grants[0]["code"]}')
-            if grants is None and (approve := _APPROVE.match(prompt)):
-                code = approve[1].lower()
+            if grants is None and (approval := _APPROVE.match(prompt)):
+                code = approval[1].lower()
                 why, asked = _unapproved(events(ledger()), code, time.time())
                 emit(f'[task] approve {code} granted nothing: {why}.\nDoor: python -m dev_lab.dev.task request '
                      f'{asked} "<goal>", and the user approves the new code')  # fmt: skip
-    except (ValueError, OSError, LedgerUnresolvedError, TimeoutError) as failed:
+    except TimeoutError as failed:
+        emit(f'[task] the task command was not granted: {failed}; nothing was recorded or spent, so its request is '
+             'still pending.\nDoor: the user types the same prompt again')  # fmt: skip
+    except (ValueError, OSError, LedgerUnresolvedError) as failed:
         emit(f'[task] the task command was not granted: {failed}')
+
+
+def main(argv: Sequence[str] | None = None, *, stdin: object = None) -> int:
+    """``hook``: the ``UserPromptSubmit`` row, exit 0; ``approve <code>``; ``revoke <id>``. Usage never reads stdin."""
+    try:
+        args = _parser().parse_args(sys.argv[1:] if argv is None else list(argv))
+    except SystemExit as done:  # --help or a usage error: argparse has said it, and stdin stays unread
+        return int(done.code or 0)
+    from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger  # noqa: PLC0415
+
+    if args.verb == 'approve':
+        return _approve_door(args.code)
+    if args.verb == 'revoke':
+        try:
+            revoke(ledger(), args.authority, args.reason)
+        except (LookupError, OSError, LedgerUnresolvedError, TimeoutError) as failed:
+            emit(f'[task] revoke refused: {failed}')
+            return 1
+        emit(f'[task] grant {args.authority} revoked: it is never spent')
+        return 0
+    _hook(ledger, stdin)
     return 0
 
 

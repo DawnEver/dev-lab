@@ -37,6 +37,11 @@ def test_install_runs_the_ops_door_from_the_servers_kit_checkout() -> None:
     assert line == 'sudo /opt/dev-lab/.venv/bin/python -m dev_lab.ops --config /etc/dev-lab/supervise.toml install'
 
 
+def test_gitea_show_reads_the_declared_app_ini_keys_through_the_ops_door() -> None:
+    line = remote_line(Server('forge', 'ops@forge.example'), 'gitea-show', None)
+    assert line == 'sudo /opt/dev-lab/.venv/bin/python -m dev_lab.ops --config /etc/dev-lab/supervise.toml gitea show'
+
+
 @pytest.mark.parametrize(
     'argv',
     [

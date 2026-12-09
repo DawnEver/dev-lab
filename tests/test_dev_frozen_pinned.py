@@ -43,7 +43,13 @@ def test_the_pinned_tree_is_read_not_the_working_copy(tmp_path: Path) -> None:
     assert frozen.pinned_files(root, 'schema/ir') == {'schema/ir/b.toml': b'b = 2\n'}
 
 
+def test_the_freeze_file_itself_is_named_as_self_pinned(tmp_path: Path) -> None:
+    root = _repo(tmp_path / 'r')
+    with pytest.raises(ValueError, match=r'freeze\.toml is freeze\.toml itself \(`= "self"`\)'):
+        frozen.pinned_files(root, 'freeze.toml')
+
+
 def test_a_path_under_no_frozen_row_is_refused_by_name(tmp_path: Path) -> None:
     root = _repo(tmp_path / 'r')
-    with pytest.raises(ValueError, match=r'README\.md is under no \[frozen\] row of freeze\.toml'):
+    with pytest.raises(ValueError, match=r'README\.md is under no \[frozen\] object-id row of freeze\.toml'):
         frozen.pinned_files(root, 'README.md')

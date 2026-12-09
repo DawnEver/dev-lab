@@ -11,9 +11,10 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Any, Final, Protocol, cast
 
 import lab_commons.launch as _door
 from lab_commons.temp import TEMP_PREFIX
@@ -24,16 +25,29 @@ from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgeapp import installation
 from dev_lab.dev.forgecred import authorization
 from dev_lab.dev.forgemergecall import merge
-from dev_lab.dev.forgepulls import pr_list
+from dev_lab.dev.forgepause import Pause, paused
+from dev_lab.dev.forgepulls import comment_list, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
-from dev_lab.dev.reviewgate import manifest_at
+from dev_lab.dev.landingfolds import clean_after_landing
+from dev_lab.dev.lanepolicy import Policy
+from dev_lab.dev.reviewgate import file_at, manifest_at
 from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
 from dev_lab.ops.wavesweep import Pull
 
-__all__ = ['ClientForge', 'Forge', 'NotFastForward', 'credential', 'fast_forward']
+__all__ = [
+    'ClientForge',
+    'Forge',
+    'NotAncestor',
+    'NotFastForward',
+    'clean_folds_at',
+    'contains',
+    'credential',
+    'fast_forward',
+    'merge_at',
+]
 
 _GIT: Final = shutil.which('git') or 'git'
 
@@ -42,9 +56,44 @@ class NotFastForward(ValueError):
     """The trunk may not move to the sha: it is off the integration branch, or the move is not a fast-forward."""
 
 
+class NotAncestor(ValueError):
+    """The sha a ``merge --at`` names is not an ancestor of (nor equal to) the PR's head: it is not the PR's to land."""
+
+
+#: The committer of a ``merge --at`` merge commit.
+_IDENTITY: Final = ('-c', 'user.name=break-glass', '-c', 'user.email=break-glass@localhost')
+
+
 def _git(cwd: Path, env: Mapping[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     return _door.run([_GIT, '-C', str(cwd), *args], capture_output=True, text=True, encoding='utf-8', check=False,
                      timeout=600, env=dict(env))  # fmt: skip
+
+
+def _env(header: str) -> dict[str, str]:
+    """The git environment: no prompt, and *header* (``Authorization: ...``) through config, never argv."""
+    env = child_env({'GIT_TERMINAL_PROMPT': '0'})
+    if header:
+        env |= {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.extraHeader', 'GIT_CONFIG_VALUE_0': header}
+    return env
+
+
+def contains(url: str, header: str, branch: str, sha: str) -> tuple[str, bool]:
+    """``(tip, held)``: *url*'s *branch* RE-READ now, and whether ``merge-base --is-ancestor <sha> <tip>`` holds.
+
+    A commits-only fetch (``--filter=tree:0``: ancestry needs no tree) into a throwaway directory, nothing kept; a
+    *sha* the fetched history lacks is not held, never fetched lazily. Raises ``OSError`` when the branch cannot be
+    fetched.
+    """
+    env = _env(header) | {'GIT_NO_LAZY_FETCH': '1'}
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-landed-') as held:
+        where = Path(held)
+        _git(where, env, 'init', '-q', '--bare')
+        got = _git(where, env, 'fetch', '-q', '--filter=tree:0', url, f'+refs/heads/{branch}:refs/b')
+        if got.returncode != 0:
+            msg = f'fetching {branch} failed: {got.stderr.strip()[-300:]}'
+            raise OSError(msg)
+        tip = _git(where, env, 'rev-parse', 'refs/b').stdout.strip()
+        return tip, _git(where, env, 'merge-base', '--is-ancestor', sha, 'refs/b').returncode == 0
 
 
 def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str) -> str:
@@ -54,9 +103,7 @@ def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str) 
     and nothing is pushed. *header* (``Authorization: ...``, may be ``''``) reaches git through the environment,
     never argv, so no process listing shows the token. A blobless fetch into a throwaway directory: nothing is kept.
     """
-    env = child_env({'GIT_TERMINAL_PROMPT': '0'})
-    if header:
-        env |= {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.extraHeader', 'GIT_CONFIG_VALUE_0': header}
+    env = _env(header)
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-promote-') as held:
         where = Path(held)
         _git(where, env, 'init', '-q', '--bare')
@@ -75,6 +122,76 @@ def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str) 
             msg = f'{trunk} did not take {sha[:12]}: {pushed.stderr.strip()[-300:]}'
             raise OSError(msg)
         return old
+
+
+def merge_at(url: str, header: str, pr: int, *, sha: str, integration: str, message: str) -> str:
+    """Push to *url*'s *integration* a merge commit of *sha* saying *message*, NON-FORCED; returns the new tip.
+
+    *sha* must be an ancestor of (or equal to) PR *pr*'s head (``refs/pull/<pr>/head``), else :class:`NotAncestor`
+    naming its door, and nothing is pushed; a textual conflict with *integration* is an ``OSError`` naming its paths.
+    The merge is git's own (``merge-tree --write-tree``) in a blobless throwaway clone; *header* reaches git through
+    the environment, never argv.
+    """
+    env = _env(header)
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-at-') as held:
+        where = Path(held)
+        _git(where, env, 'init', '-q', '--bare')
+        _git(where, env, 'remote', 'add', 'origin', url)
+        wanted = (f'+refs/heads/{integration}:refs/i', f'+refs/pull/{pr}/head:refs/h')
+        if (got := _git(where, env, 'fetch', '-q', '--filter=blob:none', 'origin', *wanted)).returncode != 0:
+            msg = f'fetching {integration} and #{pr} head failed: {got.stderr.strip()[-300:]}'
+            raise OSError(msg)
+        head = _git(where, env, 'rev-parse', 'refs/h').stdout.strip()
+        if _git(where, env, 'merge-base', '--is-ancestor', sha, 'refs/h').returncode != 0:
+            msg = (f'{sha[:12]} is not an ancestor of #{pr} head {head[:12]}: --at lands only a commit '
+                   f'the PR holds. Door: name a commit of its branch (git log {head[:12]}), or push the '
+                   'reviewed one to it')  # fmt: skip
+            raise NotAncestor(msg)
+        tip = _git(where, env, 'rev-parse', 'refs/i').stdout.strip()
+        tree = _git(where, env, 'merge-tree', '--write-tree', '--name-only', tip, sha)
+        if tree.returncode != 0:
+            paths = ', '.join(tree.stdout.split('\n\n')[0].splitlines()[1:]) or tree.stderr.strip()[-300:]
+            msg = f'{sha[:12]} conflicts with {integration} at {tip[:12]} on {paths}: sync it, then rerun'
+            raise OSError(msg)
+        made = _git(where, env, *_IDENTITY, 'commit-tree', tree.stdout.splitlines()[0], '-p', tip, '-p', sha,
+                    '-m', message)  # fmt: skip
+        if made.returncode != 0:
+            msg = f'the merge commit of {sha[:12]} could not be written: {made.stderr.strip()[-300:]}'
+            raise OSError(msg)
+        merged = made.stdout.strip()
+        if (pushed := _git(where, env, 'push', '-q', url, f'{merged}:refs/heads/{integration}')).returncode != 0:
+            msg = f'{integration} did not take the merge of {sha[:12]}: {pushed.stderr.strip()[-300:]}'
+            raise OSError(msg)
+        return merged
+
+
+def clean_folds_at(
+    url: str, header: str, client: Client, number: int, *, landed_as: str, policy: Policy,
+    ephemeral: Callable[[str], bool],
+) -> str:  # fmt: skip
+    """PR *number*'s landing fold cleanup (:func:`dev_lab.dev.landingfolds.clean_after_landing`) on *url*; its line.
+
+    Judged in a throwaway repository holding every branch of *url* as ``origin/<branch>`` (whole objects: the content
+    judge reads blobs, and no lazy fetch runs without the header); each delete is a leased push as the break-glass
+    identity. Never raises: a fetch that fails is the line.
+    """
+    env = _env(header)
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-folds-') as held:
+        where = Path(held)
+        _git(where, env, 'init', '-q')
+        got = _git(where, env, 'fetch', '-q', '--no-tags', url, '+refs/heads/*:refs/remotes/origin/*')
+        if got.returncode != 0:
+            return f'folds NOT cleaned -- fetching {url} failed: {got.stderr.strip()[-300:]}; the serve sweep retries'
+
+        def push(root: Path, branch: str, sha: str) -> str:
+            lease = f'--force-with-lease=refs/heads/{branch}:{sha}'
+            done = _git(root, env, 'push', '-q', lease, url, '--delete', f'refs/heads/{branch}')
+            return '' if done.returncode == 0 else done.stderr.strip()[-300:]
+
+        return clean_after_landing(
+            where, client, number, policy=policy, landed_as=landed_as, ephemeral=ephemeral, session='break-glass',
+            say=lambda _line: None, fetch=lambda _root: None, push=push,
+        )  # fmt: skip
 
 
 class Forge(Protocol):
@@ -107,12 +224,44 @@ class Forge(Protocol):
         """Comment on PR *number*."""
         ...
 
+    def comments(self, number: int) -> Sequence[str]:
+        """The body of every comment on PR *number*, oldest first."""
+        ...
+
     def merge(self, number: int, *, head: str, message: str) -> str:
         """Merge PR *number* at *head* with a merge commit saying *message*; the head-delete line, else ``''``."""
         ...
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha*, non-forced; raises :class:`NotFastForward`; returns the trunk before."""
+        ...
+
+    def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
+        """Push a merge of *sha*, an ancestor of PR *number*'s head, to *integration*; raises :class:`NotAncestor`."""
+        ...
+
+    def paused(self) -> Pause | None:
+        """The repository's standing landing pause (:func:`dev_lab.dev.forgepause.paused`), else ``None``."""
+        ...
+
+    def file_at(self, path: str, ref: str) -> str:
+        """The text of *path* at *ref*; raises ``ValueError`` when it cannot be read."""
+        ...
+
+    def workflow_runs(self, workflow: str) -> Sequence[float]:
+        """When each listed run of *workflow* was created (epoch seconds), newest first."""
+        ...
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        """Start *workflow* on *ref* (``workflow_dispatch``)."""
+        ...
+
+    def contains(self, branch: str, sha: str) -> tuple[str, bool]:
+        """``(tip, held)``: *branch* re-read now, and whether it holds *sha*; raises ``OSError`` when unread."""
+        ...
+
+    def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
+        """Close and delete what landed PR *number* folds (:func:`clean_folds_at`); the line said. Never raises."""
         ...
 
 
@@ -142,6 +291,10 @@ class ClientForge:
         """Every open PR (:func:`dev_lab.dev.forgepulls.pr_list`)."""
         return [Pull(one.number, one.base, one.head_sha, one.draft) for one in pr_list(self._client)]
 
+    def paused(self) -> Pause | None:
+        """The repository's standing landing pause (:func:`dev_lab.dev.forgepause.paused`), else ``None``."""
+        return paused(self._client)
+
     def labels(self, number: int) -> tuple[str, ...]:
         """The labels PR *number* carries, read fresh (both backends' pull JSON lists them by name)."""
         return self._client.pr_view(number).labels
@@ -150,10 +303,55 @@ class ClientForge:
         """Comment on PR *number*."""
         self._client.issue_comment(number, body)
 
+    def comments(self, number: int) -> Sequence[str]:
+        """The body of every comment on PR *number* (:func:`dev_lab.dev.forgepulls.comment_list`)."""
+        return [one.body for one in comment_list(self._client, number)]
+
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha* as the break-glass identity (:func:`fast_forward`); returns the trunk before."""
-        header = f'Authorization: {authorization("x-access-token", self._token, "")}'
-        return fast_forward(self._url, header, trunk, integration, sha)
+        return fast_forward(self._url, self._header, trunk, integration, sha)
+
+    def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
+        """A merge of *sha* pushed as the break-glass identity (:func:`merge_at`); the PR stays open."""
+        return merge_at(self._url, self._header, number, sha=sha, integration=integration, message=message)
+
+    def file_at(self, path: str, ref: str) -> str:
+        """The text of *path* at *ref*, as the forge holds it (:func:`dev_lab.dev.reviewgate.file_at`)."""
+        return file_at(self._client, path, ref)
+
+    def workflow_runs(self, workflow: str) -> Sequence[float]:
+        """When the newest runs of *workflow* were created (epoch seconds), newest first (GitHub Actions)."""
+        answer: Any = self._client.call('GET', f'{self._client.repo}/actions/workflows/{workflow}/runs?per_page=5')
+        body = cast('dict[str, Any]', answer) if isinstance(answer, dict) else {}
+        runs: list[dict[str, Any]] = body.get('workflow_runs', [])
+        return [datetime.fromisoformat(one['created_at']).timestamp() for one in runs if one.get('created_at')]
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        """Start *workflow* on *ref* by ``workflow_dispatch`` (the App needs ``actions: write``)."""
+        self._client.call('POST', f'{self._client.repo}/actions/workflows/{workflow}/dispatches', {'ref': ref})
+
+    @property
+    def _header(self) -> str:
+        return f'Authorization: {authorization("x-access-token", self._token, "")}'
+
+    def contains(self, branch: str, sha: str) -> tuple[str, bool]:
+        """Whether *branch* holds *sha*, re-read as the break-glass identity (:func:`contains`)."""
+        return contains(self._url, self._header, branch, sha)
+
+    def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
+        """What landed PR *number* folds, closed and deleted (:func:`clean_folds_at`) under the merge's branch set."""
+        try:
+            found = self._client.pr_view(number)
+            declared = merge_branchset(
+                manifest_at(self._client, found.base), f'pyproject.toml at {found.base}',
+                lambda: manifest_at(self._client, found.head_sha), f'pyproject.toml at {found.head_sha}',
+            )  # fmt: skip
+        except (OSError, ValueError) as unread:
+            return f'folds NOT cleaned -- the branch set was not read: {unread}; the serve sweep retries'
+        return clean_folds_at(
+            self._url, self._header, self._client, number, landed_as=landed_as, policy=policy,
+            ephemeral=declared.is_ephemeral,
+        )  # fmt: skip
 
     def merge(self, number: int, *, head: str, message: str) -> str:
         """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend); the delete line.

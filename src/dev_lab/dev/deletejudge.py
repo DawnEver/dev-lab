@@ -60,7 +60,8 @@ LOSSY: Final = '{branch}: refused -- {count} commit(s) exist on it alone ({commi
 PROTECTED: Final = '{branch}: refused -- it is {why}, never deleted'
 DISCARDED: Final = (
     '{branch}: refused -- {holder} holds its commits only as ancestors: merge {merge} kept none of its content in: '
-    '{files}'
+    '{files} (each a blob the integration line never held; a stale snapshot it superseded does not count). Door: '
+    'merge those files into the integration branch, or the user approves the discard (branchset --discard)'
 )
 _UNFETCHED: Final = '{branch}: refused -- {sha} is not a commit this clone holds, so what it carries is unknown'
 _FIRST: Final = 5
@@ -85,8 +86,8 @@ def judge(
 
     Lossless when *policy* declares *branch* derived; else when every commit on it is on integration, or on another
     live origin branch or open PR head -- never one of the branches *gone* with it, nor a derived one -- else, by
-    content, when no file its own commits wrote differs from integration (:func:`unlanded`). FAILS CLOSED: a *sha*
-    this clone does not hold is refused, never judged empty.
+    content, when its own commits wrote a file (:func:`wrote_nothing`) and none differs from integration
+    (:func:`unlanded`). FAILS CLOSED: a *sha* this clone does not hold is refused, never judged empty.
     """
     if why := _protected(policy, branch, open_heads):
         return Verdict(branch, refused=PROTECTED.format(branch=branch, why=why))
@@ -103,12 +104,14 @@ def judge(
     if held := _held(root, branch, sha, others, open_heads):
         return held
     lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in others)) or '').split()
+    nothing = bool(lost) and wrote_nothing(root, sha, others)
     files = unlanded(root, sha, others, policy.integration, exempt=GENERATED) if lost else ()
-    if not files:
+    if not files and not nothing:
         by_content = f'{policy.integration} (by content: no content {policy.integration} lacks)'
         return Verdict(branch, sha, container=by_content if lost else 'the union of the other origin branches')
     shown = ', '.join(one[:12] for one in lost[:_FIRST]) + (' ...' if len(lost) > _FIRST else '')
-    refused = LOSSY.format(branch=branch, count=len(lost), commits=shown, files=', '.join(files))
+    lossy = LOSSY.format(branch=branch, count=len(lost), commits=shown, files=', '.join(files))
+    refused = NOTHING_LANDED.format(branch=branch) if nothing else lossy
     others_refs = (f'{ORIGIN}{name}' for name in others)
     roots = (git_out(root, 'rev-list', '--max-parents=0', sha, '--not', *others_refs) or '').split()
     return Verdict(branch, sha, lost=tuple(lost), refused=refused, roots=tuple(roots))
@@ -186,7 +189,8 @@ def discarded(root: Path, sha: str, holder: str) -> tuple[str, tuple[str, ...]] 
     arrives, so ``merge-base --is-ancestor`` reads the work as landed. The LANDING MERGE is the oldest commit on
     *holder*'s first-parent chain that reaches *sha*; when *sha* is itself on that chain it landed directly. A file
     the branch changed since its merge base with the landing merge's first parent was DISCARDED when the merge kept
-    the first parent's entry and that entry is not the branch's. A false "discarded" is safe; a false "landed" loses
+    the first parent's entry and that entry is not the branch's -- unless the branch's entry is a historical version on
+    the first parent's line (:func:`_superseded`). A false "discarded" is safe; a false "landed" loses
     work. Fails closed: git failing to answer names every file the branch wrote.
     """
     chain = (git_out(root, 'rev-list', '--first-parent', '--ancestry-path', f'{sha}..{holder}') or '').split()
@@ -207,8 +211,32 @@ def discarded(root: Path, sha: str, holder: str) -> tuple[str, tuple[str, ...]] 
     if any(tree is None for tree in trees):
         return merge, tuple(paths)
     kept, before, branch = (tree or {} for tree in trees)
-    files = tuple(path for path in paths if kept.get(path) == before.get(path) != branch.get(path))
+    dropped = [path for path in paths if kept.get(path) == before.get(path) != branch.get(path)]
+    files = tuple(sorted(set(dropped) - _superseded(root, first.strip(), dropped, branch)))
     return (merge, files) if files else None
+
+
+def _superseded(root: Path, line: str, paths: Sequence[str], branch: Mapping[str, str]) -> frozenset[str]:
+    """The *paths* whose *branch* entry is a historical version on *line*: SUPERSEDED, NOT LOST.
+
+    A lane carrying an old integration-side snapshot (its blob was once written on *line*, which later moved on)
+    loses nothing when the landing merge keeps *line*'s newer entry; ``-m`` counts a blob a merge resolution wrote.
+    A deleted path, or a blob that never appeared on *line*, is not superseded; git failing to answer supersedes
+    nothing (fails closed).
+    """
+    wanted = {path: entry.split()[1] for path, entry in branch.items() if path in paths}
+    if not wanted:
+        return frozenset()
+    raw = git_out(root, 'log', '-m', '--raw', '--no-abbrev', '--no-renames', '--format=', line, '--', *wanted)
+    if raw is None:
+        return frozenset()
+    seen: set[tuple[str, str]] = set()
+    for record in raw.splitlines():
+        if not record.startswith(':') or '	' not in record:
+            continue
+        meta, path = record.split('	', 1)
+        seen.add((path, meta.split()[3]))
+    return frozenset(path for path, blob in wanted.items() if (path, blob) in seen)
 
 
 def _grant_path(root: Path, branch: str) -> Path:
@@ -239,6 +267,21 @@ def _protected(policy: Policy, branch: str, open_heads: dict[str, int]) -> str:
     if branch in {policy.integration, policy.trunk}:
         return 'the integration branch or the trunk'
     return f'the head of open PR #{open_heads[branch]}' if branch in open_heads else ''
+
+
+#: Why a branch whose own commits wrote no path is never landed BY CONTENT: "no file differs" is vacuous for it.
+NOTHING_LANDED: Final = '{branch}: kept -- its commits wrote nothing yet (a claim-only head); it is not landed'
+
+
+def wrote_nothing(root: Path, sha: str, others: Sequence[str]) -> bool:
+    """*sha*'s own commits (those *others* lack) wrote no path: a claim-only or net-empty head; FAILS CLOSED (False).
+
+    The one guard every BY-CONTENT landed judge reads first: a branch that wrote nothing has landed nothing, so
+    :func:`unlanded` coming back empty for it is vacuous, not a landing (claim-only PRs swept 2026-12-04).
+    """
+    tip_only = [sha, '--not', *(f'{ORIGIN}{name}' for name in others)]
+    written = git_out(root, 'log', '-z', '--format=', '--name-only', '--cc', *tip_only)
+    return written is not None and not {path.strip('\n') for path in written.split('\0')} - {''}
 
 
 def unlanded(

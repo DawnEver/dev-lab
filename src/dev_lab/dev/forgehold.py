@@ -78,3 +78,7 @@ def main(argv: Sequence[str], *, cwd: Path | None = None, client: Client | None 
     else:
         emit(f'#{pull.number} is released: the merge tick judges it again')
     return 0
+
+
+# a PR held from the merge tick by a label where its draft is refused, new here
+__provenance__ = ('original',)

@@ -31,6 +31,8 @@ __all__ = [
     'CODEX_HOME_ENV',
     'MACHINE_ENV',
     'PROJECT_DIR_ENV',
+    'PYTHON_ENV',
+    'ROLE_CHECKOUT_ENV',
     'SUDO_USER_ENV',
     'USER_ENVS',
     'UV_PYTHON_ENV',
@@ -52,6 +54,19 @@ MACHINE_ENV: Final = 'HARNESS_MACHINE'
 SUDO_USER_ENV: Final = 'SUDO_USER'
 #: The interpreter request every uv this process starts inherits (:mod:`dev_lab.dev.uvpin` judges it).
 UV_PYTHON_ENV: Final = 'UV_PYTHON'
+#: THE INTERPRETER HANDSHAKE. ``githooks.run_hook`` (and any tool spawning git) exports this variable and a
+#: shipped script that needs
+#: this package reads it: a bash hook cannot recover ``sys.executable``, and guessing one from
+#: ``PATH`` would let an ImportError be reported as a policy refusal. Named here, once, because the
+#: dispatcher that sets it and the script that reads it must agree, and a second spelling of the
+#: name is how they stop agreeing.
+PYTHON_ENV: Final = 'LAB_PYTHON'
+#: THE ROLE HANDSHAKE. ``deploy-fleet --at-integration`` runs its child in a detached kit worktree whose branch names
+#: no task, and passes the checkout its own task is proven by under this name. It names a PATH only: the child reads
+#: the task from that checkout's branch and still verifies a signed, unexpired grant for it
+#: (:mod:`dev_lab.dev.hpcaccount.session`), so it can claim nothing the parent's checkout does not already prove.
+ROLE_CHECKOUT_ENV: Final = 'DEV_LAB_ROLE_CHECKOUT'
+
 #: The login name, as POSIX then Windows spell it.
 USER_ENVS: Final = ('USER', 'USERNAME')
 #: The GitHub Actions run a job executes in, as the runner names it: server, ``owner/repo``, run id.
@@ -90,6 +105,8 @@ class Harness:
     user: str = ''
     sudo_user: str = ''
     uv_python: str = ''
+    lab_python: str = ''
+    role_checkout: str = ''
 
 
 def context(env: Mapping[str, str] | None = None) -> Harness:
@@ -103,6 +120,8 @@ def context(env: Mapping[str, str] | None = None) -> Harness:
         user=next((value for name in USER_ENVS if (value := env.get(name, ''))), ''),
         sudo_user=env.get(SUDO_USER_ENV, ''),
         uv_python=env.get(UV_PYTHON_ENV, '').strip(),
+        lab_python=env.get(PYTHON_ENV, '').strip(),
+        role_checkout=env.get(ROLE_CHECKOUT_ENV, '').strip(),
     )
 
 

@@ -134,6 +134,7 @@ def poll_session(
     say: Callable[[str], None],
     seen: set[str],
     faults: list[str] | None = None,
+    spent: Callable[[], bool] | None = None,
 ) -> int:
     """ONE read of every open or pending PR of *session*, saying each change not in *seen*; how many are still open.
 
@@ -143,7 +144,10 @@ def poll_session(
     next poll; it never stops the other rows.
     """
     live = 0
-    for row in (*sessionprs.open_rows(session), *sessionprs.pending_rows(session)):
+    for index, row in enumerate((*sessionprs.open_rows(session), *sessionprs.pending_rows(session))):
+        if index and spent is not None and spent():  # the tick's budget: the rest is read next tick
+            live += 1
+            continue
         try:
             live += _poll(session, row, clients(row.forge), say, seen)
         except (ForgeCallFailed, ListingIncomplete, ValueError) as failed:
@@ -153,3 +157,7 @@ def poll_session(
             if faults is not None:
                 faults.append(f'session {session} row {row.key} branch {row.branch}: {type(failed).__name__}: {first}')
     return live
+
+
+# ORIGINAL: split from forgewatch: one read of a session's PRs, shared by both watchers (2026-11-15)
+__provenance__ = ('original',)

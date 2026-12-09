@@ -49,8 +49,8 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics, venvpointer, walls
-from dev_lab.dev.githooks import fitting, inprocess
+from dev_lab.dev import familyroot, lockpins, metrics, venvpointer, walls
+from dev_lab.dev.githooks import fitting, inprocess, kitlag
 from dev_lab.dev.githooks._gitread import (
     PushLine,
     clean_merge,
@@ -62,15 +62,17 @@ from dev_lab.dev.githooks._gitread import (
     worktree_diff,
 )
 from dev_lab.dev.githooks._rowdoor import door_lines, known_door
-from dev_lab.dev.githooks.gitfailure import git_failed
+from dev_lab.dev.githooks.gitfailure import git_failed, git_timed_out
 from dev_lab.dev.githooks.table import ADVISORY, STAGES, Hook, hook_table
 
 __all__ = [
     'IMPORT_ERROR_ENV',
     'PUSH_URL_ENV',
+    'ROW_TIMEOUT_S',
     'borrowed_interpreter',
     'in_process',
     'resolve',
+    'row_timed_out',
     'run_stage',
 ]
 
@@ -112,19 +114,37 @@ def _chunks(paths: Sequence[str]) -> list[list[str]]:
 Runner = Callable[[list[str], Path, str | None, Mapping[str, str]], tuple[int, str]]
 
 
-def _subprocess_runner(argv: list[str], cwd: Path, stdin: str | None, env: Mapping[str, str]) -> tuple[int, str]:
-    done = _door.run(
-        argv,
-        cwd=cwd,
-        input=stdin,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        check=False,
-        env={**os.environ, **env},
+#: The wall on one hook row's command: a row is a lint or a gate, never a build; a row that outruns it is stuck.
+ROW_TIMEOUT_S: Final = 900
+
+
+def row_timed_out(argv: Sequence[str], wall: float) -> str:
+    """The one line a row's command that outran *wall* leaves: the command, the wall, the door."""
+    return (
+        f'[githooks] GITHOOKS-ROW-TIMEOUT -- `{" ".join(argv)}` outran its {wall:g}s wall and was stopped. '
+        f'Door: run that command alone to see where it stalls (a lock, a network read, a prompt), fix it, '
+        f'and retry the git command.\n'
     )
+
+
+def _subprocess_runner(argv: list[str], cwd: Path, stdin: str | None, env: Mapping[str, str]) -> tuple[int, str]:
+    try:
+        done = _door.run(
+            argv,
+            cwd=cwd,
+            input=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            check=False,
+            env={**os.environ, **env},
+            timeout=ROW_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as slow:
+        said = slow.output if isinstance(slow.output, str) else ''
+        return 1, f'{said}{row_timed_out(argv, ROW_TIMEOUT_S)}'
     return done.returncode, done.stdout or ''
 
 
@@ -171,13 +191,24 @@ def _run_hook(
     run = runner or (_in_process_runner if in_process(hook) else _subprocess_runner)
     code, output = 0, ''
     for argv in argvs:
-        code, out = run(argv, root, stdin, {**env, **hook.env})
+        try:
+            code, out = run(argv, root, stdin, {**env, **hook.env})
+        except FileNotFoundError:
+            code, out = 1, missing_executable(hook, argv[0], root)
         output += out
         if code:
             break
     if hook.stage == 'pre-commit' and (after := worktree_diff(root)) != tree:
         return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after))}\n', after
     return code, output, tree
+
+
+def missing_executable(hook: Hook, executable: str, root: Path) -> str:
+    """Row *hook* names an *executable* that is not there (a half-built venv): the row, the file, the door."""
+    return (
+        f'{hook.wall_rule()}: {hook.stage} row {hook.id} could not start: its executable {executable} does not exist '
+        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()}\n'
+    )
 
 
 def rewrote_lines(hook: Hook, paths: Sequence[str]) -> str:
@@ -246,12 +277,36 @@ def _selected(
             err=True,
         )
         return None
+    if said := _kit_behind_lock(stage, root, door):
+        emit(said, err=True)
+        return ()
     for hook in chosen:
         if hook.bootstraps:
             emit(
                 f'[githooks] {stage}: this checkout has no venv -- {hook.id} bootstraps it; else run: {door}', err=True
             )
     return tuple(hook for hook in chosen if hook.bootstraps)
+
+
+def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:
+    """ENV-BEHIND-LOCK at the borrowed fallback: the borrowed kit's git deps against *root*'s ``uv.lock``.
+
+    Consumer v1 #1557: a new worktree's post-checkout fell back to the main checkout's stale kit, whose follow
+    ignored ``lab.nativeBuild=false`` and detached a native build. A kit behind the target's lock launches nothing.
+    """
+    stale = lockpins.mismatches(lockpins.installed_git(), lockpins.locked_git(root / 'uv.lock'))
+    if not stale:
+        return None
+    lagging = '; '.join(f'{one.name} {one.commit[:12]}, lock pins {pin[:12]}' for one, pin in stale)
+    try:
+        main = familyroot.main_checkout(root).as_posix()
+    except RuntimeError:
+        main = '<main checkout>'
+    return (
+        f"[githooks] {stage}: ENV-BEHIND-LOCK -- the borrowed kit {sys.executable} is behind {root.as_posix()}'s "
+        f'lock ({lagging}), so nothing was launched. Bring the kit current: {sys.executable} -m '
+        f'dev_lab.dev.venvfollow --root {main}; then bootstrap this checkout with that current kit: {door}'
+    )
 
 
 def _report(stage: str, hook: Hook, code: int, output: str) -> int:
@@ -304,11 +359,17 @@ def run_stage(
         msg = f'unknown hook stage {stage!r}; the family runs {list(STAGES)}'
         raise ValueError(msg)
     try:
+        if lagging := kitlag.kit_behind_integration(stage, root):
+            emit(lagging, err=True)
+            return 1
         return _run_stage(
             stage, git_args, root=root, stdin=stdin, hooks=hooks, runner=runner, env=env, borrowed=borrowed
         )
     except subprocess.CalledProcessError as failed:
         emit(git_failed(stage, failed), err=True)
+        return 1
+    except subprocess.TimeoutExpired as slow:
+        emit(git_timed_out(stage, slow), err=True)
         return 1
 
 
@@ -422,7 +483,7 @@ def _log(
         )
     for hook_id, output in refused.items():
         rule = walls.hook_rule(hook_id, output, (declared or {}).get(hook_id, ''))
-        walls.refused(root, repo=repo, rule=rule, reason=stage, remedy=walls.has_remedy(output), cause=output)
+        walls.refused(root, repo=repo, rule=rule, reason=stage, remedy=walls.names_its_door(output), cause=output)
 
 
 def _verdict(stage: str, failed: Sequence[str]) -> int:

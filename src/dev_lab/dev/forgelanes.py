@@ -121,3 +121,6 @@ def open_lanes(
         lines.append(f'{branch}: opened #{pr.number} -- {auto_merge(client, pr.number)}')
         opened.append((branch, sha, pr.number))
     return lines, opened
+
+
+__provenance__ = ('original',)

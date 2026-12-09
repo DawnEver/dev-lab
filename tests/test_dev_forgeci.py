@@ -19,7 +19,7 @@ from _forge_fake import make_repo
 from dev_lab.dev import forgeci
 from dev_lab.dev.datedlog import FAMILY_KINDS
 from dev_lab.dev.forge import Forge, NoCredential
-from dev_lab.dev.forgecli import NOUNS
+from dev_lab.dev.forgecli import NOUNS, Door
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgestatus import CI_LOGS_DOOR, status_show
 from dev_lab.dev.forgework import GITEA, GITHUB, Backend, Client
@@ -142,7 +142,9 @@ def _printed(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
 
 
 def test_the_forge_door_routes_ci_to_this_module() -> None:
-    assert NOUNS['ci'] is forgeci.main
+    door = NOUNS['ci']
+    assert isinstance(door, Door)
+    assert door.target() is forgeci.main
 
 
 def test_a_pull_request_resolves_to_its_head_and_only_runs_of_that_head_are_read(checkout: Path) -> None:

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import lab_commons.launch as _door
+from lab_commons.box import Capacity
 from lab_commons.box.machine import provided
 from lab_commons.box.providers import inventory
 from lab_commons.compute.presence import cached, declared_versions, measured, refresh
@@ -34,7 +35,7 @@ from lab_commons.hpc.records import write_record
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 from lab_commons.hpc.testcells import TestCell
 
-from dev_lab.dev import cargostep
+from dev_lab.dev import cargostep, gpuneeds
 from dev_lab.dev.famtests.alwayson import resource_nodes
 from dev_lab.dev.forgeoutbox import PostFailed
 from dev_lab.dev.forgestatus import verdict_commit
@@ -57,7 +58,8 @@ def present_here(root: Path) -> frozenset[str]:
     Presence is re-probed where due against *root*'s declared versions (:func:`lab_commons.compute.presence.refresh`).
     """
     found = inventory(provided(section('capabilities')), refresh(declared_versions(root)))
-    return frozenset({this_platform(), *(name for name, one in found.items() if one.present)})
+    gpu = gpuneeds.present(Capacity.read())  # learn by the probed GPU, never declared
+    return frozenset({this_platform(), *gpu, *(name for name, one in found.items() if one.present)})
 
 
 def owners(root: Path, sha: str, reported: Collection[str], collect: Callable[[str], Sequence[str]]) -> dict[str, str]:

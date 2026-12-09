@@ -13,6 +13,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from lab_commons.compute.durable import durable_text
+
 __all__ = ['Lockout', 'guarded']
 
 
@@ -34,10 +36,7 @@ def _load(state: Path) -> Lockout:
 
 
 def _save(state: Path, lock: Lockout) -> None:
-    state.mkdir(parents=True, exist_ok=True)
-    partial = _file(state).with_suffix('.partial')
-    partial.write_text(json.dumps(asdict(lock)), encoding='utf-8')
-    partial.replace(_file(state))
+    durable_text(_file(state), json.dumps(asdict(lock)))
 
 
 def guarded(

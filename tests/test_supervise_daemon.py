@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
-from lab_commons.box import hold
+from lab_commons.box import Refused, hold
 from lab_commons.compute.model import Demand
 from lab_commons.config import CONFIG_ENV
 
@@ -290,3 +292,65 @@ def test_build_registry_refuses_a_chain_that_names_no_action() -> None:
     """Caught while assembling, not in the middle of applying a remedy."""
     with pytest.raises(ValueError, match='names no action'):
         build_registry({'components': {}, 'remedies': {'down': [{'on': 'critical'}]}})
+
+
+class _BehindLedger(Refused):
+    """The shape of lab-commons' schema-behind refusal: its path, its version, and its door."""
+
+    def __init__(self, path: Path) -> None:
+        self.path, self.found = path, 0
+        super().__init__(f'box ledger {path} is at schema version 0: refused -- migrate it once: '
+                         'python -m lab_commons.box migrate')  # fmt: skip
+
+
+class _Sent:
+    def __init__(self) -> None:
+        self.notices: list[object] = []
+
+    def send(self, notice: object) -> list[object]:
+        self.notices.append(notice)
+        return []
+
+
+def test_a_refused_cycle_alarms_once_per_cause_with_its_door(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-07: a refused cycle was only a log line, and the forge's card went STALE for 10.8 days unseen."""
+    loop = _loop(tmp_path, _Probe())
+    sent = _Sent()
+    loop.notifier = sent  # type: ignore[assignment]
+    ledger = tmp_path / 'box.sqlite'
+    ledger.write_text('', encoding='utf-8')
+
+    def refuse(*_a: object, **_k: object) -> None:
+        raise _BehindLedger(ledger)
+
+    monkeypatch.setattr(daemon, 'run_cycle', refuse)
+    monkeypatch.setattr(daemon.os, 'getuid', lambda: -1, raising=False)  # not the ledger's owner: no migration
+    assert loop.once(_CLOCK) is None
+    assert loop.once(_CLOCK) is None
+    assert len(sent.notices) == 1
+    notice = sent.notices[0]
+    assert 'lab_commons.box migrate' in notice.action  # type: ignore[attr-defined]
+
+
+def test_the_owner_migrates_a_behind_ledger_once_and_runs_the_cycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = _loop(tmp_path, _Probe())
+    sent = _Sent()
+    loop.notifier = sent  # type: ignore[assignment]
+    ledger = tmp_path / 'box.sqlite'
+    ledger.write_text('', encoding='utf-8')
+    migrated: list[str] = []
+    real = daemon.run_cycle
+
+    def cycle(*a: object, **k: object) -> object:
+        if not migrated:
+            raise _BehindLedger(ledger)
+        return cast('Callable[..., object]', real)(*a, **k)
+
+    monkeypatch.setattr(daemon, 'run_cycle', cycle)
+    monkeypatch.setattr(daemon.os, 'getuid', lambda: ledger.stat().st_uid, raising=False)
+    loop.migrate = lambda python: (migrated.append(python), 0)[1]
+    assert loop.once(_CLOCK) is not None
+    assert len(migrated) == 1
+    assert sent.notices == []

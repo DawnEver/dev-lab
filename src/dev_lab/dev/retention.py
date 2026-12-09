@@ -51,12 +51,13 @@ from lab_commons.hpc.layout import RootUndeclared, local_root
 from lab_commons.hpc.records import kept_text
 from lab_commons.log import emit
 
-from dev_lab.dev import oldcopies, quotawatch
+from dev_lab.dev import devdeclared, oldcopies, quotawatch
 from dev_lab.dev._retention_paths import Doomed
 from dev_lab.dev.diskusage import Usage, files_first, measure, pressure_text, read_usage, remove_tree
 from dev_lab.dev.familyroot import main_checkout
 from dev_lab.dev.forgedemand import seat_builds
 from dev_lab.dev.forgerunstate import directory as run_files
+from dev_lab.dev.hpcaccount.inventory import UNPUSHED
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.retentionplan import (
     Plan,
@@ -71,7 +72,7 @@ from dev_lab.dev.retentionplan import (
 from dev_lab.dev.retentionqueue import live_run_files, queued_ids, slurm_occupied
 from dev_lab.dev.servelock import held
 
-__all__ = ['EVENT', 'ROOT_DOOR', 'Freed', 'apply', 'main', 'serve_pass', 'summary']
+__all__ = ['EVENT', 'ROOT_DOOR', 'Freed', 'apply', 'main', 'serve_pass', 'summary', 'unpushed_checkouts']
 
 #: The ``event`` of every deletion line.
 EVENT: Final = 'lab_commons.forge.retention'
@@ -250,6 +251,29 @@ def current_builds(checkouts: Sequence[Path]) -> list[tuple[str, object]]:
     return out
 
 
+def unpushed_checkouts(repos: Path, run: Callable[..., Any] = _door.run) -> list[Path] | None:
+    """Each git checkout under *repos* holding a commit on no remote (:data:`~.hpcaccount.inventory.UNPUSHED`).
+
+    ``None`` when git cannot answer for one of them: an unread checkout may hold work, so nothing is judged.
+    """
+    held: list[Path] = []
+    for checkout in sorted(repos.iterdir()) if repos.is_dir() else []:
+        if not (checkout / '.git').exists():
+            continue
+        try:
+            done = run(
+                [_GIT, '-C', str(checkout), 'rev-list', '--count', *UNPUSHED.split()],
+                capture_output=True, text=True, encoding='utf-8', errors='replace', check=False, timeout=60,
+            )  # fmt: skip
+        except OSError, subprocess.SubprocessError:
+            return None
+        if done.returncode or not done.stdout.strip().isdigit():
+            return None
+        if int(done.stdout.strip()):
+            held.append(checkout)
+    return held
+
+
 def _crontab(run: Callable[..., Any] = _door.run) -> str | None:
     """The account's ``crontab -l`` (``''``: it has none); ``None`` when it cannot be read."""
     try:
@@ -299,8 +323,10 @@ def _plan_for(
             family=section('family_repos'),
             current_builds=current_builds(checkouts),
             idle=queued_ids() == set(),  # a toolchain goes only while no job of the account is queued or running
+            salvage=unpushed_checkouts(account / 'repos'),
         )
-    return workstation_plan([main_checkout(root)], policy, now=now)
+    found = devdeclared.uv_cache(door='retention')
+    return workstation_plan([main_checkout(root)], policy, now=now, uv_cache=found[0] if found else None)
 
 
 def serve_pass(

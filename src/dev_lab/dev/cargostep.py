@@ -34,10 +34,11 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
-from typing import IO, Final
+from typing import IO, TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
-from lab_commons.hpc.shell import FULL
+from lab_commons.hpc.builds import FULL, INCREMENTAL
+from lab_commons.hpc.records import write_record
 from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
@@ -48,6 +49,9 @@ from dev_lab.dev.platformparts import origin_url, part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
 from dev_lab.dev.reports import StepReport
 from dev_lab.dev.trialmerge import present
+
+if TYPE_CHECKING:
+    from lab_commons.hpc.testcells import TestCell
 
 __all__ = [
     'BANNER',
@@ -223,8 +227,9 @@ def workspaces(root: Path, tracked: Iterable[str]) -> tuple[str, ...]:
 
 
 def argv(cargo: str, manifest: str, command: str) -> list[str]:
-    """The cargo argv of one :data:`COMMANDS` entry for *manifest*'s workspace."""
+    """The cargo argv of one :data:`COMMANDS` entry -- or ``check``, ``forge land``'s compile gate -- for *manifest*."""
     tail = {
+        'check': ['--workspace', '--all-targets', '--locked'],
         'fmt': ['--all', '--', '--check'],
         'clippy': ['--workspace', '--all-targets', '--locked', '--', '-D', 'warnings'],
         # rustdoc's own flags as a --config, so the deny rides the argv on every host, not an env to forget.
@@ -368,12 +373,11 @@ def _boxed_tee(
 def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | None = None) -> int:
     """``verify --part cargo``: run every workspace and post ``tests/cargo`` at HEAD; the producer contract's exit.
 
-    One cell per workspace and command (:func:`node`), passed on exit 0, failed otherwise. A repo with no workspace
+    One cell per workspace and command (:func:`node`), passed or failed only on a completed Cargo exit.
+    A Box interruption leaves a diagnostic record and releases the part without a full verdict. A repo with no workspace
     has no cargo part (USAGE); no cargo on the host is UNREACHABLE -- it says nothing about the code. Outside the
     producer ``forge serve`` spawned for the part it is refused, as verify's full suite is.
     """
-    from dev_lab.dev.localpart import local_record, post_local  # noqa: PLC0415 -- localpart imports this module
-
     if (refused := full_suite_refusal('verify', child_env(), part_context(PART))) is not None:
         emit(refused, err=True)
         return ProducerExit.USAGE
@@ -391,30 +395,56 @@ def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | N
 
     launch, toolchain = run or spawn, cargo
 
-    def boxed(manifest: str, command: str) -> int:
+    def boxed(manifest: str, command: str) -> tuple[int, str]:
         with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
             spelled, record = heavybox.boxed(
                 argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
                 outcome=Path(scratch) / 'outcome.json',
             )  # fmt: skip
             code = launch(spelled)
-            if cut := heavybox.refused(record):
-                emit(f'verify: {node(manifest, command)}: {"; ".join(cut)}', err=True)
-                return code or 1
-            return code
+            return code, '; '.join(heavybox.refused(record))
 
     codes = {node(one, command): boxed(one, command) for one in found for command in COMMANDS}
+    return _conclude_production(root, git, codes)
+
+
+def _conclude_production(root: Path, git: str, codes: dict[str, tuple[int, str]]) -> int:
+    """Keep Box interruptions out of the full verdict, while retaining every outcome locally."""
+    from dev_lab.dev.localpart import local_record, post_local  # noqa: PLC0415 -- localpart imports this module
+
+    cuts = [f'{name}: {cut}' for name, (_, cut) in codes.items() if cut]
     sha = _door.run(
         [git, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, encoding='utf-8', check=True
     )
-    cells = {
-        name: cell
-        for name, code in codes.items()
-        if (cell := upgraded('passed') if code == 0 else upgraded('failed', f'{name} exited {code}')) is not None
-    }
+    cells: dict[str, TestCell] = {}
+    for name, (code, cut) in codes.items():
+        if cut:
+            cell = upgraded('lost', cut)
+        elif code:
+            cell = upgraded('failed', f'{name} exited {code}')
+        else:
+            cell = upgraded('passed')
+        if cell is not None:
+            cells[name] = cell
     head = sha.stdout.strip()
     record = local_record(
-        root, sha=head, part=PART, scope=FULL, req='cargo', cells=cells, owned=dict.fromkeys(cells, PART)
+        root,
+        sha=head,
+        part=PART,
+        scope=INCREMENTAL if cuts else FULL,
+        req='cargo',
+        cells=cells,
+        owned=dict.fromkeys(cells, PART),
     )
-    emit(post_local(root, record, record_directory(root, head)))
-    return ProducerExit.PASS if not any(codes.values()) else ProducerExit.FAIL
+    directory = record_directory(root, head)
+    if cuts:
+        for cut in cuts:
+            emit(f'verify: {cut}', err=True)
+        diagnostic = write_record(record, directory)
+        emit(f'verify: incomplete cargo part recorded at {diagnostic}; no full verdict posted', err=True)
+        oversized = [cut for cut in cuts if heavybox.never_fits(cut)]  # waiting never admits it: the environment's
+        if oversized:
+            return unreachable(oversized[0], Owner.ENVIRONMENT)
+        return unreachable(cuts[0], Owner.SCHEDULING)
+    emit(post_local(root, record, directory))
+    return ProducerExit.FAIL if any(code for code, _ in codes.values()) else ProducerExit.PASS

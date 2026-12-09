@@ -79,3 +79,7 @@ def news(session: str) -> list[str]:
         f'`python -m dev_lab.dev.forge breakglass status`, then `forge breakglass ack {wave}`'
         for wave in fresh
     ]
+
+
+# ORIGINAL: an unacknowledged break-glass wave reaches each session once (ruling 2026-11-19)
+__provenance__ = ('original',)

@@ -250,3 +250,16 @@ def test_the_retired_tag_held_spellings_are_refused_by_name(argv: list[str], tmp
     spelling = argv[0] if argv[0] == 'delete-tag' else '--approved'
     assert f'`{spelling}` is retired' in err
     assert 'dev_lab.dev.branchprune delete <branch>' in err
+
+
+def test_a_claim_only_branch_is_refused_as_nothing_landed(tmp_path: Path) -> None:
+    """An EMPTY claim commit on integration's older tip wrote no file: "nothing differs" is vacuous, never landed."""
+    _, work = clone_pair(tmp_path)
+    run_git(work, 'checkout', '-q', '--detach', 'origin/integrate/main')
+    run_git(work, 'commit', '-q', '--no-verify', '--allow-empty', '-m', 'chore(claim): t/f')
+    _branch_at(work, 'pr/claimed', git_out(work, 'rev-parse', 'HEAD'))
+    advance(work, 'integrate/main', 'later.txt', 'later\n')
+    code, said, _ = _delete(work, StateForge(), 'pr/claimed')
+    assert code == 1, said
+    assert _on_origin(work, 'pr/claimed')
+    assert any('wrote nothing yet' in line for line in said), said

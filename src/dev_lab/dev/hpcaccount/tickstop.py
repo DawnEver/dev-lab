@@ -23,11 +23,14 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from lab_commons.hpc.cluster import Runner
 from lab_commons.log import emit
 
 from dev_lab.dev import tickholder
 from dev_lab.dev.hpcaccount import look
+from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import declared_target, in_checkout
+from dev_lab.dev.hpcaccount.lookwords import REPO_NAME
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
 
@@ -130,16 +133,16 @@ def stop(
     user: str,
     repo: str = '',
     *,
-    connect: Callable[..., look.Runner] = grant_runner,
+    connect: Callable[..., Runner] = grant_runner,
     pin: Pin = on_host,
     say: Callable[[str], None] = emit,
 ) -> int:
     """Run ``tick-stop-here`` on *user*'s declared login host; 2 refused or unreachable."""
-    if repo and not look.REPO_NAME.fullmatch(repo):
+    if repo and not REPO_NAME.fullmatch(repo):
         say(f'tick-stop: {repo!r} is not a repo name')
         return 2
     try:
-        grant = next(g for g in look.reached_machine([user]).grants if g.user == user)
+        grant = next(g for g in reached_machine([user]).grants if g.user == user)
         target = declared_target(grant, connect(grant))
         if isinstance(target, str):
             say(target)

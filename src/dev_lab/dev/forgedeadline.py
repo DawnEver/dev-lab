@@ -15,6 +15,7 @@ fires, so no call site declares it and none can forget to. A verb whose WORK is 
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import sysconfig
 import threading
@@ -32,8 +33,9 @@ __all__ = ['DEADLINE_S', 'RULE_ID', 'WAITS', 'bounded', 'child_of', 'phase_of', 
 RULE_ID: Final = 'FORGE-VERB-DEADLINE'
 #: The whole time one forge verb may take, in seconds: every wait under it (network, git, lock, stdin) summed.
 DEADLINE_S: Final = 900.0
-#: The nouns whose work IS to wait or to build, each with its own bound: this deadline does not judge them.
-WAITS: Final = frozenset({'serve', 'tick', 'watch', 'try', 'sync', 'review'})
+#: The nouns whose work IS to wait or to build, each with its own bound (``land``: one per PR): this deadline does not
+#: judge them.
+WAITS: Final = frozenset({'serve', 'tick', 'watch', 'try', 'sync', 'review', 'land'})
 #: The stdlib files a stack waits in, by phase; the first phase with a file on the stack names it.
 _PHASES: Final = (
     ('git', frozenset({'subprocess.py'})),
@@ -86,7 +88,8 @@ def child_of(frame: FrameType | None) -> str:
         if PurePath(one.f_code.co_filename).name != 'subprocess.py':
             continue
         owner: object = one.f_locals.get('self')
-        args: object = getattr(owner, 'args', None) or one.f_locals.get('args') or one.f_locals.get('popenargs')
+        held: object = owner.args if isinstance(owner, subprocess.Popen) else None
+        args: object = held or one.f_locals.get('args') or one.f_locals.get('popenargs')
         if isinstance(args, tuple) and len(cast('tuple[object, ...]', args)) == 1:  # run(*popenargs)
             args = cast('tuple[object, ...]', args)[0]
         if isinstance(args, (list, tuple)):
@@ -145,3 +148,7 @@ def bounded(
         return verb()
     finally:
         timer.cancel()
+
+
+# ORIGINAL: 2026-12-01, one deadline over a forge verb after a create hung 70 minutes
+__provenance__ = ('original',)

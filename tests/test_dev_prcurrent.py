@@ -223,26 +223,32 @@ def test_a_machine_branch_and_a_deletion_are_not_judged(repo: Path) -> None:
     assert len(refusals(repo, _line(repo), fetch=fetch_ref, kit=stale_kit)) == 3, 'the kit, BEHIND, the lock'
 
 
-def test_ready_judges_the_pushed_head_never_the_local_tree_and_passes_once_current(repo: Path) -> None:
-    """User ruling 2026-11-13: ready is a forge call -- a dirty checkout (the 11-12 ``M uv.lock``) has no say."""
+def test_ready_never_refuses_a_stale_head_or_a_lagging_lock_only_an_unfetchable_one(repo: Path) -> None:
+    """D452 (dev-lab #1372): staleness alone is never a refusal; the landing catches the head up itself.
+
+    PLANTED CONTROLS: the same heads ARE judged by :func:`judge` (the alarm), and a head origin cannot serve is
+    still refused. Ready is a forge call (ruling 2026-11-13): a dirty checkout has no say.
+    """
     forge = StateForge()
     _git(repo, 'push', 'origin', 'pr/x')
-    number = forge.add_pull('pr/x', 'int/line', title='WIP: x', sha=_git(repo, 'rev-parse', 'HEAD'))
+    head = _git(repo, 'rev-parse', 'HEAD')
+    number = forge.add_pull('pr/x', 'int/line', title='WIP: x', sha=head)
+    assert any('past the window of' in why for why in judge(repo, head, 'int/line')), 'CONTROL: it is behind'
     (repo / 'uv.lock').write_text('an unrelated local edit\n', encoding='utf-8')
-    (why,) = ready_refusals(repo, forge, forge.pr_view(number))
-    assert 'past the window of' in why, 'a stale head still refuses'
-    assert 'uncommitted' not in why
+    assert ready_refusals(repo, forge, forge.pr_view(number)) == [], 'behind, from a dirty checkout: admitted'
     _git(repo, 'checkout', '--', 'uv.lock')
     _git(repo, 'merge', '--no-edit', 'origin/int/line')
     _git(repo, 'push', 'origin', 'pr/x')
-    forge.pulls[number]['head']['sha'] = _git(repo, 'rev-parse', 'HEAD')
-    assert ready_refusals(repo, forge, forge.pr_view(number)) == [], 'PLANTED CONTROL'
-    (repo / 'uv.lock').write_text('an unrelated local edit\n', encoding='utf-8')
-    assert ready_refusals(repo, forge, forge.pr_view(number)) == [], 'a dirty checkout readies too'
-    _git(repo, 'checkout', '--', 'uv.lock')
+    forge.pulls[number]['head']['sha'] = head = _git(repo, 'rev-parse', 'HEAD')
     _integration_relocks(repo, 'the relocked lock\n')
-    (why,) = ready_refusals(repo, forge, forge.pr_view(number))
-    assert "differs from origin/int/line's; merge int/line (door: " in why
+    assert any('uv.lock' in why for why in judge(repo, head, 'int/line')), 'CONTROL: its lock differs'
+    assert ready_refusals(repo, forge, forge.pr_view(number)) == [], 'a lagging uv.lock is derived: admitted'
+
+    def unreachable(_root: Path, _ref: str) -> str:
+        return 'network down'
+
+    (why,) = ready_refusals(repo, forge, forge.pr_view(number), fetch=unreachable)
+    assert 'could not be fetched: network down' in why
 
 
 def test_no_door_of_pr_current_reads_how_far_a_pin_lags_its_sibling() -> None:
@@ -252,8 +258,9 @@ def test_no_door_of_pr_current_reads_how_far_a_pin_lags_its_sibling() -> None:
 
 
 def test_pr_current_reads_the_one_lag_window_for_integration_too() -> None:
-    """DECISION 14: the integration window is ``lock/lag``'s, read at every door."""
-    for judged_by in (behind, judge, head_refusals, refusals, ready_refusals):
+    """DECISION 14: the integration window is ``lock/lag``'s, read at every door that judges staleness."""
+    assert 'window' not in inspect.signature(ready_refusals).parameters, 'ready never judges staleness (D452)'
+    for judged_by in (behind, judge, head_refusals, refusals):
         assert inspect.signature(judged_by).parameters['window'].default == LAG_WINDOW, judged_by.__name__
 
 

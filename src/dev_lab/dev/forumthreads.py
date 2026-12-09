@@ -73,3 +73,7 @@ def unheard(session: str, keys: Sequence[str], *, now: float) -> list[tuple[str,
         door = 'declare its checkout under [repos] in the machine file, then python -m dev_lab.dev.forgefeed start'
         found.append((f'no hearer reads {forge}', door))
     return found
+
+
+# ORIGINAL: 2026-11-30, a repo's declared forum threads, heard at SessionStart
+__provenance__ = ('original',)
