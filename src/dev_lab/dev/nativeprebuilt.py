@@ -360,3 +360,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

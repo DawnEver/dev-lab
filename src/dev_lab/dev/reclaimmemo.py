@@ -98,3 +98,7 @@ class Memo:
             part.replace(self.path)
         except OSError:
             part.unlink(missing_ok=True)
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

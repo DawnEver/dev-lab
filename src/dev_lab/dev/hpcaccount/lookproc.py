@@ -87,3 +87,7 @@ def code_command(root: str) -> str:
         f'echo "== HEAD"; git -C {kit} rev-parse HEAD 2>&1; '
         f'echo "== .venv"; ls -ld {kit}/.venv 2>&1; readlink -f {kit}/.venv 2>&1'
     )
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)
