@@ -45,7 +45,7 @@ def published(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     def spy(root: Path) -> None:
         calls.append(root)
 
-    monkeypatch.setattr(taskpublish, 'publish', spy)
+    monkeypatch.setattr(taskpublish, 'request', spy)
     return calls
 
 
