@@ -121,3 +121,29 @@ def test_taking_integrations_lock_into_a_dirty_lane_clears_the_wall(lane: Path) 
     _git(lane, 'commit', '-q', '-m', 'take integration lock')
     synced = kitlag.KIT, kitlag.lockpins.pinned_git((lane / 'uv.lock').read_text(encoding='utf-8'))[kitlag.KIT]
     assert kitlag.kit_behind_integration('pre-push', lane, installed=(Installed(*synced),)) is None
+
+
+# ---- ENV-BEHIND-LOCK at the hook: the lane's own lock moved past its kit (v1 D82 follow-up) --------------------------
+
+
+@pytest.mark.parametrize('stage', sorted(kitlag.JUDGED_LOCK))
+def test_a_kit_an_earlier_lane_lock_pinned_is_refused_by_name_with_the_bootstrap_door(lane: Path, stage: str) -> None:
+    _commit(lane, LANE, 'lane relock')
+    said = kitlag.kit_behind_lock(stage, lane, installed=_kit(OLD))
+    assert said is not None
+    assert f"the hook kit {OLD[:12]} is older than this lane's lock {LANE[:12]}" in said
+    assert f'python -m dev_lab.dev.dep --bootstrap {lane.as_posix()}' in said
+
+
+def test_a_kit_at_the_lanes_own_pin_passes(lane: Path) -> None:
+    assert kitlag.kit_behind_lock('pre-commit', lane, installed=_kit(OLD)) is None
+
+
+def test_a_kit_no_revision_of_the_lock_pinned_is_not_judged_older(lane: Path) -> None:
+    assert kitlag.kit_behind_lock('pre-commit', lane, installed=_kit(NEW)) is None  # NEW is integration's, not here
+
+
+def test_an_editable_kit_or_an_unjudged_stage_passes_the_lock_wall(lane: Path) -> None:
+    _commit(lane, LANE, 'lane relock')
+    assert kitlag.kit_behind_lock('pre-commit', lane, installed=()) is None
+    assert kitlag.kit_behind_lock('post-checkout', lane, installed=_kit(OLD)) is None
