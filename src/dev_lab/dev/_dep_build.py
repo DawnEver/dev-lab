@@ -10,13 +10,16 @@ box's record back: the measure is learned for the next claim, and a refusal or a
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dev_lab.dev import buildidentity, cargostep, devdeclared, heavybox, nativelock
+from lab_commons.log import emit
+
+from dev_lab.dev import buildidentity, cargostep, heavybox, nativelock
 from dev_lab.dev.platformparts import origin_url
 
 __all__ = ['NativeBuild']
@@ -41,7 +44,7 @@ class NativeBuild:
     #: What the native build runs under: cargo ``--locked`` (:data:`nativelock.LOCKED_ENV`) at the cores the box claim
     #: declared (:func:`heavybox.build_env`); ``{}`` when nothing native builds.
     env: dict[str, str] = field(default_factory=dict[str, str])
-    #: The host's native build profile (:func:`heavybox.profile_id` of ``[dev] native_build_env``); ``''`` the default.
+    #: The profile the build runs and is learned under (:func:`heavybox.fit_build`); ``''`` the default.
     profile: str = ''
 
     @classmethod
@@ -57,17 +60,18 @@ class NativeBuild:
         nativelock.refuse(cwd)
         repo = _origin(cwd)
         source = ':'.join(buildidentity.identity((cwd / one).parent) for one in workspaces)
-        overrides = devdeclared.native_build_env()  # the host's build profile; the stamped identity stays the source's
-        profile = heavybox.profile_id(overrides)
-        cost = heavybox.build_cost(native=True, repo=repo, source=source, profile=profile)
-        if cost and heavybox.JOBS_ENV in overrides:  # the profile's cores are the claim's (declared == used)
-            cost = {**cost, 'cpu': float(overrides[heavybox.JOBS_ENV])}
-        if not cost or sys.platform in heavybox.UNENFORCED_PLATFORMS:
-            return cls(list(argv), repo, None, source, {**nativelock.LOCKED_ENV, **overrides}, profile)
+        cost = heavybox.build_cost(native=True, repo=repo, source=source)
+        unboxed = not cost or sys.platform in heavybox.UNENFORCED_PLATFORMS
+        reach = math.inf if unboxed else heavybox.build_reach_gb()  # no box: nothing to fit, a host profile still runs
+        cost, profile, profile_env, note = heavybox.fit_build(cost, repo=repo, source=source, reach_gb=reach)
+        if note:
+            emit(note, err=True)
+        if unboxed:
+            return cls(list(argv), repo, None, source, {**nativelock.LOCKED_ENV, **profile_env}, profile)
         record = Path(tempfile.gettempdir()) / f'dep-build-{os.getpid()}.json'
         record.unlink(missing_ok=True)
         boxed = heavybox.build_boxed(argv, cost, root=cwd, outcome=record)
-        env = {**nativelock.LOCKED_ENV, **overrides, **heavybox.build_env(cost)}
+        env = {**nativelock.LOCKED_ENV, **heavybox.build_env(cost), **profile_env}
         return cls(boxed, repo, record, source, env, profile)
 
     def refusal(self) -> str | None:

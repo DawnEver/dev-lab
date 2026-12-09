@@ -44,6 +44,11 @@ family default and a repository overrides key by key (a table key by table key):
     prior_cost = "4 h"
     request_unadmitted = "6 h"         # a request waiting unclaimed this long is told why, once
 
+``daily_budget`` is an OPTIONAL per-ref meter of a day's core time; it is not the HPC limit. What a cluster seat may
+hold AT ONCE is each grant's ``concurrent_cores`` (``[[hpc.grant]]``: 16 by default on a verification grant, none
+on research unless declared; U-HPC-CONCURRENT, user rulings 2026-12-03/04),
+judged at admission as the supply's ``cpu`` (:mod:`dev_lab.dev.forgetake`).
+
 Every duration is a quantity string (:mod:`lab_commons.quantity`); the loader maps it onto
 :class:`~lab_commons.compute.model.Schedule`'s hour fields, and a retired unit-suffixed key (``prior_cost_h``,
 ``starve_after_hours``, ...) is refused with its new line (user ruling 2026-11-25).
@@ -339,6 +344,7 @@ def candidates(
     waived: Callable[[str], frozenset[str]] = lambda _: frozenset(),
     prefetch: Callable[[Iterable[str]], None] = lambda _: None,
     declare: Callable[..., Declared] = declared_request,
+    spent: Callable[[], bool] = lambda: False,
     judging: Callable[[], bool] = lambda: True,
     history: Callable[[str], Sequence[CommitStatus]] = lambda _: (),
     prefetch_ages: Callable[[Iterable[str]], None] = lambda _: None,
@@ -378,6 +384,10 @@ def candidates(
 
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
+
+    THE SWEEP IS WITHIN THE TICK'S SLICE: once *spent* says so, no further ref is swept but the integration branch,
+    and one line says how far it got (:data:`SLICE_SPENT`); the requests, read before the sweep, are all offered.
+    Measured 2026-12-03 (Ada): a serve swept for its whole 40-min wall, claimed nothing and said nothing.
     """
     if (tests := roles_at(root).kind(TESTS)) != HPC:
         say(f'[serve] the family binds {repo} tests to "{tests}": its parts are never offered here')
@@ -406,7 +416,11 @@ def candidates(
     walked = walks(root, {sha: '' if ref == policy.integration else policy.integration for ref, sha, *_ in served})
     prefetch_ages(sha for walk in walked.values() for sha, _ in walk)
     unjudged = 0
+    swept = 0
     for ref, sha, kind, labels, number, pr_author in served:
+        if ref != policy.integration and spent():
+            continue
+        swept += 1
         judged = judging()
         if not judged:  # the git budget is spent: its forge-derived parts, listed whole and unjudged
             unjudged += 1
@@ -450,6 +464,8 @@ def candidates(
             )
             for platform in needed
         ]
+    if swept < len(served):
+        say(f'[serve] {SLICE_SPENT}: candidates swept {swept} of {len(served)} served refs; the rest next tick')
     if unjudged:
         say(f'[serve] {unjudged} of {len(served)} refs listed unjudged: the local git budget was spent')
     found += requested

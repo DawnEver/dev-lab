@@ -3,8 +3,9 @@
 Break-glass bypasses the forge's tests, so the frozen-files pre-commit (:mod:`dev_lab.dev.frozen`) would only meet
 an unreceipted frozen change AFTER it landed, refusing every later commit on integration. :func:`problems` judges the
 PR head with frozen's own predicate -- the head's ``freeze.toml`` parsed by :func:`dev_lab.dev.frozen.parse`, its
-receipt by :func:`dev_lab.dev.frozen.receipt_problems`, every pinned object by :func:`dev_lab.dev.frozen.judge`, and
-rows-mode rows by :mod:`dev_lab.dev._frozen_rows` against the ``User-Ruling`` trailers the PR's commits carry -- and
+changed rows against the receipts it holds by :func:`dev_lab.dev.frozen.consent_problems` (per-row receipts), every
+pinned object by :func:`dev_lab.dev.frozen.judge`, and rows-mode rows by :mod:`dev_lab.dev._frozen_rows` against a
+covering receipt or the ``User-Ruling`` trailers the PR's commits carry -- and
 only when the PR's diff touches a frozen path. A repo declaring no freeze is unaffected.
 """
 
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from lab_commons.launch import run
 
-from dev_lab.dev import _frozen_rows, frozen
+from dev_lab.dev import _frozen_receipts, _frozen_rows, frozen
 from dev_lab.dev.forge import fetch_origin
 
 if TYPE_CHECKING:
@@ -55,29 +56,30 @@ def problems(root: Path, base: str, head: str, *, fetch: Callable[[Path], None] 
         return _git(root, 'show', f'{ref}:{path}')
 
     try:
-        before = frozen.parse(at(since, frozen.FREEZE_FILE) or '')
+        before: frozen.Freeze | None = frozen.parse(at(since, frozen.FREEZE_FILE) or '')
     except ValueError:
-        before = frozen.Freeze({})
+        before = None
     text = at(head, frozen.FREEZE_FILE)
     try:
         after = frozen.parse(text or '')
     except ValueError as exc:
         return [f'{frozen.FREEZE_FILE} at {head[:12]}: {exc}']
-    pinned = frozenset({*before.frozen, *after.frozen, frozen.RECEIPT_FILE})
+    pinned = frozenset({*(before.frozen if before else ()), *after.frozen, frozen.RECEIPT_FILE})
     names = (_git(root, 'diff', '--name-only', '-z', since, head) or '').split('\0')
+    repo = frozen.repo_name(root)
+    held_text = at(head, frozen.RECEIPT_FILE)
+    receipt = None if held_text is None else held_text.encode()
     found: list[str] = []
     if any(_covers(pinned, n) for n in names if n):
-        receipt = at(head, frozen.RECEIPT_FILE)
-        found += frozen.receipt_problems(
-            frozen.repo_name(root), (text or '').encode(), None if receipt is None else receipt.encode(),
-            frozen.issuer_key(),
-        )  # fmt: skip
+        found += frozen.consent_problems(repo, before, after, receipt)
         found += frozen.judge(after, lambda p: _object(root, head, p))
     rowed = frozenset(after.rows)
+    held, _ = _frozen_receipts.covered(repo, receipt, frozen.issuer_key())
     needs = [
         need
         for name in sorted(n for n in names if n.endswith('.toml') and _covers(rowed, n))
-        for need in _frozen_rows.row_changes(name, at(since, name), at(head, name))
+        for need, key, digest in _frozen_rows.changes(name, at(since, name), at(head, name))
+        if _frozen_receipts.Row(name, key, digest) not in held
     ]
     if needs and not _frozen_rows.citations((_git(root, 'log', '--format=%B', f'{since}..{head}') or '',)):
         found += needs

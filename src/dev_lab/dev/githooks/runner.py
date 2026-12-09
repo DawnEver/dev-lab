@@ -356,10 +356,16 @@ def run_stage(
 
     """
     if stage not in STAGES:
-        msg = f'unknown hook stage {stage!r}; the family runs {list(STAGES)}'
-        raise ValueError(msg)
+        # A shim newer than this interpreter's dev_lab (a stale venv) names a stage it does not know: skipping it
+        # keeps the git command it rides on (a checkout, a worktree add) instead of rolling it back (#1765).
+        emit(
+            f'[githooks] {stage}: skipped -- this dev_lab ({sys.prefix}) does not know the stage; it runs '
+            f'{list(STAGES)}. Door: bring the venv current with `python -m dev_lab.dev.dep --bootstrap {root}`.',
+            err=True,
+        )
+        return 0
     try:
-        if stage not in ADVISORY and (lagging := kitlag.kit_behind_integration(stage, root)):
+        if lagging := kitlag.kit_behind_integration(stage, root):
             emit(lagging, err=True)
             return 1
         return _run_stage(

@@ -41,7 +41,6 @@ __all__ = [
     'check_family',
     'declared_channels',
     'hpc_reach',
-    'key_comment_defects',
     'ssh_defects',
     'usable',
 ]  # fmt: skip
@@ -53,7 +52,7 @@ VENDOR: Final = {'seats': object, 'version': str, 'home': str, 'license_server':
 SCHEMA: Final = {
     'hpc': list, 'ref': str, 'os': str, 'forges': dict, 'vendors': dict, 'resources': dict, 'detect': dict,
     'helpers': dict, 'channels': dict, 'bridge': dict, 'hooks': str, 'default': dict, 'apps': list,
-    'client_keys': list, 'hostname': str, 'key_account': str, 'forge_reach': list, 'servers': dict,
+    'client_keys': list, 'hostname': str, 'forge_reach': list, 'servers': dict,
     'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str, 'native_build_env': dict,
 }  # fmt: skip
 #: ``[dev] forge_reach``: the transports this machine reaches the forge's approval doors (consent, break-glass) by,
@@ -85,8 +84,8 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: ``[dev]`` keys that are one machine's facts and never the family's: ``channels`` -- session channel source ->
 #: the user whose messages through it ARE the machine's user (an undeclared channel or user carries no authority);
 #: ``client_keys`` -- the machine's ssh client public keys, from which a server derives who may reach its approval
-#: accounts (:mod:`dev_lab.ops.clientkeys`); ``hostname`` -- the machine's own host name, the part after ``@`` in
-#: every one of its key comments (:func:`key_comment_defects`); ``forge_reach`` -- the transports its own network lets
+#: accounts (:mod:`dev_lab.ops.clientkeys`); ``hostname`` -- the machine's own host name, one of the labels
+#: it is known by (:func:`dev_lab.dev.machineroutes.identities`); ``forge_reach`` -- the transports its own network lets
 #: it reach the forge by (:data:`FORGE_REACH`); ``hpc_reach`` -- how its network reaches each cluster
 #: (:data:`HPC_REACH`); ``uv_cache`` -- the absolute path uv caches in on this machine, rendered as the machine file's
 #: ``[devhost] uv_cache`` (:func:`dev_lab.dev.devdeclared.uv_cache`; undeclared is ``.uv-cache`` beside the dev-lab
@@ -107,10 +106,9 @@ HOST_ONLY: Final = (
     'native_build_env',
 )
 #: ``[dev]`` keys the family declares for every machine and a host may OVERRIDE with a different value: ``forges`` --
-#: the workstation login is one person's, so another person's machine names its own; ``key_account`` -- the account
-#: named before ``@`` in every client key comment, likewise one person's. A host restating the family's value is still
-#: refused: one fact, one place.
-OVERRIDABLE: Final = ('forges', 'key_account')
+#: the workstation login is one person's, so another person's machine names its own. A host restating the family's
+#: value is still refused: one fact, one place.
+OVERRIDABLE: Final = ('forges',)
 #: The machine-file table ``[dev] channels`` renders into, as ``[agent] channels``: its consumer is the agent session
 #: (the harness and its channel plugins), not the dev tooling, so the table is named for who reads it.
 CHANNELS_TABLE: Final = 'agent'
@@ -129,7 +127,7 @@ CPU_SHARES: Final = ('session-fair',)
 REQUIRED: Final = ('ref',)
 #: The machine-file tables a host file may declare for its machine (each open: its consumer owns its keys;
 #: ``test_budget`` -- this host's test budget, checked by :func:`dev_lab.dev.testcost.budget_defects`).
-MACHINE_TABLES: Final = ('capabilities', 'serve', 'reserve', 'workstation', 'storage', 'test_budget')
+MACHINE_TABLES: Final = ('capabilities', 'serve', 'reserve', 'storage', 'test_budget')
 #: The machine file's ``[ssh]`` table as a host file declares it (rendered by :func:`dev_lab.dev.devhost.render`,
 #: read by :mod:`dev_lab.dev.sshhold`): ``jump`` -- destination -> bastion, the declared per-host route; ``hold`` --
 #: :data:`SSH_HOLD`; ``host_keys`` -- endpoint host -> its ``"<type> <base64>"`` host key, the one key a declared
@@ -285,7 +283,7 @@ def _shape(table: Mapping[str, Any], where: str) -> list[str]:
         found.append(f'{where}.forge_reach must list, once each and in preference order, some of {list(FORGE_REACH)}')
     found += [f'{where}.hpc_reach.{cluster} = {by!r} must be one of {list(HPC_REACH)}'
               for cluster, by in _table(table, 'hpc_reach').items() if by not in HPC_REACH]  # fmt: skip
-    found += [f'{where}.{key} must be a non-empty name with no "@" or space' for key in ('hostname', 'key_account')
+    found += [f'{where}.{key} must be a non-empty name with no "@" or space' for key in ('hostname',)
               if isinstance(table.get(key), str) and not _NAME.fullmatch(table[key])]  # fmt: skip
     found += _named_lists(table, 'detect', where, 'glob patterns')
     found += _resources(table, where)
@@ -299,29 +297,6 @@ def _shape(table: Mapping[str, Any], where: str) -> list[str]:
 
 
 _NAME: Final = re.compile(r'[^@\s]+')
-
-
-def key_comment_defects(dev: Mapping[str, Any], where: str = '[dev]') -> list[str]:
-    """Why a client key's comment is not ``<key_account>@<hostname>`` of *dev* (a host's merged ``[dev]``).
-
-    A machine's key names who holds it and where: the comment is DERIVED from the declared account and host name,
-    so a key copied from another machine, or labeled by hand, is refused by name.
-    """
-    keys, host, account = dev.get('client_keys'), dev.get('hostname'), dev.get('key_account')
-    if not isinstance(keys, list) or clientkeys.defects(keys, f'{where}.client_keys'):
-        return []  # absent, or already refused by its shape
-    door = ('declare [dev] hostname (the machine host name, in this host file) and [dev] key_account (the key '
-            "holder's account, in the family file or this host file)")  # fmt: skip
-    if not (isinstance(host, str) and isinstance(account, str)):
-        return [f'{where}.client_keys needs a declared <key_account>@<hostname> to check its comments against: {door}']
-    expected = f'{account}@{host}'
-    return [
-        f'{where}.client_keys[{index}] comment is {actual!r}, expected {expected!r} (<key_account>@<hostname>): '
-        f'relabel the key (ssh-keygen -c -C {expected} -f <its private key>) and its line in this host file, '
-        f'or correct [dev] hostname / key_account'
-        for index, key in enumerate(keys)
-        if (actual := ' '.join(key.split()[2:])) != expected
-    ]
 
 
 def _leaves(table: Mapping[str, Any], prefix: str = '') -> Iterator[tuple[str, Any]]:
@@ -353,7 +328,6 @@ def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> l
     clusters = shared.get('hpc', {}).get('clusters', {})
     found += [f'[dev].hpc_reach.{name} names no family [hpc.clusters] cluster; declared: {sorted(clusters)}'
               for name in _table(host.get('dev', {}), 'hpc_reach') if name not in clusters]  # fmt: skip
-    found += key_comment_defects(merged)
     found += [f'[dev].{key} is required (host or family file)' for key in REQUIRED if key not in merged]
     return found + allocation.key_refusals(host)
 

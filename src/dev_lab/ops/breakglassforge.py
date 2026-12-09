@@ -26,7 +26,7 @@ from dev_lab.dev.forgeapp import installation
 from dev_lab.dev.forgecred import authorization
 from dev_lab.dev.forgemergecall import merge
 from dev_lab.dev.forgepause import Pause, paused
-from dev_lab.dev.forgepulls import pr_list
+from dev_lab.dev.forgepulls import comment_list, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
@@ -224,6 +224,10 @@ class Forge(Protocol):
         """Comment on PR *number*."""
         ...
 
+    def comments(self, number: int) -> Sequence[str]:
+        """The body of every comment on PR *number*, oldest first."""
+        ...
+
     def merge(self, number: int, *, head: str, message: str) -> str:
         """Merge PR *number* at *head* with a merge commit saying *message*; the head-delete line, else ``''``."""
         ...
@@ -298,6 +302,10 @@ class ClientForge:
     def comment(self, number: int, body: str) -> None:
         """Comment on PR *number*."""
         self._client.issue_comment(number, body)
+
+    def comments(self, number: int) -> Sequence[str]:
+        """The body of every comment on PR *number* (:func:`dev_lab.dev.forgepulls.comment_list`)."""
+        return [one.body for one in comment_list(self._client, number)]
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha* as the break-glass identity (:func:`fast_forward`); returns the trunk before."""

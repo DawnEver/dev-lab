@@ -39,6 +39,8 @@ from lab_commons.log import emit
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev._task_record import ARCHIVE
 from dev_lab.dev.taskjournal import digest, frontmatter, record
+from dev_lab.dev.taskledger import ledger
+from dev_lab.dev.taskpublish import refresh
 
 __all__ = [
     'CHECK_DOOR',
@@ -47,6 +49,7 @@ __all__ = [
     'Owner',
     'check_modules',
     'claims',
+    'fields_of',
     'is_module_path',
     'main',
     'module_owner',
@@ -54,6 +57,7 @@ __all__ = [
     'modules_of',
     'open_slugs',
     'rulings_digest',
+    'seats',
     'start_line',
     'umbrella_of',
     'umbrella_refusal',
@@ -96,6 +100,16 @@ def _open_fields(tasks: Path) -> dict[str, dict[str, str]]:
         if fields.get('status') == 'open':
             found[folder.name] = fields
     return found
+
+
+def fields_of(tasks: Path, slug: str) -> dict[str, str]:
+    """Open task *slug*'s frontmatter in the ledger *tasks*; ``{}`` when it is not open."""
+    return _open_fields(tasks).get(slug, {})
+
+
+def seats(tasks: Path) -> list[str]:
+    """Every open task's ``seat:`` in the ledger *tasks*, once each."""
+    return sorted({seat for f in _open_fields(tasks).values() if (seat := f.get('seat', '').strip())})
 
 
 def _items(value: str) -> list[str]:
@@ -214,7 +228,6 @@ def start_line(tasks: Path) -> str:
 def rulings_digest(cwd: Path) -> str:
     """The SessionStart rulings digest of the open task *cwd*'s branch names; ``''`` when it names none."""
     from dev_lab.dev._task_record import current  # noqa: PLC0415
-    from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
 
     if (slug := current(cwd)) is None or (found := record(ledger() / slug, strict=False)) is None:
         return ''
@@ -232,9 +245,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if words[:1] != ['session-start']:
         emit('usage: python -m dev_lab.dev.taskmodules session-start', err=True)
         return 2
-    from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
-    from dev_lab.dev.taskpublish import refresh  # noqa: PLC0415
-
     try:
         stale = refresh(ledger())
         emit(start_line(ledger()))

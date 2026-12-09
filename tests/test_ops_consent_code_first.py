@@ -227,3 +227,46 @@ def test_the_grant_cli_has_no_code_argument(capsys: pytest.CaptureFixture[str]) 
     with pytest.raises(SystemExit):
         main(['grant', 'request.json', '--code', '123456'])
     assert 'unrecognized arguments: --code' in capsys.readouterr().err
+
+
+class _TtyStdin:
+    """A Windows background shell's stdin: NUL or a console handle, ``isatty()`` True (measured 2026-12-08)."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def test_an_explicit_code_from_is_read_even_when_stdin_claims_a_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--code-from`` always wins: READY, then the file -- never a prompt on a stdin that only claims a tty.
+
+    PLANTED CONTROL: with no ``--code-from`` at a real interactive console the user is asked (``None``).
+    """
+    import argparse  # noqa: PLC0415
+
+    from dev_lab.ops.consent import __main__ as cli  # noqa: PLC0415 -- the CLI under test
+
+    monkeypatch.setattr(cli.sys, 'stdin', _TtyStdin())
+    seen: list[Path] = []
+    monkeypatch.setattr(cli, 'await_code', lambda path, **_kw: (seen.append(path), code(0))[1])
+    path = tmp_path / 'grant.code'
+    read = cli._awaited(argparse.Namespace(code_from=path))
+    assert read is not None
+    assert read() == code(0)
+    assert seen == [path]
+    monkeypatch.setattr(cli, 'interactive_stdin', lambda: True)
+    assert cli._awaited(argparse.Namespace(code_from=None)) is None
+    monkeypatch.setattr(cli, 'interactive_stdin', lambda: False)
+    assert cli._awaited(argparse.Namespace(code_from=None)) is not None
+
+
+def test_a_non_console_stdin_is_not_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stdin that claims a tty but is no console (Windows NUL) is never prompted on. CONTROL: a real console."""
+    from dev_lab.ops.consent import client  # noqa: PLC0415
+
+    monkeypatch.setattr(client.sys, 'stdin', _TtyStdin())
+    monkeypatch.setattr(client, '_is_console', lambda _s: True)
+    assert client.interactive_stdin()
+    monkeypatch.setattr(client, '_is_console', lambda _s: False)
+    assert not client.interactive_stdin()

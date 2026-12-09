@@ -59,11 +59,11 @@ import os
 import shlex
 import sys
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from lab_commons.compute.learned import learned
 from lab_commons.compute.model import (
@@ -165,6 +165,31 @@ class TickReport:
         return f'{named}: {refused}' if refused else named
 
 
+class _Said(list[str]):
+    """A tick's lines, each said the moment it is added: a pass cut at its wall has already said how far it got.
+
+    Measured 2026-12-03 (Ada): a serve ran its 40-min wall and the cron log held no line of its tick -- the lines
+    were said only after the tick returned.
+    """
+
+    def __init__(self, say: Callable[[str], None], first: Iterable[str] = ()) -> None:
+        super().__init__()
+        self._say = say
+        self.extend(first)
+
+    def append(self, line: str) -> None:
+        super().append(line)
+        self._say(line)
+
+    def extend(self, lines: Iterable[str]) -> None:
+        for line in lines:
+            self.append(line)
+
+    def __iadd__(self, lines: Iterable[str]) -> Self:  # type: ignore[override]
+        self.extend(lines)
+        return self
+
+
 def tip_first(ranked: Sequence[Ranked], integration: str) -> tuple[Ranked, ...]:
     """*ranked* with the *integration* ref's parts moved ahead of every other, each side in its own order.
 
@@ -253,6 +278,8 @@ def tick(
     seat_runs: tuple[Mapping[str, str], float] | None = None,
     only: int = 0,
     clock: Callable[[], float] = time.monotonic,
+    say: Callable[[str], None] = lambda _line: None,
+    cores_held: str = '',
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
 
@@ -286,16 +313,20 @@ def tick(
     seat executes the repo's test requests (default: :func:`seat_runs_tests`). *yields* is why this seat
     claims no part while its integration run waits queued (:mod:`dev_lab.dev.forgeyield`, user ruling 2026-12-02);
     a part it holds waits, named. ``None`` holds nothing. *slice_s* is the pass's TIME SLICE, counted on *clock* from
-    the tick's start (G-REQ-STARVE: a 25 min pass never reached its requests): once spent, a part is not considered
-    and waits, named (:data:`~dev_lab.dev.forgeschedule.SLICE_SPENT`), while every request still is. ``None``: no slice.
+    the tick's start (G-REQ-STARVE: a 25 min pass never reached its requests): once spent, no further ref is swept
+    for candidates and a part is not considered -- it waits, named (:data:`~dev_lab.dev.forgeschedule.SLICE_SPENT`),
+    while every request still is. ``None``: no slice.
     *role* is a cluster seat's ``[deploy] role`` and *seat_runs* every run it holds, sha -> context, with the cores
     its requests hold (default: its run files, :func:`dev_lab.dev.forgerunstate.live`): a verification seat claims a
     request within its ``[serve.requests]`` bound
     (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first. *only*, a PR number, narrows the
     pass to the requests its head carries (D124(1): a research seat's one on-demand pass, ``forge request --run``).
+    *say* hears each line the moment the tick adds it.
+    *cores_held* is the cluster standing's concurrent-core line (:func:`dev_lab.dev.forgeslurm.cores_held`), said
+    on a ``cpu`` refusal; ``''`` on a box.
     """
     began = clock()
-    lines = status_flushed(root, client)
+    lines = _Said(say, status_flushed(root, client))
     fetch(root)
     built = client(root)
     lines += ForgeResults(built, pending=pending_dir(root)).flush()  # results and graves held while offline
@@ -318,6 +349,7 @@ def tick(
                 policy=policy,
                 now=now,
                 say=lines.append,
+                spent=lambda: slice_s is not None and clock() - began >= slice_s,
                 waived=lambda sha: (
                     unreached(root, built, policy.integration, sha, history(sha))
                     | unproduced_waived(root, sha, history(sha))
@@ -345,6 +377,7 @@ def tick(
         seat_role=role, allocation=_allocation(built) if serve.hpc else None,
         request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
         seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
+        cores_held=cores_held,
         runs_tests=bool(serve.hpc) and (seat_runs_tests(root) if runs_tests is None else runs_tests),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches

@@ -35,10 +35,12 @@ from typing import Final
 
 from lab_commons.box import GB, ProcessEnd, Refused, command, holdings, inside_a_claim, read_ended
 from lab_commons.box.machine import own_reserve, reserve_table
+from lab_commons.box.supply import Reading
 from lab_commons.compute import learned
 from lab_commons.config import section
 from lab_commons.proc import system_memory
 
+from dev_lab.dev import devdeclared
 from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S
 
@@ -56,6 +58,9 @@ __all__ = [
     'CARGO_PRODUCER',
     'CARGO_WALL_S',
     'JOBS_ENV',
+    'LEAN_ENV',
+    'LEAN_PROFILE',
+    'LEAN_SHARE',
     'LIGHT',
     'MEASURE_WAIT_S',
     'NO_NATIVE_HERE_DOOR',
@@ -68,7 +73,9 @@ __all__ = [
     'build_boxed',
     'build_cost',
     'build_env',
+    'build_reach_gb',
     'cargo_cost',
+    'fit_build',
     'jobs',
     'learn_build',
     'learn_cargo',
@@ -195,7 +202,7 @@ JOBS_ENV: Final = 'CARGO_BUILD_JOBS'
 
 
 def profile_id(env: Mapping[str, str]) -> str:
-    """The identity of a native build profile (a host's ``[dev] native_build_env``): ``''`` for the default.
+    """The identity of a host's native build profile (``[dev] native_build_env``): ``''`` for the default.
 
     A stable, order-free hash of the overrides, so each profile's builds are learned and priced apart.
     """
@@ -207,27 +214,83 @@ def profile_id(env: Mapping[str, str]) -> str:
 
 def _build_keys(source: str, profile: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The learned keys (warm, cold) of a build of *source* under *profile*; the default profile's carry no profile."""
-    return ((source, profile), (profile,)) if profile else ((source,), ())
+    return ((f'{source}+{profile}',), (profile,)) if profile else ((source,), ())
 
 
-def build_cost(*, native: bool, repo: str, source: str, profile: str = '') -> dict[str, float]:
-    """The cores and memory a dependency sync's build of *native* code claims; nothing for a pure-Python one.
+def _priced(repo: str, source: str, profile: str) -> float:
+    """The memory a build of *source* under *profile* claims: its warm measure, else at least the cold floor."""
+    warm_key, cold_key = _build_keys(source, profile)
+    warm = learned.run_of(repo, BUILD_PRODUCER, warm_key) if repo else None
+    if warm is not None:
+        return round(warm.peak_mem_gb * learned.BOX_HEADROOM, 3)
+    cold = learned.run_of(repo, BUILD_PRODUCER, cold_key) if repo else None
+    return max(BUILD_MEM_GB, 0.0 if cold is None else round(cold.peak_mem_gb * learned.BOX_HEADROOM, 3))
+
+
+def build_cost(*, native: bool, repo: str, source: str) -> dict[str, float]:
+    """The cores and memory a dependency sync's DEFAULT build of *native* code claims; nothing for a pure-Python one.
 
     *source* is the native inputs' identity (:func:`dev_lab.dev.buildidentity.identity`): a re-run of a source the box
     measured claims that measure times :data:`~lab_commons.compute.learned.BOX_HEADROOM`; any other is a COLD build
     and claims at least :data:`BUILD_MEM_GB` -- a warm run's tiny peak never prices a rebuild (v1 forge #1 73371).
-    *profile* (:func:`profile_id`) keys both measures: a low-memory profile is never priced by a fat-LTO peak (a weak
-    workstation 2026-12-08: one fat build pinned every cold claim OUT OF REACH). None inside a claim holding this tree.
+    Nothing inside a claim already holding this tree (never counted twice). :func:`fit_build` picks the profile.
     """
     if not native or inside_a_claim():
         return {}
-    warm_key, cold_key = _build_keys(source, profile)
+    return {**BUILD_COST, 'mem_gb': _priced(repo, source, '')}
+
+
+#: A LEAN native build's claim as a share of the default one it replaces: ``-j 1``, no LTO, fewer codegen units
+#: (v1 #705 c163931: an 8.0 GB build on a box reaching 7.5 GB was refused forever). The declared estimate until the
+#: box measured a lean build, which is learned under its own profile (:data:`LEAN_PROFILE`).
+LEAN_SHARE: Final = 0.5
+#: What makes a build lean: cargo's release profile with LTO off and fewer codegen units (cargo reads it from env).
+LEAN_ENV: Final[dict[str, str]] = {'CARGO_PROFILE_RELEASE_LTO': 'off', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '4'}
+#: The profile a lean build is learned under: its measure never prices the default build, nor the reverse.
+LEAN_PROFILE: Final = 'lean'
+
+
+def build_reach_gb() -> float:
+    """The most memory a build could ever be admitted at here: free now plus every claim's own use, at most usable."""
+    held = holdings()
+    reading = Reading.now([one.pid for one in held])
+    released = sum(use.resident_bytes for pid, use in reading.usage.items() if pid in {one.pid for one in held})
+    return min(usable_mem_gb(), (reading.available_bytes + released) / GB)
+
+
+def fit_build(
+    cost: dict[str, float], *, repo: str, source: str, reach_gb: float
+) -> tuple[dict[str, float], str, dict[str, str], str]:
+    """``(claim, profile, env, note)``: the build profile of *source* and its claim, *cost* being the default's.
+
+    The ONE reading of a build profile. A host that declares ``[dev] native_build_env``
+    (:func:`~dev_lab.dev.devdeclared.native_build_env`) builds under it -- whatever the reach, even with no claim
+    of its own (*cost* ``{}``) -- priced by its own measures (:func:`profile_id`), at the cores its
+    :data:`JOBS_ENV` declares (declared == used). Otherwise *cost* stands when within *reach_gb*, else the build is
+    LEAN: its own measure times the headroom, else :data:`LEAN_SHARE` of *cost*, on one core, with :data:`LEAN_ENV`.
+    A claim still past the reach is returned anyway: the box refuses it OUT OF REACH and :func:`learn_build` names
+    the doors (:data:`NO_NATIVE_HERE_DOOR`).
+    """
+    declared = devdeclared.native_build_env()
+    if declared:
+        profile = profile_id(declared)
+        if not cost:
+            return cost, profile, declared, ''
+        claim = {**cost, 'mem_gb': _priced(repo, source, profile)}
+        if JOBS_ENV in declared:
+            claim['cpu'] = float(declared[JOBS_ENV])
+        return claim, profile, declared, ''
+    if not cost or cost['mem_gb'] <= reach_gb:
+        return cost, '', {}, ''
+    warm_key, _ = _build_keys(source, LEAN_PROFILE)
     warm = learned.run_of(repo, BUILD_PRODUCER, warm_key) if repo else None
-    if warm is not None:
-        return {**BUILD_COST, 'mem_gb': round(warm.peak_mem_gb * learned.BOX_HEADROOM, 3)}
-    cold = learned.run_of(repo, BUILD_PRODUCER, cold_key) if repo else None
-    floor = 0.0 if cold is None else round(cold.peak_mem_gb * learned.BOX_HEADROOM, 3)
-    return {**BUILD_COST, 'mem_gb': max(BUILD_MEM_GB, floor)}
+    mem = round(warm.peak_mem_gb * learned.BOX_HEADROOM if warm else cost['mem_gb'] * LEAN_SHARE, 3)
+    claim = {**cost, 'cpu': 1.0, 'mem_gb': mem}
+    note = (
+        f'dep: the native build claims {cost["mem_gb"]:g} GB, past the {reach_gb:.1f} GB this box can reach: it builds '
+        f'lean (-j 1, LTO off, codegen-units {LEAN_ENV["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"]}) at {mem:g} GB'
+    )
+    return claim, LEAN_PROFILE, dict(LEAN_ENV), note
 
 
 def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outcome: Path) -> list[str]:
@@ -315,7 +378,9 @@ OUT_OF_REACH: Final = 'OUT OF REACH'
 NO_NATIVE_HERE_DOOR: Final = (
     'Waiting cannot help on this box. Door: push, and read the native verdict from the forge part tests/rust '
     '(VERDICTS-FROM-THE-FORGE); for a native step you must run, ask a native-capable seat CC (D632); stop '
-    're-queuing the build here with `python -m dev_lab.dev.nativelane off <root>` (a source-only lane).'
+    're-queuing the build here with `python -m dev_lab.dev.nativelane off <root>` (a source-only lane); or install '
+    'the forge-published wheel instead of building: `[tool.dev_lab.native] prebuilt = true` in pyproject.toml '
+    '(dev-lab #1774).'
 )
 
 #: The words the box's at-once refusal carries (:func:`lab_commons.box.ledger.claim`): a claim it can NEVER admit.

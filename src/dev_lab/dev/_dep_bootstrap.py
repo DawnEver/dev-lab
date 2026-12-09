@@ -17,6 +17,7 @@ from dev_lab.dev import (
     _dep_project,
     _dep_python,
     buildidentity,
+    hoststrength,
     nativelane,
     nativeprebuilt,
     toolchain,
@@ -63,8 +64,17 @@ def prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str,
     return _dep_python.fetch_python(root, run=run, environment=environment)
 
 
-def borrow(root: Path, *, run: Callable[..., Any], census: Census) -> int | None:
+def borrow(
+    root: Path,
+    *,
+    run: Callable[..., Any],
+    census: Census,
+    natives: Callable[[Path], int] | None = None,
+) -> int | None:
     """Publish an overlay on another worktree's built env of *root*'s key (:mod:`.venvshare`); ``None``: build.
+
+    A repo that declares natives hands *natives*, which builds only its native modules into the laid overlay from
+    this worktree's source (D142: the dependency layer is shared); a failure drops the overlay and builds as before.
 
     Runs inside the bootstrap's :func:`~dev_lab.dev.venvcurrent.exclusive_build`. A borrow that fails to lay is
     dropped and named, and the bootstrap builds as before: borrowing only ever saves a build.
@@ -79,6 +89,10 @@ def borrow(root: Path, *, run: Callable[..., Any], census: Census) -> int | None
     except (OSError, subprocess.CalledProcessError) as exc:
         venvcurrent.abandon(prefix)
         emit(f'[dep] could not borrow {env} ({exc}); building {root}`s own environment instead')
+        return None
+    if natives is not None and (code := natives(prefix)):
+        venvcurrent.abandon(prefix)
+        emit(f'[dep] building the natives over borrowed {env} exited {code}; building {root}`s own environment instead')
         return None
     emit(f'[dep] borrowing {env} (built in {donor_root} at this env key): an overlay, no resolution built')
     if code := publish_built(root, prefix, Path(root) / POINTER, ok=True, census=census):
@@ -111,7 +125,8 @@ def in_phases(
         emit(nativeprebuilt.absent(root, natives))
     # A source-only lane never asks the box, first bootstrap or not: measured on a consumer 2026-12-03, a lane
     # whose env already existed took the one-sync path, rebuilt its natives and waited on the 8 GB claim.
-    if not ((first or nativelane.opted_out(root)) and rebuilt):
+    # A weak host (hoststrength) likewise never asks the box: a 4-core seat met the 8 GB claim mid-way (2026-12-06).
+    if not ((first or nativelane.opted_out(root) or hoststrength.weak_here()) and rebuilt):
         return sync(natives, rebuilt, census=census)
     if code := sync({}, nativelane.python_only(root, natives), census=census):
         return code

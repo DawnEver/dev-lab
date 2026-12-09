@@ -42,7 +42,18 @@ from lab_commons.hpc.testcells import TestCell
 from lab_commons.launch import run
 from lab_commons.outcomes import Cell, Reason, Status
 
-from dev_lab.dev import cjk, corechange, deptable, envreads, frozen, nativefirst, ownerdag, passthrough, remretired
+from dev_lab.dev import (
+    cjk,
+    corechange,
+    deptable,
+    envreads,
+    frozen,
+    nativefirst,
+    nativewheels,
+    ownerdag,
+    passthrough,
+    remretired,
+)
 from dev_lab.dev.family import declared_table, is_member
 from dev_lab.dev.famtests import hiddenintake, modulealarm, treechecks
 from dev_lab.dev.rules import ALWAYS_ON, tracked_files, tracked_texts
@@ -157,6 +168,14 @@ def _declares_layout(root: Path) -> bool:
     return declared_table(data, 'layout') is not None
 
 
+def _builds_native(root: Path) -> bool:
+    """A manifest whose build backend builds a native extension (:func:`dev_lab.dev.nativewheels.builds_native`)."""
+    try:
+        return nativewheels.builds_native((root / 'pyproject.toml').read_text(encoding='utf-8'))
+    except OSError, ValueError:
+        return False
+
+
 def _applicable(root: Path, *, corpus: bool = True) -> dict[str, Callable[[Path], None]]:
     """Every check *root* opts into; ``corpus=False`` omits the tree checks, whose population is read from git."""
     checks = rows()
@@ -174,6 +193,8 @@ def _applicable(root: Path, *, corpus: bool = True) -> dict[str, Callable[[Path]
             checks[passthrough.RULE_ID] = passthrough.check
         if envreads.applies(root):  # family policy 2026-11-25: every checkout holding source, no opt-out
             checks[envreads.RULE_ID] = envreads.check
+        if _builds_native(root):  # user-approved 2026-12-06 (D17/D19/D36): a native repo declares its wheels
+            checks[nativewheels.RULE_ID] = nativewheels.check
         if corpus:
             checks.update(treechecks.applicable(root))
     return checks

@@ -10,7 +10,7 @@ the session's start as the session's own, so a live agent's ``scratch/salvage112
 never one session's, only the integrator's once it is quiet.
 
 Machine-local state, one directory per checkout: ``<state>/scratch-owners/roots/<key>/<entry>.json`` holds
-``{"session", "at", "kept"}``; ``<state>/scratch-owners/sessions/<id>.json`` holds when a hook last heard the session.
+``{"session", "at"}``; ``<state>/scratch-owners/sessions/<id>.json`` holds when a hook last heard the session.
 """
 
 from __future__ import annotations
@@ -61,11 +61,10 @@ CLAIM_WINDOW_S: Final = 600.0
 
 @dataclass(frozen=True, slots=True)
 class Owner:
-    """The session that made one scratch entry, when it claimed it, and whether it keeps the entry on purpose."""
+    """The session that made one scratch entry, and when it claimed it."""
 
     session: str
     at: float
-    kept: bool = False
 
 
 def _state() -> Path:
@@ -114,13 +113,13 @@ def owners(root: Path) -> dict[str, Owner]:
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
             raw = json.loads(path.read_text(encoding='utf-8'))
             if valid(raw['session']):
-                found[path.stem] = Owner(raw['session'], float(raw['at']), bool(raw.get('kept', False)))
+                found[path.stem] = Owner(raw['session'], float(raw['at']))
     return found
 
 
 def _write(path: Path, owner: Owner, mode: str) -> None:
     with path.open(mode, encoding='utf-8') as out:
-        out.write(json.dumps({'session': owner.session, 'at': owner.at, 'kept': owner.kept}))
+        out.write(json.dumps({'session': owner.session, 'at': owner.at}))
 
 
 def claim(root: Path, name: str, session: str, *, born_at: float | None = None, now: float | None = None) -> bool:
@@ -148,7 +147,7 @@ def claim(root: Path, name: str, session: str, *, born_at: float | None = None, 
 
 
 def record(root: Path, name: str, owner: Owner) -> None:
-    """Write *owner* as entry *name*'s record, replacing any: ``--keep`` adopting a kept entry."""
+    """Write *owner* as entry *name*'s record, replacing any."""
     folder = _records(root)
     folder.mkdir(parents=True, exist_ok=True)
     _write(folder / f'{name}.json', owner, 'w')

@@ -53,6 +53,15 @@ def test_planted_an_off_format_message_is_REFUSED(message: str) -> None:
     assert 'type(scope)!: subject' in said
 
 
+def test_a_refused_prefix_lists_every_allowed_type_and_gives_an_example() -> None:
+    """The wall teaches: every allowed type from TYPES, and a worked example built from the subject."""
+    said = refusal('data(femm): add the stator table')
+    assert said is not None
+    assert all(kind in said for kind in TYPES)
+    assert "e.g. 'feat(femm): add the stator table'" in said
+    assert "e.g. 'feat(scope): add a thing'" in (refusal('add a thing') or '')
+
+
 @pytest.mark.parametrize(
     'message',
     ['Merge branch x into y', 'Revert "feat: x"', 'fixup! feat: x', 'squash! x', 'amend! x'],

@@ -2,7 +2,7 @@
 
 User-flagged gap 2026-12-04: handoffs, notes, ruling drafts, logs, queues and poll state piled up in a consumer's
 ``scratch/`` -- about 700 MB from many seats -- and are lost when it is cleared, because ``scratch/`` admits only a
-one-off experiment and is emptied by :mod:`dev_lab.dev.scratch` ``clear``. Every thing written has ONE home
+one-off experiment and is emptied by :mod:`dev_lab.dev.scratch` ``discard``. Every thing written has ONE home
 (:data:`dev_lab.dev.codeplace.FAMILY_HOMES`): a LOG or RECORD goes to the dated log tree
 ``output/logs/<yy>/<mm>/<dd>/<kind>/`` (:mod:`dev_lab.dev.datedlog`), KNOWLEDGE (a handoff, a note, a ruling draft)
 to ``.claude/memory/<yyyy>/<mm>/<dd>/``, and ``scratch/`` keeps only the experiment.
@@ -36,6 +36,7 @@ from dev_lab.dev._writeroots_shell import shell_assignments, shell_writes
 from dev_lab.dev.codeplace import CODE_SUFFIXES, PlacementNotDeclared, checkout_root, scratch_placement
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.shellplace import place
+from dev_lab.dev.venvpath import current_os_name, expand_interpreter
 from dev_lab.dev.writeroots import FORGE_BODY_DOOR
 
 __all__ = [
@@ -108,7 +109,8 @@ def _refusal(path: Path, root: Path, why: str) -> str:
         f'output/logs/{time.strftime("%y/%m/%d", day)}/<kind>/{Path(path).name} or '
         f'.claude/memory/{time.strftime("%Y/%m/%d", day)}/<slug>.md'
     )
-    return f'{RULE_ID}: {rel} is {why} -- {HAZARD}\nDoor: {DOOR} Here: {here}.\n{details_for(RULE_ID)}'
+    said = f'{RULE_ID}: {rel} is {why} -- {HAZARD}\nDoor: {DOOR} Here: {here}.\n{details_for(RULE_ID)}'
+    return expand_interpreter(said, root, os_name=current_os_name())
 
 
 def refuse_record_in_scratch(path: Path) -> str | None:

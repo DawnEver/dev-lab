@@ -208,6 +208,7 @@ class Marker(StrEnum):
     FIRST_REVIEW_OVERRIDE = 'first-review-override'  #: the integrator's override of a standing changes verdict
     LANDING_BOARD = 'landing-board'  #: the integration thread's one D452 overdue list (forgelandingboard)
     REQUEST_FORM = 'request-form'  #: the one reply naming the request form to a malformed ask (forgerequesthost)
+    BREAKGLASS_REFUSAL = 'breakglass-refusal'  #: a break-glass NOT MERGED, keyed by head and cause (ops.breakglass)
 
 
 def marker(kind: Marker, key: str = '') -> str:

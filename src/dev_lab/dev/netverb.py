@@ -310,6 +310,9 @@ class Report:
     attempts: tuple[Attempt, ...]
     allowed_attempts: int
     bound: float | None = None
+    #: Whether identical generic failures read as :attr:`Diagnosis.PERSISTENT`. A forge HTTP call says False: its
+    #: 5xx/401 body is canonical, so three identical answers are no evidence a retry cannot clear it.
+    repeats_persist: bool = True
 
     @property
     def ok(self) -> bool:
@@ -330,13 +333,17 @@ class Report:
     def diagnosis(self) -> Diagnosis:
         """The last attempt's diagnosis -- what the run FINALLY hit, not what it survived.
 
-        :attr:`Diagnosis.PERSISTENT` instead when all of at least :data:`_PERSISTS_AFTER` allowed attempts were made,
-        each a generic retryable (:data:`_GENERIC`), and all answered the same (:func:`_same_answer`): the repetition
-        itself is the evidence a retry cannot clear it.
+        :attr:`Diagnosis.PERSISTENT` instead (where :attr:`repeats_persist`) when all of at least
+        :data:`_PERSISTS_AFTER` allowed attempts were made, each a generic retryable (:data:`_GENERIC`), and all
+        answered the same (:func:`_same_answer`): the repetition itself is the evidence a retry cannot clear it.
         """
         if not self.attempts:
             return Diagnosis.SUCCEEDED
-        if _PERSISTS_AFTER <= self.allowed_attempts == self.attempt_count and _same_answer(self.attempts):
+        if (
+            self.repeats_persist
+            and _PERSISTS_AFTER <= self.allowed_attempts == self.attempt_count
+            and _same_answer(self.attempts)
+        ):
             return Diagnosis.PERSISTENT
         return self.attempts[-1].diagnosis
 

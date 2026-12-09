@@ -25,11 +25,15 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskasks, taskdecider, taskjournal, taskproof, taskpublish
+from dev_lab.dev import taskasks, taskdecider, taskjournal, taskproof, taskpublish
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
+from dev_lab.dev.lazymodule import lazy
 from dev_lab.dev.taskjournal import LINE
 from dev_lab.dev.taskledger import ledger
+
+# The forge broadcast loads only when a journal write publishes (VERBS-IN-SECONDS budget).
+_task_broadcast = lazy('dev_lab.dev._task_broadcast')
 
 __all__ = ['JOURNAL_VERBS', 'amend', 'append', 'decide', 'ratify', 'rebroadcast', 'rulings']
 
@@ -103,14 +107,23 @@ def append(
 
 
 def _cited(found: taskjournal.Record, cited: str) -> str:
-    """*cited* (``D<n>`` or ``D<n>:<item>``) when *found*'s journal holds it; refused naming the door."""
+    """*cited* (``D<n>``, ``D<n>:<item>`` or ``D<n>:<slug>:Q<n>``) when *found*'s journal holds it; else refused."""
     if (m := taskjournal.CITED.fullmatch(cited)) is None:
-        msg = f'decide refused: {cited!r} is no decision id. Door: cite D<n> or D<n>:<item>'
+        msg = f'decide refused: {cited!r} is no decision id. Door: cite D<n>, D<n>:<item> or D<n>:<slug>:Q<n>'
         raise TaskRefused(msg)
     row = next((t for n, _, t in found.journal.decisions if n == int(m[1])), None)
     if row is None:
         msg = f'decide refused: D{m[1]} is no decision of {found.slug}. Door: python -m dev_lab.dev.task rulings'
         raise TaskRefused(msg)
+    if m[2] is not None and ':' in m[2]:
+        topic, question = m[2].split(':')
+        if not re.search(rf'\b{re.escape(topic)}\b[^;]*?\b{question}\b', row):
+            msg = (
+                f'decide refused: D{m[1]} names no question {question} of {topic}, so {cited} cites nothing. '
+                f'Door: cite D{m[1]} whole, or D{m[1]}:<slug>:Q<n> as the row writes it ("<slug> Q<n> ...")'
+            )
+            raise TaskRefused(msg)
+        return cited
     items = re.findall(r'\((\d+)\)', row)
     if m[2] is not None and m[2] not in items:
         msg = (
@@ -162,6 +175,9 @@ def decide(
     if reason:
         try:
             said = taskproof.user_said(reason)
+        except taskproof.Mangled as why:
+            msg = f'decide refused, nothing written: {why}'
+            raise TaskRefused(msg) from why
         except taskproof.Unsaid as why:
             if questions:
                 msg = (

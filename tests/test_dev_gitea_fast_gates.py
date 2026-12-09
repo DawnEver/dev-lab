@@ -208,6 +208,7 @@ def test_the_serve_tick_runs_security_and_head_gates_only_without_the_light_runn
 
     monkeypatch.setattr(forgeservesteps, 'integration_tick', ticked)
     monkeypatch.setattr(forgeservesteps, 'ready_when_current', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgeservesteps, 'upper_ready', lambda *_a, **_k: [])
     monkeypatch.setattr(forgeservesteps, 'security_step', lambda *_a, **_k: calls.setdefault('security', True))
     for name in ('break_glass', 'scarce_red', 'sync_alarms', 'idle_drafts', 'orphans', 'late_reviews'):
         monkeypatch.setattr(forgeservesteps, name, lambda *_a, **_k: [])

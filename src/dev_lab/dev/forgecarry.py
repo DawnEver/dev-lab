@@ -54,13 +54,14 @@ import dataclasses
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.compute.durable import durable_text
@@ -68,7 +69,6 @@ from lab_commons.compute.durable import durable_text
 from dev_lab.dev import footprint, lockreach
 from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.footprint import ALWAYS, LOCK, Footprints, declared, test_files
-from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgeclaim import CLAIMED, Claim, assess
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND, earlier_tips
 from dev_lab.dev.forgestatus import CARRIED_FROM, DOCS_ONLY, CommitStatus, status_history, status_post
@@ -83,6 +83,7 @@ __all__ = [
     'NEAREST',
     'RUNNING',
     'SETTLED',
+    'STANDING_WINDOW',
     'DocsOnly',
     'carried',
     'carry_from',
@@ -101,9 +102,14 @@ __all__ = [
     'read_by_each',
 ]
 
+#: The git executable every read here runs.
+_GIT: Final = shutil.which('git') or 'git'
+
 #: The states that are a part's verdict; ``pending`` is a claim and ``error`` a release.
 SETTLED: Final = frozenset({'success', 'failure'})
 
+#: How many earlier tips :func:`docs_only` hands its *prefetch* at once: a small pool, never the whole history.
+STANDING_WINDOW: Final = 4
 #: How many ancestor runs B looks back at, nearest first -- each costs one footprint parse.
 NEAREST: Final = 3
 
@@ -237,9 +243,13 @@ def _kept(root: Path) -> dict[str, bool] | None:
         saved = json.loads(path.read_text(encoding='utf-8'))
     except OSError, ValueError:
         return {}
-    if not isinstance(saved, dict) or saved.get('code') != _CODE or not isinstance(saved.get('answers'), dict):
+    if not isinstance(saved, dict):
         return {}
-    return {pair: told for pair, told in saved['answers'].items() if isinstance(told, bool)}
+    kept = cast('dict[str, object]', saved)
+    answers = kept.get('answers')
+    if kept.get('code') != _CODE or not isinstance(answers, dict):
+        return {}
+    return {str(pair): told for pair, told in cast('dict[object, object]', answers).items() if isinstance(told, bool)}
 
 
 def _keep(root: Path, answers: dict[str, bool]) -> None:
@@ -451,7 +461,12 @@ class DocsOnly:
 
 
 def docs_only(
-    root: Path, b: str, standing: Callable[[str], CommitStatus | str], *, data_waits: bool = True
+    root: Path,
+    b: str,
+    standing: Callable[[str], CommitStatus | str],
+    *,
+    data_waits: bool = True,
+    prefetch: Callable[[Sequence[str]], None] = lambda _shas: None,
 ) -> DocsOnly | None:
     """DOCS-ONLY-CARRIES: what *b* takes instead of a run, ``None`` when *b* runs itself.
 
@@ -462,8 +477,15 @@ def docs_only(
     docstring) -- a test part's rule only: a review (*data_waits* off) carries nothing per outcome.
     An untested head in between is read through: when it touched code, the diff from the tested
     head holds that code, and *b* runs.
+
+    *prefetch* is handed the next :data:`STANDING_WINDOW` earlier tips before *standing* asks of them, so a reader
+    reads their statuses concurrently and stops at the window holding the first tested one -- one by one, they cost
+    a consumer's queue read 15.6 s (2026-12-03).
     """
-    for sha in earlier_tips(root, b):
+    tips = earlier_tips(root, b)
+    for at, sha in enumerate(tips):
+        if at % STANDING_WINDOW == 0:
+            prefetch(tips[at : at + STANDING_WINDOW])
         stood = standing(sha)
         if stood:
             if equivalent(root, sha, b):
