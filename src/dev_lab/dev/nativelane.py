@@ -48,6 +48,8 @@ if TYPE_CHECKING:
 __all__ = [
     'KEY',
     'adopt',
+    'bootstrap_line',
+    'door_line',
     'held_back',
     'main',
     'missing',
@@ -121,11 +123,13 @@ NO_NATIVE_HERE: Final = (
 )
 
 
-def _door_line(root: Path, state: str) -> str:
+def door_line(root: Path, state: str) -> str:
+    """The command turning *root*'s native build ``on`` or ``off``."""
     return f'{sys.executable} -m dev_lab.dev.nativelane {state} {root}'
 
 
-def _bootstrap_line(root: Path) -> str:
+def bootstrap_line(root: Path) -> str:
+    """The command bootstrapping *root*."""
     return f'{sys.executable} -m dev_lab.dev.dep --bootstrap {root}'
 
 
@@ -156,7 +160,7 @@ def held_back(root: Path) -> str:
         return ''
     return (
         f'[dep] {root} is a source-only lane ({KEY}=false): the Python env is published and no native build is '
-        f'queued. Turn it back on: {_door_line(root, "on")}, then {_bootstrap_line(root)}'
+        f'queued. Turn it back on: {door_line(root, "on")}, then {bootstrap_line(root)}'
     )
 
 
@@ -198,7 +202,7 @@ def queued(root: Path, pid: int | None = None) -> str:
     stop = f'{sys.executable} -m dev_lab.dev.stoprun --pid {os.getpid() if pid is None else pid} --lane {root}'
     return (
         f'[dep] the native build of {root} is queued for the box; {now}. Not needed here: '
-        f'{_door_line(root, "off")} and stop the queued build: {stop}; or up front: '
+        f'{door_line(root, "off")} and stop the queued build: {stop}; or up front: '
         f'git -c {KEY}=false worktree add ...'
     )
 
@@ -229,7 +233,7 @@ def pending(root: Path) -> str:
     """The line after a native build that did not land: the Python env stays current, and the door to queue it again."""
     return (
         f'[dep] the native build of {root} did not land and left nothing behind; its Python env stays current, and a '
-        f'verify importing the native is refused (NATIVE-BUILD-PENDING). Queue it again: {_bootstrap_line(root)}'
+        f'verify importing the native is refused (NATIVE-BUILD-PENDING). Queue it again: {bootstrap_line(root)}'
     )
 
 
@@ -248,13 +252,13 @@ def refusal(root: Path, prefix: Path) -> str | None:
         return (
             f'verify: refused (SOURCE-ONLY-LANE) -- {root} is a source-only lane ({KEY}=false), so its '
             f'environment carries no native build ({names}) for these tests to import. '
-            f'Door: {_door_line(root, "on")}, then {_bootstrap_line(root)}; {NO_NATIVE_HERE}'
+            f'Door: {door_line(root, "on")}, then {bootstrap_line(root)}; {NO_NATIVE_HERE}'
         )
     return (
         f'verify: refused (NATIVE-BUILD-PENDING) -- the native build ({names}) of {root} is pending: its '
         f'environment is the Python-first one, published while the native build waits for the box or after the '
         f'box refused it. Door: '
-        f'{_bootstrap_line(root)} (it queues the build again), or wait for the queued one to republish. A host that '
+        f'{bootstrap_line(root)} (it queues the build again), or wait for the queued one to republish. A host that '
         f'holds native builds back, or a box too small to build it, needs neither: {NO_NATIVE_HERE}'
     )
 

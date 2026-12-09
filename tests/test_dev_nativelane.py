@@ -276,3 +276,28 @@ def test_a_queued_build_before_any_env_says_none_is_published(lane) -> None:
     line = nativelane.queued(lane, pid=4242)
     assert 'NOT yet published' in line
     assert '--pid 4242' in line
+
+
+def test_a_source_only_lane_borrows_without_asking_the_box_for_the_native_price(lane, monkeypatch) -> None:
+    """A seat's `nativelane off` lane met `dep build: not admitted -- lacking mem_gb (8 asked)` borrowing an env."""
+    assert nativelane.main(['off', str(lane)]) == 0
+    seen: dict[str, object] = {}
+
+    def borrow(_root: Path, **kw: object) -> int:
+        seen.update(kw)
+        return 0
+
+    monkeypatch.setattr(dep._dep_bootstrap, 'borrow', borrow)
+    seq = iter(range(9))
+    monkeypatch.setattr(dep.venvpointer, 'current', lambda _root: Path(f'env-{next(seq)}'))
+    _syncs, run = _box(admits=False)
+    assert dep.main(['--bootstrap', str(lane)], run=run, cwd=lane) == 0
+    assert seen['natives'] is None, 'a source-only lane borrowed with the 8 GB native build'
+
+
+def test_a_bootstrap_that_published_nothing_exits_nonzero_and_names_the_door(lane, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(dep, '_run', lambda *_a, **_k: 0)
+    assert dep.main(['--bootstrap', str(lane)], cwd=lane) == 1
+    said = ''.join(capsys.readouterr())
+    assert 'published no environment' in said
+    assert f'-m dev_lab.dev.dep --bootstrap {lane}' in said
