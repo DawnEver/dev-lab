@@ -20,9 +20,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Final
 
+from dev_lab.dev.mainsync import registered
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.supervise.component import ActionContext, CheckContext, Component, Handler
 from dev_lab.supervise.deploy import PhaseResult, Plan
@@ -315,7 +317,7 @@ def _remote(ctx: CheckContext | ActionContext, plan: Plan) -> Snapshot | None:
     """
     commits: dict[str, str] = {}
     for name in plan.repositories:
-        # FETCH FIRST. Reading `origin/main` without one reads whatever the last fetch left, which
+        # FETCH FIRST. Reading the remote branch without one reads whatever the last fetch left, which
         # is how a three-day-old ref came to be reported as the remote's current state twice in one
         # session. A fetch that fails is a `None` here, not a stale answer.
         # Through the ONE retry door (NETWORK-RETRY-THEN-REPORT): a forge blip is retried, each
@@ -327,8 +329,12 @@ def _remote(ctx: CheckContext | ActionContext, plan: Plan) -> Snapshot | None:
         )
         if not fetched.ok:
             return None
+        try:  # the repository's registered integration branch (user ruling D82), never a literal `main`
+            branch = registered(Path(plan.repositories[name]))
+        except ValueError:
+            return None
         head = ctx.manager.run_capped(
-            ['git', '-C', plan.repositories[name], 'rev-parse', 'origin/main'],
+            ['git', '-C', plan.repositories[name], 'rev-parse', f'origin/{branch}'],
             memory_max='256M',
             timeout=120,
         )

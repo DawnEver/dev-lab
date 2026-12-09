@@ -125,6 +125,11 @@ def registered(root: Path) -> str:
     return load_policy(root).integration
 
 
+def tracking(root: Path) -> str:
+    """*root*'s remote-tracking ref of its :func:`registered` branch; refused (``ValueError``) when undeclared."""
+    return f'refs/remotes/origin/{registered(root)}'
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """``mainsync --root <checkout> [--branch B] [--dry-run]``: 0, else 2 with the reason."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.mainsync', description=__doc__.splitlines()[0])

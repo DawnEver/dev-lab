@@ -46,6 +46,7 @@ from lab_commons.log import emit
 from dev_lab.dev import native_session, taskjournal, taskledger, taskmodules
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.mainsync import tracking
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -54,7 +55,6 @@ __all__ = [
     'DOOR',
     'FILE',
     'MAPS_DIR',
-    'MAPS_REF',
     'WEEK_DAYS',
     'Deferral',
     'Item',
@@ -200,18 +200,24 @@ class Row:
     title: str
 
 
-#: The ref whose maps :func:`map_rows` reads: what integration holds, never the checkout's possibly stale branch.
-MAPS_REF: Final = 'refs/remotes/origin/integrate/main'
 #: The directory of locked maps (:mod:`dev_lab.dev.famtests.moduleowners`) in a consumer's tree.
 MAPS_DIR: Final = 'migration/maps'
 
 
 def map_rows(checkout: Path) -> list[Row]:
-    """Every ``status = "open"`` row with an ``id`` and ``owner`` in *checkout*'s integration maps, in file order."""
-    listed = git_out(checkout, 'ls-tree', '--name-only', f'{MAPS_REF}:{MAPS_DIR}')
+    """Every ``status = "open"`` row with an ``id`` and ``owner`` in *checkout*'s integration maps, in file order.
+
+    Read at the remote tip of the registered integration branch (:func:`~dev_lab.dev.mainsync.tracking`), never the
+    checkout's possibly stale branch; a checkout registering none has no maps to serve.
+    """
+    try:
+        ref = tracking(checkout)
+    except ValueError:
+        return []
+    listed = git_out(checkout, 'ls-tree', '--name-only', f'{ref}:{MAPS_DIR}')
     rows: list[Row] = []
     for name in sorted((listed or '').split()):
-        if not name.endswith('.toml') or (text := git_out(checkout, 'show', f'{MAPS_REF}:{MAPS_DIR}/{name}')) is None:
+        if not name.endswith('.toml') or (text := git_out(checkout, 'show', f'{ref}:{MAPS_DIR}/{name}')) is None:
             continue
         try:
             doc = tomllib.loads(text)

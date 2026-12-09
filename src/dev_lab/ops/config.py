@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from dev_lab.dev.forge import forge_of_url
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.tablequantity import quantity
 from dev_lab.dev.tablequantity import values as quantities
 from dev_lab.dev.taskkeys import require_bundle
@@ -49,7 +50,6 @@ from dev_lab.ops.served import credentials_shaped
 from dev_lab.supervise.config import ENV_PREFIX, load_config
 
 __all__ = [
-    'INTEGRATION_REF',
     'OPS_KEYS',
     'Breakglass',
     'ConfigSource',
@@ -85,11 +85,6 @@ class Relock(Placement):
     repos: tuple[str, ...]
     schedule: str = 'hourly'
     memory_max: str = '2G'
-
-
-#: The ref every host installs and releases from (user ruling 2026-11-06: every repo tracks integrate/main; nothing
-#: waits for a promotion to ``main`` to take effect).
-INTEGRATION_REF: Final = 'integrate/main'
 
 
 @dataclass(frozen=True)
@@ -140,7 +135,7 @@ class Upgrade:
     """
 
     source: str
-    ref: str = INTEGRATION_REF
+    ref: str = FAMILY_INTEGRATION
     extras: tuple[str, ...] = ()
     packages: tuple[str, ...] = ()
     uv: str = ''

@@ -40,6 +40,7 @@ from lab_commons.config import section
 from dev_lab.dev import devhost, devsource, forgesecrets, planrunupgrade, sshholdprobe, sshholdwire
 from dev_lab.dev import remote as ssh_remote
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.planremote import Remote
 from dev_lab.dev.planrunsources import declared_at, listed_at, text_at
 from dev_lab.dev.planrunsteps import (
@@ -148,7 +149,7 @@ def protect_target(argv: Sequence[str]) -> tuple[str, str]:
         raise ConsentRefused(msg)
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--repo')
-    parser.add_argument('--ref', default=forgeprotection.DEFAULT_REF)
+    parser.add_argument('--ref', default=FAMILY_INTEGRATION)
     found, _ = parser.parse_known_args(list(argv))
     return found.repo, found.ref
 

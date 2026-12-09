@@ -182,6 +182,23 @@ def test_seat_of_never_takes_a_named_seat_or_a_bold_heading(body: str, seat: str
     assert forum.seat_of(body, ['M5-3', 'M4-1', 'M2-1']) == seat
 
 
+def test_the_trunk_roles_are_the_checkouts_registered_branches(tmp_path: Path) -> None:
+    """D82: a known checkout's registered integration branch is "on the trunk"; the family default otherwise."""
+    (tmp_path / 'pyproject.toml').write_text(
+        '[tool.dev_lab.integrator]\nintegration = "line/x"\ntrunk = "stable"\n', encoding='utf-8'
+    )
+    trunks = forum.trunk_roles(tmp_path)
+    assert trunks == {'line/x', 'stable', ''}
+    assert forum.seat_of('[G · claude · line/x] online', trunks=trunks) == 'G'
+    assert forum.seat_of('[G · claude · line/x] online') == 'G-line/x', 'PLANTED CONTROL: the family fallback'
+    assert forum.seat_of('[G · claude · integrate/main] online') == 'G', 'a header naming no repo keeps the fallback'
+
+
+def test_a_checkout_registering_no_branch_falls_back_to_the_family_roles(tmp_path: Path) -> None:
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname = "x"\n', encoding='utf-8')
+    assert forum.trunk_roles(tmp_path) == forum.FAMILY_TRUNK_ROLES
+
+
 def test_census_skips_machine_posts(capsys: pytest.CaptureFixture[str]) -> None:
     fake = FakeForge([_c(1, 'BREAK-GLASS merge (wave w) of abc into integrate/main'), _c(2, '[S2-1] hi')])
     forum.main(['census', '--json'], client=fake, now=NOW, pushes=dict, seats=list)
