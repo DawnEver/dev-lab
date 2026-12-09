@@ -129,3 +129,11 @@ def test_the_render_carries_the_host_cache_into_the_machine_file(tmp_path: Path)
     assert rendered[OWN_TABLE][UV_CACHE] == 'D:/uv-cache'
     undeclared = tomllib.loads(devhost.render(_clone(tmp_path / 'b'), 'ws', {}))
     assert UV_CACHE not in undeclared[OWN_TABLE]
+
+
+def test_a_declared_native_build_env_is_read_from_the_render_and_undeclared_is_empty() -> None:
+    """``[dev] native_build_env`` renders as ``[devhost] native_build_env``: the env a weak host's native build runs."""
+    declared = {'CARGO_PROFILE_RELEASE_LTO': 'thin', 'CARGO_BUILD_JOBS': 1}
+    live = {OWN_TABLE: {devdeclared.NATIVE_BUILD_ENV: declared}}
+    assert devdeclared.native_build_env(live=live) == {'CARGO_PROFILE_RELEASE_LTO': 'thin', 'CARGO_BUILD_JOBS': '1'}
+    assert devdeclared.native_build_env(live={OWN_TABLE: {}}) == {}

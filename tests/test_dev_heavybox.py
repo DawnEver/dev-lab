@@ -432,29 +432,78 @@ def test_a_claim_larger_than_the_box_is_told_a_retry_cannot_help(tmp_path: Path)
     assert not heavybox.never_fits(heavybox.refused(outcome)[0]), 'PLANTED CONTROL: a room refusal'
 
 
+def test_a_build_profile_is_named_by_a_stable_hash_of_its_env_and_the_default_by_nothing() -> None:
+    """A host's ``[dev] native_build_env`` is the build's profile; key order never moves its identity."""
+    assert heavybox.profile_id({}) == ''
+    thin = heavybox.profile_id({'CARGO_PROFILE_RELEASE_LTO': 'thin', 'CARGO_BUILD_JOBS': '1'})
+    assert thin == heavybox.profile_id({'CARGO_BUILD_JOBS': '1', 'CARGO_PROFILE_RELEASE_LTO': 'thin'})
+    assert thin
+    assert thin != heavybox.profile_id({'CARGO_PROFILE_RELEASE_LTO': 'off'})
+
+
+THIN = {'CARGO_PROFILE_RELEASE_LTO': 'thin', 'CARGO_BUILD_JOBS': '1'}
+
+
+def _host_declares(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
+    monkeypatch.setattr(heavybox.devdeclared, 'native_build_env', lambda: dict(env))
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_host_declared_profile_is_fitted_and_priced_by_its_own_measure_never_the_fat_lto_peak(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """2026-12-08: one fat-LTO build pinned every cold claim at ~8 GB, OUT OF REACH; a thin build fits in 4.
+
+    :func:`heavybox.fit_build` alone reads the host's ``native_build_env``: it is the build's env, its cores are the
+    claim's, and its own measures price it. PLANTED CONTROL: the default profile keeps the fat measure.
+    """
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', 6 * GB, 60.0, 30.0, 'fake', 'k', None))
+    _host_declares(monkeypatch, THIN)
+    default = heavybox.build_cost(native=True, repo=V1, source='a')
+    claim, profile, env, note = heavybox.fit_build(default, repo=V1, source='a', reach_gb=1.0)
+    assert (profile, env, note) == (heavybox.profile_id(THIN), THIN, ''), 'the host profile, never the lean one'
+    assert claim == {'cpu': 1.0, 'mem_gb': heavybox.BUILD_MEM_GB}
+    assert heavybox.build_env(claim) == {'CARGO_BUILD_JOBS': '1'}
+    assert heavybox.fit_build({}, repo=V1, source='a', reach_gb=1.0) == ({}, profile, THIN, ''), 'inside a claim'
+    outcome = tmp_path / 'thin.json'
+    record(['--outcome', str(outcome)], ProcessEnd(0, 'exit', 3 * GB, 60.0, 30.0, 'fake', 'k', None))
+    assert heavybox.learn_build(V1, outcome, 'a', profile=profile) is None
+    warm, *_ = heavybox.fit_build(default, repo=V1, source='a', reach_gb=1.0)
+    assert warm['mem_gb'] == pytest.approx(3.0 * learned.BOX_HEADROOM, abs=1e-9)
+    cold, *_ = heavybox.fit_build(default, repo=V1, source='b', reach_gb=1.0)
+    assert cold['mem_gb'] == pytest.approx(3.0 * learned.BOX_HEADROOM, abs=1e-9), "the profile's own cold floor"
+    fat = heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb']
+    assert fat == pytest.approx(6.0 * learned.BOX_HEADROOM, abs=1e-9), 'PLANTED: the default keeps its own measure'
+
+
 @pytest.mark.usefixtures('learned_here')
-def test_a_native_build_the_box_cannot_reach_builds_lean_at_a_scaled_claim() -> None:
+def test_a_native_build_the_box_cannot_reach_builds_lean_at_a_scaled_claim(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """v1 #705 c163711/c163931: the build declared 8.0 GB on a box with at most 7.5 GB reach, refused forever.
 
-    Past the reach the build is LEAN -- ``-j 1``, no LTO, fewer codegen units -- at a claim scaled to match,
-    learned under its own key so a lean measure never prices the default build. PLANTED CONTROL: a claim within
-    the reach is kept as is, with no lean env and no note.
+    Past the reach a host that declares no profile builds LEAN -- ``-j 1``, no LTO, fewer codegen units -- at a
+    claim scaled to match, learned under its own profile so a lean measure never prices the default build. PLANTED
+    CONTROL: a claim within the reach is kept as is, with no lean env and no note.
     """
+    _host_declares(monkeypatch, {})
     default = {'cpu': 2.0, 'mem_gb': 8.0}
     kept = heavybox.fit_build(default, repo=V1, source='s', reach_gb=12.0)
-    assert kept == (default, 's', {}, ''), 'PLANTED: a reachable claim stays the default build'
-    cost, source, env, note = heavybox.fit_build(default, repo=V1, source='s', reach_gb=7.5)
+    assert kept == (default, '', {}, ''), 'PLANTED: a reachable claim stays the default build'
+    cost, profile, env, note = heavybox.fit_build(default, repo=V1, source='s', reach_gb=7.5)
     assert cost['cpu'] == 1
     assert cost['mem_gb'] == pytest.approx(8.0 * heavybox.LEAN_SHARE)
     assert cost['mem_gb'] <= 7.5
-    assert source == f's{heavybox.LEAN_KEY}'
+    assert profile == heavybox.LEAN_PROFILE
     assert env == heavybox.LEAN_ENV
     assert env['CARGO_PROFILE_RELEASE_LTO'] == 'off'
     assert int(env['CARGO_PROFILE_RELEASE_CODEGEN_UNITS']) < 16
     assert '7.5' in note
     assert 'lean' in note
     assert heavybox.build_env(cost) == {'CARGO_BUILD_JOBS': '1'}
-    learned.record_run(V1, heavybox.BUILD_PRODUCER, (source,), learned.Run(2.0, 1.0, 1.0), ended=learned.EXITED)
+    outcome = tmp_path / 'lean.json'
+    record(['--outcome', str(outcome)], ProcessEnd(0, 'exit', 2 * GB, 60.0, 30.0, 'fake', 'k', None))
+    assert heavybox.learn_build(V1, outcome, 's', profile=profile) is None
     warm, *_ = heavybox.fit_build(default, repo=V1, source='s', reach_gb=7.5)
     assert warm['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM)  # the lean build's own measure
 

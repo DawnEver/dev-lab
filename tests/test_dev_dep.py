@@ -556,3 +556,24 @@ def test_a_native_sync_runs_cargo_locked_and_refuses_an_untracked_lock(monkeypat
     monkeypatch.setattr(_dep_build.nativelock, 'refusal', lambda _root, _sha='HEAD': 'tracks no Cargo.lock (untracked)')
     with pytest.raises(_dep_build.nativelock.UnlockedNative, match='untracked'):
         _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+
+
+def test_a_host_declared_build_profile_runs_the_native_build_and_claims_its_cores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A weak workstation: the host's ``native_build_env``, fitted by heavybox, runs the build and sets its cores."""
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    monkeypatch.setattr(_dep_build.nativelock, 'refusal', lambda _root, _sha='HEAD': None)
+    thin = {'CARGO_PROFILE_RELEASE_LTO': 'thin', 'CARGO_BUILD_JOBS': '1'}
+    monkeypatch.setattr(heavybox.devdeclared, 'native_build_env', lambda: dict(thin))
+    assert not hasattr(_dep_build, 'devdeclared'), 'heavybox.fit_build alone reads the host profile (c164895)'
+    built = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    assert built.env['CARGO_PROFILE_RELEASE_LTO'] == 'thin'
+    assert built.env['CARGO_BUILD_JOBS'] == '1'
+    assert built.profile == heavybox.profile_id(thin)
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: True)  # no claim of its own: the profile still runs it
+    nested = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    assert (nested.record, nested.env['CARGO_PROFILE_RELEASE_LTO']) == (None, 'thin')

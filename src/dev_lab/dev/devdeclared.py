@@ -31,6 +31,7 @@ from dev_lab.dev import devprofile
 from dev_lab.dev.devprofile import merge
 
 __all__ = [
+    'NATIVE_BUILD_ENV',
     'OWN_TABLE',
     'UV_CACHE',
     'UV_CACHE_ENV',
@@ -39,6 +40,7 @@ __all__ = [
     'declared_by',
     'hardlink_notice',
     'layered',
+    'native_build_env',
     'this_machine',
     'uv_cache',
     'uv_env',
@@ -151,3 +153,20 @@ def hardlink_notice(output: str, env: Mapping[str, str]) -> str | None:
         'filesystems, so every venv is a full copy. Door: declare [dev] uv_cache = "<absolute path on the venvs '
         'volume>" in this host file and re-render the machine file (docs-src/dev/topology.md, a workstation).'
     )
+
+
+#: The host file's ``[dev]`` key naming the environment this machine's native builds run under (a weak host's
+#: low-memory profile, e.g. thin LTO and one job), rendered under :data:`OWN_TABLE`.
+NATIVE_BUILD_ENV: Final = 'native_build_env'
+
+
+def native_build_env(*, live: Mapping[str, Any] | None = None) -> dict[str, str]:
+    """The env overrides this machine's native builds run under (``[devhost] native_build_env``); ``{}`` undeclared.
+
+    *live* is a machine file's tables (default: this machine's). Its one reader is
+    :func:`dev_lab.dev.heavybox.fit_build`, which runs the build under them and prices it by their profile.
+    """
+    tables = machineconfig.machine() if live is None else live
+    table: Mapping[str, Any] = tables.get(OWN_TABLE) or {}
+    declared_env: Mapping[str, Any] = table.get(NATIVE_BUILD_ENV) or {}
+    return {str(key): str(value) for key, value in declared_env.items()}
