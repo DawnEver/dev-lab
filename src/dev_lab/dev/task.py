@@ -120,7 +120,7 @@ VERBS: Final = (
     (
         'start',
         'agent',
-        '[--take] <slug>/<feature>',
+        '[--take | --source-only] <slug>/<feature>',
         'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR; no slug: refused listing the module tasks',
     ),
     (
@@ -213,16 +213,22 @@ VERBS: Final = (
         'agent',
         (
             '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
-            '| --check] [--module <path>]'
+            '| claim B<n> --seat <seat> '
+            '| --check | --migrate-claims [--dry-run]] [--module <path>]'
         ),
-        "the task's work queue; --check names every open task under a week; --module: the task carrying a row's owner",
+        (
+            "the task's work queue; claim: the integrator re-keys one claimed row to a known seat (D164); "
+            '--check names every open task under a week; --migrate-claims moves pre-D164 '
+            "session-keyed claims to their seat; --module: the task carrying a row's owner"
+        ),
     ),
     (
         'next',
         'agent',
         '[--module <path>] [--seat <seat>] [--defer B<n>]... [--reason "<why>"]',
         (
-            "this session's claimed item, else the first open one its seat may take, claimed; --defer skips items "
+            "this seat's claimed item (any of its sessions'), else the first open one it may take, claimed; "
+            '--defer skips items '
             'this session cannot take, journaled with --reason, while the item is unchanged (PROPOSED)'
         ),
     ),
@@ -395,7 +401,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
             raise _usage(verb)
         if '/' not in words[0]:
             raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
-        return _dry(taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry), dry=dry)
+        return _dry(taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry, source_only=args.source_only), dry=dry)
     if verb in {'backlog', 'next'}:
         return _backlog(args, cwd)
     if verb == 'list':
@@ -454,6 +460,8 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
     root = ledger()
     if args.verb == 'backlog' and args.check:
         return taskbacklog.check(root) or '[task] every open task holds a week of work'
+    if args.verb == 'backlog' and args.migrate_claims:
+        return taskbacklog.migrate_claims(root, dry_run=args.dry_run)
     said = ''
     if args.module:
         owner = taskmodules.module_owner(root, args.module)
@@ -521,14 +529,25 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
                                dry_run=dry)  # fmt: skip
         return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
-    if words[:1] == ['done'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
-        return _dry(f'[task] {slug} backlog: {taskbacklog.done(root, slug, words[1], dry_run=dry).line}', dry=dry)
-    if words[:1] == ['reopen'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
-        item = taskbacklog.reopen(root, slug, words[1], reason=args.reason or '', dry_run=dry)
-        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
+    if words[:1] in (['done'], ['reopen'], ['claim']) and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
+        return _row(args, root, slug)
     if not words:
         return taskbacklog.listed(root, slug)
     raise _usage(args.verb)
+
+
+def _row(args: argparse.Namespace, root: Path, slug: str) -> str:
+    """One backlog row's verb: ``done``, ``reopen`` or the integrator's ``claim`` (D164)."""
+    (verb, ref), dry = args.words, args.dry_run
+    if verb == 'done':
+        return _dry(f'[task] {slug} backlog: {taskbacklog.done(root, slug, ref, dry_run=dry).line}', dry=dry)
+    if verb == 'reopen':
+        item = taskbacklog.reopen(root, slug, ref, reason=args.reason or '', dry_run=dry)
+        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
+    if not args.seat:
+        raise _usage(args.verb)
+    old, item = taskbacklog.rekey(root, slug, ref, args.seat, dry_run=dry)
+    return _dry(f'{slug} {item.id} {old} -> {item.state}', dry=dry)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -561,6 +580,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--journal-only')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
+    parser.add_argument('--source-only', action='store_true')
     parser.add_argument('--seat')
     parser.add_argument('--session')
     parser.add_argument('--supersedes', action='append')
@@ -569,6 +589,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--replace-hand-edit', action='store_true')
     parser.add_argument('--live-only', action='store_true')
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--migrate-claims', action='store_true')
     parser.add_argument('--source')
     parser.add_argument('--estimate')
     parser.add_argument('--option', action='append')
@@ -581,6 +602,8 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--module')
     parser.add_argument('--defer', action='append')
     args = parser.parse_args(argv)
+    if args.source_only and args.verb != 'start':
+        parser.error('--source-only applies only to task start; omit it for an existing task or worktree')
     if args.reason_file:
         args.reason = _read_reason(args.reason_file)
     try:

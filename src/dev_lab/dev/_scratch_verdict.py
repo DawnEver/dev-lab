@@ -9,8 +9,10 @@ a scratch entry has exactly two exits. PROMOTED -- its content moved to its one 
 :func:`suggest` reads an entry's content and kind and proposes its class; the agent judges. Every discard reason
 but ``promoted`` is checked against the content (:func:`misfits`), so ``--as pycache`` on an entry holding a source
 file is refused: ``pycache`` (interpreter and tool caches), ``regenerable-forge-dump`` (forge text fetched again),
-``run-output`` (a finished run's captured streams), ``empty`` (no file at all). ``promoted`` removes what is left
-once the content lives at its owner.
+``run-output`` (a finished run's captured streams), ``empty`` (no file at all), ``spent-helper`` (an agent-written
+script or note whose step is finished and whose content has no owner -- refused on owned-shaped work: a test file, a
+package ``__init__.py`` or a project manifest says the content has an owner, so it is promoted). ``promoted`` removes
+what is left once the content lives at its owner.
 
 Why per entry: the door was ``scratch clear --yes``, a bulk delete with no named target, and Claude Code's auto-mode
 classifier refused it as destructive even when the user asked. A delete naming its one target and its reason is
@@ -34,6 +36,7 @@ REASONS: Final = {
     'regenerable-forge-dump': 'forge text (a PR, issue, verdict or check dump) fetched again from the forge',
     'run-output': "a finished run's captured streams (*.out, *.err)",
     'empty': 'no file at all',
+    'spent-helper': 'an agent-written script or note whose step is finished and whose content has no owner',
     'promoted': 'its content now lives at its owner (src/ with tests, memory, output/logs)',
 }
 #: Each promote class and the owner it names.
@@ -46,6 +49,8 @@ _CACHE_DIRS: Final = frozenset({'__pycache__', '.pytest_cache', '.ruff_cache', '
 _RUN_SUFFIXES: Final = frozenset({'.out', '.err'})
 _FORGE: Final = re.compile(r'(?i)^(?:pr|issue|forge|verdict|checks?|runs?)[-_]?\d*.*\.(?:json|txt|md|log)$')
 _RECORD_SUFFIXES: Final = frozenset({'.log', '.jsonl', '.csv'})
+#: What says an entry is owned work rather than a spent helper: a test, a package, a project manifest.
+_OWNED: Final = re.compile(r'^(?:test_.*\.py|.*_test\.py|conftest\.py|__init__\.py|pyproject\.toml|Cargo\.toml)$')
 
 
 def _files(entry: Path) -> list[Path]:
@@ -67,6 +72,8 @@ def _fits(reason: str, path: Path, entry: Path) -> bool:
         return path.suffix.casefold() in _RUN_SUFFIXES
     if reason == 'regenerable-forge-dump':
         return bool(_FORGE.match(path.name))
+    if reason == 'spent-helper':
+        return not _OWNED.match(path.name)
     return reason == 'promoted'
 
 
@@ -94,4 +101,9 @@ def door(rel: str, entry: Path) -> str:
     found = suggest(entry)
     if found.startswith('discard:'):
         return f'{rel}: {found}: {DISCARD_DOOR} {rel} --as {found.removeprefix("discard:")}'
-    return f'{rel}: {found}: move its content to {CLASSES[found]}, then {DISCARD_DOOR} {rel} --as promoted'
+    spent = (
+        f'; or, a helper whose step is done and whose content has no owner: {DISCARD_DOOR} {rel} --as spent-helper'
+        if not misfits(entry, 'spent-helper')
+        else ''
+    )
+    return f'{rel}: {found}: move its content to {CLASSES[found]}, then {DISCARD_DOOR} {rel} --as promoted{spent}'

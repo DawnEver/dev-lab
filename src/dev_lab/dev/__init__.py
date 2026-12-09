@@ -779,6 +779,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.boardroll` -- the D410 board rolls over past its comment limit: successor opened, label moved.
 * :mod:`dev_lab.dev.repomaint` -- repository maintenance: pack and loose counts measured, git maintenance on --apply.
 * :mod:`dev_lab.dev.reclaimrun` -- reclaim as a SessionStart step: detached, locked, a bounded batch, never blocks.
+* :mod:`dev_lab.dev.machinereclaim` -- the machine reclaim CLOCK: on Stop, a bounded pass over all ``[repos]``.
 * :mod:`dev_lab.dev.venvprune` -- superseded ``.venvs/`` across checkouts: listed with bytes, removed on ``--apply``.
 * :mod:`dev_lab.dev.venvshare` -- a worktree BORROWS a built env of its key: an overlay over the donor, lent-kept.
 * :mod:`dev_lab.dev.diskfull` -- DISK-FULL: a write a full volume failed names the volume, its holders, the door.

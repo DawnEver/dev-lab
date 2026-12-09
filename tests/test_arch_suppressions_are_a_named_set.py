@@ -1212,6 +1212,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev import sessionlanes',
     ): 'same trampoline: SessionStart never pays the Stop census and its forge-stamp imports',
     (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev import machinereclaim',
+    ): 'same trampoline: SessionStart never pays the reclaim pass and its branchset/venvprune imports',
+    (
         'src/dev_lab/dev/taskdecider.py',
         'PLC0415',
         'from dev_lab.dev.native_session import machine_name',

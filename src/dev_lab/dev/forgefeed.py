@@ -69,6 +69,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from lab_commons.config import section
+from lab_commons.home import part
 from lab_commons.liveness import creation_stamp
 from lab_commons.log import emit
 
@@ -128,9 +129,11 @@ __all__ = [
     'RULE',
     'YIELDED',
     'ensure',
+    'entry',
     'heard',
     'held',
     'main',
+    'neutral_dir',
     'poll_once',
     'run',
     'running',
@@ -348,6 +351,20 @@ def stderr_path() -> Path:
     return beat_path().with_name('hearer.stderr')
 
 
+def neutral_dir() -> Path:
+    """Where the hearer runs: the machine state dir, else the user home -- never inside a checkout.
+
+    A hearer whose cwd is a checkout holds it under TREE-HAS-A-LIVE-RUN for its whole life, whatever tree ``start``
+    was launched from (the tool checkout ``ensure`` detached it in, or the caller's lane).
+    """
+    try:
+        state = part('state')
+        state.mkdir(parents=True, exist_ok=True)
+    except OSError, ValueError:
+        return Path.home()
+    return state
+
+
 def _run_logged() -> int:
     """``run`` with its stderr kept in :func:`stderr_path` and ANY death recorded (:func:`record_crash`).
 
@@ -392,7 +409,7 @@ def ensure() -> bool:
     if fault := kit_fault(tool, python, 'dev_lab.dev.forgefeed'):
         record_crash(ImportError(fault))
         raise NoStableInterpreter(fault)
-    if detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python) is False:
+    if detach_argv(neutral_dir(), ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python) is False:
         died = OSError('Windows refused the breakaway, so the hearer dies with the process that started it')
         record_crash(died)
         raise died
@@ -576,8 +593,19 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     return 0
 
 
+def entry(argv: list[str] | None = None) -> int:
+    """The process entry: ``run`` and ``start`` leave the launching tree for :func:`neutral_dir`, then :func:`main`.
+
+    The chdir is the PROCESS's, so it lives here and never in :func:`main`, which tests call in-process.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args in (['run'], ['start']):
+        os.chdir(neutral_dir())
+    return main(args)
+
+
 if __name__ == '__main__':
-    raise SystemExit(main())
+    raise SystemExit(entry())
 
 
 # ORIGINAL: one machine hearer reads declared repos' updated issues into task inboxes (D79, D81)
