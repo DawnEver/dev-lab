@@ -291,3 +291,16 @@ def test_the_refusal_line_a_summarizer_keeps_names_the_format_and_every_class(
     said = ' | '.join(kept)
     assert '<path>: <class> -- <why>' in said, said
     assert all(cls in said for cls in CLASSES), said
+
+
+def test_the_remedy_keeps_the_lines_in_merge_msg_so_one_retry_command_survives_a_later_abort(
+    conflicting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1737 item 3: lines typed into ``-m`` are lost when a pre-commit row aborts; MERGE_MSG keeps them."""
+    monkeypatch.chdir(conflicting)
+    message = conflicting / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeresolution.main([str(message)]) == 1
+    said = capsys.readouterr().err
+    assert 'MERGE_MSG' in said
+    assert 'git commit --no-edit' in said
