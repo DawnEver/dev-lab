@@ -83,7 +83,7 @@ def test_a_landed_merge_is_said_after_the_merge_naming_the_tip_that_holds_it(hos
     [said] = _comments(host)
     assert CLAIM.search(said), 'the one reading of a merged claim reads it'
     assert f'(integrate/main at {TIP[:12]})' in said
-    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']
+    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment', 'folds']
 
 
 def test_a_refused_merge_says_not_merged_with_its_cause_and_records_nothing(host: PlantedHost) -> None:

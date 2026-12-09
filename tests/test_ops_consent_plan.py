@@ -285,8 +285,8 @@ def test_every_plan_host_held_sends_the_one_code_to_the_issuer_alone(
 def test_open_names_a_dest_or_a_plan_exactly_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(HOME_ENV, str(tmp_path / 'home'))
     path, shown = _plan(tmp_path)
-    assert sshhold.main(['open', HOST, '--hours', '1', '--code', '123456', '--plan', str(path), '--digest', shown]) == 2
-    assert sshhold.main(['open', '--hours', '1', '--code', '123456']) == 2
+    assert sshhold.main(['open', HOST, '--hours', '1', '--plan', str(path), '--digest', shown]) == 2
+    assert sshhold.main(['open', '--hours', '1']) == 2
 
 
 def test_a_notice_around_the_issuers_answer_does_not_lose_the_credentials(

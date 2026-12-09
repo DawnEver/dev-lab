@@ -98,7 +98,7 @@ class FakeForge:
         self.refuse_at = ''
         #: A planted forge refusal of the PR merge (a head moved past the pinned one), and the branch it leaves.
         self.refuse_merge: Exception | None = None
-        self.holds = True
+        self.branch_holds = True
 
     def paused(self) -> Pause | None:
         return self.pause
@@ -160,7 +160,7 @@ class FakeForge:
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """The integration branch re-read after a merge: it holds the merged head (a planted one may not)."""
         self.calls.append(('contains', 0, f'{branch}@{sha}'))
-        return TIP, self.holds
+        return TIP, self.branch_holds
 
     def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
         """The landing's fold cleanup: recorded; what it says is the line (a planted failure says so)."""
@@ -1301,7 +1301,7 @@ def test_the_forge_refusing_a_moved_head_is_reported(host: Host) -> None:
     host.forge.refuse_merge = MergeRefused(
         'the head moved: re-review it', ForgeCallFailed(Report(('POST', '/pulls/7/merge'), (), 1))
     )
-    host.forge.holds = False
+    host.forge.branch_holds = False
     with pytest.raises(BreakglassRefused, match='the head moved'):
         host.merge()
     assert host.forge.calls[0][0] == 'merge'
