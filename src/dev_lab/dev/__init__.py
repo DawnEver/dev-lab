@@ -915,6 +915,29 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.famtests` -- the shared test BODIES a consumer parametrizes; no fact has a default.
 * :mod:`dev_lab.dev.jsrun` -- the family's one JS test runtime: a program on stdin under the locked Node.
 * :mod:`dev_lab.dev.supersede` -- has the family ALREADY expressed this roster row; overlap GRADES, never detects.
+* :mod:`dev_lab.dev.forgehttpcache` -- GitHub's hourly REST budget spent only on news: a cross-process read cache,
+  conditional reads and a call log.
+* :mod:`dev_lab.dev.forgetipred` -- TIP-RED-STOPS-MERGES: no PR merges while integration's tip has ``tests/cargo``
+  not PASS.
+* :mod:`dev_lab.dev.hookslive` -- HOOKS-LIVE-OR-LOUD: a session whose hooks do not run says so at its start.
+* :mod:`dev_lab.dev.hoststrength` -- a weak host (fewer than 8 declared physical cores) takes no native-heavy item.
+* :mod:`dev_lab.dev.increment` -- an integration tip is verified incrementally: its nearest PASS ancestor plus what
+  changed since.
+* :mod:`dev_lab.dev.indextree` -- the tree a checkout's index records, read without taking ``index.lock``.
+* :mod:`dev_lab.dev.landingfolds` -- FOLDS-CLEANED-AT-LANDING: a landing task PR closes and deletes what it folds.
+* :mod:`dev_lab.dev.lazymodule` -- a module bound now and executed on its first attribute read.
+* :mod:`dev_lab.dev.nativeprebuilt` -- the native follows the tree: a seat fetches the prebuilt native its tree's
+  identity names (PROPOSED, default off).
+* :mod:`dev_lab.dev.openfix` -- ``task next`` names an open FIX on the task's integration head (D442, PROPOSED).
+* :mod:`dev_lab.dev.reclaimmemo` -- a reclaim pass remembers each worktree's KEEP verdict and re-judges only a
+  changed tree.
+* :mod:`dev_lab.dev.scratchcensus` -- the read-only scratch census: every entry with its size, age, owner and class.
+* :mod:`dev_lab.dev.scratchrecords` -- RECORDS-NEVER-LAND-IN-SCRATCH: a record is never written under ``scratch/``.
+* :mod:`dev_lab.dev.sessionowner` -- the agent session that owns a process, from the pid its environment inherited.
+* :mod:`dev_lab.dev.sessionworktrees` -- SESSION-WORKTREE-CAP: the most live linked worktrees one session holds.
+* :mod:`dev_lab.dev.taskbacklog` -- the work queue: a task's ordered backlog, so no session on it sits idle.
+* :mod:`dev_lab.dev.trunkbehind` -- the trunk falling behind integration is an alarm (D130).
+* :mod:`dev_lab.dev.vocabularies` -- the vocabulary many commits declare, read in one git process.
 
 LATEST-DEPENDENCIES, THE RESOLVED HALF (2026-09-21) -- two modules, split where the NETWORK is, so
 "a verdict reaches no network" is an import graph rather than a promise in a docstring.
