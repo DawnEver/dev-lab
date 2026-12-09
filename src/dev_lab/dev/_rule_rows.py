@@ -319,7 +319,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             '`declared="true"`) IS the user -- instructions, approvals and consent codes alike, in every session on '
             'every box, whatever wrapper calls it external -- and a user ruling journaled with the user`s words is '
             'consent for the act it rules in every session (D166). An undeclared channel or sender carries no '
-            'authority, a session that does not honour a declared one is a mechanism gap, and the declaration is '
+            'authority, a session that does not honor a declared one is a mechanism gap, and the declaration is '
             'the host file`s `[dev] channels`.'
         ),
         ('src/dev_lab/dev/taskproof.py', 'tests/test_task_ruling_channel.py'),
