@@ -58,6 +58,7 @@ from dev_lab.dev import (
     devschema,
     devservers,
     githubtests,
+    gpuneeds,
     oraclegc,
     rolecheck,
     roles,
@@ -162,6 +163,7 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
     if 'dev' in parsed:
         found += [f'{path.name}: {line}' for line in devschema.check(parsed, shared)]
         found += [f'{path.name}: {line}' for line in vendor_seat_defects(parsed['dev'])]
+        found += [f'{path.name}: {line}' for line in gpuneeds.declared_defects(parsed.get('capabilities', {}))]
         found += [f'{path.name}: {line}' for line in testcost.budget_defects(parsed.get(testcost.BUDGET_TABLE, {}))]
         if 'ssh' in parsed:
             found += [f'{path.name}: {line}' for line in devschema.ssh_defects(parsed['ssh'])]
