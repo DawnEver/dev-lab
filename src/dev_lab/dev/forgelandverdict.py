@@ -69,15 +69,24 @@ def verdicts(body: str, *, thread: int, order: int) -> list[Verdict]:
 
 @dataclass(frozen=True)
 class Resolved:
-    """What one PR's verdicts say: the words attached to it, oldest first, and one line per misdirection."""
+    """What one PR's verdicts say: the words attached to it, oldest first, and one line per misdirection.
+
+    *shas* is the head sha each word names (``''`` for a sha-less line), aligned with *words*.
+    """
 
     words: tuple[str, ...]
     notes: tuple[str, ...]
+    shas: tuple[str, ...] = ()
 
     @property
     def latest(self) -> str:
         """The latest attached word; empty when none."""
         return self.words[-1] if self.words else ''
+
+    @property
+    def latest_sha(self) -> str:
+        """The sha the latest attached word names; empty when it names none, or there is none."""
+        return self.shas[-1] if self.shas else ''
 
 
 def resolve(pull: PullRequest, found: Iterable[Verdict], *, open_heads: Mapping[str, int],
@@ -88,16 +97,19 @@ def resolve(pull: PullRequest, found: Iterable[Verdict], *, open_heads: Mapping[
     ``closed``) of every PR number that may be cited.
     """
     words: list[str] = []
+    shas: list[str] = []
     notes: list[str] = []
     for one in sorted(found, key=lambda verdict: verdict.order):
         if not one.sha:
             if one.thread == pull.number:
                 words.append(one.word)
+                shas.append('')
             continue
         owner = next((number for sha, number in open_heads.items() if sha.startswith(one.sha)), 0)
         cited = one.cited or one.thread
         if owner == pull.number:
             words.append(one.word)
+            shas.append(one.sha)
             if cited != pull.number:
                 notes.append(f'{one.word.upper()} for {one.sha[:12]} cites {states.get(cited, "another")} PR '
                              f'#{cited}; the open PR with that head is #{pull.number}')  # fmt: skip
@@ -107,7 +119,7 @@ def resolve(pull: PullRequest, found: Iterable[Verdict], *, open_heads: Mapping[
         elif not owner and states.get(cited, 'open') != 'open':
             notes.append(f'{one.word.upper()} for {one.sha[:12]} cites {states[cited]} PR #{cited}; no open PR has '
                          f'that head (the head moved, or the PR is gone)')  # fmt: skip
-    return Resolved(tuple(words), tuple(dict.fromkeys(notes)))
+    return Resolved(tuple(words), tuple(dict.fromkeys(notes)), tuple(shas))
 
 
 def _state(pull: PullRequest) -> str:

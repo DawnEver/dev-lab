@@ -23,6 +23,7 @@ from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgeapp import installation
 from dev_lab.dev.forgecred import authorization
+from dev_lab.dev.forgelandverdict import Resolved, sources
 from dev_lab.dev.forgemergecall import merge
 from dev_lab.dev.forgepause import Pause, paused
 from dev_lab.dev.forgepulls import comment_list, pr_list
@@ -213,6 +214,10 @@ class Forge(Protocol):
         """Every open PR (:mod:`dev_lab.ops.wavesweep` lands the green ones of an open wave)."""
         ...
 
+    def review(self, number: int) -> Resolved:
+        """PR *number*'s verdicts read as ``forge land`` reads them (:func:`dev_lab.dev.forgelandverdict.sources`)."""
+        ...
+
     #: The failure fingerprints of a ref (a sha, or a branch's tip), read from its run records.
     fingerprints: Callable[[str], Fingerprints]
 
@@ -306,6 +311,10 @@ class ClientForge:
     def comments(self, number: int) -> Sequence[str]:
         """The body of every comment on PR *number* (:func:`dev_lab.dev.forgepulls.comment_list`)."""
         return [one.body for one in comment_list(self._client, number)]
+
+    def review(self, number: int) -> Resolved:
+        """PR *number*'s verdicts: its thread and its head branch's closed PRs, resolved by head sha."""
+        return sources(self._client, self._client.pr_view(number))
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha* as the break-glass identity (:func:`fast_forward`); returns the trunk before."""

@@ -31,6 +31,7 @@ from dev_lab.dev.breakglass import reason
 from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR
+from dev_lab.dev.forgelandverdict import Resolved
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import RESUME_DOOR as PAUSE_RESUME_DOOR
@@ -103,6 +104,10 @@ class FakeForge:
 
     def paused(self) -> Pause | None:
         return self.pause
+
+    def review(self, number: int) -> Resolved:
+        del number
+        return Resolved((), ())
 
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:
@@ -1364,3 +1369,28 @@ def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never
     assert host.config.breakglass is not None
     audit = Path(host.config.breakglass.log).read_text(encoding='utf-8')
     assert 'folds NOT cleaned' in audit, 'the landing log carries the failed cleanup'
+
+
+def test_a_grant_about_to_expire_alerts_once(host: Host) -> None:
+    """D586 M2: the issuer records each grant's expiry; the tick alerts ONCE in its last quarter, at most 24 h ahead."""
+    request = {'action': 'task.integrator', 'subject': 'toolchain@forge', 'params': {}, 'ttl': 3 * 24 * HOUR}
+    granted = host.issuer.issue(request, host.code())
+    host.later(STEP)
+    host.server.tick()
+    assert not [title for title, _ in host.alerts if 'expiring' in title], 'two days left: not yet'
+    host.clock[0] = granted['expires'] - 17 * HOUR  # its window: a quarter of 72 h
+    said = host.server.tick()
+    host.server.tick()
+    expiring = [body for title, body in host.alerts if 'expiring' in title]
+    assert len(expiring) == 1, expiring
+    assert granted['id'] in expiring[0]
+    assert 'door:' in expiring[0]
+    assert '[expiry]' in said
+
+
+def test_a_used_grant_is_not_alarmed(host: Host) -> None:  # PLANTED CONTROL
+    credential = host.grant()
+    host.issuer.register(credential)
+    host.clock[0] = credential['expires'] - 60
+    host.server.tick()
+    assert not [title for title, _ in host.alerts if 'expiring' in title]

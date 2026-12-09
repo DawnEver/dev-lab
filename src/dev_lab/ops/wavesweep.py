@@ -27,6 +27,14 @@ The sweep only decides WHICH PRs to ask for:
   logged once per wave by the server; *land* answers ``None`` for it. A HELD PR (the ``hold`` label, user ruling
   D48) is skipped the same way, its log naming the release door. A skip spends none of the cap.
 
+A PR whose head the REVIEW MARKED LAND lands too (D637 (2), user ruling 2026-12-09): its verdicts read as ``forge land``
+reads them (:func:`dev_lab.dev.forgelandverdict.sources`) end in a LAND naming its current head sha, and every
+REQUIRED part stands PASS at that sha -- the green reading above (security check and test parts) and each part the
+base declares in ``[tool.dev_lab.parts] hosted`` that a pull request's own job produces
+(:func:`~dev_lab.dev.hostedparts.pull_request_parts`), posted ``success``. A consumer's compile line (D632) is such a
+declared part. Such a head needs no refusal by the normal decision; a LAND that names another sha, names none, or
+whose head lacks a required part WAITS, and the sweep says why in a line naming the PR and the door.
+
 Every merge counts against the wave's cap; the merge that reaches it closes the wave, whose ONE summary is the alert.
 """
 
@@ -41,14 +49,16 @@ from lab_commons.log import emit
 from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgelandverdict import LAND_WORD, Resolved
 from dev_lab.dev.forgemergewaits import green_waits
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lanepolicy import Policy, policy_from
+from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.roles import TESTS, roles_of_url
 from dev_lab.ops import request as requests
 
-__all__ = ['Listing', 'Pull', 'policy_at_base', 'reason_of', 'sweep']
+__all__ = ['Listing', 'Pull', 'land_waits', 'policy_at_base', 'reason_of', 'sweep']
 
 
 @dataclass(frozen=True)
@@ -76,6 +86,10 @@ class Listing(Protocol):
         """The statuses *head* carries."""
         ...
 
+    def review(self, number: int) -> Resolved:
+        """PR *number*'s verdicts (:func:`dev_lab.dev.forgelandverdict.sources`)."""
+        ...
+
 
 def policy_at_base(forge: Listing, base: str, repo: str) -> Policy:
     """The ``[tool.dev_lab.integrator]`` *repo*'s declaration AT *base* holds: where a PR into *base* lands, on what.
@@ -89,6 +103,45 @@ def policy_at_base(forge: Listing, base: str, repo: str) -> Policy:
 def reason_of(wave: str) -> str:
     """The reason a swept merge records: which wave landed it, and what it waived."""
     return f'wave {wave} lands what is green: the review is waived, its security and test parts stand green'
+
+
+def _reviewed_reason(wave: str, head: str) -> str:
+    """The reason a merge of a head the review marked LAND records."""
+    return f'wave {wave}: the review marked LAND at {head[:12]} and its required parts stand PASS there'
+
+
+def land_waits(said: Resolved, head: str, posted: Sequence[CommitStatus], *, green: Sequence[str],
+               required: Collection[str]) -> str:  # fmt: skip
+    """Why a head whose latest verdict is LAND does not land yet; empty when it lands.
+
+    *green* is what :func:`green_waits` says the head lacks; *required* the declared parts each posted ``success``.
+    """
+    if not said.latest_sha:
+        return f'its LAND names no head sha (the head is {head[:12]})'
+    if not head.startswith(said.latest_sha):
+        return f'its LAND names {said.latest_sha[:12]}, not the head {head[:12]}'
+    latest = {one.context: one.state for one in posted}
+    missing = [part_context(part) for part in sorted(required) if latest.get(part_context(part)) != 'success']
+    lacks = [*green, *(f'{context} does not stand PASS' for context in missing)]
+    return '; '.join(lacks)
+
+
+def _reviewed(
+    forge: Listing, pull: Pull, posted: Sequence[CommitStatus], *, wave: str, tests: str, systems: Collection[str],
+    hosted: Collection[str],
+) -> tuple[str, str]:  # fmt: skip
+    """``(reason, '')`` when *pull*'s head the review marked LAND lands; ``('', why and door)`` when it waits.
+
+    ``('', '')``: its latest verdict is no LAND, so the sweep has nothing to say for it.
+    """
+    said = forge.review(pull.number)
+    if said.latest != LAND_WORD:
+        return '', ''
+    green = green_waits(pull.head, posted, tests=tests, systems=systems, hosted=hosted)
+    if why := land_waits(said, pull.head, posted, green=green, required=hosted):
+        door = f'the review posts `FIRST-REVIEW: {LAND_WORD} <head sha>` once the head would land'
+        return '', f'{why} -- door: {door}, and each required part stands PASS at that sha'
+    return _reviewed_reason(wave, pull.head), ''
 
 
 def _waits_for_the_wave(
@@ -144,10 +197,15 @@ def sweep(
             tests, systems = roles_of_url(url).kind(TESTS), policy.merge_systems
             hosted = pull_request_parts(forge.declaration(pull.base))
             posted = forge.statuses(pull.head)
-            if not _waits_for_the_wave(posted, pull.head, tests=tests, systems=systems, hosted=hosted):
-                continue
+            if _waits_for_the_wave(posted, pull.head, tests=tests, systems=systems, hosted=hosted):
+                reason = reason_of(held)
+            else:
+                reason, waits = _reviewed(forge, pull, posted, wave=held, tests=tests, systems=systems, hosted=hosted)
+                said += [f'[breakglass] wave {held}: {url} #{pull.number} waits: {waits}'] if waits else []
+                if not reason:
+                    continue
             try:
-                landed = land(requests.Merge(forge_of_url(url).identity, pull.number, pull.head, reason_of(held)))
+                landed = land(requests.Merge(forge_of_url(url).identity, pull.number, pull.head, reason))
             except (refused, ForgeCallFailed) as why:
                 emit(f'[breakglass] wave {held}: {url} #{pull.number} skipped: {str(why).splitlines()[0]}', err=True)
                 continue
