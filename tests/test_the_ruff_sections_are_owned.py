@@ -19,10 +19,12 @@ each repo's table is what the live base and that repo's DECLARATION produce, and
 edit to a declaration rather than a re-measurement. The two answer different questions about one
 artifact, which is the same reason the Makefile contract and the pre-commit rendering are two files.
 
-THE CONSUMER_A ROW IS THE ONE THAT MAKES THE `prefix` RULE NON-VACUOUS. Three repos keep these tables
-in ``pyproject.toml`` and that repo keeps them in ``ruff.toml``, where they lose the ``tool.ruff``
-prefix and the root table IS the file. Both spellings are read here by the same base, against real
-files, which is what the planted tests could assert about the resolver but not about the tree.
+HERMETIC: IT JUDGES ONLY THE TREE IT RUNS IN (2026-12-09). Reading the sibling checkouts made a
+consumer's own edit (consumer-a's ``ruff.toml`` dropping ``cache-dir``) red THIS repo's suite, where
+no edit can fix it; each consumer's file is judged by the same kit reader in that consumer's suite.
+The declarations for all four repos are still judged here, on the declaration alone. The ``ruff.toml``
+spelling -- the file where the tables lose the ``tool.ruff`` prefix and the root table IS the file --
+is driven by a planted ``ruff.toml`` carrying this tree's own tables, through the same resolver.
 """
 
 from __future__ import annotations
@@ -56,6 +58,9 @@ from dev_lab.dev.famconfig import (
 #: every use site because ruff's own `S608` reads the word inside an f-string as SQL, and a
 #: suppression for a message about a linter's selector list is noise that a constant removes outright.
 SELECT: Final = 'select'
+
+#: The one repo this suite runs in, and so the one whose files it judges (the others judge their own).
+OWN: Final = 'lab-commons'
 
 #: Every owned table, in the spelling a reader writes it in. Read off the live registry rather than
 #: restated, so a row added there arrives here and cannot be judged by a list that stayed behind.
@@ -161,48 +166,50 @@ def test_every_ceiling_is_its_measurement_and_no_delta_carries_headroom() -> Non
 # ------------------------------------------------------------------------------ the live measurement
 
 
-def test_every_reached_repo_owns_every_table_the_base_declares() -> None:
-    """THE PROPERTY. Each real file, through the kit's own reader, against the live base and delta."""
-    reached = reachable_repos(REPO_PATHS)
-    assert 'lab-commons' in reached, 'the reader could not find the tree it is running in'
-    absent = sorted(set(REPOS) - set(reached))
+def _own_root() -> Path:
+    root = reachable_repos(REPO_PATHS).get(OWN)
+    assert root is not None, 'the reader could not find the tree it is running in'
+    return root
+
+
+def test_this_tree_owns_every_table_the_base_declares() -> None:
+    """THE PROPERTY. This tree's real file, through the kit's own reader, against the live base and delta."""
+    config = ruff_config_path(_own_root())
     verdicts: dict[str, str] = {}
-    for repo, root in sorted(reached.items()):
-        config = ruff_config_path(root)
-        for artifact in ARTIFACTS:
-            report = inspect_section(config, section_base(artifact), SECTION_DELTAS[repo][artifact])
-            verdicts[f'{repo}::{artifact}'] = report.status
-            assert report.ok, (
-                f'{repo}::{artifact} in {config.name} is {report.status}: {report.detail} {report.offending}'
-            )
-    assert len(verdicts) == len(reached) * len(ARTIFACTS), (
-        f'{len(verdicts)} cells judged over {len(reached)} reached repo(s) x {len(ARTIFACTS)} '
-        f'table(s); not checked out here and therefore unjudged: {absent}'
-    )
+    for artifact in ARTIFACTS:
+        report = inspect_section(config, section_base(artifact), SECTION_DELTAS[OWN][artifact])
+        verdicts[artifact] = report.status
+        assert report.ok, f'{OWN}::{artifact} in {config.name} is {report.status}: {report.detail} {report.offending}'
+    assert len(verdicts) == len(ARTIFACTS), f'{len(verdicts)} of {len(ARTIFACTS)} tables judged'
     assert set(verdicts.values()) == {OWNED}, sorted(verdicts.items())
 
 
-def test_the_two_config_spellings_are_both_exercised_against_a_real_file() -> None:
-    """THE `prefix` RULE'S FLOOR. One base, two filenames -- and a planted file cannot prove a tree uses both.
+def test_the_two_config_spellings_are_both_exercised(tmp_path: Path) -> None:
+    """THE `prefix` RULE'S FLOOR: this tree's ``pyproject.toml`` and a planted ``ruff.toml``, one base.
 
-    If only ``pyproject.toml`` is reachable the dedicated-file branch of `locate_section` is untested
-    by every arm above, so the reach is asserted rather than assumed: the arm names which spelling it
-    actually read in which repo, and a family that collapsed onto one filename reds here.
+    The planted file holds this tree's own tables with the ``tool.ruff`` prefix dropped, so the
+    dedicated-file branch of `locate_section` reads real values and must still find every table OWNED.
     """
-    reached = reachable_repos(REPO_PATHS)
-    names = {repo: ruff_config_path(root).name for repo, root in sorted(reached.items())}
-    assert names['lab-commons'] == 'pyproject.toml', names
-    consumer_a = names.get('consumer-a')
-    assert consumer_a is None or consumer_a == 'ruff.toml', (
-        f'consumer-a now keeps its ruff tables in {consumer_a!r}. The base is keyed by TABLE and '
-        f'not by FILE precisely so this may move -- but the `prefix` branch then has no live subject, '
-        f'so say so here rather than letting the resolver go unexercised.'
-    )
+    root = _own_root()
+    assert ruff_config_path(root).name == 'pyproject.toml'
+    tables = kit_tables(root)
+    lines: list[str] = []
+    for artifact in sorted(tables, key=lambda name: (len(RUFF_SECTIONS[name].table), name)):
+        if rest := RUFF_SECTIONS[artifact].table[2:]:
+            lines.append(f'[{".".join(rest)}]')
+        lines += [f'{key} = {json.dumps(value)}' for key, value in sorted(tables[artifact].items())]
+        lines.append('')
+    (tmp_path / 'ruff.toml').write_text('\n'.join(lines), encoding='utf-8')
+    config = ruff_config_path(tmp_path)
+    assert config.name == 'ruff.toml'
+    for artifact in ARTIFACTS:
+        report = inspect_section(config, section_base(artifact), SECTION_DELTAS[OWN][artifact])
+        assert report.ok, f'{artifact} in a planted ruff.toml: {report.status} {report.offending}'
 
 
-def test_the_selects_are_one_set_across_every_reached_repo() -> None:
+def test_this_tree_selects_the_family_set() -> None:
     """The base's biggest SET key, re-derived rather than trusted, with a floor under the reading."""
-    reached = reachable_repos(REPO_PATHS)
+    reached = {OWN: _own_root()}
     base = section_base(RUFF_LINT)
     assert len(base.sets[SELECT]) >= RUFF_SELECT_FLOOR, (
         f'the base holds {len(base.sets[SELECT])} selectors, below the {RUFF_SELECT_FLOOR} floor -- '
@@ -215,7 +222,6 @@ def test_the_selects_are_one_set_across_every_reached_repo() -> None:
         per_repo[repo] = set(table[SELECT])
     assert per_repo, 'no ruff config was read at all'
     assert set.union(*per_repo.values()) == set(RUFF_SELECT), sorted(set.union(*per_repo.values()))
-    assert set.intersection(*per_repo.values()) == set(RUFF_SELECT), 'the four-way selector agreement broke'
 
 
 # ----------------------------------------------------------------------------- the planted controls
@@ -227,7 +233,7 @@ def test_an_added_ignore_entry_reds_and_the_refusal_names_the_code(tmp_path: Pat
     A repo quietly widening its waiver list is the one direction `REQUIRED` mode could never see, so
     the unedited copy must be OWNED first -- a guard green on a constant would pass this either way.
     """
-    root = reachable_repos(REPO_PATHS)['lab-commons']
+    root = _own_root()
     delta = SECTION_DELTAS['lab-commons'][RUFF_LINT]
     base = section_base(RUFF_LINT)
     tables = kit_tables(root)
@@ -246,7 +252,7 @@ def test_an_added_ignore_entry_reds_and_the_refusal_names_the_code(tmp_path: Pat
 
 def test_a_dropped_selector_reds_and_the_refusal_names_it(tmp_path: Path) -> None:
     """PLANTED CONTROL, the other direction: the base leaving through the file instead of the table."""
-    root = reachable_repos(REPO_PATHS)['lab-commons']
+    root = _own_root()
     delta = SECTION_DELTAS['lab-commons'][RUFF_LINT]
     base = section_base(RUFF_LINT)
     tables = kit_tables(root)
@@ -265,7 +271,7 @@ def test_the_same_drop_with_a_declared_reason_is_owned(tmp_path: Path) -> None:
     ratchet with one side. The file here is byte-identical to the one that just red; only the
     DECLARATION moved, which is the whole claim the mechanism makes.
     """
-    root = reachable_repos(REPO_PATHS)['lab-commons']
+    root = _own_root()
     base = section_base(RUFF_LINT)
     tables = kit_tables(root)
     tables[RUFF_LINT][SELECT] = [code for code in tables[RUFF_LINT][SELECT] if code != BENT_SELECTOR]
