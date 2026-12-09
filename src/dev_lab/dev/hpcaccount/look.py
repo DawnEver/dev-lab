@@ -28,6 +28,10 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   (:func:`~dev_lab.dev.hpcaccount._fleet_kit.in_job`), a run job ``--output=/dev/null`` (its task log is node-local), so
   the ``results.jsonl`` of its newest run directory under ``<root>/jobs/*/``. Measured 2026-11-30: an integrator
   saw 90 of 201 jobs FAILED on a seat's card and no read could show one job's output;
+* ``pending [<job id>]`` -- why this user's pending jobs (or one) wait: ``squeue``'s reason and expected start,
+  ``sprio``'s priority factors, ``sshare``'s fair-share, and the ``sacctmgr`` limits of the QOSes they ask and of the
+  user's associations -- the cap a ``*Limit`` reason names (:func:`~.lookslurm.pending_command`). Issue #1817: a
+  queued job sat pending and no read could say whether priority, fair-share or a QOS limit held it;
 * ``assoc`` -- this user's Slurm associations (``sacctmgr show assoc``): account, partition, QOS -- which
   account/partition pair ``sbatch`` accepts. Measured 2026-12-02: three research accounts' prep jobs were refused
   "Invalid account or account/partition combination" and no read could show the pairs;
@@ -123,7 +127,13 @@ from dev_lab.dev.hpcaccount.lookproc import (
     proc_command,
     stack_command,
 )
-from dev_lab.dev.hpcaccount.lookslurm import LOG_LINES, job_command, preps_command, runs_command
+from dev_lab.dev.hpcaccount.lookslurm import (
+    LOG_LINES,
+    job_command,
+    pending_command,
+    preps_command,
+    runs_command,
+)
 from dev_lab.dev.hpcaccount.lookwords import home_path, module_and
 from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND, route
 from dev_lab.dev.hpcaccount.spec import TICK_LOG
@@ -148,6 +158,7 @@ READS: Final = {
     'failed': "the account's Slurm jobs of the last 24 h, failed first",
     'assoc': "this user's Slurm associations: account|partition|qos (sacctmgr)",
     'job': "one Slurm job's sacct rows and the tail of its log (job <id|name>)",
+    'pending': 'why pending jobs wait: squeue reason, sprio, fair-share, QOS/assoc limits (pending [<job id>])',
     'modules': 'the Lmod modules matching a pattern (modules [<pattern>])',
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
     'licenses': "license seats per feature, total and in use, of a module's license servers (licenses <module>)",
@@ -175,6 +186,7 @@ EMPTY: Final = {
     'failed': 'sacct lists no job of this user in the last 24 h',
     'assoc': 'sacctmgr lists no association for this user: sbatch accepts no account here',
     'job': 'sacct knows no such job and no log of its kind exists under <root>',
+    'pending': 'squeue, sprio, sshare and sacctmgr printed nothing',
     'modules': 'no module matches',
     'where': 'module load printed nothing',
     'licenses': 'module load, lmstat and lstc_qrun printed nothing',
@@ -205,6 +217,7 @@ _ROOTED_READS: Final[dict[str, Callable[[str, str], str]]] = {
     'checkout': lambda arg, root: checkout_command(*arg.partition(' ')[::2], root),
     'proc': lambda arg, root: in_tick(pid := pid_of(arg), root) + proc_command(pid),
     'stack': lambda arg, root: in_tick(pid := pid_of(arg), root) + stack_command(pid),
+    'pending': lambda arg, _root: pending_command(arg),
 }
 
 

@@ -876,3 +876,23 @@ def test_tutorials_is_a_bounded_read_only_login_read() -> None:
 def test_tutorials_takes_one_module(arg: str) -> None:
     with pytest.raises(ValueError, match=r'^look: '):
         look.command_of('tutorials', arg, ROOT)
+
+
+def test_pending_reads_why_each_pending_job_waits_its_priority_fair_share_and_limits() -> None:
+    """#1817: a pending job's squeue reason, its sprio factors, the fair-share and the QOS/association limits."""
+    line = look.command_of('pending', '', ROOT)
+    for read in ('squeue --me -h -t PD', '%r', 'sprio -l', 'sshare -l -U', 'show qos', 'MaxJobsPU', 'show assoc'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+def test_pending_narrows_to_one_job_id() -> None:
+    line = look.command_of('pending', '4242', ROOT)
+    assert 'squeue --me -h -t PD -j 4242' in line
+    assert 'sprio -l -j 4242' in line
+
+
+@pytest.mark.parametrize('job', ['4242;id', 'name', '$(id)', '../4'])
+def test_pending_refuses_anything_but_a_job_id(job: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: pending takes one Slurm job id'):
+        look.command_of('pending', job, ROOT)
