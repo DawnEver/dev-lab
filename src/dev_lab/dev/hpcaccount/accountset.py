@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons import config as machineconfig
+from lab_commons.hpc.cluster import Unreachable
 from lab_commons.hpc.grants import Grant
 from lab_commons.log import emit
 
@@ -85,7 +86,8 @@ def start_on_selected(
 ) -> int:
     """Start ``<verb> --from <clone> --host <name> <args>`` on each selected account, then say each outcome.
 
-    2 when any is refused, else 1 when any remote did not exit 0 (:func:`~.transport.outcomes`), else 0.
+    2 when any is refused (a login host that does not answer is one, said per account), else 1 when any remote did
+    not exit 0 (:func:`~.transport.outcomes`), else 0.
 
     With *serving_only*, an account it rejects is skipped when a ``--cluster`` selected it and refused when named by
     ``--account``: a research account has no CI cron by design. *sourced* passes ``--from`` and ``--host``. With
@@ -121,9 +123,20 @@ def start_on_selected(
         path = dated_log(home, f'{grant.user}.log', base=_BASE, kind=f'{verb}-fleet')
         say(f'{grant.user} ({grant.cluster_name}): started {describe(dest, command)}  log {path}')
         with path.open('a', encoding='utf-8') as log:
-            started.append((grant.user, path, launch(dest, command, log)))
+            try:
+                started.append((grant.user, path, launch(dest, command, log)))
+            except Unreachable as silent:
+                line = f'{grant.user}: refused -- {_with_door(str(silent))}'
+                log.write(f'[{verb}-fleet] {line}\n')
+                say(line)
+                refused += 1
     broke = outcomes(started, say, kind=f'{verb}-fleet')
     return 2 if refused else 1 if broke else 0
+
+
+def _with_door(why: str) -> str:
+    """*why* a login host did not answer, naming the door when it does not already."""
+    return why if '--at' in why else f'{why}; retry later, or name another declared login (--at <user@host>)'
 
 
 def consent_of(verb: str, ident: str, redeem_with: cicron.Redeem | None = None) -> Consent:

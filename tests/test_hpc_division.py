@@ -5,6 +5,7 @@ Placeholder names only: dev-lab is public and ships generic mechanism.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -111,3 +112,30 @@ def test_a_machine_using_only_its_own_roles_needs_no_declared_reach() -> None:
     machine = _session_machine()
     assert division.session_reach_refusal(machine, {'reach': ['research', 'verification']}) is None
     assert division.session_reach_refusal(machine, {'reach': ['research']}, accounts=('r',)) is None
+
+
+def _source(tmp_path: Path, reach: str) -> dict[str, str]:
+    """A config source whose ``hosts/box-a.toml`` carries *reach* in its ``[dev]``; the live ``[devhost]`` naming it."""
+    (tmp_path / 'hosts').mkdir()
+    (tmp_path / 'family.toml').write_text('', encoding='utf-8')
+    (tmp_path / 'hosts' / 'box-a.toml').write_text(f'[dev]\nos = "windows"\n{reach}\n', encoding='utf-8')
+    return {'host': 'box-a', 'source': tmp_path.as_posix()}
+
+
+def test_a_stale_render_names_the_render_door_not_a_declaration(tmp_path: Path) -> None:
+    """2026-12-08: the host file declared hpc_reach, the rendered file predated it: the door is the render."""
+    own = _source(tmp_path, 'hpc_reach = { ada = "direct" }')
+    why = division.session_reach_refusal(_session_machine(), {'reach': ['research']}, own=own)
+    assert why is not None
+    assert 'devhost render --host box-a' in why
+    assert '--write' in why
+    assert 'declare [dev] hpc_reach' not in why
+
+
+def test_a_source_lacking_the_reach_still_names_the_declaration(tmp_path: Path) -> None:
+    """PLANTED CONTROL: the source declares another cluster only -- declaring stays the door."""
+    own = _source(tmp_path, 'hpc_reach = { other = "vpn" }')
+    why = division.session_reach_refusal(_session_machine(), {'reach': ['research']}, own=own)
+    assert why is not None
+    assert '[dev] hpc_reach = { ada = "direct" | "vpn" }' in why
+    assert 'hosts/box-a.toml' in why

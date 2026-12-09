@@ -11,6 +11,7 @@ from typing import Final
 
 from lab_commons.hpc.grants import Grant
 
+from dev_lab.dev.hpcaccount._fleet_kit import cpu_partitions
 from dev_lab.dev.hpcaccount.lookmodule import FOAM_ENV, LICENSE_SOURCE, LMOD, LMUTIL, ROOTS
 from dev_lab.dev.hpcaccount.lookwords import module_name
 
@@ -29,7 +30,7 @@ def compute_step(grant: Grant, probe: str) -> str:
     Measured 2026-12-03 on Ada: lmstat from the login node found the server down (-96,7:2) -- a license server
     reachable from compute nodes only.
     """
-    flags = [f'--partition {grant.partitions[0]}'] if grant.partitions else []
+    flags = [f'--partition {",".join(cpu_partitions(grant))}'] if grant.partitions else []
     flags += [f'--qos {grant.account_qos}'] if grant.account_qos else []
     flags += [f'--account {grant.slurm_account}'] if grant.slurm_account else []
     return (

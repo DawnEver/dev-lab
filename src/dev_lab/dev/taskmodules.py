@@ -52,6 +52,7 @@ __all__ = [
     'module_owner',
     'module_tasks',
     'modules_of',
+    'open_slugs',
     'rulings_digest',
     'start_line',
     'umbrella_of',
@@ -114,6 +115,11 @@ def module_tasks(tasks: Path) -> list[str]:
     """The open tasks of *tasks* other than the umbrella, sorted."""
     found = umbrella_of(tasks)
     return [slug for slug in _open_fields(tasks) if found is None or slug != found[0]]
+
+
+def open_slugs(tasks: Path) -> list[str]:
+    """Every open task of the ledger *tasks*, the umbrella included, sorted."""
+    return list(_open_fields(tasks))
 
 
 def is_module_path(text: str) -> bool:

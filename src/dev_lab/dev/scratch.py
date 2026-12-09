@@ -29,26 +29,23 @@ declares it as a row of its own, naming both exits through :func:`staged_scratch
   NOTHING when there are none -- a reminder that never blocks and costs no tokens when clean.
 
 THE CLI, so a consumer needs no ``scripts/`` adopter: ``list`` (every untracked top-level entry, its size, age
-and owner, oldest first), ``discard <paths>`` (delete one-off files, and a top-level
-entry DIRECTORY through :func:`clear_scratch` as this session -- its own always, another's under the same in-use
-rule (#1034: an experiment dir had no door out); anything else outside scratch, or its README, is refused and nothing
-is deleted) and ``clear [NAME ... | --all] [--keep NAME ...] [--approved WORDS] --yes`` -- THE door for
-emptying scratch, named by RECURSIVE-DELETE: it deletes the named UNTRACKED top-level entries (this session's when
-none is named, saying what of no live session it kept; ``--all`` with the user's words: every one of those),
-never a tracked file and never outside scratch, refuses the whole clear when a link or junction inside an entry
-points out of scratch, and clears the read-only/hidden attributes Windows sets so a nested ``.git``
-deletes. It works on a main checkout: git decides what is deletable, not the kind of checkout.
+and owner, oldest first) and ``discard <entry> --as <reason>`` -- THE door out of scratch, named by RECURSIVE-DELETE
+(PROPOSED 2026-12-08, :mod:`dev_lab.dev._scratch_verdict`): ONE file or top-level entry per call, naming why, the
+reason checked against the content. A directory goes through :func:`clear_scratch` as this session: never a tracked
+file, never outside scratch or its README, refused whole when a link or junction inside points out of scratch, and
+the read-only/hidden attributes Windows sets are cleared so a nested ``.git`` deletes. There is no holding area and
+no bulk delete (user ruling 2026-12-08): each entry is PROMOTED to its one owner or DISCARDED.
 
 EVERY ENTRY CARRIES THE SESSION THAT MADE IT (:mod:`dev_lab.dev._scratch_owners`; 2026-11-25: a start-snapshot diff
-named a live agent's entry as the stopping session's own, and ``clear`` deleted files a running agent used). The
+named a live agent's entry as the stopping session's own, and a bulk delete took files a running agent used). The
 ``claim`` rows, wired by :mod:`dev_lab.dev.agent_wiring`, record it where the entry is made: before a write tool
 writes under scratch, and after a shell command that spells ``<scratch>/<name>`` of a freshly born entry. So:
 
-* ``stop`` blocks on the entries THIS session made and does not keep -- never on another session's; the integrator
-  is told of the entries no live session owns, once quiet, by a detached row (:mod:`dev_lab.dev.scratchorphans`);
-* ``clear`` refuses, by name and naming the owner, an entry another LIVE session owns, or one not this session's
-  touched within the last half hour; the user's approval (``--approved "<the user's words>"``) is the door past it;
-* ``clear --keep NAME`` marks an entry left on purpose (adopting a gone session's), so no stop names it again.
+* ``stop`` blocks on the entries THIS session made -- never on another session's -- naming each with its suggested
+  class and door; the integrator is told of the entries no live session owns, once quiet, the same way, by a
+  detached row (:mod:`dev_lab.dev.scratchorphans`);
+* ``discard`` refuses, by name and naming the owner, an entry another LIVE session owns, or one not this session's
+  touched within the last half hour.
 """
 
 from __future__ import annotations
@@ -75,8 +72,8 @@ from dev_lab.dev._scratch_clear import (
     owner_label,
     untracked_scratch,
 )
-from dev_lab.dev._scratch_clearcli import clear_verb
 from dev_lab.dev._scratch_owners import owners
+from dev_lab.dev._scratch_verdict import DISCARD_DOOR, REASONS, misfits
 from dev_lab.dev.codeplace import PRUNED_NAMES, PlacementNotDeclared, checkout_root, scratch_placement
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.scratchrecords import DOOR as RECORDS_DOOR
@@ -105,10 +102,10 @@ __all__ = [
     'untracked_scratch',
 ]
 
-_VERBS = frozenset({'list', 'discard', 'clear', 'remind', 'check', 'claim', 'stop'})
+_VERBS = frozenset({'list', 'discard', 'remind', 'check', 'claim', 'stop'})
 #: The two exits, spelled once for every refusal and notice that names them.
 _EXITS = (
-    'PROMOTE it into src/ with tests, or DELETE it (python -m dev_lab.dev.scratch discard <path>); '
+    'PROMOTE it into src/ with tests, or DISCARD it (python -m dev_lab.dev.scratch discard <path> --as <reason>); '
     'a finding it produced goes to memory as numbers. scripts/ is not an exit (dev mechanisms only).'
 )
 
@@ -210,36 +207,60 @@ def scratch_reminder(root: Path) -> str | None:
     return '\n'.join(said) or None
 
 
-def discard_scratch(paths: Iterable[str], *, root: Path, session: str = '') -> list[str]:
-    """Delete one-offs under *root*'s declared scratch, returning them repo-relative; nothing is deleted on a refusal.
+def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> str:
+    """Delete ONE entry or file under *root*'s declared scratch for the named *reason*; return it repo-relative.
 
-    A file is unlinked; a top-level entry directory is cleared as *session* by :func:`clear_scratch`, so its own
-    entry always goes and another live session's, or a freshly touched one, is refused (:func:`in_use`).
+    A file is unlinked; a top-level entry directory is deleted as *session* by :func:`clear_scratch`, so its own entry
+    always goes and another live session's, or a freshly touched one, is refused (:func:`in_use`). The *reason* must
+    fit the content (:func:`~dev_lab.dev._scratch_verdict.misfits`).
 
     Raises:
-        ValueError: a path is outside scratch, is its README, a directory below a top-level entry, or absent; or
-            :func:`clear_scratch` refuses a named directory (:class:`ScratchEscape`, :class:`ScratchInUse`).
+        ValueError: the reason is unknown or contradicted by the content; the path is outside scratch, its README, a
+            directory below a top-level entry, or absent; or :func:`clear_scratch` refuses it.
 
     """
+    if reason not in REASONS:
+        msg = f'--as {reason!r}: not a discard reason; the reasons are ' + '; '.join(
+            f'{name} ({what})' for name, what in REASONS.items()
+        )
+        raise ValueError(msg)
     scratch = (root / scratch_placement(root).scratch).resolve()
-    files: list[Path] = []
-    entries: list[str] = []
-    for raw in paths:
-        path = (Path(raw) if Path(raw).is_absolute() else root / raw).resolve()
-        if path.parent == scratch and path.is_dir():
-            entries.append(path.name)
-        elif path.is_relative_to(scratch) and path != scratch / SCRATCH_README and path.is_file():
-            files.append(path)
-        else:
-            msg = (
-                f'{raw}: discard deletes only a one-off file or a top-level entry directory under {scratch}, never '
-                f'its {SCRATCH_README}'
-            )
-            raise ValueError(msg)
-    cleared = clear_scratch(root, entries, session=session) if entries else []
-    for path in files:
-        path.unlink()
-    return [*cleared, *(path.relative_to(root.resolve()).as_posix() for path in files)]
+    path = (Path(raw) if Path(raw).is_absolute() else root / raw).resolve()
+    entry = path.parent == scratch and path.is_dir()
+    if not entry and not (path.is_relative_to(scratch) and path != scratch / SCRATCH_README and path.is_file()):
+        msg = (
+            f'{raw}: discard deletes only a one-off file or a top-level entry directory under {scratch}, never '
+            f'its {SCRATCH_README}'
+        )
+        raise ValueError(msg)
+    if wrong := misfits(path, reason):
+        msg = (
+            f'{raw}: --as {reason} does not fit: it holds {", ".join(wrong[:_SHOWN])}; nothing deleted. '
+            f'Move its content to its owner (src/ with tests, memory, output/logs), then {DISCARD_DOOR} {raw} '
+            '--as promoted'
+        )
+        raise ValueError(msg)
+    if entry:
+        return clear_scratch(root, [path.name], session=session)[0]
+    path.unlink()
+    return path.relative_to(root.resolve()).as_posix()
+
+
+def _discard(rest: list[str], root: Path) -> int:
+    """``discard <entry> --as <reason>``: exactly one target and its reason."""
+    if len(rest) != 3 or rest[1] != '--as':  # noqa: PLR2004 -- <entry> --as <reason>
+        emit(
+            f'usage: {DISCARD_DOOR} <entry> --as <reason> -- one entry per discard, naming why; the reasons: '
+            f'{", ".join(REASONS)}. Got: {" ".join(rest) or "nothing"}'
+        )
+        return 2
+    try:
+        rel = discard_scratch(rest[0], rest[2], root=root, session=session_of())
+    except ValueError as exc:
+        emit(str(exc))
+        return 2
+    emit(f'discarded {rel} ({rest[2]})')
+    return 0
 
 
 def _remind(stdin: TextIO | None) -> int:
@@ -257,7 +278,7 @@ def _remind(stdin: TextIO | None) -> int:
 
 
 def _verb(mode: str, rest: list[str], root: Path) -> int:
-    """``list``, ``discard <paths>``, ``clear`` and ``check <paths>`` over the checkout *root*."""
+    """``list``, ``discard <entry> --as <reason>`` and ``check <paths>`` over the checkout *root*."""
     try:
         placement = scratch_placement(root)
     except PlacementNotDeclared as exc:
@@ -274,22 +295,16 @@ def _verb(mode: str, rest: list[str], root: Path) -> int:
         records, session, now = owners(root), session_of(), time.time()
         for rel, size, age in untracked_scratch(root):
             emit(f'{size:>14,}  {age:7.1f}d  {owner_label(records, rel, session, now=now):<12}  {rel}')
-    if mode in {'list', 'clear'}:
-        return clear_verb(rest, root) if mode == 'clear' else 0
-    try:
-        for rel in discard_scratch(rest, root=root, session=session_of()):
-            emit(f'discarded {rel}')
-    except ValueError as exc:
-        emit(str(exc))
-        return 2
-    return 0
+    if mode == 'list':
+        return 0
+    return _discard(rest, root)
 
 
 def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
-    """``python -m dev_lab.dev.scratch {list | discard | clear | remind | check | claim | stop}``.
+    """``python -m dev_lab.dev.scratch {list | discard | remind | check | claim | stop}``.
 
     Exit 0 on success and from ``remind``, ``claim`` and ``stop`` always; 1 from ``check`` on a staged one-off; 2 on a
-    usage error, a refused ``discard`` or ``clear``, or a ``clear`` without ``--yes``.
+    usage error or a refused ``discard``.
     """
     mode, *rest = argv or [None]
     if mode not in _VERBS:

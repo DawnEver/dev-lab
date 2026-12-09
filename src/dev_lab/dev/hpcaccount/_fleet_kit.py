@@ -34,6 +34,8 @@ __all__ = [
     'first_install',
     'in_job',
     'move_kit',
+    'pretend_var',
+    'pretend_versions',
     'reaped',
     'uv_cache_of',
 ]
@@ -52,6 +54,49 @@ KIT_LOCK_S: Final = 10 * 60
 KIT_JOBS: Final = ('first-install', 'kit-sync')
 #: The environment marker every process of one remote deploy carries: ``<epoch>.<pid>`` of its start.
 DEPLOY_ID: Final = 'LAB_DEPLOY_ID'
+#: The version tags hatch-vcs reads (dev-lab's ``[tool.hatch.version.raw-options]``): ``v<digits>...`` only.
+#: What marks a build's first error line in a kit job's log (uv's U+00D7, ``error:``, an exception).
+FIRST_ERROR: Final = f'({chr(0xD7)}|error:|Error|Failed|FAILED|Traceback)'
+VERSION_TAGS: Final = 'v[0-9]*'
+
+
+def pretend_var(name: str) -> str:
+    """The env var setuptools-scm (under hatch-vcs) takes as *name*'s version instead of running git."""
+    return 'SETUPTOOLS_SCM_PRETEND_VERSION_FOR_' + ''.join(c if c.isalnum() else '_' for c in name.upper())
+
+
+def pretend_versions(repos: PurePosixPath, kit: str, names: tuple[str, ...]) -> tuple[str, tuple[str, ...]]:
+    """The login-node shell line exporting each kit-built repo's version, and the env names it sets.
+
+    Measured 2026-12-07 (ezztz, kit-sync-8671550): hatch-vcs ran ``git describe`` on the COMPUTE node while GPFS
+    restarted; it timed out and hatchling crashed with a ``TimeoutExpired`` TypeError hiding the cause. So the
+    version is resolved where the deploy runs, from the checked-out commit being built, by hatch-vcs's own scheme
+    (guess-next-dev, node-and-date; a clean checkout): tag ``vX.Y.Z`` at HEAD -> ``X.Y.Z``; N commits past it ->
+    ``X.Y.(Z+1).devN+g<sha>``; no version tag -> ``0.1.devN+g<sha>`` (N = commits). It is passed as
+    :func:`pretend_var`, so the job never runs git to build the kit. A repo is covered when it is *kit* or a ``file:``
+    path source of the kit's ``uv.lock`` (``"../<name>"``) whose checkout exists under *repos*.
+    """
+    lines: list[str] = []
+    env: list[str] = []
+    for name in dict.fromkeys((kit, *names)):
+        var, repo = pretend_var(name), repos / name
+        scheme = (
+            f'd=$(git -C {repo} describe --tags --long --match {shlex.quote(VERSION_TAGS)} HEAD 2>/dev/null); '
+            'if [ -n "$d" ]; then t=${d%-*-g*}; r=${d#"$t"-}; n=${r%%-*}; g=${r#*-}; t=${t#v}; '
+            'if [ "$n" = 0 ]; then v=$t; else z=${t##*.}; case $z in ""|*[!0-9]*) '
+            f'echo "[deploy] cannot bump version tag v$t of {name} by the hatch-vcs scheme; tag it vX.Y.Z" >&2; '
+            'exit 1;; esac; '
+            'case $t in *.*) v=${t%.*}.$((z+1));; *) v=$((z+1));; esac; v=$v.dev$n+$g; fi; '
+            f'else v=0.1.dev$(git -C {repo} rev-list --count HEAD)+g$(git -C {repo} rev-parse --short HEAD); fi; '
+            f'export {var}=$v'
+        )
+        if name == kit:
+            lines.append(scheme)
+        else:
+            used = f'grep -q {shlex.quote(f'"../{name}"')} {repos / kit}/uv.lock 2>/dev/null && [ -d {repo}/.git ]'
+            lines.append(f'if {used}; then {scheme}; fi')
+        env.append(var)
+    return '; '.join(lines), tuple(env)
 
 
 def first_install(grant: Grant, target: Target) -> str:
@@ -71,6 +116,7 @@ def first_install(grant: Grant, target: Target) -> str:
         for name, url, ref in target.repos
         if name == KIT
     ]
+    pretend, env = pretend_versions(root, KIT, tuple(name for name, _url, _ref in target.repos))
     synced = ' && '.join([
         f'export PATH="$HOME/.local/bin:$PATH" UV_CACHE_DIR={uv_cache_of(target)}',
         f'{{ command -v uv >/dev/null || curl -LsSf {UV_INSTALLER} | env UV_NO_MODIFY_PATH=1 sh; }}',
@@ -80,7 +126,8 @@ def first_install(grant: Grant, target: Target) -> str:
     ])  # fmt: skip
     steps = [
         f'echo "[first-install] {grant.user}: no kit venv in {kit}"',
-        'export GIT_TERMINAL_PROMPT=0', f'mkdir -p {root}', *clones, in_job(grant, target, 'first-install', synced),
+        'export GIT_TERMINAL_PROMPT=0', f'mkdir -p {root}', *clones,
+        f'{{ {pretend}; }}', in_job(grant, target, 'first-install', synced, env=env),
     ]  # fmt: skip
     body = ' && '.join([*grant.setup, *steps])
     return f'{{ [ -x {shell_interpreter(str(kit))} ] || ( {body} ); }}'
@@ -91,8 +138,28 @@ def uv_cache_of(target: Target) -> str:
     return shlex.quote(PurePosixPath(uv_cache(target.root).as_posix()).as_posix())
 
 
+def cpu_partitions(grant: Grant) -> tuple[str, ...]:
+    """*grant*'s partitions a CPU job may start on: those under its first partition's qos, in declared order.
+
+    The choice :func:`lab_commons.hpc.plan.make_plan` makes (one qos, its partitions joined into one comma list);
+    a GPU partition reached under its own qos (Ada's ``ampereq`` under ``free``) stays out. Slurm starts the job on
+    the first listed partition that can run it (2026-12-06: shortq drained, defq idle, prep PENDING for hours).
+    """
+    if not grant.partitions:
+        return ()
+    qos = [grant.qos.get(name) or grant.account_qos for name in grant.partitions]
+    return tuple(name for name, one in zip(grant.partitions, qos, strict=True) if one == qos[0])
+
+
 def in_job(
-    grant: Grant, target: Target, name: str, script: str, *, queue_s: int = KIT_QUEUE_S, every_s: int = KIT_POLL_S
+    grant: Grant,
+    target: Target,
+    name: str,
+    script: str,
+    *,
+    env: tuple[str, ...] = (),
+    queue_s: int = KIT_QUEUE_S,
+    every_s: int = KIT_POLL_S,
 ) -> str:
     """The shell line running *script* as ONE Slurm job of *grant*, polled: the login node builds nothing.
 
@@ -101,19 +168,24 @@ def in_job(
     every *every_s* (``[deploy] <user>: queued in Slurm: job <id> <state> (<reason>)``); one still PENDING after
     *queue_s* is cancelled and the line exits 76 naming the doors -- never an unbounded ``sbatch --wait``. Killed
     while its job is PENDING, it cancels the job, which would otherwise run later outside the tick lock. Its exit is
-    0 when Slurm records COMPLETED; its log is ``<root>/serve/<name>-<jobid>.log``.
+    0 when Slurm records COMPLETED; its log is ``<root>/serve/<name>-<jobid>.log``, and a failed job's line also
+    says the log's first error line, so the cause reaches the deploy output. Each name in *env* is passed into the
+    job from the submitting shell (``--export=ALL,<name>``), whatever the account's ``SBATCH_EXPORT``.
     """
     serve = PurePosixPath(paths_of_root(target.root).root) / 'serve'
     flags = ['--parsable', f'--job-name=lab-{name}', f'--output={serve}/{name}-%j.log']
+    flags += [f'--export={",".join(("ALL", *env))}'] if env else []
     flags += [f'--account={grant.slurm_account}'] if grant.slurm_account else []
-    flags += [f'--partition={grant.partitions[0]}'] if grant.partitions else []
+    partitions = ','.join(cpu_partitions(grant))
+    flags += [f'--partition={partitions}'] if partitions else []
+    move = f' -- or move it now: scontrol update job=$id partition={partitions}' if partitions else ''
     submit = ' '.join(shlex.quote(flag) for flag in flags)
     who = f'[deploy] {grant.user}:'
     log = f'{serve}/{name}-$id.log'
     gave_up = (
         f'{who} gave up -- Slurm job $id ({name}) still PENDING ($reason) after {queue_s // 60} min, so it was '
         'cancelled (scancel $id); retry later, or declare a partition that runs now first in the [[hpc.grant]] '
-        'partitions'
+        f'partitions{move}'
     )
     cancel = 'squeue -h -j "$id" -t PD -o %i 2>/dev/null | grep -q . && scancel "$id"; exit 143'
     poll = ' '.join([
@@ -123,9 +195,11 @@ def in_job(
         'while :; do s=$(squeue -h -j "$id" -o "%T|%r" 2>/dev/null);',
         'if [ -z "$s" ]; then st=$(sacct -n -X -P -j "$id" -o State 2>/dev/null | head -n1);',
         f'case "$st" in COMPLETED) exit 0;; "") ;; *) echo "{who} Slurm job $id ({name}) ended $st; its log {log}";',
+        f"e=$(grep -m1 -E '{FIRST_ERROR}' {log} 2>/dev/null);",
+        f'[ -n "$e" ] && echo "{who} first error in {log}: $e";',
         'exit 1;; esac;',
         'else state=${s%%|*}; reason=${s#*|};',
-        f'if [ "$state" = PENDING ]; then echo "{who} queued in Slurm: job $id $state ($reason)";',
+        f'if [ "$state" = PENDING ]; then echo "{who} queued in Slurm: job $id $state ($reason){move}";',
         f'else echo "{who} running in Slurm: job $id $state"; fi;',
         f'if [ "$state" = PENDING ] && [ $t -ge {queue_s} ]; then scancel "$id"; echo "{gave_up}"; exit 76; fi; fi;',
         f'sleep {every_s}; t=$((t+{every_s})); done',
@@ -179,11 +253,13 @@ def move_kit(grant: Grant, target: Target, kit: PurePosixPath, ref: str, *, lock
     """
     remote = f'refs/remotes/origin/{ref}'
     python = shell_interpreter('.')
+    pretend, env = pretend_versions(kit.parent, KIT, tuple(name for name, _url, _ref in target.repos))
     sync = f'UV_PROJECT_ENVIRONMENT="${{py%/bin/python}}" uv sync --frozen {SYNC_FLAGS}'  # another minor: rebuilt
     body = ' && '.join([
         f'git fetch -q origin {shlex.quote(f"+refs/heads/{ref}:{remote}")}',
         f'git checkout -q -B {shlex.quote(ref)} {shlex.quote(remote)}',
-        in_job(grant, target, 'kit-sync', f'cd {kit} && py={python} && {sync}'),
+        f'{{ {pretend}; }}',
+        in_job(grant, target, 'kit-sync', f'cd {kit} && py={python} && {sync}', env=env),
     ])  # fmt: skip
     serve = kit.parent.parent / 'serve'  # <root>/repos/dev-lab -> <root>/serve: the cron tick's own lock
     lock = serve / TICK_LOCK  # the account's one tick lock (ONE-LOGIN-POLLER)

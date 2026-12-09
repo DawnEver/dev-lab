@@ -23,6 +23,9 @@ clone's ``core.hooksPath`` at hooks the deploy owns (:data:`READ_ONLY_HOOKS` und
 
 from __future__ import annotations
 
+import getpass
+import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -102,6 +105,74 @@ def salvage_report(step: Step, checkout: Path, ref: str) -> list[str]:
     return lines
 
 
+#: What git says when another process holds the credential store's lock (``credential-store``'s 1000 ms wait).
+CREDENTIAL_LOCKED: Final = 'unable to get credential storage lock'
+#: How old an empty credential lock must be before the tick takes it for a crashed git's leftover.
+CREDENTIAL_LOCK_STALE_S: Final = 3600
+
+
+def credential_home() -> Path:
+    """Where ``git credential-store`` keeps ``.git-credentials`` and its lock: the account's home."""
+    return Path.home()
+
+
+def git_alive() -> bool:
+    """Whether any git process of this account runs now (``pgrep``; one that cannot be asked counts as alive)."""
+    pgrep = shutil.which('pgrep')
+    if pgrep is None:
+        return True
+    try:
+        found = subprocess.run([pgrep, '-u', getpass.getuser(), '-x', 'git'], capture_output=True, check=False)
+    except OSError:
+        return True
+    return found.returncode != 1
+
+
+def credential_lock(
+    said: str, *, home: Path | None = None, alive: Callable[[], bool] | None = None, now: float | None = None
+) -> str | None:
+    """``None`` unless *said* is git failing on the credential-store lock; then ``''`` once removed, else why not.
+
+    MEASURED 2026-12-06 22:16 on ezztz: a crashed git left a zero-byte ``~/.git-credentials.lock`` and every tick's
+    fetch failed for ~24 h, logged and carried on with stale code. Only a lock that is EMPTY, older than
+    :data:`CREDENTIAL_LOCK_STALE_S` and held by no live git process is a leftover; any other is refused by its path.
+    """
+    if CREDENTIAL_LOCKED not in said:
+        return None
+    lock = (credential_home() if home is None else home) / '.git-credentials.lock'
+    alive = alive or git_alive
+    door = f'once no git of this account runs, rm {lock}; the next tick fetches'
+    try:
+        stat = lock.stat()
+    except FileNotFoundError:
+        return f'git could not take the credential-store lock {lock}, now gone: the next tick fetches'
+    age = (time.time() if now is None else now) - stat.st_mtime
+    why = (
+        f'not empty ({stat.st_size} bytes)' if stat.st_size
+        else f'younger than {CREDENTIAL_LOCK_STALE_S // 60} min ({age / 60:.0f} min)' if age < CREDENTIAL_LOCK_STALE_S
+        else 'a git process is alive' if alive()
+        else ''
+    )  # fmt: skip
+    if why:
+        return f'the credential-store lock {lock} blocks every fetch and is {why}, so it may be held: {door}'
+    lock.unlink()
+    emit(f'  removed the stale credential-store lock {lock} (empty, {age / 60:.0f} min old, no git alive)', err=True)
+    return ''
+
+
+def _fetch(step: Step, git: list[str], repo: Repo, remote: str) -> int:
+    """Fetch *repo*'s ref; a stale credential-store lock is removed and the fetch retried ONCE, a live one refused."""
+    what = f'{repo.name}: git fetch origin {repo.ref}'
+    argv = [*git, 'fetch', '-q', 'origin', f'+refs/heads/{repo.ref}:{remote}']
+    rc = step.change(what, argv)
+    if not rc or (why := credential_lock(step.output)) is None:
+        return rc
+    if why:
+        emit(f'  {repo.name}: fetch REFUSED -- {why}', err=True)
+        return rc
+    return step.change(f'{what} (retried)', argv)
+
+
 def converge(step: Step, checkout: Path, repo: Repo) -> int:
     """Make the existing *checkout* its declared ref; 2, named, when it holds something of its own."""
     git = [*step.tools.git, '-C', str(checkout)]
@@ -112,9 +183,7 @@ def converge(step: Step, checkout: Path, repo: Repo) -> int:
         remove_tree(checkout)
         return clone(step, checkout, repo)
     remote = f'refs/remotes/origin/{repo.ref}'
-    if rc := step.change(
-        f'{repo.name}: git fetch origin {repo.ref}', [*git, 'fetch', '-q', 'origin', f'+refs/heads/{repo.ref}:{remote}']
-    ):
+    if rc := _fetch(step, git, repo, remote):
         return rc
     if own := salvage_report(step, checkout, repo.ref):
         emit(f'  {repo.name}: salvage -- {checkout} held work of its own; a deploy clone is disposable, so it is '
