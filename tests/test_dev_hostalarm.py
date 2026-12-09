@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from lab_commons.config import section
 
 from dev_lab.dev import forgeservesteps, hostalarm
 from dev_lab.dev.agent_wiring import WIRING
 from dev_lab.dev.forgealarm import PRESSURE, Alarm, sound
+from dev_lab.dev.hpcaccount.spec import schedule_tick
 from dev_lab.supervise import hostalarms
 from dev_lab.supervise.alert import Delivery
 from dev_lab.supervise.component import CheckContext
@@ -309,7 +311,10 @@ def test_a_host_supervision_measures_is_not_measured_again_by_the_forge_tick(tmp
     raised: list[Alarm] = []
     hostalarm.step(tmp_path, 'r', who='gitea', alarm=raised.append, table={}, measuring=measuring)
     assert (calls, raised) == ([], [])
-    hostalarms.record(Measured(), host='gitea', source=hostalarms.SUPERVISE, now=datetime.now(UTC) - timedelta(hours=1))
+    # stale: older than SUPERVISED_WITHIN ticks of the tick's own cadence (DEFAULT_TICK is 30 min, so 1 h is fresh)
+    cadence = schedule_tick(section('schedule'))
+    stale = datetime.now(UTC) - timedelta(seconds=(hostalarm.SUPERVISED_WITHIN + 1) * cadence)
+    hostalarms.record(Measured(), host='gitea', source=hostalarms.SUPERVISE, now=stale)
     hostalarm.step(tmp_path, 'r', who='gitea', alarm=raised.append, table={}, measuring=measuring)
     assert calls == [1]
     assert [a.about for a in raised] == ['disk:/']

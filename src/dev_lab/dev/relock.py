@@ -66,6 +66,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
+from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev._dep_project import OtherUvRefused, lock_writer, pin_file, uv_remedy
 from dev_lab.dev._relock_lockfile import canon, dist_of, in_house
@@ -204,7 +205,7 @@ def _commit(tree: Path, message: str) -> None:
     ``Forge-Host`` stamp the head gate's ``hooks-wired`` reads
     (:func:`dev_lab.dev.forgeheadgate.stamped_verdict`) -- never an exemption keyed on who commits.
     """
-    with tempfile.TemporaryDirectory(prefix='relock-msg-') as held:
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}relock-msg-') as held:
         file = Path(held) / 'COMMIT_EDITMSG'
         file.write_text(message, encoding='utf-8')
         stage = [sys.executable, '-m', 'dev_lab.dev.githooks', 'run', 'commit-msg', str(file)]
@@ -412,7 +413,7 @@ def lock_only_rerender(tree: Path) -> tuple[str, ...]:
     """:func:`rerender` under a throwaway :func:`render_kit` of *tree*'s new pin; nothing built when none is due."""
     if not due_renderers(tree):
         return rerender(tree, python='')
-    with tempfile.TemporaryDirectory(prefix='relock-kit-') as home:
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}relock-kit-') as home:
         return rerender(tree, python=render_kit(tree, Path(home) / 'kit'))
 
 

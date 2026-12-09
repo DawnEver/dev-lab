@@ -8,7 +8,7 @@ workstation -- ever produces a test part of a GitHub repo. Every place that coul
 * an HPC account's ``[deploy] repos`` row (:func:`account_refusals`): a GitHub repo (its remote read from the row,
   else its ``[family_repos]`` row) that declares ``verify`` or ``claims`` -- an account may deploy one as the kit,
   never verify it (user ruling 2026-12-06) -- or that the family binds a role of to THIS account's grant;
-* a cluster seat's ``forge serve`` on a GitHub repo (:func:`serve_refusal`): refused before it reads a part;
+* a cluster seat's ``forge serve`` on a GitHub repo (:func:`github_serve_refusal`): refused before it reads a part;
 * the repo itself (:func:`dev_lab.dev.rolecheck.repo_refusals`): a required part GitHub Actions does not post.
 
 A Gitea repo is untouched: its tests may be bound to a cluster or a host. The forge of a repo is read from its remote
@@ -25,7 +25,16 @@ from dev_lab.dev.accounthost import grant_of, resolved_repos
 from dev_lab.dev.forge import UnreadableRemote, forge_of_url
 from dev_lab.dev.roles import CI, HPC, ROLES, TESTS, Unbound, binding, executor_from
 
-__all__ = ['DOOR', 'FORGE', 'RULE', 'VERIFIER', 'account_refusals', 'family_refusals', 'on_github', 'serve_refusal']
+__all__ = [
+    'DOOR',
+    'FORGE',
+    'RULE',
+    'VERIFIER',
+    'account_refusals',
+    'family_refusals',
+    'github_serve_refusal',
+    'on_github',
+]
 
 #: The rule's registered id (``dev_lab.dev.rules``).
 RULE: Final = 'GITHUB-TESTS-ON-ACTIONS'
@@ -124,7 +133,7 @@ def account_refusals(name: str, host: Mapping[str, Any], layer: Mapping[str, Any
     return found
 
 
-def serve_refusal(repo_url: str) -> str | None:
+def github_serve_refusal(repo_url: str) -> str | None:
     """Why a cluster seat's ``forge serve`` refuses *repo_url* -- a GitHub repo -- else ``None``."""
     if not on_github(repo_url):
         return None
