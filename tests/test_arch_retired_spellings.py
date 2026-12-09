@@ -31,6 +31,7 @@ _REFUSAL_TESTS: Final = (
     'test_dev_host_identity.py',
     'test_dev_rustdeps.py',
     'test_dev_workstation.py',
+    'test_famtests_reviewcommand.py',
     'test_hpc_retired.py',
 )
 EXEMPT: Final = (_BASE, Path(__file__), *(Path(__file__).with_name(name) for name in _REFUSAL_TESTS))
