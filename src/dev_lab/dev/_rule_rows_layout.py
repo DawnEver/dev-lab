@@ -95,13 +95,19 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             '`[python.siblings."<package>"]` (acyclic DAGs, default none), `[python.importers]` (sole importers), '
             '`[python.packages]`/`[python.stdlib]` (unnamed packages refused, std by row; '
             '`load = "deferred"` rows only, and always, inside a function), `[rust.external]`/`[rust.std]` (Cargo deps '
-            'by kind and feature, std paths, tokens). Crates are the same graph by path: '
+            'by kind and feature, std paths, tokens), `[typescript.packages]`/`[typescript.npm]` (workspace '
+            'package.json edges and npm packages). Crates are the same graph by path: '
             '`rust/crates/<owner path>` and `<package>_native.<owner>_<child>` are that stage. Cycles, '
             'undeclared edges and paths no layout.toml row declares are refused by name, tests too. The always-on '
             'check and every `verify` '
-            '(`dev_lab.dev.ownerdag`, `dev_lab.dev.rustdeps`).'
+            '(`dev_lab.dev.ownerdag`, `dev_lab.dev.rustdeps`, `dev_lab.dev.tsdeps`).'
         ),
-        ('tests/test_dev_ownerdag.py', 'tests/test_dev_rustdeps.py', 'tests/test_dev_deptable.py'),
+        (
+            'tests/test_dev_ownerdag.py',
+            'tests/test_dev_rustdeps.py',
+            'tests/test_dev_tsdeps.py',
+            'tests/test_dev_deptable.py',
+        ),
     ),
     (
         'NO-DETOUR',

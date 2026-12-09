@@ -678,7 +678,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   path, and no test comparing a native stage against its Python twin.
 * :mod:`dev_lab.dev.deptable` -- a repo's root ``dependencies.toml`` (owner graph, packages, crates) read by its shape.
 * :mod:`dev_lab.dev.ownerdag` -- OWNER-DAG: actual Python imports against the declared owner graph;
-  :mod:`dev_lab.dev.rustdeps` is its Rust half (Cargo dependencies, std uses).
+  :mod:`dev_lab.dev.rustdeps` is its Rust half (Cargo dependencies, std uses), :mod:`dev_lab.dev.tsdeps` its
+  TypeScript workspace half (package.json dependencies).
 * :mod:`dev_lab.dev.passthrough` -- NO-DETOUR: a module or crate file that only forwards names what the hop adds.
 * :mod:`dev_lab.dev.ownercov` -- OWNER-COVERAGE: each declared owner meets the family line/branch bar (a repo may
   only raise it) and a floor that ratchets up; :mod:`dev_lab.dev.covreports` reads coverage.py's and
