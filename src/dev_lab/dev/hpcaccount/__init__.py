@@ -90,12 +90,16 @@ from __future__ import annotations
 
 import argparse
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
 
+from lab_commons.hpc.cluster import Unreachable
 from lab_commons.hpc.retired import refusal as retired_refusal
 from lab_commons.log import emit
+
+from dev_lab.dev.sshholdwire import HoldRefused
 
 __all__ = ['main']
 
@@ -166,7 +170,11 @@ def main(argv: list[str] | None = None) -> int:
         'pass': seatpass.main,
     }
     if verb in verbs:
-        return verbs[verb](rest)
+        try:
+            return verbs[verb](rest)
+        except (Unreachable, HoldRefused, subprocess.TimeoutExpired, OSError) as failed:
+            emit(f'{verb}: {_account_of(rest)}: refused -- {_transport_door(failed)}', err=True)
+            return 2
     if verb == 'tick' and rest:
         return _tick(rest)
     if verb == 'prep-build' and len(rest) == 1:
@@ -177,6 +185,28 @@ def main(argv: list[str] | None = None) -> int:
         return deploy.femm_in_job(Path.home())
     emit(retired_refusal('dev_lab.dev.hpcaccount', verb) or _USAGE, err=True)
     return 2
+
+
+def _account_of(rest: list[str]) -> str:
+    """The ``--account`` a verb was given, else ``-`` (a verb naming no single account)."""
+    for i, arg in enumerate(rest):
+        if arg == '--account' and i + 1 < len(rest):
+            return rest[i + 1]
+        if arg.startswith('--account='):
+            return arg.partition('=')[2]
+    return '-'
+
+
+def _transport_door(failed: BaseException) -> str:
+    """One line: why the cluster could not be reached, and the door out (a hold refusal already names its own)."""
+    if isinstance(failed, HoldRefused):
+        return str(failed)
+    if isinstance(failed, subprocess.TimeoutExpired):
+        why = f'the login host did not answer within {failed.timeout:.0f} s'
+        return f'{why}; retry later, or raise --timeout where the verb has it'
+    if isinstance(failed, Unreachable):
+        return f'{failed}; retry later -- every declared login host of the account was tried'
+    return f'{type(failed).__name__}: {failed}; check that ssh runs on this machine and the path it names exists'
 
 
 def _tick(argv: list[str]) -> int:
