@@ -38,8 +38,8 @@ read this module (no server-side protection):
    a commit on the registered trunk: on any other branch (each lands into integration) they SAY what they found and
    exit 0, since frozen receipts act at promotion, never at landing (user ruling D82, :data:`PROMOTION_NOTICE`;
    ``integrate promote`` refuses through :func:`dev_lab.dev._frozen_forum.unreceipted`);
-3. the always-on family check :func:`check` judges the same index -- a CI checkout's index IS the pushed commit -- so
-   the PR's own test run reds.
+3. the always-on family check :func:`check` judges the same index -- a CI checkout's index IS the pushed commit --
+   and, like the hooks, reds only on the registered trunk; off it the finding is said and passes (D82).
 
 The door for a change (user ruling 2026-12-03: draft first, wait for the receipt, then write) is three steps of this
 module, so an agent never writes a frozen file by hand:
@@ -387,11 +387,32 @@ def _timed_out(exc: GitTimedOut) -> str:
 
 
 def check(root: Path) -> None:
-    """The always-on family check: raise naming every violation in *root*'s index, rows judged since the base."""
+    """The always-on family check: raise naming every violation in *root*'s index, rows judged since the base.
+
+    Off the registered trunk it SAYS what it found and passes (user ruling D82): a red here would red every PR's
+    test parts, and ``integrate promote`` would refuse on red parts before it ever reached the receipt door that
+    judges the span (:func:`dev_lab.dev._frozen_forum.unreceipted`). On the trunk -- checked out, or a detached
+    HEAD ``origin/<trunk>`` holds -- it still raises.
+    """
     try:
         _check(root)
     except GitTimedOut as exc:
         raise AssertionError(_timed_out(exc)) from None
+    except AssertionError as found:
+        if (trunk := _check_deferred_to(root)) is None:
+            raise
+        sys.stderr.write(PROMOTION_NOTICE.format(trunk=trunk) + str(found) + '\n')
+
+
+def _check_deferred_to(root: Path) -> str | None:
+    """:func:`_deferred_to` for a checkout's HEAD: a detached HEAD already on ``origin/<trunk>`` is the trunk."""
+    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
+
+    if (trunk := _deferred_to(root)) is None:
+        return None
+    on_trunk = git_or_none(root, 'merge-base', '--is-ancestor', 'HEAD', f'refs/remotes/origin/{trunk}') is not None
+    detached = git_or_none(root, 'symbolic-ref', '--quiet', 'HEAD') is None
+    return None if detached and on_trunk else trunk
 
 
 def _check(root: Path) -> None:

@@ -184,3 +184,37 @@ def test_a_span_touching_nothing_frozen_passes(repo: Path) -> None:
 def test_an_undeclared_repo_is_unaffected(repo: Path) -> None:
     (repo / 'pyproject.toml').write_text('[project]\nname = "x"\n', encoding='utf-8')
     assert _problems(repo, _commit(repo, _KEPT, '[layout]\nnew = 1\n')) == []
+
+
+# ---- the always-on family check: defers off the trunk too ---------------------------------------------------------
+
+
+def test_the_family_check_warns_and_passes_off_the_trunk(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Else every PR's test parts red and promote refuses on red parts before it reaches the receipt door."""
+    _commit(repo, _KEPT, '[layout]\nnew = 1\n')
+    frozen.check(repo)
+    said = capsys.readouterr()
+    assert 'user ruling D82' in said.out + said.err
+    assert _KEPT in said.out + said.err
+
+
+def test_the_family_check_passes_on_a_detached_head_past_the_trunk(repo: Path) -> None:
+    """A CI checkout is detached at the pushed commit, which lands toward integration."""
+    _git(repo, 'switch', '-q', '--detach', _commit(repo, _KEPT, '[layout]\nnew = 1\n'))
+    frozen.check(repo)
+
+
+def test_the_family_check_still_fails_on_the_trunk(repo: Path) -> None:
+    _git(repo, 'switch', '-q', 'main')
+    _commit(repo, _KEPT, '[layout]\nnew = 1\n')
+    with pytest.raises(AssertionError, match=frozen.RULE_ID):
+        frozen.check(repo)
+
+
+def test_the_family_check_still_fails_detached_on_a_trunk_commit(repo: Path) -> None:
+    _git(repo, 'switch', '-q', 'main')
+    tip = _commit(repo, _KEPT, '[layout]\nnew = 1\n')
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', tip)
+    _git(repo, 'switch', '-q', '--detach', tip)
+    with pytest.raises(AssertionError, match=frozen.RULE_ID):
+        frozen.check(repo)
