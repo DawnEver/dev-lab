@@ -36,7 +36,9 @@ _MAKERS = (
 NO_BACKUP_COPIES: dict[str, object] = {
     'id': 'NO-BACKUP-COPIES',
     'pattern': '|'.join(f'(?:{one})' for one in _MAKERS),
-    'matches': 'argument',
+    # A maker is a COMMAND the shell runs (2026-12-09: as an argument row it was searched anywhere in a segment,
+    # so a printf/echo body or an interpreter's heredoc prose naming a maker and a root was refused).
+    'matches': 'shell',
     'hazard': (
         'output/ and scratch/ never hold a copy or backup of work: a parked tree, bundle, patch or archive is '
         'unlanded work nothing merges.'

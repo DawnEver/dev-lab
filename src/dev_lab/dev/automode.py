@@ -84,6 +84,11 @@ _ENVIRONMENT: Final = (
         'Test verdicts are produced once per commit by the forge serve hosts and posted as commit statuses; a '
         'session reads them rather than running the full gate itself.'
     ),
+    (
+        "Keeping every family repository's lock current with the newest dev-lab and lab-commons is a standing "
+        "default duty of every box: whenever a lock lags, the forge ticks start that repository's own rolling "
+        'relock, so no session opens a relock pull request by hand.'
+    ),
 )
 
 #: THE ACTION CATEGORIES an agent may take unattended, keyed by the door or rule that bounds each one.
