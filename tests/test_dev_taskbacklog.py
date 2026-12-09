@@ -97,6 +97,18 @@ def test_stop_blocks_once_while_unclaimed_work_remains(ledger: Path, tmp_path: P
     assert _stop({'cwd': str(other)}) == '', 'scoped to the task the branch names'
 
 
+def test_stop_is_held_only_by_this_seats_rows(ledger: Path, tmp_path: Path) -> None:
+    """A row the ``next`` filter gives another seat never holds this seat's stop; its own row does."""
+    open_task(ledger, 'toolchain', extra='seat: s-a\n')
+    open_task(ledger, 'other', extra='seat: s-b\n')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    taskbacklog.add(ledger, 'toolchain', 's-b (owner): standing review queue', source='#9', estimate='1d')
+    assert _stop({'cwd': str(work)}) == '', "another seat's row never holds this stop"
+    taskbacklog.add(ledger, 'toolchain', 'wire the gate', source='#7', estimate='1d')
+    held = json.loads(_stop({'cwd': str(work)}))
+    assert 'work remains: B2 wire the gate' in held['reason'], "this seat's own row holds it"
+
+
 def _journal(ledger: Path, slug: str, *lines: str) -> None:
     (ledger / slug / 'JOURNAL.md').write_text(''.join(f'- 2026-12-01 {line}\n' for line in lines), encoding='utf-8')
 

@@ -68,8 +68,11 @@ def test_a_kit_the_lane_pinned_before_integration_moved_is_refused_naming_both_c
     assert said is not None
     assert OLD[:12] in said
     assert NEW[:12] in said
-    merge, bootstrap, retry = (said.index(door) for door in ('merge origin/integrate/main', '--bootstrap', 'retry'))
-    assert merge < bootstrap < retry
+    merge, take, bootstrap, retry = (
+        said.index(door)
+        for door in ('merge origin/integrate/main', 'checkout origin/integrate/main -- uv.lock', '--bootstrap', 'retry')
+    )
+    assert merge < take < bootstrap < retry
     assert 'DOWNSTREAM-SYNCS-INTEGRATION' in said
 
 
@@ -107,3 +110,14 @@ def test_a_dirty_lane_is_told_to_commit_the_named_paths_first(lane: Path) -> Non
     assert 'uv.lock' in said
     assert 'new.txt' in said
     assert 'stash' not in said
+
+
+def test_taking_integrations_lock_into_a_dirty_lane_clears_the_wall(lane: Path) -> None:
+    """Door (2) without a merge: the lane's own old lock re-synced kept the wall; integration's lock clears it."""
+    (lane / 'work.txt').write_text('in progress\n', encoding='utf-8')
+    said = kitlag.kit_behind_integration('pre-push', lane, installed=_kit(OLD)) or ''
+    assert 'checkout origin/integrate/main -- uv.lock' in said
+    _git(lane, 'checkout', 'origin/integrate/main', '--', 'uv.lock')
+    _git(lane, 'commit', '-q', '-m', 'take integration lock')
+    synced = kitlag.KIT, kitlag.lockpins.pinned_git((lane / 'uv.lock').read_text(encoding='utf-8'))[kitlag.KIT]
+    assert kitlag.kit_behind_integration('pre-push', lane, installed=(Installed(*synced),)) is None

@@ -520,17 +520,31 @@ def check(root: Path) -> str:
 
 
 def stop_check(payload: Mapping[str, object]) -> str | None:
-    """The Stop hook's reason: the branch's task still holds an open item; ``None`` otherwise, and once per turn."""
+    """The Stop hook's reason: the branch's task still holds an open item of its seat, else ``None``; once per turn.
+
+    An item :func:`claim` would skip as another seat's (:func:`assigned_seat`) never holds the stop: only work
+    ``task next`` would serve here remains.
+    """
     if payload.get('stop_hook_active'):
         return None
     cwd = Path(str(payload.get('cwd') or Path.cwd()))
     try:
         slug = taskledger.slug_on(taskledger.branch_of(cwd))
         root = taskledger.ledger()
-        queue = items(root, slug) if slug else []
+        if not slug:
+            return None
+        queue = items(root, slug)
+        fields = _open_fields(root) if queue else {}
     except LookupError, ValueError, OSError:
         return None
-    free = next((i for i in queue if i.state == 'open'), None)
+    seat = fields.get(slug, {}).get('seat', '').strip()
+    known = [f.get('seat', '').strip() for f in fields.values()]
+
+    def mine(i: Item) -> bool:
+        owner = assigned_seat(i.title, known, seat)
+        return not (seat and owner and owner != seat)
+
+    free = next((i for i in queue if i.state == 'open' and mine(i)), None)
     if free is None:
         return None
     return f'work remains: {free.id} {free.title} ({free.source}, {free.days:g} d); door: {DOOR}'
