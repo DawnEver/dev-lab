@@ -53,7 +53,7 @@ def _declared_requirements() -> frozenset[str]:
 
 
 def _imported_roots(source: Path) -> set[str]:
-    """Every top-level module name *source* imports, at any depth."""
+    """Every top-level module name *source* imports, at any depth, a literal ``import_module('x')`` included."""
     tree = ast.parse(source.read_text(encoding='utf-8'))
     roots: set[str] = set()
     for node in ast.walk(tree):
@@ -61,6 +61,15 @@ def _imported_roots(source: Path) -> set[str]:
             roots.update(alias.name.split('.')[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             roots.add(node.module.split('.')[0])
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == 'import_module'
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            roots.add(node.args[0].value.split('.')[0])
     return roots
 
 
