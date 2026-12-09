@@ -68,6 +68,7 @@ __all__ = [
     'stalled',
     'start_door',
     'status',
+    'tool_kit_lag',
     'unheard_notice',
 ]
 
@@ -314,8 +315,29 @@ def _hearer(now: float) -> list[str]:
             return [f'hearer: STALLED, pid {held["pid"]} ({python}), {ago} -- {cause}; replace it: {start_door()}']
         if cause := stale():
             said += f' -- STALE: {cause}; restart it on the current code: {start_door()}'
-        return [said, *skipped]
-    return [f'hearer: NOT running ({ago}); start it: {start_door()}', *skipped]
+        return [said, *skipped, *_lagging(now)]
+    if isinstance(tick, int | float) and now - tick > STALL_DEFAULT_S:
+        dead = f'hearer: DEAD -- {ago}, past the {STALL_DEFAULT_S:.0f} s watchdog; start it: {start_door()}'
+        return [dead, *skipped, *_lagging(now)]
+    return [f'hearer: NOT running ({ago}); start it: {start_door()}', *skipped, *_lagging(now)]
+
+
+def _lagging(now: float) -> list[str]:
+    return [f'hearer kit: {lag}'] if (lag := tool_kit_lag(now)) else []
+
+
+def tool_kit_lag(now: float) -> str:
+    """The hearer's tool checkout lagging integration past the window (:func:`dev_lab.dev.venvfollow.kit_lag`); ``''``.
+
+    The tool checkout is dev-lab itself: its kit is editable, so the lag is its HEAD behind the last-fetched trunk.
+    """
+    try:
+        tool = stable_python()[0]
+    except NoStableInterpreter:
+        return ''
+    from dev_lab.dev.venvfollow import kit_lag  # noqa: PLC0415 -- the follow's import set, kept off the light start
+
+    return kit_lag(tool, now=now, installed=()) or ''
 
 
 def _subscribed(slug: str, clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> list[str]:
