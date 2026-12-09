@@ -12,6 +12,7 @@ import os
 import socket
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _task_ledger import plant_ledger
@@ -30,6 +31,27 @@ def _plant_record(lock: Path, **over: object) -> None:
     rec = {'pid': os.getpid(), 'started': None, 'session': 's-42', 'verb': 'task backlog add x',
            'since': time.time() - 75, 'host': socket.gethostname(), **over}  # fmt: skip
     _task_lock.holder_path(lock).write_text(json.dumps(rec), encoding='utf-8')
+
+
+class _Process:
+    """``psutil.Process`` of the planted :func:`planted_psutil`: this process alone exists, started :data:`_BOOT`."""
+
+    def __init__(self, pid: int) -> None:
+        if pid != os.getpid():
+            raise OSError(pid)
+
+    def create_time(self) -> float:
+        return _BOOT
+
+
+_BOOT = time.time() - 300
+
+
+@pytest.fixture
+def planted_psutil(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A planted psutil (the real one is declared nowhere): the reaping logic is measured on every kit."""
+    fake = SimpleNamespace(pid_exists=lambda pid: pid == os.getpid(), Process=_Process, Error=OSError)
+    monkeypatch.setattr(_task_lock, 'psutil_module', lambda: fake)
 
 
 def test_the_holder_records_itself_while_it_holds_and_clears_on_release(root: Path) -> None:
@@ -64,8 +86,8 @@ def test_the_refusal_names_the_live_holder_its_hold_time_and_session(
     assert _task_lock.read(lock) is not None, 'a live holder is never reaped'
 
 
+@pytest.mark.usefixtures('planted_psutil')
 def test_a_dead_holders_record_is_reaped_in_one_line(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    pytest.importorskip('psutil')
     lock = root / '.git' / 'task.lock'
     _plant_record(lock, pid=2**22 + 7)  # no such pid
     with _task_io.locked(root):
@@ -73,8 +95,8 @@ def test_a_dead_holders_record_is_reaped_in_one_line(root: Path, capsys: pytest.
     assert 'reaped the stale ledger lock record' in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures('planted_psutil')
 def test_a_reused_pid_is_not_the_holder(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    pytest.importorskip('psutil')
     lock = root / '.git' / 'task.lock'
     with held(lock):
         _plant_record(lock, started=1.0)  # this pid, but a start time it never had

@@ -313,15 +313,18 @@ def test_every_registry_row_behaves_through_the_real_engine(rules: Path) -> None
     assert wrong == [], '\n'.join(wrong)
 
 
-def test_the_engine_fails_open_on_an_unreadable_rules_file(tmp_path: Path) -> None:
-    """FAIL-OPEN BY CONSTRUCTION: a typo in the data file must not lock a session.
+def test_the_engine_fails_closed_on_an_unreadable_rules_file(tmp_path: Path) -> None:
+    """FAIL-CLOSED: a rules file the engine cannot read refuses the call, naming the file and the re-render door.
 
-    Pinned because it is a property a reader would otherwise assume the opposite of, and because the
-    honest report for it is ``None`` -- nothing was refused -- rather than an exception here.
+    An unreadable file used to pass every call, so a typo silently disarmed every deny row.
     """
     broken = tmp_path / 'deny-rules.json'
     broken.write_text('[ {"name": "x", ', encoding='utf-8')
-    assert agenthooks.decide('pytest tests/', broken) is None
+    reason = agenthooks.decide('pytest tests/', broken)
+    assert reason is not None
+    assert reason.startswith('DENY-ENGINE-FAILS-CLOSED:'), reason
+    assert broken.as_posix() in reason, reason
+    assert 're-renders .claude/hooks/deny-rules.json' in reason, reason
 
 
 # --------------------------------------------------------------------------------------------

@@ -14,6 +14,8 @@ from typing import Any, Final
 import pytest
 from _hpcaccount_fakes import FLEET, HOST, fleet_source, home_of, tools_of
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from lab_commons.hpc.cluster import Unreachable
+from lab_commons.hpc.grants import Grant
 
 from dev_lab.dev.hpcaccount import accountset, cicron, cimark, cipause, deploy
 from dev_lab.dev.hpcaccount import spec as spec_module
@@ -147,15 +149,52 @@ def test_a_credential_without_its_cluster_is_refused(tmp_path: Path, issuer: Iss
 # --- across the fleet ---------------------------------------------------------------------------------------------
 
 
-def _fleet(tmp_path: Path, clusters: tuple[str, ...], ident: str) -> tuple[int, list[str], list[str]]:
+def _fleet(
+    tmp_path: Path,
+    clusters: tuple[str, ...],
+    ident: str,
+    *,
+    silent: frozenset[str] = frozenset(),
+    fleet: tuple[Grant, ...] = FLEET,
+) -> tuple[int, list[str], list[str]]:
     started: list[str] = []
     said: list[str] = []
+
+    def reach(dest: str) -> None:
+        if dest in silent:
+            msg = f'{dest} did not answer a BatchMode probe within 25 s'
+            raise Unreachable(msg)
+
     code = accountset.start_on_selected(
-        FLEET, (), clusters, home=tmp_path, source=fleet_source(tmp_path), say=said.append, verb='ci-pause',
+        fleet, (), clusters, home=tmp_path, source=fleet_source(tmp_path), say=said.append, verb='ci-pause',
         serving_only=lambda target: target.role == 'verification', consent=accountset.consent_of('ci-pause', ident),
-        launch=lambda dest, command, _log: started.append(f'{dest} {command}') or 0,
+        launch=lambda dest, command, _log: started.append(f'{dest} {command}') or 0, reach=reach,
     )  # fmt: skip
     return code, started, said
+
+
+def test_an_unreachable_account_is_refused_before_the_credential_is_spent(tmp_path: Path, issuer: Issuer) -> None:
+    """Measured 2026-12-09: a login that did not answer ``true`` in 25 s burned a single-use credential.
+
+    PLANTED CONTROL: the same credential, every account answering, is then spent once and starts the account.
+    """
+    ident = issuer.grant('0123abcd-10', 'pause c1 alice')
+    code, started, said = _fleet(tmp_path, ('c1',), ident, silent=frozenset({'alice@login01.example'}))
+    assert (code, started, issuer.ledger) == (2, [], [])
+    assert all(part in said[-1] for part in ('alice', 'nothing spent', 'retry later'))
+    assert '--at' not in said[-1]
+    code, started, _ = _fleet(tmp_path / 'again', ('c1',), ident)
+    assert (code, [line.split()[0] for line in started], issuer.ledger) == (0, ['alice@login01.example'], [ident])
+
+
+def test_a_silent_login_fails_over_to_another_declared_login_before_spending(tmp_path: Path, issuer: Issuer) -> None:
+    """The reach tries every declared login of the account; the one that answered is where the verb starts."""
+    alice = Grant(user='alice', hosts=('login01.example', 'login02.example'), slurm_account='a', cluster_name='c1')
+    ident = issuer.grant('0123abcd-11', 'pause c1 alice')
+    code, started, said = _fleet(
+        tmp_path, ('c1',), ident, silent=frozenset({'alice@login01.example'}), fleet=(alice, *FLEET[1:])
+    )
+    assert (code, [line.split()[0] for line in started], issuer.ledger) == (0, ['alice@login02.example'], [ident]), said
 
 
 def test_a_fleet_credential_admits_its_cluster(tmp_path: Path, issuer: Issuer) -> None:

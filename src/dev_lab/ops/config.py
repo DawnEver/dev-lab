@@ -81,10 +81,13 @@ class Relock(Placement):
     Every forge's repos alike (user ruling 2026-12-09, the one relock producer). It runs as the promote user with the
     promote credential, or on a forge where the host acts as an App (``[ops.breakglass.apps]``, GitHub) as that App
     (:func:`dev_lab.ops.relock.credentials_for`), so ``[ops.relock]`` without ``[ops.promote]`` is refused at load.
-    ``schedule`` is the timer's ``OnCalendar``.
+    ``app_key`` is the relock's OWN private key of that App (user ruling D169/D170: the break-glass key is root's,
+    the relock runs as promote): the App id stays where ``[ops.breakglass.apps]`` declares it, only the key differs;
+    a promote-owned 600 file placed by ``ops secret place``. ``schedule`` is the timer's ``OnCalendar``.
     """
 
     repos: tuple[str, ...]
+    app_key: str = ''
     schedule: str = 'hourly'
     memory_max: str = '2G'
 

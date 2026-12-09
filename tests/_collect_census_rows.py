@@ -40,7 +40,9 @@ ROWS: tuple[CollectRow, ...] = (
             'and the plotting adapters whose extras once degraded this tree stayed in lab-commons with their '
             'tests. An empty UNRESOLVED set here proves the resolution rules cover an entire real tree. '
             'Since 2026-10-28 the selection is `test`, the dev-only extra carrying the locked Node '
-            '(dev.jsrun) that `tests/test_dev_jsrun.py` imports; the cluster syncs --all-extras, so it has it.'
+            '(dev.jsrun) that `tests/test_dev_jsrun.py` imports; the cluster syncs --all-extras, so it has it. '
+            'RE-MEASURED 2026-12-09 (after 5dc5438a): UNRESOLVED is empty again -- '
+            '`tests/test_dev_task_lock_names_its_holder.py` runs on a planted psutil and imports none.'
         ),
     ),
 )

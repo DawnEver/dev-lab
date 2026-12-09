@@ -492,7 +492,7 @@ def test_a_native_build_the_box_cannot_reach_builds_lean_at_a_scaled_claim(
     assert kept == (default, '', {}, ''), 'PLANTED: a reachable claim stays the default build'
     cost, profile, env, note = heavybox.fit_build(default, repo=V1, source='s', reach_gb=7.5)
     assert cost['cpu'] == 1
-    assert cost['mem_gb'] == pytest.approx(8.0 * heavybox.LEAN_SHARE)
+    assert cost['mem_gb'] == pytest.approx(8.0 * heavybox.LEAN_SHARE, abs=1e-9)
     assert cost['mem_gb'] <= 7.5
     assert profile == heavybox.LEAN_PROFILE
     assert env == heavybox.LEAN_ENV
@@ -505,7 +505,7 @@ def test_a_native_build_the_box_cannot_reach_builds_lean_at_a_scaled_claim(
     record(['--outcome', str(outcome)], ProcessEnd(0, 'exit', 2 * GB, 60.0, 30.0, 'fake', 'k', None))
     assert heavybox.learn_build(V1, outcome, 's', profile=profile) is None
     warm, *_ = heavybox.fit_build(default, repo=V1, source='s', reach_gb=7.5)
-    assert warm['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM)  # the lean build's own measure
+    assert warm['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM, abs=1e-9)  # the lean build's own measure
 
 
 def test_a_native_build_out_of_reach_names_the_prebuilt_wheel_door() -> None:

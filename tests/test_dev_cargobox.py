@@ -162,7 +162,7 @@ def test_the_callers_own_jobs_is_read_never_stripped(jobs: list[str]) -> None:
 
 
 def test_the_claim_scales_with_the_job_count() -> None:
-    assert cargobox.scaled(WS5, 4)['mem_gb'] == pytest.approx(13.15)
+    assert cargobox.scaled(WS5, 4)['mem_gb'] == pytest.approx(13.15, abs=1e-9)
     one = cargobox.scaled(WS5, 1)
     assert one == {'cpu': 1.0, 'mem_gb': pytest.approx(1.0 + 12.15 / 4, abs=1e-3)}
 
@@ -206,7 +206,7 @@ def test_a_learned_claim_is_capped_at_the_box(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(heavybox.learned, 'demand', lambda *_a, **_k: {'mem_gb': 13.15 / heavybox.learned.BOX_HEADROOM})
     assert heavybox.cargo_cost(repo='r', crate='c', source='s')['mem_gb'] == BOX_GB
     raw = heavybox.cargo_cost(repo='r', crate='c', source='s', cap_gb=float('inf'))
-    assert raw['mem_gb'] == pytest.approx(13.15)
+    assert raw['mem_gb'] == pytest.approx(13.15, abs=1e-9)
 
 
 @pytest.mark.usefixtures('enforced')
@@ -247,11 +247,11 @@ def test_a_package_check_is_priced_for_the_package_not_the_workspace(monkeypatch
     monkeypatch.setattr(heavybox.learned, 'run_of', lambda _r, _p, key: learned.get(tuple(key)))
     monkeypatch.setattr(heavybox.learned, 'demand', lambda _r, _p, _k, prior: {'mem_gb': prior.peak_mem_gb})
     whole = cargobox.priced('Cargo.toml', 'Cargo.toml', repo='r', source='s')
-    assert whole['mem_gb'] == pytest.approx(10.7), 'PLANTED CONTROL: the workspace keeps its own measure'
+    assert whole['mem_gb'] == pytest.approx(10.7, abs=1e-9), 'PLANTED CONTROL: the workspace keeps its own measure'
     one = cargobox.priced_as(['check', '-p', 'native_core'], 'Cargo.toml')
     cold = cargobox.priced(one, 'Cargo.toml', repo='r', source='s')
-    assert cold['mem_gb'] == pytest.approx(heavybox.CARGO_PACKAGE_MEM_GB)
+    assert cold['mem_gb'] == pytest.approx(heavybox.CARGO_PACKAGE_MEM_GB, abs=1e-9)
     assert cold['mem_gb'] < heavybox.CARGO_MEM_GB
     learned[(one,)] = heavybox.learned.Run(2.0 / heavybox.learned.BOX_HEADROOM, 1.0, 1.0)
     measured = cargobox.priced(one, 'Cargo.toml', repo='r', source='s')
-    assert measured['mem_gb'] == pytest.approx(2.0), 'its own learned measure, once it has one'
+    assert measured['mem_gb'] == pytest.approx(2.0, abs=1e-9), 'its own learned measure, once it has one'

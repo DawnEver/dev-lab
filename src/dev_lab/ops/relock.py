@@ -88,15 +88,27 @@ def credentials_for(config: OpsConfig, url: str, held: Path, *, mint: Mint = _in
 
     Where ``[ops.breakglass.apps]`` names an App for *url*'s forge (GitHub refuses a standing token) the host's ONE
     identity there is that App: an installation token is minted (:func:`dev_lab.dev.forgeapp.installation`, the one
-    minting code) and written to a store file in *held*, the pass's own directory, so it outlives no pass.
+    minting code) from the relock's own key ``[ops.relock] app_key`` -- never the break-glass key, root's alone --
+    and written to a store file in *held*, the pass's own directory, so it outlives no pass. No ``app_key`` there
+    is a :class:`ValueError` naming it and its door.
     """
     apps = config.breakglass.apps if config.breakglass is not None else {}
     found = app_of_forge(apps, url) if urlsplit(url).hostname in apps else None
     if found is None:
         return config.promote.credentials if config.promote is not None else ''  # load refuses that: no promote
+    key = config.relock.app_key if config.relock is not None else ''
+    if not key:
+        msg = (
+            f"{url}'s forge acts as an App, yet {config.path} declares no [ops.relock] app_key (the relock's own "
+            'key of that App, promote-owned): declare it, then place it with '
+            '`python -m dev_lab.ops secret place --path <app_key>`'
+        )
+        raise ValueError(msg)
     host = forge_of_url(url).host
     store = held / f'{host}-credentials'
-    store.write_text(f'https://x-access-token:{mint(url, *found)}@{host}\n', encoding='utf-8', newline='\n')
+    store.write_text(
+        f'https://x-access-token:{mint(url, found[0], Path(key))}@{host}\n', encoding='utf-8', newline='\n'
+    )
     store.chmod(0o600)
     return store.as_posix()
 

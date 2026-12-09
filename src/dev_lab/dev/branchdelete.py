@@ -193,7 +193,7 @@ def _missing(root: Path, shas: Sequence[str]) -> set[str]:
     """The commits of *shas* this clone does not hold, read in one ``cat-file --batch-check``."""
     done = subprocess.run(
         [_GIT, 'cat-file', '--batch-check'], cwd=root, input='\n'.join(shas) + '\n', capture_output=True,
-        text=True, check=False, timeout=300,
+        text=True, encoding='utf-8', check=False, timeout=300,
     )  # fmt: skip
     out = done.stdout if done.returncode == 0 else ''
     return {line.split()[0] for line in out.splitlines() if line.endswith(' missing')}
@@ -217,7 +217,7 @@ def delete_landed(
     session: str,
     say: Callable[[str], None],
     chunk: int = BATCH_CHUNK,
-    remote_tips: Callable[[Path], dict[str, str]] = ls_remote_heads,
+    remote_heads: Callable[[Path], dict[str, str]] = ls_remote_heads,
     network: Callable[..., Report] = run_network_verb,
 ) -> int:
     """Delete EVERY landed undeclared origin branch in chunked atomic pushes; 0 unless a lease or push failed.
@@ -229,7 +229,7 @@ def delete_landed(
     :data:`RETRY_DOOR`. Declared branches, open PR heads and rescue branches are never touched.
     """
     policy = load_policy(root)
-    tips = remote_tips(root)
+    tips = remote_heads(root)
     holders = [tips[name] for name in (policy.integration, policy.trunk) if name in tips]
     keep = declared_branchset(root).declared | {policy.integration, policy.trunk}
     opened = {pr.head for pr in pr_list(client)}

@@ -3,7 +3,9 @@
 User ruling D605: a refusal that needs the user's consent but says only "needs approval" stalled two review seats for
 three hours -- the seat could neither ask nor proceed. A deny row whose hazard or remedy speaks of consent, a TOTP or
 the user's code therefore names its request door (a preflight, a request file, a plan, ``sshhold open``) and its code
-step (``--code <...>`` or the user's ``approve <code>``).
+step (the READY-then-code door -- the command says READY, only then ask for the code -- or the user's
+``approve <code>``). A code on argv (``--code <code>``) is retired: it reached ssh/the issuer past its 30 s step, so
+READY-then-code is the only TOTP path (78a5d48a).
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from dev_lab.dev.hooks import DENY_RULES, DenyRule
 #: A row is consent-gated when its words ask for the user's consent or code.
 _GATED = re.compile(r"consent|TOTP|user's code|ask the user for the (?:cluster )?code|approve <code>", re.IGNORECASE)
 _REQUEST = re.compile(r'preflight|\brequest\b|request\.json|\bplan\b|sshhold open|task request')
-_CODE_STEP = re.compile(r'--code <|approve <code>')
+_CODE_STEP = re.compile(r'READY: only then ask for the code|approve <code>')
 
 
 def problems(rule_id: str, hazard: str, remedy: str) -> list[str]:
@@ -25,7 +27,11 @@ def problems(rule_id: str, hazard: str, remedy: str) -> list[str]:
     if not _GATED.search(f'{rule_id} {hazard} {remedy}'):
         return []
     found = [] if _REQUEST.search(remedy) else [f'{rule_id}: names no request to run (preflight / request / plan)']
-    return found + ([] if _CODE_STEP.search(remedy) else [f'{rule_id}: names no code step (--code <code>)'])
+    return found + (
+        []
+        if _CODE_STEP.search(remedy)
+        else [f'{rule_id}: names no code step (it says READY: only then ask for the code)']
+    )
 
 
 GATED = [rule for rule in DENY_RULES if _GATED.search(f'{rule.id} {rule.hazard} {rule.remedy}')]

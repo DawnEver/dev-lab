@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import dev_lab
 from dev_lab.dev import venvpointer
 
 #: A reader started "through" *link*: its prefix and one site directory run through the link, as a
@@ -67,6 +68,6 @@ def test_pin_leaves_a_prefix_that_is_no_link_alone(tmp_path: Path, monkeypatch) 
     plain.mkdir()
     monkeypatch.setattr(sys, 'prefix', str(plain))
     monkeypatch.setattr(sys, 'path', [str(plain / 'site')])
-    venvpointer.pin_started_env()
+    dev_lab.pin_started_env()
     assert sys.prefix == str(plain)
     assert sys.path == [str(plain / 'site')]

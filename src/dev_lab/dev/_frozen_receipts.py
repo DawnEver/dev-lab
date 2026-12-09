@@ -45,9 +45,9 @@ __all__ = [
     'covered_by',
     'entries_of',
     'freeze_changes',
-    'is_legacy',
-    'legacy_refusal',
+    'is_retired_format',
     'parse_rows',
+    'retired_format_refusal',
     'subject',
     'uncovered',
 ]
@@ -114,7 +114,7 @@ def parse_rows(data: object) -> set[Row]:
     return found
 
 
-def is_legacy(receipt: bytes | None) -> bool:
+def is_retired_format(receipt: bytes | None) -> bool:
     """Whether *receipt* is the retired format: one bare whole-file credential, no ``{"receipts": [...]}``."""
     try:
         data = json.loads(receipt.decode('utf-8')) if receipt is not None else None
@@ -123,7 +123,7 @@ def is_legacy(receipt: bytes | None) -> bool:
     return isinstance(data, dict) and 'receipts' not in data and 'subject' in data
 
 
-def legacy_refusal() -> str:
+def retired_format_refusal() -> str:
     """The one line naming the retired receipt format and its one-time conversion door (FORMATS-MIGRATE-ONCE)."""
     from dev_lab.dev.frozen import RECEIPT_FILE, _python  # noqa: PLC0415
 
@@ -145,8 +145,8 @@ def entries_of(receipt: bytes | None) -> list[dict[str, Any]]:
     except (ValueError, UnicodeError) as exc:
         msg = f'{RECEIPT_FILE} is not JSON: {exc}'
         raise ValueError(msg) from exc
-    if is_legacy(receipt):
-        raise ValueError(legacy_refusal())
+    if is_retired_format(receipt):
+        raise ValueError(retired_format_refusal())
     listed = cast('dict[str, object]', data).get('receipts') if isinstance(data, dict) else None
     if not isinstance(listed, list) or not all(isinstance(e, dict) for e in cast('list[object]', listed)):
         msg = f'{RECEIPT_FILE} is not a receipt list `{{"receipts": [...]}}`'
@@ -204,8 +204,8 @@ def uncovered(repo: str, receipt: bytes | None, needs: Iterable[Row], key: Ed255
     wanted = set(needs)
     if not wanted:
         return []
-    if is_legacy(receipt):  # one named wall, never a "no receipt covers" line per row
-        return [legacy_refusal()]
+    if is_retired_format(receipt):  # one named wall, never a "no receipt covers" line per row
+        return [retired_format_refusal()]
     rows, problems = covered(repo, receipt, key)
     missing = sorted(wanted - rows)
     if not missing:

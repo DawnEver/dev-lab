@@ -15,7 +15,7 @@ only its registry and the registry's tests -- and calls::
     def test_every_row_is_sound(row) -> None:
         assert_rows_sound(row, corpus_text)
 
-A spelling is matched as a word: ``forgeenrol`` is not found inside its successor ``forgeenroll``.
+A spelling is matched as a word: a retired ``old`` is not found inside a longer successor ``older``.
 """
 
 from __future__ import annotations
@@ -71,3 +71,7 @@ def assert_rows_sound(row: Row, live_text: str) -> None:
     if defects:
         msg = f'{row.origin} {row.kind} {row.spelled!r}: {"; ".join(defects)}'
         raise RetiredSpelling(msg)
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

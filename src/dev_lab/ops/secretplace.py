@@ -116,6 +116,8 @@ def declared(config: OpsConfig) -> dict[str, str]:
     owners: dict[str, str] = {}
     if (promote := config.promote) is not None:
         owners[promote.credentials] = promote.user
+        if (relock := config.relock) is not None and relock.app_key:
+            owners[relock.app_key] = promote.user  # the relock runs as the promote user
     if (judge := config.judge) is not None:
         owners |= dict.fromkeys(judge.secrets, judge.user)
         owners |= dict.fromkeys(filter(None, (judge.keys_file, judge.environment_file)), 'root')

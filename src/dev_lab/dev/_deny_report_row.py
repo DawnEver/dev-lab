@@ -26,7 +26,7 @@ REPORTS_LIVE_IN_MEMORY: dict[str, object] = {
     'and output/ holds only what a program can regenerate.',
     'remedy': 'No door: write it with your Write tool as a dated memory entry: '
     '.claude/memory/<yyyy>/<mm>/<dd>/<slug>.md with the MEMORY-SHAPE frontmatter '
-    f'(name, description, created; never accessed). {FORGE_BODY_DOOR}',
+    f'(name, description, created). {FORGE_BODY_DOOR}',
     'needs': None,
     'refuses': (
         'echo x > output/logs/26/10/10/audit/test-suite-audit.md',

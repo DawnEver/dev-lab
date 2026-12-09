@@ -267,10 +267,25 @@ def test_slow_work_completes_in_the_background_while_the_hook_returns_under_budg
     assert (root / 'bg-done').is_file(), 'the detached row never ran'
 
 
-#: THE MEASUREMENT BOUND, per event, end to end (interpreter start included): generous for a loaded CI box, and still
-#: well inside the five seconds every hook source on the event shares. Measured on a Windows workstation 2026-11-17
-#: the dispatcher ran 0.3-0.9 s per event warm; a regression to the 2-30 s measured before D24 reds here.
+#: THE MEASUREMENT BOUND, per event: the CPU seconds the dispatcher's process spends (interpreter start, imports, every
+#: inline row) -- its own work, which a loaded box does not inflate the way it inflates wall time. Well inside the five
+#: seconds every hook source on the event shares. Measured on a Windows workstation 2026-11-17 the dispatcher ran
+#: 0.3-0.9 s per event warm; a regression to the 2-30 s measured before D24 reds here. The wall-time promise on a
+#: loaded box -- a row past the budget is handed off, never dropped -- is the in-process arms' (budget=0.3) above.
 EVENT_BOUND_S = 3.0
+
+#: The production entry (``python -m dev_lab.dev.hookdispatch``) run through runpy with the dispatch budgets lifted, so
+#: a loaded box hands no inline row off by wall time, and the process's CPU seconds said on stderr's last line.
+_CPU_PROBE = """import runpy, sys, time
+from dev_lab.dev import agent_wiring
+agent_wiring.DISPATCH_BUDGET_S = agent_wiring.GUARD_BUDGET_S = 60.0
+sys.argv = ['hookdispatch', *sys.argv[1:]]
+try:
+    runpy.run_module('dev_lab.dev.hookdispatch', run_name='__main__', alter_sys=True)
+finally:
+    print(file=sys.stderr)
+    print('cpu-seconds', time.process_time(), file=sys.stderr)
+"""
 
 
 def _payload(event: str, root: Path) -> dict:
@@ -284,7 +299,7 @@ def _payload(event: str, root: Path) -> dict:
 
 @pytest.mark.parametrize('event', agent_wiring.events())
 def test_every_event_dispatches_within_its_bound(tmp_path: Path, event: str) -> None:
-    """Every event of the family wiring, on a planted payload, in a fresh interpreter, inside :data:`EVENT_BOUND_S`.
+    """Every event of the family wiring, on a planted payload, in a fresh interpreter, inside :data:`EVENT_BOUND_S` CPU.
 
     A live runner is planted on the queue (this test's own process), so a detached row is queued and no background
     run starts: the edge "a runner already runs" -- and nothing machine-wide is started by a test.
@@ -296,15 +311,14 @@ def test_every_event_dispatches_within_its_bound(tmp_path: Path, event: str) -> 
 
     me = {'pid': os.getpid(), 'created': creation_stamp(os.getpid())}
     (queue / hookhandoff.RUNNER_LOCK).write_text(json.dumps(me), encoding='utf-8')
-    began = time.monotonic()
     done = subprocess.run(
-        [sys.executable, '-m', 'dev_lab.dev.hookdispatch', event],
+        [sys.executable, '-c', _CPU_PROBE, event],
         input=json.dumps(_payload(event, root)), capture_output=True, text=True, encoding='utf-8', check=False,
         cwd=root, env={**os.environ, 'CLAUDE_PROJECT_DIR': str(root)}, timeout=60,
     )  # fmt: skip
-    took = time.monotonic() - began
     assert done.returncode == 0, done.stderr
-    assert took < EVENT_BOUND_S, f'{event} took {took:.2f} s'
+    took = float(done.stderr.rsplit('cpu-seconds ', 1)[1])
+    assert took < EVENT_BOUND_S, f'{event} spent {took:.2f} CPU s'
     detached = [wire.name for wire in agent_wiring.WIRING if event in wire.events and wire.detached]
     queued = [json.loads(job.read_text(encoding='utf-8'))['rows'] for job in queue.glob('*.json')]
     assert queued == ([detached] if detached else [])

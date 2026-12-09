@@ -39,9 +39,7 @@ from lab_commons.log import emit
 from dev_lab.dev.ask import AskRefused
 from dev_lab.dev.ask import code as asked_code
 from dev_lab.dev.consentguard import state_dir
-from dev_lab.dev.datedlog import date_parts
 from dev_lab.dev.native_session import session_of
-from dev_lab.dev.storage import output_path
 from dev_lab.dev.taskledger import ledger, task_in
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, public_key_from, verify
 from dev_lab.ops.consent.door import (
@@ -292,6 +290,9 @@ def code_file(who: str, tree: Path | None = None) -> Path:
     machine-home path is outside every writable root (WRITES-STAY-IN-THE-TREE) and ``state/consent`` is the grant's
     alone (CONSENT-CODE-FROM-THE-USER). READY prints the absolute path, so the agent is never handed a path to guess.
     """
+    from dev_lab.dev.datedlog import date_parts  # noqa: PLC0415 -- storage is heavy; only a code wait reads it
+    from dev_lab.dev.storage import output_path  # noqa: PLC0415
+
     return output_path(Path.cwd() if tree is None else tree, 'logs', *date_parts(), 'consent', f'{who}.code').absolute()
 
 

@@ -21,10 +21,14 @@ from dev_lab.ops.clones import read_only_helper
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.relock import Outcome, credential_overlay, credentials_for, run
 
+#: The relock's own key of the GitHub App (user ruling D169/D170), apart from the break-glass key.
+APP_KEY = '/etc/relock/app.pem'
 
-def _host(tmp_path: Path, repos: list[str]) -> OpsConfig:
+
+def _host(tmp_path: Path, repos: list[str], *, app_key: str = APP_KEY) -> OpsConfig:
     listed = ', '.join(f'"{url}"' for url in repos)
-    return config(tmp_path, [], extra=f'[ops.relock]\nrepos = [{listed}]\n')
+    key = f'app_key = "{app_key}"\n' if app_key else ''
+    return config(tmp_path, [], extra=f'[ops.relock]\nrepos = [{listed}]\n{key}')
 
 
 def test_the_relock_verb_runs_in_a_checkout_of_the_integration_tip(tmp_path: Path) -> None:
@@ -123,7 +127,7 @@ def test_every_git_the_verb_starts_reads_the_promote_credential(tmp_path: Path) 
     elsewhere = tmp_path / 'not-a-clone'
     elsewhere.mkdir()
     argv = [shutil.which('git') or 'git', 'config', '--get', 'credential.helper']
-    said = subprocess.run(argv, cwd=elsewhere, env=env, capture_output=True, text=True, check=True)
+    said = subprocess.run(argv, cwd=elsewhere, env=env, capture_output=True, text=True, encoding='utf-8', check=True)
     assert said.stdout.strip() == read_only_helper('/srv/creds')
 
 
@@ -188,7 +192,9 @@ def test_the_promote_credential_is_read_and_never_written(tmp_path: Path) -> Non
 
     def cred(verb: str, text: str) -> subprocess.CompletedProcess[str]:
         argv = [git_exe, 'credential', verb]
-        return subprocess.run(argv, input=text, env=env, cwd=tmp_path, capture_output=True, text=True, check=False)
+        return subprocess.run(
+            argv, input=text, env=env, cwd=tmp_path, capture_output=True, text=True, encoding='utf-8', check=False
+        )
 
     filled = cred('fill', 'protocol=https\nhost=forge.example\n\n')
     assert f'password={secret}' in filled.stdout, filled.stderr
@@ -211,10 +217,23 @@ def test_a_github_repo_relocks_as_the_hosts_github_app(tmp_path: Path) -> None:
     held = tmp_path / 'held'
     held.mkdir()
     store = credentials_for(host, 'https://github.com/owner/alpha.git', held, mint=mint)
-    assert minted == [('https://github.com/owner/alpha.git', 4242, tmp_path / 'app-github.com.pem')]
+    assert minted == [('https://github.com/owner/alpha.git', 4242, Path(APP_KEY))], "the relock's key, not root's"
     assert Path(store).parent == held, 'the minted token lives only in the pass'
     user, token, host_name = 'x-access-token', 'installation-token', 'github.com'  # composed: no credential-shaped URL
     assert Path(store).read_text(encoding='utf-8') == f'https://{user}:{token}@{host_name}\n'
+
+
+def test_an_app_forge_without_a_relock_key_is_refused_naming_the_key_and_its_door(tmp_path: Path) -> None:
+    """The break-glass key is root's: a GitHub repo with no ``[ops.relock] app_key`` mints nothing, borrows nothing."""
+    host = _host(tmp_path, [], app_key='')
+
+    def unminted(*_args: object) -> str:
+        msg = 'no key, no mint'
+        raise AssertionError(msg)
+
+    with pytest.raises(ValueError, match=r'\[ops\.relock\] app_key') as refused:
+        credentials_for(host, 'https://github.com/owner/alpha.git', tmp_path, mint=unminted)
+    assert 'ops secret place' in str(refused.value)
 
 
 def test_a_forge_with_no_app_relocks_with_the_promote_credential(tmp_path: Path) -> None:

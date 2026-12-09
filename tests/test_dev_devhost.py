@@ -93,7 +93,7 @@ def test_a_dev_host_file_passes_with_its_family(tmp_path: Path) -> None:
     ('host', 'named'),
     [
         (HOST.replace('cores = 16', 'cores = 16\nbogus = 1'), 'bogus'),
-        (HOST.replace('hpc = ["research"]', 'role = "integrator"'), 'role is retired'),
+        (HOST.replace('hpc = ["research"]', 'role = "integrator"'), '`[dev] role` is retired'),
         (HOST.replace('hpc = ["research"]', 'hpc = "research"'), 'hpc must list'),
         (HOST.replace('cores = 16', 'cores = "16"'), 'resources.cores'),
         (HOST.replace('version = "1.0"', 'license = "x"'), 'license'),

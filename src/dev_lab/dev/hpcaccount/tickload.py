@@ -97,3 +97,7 @@ def slow(
     if load_line and (per_cpu := load()) is not None and per_cpu > load_line:
         return f'the login node load is {per_cpu:.2f} per CPU > [schedule] slow_load {load_line:g}'
     return ''
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

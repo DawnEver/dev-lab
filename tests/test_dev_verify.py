@@ -2044,7 +2044,7 @@ def test_a_box_with_no_room_releases_a_producers_claim_claimable(
 
     Live 2026-10-22: head 67d955f's tests/base read ``released: inconclusive (exit 3) -- no part`` after
     the box on the forge host had no room; exit 3 settles the part, so nothing re-claimed it. A developer's run keeps
-    INCONCLUSIVE (the control): nothing re-queues a developer, and the code tells them nothing was measured.
+    REFUSED (the control, exit 6): nothing re-queues a developer, and the code says nothing ran and nothing will.
     """
 
     def held(*_a: object, **_k: object) -> Verdict:
@@ -2058,7 +2058,7 @@ def test_a_box_with_no_room_releases_a_producers_claim_claimable(
     post = (lambda *_a, **_k: pytest.fail('a refusal posted a part')) if producer else None
     key = RunKey(tree='t', env='e', selector='verify')
     code, lines = verify._judge(tmp_path, (), key, tmp_path / 'runs.jsonl', wait_s=0.0, post=post)
-    assert code == (ProducerExit.UNREACHABLE if producer else ProducerExit.INCONCLUSIVE)
+    assert code == (ProducerExit.UNREACHABLE if producer else ProducerExit.REFUSED)
     assert release_reason(code, outage=Owner.NETWORK if producer else None).startswith(RETRYABLE) is producer, (
         'serve re-queues exactly the capacity release'
     )
@@ -2381,7 +2381,7 @@ def test_a_worker_dead_at_its_memory_claim_is_named_and_the_next_run_asks_the_ne
     (tmp_path / 'tests' / 'test_a.py').write_text('', encoding='utf-8')
     files = verifybox.selection_files(tmp_path, ['tests'])
     boxed_argv = ['py', '-m', 'lab_commons.box', 'run', '--cpu', '1', '--mem-gb', '1.453', '--wall', '9', '--', 'x']
-    assert verifybox.claimed_mem_gb(boxed_argv) == pytest.approx(1.453)
+    assert verifybox.claimed_mem_gb(boxed_argv) == pytest.approx(1.453, abs=1e-9)
     assert verifybox.claimed_mem_gb(['py', '-m', 'pytest']) == 0.0
     record = tmp_path / 'o.json'
     write_ended(record, box.ProcessEnd(1, 'exit', int(1.40 * GB), 1.0, 10.0, 'fake', 'k', None))

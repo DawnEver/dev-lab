@@ -45,7 +45,6 @@ from dev_lab.dev.harness import ROLE_CHECKOUT_ENV, context
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.taskledger import ledger, task_in, task_of
 from dev_lab.ops.consent.actions import ACTIONS
-from dev_lab.ops.consent.client import public_key
 from dev_lab.ops.consent.credential import ConsentRefused, verify
 
 __all__ = [
@@ -107,6 +106,9 @@ def holder(
     session = session_of() if session is None else session
     if not session:
         return None
+    # The consent client pulls the ops stack; this module sits on the hook path (test_dev_hook_budget).
+    from dev_lab.ops.consent.client import public_key  # noqa: PLC0415
+
     try:
         key = public_key(table)
     except ConsentRefused:

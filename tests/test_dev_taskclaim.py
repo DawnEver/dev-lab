@@ -593,7 +593,7 @@ def test_a_push_that_really_times_out_and_never_lands_leaves_nothing(
     _gate(one, '#!/bin/sh\nsleep 5\nexit 1\n')
     monkeypatch.setattr(taskclaim, '_PUSH_TIMEOUT_S', 1)
     monkeypatch.setattr(taskclaim, '_LANDING', (0.0, 0.0))
-    with pytest.raises(TaskRefused, match=r'(?s)timed out after 1 s.*Door:'):
+    with pytest.raises(TaskRefused, match=r'(?s)claim push of pr/demo/feat failed.*killed at its 1 s bound.*Door:'):
         _claim(one, 'session-one')
     _nothing_made(one, forge)
 

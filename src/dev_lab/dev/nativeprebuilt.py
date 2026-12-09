@@ -40,6 +40,7 @@ from typing import Any, Final
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
+from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, nativelock
 from dev_lab.dev.harness import child_env
@@ -301,7 +302,7 @@ def publish(
         if _dirty(root, inputs):
             emit(f'REFUSED: nativeprebuilt: {inputs} has uncommitted edits; a published wheel is a clean tree`s.')
             return 1
-        with tempfile.TemporaryDirectory(prefix='prebuilt-') as out:
+        with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}prebuilt-') as out:
             argv = [shutil.which('uv') or 'uv', 'build', '--wheel', '--out-dir', out, str(source)]
             if code := run(argv, cwd=root, env=child_env(dict(nativelock.LOCKED_ENV)), check=False).returncode:
                 emit(f'REFUSED: nativeprebuilt: the wheel build of {name} failed (exit {code}).')
@@ -360,3 +361,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)
