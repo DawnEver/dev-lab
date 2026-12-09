@@ -58,6 +58,7 @@ from lab_commons.log import emit
 from dev_lab.dev.blobfetch import fetch_blobs, is_partial, missing
 from dev_lab.dev.breakglass import BREAK_GLASS, empty_reason
 from dev_lab.dev.forge import _GIT
+from dev_lab.dev.indextree import IndexTreeError, index_tree
 from dev_lab.dev.lanepolicy import policy_at
 from dev_lab.dev.rangebase import NoMergeBaseError, merge_bases
 
@@ -367,7 +368,8 @@ def _audit(
 def pending(root: Path, message: str) -> tuple[str, ...]:
     """What *message* fails to name about the merge being committed in *root*; empty for a non-merge.
 
-    The merged tree is the INDEX (``git write-tree``) -- exactly what the commit will record -- and the test
+    The merged tree is the INDEX (:func:`dev_lab.dev.indextree.index_tree`, never taking ``index.lock``) -- exactly
+    what the commit will record -- and the test
     roots are the ones THAT tree declares (:func:`dev_lab.dev.lanepolicy.policy_at`), never the working
     tree's. A non-merge reads no declaration at all: only a merge in progress is judged.
     """
@@ -379,7 +381,10 @@ def pending_deviations(root: Path) -> tuple[Deviation, ...]:
     parents = pending_parents(root)
     if parents is None:
         return ()
-    tree = _git(root, 'write-tree').decode().strip()
+    try:
+        tree = index_tree(root)  # a scratch copy: `git write-tree` on the real index takes index.lock
+    except IndexTreeError as error:
+        raise MergeAuditError(str(error)) from error
     try:
         roots = policy_at(root, tree).test_roots
     except ValueError as error:

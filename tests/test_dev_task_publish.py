@@ -115,6 +115,27 @@ def test_a_clone_behind_its_origin_merges_it_before_the_push_never_stranding_the
     assert len(_git(origin, 'log', '-1', '--format=%P').split()) == 2, 'MERGED, never rebased'
 
 
+def test_a_read_of_a_divergent_clone_names_its_branch_and_the_publish_door_alone(clone: Path, tmp_path: Path) -> None:
+    _other_writer(clone, tmp_path, 'theirs.md', 'theirs')
+    _git(clone, 'fetch', 'origin')
+    _local_commit(clone, 'mine.md')
+    _local_commit(clone, 'also-mine.md')
+    branch = _git(clone, 'branch', '--show-current')
+    upstream = f'origin/{branch}'
+    # Another published branch containing HEAD cannot publish this branch.
+    _git(clone, 'push', 'origin', 'HEAD:refs/heads/another')
+    before = _git(clone, 'show-ref')
+    said = taskpublish.ahead_warning(clone)
+    assert said is not None
+    assert '2 commits ahead' in said
+    assert '1 behind' in said
+    assert upstream in said
+    assert f'Door: {taskpublish.door(clone)}' in said
+    assert said.endswith(taskpublish.door(clone))
+    assert _git(clone, 'show-ref') == before
+    assert not _git(clone, 'status', '--porcelain')
+
+
 def test_a_clone_whose_merge_conflicts_is_refused_by_name_and_left_clean(
     clone: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -154,7 +175,11 @@ def test_a_fetch_head_with_two_merge_lines_cannot_mislead_the_publish(clone: Pat
     (clone / '.git' / 'FETCH_HEAD').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     merged = [line.split('\t')[0] for line in lines]  # what `git pull` merges: every for-merge line
     planted = subprocess.run(
-        [_GIT, '-C', str(clone), 'merge', '--ff-only', *merged], check=False, capture_output=True, text=True
+        [_GIT, '-C', str(clone), 'merge', '--ff-only', *merged],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
     )
     assert planted.returncode != 0, 'the control: a pull merges every for-merge line, and no fast-forward reaches two'
     assert taskpublish.publish(clone) is None

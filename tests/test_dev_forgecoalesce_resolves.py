@@ -69,3 +69,42 @@ def test_a_tips_history_is_read_once_per_held_read_and_never_held_past_it(
     forgecoalesce.earlier_tips(tmp_path, head)
     forgecoalesce.earlier_tips(tmp_path, head)
     assert len(spawned) == 3, 'an answer was held past its read'
+
+
+def test_every_rows_history_is_read_in_a_few_batched_gits_never_one_per_tip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 2026-12-05: ``forge queue`` spent 310 s in local git, one ``rev-list`` per row's tip.
+
+    :func:`~dev_lab.dev.forgecoalesce.prefetch_tips` reads every tip's first-parent history in a number of git
+    processes bounded by the walk depth, not the tip count, and answers exactly as the per-tip read does.
+    PLANTED CONTROL: the per-tip read outside the prefetch gives the same answers (an exclusion included).
+    """
+    run_git(tmp_path, 'init', '-q', '-b', 'main')
+    commit = ('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m')
+    for subject in ('a', 'b', 'c'):
+        run_git(tmp_path, *commit, subject)
+    run_git(tmp_path, 'branch', 'base')
+    tips = []
+    for name in ('x', 'y', 'z'):
+        run_git(tmp_path, 'checkout', '-q', '-b', name, 'base')
+        for subject in ('1', '2'):
+            run_git(tmp_path, *commit, f'{name}{subject}')
+        tips.append(git_out(tmp_path, 'rev-parse', 'HEAD'))
+    asks = [(tip, since) for tip in tips for since in ('', 'refs/heads/base')]
+    expected = {ask: forgecoalesce.earlier_tips(tmp_path, ask[0], since=ask[1]) for ask in asks}
+    spawned: list[str] = []
+    real = door.run
+
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
+        spawned.append(' '.join(str(one) for one in argv[3:5]))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(door, 'run', counted)
+    with forgecoalesce.tips_held():
+        forgecoalesce.prefetch_tips(tmp_path, asks)
+        batched = len(spawned)
+        assert {ask: forgecoalesce.earlier_tips(tmp_path, ask[0], since=ask[1]) for ask in asks} == expected
+    assert len(spawned) == batched, 'a prefetched history was read again'
+    assert batched <= forgecoalesce.EARLIER_TIPS + 4, f'not batched: {spawned}'
+    assert expected[(tips[0], 'refs/heads/base')] == [git_out(tmp_path, 'rev-parse', 'x~1')]

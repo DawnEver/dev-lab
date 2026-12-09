@@ -4,8 +4,9 @@
 ``open <slug> "<goal>" [--seat <seat>]``, ``close <slug> [<slug> ...]``, ``seat <slug> <seat>``, ``modules <slug>
 <module>...``, ``allocate <slug> <host> <what>``, or ``batch <file.toml>`` holding ``[[open]] slug=.. goal=..
 [seat=..] [modules=[..]]``, ``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]``, ``[[seat]]``, ``[[modules]]``
-and ``[[allocate]] slug=.. host=.. what=..`` tables (:func:`parse_file`); ``journal_only`` keeps those
-decisions in the journal only, as ``task close --journal-only`` does.
+and ``[[allocate]] slug=.. host=.. what=..`` tables (:func:`parse_file`; D145: one code reseats
+or remodules many tasks); ``journal_only`` keeps those decisions in the journal only, as ``task close
+--journal-only`` does.
 The user's ONE ``approve <code>`` grants every item (:func:`dev_lab.dev.taskauthority.grant_from_prompt`), and
 ``task apply <code>`` (:func:`apply`) applies them in order through the ordinary verbs, so each item lands as its own
 journal line and commit -- history reads exactly as N single requests.
@@ -35,7 +36,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, cast
 
-from dev_lab.dev import allocation, taskauthority, taskmodules
+from dev_lab.dev import allocation, hoststrength, taskauthority, taskmodules
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, check_seat, check_text, open_record, slug_of
 from dev_lab.dev.taskledger import ledger
@@ -114,8 +115,17 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
         check_seat(item.get('seat', ''))
     if verb == 'modules' or item.get('modules'):
         taskmodules.check_modules(root, slug, _modules(item))
+    fields = {} if verb == 'open' else taskmodules.fields_of(root, slug)
+    _refuse_weak(root, item.get('seat') or fields.get('seat', ''),
+                 _modules(item) if verb in {'open', 'modules'} else taskmodules.modules_of(fields))  # fmt: skip
+
     if verb == 'allocate':
         _check_allocation(root, slug, item.get('host', ''), item.get('what', ''))
+
+
+def _refuse_weak(root: Path, seat: str, modules: Sequence[str]) -> None:
+    """A weak-host *seat* given native-heavy *modules* is refused (:mod:`dev_lab.dev.hoststrength`)."""
+    hoststrength.refuse_weak_heavy(seat.strip(), modules, taskmodules.seats(root))
 
 
 def allocations_of(head: str) -> list[str]:
@@ -252,6 +262,7 @@ def set_modules(slug: str, modules: Sequence[str], *, date: str | None = None, d
     with locked(root):
         found = open_record(root, slug)
         taskmodules.check_modules(root, slug, modules)
+        _refuse_weak(root, taskmodules.fields_of(root, slug).get('seat', ''), modules)
         authority = taskauthority.consume(root, 'modules', slug, dry_run=dry_run)
         said = f'modules: {", ".join(modules)} (authority {authority})'
         line = append_line(found, 'progress', said, date, dry_run=True)

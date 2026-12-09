@@ -67,7 +67,7 @@ __all__ = [
 
 #: The largest untracked file carried as data, in bytes. Hand-made work -- sources, notes, tables, configs -- sits
 #: far below it; above it sit build products and results (a compiled extension, a mesh, a field dump), which
-#: regenerate or belong to ``hpcaccount archive``, and would cost 4/3 of their size on the Runner's stdout.
+#: regenerate or are published by ``baselines put --lock``, and would cost 4/3 of their size on the Runner's stdout.
 CARRIED: Final = 1 << 20
 #: The dated output kind the salvage RECORD lands under: one ``.json`` per run, never the work itself.
 KIND: Final = 'salvage'
@@ -143,7 +143,8 @@ def _refusal(user: str, path: str, why: str) -> str:
     """Why git-unreadable checkout *path* is refused, and its doors."""
     return (
         f'git cannot read it ({why}): nothing of it can be salvaged through git; read it with `python -m '
-        f'dev_lab.dev.hpcaccount look --account {user} inventory {path}` and keep its files with `hpcaccount archive`'
+        f'dev_lab.dev.hpcaccount look --account {user} inventory {path}` and publish its '
+        'results of record with `baselines put --lock`'
     )
 
 

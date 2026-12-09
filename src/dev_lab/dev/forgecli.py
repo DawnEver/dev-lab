@@ -37,6 +37,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from lab_commons.hpc.declared import RetiredTable
 from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 
@@ -176,7 +177,7 @@ def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -
     if behind := env_behind_lock(argv, Path.cwd()):  # local and quick: said before the deadline clock starts
         emit(behind, err=True)
     code = forgedeadline.bounded(
-        lambda: forgegittimeout.bounded(lambda: _rate_limit_refused(list(argv))),
+        lambda: forgegittimeout.bounded(lambda: _walled(list(argv))),
         argv,
         deadline_s=deadline_s,
     )
@@ -224,6 +225,23 @@ def _rate_limit_refused(args: list[str]) -> int:
             raise
         emit(f'forge {" ".join(args[:2])}: {failed.rate.refusal()}', err=True)
         return 1
+
+
+def _walled(args: list[str]) -> int:
+    """:func:`_rate_limit_refused`, a repo declaration every door refuses said as ONE named wall, not a traceback.
+
+    RETIRED-TABLE (numerics-lab, 2026-12-06): a pyproject keeping a retired ``[tool.lab_commons.<name>]`` table
+    crashed ``forge pr view`` raw; whichever door read it, the line names the file and the rename door.
+    """
+    try:
+        return _rate_limit_refused(args)
+    except RetiredTable as why:
+        from dev_lab.dev.checkout import git_out  # noqa: PLC0415 -- only on the wall
+        from dev_lab.dev.family import retired_table_wall  # noqa: PLC0415
+
+        root = Path((git_out(Path.cwd(), 'rev-parse', '--show-toplevel') or '').strip() or Path.cwd()).resolve()
+        emit(retired_table_wall(why, root), err=True)
+        return 2
 
 
 def _route(args: list[str]) -> int:
