@@ -177,7 +177,9 @@ def test_a_pass_runs_below_normal_priority() -> None:
         'else:\n'
         '    print(os.nice(0))\n'
     )
-    out = subprocess.run([sys.executable, '-c', probe], check=True, capture_output=True, text=True, timeout=60).stdout
+    out = subprocess.run(
+        [sys.executable, '-c', probe], check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
+    ).stdout
     assert int(out) == (0x4000 if sys.platform == 'win32' else 10), out
 
 

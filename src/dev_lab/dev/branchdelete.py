@@ -193,7 +193,7 @@ def _missing(root: Path, shas: Sequence[str]) -> set[str]:
     """The commits of *shas* this clone does not hold, read in one ``cat-file --batch-check``."""
     done = subprocess.run(
         [_GIT, 'cat-file', '--batch-check'], cwd=root, input='\n'.join(shas) + '\n', capture_output=True,
-        text=True, check=False, timeout=300,
+        text=True, encoding='utf-8', check=False, timeout=300,
     )  # fmt: skip
     out = done.stdout if done.returncode == 0 else ''
     return {line.split()[0] for line in out.splitlines() if line.endswith(' missing')}

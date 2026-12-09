@@ -1244,6 +1244,7 @@ def test_an_added_entry_whose_name_the_filesystem_cannot_stat_is_still_read(repo
         input='---\nname: new\ndescription: d\n---\n\nNew.\n',
         capture_output=True,
         text=True,
+        encoding='utf-8',
         check=True,
     ).stdout.strip()
     _git(repo, 'update-index', '--add', '--cacheinfo', f'100644,{blob},{long_name}')

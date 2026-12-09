@@ -11,7 +11,7 @@ from dev_lab.dev import worktreeunbare
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(['git', '-C', str(cwd), *args], capture_output=True, text=True, check=False)  # noqa: S607
+    return subprocess.run(['git', '-C', str(cwd), *args], capture_output=True, text=True, encoding='utf-8', check=False)  # noqa: S607
 
 
 @pytest.fixture

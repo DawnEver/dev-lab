@@ -31,8 +31,8 @@ def _bash() -> str:
 def _git(repo: Path, *argv: str) -> str:
     env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't',
            'GIT_COMMITTER_EMAIL': 't@t'}  # fmt: skip
-    return subprocess.run([_tool('git'), '-C', str(repo), *argv], capture_output=True, text=True, check=True,
-                          env=env).stdout.strip()  # fmt: skip
+    return subprocess.run([_tool('git'), '-C', str(repo), *argv], capture_output=True, text=True,
+                          encoding='utf-8', check=True, env=env).stdout.strip()  # fmt: skip
 
 
 def _repo(repos: Path, name: str, commits: int) -> Path:
@@ -48,7 +48,7 @@ def _versions(repos: Path, names: tuple[str, ...] = ()) -> dict[str, str]:
     line, env = pretend_versions(PurePosixPath(repos.as_posix()), 'dev-lab', names)
     said = ' '.join(f'"{name}=${name}"' for name in env)
     done = subprocess.run([_bash(), '-c', f'{line}; printf "%s\\n" {said}'], capture_output=True, text=True,
-                          check=False)  # fmt: skip
+                          encoding='utf-8', check=False)  # fmt: skip
     assert done.returncode == 0, done.stderr
     return dict(pair.split('=', 1) for pair in done.stdout.split() if pair.split('=', 1)[1])
 

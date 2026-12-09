@@ -13,7 +13,7 @@ from dev_lab.dev import _frozen_index, indextree
 
 
 def _git(root: Path, *args: str) -> str:
-    done = subprocess.run(['git', *args], cwd=root, capture_output=True, text=True, check=True)  # noqa: S607
+    done = subprocess.run(['git', *args], cwd=root, capture_output=True, text=True, encoding='utf-8', check=True)  # noqa: S607
     return done.stdout.strip()
 
 
