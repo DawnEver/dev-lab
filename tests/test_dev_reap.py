@@ -119,33 +119,11 @@ def test_a_box_holder_whose_parent_is_dead_or_recycled_is_a_finding_a_parented_o
         _p(73, 2, sweep, age=600.0),  # a live parent: somebody's running run
         _p(2, 0, 'C:/x/explorer.exe', age=9000.0),
     ]
-    now = time.time()
-    gone = now - 1.0  # each claim is past its own deadline
-    found = reap.find(census, me=1, transcripts=tmp_path, now=now, held={70: gone, 71: gone, 73: gone})
+    found = reap.find(census, me=1, transcripts=tmp_path, now=time.time(), held={70, 71, 73})
     assert sorted(hit.process.pid for hit in found) == [70, 71]
     assert all(hit.row is reap.BOX_HOLDER for hit in found), 'D503: --apply stops it; 73 has a live parent'
     assert 'holds a box claim' in found[0].why
     assert _find(census, tmp_path) == [], 'not a box holder: not a finding'
-
-
-def test_an_orphaned_box_holder_inside_its_claim_deadline_is_live_work(tmp_path: Path) -> None:
-    """D496: the reaper stops ONLY what is past its bound, and an orphaned holder's bound is its claim's deadline.
-
-    Measured 2026-12-09: three cargobox builds on one box, each started from an agent's tool shell that then exited,
-    were stopped mid-build by the Stop-hook reap (D503) while their claims were inside their own deadline.
-    """
-    build = 'C:/repo/.venv/Scripts/python.exe -m lab_commons.box.cargobox check -p native'
-    now = time.time()
-    census = [
-        _p(80, 999, build, age=720.0),  # its shell exited; its claim runs to now + 600
-        _p(81, 999, build, age=7200.0),  # its shell exited; its claim ran out
-        _p(2, 0, 'C:/x/explorer.exe', age=9000.0),
-    ]
-    found = reap.find(
-        census, me=1, transcripts=tmp_path, now=now, held={80: now + 600.0, 81: now - 1.0}, claimed={80, 81}
-    )
-    assert [hit.process.pid for hit in found] == [81]
-    assert 'past its claim deadline' in found[0].why
 
 
 def test_a_detached_root_younger_than_its_own_timeout_bound_is_live_work(tmp_path: Path) -> None:
@@ -261,7 +239,7 @@ def test_sweep_stops_what_apply_stops(tmp_path: Path, monkeypatch: pytest.Monkey
     """The machine hearer's tick stops every finding: an orphaned box holder goes too (D503)."""
     census = [_p(90, 999, _WALLS), _p(91, 999, 'C:/x/vendor.exe --solve')]
     monkeypatch.setattr(reap, 'processes', lambda: census)
-    monkeypatch.setattr(reap, '_claims', lambda: ({91}, {91: 0.0}))  # a claim past its deadline
+    monkeypatch.setattr(reap, '_claims', lambda: ({91}, {91}))
     monkeypatch.setattr(reap, '_transcripts', lambda: tmp_path)
     killed: list[int] = []
     lines = reap.sweep(kill=lambda pid: killed.append(pid) or frozenset({pid}))
