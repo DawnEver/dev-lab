@@ -223,7 +223,8 @@ def start(dest: str, command: str, log: IO[Any]) -> int | Started:
         log.write(f'{output}\n[held session {dest}] exit {status}\n')
         return status
     proven(dest)
-    return remote.detached(remote.ssh_argv(dest, command, batch=True), log)
+    argv, sent = remote.launch_argv(dest, command, batch=True)  # a line too long for argv rides stdin
+    return remote.detached(argv, log) if sent is None else remote.detached(argv, log, stdin=sent)
 
 
 def proven(dest: str) -> None:
