@@ -242,11 +242,42 @@ DOORS: Final[dict[str, str]] = {
     'toml': 'fix the named TOML so it parses (the finding names the line and column)',
     'debug-statements': 'delete the named debugger import or breakpoint() call, then git add the file',
     'end-of-file': _rewrite(r"b.rstrip(b'\r\n')+b'\n'") + ' (the file ends in exactly one newline)',
-    'mixed-line-ending': _rewrite(r"b.replace(b'\r\n',b'\n')")
-    + ' (LF is the family line ending: .gitattributes `* text=auto eol=lf`)',
+    'mixed-line-ending': 'declared EOL {eol} (.gitattributes, `git check-attr eol`): '
+    + _rewrite('{to_eol}').replace('then git add them again', 'then `git add --renormalize {paths}`'),
     'trailing-whitespace': 'strip the trailing spaces or tabs at the named lines (where they are data, as a TSV '
     'column, narrow the check with --exclude trailing-whitespace=<path regex>), then git add the file',
 }
+
+
+#: Each declared EOL's normalize expression over a file's bytes ``b`` (the mixed-line-ending door's ``{to_eol}``).
+_TO_EOL: Final[dict[str, str]] = {
+    'lf': r"b.replace(b'\r\n',b'\n')",
+    'crlf': r"b.replace(b'\r\n',b'\n').replace(b'\n',b'\r\n')",
+}
+
+
+def _declared_eol(path: Path) -> str:
+    """*path*'s EOL as its ``.gitattributes`` declare it (``git check-attr eol``); the family's ``lf`` when unset."""
+    said = _door.run(
+        [_GIT, 'check-attr', 'eol', '--', path.name],
+        cwd=path.parent,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        check=False,
+        timeout=60,
+    ).stdout
+    eol = said.rsplit(':', 1)[-1].strip()
+    return eol if eol in _TO_EOL else 'lf'
+
+
+def _door_of(name: str, failing: Sequence[Path]) -> str:
+    """*name*'s door over the *failing* paths; the line-ending door names the first one's declared EOL."""
+    door = DOORS[name].replace('{paths}', ' '.join(p.as_posix() for p in failing) or '<path>...')
+    if '{eol}' in door:
+        eol = _declared_eol(failing[0]) if failing else 'lf'
+        door = door.replace('{eol}', eol).replace('{to_eol}', _TO_EOL[eol])
+    return door
 
 
 def _name(text: str) -> str:
@@ -307,8 +338,8 @@ def _findings(args: argparse.Namespace) -> list[str]:
             found = [f for path in paths for f in judge(path, read.setdefault(path, path.read_bytes()), args)]
         out += [f'[{name}] {finding}' for finding in found]
         if found:
-            failing = ' '.join(dict.fromkeys(p.as_posix() for p in paths if any(f.startswith(str(p)) for f in found)))
-            out.append(f'[{name}] door: {DOORS[name].replace("{paths}", failing or "<path>...")}')
+            failing = list(dict.fromkeys(p for p in paths if any(f.startswith(str(p)) for f in found)))
+            out.append(f'[{name}] door: {_door_of(name, failing)}')
     return out
 
 
