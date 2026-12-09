@@ -270,6 +270,7 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 WIRING: Final = (
     Wire(('PreToolUse',), 'dev_lab.dev.codeplace', tools=WRITE_TOOLS, may_block=True),
     Wire(('PreToolUse',), 'dev_lab.dev.docrules', tools=WRITE_TOOLS),
+    Wire(('PreToolUse',), 'dev_lab.dev.allocation', tools=WRITE_TOOLS),  # CONFIG-IS-ACCESS-TASK-IS-ALLOCATION
     Wire(('PreToolUse',), 'dev_lab.dev.scratch', ('claim', 'write'), tools=WRITE_TOOLS),
     Wire(('PostToolUse', 'PostToolUseFailure'), 'dev_lab.dev.walls', ('post-tool',), tools=SHELL_TOOLS),
     Wire(('PostToolUse', 'PostToolUseFailure'), 'dev_lab.dev.scratch', ('claim', 'shell'), tools=SHELL_TOOLS),

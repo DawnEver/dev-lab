@@ -389,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     payload = cast('dict[str, Any]', read) if isinstance(read, dict) else {}
     said = session_start(payload) if args.verb == 'session-start' else prompt(payload)
     if said:
-        sys.stdout.write(json.dumps(said))
+        emit(json.dumps(said))
     return 0
 
 

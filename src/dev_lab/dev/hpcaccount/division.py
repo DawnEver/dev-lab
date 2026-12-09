@@ -131,28 +131,45 @@ def reached_machine(accounts: Sequence[str] = ()) -> Machine:
         raise AccessRefused(why)
     machine = load_grants()
     for user in accounts:
-        machine.grant(user)
-    if why := session_reach_refusal(machine, config.section('hpc'), accounts):
+        try:
+            machine.grant(user)
+        except AccessRefused as refused:
+            from dev_lab.dev.hpcaccount.session import looked_for  # noqa: PLC0415 -- the consent stack only on refusal
+
+            # Name which identity the session role was looked for as, and whether a parent passed its checkout.
+            why = f'{refused} -- {looked_for()}'
+            raise AccessRefused(why) from refused
+    if why := session_reach_refusal(machine, config.section('hpc'), accounts, own=config.section('devhost')):
         raise AccessRefused(why)
     return machine
 
 
-def session_reach_refusal(machine: Machine, hpc: Mapping[str, Any], accounts: Sequence[str] = ()) -> str | None:
+def session_reach_refusal(
+    machine: Machine, hpc: Mapping[str, Any], accounts: Sequence[str] = (), own: Mapping[str, Any] | None = None
+) -> str | None:
     """Why a session role (the integrator's) may not use its accounts here: their cluster's reach is undeclared.
 
     A session role carries a session to accounts its machine does not reach by itself, so the machine must declare
     how its network reaches their cluster (``[dev] hpc_reach``, rendered as ``[hpc.cluster_reach]``; user ruling
-    2026-11-27) -- refused by name before any ssh, never discovered as a timeout. *hpc* is the machine file's ``[hpc]``.
+    2026-11-27) -- refused by name before any ssh, never discovered as a timeout. *hpc* is the machine file's ``[hpc]``;
+    *own* its ``[devhost]`` table: when the config source it names already declares the reach, the machine file is a
+    stale render and the door is the render, not a declaration (2026-12-08).
     """
     from lab_commons.hpc.reach import TABLE  # noqa: PLC0415 -- every kit import must not need it before the floor rises
 
-    own = set(hpc.get('reach', ()))
-    used = [g for g in machine.grants if g.role not in own and (not accounts or g.user in accounts)]
+    own_roles = set(hpc.get('reach', ()))
+    used = [g for g in machine.grants if g.role not in own_roles and (not accounts or g.user in accounts)]
     missing = sorted({g.cluster_name for g in used} - set(hpc.get(TABLE, {})))
     if not missing:
         return None
+    from dev_lab.dev import devhost  # noqa: PLC0415 -- the render stack only on refusal
+
+    head = f'a session role reaches accounts on {missing} and this machine file declares no reach for '
+    head += 'it' if len(missing) == 1 else 'them'
+    if door := devhost.stale_reach_door(own or {}, missing):
+        return f'{head}, but its config source does: the machine file is a stale render -- re-render it: {door}'
+    where = f'hosts/{own["host"]}.toml' if own and own.get('host') else "this machine's host file"
     return (
-        f'a session role reaches accounts on {missing} and this machine declares no reach for '
-        f'{"it" if len(missing) == 1 else "them"}: declare [dev] hpc_reach = {{ {missing[0]} = "direct" | "vpn" }} in '
-        "this machine's host file of the config source and re-render the machine file"
+        f'{head}: declare [dev] hpc_reach = {{ {missing[0]} = "direct" | "vpn" }} in '
+        f'{where} of the config source and re-render the machine file'
     )

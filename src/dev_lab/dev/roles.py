@@ -35,7 +35,7 @@ binding by :mod:`dev_lab.dev.ciworkflows`), never a default.
 
 A REPO DECLARES NO PLACEMENT (FORMATS-MIGRATE-ONCE): the protection table's ``producer`` key, the review table's
 ``where`` key and the ``merge.yml`` CI layer that opted a Gitea repo into CI merging are refused by name with their
-one migration (:func:`retired_placement`).
+one migration (:func:`retired_keys`, reading the registry :mod:`dev_lab.dev.retired`).
 
 A PART MAY BE NOT REQUIRED (user ruling 2026-11-16). ``[tool.dev_lab.parts] optional_needs`` names RESOURCES; a part
 needing one is never a merge or promotion condition. It is a LOCAL need (user ruling 2026-12-04: "tests never run
@@ -48,12 +48,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
+import subprocess
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+import lab_commons.launch as _door
 from lab_commons.config import section
 from lab_commons.hpc.declared import pyproject_at
 from lab_commons.hpc.grants import declared_grants
@@ -63,6 +67,7 @@ from dev_lab.dev._forgebackends import backend_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import Forge, UnreadableRemote, forge_from_remote, forge_of_url
 from dev_lab.dev.partrows import needs_of_row, row_part
+from dev_lab.dev.retired import family
 
 __all__ = [
     'CI',
@@ -92,17 +97,21 @@ __all__ = [
     'local_need_refusal',
     'machine_layer',
     'optional_needs_at',
+    'optional_needs_each',
     'optional_needs_from',
     'optional_parts',
     'performs',
     'performs_on',
     'producible',
-    'retired_placement',
+    'retired_keys',
     'roles_at',
     'roles_for',
     'roles_of',
     'roles_of_url',
 ]
+
+#: The git executable every read here runs.
+_GIT: Final = shutil.which('git') or 'git'
 
 TESTS: Final = 'tests'
 REVIEW: Final = 'review'
@@ -169,25 +178,37 @@ class Executor:
 
 @dataclass(frozen=True)
 class Roles:
-    """Which executor performs each role of :data:`ROLES` for one repo."""
+    """Which executor performs each role of :data:`ROLES` for one repo.
+
+    A role the family leaves unbound (or binds wrongly) is refused when it is ASKED, never when another is: a read
+    asking ``tests`` (``forge queue``) is not refused for an unbound ``relock`` (measured 2026-12-07).
+    """
 
     by: Mapping[str, Executor]
+    unbound: Mapping[str, Unbound] = field(default_factory=dict)
 
     def of(self, role: str) -> Executor:
-        """The executor of *role* (one of :data:`ROLES`)."""
+        """The executor of *role* (one of :data:`ROLES`).
+
+        Raises:
+            Unbound: *role* is unbound or wrongly bound; the message names the table and the door.
+
+        """
+        if role in self.unbound:
+            raise self.unbound[role]
         return self.by[role]
 
     def kind(self, role: str) -> str:
         """The kind of *role*'s executor."""
-        return self.by[role].kind
+        return self.of(role).kind
 
     def on(self, kind: str) -> frozenset[str]:
         """Every role an executor of *kind* performs."""
-        return frozenset(role for role in ROLES if self.by[role].kind == kind)
+        return frozenset(role for role in ROLES if self.kind(role) == kind)
 
     def env(self) -> str:
         """The kinds as :data:`ROLES_ENV` carries them."""
-        return json.dumps({role: self.by[role].kind for role in ROLES}, sort_keys=True)
+        return json.dumps({role: self.kind(role) for role in ROLES}, sort_keys=True)
 
     @classmethod
     def of_kinds(cls, **kinds: str) -> Roles:
@@ -240,7 +261,7 @@ def bound_accounts(roles: Roles, layer: Mapping[str, Any]) -> frozenset[str] | N
     ``None`` -- every account -- for a binding carrying kinds alone (a render's :data:`ROLES_ENV`, no family layer):
     it names an ``hpc`` role but no grant, read as :func:`dev_lab.dev.hpcaccount.spec.serves_here` reads it.
     """
-    bound = [roles.of(role) for role in ROLES if roles.kind(role) == HPC]
+    bound = [roles.of(role) for role in ROLES if HPC in TAKES[role] and roles.kind(role) == HPC]
     if any(not executor.grant_role for executor in bound):
         return None
     return frozenset(user for executor in bound for user in accounts(executor, layer))
@@ -308,7 +329,8 @@ def roles_for(layer: Mapping[str, Any], forge: str, repo: str) -> Roles:
     """The roles family *layer* binds for *repo* (``<owner>/<repo>``) hosted on *forge* (``github`` or ``gitea``).
 
     Raises:
-        Unbound: a role is unbound, malformed, of a kind it cannot take, or an ``hpc`` binding resolves to no grant.
+        Unbound: the layer declares no ``[roles]`` or names an unknown role. A role unbound, malformed, of a kind it
+            cannot take, or an ``hpc`` binding resolving to no grant is refused when asked (:meth:`Roles.of`).
 
     """
     table = layer.get('roles')
@@ -319,7 +341,14 @@ def roles_for(layer: Mapping[str, Any], forge: str, repo: str) -> Roles:
     if unknown := sorted(named - set(ROLES)):
         msg = f'[roles.{forge}] or [roles.repos."{repo}"] names unknown roles {unknown}: the roles are {list(ROLES)}'
         raise Unbound(msg)
-    return Roles({role: _bound(layer, forge, repo, role) for role in ROLES})
+    by: dict[str, Executor] = {}
+    unbound: dict[str, Unbound] = {}
+    for role in ROLES:  # each refusal kept for the reader that asks its role (the class docstring)
+        try:
+            by[role] = _bound(layer, forge, repo, role)
+        except Unbound as refused:
+            unbound[role] = refused
+    return Roles(by, unbound)
 
 
 def roles_of(forge: Forge, *, layer: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None) -> Roles:
@@ -423,25 +452,19 @@ def host_refusals(layer: Mapping[str, Any], cards: Mapping[str, Mapping[str, Any
     return found
 
 
-#: Each retired placement a repo once declared -> its one migration.
-_RETIRED: Final = (
-    (('protection', 'producer'), "bind tests, merge, promote and prune in the family layer's [roles.<forge>]"),
-    (('review', 'where'), "bind review in the family layer's [roles.<forge>]"),
-    (('ci', 'merge.yml'), 'bind merge = "ci" in the family layer\'s [roles.repos."<owner>/<repo>"]'),
-)
+#: A registry scope naming one of dev-lab's pyproject tables.
+_DEV_LAB_TABLE: Final = re.compile(r'\[tool\.dev_lab\.(\w+)\]')
 
 
-def retired_placement(text: str, origin: str) -> list[str]:
-    """Every retired placement pyproject *text* still declares, each with its migration (D73, migrate once)."""
+def retired_keys(text: str, origin: str) -> list[str]:
+    """Every retired ``[tool.dev_lab.<table>]`` key pyproject *text* still declares, each with its registry refusal."""
     data = tomllib.loads(text)
     found = []
-    for (table, key), migration in _RETIRED:
-        declared = declared_table(data, table, {})
-        if isinstance(declared, Mapping) and key in declared:
-            found.append(
-                f'{origin}: [tool.dev_lab.{table}] {key} is retired -- a repo declares no placement: {migration}, '
-                'then delete the key (D73)'
-            )
+    for row in family().rows:
+        table = _DEV_LAB_TABLE.fullmatch(row.scope) if row.kind == 'field' else None
+        declared = declared_table(data, table[1], {}) if table else None
+        if isinstance(declared, Mapping) and row.old in declared:
+            found.append(f'{origin}: {row.refusal}, then delete the key')
     return found
 
 
@@ -462,8 +485,44 @@ def optional_needs_at(root: Path, sha: str) -> frozenset[str]:
     """
     try:
         return optional_needs_from(pyproject_at(root, sha))
-    except ValueError, OSError:  # TOMLDecodeError is a ValueError
+    except ValueError, OSError, subprocess.CalledProcessError:  # TOMLDecodeError is a ValueError; an unknown sha
         return frozenset()
+
+
+def optional_needs_each(root: Path, shas: Iterable[str]) -> dict[str, frozenset[str]]:
+    """:func:`optional_needs_at` of every one of *shas*, read through ONE ``git cat-file --batch``.
+
+    Per sha it cost two git processes (``ls-tree`` then ``show``): 7 s of a v1 ``forge queue`` (2026-12-08). A sha
+    with no pyproject, unknown to the clone, or whose declaration is malformed names none, as alone; a batch git
+    cannot run at all answers each alone.
+    """
+    shas = list(dict.fromkeys(shas))
+    if not shas:
+        return {}
+    try:
+        done = _door.run(
+            [_GIT, '-C', str(root), 'cat-file', '--batch'],
+            input=''.join(f'{sha}:pyproject.toml\n' for sha in shas).encode('utf-8'),
+            capture_output=True, timeout=120, check=True,
+        )  # fmt: skip
+    except OSError, subprocess.SubprocessError:
+        return {sha: optional_needs_at(root, sha) for sha in shas}
+    out, at = done.stdout, 0
+    each: dict[str, frozenset[str]] = {}
+    for sha in shas:
+        end = out.index(b'\n', at)
+        header = out[at:end].split()
+        at = end + 1
+        text = ''
+        if header[1:2] == [b'blob']:
+            size = int(header[2])
+            text = out[at : at + size].decode('utf-8', errors='replace')
+            at += size + 1
+        try:
+            each[sha] = optional_needs_from(text)
+        except ValueError:
+            each[sha] = frozenset()
+    return each
 
 
 def local_need_refusal(needs: Collection[str], optional: Collection[str]) -> str:

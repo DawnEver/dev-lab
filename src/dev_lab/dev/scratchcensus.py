@@ -3,7 +3,8 @@
 RECORDS-NEVER-LAND-IN-SCRATCH (PROPOSED, :mod:`dev_lab.dev.scratchrecords`) refuses a record at the write; this is
 what still finds the records a machine without hooks lets through (user ruling D500, 2026-12-04: hooks stay disabled
 on one workstation) and the ones written before the rule. It NEVER moves, clears or deletes anything: routing a
-record to its owner is the integrator's, and emptying scratch is :mod:`dev_lab.dev.scratch` ``clear``'s.
+record to its owner is the integrator's, and emptying scratch is :mod:`dev_lab.dev.scratch` ``discard``'s, one
+entry at a time naming its reason.
 
 Unlike ``python -m dev_lab.dev.scratch list`` (:mod:`dev_lab.dev.scratch`: untracked entries, oldest first, by the
 owner record alone), the census CLASSIFIES each top-level entry and is sorted by size:
@@ -11,6 +12,9 @@ owner record alone), the census CLASSIFIES each top-level entry and is sorted by
 * ``record`` -- it holds record files (:func:`~dev_lab.dev.scratchrecords.record_kind`) and no code;
 * ``experiment`` -- it holds code (a record file inside it is still counted and listed);
 * ``unknown`` -- neither: data, figures, an unnamed text file.
+
+AND SUGGESTS ITS EXIT (PROPOSED 2026-12-08, :func:`dev_lab.dev._scratch_verdict.suggest`): ``promote-src``,
+``promote-memory``, ``promote-log`` or ``discard:<reason>`` (pycache, regenerable-forge-dump, run-output, empty).
 
 THE LIKELY OWNER is the session the scratch owner record names (:mod:`dev_lab.dev._scratch_owners`), else the tag a
 seat writes as the first line of a record (``[WS5·1] ...``), else ``-``. Git cannot tell: scratch is never committed.
@@ -43,6 +47,7 @@ from lab_commons.log import emit
 from dev_lab.dev import _forgefeed_inbox
 from dev_lab.dev._scratch_clear import SCRATCH_README
 from dev_lab.dev._scratch_owners import owners
+from dev_lab.dev._scratch_verdict import suggest
 from dev_lab.dev.codeplace import CODE_SUFFIXES, PRUNED_NAMES, PlacementNotDeclared, scratch_placement
 from dev_lab.dev.forgethreads import feed_dir, read_json
 from dev_lab.dev.scratchrecords import DOOR, RULE_ID, record_kind
@@ -74,6 +79,7 @@ class Entry:
     owner: str
     kind: Kind
     records: tuple[tuple[str, int], ...]
+    suggested: str = 'promote-memory'
 
 
 def _files(entry: Path) -> list[Path]:
@@ -128,7 +134,7 @@ def census(root: Path, *, now: float | None = None) -> list[Entry]:
         who = f'session {owner.session}' if owner else _tag(files) or '-'
         rel = entry.relative_to(root).as_posix()
         size = sum(one.st_size for one in stats.values())
-        found.append(Entry(rel, size, (stamp - newest) / _DAY_S, who, kind, held))
+        found.append(Entry(rel, size, (stamp - newest) / _DAY_S, who, kind, held, suggest(entry)))
     return sorted(found, key=lambda one: (-one.size, one.rel))
 
 
@@ -225,7 +231,10 @@ def main(argv: list[str] | None = None) -> int:
     entries = census(args.root.resolve())
     for one in entries[: args.top or None]:
         inside = f'  [{len(one.records)} record file(s)]' if one.records and one.kind != 'record' else ''
-        emit(f'{_bytes(one.size):>10}  {one.age_days:6.1f}d  {one.kind:<10}  {one.owner:<14}  {one.rel}{inside}')
+        emit(
+            f'{_bytes(one.size):>10}  {one.age_days:6.1f}d  {one.kind:<10}  {one.suggested:<22}  {one.owner:<14}  '
+            f'{one.rel}{inside}'
+        )
     for line in summary(entries):
         emit(line)
     return 0

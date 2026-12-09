@@ -236,6 +236,28 @@ def test_a_lane_add_cut_short_rolls_back_its_branch_lock_and_tree(
     assert not (work / '.git' / 'worktrees' / 'cut').exists(), 'no lock or admin directory is left'
 
 
+def test_a_scratch_tree_git_refuses_quotes_git_and_names_the_retry_door(tmp_path: Path) -> None:
+    """MEASURED on a consumer: ``--scratch`` said only ``git worktree add --detach ... failed``; git's error lost."""
+    work = _repo(tmp_path)
+    made = scratch(work, 'nosha', 'no-such-sha')
+    assert _refused(made, 'no-such-sha'), made
+    assert 'invalid reference' in made, made
+    assert '--scratch nosha <sha>' in made, made
+    assert not (work / '.claude' / 'worktrees' / 'nosha').exists()
+
+
+def test_a_scratch_add_cut_short_rolls_back_its_lock_and_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """MEASURED on a consumer: ``--scratch`` ran git under the 30 s ref-read bound and left a tree locked mid-add."""
+    work = _repo(tmp_path)
+    monkeypatch.setattr(door, 'ADD_TIMEOUT_S', 0.001)
+    made = scratch(work, 'cut', 'HEAD')
+    assert _refused(made, 'did not answer within'), made
+    tree = work / '.claude' / 'worktrees' / 'cut'
+    assert tree.as_posix() not in {Path(p).as_posix() for p in _registered(work)}
+    assert not tree.exists()
+    assert not (work / '.git' / 'worktrees' / 'cut').exists(), 'no lock or admin directory is left'
+
+
 def test_a_lane_never_deletes_a_branch_it_did_not_create(tmp_path: Path) -> None:
     work = _repo(tmp_path)
     _run(work, 'branch', 'pr/x/held')

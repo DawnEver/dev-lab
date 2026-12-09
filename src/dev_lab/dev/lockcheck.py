@@ -10,8 +10,9 @@ A COMMIT IS REFUSED (:func:`lock_problems`, judged at a sha, never a dirty worki
 
 * it commits no ``uv.lock``;
 * it HOLDS a requirement below the newest -- an upper bound (``<``, ``<=``), an exact pin (``==``, ``===``,
-  ``~=``) or a git requirement at a ref -- with no reason: a comment on its line or the comment line above
-  (:func:`unreasoned_holds`). A reasoned range is the one way to stay below latest (e.g. ``<3.14``: pyo3 ABI);
+  ``~=``) or a git requirement or source at a ref -- with no reason: a comment on its line or the comment line
+  above (:func:`unreasoned_holds`, reading only the real requirement tables, by a TOML parse). A reasoned range
+  is the one way to stay below latest (e.g. ``<3.14``: pyo3 ABI);
 * it commits Rust (a ``Cargo.toml``) without a root ``rust-toolchain.toml`` pinning ONE exact version, never a
   channel name like ``stable`` (user ruling 2026-10-25: the toolchain is pinned exactly like the lock;
   :func:`toolchain_problems`).
@@ -34,8 +35,9 @@ from __future__ import annotations
 
 import re
 import shutil
+import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
 
@@ -134,19 +136,64 @@ def _holds(text: str) -> bool:
     return all(clauses) and any(clause['op'] in _HOLDING for clause in clauses if clause)
 
 
+def _requirement_texts(manifest: str) -> tuple[frozenset[str], frozenset[str]]:
+    """The strings of *manifest*'s REAL requirement tables, and the refs its git sources pin.
+
+    Read by a TOML parse, never a line scan: a requirement quoted in a CI step's ``run = '''...'''`` or any other
+    table is text, not a dependency (hosts-config, 2026-12-07). The tables: ``project.requires-python``,
+    ``project.dependencies``, ``project.optional-dependencies``, ``dependency-groups``, ``tool.uv``'s
+    ``constraint-dependencies``/``override-dependencies``/``dev-dependencies`` and its ``sources`` (a git source's
+    ``rev`` or ``tag`` is a hold).
+    """
+    data: dict[str, Any] = tomllib.loads(manifest)
+    project: dict[str, Any] = data.get('project', {})
+    uv: dict[str, Any] = data.get('tool', {}).get('uv', {})
+    lists: list[Any] = [project.get('dependencies', []), *project.get('optional-dependencies', {}).values()]
+    lists += [*data.get('dependency-groups', {}).values()]
+    lists += [uv.get(key, []) for key in ('constraint-dependencies', 'override-dependencies', 'dev-dependencies')]
+    texts: set[str] = set()
+    for rows in lists:
+        texts |= (
+            {str(one) for one in cast('list[object]', rows) if isinstance(one, str)}
+            if isinstance(rows, list)
+            else set()
+        )
+    if isinstance(project.get('requires-python'), str):
+        texts.add(project['requires-python'])
+    pins: set[str] = set()
+    for one in cast('dict[str, object]', uv.get('sources', {})).values():
+        for row in cast('list[object]', one) if isinstance(one, list) else [one]:
+            if isinstance(row, dict) and 'git' in row:
+                table = cast('dict[str, object]', row)
+                pins |= {str(table[key]) for key in ('rev', 'tag') if isinstance(table.get(key), str)}
+    return frozenset(texts), frozenset(pins)
+
+
+_MULTILINE_STRING: Final = re.compile(r"'''|\"\"\"")
+
+
 def unreasoned_holds(manifest: str) -> tuple[str, ...]:
     """Every requirement of pyproject text *manifest* held below the newest with no reason, as ``line N: <text>``.
 
-    A reason is a ``#`` comment on the requirement's own line or the line above it.
+    Only a requirement of a real requirement table counts (:func:`_requirement_texts`); a line inside a multi-line
+    string is never one. A reason is a ``#`` comment on the requirement's own line or the line above it.
     """
+    try:
+        texts, pins = _requirement_texts(manifest)
+    except tomllib.TOMLDecodeError as broken:
+        return (f'pyproject.toml is not TOML ({broken}), so no requirement can be read:',)
     lines = manifest.splitlines()
-    found = []
+    found: list[str] = []
+    inside = False
     for index, line in enumerate(lines):
-        if line.lstrip().startswith('#'):
+        quotes = len(_MULTILINE_STRING.findall(line))
+        if inside or line.lstrip().startswith('#'):
+            inside ^= quotes % 2 == 1
             continue
+        inside = quotes % 2 == 1
         for match in _QUOTED.finditer(line):
             text = match[1] if match[1] is not None else match[2]
-            if not _holds(text):
+            if not (text in pins or (text in texts and _holds(text))):
                 continue
             above = lines[index - 1].lstrip() if index else ''
             if '#' not in line[match.end() :] and not above.startswith('#'):

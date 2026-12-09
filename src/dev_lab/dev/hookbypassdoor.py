@@ -4,9 +4,10 @@ The grant (:mod:`dev_lab.dev.hookbypass` states its subject and scope) is the co
 
 1. ``preflight <RULE-ID>:<target> --hours N`` writes the request to
    ``output/logs/<yy>/<mm>/<dd>/consent/hook-bypass-<rule>.json`` and runs the consent preflight on it, with no code
-   (a never-bypassable rule is refused HERE, naming why); green, the agent asks the USER for their TOTP code;
-2. ``python -m dev_lab.ops.consent grant <that file> --code <their code>`` -- the issuer signs the credential and the
-   client holds it in the consent state directory.
+   (a never-bypassable rule is refused HERE, naming why);
+2. ``python -m dev_lab.ops.consent grant <that file>`` -- it says READY, and only then does the agent ask the USER for
+   their TOTP code and write it to its code file; the issuer signs the credential and the client holds
+   it in the consent state directory.
 
 ``--admit`` is the engine's question (``deny-commands.cjs``, for a row rendered ``bypass``, only after it refuses):
 the payload ``{"rule", "command", "session", "cwd"}`` on stdin. Exit 0 admits -- a held ``hook-bypass`` credential
@@ -125,7 +126,8 @@ def main(argv: list[str] | None = None) -> int:
         emit(f'[hook-bypass] refused: {refused}', err=True)
         return _REFUSED
     emit(f'[hook-bypass] preflight green for {args.subject} ({args.hours:g} h): ask the user for their TOTP code, then '
-         f'{sys.executable} -m dev_lab.ops.consent grant {path.as_posix()} --code <their code>')  # fmt: skip
+         f'{sys.executable} -m dev_lab.ops.consent grant {path.as_posix()} (it says READY: only then ask for '
+         'the code)')  # fmt: skip
     return 0
 
 

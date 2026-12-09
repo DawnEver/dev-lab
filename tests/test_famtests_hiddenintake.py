@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import ask
+from dev_lab.dev import ask, rules
 from dev_lab.dev.famtests import alwayson, hiddenintake
 
 _GIT = shutil.which('git') or 'git'
@@ -74,3 +75,18 @@ def test_the_row_is_always_on_in_every_repo_installing_dev_lab() -> None:
 
 def test_this_repo_reads_no_typed_value_hidden() -> None:
     hiddenintake.check(Path(__file__).resolve().parents[1])
+
+
+def test_the_check_needs_no_pcre_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The HPC hosts' git has no ``grep -P``: the check must still find every planted form there."""
+    real: Callable[..., subprocess.CompletedProcess[bytes]] = rules._door.run
+
+    def no_pcre(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if 'grep' in argv:
+            return subprocess.CompletedProcess(argv, 128, b'', b'fatal: cannot use Perl-compatible regexes')
+        return real(argv, *args, **kwargs)
+
+    root = _repo(tmp_path, {**_PLANTED, **_HARMLESS})
+    monkeypatch.setattr(rules._door, 'run', no_pcre)
+    monkeypatch.setattr(hiddenintake, 'run', no_pcre, raising=False)
+    assert sorted(path for path, _line in hiddenintake.hits(root)) == sorted(_PLANTED)

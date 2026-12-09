@@ -405,3 +405,18 @@ def test_two_modules_referencing_each_other_import_without_a_cycle(repo: Path, m
             w.Owner(id='o-1', favorite='t-1', batch=tag)
     finally:
         _purge()
+
+
+def test_a_self_referencing_record_round_trips_nested(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    irpython.write(_loaded(_ir_fixture_repo.add_node(repo)))
+    monkeypatch.syspath_prepend(str(repo / 'src'))
+    _purge()
+    try:
+        s = importlib.import_module('sample_pkg._ir_samples')
+        root = s.Node(label='root', children=[])
+        leaf = s.Node(label='leaf', parent=root, children=[s.Node(label='deep', children=[])])
+        tree = s.Node(label='top', children=[leaf])
+        assert s.Node.from_json(tree.to_json()) == tree
+        assert s.Node.from_json(leaf.to_json()).parent == root
+    finally:
+        _purge()
