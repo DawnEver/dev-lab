@@ -15,8 +15,10 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons import launch
+from lab_commons.config import section
 from lab_commons.log import emit
 
+from dev_lab.dev.familymanifest import FAMILY_TABLE
 from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgework import Client
 from dev_lab.ops import (
@@ -310,6 +312,7 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
         now=time.time,
         consent_key=verifier,
         register=register,
+        family=section(FAMILY_TABLE),  # the served repos derive from the family layer (user ruling 2026-12-06)
         key=sshkey.fingerprint(os.environ.get(sshkey.ENV, '')),
         version=upgrade.running_commit(),
     )

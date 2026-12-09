@@ -24,7 +24,7 @@ from typing import Any, cast
 import pytest
 from _branch_repos import advance, clone_pair
 from _forge_fake import Loopback, Recorder, answer, git_out, run_git, serve
-from _ops_fixtures import ALPHA, GLASS, MIRROR, NOW, code, config
+from _ops_fixtures import ALPHA, GLASS, MIRROR, NOW, code, config, family_of
 from _roles_fixtures import HPC_REPO, carry
 
 from dev_lab.dev.breakglass import reason
@@ -49,7 +49,7 @@ from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.served import app_of_forge
-from dev_lab.ops.statelock import StateBusy
+from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.totp import STEP
 from dev_lab.ops.wavesweep import Pull
 
@@ -208,9 +208,8 @@ class Host:
     #: Seconds every clock read sleeps: widens each read-modify-write window, as a loaded host would.
     delay: float = 0.0
 
-    #: The family layer's ``[family_repos]`` the server reads (none by default: no LAND tick repo, no health line).
-    family: dict[str, Any] = field(default_factory=dict)
-
+    #: The family layer's ``[family_repos]``: what this host serves (user ruling 2026-12-06).
+    family: dict[str, dict[str, object]] = field(default_factory=lambda: family_of(GLASS))
     #: Replaces the issuer's registration (``None``: the real one).
     register: Callable[[Any, int], object] | None = None
 
@@ -224,8 +223,7 @@ class Host:
     def server(self) -> Server:
         issuer = self.issuer
         return Server(self.config, self._forge, self._alert, self._now, consent_key=issuer.public(),
-                      register=self.register or issuer.register, key=self.key,
-                      family=lambda: self.family)  # fmt: skip
+                      register=self.register or issuer.register, family=self.family, key=self.key)  # fmt: skip
 
     def grant(self, *, hours: float = 4, max_merges: int = 3) -> dict[str, Any]:
         """A ``breakglass.wave`` credential the user granted now (each grant spends the next TOTP step)."""
@@ -593,13 +591,39 @@ def test_each_repo_is_merged_on_its_own_forge(host: Host) -> None:
     assert host.asked == [GLASS[1], GLASS[0]]  # one name, two forges: each merged on its own
 
 
-def test_break_glass_serves_its_own_repos_not_the_promoted_ones(tmp_path: Path) -> None:
+def test_break_glass_serves_the_family_repos_not_the_promoted_ones(tmp_path: Path) -> None:
     promoted = 'https://gitea.example/owner/beta.git'
     planted = Host(config(tmp_path, [promoted]))
     planted.open()
     with pytest.raises(BreakglassRefused, match='beta is not a repository'):
         planted.merge(repo='gitea.example/owner/beta')
-    planted.merge(repo=MIRROR)  # control: a repo break-glass declares, promoted here or not
+    planted.merge(repo=MIRROR)  # control: a repo [family_repos] names, promoted here or not
+
+
+def test_a_retired_family_row_is_merged_on_request_but_never_swept_by_the_tick(tmp_path: Path) -> None:
+    """User ruling 2026-12-06: a retired row is served while it has open PRs; the LAND tick never serves it."""
+    planted = Host(config(tmp_path, [], extra='wave_ceiling = "4 h"'), family=family_of(GLASS, retired=(GLASS[1],)))
+    assert planted.config.breakglass is not None
+    planted.forge = _Sweeping(state_dir=Path(planted.config.breakglass.state))
+    planted.open()
+    planted.server.tick()
+    assert set(planted.asked) == {GLASS[0]}  # the retired mirror is never listed
+    assert planted.server.repo(MIRROR) == GLASS[1]  # ... yet a request for it is admitted
+
+
+@pytest.mark.parametrize(
+    ('family', 'why'),
+    [
+        ({}, 'names no repo'),
+        (family_of((*GLASS, 'https://gitlab.example/owner/alpha.git')), 'gitlab.example names no token'),
+        (family_of((*GLASS, 'https://gitea.example/owner/alpha')), 'twice'),
+    ],
+)
+def test_a_family_set_the_credentials_cannot_serve_is_refused_naming_its_source(
+    tmp_path: Path, family: dict[str, dict[str, object]], why: str
+) -> None:
+    with pytest.raises(BreakglassRefused, match=why):
+        Host(config(tmp_path, []), family=family).server.repo(ALPHA)
 
 
 def test_an_undeclared_ceiling_is_the_d495_week(tmp_path: Path) -> None:
@@ -624,10 +648,8 @@ def test_a_request_above_the_d495_week_is_refused_naming_it(
 @pytest.mark.parametrize(
     ('bad', 'why'),
     [
-        ({'apps': {}}, 'github.com names no token'),  # planted: a forge with no credential
-        ({'tokens': {'gitea.example': 't', 'gitlab.example': 'l'}}, 'gitlab.example'),  # unused
-        ({'repos': (*GLASS, 'https://gitea.example/owner/alpha')}, 'twice'),  # the exact same identity again
-        ({'repos': ()}, 'serves no repo'),
+        ({'tokens': {'github.com': 't'}}, 'both a token and an app'),
+        ({'apps': {'github.com': {'app_id': 0, 'key_file': 'k'}}}, 'app_id'),
         ({'wave_ceiling': 0.0}, 'must be positive'),
         ({'wave_ceiling': float('nan')}, 'must be positive'),
         ({'max_merges_max': -1}, 'must not be negative'),
@@ -638,7 +660,7 @@ def test_a_break_glass_declaration_that_lies_is_refused_at_load(
 ) -> None:
     built = config(tmp_path, [])
     assert built.breakglass is not None
-    table: dict[str, Any] = {'account': 'b', 'state': 's', 'log': 'l', 'repos': GLASS,
+    table: dict[str, Any] = {'account': 'b', 'state': 's', 'log': 'l',
              'tokens': {'gitea.example': 't'}, 'apps': {'github.com': {'app_id': 1, 'key_file': 'k'}},
              **bad}  # fmt: skip
     with pytest.raises(ValueError, match=why):
@@ -647,10 +669,9 @@ def test_a_break_glass_declaration_that_lies_is_refused_at_load(
 
 def test_one_name_on_two_forges_or_owners_is_two_repos(tmp_path: Path) -> None:
     other = 'https://github.com/someone/alpha.git'
-    built = config(tmp_path, [], glass=(*GLASS, other))
-    assert built.breakglass is not None
-    assert [built.breakglass.repo(i) for i in (ALPHA, MIRROR, 'github.com/someone/alpha')] == [*GLASS, other]
-    assert built.breakglass.repo('alpha') is None
+    server = Host(config(tmp_path, [], glass=(*GLASS, other)), family=family_of((*GLASS, other))).server
+    assert [server.repo(i) for i in (ALPHA, MIRROR, 'github.com/someone/alpha')] == [*GLASS, other]
+    assert server.repo('alpha') is None
 
 
 def test_each_forge_names_its_credential_once(host: Host) -> None:
@@ -1162,6 +1183,12 @@ def test_status_params_must_be_an_object(host: Host) -> None:
         host.ask('status', params=[1])
 
 
+def test_a_status_read_answers_while_another_session_holds_the_role_lock(host: Host) -> None:
+    host.open()
+    with exclusive(host.server.state, what='break-glass tick'):  # a long tick or merge in another session
+        assert 'open' in host.ask('status')
+
+
 def test_a_request_the_role_lock_keeps_busy_is_audited_never_alerted(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1169,7 +1196,7 @@ def test_a_request_the_role_lock_keeps_busy_is_audited_never_alerted(
     host.open()
 
     @contextlib.contextmanager
-    def busy(state: Path) -> Iterator[None]:
+    def busy(state: Path, **_kw: object) -> Iterator[None]:
         msg = f'another break-glass session held {state / "role.lock"} for 60 s'
         raise StateBusy(msg)
         yield  # pragma: no cover

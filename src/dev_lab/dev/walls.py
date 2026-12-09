@@ -55,6 +55,7 @@ from dev_lab.dev._walls_outcome import Outcome, outcome
 from dev_lab.dev._walls_text import (
     CAUSE_CHARS,
     HARNESS_PERMISSION,
+    HARNESS_REFUSAL,
     UNNAMED,
     cause_line,
     family_lines,
@@ -74,6 +75,7 @@ __all__ = [
     'CAUSE_CHARS',
     'DIGEST_CHARS',
     'HARNESS_PERMISSION',
+    'HARNESS_REFUSAL',
     'LOG_KIND',
     'RULE',
     'UNNAMED',
