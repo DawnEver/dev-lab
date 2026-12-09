@@ -35,7 +35,6 @@ import shlex
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -44,6 +43,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import devcredential, forgecredential
 from dev_lab.dev.credstore import CredentialRefused, DeclaredForge, read_forge
+from dev_lab.dev.datedlog import consent_dir
 from dev_lab.dev.planrunsteps import stdout_path
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.ops.consent.client import code_file
@@ -339,7 +339,7 @@ def _enroll_run(args: argparse.Namespace, own: Mapping[str, Any], dev: Mapping[s
         _refuse('the family declares no [consent] endpoint to reach the forge host by: give --dest HOST')
     said, enrollment = prepare(
         dev=dev, machine=str(own.get('host') or ''), forge=forge, door=ops_door(forge_file),
-        dest_host=dest, out=Path('output/logs') / f'{datetime.now(UTC):%y/%m/%d}' / 'consent', scope=args.scope,
+        dest_host=dest, out=consent_dir(Path.cwd()), scope=args.scope,
         rotate=args.rotate,
     )  # fmt: skip
     for line in said:

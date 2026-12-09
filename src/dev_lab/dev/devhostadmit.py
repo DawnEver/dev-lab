@@ -30,14 +30,15 @@ import argparse
 import json
 import tomllib
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
 from lab_commons.log import emit
 
-# Modules, not names: planrunpreflight reads devhost, which wires this verb, so it may be mid-import here.
 from dev_lab.dev import devhost, planremote, planrunpreflight, planrunsteps
+
+# Modules, not names: planrunpreflight reads devhost, which wires this verb, so it may be mid-import here.
+from dev_lab.dev.datedlog import consent_dir
 from dev_lab.dev.forgeenroll import EnrollRefused, ops_door_of
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.ops import configdoor
@@ -156,5 +157,5 @@ def run(args: argparse.Namespace, live: Mapping[str, Any], own: Mapping[str, Any
         steps = planrunsteps.load_steps(steps_path, plan)
         return offered(plan, planrunpreflight.preflight(plan, steps, planremote.remote_for), steps=steps_path)
 
-    out = Path('output/logs') / f'{datetime.now(UTC):%y/%m/%d}' / 'consent'
+    out = consent_dir(Path.cwd())
     return offer(machine=args.host, endpoint=endpoint, readers=readers, out=out, check=check)

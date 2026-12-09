@@ -44,10 +44,12 @@ if TYPE_CHECKING:
     pass
 
 __all__ = [
+    'CONSENT_KIND',
     'FAMILY_KINDS',
     'HOST_KIND',
     'OUTPUT_KEY',
     'UndeclaredOutput',
+    'consent_dir',
     'date_parts',
     'dated_base',
     'dated_found',
@@ -62,6 +64,12 @@ OUTPUT_KEY: Final = '[tool.dev_lab.parts] output'
 #: The kind devlab-host's Rust supervisor writes each child's ``<name>.log`` under; the scan reads no Rust, so it is
 #: named here, where the family declares its kinds.
 HOST_KIND: Final = 'host'
+
+#: The kind every consent record (a request, frozen's draft and sidecars, a code) lives under.
+CONSENT_KIND: Final = 'consent'
+
+#: Where the family's consent records are dated: the one base every consent writer shares.
+CONSENT_BASE: Final = 'output/logs'
 
 #: THE FAMILY'S DATED KINDS, declared ONCE: every ``<output>/<yy>/<mm>/<dd>/<kind>/`` a dev-lab mechanism writes, ->
 #: its shapes (``'.'`` the kind directory itself, else a per-segment glob below it) -> the suffixes a file there may
@@ -82,7 +90,7 @@ FAMILY_KINDS: Final[dict[str, dict[str, frozenset[str]]]] = {
     'metrics': {'.': frozenset({'.jsonl'})},  # metrics: one line per event, by event kind
     'walls': {'.': frozenset({'.jsonl'})},  # walls: one line per wall an agent hit
     # consent requests, frozen's draft and its per-request sidecars (frozen-*.json); .code: a code awaited at READY
-    'consent': {'.': frozenset({'.json', '.code'})},
+    CONSENT_KIND: {'.': frozenset({'.json', '.code'})},
     HOST_KIND: {'.': frozenset({'.log'})},  # devlab-host (rust/crates/dev/host): each supervised child's log
     'units': {'.': frozenset({'.json'})},  # unit_slices: the slice table
     'purge': {'.': frozenset({'.jsonl'})},  # purge: one line per removed directory
@@ -235,3 +243,11 @@ def output_dir(root: Path, kind: str) -> Path:
 
     """
     return dated_log(root, kind, base=declared_output(root), kind=kind).parent
+
+
+def consent_dir(root: Path) -> Path:
+    """Today's ``output/logs/<yy>/<mm>/<dd>/consent/`` of *root*, created: the ONE place consent records are written.
+
+    The retired ``output/consent/`` is named by :data:`dev_lab.dev.layout.RETIRED_OUTPUT` with its door.
+    """
+    return dated_log(root, CONSENT_KIND, base=CONSENT_BASE, kind=CONSENT_KIND).parent
