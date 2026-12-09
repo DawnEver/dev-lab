@@ -283,7 +283,8 @@ def _selected(
         )
         emit(
             f'[githooks] {stage}: refused -- {root.as_posix()} {cause}, and {", ".join(needing)} run only there '
-            f'(a kit_only row runs on any interpreter that imports dev_lab). Bootstrap it: {door} -- a tree that '
+            f'(a kit_only row runs on any interpreter that imports dev_lab).\n'
+            f'[githooks] {stage}: Door: bootstrap it: {door} -- a tree that '
             "builds native code queues there for the box's build claim, and a refusal names the holder: "
             're-issue when that holder ends.',
             err=True,
@@ -316,7 +317,8 @@ def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:
         main = '<main checkout>'
     return (
         f"[githooks] {stage}: ENV-BEHIND-LOCK -- the borrowed kit {sys.executable} is behind {root.as_posix()}'s "
-        f'lock ({lagging}), so nothing was launched. Bring the kit current: {sys.executable} -m '
+        f'lock ({lagging}), so nothing was launched.\n'
+        f'[githooks] {stage}: Door: bring the kit current: {sys.executable} -m '
         f'dev_lab.dev.venvfollow --root {main}; then bootstrap this checkout with that current kit: {door}'
     )
 
