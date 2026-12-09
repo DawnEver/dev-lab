@@ -156,9 +156,9 @@ def test_a_pr_is_offered_only_its_reached_scarce_parts_whatever_the_ref_filter(
     repo = _repo(tmp_path)
     head = git_out(repo, 'rev-parse', 'HEAD')
     refs = [('pr/x', head, PR, (), 7, 'bob'), ('lane/y', head, BRANCH, (), 0, '')]
-    monkeypatch.setattr(forgeschedule, '_part_refs', lambda *_a, **_k: refs)
+    monkeypatch.setattr(forgeschedule, 'served_refs', lambda *_a, **_k: refs)
     monkeypatch.setattr(forgeschedule, 'head_login', lambda *_a: 'bob')
-    monkeypatch.setattr(forgeschedule, '_requests', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgeschedule, 'request_candidates', lambda *_a, **_k: [])
 
     def offered(waived: frozenset[str]) -> set[tuple[str, str]]:
         found = forgeschedule.candidates(
@@ -180,9 +180,9 @@ def test_an_optional_need_part_is_never_a_forge_candidate(tmp_path: Path, monkey
     repo = _repo(tmp_path)
     head = _commit(repo, {'pyproject.toml': _PYPROJECT + 'optional_needs = ["jmag"]\n'}, 'optional jmag')
     refs = [('pr/x', head, PR, (), 7, 'bob'), ('integrate/main', head, BRANCH, (), 0, '')]
-    monkeypatch.setattr(forgeschedule, '_part_refs', lambda *_a, **_k: refs)
+    monkeypatch.setattr(forgeschedule, 'served_refs', lambda *_a, **_k: refs)
     monkeypatch.setattr(forgeschedule, 'head_login', lambda *_a: 'bob')
-    monkeypatch.setattr(forgeschedule, '_requests', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgeschedule, 'request_candidates', lambda *_a, **_k: [])
     client = cast('Client', SimpleNamespace(backend=GITEA))
     found = forgeschedule.candidates(
         repo, client, repo='o/r', parts=lambda _sha: ('base', 'jmag', 'jmag+windows'),

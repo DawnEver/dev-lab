@@ -56,6 +56,7 @@ review = { host = "judgehost" }
 merge = { hpc = "alpha", role = "verification" }
 promote = { host = "promotehost" }
 prune = { hpc = "alpha", role = "verification" }
+relock = { host = "relockhost" }
 """
 
 

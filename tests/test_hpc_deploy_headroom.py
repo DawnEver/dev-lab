@@ -59,7 +59,7 @@ def test_too_little_file_headroom_is_refused_by_name_with_retention_run_first(
     assert not (tmp_path / 'repos').exists(), 'a refusal writes nothing'
 
 
-def test_planted_control_an_account_with_room_deploys_without_retention(
+def test_an_account_with_room_deploys_and_still_runs_retention_every_time(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     step, calls = _step(tmp_path)
@@ -68,7 +68,7 @@ def test_planted_control_an_account_with_room_deploys_without_retention(
     assert rc == 0
     assert 'usage files 400000/2000000 (20.0%), headroom 1600000 files; bytes ' in out
     assert 'fits: up to 100000 files to write, 1600000 left' in out
-    assert not calls.exists(), 'no retention under the warning line'
+    assert 'dev_lab.dev.retention --cluster --apply' in calls.read_text(encoding='utf-8'), 'every deploy runs it'
 
 
 def test_retention_that_frees_enough_lets_the_deploy_go_on(tmp_path: Path) -> None:

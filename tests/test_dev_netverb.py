@@ -112,10 +112,9 @@ def test_a_transient_that_clears_is_retried_and_reported_as_RECOVERED(tmp_path: 
 def test_a_transient_that_never_clears_STOPS_at_the_bound(tmp_path: Path) -> None:
     """The other half: bounded means bounded, and the report says it gave up rather than "blocked"."""
     clock = _Clock()
-    argv, counter = _child(tmp_path, fails=99, message='fatal: unable to access the forge: Connection reset\n')
+    argv = _varying_child(tmp_path, 'fatal: unable to access the forge: Connection reset')
     report = run_network_verb(argv, attempts=DEFAULT_ATTEMPTS, backoff_s=0.0, sleep=clock)
-    assert _ran(counter) == DEFAULT_ATTEMPTS, 'it must stop at the bound, not loop'
-    assert report.attempt_count == DEFAULT_ATTEMPTS
+    assert report.attempt_count == DEFAULT_ATTEMPTS, 'it must stop at the bound, not loop'
     assert report.disposition is Disposition.EXHAUSTED
     assert report.diagnosis is Diagnosis.TRANSIENT
     assert not report.ok
@@ -123,6 +122,48 @@ def test_a_transient_that_never_clears_STOPS_at_the_bound(tmp_path: Path) -> Non
     assert 'gave up after 3 of 3' in report.remedy
     assert 'report it' in report.remedy
     assert len(clock.waits) == DEFAULT_ATTEMPTS - 1, 'no backoff after the last attempt'
+
+
+def _varying_child(tmp_path: Path, message: str) -> list[str]:
+    """A real command failing with *message* and a word that changes per attempt, so no two outputs match."""
+    script = tmp_path / 'varying.py'
+    script.write_text(
+        'import pathlib, sys\n'
+        'counter = pathlib.Path(sys.argv[1])\n'
+        'seen = int(counter.read_text()) if counter.exists() else 0\n'
+        'counter.write_text(str(seen + 1))\n'
+        f'sys.stderr.write({message!r} + " via mirror " + "abcdef"[seen] + "\\n")\n'
+        'sys.exit(1)\n',
+        encoding='utf-8',
+    )
+    return [sys.executable, str(script), str(tmp_path / 'varying-count.txt')]
+
+
+def test_an_identical_failure_every_attempt_is_PERSISTENT_and_shows_its_output(tmp_path: Path) -> None:
+    """forge-a1 2026-12-07: `uv lock` failed the same way three times and was reported "transient", output unseen.
+
+    Identical answers on every allowed attempt are the evidence that a retry does not change it: the diagnosis is
+    persistent, the run is refused rather than exhausted, and the remedy carries what the command said.
+    """
+    message = (
+        'error: Failed to fetch: `https://forge.example/team/lib.git`\n'
+        "fatal: could not read Username for 'https://forge.example': terminal prompts disabled\n"
+    )
+    argv, counter = _child(tmp_path, fails=99, message=message)
+    report = run_network_verb(argv, attempts=DEFAULT_ATTEMPTS, backoff_s=0.0, sleep=_Clock())
+    assert _ran(counter) == DEFAULT_ATTEMPTS, 'every attempt still runs: one could have cleared'
+    assert [a.diagnosis for a in report.attempts] == [Diagnosis.TRANSIENT] * DEFAULT_ATTEMPTS
+    assert report.diagnosis is Diagnosis.PERSISTENT
+    assert report.disposition is Disposition.REFUSED
+    assert 'diagnosis persistent' in report.remedy
+    assert 'looks transient' not in report.remedy
+    assert 'terminal prompts disabled' in report.remedy, 'the output is shown'
+    assert 'Failed to fetch' in report.remedy
+
+
+def test_a_single_allowed_attempt_is_never_called_persistent(tmp_path: Path) -> None:
+    argv, _ = _child(tmp_path, fails=99, message='fatal: Connection reset\n')
+    assert run_network_verb(argv, attempts=1, backoff_s=0.0, sleep=_Clock()).diagnosis is Diagnosis.TRANSIENT
 
 
 def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
@@ -139,13 +180,13 @@ def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
         'PLANTED-CAUSE-1942 Connection reset\nAuthorization: token sekrit-hdr-456\n'
     )
     argv, counter = _child(tmp_path, fails=99, message=said, code=128)
-    real = forge.run_network_verb
+    real = netverb.run_network_verb
 
     def fake_git(_argv: list[str], *, cwd: Path, timeout: float, deadline: float | None) -> netverb.Report:
         return real(argv, backoff_s=0.0, sleep=_Clock(), cwd=cwd, timeout=timeout, deadline=deadline)
 
-    monkeypatch.setattr(forge, 'run_network_verb', fake_git)
-    with pytest.raises(OSError, match='gave up after 3 of 3') as raised:
+    monkeypatch.setattr(netverb, 'run_network_verb', fake_git)
+    with pytest.raises(OSError, match='REFUSED on attempt 3 with diagnosis persistent') as raised:
         forge.fetch_origin(tmp_path)
     message = str(raised.value)
     assert _ran(counter) == DEFAULT_ATTEMPTS
@@ -439,7 +480,7 @@ def test_a_wrapped_forge_verb_is_refused_naming_the_forge_door_itself(typed: lis
 def test_the_entry_point_refuses_a_bad_spelling_without_a_traceback(capsys: pytest.CaptureFixture[str]) -> None:
     """The measured crash: `-- push` used to raise FileNotFoundError; a non-verb is now exit 2."""
     assert main(['--', 'curl', 'https://x']) == 2
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out
     assert 'Traceback' not in err
     assert err.count('\n') == 1
 
@@ -870,7 +911,7 @@ def test_a_push_from_an_unwired_checkout_is_refused_before_the_forge(
     monkeypatch.setattr(netverb, 'pushed_head', lambda *_: None)
     repo = _declaring_repo(tmp_path)
     assert main(['--cwd', str(repo), '--', 'git', 'push', 'origin', 'HEAD']) == 2
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out  # stdout's FIRST line: a pipe through grep cannot hide it (v1 #3239 gap B)
     assert err.startswith('HOOKS-ARE-WIRED: ')
     assert '-m dev_lab.dev.hook_install --repo' in err
     assert ran == []
@@ -1052,3 +1093,60 @@ def test_a_dependency_change_classifies_what_its_child_printed(capsys: pytest.Ca
     err = capsys.readouterr().err
     assert 'compile-failed' in err, err
     assert 'E0063' in err, err
+
+
+_PREFIXED_REFUSAL = (
+    'memory-adds: push REFUSED -- it edits, deletes or moves memory, or adds a misshapen entry (MEMORY-SHAPE).\n'
+    'memory-adds:   PUBLISHED-PROBE-OVER-BUDGET: checking 9 memory paths against 400 origin refs did not finish '
+    'in 20 s, so nothing could be judged. Remedy: drop stale origin refs with '
+    '`python -m dev_lab.dev.netverb -- fetch --prune origin`, then push again.\n'
+    'memory-adds: Remedy: commit each entry back to the text origin/<integration> holds.\n'
+    '[githooks] pre-push: 1 hook(s) failed: memory-adds\n'
+    "error: failed to push some refs to 'origin'\n"
+)
+
+
+def test_a_hook_refusal_prefixed_by_its_hook_id_reaches_the_remedy(tmp_path: Path) -> None:
+    """A hook writing `<hook-id>:   <RULE>: cause` is quoted, not reduced to the runner's summary line.
+
+    MEASURED (2026-12-07): memory-adds refused a push with PUBLISHED-PROBE-OVER-BUDGET and its door, and netverb
+    printed only `1 hook(s) failed: memory-adds`.
+    """
+    argv, _counter = _child(tmp_path, fails=99, message=_PREFIXED_REFUSAL, stream='stderr')
+    report = run_network_verb(argv, backoff_s=0.0, sleep=_Clock())
+    assert report.diagnosis is Diagnosis.HOOK_REFUSED
+    assert 'PUBLISHED-PROBE-OVER-BUDGET: checking 9 memory paths' in report.remedy
+    assert 'fetch --prune origin`, then push again' in report.remedy
+    assert 'memory-adds: Remedy: commit each entry back' in report.remedy
+    assert 'failed: memory-adds' in report.remedy
+
+
+#: THE INCIDENT (2026-12-07): NO-PUSH-ONTO-A-CLOSED-PR refused a push because the forge answered GitHub's rate limit;
+#: the hook's line arrived wrapped and without the runner's indent, and git's own access-rights lines followed it.
+_RATE_LIMITED_HOOK_REFUSAL = (
+    'NO-PUSH-ONTO-A-CLOSED-PR: the forge cannot be read (ForgeCallFailed: 403 API rate\n'
+    'limit exceeded for user ID 1), so whether pr/x/integration was closed unmerged is unknown.\n'
+    'Door: retry this push through the retry wrapper once the forge answers\n'
+    'fatal: Could not read from remote repository.\n\n'
+    'Please make sure you have the correct access rights\nand the repository exists.\n'
+)
+
+
+def test_a_rate_limit_inside_a_hook_refusal_is_rate_limited_never_remote_absent() -> None:
+    """A rate limit is named before git's access-rights tail, even wrapped across lines: retryable after reset."""
+    assert classify(_RATE_LIMITED_HOOK_REFUSAL) is Diagnosis.RATE_LIMITED
+    assert is_retryable(Diagnosis.RATE_LIMITED)
+
+
+def test_a_rule_and_door_hook_refusal_is_hook_refused_before_remote_absent() -> None:
+    """A `<RULE-ID>: cause` / `Door:` refusal followed by git's access-rights lines is the hook's, with its door."""
+    said = _RATE_LIMITED_HOOK_REFUSAL.replace('403 API rate\nlimit exceeded for user ID 1', 'a closed PR')
+    assert classify(said) is Diagnosis.HOOK_REFUSED
+
+
+def test_a_rate_limit_that_does_not_clear_names_the_reset_door(tmp_path: Path) -> None:
+    """Exhausted on a rate limit, the remedy says to retry after the reset, not "looks transient"."""
+    argv, _counter = _child(tmp_path, fails=99, message=_RATE_LIMITED_HOOK_REFUSAL, stream='stderr')
+    report = run_network_verb(argv, backoff_s=0.0, sleep=_Clock())
+    assert report.diagnosis is Diagnosis.RATE_LIMITED
+    assert 'retry after the rate limit resets' in report.remedy

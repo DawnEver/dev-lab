@@ -8,20 +8,24 @@ from __future__ import annotations
 
 import dataclasses
 import shlex
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.hpc.declared import RetiredTable
+from lab_commons.hpc.records import read_record
 from lab_commons.hpc.run import NoRoom
+from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev.artifacts import MissingOutput, OutputBudgetRefused
 from dev_lab.dev.artifactstores import OutputIntegrityRefused
 from dev_lab.dev.forgealarm import LEASE, RUN, Alarm
 from dev_lab.dev.forgeclaim import Claim, forge_now
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgerequesthost import verdict
 from dev_lab.dev.forgerunstate import Killed, Run, save
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_post
 from dev_lab.dev.forgework import Client
-from dev_lab.dev.platformparts import PartRefusal, part_context, run_tag
+from dev_lab.dev.platformparts import PartRefusal, part_of, run_tag
 from dev_lab.dev.producer import RETRYABLE, Owner, ProducerExit, owned, release_reason
 from dev_lab.supervise.notice import Context
 
@@ -29,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from datetime import timedelta
 
-__all__ = ['killed', 'lost', 'orphaned', 'release', 'release_reason_for', 'report', 'step']
+__all__ = ['killed', 'lost', 'orphaned', 'release', 'release_reason_for', 'report', 'settle_request', 'step']
 
 #: A status description is short on every forge.
 
@@ -39,7 +43,7 @@ def report(client: Client, run: Run, progress: str, lease: timedelta, say: Calla
     if not progress or progress == run.progress:
         return run
     renewed = dataclasses.replace(run.claim, until=forge_now(client) + lease, progress=progress)
-    context = part_context(run.platform)
+    context = run.context
     try:
         status_post(client, run.sha, context=context, state='pending', description=renewed.description())
     except ForgeCallFailed as failed:  # a missed progress post is not a dead run; the next tick posts it
@@ -56,6 +60,24 @@ _OUTPUT_REFUSALS: Final[tuple[tuple[type[Exception], str, Owner, str], ...]] = (
     (OutputBudgetRefused, 'output budget refused for the run of {sha}', Owner.CODE, 'output budget refused'),
     (OutputIntegrityRefused, 'the run of {sha} failed output integrity', Owner.ENVIRONMENT, 'output integrity refused'),
 )
+
+
+def settle_request(client: Client, run: Run, say: Callable[[str], None]) -> str:
+    """A seat's gathered request run settled on its own context: ``success`` on a pass, ``failure`` on a fail.
+
+    Its record is judged by the part rule (:func:`~dev_lab.dev.platformparts.part_of`): an empty or INCONCLUSIVE one
+    raises :class:`PartRefusal`, which the caller releases as an error. Returns the state.
+    """
+    found = part_of(read_record(Path(run.record)))
+    host = run.claim.hpc or run.claim.machine
+    state = 'success' if found.result is Conclusion.PASS else 'failure'
+    description = (
+        f'request {"done" if state == "success" else "failed"}: {found.ran} test(s) as a cluster run on {host}'
+    )
+    said = verdict(description, host=host, record=(run.record, ()))
+    status_post(client, run.sha, context=run.request, state=state, description=said)
+    say(f'{run_tag(run.platform, run.sha)}: {run.request} settled {state}')
+    return state
 
 
 def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None]) -> str:
@@ -89,7 +111,7 @@ def step(run: Run, **changes: object) -> Run:
 def release(client: Client, run: Run, reason: str, say: Callable[[str], None]) -> None:
     """Post *run*'s part ``error`` with *reason*: released for any host to take; a failed post is said."""
     try:
-        status_post(client, run.sha, context=part_context(run.platform), state='error', description=reason)
+        status_post(client, run.sha, context=run.context, state='error', description=reason)
     except ForgeCallFailed as failed:
         say(f'{run_tag(run.platform, run.sha)} could not release: {failed}')
 
@@ -100,7 +122,7 @@ def lost(run: Run, holder: Claim) -> Alarm:
         LEASE,
         run.repo_url,
         f'lost the claim on {run.sha[:12]} to {holder.login}@{holder.machine}',
-        f'{holder.description()} holds {part_context(run.platform)} now; this run stood down. Its Slurm jobs '
+        f'{holder.description()} holds {run.context} now; this run stood down. Its Slurm jobs '
         f'({" ".join(run.job_ids) or "none submitted"}) keep running unless cancelled: scancel them if the '
         'new owner re-runs the commit.',
         context=Context(sha=run.sha),

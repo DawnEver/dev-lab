@@ -46,12 +46,16 @@ def test_a_cargo_build_runs_through_the_box_at_its_declared_cost(tmp_path: Path)
 def test_a_cargo_build_claims_no_more_cores_than_the_box_can_admit(monkeypatch: pytest.MonkeyPatch) -> None:
     """A hosted runner's 4 cores less the box margin are 3 usable: a 4-core claim was never admitted (v1 #1276).
 
-    The claim is the declared need capped at the box's USABLE cores (its capacity less ``[reserve]``), floored at one.
+    Leave room for activity outside the claim ledger if the desired job width would occupy the entire usable partition.
     """
     monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 4)
     monkeypatch.setattr(heavybox, 'section', lambda name: {'cpu_margin': 1} if name == 'reserve' else {})
     assert heavybox.usable_cpus() == 3.0
-    assert heavybox.jobs() == 3, 'the GitHub runner: 4 cores, 3 usable'
+    assert heavybox.jobs() == 2, 'the hosted runner had 2.99803 cores free after external activity'
+    with monkeypatch.context() as fractional:
+        fractional.setattr(heavybox, 'usable_cpus', lambda: 3.5)
+        assert heavybox.jobs() == 3, 'an already fractional remainder leaves headroom without removing another worker'
+    monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 8)
     monkeypatch.setattr(heavybox, 'section', lambda _name: {'cpu_margin': 0})
     assert heavybox.jobs() == heavybox.CARGO_CPUS, 'PLANTED CONTROL: no margin, the declared need'
     monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 1)
@@ -241,6 +245,27 @@ def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) 
 
 
 @pytest.mark.usefixtures('learned_here')
+@pytest.mark.parametrize(
+    'said',
+    [
+        'dep build:/w/ga: not admitted -- OUT OF REACH -- needs 8.0 GB; this box has at most 7.5 GB free',
+        'dep build:/w/ga: refused -- the claim is larger than this box',
+    ],
+)
+def test_a_native_build_this_box_can_never_hold_names_the_forge_part_and_cc_door(tmp_path: Path, said: str) -> None:
+    # v1 #705 c162294: "OUT OF REACH" ended at "re-issue when it drains", a door that never opens on a small box.
+    outcome = tmp_path / 'build.json'
+    record(['--outcome', str(outcome)], Refused(said))
+    why = heavybox.learn_build('https://g/v1.git', outcome, 'a')
+    assert why is not None
+    assert said in why
+    assert 're-issue when it drains' not in why
+    assert 'tests/rust' in why
+    assert 'D632' in why
+    assert 'dev_lab.dev.nativelane off' in why
+
+
+@pytest.mark.usefixtures('learned_here')
 def test_a_native_build_the_box_did_not_admit_or_killed_is_named(tmp_path: Path) -> None:
     outcome = tmp_path / 'build.json'
     record(['--outcome', str(outcome)], Refused('dep build: not admitted -- lacking mem_gb (4 asked, 3 free)'))
@@ -405,3 +430,35 @@ def test_a_claim_larger_than_the_box_is_told_a_retry_cannot_help(tmp_path: Path)
     assert heavybox.never_fits(why)
     record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
     assert not heavybox.never_fits(heavybox.refused(outcome)[0]), 'PLANTED CONTROL: a room refusal'
+
+
+@pytest.mark.usefixtures('learned_here')
+def test_a_native_build_the_box_cannot_reach_builds_lean_at_a_scaled_claim() -> None:
+    """v1 #705 c163711/c163931: the build declared 8.0 GB on a box with at most 7.5 GB reach, refused forever.
+
+    Past the reach the build is LEAN -- ``-j 1``, no LTO, fewer codegen units -- at a claim scaled to match,
+    learned under its own key so a lean measure never prices the default build. PLANTED CONTROL: a claim within
+    the reach is kept as is, with no lean env and no note.
+    """
+    default = {'cpu': 2.0, 'mem_gb': 8.0}
+    kept = heavybox.fit_build(default, repo=V1, source='s', reach_gb=12.0)
+    assert kept == (default, 's', {}, ''), 'PLANTED: a reachable claim stays the default build'
+    cost, source, env, note = heavybox.fit_build(default, repo=V1, source='s', reach_gb=7.5)
+    assert cost['cpu'] == 1
+    assert cost['mem_gb'] == pytest.approx(8.0 * heavybox.LEAN_SHARE)
+    assert cost['mem_gb'] <= 7.5
+    assert source == f's{heavybox.LEAN_KEY}'
+    assert env == heavybox.LEAN_ENV
+    assert env['CARGO_PROFILE_RELEASE_LTO'] == 'off'
+    assert int(env['CARGO_PROFILE_RELEASE_CODEGEN_UNITS']) < 16
+    assert '7.5' in note
+    assert 'lean' in note
+    assert heavybox.build_env(cost) == {'CARGO_BUILD_JOBS': '1'}
+    learned.record_run(V1, heavybox.BUILD_PRODUCER, (source,), learned.Run(2.0, 1.0, 1.0), ended=learned.EXITED)
+    warm, *_ = heavybox.fit_build(default, repo=V1, source='s', reach_gb=7.5)
+    assert warm['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM)  # the lean build's own measure
+
+
+def test_a_native_build_out_of_reach_names_the_prebuilt_wheel_door() -> None:
+    """The refusal of a build no box here can admit names the prebuilt wheel switch (dev-lab #1774)."""
+    assert '[tool.dev_lab.native] prebuilt = true' in heavybox.NO_NATIVE_HERE_DOOR

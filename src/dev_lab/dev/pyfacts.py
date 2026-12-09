@@ -23,9 +23,12 @@ body -- what a ``load = "deferred"`` row of OWNER-DAG is judged by.
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
+
+from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev import gitdirs, importedges
 
@@ -200,11 +203,7 @@ def facts(root: Path, rels: Iterable[str]) -> dict[str, Facts]:
         one = _decode(cached[1]) if isinstance(cached, list) and cached[0] == key else _read(root, rel)
         out[rel], after[rel] = one, [key, _encode(one)]
     if journal is not None and after != before:
-        try:
-            journal.parent.mkdir(parents=True, exist_ok=True)
-            tmp = journal.with_suffix('.tmp')
-            tmp.write_text(json.dumps({'version': VERSION, 'files': after}), encoding='utf-8')
-            tmp.replace(journal)
-        except OSError:
-            pass  # a journal is a cache: an unwritable one costs the next judgment a full read, never a verdict
+        # a journal is a cache -- an unwritable one costs the next judgment a full read, never a verdict
+        with contextlib.suppress(OSError):
+            durable_text(journal, json.dumps({'version': VERSION, 'files': after}))
     return out

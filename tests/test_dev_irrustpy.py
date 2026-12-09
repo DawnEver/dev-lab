@@ -183,3 +183,12 @@ def test_pyo3_converts_field_by_field_and_reads_arrays_zero_copy(
         assert ext.owned_time_ptr(sample) != pointer, 'PLANTED CONTROL: the owned record holds a copy'
     finally:
         _purge()
+
+
+def test_pyo3_boxes_and_unboxes_a_self_reference(tmp_path: Path) -> None:
+    repo = _ir_fixture_repo.add_node(_ir_fixture_repo.build(tmp_path / 'repo'))
+    ir = load(repo)
+    assert ir is not None
+    text = irrust.render(ir)
+    assert 'parent: self.parent.map(|x| Box::new(x.into_owned())),' in text
+    assert 'match self.parent { Some(x) => pyo3::IntoPyObject::into_pyobject(*x, py)?' in text

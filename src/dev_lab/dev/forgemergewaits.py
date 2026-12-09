@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.hpc.needsets import BASE
@@ -100,24 +100,46 @@ def _recorded(record: str) -> frozenset[str]:
     return frozenset(found.group('part') for found in _RECORD.finditer(record))
 
 
+def inherited_parts(head: Mapping[str, frozenset[str]], base: Mapping[str, frozenset[str]]) -> frozenset[str]:
+    """The part contexts whose every not-ok id at *head* is not ok at *base* too: no new failure (user ruling D141).
+
+    *head* and *base* are :func:`dev_lab.dev.forgestatus.known_reds` of the PR head and of its merge base with the
+    integration branch. A part with no id read (an unreadable record) is never inherited.
+    """
+    return frozenset(part for part, nodes in head.items() if nodes and nodes <= base.get(part, frozenset()))
+
+
 def off_record(
-    statuses: Sequence[CommitStatus], record: str, *, systems: Collection[str], hosted: Collection[str]
+    statuses: Sequence[CommitStatus],
+    record: str,
+    *,
+    systems: Collection[str],
+    hosted: Collection[str],
+    inherited: Collection[str] = (),
 ) -> list[str]:
-    """The wait for the test parts standing red in *statuses* that *record* (the PR body) does not put on record."""
-    if off := sorted(set(_ran_red(statuses, systems=systems, hosted=hosted)) - _recorded(record)):
+    """The wait for the test parts standing red in *statuses* that *record* (the PR body) does not put on record.
+
+    An *inherited* part (:func:`inherited_parts`) fails only where its base fails: no wait.
+    """
+    if off := sorted(set(_ran_red(statuses, systems=systems, hosted=hosted)) - _recorded(record) - set(inherited)):
         return [f'its red parts on record: add `{RECORD_LINE}` to the PR for {", ".join(off)}']
     return []
 
 
 def recorded_as_ran(
-    statuses: Sequence[CommitStatus], record: str, *, systems: Collection[str], hosted: Collection[str]
+    statuses: Sequence[CommitStatus],
+    record: str,
+    *,
+    systems: Collection[str],
+    hosted: Collection[str],
+    inherited: Collection[str] = (),
 ) -> tuple[CommitStatus, ...]:
     """*statuses* with every red test part ON RECORD in *record* read as ran (``success``) -- integration only.
 
     User ruling RED-INTEGRATION-MERGES: integration MAY be red, so a part that RAN and failed is no wait once its
     residual is named. A pending or absent part is untouched and still waits; promote to the trunk never reads this.
     """
-    on = _ran_red(statuses, systems=systems, hosted=hosted).keys() & _recorded(record)
+    on = _ran_red(statuses, systems=systems, hosted=hosted).keys() & (_recorded(record) | set(inherited))
     return tuple(dataclasses.replace(s, state='success') if s.context in on and s.state in RED else s for s in statuses)
 
 

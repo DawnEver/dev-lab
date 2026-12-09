@@ -18,7 +18,7 @@ from typing import TypedDict
 
 from lab_commons.home import part
 
-from dev_lab.dev import taskauthority
+from dev_lab.dev import taskproof
 from dev_lab.dev.taskledger import LEDGER_DIR
 
 _GIT = shutil.which('git') or 'git'
@@ -61,7 +61,7 @@ def typed(prompt: str, session: str = 's', *, at: float | None = None, **fields:
 
     *fields* override the transcript line's (a planted forgery: ``isSidechain=True``, ``origin={'kind': 'agent'}``).
     """
-    transcript = taskauthority.harness_projects() / 'C--repo' / f'{session}.jsonl'
+    transcript = taskproof.harness_projects() / 'C--repo' / f'{session}.jsonl'
     transcript.parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.fromtimestamp(time.time() if at is None else at, UTC).isoformat().replace('+00:00', 'Z')
     line = {'type': 'user', 'isSidechain': False, 'sessionId': session, 'timestamp': stamp,
@@ -69,6 +69,29 @@ def typed(prompt: str, session: str = 's', *, at: float | None = None, **fields:
     with transcript.open('a', encoding='utf-8') as out:
         out.write(json.dumps(line) + '\n')
     return Proof(session=session, transcript=str(transcript))
+
+
+def typed_mid_turn(prompt: object, session: str = 's', *, at: float | None = None, **fields: object) -> None:
+    """Append *prompt* to *session*'s transcript as the harness stores a message the user typed MID-TURN.
+
+    The shape is read off real transcripts (2026-12-04): a top-level ``attachment`` line, ``queued_command`` with
+    ``commandMode: prompt``, ``origin: {kind: human}`` and ``humanTurn: true``; the raw words sit in ``prompt`` and
+    the harness's own wrapping ("The user sent a new message while you were working: ...") only in ``rendered``.
+    *fields* override the attachment's (a planted forgery: ``origin={'kind': 'peer'}``).
+    """
+    transcript = taskproof.harness_projects() / 'C--repo' / f'{session}.jsonl'
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.fromtimestamp(time.time() if at is None else at, UTC).isoformat().replace('+00:00', 'Z')
+    attachment = {'type': 'queued_command', 'prompt': prompt, 'commandMode': 'prompt', 'origin': {'kind': 'human'},
+                  'timestamp': stamp, 'humanTurn': True, **fields}  # fmt: skip
+    rendered = (
+        '<system-reminder>\nThe user sent a new message while you were working:\n'
+        f'{prompt}\n\nThis is how Claude Code surfaces messages the user sends mid-turn.\n</system-reminder>'
+    )
+    line = {'type': 'attachment', 'isSidechain': False, 'sessionId': session, 'timestamp': stamp,
+            'attachment': attachment, 'rendered': [{'content': rendered}], 'renderedRole': 'system'}  # fmt: skip
+    with transcript.open('a', encoding='utf-8') as out:
+        out.write(json.dumps(line) + '\n')
 
 
 def typed_payload(prompt: str, session: str = 's') -> str:

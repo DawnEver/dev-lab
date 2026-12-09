@@ -73,6 +73,7 @@ from dev_lab.dev.forgerunstate import Cluster, Draining, Killed, Run, Stalled, S
 from dev_lab.dev.forgescope import ReachedFiles
 from dev_lab.dev.forgestuck import parse_duration, remote_path
 from dev_lab.dev.hpcaccount.prep import proven
+from dev_lab.dev.increment import affected
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.slurmkilled import KILLED_FIELDS, killed_jobs
@@ -91,8 +92,12 @@ def scoped_files(root: Path, run: Run) -> ReachedFiles | None:
     """What an INCREMENTAL *run* submits: the test files its diff reaches; ``None`` -- everything -- otherwise.
 
     A FULL run, a reach in doubt and a reach of nothing all run everything
-    (:func:`dev_lab.dev.forgecarry.reached_tests`).
+    (:func:`dev_lab.dev.forgecarry.reached_tests`). An integration run naming a base runs what ``git diff base sha``
+    reaches (:func:`dev_lab.dev.increment.affected`, D141).
     """
+    if run.base:
+        tests = affected(root, run.base, run.sha)
+        return ReachedFiles(tests) if tests else None
     if run.scope != INCREMENTAL:
         return None
     reached = reached_tests(root, load_policy(root).integration, run.sha)
@@ -184,7 +189,7 @@ class SlurmCluster:
         only the outcomes no moved distribution reaches.
         """
         runners = self._runners()
-        held = {}
+        held: dict[str, Mapping[str, tuple[dict[str, Any], str]]] = {}
         shas = run_shas(self.machine, runners, part)
         for ancestor in read_by(self.root, sha, shas):
             state, shell = load_state(ancestor, part, self.machine, runners)

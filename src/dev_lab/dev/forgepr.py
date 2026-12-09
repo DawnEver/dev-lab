@@ -5,7 +5,6 @@ Split from :mod:`dev_lab.dev.forgecli` at the module-size band (2026-11-25); the
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dev_lab.dev._forge_records import WIP_PREFIXES, draft_title, pull_of
@@ -14,18 +13,19 @@ from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.lanepolicy import load_policy
 
 if TYPE_CHECKING:
-    import argparse
     from collections.abc import Collection, Sequence
+    from pathlib import Path
 
+    from dev_lab.dev._forge_records import Issue
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = [
     'create_refused',
     'declared_bases',
-    'edit_text',
     'pr_close',
     'pr_edit',
     'pr_retarget',
+    'reopen',
     'retarget_children',
     'retarget_refusal',
 ]
@@ -56,6 +56,22 @@ def pr_close(client: Client, number: int, reason: str) -> PullRequest:
     return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', {'state': 'closed'}))
 
 
+def reopen(client: Client, number: int, reason: str, *, pull: bool) -> Issue | PullRequest:
+    """Reopen issue or pull request *number*, commenting *reason* first so the record says why it came back.
+
+    The close it undoes was a mistake someone must be able to read (a wrong fold, a wrong supersede); an empty
+    *reason* is refused before any call, like a close.
+    """
+    if not reason.strip():
+        said = f'{"pr" if pull else "issue"} reopen {number}: a reason is required (--reason "<why>")'
+        raise ValueError(said)
+    client.issue_comment(number, f'reopened: {reason.strip()}')
+    if pull:
+        return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', {'state': 'open'}))
+    client.call('PATCH', f'{client.repo}/issues/{number}', {'state': 'open'})
+    return client.issue_view(number)
+
+
 def pr_edit(
     client: Client, number: int, *, body: str | None = None, append: Sequence[str] = (), title: str | None = None
 ) -> PullRequest:
@@ -67,10 +83,13 @@ def pr_edit(
     """
     retitle = (title or '').strip()
     if body is not None and append:
-        said = f'pr edit {number}: give one body change, a body (--body-file F) or lines to add (--append-line L)'
+        said = f'pr edit {number}: give one body change, a body (--body B, --body-file F) or lines (--append-line L)'
         raise ValueError(said)
     if body is None and not append and not retitle:
-        said = f'pr edit {number}: nothing to write -- give a title (--title T), a body (--body-file F) or lines'
+        said = (
+            f'pr edit {number}: nothing to write -- give a title (--title T), a body (--body B, --body-file F) '
+            'or lines (--append-line L)'
+        )
         raise ValueError(said)
     if retitle and client.pr_view(number).title.upper().startswith(WIP_PREFIXES):
         retitle = draft_title(retitle)  # a retitle never readies a draft: ready is its own decision
@@ -81,11 +100,6 @@ def pr_edit(
     if body is not None:
         fields['body'] = body
     return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', fields))
-
-
-def edit_text(args: argparse.Namespace) -> str:
-    """The text ``pr edit`` publishes: the body file's, or the lines it adds."""
-    return Path(args.body_file).read_text(encoding='utf-8') if args.body_file else '\n'.join(args.append_line)
 
 
 def pr_retarget(client: Client, number: int, base: str, *, allowed: Collection[str], reason: str) -> PullRequest:

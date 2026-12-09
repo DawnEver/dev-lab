@@ -1,0 +1,96 @@
+"""KIT-BEHIND-INTEGRATION (user ruling D134): a hook kit older than the one ``origin/<integration>`` pins is refused.
+
+ENV-BEHIND-LOCK (:func:`dev_lab.dev.lockpins.lock_freshness`) compares a venv with its checkout's OWN ``uv.lock``; a
+lane cut from an old integration head carries an old lock, so its old venv matches it and kept firing walls the
+family had already removed (v1, 2026-12: 40 of 172 worktrees). This compares the dev-lab the hook RUNS with the one
+``origin/<integration>`` of this repo pins -- read off the remote-tracking ref, no network.
+
+"Behind" without dev-lab's history at hand: the kit is the one the lane's MERGE-BASE with integration pinned (the lane
+never moved it) and integration pins another since. A lane that relocked its kit itself is its author's, not judged.
+An editable kit (dev-lab's own checkout) has no git commit (PEP 610 ``dir_info``) and is exempt; an absent ref or a
+lock pinning no dev-lab is skipped quietly. Cost: three git reads.
+
+Only a PUSH is refused (:data:`JUDGED`): the doors are commits -- the lane's work in progress, then the merge of
+integration -- so refusing ``pre-commit``/``commit-msg`` refused the doors themselves while a stash is denied (v1
+c164662). A dirty lane is told to commit the named paths first (door 0), so the merge never meets a dirty tree.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from typing import TYPE_CHECKING, Final
+
+from dev_lab.dev import lockpins
+from dev_lab.dev.githooks._gitread import git
+from dev_lab.dev.lanepolicy import load_policy
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+__all__ = ['JUDGED', 'KIT', 'kit_behind_integration']
+
+#: The canonical name of the kit whose pin is judged.
+KIT: Final = 'dev-lab'
+#: The stages this wall refuses: a push publishes stale walls; a commit is the way out, never refused.
+JUDGED: Final = frozenset({'pre-push'})
+#: How many dirty paths door (0) names before it counts the rest.
+_NAMED: Final = 8
+#: The width of ``git status --porcelain``'s status column (``XY `` before the path).
+_STATUS: Final = 3
+
+
+def _dirty(root: Path) -> list[str]:
+    try:
+        lines = git(root, 'status', '--porcelain', '--untracked-files=all').splitlines()
+    except subprocess.CalledProcessError:
+        return []
+    return [line[_STATUS:] for line in lines if line[_STATUS:]]
+
+
+def _commit_door(root: Path) -> str:
+    dirty = _dirty(root)
+    if not dirty:
+        return ''
+    named = ', '.join(dirty[:_NAMED]) + (f' and {len(dirty) - _NAMED} more' if len(dirty) > _NAMED else '')
+    return f'(0) commit the work in progress on the lane (commits are not refused by this wall): {named}; '
+
+
+def _pin(root: Path, rev: str) -> str | None:
+    try:
+        return lockpins.pinned_git(git(root, 'show', f'{rev}:uv.lock')).get(KIT)
+    except subprocess.CalledProcessError, ValueError:
+        return None
+
+
+def kit_behind_integration(
+    stage: str, root: Path, *, installed: Sequence[lockpins.Installed] | None = None
+) -> str | None:
+    """The refusal when the running kit lags ``origin/<integration>``'s pin; ``None`` when it does not or cannot tell.
+
+    *installed* defaults to this interpreter's git-installed distributions (:func:`lockpins.installed_git`).
+    """
+    present = lockpins.installed_git() if installed is None else installed
+    kit = next((one.commit for one in present if one.name == KIT), None)
+    if stage not in JUDGED or kit is None:
+        return None
+    try:
+        name = load_policy(root).integration
+    except OSError, ValueError, RuntimeError:
+        return None
+    ref = f'refs/remotes/origin/{name}'
+    upstream = _pin(root, ref)
+    if upstream is None or upstream == kit:
+        return None
+    try:
+        base = git(root, 'merge-base', 'HEAD', ref).strip()
+    except subprocess.CalledProcessError:
+        return None
+    if _pin(root, base) != kit:
+        return None
+    return (
+        f'[githooks] {stage}: KIT-BEHIND-INTEGRATION -- this hook runs dev-lab {kit[:12]}, but origin/{name} pins '
+        f'{upstream[:12]}: the lane was cut before integration moved its kit, so its walls are stale. Doors, in order: '
+        f'{_commit_door(root)}(1) merge origin/{name} into the lane (DOWNSTREAM-SYNCS-INTEGRATION); '
+        f'(2) python -m dev_lab.dev.dep --bootstrap {root.as_posix()}; (3) retry.'
+    )
