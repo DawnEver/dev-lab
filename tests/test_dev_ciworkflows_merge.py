@@ -99,10 +99,7 @@ def test_every_gitea_job_runs_on_a_declared_label_and_review_alone_on_review(tmp
         for job, body in workflow['jobs'].items():
             assert body['runs-on'] in labels, f'{name} {job}: {body["runs-on"]} is no declared label'
             seen[name, job] = body['runs-on']
-    assert seen == {  # the relock role runs on the light runner (D131)
-        ('review.yml', 'review'): 'review', (MERGER, 'merge'): LIGHT, ('gates.yml', 'gates'): LIGHT,
-        ('relock.yml', 'relock'): LIGHT,
-    }  # fmt: skip
+    assert seen == {('review.yml', 'review'): 'review', (MERGER, 'merge'): LIGHT, ('gates.yml', 'gates'): LIGHT}
 
 
 def test_no_light_job_installs_the_review_method_or_its_key(tmp_path: Path) -> None:
