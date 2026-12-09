@@ -351,6 +351,8 @@ def claim(
     defer: tuple[str, ...] = (),
     reason: str = '',
     dry_run: bool = False,
+    skip: Callable[[Item], bool] | None = None,
+    skipped: str = '',
 ) -> Served:
     """*session*'s unfinished claim, else the first open item it may take, now claimed (:class:`Served`).
 
@@ -361,6 +363,8 @@ def claim(
     item or row is claimed by entering it into its task's backlog with that source, so ``task backlog done`` retires
     it and no second session takes it. *defer* names *slug* items *session* cannot take, journaled with *reason*: a
     claim on one is released and it is skipped while its deferral lives (:func:`deferrals`). *dry_run* writes nothing.
+    An item *skip* passes over (a weak host's native-heavy item) is never claimed; when nothing is served and *skip*
+    passed one over, the refusal lists them and ends with *skipped*, the caller's cause and door.
     """
     if not session:
         msg = 'no session to claim for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
@@ -372,12 +376,16 @@ def claim(
         seat = seat or fields.get(slug, {}).get('seat', '').strip()
         known = [f.get('seat', '').strip() for f in fields.values()] + [seat]
         tasks = [slug, *(t for t, f in fields.items() if seat and f.get('seat', '').strip() == seat and t != slug)]
-        skipped: list[tuple[str, str]] = []
+        passed: list[tuple[str, str]] = []
+        heavy: list[str] = []
 
         def other(task: str, ref: str, text: str) -> bool:
             owner = assigned_seat(text, known, fields.get(task, {}).get('seat', '').strip())
             if seat and owner and owner != seat:
-                skipped.append((ref if task == slug else f'{task}:{ref}', owner))
+                passed.append((ref if task == slug else f'{task}:{ref}', owner))
+                return True
+            if skip is not None and skip(Item(ref, 'open', 0, '', text)):
+                heavy.append(ref if task == slug else f'{task}:{ref}')
                 return True
             return False
 
@@ -396,12 +404,13 @@ def claim(
             item = Item(free.id, mine, free.days, free.source, free.title)
             _write(root, slug, [item if i.id == free.id else i for i in queue], f'chore(tasks): {slug} claim {item.id}',
                    dry_run=dry_run)  # fmt: skip
-            served = Served(slug, item, tuple(skipped))
+            served = Served(slug, item, tuple(passed))
         if served is None and (taken := _fallback(root, tasks, fields, rows, mine=mine, other=other, dry_run=dry_run)):
-            served = Served(*taken, skipped=tuple(skipped))
+            served = Served(*taken, skipped=tuple(passed))
         if served is None:
             listed_ = ''.join(f'\n  {_deferred_line(d)}' for d in mine_now)
-            raise TaskRefused(_nothing(root, slug, seat, fields, rows, skipped=skipped) + listed_)
+            weak = f'every open item for {slug} is skipped here ({", ".join(heavy)}): {skipped}' if heavy else ''
+            raise TaskRefused(weak or _nothing(root, slug, seat, fields, rows, skipped=passed) + listed_)
     if not dry_run:
         _journal_deferrals(slug, session, reason, [named for named in queue if named.id in wanted])
     return served

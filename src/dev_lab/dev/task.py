@@ -46,6 +46,8 @@ from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
     _task_broadcast,
+    hoststrength,
+    native_session,
     openfix,
     taskasks,
     taskauthority,
@@ -458,7 +460,7 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
             )
             raise TaskRefused(msg)
         slug = owner.task
-        said = f'[task] {args.module} -> module {owner.module} -> task {owner.task} -> seat {owner.seat or "(none)"}\n'
+        said = f'[task] {args.module} -> module {owner.module} -> task {owner.task} -> seat {_seat_shown(owner.seat)}\n'
     else:
         slug = bound(cwd, args.task)
     stale = taskpublish.refresh(root) if args.verb == 'next' or not args.words else None
@@ -472,19 +474,41 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
     return said + (f'{stale}\n' if stale else '') + answer
 
 
+def _seat_shown(seat: str) -> str:
+    """*seat* with its host's strength (:mod:`dev_lab.dev.hoststrength`), or ``(none)``."""
+    return f'{seat} [{hoststrength.strength(seat)}]' if seat else '(none)'
+
+
+def _weak_skip(root: Path, fields: dict[str, str]) -> tuple[Callable[[taskbacklog.Item], bool] | None, str]:
+    """On a weak host, ``task next``'s skip of native-heavy items (goal or title, :mod:`hoststrength`) and its door."""
+    if not hoststrength.weak_here(machine := native_session.machine_name()):
+        return None, ''
+    goal = hoststrength.heavy_work(fields.get('description', ''))
+    skipped = (
+        f'weak host: {machine} ({hoststrength.strength(machine)}) takes no native-heavy item (a goal or title naming '
+        f'{hoststrength.HEAVY_WORK.pattern}).\nDoor: reassign to a strong host -- strong seats: '
+        f'{hoststrength.strong_seats(taskmodules.seats(root))}'
+    )
+    return (lambda item: goal or hoststrength.heavy_work(item.title)), skipped
+
+
 def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
     words, dry = args.words, args.dry_run
     if args.verb == 'next':
+        fields = taskmodules.fields_of(root, slug)
+        skip, skipped = _weak_skip(root, fields)
         served = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd), seat=args.seat or '',
-                                   defer=tuple(args.defer or ()), reason=args.reason or '', dry_run=dry)  # fmt: skip
+                                   defer=tuple(args.defer or ()), reason=args.reason or '', dry_run=dry, skip=skip,
+                                   skipped=skipped)  # fmt: skip
         item = served.item
-        passed = ''.join(f'[task] skipped {ref}: assigned to {seat}\n' for ref, seat in served.skipped)
+        seat = _seat_shown(args.seat or fields.get('seat', '').strip())
+        passed = ''.join(f'[task] skipped {ref}: assigned to {owner}\n' for ref, owner in served.skipped)
         if dry:
-            return _dry(f'{passed}[task] next for {slug} would claim (from {served.task} {item.source}): {item.line}',
-                        dry=dry)  # fmt: skip
+            return _dry(f'{passed}[task] next for {slug} (seat {seat}) would claim (from {served.task} {item.source}): '
+                        f'{item.line}', dry=dry)  # fmt: skip
         said = (
-            f'{passed}[task] next for {slug} (from {served.task} {item.source}): {item.line}\n'
+            f'{passed}[task] next for {slug} (seat {seat}) (from {served.task} {item.source}): {item.line}\n'
             f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served.task}'
         )
         fix = openfix.task_line(cwd, slug)

@@ -288,7 +288,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     verbs = parser.add_subparsers(dest='verb', required=True)
     run = verbs.add_parser('run', help='run every hook declared for a stage')
-    run.add_argument('stage', choices=STAGES)
+    run.add_argument('stage', help=f'one of {", ".join(STAGES)}; another is skipped with its cause')
     run.add_argument('args', nargs=argparse.REMAINDER, help="git's own hook arguments")
     script = verbs.add_parser('script', help='run, locate or list a shipped script')
     script.add_argument('hook', nargs='?', help=f'which script ({", ".join(SCRIPTS) or "none shipped"})')

@@ -63,7 +63,20 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
 * ``find <module> <name>`` -- after ``module load <module>``: every executable file named *name* under the module's
   install roots (``find -maxdepth 6``, bounded; ``ansysedt`` also ``*edt*``, case-insensitive), then
   every ``AnsysEM/*/Linux64`` executable. Measured 2026-12-03: the vendor seats must be measured, and after
-  ``module load ansys-uon/2026R1`` neither ``ansysedt`` nor ``lmutil`` was on PATH, so no read could find them.
+  ``module load ansys-uon/2026R1`` neither ``ansysedt`` nor ``lmutil`` was on PATH, so no read could find them;
+* ``code`` -- which dev_lab the kit's current venv imports (``dev_lab.__file__``), whether that code's
+  ``dev_lab.dev.forgehosts`` defines ``staleness``, the kit checkout's HEAD (``<root>/repos/dev-lab``) and its
+  ``.venv`` link target, whose name is the build's lock digest and UTC stamp (:mod:`dev_lab.dev.venvcurrent`);
+* ``proc <pid>`` -- one process: ``ps`` state, CPU, elapsed and wait channel, ``/proc/<pid>/wchan`` and its first
+  :data:`~.lookproc.FD_LINES` open files;
+* ``stack <pid>`` -- that process's Python stack (``py-spy dump``: on PATH, else through ``uvx``), else says py-spy
+  is unavailable and reads ``proc``. Measured 2026-12-03: a ``forge serve`` sat 40 min in phase "serving <repo>"
+  with no child process and no read could say which code it ran or where it waited.
+
+``proc`` and ``stack`` take a decimal pid and read it only when it is a tick holder (``<root>/serve/*.lock.holder``)
+or its descendant, walked by ``ps -o ppid=`` on the host; any other pid is
+refused (exit 2, :data:`~.lookproc.OUTSIDE_TICK`) naming
+the door: ``look ... ticks`` gives the holder's pid, ``look ... processes`` its descendants.
 
 There is no free-form command: each read is a fixed shell line whose only inputs are the declared root, a repo
 name of :data:`~.lookwords.REPO_NAME`'s shape and a home-relative path of such names
@@ -101,6 +114,15 @@ from dev_lab.dev.hpcaccount.lookmodule import (
     tutorials_command,
     where_command,
 )
+from dev_lab.dev.hpcaccount.lookproc import (
+    OUTSIDE_TICK,
+    PID_DOOR,
+    code_command,
+    in_tick,
+    pid_of,
+    proc_command,
+    stack_command,
+)
 from dev_lab.dev.hpcaccount.lookslurm import LOG_LINES, job_command, preps_command, runs_command
 from dev_lab.dev.hpcaccount.lookwords import home_path, module_and
 from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND, route
@@ -135,9 +157,12 @@ READS: Final = {
     'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
     'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
+    'code': "which dev_lab the kit's venv imports, staleness in it, the kit HEAD and its .venv build",
+    'proc': "one tick process's state, wait channel and open files (proc <pid>)",
+    'stack': "one tick process's Python stack via py-spy, else proc (stack <pid>)",
 }
 #: The reads that take an argument: ``stuck`` and ``inventory`` a home-relative path of such names.
-_TAKES = {'stuck': 'path', 'inventory': 'path', 'job': 'job id or name'}
+_TAKES = {'stuck': 'path', 'inventory': 'path', 'job': 'job id or name', 'proc': 'pid', 'stack': 'pid'}
 #: Why each read can print nothing: an empty answer says why it is empty (every-wall-teaches).
 EMPTY: Final = {
     'processes': 'no process of this user runs on the declared login host',
@@ -159,6 +184,9 @@ EMPTY: Final = {
     'tutorials': 'module load and the walk printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
+    'code': 'the kit printed nothing: <root>/repos/dev-lab is absent (hpcaccount deploy installs it)',
+    'proc': 'ps knows no such process: it ended (look ... ticks)',
+    'stack': 'py-spy and ps printed nothing: the process ended (look ... ticks)',
 }
 _TIMEOUT_S: Final = 120.0
 
@@ -170,6 +198,13 @@ _MODULE_READS: Final[dict[str, Callable[[str], str]]] = {
     'licenses': licenses_command,
     'tutorials': tutorials_command,
     'find': lambda arg: find_command(*module_and(arg, 'find', 'name')),
+}
+#: The reads that build their line from their one argument string and the root.
+_ROOTED_READS: Final[dict[str, Callable[[str, str], str]]] = {
+    'seats': lambda arg, _root: seats_command(arg),
+    'checkout': lambda arg, root: checkout_command(*arg.partition(' ')[::2], root),
+    'proc': lambda arg, root: in_tick(pid := pid_of(arg), root) + proc_command(pid),
+    'stack': lambda arg, root: in_tick(pid := pid_of(arg), root) + stack_command(pid),
 }
 
 
@@ -185,11 +220,8 @@ def command_of(what: str, repo: str, root: str) -> str:
         raise ValueError(msg)
     if what in _MODULE_READS:
         return _MODULE_READS[what](repo)
-    if what == 'seats':
-        return seats_command(repo)
-    if what == 'checkout':
-        module, _, tool = repo.partition(' ')
-        return checkout_command(module, tool, root)
+    if what in _ROOTED_READS:
+        return _ROOTED_READS[what](repo, root)
     if (what in _TAKES) != bool(repo):
         takes = '; '.join(f'{read} takes one {kind} ({read} <{kind}>)' for read, kind in _TAKES.items())
         msg = f'look: {what} {"needs" if what in _TAKES else "takes no"} argument -- {takes}; no other read takes one'
@@ -211,6 +243,7 @@ def command_of(what: str, repo: str, root: str) -> str:
         'log': f'tail -n {LOG_LINES} {shlex.quote(f"{root}/serve/{TICK_LOG}")}',
         'crontab': 'crontab -l 2>&1',
         'runs': runs_command(root),
+        'code': code_command(root),
         'preps': preps_command(root),
         'assoc': ASSOC_COMMAND,
         'failed': (
@@ -320,6 +353,9 @@ def look(
         say(line)
     if not shown:
         say(f'look: {user}: {what} printed nothing -- {EMPTY[what]}')
+    if out.startswith(OUTSIDE_TICK):
+        say(f'look: {user}: refused -- {PID_DOOR}')
+        return 2
     if what == 'crontab' and (why := crontab_refusal(out)):
         say(f'look: {user}: refused -- {why}')
         return 2
