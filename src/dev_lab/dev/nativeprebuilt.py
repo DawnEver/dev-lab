@@ -44,6 +44,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, nativelock
+from dev_lab.dev._dep_network import CHILD_WALL_S, run_change
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.venvpointer import HOME
 
@@ -243,7 +244,7 @@ def installing(
 
     def step() -> int:
         argv = [uv, 'pip', 'install', '--python', python, '--no-deps', '--reinstall', *map(str, wheels.values())]
-        if code := run(argv, cwd=root, env=env, check=False).returncode:
+        if code := run_change(argv, run=run, timeout=CHILD_WALL_S, cwd=root, environment=env):
             emit(f'REFUSED: dep: installing the prebuilt native wheel(s) failed (exit {code}); see the log above.')
             return code
         every = buildidentity.sources(root)
