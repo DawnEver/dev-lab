@@ -46,6 +46,7 @@ WORKFLOW_RULES: Final[tuple[str, ...]] = (
     'HOOKS-LIVE-OR-LOUD',
     'NETWORK-RETRY-THEN-REPORT',
     'PRODUCTION-ENTRY-POINT',
+    'CHANNEL-IS-THE-USER',
 )
 
 

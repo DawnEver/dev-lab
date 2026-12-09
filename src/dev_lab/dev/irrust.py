@@ -133,7 +133,7 @@ def _validate(ir: IR, record: Record) -> list[str]:
                 f'ir_runtime::check_csr(&self.{f.rust_name}, self.{record.field(f.csr_values).rust_name}.shape()[0], '
                 f'&format!("{{path}}.{f.name}"))?;'
             )
-    return lines + constraint_lines(record)
+    return lines + constraint_lines(ir, record)
 
 
 def _canonicalize(ir: IR, record: Record, here: str) -> list[str]:
