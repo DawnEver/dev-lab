@@ -2120,6 +2120,46 @@ ALLOWED: Final[dict[Site, str]] = {
         'return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))',
     ): 'msvcrt/windll exist only on Windows, where this branch runs; the type checker reads the Linux stubs',
     (
+        'src/dev_lab/dev/checkout.py',
+        'PLC0415',
+        'from dev_lab.dev.storage import worktrees_root',
+    ): (
+        'dev_lab.dev.storage is deferred: only orphan_directories() needs it, so importing this module stays '
+        'light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'PLC0415',
+        'from dev_lab.dev.datedlog import date_parts',
+    ): (
+        'dev_lab.dev.datedlog is deferred: only code_file() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'PLC0415',
+        'from dev_lab.dev.storage import output_path',
+    ): (
+        'dev_lab.dev.storage is deferred: only code_file() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/installunits.py',
+        'PLC0415',
+        'from dev_lab.ops.upgradefollow import TIMER',
+    ): (
+        'dev_lab.ops.upgradefollow is deferred: only _upgrade_follow() needs it, and its follow graph is heavy '
+        'for a reader of the unit constants'
+    ),
+    (
+        'src/dev_lab/ops/installunits.py',
+        'PLC0415',
+        'from dev_lab.ops.upgradefollow import AUDIT',
+    ): (
+        'dev_lab.ops.upgradefollow is deferred: only _supervise() needs it, and its follow graph is heavy '
+        'for a reader of the unit constants'
+    ),
+    (
         'src/dev_lab/ops/giteaadmin.py',
         'PLC0415',
         'from dev_lab.dev.forgefailure import Answer, ForgeCallFailed, retried',
