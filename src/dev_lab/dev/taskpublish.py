@@ -22,7 +22,8 @@
 * :func:`main` -- ``python -m dev_lab.dev.taskpublish``, the publish door by hand and THE READER'S DOOR to origin's
   state: it joins (waits for) a running publisher, then publishes in the foreground and says the outcome; the one a
   diverged ledger clone is sent to (:func:`dev_lab.dev._netverb_diverged.diverged_door`);
-* :func:`ahead_warning` -- every task verb names a clone ahead of its origin: the count and the same door;
+* :func:`ahead_warning` -- every task verb reports local commits ahead of the branch it publishes, and how
+  many that branch has the clone lacks, with the same door (which fetches and merges before the normal push);
 * :func:`refresh` -- THE READ SIDE (v1, 2026-12-04: a clone 18 rulings behind origin answered D505 "not found"):
   every reader that answers from the ledger (``task rulings``, ``decide``'s numbering, ``ratify``, the
   ``User-Ruling`` trailer guard, the SessionStart rulings digest) first fetches ``origin`` through the same netverb
@@ -201,6 +202,17 @@ def _has_origin(root: Path) -> bool:
     return git(root, 'remote', 'get-url', REMOTE)[0] == 0
 
 
+def _origin_tip(root: Path) -> str | None:
+    """The fetched origin branch the clone publishes to, if it exists."""
+    code, branch = git(root, 'symbolic-ref', '--short', '-q', 'HEAD')
+    upstream = f'{REMOTE}/{branch}'
+    return upstream if code == 0 and git(root, 'rev-parse', '--verify', '-q', upstream)[0] == 0 else None
+
+
+def _merge_door(root: Path, upstream: str) -> str:
+    return f'git -C {root.as_posix()} merge {upstream}'
+
+
 #: What a ledger fetch never pays for: tags, FETCH_HEAD, a forced-update walk, submodules, auto-maintenance.
 NARROW_FLAGS: Final = (
     '--no-tags', '--no-write-fetch-head', '--no-show-forced-updates', '--no-recurse-submodules',
@@ -293,9 +305,7 @@ def _merged(root: Path) -> str | None:
     Nothing to merge (no branch, no origin tip yet, or the tip already contained) is ``None``. A conflicting merge
     is aborted, so the clone is left as it was, and the refusal names the merge as the door.
     """
-    code, branch = git(root, 'symbolic-ref', '--short', '-q', 'HEAD')
-    upstream = f'{REMOTE}/{branch}'
-    if code != 0 or git(root, 'rev-parse', '--verify', '-q', upstream)[0] != 0:
+    if not (upstream := _origin_tip(root)):
         return None
     if git(root, 'merge-base', '--is-ancestor', upstream, 'HEAD')[0] == 0:
         return None
@@ -306,7 +316,7 @@ def _merged(root: Path) -> str | None:
     reason = said.splitlines()[-1] if said else f'exit {code}'
     return (
         f'[task] the ledger {root.as_posix()} diverged from {upstream} and merging it conflicts ({reason}); '
-        f'the local write stands, unpublished.\nDoor: git -C {root.as_posix()} merge {upstream} '
+        f'the local write stands, unpublished.\nDoor: {_merge_door(root, upstream)} '
         f'(resolve, commit), then {door(root)}'
     )
 
@@ -431,7 +441,16 @@ def ahead_warning(root: Path) -> str | None:
     """The warning naming how far the ledger clone at *root* is ahead of its origin; ``None`` when in sync."""
     if not _has_origin(root):
         return None
-    code, said = git(root, 'rev-list', '--count', 'HEAD', '--not', f'--remotes={REMOTE}')
+    upstream = _origin_tip(root)
+    behind = 0
+    if upstream:
+        code, counts = git(root, 'rev-list', '--left-right', '--count', f'HEAD...{upstream}')
+        if code != 0:
+            return None
+        said, incoming = counts.split()
+        behind = int(incoming)
+    else:
+        code, said = git(root, 'rev-list', '--count', 'HEAD', '--not', f'--remotes={REMOTE}')
     if code != 0 or not said.isdigit() or int(said) == 0:
         return None
     count = int(said)
@@ -440,8 +459,9 @@ def ahead_warning(root: Path) -> str | None:
     except OSError, IndexError:
         last = ''
     why = f' -- the last background publish failed: {last}' if last else ''
+    relation = f'ahead and {behind} behind {upstream}' if behind else f'ahead of {upstream or REMOTE}'
     return (
-        f'[task] the ledger {root.as_posix()} is {count} commit{"s" if count != 1 else ""} ahead of {REMOTE}: '
+        f'[task] the ledger {root.as_posix()} is {count} commit{"s" if count != 1 else ""} {relation}: '
         f'its writes are unpublished{why}.\nDoor: {door(root)}'
     )
 

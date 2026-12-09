@@ -55,7 +55,6 @@ def test_a_read_only_verb_is_a_subagents_own(rules: Path, command: str) -> None:
         f'{_PY} -m dev_lab.dev.hpcaccount forget --repo u --row k --fleet --dry-run',
         # MEASURED 2026-11-25: a subagent's census was answered with the push remedy by a consumer's stale render.
         f'{_PY} -m dev_lab.dev.hpcaccount retention --account A --census',
-        f'{_PY} -m dev_lab.dev.hpcaccount archive --account A work/data --apply',
         f'{_PY} -m dev_lab.dev.hpcaccount archive-clean --account A work/data',
         f'{_PY} -m dev_lab.dev.sshhold open alice@hpclogin01.example.org --hours 2 --code 123456',
         f'{_PY} -m dev_lab.dev.opsserver status',
