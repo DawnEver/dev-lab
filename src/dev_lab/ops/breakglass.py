@@ -546,19 +546,21 @@ class Server:
         """
         family = self.family
         ruled = self.state / 'landing-rules.json'
-        with exclusive(self.state):
+        with exclusive(self.state, what='land tick rules'):
             walls: dict[str, list[str]] = json.loads(ruled.read_text(encoding='utf-8')) if ruled.is_file() else {}
         passes = land(family_repos(family), self.forge_for, check=lambda repo: repo not in walls)
         if read := {repo.repo: list(repo.rules) for repo in passes if repo.rules is not None}:
             walls |= read
-            with exclusive(self.state):
+            with exclusive(self.state, what='land tick rules'):
                 ruled.parent.mkdir(parents=True, exist_ok=True)
                 ruled.write_text(json.dumps(walls), encoding='utf-8')
         lines = [one.line() for repo in passes for one in repo.outcomes]
         for line in lines:
             self._audit({'outcome': 'land tick', 'said': line})
         now = self.now()
-        with exclusive(self.state):  # the state the dashboard reads through `breakglass landing`, every tick
+        with exclusive(
+            self.state, what='land tick state'
+        ):  # the state the dashboard reads through `breakglass landing`, every tick
             (self.state / STATE_FILE).write_text(
                 json.dumps(landing_state(passes, now=now, rules=walls)), encoding='utf-8'
             )
@@ -599,7 +601,7 @@ class Server:
         if not family_repos(family):  # a family declaring no repo has no landing to report
             return []
         stamp = self.state / 'landing-health.json'
-        with exclusive(self.state):
+        with exclusive(self.state, what='landing health'):
             last = json.loads(stamp.read_text(encoding='utf-8')).get('at', 0.0) if stamp.is_file() else 0.0
             if self.now() - last < HEALTH_EVERY_S:
                 return []
