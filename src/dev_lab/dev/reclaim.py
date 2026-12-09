@@ -51,6 +51,8 @@ from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgereview_runtimes import host_runtimes
 from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.livesession import LIVE_SESSION, live_session
+from dev_lab.dev.reclaimmemo import Memo, branch_tips
+from dev_lab.dev.reclaimmemo import key as memo_key
 
 __all__ = [
     'ASIDE',
@@ -362,6 +364,7 @@ def reclaimable(
     quiet_s: float = QUIET_S,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
     deadline: float | None = None,
+    memo: Memo | None = None,
 ) -> Iterator[Lease] | None:
     """Every LINKED worktree and orphan directory of *root*, judged ONE AT A TIME; ``None`` when git could not answer.
 
@@ -386,6 +389,9 @@ def reclaimable(
     An orphan directory under *home* is reclaimable iff nothing occupies it and it is not SEVERED (a ``.git``
     file) and holds no runtime. *holders* are the refs whose content counts
     as landed: the trunk's authority and every declared session (``dev_lab.dev.branchset.holders``).
+
+    With a *memo* (:class:`dev_lab.dev.reclaimmemo.Memo`), a tree neither locked nor live whose HEAD, index and
+    holder tips are unchanged keeps its remembered KEEP reason unjudged; a fresh keep reason is remembered.
     """
     trees = worktrees(root)
     locked = locked_trees(root)
@@ -395,13 +401,24 @@ def reclaimable(
     is_occupied = occupied or occupancy()
     judge = _Judge(holders, declared_generated(root), quiet_s, ancestry(root, holders), deadline)
     declared = host_runtimes() if runtimes is None else runtimes
+    tips = branch_tips(root, holders) if memo is not None else {}
+
+    def judged(tree: Path, branch: str) -> str:
+        if memo is None or tree in locked or live_session(tree, quiet_s):
+            return _tree_reason(tree, branch, judge, locked=tree in locked) or runtime_of(tree, declared)
+        stamp = memo_key(tree, tips, holders)
+        if (known := memo.recall('trees', tree, stamp)) is not None:
+            return known
+        reason = _tree_reason(tree, branch, judge, locked=False)
+        memo.remember('trees', tree, stamp, reason)
+        return reason or runtime_of(tree, declared)
 
     def leases() -> Iterator[Lease]:
         for path, branch in trees[1:]:
             tree = path.resolve()
             try:
                 _in_time(deadline)
-                reason = _tree_reason(tree, branch, judge, locked=tree in locked) or runtime_of(tree, declared)
+                reason = judged(tree, branch)
             except _OutOfTime:
                 yield Lease(tree, branch, DEFERRED)
                 continue
@@ -525,6 +542,7 @@ def reclaim(
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
     say: Callable[[str], None] | None = None,
     deadline: float | None = None,
+    memo: Memo | None = None,
 ) -> tuple[str, ...] | None:
     """Remove every reclaimable lease; one line per lease, then a summary line. ``None``: unreadable.
 
@@ -540,8 +558,9 @@ def reclaim(
     kept tree BY REASON, so what stays is visible at a glance.
     """
     leases = reclaimable(
-        root, holders, home=home, occupied=occupied, quiet_s=quiet_s, runtimes=runtimes, deadline=deadline
-    )
+        root, holders, home=home, occupied=occupied, quiet_s=quiet_s, runtimes=runtimes, deadline=deadline,
+        memo=memo,
+    )  # fmt: skip
     if leases is None:
         return None
     out: list[str] = []

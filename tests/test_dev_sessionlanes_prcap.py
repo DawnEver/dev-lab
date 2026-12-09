@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import machinehooks, sessionlanes
+from dev_lab.dev import machinehooks, machinereclaim, sessionlanes
 
 
 def test_more_than_the_cap_says_one_warn_line_naming_the_count_and_the_cap() -> None:
@@ -52,10 +52,13 @@ def test_a_forge_failure_counts_unknown() -> None:
 def test_over_the_cap_the_stop_hook_only_warns_and_exits_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sessionlanes, 'own_open_prs', lambda: ('seat-a', 40))
     monkeypatch.setattr(sessionlanes, 'leftovers', lambda *_a, **_k: [])
+    started: list[bool] = []
+    monkeypatch.setattr(machinereclaim, 'detach', lambda: started.append(True) or '')
     out = io.StringIO()
     payload = json.dumps({'cwd': str(tmp_path)})
     code = machinehooks.main(['run', 'Stop'], stdin=io.StringIO(payload), out=out)
     assert code == 0
+    assert started == [True], 'every Stop starts the machine reclaim clock (machinereclaim.detach)'
     said = out.getvalue().splitlines()
     assert len(said) == 1
     assert said[0].startswith('WARN:')

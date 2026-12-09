@@ -45,6 +45,17 @@ def test_keeps_current_newest_and_held_and_marks_the_rest(tmp_path: Path) -> Non
     assert all(row.bytes >= 10 for row in rows)
 
 
+def test_an_unsized_plan_measures_only_what_it_would_remove(tmp_path: Path) -> None:
+    root = _checkout(
+        tmp_path / 'repo', 'a-20261101T000000Z', 'a-20261102T000000Z', 'a-20261103T000000Z',
+        current='a-20261101T000000Z',
+    )  # fmt: skip
+    rows = {row.env.name: row for row in venvprune.plan(root, census=tuple, trees=(root,), sized=False)}
+    assert rows['a-20261102T000000Z'].bytes >= 10, 'the removable environment is measured'
+    assert rows['a-20261101T000000Z'].bytes == 0, 'a kept environment is never walked'
+    assert rows['a-20261103T000000Z'].bytes == 0
+
+
 def test_dry_run_removes_nothing_and_apply_removes_only_the_unkept(tmp_path: Path, capsys) -> None:
     root = _checkout(tmp_path / 'repo', 'a-20261101T000000Z', 'a-20261102T000000Z', current='a-20261101T000000Z')
     old = root / HOME / 'a-20261101T000000Z'

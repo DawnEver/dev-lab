@@ -310,16 +310,18 @@ def serve(
     rounds, produced = host_rounds.serve(beat_s)
     demote_unreachable(produced)
     runs, card, ticked = host_rounds.runs, host_rounds.card, rounds[-1]
-    claimed = [item for one in rounds for item in one.claimed]
-    phase(f'advancing {len(runs)} cluster run(s)')
-    runs_from = clock()  # the runs get a period of their own: rounds that ran long never starve them to one
-    left = advance_runs(
-        root, runs, client=client, machine=machine, seat=seat, lease=lease, slurm=slurm, why=why, say=say, alarm=alarm,
-        beat=lambda: card(claimed), spent=lambda: clock() >= runs_from + timedelta(seconds=beat_s), submit=submit,
-    )  # fmt: skip
-    tidy_when_due(root, client, repo, retain, seat=seat, who=name, clock=clock, say=say, alarm=alarm)
-    phase('reading host pressure')
-    pressed(root, repo, who=name, say=say, alarm=alarm)
+    claimed = host_rounds.claimed
+    with host_rounds.walling():  # stopped at the wall here, the card still goes out carrying the alarm
+        phase(f'advancing {len(runs)} cluster run(s)')
+        runs_from = clock()  # the runs get a period of their own: rounds that ran long never starve them to one
+        left = advance_runs(
+            root, runs, client=client, machine=machine, seat=seat, lease=lease, slurm=slurm, why=why, say=say,
+            alarm=alarm, beat=lambda: card(claimed), submit=submit,
+            spent=lambda: clock() >= runs_from + timedelta(seconds=beat_s),
+        )  # fmt: skip
+        tidy_when_due(root, client, repo, retain, seat=seat, who=name, clock=clock, say=say, alarm=alarm)
+        phase('reading host pressure')
+        pressed(root, repo, who=name, say=say, alarm=alarm)
     if ticked.pending and not claimed and not left:
         alarm(Alarm(IDLE, repo, f'{name} is idle with work pending', ticked.idle()))
     card(claimed)

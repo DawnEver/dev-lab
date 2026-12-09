@@ -5,14 +5,17 @@ A task's backlog is ``<ledger>/<slug>/BACKLOG.md``, written only through the tas
 
     - B<n> <state> <estimate>d <source> -- <title>
 
-*state* is ``open``, ``claimed:<session>`` or ``done``; *source* is the issue (``#12``) or ruling (``D4``) the item
+*state* is ``open``, ``claimed:<holder>`` or ``done``; the holder is the claiming seat, else (a task naming no
+``seat:``) the task's slug -- never a session (D164: sessions are routinely replaced, so a new session of the seat
+continues its claims with no release step); *source* is the issue (``#12``) or ruling (``D4``) the item
 answers; *estimate* is in working days. The doors:
 
 * ``task backlog add "<title>" --source <ref> --estimate <n>d`` -- append an item (:func:`add`);
-* ``task next`` -- the session's unfinished claim, else the first open item, else the first open journal item
+* ``task next`` -- the seat's unfinished claim (whichever of its sessions claimed it), else the first open
+  item, else the first open journal item
   ``O<n>`` of the tasks sharing this task's ``seat:``, else the first open row of the checkout's integration
   ``migration/maps/*.toml`` whose ``owner`` is one of those tasks or under their ``modules:`` (:func:`map_rows`),
-  claimed by this session (:func:`claim`); before it serves or lists, the ledger is fetched
+  claimed for this seat (:func:`claim`); before it serves or lists, the ledger is fetched
   (:func:`dev_lab.dev.taskpublish.refresh`) and a copy it cannot make fresh is named with how far behind it is;
 * ``task next --defer B<n> [--reason "<why>"]`` (PROPOSED, c164023) -- this session cannot take B<n>: a claim it
   holds on it is released, the journal records ``B<n> deferred by session <id> [item <digest>]: <why>`` and the next
@@ -20,10 +23,13 @@ answers; *estimate* is in working days. The doors:
   while the item is unchanged -- its estimate, source and title (the ``[item <digest>]``) as deferred and no later
   ``B<n> reopened`` line; an edited or reopened item is offered again (:func:`deferrals`). ``task backlog`` shows
   each live deferral on its item's line;
+* ``task backlog --migrate-claims [--dry-run]`` -- the one-shot move of rows still claimed by a SESSION (before
+  D164) to the seat that session claimed for: the seat of the task holding its rows; a session whose rows sit
+  under several seats is left and named (:func:`migrate_claims`);
 * ``task backlog done B<n>`` -- retire an item (:func:`done`); ``task backlog`` lists the queue;
 * ``task backlog reopen B<n> --reason "<why>"`` (PROPOSED) -- the way back from done: the item is open again and
-  the task's journal logs why (:func:`reopen`). An item names no head (lane or PR) -- ``claimed:<session>`` is a
-  session, *source* an issue or ruling -- so ``done`` cannot yet ask for a head's forge verdict;
+  the task's journal logs why (:func:`reopen`). An item names no head (lane or PR) -- ``claimed:<holder>`` is a
+  seat, *source* an issue or ruling -- so ``done`` cannot yet ask for a head's forge verdict;
 * ``task backlog --check`` -- every open task whose unfinished work is under a week (:data:`WEEK_DAYS`), so the
   integrator refills it (:func:`check`);
 * the Stop hook ``python -m dev_lab.dev.taskbacklog stop`` -- a main session whose branch's task still holds an open
@@ -46,6 +52,7 @@ from lab_commons.log import emit
 from dev_lab.dev import native_session, taskjournal, taskledger, taskmodules
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
 from dev_lab.dev.mainsync import tracking
 
 if TYPE_CHECKING:
@@ -70,6 +77,8 @@ __all__ = [
     'listed',
     'main',
     'map_rows',
+    'migrate_claims',
+    'rekey',
     'reopen',
     'session',
     'stop_check',
@@ -360,7 +369,7 @@ def claim(
     skip: Callable[[Item], bool] | None = None,
     skipped: str = '',
 ) -> Served:
-    """*session*'s unfinished claim, else the first open item it may take, now claimed (:class:`Served`).
+    """The seat's unfinished claim (D164: whichever session claimed it), else the first open item, now claimed.
 
     *seat* is the caller's seat, *slug*'s ``seat:`` when not given (no seat is derived, D480). The order: *slug*'s
     backlog; then, over *slug* and the tasks whose ``seat:`` is *seat* (by slug), each task's open journal items
@@ -372,14 +381,14 @@ def claim(
     An item *skip* passes over (a weak host's native-heavy item) is never claimed; when nothing is served and *skip*
     passed one over, the refusal lists them and ends with *skipped*, the caller's cause and door.
     """
-    if not session:
-        msg = 'no session to claim for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
+    if defer and not session:
+        msg = 'no session to defer for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
         raise TaskRefused(msg)
     reason = ' '.join(reason.split())
-    mine = f'claimed:{session}'
     with locked(root):
         fields = _open_fields(root)
         seat = seat or fields.get(slug, {}).get('seat', '').strip()
+        mine = f'claimed:{seat or slug}'  # D164: the seat holds the claim, never the session
         known = [f.get('seat', '').strip() for f in fields.values()] + [seat]
         tasks = [slug, *(t for t, f in fields.items() if seat and f.get('seat', '').strip() == seat and t != slug)]
         passed: list[tuple[str, str]] = []
@@ -445,6 +454,44 @@ def _journal_deferrals(slug: str, session: str, reason: str, deferred: list[Item
                (f': {reason}' if reason else ''))  # fmt: skip
 
 
+def migrate_claims(root: Path, *, dry_run: bool = False) -> str:
+    """Rewrite every session-keyed claim (pre-D164) to its session's seat; the report (*dry_run*: nothing written).
+
+    A holder that is no open task's ``seat:`` nor slug is a session; its seat is that of the task(s) holding its
+    rows (a seatless task: the slug, as :func:`claim` keys it). A session whose rows map to more than one holder is
+    left as it is and named.
+    """
+    with locked(root):
+        fields = _open_fields(root)
+        holder = {t: f.get('seat', '').strip() or t for t, f in fields.items()}
+        known = set(holder.values()) | set(holder)
+        queues = {t: items(root, t) for t in fields}
+        seats: dict[str, set[str]] = {}
+        for t, queue in queues.items():
+            for i in queue:
+                if i.state.startswith('claimed:') and (who := i.state.removeprefix('claimed:')) not in known:
+                    seats.setdefault(who, set()).add(holder[t])
+        said: list[str] = []
+        for t, queue in queues.items():
+            moved: list[Item] = []
+            for i in queue:
+                who = i.state.removeprefix('claimed:')
+                if i.state.startswith('claimed:') and len(seats.get(who, ())) == 1:
+                    moved.append(Item(i.id, f'claimed:{next(iter(seats[who]))}', i.days, i.source, i.title))
+                    said.append(f'  {t} {i.id} {i.state} -> {moved[-1].state}')
+                else:
+                    moved.append(i)
+            if moved != queue:
+                _write(root, t, moved, f'chore(tasks): {t} claims bind to the seat (D164)', dry_run=dry_run)
+    left = [f'  session {w}: rows under several seats ({", ".join(sorted(h))}); left as claimed -- the integrator '
+            f'settles each row: task backlog done/reopen, or re-claim with task next --seat <seat>'
+            for w, h in sorted(seats.items()) if len(h) > 1]  # fmt: skip
+    if not said and not left:
+        return '[task] nothing to migrate: every claim names a seat'
+    head = f'[task] {"would migrate" if dry_run else "migrated"} {len(said)} session-keyed claim(s) to their seat'
+    return '\n'.join([head, *said, *([f'[task] left {len(left)} session(s):', *left] if left else [])])
+
+
 def done(root: Path, slug: str, item_id: str, *, dry_run: bool = False) -> Item:
     """Mark *item_id* of *slug*'s backlog done; the item (*dry_run*: validated, nothing written)."""
     with locked(root):
@@ -457,6 +504,38 @@ def done(root: Path, slug: str, item_id: str, *, dry_run: bool = False) -> Item:
         _write(root, slug, [item if i.id == found.id else i for i in queue], f'chore(tasks): {slug} done {item.id}',
                dry_run=dry_run)  # fmt: skip
     return item
+
+
+def rekey(root: Path, slug: str, item_id: str, seat: str, *, dry_run: bool = False) -> tuple[str, Item]:
+    """The integrator re-keys claimed *item_id* of *slug*'s backlog to *seat* (D164); ``(old state, item)``.
+
+    *seat* is a known seat: an open task's ``seat:`` or an open task's slug. *dry_run*: validated, nothing written.
+    """
+    if INTEGRATOR not in roles():
+        msg = (
+            f'backlog claim belongs to the integrator alone and this session does not hold the {INTEGRATOR} role (a '
+            'consent credential: python -m dev_lab.dev.hpcaccount.session status); a seat takes its own work with '
+            f'{DOOR} --seat <seat>'
+        )
+        raise TaskRefused(msg)
+    with locked(root):
+        fields = _open_fields(root)
+        known = set(fields) | {s for f in fields.values() if (s := f.get('seat', '').strip())}
+        if seat not in known:
+            msg = f'{seat!r} is no known seat (an open task seat: or slug): {", ".join(sorted(known)) or "none"}'
+            raise TaskRefused(msg)
+        queue = items(root, slug)
+        found = next((i for i in queue if i.id == item_id.upper()), None)
+        if found is None:
+            msg = f'no item {item_id} in the {slug} backlog; task backlog lists it'
+            raise TaskRefused(msg)
+        if not found.state.startswith('claimed:'):
+            msg = f'{found.id} is {found.state}, not claimed; an open row is taken with {DOOR} --seat {seat}'
+            raise TaskRefused(msg)
+        item = Item(found.id, f'claimed:{seat}', found.days, found.source, found.title)
+        _write(root, slug, [item if i.id == found.id else i for i in queue],
+               f'chore(tasks): {slug} {item.id} claimed by {seat} (D164)', dry_run=dry_run)  # fmt: skip
+    return found.state, item
 
 
 def reopen(root: Path, slug: str, item_id: str, *, reason: str, dry_run: bool = False) -> Item:

@@ -14,7 +14,8 @@ owner record alone), the census CLASSIFIES each top-level entry and is sorted by
 * ``unknown`` -- neither: data, figures, an unnamed text file.
 
 AND SUGGESTS ITS EXIT (PROPOSED 2026-12-08, :func:`dev_lab.dev._scratch_verdict.suggest`): ``promote-src``,
-``promote-memory``, ``promote-log`` or ``discard:<reason>`` (pycache, regenerable-forge-dump, run-output, empty).
+``promote-memory``, ``promote-log`` or ``discard:<reason>`` (pycache, regenerable-forge-dump, run-output, empty);
+``spent-helper`` is never suggested -- only the agent knows a step is done.
 
 THE LIKELY OWNER is the session the scratch owner record names (:mod:`dev_lab.dev._scratch_owners`), else the tag a
 seat writes as the first line of a record (``[WS5·1] ...``), else ``-``. Git cannot tell: scratch is never committed.

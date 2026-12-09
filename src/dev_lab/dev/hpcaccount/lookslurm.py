@@ -1,4 +1,4 @@
-"""The ``look`` reads of an account's jobs and runs: ``job``, ``runs``, ``preps`` (``failed`` is one fixed line).
+"""The ``look`` reads of an account's jobs and runs: ``job``, ``pending``, ``runs``, ``preps`` (``failed`` is one line).
 
 Each says why a job or run is where it is -- its ``sacct`` rows and the log its kind writes, the run tree's ages
 and run files, the environment preps it submitted.
@@ -11,7 +11,7 @@ from typing import Final
 
 from dev_lab.dev.hpcaccount.lookwords import REPO_NAME
 
-__all__ = ['LOG_LINES', 'job_command', 'preps_command', 'runs_command']
+__all__ = ['LOG_LINES', 'job_command', 'pending_command', 'preps_command', 'runs_command']
 
 #: How many lines of a tick log ``log`` reads.
 LOG_LINES: Final = 200
@@ -92,6 +92,39 @@ def job_command(job: str, root: str) -> str:
         'else echo "== no run directory $name-* under the jobs tree and no prep.sbatch at its WorkDir ${w:-(none)}: '
         'an array task keeps only the tail its worker --close writes into results.jsonl"; fi ;; '
         'esac; fi'
+    )
+
+
+#: The QOS and association columns that cap what a user's pending job may start: per-user jobs, submits and TRES,
+#: the group's, and the wall.
+_QOS_LIMITS: Final = 'Name,Priority,MaxJobsPU,MaxSubmitPU,MaxTRESPU,GrpJobs,GrpTRES,MaxWall'
+_ASSOC_LIMITS: Final = 'Account,Partition,QOS,Fairshare,MaxJobs,MaxSubmit,GrpJobs,GrpTRES'
+
+
+def pending_command(job: str) -> str:
+    """Why this user's pending jobs (or job *job*, an id) wait: reason, priority factors, fair-share, limits.
+
+    ``squeue`` names each job's reason (``Priority``, ``Resources``, ``QOSMaxJobsPerUserLimit``, ...) and expected
+    start; ``sprio`` its priority factors; ``sshare`` this user's fair-share; ``sacctmgr`` the limits of the QOSes the
+    pending jobs ask and of this user's associations -- the cap a ``*Limit`` reason names. Read-only (issue #1817).
+
+    Raises:
+        ValueError: *job* that is not a Slurm job id -- named, nothing run.
+
+    """
+    if job and not job.isdigit():
+        msg = f'look: pending takes one Slurm job id or none (every pending job of this user), not {job!r}'
+        raise ValueError(msg)
+    one = f' -j {job}' if job else ''
+    pending = f'squeue --me -h -t PD{one}'
+    return (
+        'echo "== pending: id|name|partition|qos|reason|priority|expected start"; '
+        f'{pending} -o "%i|%j|%P|%q|%r|%Q|%S" 2>&1; '
+        f'echo "== sprio (priority factors)"; sprio -l{one or ' -u "$(id -un)"'} 2>&1 | head -n 50; '
+        'echo "== sshare (fair-share)"; sshare -l -U 2>&1; '
+        f'q=$({pending} -o %q 2>/dev/null | sort -u | paste -sd, -); echo "== qos limits: ${{q:-(no pending job)}}"; '
+        f'[ -z "$q" ] || sacctmgr -n -P show qos "$q" format={_QOS_LIMITS} 2>&1; '
+        f'echo "== association limits"; sacctmgr -n -P show assoc user="$(id -un)" format={_ASSOC_LIMITS} 2>&1'
     )
 
 

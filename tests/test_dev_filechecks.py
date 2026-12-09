@@ -67,6 +67,8 @@ def test_a_large_file_finding_names_its_doors(tmp_path: Path, capsys: pytest.Cap
     assert '--exclude large-files=' in said, said
     assert '--max-kb' in said, said
     assert '[[tool.dev_lab.hooks.pre-commit]]' in said, said
+    assert 'split it into cards' in said, 'dev-lab #1703: a curated data card is no recorded baseline'
+    assert 'user receipt' in said, said
 
 
 def test_a_case_conflict_with_a_tracked_path_is_a_finding(tmp_path: Path, monkeypatch) -> None:
