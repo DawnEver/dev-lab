@@ -143,10 +143,9 @@ DRAFT_NAME: Final = 'frozen-draft.json'
 #: What one request approves, by its subject digest, until ``receipt`` places it: ``frozen-approves-<digest>.json``.
 _APPROVES: Final = 'frozen-approves-{digest}.json'
 REMEDY: Final = (
-    'Only the USER approves: `frozen draft <file> --from <path>`, `frozen request`, '
+    'Only the USER approves: `frozen draft <file> --from <path>`, `{python} -m dev_lab.dev.frozen request`, '
     '`{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code), '
-    '`frozen receipt <credential.json>`, `frozen apply`; or a forum pass on '
-    'pr/<task>/integration (D656).'
+    '`frozen receipt <credential.json>`, `frozen apply`; or a forum pass (D656).'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
