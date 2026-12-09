@@ -378,3 +378,58 @@ def test_next_on_a_weak_host_refuses_every_item_of_a_heavy_goal(
     code, said = _cli('next', cwd=work, capsys=capsys)
     assert code == 1
     assert 'weak host' in said
+
+
+def _claimed_b1(ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
+    open_task(ledger, 'other', extra='seat: S-2\n')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    _cli('backlog', 'add', 'first', '--source', '#12', '--estimate', '1d', cwd=work, capsys=capsys)
+    _cli('next', cwd=work, capsys=capsys)
+    return work
+
+
+def test_claim_rekeys_one_claimed_row_to_a_seat(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D164 follow-up: the integrator re-keys a claimed row to a known seat in one ledger commit."""
+    monkeypatch.setattr(taskbacklog, 'roles', lambda: frozenset({taskbacklog.INTEGRATOR}))
+    work = _claimed_b1(ledger, tmp_path, capsys)
+    code, said = _cli('backlog', 'claim', 'B1', '--seat', 'S-2', cwd=work, capsys=capsys)
+    assert code == 0, said
+    assert 'toolchain B1 claimed:toolchain -> claimed:S-2' in said
+    assert [(i.id, i.state) for i in taskbacklog.items(ledger, 'toolchain')] == [('B1', 'claimed:S-2')]
+    git = shutil.which('git') or 'git'
+    log = subprocess.run([git, '-C', str(ledger), 'log', '-1', '--format=%s'], capture_output=True, text=True,
+                         check=True).stdout.strip()  # fmt: skip
+    assert log == 'chore(tasks): toolchain B1 claimed by S-2 (D164)'
+
+
+def test_claim_refuses_a_non_integrator(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(taskbacklog, 'roles', frozenset)
+    _claimed_b1(ledger, tmp_path, capsys)
+    with pytest.raises(TaskRefused, match='integrator alone'):
+        taskbacklog.rekey(ledger, 'toolchain', 'B1', 'S-2')
+    assert taskbacklog.items(ledger, 'toolchain')[0].state == 'claimed:toolchain'
+
+
+def test_claim_refuses_an_unknown_seat(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(taskbacklog, 'roles', lambda: frozenset({taskbacklog.INTEGRATOR}))
+    _claimed_b1(ledger, tmp_path, capsys)
+    with pytest.raises(TaskRefused, match='no known seat'):
+        taskbacklog.rekey(ledger, 'toolchain', 'B1', 'S-9')
+
+
+def test_claim_refuses_a_closed_or_missing_row(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(taskbacklog, 'roles', lambda: frozenset({taskbacklog.INTEGRATOR}))
+    work = _claimed_b1(ledger, tmp_path, capsys)
+    _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)
+    with pytest.raises(TaskRefused, match='not claimed'):
+        taskbacklog.rekey(ledger, 'toolchain', 'B1', 'S-2')
+    with pytest.raises(TaskRefused, match='no item B7'):
+        taskbacklog.rekey(ledger, 'toolchain', 'B7', 'S-2')
