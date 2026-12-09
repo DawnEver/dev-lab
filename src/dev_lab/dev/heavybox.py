@@ -55,6 +55,7 @@ __all__ = [
     'CARGO_FLOOR_CPUS',
     'CARGO_FLOOR_GB',
     'CARGO_MEM_GB',
+    'CARGO_PACKAGE_MEM_GB',
     'CARGO_PRODUCER',
     'CARGO_WALL_S',
     'JOBS_ENV',
@@ -94,6 +95,9 @@ CARGO_FLOOR_CPUS: Final = 1
 #: The memory a cargo build declares, in GB, until the box measured it (:func:`cargo_cost`): the COLD default of a
 #: crate it never ran -- rustc and the linker of a workspace's test binaries.
 CARGO_MEM_GB: Final = 8.0
+#: The declared cold cost in GB of a cargo command on SELECTED packages (``-p``) never measured: one crate and its
+#: dependencies, not the workspace's test binaries (v1 c165803: ``check -p <crate>`` asked the workspace's 10.7 GB).
+CARGO_PACKAGE_MEM_GB: Final = 4.0
 #: The wall a cargo command declares, in seconds: killed past it.
 CARGO_WALL_S: Final = 3600
 #: The cargo commands that compile nothing, run unboxed.
@@ -142,20 +146,23 @@ CARGO_FLOOR_GB: Final = 1.0
 CARGO_PRODUCER: Final = 'verify:cargo'
 
 
-def cargo_cost(*, repo: str, crate: str, source: str, cap_gb: float | None = None) -> dict[str, float]:
+def cargo_cost(
+    *, repo: str, crate: str, source: str, cap_gb: float | None = None, cold_gb: float = CARGO_MEM_GB
+) -> dict[str, float]:
     """The claim of a cargo step on *crate* (its manifest) at *source* (:func:`dev_lab.dev.buildidentity.identity`).
 
     Its :func:`~lab_commons.compute.learned.demand`: a re-run of a measured source claims that measure, any other
     source of a measured crate the crate's largest (a rebuild) -- times
     :data:`~lab_commons.compute.learned.BOX_HEADROOM`, at least :data:`CARGO_FLOOR_GB`; a crate never measured (or
-    no *repo* to learn under) claims :data:`CARGO_COST`. Never above *cap_gb* (default :func:`usable_mem_gb`): a
+    no *repo* to learn under) claims *cold_gb* (:data:`CARGO_MEM_GB`; :data:`CARGO_PACKAGE_MEM_GB` for a package
+    selection, :func:`dev_lab.dev.cargobox.priced_as`). Never above *cap_gb* (default :func:`usable_mem_gb`): a
     claim larger than the box could never be admitted, so it would wait forever (WS5, 2026-12-08: 13.15 GB learned on
     a 12.1 GB box).
     """
     cap = usable_mem_gb() if cap_gb is None else cap_gb
     if not repo:
-        return {**CARGO_COST, 'mem_gb': min(CARGO_MEM_GB, cap)}
-    cold = learned.Run(peak_mem_gb=CARGO_MEM_GB / learned.BOX_HEADROOM, cpu_s=1.0, wall_s=1.0)
+        return {**CARGO_COST, 'mem_gb': min(cold_gb, cap)}
+    cold = learned.Run(peak_mem_gb=cold_gb / learned.BOX_HEADROOM, cpu_s=1.0, wall_s=1.0)
     prior = learned.run_of(repo, CARGO_PRODUCER, (crate,)) or cold
     peak = learned.demand(repo, CARGO_PRODUCER, (crate, source), prior=prior)['mem_gb']
     return {**CARGO_COST, 'mem_gb': min(cap, max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3)))}

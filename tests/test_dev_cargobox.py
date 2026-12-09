@@ -222,3 +222,36 @@ def test_the_door_runs_the_ws5_case_at_the_callers_j1(monkeypatch: pytest.Monkey
     child = seen[0][seen[0].index('--') + 1 :]
     assert child[:4] == ['cargo', 'test', '-j', '1']
     assert float(seen[0][seen[0].index('--mem-gb') + 1]) <= BOX_GB
+
+
+@pytest.mark.parametrize(
+    ('args', 'key'),
+    [
+        (['check', '-p', 'native_core', '--tests'], 'Cargo.toml#check -p native_core'),
+        (['test', '--package=b', '-p', 'a', '--', '-p', 'x'], 'Cargo.toml#test -p a -p b'),
+        (['check', '-pa'], 'Cargo.toml#check -p a'),
+        (['check', '--workspace', '-p', 'a'], 'Cargo.toml'),
+        (['check', '--tests'], 'Cargo.toml'),
+    ],
+)
+def test_a_package_selection_is_learned_under_its_own_key(args: list[str], key: str) -> None:
+    """v1 c165803: the key names the selected packages and the verb; the whole workspace keeps the manifest."""
+    assert cargobox.priced_as(args, 'Cargo.toml') == key
+
+
+def test_a_package_check_is_priced_for_the_package_not_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 c165803: `check -p <crate>` asked the workspace's 10.7 GB; unmeasured, it claims the package cold."""
+    learned: dict[tuple[str, ...], heavybox.learned.Run] = {
+        ('Cargo.toml',): heavybox.learned.Run(10.7 / heavybox.learned.BOX_HEADROOM, 1.0, 1.0)
+    }
+    monkeypatch.setattr(heavybox.learned, 'run_of', lambda _r, _p, key: learned.get(tuple(key)))
+    monkeypatch.setattr(heavybox.learned, 'demand', lambda _r, _p, _k, prior: {'mem_gb': prior.peak_mem_gb})
+    whole = cargobox.priced('Cargo.toml', 'Cargo.toml', repo='r', source='s')
+    assert whole['mem_gb'] == pytest.approx(10.7), 'PLANTED CONTROL: the workspace keeps its own measure'
+    one = cargobox.priced_as(['check', '-p', 'native_core'], 'Cargo.toml')
+    cold = cargobox.priced(one, 'Cargo.toml', repo='r', source='s')
+    assert cold['mem_gb'] == pytest.approx(heavybox.CARGO_PACKAGE_MEM_GB)
+    assert cold['mem_gb'] < heavybox.CARGO_MEM_GB
+    learned[(one,)] = heavybox.learned.Run(2.0 / heavybox.learned.BOX_HEADROOM, 1.0, 1.0)
+    measured = cargobox.priced(one, 'Cargo.toml', repo='r', source='s')
+    assert measured['mem_gb'] == pytest.approx(2.0), 'its own learned measure, once it has one'
