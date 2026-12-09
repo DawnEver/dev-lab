@@ -24,9 +24,10 @@ The invariants refused here by name, with NO network call beyond the push itself
 * ``INTEGRATION-IS-MERGES-ONLY`` (P4) -- every new first-parent commit of the integration branch is a
   two-parent merge naming its branch in a ``Merged-Branch:`` trailer, and the merge audit
   (:func:`dev_lab.dev.mergeaudit.judge`, the SAME judgment the commit-msg hook makes) passes on it.
-  Judged from ``[tool.dev_lab.integrator] merges_only_since`` forward: no retroactive check. ``"root"`` (:data:`ROOT`)
-  starts it after the branch's first-parent root commit -- the one start a new repo's family-root commit can
-  declare, since no commit can name its own sha.
+  Judged from ``[tool.dev_lab.integrator] merges_only_since`` forward: no retroactive check. ``"declaration"``
+  (:data:`DECLARATION`) starts it after the first first-parent commit declaring that value -- a start no commit
+  must name its own sha for: a new repo declares it in its root commit, a scaffolded one in its last scaffold
+  commit before the first push.
 * ``INTEGRATION-TAKES-ONLY-FORGE-MERGES`` (P5) -- once ``[tool.dev_lab.integrator] pr_merges_since`` is
   declared, the integration branch moves ONLY by the forge's server-side merge of a pull request
   (:mod:`dev_lab.dev.forgemerge`). Such a merge is on origin before any client holds it, so a client push
@@ -112,8 +113,8 @@ HOOK_ID: Final = 'session-branch'
 MACHINE_BRANCHES: Final = frozenset({RELOCK_BRANCH})
 #: The trailer an integration merge names its merged branch under.
 MERGED_BRANCH: Final = 'Merged-Branch'
-#: The ``merges_only_since`` value starting P4 after the integration branch's first-parent root commit.
-ROOT: Final = 'root'
+#: The ``merges_only_since`` value starting P4 after the first first-parent commit that declares it.
+DECLARATION: Final = 'declaration'
 
 _GIT: Final = shutil.which('git') or 'git'
 _HEADS: Final = 'refs/heads/'
@@ -144,6 +145,17 @@ def merged_branch(message: str) -> str | None:
     return found[-1] if found else None
 
 
+def _declaring(root: Path, new: str) -> str:
+    """The first first-parent commit of *new* whose integrator table declares ``merges_only_since = "declaration"``."""
+    for sha in _git(root, 'rev-list', '--first-parent', '--reverse', new).stdout.split():
+        try:
+            if policy_at(root, sha).merges_only_since == DECLARATION:
+                return sha
+        except ValueError:
+            continue
+    return ''
+
+
 def _merges_only(root: Path, policy: Policy, old: str, new: str) -> list[str]:
     """P4 over the first-parent commits *new* adds to the integration branch past *old* and the declared start."""
     since = policy.merges_only_since
@@ -152,12 +164,11 @@ def _merges_only(root: Path, policy: Policy, old: str, new: str) -> list[str]:
             (
                 f'{P4}: this push CREATES {policy.integration}, so its whole history would be judged; declare '
                 f'[tool.dev_lab.integrator] merges_only_since = "<sha>" to start the rule there (a new repo: '
-                f'"{ROOT}", declared in its root commit, starts it after that commit)'
+                f'"{DECLARATION}" starts it after the first commit declaring it -- its root or last scaffold commit)'
             )
         ]
-    if since == ROOT:
-        roots = _git(root, 'rev-list', '--first-parent', '--max-parents=0', new).stdout.split()
-        since = roots[0] if roots else ''
+    if since == DECLARATION:
+        since = _declaring(root, new)
     excluded = [f'^{sha}' for sha in (old, since) if sha and not _zero(sha)]
     listed = _git(root, 'rev-list', '--first-parent', '--reverse', new, *excluded)
     if listed.returncode != 0:

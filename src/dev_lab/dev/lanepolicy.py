@@ -85,8 +85,8 @@ class Policy:
     #: The test trees :mod:`dev_lab.dev.mergeaudit` reads when a merge is committed.
     test_roots: tuple[str, ...] = ('tests',)
     #: INTEGRATION-IS-MERGES-ONLY holds for every first-parent commit of the integration branch after this sha
-    #: (:mod:`dev_lab.dev.sessionbranch`), or after its first-parent root commit when ``'root'`` (a new repo); a push
-    #: that CREATES the branch is refused while it is ``''``.
+    #: (:mod:`dev_lab.dev.sessionbranch`), or after the first first-parent commit declaring it when
+    #: ``'declaration'``; a push that CREATES the branch is refused while it is ``''``.
     merges_only_since: str = ''
     #: How many commits behind ``origin/<integration>`` a branch may sit: ``forge serve`` raises an
     #: ``integration`` alarm for a child branch past it; no local push reads it (:mod:`dev_lab.dev.forgeintegration`).

@@ -370,8 +370,9 @@ branch's, fixed by the one relock pull request, and `forge sync` on a child merg
 ([PR-HEAD-IS-CURRENT](refusals.md#pr-head-is-current)).
 
 Before `pr_merges_since` stands, INTEGRATION-IS-MERGES-ONLY holds instead: a new first-parent commit on the
-integration branch after `merges_only_since` (a sha, or `root`: after the branch's first-parent root commit, the
-start a new repo's family-root commit declares, since no commit names its own sha) that is not a two-parent merge with a `Merged-Branch:` trailer
+integration branch after `merges_only_since` (a sha, or `declaration`: after the first first-parent commit declaring
+that value -- a new repo's root commit, or its last scaffold commit before the first push -- since no commit names its
+own sha) that is not a two-parent merge with a `Merged-Branch:` trailer
 whose merge audit passes.
 
 The CPU/box seat stays a RESOURCE lock; it decides no ownership.

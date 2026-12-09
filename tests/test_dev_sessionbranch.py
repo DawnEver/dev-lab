@@ -351,16 +351,13 @@ def test_creating_the_integration_branch_judges_only_commits_after_the_declared_
     assert done.returncode == 0, done.stderr
 
 
-def test_a_new_repo_creates_its_integration_branch_from_a_root_commit_declaring_root(tmp_path: Path) -> None:
-    """A lone root commit declaring ``merges_only_since = 'root'`` creates the branch; a non-merge past it is not."""
+def _fresh(tmp_path: Path) -> Path:
+    """A clone of an EMPTY origin on ``int/line``, the pre-push hook installed: a new repo before its first push."""
     origin = tmp_path / 'fresh.git'
     _git(tmp_path, 'init', '--bare', '-b', 'stable', str(origin))
     work = tmp_path / 'fresh'
     _git(tmp_path, 'clone', str(origin), str(work))
     _git(work, 'checkout', '-b', 'int/line')
-    (work / 'pyproject.toml').write_text(_DECL + "merges_only_since = 'root'\n", encoding='utf-8')
-    _git(work, 'add', '.')
-    _git(work, 'commit', '-m', 'chore: family root')
     hooks = tmp_path / 'hooks'
     hooks.mkdir()
     (hooks / 'pre-push').write_text(
@@ -370,15 +367,50 @@ def test_a_new_repo_creates_its_integration_branch_from_a_root_commit_declaring_
     )
     (hooks / 'pre-push').chmod(0o755)
     _git(work, 'config', 'core.hooksPath', hooks.as_posix())
-    _git(work, 'branch', 'keep')
-    _git(work, 'commit', '--allow-empty', '-m', 'feat: not a merge')
-    refused = _push(work, 'int/line')
-    assert refused.returncode != 0
-    assert 'INTEGRATION-IS-MERGES-ONLY' in refused.stderr
-    _git(work, 'reset', '--hard', 'keep')
+    return work
+
+
+def _scaffold(work: Path, message: str, *, declares: bool) -> None:
+    """A non-merge commit; *declares* writes ``merges_only_since = 'declaration'`` into its pyproject."""
+    (work / 'pyproject.toml').write_text(_DECL + ("merges_only_since = 'declaration'\n" if declares else ''), 'utf-8')
+    (work / f'{len(list(work.glob("*.txt")))}.txt').write_text(message, encoding='utf-8')
+    _git(work, 'add', '.')
+    _git(work, 'commit', '-m', message)
+
+
+def test_a_lone_root_commit_declaring_declaration_creates_the_integration_branch(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=True)
     done = _push(work, 'int/line')
     assert done.returncode == 0, done.stderr
     assert _remote(work, 'int/line') == _git(work, 'rev-parse', 'int/line')
+
+
+def test_scaffold_commits_whose_last_declares_declaration_create_the_integration_branch(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=False)
+    _scaffold(work, 'feat: scaffold', declares=False)
+    _scaffold(work, 'chore: start INTEGRATION-IS-MERGES-ONLY', declares=True)
+    done = _push(work, 'int/line')
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_non_merge_after_the_declaring_commit_is_refused(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=True)
+    _scaffold(work, 'feat: not a merge', declares=True)
+    refused = _push(work, 'int/line')
+    assert refused.returncode != 0
+    assert 'INTEGRATION-IS-MERGES-ONLY' in refused.stderr
+    assert 'is not a merge' in refused.stderr
+
+
+def test_creating_the_integration_branch_with_no_start_declared_names_declaration(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=False)
+    refused = _push(work, 'int/line')
+    assert refused.returncode != 0
+    assert '"declaration"' in refused.stderr
 
 
 def test_a_push_that_drops_the_integrator_table_is_judged_by_the_table_origin_held(repo: Path) -> None:
