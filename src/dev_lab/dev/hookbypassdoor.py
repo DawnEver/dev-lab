@@ -36,7 +36,7 @@ from dev_lab.dev.storage import output_path
 from dev_lab.ops.consent.client import preflight, public_key
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, verify
 
-__all__ = ['admit', 'held', 'main', 'write_request']
+__all__ = ['admitting_grant', 'held', 'main', 'write_request']
 
 _REFUSED: Final = 2
 _NOT_ADMITTED: Final = 1
@@ -63,7 +63,7 @@ def held(now: float) -> list[Credential]:
     return found
 
 
-def admit(
+def admitting_grant(
     rule_id: str, command: str, *, root: Path, session: str | None, now: float, grants: Held = held
 ) -> Credential | None:  # fmt: skip
     """The live grant admitting *command* refused by *rule_id*, its audit line written at *root*; else ``None``."""
@@ -93,7 +93,7 @@ def _admit_stdin() -> int:
     if not isinstance(payload, dict):
         return _NOT_ADMITTED
     payload = cast('dict[str, Any]', payload)
-    found = admit(
+    found = admitting_grant(
         str(payload.get('rule') or ''), str(payload.get('command') or ''), root=Path(payload.get('cwd') or Path.cwd()),
         session=str(payload.get('session') or '') or None, now=time.time(),
     )  # fmt: skip

@@ -39,6 +39,8 @@ from lab_commons.log import emit
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev._task_record import ARCHIVE
 from dev_lab.dev.taskjournal import digest, frontmatter, record
+from dev_lab.dev.taskledger import ledger
+from dev_lab.dev.taskpublish import refresh
 
 __all__ = [
     'CHECK_DOOR',
@@ -226,7 +228,6 @@ def start_line(tasks: Path) -> str:
 def rulings_digest(cwd: Path) -> str:
     """The SessionStart rulings digest of the open task *cwd*'s branch names; ``''`` when it names none."""
     from dev_lab.dev._task_record import current  # noqa: PLC0415
-    from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
 
     if (slug := current(cwd)) is None or (found := record(ledger() / slug, strict=False)) is None:
         return ''
@@ -244,9 +245,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if words[:1] != ['session-start']:
         emit('usage: python -m dev_lab.dev.taskmodules session-start', err=True)
         return 2
-    from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
-    from dev_lab.dev.taskpublish import refresh  # noqa: PLC0415
-
     try:
         stale = refresh(ledger())
         emit(start_line(ledger()))

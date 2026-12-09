@@ -98,6 +98,7 @@ are too unqualified to survive being flattened into a namespace this wide.
   identifier whose trailing segment spells a unit, because the unit belongs in the VALUE (see
   :func:`lab_commons.quantity.parse_si`). It reports the token set it searched for, so finding
   nothing is distinguishable from searching for nothing.
+* :mod:`dev_lab.dev.unit_tokens` -- the unit-token registry: name segments that spell a unit, and the exclusions.
 * :mod:`dev_lab.dev.unit_slices` -- the unit-in-name gap that scan does NOT see, measured as
   named slices (locals, attributes, output keys, Rust identifiers, comment units, absolute
   tolerances) and reported, never a verdict; ``python -m dev_lab.dev.units report <root>``.
@@ -625,6 +626,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.taskledger` -- the ONE reader of the global task ledger and of the task a branch pr/<task>/ names.
 * :mod:`dev_lab.dev.task` -- the task door: ``python -m dev_lab.dev.task``, the one writer of the task ledger.
 * :mod:`dev_lab.dev.taskclaim` -- ``task start``: the claim IS the pushed branch; and its takeover.
+* :mod:`dev_lab.dev.taskmodules` -- new work lands on a module task named explicitly; the umbrella marks itself.
 * :mod:`dev_lab.dev.taskremind` -- the Stop row reminding a task branch with unpushed work to push.
 * :mod:`dev_lab.dev.machinehooks` -- the session checks run from the machine's dev-lab environment, not a checkout's.
 * :mod:`dev_lab.dev.sessioncheck` -- session start: the main checkout on its integration branch, the env fitting.
@@ -700,6 +702,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   of the complexity report.
 * :mod:`dev_lab.dev.consentguard` -- CONSENT-CODE-FROM-THE-USER: where granted consent credentials live, and the
   refusal of an agent writing there (:mod:`dev_lab.ops.consent`).
+* :mod:`dev_lab.dev.hookbypass` -- a hook row bypassed only by the user's TOTP grant: one rule, one target, time-boxed.
+* :mod:`dev_lab.dev.hookbypassdoor` -- the hook-bypass door: ``preflight`` a grant request; the engine's ``--admit``.
 * :mod:`dev_lab.dev.branchset` -- ONE-BRANCH-PER-SESSION: the DECLARED branch set, and what to merge or delete.
 * :mod:`dev_lab.dev.branchsetmigrate` -- a retired branchset key rewritten once (FORMATS-MIGRATE-ONCE); the merge judge.
 * :mod:`dev_lab.dev.branchcensus` -- the census of a checkout beyond its branch set: undeclared origin and local
@@ -837,6 +841,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.ask` -- the one intake of a typed value: shown as typed, checked against its shape first.
 * :mod:`dev_lab.dev.layout` -- DECLARED-LAYOUT and NO-BACKUP-COPIES: the whole tree an allow-list of formats per
   directory, no copy or backup under output/ or scratch/; the incremental scan and the write hook over one table.
+* :mod:`dev_lab.dev.layout_table` -- the declared half of the layout: ``[layout]`` read, validated and matched.
 * :mod:`dev_lab.dev.outputcode` -- OUTPUT-HOLDS-NO-CODE: the Write/Edit refusal of code under ``output/``, and the
   source scan for a door writing it there.
 * :mod:`dev_lab.dev.backedup` -- a file replaced whole and atomically, its previous content kept in a dated backup.
