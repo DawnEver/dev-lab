@@ -100,9 +100,9 @@ def test_a_family_command_cannot_pass_with_a_malformed_layout_policy(tmp_path: P
         '[tool.dev_lab.layout]\nmodule_unit = "guessed"\nmodule_limit = 300\n',
         encoding='utf-8',
     )
+    execute = commandpart._door.run  # the real launcher, read before _wired fakes it: the guard's git must run
     posted = _wired(tmp_path, monkeypatch, code=0)
     started: list[list[str]] = []
-    execute = commandpart._door.run
 
     def run(argv: list[str], **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         started.append(list(argv))
