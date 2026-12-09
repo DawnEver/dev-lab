@@ -122,8 +122,11 @@ status_of = "<list field>"            # a status list aligned entry by entry wit
 - No quantity on `int`; counts are pure numbers.
 - **Provenance** (`decided_by`, a record's `status`) is admitted and checked in shape, never generated: it changes
   no type. **Constraints** (`length`, `minimum_items`, `unique_items`, `finite`, `strictly_increasing`, `exceeds`,
-  `exclusive_minimum`, `exclusive_maximum`, `status_of`) are metadata like the next item: checked in shape, enforced
-  by the consumer's reader. Any other key is refused (IR-FIELD-SPEC), naming every key the row holds.
+  `exclusive_minimum`, `exclusive_maximum`, `status_of`) are checked in shape and GENERATED: the Python reader and
+  the Rust `validate()` refuse a violating value alike, `<Record>.<field>[<i>]: expected <rule> (<key>), got
+  <value>` (`finite` is the float rule every float obeys, IR-NON-FINITE; `exceeds` and `status_of` apply when the
+  sibling is present; `status_of` means one entry per entry of that list). A consumer's reader never repeats them.
+  Any other key is refused (IR-FIELD-SPEC), naming every key the row holds.
 - A `quantity` on a `list:float` (or `list:complex`) applies to each item: each crosses the unit boundary.
 - **Metadata** (`default`, `default_from`, `one_of`, `requires`, `nonempty`, `string`, `array`, `fill`,
   `minimum`, `maximum`) is ADMITTED and validated in shape: each names fields that exist, of a kind it can apply
