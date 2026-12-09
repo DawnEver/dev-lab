@@ -28,8 +28,8 @@ from typing import Any, Final
 
 from lab_commons.outcomes import Status
 
+from dev_lab.dev.mainsync import registered
 from dev_lab.dev.venvpointer import current
-from dev_lab.ops.config import INTEGRATION_REF
 from dev_lab.supervise.component import ActionContext
 from dev_lab.supervise.process.base import Ran
 from dev_lab.supervise.release import Snapshot
@@ -203,13 +203,14 @@ def _git(plan: Plan, ctx: ActionContext, repo: str, args: list[str], timeout: in
     return ctx.manager.run_capped(['git', '-C', plan.repositories[repo], *args], memory_max='256M', timeout=timeout)
 
 
-def fetch(plan: Plan, ctx: ActionContext, *, branch: str = INTEGRATION_REF) -> PhaseResult:
+def fetch(plan: Plan, ctx: ActionContext, *, branch: str | None = None) -> PhaseResult:
     """Fetch every repository and read the commits the remote now holds.
 
     Args:
         plan: the deployment's plan.
         ctx: the acting context.
-        branch: the branch a release is taken from.
+        branch: the branch a release is taken from; default each repository's registered integration branch
+            (:func:`dev_lab.dev.mainsync.registered`, user ruling D82).
 
     Returns:
         The commits by repository name, or a failure saying which fetch went wrong.
@@ -219,9 +220,13 @@ def fetch(plan: Plan, ctx: ActionContext, *, branch: str = INTEGRATION_REF) -> P
     for name in plan.repositories:
         if not _git(plan, ctx, name, ['fetch', 'origin', '--quiet'], timeout=300).ok:
             return PhaseResult(ok=False, detail=f'{name}: fetch failed')
-        head = _git(plan, ctx, name, ['rev-parse', f'origin/{branch}'])
+        try:
+            followed = branch or registered(Path(plan.repositories[name]))
+        except ValueError as exc:
+            return PhaseResult(ok=False, detail=f'{name}: {exc}')
+        head = _git(plan, ctx, name, ['rev-parse', f'origin/{followed}'])
         if not head.ok:
-            return PhaseResult(ok=False, detail=f'{name}: origin/{branch} does not resolve')
+            return PhaseResult(ok=False, detail=f'{name}: origin/{followed} does not resolve')
         commits[name] = head.out.strip()
     return PhaseResult(ok=True, commits=commits)
 
@@ -373,7 +378,7 @@ def activate(plan: Plan, ctx: ActionContext, commits: dict[str, str]) -> PhaseRe
 
     """
     for name, wanted in commits.items():
-        if not _git(plan, ctx, name, ['merge', '--ff-only', 'origin/main']).ok:
+        if not _git(plan, ctx, name, ['merge', '--ff-only', wanted]).ok:
             return PhaseResult(ok=False, detail=f'{name}: could not fast-forward to {wanted[:8]}')
         if not _git(plan, ctx, name, ['merge-base', '--is-ancestor', wanted, 'HEAD']).ok:
             return PhaseResult(ok=False, detail=f'{name}: HEAD is not {wanted[:8]} after the merge')

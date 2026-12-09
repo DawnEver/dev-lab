@@ -5,9 +5,9 @@ that a live session, a watch or an MCP server may never leave. So no environment
 process: :mod:`dev_lab.dev.dep` builds each new one beside the live one at ``ROOT/.venvs/<name>/`` and
 :func:`publish` makes it current by swapping ONE link, ``ROOT/.venv`` (user ruling 2026-11-20: ``.venv`` is the
 name every tool expects): a symlink on POSIX, replaced atomically (a temp link ``os.replace``-d over it); a junction on
-Windows, where no directory replace is atomic, so a temp junction is made first and the swap is a removal and a
-rename -- measured 2026-11-20 at a 5-8 ms gap for a remove-and-create, with processes running from the old target
-and through the link itself; a reader in that gap finds no ``.venv`` and names the bootstrap door. A running process
+Windows, retargeted IN PLACE by one reparse-point write, since no directory replace is atomic there -- the retired
+removal-and-rename left a 5-8 ms gap (measured 2026-11-20) in which a process running through the link lazily
+imported a module and got ``FileNotFoundError`` (measured 2026-12-09, mid ``dep --sync``). A running process
 keeps the environment it started from (every resolver answers ``.venv`` RESOLVED); every new launch takes the new one.
 
 A plain ``.venv`` directory (a checkout never published) is its own environment until a publish moves it into
@@ -56,7 +56,8 @@ from dev_lab.dev.liverun import Census, occupants, removal_holders
 from dev_lab.dev.processkinds import describe, label
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
-from dev_lab.dev.venvpointer import HOME, POINTER, RETIRED_POINTER, is_link, lock_digest, named, swap
+from dev_lab.dev.venvpointer import CHECKOUT_MARK, HOME, POINTER, RETIRED_POINTER, is_link, lock_digest, named, swap
+from dev_lab.dev.venvpointer import home as venv_home
 from dev_lab.dev.venvshare import borrowers
 
 __all__ = [
@@ -104,12 +105,12 @@ def fresh(root: Path) -> Path:
     after). The lock digest says which resolution it holds; the stamp keeps two builds of one lock apart.
     """
     stem = f'{lock_digest(root)}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
-    home, n = Path(root) / HOME, 0
+    home, n = venv_home(Path(root)), 0
     env = home / stem
     while env.exists() or _marker(env).exists():
         n += 1
         env = home / f'{stem}-{n}'
-    home.mkdir(parents=True, exist_ok=True)
+    _marked_home(Path(root))
     _marker(env).write_text(str(os.getpid()), encoding='utf-8')
     return env
 
@@ -121,6 +122,15 @@ def target(root: Path, base: str, live: Path, *, side_by_side: bool) -> tuple[Pa
     """
     prefix = fresh(root) if side_by_side else live
     return prefix, str(prefix.joinpath(*Path(base).relative_to(live).parts))
+
+
+def _marked_home(root: Path) -> Path:
+    """*root*'s environment home, made; a bound one carries :data:`CHECKOUT_MARK` naming *root*."""
+    home = venv_home(root)
+    home.mkdir(parents=True, exist_ok=True)
+    if home != root / HOME:
+        (home / CHECKOUT_MARK).write_bytes(str(root.absolute()).encode())
+    return home
 
 
 def _marker(env: Path) -> Path:
@@ -158,6 +168,7 @@ def publish(root: Path, env: Path, *, census: Census = processes) -> str:
             f'tick exited 127). Rebuild it:\n{sys.executable} -m dev_lab.dev.dep --bootstrap {root}'
         )
         raise PublishRefused(msg)
+    _marked_home(root)
     link = root / POINTER
     if link.is_dir() and not is_link(link) and (why := _set_aside(root, census=census)):
         msg = f'{env} built but not published: {why}'
@@ -171,6 +182,7 @@ def publish(root: Path, env: Path, *, census: Census = processes) -> str:
 def _set_aside(root: Path, *, census: Census) -> str:
     """Move a plain ``.venv`` directory into :data:`HOME`, held or not (module docstring); why not, else ``''``."""
     plain = root / POINTER
+    # In-tree even when the home is bound: a rename never crosses volumes.
     aside = root / HOME / f'{LEGACY}{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
     try:
         aside.parent.mkdir(parents=True, exist_ok=True)
@@ -198,7 +210,7 @@ def migrate(root: Path, *, census: Census = processes) -> str:
     if not retired.exists():
         return ''
     name = retired.read_text(encoding='utf-8').split('\n', 1)[0].strip()
-    env = root / HOME / name
+    env = venv_home(root) / name
     if name and name not in {'.', '..'} and not any(c in name for c in '/\\:') and env.is_dir() and named(root) != env:
         try:
             publish(root, env, census=census)
@@ -274,7 +286,7 @@ def reclaim(root: Path, *, census: Census = processes, building_here: bool = Fal
 
 def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     lines = [line] if (line := migrate(root, census=census)) else []
-    home, live = root / HOME, named(root)
+    home, live = venv_home(root), named(root)
     plain = live is None and (root / POINTER).is_dir() and not is_link(root / POINTER)
     if not home.is_dir() or (live is None and not plain):
         return tuple(lines)
@@ -346,7 +358,7 @@ def _holder(lock: Path, *, census: Census) -> str:
 
 def build_holder(root: Path, *, census: Census = processes) -> str:
     """Who holds *root*'s :data:`BUILD_LOCK` now, named with its door; ``''`` when no run holds it (a probe only)."""
-    lock = Path(root) / HOME / BUILD_LOCK
+    lock = venv_home(Path(root)) / BUILD_LOCK
     if not lock.is_file():
         return ''
     with held(lock) as mine:
@@ -356,7 +368,7 @@ def build_holder(root: Path, *, census: Census = processes) -> str:
 @contextlib.contextmanager
 def exclusive_build(root: Path, *, census: Census = processes) -> Iterator[None]:
     """Hold *root*'s :data:`BUILD_LOCK` for the block; raise :class:`BuildBusy` naming the holder when it is held."""
-    lock = Path(root) / HOME / BUILD_LOCK
+    lock = venv_home(Path(root)) / BUILD_LOCK
     with held(lock) as mine:
         if not mine:
             raise BuildBusy(_holder(lock, census=census))

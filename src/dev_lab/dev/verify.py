@@ -26,6 +26,10 @@ EXIT CODES, and the two non-zero ones are DIFFERENT ON PURPOSE:
 * ``1`` -- FAIL. The proof held and the failures are NAMED. Fix the code.
 * ``3`` -- INCONCLUSIVE. The run cannot say. Re-run it, or fix what truncated it. A caller that
   collapses 1 and 3 has rebuilt the bug the verdict algebra exists to end.
+* ``6`` -- REFUSED. The box (or the environment seat) refused admission within the ``--lock-wait`` queue bound:
+  NOTHING WILL RUN, and waiting on this process gains nothing. Its last line is ``VERIFY REFUSED, will not run:
+  <cause>`` naming the door -- wait for the first holder until its deadline and re-run, or shrink the ask
+  (fewer targets, fewer workers with ``-n <k>``). See docs-src/dev/refusals.md#verify-refused.
 
 ``2`` stays argparse's refused argv: these are the producer exit contract (:mod:`dev_lab.dev.producer`).
 """
@@ -36,14 +40,17 @@ import argparse
 import functools
 import json
 import os
+import sqlite3
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
-from lab_commons.box import POLL_S, Refused
+from lab_commons.box import POLL_S, Holding, Refused
+from lab_commons.box.demand import not_admitted
+from lab_commons.box.ledger import holdings
 from lab_commons.hpc.needsets import BASE
 from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
@@ -79,6 +86,7 @@ from dev_lab.dev.verdictstore import ContentKey, Found
 from dev_lab.dev.verifybox import (
     MEASURE_WAIT_S,
     WAIT_S,
+    holders_line,
     serial_width,
 )
 from dev_lab.dev.verifysteps import run_verify
@@ -88,6 +96,7 @@ __all__ = [
     'EXIT_CODES',
     'is_targeted',
     'main',
+    'missing_refusal',
     'project_root',
     'run_key',
 ]
@@ -132,6 +141,16 @@ def project_root(start: Path | None = None) -> Path:
     return Path(found.stdout.strip()).resolve()
 
 
+def missing_refusal(root: Path, missing: Sequence[str]) -> str:
+    """Why selected *missing* paths refuse: verify tests only *root*'s own tree, and the door that runs them."""
+    return (
+        f'verify: refused -- selected path(s) not in the checkout {root}: {", ".join(missing)}. verify tests only the '
+        f'tree it runs in, never a sibling checkout or its build. Door: name paths relative to {root} that exist '
+        'there, or run verify from the checkout that holds them (its own interpreter); a tree without the build '
+        'those tests need pushes and reads the forge part tests/<part> (VERDICTS-FROM-THE-FORGE).'
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m dev_lab.dev.verify [-- pytest args]``: :func:`_main`, a full volume refused as DISK-FULL.
 
@@ -161,8 +180,8 @@ def _main(argv: list[str] | None) -> int:
     exits INCONCLUSIVE, because nothing was measured.
 
     :class:`~lab_commons.box.Refused` -- the environment seat held, or no room in the box -- takes one
-    route, with one exit code: nothing was measured, and INCONCLUSIVE is what a run that cannot say is
-    required to say. The line NAMES the holder and the remedy, because "busy" sends its reader to the
+    route, with one exit code, REFUSED (6): nothing ran and nothing will, which a waiting caller must tell
+    apart from INCONCLUSIVE. The line NAMES the holder and the remedy, because "busy" sends its reader to the
     process table to guess and guessing wrong kills somebody's evidence.
 
     ONLY THE PRODUCER POSTS (VERDICTS-FROM-THE-FORGE): a run inside the process ``forge serve`` spawned for
@@ -184,7 +203,8 @@ def _main(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(
         prog='python -m dev_lab.dev.verify',
         description='Run ruff check, ruff format --check, typos and pytest, and print a citable verdict.',
-        epilog='Exit codes: 0 pass, 1 fail (failures named), 2 refused argv, 3 inconclusive (the run cannot say).',
+        epilog='Exit codes: 0 pass, 1 fail (failures named), 2 refused argv, 3 inconclusive (the run cannot say), '
+        '6 refused by the box (nothing will run; the last line names the door).',
     )
     parser.add_argument(
         '--lock-wait',
@@ -225,9 +245,7 @@ def _main(argv: list[str] | None) -> int:
     targeted = is_targeted(root, arguments)
     outside, workstation = _outside(root, parsed.part, arguments, targeted=targeted)
     missing = missing_paths(root, arguments)
-    refused = (
-        f'verify: refused -- selected path(s) not in the checkout {root}: {", ".join(missing)}' if missing else None
-    )
+    refused = missing_refusal(root, missing) if missing else None
     # #1429: verify tests THIS tree, never another checkout's src/ its interpreter would import
     refused = refused or foreign_import_refusal(root) or (None if targeted else outside)
     refused = refused or _env_refusal(root, parsed.part, arguments, targeted=targeted)
@@ -287,7 +305,7 @@ def _lead(
     try:
         answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
     except Refused as exc:  # the Box refused before any leader (a free-space floor): its own cause and door, unchanged
-        code, _lines = _inconclusive(str(exc))
+        code, _lines = _refused(exc, wait_s=wait_s, offer='')
         return unreachable(f'the box refused: {exc}', Owner.SCHEDULING) if post is not None else code
     shared = json.loads(answer)
     if attached:
@@ -401,6 +419,36 @@ def run_key(root: Path, pytest_args: tuple[str, ...]) -> RunKey:
     )
 
 
+def refused_line(exc: Refused, held: list[Holding], wait_s: float) -> str:
+    """The ONE terminal line of a run the box refused: its cause and its door (docs-src/dev/refusals.md#verify-refused).
+
+    The door's holder is read off the ledger (*held*, structured), never parsed out of the refusal text.
+    """
+    named = [h for h in held if h.what in str(exc)]  # the holders the box itself names as blocking, if any
+    first = holders_line(named or held, mine='').split(', ')[0] if held else ''
+    if not not_admitted(str(exc)):  # not a full queue (a disk floor, a seat): the refusal's own text is its door
+        wait = 'clear the cause it names and re-run'
+    else:
+        wait = f'wait for {first} and re-run' if first else 're-run once the box has room'
+    return (
+        f'VERIFY REFUSED, will not run: {exc}. Door: {wait}; or shrink the ask -- fewer targets, or fewer workers '
+        f'with -n <k> after -- ; --lock-wait "<duration>" sets the {wait_s:.0f} s queue bound.'
+    )
+
+
+def _refused(exc: Refused, *, wait_s: float, offer: str) -> tuple[int, list[str]]:
+    """A run the box refused: its offer (if any), then :func:`refused_line` LAST, and the REFUSED exit code."""
+    try:
+        held = holdings()
+    except OSError, sqlite3.Error:  # an unreadable ledger still refuses, with the door unnamed
+        held = []
+    if offer:
+        emit(offer, err=True)
+    line = refused_line(exc, held, wait_s)
+    emit(line, err=True)
+    return ProducerExit.REFUSED, [*([offer] if offer else []), line]
+
+
 def _inconclusive(line: str) -> tuple[int, list[str]]:
     """A run that measured nothing: *line* to stderr, the INCONCLUSIVE exit code, and the line it printed."""
     emit(line, err=True)
@@ -438,12 +486,7 @@ def _judge(
     except MalformedAllowance as exc:
         return _inconclusive(f'verify refuses to run: {exc}')
     except Refused as exc:  # CAPACITY, never a verdict: a producer's claim goes back to claimable (UNREACHABLE)
-        code, lines = _inconclusive(
-            f'verify: inconclusive -- this box is held and nothing was measured. Held by: {exc}. '
-            f'Wait for it, or stop that holder, then re-run; '
-            f'--lock-wait "<duration>" raises or drops the {wait_s:.0f} s ceiling on the wait. '
-            f'{offer_line(root, head, arguments)}'
-        )
+        code, lines = _refused(exc, wait_s=wait_s, offer=offer_line(root, head, arguments))
         return (unreachable(f'the box is held: {exc}', Owner.SCHEDULING) if post is not None else code), lines
     except UnverifiableLog as exc:
         return _inconclusive(

@@ -10,8 +10,9 @@ module is dev-lab's ONE adapter onto it (:func:`kind_root`, :func:`output_path`)
   hand-edits an rclone config; the secret never reaches argv, a log or this module's output.
 * ``check <remote> [--to P]`` renders, then lists the remote's top level through the pinned rclone: the one proof a
   placed secret reaches it (rclone absent names :func:`dev_lab.dev.toolrelease.door`).
-* :func:`run_objects` is that proof for the family's run store (``[storage] objects``): it returns the
-  :class:`lab_commons.objects.RcloneObjects` every run's oversize results travel through, or refuses by name.
+* :func:`lock_objects` is that proof for the family's ONE store of lock-named objects (``[storage] objects``,
+  capped by ``objects_cap``): it returns the :class:`lab_commons.objects.RcloneObjects` whose ``put`` is the one
+  upload door, or refuses by name. Run output is never uploaded (user ruling 2026-11-30).
 * ``publish [--to P]`` writes the bound roots as JSON (:func:`publish`) for the agent-guard engine, which reads no
   TOML: a worktree under a bound ``worktrees`` root is admitted by WORKTREES-STAY-INSIDE only through it.
 * ``migrate <kind>`` moves the in-tree default of a bound kind to its bound root ONCE and leaves a marker; a
@@ -49,9 +50,11 @@ __all__ = [
     'Run',
     'StaleTree',
     'StoreUnreached',
+    'bound_root',
     'check',
     'checkout_output_path',
     'kind_root',
+    'lock_objects',
     'main_of',
     'migrate',
     'output_path',
@@ -61,7 +64,6 @@ __all__ = [
     'render',
     'rendered',
     'roots_file',
-    'run_objects',
     'worktrees_root',
 ]
 
@@ -99,6 +101,12 @@ def kind_root(kind: str, tree: Path, *, declared: _storage.Storage | None = None
     """Where *kind* of the checkout *tree* lives: bound by this machine, or its in-tree default."""
     main = main_of(tree)
     return _storage.root(kind, main.name, main, storage=declared)
+
+
+def bound_root(kind: str, tree: Path, *, declared: _storage.Storage | None = None) -> Path | None:
+    """Where this machine BINDS *kind* of the checkout *tree*; ``None`` when it is unbound (the caller's default)."""
+    held = declared if declared is not None else _storage.declared()
+    return kind_root(kind, tree, declared=held) if kind in held.roots else None
 
 
 def worktrees_root(tree: Path, *, declared: _storage.Storage | None = None) -> Path:
@@ -290,7 +298,7 @@ def check(
     return f'{remote}: reached ({len(done.stdout.splitlines())} top-level entr(y/ies)) through {written}'
 
 
-def run_objects(
+def lock_objects(
     repo: Path, *, declared: _storage.Storage | None = None, rclone: Sequence[str] = (), run: Run = _door.run,
     to: Path = _objects.RCLONE_CONFIG,
 ) -> _objects.RcloneObjects | None:  # fmt: skip

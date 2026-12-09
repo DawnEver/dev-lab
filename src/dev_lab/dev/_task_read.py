@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dev_lab.dev import taskjournal, taskledger
+from dev_lab.dev import hoststrength, taskjournal, taskledger
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev._task_record import ARCHIVE, archived, current, slug_of, status
 from dev_lab.dev.taskledger import ledger
@@ -32,14 +32,20 @@ def bound(cwd: Path, named: str | None) -> str:
     raise TaskRefused(msg)
 
 
+def _seat(folder: Path) -> str:
+    """The seat column: task *folder*'s ``seat:`` and its host's strength (:mod:`dev_lab.dev.hoststrength`)."""
+    seat = taskjournal.frontmatter((folder / 'TASK.md').read_text(encoding='utf-8')).get('seat', '').strip()
+    return f'seat {seat} [{hoststrength.strength(seat)}]' if seat else 'no seat'
+
+
 def listing() -> str:
-    """One line per task in the ledger: slug, status, open items, decisions, goal."""
+    """One line per task in the ledger: slug, status, seat and its host's strength, open items, decisions, goal."""
     root = ledger()
-    found = [taskjournal.record(d, strict=False) for d in sorted(root.iterdir()) if d.is_dir()
+    found = [(d, taskjournal.record(d, strict=False)) for d in sorted(root.iterdir()) if d.is_dir()
              and not d.name.startswith('.') and d.name != ARCHIVE]  # fmt: skip
     return '\n'.join(
-        f'{r.slug}\t{r.status}\t{len(r.open_items)} open\t{len(r.journal.decisions)} decisions\t{r.goal}'
-        for r in found
+        f'{r.slug}\t{r.status}\t{_seat(d)}\t{len(r.open_items)} open\t{len(r.journal.decisions)} decisions\t{r.goal}'
+        for d, r in found
         if r is not None
     )
 

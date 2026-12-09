@@ -7,6 +7,7 @@ with one changed path INSIDE the footprint: that test must NOT carry.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -339,3 +340,73 @@ def test_every_commit_shares_one_parse_per_blob_and_judges_exactly_as_a_fresh_pa
     footprint._PARSES.clear()
     footprint.Footprints.at(tmp_path, a).reaches('tests/test_core.py', ['x'])
     assert len(footprint._PARSES) == 2, 'the least recently used parses were dropped past the bound'
+
+
+def test_a_commit_reads_only_the_blobs_no_commit_parsed_and_judges_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A consumer 2026-12-03: every earlier sha's Footprints read every module's text (13 s of one queue read).
+
+    PLANTED CONTROL: the changed module's blob IS read; carried and equivalent answers equal a cold cache's.
+    """
+    a = _repo(tmp_path)
+    b = _commit(tmp_path, {'docs/guide.md': 'h\n'})
+    c = _commit(tmp_path, {'src/pkg/util.py': 'Y = 2\n'})
+    pairs = ((a, b), (b, c), (a, c))
+    footprint._PARSES.clear()
+    cold = [(_carried(tmp_path, x, y), forgecarry._equivalent(tmp_path, x, y)) for x, y in pairs]
+    asked: list[list[str]] = []
+    real = footprint._read_blobs
+
+    def counted(root: Path, oids: list[str]) -> dict[str, str]:
+        asked.append(list(oids))
+        return real(root, oids)
+
+    monkeypatch.setattr(footprint, '_read_blobs', counted)
+    footprint.Footprints.at(tmp_path, b).reaches('tests/test_core.py', ['src/pkg/util.py'])
+    pyproject = git_out(tmp_path, 'rev-parse', f'{b}:pyproject.toml')
+    assert asked == [[pyproject]], 'every module of b was parsed at a: only its pyproject is read'
+    assert [(_carried(tmp_path, x, y), forgecarry._equivalent(tmp_path, x, y)) for x, y in pairs] == cold
+    footprint._PARSES.clear()
+    asked.clear()
+    footprint.Footprints.at(tmp_path, c)
+    assert git_out(tmp_path, 'rev-parse', f'{c}:src/pkg/util.py') in asked[0], 'a cold cache reads every module'
+
+
+def test_one_lock_move_is_resolved_once_per_pair_of_lock_blobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A consumer 2026-12-03: resolve_lock re-read and re-diffed the same two locks per head (11.6 s).
+
+    PLANTED CONTROL: another pair of locks is resolved anew; the answer equals the first resolution's.
+    """
+    monkeypatch.setattr(lockreach, 'import_names', MAPPED.get)
+    a = _repo(tmp_path, **LOCK_TESTS, **{'uv.lock': _lock()})
+    b = _commit(tmp_path, {'uv.lock': _lock(pin='bbb')})
+    c = _commit(tmp_path, {'uv.lock': _lock(numpy='2.1.0')})
+    lockreach._REACHES.clear()
+    resolved: list[str] = []
+    real = lockreach.lock_reach
+
+    def counted(old: str, new: str, names: Callable[[str], frozenset[str] | None] | None = None) -> object:
+        resolved.append(new)
+        return real(old, new, names)
+
+    monkeypatch.setattr(lockreach, 'lock_reach', counted)
+    first = lockreach.resolve_lock(tmp_path, a, b, ['uv.lock'])
+    assert lockreach.resolve_lock(tmp_path, a, b, ['uv.lock']) == first == ('import:dev_lab',)
+    assert len(resolved) == 1, 'the same two lock blobs were resolved again'
+    lockreach.resolve_lock(tmp_path, b, c, ['uv.lock'])
+    assert len(resolved) == 2, 'another lock pair is its own resolution'
+
+
+def test_one_pass_reads_sites_and_the_breadth_first_dynamic_as_three_walks_did() -> None:
+    """The single walk keeps each reading the three walks gave.
+
+    Import sites come in source order with their enclosing function; the dynamic mechanism is the one ``ast.walk``
+    (breadth first) meets first -- the shallow ``import subprocess``, not the deeper
+    ``__import__`` a depth-first walk would meet before it.
+    """
+    text = 'def f():\n    y = __import__\n    import json\n\nimport subprocess\nfrom pkg import util\n'
+    parsed = footprint._parse('src/m.py', text, frozenset({'src'}))
+    assert parsed.dynamic == 'subprocess'
+    assert parsed.sites == (('json', 'inside f()'), ('subprocess', 'at module level'), ('pkg', 'at module level'))
+    assert 'src/pkg/util.py' in parsed.candidates

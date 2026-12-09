@@ -2,21 +2,108 @@
 
 Its tasks' queues and the inboxes of the sessions subscribed to it (never its own poster's); the tick that calls
 it is :func:`dev_lab.dev.forgefeed.poll_once`.
+
+BOARD-SEAT-WAKE: a changed issue labeled :data:`BOARD` has its new comments read (one read per changed board, from
+its own cursor); a comment line opening ``**<SEAT>:**`` or ``**<SEAT> or <SEAT>:**`` (:data:`SEAT_LINE`), each SEAT
+a seat the task ledger assigns (:func:`ledger_seats`), wakes every session here whose subscribed tasks that seat
+holds (:func:`session_seats`) with the comment's id and first line -- once per session (:func:`wake`).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import contextlib
+import json
+import re
+from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev import _forgefeed_inbox, sessionfeed, sessionprs, taskledger
+from lab_commons import home as _home
+
+from dev_lab.dev import _forgefeed_inbox, native_session, sessionfeed, sessionprs, taskjournal, taskledger
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgethreads import Thread, is_own, own, read_feed, route
+from dev_lab.dev.forgethreads import Thread, feed_dir, is_own, own, read_feed, read_json, route
+from dev_lab.dev.issuecomments import IssueComment, issue_comments
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
+    from pathlib import Path
 
     from dev_lab.dev.forge import Forge
     from dev_lab.dev.forgework import Client
+
+
+#: The label of a board issue: its comments are read for the seats they name.
+BOARD: Final = 'board'
+#: A line naming seats: ``**<SEAT>:**`` or ``**<SEAT> or <SEAT>:**`` at its start.
+SEAT_LINE: Final = re.compile(r'^\*\*(?P<names>[^*\n]+?):\*\*', re.MULTILINE)
+
+
+def ledger_seats() -> dict[str, str]:
+    """Open task slug -> its seat, for every open task of the machine's ledger with a seat; empty without a ledger."""
+    try:
+        root = taskledger.ledger()
+    except OSError, ValueError, taskledger.LedgerUnresolvedError:
+        return {}
+    seats: dict[str, str] = {}
+    for folder in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith('.')):
+        with contextlib.suppress(OSError, ValueError):
+            found = taskjournal.record(folder, strict=False)
+            if found is not None and found.status == 'open' and (seat := found.fields.get('seat', '').strip()):
+                seats[folder.name] = seat
+    return seats
+
+
+def named_seats(body: str, seats: Iterable[str]) -> set[str]:
+    """The seats *body* names on a :data:`SEAT_LINE`, only those among *seats*."""
+    known = set(seats)
+    named = {one.strip() for found in SEAT_LINE.finditer(body) for one in found['names'].split(' or ')}
+    return named & known
+
+
+def session_seats(subs: dict[str, sessionfeed.Subs], by_task: dict[str, str]) -> dict[str, set[str]]:
+    """Session -> the seats its subscribed tasks hold (*by_task*: slug -> seat)."""
+    return {s: {by_task[t] for t in sub.tasks if t in by_task} for s, sub in subs.items()}
+
+
+def _woken_path(session: str) -> Path:
+    return _home.home() / native_session.SESSIONS / f'{session}.woken'
+
+
+def wake(thread: str, comment: IssueComment, seats: set[str], held: dict[str, set[str]]) -> list[str]:
+    """Deliver *comment* on *thread* to each session holding one of *seats*, once per session; who was woken."""
+    first = next((line.strip() for line in comment.body.splitlines() if line.strip()), '')
+    mark = f'{thread}/{comment.id}'
+    woken: list[str] = []
+    for session in sorted(s for s, mine in held.items() if mine & seats):
+        path = _woken_path(session)
+        with contextlib.suppress(OSError):
+            if mark in path.read_text(encoding='utf-8').split('\n'):
+                continue
+        named = ' '.join(sorted(held[session] & seats))
+        _forgefeed_inbox.deliver(session, f'{thread} comment {comment.id} names seat {named}: {first}', thread=thread)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8') as out:
+            out.write(mark + '\n')
+        woken.append(session)
+    return woken
+
+
+def _board_cursor(thread: Thread) -> Path:
+    forge = thread.forge
+    return feed_dir() / 'boards' / forge.host / forge.owner / forge.repo / f'{thread.number}.json'
+
+
+def hear_board(client: Client, thread: Thread, by_task: dict[str, str], subs: dict[str, sessionfeed.Subs]) -> None:
+    """Read *thread*'s comments since its board cursor (first sight: since its change) and wake the seats named."""
+    path = _board_cursor(thread)
+    since = str(read_json(path).get('since') or thread.updated)
+    comments = issue_comments(client, thread.number, since=since or None)
+    seats, held = set(by_task.values()), session_seats(subs, by_task)
+    for comment in comments:
+        if named := named_seats(comment.body, seats):
+            wake(thread.key, comment, named, held)
+    newest = max([since, *(c.created for c in comments)])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'since': newest}), encoding='utf-8')
 
 
 def say_thread(thread: Thread) -> str:
@@ -43,6 +130,7 @@ def hear_feed(
     hearer, leaving every session on the box deaf.
     """
     pr_tasks, mine, subs = open_pr_tasks(), own(), sessionfeed.subscribers()
+    by_task: dict[str, str] | None = None
     heard_repos: list[str] = []
     for forge in sorted(set(forges), key=lambda f: f.identity):
         try:
@@ -53,6 +141,14 @@ def hear_feed(
         heard_repos.append(forge.identity)
         for thread in threads:
             deliver_thread(thread, route(thread, thread.labels, pr_tasks), subs, mine)
+            if thread.kind == 'issue' and BOARD in thread.labels:
+                by_task = ledger_seats() if by_task is None else by_task
+                try:
+                    hear_board(clients(forge), thread, by_task, subs)
+                except (ForgeCallFailed, OSError, ValueError) as failed:
+                    (faults if faults is not None else []).append(
+                        f'{thread.key} board comments: {str(failed).splitlines()[0]}'
+                    )
     return tuple(heard_repos)
 
 

@@ -55,6 +55,7 @@ from dev_lab.dev.githooks._gitread import (
     PushLine,
     clean_merge,
     git,
+    merging,
     parse_push_lines,
     pushed_paths,
     rewritten_paths,
@@ -199,7 +200,7 @@ def _run_hook(
         if code:
             break
     if hook.stage == 'pre-commit' and (after := worktree_diff(root)) != tree:
-        return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after))}\n', after
+        return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after), merging=merging(root))}\n', after
     return code, output, tree
 
 
@@ -207,13 +208,24 @@ def missing_executable(hook: Hook, executable: str, root: Path) -> str:
     """Row *hook* names an *executable* that is not there (a half-built venv): the row, the file, the door."""
     return (
         f'{hook.wall_rule()}: {hook.stage} row {hook.id} could not start: its executable {executable} does not exist '
-        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --sync in {root.as_posix()}\n'
+        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()}\n'
     )
 
 
-def rewrote_lines(hook: Hook, paths: Sequence[str]) -> str:
-    """A pre-commit row rewrote *paths*: the commit was NOT made, and the door is staging them (#6998)."""
+def rewrote_lines(hook: Hook, paths: Sequence[str], *, merging: bool) -> str:
+    """A pre-commit row rewrote *paths*: the commit was NOT made, and the door is staging them (#6998).
+
+    During a *merging* commit the door is one command repeated until it passes (#1737): a message given by ``-m``
+    is retyped on every abort, so the resolution lines live in git's ``MERGE_MSG`` and ``--no-edit`` reuses them.
+    """
     named = ' '.join(paths) or 'the working tree'
+    if merging:
+        return (
+            f'{hook.wall_rule()}: commit aborted: {named} changed by pre-commit row {hook.id}; the merge is still '
+            'in progress and its message (with every resolution line) belongs in MERGE_MSG '
+            '(git rev-parse --git-path MERGE_MSG), never in -m\n'
+            f'  Door: git add {named} && git commit --no-edit'
+        )
     return (
         f'{hook.wall_rule()}: commit aborted: {named} changed by pre-commit row {hook.id}; '
         f'git add {named} and commit again\n  Door: git add {named}, review the change, and commit again'
@@ -356,10 +368,16 @@ def run_stage(
 
     """
     if stage not in STAGES:
-        msg = f'unknown hook stage {stage!r}; the family runs {list(STAGES)}'
-        raise ValueError(msg)
+        # A shim newer than this interpreter's dev_lab (a stale venv) names a stage it does not know: skipping it
+        # keeps the git command it rides on (a checkout, a worktree add) instead of rolling it back (#1765).
+        emit(
+            f'[githooks] {stage}: skipped -- this dev_lab ({sys.prefix}) does not know the stage; it runs '
+            f'{list(STAGES)}. Door: bring the venv current with `python -m dev_lab.dev.dep --bootstrap {root}`.',
+            err=True,
+        )
+        return 0
     try:
-        if stage not in ADVISORY and (lagging := kitlag.kit_behind_integration(stage, root)):
+        if lagging := kitlag.kit_behind_integration(stage, root):
             emit(lagging, err=True)
             return 1
         return _run_stage(

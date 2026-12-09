@@ -354,3 +354,20 @@ def test_breakglass_hands_one_sha_and_its_reason_to_the_wave_and_moves_nothing_i
     assert integrate.main(['promote', sha, '--breakglass', '--reason', ' CI down '], cwd=tmp_path,
                           breakglass=wave) == 0  # fmt: skip
     assert asked == [(tmp_path, sha, 'CI down')]
+
+
+def test_a_promote_over_an_unreceipted_provisional_grant_is_refused_naming_it_and_the_batch_door(
+    server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D656: a forum pass grants provisionally on a task's branch; the trunk waits for the user's batch receipt."""
+    bare, repo = clone_pair(tmp_path)
+    tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
+    before = git_out(bare, 'rev-parse', 'main')
+    answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip)]))
+    grant = 'abc123 Forum-Pass: v1-migration/D700 (whole-file): freeze.receipt.json is missing'
+    monkeypatch.setattr(integrate, 'unreceipted', lambda _root, _trunk, _sha: [grant])
+    found = promote(repo, client(GITEA, Loopback(server)), tip)
+    assert found.action == 'refused'
+    assert grant in found.reasons
+    assert any('frozen request' in reason and reason.startswith('Door:') for reason in found.reasons)
+    assert git_out(bare, 'rev-parse', 'main') == before

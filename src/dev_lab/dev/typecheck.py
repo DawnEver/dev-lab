@@ -55,9 +55,11 @@ __all__ = [
     'FOUND',
     'INSTALL_DOOR',
     'RULE_ID',
+    'PyrightCrashedError',
     'check',
     'command',
     'counts',
+    'crash_diagnosis',
     'main',
     'owner',
     'platform_key',
@@ -165,6 +167,44 @@ def _recorded(root: Path, key: str) -> tuple[bool, dict[str, dict[str, int]]]:
     return 'pyright' in data.get('tool', {}), records
 
 
+#: A crashed pyright's words -> the cause named and its door, first match wins (EVERY-WALL-TEACHES).
+_CRASH_CAUSES: Final = (
+    (('modulenotfounderror', 'importerror', 'no module named'), 'an import', INSTALL_DOOR),
+    (
+        ('config', 'pyproject', 'could not be parsed'),
+        'its configuration',
+        'fix [tool.pyright] in pyproject.toml (`python -m pyright` in the checkout shows the error)',
+    ),
+    (
+        ('node', 'npm', 'nodeenv'),
+        'its Node.js runtime',
+        INSTALL_DOOR + '; pyright downloads Node on first run, so a box without network needs Node on PATH',
+    ),
+)
+#: How many of a crashed pyright's lines are shown; the rest is in the checker's own run.
+_CRASH_LINES: Final = 8
+
+
+class PyrightCrashedError(RuntimeError):
+    """Pyright exited 2+ (a crash, a config or runtime error) rather than reporting counts; carries its diagnosis."""
+
+
+def crash_diagnosis(returncode: int, stderr: str, stdout: str) -> str:
+    """Pyright's own first error lines, the cause named from them and its door. Pure over its arguments."""
+    said = [line for line in (stderr.splitlines() + stdout.splitlines()) if line.strip()][:_CRASH_LINES]
+    lowered = '\n'.join(said).lower()
+    cause, remedy = 'an unclassified crash', f'run `python -m pyright` in the checkout and read its error; {_DETAILS}'
+    for words, named, door in _CRASH_CAUSES:
+        if any(word in lowered for word in words):
+            cause, remedy = named, door
+            break
+    shown = ''.join(f'  | {line}\n' for line in said) or '  | (pyright printed nothing)\n'
+    return (
+        f'{RULE_ID}: pyright exited {returncode}, a crash of the checker rather than a count; cause: {cause}\n'
+        f'{shown}Door: {remedy}\n'
+    )
+
+
 def _measure(root: Path, pyright: tuple[str, ...], key: str) -> dict[str, object]:
     done = _door.run(
         [*pyright, '--outputjson', '--pythonplatform', _KEYS[key], '--pythonpath', sys.executable],
@@ -176,6 +216,8 @@ def _measure(root: Path, pyright: tuple[str, ...], key: str) -> dict[str, object
         check=False,
         timeout=1200,
     )
+    if done.returncode >= ERRORED:
+        raise PyrightCrashedError(crash_diagnosis(done.returncode, done.stderr or '', done.stdout or ''))
     report = json.loads(done.stdout)
     if not isinstance(report, dict):
         raise TypeError(done.stdout[:200])
@@ -211,6 +253,9 @@ def _measured(root: Path, handle: IO[str], key: str) -> tuple[dict[str, int], di
         return ERRORED
     try:
         report = _measure(root, pyright, key)
+    except PyrightCrashedError as exc:
+        handle.write(str(exc))
+        return ERRORED
     except (ValueError, TypeError) as exc:
         handle.write(f'{RULE_ID}: pyright gave no JSON report ({exc})\n')
         return ERRORED

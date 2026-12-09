@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-__all__ = ['Comment', 'Issue', 'PullRequest', 'comment_of', 'is_pull', 'pull_of']
+__all__ = ['READY_ONLY', 'Comment', 'Issue', 'PullRequest', 'comment_of', 'is_pull', 'pull_of']
 
 
 def is_pull(raw: Mapping[str, Any]) -> bool:
@@ -78,6 +78,17 @@ WIP_PREFIXES: Final = ('WIP:', '[WIP]')
 
 #: Gitea's draft, as a PR is opened or moved back to one (D53, :mod:`dev_lab.dev.forgedraft`).
 DRAFT_PREFIX: Final = 'WIP: '
+
+
+def _wip(field: str) -> str:
+    return ' || '.join(f"startsWith({field}, '{prefix}')" for prefix in WIP_PREFIXES)  # startsWith is case-blind
+
+
+#: The Actions guard of every job a PR event starts: the PR is no draft as :func:`pull_of`
+#: reads one (GitHub's ``draft``, Gitea's work-in-progress title). An event with no PR (a push, a schedule) passes.
+#: No workflow subscribes ``edited``: Gitea readies by a title edit, but an edit of any kind joins the PR's
+#: cancel-in-progress group and would cancel a live review for nothing, so a Gitea ready is the serve's next tick.
+READY_ONLY: Final = f'!(github.event.pull_request.draft || {_wip("github.event.pull_request.title")})'
 
 
 def draft_title(title: str) -> str:

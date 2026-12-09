@@ -39,9 +39,9 @@ from dev_lab.dev import strayleaks
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.writeroots import (
     EXCLUDED_GLOBS_IN_TEMP,
-    REMEDY,
     RULE_ID,
     Root,
+    door_line,
     excluded_paths,
     fixed_drives,
     owned_globs,
@@ -252,12 +252,19 @@ def _written(item: object) -> str:
 
 
 def session_report(
-    roots: Iterable[Root], excluded: Iterable[Path], *, since: float, suffixes: Collection[str], mentions: str
+    roots: Iterable[Root],
+    excluded: Iterable[Path],
+    *,
+    since: float,
+    suffixes: Collection[str],
+    mentions: str,
+    checkout: Path,
 ) -> str | None:
     """The ``WRITES-STAY-IN-THE-TREE`` report, or ``None``: *suffixes* files the session wrote into a root.
 
     A file counts when it was written after *since* AND the session's own tool calls (*mentions*,
-    :func:`tool_text`) name it -- a file nothing of the session named is another program's.
+    :func:`tool_text`) name it -- a file nothing of the session named is another program's. It ends on the door
+    line of *checkout* (#1737: a deferred report reading "No door" taught nothing).
     """
     names = (token for token in _SEPARATORS.split(_ESCAPE.sub(' ', mentions)) if Path(token).suffix.lower() in suffixes)
     found = [entry.path.as_posix() for entry in named(roots, excluded, names) if entry.mtime >= since]
@@ -266,7 +273,7 @@ def session_report(
     shown = ', '.join(found[:_SHOWN]) + (f' (+{len(found) - _SHOWN} more)' if len(found) > _SHOWN else '')
     return (
         f'{RULE_ID}: {len(found)} file(s) written outside every checkout this session: {shown}.\n'
-        f'Move each into the checkout and delete the original: {REMEDY}\n{details_for(RULE_ID)}'
+        f'Move each into the checkout and delete the original.\n{door_line("", checkout)}\n{details_for(RULE_ID)}'
     )
 
 

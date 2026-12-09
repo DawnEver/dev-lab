@@ -41,7 +41,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev.lanepolicy import Policy, policy_at
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy, policy_at
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.refspec import pushed_refs
 
@@ -66,7 +66,6 @@ HOOK_ID: Final = 'milestone-base'
 #: The user's own approval words for a version tag pushed from an agent session.
 APPROVED_ENV: Final = 'DEV_LAB_TAG_APPROVED'
 _VERSIONS: Final = 'refs/tags/v'
-_INTEGRATION: Final = 'integrate/main'
 _GRAMMAR: Final = re.compile(r'v(\d+)\.(\d+)\.(\d+)(?:\.dev(\d+))?(?:-unverified)?')
 _GIT: Final = shutil.which('git') or 'git'
 
@@ -91,7 +90,7 @@ def _line(root: Path, sha: str) -> tuple[str, ...]:
     try:
         policy = policy_at(root, sha)
     except ValueError, OSError:
-        policy = Policy(integration=_INTEGRATION)
+        policy = Policy(integration=FAMILY_INTEGRATION)
     return tuple(f'refs/remotes/origin/{branch}' for branch in dict.fromkeys((policy.integration, policy.trunk)))
 
 

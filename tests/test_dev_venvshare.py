@@ -132,3 +132,64 @@ def test_the_overlay_carries_native_executables_but_no_console_shims(tmp_path: P
     own = prefix.joinpath(*VENV_LAYOUTS[os.name][1:]).parent
     assert (own / f'ruff{suffix}').read_bytes() == b'native'
     assert not (own / f'proj{suffix}').exists()
+
+
+def _borrowing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root, env = _donor(tmp_path)
+    here = tmp_path / 'wt'
+    (here / 'src').mkdir(parents=True)
+    monkeypatch.setattr(venvfollow, 'env_key', lambda _checkout: KEY)
+    monkeypatch.setattr(venvshare, 'donor', lambda *_a, **_k: (root, env))
+    monkeypatch.setattr(_dep_bootstrap, 'after_sync', lambda *_a, **_k: 0)
+    return here
+
+
+def test_a_native_repo_borrows_and_builds_only_its_natives_into_the_overlay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D142: the dependency layer is shared; only this worktree's native module is built, into its own overlay."""
+    here = _borrowing(tmp_path, monkeypatch)
+    built: list[Path] = []
+    code = _dep_bootstrap.borrow(
+        here, run=lambda *_a, **_k: SimpleNamespace(returncode=0), census=list,
+        natives=lambda prefix: built.append(prefix) or 0,
+    )  # fmt: skip
+    assert code == 0
+    published = venvpointer.named(here)
+    assert published is not None
+    assert built == [published]
+    assert (published / venvshare.BORROWED).is_file()
+
+
+def test_a_failed_native_build_drops_the_overlay_and_builds_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = _borrowing(tmp_path, monkeypatch)
+    code = _dep_bootstrap.borrow(
+        here, run=lambda *_a, **_k: SimpleNamespace(returncode=0), census=list, natives=lambda _prefix: 1
+    )
+    assert code is None
+    assert venvpointer.named(here) is None
+
+
+def test_the_native_build_installs_only_the_natives_editable_from_this_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dev_lab.dev import buildidentity, dep  # noqa: PLC0415
+
+    monkeypatch.setattr(buildidentity, 'sources', lambda _root: {'nat': (tmp_path / 'rust' / 'nat', 'id1')})
+    seen: dict[str, object] = {}
+
+    def change(argv: list[str], **kw: object) -> SimpleNamespace:
+        seen.update(argv=argv, prefix=kw['prefix'])
+        return SimpleNamespace(returncode=0, render=lambda: 'ok')
+
+    monkeypatch.setattr(dep, '_change', change)
+    build = dep._native_build(tmp_path, {'nat': 'id1'}, environment={}, run=lambda *_a, **_k: None, census=list)
+    assert build(tmp_path / 'overlay') == 0
+    argv = seen['argv']
+    assert isinstance(argv, list)
+    assert argv[1:3] == ['pip', 'install']
+    assert '--no-deps' in argv
+    assert argv[-2:] == ['-e', str(tmp_path / 'rust' / 'nat')]
+    assert seen['prefix'] == str(tmp_path / 'overlay')

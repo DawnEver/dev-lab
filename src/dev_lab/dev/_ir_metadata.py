@@ -18,7 +18,8 @@ if TYPE_CHECKING:
     from dev_lab.dev.irmodel import Field, TypeRef
 
 __all__ = [
-    'NUMERIC', 'DefaultFrom', 'check_default', 'check_metadata', 'default_from', 'foreign', 'number', 'rest', 'string',
+    'CONSTRAINTS', 'NUMERIC', 'PROVENANCE', 'DefaultFrom', 'check_constraints', 'check_default', 'check_metadata',
+    'check_provenance', 'check_siblings', 'default_from', 'foreign', 'member', 'number', 'rest', 'signed', 'string',
 ]  # fmt: skip
 
 _DEFAULT_FROM_KEYS: Final = frozenset({'facet', 'scale', 'offset'})
@@ -120,3 +121,76 @@ def string(row: dict[str, Any], by_name: dict[str, Field], where: str) -> str:
     if string and (kind := by_name[string].type.kind) not in ('str', 'enum', 'id'):
         refuse('IR-FIELD-SPEC', where, f'`string` names a str, enum or id field; {string} is a {kind}')
     return string
+
+
+#: A row's provenance (``decided_by``, the rulings that froze it, D401; a record's ``status``): admitted and checked in
+#: shape, never generated -- it changes no type.
+PROVENANCE: Final = frozenset({'decided_by', 'status'})
+#: Constraint metadata a consumer's reader enforces: admitted and checked in shape, never generated.
+CONSTRAINTS: Final = frozenset({
+    'length', 'minimum_items', 'unique_items', 'finite', 'strictly_increasing', 'exceeds',
+    'exclusive_minimum', 'exclusive_maximum', 'status_of',
+})  # fmt: skip
+_RULING: Final = re.compile(r'^D\d+$')
+
+
+def check_provenance(row: dict[str, Any], where: str) -> None:
+    """``decided_by = ["D<n>", ...]`` and ``status = "<word>"``, on a field, record or enum."""
+    rulings: object = row.get('decided_by', [])
+    listed = cast('list[object]', rulings) if isinstance(rulings, list) else None
+    if listed is None or not all(isinstance(r, str) and _RULING.match(r) for r in listed):
+        refuse('IR-FIELD-SPEC', where, f'`decided_by` lists ruling ids ["D<n>", ...], got {rulings!r}')
+    if 'status' in row and not (isinstance(row['status'], str) and LOWER.match(row['status'])):
+        refuse('IR-FIELD-SPEC', where, f'`status` is a lower_snake word, got {row["status"]!r}')
+
+
+def check_constraints(row: dict[str, Any], kind: TypeRef, where: str) -> None:
+    """Each constraint key on a field of a kind it applies to; siblings (``exceeds``, ``status_of``) by the record."""
+    # A 1-d numeric array is a sequence too: its entries count, are finite, increase (``row['dtype']``).
+    item = kind.item.kind if kind.kind == 'list' and kind.item is not None else ''
+    item = str(row.get('dtype', '')).rstrip('0123456789') if kind.kind == 'array' else item
+    sequence = kind.kind in ('list', 'array')
+    for key in ('length', 'minimum_items'):
+        if key in row and (not sequence or not isinstance(row[key], int) or row[key] < (key == 'length')):
+            refuse('IR-FIELD-SPEC', where, f'`{key}` is a count on a list or array, got {row[key]!r} on a {kind.kind}')
+    flags = {'unique_items': kind.kind == 'list', 'finite': 'float' in (kind.kind, item)}
+    flags['strictly_increasing'] = item in NUMERIC
+    for key, applies in flags.items():
+        if key in row and (row[key] is not True or not applies):
+            refuse('IR-FIELD-SPEC', where, f'`{key} = true` does not apply to this {kind.kind} field')
+    bounds = [row.get(k) for k in ('exclusive_minimum', 'exclusive_maximum')]
+    for key, value in zip(('exclusive_minimum', 'exclusive_maximum'), bounds, strict=True):
+        if value is not None and (kind.kind not in NUMERIC or not number(value)):
+            refuse('IR-FIELD-SPEC', where, f'`{key}` is a number bounding an int or float field, got {value!r}')
+    if None not in bounds and cast('float', bounds[0]) >= cast('float', bounds[1]):
+        refuse('IR-FIELD-SPEC', where, f'`exclusive_minimum` {bounds[0]!r} leaves no room below {bounds[1]!r}')
+
+
+def check_siblings(fields: dict[str, dict[str, Any]], by_name: dict[str, Field], where: str) -> None:
+    """``exceeds`` names a sibling number of the same kind; ``status_of`` a sibling list the status list aligns with."""
+    for name, row in fields.items():
+        here = by_name[name].type.kind
+        if 'exceeds' in row and (row['exceeds'] not in by_name or by_name[row['exceeds']].type.kind != here):
+            refuse(
+                'IR-FIELD-SPEC', f'{where}.{name}', f'`exceeds` names a sibling {here} field, got {row["exceeds"]!r}'
+            )
+        if 'status_of' in row and (
+            here != 'list' or row['status_of'] not in by_name or by_name[row['status_of']].type.kind != 'list'
+        ):
+            refuse(
+                'IR-FIELD-SPEC', f'{where}.{name}', f'`status_of` names a sibling list field, got {row["status_of"]!r}'
+            )
+
+
+def signed(where: str, row: dict[str, Any], enums: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
+    """``signed = "<Enum>"``: ``+<word>`` and ``-<word>`` for every value of that earlier enum, in its order."""
+    if set(row) - {'signed', 'decided_by'}:
+        refuse('IR-FIELD-SPEC', where, '`signed` derives every value; the enum declares nothing else')
+    if row['signed'] not in enums:
+        refuse('IR-FIELD-SPEC', where, f'`signed` names {row["signed"]!r}, no enum declared above in this module')
+    return tuple(f'{sign}{v}' for v in enums[row['signed']] for sign in '+-')
+
+
+def member(value: str) -> str:
+    """The generated member name of an enum value: a signed ``+w``/``-w`` is ``plus_w``/``minus_w``."""
+    return {'+': f'plus_{value[1:]}', '-': f'minus_{value[1:]}'}.get(value[:1], value)

@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
-from dev_lab.dev.forgedraft import READY_ONLY
+from dev_lab.dev._forge_records import READY_ONLY
 from dev_lab.dev.roles import CI, ROLES
 
 if TYPE_CHECKING:
@@ -117,7 +117,7 @@ PR_EVENTS: Final = frozenset({'pull_request', 'pull_request_target'})
 
 
 def ready_only(workflow: dict[str, Any]) -> dict[str, Any]:
-    """*workflow* with every job AND-guarded by :data:`~dev_lab.dev.forgedraft.READY_ONLY` when a PR starts it. PURE."""
+    """*workflow* with every job AND-guarded by :data:`~dev_lab.dev._forge_records.READY_ONLY` on a PR. PURE."""
     if not PR_EVENTS & set(workflow.get('on', {})) or 'jobs' not in workflow:
         return workflow
 

@@ -152,8 +152,8 @@ def _probed(dest: str, runner: Runner) -> Runner:
 def grant_runner(grant: Grant, timeout: float = _TIMEOUT, *, first: str = '') -> Runner:
     """The grant's login hosts, *first* leading: the first with a live held session, else key-only ssh in order.
 
-    A host failed over TO is probed first with a short bound (:data:`PROBE_S`), so a silent one costs seconds,
-    never the full *timeout*.
+    Every host, the lead included, is probed first with a short bound (:data:`PROBE_S`), so a silent one (hpclogin01,
+    2026-12-05: it authenticates and never answers) costs seconds, never the full *timeout*.
     """
     order = ordered_targets(grant, first)
     for dest in order:
@@ -223,7 +223,8 @@ def start(dest: str, command: str, log: IO[Any]) -> int | Started:
         log.write(f'{output}\n[held session {dest}] exit {status}\n')
         return status
     proven(dest)
-    return remote.detached(remote.ssh_argv(dest, command, batch=True), log)
+    argv, sent = remote.launch_argv(dest, command, batch=True)  # a line too long for argv rides stdin
+    return remote.detached(argv, log) if sent is None else remote.detached(argv, log, stdin=sent)
 
 
 def proven(dest: str) -> None:

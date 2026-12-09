@@ -82,7 +82,7 @@ def test_a_nonzero_exit_under_another_verb_is_raised_as_it_was(
     """Only ``pr create`` converts an exit; a ``pr view`` stopped by ``SystemExit(3)`` still exits 3."""
     _gitea(server, tmp_path, monkeypatch)
 
-    def ends(*_a: object) -> None:
+    def ends(*_a: object, **_k: object) -> None:
         raise SystemExit(3)
 
     monkeypatch.setattr(forgeissuepr, '_show', ends)

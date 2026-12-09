@@ -1,4 +1,4 @@
-"""L3: ``storage.run_objects`` -- the family's run store, proven reached, as a :mod:`lab_commons.objects` store."""
+"""L3: ``storage.lock_objects`` -- the family's run store, proven reached, as a :mod:`lab_commons.objects` store."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from lab_commons.objects import REFERENCE
 from lab_commons.storage import Storage, declared
 
 from dev_lab.dev import forgeunit
-from dev_lab.dev.storage import StoreUnreached, run_objects
+from dev_lab.dev.storage import StoreUnreached, lock_objects
 
 BIG = b'\x02' * 6000
 
@@ -97,7 +97,7 @@ def test_a_declared_reached_run_store_puts_and_gets_sha256_checked(
     rclone, root = cloud
     (root / 'bucket').mkdir()
     conf = tmp_path / 'conf' / 'rclone.conf'
-    objects = run_objects(_checkout(tmp_path), declared=_family(tmp_path), rclone=rclone, to=conf)
+    objects = lock_objects(_checkout(tmp_path), declared=_family(tmp_path), rclone=rclone, to=conf)
     assert objects is not None
     assert (objects.remote, objects.cap) == ('bucket:vault', 2**30)
     assert objects.rclone[-1] == f'--config={conf}', 'every call reads the rendered config, never a default'
@@ -120,13 +120,13 @@ def test_a_declared_unreached_run_store_is_refused_by_name_with_its_door(
     rclone, _root = cloud  # no bucket directory: the listing is refused
     door = r"store 'bucket:vault'.*secretplace enter --remote bucket.*distribute --remote bucket.*storage check bucket"
     with pytest.raises(StoreUnreached, match=door):
-        run_objects(_checkout(tmp_path), declared=_family(tmp_path, placed=bool(placed)), rclone=rclone,
+        lock_objects(_checkout(tmp_path), declared=_family(tmp_path, placed=bool(placed)), rclone=rclone,
                     to=tmp_path / 'c.conf')  # fmt: skip
 
 
 def test_an_undeclared_run_store_is_none_so_an_oversize_result_stays_local(tmp_path: Path) -> None:
     """PLANTED CONTROL: no ``[storage] objects`` -- no store, nothing probed (an oversize result is TooLarge)."""
-    assert run_objects(_checkout(tmp_path), declared=_family(tmp_path, runs=None), rclone=('absent',)) is None
+    assert lock_objects(_checkout(tmp_path), declared=_family(tmp_path, runs=None), rclone=('absent',)) is None
 
 
 def test_the_unit_runner_never_probes_the_object_store(

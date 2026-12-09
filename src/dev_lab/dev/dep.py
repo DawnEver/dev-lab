@@ -61,6 +61,8 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import os
+import shutil
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -97,6 +99,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         depneeds,
         devdeclared,
         diskfull,
+        nativeprebuilt,
         venvcurrent,
         venvprune,
     )
@@ -108,6 +111,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
     from dev_lab.dev.envseat import EnvironmentSeat
     from dev_lab.dev.liverun import Census, env_in_use, executing_from
     from dev_lab.dev.nativelock import UnlockedNative
+    from dev_lab.dev.venvpath import VENV_LAYOUTS
 
 __all__ = [
     'CHILD_WALL_S',
@@ -305,6 +309,9 @@ def main(
 ) -> int:
     """Bootstrap, sync or lock-upgrade the named worktree's own environment, with declared full extras.
 
+    It also selects the extras named for the vendors this host declares
+    (:func:`dev_lab.dev.depneeds.host_vendor_extras`), so a host's vendor API survives every sync.
+
     A sibling declared local (``--local NAME``, or the machine file's ``[dep] local``) is overlaid on the synced
     lock (:mod:`dev_lab.dev._dep_local`); with none declared the sync IS the lock.
     """
@@ -345,7 +352,8 @@ def _run(
     census: Census,
 ) -> int:
     """One ``dep`` run on *root*; a building one runs under :func:`venvcurrent.exclusive_build`."""
-    base, selected, paths = _dep_project.read_project(root, args.extra or depneeds.task_extras(root))
+    requested = [*(args.extra or depneeds.task_extras(root) or ()), *depneeds.host_vendor_extras(root)]
+    base, selected, paths = _dep_project.read_project(root, requested)
     live = Path(base).parent.parent
     if Path(base).is_file() and Path(_snapshot(base)[0]).resolve() != live.resolve():
         msg = f'{base} does not execute in its own environment {live}'
@@ -364,12 +372,22 @@ def _run(
         emit(f'REFUSED: {why}')
         return 1
     natives = buildidentity.declared(root)
-    # A key another worktree already built is borrowed, not rebuilt (venvshare); natives build from this source.
+    # A key another worktree already built is borrowed, not rebuilt (venvshare); natives build from this source
+    # into the overlay (D142).
     if (
         bootstrapping
         and not locking
-        and not natives
-        and (code := _dep_bootstrap.borrow(root, run=run, census=census)) is not None
+        and (
+            code := _dep_bootstrap.borrow(
+                root,
+                run=run,
+                census=census,
+                natives=_native_build(root, natives, environment=environment, run=run, census=census)
+                if natives
+                else None,
+            )
+        )
+        is not None
     ):
         return code
     if locking:
@@ -390,6 +408,49 @@ def _run(
     return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping)
 
 
+def _native_build(
+    root: Path,
+    natives: dict[str, str],
+    *,
+    environment: dict[str, str],
+    run: Callable[..., Any],
+    census: Census,
+) -> Callable[[Path], int]:
+    """Build only *natives*, editable from *root*'s source, into a borrowed overlay at a prefix, then stamp them (D142).
+
+    The overlay already reads the donor's packages, so ``--no-deps`` installs nothing else; the build claims the box
+    like any native build (:func:`_change`), and an unstamped native fails it, so the overlay is never published.
+    """
+    sources = buildidentity.sources(root)
+
+    def build(prefix: Path) -> int:
+        python = str(prefix.joinpath(*VENV_LAYOUTS[os.name][1:]))
+        editables = [arg for name in natives for arg in ('-e', str(sources[name][0]))]
+        uv = shutil.which('uv') or 'uv'
+        argv = [uv, 'pip', 'install', '--python', python, '--no-deps', '--reinstall', *editables]
+        try:
+            result = _change(
+                argv,
+                port=Port(name=str(root), anchor_paths=lambda: ()),
+                prefix=str(prefix),
+                python=python,
+                base=python,
+                run=run,
+                dry_run=False,
+                cwd=root,
+                environment={**environment, 'VIRTUAL_ENV': str(prefix)},
+                census=census,
+                then=buildidentity.stamped(lambda: 0, prefix, natives),
+            )
+        except (HeldEnvironmentError, UnlockedNative) as exc:
+            emit(f'REFUSED: {exc}')
+            return 1
+        emit(result.render())
+        return result.returncode or 0
+
+    return build
+
+
 def _sync(
     args: argparse.Namespace,
     root: Path,
@@ -403,8 +464,11 @@ def _sync(
     locking: bool,
     run: Callable[..., Any],
     census: Census,
+    wheels: dict[str, Path] | None = None,
 ) -> int:
     """One sync into a fresh env beside the live one, published on success; *flags* select what it installs.
+
+    *wheels* (:mod:`dev_lab.dev.nativeprebuilt`) are installed after the sync, before the natives are stamped.
 
     A run that ends without reaching its publish -- a refusal, a raise -- drops the env it started (v1 #1319).
     """
@@ -427,6 +491,11 @@ def _sync(
         except (*_dep_project.REFUSALS, _dep_local.OverlayRefused) as exc:
             emit(f'REFUSED: {exc}')
             return 1
+        if wheels:
+            overlay = nativeprebuilt.installing(
+                overlay, root=root, wheels=wheels, uv=command[0], python=python, prefix=prefix, run=run,
+                env=environment,
+            )  # fmt: skip
         try:
             result = _change(
                 command,

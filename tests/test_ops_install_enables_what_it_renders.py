@@ -58,7 +58,12 @@ def _as_root_install(monkeypatch, root: Path, postgres: Postgres | None = None) 
     monkeypatch.setattr(hostverbs.os, 'geteuid', lambda: 0, raising=False)
     monkeypatch.setattr(hostverbs.install, 'install', lambda *_a, **_k: Rendered({}, STEPS))
     monkeypatch.setattr(hostverbs.enableunits, 'enable', lambda units: enabled.append(tuple(units)) or ())
-    assert hostverbs.install_verb(cast('OpsConfig', SimpleNamespace(postgres=postgres)), root) == 0
+    assert (
+        hostverbs.install_verb(
+            cast('OpsConfig', SimpleNamespace(postgres=postgres, gitea=None, access=None, retired_units=())), root
+        )
+        == 0
+    )
     return enabled
 
 
