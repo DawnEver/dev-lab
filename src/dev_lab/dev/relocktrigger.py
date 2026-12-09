@@ -145,7 +145,7 @@ def step(
     client: Client,
     *,
     say: Callable[[str], None],
-    now: float,
+    now: datetime,
     lag: Callable[[str, timedelta], tuple[str, ...]] = floating_lag,
     executor: Callable[[Client], Executor] = ClientExecutor,
 ) -> bool:
@@ -164,7 +164,7 @@ def step(
         say(f'[relock] {found[0]}; relock = "{kind}": its bound executor relocks it ([ops.relock] hourly), '
             'not triggerable from this tick')  # fmt: skip
         return False
-    triggered, said = trigger(executor(client), integration, now)
+    triggered, said = trigger(executor(client), integration, now.timestamp())
     say(f'[relock] {found[0]}; {said}')
     return triggered
 

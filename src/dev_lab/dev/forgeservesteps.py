@@ -330,7 +330,7 @@ def repo_wide(
     starved(root, repo, client(root), cards, say=say, alarm=alarm)
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
     trunk_step(root, repo, client(root), say=say, alarm=alarm, now=clock())  # the trunk behind integration
-    relock_step(root, client(root), say=say, now=clock().timestamp())  # a lock past lock/lag triggers its relock
+    relock_step(root, client(root), say=say, now=clock())  # a lock past lock/lag triggers its relock
     data_runs(root, say=say, alarm=alarm)  # a data PR this checkout consumes runs its tests here
     try:
         drift_step(root, repo, say=say, alarm=alarm, now=clock())

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -55,7 +55,9 @@ def _tick(root: Path, forge: FakeForge, lagged: tuple[str, ...], said: list[str]
         assert window == relocktrigger.LAG_WINDOW
         return lagged
 
-    return step(root, client, say=said.append, now=now, lag=lag, executor=lambda _client: forge)
+    return step(
+        root, client, say=said.append, now=datetime.fromtimestamp(now, UTC), lag=lag, executor=lambda _client: forge
+    )
 
 
 def test_a_lagging_lock_triggers_one_relock_and_one_rolling_branch_update(repo: Path) -> None:
