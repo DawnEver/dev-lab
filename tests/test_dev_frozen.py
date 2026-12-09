@@ -606,21 +606,23 @@ def test_a_ruling_journaled_only_upstream_in_the_ledger_is_found(
     rows_repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The ledger checkout lags its upstream: a ruling landed there is read from the upstream ref, not missed."""
-    ledger = tmp_path_factory.mktemp('ledger-git')
-    (ledger / 'v1-migration').mkdir()
-    journal = ledger / 'v1-migration' / 'JOURNAL.md'
-    (ledger / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\nauthority: user\n---\n', encoding='utf-8')
+    # The planted upstream is a repository of its own, cloned: the reader fetches origin first, so an origin that is
+    # the clone itself rewound the hand-set upstream ref, and a hard-coded `main` depended on the machine's
+    # init.defaultBranch.
+    upstream = tmp_path_factory.mktemp('ledger-upstream')
+    (upstream / 'v1-migration').mkdir()
+    journal = upstream / 'v1-migration' / 'JOURNAL.md'
+    (upstream / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\nauthority: user\n---\n', encoding='utf-8')
     journal.write_text(_JOURNAL, encoding='utf-8')
-    _git(ledger, 'init', '-q')
-    _git(ledger, 'add', '.')
-    _commit(ledger, 'journal')
+    _git(upstream, 'init', '-q')
+    _git(upstream, 'add', '.')
+    _commit(upstream, 'journal')
     journal.write_text(_JOURNAL + '- 2026-12-01 D403: (user) rename the kind words' + NL, encoding='utf-8')
-    _git(ledger, 'add', '.')
-    _commit(ledger, 'upstream ruling')
-    _git(ledger, 'remote', 'add', 'origin', '.')
-    _git(ledger, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    _git(upstream, 'add', '.')
+    _commit(upstream, 'upstream ruling')
+    ledger = tmp_path_factory.mktemp('ledger-git')
+    _git(ledger, 'clone', '-q', upstream.as_posix(), '.')
     _git(ledger, 'reset', '-q', '--hard', 'HEAD~1')
-    _git(ledger, 'branch', '-q', '--set-upstream-to=origin/main')
     monkeypatch.setattr('dev_lab.dev.taskledger.ledger', lambda: ledger)
     _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
     assert _message_refusal(rows_repo, 'feat: x' + NL + NL + 'User-Ruling: D403' + NL) == ''
