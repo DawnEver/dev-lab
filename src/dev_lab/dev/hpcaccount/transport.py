@@ -20,6 +20,7 @@ this machine declares no ``[dev] hpc_reach`` for is refused, no ssh attempted --
 
 from __future__ import annotations
 
+import contextlib
 import shlex
 import subprocess
 import time
@@ -271,9 +272,14 @@ def outcomes(
     while pending:
         for item in list(pending):
             user, log, handle = item
-            _progress(log, seen, say)
+            refusal = _progress(log, seen, say)
             status = handle if isinstance(handle, int) else handle.poll()
-            if status is not None:
+            if status is None and refusal:
+                pending.remove(item)
+                failed += 1
+                _ended(handle)
+                _said(user, log, f'refused -- {refusal.removeprefix(REFUSED).strip()}', say, kind)
+            elif status is not None:
                 pending.remove(item)
                 failed += status != 0
                 _said(user, log, f'exit {status}', say, kind)
@@ -287,18 +293,39 @@ def outcomes(
     return failed
 
 
-def _progress(log: Path, seen: dict[Path, int], say: Callable[[str], None]) -> None:
-    """Say the ``[deploy]`` lines *log* gained since *seen* last read it (complete lines only)."""
+#: The line a remote guard refuses with before it exits (:func:`~dev_lab.dev.hpcaccount.cimark.paused_guard`): the
+#: account has answered, whether or not its ssh has ended yet.
+REFUSED: Final = 'refused: '
+
+
+def _ended(handle: object) -> None:
+    """End the ssh of an account whose remote already refused: nothing more comes from it."""
+    stop = getattr(handle, 'kill', None)
+    if callable(stop):
+        with contextlib.suppress(OSError):
+            stop()
+
+
+def _progress(log: Path, seen: dict[Path, int], say: Callable[[str], None]) -> str:
+    """The ``[deploy]`` lines *log* gained since *seen* last read, said (complete lines); a refusal line, else ''.
+
+    dev-lab #1805: a CI-PAUSED account's guard refused within seconds, but its ssh stayed open and the fleet waited
+    out its whole window saying nothing. The refusal line in the log IS the account's answer.
+    """
     if not log.is_file():
-        return
+        return ''
     with log.open('rb') as read:
         read.seek(seen.get(log, 0))
         data = read.read()
     complete = data[: data.rfind(b'\n') + 1]
     seen[log] = seen.get(log, 0) + len(complete)
+    refusal = ''
     for line in complete.decode('utf-8', errors='replace').splitlines():
         if line.startswith('[deploy] '):
             say(f'  {line}')
+        elif line.startswith(REFUSED) and not refusal:
+            refusal = line
+    return refusal
 
 
 def _said(user: str, log: Path, outcome: str, say: Callable[[str], None], kind: str) -> None:
