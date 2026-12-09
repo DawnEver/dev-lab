@@ -252,6 +252,7 @@ class StateForge(Client):
             'id': self._next_comment,
             'body': body['body'],
             'html_url': f'c/{self._next_comment}',
+            'issue_url': f'https://{self.forge.host}/o/r/issues/{number}',
             'user': {'login': self.login},
         }
         self.comments[number].append(made)
@@ -424,6 +425,11 @@ class StateForge(Client):
             ('GET', 'comments'): lambda: self._page(self.comments[number], query),
             ('POST', 'comments'): lambda: self._comment(number, sent),
             ('PATCH', 'comment'): lambda: self._edit_comment(number, sent),
+            ('GET', 'comment'): lambda: (
+                self._page([c for cs in self.comments.values() for c in cs], query)
+                if not key
+                else next(c for cs in self.comments.values() for c in cs if c['id'] == number)
+            ),
             ('DELETE', 'issue'): lambda: self._delete(number),
             ('DELETE', 'comment'): lambda: self._delete_comment(number),
             ('GET', 'pulls'): lambda: self._pulls_listed(query),

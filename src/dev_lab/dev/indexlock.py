@@ -31,7 +31,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.checkout import git_out
 
-__all__ = ['BOUND_S', 'DOOR', 'LANE_DOOR', 'clear', 'lane_locks', 'locks', 'main', 'reap', 'remedy']
+__all__ = ['BOUND_S', 'DOOR', 'LANE_DOOR', 'clear', 'git_running', 'lane_locks', 'locks', 'main', 'reap', 'remedy']
 
 #: Older than this, a lock is no live verb's: git holds the index lock for the length of one write.
 BOUND_S: Final = 300.0
@@ -68,6 +68,12 @@ def _inside(cwd: str, trees: Iterable[Path]) -> bool:
     return any(here == tree or tree in here.parents for tree in (t.resolve() for t in trees))
 
 
+def git_running(trees: Iterable[Path], census: Callable[[], Iterable[Process]] = processes) -> Process | None:
+    """A git process working in any of *trees* (an unreadable working directory counts); ``None`` when none does."""
+    trees = tuple(trees)
+    return next((one for one in census() if _is_git(one) and _inside(one.cwd, trees)), None)
+
+
 def clear(
     root: Path, *, census: Callable[[], Iterable[Process]] = processes, now: float | None = None
 ) -> tuple[str, ...]:
@@ -88,8 +94,8 @@ def clear(
     if not old:
         return ()
     trees = [common.parent, *(tree for _, tree in found)]
-    if running := [one for one in census() if _is_git(one) and _inside(one.cwd, trees)]:
-        return tuple(f'kept     {lock}  (a git process runs in this repo: pid {running[0].pid})' for lock, _ in old)
+    if running := git_running(trees, census):
+        return tuple(f'kept     {lock}  (a git process runs in this repo: pid {running.pid})' for lock, _ in old)
     lines: list[str] = []
     for lock, age in old:
         try:

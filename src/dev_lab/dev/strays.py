@@ -233,7 +233,7 @@ def _hook(payload: object) -> int:
     since = time.time() - tmpsweep.REPORT_WINDOW_S
     mentions = tmpsweep.tool_text(payload.get('transcript_path'))
     outside = tmpsweep.session_report(
-        roots, excluded, since=since, suffixes=CODE_SUFFIXES | {'.md', '.txt'}, mentions=mentions
+        roots, excluded, since=since, suffixes=CODE_SUFFIXES | {'.md', '.txt'}, mentions=mentions, checkout=root
     )
     reason = '\n'.join(one for one in (reason, outside) if one) or None
     if reason is not None:

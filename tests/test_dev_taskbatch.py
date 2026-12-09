@@ -10,9 +10,9 @@ import re
 from pathlib import Path
 
 import pytest
-from _task_ledger import on_branch, plant_ledger, typed_payload
+from _task_ledger import on_branch, plant_ledger, typed, typed_payload
 
-from dev_lab.dev import task, taskauthority, taskbatch, taskgrantstore
+from dev_lab.dev import hoststrength, task, taskauthority, taskbatch, taskgrantstore
 from dev_lab.dev._task_io import TaskRefused
 
 _DAY = '2026-12-02'
@@ -116,7 +116,7 @@ def test_a_batch_file_names_its_wrong_table_or_field(ledger: Path, tmp_path: Pat
     del ledger
     bad = tmp_path / 'b.toml'
     bad.write_text('[[reopen]]\nslug = "x"\n', encoding='utf-8')
-    with pytest.raises(TaskRefused, match=r'its tables are \[\[open\]\] and \[\[close\]\]'):
+    with pytest.raises(TaskRefused, match=r'its tables are \[\[open\]\], \[\[close\]\], \[\[modules\]\], \[\[seat\]\]'):
         taskbatch.parse_file(bad)
     bad.write_text('[[close]]\nslug = "x"\ngoal = "why"\n', encoding='utf-8')
     with pytest.raises(TaskRefused, match='goal is no field of a close item'):
@@ -247,3 +247,224 @@ def test_a_module_another_open_task_claims_refuses_the_request_naming_both(
 def _code_of_last_request(ledger: Path) -> str:
     asked = [e for e in taskgrantstore.events(ledger) if e.get('event') == 'requested']
     return str(asked[-1]['code'])
+
+
+def test_a_batch_cut_by_a_lock_timeout_keeps_its_request_and_resumes(
+    ledger: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured 2026-12-05: a 30 s ledger lock cut an approved batch part way and its request was burned."""
+    forge = _Forge()
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'one', 'goal': 'g1'},
+                                          {'verb': 'open', 'slug': 'two', 'goal': 'g2'}])  # fmt: skip
+    _hook(f'approve {code}')
+    real = task.open_task
+
+    def _cut(slug: str, *args: object, **kwargs: object) -> Path:
+        if slug == 'two' and not kwargs.get('dry_run'):
+            msg = 'the task ledger stayed locked 30 s by another task verb; retry'
+            raise TaskRefused(msg)
+        return real(slug, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(task, 'open_task', _cut)
+    checkout = on_branch(tmp_path / 'repo', 'main')
+    with pytest.raises(TaskRefused, match=rf'(?s)stays pending.*task apply {code} resumes there') as cut:
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    assert 'open two' in str(cut.value)
+    assert (ledger / 'one').is_dir()
+    assert taskauthority.applied(ledger, code) == {('open', 'one')}
+    monkeypatch.setattr(task, 'open_task', real)
+    said = taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    assert said[0] == '[task] already applied: open one'
+    assert said[1].startswith('[task] opened two')
+    with pytest.raises(TaskRefused, match='fully applied'):
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+
+
+def _request_open(ledger: Path, slug: str) -> str:
+    return taskauthority.request(ledger, [{'verb': 'open', 'slug': slug, 'goal': f'goal of {slug}'}])
+
+
+def _granted(ledger: Path) -> set[str]:
+    return {str(e['slug']) for e in taskgrantstore.events(ledger) if e['event'] == 'granted'}
+
+
+def test_several_typed_codes_in_one_prompt_each_grant_once(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """D145: every `approve <code>` the user typed grants, on one line or many, beside other words."""
+    one, two, three = (_request_open(ledger, s) for s in ('one', 'two', 'three'))
+    _hook(f'ok: approve {one} approve {two}\nand also \u6279\u51c6 {three}, approve {one}')
+    assert _granted(ledger) == {'one', 'two', 'three'}
+    assert sum(e['event'] == 'granted' for e in taskgrantstore.events(ledger)) == 3, 'each code at most once'
+    out = capsys.readouterr().out
+    assert all(f'task apply {c}' in out for c in (one, two, three))
+
+
+def test_an_expired_code_among_valid_ones_is_named_and_blocks_nothing(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    live = _request_open(ledger, 'live')
+    _hook(f'approve 000000 approve {live}')
+    assert _granted(ledger) == {'live'}
+    assert 'approve 000000 granted nothing' in capsys.readouterr().out
+
+
+def test_a_code_inside_a_pasted_block_grants(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """D147: a code the user pasted into the prompt is the user's: pasted, quoted and fenced codes grant."""
+    pasted, quoted, fenced, mine = (_request_open(ledger, s) for s in ('pasted', 'quoted', 'fenced', 'mine'))
+    _hook(f'<pasted_content>\napprove {pasted}\n</pasted_content>\n> approve {quoted}\n```\napprove {fenced}\n```\n'
+          f'approve {mine}')  # fmt: skip
+    assert _granted(ledger) == {'pasted', 'quoted', 'fenced', 'mine'}
+    assert taskauthority.approvals(f'<pasted_content>approve {pasted}</pasted_content>') == [pasted.lower()]
+    capsys.readouterr()
+
+
+def test_a_code_in_a_tool_result_is_never_spent(ledger: Path) -> None:
+    """A payload naming a code the transcript holds only as a tool result records a grant that is never proven."""
+    code = _request_open(ledger, 'tool')
+    prompt = f'approve {code}'
+    tool = {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't', 'content': prompt}]}
+    proof = typed(prompt, message=tool)
+    assert taskauthority.grant_from_prompt(ledger, prompt, **proof)
+    with pytest.raises(taskauthority.AuthorityRefused):
+        taskauthority.consume(ledger, 'open', 'tool')
+
+
+def test_one_code_reseats_and_remodules_a_batch(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D145: [[seat]] and [[modules]] rows, checked like the single verbs, applied in order, one journal line each."""
+    forge = _Forge()
+    _open('alpha', forge, seat='seat-a')
+    _open('beta', forge, seat='seat-a')
+    batch = tmp_path / 'b.toml'
+    batch.write_text('[[seat]]\nslug = "alpha"\nseat = "seat-b"\n\n[[seat]]\nslug = "beta"\nseat = "seat-b"\n\n'
+                     '[[modules]]\nslug = "gamma"\nmodules = ["src/x"]\n', encoding='utf-8')  # fmt: skip
+    with pytest.raises(TaskRefused, match=r'item 3 \(modules gamma\) refused, so the whole batch is'):
+        taskbatch.run('request', ['batch', str(batch)], cwd=tmp_path)
+    batch.write_text('[[seat]]\nslug = "alpha"\nseat = "seat-b"\n\n[[modules]]\nslug = "beta"\n'
+                     'modules = ["src/dev_lab/dev", "tests/unit"]\n', encoding='utf-8')  # fmt: skip
+    capsys.readouterr()
+    _hook(f'approve {_code(taskbatch.run("request", ["batch", str(batch)], cwd=tmp_path))}')
+    assert task.main(['apply', _code_of_last_request(ledger)], cwd=tmp_path) == 0
+    assert 'seat: seat-b' in (ledger / 'alpha' / 'TASK.md').read_text(encoding='utf-8')
+    assert 'progress: seat: seat-b (authority' in (ledger / 'alpha' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'modules: ["src/dev_lab/dev", "tests/unit"]' in (ledger / 'beta' / 'TASK.md').read_text(encoding='utf-8')
+    assert 'progress: modules: src/dev_lab/dev' in (ledger / 'beta' / 'JOURNAL.md').read_text(encoding='utf-8')
+
+
+def test_a_modules_batch_file_records_one_request(ledger: Path, tmp_path: Path) -> None:
+    forge = _Forge()
+    _open('alpha', forge)
+    _open('beta', forge)
+    before = len(taskgrantstore.events(ledger))
+    batch = tmp_path / 'b.toml'
+    batch.write_text(
+        '[[modules]]\nslug = "alpha"\nmodules = ["src/a"]\n[[modules]]\nslug = "beta"\nmodules = ["src/b"]\n',
+        encoding='utf-8',
+    )
+    said = taskbatch.run('request', ['batch', str(batch)], cwd=tmp_path)
+    assert 'apply' in said
+    assert len(taskgrantstore.events(ledger)) == before + 1, 'one request for the whole batch'
+
+
+def _clone(tmp_path: Path) -> Path:
+    clone = tmp_path / 'hosts-config'
+    (clone / 'hosts').mkdir(parents=True)
+    (clone / 'family.toml').write_text('', encoding='utf-8')
+    (clone / 'hosts' / 'boxa.toml').write_text(
+        '[dev]\nhpc = []\nref = "main"\n\n[dev.vendors.jmag]\nseats = 1\n', encoding='utf-8'
+    )
+    return clone
+
+
+def test_an_allocation_lands_in_task_md_only_through_the_users_grant(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CONFIG-IS-ACCESS-TASK-IS-ALLOCATION: which host uses which software is the task's, not hosts-config's."""
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('toolchain', _Forge())
+    with pytest.raises(taskauthority.AuthorityRefused, match='allocate task toolchain'):
+        taskbatch.set_allocation('toolchain', 'boxa', 'jmag')
+    assert task.main(['request', 'allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    head = (ledger / 'toolchain' / 'TASK.md').read_text(encoding='utf-8')
+    assert 'allocations: ["boxa:jmag"]' in head
+    assert taskbatch.allocations_of(head) == ['boxa:jmag']
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: allocation: boxa:jmag (authority' in journal
+    with pytest.raises(TaskRefused, match='already allocates boxa:jmag'):
+        taskbatch.set_allocation('toolchain', 'boxa', 'jmag')
+
+
+@pytest.mark.usefixtures('ledger')
+def test_an_allocation_hosts_config_does_not_reach_is_refused_naming_the_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('toolchain', _Forge())
+    with pytest.raises(TaskRefused, match=r'reach row hosts/boxa\.toml \[dev\.vendors\.femm\] seats'):
+        taskbatch.run('request', ['allocate', 'toolchain', 'boxa', 'femm'], cwd=tmp_path)
+
+
+@pytest.mark.usefixtures('ledger')
+def test_an_allocate_batch_file_records_one_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('alpha', _Forge())
+    batch = tmp_path / 'b.toml'
+    batch.write_text('[[allocate]]\nslug = "alpha"\nhost = "boxa"\nwhat = "jmag"\n', encoding='utf-8')
+    assert taskbatch.parse_file(batch) == [{'verb': 'allocate', 'slug': 'alpha', 'host': 'boxa', 'what': 'jmag'}]
+    assert 'apply' in taskbatch.run('request', ['batch', str(batch)], cwd=tmp_path)
+
+
+def test_task_help_lists_allocate(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    assert task.main(['help'], cwd=tmp_path) == 0
+    assert 'allocate <slug> <host> <account|software>' in capsys.readouterr().out
+
+
+def _weak_ws3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = tmp_path / 'hosts-config'
+    (clone / 'hosts').mkdir(parents=True)
+    (clone / 'hosts' / 'weakhost.toml').write_text('[dev.resources]\ncores = 4\n', encoding='utf-8')
+    (clone / 'hosts' / 'stronghost.toml').write_text('[dev.resources]\ncores = 24\n', encoding='utf-8')
+    monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: clone)
+
+
+@pytest.mark.usefixtures('ledger')
+def test_a_weak_host_seat_is_refused_a_native_heavy_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _weak_ws3(tmp_path, monkeypatch)
+    _open('strong', _Forge(), seat='stronghost-4')
+    batch = tmp_path / 'batch.toml'
+    batch.write_text('[[open]]\nslug = "a"\ngoal = "g"\nseat = "weakhost-1"\nmodules = ["rust/crates/solve"]\n',
+                     encoding='utf-8')  # fmt: skip
+    assert task.main(['request', 'batch', str(batch)], cwd=tmp_path) == 1
+    said = capsys.readouterr().err
+    assert 'weakhost-1' in said
+    assert 'reassign' in said
+    assert 'stronghost-4' in said
+
+
+@pytest.mark.usefixtures('ledger')
+def test_a_weak_host_seat_is_refused_on_a_task_already_holding_heavy_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _weak_ws3(tmp_path, monkeypatch)
+    _open('toolchain', _Forge(), seat='stronghost-4')
+    assert task.main(['request', 'modules', 'toolchain', 'rust/crates/solve'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['modules', 'toolchain', 'rust/crates/solve'], cwd=tmp_path) == 0
+    assert task.main(['request', 'seat', 'toolchain', 'weakhost-1'], cwd=tmp_path) == 1
+    assert 'weak' in capsys.readouterr().err
+    _open('light', _Forge(), seat='weakhost-1')
+    assert task.main(['request', 'modules', 'light', 'rust/crates/mesh'], cwd=tmp_path) == 1
+    assert 'weakhost-1' in capsys.readouterr().err

@@ -61,7 +61,7 @@ _SRC = ConfigSource(Path('unread'), _URL)
 def _division(hpc: dict[str, Any]) -> Division:
     """The division of a machine reaching *hpc*'s grants, through the one reader (:func:`division_of`)."""
     grants = tuple(
-        Grant(user=g['user'], hosts=('login01.example',), slurm_account='acct', qos='', role=g.get('role', ''))
+        Grant(user=g['user'], hosts=('login01.example',), slurm_account='acct', qos={}, role=g.get('role', ''))
         for g in hpc.get('grant', [])
     )
     return division_of(Machine(session=None, grants=grants, roles=hpc.get('roles') or {}))
@@ -109,11 +109,11 @@ def test_each_account_deploys_on_its_own_declared_host(tmp_path: Path) -> None:
     assert not any(': refused' in line for line in said)
 
 
-def test_an_account_with_no_declared_host_is_refused_and_the_rest_deploy(tmp_path: Path) -> None:
+def test_an_account_with_no_deploy_table_is_refused_and_the_rest_deploy(tmp_path: Path) -> None:
     code, started, said = _run(tmp_path)
     assert code == 2
     assert [argv[0] for argv in started] == ['alice@login02.example', 'bob@login01.example']
-    assert any(line.startswith('carol: refused') and '[deploy] host' in line for line in said)
+    assert any(line.startswith('carol: refused') and 'no [deploy]' in line for line in said)
 
 
 def test_a_declared_host_outside_the_grant_is_refused(tmp_path: Path) -> None:
@@ -273,7 +273,7 @@ def test_the_deploy_table_is_read_where_the_accounts_own_config_path_resolves() 
 def test_a_refusal_names_the_file_it_looked_in() -> None:
     grant = Grant(user='carol', hosts=_HOSTS, slurm_account='acct', cluster_name='c1')
     why = declared_target(grant, lambda _cmd, _stdin=None: '# /srv/u/machine/config.toml\n')
-    assert why == 'carol: refused -- no [deploy] host in /srv/u/machine/config.toml; deploy it once by hand'
+    assert why == 'carol: refused -- no [deploy] in /srv/u/machine/config.toml; deploy it once by hand'
 
 
 def test_the_remote_refreshes_the_accounts_kit_before_it_deploys() -> None:
@@ -494,7 +494,7 @@ def test_a_first_install_precedes_the_kits_tick_and_clones_the_layers_repos() ->
     assert command.index('[first-install]') < command.index('+refs/heads/main:refs/remotes/origin/main')
     assert f'[ -x {shell_interpreter("/r/src/repos/dev-lab")} ] ||' in command
     assert 'git clone -q --branch main https://forge.example/team/dev-lab.git /r/src/repos/dev-lab' in command
-    job = command.index('sbatch --wait')
+    job = command.index('sbatch --parsable')
     assert command.index('git clone') < job < command.index('uv sync --frozen'), 'cloned here, synced in the job'
     assert command.index('https://astral.sh/uv/install.sh') > job, "uv's install runs in the job too"
 
@@ -502,8 +502,11 @@ def test_a_first_install_precedes_the_kits_tick_and_clones_the_layers_repos() ->
 #: A fake ``sbatch``: records its flags, then runs the ``--wrap`` script as the job would, returning its exit code.
 _SBATCH = (
     '#!/bin/sh\necho sbatch "$@" >> "$HOME/calls"\n'
-    'while [ $# -gt 0 ]; do\n  if [ "$1" = --wrap ]; then sh -c "$2"; exit $?; fi\n  shift\ndone\nexit 2\n'
+    'while [ $# -gt 0 ]; do\n  if [ "$1" = --wrap ]; then sh -c "$2" >&2; echo $? > "$HOME/rc"; echo 5; exit 0; fi\n'
+    '  shift\ndone\nexit 2\n'
 )
+#: A fake ``sacct``: the recorded job's exit as Slurm's State (``squeue`` lists nothing: the job already ended).
+_SACCT = '#!/bin/sh\n[ "$(cat "$HOME/rc")" = 0 ] && echo COMPLETED || echo FAILED\n'
 
 
 def _first_install(tmp_path: Path, *, venv: bool, stale: bool = False) -> str:
@@ -524,6 +527,9 @@ def _first_install(tmp_path: Path, *, venv: bool, stale: bool = False) -> str:
         (stubs / tool).chmod(0o755)
     (stubs / 'sbatch').write_text(_SBATCH, encoding='utf-8', newline='\n')
     (stubs / 'sbatch').chmod(0o755)
+    for tool, body in (('sacct', _SACCT), ('squeue', '#!/bin/sh\n')):
+        (stubs / tool).write_text(body, encoding='utf-8', newline='\n')
+        (stubs / tool).chmod(0o755)
     if venv:
         python = root / 'repos' / 'dev-lab' / '.venv' / 'bin' / 'python'
         python.write_text('#!/bin/sh\n', encoding='utf-8', newline='\n')
@@ -537,10 +543,10 @@ def _first_install(tmp_path: Path, *, venv: bool, stale: bool = False) -> str:
 
 
 def test_a_kit_with_no_venv_is_first_installed_in_a_slurm_job(tmp_path: Path) -> None:
-    """ONE-LOGIN-POLLER (user ruling 2026-11-27): the sync runs in ONE waited-for Slurm job, never on the login node."""
+    """ONE-LOGIN-POLLER (user ruling 2026-11-27): the sync runs in ONE polled Slurm job, never on the login node."""
     calls = _first_install(tmp_path, venv=False)
     lines = calls.splitlines()
-    submitted = next(i for i, line in enumerate(lines) if line.startswith('sbatch --wait'))
+    submitted = next(i for i, line in enumerate(lines) if line.startswith('sbatch --parsable'))
     synced = next(i for i, line in enumerate(lines) if line.startswith('uv sync --frozen'))
     assert submitted < synced, 'the sync is the job'
     assert not [line for line in lines if line.startswith('curl')], 'a uv already on PATH is not reinstalled'
@@ -581,9 +587,9 @@ def test_a_declared_kit_ref_moves_the_kit_itself_never_through_the_stale_machine
     moved = command.index('+refs/heads/integrate/main:refs/remotes/origin/integrate/main')
     checkout = command.index('checkout -q -B integrate/main', moved)
     synced = command.index('uv sync --frozen', checkout)
-    assert 'flock -E 75 -w 2700 ' in command, 'the undeclared tick wall, 40 min, plus its 5 min margin'
+    assert 'flock -E 75 -w 600 ' in command, "the kit move's 10 min bound, under the tick wall plus margin"
     assert '/serve/tick.lock' in command, "the account's one tick lock"
-    assert command.index('sbatch --wait') < synced, 'the re-sync runs in a Slurm job'
+    assert command.index('sbatch --parsable') < synced, 'the re-sync runs in a Slurm job'
     assert synced < command.index('-m dev_lab.dev.devhost render')
     assert 'hpcaccount tick dev-lab' not in command
     unnamed = deploy_command(_FLEET[0], Target('login02.example', '/r/src'), _SRC)
@@ -607,7 +613,10 @@ def test_a_first_install_clones_only_the_kit() -> None:
     """
     command = first_install(_FLEET[0], Target('login02.example', '/r/src', repos=_KIT_ROWS))
     assert 'git clone -q --branch integrate/main https://forge.example/team/dev-lab.git /r/src/repos/dev-lab' in command
-    assert 'product' not in command
+    assert 'product.git' not in command
+    assert '/r/src/repos/product;' not in command
+    # WHY 'product' itself may appear (1ca610f72): the version export guards a product checkout that already exists
+    # (`[ -d .../product/.git ]`), so a venv rebuilt beside a checked-out product never runs git on the compute node.
 
 
 def test_a_layer_naming_no_role_takes_its_grants_role(tmp_path: Path) -> None:
@@ -877,3 +886,33 @@ def test_the_closing_line_counts_each_outcome(tmp_path: Path) -> None:
     code, said, _ = _outcome(tmp_path, {'alice': 3, 'bob': 0})
     assert code == 1
     assert said[-1] == 'deploy-fleet: 2 started (alice, bob): 1 exit 0, 1 not 0'
+
+
+def test_a_fleet_deploy_that_refuses_or_breaks_an_account_raises_one_run_alarm(tmp_path: Path) -> None:
+    """A failed upgrade is never only a log line: one ``run`` alarm keyed ``deploy-fleet`` carries the closing line.
+
+    PLANTED CONTROL: the same run where every account exits 0 raises none, and a dry run never alarms.
+    """
+    from dev_lab.dev.forgealarm import RUN, Alarm  # noqa: PLC0415 -- local to the one test that needs it
+
+    def run(code: int, *, dry_run: bool = False) -> list[Alarm]:
+        raised: list[Alarm] = []
+        deploy_fleet(
+            _FLEET, ('alice',), home=tmp_path, source=_source(tmp_path), dry_run=dry_run, say=lambda _l: None,
+            launch=lambda _dest, _command, _log: code, alarm=raised.append,
+        )  # fmt: skip
+        return raised
+
+    assert run(0) == [], 'CONTROL: every account exited 0'
+    assert run(1, dry_run=True) == [], 'CONTROL: a dry run deploys nothing and alarms nothing'
+    (alarm,) = run(1)
+    assert (alarm.kind, alarm.about, alarm.repo) == (RUN, 'deploy-fleet', _URL)
+    assert '1 not 0' in alarm.body
+
+
+def test_deploy_says_each_phase_as_it_starts(tmp_path: Path) -> None:
+    """Measured 2026-12-06: a deploy that printed nothing for 50 min; each account's phase is said before it runs."""
+    _, _, said = _run(tmp_path, ('alice',))
+    phases = [line for line in said if line.startswith('[deploy] alice: ')]
+    assert [p.split(': ', 1)[1].split(' ', 1)[0] for p in phases] == ['target', 'remote']
+    assert said.index(phases[0]) < said.index(phases[1])

@@ -20,10 +20,10 @@ from lab_commons.log import emit
 from dev_lab.dev import boxmigrate, nativelock, venvcurrent, venvpointer
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.hpcaccount import selfclean
-from dev_lab.dev.hpcaccount.checkout import clone, converge
+from dev_lab.dev.hpcaccount.checkout import clone, converge, read_only
 from dev_lab.dev.hpcaccount.checks import LOGIN_MARK, login_files, login_line
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal, deployed, merge_crontab
-from dev_lab.dev.hpcaccount.spec import Deployment, Repo, checkout_of, uv_cache
+from dev_lab.dev.hpcaccount.spec import Deployment, Repo, checkout_of, uv_placement
 
 __all__ = [
     'STAMP',
@@ -164,8 +164,8 @@ def build(step: Step, spec: Deployment, _home: Path, repo: Repo) -> int:
     env = {
         'UV_PYTHON': spec.python,
         'UV_PYTHON_PREFERENCE': 'only-managed',
-        'UV_CACHE_DIR': str(uv_cache(spec.root)),
-        'UV_LINK_MODE': 'hardlink',
+        'UV_CACHE_DIR': str(uv_placement(spec).cache),
+        'UV_LINK_MODE': uv_placement(spec).link,
         **nativelock.LOCKED_ENV,  # maturin through uv runs cargo --locked: crates as the committed lock pins
     }
     key = env_key(step, spec, repo, builds)
@@ -222,7 +222,7 @@ def prune_uv(step: Step, spec: Deployment) -> int:
     Only under the cache lock held EXCLUSIVE without waiting (:func:`sharing_cache`): while any build -- a run's
     env, another deploy's -- holds it shared, the prune is skipped, never racing that build's extraction.
     """
-    cache, fd = uv_cache(spec.root), UV_CACHE_LOCK_FD
+    cache, fd = uv_placement(spec).cache, UV_CACHE_LOCK_FD
     prune = shlex.join([*step.tools.uv, 'cache', 'prune', '--cache-dir', str(cache)])
     script = (
         f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -xn {fd} || '
@@ -252,15 +252,16 @@ def _native(step: Step, root: str, checkout: Path, builds: Builds, env: dict[str
     return 0
 
 
-def update(step: Step, spec: Deployment, _home: Path, repo: Repo) -> int:
+def update(step: Step, spec: Deployment, home: Path, repo: Repo) -> int:
     """Clone *repo*, or converge its checkout on the declared ref; then its submodules at their pinned commits.
 
-    An existing checkout is made the ref whatever an interrupted deploy left (:func:`.checkout.converge`); one that
-    holds a commit or a tracked change of its own is refused by name. A path dependency into a submodule
-    cannot resolve in a checkout without its submodules.
+    An existing checkout is made the ref whatever an interrupted deploy left (:func:`.checkout.converge`); what it
+    held of its own is reported and dropped. Either way it is left read-only (:func:`.checkout.read_only`). A path
+    dependency into a submodule cannot resolve in a checkout without its submodules.
     """
     checkout, git = checkout_of(spec, repo), step.tools.git
     rc = converge(step, checkout, repo) if (checkout / '.git').exists() else clone(step, checkout, repo)
+    rc = rc or read_only(step, home, checkout)
     if rc or not (checkout / '.gitmodules').is_file():
         return rc
     return step.change(
@@ -296,18 +297,29 @@ def crontab(step: Step, lines: Sequence[str]) -> int:
     )
 
 
+#: The ruling a non-serving account's deploy names when it removes or refuses a scheduled line.
+RESEARCH_NO_CRON: Final = 'research hosts carry no scheduled task (user rulings 2026-12-02, 2026-12-05)'
+
+
 def uncrontab(step: Step, role: str) -> int:
-    """A non-serving account has NO cron (user ruling 2026-12-02): no line written, a marked one removed.
+    """A non-serving account has NO cron (:data:`RESEARCH_NO_CRON`): no line written, a marked one removed.
+
+    A line this tool did not write is the account owner's: it is reported by the ruling, never deleted.
 
     Only a crontab that READS and holds a line a deploy wrote is rewritten: a cluster that forbids crontab (Cirrus,
     measured 2026-11-20) can hold no line, so its refusal is said and the deploy goes on.
     """
-    emit(f'[cron] none on a {role} account: any marked line a former role left is removed')
+    emit(f'[cron] none on a {role} account ({RESEARCH_NO_CRON}): any marked line a former role left is removed')
     listed = step.read([*step.tools.crontab, '-l'])
     if listed.returncode:
         emit(f'  crontab -l exited {listed.returncode} ({listed.stderr.strip()}): no line can be there, none removed')
         return 0
-    if not any(deployed(line) for line in listed.stdout.splitlines()):
+    lines = [line.strip() for line in listed.stdout.splitlines()]
+    scheduled = [line for line in lines if line and line[0] != '#' and '=' not in line.split()[0]]  # no NAME=value
+    for line in scheduled:
+        if not deployed(line):
+            emit(f'  crontab: a scheduled line this tool did not write, against the ruling -- remove it: {line}')
+    if not any(deployed(line) for line in scheduled):
         emit('  crontab: no marked line')
         return 0
     return crontab(step, [])

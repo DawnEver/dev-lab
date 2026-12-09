@@ -18,6 +18,9 @@ Each is stopped with its WHOLE tree (:func:`lab_commons.proc.kill_process_tree`,
 session's bridge, its MCP servers and the monitor scripts it started go with it. NEVER TOUCHED: a process with a live
 parent that matches no idle session, a command line no row names, and this process's own tree -- its ancestors (the
 session running the reaper) and everything under them.
+A finding whose tree runs a writing git command (push, merge, rebase, cherry-pick, commit) or sits in a checkout
+holding ``index.lock`` or a merge, rebase or cherry-pick in progress is REPORTED, never stopped: a kill would leave
+the checkout half-done.
 
 The launch door (:mod:`lab_commons.launch`) makes a new leak rare; the reaper makes an old one, and what a POSIX
 ``SIGKILL`` leaves, visible. USER RULING D496: it runs WITH ``--apply`` automatically -- at session start and at
@@ -25,7 +28,8 @@ session stop (the ``SessionStart`` and ``Stop`` hooks, :data:`dev_lab.dev.agent_
 the machine hearer (:func:`sweep`, :mod:`dev_lab.dev.forgefeed`) -- and reports every stop it makes; it is also the
 remedy every ``stoprun`` refusal names. It stops ONLY what is past its bound or truly orphaned (D496): a harness
 background task whose parent shell exits by design is LIVE while its age is inside its own bound, read from the
-census -- the ``timeout N`` its command line starts with (``timeout 3000 bash land.sh``: spared until 3000 s) -- or
+census -- the ``timeout N`` its command line or an ancestor's starts with (``timeout 3000 bash land.sh``: spared
+until 3000 s, whatever row's budget matches) -- or
 from a box claim held anywhere in its tree, as long as the holder's own parent lives (an orphaned holder is
 stopped, D503). With ``--apply`` it also
 clears the checkout's git index locks a killed hook left behind (:mod:`dev_lab.dev.indexlock`).
@@ -39,7 +43,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
@@ -48,14 +52,19 @@ from lab_commons.box.ledger import holdings
 from lab_commons.census import Process, processes
 from lab_commons.log import emit
 from lab_commons.proc import kill_process_tree
+from lab_commons.quantity import parse
 
 from dev_lab.dev import indexlock
 from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
 from dev_lab.dev.harness import context
+from dev_lab.dev.sessionowner import owner
+from dev_lab.dev.sessionwake import DEFAULT_TIMEOUT_S as AWAIT_DEFAULT_S
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
-    'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'main', 'reap', 'sweep',
+    'BOUND_GRACE_S', 'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'git_busy', 'main',
+    'nothing_line',
+    'reap', 'sweep',
     'transcript_age',
 ]  # fmt: skip
 
@@ -64,8 +73,25 @@ __all__ = [
 #: Named by the printing interpreter, absolute: a bare ``python`` runs whatever PATH chose (BARE-PYTHON).
 DOOR: Final = f'{running_interpreter()} -m dev_lab.dev.reap (report; --apply stops what it lists)'
 _CMD_SHOWN: Final = 160
-#: The ``timeout [options] N[smhd]`` a command line starts with: the bound its launcher declared for it.
-_BOUND: Final = re.compile(r'^"?(?:\S*[\\/])?timeout(?:\.exe)?"?\s+(?:-\S+\s+)*(\d+(?:\.\d+)?)([smhd]?)\s')
+#: The ``timeout [options] N[smhd]`` a command line starts with -- or a segment of its ``bash -c`` script starts with
+#: (BACKGROUND-SHELL-IS-BOUNDED's ``timeout 30m bash -c '...'``, nested) -- the bound its launcher declared. It is
+#: ``timeout`` or ``timeout.exe``, bare or by path, quoted when the path holds a space (Git for Windows':
+#: ``"C:\Program Files\Git\usr\bin\timeout.exe" 50m ...``); ``-k``/``-s``/``--kill-after``/``--signal`` may take
+#: their value as the next word.
+_BOUND: Final = re.compile(
+    r"""(?:^|(?:^|\s)-c\s+['"]?|[;&|(]\s*)(?:"(?:[^"]*[\\/])?timeout"""
+    r'(?:\.exe)?"|(?:\S*[\\/])?timeout(?:\.exe)?)\s+'
+    r'(?:(?:-[ks]|--kill-after|--signal)\s+\S+\s+|-\S+\s+)*'
+    r'(\d+(?:\.\d*)?|\.\d+)([smhd]?)\s',
+    re.IGNORECASE,
+)
+#: ``forgefeed await`` bounds its own wait by ``--timeout <duration>`` (quoted or not), else by its default;
+#: ``--follow`` never exits, so it declares no bound (:mod:`dev_lab.dev.sessionwake`).
+_AWAIT: Final = re.compile(r'-m\s+dev_lab\.dev\.forgefeed\s+await\b(.*)')
+_AWAIT_TIMEOUT: Final = re.compile(r"""--timeout[ =](?:"([^"]+)"|'([^']+)'|(\d+(?:\.\d*)?\s*[a-z]+))""")
+#: How long past its own declared bound a self-bounded process may run before it counts as orphaned: the launcher's
+#: kill and the process's own exit take a moment.
+BOUND_GRACE_S: Final = 60.0
 _UNIT_S: Final = {'': 1.0, 's': 1.0, 'm': 60.0, 'h': 3600.0, 'd': 86400.0}
 
 
@@ -76,10 +102,14 @@ class Finding:
     process: Process
     row: Signature
     why: str
+    #: Why the tree is reported but never stopped (a git operation mid-way in it); empty when it may be stopped.
+    kept: str = ''
 
     def line(self) -> str:
         """The report line: pid, row, why, and the command line."""
-        return f'reap: {self.process.pid} {self.row.name} -- {self.why}: {self.process.command_line[:_CMD_SHOWN]!r}'
+        held = f'; NOT STOPPED: {self.kept}' if self.kept else ''
+        shown = self.process.command_line[:_CMD_SHOWN]
+        return f'reap: {self.process.pid} {self.row.name} -- {self.why}{held}: {shown!r}'
 
 
 def transcript_age(session: str, root: Path, now: float) -> float | None:
@@ -120,9 +150,95 @@ def family_orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Sig
 
 
 def declared_bound(command_line: str) -> float | None:
-    """The seconds the ``timeout N`` *command_line* starts with declares; ``None`` when it declares none."""
-    found = _BOUND.match(command_line)
-    return float(found.group(1)) * _UNIT_S[found.group(2)] if found else None
+    """The seconds *command_line* bounds itself by; ``None`` when it declares no bound.
+
+    Read from the command line, never restated: a ``timeout N`` launcher (leading, or a segment of a ``bash -c``
+    script), else a ``forgefeed await``'s own ``--timeout`` (its default when absent; ``--follow`` none).
+    """
+    if found := _BOUND.search(command_line):
+        return float(found.group(1)) * _UNIT_S[found.group(2)]
+    if (wait := _AWAIT.search(command_line)) is None or '--follow' in wait.group(1).split():
+        return None
+    if (given := _AWAIT_TIMEOUT.search(wait.group(1))) is None:
+        return float(AWAIT_DEFAULT_S)
+    try:
+        return parse('--timeout', next(g for g in given.groups() if g), 'duration', positive=True)
+    except ValueError:
+        return None
+
+
+def _span(seconds: float) -> str:
+    hour = _UNIT_S['h']
+    return f'{seconds / hour:g}h' if seconds >= hour and seconds % hour == 0 else f'{seconds / 60:.0f}m'
+
+
+#: A git command a kill would leave half-done: an index, a ref update or a remote mid-way.
+_GIT_WRITE: Final = re.compile(
+    r'(?:^|[\\/\s"])git(?:\.exe)?"?\s+(?:-\S+\s+(?:\S+\s+)?)*(push|merge|rebase|cherry-pick|commit|am|revert|pull)\b'
+    r'|(?:^|[\\/\s"])git-(?:remote-\S+|receive-pack|send-pack)\b'
+)
+#: What a checkout's git dir holds while an operation is in progress there.
+_GIT_MID: Final = ('index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')
+
+
+def _git_dir(cwd: str) -> Path | None:
+    """The git dir of the checkout holding *cwd* (a worktree's ``.git`` file followed); ``None`` outside one."""
+    if not cwd:
+        return None
+    start = Path(cwd)
+    for at in (start, *start.parents):
+        dot = at / '.git'
+        try:
+            if dot.is_file():
+                return (at / dot.read_text(encoding='utf-8').strip().removeprefix('gitdir:').strip()).resolve()
+            if dot.is_dir():
+                return dot
+        except OSError:
+            return None
+    return None
+
+
+def git_busy(one: Process) -> str | None:
+    """Why stopping *one* would break a git operation: a writing git command, or its checkout mid-operation."""
+    if found := _GIT_WRITE.search(one.command_line):
+        return f'pid {one.pid} runs git {found.group(1) or "transport"}'
+    gitdir = _git_dir(one.cwd)
+    mid = [name for name in _GIT_MID if gitdir is not None and (gitdir / name).exists()]
+    return f'pid {one.pid} sits in {gitdir} holding {", ".join(mid)}' if mid else None
+
+
+def _inside_bound(table: Mapping[int, Process], one: Process) -> float | None:
+    """The ``timeout N`` bound *one* or an ancestor declares while that launcher is still inside it; else ``None``.
+
+    The bound takes precedence over every row's budget (D496): ``timeout 50m bash scratch/x.sh`` is live for 50 min
+    whichever row (scratch-monitor's 60 s included) its root or its children match.
+    """
+    seen: set[int] = set()
+    at: Process | None = one
+    while at is not None and at.pid not in seen:
+        seen.add(at.pid)
+        bound = declared_bound(at.command_line)
+        if bound is not None and at.age_s is not None and at.age_s <= bound + BOUND_GRACE_S:
+            return bound
+        parent = table.get(at.ppid)
+        at = parent if parent is not None and (parent.age_s or 0.0) >= (at.age_s or 0.0) else None
+    return None
+
+
+def _session_lives(table: Mapping[int, Process], one: Process, owner: Callable[[int], int | None]) -> int | None:
+    """The live agent session *one*'s environment names as its owner (:mod:`dev_lab.dev.sessionowner`); else ``None``.
+
+    A harness backgrounds a run under a per-call shell that exits by design, so a live session's background run
+    always has a dead parent (2026-12-05: four integrator landings, ``timeout 1500 python -m dev_lab.dev.forge pr
+    breakglass``, were reaped as family-module orphans). While the session it names lives -- this reaper's or any
+    other -- the tree is no one's leak, whatever its parent chain or budget says.
+    """
+    pid = owner(one.pid)
+    session = table.get(pid) if pid is not None else None
+    if session is None or not _is_session(session):
+        return None
+    recycled = session.age_s is not None and one.age_s is not None and session.age_s < one.age_s
+    return None if recycled else session.pid
 
 
 def _orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Signature]) -> Finding | None:
@@ -132,12 +248,18 @@ def _orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Signature
     purpose: its parent is dead seconds after it starts, so it is an orphan only past that bound.
     """
     row = next((row for row in rows if row.pattern.search(one.command_line)), None)
-    budget = max(row.budget_s, declared_bound(one.command_line) or 0.0) if row is not None else 0.0
-    if row is None or one.age_s is None or one.age_s <= budget:
+    if row is None or one.age_s is None:
+        return None
+    bound = declared_bound(one.command_line)
+    budget = max(row.budget_s, bound + BOUND_GRACE_S if bound is not None else 0.0)
+    if one.age_s <= budget or _inside_bound(table, one) is not None:
         return None
     gone = _parent_gone(table, one)
     if gone is None:
         return None
+    if bound is not None and bound + BOUND_GRACE_S >= row.budget_s:
+        why = f'self-bounded to {_span(bound)}, {_span(one.age_s)} elapsed (grace {BOUND_GRACE_S:g} s)'
+        return Finding(one, row, f'{gone}, {why}')
     return Finding(one, row, f'{gone}, {one.age_s / 3600:.1f} h old (budget {budget:g} s)')
 
 
@@ -181,11 +303,14 @@ def find(
     now: float,
     held: Collection[int] = (),
     claimed: Collection[int] = (),
+    owner: Callable[[int], int | None] = lambda _pid: None,
 ) -> list[Finding]:
     """Every leaked ROOT in *census*: no finding sits inside another's tree, and none inside *me*'s own tree.
 
     *held* are the pids holding a box claim that may not outlive their launcher; *claimed* every pid holding any claim
-    (:func:`_claims`): no orphan row matches a tree that contains one.
+    (:func:`_claims`): no orphan row matches a tree that contains one. *owner* names the session pid a process's
+    environment inherited (:func:`dev_lab.dev.sessionowner.owner`): a tree whose owning session lives is never an
+    orphan or a stray box holder -- a hook row excepted, whose orphan answers no one.
     """
     table = {one.pid: one for one in census}
     chain = _ancestors(table, me)
@@ -198,17 +323,30 @@ def find(
             continue
         orphan = None if claimed and _subtree(table, one.pid) & set(claimed) else _orphan(table, one, rows)
         hit = orphan or _box_holder(table, one, held) or _idle(one, idle, transcripts, now)
+        if hit is not None and hit.row not in HOOK_ROWS and hit.row is not idle and _session_lives(table, one, owner):
+            continue
         if hit is not None:
             found.append(hit)
     inner: set[int] = set()
     for hit in found:
         inner |= _subtree(table, hit.process.pid) - {hit.process.pid}
-    return [hit for hit in found if hit.process.pid not in inner]
+    return [_keep_git(table, hit) for hit in found if hit.process.pid not in inner]
+
+
+def _keep_git(table: Mapping[int, Process], hit: Finding) -> Finding:
+    """*hit*, marked reported-not-stopped when a git operation is mid-way anywhere in its tree."""
+    busy = next(filter(None, (git_busy(table[pid]) for pid in sorted(_subtree(table, hit.process.pid)))), None)
+    return replace(hit, kept=busy) if busy else hit
 
 
 def reap(findings: Iterable[Finding], *, kill: Callable[[int], frozenset[int]] = kill_process_tree) -> list[str]:
-    """Stop each finding's whole tree; one line per root naming how many processes it took."""
-    return [f'reap: stopped {hit.process.pid} {hit.row.name} and its tree ({len(kill(hit.process.pid))} gone)'
+    """Stop each finding's whole tree; one line per root naming how many processes it took.
+
+    A finding with a git operation mid-way in its tree is reported, never stopped: a kill would leave the checkout
+    half-merged or its index locked.
+    """
+    return [f'reap: left {hit.process.pid} {hit.row.name} running -- {hit.kept}' if hit.kept
+            else f'reap: stopped {hit.process.pid} {hit.row.name} and its tree ({len(kill(hit.process.pid))} gone)'
             for hit in findings]  # fmt: skip
 
 
@@ -226,18 +364,31 @@ def _transcripts() -> Path:
     return Path(context().claude_config_dir or Path.home() / '.claude') / 'projects'
 
 
-def _found() -> list[Finding] | None:
+def _found() -> tuple[list[Finding], int] | None:
+    """The findings and how many processes were scanned; ``None`` when the table could not be read."""
     census = processes()
     if not census:
         emit('reap: the process table could not be read; nothing was judged', err=True)
         return None
     claimed, held = _claims()
-    return find(census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=held, claimed=claimed)
+    found = find(
+        census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=held, claimed=claimed, owner=owner
+    )
+    return found, len(census)
+
+
+def nothing_line(scanned: int) -> str:
+    """The report of a scan that found nothing: what was scanned, so silence is never the answer."""
+    return (
+        f'reap: nothing to reap -- scanned {scanned} processes against {len(ORPHANS)} orphan signatures, box claims '
+        f'and the idle-session bound'
+    )
 
 
 def sweep(*, kill: Callable[[int], frozenset[int]] = kill_process_tree) -> list[str]:
     """``--apply`` without the report of what is left: the machine hearer runs this on every tick (D496)."""
-    return reap(_found() or (), kill=kill)
+    found = _found()
+    return reap(found[0] if found else (), kill=kill)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -245,9 +396,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.reap', description=(__doc__ or '').splitlines()[0])
     parser.add_argument('--apply', action='store_true', help='stop every listed root past its bound, and its tree')
     args = parser.parse_args(argv)
-    findings = _found()
-    if findings is None:
+    found = _found()
+    if found is None:
         return 0
+    findings, scanned = found
+    if not findings:
+        emit(nothing_line(scanned))
     for hit in findings:
         emit(hit.line())
     chosen = findings if args.apply else []

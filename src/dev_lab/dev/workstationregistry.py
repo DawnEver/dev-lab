@@ -1,8 +1,10 @@
 """WHICH WORKSTATION IS THE FORGE HOST: the synced registry's ``roles``, read for this machine.
 
-ONE PLACE says which workstation is the forge host (user ruling 2026-10-22): the registry named by the
-machine file's ``[workstation] registry = "<hosts.json>"``. :mod:`dev_lab.dev.workstation` refuses to deploy
-without the ``forge`` role, and :mod:`dev_lab.dev.automode` reads the same table for its fleet facts.
+ONE PLACE says which workstation is the forge host (user ruling 2026-10-22): the JMAG Job System's synced registry.
+It is FOUND, never declared (user ruling 2026-12-06): :func:`located` reads ``Sync/workstation/jmag-job-system/
+hosts.json`` under this user's OneDrive sync root, the root the OneDrive client exports as ``OneDriveCommercial``,
+``OneDrive`` or ``OneDriveConsumer``. :mod:`dev_lab.dev.workstation` refuses to deploy without the ``forge`` role,
+and :mod:`dev_lab.dev.automode` reads the same file for its fleet facts.
 """
 
 from __future__ import annotations
@@ -10,21 +12,48 @@ from __future__ import annotations
 import json
 import os
 import socket
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
-from lab_commons.config import config_path, section
+__all__ = ['FORGE_ROLE', 'LAYOUT', 'ONEDRIVE_ROOTS', 'NoRegistry', 'forge_refusal', 'located', 'this_computer']
 
-__all__ = ['FORGE_ROLE', 'REGISTRY_TABLE', 'NoRegistry', 'forge_refusal', 'this_computer']
-
-#: The machine-file table naming the synced workstation registry: ``[workstation] registry = "<hosts.json>"``.
-REGISTRY_TABLE: Final = 'workstation'
+#: Where the JMAG Job System keeps its registry inside the OneDrive sync root.
+LAYOUT: Final = ('Sync', 'workstation', 'jmag-job-system', 'hosts.json')
+#: The variables the OneDrive client sets to its sync root, the work account's first.
+ONEDRIVE_ROOTS: Final = ('OneDriveCommercial', 'OneDrive', 'OneDriveConsumer')
 #: The registry role that makes a workstation the forge host (user ruling 2026-10-22: one host alone).
 FORGE_ROLE: Final = 'forge'
 
 
 class NoRegistry(ValueError):
-    """No workstation registry is declared here, so whether this machine is the forge host is undeclared."""
+    """No workstation registry is found here, so whether this machine is the forge host is unknown."""
+
+
+def located(environ: Mapping[str, str] | None = None) -> Path:
+    """The synced ``hosts.json``: :data:`LAYOUT` under the first OneDrive root (:data:`ONEDRIVE_ROOTS`) holding it.
+
+    Raises:
+        NoRegistry: no OneDrive root is set, or none holds the registry -- naming every place looked and the door.
+
+    """
+    env = os.environ if environ is None else environ
+    roots = [Path(env[name]) for name in ONEDRIVE_ROOTS if env.get(name)]
+    for root in roots:
+        if (registry := root.joinpath(*LAYOUT)).is_file():
+            return registry
+    where = '/'.join(LAYOUT)
+    looked = ', '.join(root.joinpath(*LAYOUT).as_posix() for root in roots)
+    cause = (
+        f'no OneDrive root holds {where} (looked: {looked})'
+        if roots
+        else (f'no OneDrive sync root on this machine ({", ".join(ONEDRIVE_ROOTS)} unset)')
+    )
+    msg = (
+        f'the JMAG Job System registry is not found: {cause}; sign this user in to OneDrive and sync the shared '
+        f'Sync/workstation folder so {where} lands under its root -- the registry is found, never declared'
+    )
+    raise NoRegistry(msg)
 
 
 def this_computer() -> str:
@@ -37,17 +66,10 @@ def forge_refusal(computer: str) -> str | None:
 
     This machine's entry is the one whose ``computer`` (the OS name, ``COMPUTERNAME``) equals *computer*,
     case-insensitively, else the one whose ``name`` does -- ``computer`` first because it is read off the
-    machine, ``name`` a label. No ``[workstation] registry`` raises :class:`NoRegistry`: a workstation never
-    deploys by omission.
+    machine, ``name`` a label. A registry not found raises :class:`NoRegistry` (:func:`located`): a workstation
+    never deploys by omission.
     """
-    declared = section(REGISTRY_TABLE).get('registry')
-    if not isinstance(declared, str) or not declared:
-        msg = (
-            f'no [{REGISTRY_TABLE}] registry in {config_path()}: declare the synced hosts.json there; '
-            f'only a host whose entry carries role "{FORGE_ROLE}" deploys'
-        )
-        raise NoRegistry(msg)
-    registry = Path(declared).expanduser()
+    registry = located()
     try:
         hosts = json.loads(registry.read_text(encoding='utf-8-sig'))['hosts']
     except (OSError, ValueError, KeyError, TypeError) as bad:

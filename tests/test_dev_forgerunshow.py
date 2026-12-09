@@ -19,7 +19,7 @@ import pytest
 
 from dev_lab.dev import forgerun, forgerunpost, forgerunshow, forgerunstate
 from dev_lab.dev.forge import Forge
-from dev_lab.dev.forgecli import NOUNS
+from dev_lab.dev.forgecli import NOUNS, Door
 from dev_lab.dev.forgerecordkeep import sha_of
 from dev_lab.dev.forgerecords import Attachment
 
@@ -175,5 +175,7 @@ def test_the_ledger_is_pruned_with_its_sha() -> None:
 
 
 def test_run_show_is_a_forge_noun() -> None:
-    assert NOUNS['run'] is forgerunshow.main
+    door = NOUNS['run']
+    assert isinstance(door, Door)
+    assert door.target() is forgerunshow.main
     assert Path(forgerunshow.__file__).name == 'forgerunshow.py'

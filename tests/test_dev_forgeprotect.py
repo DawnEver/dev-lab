@@ -18,7 +18,7 @@ from lab_commons.config import CONFIG_ENV
 
 from dev_lab.dev import _protect_gitea, forgeprotect
 from dev_lab.dev.forge import Forge
-from dev_lab.dev.forgecli import NOUNS
+from dev_lab.dev.forgecli import NOUNS, Door
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeprotect import INTEGRATION, TRUNK, apply, declaration_from, plan, required_contexts, targets
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
@@ -354,7 +354,9 @@ def test_gitea_any_other_refusal_of_the_list_still_raises() -> None:
 
 
 def test_the_door_is_the_forge_noun() -> None:
-    assert NOUNS['protect'] is forgeprotect.main
+    door = NOUNS['protect']
+    assert isinstance(door, Door)
+    assert door.target() is forgeprotect.main
 
 
 # -- a GitHub App judge ------------------------------------------------------------------------------------------------

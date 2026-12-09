@@ -21,8 +21,7 @@ from dev_lab.dev.artifactstores import OutputIntegrityRefused
 from dev_lab.dev.forgealarm import LEASE, RUN, Alarm
 from dev_lab.dev.forgeclaim import Claim, forge_now
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgerequest import CONTEXT_PREFIX
-from dev_lab.dev.forgerequesthost import settle
+from dev_lab.dev.forgerequesthost import verdict
 from dev_lab.dev.forgerunstate import Killed, Run, save
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_post
 from dev_lab.dev.forgework import Client
@@ -75,9 +74,8 @@ def settle_request(client: Client, run: Run, say: Callable[[str], None]) -> str:
     description = (
         f'request {"done" if state == "success" else "failed"}: {found.ran} test(s) as a cluster run on {host}'
     )
-    status_post(client, run.sha, context=run.request, state=state, description=description[:DESCRIPTION_LIMIT])
-    number = int(run.request.removeprefix(CONTEXT_PREFIX))
-    settle(client, number, state, description, log='', host=host, record=(run.record, ()))
+    said = verdict(description, host=host, record=(run.record, ()))
+    status_post(client, run.sha, context=run.request, state=state, description=said)
     say(f'{run_tag(run.platform, run.sha)}: {run.request} settled {state}')
     return state
 

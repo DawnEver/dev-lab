@@ -64,10 +64,11 @@ def test_the_pass_runs_the_accounts_own_tick_for_one_request(monkeypatch: pytest
 
 
 def _research_tick(monkeypatch: pytest.MonkeyPatch, role: str, request: int) -> tuple[int, list[list[str]]]:
-    spec, repo = SimpleNamespace(role=role, repos=()), SimpleNamespace(name='alpha', url='u')
+    spec, repo = SimpleNamespace(role=role, repos=(), root='/r'), SimpleNamespace(name='alpha', url='u')
     monkeypatch.setattr(tick, '_declared', lambda _n, _p: (spec, repo))
     monkeypatch.setattr(tick, '_refresh', lambda *_a: '')
     monkeypatch.setattr(tick, 'checkout_of', lambda _s, _r: Path('/r'))
+    monkeypatch.setattr(tick.tickquota, 'guard', lambda *_a, **_k: 'ok')  # the quota guard (#1594) has its own tests
     argvs: list[list[str]] = []
 
     def run(argv: list[str], **_kw: object) -> SimpleNamespace:
@@ -86,9 +87,9 @@ def test_a_research_tick_serves_only_the_named_request(monkeypatch: pytest.Monke
     assert (code, argvs) == (2, []), 'PLANTED CONTROL: no --request, a research account serves nothing'
 
 
-def test_only_request_narrows_the_pass_to_one_request() -> None:
-    one = Candidate('r', 'issue/7', 'a' * 40, 'linux', REQUEST, NOW, 'full', number=7)
-    other = Candidate('r', 'issue/8', 'a' * 40, 'linux', REQUEST, NOW, 'full', number=8)
+def test_only_request_narrows_the_pass_to_the_requests_on_one_pr_head() -> None:
+    one = Candidate('r', 'request/tests', 'a' * 40, 'linux', REQUEST, NOW, 'full', number=7)
+    other = Candidate('r', 'request/tests', 'c' * 40, 'linux', REQUEST, NOW, 'full', number=8)
     part = Candidate('r', 'main', 'b' * 40, 'base', 'part', NOW, 'full')
     assert only_request(7, [one, other, part]) == [one]
     assert only_request(0, [one, other, part]) == [one, other, part]

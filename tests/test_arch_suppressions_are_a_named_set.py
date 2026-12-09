@@ -785,6 +785,46 @@ ALLOWED: Final[dict[Site, str]] = {
         'raw: object = json.load(stdin or sys.stdin)',
     ): 'sys.stdin is TextIO | None in typeshed; a hook always has one',
     (
+        'src/dev_lab/dev/taskauthority.py',
+        'PLC0415',
+        'from dev_lab.dev.harness import context',
+    ): 'same prompt hook: the harness context loads only when the transcript directory is asked for',
+    (
+        'src/dev_lab/dev/taskauthority.py',
+        'PLC0415',
+        'from dev_lab.dev.native_session import session_of',
+    ): 'same prompt hook: the native session loads only when a grant is spent',
+    (
+        'src/dev_lab/dev/taskpublish.py',
+        'S311',
+        '_sleep(random.uniform(*RACE_BACKOFF_S))',
+    ): 'a jitter between two racing ledger pushes, not a secret: no cryptographic randomness is asked for',
+    (
+        'src/dev_lab/dev/_dep_network.py',
+        'ANN401',
+        'def attempt(argv: Sequence[str], **options: Any) -> Any:',
+    ): 'wraps an injected runner called as subprocess.run is, whose options and result are its own Any',
+    (
+        'src/dev_lab/dev/hpcaccount/look.py',
+        'TRY004',
+        'raise ValueError(msg)',
+    ): 'route() answers a refusal as a str; the isinstance branch is that refusal, not a wrong type',
+    (
+        'tests/test_dev_forgehold.py',
+        'arg-type',
+        'decision = real(*args, **kwargs)',
+    ): 'a spy forwarding the real judged() its own arguments, typed object to stay signature-agnostic',
+    (
+        'tests/test_dev_forgehosts_held_live.py',
+        'arg-type',
+        "fits, why = room([HostCard('c/b', 'u', 'linux', TICKED)], declared, NOW)",
+    ): 'a SimpleNamespace stands in for the declared part: room() reads only the fields it carries',
+    (
+        'tests/test_dev_forgehosts_held_live.py',
+        'arg-type',
+        "assert forgehosts.mark_held(None, 'c/a', {'pid': 7, 'since': TICKED, 'phase': 'p'}, now=NOW) == 'edited'",
+    ): 'the forge client is None because read_cards and publish are patched; nothing reaches it',
+    (
         'src/dev_lab/dev/taskgate.py',
         'PLC0415',
         'from dev_lab.dev import task as door',
@@ -810,7 +850,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'rows = {path: frozen.index_object(root, path)[1] for path in (_SETTINGS, _DOCS)}',
     ): 'index_object returns None for an untracked path; the fixture tracked both',
     (
-        'tests/test_dev_storage_run_objects.py',
+        'tests/test_dev_storage_lock_objects.py',
         'arg-type',
         "assert forgeunit.main(['unit=x'], cwd=_checkout(tmp_path), client=object()) == 2",
     ): 'planted control: a client that is not one, to prove the Job is refused before any forge call',
@@ -1038,7 +1078,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/taskpublish.py',
         'PLC0415',
-        'from dev_lab.dev.netverb import run_network_verb',
+        'from dev_lab.dev.netverb import Diagnosis, run_network_verb',
     ): 'the network retry loop loads only when a ledger write landed and must be pushed',
     (
         'src/dev_lab/dev/hpcaccount/__init__.py',
@@ -1106,6 +1146,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'def spy(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:',
     ): _LAUNCH_KEYWORDS,
     (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def counted(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def slow_probe(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
         'tests/test_dev_mergeaudit.py',
         'ANN401',
         'def guarded(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
@@ -1151,6 +1201,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'the SessionStart/Stop trampoline runs on every event under HOOK-UNDER-FIVE-SECONDS; the forge imports '
         'load only to find the stable interpreter'
     ),
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev import sessioncheck',
+    ): 'same trampoline: Stop never pays the SessionStart checks (repomaint, the venv and dep imports: seconds cold)',
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev import sessionlanes',
+    ): 'same trampoline: SessionStart never pays the Stop census and its forge-stamp imports',
     (
         'src/dev_lab/dev/taskdecider.py',
         'PLC0415',

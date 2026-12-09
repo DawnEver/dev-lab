@@ -50,7 +50,7 @@ def test_a_code_asked_with_no_stdin_left_is_refused_by_name_never_a_traceback() 
     def ended(_prompt: str) -> str:
         raise EOFError
 
-    with pytest.raises(ask.AskRefused, match=r'stdin ended .* pass the code the user gave as --code'):
+    with pytest.raises(ask.AskRefused, match=r'stdin ended .* --code-from FILE.*READY'):
         ask.code(None, what='w', ask=ended)
     assert ask.code(None, what='w', ask=lambda _p: '123456') == '123456'
 

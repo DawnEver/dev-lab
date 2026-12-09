@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dev_lab.dev._frozen_rows import Citation, citation_problems, row_changes
+from dev_lab.dev._frozen_rows import DOOR, Citation, citation_problems, row_changes
 
 #: v1-migration D246 exactly as journaled (#1872): a titled row whose title is followed by ``(user, <date>; ...``.
 D246 = (
@@ -103,3 +103,13 @@ def test_an_edited_row_with_an_id_is_named_changed() -> None:
 
 def test_promoting_an_array_row_to_ruled_is_refused() -> None:
     assert len(row_changes('s.toml', _A, _A + _P.replace('PROPOSED', 'RULED (D2)'))) == 1
+
+
+def test_a_ruled_rows_moved_evidence_path_needs_a_ruling_and_the_door_says_how() -> None:
+    """v1 #3058: a LANDED row whose evidence moved is an edit of a RULED row (D401 freezes the row, not its meaning)."""
+    old = '[[item]]  # RULED\nid = "BM-001"\nstatus = "landed"\nevidence = ["tests/a.py"]\n'
+    (need,) = row_changes('m.toml', old, old.replace('tests/a.py', 'tests/b.py'))
+    assert 'id = "BM-001"' in need
+    assert 'changed' in need
+    for door in ('User-Ruling: <task>/D<n>', 'task decide', 'task ratify', 'git merge', 'cherry-pick', 'task ask'):
+        assert door in DOOR, door

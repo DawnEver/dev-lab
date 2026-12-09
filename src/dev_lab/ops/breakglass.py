@@ -27,10 +27,11 @@ One request is one JSON line with an ``action``:
   it, never clamped, and before its use is registered, so it is not spent. Then it verifies offline and its ONE use
   is registered with the issuer (:func:`dev_lab.ops.consent.client.redeem`): an issuer that cannot be reached refuses;
 * ``merge {repo, pr, head, reason}`` (``repo`` is ``<host>/<owner>/<name>``) -- refused outside an open wave, past
-  the cap, for a repo not in
-  ``[ops.breakglass] repos``, a short reason, a declaration the forge cannot serve, a PR not open, not into the repo's
+  the cap, for a repo the family layer's ``[family_repos]`` does not name, a short reason, a declaration the forge
+  cannot serve, a PR not open, not into the repo's
   declared integration branch, whose head is not the one shown, or that carries the ``hold`` label (user ruling
-  D48, 2026-11-17: refused naming ``forge pr release <N>``, :mod:`dev_lab.dev.forgehold`) -- NEVER for its tests
+  D48, 2026-11-17: refused naming ``forge pr release <N>``, :mod:`dev_lab.dev.forgehold`), or while landing is paused
+  (D132, :mod:`dev_lab.dev.forgepause`; a ``promote`` too) -- NEVER for its tests
   (user ruling 2026-11-11: the wave waives them too): unrun, pending or red, it merges, and its test state at
   merge time (:func:`dev_lab.ops.wave.tests_at`) is
   named in the comment, the audit line and the wave's summary. A red naming a failure subject the base's same red
@@ -40,7 +41,12 @@ One request is one JSON line with an ``action``:
   owes), RE-READ the integration branch and comment ``merged`` only when it holds the head -- else ``NOT MERGED``
   with its cause, and refused (:mod:`dev_lab.ops.breakglassrecord`) -- and audit ``(repo, pr, head, reason)`` under
   the id of the consent credential that opened the wave -- the
-  wave's one grant has no subject, so each use is tied to it here; the merge that reaches the cap ends the wave;
+  wave's one grant has no subject, so each use is tied to it here; the merge that reaches the cap ends the wave.
+  ``at`` (optional, ``pr breakglass N --at <sha>``, v1 #3315) names the head's ancestor that lands instead of the
+  head: an integration branch moves every few minutes, so the commit a review judged is rarely the head at wave
+  time. Its tests are read at *at*, a merge commit of *at* recording ``Landed: <at>`` is pushed to the integration
+  branch by the break-glass identity (:func:`dev_lab.ops.breakglassforge.merge_at`; one *at* the head does not
+  descend from is refused naming its door), and the PR stays OPEN, its comment naming the commits still on it;
 * ``promote {repo, sha, reason}`` -- the user's EMERGENCY trunk move (``integrate promote <sha> --breakglass``):
   refused outside an open wave, for a repository not served, a short reason, a sha off the integration branch or a
   trunk it does not fast-forward; else a NON-FORCED push of the trunk by the break-glass identity (the trunk
@@ -63,36 +69,42 @@ the summary goes once however often the tick runs. Refusals, failures and a lock
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from lab_commons.log import emit
 
 from dev_lab.dev.breakglass import BREAK_GLASS
+from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR, is_held
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
+from dev_lab.dev.forgepause import refusal
+from dev_lab.dev.forgepulls import Marker, marker
 from dev_lab.dev.hostedparts import pull_request_parts
-from dev_lab.dev.lanepolicy import Policy, policy_from
-from dev_lab.dev.roles import TESTS, roles_of_url
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy, policy_from
+from dev_lab.dev.roles import RELOCK, TESTS, roles_of_url
+from dev_lab.ops import relockwatch
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
-from dev_lab.ops.breakglassforge import Forge, NotFastForward
+from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
 from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
-from dev_lab.ops.config import Breakglass, OpsConfig
+from dev_lab.ops.config import Breakglass, OpsConfig, repo_name
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
+from dev_lab.ops.served import family_remotes, served_by
 from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.wave import merged_label, tests_at
 from dev_lab.ops.wavesweep import policy_at_base, sweep
 
-__all__ = ['BreakglassRefused', 'ConsentWanted', 'Held', 'HeldBack', 'Server', 'merge_message']
+__all__ = ['BreakglassRefused', 'ConsentWanted', 'Held', 'HeldBack', 'Paused', 'Server', 'merge_message']
 
 _HOUR = 3600.0
 
@@ -128,9 +140,24 @@ def _labels_admit(forge: Forge, pr: int) -> None:
         raise Held(msg)
 
 
-def merge_message(pr: int, integration: str, reason: str, wave: str) -> str:
-    """The merge commit's message: what it is, then the ``Break-Glass`` trailer the history keeps."""
-    return f'chore(merge): break-glass #{pr} into {integration} (wave {wave})\n\n{BREAK_GLASS}: {reason}\n'
+class Paused(HeldBack):
+    """Landing is paused (:mod:`dev_lab.dev.forgepause`, D132): nothing lands, by hand or swept, until resumed."""
+
+
+def _pause_admit(forge: Forge) -> None:
+    """Refuse every landing while *forge*'s repository stands paused, naming who, why, since when and the door."""
+    if (stop := forge.paused()) is not None:
+        raise Paused(refusal(stop))
+
+
+#: The merge-commit trailer naming the commit a ``merge`` with ``at`` landed.
+LANDED: Final = 'Landed'
+
+
+def merge_message(pr: int, integration: str, reason: str, wave: str, at: str = '') -> str:
+    """The merge commit's message: what it is, then the ``Break-Glass`` trailer -- and ``Landed: <at>`` when named."""
+    landed = f'\n{LANDED}: {at}' if at else ''
+    return f'chore(merge): break-glass #{pr} into {integration} (wave {wave})\n\n{BREAK_GLASS}: {reason}{landed}\n'
 
 
 def _bounds(params: object, role: Breakglass) -> tuple[float, int]:
@@ -164,7 +191,8 @@ class Server:
     """The role over one configuration; *forge_for* builds the forge of a repo URL, *alert* sends ``(title, body)``.
 
     Every request, and each step of a tick that reads or writes the waves, runs under the role's one exclusive lock
-    (:mod:`dev_lab.ops.statelock`), so the waves are read and written by one session at a time. The tick's forge
+    (:mod:`dev_lab.ops.statelock`), so the waves are read and written by one session at a time;
+    ``status`` only reads, so it takes no lock. The tick's forge
     reads run OUTSIDE it (hosts-config #149/#150, 2026-12-04: a tick sweeping every served repo held it past a
     request's wait, and the request crashed). *consent_key* verifies a ``breakglass.wave`` credential and
     *register* records its one use with the issuer (:mod:`dev_lab.ops.consent`).
@@ -177,6 +205,8 @@ class Server:
     now: Callable[[], float]
     consent_key: Ed25519PublicKey
     register: Register
+    #: The family layer's ``[family_repos]`` table: the repos it serves derive from it (user ruling 2026-12-06).
+    family: Mapping[str, Any]
     #: The fingerprint of the ssh key this session authenticated with (:mod:`dev_lab.ops.sshkey`), ``''`` unknown.
     key: str = ''
     #: The dev-lab sha this server runs (:func:`dev_lab.ops.upgrade.running_commit`), ``''`` unknown.
@@ -189,6 +219,28 @@ class Server:
             msg = f'{self.config.path} enables no [ops.breakglass]'
             raise BreakglassRefused(msg)
         return self.config.breakglass
+
+    def served(self, *, retired: bool = True) -> tuple[str, ...]:
+        """The clone URLs this host serves, from ``[family_repos]`` (:func:`dev_lab.ops.served.family_remotes`).
+
+        *retired* ``False`` is the LAND tick's set: a retired row is admitted only by request, never swept. The whole
+        set is checked against the role's credentials each time, so a family row whose forge names none is refused.
+        """
+        everything = family_remotes(self.family, retired=True)
+        if not everything:
+            msg = ('[family_repos] names no repo: break-glass serves the family layer rows -- declare them in '
+                   'hosts-config family.toml [family_repos]')  # fmt: skip
+            raise BreakglassRefused(msg)
+        try:
+            served_by(everything, self.role.tokens, self.role.apps, '[ops.breakglass]')
+        except ValueError as lies:
+            msg = f'{lies} (the repos derive from [family_repos])'
+            raise BreakglassRefused(msg) from lies
+        return everything if retired else family_remotes(self.family, retired=False)
+
+    def repo(self, identity: str) -> str | None:
+        """The clone URL of the served repository ``<host>/<owner>/<repo>`` *identity*, else ``None``."""
+        return next((url for url in self.served() if forge_of_url(url).identity == identity), None)
 
     @property
     def state(self) -> Path:
@@ -263,7 +315,9 @@ class Server:
             'ack': self._ack, 'status': self._status,
         }  # fmt: skip
         try:
-            with exclusive(self.state):
+            if parsed.action == 'status':  # a read: never waits on a long tick or merge (#1427)
+                return verbs['status'](parsed.fields)
+            with exclusive(self.state, what=f'break-glass {parsed.action}'):
                 return verbs[parsed.action](parsed.fields)
         except StateBusy as busy:
             self._audit({'action': parsed.action, 'outcome': f'busy: {busy}'})
@@ -302,22 +356,29 @@ class Server:
         if (held := self._current()) is None:
             msg = 'no break-glass wave is open: the user opens one (forge breakglass open, with their code)'
             raise BreakglassRefused(msg)
-        repo, pr, head, reason = asked.repo, asked.pr, asked.head, asked.reason
+        repo, pr, reason, at = asked.repo, asked.pr, asked.reason, asked.at
+        head = asked.landed  # what lands, and what its tests, the re-read branch and the record judge
         forge, policy = self._admit(asked)
         integration = policy.integration
         hidden = hidden_reds(forge.fingerprints, head, integration, posted := forge.statuses(head))
-        by = roles_of_url(self.role.repo(repo) or repo).kind(TESTS)
+        by = roles_of_url(self.repo(repo) or repo).kind(TESTS)
         hosted = pull_request_parts(forge.declaration(integration))
         tests = tests_at(posted, head, tests=by, systems=policy.merge_systems, hosted=hosted)
         tests += f'; {hidden}' if hidden else ''  # D18: on record
         deleted, failed = '', None
+        message = merge_message(pr, integration, reason, held.id, at)
         try:
-            deleted = forge.merge(pr, head=head, message=merge_message(pr, integration, reason, held.id))
+            if at:
+                forge.merge_at(pr, sha=at, integration=integration, message=message)
+            else:
+                deleted = forge.merge(pr, head=head, message=message)
+        except NotAncestor as off:
+            raise BreakglassRefused(str(off)) from off
         except (OSError, ValueError) as error:  # judged by the re-read branch below, never by the call's answer
             failed = error
         tip, cause = judged(forge.contains, integration, head, failed)
         if cause:  # the branch does not hold it: said so on the PR, then refused (MergeRefused: its cause and door)
-            self._comment(forge, pr, not_merged_text(held.id, head, integration, cause))
+            self._refuse_once(forge, pr, head, not_merged_text(held.id, head, integration, cause), cause)
             if failed is None or isinstance(failed, MergeRefused):
                 raise BreakglassRefused(cause if failed is None else str(failed)) from failed
             raise failed
@@ -326,13 +387,35 @@ class Server:
         said = f'{merged_label(tests)} {repo}#{pr} at {head[:12]} into {integration} (wave {held.id})'
         said += f'; {deleted}' if deleted else ''
         self._audit({'wave': held.id, 'outcome': 'merged', 'consent': held.consent, 'repo': repo, 'pr': pr,
-                     'head': head, 'reason': reason, 'tests': tests, 'tip': tip})  # fmt: skip
+                     'head': asked.head, 'landed': head, 'reason': reason, 'tests': tests,
+                     'tip': tip})  # fmt: skip
         body = merged_text(held.id, head, integration, tip, label=merged_label(tests), reason=reason, tests=tests)
+        if at and at != asked.head:
+            body += (f'\n\n#{pr} stays OPEN: the commits after {at[:12]} up to {asked.head[:12]} remain on its '
+                     'branch; land them by their own review (or close the PR when nothing is left)')  # fmt: skip
         said += '' if self._comment(forge, pr, body) else '; its PR comment failed (audited)'
+        folds = forge.clean_folds(pr, landed_as=tip, policy=policy)  # never undoes the merge: a failure is its line
+        self._audit({'wave': held.id, 'pr': pr, 'outcome': 'folds', 'folds': folds, 'tip': tip})
+        said += f'; {folds}'
         if held.full():
             self._close(held)
             said += f'; the cap of {held.max_merges} ended the wave'
         return said
+
+    def _refuse_once(self, forge: Forge, pr: int, head: str, body: str, cause: str) -> None:
+        """Say a NOT MERGED on PR *pr* once per (*head*, *cause*): a wave tick re-trying it stays silent.
+
+        The comment carries a hidden :attr:`~dev_lab.dev.forgepulls.Marker.BREAKGLASS_REFUSAL` keyed by the head and a
+        digest of the cause; the wave log still records every attempt (:meth:`ask`'s refusal line).
+        """
+        line = marker(Marker.BREAKGLASS_REFUSAL, f'{head}:{sha256(cause.encode()).hexdigest()[:16]}')
+        try:
+            said = any(line in posted for posted in forge.comments(pr))
+        except OSError as failed:  # unread: say it rather than stay silent on a refusal
+            self._audit({'pr': pr, 'outcome': f'comments unread: {type(failed).__name__}: {failed}'})
+            said = False
+        if not said:
+            self._comment(forge, pr, f'{line}\n{body}')
 
     def _comment(self, forge: Forge, pr: int, body: str) -> bool:
         """Post *body* on PR *pr*; a failure is audited and never undoes what the branch holds."""
@@ -353,7 +436,7 @@ class Server:
         if (held := self._current()) is None:
             msg = 'no break-glass wave is open: the user opens one (forge breakglass open, with their code)'
             raise BreakglassRefused(msg)
-        url = self.role.repo(asked.repo)
+        url = self.repo(asked.repo)
         if url is None:
             msg = f'{asked.repo} is not a repository this host serves'
             raise BreakglassRefused(msg)
@@ -361,6 +444,7 @@ class Server:
             msg = f'a reason of at least {self.role.min_reason} characters is required'
             raise BreakglassRefused(msg)
         forge = self.forge_for(url)
+        _pause_admit(forge)
         try:
             policy = policy_from(forge.declaration(asked.sha), f'{asked.repo}@{asked.sha[:12]}:pyproject.toml')
         except ValueError as unread:
@@ -384,7 +468,7 @@ class Server:
         return said
 
     def _admit(self, asked: requests.Merge) -> tuple[Forge, Policy]:
-        url = self.role.repo(asked.repo)
+        url = self.repo(asked.repo)
         if url is None:
             msg = f'{asked.repo} is not a repository this host serves'
             raise BreakglassRefused(msg)
@@ -406,6 +490,7 @@ class Server:
         if found != asked.head:
             msg = f'#{asked.pr} head is {found[:12]}, not the {asked.head[:12]} you were shown: re-run the verb'
             raise BreakglassRefused(msg)
+        _pause_admit(forge)
         _labels_admit(forge, asked.pr)
         return forge, policy
 
@@ -426,10 +511,14 @@ class Server:
         return f'wave {found.id} acknowledged by {found.acked_by}'
 
     def _status(self, asked: requests.Status | None) -> str:
+        """Every wave and its state, read WITHOUT the role lock.
+
+        :func:`dev_lab.ops.wave.save` replaces each file atomically, so a read sees a whole wave, never half
+        of one; an expiry is reported, closed by the next writer.
+        """
         params = None if asked is None else asked.params
         if params is not None:
             _bounds(params, self.role)  # a preflight: the ceilings open will judge, judged before any code
-        self._current()
         listed = [f'wave {w.id}: {w.state(self.now())}, {len(w.merges)} merge(s)' for w in waves.held(self.state)]
         return '\n'.join([requests.version_line(self.version, params), *(listed or ['no wave'])])
 
@@ -440,13 +529,29 @@ class Server:
         Only each wave read and each landing hold the role lock; the sweep's forge reads between them do not, so a
         request waits for one landing at most, never for the whole sweep.
         """
-        landed = sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
+        landed = sweep(self.served(retired=False), self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                        refused=BreakglassRefused)  # fmt: skip
-        with exclusive(self.state):
+        watched = self._watch_relocks()
+        with exclusive(self.state, what='break-glass tick'):
             for wave in waves.held(self.state):
                 if wave.closed is not None:
                     self._summarize(wave)
-            return '\n'.join([*landed, self._status(None)])
+            return '\n'.join([*landed, *watched, self._status(None)])
+
+    def _watch_relocks(self) -> list[str]:
+        """RELOCK-IS-CURRENT (PROPOSED, :mod:`dev_lab.ops.relockwatch`) over every served repo; never fatal.
+
+        Outside the role lock: its forge reads are the sweep's kind, and its own record is the tick's alone.
+        """
+        try:
+            repos = [relockwatch.Repo(repo_name(url), roles_of_url(url).kind(RELOCK), self.forge_for(url))
+                     for url in self.served(retired=False)]  # fmt: skip
+            return relockwatch.watch(
+                repos, state=self.state, now=self.now(), alert=self._send,
+                integration_of=lambda one: policy_from(one.declaration(FAMILY_INTEGRATION), 'pyproject').integration,
+            )  # fmt: skip
+        except (OSError, ValueError) as failed:
+            return [f'[relockwatch] did not run: {type(failed).__name__}: {failed}']
 
     def _sweep_land(self, asked: requests.Merge) -> str | None:
         """:meth:`_merge` for the sweep; a PR a label holds back (consent, hold) is ``None``, logged once per wave."""
@@ -462,11 +567,11 @@ class Server:
             return None
 
     def _locked_land(self, asked: requests.Merge) -> str | None:
-        with exclusive(self.state):
+        with exclusive(self.state, what='break-glass tick landing'):
             return self._sweep_land(asked)
 
     def _locked_open_id(self) -> str | None:
-        with exclusive(self.state):
+        with exclusive(self.state, what='break-glass tick'):
             return self._open_id()
 
     def _open_id(self) -> str | None:

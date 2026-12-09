@@ -54,6 +54,7 @@ from dev_lab.dev import forgeprotect, harness
 from dev_lab.dev._forgebackends import backend_for
 from dev_lab.dev.forge import Forge as Remote
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.reviewgate import DeclarationUnread, manifest_at
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.forgerequests import digest
@@ -85,8 +86,6 @@ __all__ = [
 
 #: The consent action of one ``forge protect apply`` (:mod:`dev_lab.ops.consent.actions`).
 ACTION: Final = 'ops.forge.protect'
-#: The ref whose declaration is applied when ``--ref`` names none.
-DEFAULT_REF: Final = 'integrate/main'
 _REFUSED: Final = 400
 
 #: Redeems a credential on one subject (:func:`dev_lab.ops.consent.client.redeem`); raises when it does not.
@@ -285,7 +284,9 @@ def add_parser(kinds: argparse._SubParsersAction) -> None:
     protect = kinds.add_parser('protect', help="write a declared repo's branch protection as the site admin")
     protect.add_argument('action', choices=('plan', 'apply'))
     protect.add_argument('--repo', required=True, help='owner/name, as [ops.forge.accounts] names it')
-    protect.add_argument('--ref', default=DEFAULT_REF, help='the ref whose pyproject.toml declaration is applied')
+    protect.add_argument(
+        '--ref', default=FAMILY_INTEGRATION, help='the ref whose pyproject.toml declaration is applied'
+    )
     protect.add_argument('--credential', default='', help='apply: a single-use ops.forge.protect consent credential')
     protect.add_argument('--subject', action='store_true', help='apply: print the digest the consent must name')
 

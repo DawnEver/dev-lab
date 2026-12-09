@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from lab_commons.census import Process
 
+from dev_lab.dev import _reap_rows as reap_rows
 from dev_lab.dev import liverun, reap, stoprun
 
 _OLD_VENV = 'C:/old/.venvs/abc-20261101T000000Z/Scripts/python.exe'
@@ -141,6 +142,72 @@ def test_a_detached_root_younger_than_its_own_timeout_bound_is_live_work(tmp_pat
     assert reap.declared_bound('bash x.sh') is None
 
 
+@pytest.mark.parametrize(
+    ('line', 'bound'),
+    [
+        (r'"C:\Program Files\Git\usr\bin\timeout.exe" 50m /d/v/python.exe -m dev_lab.dev.forgefeed await', 3000.0),
+        ('/usr/bin/timeout 2h bash x.sh', 7200.0),
+        ('TIMEOUT.EXE 30s bash x.sh', 30.0),
+        ('timeout 1.5h bash x.sh', 5400.0),
+        ('timeout 1d bash x.sh', 86400.0),
+        ('timeout 120 bash x.sh', 120.0),
+        ('timeout -k 10s 50m bash x.sh', 3000.0),
+        ('timeout --signal=TERM 50m bash x.sh', 3000.0),
+        ('timeout -s KILL --foreground 5m bash x.sh', 300.0),
+        ('C:/Git/usr/bin/timeout.exe --kill-after 10s 1m x', 60.0),
+        ('timeoutx 50m bash x.sh', None),
+        (r'"C:\a b\bash.exe" timeout 5m x', None),
+    ],
+)
+def test_every_timeout_launcher_shape_declares_its_bound(line: str, bound: float | None) -> None:
+    """Git for Windows' quoted ``timeout.exe`` with a unit suffix and POSIX paths after it is a bound (D496)."""
+    assert reap.declared_bound(line) == bound
+
+
+def test_a_git_for_windows_timeout_wake_is_live_inside_its_bound_reaped_past_it(tmp_path: Path) -> None:
+    """The deliberate background wake the reaper kept stopping at 0.3 h: live to start + 50 min, a leak after."""
+    wake = r'"C:\Program Files\Git\usr\bin\timeout.exe" 50m '
+    wake += '/d/r/.venv/Scripts/python.exe -m dev_lab.dev.forgefeed await'
+    assert _find([_p(110, 999, wake, age=1080.0)], tmp_path) == []
+    assert _find([_p(111, 999, wake, age=3100.0)], tmp_path) == [111], 'PLANTED CONTROL: past its bound it is reaped'
+
+
+def test_a_timeout_bound_outranks_the_scratch_monitor_budget_for_the_root_and_its_children(tmp_path: Path) -> None:
+    """2026-12-05: ``timeout 50m bash <checkout>/scratch/x.sh`` was stopped as scratch-monitor (60 s budget)."""
+    run = 'timeout 50m bash /d/repo/scratch/fit/x.sh --steps 9'
+    shell = f'{_SHELL} /d/repo/scratch/fit/x.sh --steps 9'
+    assert _find([_p(120, 999, run, age=600.0)], tmp_path) == []
+    child = [_p(121, 999, run, age=600.0), _p(122, 121, shell, age=599.0), _p(123, 122, shell, age=1.0)]
+    assert _find(child, tmp_path) == []
+    assert _find([_p(124, 999, run, age=3100.0)], tmp_path) == [124], 'PLANTED CONTROL: past its bound it is reaped'
+
+
+def test_a_tree_mid_git_operation_is_reported_never_stopped(tmp_path: Path) -> None:
+    """A kill inside a merge, rebase, cherry-pick or push, or holding index.lock, leaves the checkout broken."""
+    checkout = tmp_path / 'co'
+    (checkout / '.git').mkdir(parents=True)
+    script = f'{_SHELL} /d/repo/scratch/integrator/land.sh 12'
+    root = _p(130, 999, script)
+    killed: list[int] = []
+    for marker in ('index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'rebase-merge'):
+        target = checkout / '.git' / marker
+        target.mkdir() if marker.startswith('rebase') else target.write_text('', encoding='utf-8')
+        census = [root, _p(131, 130, 'sh -c true', cwd=str(checkout / 'src'))]
+        found = reap.find(census, me=1, transcripts=tmp_path, now=time.time())
+        assert [hit.process.pid for hit in found] == [130]
+        assert marker in found[0].kept
+        assert reap.reap(found, kill=lambda pid: killed.append(pid) or frozenset({pid}))[0].startswith('reap: left 130')
+        assert killed == [], marker
+        assert 'NOT STOPPED' in found[0].line()
+        target.rmdir() if target.is_dir() else target.unlink()
+    for git in ('git push origin pr/a/b', 'C:/Git/cmd/git.exe -C /d/r rebase origin/x', 'git-remote-https origin u'):
+        found = reap.find([root, _p(132, 130, git)], me=1, transcripts=tmp_path, now=time.time())
+        assert found[0].kept, git
+    found = reap.find([root, _p(133, 130, 'git status --porcelain', cwd=str(checkout))], me=1, transcripts=tmp_path,
+                      now=time.time())  # fmt: skip
+    assert found[0].kept == '', 'PLANTED CONTROL: a read-only git in a quiet checkout is stopped'
+
+
 def test_a_reclaim_run_is_live_work_up_to_its_lock_staleness(tmp_path: Path) -> None:
     """A detached reclaim judges every worktree (~250 on a consumer, MEASURED 2026-12-04): minutes past 600 s."""
     run = _p(70, 999, f'{_OLD_VENV} -m dev_lab.dev.reclaimrun --root C:/repo --batch 10', age=1800.0)
@@ -193,3 +260,118 @@ def test_a_detached_deploy_fleet_is_live_work_up_to_its_own_wall(tmp_path: Path)
     inner = 'C:/k/.claude/worktrees/deploy-at-integration-x/.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount '
     assert _find([_p(81, 999, inner + 'deploy-fleet --account=u1 --pinned abc', age=DEPLOY_S)], tmp_path) == []
     assert _find([_p(82, 999, line, age=3 * DEPLOY_S)], tmp_path) == [82]
+
+
+def test_a_scan_that_finds_nothing_says_so_and_what_it_scanned(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Silence is never the answer: an empty report names the scan."""
+    monkeypatch.setattr(reap, '_found', lambda: ([], 42))
+    assert reap.main([]) == 0
+    said = ''.join(capsys.readouterr())
+    assert 'reap: nothing to reap -- scanned 42 processes' in said
+
+
+def test_a_consent_code_watcher_inside_its_timeout_bound_is_never_reaped(tmp_path: Path) -> None:
+    """2026-12-05 night retro: the reaper stopped consent-code watchers as "family-module, parent dead".
+
+    The exact line: ``timeout 15m bash -c "tail -f output/logs/<d>/consent/code.txt | ..."`` -- a bounded watcher, so
+    the ``bash -c`` under ``timeout 15m`` and every child of it are live until the bound (D496, #1587).
+    """
+    code = 'output/logs/26/12/05/consent/code.txt'
+    grant = f'{_OLD_VENV} -m dev_lab.ops.consent grant output/logs/26/12/05/consent/freeze-abc.json --code -'
+    watcher = f'timeout 15m bash -c "tail -f {code} | head -1 | {grant}"'
+    census = [
+        _p(200, 999, watcher, age=700.0),
+        _p(201, 200, f'{_SHELL} -c "tail -f {code} | head -1 | {grant}"', age=699.0),
+        _p(202, 201, f'tail -f {code}', age=698.0),
+        _p(203, 201, grant, age=698.0),
+    ]
+    assert _find(census, tmp_path) == []
+    orphan = _p(204, 999, grant, age=reap_rows.DETACHED_VERB_S + 1)
+    assert _find([orphan], tmp_path) == [204], 'PLANTED CONTROL: the same module unbounded, past its budget, is reaped'
+
+
+_CLAUDE = 'C:/npm/claude-code/bin/claude.exe'
+_BREAKGLASS = f'{_OLD_VENV} -m dev_lab.dev.forge pr breakglass 3156 --queue'
+
+
+def _owned(census: list[Process], tmp_path: Path, owners: dict[int, int], me: int = 1) -> list[int]:
+    found = reap.find(census, me=me, transcripts=tmp_path, now=time.time(), owner=owners.get)
+    return [hit.process.pid for hit in found]
+
+
+def test_a_background_run_of_a_live_session_is_kept_though_its_shell_is_dead(tmp_path: Path) -> None:
+    """2026-12-05: a harness's per-call shell exits by design; the run's environment names its live session."""
+    census = [_p(5, 2, _CLAUDE, age=90000.0, exe=_CLAUDE), _p(48996, 46696, _BREAKGLASS)]
+    assert _owned(census, tmp_path, {48996: 5}) == []
+
+
+def test_a_reaper_in_one_session_spares_another_live_sessions_run(tmp_path: Path) -> None:
+    census = [
+        _p(5, 2, _CLAUDE, age=90000.0, exe=_CLAUDE), _p(6, 2, _CLAUDE, age=90000.0, exe=_CLAUDE),
+        _p(7, 6, _SHELL), _p(48996, 46696, _BREAKGLASS),
+    ]  # fmt: skip
+    assert _owned(census, tmp_path, {48996: 5, 7: 6}, me=7) == []
+
+
+def test_a_run_whose_owning_session_is_gone_is_judged_by_its_budget(tmp_path: Path) -> None:
+    census = [_p(48996, 46696, _BREAKGLASS, age=reap_rows.DETACHED_VERB_S + 1)]
+    assert _owned(census, tmp_path, {48996: 5}) == [48996]
+
+
+def test_an_owner_pid_recycled_or_no_session_does_not_spare(tmp_path: Path) -> None:
+    young = _p(5, 2, _CLAUDE, age=10.0, exe=_CLAUDE)
+    editor = _p(5, 2, 'C:/x/editor.exe', age=90000.0)
+    for owner in (young, editor):
+        stale = _p(48996, 46696, _BREAKGLASS, age=reap_rows.DETACHED_VERB_S + 1)
+        assert _owned([owner, stale], tmp_path, {48996: 5}) == [48996]
+
+
+def test_a_hung_hook_is_reaped_even_inside_a_live_session(tmp_path: Path) -> None:
+    """A hook's orphan answers no one, whichever session it inherited."""
+    census = [_p(5, 2, _CLAUDE, age=90000.0, exe=_CLAUDE), _p(10, 999, _WALLS)]
+    assert _owned(census, tmp_path, {10: 5}) == [10]
+
+
+@pytest.mark.parametrize(
+    'verb',
+    ['forge pr breakglass 3156 --queue', 'forge breakglass 3156', 'integrate promote', 'consent grant req.json'],
+)
+def test_a_detached_family_verb_outlives_the_catch_all_until_its_ceiling(tmp_path: Path, verb: str) -> None:
+    """A verb designed to outlive its launcher is no leak at 1 h; past DETACHED_VERB_S it is."""
+    pkg = 'ops' if verb.startswith('consent') else 'dev'
+    cmd = f'{_OLD_VENV} -m dev_lab.{pkg}.{verb}'
+    assert _find([_p(48996, 46696, cmd, age=3600.0)], tmp_path) == []
+    assert _find([_p(48996, 46696, cmd, age=reap_rows.DETACHED_VERB_S + 1)], tmp_path) == [48996]
+
+
+_AWAIT = '/d/r/.venv/Scripts/python.exe -m dev_lab.dev.forgefeed await --session abc'
+_BOUNDED_SHELL = f'{_SHELL} -c \'cd /d/r && timeout 30m {_AWAIT} --timeout "25 min"\''
+
+
+@pytest.mark.parametrize(
+    ('line', 'bound'),
+    [
+        (_BOUNDED_SHELL, 1800.0),
+        (f'{_AWAIT} --timeout "25 min"', 1500.0),
+        (f'{_AWAIT} --timeout=90 s', 90.0),
+        (f"{_AWAIT} --timeout '2 h'", 7200.0),
+        (_AWAIT, 1500.0),
+        (f'{_AWAIT} --follow', None),
+        (f"{_SHELL} -c 'make; timeout 5m bash x.sh'", 300.0),
+    ],
+)
+def test_a_self_bounded_wait_declares_the_bound_its_command_line_carries(line: str, bound: float | None) -> None:
+    """The ``timeout <D> bash -c '... forgefeed await --timeout <D>'``: read, not restated."""
+    assert reap.declared_bound(line) == bound
+
+
+def test_a_background_shell_await_is_spared_inside_its_bound_and_grace_reaped_past_it(tmp_path: Path) -> None:
+    """The reaper killed the bounded await at 0.2 h as a family-module orphan; its launcher exits by design."""
+    assert _find([_p(120, 999, _BOUNDED_SHELL, age=720.0)], tmp_path) == []
+    assert _find([_p(121, 999, f'{_AWAIT} --timeout "25 min"', age=1500.0 + reap.BOUND_GRACE_S - 1)], tmp_path) == []
+    past = reap.find(
+        [_p(122, 999, _BOUNDED_SHELL, age=1800.0 + reap.BOUND_GRACE_S + 1)], me=1, transcripts=tmp_path, now=time.time()
+    )
+    assert [hit.process.pid for hit in past] == [122], 'PLANTED CONTROL: past bound plus grace it is reaped'
+    assert 'self-bounded to 30m' in past[0].why
+    assert 'elapsed' in past[0].why

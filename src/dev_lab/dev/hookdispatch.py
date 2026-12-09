@@ -38,7 +38,7 @@ import time
 import traceback
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any, Final, TextIO
+from typing import Any, Final, TextIO, cast
 
 from lab_commons.log import emit
 
@@ -237,7 +237,8 @@ def _run_job(job: dict[str, Any]) -> None:
     root = Path(str(job.get('root') or _repo_root(payload)))
     mine, refused = _repo_wires(root)
     by_name = {wire.name: wire for wire in (*WIRING, *mine)}
-    rows = job.get('rows') if isinstance(job.get('rows'), list) else []
+    listed = job.get('rows')
+    rows = cast('list[object]', listed) if isinstance(listed, list) else []
     wires = [by_name[name] for name in rows if isinstance(name, str) and name in by_name]
     with import_root(root) if mine else contextlib.nullcontext():
         outcomes = [run_row(wire, text, timeout=wire.background_bound) for wire in wires]

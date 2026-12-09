@@ -1,4 +1,4 @@
-"""The STEPS one ``forge serve`` tick runs after its rounds: alarms, cleanup, hygiene, retention, relock, drift.
+"""The STEPS one ``forge serve`` tick runs after its rounds: alarms, cleanup, hygiene, retention, drift.
 
 Each step is failure-contained -- a forge or disk failure is said or alarmed, never raised into the tick --
 so one broken step never stops the others (:func:`dev_lab.dev.forgeserve.serve` calls them in order).
@@ -10,7 +10,6 @@ import contextlib
 import os
 import signal
 import subprocess
-import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from lab_commons.compute.presence import demote
 from lab_commons.compute.toolchecks import CHECKS
+from lab_commons.config import machine
 from lab_commons.hpc.account import ClusterAccount
 
 from dev_lab.dev import ciworkflows, escapes, forgerunstate, forgeship, hostalarm, metrics, retention
@@ -26,7 +26,7 @@ from dev_lab.dev.branchpolicy import prune_duty
 from dev_lab.dev.breakglass import notices as break_glass
 from dev_lab.dev.drift import step as drift_step
 from dev_lab.dev.family.watch import step as family_step
-from dev_lab.dev.forgealarm import INTEGRATION, RUN, STORAGE, Alarm
+from dev_lab.dev.forgealarm import RUN, STORAGE, Alarm
 from dev_lab.dev.forgebacklog import alarms as late_reviews
 from dev_lab.dev.forgebacklog import declared_wait
 from dev_lab.dev.forgeclaim import forge_now
@@ -34,14 +34,16 @@ from dev_lab.dev.forgedataruns import serve_step as data_runs
 from dev_lab.dev.forgedraft import alarms as idle_drafts
 from dev_lab.dev.forgedraft import ready_when_current, upper_ready
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgefleet import watch_servers
 from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgeintegration import alarms as sync_alarms
 from dev_lab.dev.forgeintegration import tick as integration_tick
 from dev_lab.dev.forgeorphan import alarms as orphans
-from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
-from dev_lab.dev.forgequeue import forge_queue, unadmitted
+from dev_lab.dev.forgepulls import ListingIncomplete
+from dev_lab.dev.forgequeue import forge_queue
 from dev_lab.dev.forgerequesthost import NEED_VERIFY, answer_malformed
+from dev_lab.dev.forgerequestreap import serve_step as request_statuses
 from dev_lab.dev.forgereview import step as review_step
 from dev_lab.dev.forgescarce import red_alarms as scarce_red
 from dev_lab.dev.forgeschedule import load_schedule, starved_alarms
@@ -56,8 +58,9 @@ from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.prcontinue import serve_continue_landed
 from dev_lab.dev.prcurrent import ready_refusals
 from dev_lab.dev.producer import ProducerExit
-from dev_lab.dev.relock import carry
+from dev_lab.dev.relocktrigger import step as relock_step
 from dev_lab.dev.roles import HPC, MERGE, PRUNE, REVIEW, roles_at
+from dev_lab.dev.trunkbehind import step as trunk_step
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgeproduce import Produced
@@ -74,7 +77,6 @@ __all__ = [
     'hygiene',
     'pressed',
     'prompt',
-    'relock',
     'repo_wide',
     'retain_storage',
     'review',
@@ -110,11 +112,11 @@ def starved(
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
 ) -> None:
-    """A ``starved`` alarm per part NO host admits, read across every card: on the host card, never an issue."""
+    """A ``starved`` alarm per part unclaimed past its bound, across every card: on the host card, never an issue."""
     schedule = load_schedule(root)
     try:
         queue, _ = forge_queue(root, built, cards, now=forge_now(built), schedule=schedule)
-        found = starved_alarms([item for item in queue if unadmitted(item.blocked)], schedule, repo)
+        found = starved_alarms(queue, schedule, repo)
         for one in found:
             alarm(one)
     except (ForgeCallFailed, subprocess.CalledProcessError) as failed:
@@ -221,21 +223,19 @@ def tidy_runs(
 def hygiene(root: Path, built: Client, *, say: Callable[[str], None]) -> None:
     """The repo's issue hygiene, on the repo's poller (idempotent: a raced close is a no-op); a failure is said."""
     try:
-        for line in issue_tidy(built, load_hygiene(root), integration=load_policy(root).integration):
+        for line in issue_tidy(built, load_hygiene(root)):
             say(f'[serve] tidy: {line}')
     except (ForgeCallFailed, ListingIncomplete, ValueError) as failed:
         say(f'[serve] the issue hygiene did not run: {failed}')
 
 
-def malformed_requests(root: Path, built: Client, *, say: Callable[[str], None]) -> None:
-    """Tell each request or ``kind:need verify`` issue whose body is no request the request form, ONCE."""
-    label = load_schedule(root).request_label
+def malformed_requests(built: Client, *, say: Callable[[str], None]) -> None:
+    """Tell each ``kind:need verify`` issue the request door, ONCE: no host reads free text (D525)."""
     try:
-        asks = {int(raw['number']): raw for named in (label, NEED_VERIFY) for raw in labeled_issues(built, named)}
-        for line in answer_malformed(built, tuple(asks.values()), label=label):
+        for line in answer_malformed(built, labeled_issues(built, NEED_VERIFY)):
             say(f'[serve] {line}')
     except (ForgeCallFailed, ValueError) as failed:
-        say(f'[serve] the malformed-request reply did not run: {failed}')
+        say(f'[serve] the request-door reply did not run: {failed}')
 
 
 def retain_storage(
@@ -294,28 +294,6 @@ def pressed(root: Path, repo: str, *, who: str, say: Callable[[str], None], alar
         say(f'[serve] the escape census did not run: {why}')
 
 
-def relock(
-    root: Path, repo: str, built: Client, *, say: Callable[[str], None], alarm: Callable[[Alarm], object]
-) -> None:
-    """Keep integration's lock at the newest resolution through THE rolling relock (:func:`dev_lab.dev.relock.carry`).
-
-    Only where the forge merges PRs into integration (``pr_merges_since`` declared): there the relock lands like
-    any other PR, and nowhere else would it land by itself. A failure alarms; the next tick tries afresh.
-    """
-    policy = load_policy(root)
-    if not policy.pr_merges_since:
-        return
-    try:
-        pulls = [pull for pull in pr_list(built) if pull.base == policy.integration]
-        said = carry(
-            root, policy, pulls=lambda: pulls, create=built.pr_create, edit=built.issue_edit, close=built.issue_close,
-            now=time.time(),
-        )  # fmt: skip
-        say(f'[serve] relock: {said}')
-    except (ForgeCallFailed, ListingIncomplete, OSError) as failed:
-        alarm(Alarm(INTEGRATION, repo, f'the {policy.integration} lock could not be relocked', str(failed)))
-
-
 def repo_wide(
     root: Path,
     repo: str,
@@ -330,9 +308,12 @@ def repo_wide(
     """The repo-wide passes only the elected poller runs (:func:`dev_lab.dev.forgepoller.polls`).
 
     In order: open the continuations of landed branches (:mod:`dev_lab.dev.prcontinue`) -- before anything prunes a
-    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, the malformed-request
-    reply (:func:`malformed_requests`), starve, prompt,
-    relock, and the drift census (:mod:`dev_lab.dev.drift`) -- after the relock, so it reads what the relock left. The
+    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, the request-door
+    reply (:func:`malformed_requests`), the request carry (:func:`dev_lab.dev.forgerequestreap.serve_step`), starve,
+    prompt, the trunk-behind alarm (:mod:`dev_lab.dev.trunkbehind`), the drift census (:mod:`dev_lab.dev.drift`),
+    and every declared server's supervisor card (:func:`dev_lab.dev.forgefleet.watch_servers`: a dead supervisor
+    cannot alarm about itself), and the relock trigger (:mod:`dev_lab.dev.relocktrigger`, D79): a lock past
+    ``lock/lag`` starts the bound relock executor (:mod:`dev_lab.dev.relock`); no tick relocks itself. The
     family watch is per machine, not here (:func:`family`). The prune duty is the ``prune`` role's, run here only
     where the family binds it to ``hpc`` (:mod:`dev_lab.dev.roles`, D70).
     """
@@ -344,15 +325,21 @@ def repo_wide(
     else:
         prune_duty(root, client(root), repo, now=clock(), say=say, alarm=alarm)
     hygiene(root, client(root), say=say)
-    malformed_requests(root, client(root), say=say)
+    malformed_requests(client(root), say=say)
+    request_statuses(root, client(root), say=say)
     starved(root, repo, client(root), cards, say=say, alarm=alarm)
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
-    relock(root, repo, client(root), say=say, alarm=alarm)
+    trunk_step(root, repo, client(root), say=say, alarm=alarm, now=clock())  # the trunk behind integration
+    relock_step(root, client(root), say=say, now=clock())  # a lock past lock/lag triggers its relock
     data_runs(root, say=say, alarm=alarm)  # a data PR this checkout consumes runs its tests here
     try:
         drift_step(root, repo, say=say, alarm=alarm, now=clock())
     except (OSError, ValueError) as why:
         say(f'[serve] the drift census did not run: {why}')
+    try:
+        watch_servers(machine(), clock(), alarm=alarm, repo=repo, say=say)
+    except (OSError, ValueError) as why:
+        say(f'[serve] the server supervisor watch did not run: {why}')
 
 
 def every_host(

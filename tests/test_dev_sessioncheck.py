@@ -125,14 +125,14 @@ def test_stop_reads_untouched_stamps_without_git(tmp_path: Path, monkeypatch: py
     for lane in (first, second):
         _git(root, 'worktree', 'add', '-q', '--detach', str(lane))
     (first / 'pyproject.toml').write_text('dirty\n', encoding='utf-8')
-    original = sessionlanes.git_out
+    original = sessionlanes.git_answer
     calls: list[Path] = []
 
-    def counted(tree: Path, *args: str) -> str | None:
+    def counted(tree: Path, *args: str, **kwargs: float) -> tuple[str | None, str]:
         calls.append(tree)
-        return original(tree, *args)
+        return original(tree, *args, **kwargs)
 
-    monkeypatch.setattr(sessionlanes, 'git_out', counted)
+    monkeypatch.setattr(sessionlanes, 'git_answer', counted)
     assert sessionlanes.leftovers(root, since=4e9) == []
     assert not {first, second}.intersection(calls)
     shared = sessionlanes.leftovers(root, since=0.0, own=root)
@@ -166,3 +166,88 @@ def test_trampoline_runs_in_process_when_no_stable_interpreter(tmp_path: Path) -
     payload = json.dumps({'cwd': str(root)})
     machinehooks.main(['SessionStart'], stdin=StringIO(payload), out=out, stable=lambda: sys.executable)
     assert 'detached' in out.getvalue()
+
+
+def _behind_kit(tmp_path: Path, commits: int) -> Path:
+    """A kit checkout on integration whose origin ref lies *commits* ahead of it."""
+    kit = _repo(tmp_path)
+    for n in range(commits):
+        _git(kit, 'commit', '-q', '--allow-empty', '-m', f'ahead {n}')
+    _git(kit, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    _git(kit, 'reset', '-q', '--hard', f'HEAD~{commits}')
+    return kit
+
+
+def test_a_kit_within_the_bound_is_silent(tmp_path: Path) -> None:
+    kit = _behind_kit(tmp_path, 2)
+    assert sessioncheck.kit_wall(kit, tmp_path, bound=2, follow=lambda _t: None) is None
+
+
+def test_a_dirty_kit_past_the_bound_is_named_and_never_touched(tmp_path: Path) -> None:
+    kit = _behind_kit(tmp_path, 3)
+    (kit / 'pyproject.toml').write_text(_DECLARED + '# foreign\n', encoding='utf-8')
+    (kit / 'stray.txt').write_text('x', encoding='utf-8')
+    head = _git(kit, 'rev-parse', 'HEAD')
+    followed: list[Path] = []
+    session = tmp_path / 'elsewhere'
+    session.mkdir()
+    said = sessioncheck.kit_wall(kit, session, bound=1, follow=followed.append) or ''
+    assert 'KIT-IS-CURRENT' in said
+    assert '3 commits behind origin/integrate/main' in said
+    assert "2 uncommitted change(s), none of them this session's" in said
+    assert 'never touched' in said
+    assert 'pull --ff-only' in said
+    assert '[repos] dev-lab at a clean clone' in said
+    assert followed == [], 'a dirty kit is never followed'
+    assert _git(kit, 'rev-parse', 'HEAD') == head
+    assert '# foreign' in (kit / 'pyproject.toml').read_text(encoding='utf-8')
+
+
+def test_a_clean_kit_past_the_bound_is_followed(tmp_path: Path) -> None:
+    kit = _behind_kit(tmp_path, 3)
+    followed: list[Path] = []
+    said = sessioncheck.kit_wall(kit, kit, bound=1, follow=followed.append) or ''
+    assert '3 commits behind' in said
+    assert 'its follow started' in said
+    assert followed == [kit]
+
+
+def test_a_kit_that_cannot_run_the_checks_is_named_with_its_door(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+
+    def spawn(argv: list[str], _payload: str) -> str:
+        err = "Traceback ...\nModuleNotFoundError: No module named 'lab_commons.quantity'\n"
+        raise subprocess.CalledProcessError(1, argv, '', err)
+
+    out = StringIO()
+    payload = json.dumps({'cwd': str(root)})
+    machinehooks.main(['SessionStart'], stdin=StringIO(payload), out=out, stable=lambda: '/stable/python',
+                      spawn=spawn)  # fmt: skip
+    said = out.getvalue()
+    assert 'KIT-IMPORTS-OR-SAYS-SO' in said
+    assert "No module named 'lab_commons.quantity'" in said
+    assert 'refresh the kit' in said
+    assert 'checking here' in said
+
+
+def test_the_leftover_census_runs_only_read_only_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A census killed at its budget mid ``git status`` left a stale ``index.lock`` in a lane (2026-12-07).
+
+    PLANTED CONTROL: the lane is dirty, so the census does run its status there.
+    """
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
+    (lane / 'pyproject.toml').write_text(_DECLARED + '# edit\n', encoding='utf-8')
+    original = sessionlanes.git_answer
+    argvs: list[tuple[str, ...]] = []
+
+    def recorded(tree: Path, *args: str, **kwargs: float) -> tuple[str | None, str]:
+        argvs.append(args)
+        return original(tree, *args, **kwargs)
+
+    monkeypatch.setattr(sessionlanes, 'git_answer', recorded)
+    said = sessionlanes.leftovers(root, since=0.0, budget_s=60.0)
+    assert any('uncommitted' in line for line in said), said
+    assert any('status' in args for args in argvs)
+    assert all(args[0] == '--no-optional-locks' for args in argvs), argvs

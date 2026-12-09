@@ -39,13 +39,13 @@ host configuration (private): data only, consumed by the dev kit's ops door on e
 
 ```
 lane/* feat/* fix/*   (local only; fan-out in worktrees)
-   -> pr/<task-slug>/<feature>   (the pushed head: one feature per PR)
+   -> pr/<task-slug>/integration   (the task's one branch: every seat commits here; one PR per task, D558)
         -> integrate/main   (the forge merges a green, reviewed PR; merges only)
              -> main        (integrate promote: fast-forward only, every part a full PASS)
 ```
 
-- Child branches are local; a pushed head is `pr/<task-slug>/<feature>`, one feature per PR, and `integrate/main` is
-  the only long-lived branch ([branch set](branch-set.md), `PUSHED-HEAD-CARRIES-ITS-TASK`).
+- Fan-out branches are local; the pushed head is the task's one `pr/<task-slug>/integration`, landed as one PR
+  (D558), and `integrate/main` is the only declared long-lived branch ([branch set](branch-set.md), `PUSHED-HEAD-CARRIES-ITS-TASK`).
 - A PR targets the integration branch (`PRS-TARGET-INTEGRATION`); the integration branch takes only forge merges
   (`INTEGRATION-IS-MERGES-ONLY`, from `[tool.dev_lab.integrator] merges_only_since` / `pr_merges_since`).
 - A child takes integration by `forge sync` (a merge, never a rebase); the forge auto-syncs a head whose lock alone
@@ -128,10 +128,10 @@ declares (`dev_lab.ops.config.load`).
 
 | host role | tables it declares | what it runs |
 |---|---|---|
-| forge host | `[ops]`, `[ops.promote]`, `[ops.breakglass]` (+ `.tokens`, `.apps`), `[ops.consent]`, `[ops.backup]` (export), `[ops.forge]` (+ `.accounts.*`), `[ops.caddy]`, `[ops.status]`, `[ops.access]`, `[ops.supervise]`, `[ops.upgrade]`, `[ops.config]` | the Gitea, promotion, the break-glass server and its `tick`, the consent issuer, backup export, the reverse proxy allowlist, supervision |
+| forge host | `[ops]`, `[ops.promote]`, `[ops.relock]`, `[ops.breakglass]` (+ `.tokens`, `.apps`), `[ops.consent]`, `[ops.backup]` (export), `[ops.forge]` (+ `.accounts.*`), `[ops.caddy]`, `[ops.gitea]` (+ `.app_ini.<section>`), `[ops.status]`, `[ops.access]`, `[ops.supervise]`, `[ops.upgrade]`, `[ops.config]` | the Gitea, promotion, the Gitea repos' relock, the break-glass server and its `tick`, the consent issuer, backup export, the reverse proxy allowlist, the declared Gitea app.ini keys, supervision |
 | backup host | `[ops.backup]` (pull, `.offsite`), `[ops.supervise]`, `[ops.access]`, `[ops.upgrade]`, `[ops.config]` | backup pull and offsite copy, mirrors, a health probe of the forge host |
 | judge host | `[ops.judge]` (+ `.tokens`, `.apps`), `[ops.access]`, `[ops.upgrade]`, `[ops.config]` | `forge review judge` per declared repo on its schedule |
-| workstation | the machine file's `[capabilities.*]`, `[workstation]` | never serves (user ruling 2026-11-16): `workstation deploy` declares it and keeps its checkouts current -- [adding a workstation](adding-a-workstation.md) |
+| workstation | the machine file's `[capabilities.*]` | never serves (user ruling 2026-11-16): `workstation deploy` declares it and keeps its checkouts current -- [adding a workstation](adding-a-workstation.md) |
 | verify account (HPC) | a `[[hpc.grant]]` in `family.toml` | `hpcaccount tick` from cron: claims parts with the `write` login ([HPC](hpc.md)) |
 | research account / host | a grant or a host with the `read` login | pulls code, submits research jobs; never posts ([from a workstation](hpc-from-a-workstation.md)) |
 | CI runner | the forge's Actions runners | the rendered workflows (`dev_lab.dev.ciworkflows`) |
@@ -146,7 +146,11 @@ declares (`dev_lab.ops.config.load`).
   that branch with no code per upgrade: a root timer (`schedule`, an `OnCalendar`, default every 15 min) runs
   `ops upgrade --follow`, which installs a moved tip by the same path, refuses one that is not a first-parent
   fast-forward from the installed sha, and audits every attempt (`dev_lab.ops.upgradefollow`). Absent: consented
-  upgrades only.
+  upgrades only. The timer already follows the branch; to run a tick now, the ops account starts its unit -- its
+  sudo allows only `/usr/bin/systemctl restart|reload|status`: `sudo -n /usr/bin/systemctl restart --no-block
+  dev-lab-ops-upgrade-follow.service` (the relock alike: `... dev-lab-ops-relock.service`), never `sudo -n <python>
+  -m dev_lab.ops ...` (a password is asked) nor plain `systemctl restart` (polkit asks: "Interactive authentication
+  required"). `sshhold run` names these forms when it meets either refusal (`dev_lab.ops.installunits.SUDO_DOOR`).
 
 ### 4.1 A host's status card: read without ssh
 
@@ -222,7 +226,8 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
   (`hours`) and the cap (`max_merges`), each up to the host's `[ops.breakglass] wave_ceiling` / `max_merges_max`
   (default and ceiling both a week / 1000 merges, D495: `dev_lab.ops.config.WAVE_HOURS` / `WAVE_MERGES`) -- above a ceiling it is refused, never clamped. The merge that reaches the cap ends the wave.
 - While a wave is open, the host's `tick` sweeps it: each green, non-draft PR (`pr-current` is an alarm, never a condition) in
-  `[ops.breakglass] repos` lands; a refused one is skipped with its reason (`dev_lab.ops.wavesweep`).
+  the family layer's `[family_repos]` lands -- a `retired` row never (it is merged only on request while it still has open PRs);
+  break-glass declares no repo list of its own (user ruling 2026-12-06: a host file holding `[ops.breakglass] repos` is refused). A refused PR is skipped with its reason (`dev_lab.ops.wavesweep`).
 - Each merge carries a `Break-Glass: <reason>` trailer (at least `min_reason` characters) that opens a follow-up
   issue; the wave sends ONE summary alert when it ends. Its PR comment says `merged` only once the re-read
   integration branch holds the head, else `NOT MERGED` with its cause (`dev_lab.ops.breakglassrecord`). Client:
@@ -234,7 +239,7 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
 
 | file | where | owns | reader |
 |---|---|---|---|
-| machine file | `lab_commons.home.config_path()`, under the machine home | `[repos]`, `[serve]` (a cluster account's only), `[capabilities.*]`, `[workstation]`, `[ssh.hold]` (`ceiling`, `idle`: durations); the session bridge's interpreter is DERIVED from `[repos] dev-lab` (its `.venv` pointer, `devprofile.bridge_python`), never set | `lab_commons.config`, `lab_commons.home` |
+| machine file | `lab_commons.home.config_path()`, under the machine home | `[repos]`, `[serve]` (a cluster account's only), `[capabilities.*]`, `[ssh.hold]` (`ceiling`, `idle`: durations); the session bridge's interpreter is DERIVED from `[repos] dev-lab` (its `.venv` pointer, `devprofile.bridge_python`), never set | `lab_commons.config`, `lab_commons.home` |
 | family layer | `family.toml` in the host-configuration repo | `[[hpc.grant]]`, AI spend caps, the review month -- a machine file restating a key is refused | `lab_commons.config` `[family]` |
 | repo declarations | each `pyproject.toml` | `[tool.dev_lab.integrator]`, `.review`, `.protection`, `.ci` | `dev_lab.dev.lanepolicy`, `forgeprotect`, `ciworkflows` |
 | host file | `/etc/dev-lab/supervise.toml`, reviewed as `hosts/<server>.toml` | `[ops.*]`, `[components.*]`, `[alerts]`, `[cycle]` | `dev_lab.ops.config`, `dev_lab.supervise.config` |
@@ -267,8 +272,11 @@ the key files. No server lists a workstation key by hand.
 2. Clone each member beside its siblings and record it in the machine file's `[repos]` (name -> absolute path).
    Further checkouts go under `<repo>/.claude/worktrees/<name>` ([worktrees](worktrees.md)).
 3. Bootstrap each repo's venv through its install door (`uv sync --frozen`, or the product's bootstrap script).
-   A profile on a mounted disk (uv os error 1224) declares `[dev] uv_cache = "<absolute local path>"` in its host
-   file; every uv `dep` and `netverb` spawn then runs with `UV_CACHE_DIR` there (`dev_lab.dev.devdeclared.uv_env`).
+   uv's cache must share a filesystem with the venvs, or every venv is a full copy instead of hardlinks. Every uv
+   `dep` and `netverb` spawn, and workstation retention's `uv cache prune`, use `<parent of [repos] dev-lab>/.uv-cache`
+   -- beside the checkouts -- unless the host file declares `[dev] uv_cache = "<absolute local path>"`, which wins
+   (`dev_lab.dev.devdeclared.uv_cache`). A uv that still prints "Failed to hardlink files" makes `dep` name
+   UV-CACHE-OFF-VOLUME: declare `[dev] uv_cache` on the venvs' volume.
 4. Give the box its forge credentials with the developer's OWN account: `python -m dev_lab.dev.forge auth login`
    per forge host, or move them from an old box with `forge auth export | ssh <box> "... auth login --from-file -"`;
    verify with `auth status` ([credentials](forge.md#credentials)).

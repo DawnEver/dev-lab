@@ -50,8 +50,8 @@ Each tick it:
 5. posts the part with its record attached, and edits its host card;
 6. ON THE ONE POLLER of the repo ([one poller per repo](#one-poller-per-repo)): closes landed PRs, prunes
    merged branches and old records, tidies the issues, raises starved parts, keeps one forge issue per
-   integration row (prompting the session whose row it is when it writes one, [integration alarm](#alarms))
-   and relocks;
+   integration row (prompting the session whose row it is when it writes one, [integration alarm](#alarms));
+   it never relocks -- the bound relock executor does (`relock.yml` on GitHub, the ops host on Gitea, D129, D139);
 7. ON EVERY HOST, poller or not, runs the PR review where its declared command can run (a host whose
    `[runtimes]` cannot fill or start it says so once and reads no PR; the head's claim keeps one review
    per head across hosts; a head held over its cap is the integrator's takeover,
@@ -139,9 +139,16 @@ What every host still reads, kept small:
   checked-out sha; no pre-push row reads the lock, user ruling 2026-10-24) a commit
   that commits no lock, or that holds a requirement below the newest (an upper bound, an exact
   pin, a git rev) with no reason on its line or the comment line above. A reasoned range is the only way to
-  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the forge's --
-  each serve tick relocks `origin/<integration>` itself through THE one rolling `pr/relock` pull request
-  (`dev_lab.dev.relock`; user ruling 2026-11-05): a tick that finds the lock stale again rebuilds it on the current
+  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the
+  family-bound `relock` executor -- for a GitHub repo its own CI by default (user rulings D129, D131: the rendered
+  `relock.yml`, hourly and on `workflow_dispatch`), for a Gitea repo, which carries no relock workflow, the hourly
+  `[ops.relock]` duty of the ops host `[roles.gitea] relock = { host = "<name>" }` names (user ruling D139,
+  `dev_lab.ops.relock`), never a serve tick, HPC account or workstation -- relocks `origin/<integration>` LOCK-ONLY
+  (`dep --lock-upgrade --lock-only`: no environment of the repo is built; a due render runs under a dev-lab-only kit
+  of the new pin) through THE one rolling `pr/relock` pull request (`dev_lab.dev.relock`; user ruling 2026-11-05),
+  pushed with the job token or the ops host's forge identity. A relock that did not happen
+  -- an in-house sibling ahead past `[tool.dev_lab.drift] max_behind` and no relock commit inside it -- is the drift
+  census's `relock` finding (`dev_lab.dev.drift.relock_finding`), naming a run of the relock as its door: a run that finds the lock stale again rebuilds it on the current
   integration tip and force-pushes it with a lease, so at most one relock PR exists and it carries the newest
   resolution. In-house siblings (a git source following a line) move at the next tick; third-party moves (index
   packages, the Rust toolchain, the uv pin) wait for `[tool.dev_lab.relock] third_party_every` (default `1 day`),
@@ -200,7 +207,7 @@ heavy JMAG work is declared on the box's ledger (step 8), and a local run takes 
   never one of your dev checkouts (user ruling 2026-10-26). Check the drive first (`Get-PSDrive C`), leaving
   room for JMAG's own scratch.
 - The registry role: this machine's entry in the synced `hosts.json` carries role `"forge"`, and
-  `~/.config/lab-commons/config.toml` names it (`[workstation] registry = "<path>"`); see the rule below.
+  it is synced under this user's OneDrive sync root (`Sync/workstation/jmag-job-system/hosts.json`, found from `OneDriveCommercial`, `OneDrive` or `OneDriveConsumer`, never declared); see the rule below.
 
 **2. dev-lab serve checkout and bootstrap**, cloned straight to where the deploy keeps it:
 
@@ -249,9 +256,6 @@ A workstation declares no `[deploy]`: nothing moves its checkouts between deploy
 **6. The machine file a JMAG workstation ends with** (four seats):
 
 ```toml
-[workstation]
-registry = "<synced folder>/hosts.json"
-
 [capabilities.workstation]
 
 [capabilities.jmag]
@@ -291,10 +295,9 @@ also covers the work the person is ABOUT to start.
 Where a sha stands is read from the forge, from any machine: `python -m dev_lab.dev.forge queue`.
 
 **Which workstation may deploy is declared in ONE place**: the synced workstation registry `hosts.json`
-(`{"hosts": [{"name", "computer", "roles": [...], ...}]}`), named per machine by
-`[workstation] registry = "<path>"` in `~/.config/lab-commons/config.toml`. Its entry is the one whose `computer`
+(`{"hosts": [{"name", "computer", "roles": [...], ...}]}`), found per machine under this user's OneDrive sync root (`Sync/workstation/jmag-job-system/hosts.json`, found from `OneDriveCommercial`, `OneDrive` or `OneDriveConsumer`, never declared). Its entry is the one whose `computer`
 equals `COMPUTERNAME` (case-insensitive), else the one whose `name` does. `workstation deploy` refuses with no
-registry declared, and on a host whose entry lacks role `"forge"`, naming the registry and the role to add.
+registry found (naming where it looked and the OneDrive sync to do), and on a host whose entry lacks role `"forge"`, naming the registry and the role to add.
 The cluster serve (`lab_commons.hpc`) does not read the registry.
 
 ## Claims
@@ -344,21 +347,25 @@ The cluster serve (`lab_commons.hpc`) does not read the registry.
 ## Scheduling
 
 One work queue, derived from git and the forge every tick and never stored. Each candidate is a part a ref's
-newest commit lacks, or a request issue.
+newest commit lacks, or a request status on a served head (user ruling D525).
 
 - **Candidates** (`forgeschedule.candidates`), the same on every host: the integration branch
   (`integration`), every open PR into it (`pr`), every other origin branch the ONE CLASS RULE names
   (`classes_by_ref`, ordered, first match: `feat/*` and `fix/*` are `feature`, `lane/*` is `branch` by
-  default; a branch no pattern matches is not served), and every open issue labeled `forge:request`
-  (`request`: a body naming `producer = "<name>"` and `sha = "<40-hex>"`; the producer is declared at that
-  sha under `[tool.dev_lab.requests.<name>]` with `argv`, its need-set `needs` and its size `cpu`,
-  `mem_gb`, `wall_h` (an unsized row is refused), admitted like a part and claimed on context `request/<n>`
-  -- `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>`, which refuses
-  a sha origin does not serve or that commits no `uv.lock`. A host runs a request off origin's integration
-  branch and trunk only for a login its machine file lists in `[requests] authors`; it waits, named, while a
-  git source of its lock or submodules is unreachable here, and is told once on its issue after
-  `request_unadmitted`. A success is labeled `request:done` with its record path and sha256s, and
-  closed (user ruling 2026-11-19); a failure stays open. A ref's tip is one candidate per
+  default; a branch no pattern matches is not served), and every request those heads carry (`request`: ONE
+  `pending` commit status in context `request/<producer>` on the head, its description the asker line
+  `asked by <user>; paths a,b; until <iso>`, continued past the forge's limit; the producer is declared at that
+  sha under `[tool.dev_lab.requests.<name>]` with `argv`, its need-set `needs` and its size `cpu`, `mem`,
+  `wall` (an unsized row is refused), admitted like a part, claimed and settled in the same context --
+  `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>` or `forge try <paths>`,
+  which refuse a sha origin does not serve, that commits no `uv.lock`, or that no served ref heads; asking again
+  overwrites the record in place. A host runs a request off origin's integration branch and trunk only for a
+  login its machine file lists in `[requests] authors` (the login the forge recorded posting the request); it
+  waits, named, while a git source of its lock or submodules is unreachable here, and its PR is told once after
+  `request_unadmitted`. Its verdict (`success`, `failure`) overwrites the request status, naming the host and
+  its record. When a PR head moves on, the poller carries each request still waiting unclaimed or failed onto
+  the new head, and settles an unclaimed one past its deadline `error` (`dev_lab.dev.forgerequestreap`). A
+  ref's tip is one candidate per
   part it needs (`base`, and every part its posted parts hand to). The same rule names those
   children ([the integration branch](integration.md)).
 - **Value** is `base[class] + boost + aging_rate * wait_hours`; a claimer takes the highest
@@ -395,7 +402,7 @@ classes_by_ref = {"feat/*" = "feature", "fix/*" = "feature", "lane/*" = "branch"
 coalesce = ["integration", "feature", "pr"]       # one run per (ref, part) in flight; the tip waits behind it
 served_first = ["integration", "pr"]              # served strictly before every other class, in this order
 oldest_first = ["pr"]                             # ordered by age, not score
-request_label = "forge:request"
+request_label = "forge:request"                   # read only to refuse and drain a request issue (D525)
 prior_cost = "4 h"
 request_unadmitted = "6 h"
 ```
@@ -579,6 +586,38 @@ identity. The mechanism is the module docstring of
   branch glob to gitea usernames (`jmag = ["alice"]`, `"lane/*" = ["bob"]`); each matching owner is
   @-mentioned in a `cc` line closing the issue body. No table, no mentions; a malformed name is refused.
 - A run's declared outputs travel separately, through [the artifact store](artifacts.md).
+
+## The native follows the tree (PROPOSED)
+
+A shared venv's native extension was built from whatever the trunk was at its last bootstrap, so after every Rust
+land it is stale: verify refuses it (`buildidentity.refusal`), a production verb crashes on a symbol the old binary
+lacks, and a seat that never builds native (D73, a source-only lane) has no door. What exists already: the build
+identity (`dev_lab.dev.buildidentity`, a hash of the native's tracked inputs, stamped into its `.dist-info`) names
+which binary a tree needs; `nativelane` publishes a Python-only env when a seat does not build; `nativescope` admits
+a targeted run that imports no native. `nativewheels` is for EXTERNAL users -- GitHub runners, trunk-keyed rolling
+releases, one version per name -- so it cannot key a binary by tree and a Gitea repo cannot render it.
+
+The smallest complete path, keyed by the identity that already exists:
+
+- **Switch.** `[tool.dev_lab.native] prebuilt = true` in the repo's `pyproject.toml`; absent, nothing changes.
+- **Publish.** After the native part (`tests/rust`) passes at an integration tip, the forge serve host that produced
+  it runs `python -m dev_lab.dev.nativeprebuilt publish`: it builds each declared native's wheel from the clean tree
+  (cargo `--locked`) and attaches it to the records home as `native-<identity>-<sha256[:16]>-<wheel>.zip` (a wheel
+  is a zip; Gitea refuses a `.whl` attachment). The identity is the key, the digest is checked on fetch. One host per platform the seats run on publishes (today Windows).
+- **Fetch.** `dep --sync` / `--bootstrap` (and so `venvfollow`, which runs it) asks for a fitting wheel of each
+  declared native whose stamp is not the tree's. With all of them it syncs the Python env without the natives,
+  installs the wheels into that env and stamps them; each carries a `BUILD_SOURCE` marker so the env key and verify
+  judge it as that tree's build. Wheels are cached under `.venvs/prebuilt/<identity>/`.
+- **No wheel yet.** A native-capable seat builds locally, as today. A no-build seat publishes the Python env and
+  hears `NATIVE-PREBUILT-ABSENT`, naming the door: push and read `tests/rust`, or ask the CC (D632) to publish.
+
+Built: the fetch side (`dev_lab.dev.nativeprebuilt`, `_dep_bootstrap.in_phases`), the publish verb, and its
+automatic run: the serve host's producer, after a `tests/rust` PASS at the integration tip, publishes from that clean
+tree before removing it (`nativeprebuilt.after_pass`), only an identity not yet held for its platform -- so a Rust
+tree change publishes once and any other land rebuilds nothing; a failed publication is said, never a changed verdict.
+Open for the receipt: (2) a retention row for `native-*` assets (they are not run records, so `forge records prune` keeps them -- keep the
+newest N identities); (3) `venvfollow` keying its staleness by the native identity too, so a Rust land alone (no
+`uv.lock` move) starts a follow -- today a seat follows at its next `dep --sync`.
 
 ## Issues and pull requests: the door
 

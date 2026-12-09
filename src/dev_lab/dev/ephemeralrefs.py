@@ -58,13 +58,13 @@ from lab_commons.log import emit
 from dev_lab.dev import venvpath
 from dev_lab.dev.codeplace import FAMILY_STRAY_ROOTS, PlacementNotDeclared, declared_placement, is_archived
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.memoryentry import DATED_MEMORY
 from dev_lab.dev.rules import tracked_files
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping, Sequence
 
 __all__ = [
-    'DATED_MEMORY',
     'MACHINE_LOCAL',
     'PORTABLE',
     'READ_VERBS',
@@ -81,11 +81,6 @@ __all__ = [
 
 RULE: Final = 'TRACKED-CITES-NO-EPHEMERAL'
 
-#: A dated memory entry, ``.claude/memory/<yyyy>/<mm>/<dd>/...`` at any depth: an immutable record of what
-#: happened (MEMORY-SHAPE; integrator ruling 2026-11-02), so a path it cites existed THEN and is a true
-#: statement about the past. THIS scan alone skips it, beside archived code; the memory index files and
-#: ``<repo>/.claude/rules`` stay judged, and no other family scan inherits the exemption.
-DATED_MEMORY: Final = re.compile(r'(?:^|/)\.claude/memory/\d{4}/\d{2}/\d{2}/')
 #: The remedy every refusal prints.
 REMEDY: Final = 'cite a tracked source or a <placeholder> shape, or declare an escape in [tool.dev_lab.ephemeral_refs]'
 
@@ -321,8 +316,9 @@ def citations_in(root: Path, names: Iterable[str]) -> tuple[list[Citation], int]
     """Every refused citation across *names* (repo-relative), and how many files were READ.
 
     Archived code (:func:`dev_lab.dev.codeplace.is_archived`) is read-only history and is skipped, as by
-    every family scan, and so is a :data:`DATED_MEMORY` entry, by this scan only; property 1
-    still covers it, because it judges WHERE a file lives, not what it says.
+    every family scan, and so is every :data:`~dev_lab.dev.memoryentry.DATED_MEMORY` entry whatever its date
+    (a path it cites existed THEN, a true statement about the past), by this scan only; property 1 still covers it,
+    because it judges WHERE a file lives, not what it says.
     """
     pending: list[tuple[str, int, str, bool]] = []
     read = 0

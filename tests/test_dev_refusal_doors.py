@@ -50,14 +50,14 @@ def test_the_hpc_refusal_names_every_door_by_purpose() -> None:
     """User ruling 2026-11-11: an account shell, deploy, verify work and a research batch; flags in refusals.md."""
     text = str(HPC_THROUGH_THE_DOOR['remedy'])
     for door in (
-        '`sshhold open|run --code`',
+        '`sshhold open|run --code <code>`',
         '`hpcaccount <verb>`',
         '`forge queue|run show <sha>`',
         '`lab_commons.hpc plan|submit|status|gather|retry|run`',
         '`lab_commons.hpc clean`',
     ):
         assert door in text
-    assert 'TOTP host `sshhold open|run --code` (key-only: no code)' in text  # user ruling 2026-11-11: no code
+    assert 'TOTP host `sshhold open|run --code <code>` (key-only: no code)' in text  # user ruling 2026-11-11: no code
 
 
 def test_the_key_only_hpc_doors_are_admitted() -> None:

@@ -8,6 +8,7 @@ are each refused BY NAME; a valid selection runs the declared door over exactly 
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import lab_commons.launch as door
@@ -15,15 +16,14 @@ import pytest
 from _forge_fake import git_out, run_git
 from lab_commons.hpc.retired import MOVED_TABLES
 
-from dev_lab.dev import forgerequestpaths
+from dev_lab.dev import forgepublish, forgerequestpaths
 from dev_lab.dev.forgerequest import (
     TESTS,
     UndeclaredRequest,
     declared_request,
-    parse_body,
-    parse_paths,
+    parse_line,
     prefetch_requests,
-    request_body,
+    request_line,
 )
 from dev_lab.dev.forgerequestpaths import placement
 
@@ -98,11 +98,31 @@ def test_only_the_test_producer_takes_paths_and_it_needs_some(repo: tuple[Path, 
         declared_request(root, sha, TESTS)
 
 
-def test_the_body_carries_the_paths_and_reads_them_back() -> None:
-    body = request_body(TESTS, 'a' * 40, ('tests/test_a.py', 'tests/u/test_b.py'))
-    assert parse_body(body) == (TESTS, 'a' * 40)
-    assert parse_paths(body) == ('tests/test_a.py', 'tests/u/test_b.py')
-    assert parse_paths(request_body('femm', 'a' * 40)) == (), 'a producer row request names no paths'
+def test_the_asker_line_carries_the_paths_and_reads_them_back() -> None:
+    asked = parse_line(request_line('bob', ('tests/test_a.py', 'tests/u/test_b.py')))
+    assert asked is not None
+    assert asked.paths == ('tests/test_a.py', 'tests/u/test_b.py')
+    plain = parse_line(request_line('bob'))
+    assert plain is not None
+    assert plain.paths == (), 'a producer row request names no paths'
+
+
+def test_request_cli_keeps_all_path_groups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sha = 'a' * 40
+    outputs: list[str] = []
+
+    def publish(
+        _root: Path, _client: object, producer: str, commit: str, *, paths: tuple[str, ...], **_: object
+    ) -> SimpleNamespace:
+        outputs.append((producer, commit, paths))
+        return SimpleNamespace(context=f'request/{producer}', state='pending', description='')
+
+    monkeypatch.setattr(forgepublish, 'publish', publish)
+    monkeypatch.setattr(forgepublish, 'client_for', lambda *_args, **_kwargs: object())
+    first, second, third = ('tests/test_a.py', 'tests/test_b.py', 'tests/test_c.py')
+    args = [TESTS, '--sha', sha, '--paths', first, second, '--paths', third]
+    assert forgepublish.main(args, cwd=tmp_path, fetch=lambda _root: None) == 0
+    assert [paths for _producer, _commit, paths in outputs] == [(first, second, third)]
 
 
 def test_a_request_at_a_sha_whose_manifest_the_kit_retires_is_refused_by_name(repo: tuple[Path, str]) -> None:

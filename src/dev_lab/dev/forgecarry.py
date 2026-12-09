@@ -51,22 +51,28 @@ carry (``carried 0`` of 55k cells); 427 of 5124 test files reach a memory path t
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
+import re
+import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
+from lab_commons.compute.durable import durable_text
 
+from dev_lab.dev import footprint, lockreach
 from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.footprint import ALWAYS, LOCK, Footprints, declared, test_files
-from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgeclaim import CLAIMED, Claim, assess
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND, earlier_tips
 from dev_lab.dev.forgestatus import CARRIED_FROM, DOCS_ONLY, CommitStatus, status_history, status_post
+from dev_lab.dev.gitdirs import common_dir
 from dev_lab.dev.lockreach import resolve_lock
 from dev_lab.dev.platformparts import part_context, parts_of, post
 
@@ -77,6 +83,7 @@ __all__ = [
     'NEAREST',
     'RUNNING',
     'SETTLED',
+    'STANDING_WINDOW',
     'DocsOnly',
     'carried',
     'carry_from',
@@ -95,9 +102,14 @@ __all__ = [
     'read_by_each',
 ]
 
+#: The git executable every read here runs.
+_GIT: Final = shutil.which('git') or 'git'
+
 #: The states that are a part's verdict; ``pending`` is a claim and ``error`` a release.
 SETTLED: Final = frozenset({'success', 'failure'})
 
+#: How many earlier tips :func:`docs_only` hands its *prefetch* at once: a small pool, never the whole history.
+STANDING_WINDOW: Final = 4
 #: How many ancestor runs B looks back at, nearest first -- each costs one footprint parse.
 NEAREST: Final = 3
 
@@ -179,15 +191,94 @@ def reached_tests(root: Path, integration: str, head: str) -> frozenset[str] | N
 
 
 def equivalent(root: Path, a: str, b: str) -> bool:
-    """Whether EVERY test file at *a* carries to its descendant *b* and *b* adds no test file (module docstring)."""
+    """Whether EVERY test file at *a* carries to its descendant *b* and *b* adds no test file (module docstring).
+
+    Two full object ids name immutable trees, so their answer is held: for the process, and in the repository's git
+    dir (``dev-lab/equivalent.json``) keyed by the judging code's own bytes, for the next process -- ``forge queue``
+    asks it of every waiting head, and each answer parses the footprints (41 s of a v1 read, 2026-12-08). A doubt
+    (git could not read the pair) is answered ``False`` and never held.
+    """
+    key = (str(root), a, b)
+    if key in _EQUIVALENT:
+        return _EQUIVALENT[key]
+    immutable = bool(_FULL_SHA.fullmatch(a) and _FULL_SHA.fullmatch(b))  # a ref moves: never held
+    kept = _kept(root) if immutable else None
+    pair = f'{a} {b}'
+    if kept is not None and isinstance(kept.get(pair), bool):
+        _EQUIVALENT[key] = kept[pair]
+        return kept[pair]
+    answer = _equivalent(root, a, b)
+    if answer is None:
+        return False
+    if immutable:
+        _EQUIVALENT[key] = answer
+        if kept is not None:
+            kept[pair] = answer
+            _keep(root, kept)
+    return answer
+
+
+def _equivalent(root: Path, a: str, b: str) -> bool | None:
     judged = _judged(root, a, b)
     if judged is None:
-        return False
+        return None
     changed, prints = judged
     tests = prints.tests()
     if not tests or test_files(prints.pyproject, sorted(set(changed) - prints.tracked)):
         return False
     return not any(prints.reaches(test, changed) for test in tests)
+
+
+def _kept_path(root: Path) -> Path | None:
+    shared = common_dir(root)
+    return None if shared is None else shared / 'dev-lab' / 'equivalent.json'
+
+
+def _kept(root: Path) -> dict[str, bool] | None:
+    """The answers kept for *root* by THIS judging code; ``None`` outside a checkout (nothing is kept)."""
+    path = _kept_path(root)
+    if path is None:
+        return None
+    try:
+        saved = json.loads(path.read_text(encoding='utf-8'))
+    except OSError, ValueError:
+        return {}
+    if not isinstance(saved, dict):
+        return {}
+    kept = cast('dict[str, object]', saved)
+    answers = kept.get('answers')
+    if kept.get('code') != _CODE or not isinstance(answers, dict):
+        return {}
+    return {str(pair): told for pair, told in cast('dict[object, object]', answers).items() if isinstance(told, bool)}
+
+
+def _keep(root: Path, answers: dict[str, bool]) -> None:
+    path = _kept_path(root)
+    if path is None:
+        return
+    while len(answers) > KEPT_PAIRS:
+        answers.pop(next(iter(answers)))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        durable_text(path, json.dumps({'code': _CODE, 'answers': answers}))
+    except OSError:
+        return  # a cache that cannot be written only costs the next process the judgment
+
+
+def _code() -> str:
+    """The judging code's identity: the bytes of every module the answer is computed by."""
+    digest = hashlib.sha256()
+    for module in (footprint, lockreach):
+        digest.update(Path(module.__file__ or '').read_bytes())
+    digest.update(Path(__file__).read_bytes())
+    return digest.hexdigest()
+
+
+_EQUIVALENT: dict[tuple[str, str, str], bool] = {}
+_FULL_SHA: Final = re.compile(r'[0-9a-f]{40}')
+#: How many (a, b) answers the git dir keeps, oldest dropped first.
+KEPT_PAIRS: Final = 4096
+_CODE: str = _code()
 
 
 def env_carries(root: Path, a: str, b: str, *, env_a: str, env_b: str) -> bool:
@@ -318,11 +409,15 @@ def carry_target(root: Path, client: Client, *, ref: str, sha: str, platform: st
     return '' if posts and posts[-1].state in SETTLED else tip
 
 
-def publish(root: Path, record: Path, *, client: Client, ref: str, sha: str, platform: str) -> str:
-    """Post *record* as *sha*'s part (:func:`~dev_lab.dev.platformparts.post`); also onto an equivalent tip."""
-    lines = post(root, record)
+def publish(root: Path, record: Path, *, client: Client, ref: str, sha: str, platform: str, base: str = '') -> str:
+    """Post *record* as *sha*'s part (:func:`~dev_lab.dev.platformparts.post`); also onto an equivalent tip.
+
+    *base* names the PASS an incremental integration run extends (:mod:`dev_lab.dev.increment`).
+    """
+    based = {'base': base} if base else {}
+    lines = post(root, record, **based)
     if target := carry_target(root, client, ref=ref, sha=sha, platform=platform):
-        lines += '\n' + post(root, record, onto=target)
+        lines += '\n' + post(root, record, onto=target, **based)
     return lines
 
 
@@ -366,7 +461,12 @@ class DocsOnly:
 
 
 def docs_only(
-    root: Path, b: str, standing: Callable[[str], CommitStatus | str], *, data_waits: bool = True
+    root: Path,
+    b: str,
+    standing: Callable[[str], CommitStatus | str],
+    *,
+    data_waits: bool = True,
+    prefetch: Callable[[Sequence[str]], None] = lambda _shas: None,
 ) -> DocsOnly | None:
     """DOCS-ONLY-CARRIES: what *b* takes instead of a run, ``None`` when *b* runs itself.
 
@@ -377,8 +477,15 @@ def docs_only(
     docstring) -- a test part's rule only: a review (*data_waits* off) carries nothing per outcome.
     An untested head in between is read through: when it touched code, the diff from the tested
     head holds that code, and *b* runs.
+
+    *prefetch* is handed the next :data:`STANDING_WINDOW` earlier tips before *standing* asks of them, so a reader
+    reads their statuses concurrently and stops at the window holding the first tested one -- one by one, they cost
+    a consumer's queue read 15.6 s (2026-12-03).
     """
-    for sha in earlier_tips(root, b):
+    tips = earlier_tips(root, b)
+    for at, sha in enumerate(tips):
+        if at % STANDING_WINDOW == 0:
+            prefetch(tips[at : at + STANDING_WINDOW])
         stood = standing(sha)
         if stood:
             if equivalent(root, sha, b):

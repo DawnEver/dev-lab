@@ -188,9 +188,8 @@ def run_engine(
 
     Returns:
         The ``permissionDecisionReason`` when the engine denies (with *hint*, the ``additionalContext`` it
-        speaks without denying), else ``None``. The engine fails OPEN
-        by construction -- unparsable input or a bad rule prints nothing -- and that shows up here
-        as ``None``, which is the truthful answer: nothing was refused.
+        speaks without denying), else ``None``. The engine fails CLOSED: an unreadable payload or
+        rules file, or a malformed rule, is a deny naming its cause and the re-render door.
 
     Raises:
         EngineNotReadable: either path is not a file. See that class for why this is not a fallback.

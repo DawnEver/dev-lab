@@ -13,10 +13,11 @@ ONE admission and ordering path (:func:`lab_commons.compute.admission.admit`, :m
   delays no earlier start (:meth:`Box.delays`, the ledger's own backfill rule) -- and says it with the holders
   that must end first. A start of ``inf`` means the room is used OUTSIDE the ledger (the host's own work):
   no claim can be named, and that is said.
-- SEEN: a part blocked ``not admitted`` past the schedule's ``request_unadmitted`` gets a pending
-  ``waits/<part>`` status on its commit (:func:`tell`) naming the short dimension, the holders and the
-  earliest start -- at most once per waited hour per host -- settled ``success`` once the part is claimed. It
-  is no part context (``tests/``), so it is never a claim, a verdict or a merge gate.
+- SEEN: a part ranked but blocked ``not admitted`` gets a pending ``waits/<part>`` status on its commit
+  (:func:`tell`) at the FIRST tick -- its position in the queue, the short dimension, the holders, the earliest
+  start and the door -- at most once per waited hour per host, settled ``success`` once the part is claimed.
+  Measured 2026-12-07: a bound (``request_unadmitted``) delayed it past the next push, so a head ranked 41/46
+  carried no wait at all. It is no part context (``tests/``), so it is never a claim, a verdict or a merge gate.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ __all__ = [
     'NEVER_FITS',
     'RESEARCH_SEAT_DOOR',
     'WAITS_PREFIX',
+    'WAIT_DOOR',
     'Box',
     'Outlook',
     'claim_vector',
@@ -60,6 +62,8 @@ NEVER_FITS: Final = 'never fits'
 RESEARCH_SEAT_DOOR: Final = (
     "run it on this task's research seat: forge request tests --sha <sha> --paths <files> --seat <account> --run"
 )
+#: What a waiting part's status names as its door: where its order is read, and how a person lifts it.
+WAIT_DOOR: Final = 'see forge queue; lift it with the priority:user label'
 #: The status context prefix a waiting part is told on; never ``tests/``, so never read as a part.
 WAITS_PREFIX: Final = 'waits/'
 
@@ -205,26 +209,26 @@ def tell(
     claimed: Sequence[Work],
     *,
     history: Callable[[str], Sequence[CommitStatus]],
-    hours: float,
     host: str,
     post: Callable[..., object] = status_post,
 ) -> list[str]:
-    """Post each part blocked ``not admitted`` past *hours* as pending ``waits/<part>``; settle each *claimed* one.
+    """Post each part blocked ``not admitted`` as pending ``waits/<part>`` from the first tick; settle each *claimed*.
 
     At most one post per waited hour per host: a pending status already saying ``waited <h> h on <host>`` is left.
     """
     said = []
-    for item in queue:
+    for position, item in enumerate(queue, start=1):
         one = item.candidate
-        if one.kind == REQUEST or not item.blocked.startswith(NOT_ADMITTED) or item.wait_h < hours:
+        if one.kind == REQUEST or not item.blocked.startswith(NOT_ADMITTED):
             continue
         context, head = wait_context(one.platform), f'waited {int(item.wait_h)} h on {host}'
         last = _last(history(one.sha), context)
         if last is not None and last.state == 'pending' and last.description.startswith(head):
             continue
         why = item.blocked.removeprefix(NOT_ADMITTED).lstrip(': ')
-        post(client, one.sha, context=context, state='pending', description=f'{head}: {why}')
-        said.append(f'told {one.ref}@{one.sha[:12]} {context}: {head}: {why}')
+        text = f'{head}, position {position}/{len(queue)}: {why} -- {WAIT_DOOR}'
+        post(client, one.sha, context=context, state='pending', description=text)
+        said.append(f'told {one.ref}@{one.sha[:12]} {context}: {text}')
     for work in claimed:
         context = wait_context(work.platform)
         last = _last(history(work.sha), context)

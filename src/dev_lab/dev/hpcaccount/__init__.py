@@ -48,10 +48,9 @@ The three ``lab_commons.hpc`` verbs that launched the forge, moved here with it 
   (:mod:`~dev_lab.dev.hpcaccount.inventory`). Its reads are built by :mod:`~.lookwords` (the argument grammar),
   :mod:`~.lookmodule` (the Lmod and license reads), :mod:`~.lookcheckout` (the compute-node checkout) and
   :mod:`~.lookslurm` (job, runs and preps).
-* ``archive --account <user> <path> [--as <name>] [--apply]`` / ``archive-clean ...``
-  (:mod:`~dev_lab.dev.hpcaccount.archive`) send ``~/<path>`` to the family's run store as tar parts, each read back
-  and its sha256 compared, under a manifest; then delete it through ``lab_commons.hpc clean`` only once that
-  archive is proved and the tree unchanged.
+* ``archive-clean --account <user> <path> [--regenerable '<why>'] [--apply]`` (:mod:`~dev_lab.dev.hpcaccount.archive`)
+  deletes ``~/<path>`` through ``lab_commons.hpc clean`` only once every file under it is named by a declared lock
+  (published through ``baselines put --lock``) or declared regenerable; else refused, naming the unpublished files.
 * ``salvage --account <user> <path> [--into <repo> --reason <why> --apply]`` (:mod:`~dev_lab.dev.hpcaccount.salvage`)
   brings every checkout's own git work under ``~/<path>`` home before the account is cleaned -- the commits on no
   remote, and the tracked diff with the untracked files as one commit -- through the Runner's stdout, writing nothing
@@ -90,11 +89,17 @@ Everything else about the cluster -- plan, submit, run, gather, clean -- stays `
 from __future__ import annotations
 
 import argparse
+import socket
+import subprocess
 import sys
+import time
 from pathlib import Path
 
+from lab_commons.hpc.cluster import Unreachable
 from lab_commons.hpc.retired import refusal as retired_refusal
 from lab_commons.log import emit
+
+from dev_lab.dev.sshholdwire import HoldRefused
 
 __all__ = ['main']
 
@@ -102,9 +107,9 @@ _USAGE = (
     'usage: python -m dev_lab.dev.hpcaccount '
     '{deploy [...] | deploy-fleet [...] | drift[-fleet] [...] | ci-pause[-fleet] [...] | '
     'ci-resume[-fleet] [...] | forget [...] | retention [...] | credential [...] | keys [...] | look [...] | '
-    'archive [...] | archive-clean [...] | salvage [...] | '
+    'archive-clean [...] | salvage [...] | '
     'reclaim-foreign [...] | storage-check [...] | '
-    'tick-status [...] | tick-stop [...] | prep-retry [...] | '
+    'tick-status [...] | tick-stop [...] | prep-retry [...] | pass [...] | '
     'tick <repo>... [--lock <path> --wall-minutes <m>] | prep-build <repo> | femm-build | allocate [...]}'
 )
 
@@ -126,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         prepretry,
         reclaim,
         salvage,
+        seatpass,
         storage,
         storagecheck,
         tickstop,
@@ -147,8 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         'credential': credential.main,
         'keys': keys.main,
         'look': look.main,
-        'archive': archive.main,
-        'archive-clean': lambda rest: archive.main(rest, verb='archive-clean'),
+        'archive-clean': archive.main,
         'salvage': salvage.main,
         'reclaim-foreign': reclaim.main,
         'tick-status': tickstop.main_status,
@@ -162,9 +167,14 @@ def main(argv: list[str] | None = None) -> int:
         'retention': storage.main,
         'storage-check': storagecheck.main,
         'allocate': allocate.allocate,
+        'pass': seatpass.main,
     }
     if verb in verbs:
-        return verbs[verb](rest)
+        try:
+            return verbs[verb](rest)
+        except (Unreachable, HoldRefused, subprocess.TimeoutExpired, OSError) as failed:
+            emit(f'{verb}: {_account_of(rest)}: refused -- {_transport_door(failed)}', err=True)
+            return 2
     if verb == 'tick' and rest:
         return _tick(rest)
     if verb == 'prep-build' and len(rest) == 1:
@@ -175,6 +185,28 @@ def main(argv: list[str] | None = None) -> int:
         return deploy.femm_in_job(Path.home())
     emit(retired_refusal('dev_lab.dev.hpcaccount', verb) or _USAGE, err=True)
     return 2
+
+
+def _account_of(rest: list[str]) -> str:
+    """The ``--account`` a verb was given, else ``-`` (a verb naming no single account)."""
+    for i, arg in enumerate(rest):
+        if arg == '--account' and i + 1 < len(rest):
+            return rest[i + 1]
+        if arg.startswith('--account='):
+            return arg.partition('=')[2]
+    return '-'
+
+
+def _transport_door(failed: BaseException) -> str:
+    """One line: why the cluster could not be reached, and the door out (a hold refusal already names its own)."""
+    if isinstance(failed, HoldRefused):
+        return str(failed)
+    if isinstance(failed, subprocess.TimeoutExpired):
+        why = f'the login host did not answer within {failed.timeout:.0f} s'
+        return f'{why}; retry later, or raise --timeout where the verb has it'
+    if isinstance(failed, Unreachable):
+        return f'{failed}; retry later -- every declared login host of the account was tried'
+    return f'{type(failed).__name__}: {failed}; check that ssh runs on this machine and the path it names exists'
 
 
 def _tick(argv: list[str]) -> int:
@@ -191,10 +223,19 @@ def _tick(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     def body(wall: tickwall.Wall | None) -> int:
+        if tick.skipped(args.repos, home=Path.home()):
+            return 0  # the reason is in the tick log; the cluster is slow, so this tick adds no load
         return max(tick.tick(name, home=Path.home(), wall=wall, request=args.request) for name in args.repos)
 
     if args.lock is None:
         return body(None)
+    from dev_lab.dev.hpcaccount import cronowner  # noqa: PLC0415 -- the package imports no verb
+
+    node = socket.gethostname().split('.', 1)[0]
+    stale = 3 * args.wall_minutes * 60.0  # the owner ticks at least once a wall; three silent walls: it died
+    if why := cronowner.claim(cronowner.stamp_of(args.lock), node, now=time.time(), stale_after=stale):
+        emit(f'tick refused: {why}', err=True)
+        return 2
 
     def held(holder: tickholder.Holder) -> None:
         for name in args.repos:

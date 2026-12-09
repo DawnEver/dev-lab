@@ -62,6 +62,14 @@ the newest that many key files stay; anything else there -- an older key, a dead
 directory of the retired one-file-per-test layout (~0.75-1 M files per account, measured 2026-10-16) --
 goes as ``collect-over-budget`` once older than ``min_age``.
 
+BYTES BIND TOO (user order 2026-12-05: an account at 1001/1000 GB, a pass that deleted 0 paths). A tree KEPT although
+its run finished -- cited by its FAIL within ``failed_keep`` -- loses its build caches (``rust/target``,
+``.lab-native``, every ``__pycache__``), ``build-cache-finished``; a finished tree past its window already goes whole
+(``tree-not-in-flight``: its result is RECORDED, the ``record`` of every part's state, before the rule may judge it).
+The served checkouts' superseded venvs (``<root>/repos/<repo>/.venvs/<name>`` the ``.venv`` pointer does not name) go
+every pass, ``venv-not-current``, except in a checkout holding a commit on no remote: that one is salvaged, never
+deleted (:mod:`dev_lab.dev._retention_trees`).
+
 THE OTHER RULES. ``run-not-a-carry-source``: a recorded run of THIS serve's repo no origin branch tip
 carries from (:func:`carry_sources`, the carry's own selection) -- its state goes; the kept sources are
 the :attr:`Plan.harder` runs, removed oldest first only under quota pressure. ``run-abandoned``: no record,
@@ -104,6 +112,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
+from lab_commons.hpc.home import QUOTA
 from lab_commons.hpc.layout import ROOT
 from lab_commons.hpc.records import stream_sources
 from lab_commons.hpc.retired import refuse_retired_keys
@@ -111,6 +120,7 @@ from lab_commons.hpc.retired import refuse_retired_keys
 from dev_lab.dev._retention_builds import needed_builds, undecided, unreferenced_builds
 from dev_lab.dev._retention_home import home_rules, registry_rule, toolchains, uv_cache_bound, uv_prunes
 from dev_lab.dev._retention_paths import Doomed, age, entries, run_tree
+from dev_lab.dev._retention_trees import byte_rules
 from dev_lab.dev.familymanifest import family_rows, remote_key
 from dev_lab.dev.forgecarry import read_by_each
 from dev_lab.dev.retentionfailed import failed_shas
@@ -144,7 +154,8 @@ _GIT: Final = shutil.which('git') or 'git'
 #: or the producer that releases its own. ``tests/test_arch_every_account_directory_has_a_retention_row.py`` fails on
 #: a layout directory with no row, so nothing a tick writes grows unjudged.
 PRODUCERS: Final[Mapping[str, str]] = {
-    'RUNS': 'run-abandoned, run-not-a-carry-source, tree-not-in-flight, tree-packed, streams-upgraded, run-emptied',
+    'RUNS': 'run-abandoned, run-not-a-carry-source, tree-not-in-flight, tree-packed, streams-upgraded, run-emptied, '
+    'build-cache-finished',
     'JOBS': 'job-not-in-flight',
     'ENVS': 'env-unreferenced',
     'NATIVE': 'native-unreferenced',
@@ -176,12 +187,20 @@ class Policy:
     slurm_out: float = quantity('duration', 7 * _DAY, retired=('slurm_out_days', 'd'))
     uv_prune: bool = True
     uv_cache_age: float = quantity('duration', 3 * _DAY)  # the account uv cache is cleaned whole this often
-    pressure: float = 0.85  # the WARNING line too (dev_lab.dev.quotawatch): warned and trying harder are one fact
-    refuse: float = 0.95  # the refuse-new-work line: no deploy build, tick refresh or claim at or past it
+    # Both lines default to lab_commons' home door (QUOTA: soft 0.80, hard 0.90), the ONE place they are set: at
+    # its hard line ``run submit`` is refused (HOME-QUOTA-HARD), so a refuse line above it (0.95, until 2026-12-07)
+    # let the door stop every run while retention still judged the account below its own line and never got harder.
+    pressure: float = QUOTA.soft  # the WARNING line too (dev_lab.dev.quotawatch): warned and trying harder are one fact
+    refuse: float = QUOTA.hard  # the refuse-new-work line: no deploy build, tick refresh or claim at or past it
     target: float = 0.70
     collect_files: int = 16
     runs_keep: int = 2  # the newest failed runs per part whose tree stays live; older cited trees are packed
     unit_results: int = 256
+    # PROPOSED 2026-12-08 (Ada GPFS slowdown): the every-tick streamed sweep removes at most ``sweep_files`` entries
+    # per pass (0: unbounded) and sleeps ``sweep_pause`` after every ``sweep_batch`` -- never one mass delete
+    sweep_files: int = 50_000
+    sweep_batch: int = 1_000
+    sweep_pause: float = quantity('duration', 1.0)
 
 
 def load_policy(table: Mapping[str, Any]) -> Policy:
@@ -317,6 +336,7 @@ def cluster_plan(
     stale_run_files: Iterable[Path] = (),
     current_builds: Sequence[tuple[str, object]] = (),
     idle: bool = False,
+    salvage: Iterable[Path] | None = (),
 ) -> Plan:
     """The plan for one cluster account: its declared *root* by the rules above, then its home's slurm outputs.
 
@@ -334,6 +354,8 @@ def cluster_plan(
     when they cannot be computed (module docstring).
     *idle* says the queue was read and holds no job of this account: only then does an undeclared toolchain go
     (:mod:`.retentionrust`).
+    *salvage* are the checkouts under ``<root>/repos`` holding a commit on no remote: their venvs are never judged
+    (``None``: unread, so no venv is; :mod:`._retention_trees`).
     """
     ci, sources = root, set(sources)
     flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or ())
@@ -375,6 +397,11 @@ def cluster_plan(
         for tree in _trees(ci)
         if tree.parent.name not in kept and (occupied is not None or tree.parent.name in finished)
     ]
+    # a KEPT tree of a finished run (cited by its FAIL) loses what its jobs built; a tree in flight is never entered
+    doomed += (by_bytes := byte_rules(
+        ci, [t for t in _trees(ci) if t.parent.name in finished and t.parent.name in kept - flying - retired],
+        now=now, min_age=policy.min_age, recheck_hours=RECHECK_HOURS, salvage=salvage,
+    ))[0]  # fmt: skip
     # a failed run is recorded, so finished: no job works in its tree, whatever the queue says
     doomed += [Doomed(tree, 'tree-packed', pack=True, idle_hours=RECHECK_HOURS)
                for tree in _trees(ci) if tree.parent.name in packed]  # fmt: skip
@@ -390,8 +417,7 @@ def cluster_plan(
     doomed += unreferenced_builds(ci, [builds for _, builds in needed], now, policy)
     doomed += _collect_over_budget(ci / 'cache' / 'collect', policy, now)
     doomed += [Doomed(p, 'pack-not-in-flight') for p in entries(ci / 'cache' / 'packs') if p.stem not in flying]
-    doomed += home_rules(home, ci, policy, now)
-    doomed += registry_rule(home, policy, now)
+    doomed += [*home_rules(home, ci, policy, now), *registry_rule(home, policy, now)]
     pinned_out, toolchain_note = toolchains(home, ci, live=set(live), checkouts=checkouts, idle=idle)
     hard = tuple(Doomed(part, 'quota-pressure') for _, sha in sorted(harder) for part in _parts(ci / 'runs' / sha))
     commands = [(_GIT, '--git-dir', str(c), 'worktree', 'prune') for c in entries(ci / 'cache' / 'git') if c.is_dir()]
@@ -406,6 +432,7 @@ def cluster_plan(
         + (() if current is not None else (NO_FAMILY,))
         + (_kept_note(states, flying, failed, live=set(live), occupied=set(occupied or ())),)
         + toolchain_note
+        + by_bytes[1]
     )
     return Plan(
         tuple(doomed), hard, tuple(commands), notes, (*uv_cache_bound(policy, ci / 'cache' / 'uv', now), *pinned_out)
@@ -476,8 +503,11 @@ def _collect_over_budget(store: Path, policy: Policy, now: datetime) -> list[Doo
     return [Doomed(e, 'collect-over-budget') for e in entries(store) if e not in kept and age(e, now) >= young]
 
 
-def workstation_plan(checkouts: Sequence[Path], policy: Policy, *, now: datetime) -> Plan:
-    """The plan for a workstation: each checkout's stale ``forge-*`` trees, then ``git worktree prune``."""
+def workstation_plan(checkouts: Sequence[Path], policy: Policy, *, now: datetime, uv_cache: Path | None = None) -> Plan:
+    """The plan for a workstation: each checkout's stale ``forge-*`` trees, ``git worktree prune``, uv prunes.
+
+    *uv_cache* is the machine's own cache (:func:`dev_lab.dev.devdeclared.uv_cache`), pruned beside uv's default.
+    """
     young = timedelta(seconds=policy.min_age)
     doomed: list[Doomed] = []
     commands: list[tuple[str, ...]] = []
@@ -489,4 +519,4 @@ def workstation_plan(checkouts: Sequence[Path], policy: Policy, *, now: datetime
         ]
         doomed += stale
         commands += [(_GIT, '-C', str(checkout), 'worktree', 'prune')] if stale else []
-    return Plan(tuple(doomed), (), (*commands, *uv_prunes(policy)))
+    return Plan(tuple(doomed), (), (*commands, *uv_prunes(policy, *([uv_cache] if uv_cache else []))))

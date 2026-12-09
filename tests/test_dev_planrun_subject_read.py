@@ -20,7 +20,7 @@ import pytest
 from _ops_fixtures import NOW, RFC_KEY, code
 from lab_commons.hostenv import HOME_ENV
 
-from dev_lab.dev import planrunoffer, planrunpreflight, planrunsteps, sshholdplan
+from dev_lab.dev import planrunoffer, planrunpreflight, planrunsteps, sshholdplan, sshholdwire
 from dev_lab.ops import __main__ as ops_main
 from dev_lab.ops.consent import serve
 from dev_lab.ops.consent.actions import ACTIONS
@@ -221,9 +221,9 @@ def test_once_the_read_preflight_is_green_the_plan_takes_exactly_one_code(
         codes.append(spent)
         return [tmp_path / 'credential.json']
 
-    def opener(dest: str, _hours: float, spent: str, *, ssh: tuple[str, ...]) -> str:
+    def opener(dest: str, _hours: float, spent: sshholdwire.PendingCode, *, ssh: tuple[str, ...]) -> str:
         del ssh
-        codes.append(spent)
+        codes.append(spent.get())
         return f'{dest}: open'
 
     opened, said = sshholdplan.open_planned(

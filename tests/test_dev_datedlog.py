@@ -20,9 +20,12 @@ import pytest
 
 from dev_lab.dev._deny_outputcode_row import CODE_SUFFIXES
 from dev_lab.dev.datedlog import (
+    CONSENT_KIND,
     FAMILY_KINDS,
     UndeclaredOutput,
+    consent_dir,
     date_parts,
+    dated_base,
     dated_log,
     output_dir,
 )
@@ -156,3 +159,18 @@ def test_the_family_kinds_declare_formats_never_code_nor_anything() -> None:
             assert all(s.startswith('.') and len(s) > 1 for s in suffixes), (kind, shape, suffixes)
             assert not suffixes & set(CODE_SUFFIXES), (kind, shape, suffixes & set(CODE_SUFFIXES))
             assert not suffixes & BACKUP_SUFFIXES, f'{kind}/{shape}: work is git objects, never a parked backup'
+
+
+def test_consent_dir_is_todays_dated_consent_kind_and_every_writer_takes_it(tmp_path: Path) -> None:
+    """One path helper for consent records: the dated log, never the retired ``output/consent/`` (c165217)."""
+    got = consent_dir(tmp_path)
+    assert got == dated_base(tmp_path, 'output/logs').joinpath(*date_parts(), CONSENT_KIND)
+    assert got.is_dir()
+    src = Path(__file__).resolve().parents[1] / 'src' / 'dev_lab'
+    inline = [
+        str(path.relative_to(src))
+        for path in src.rglob('*.py')
+        if "/ 'consent'" in (text := path.read_text(encoding='utf-8'))
+        or ("'output/consent'" in text and path.name != 'layout.py')
+    ]
+    assert inline == []

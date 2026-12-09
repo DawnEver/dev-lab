@@ -253,7 +253,9 @@ def test_a_malformed_skip_row_is_refused_naming_the_key(root: Path, capsys: pyte
 
 
 def test_land_is_a_forge_noun_bounded_per_pr() -> None:
-    assert forgecli.NOUNS['land'] is forgeland.main
+    door = forgecli.NOUNS['land']
+    assert isinstance(door, forgecli.Door)
+    assert door.target() is forgeland.main
     assert 'land' in forgedeadline.WAITS
 
 
@@ -364,3 +366,77 @@ def test_a_spent_batch_deadline_refuses_every_undecided_pr(root: Path, capsys: p
     lines = _lines(capsys)
     assert all('REFUSED the batch check ran out' in lines[number] for number in numbers)
     assert fake.merged_now == []
+
+
+# LAND RESOLVED BY HEAD: a task PR that merges continues under a new number with the same head branch; a reviewer's
+# LAND citing the merged, dead number and the live head sha still lands the open PR, and the misdirection is said.
+
+
+def _say(fake: Fake, number: int, body: str) -> None:
+    fake.forge.comments[number].append(
+        {'id': 5000 + len(fake.forge.comments[number]) + number * 10, 'body': body, 'html_url': 'c',
+         'user': {'login': 'a'}}
+    )  # fmt: skip
+
+
+def _at(fake: Fake, number: int, sha: str) -> str:
+    fake.forge.pulls[number]['head']['sha'] = sha
+    return sha
+
+
+def test_a_land_citing_the_merged_number_lands_the_open_pr_with_that_head(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    dead = fake.pull('task', verdict='', state='closed', merged=True)
+    live = fake.pull('task', verdict='')
+    _at(fake, dead, 'c0ffee' * 6 + 'c0ff')
+    head = _at(fake, live, '5eed' * 10)
+    _say(fake, dead, f'[seat-2]\nLAND #{dead} at {head[:12]}')
+
+    assert land(root, [live], fake.doors(), dry_run=True) == 0
+
+    out = capsys.readouterr().out
+    assert f'#{live} WOULD-LAND' in out
+    assert f'LAND for {head[:12]} cites merged PR #{dead}; the open PR with that head is #{live}' in out
+
+
+def test_a_first_review_land_on_the_board_naming_the_head_counts(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    board = fake.forge.add_issue('landing board')
+    live = fake.pull('task', verdict='')
+    head = _at(fake, live, '5eed' * 10)
+    _say(fake, board, f'FIRST-REVIEW: land #{live} head {head}')
+    doors = fake.doors()
+
+    land(root, [live], doors, dry_run=True)  # the board unread: no verdict
+    assert 'SKIPPED first review: no verdict' in capsys.readouterr().out
+    assert land(root, [live], Doors(**{**doors.__dict__, 'boards': (board,)}), dry_run=True) == 0
+    assert f'#{live} WOULD-LAND' in capsys.readouterr().out
+
+
+def test_a_land_naming_a_moved_head_does_not_count_and_says_so(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = Fake()
+    live = fake.pull('task', verdict='')
+    _at(fake, live, '5eed' * 10)
+    _say(fake, live, f'LAND #{live} at {"1234abc" * 2}')
+
+    land(root, [live], fake.doors(), dry_run=True)
+
+    out = capsys.readouterr().out
+    assert f'#{live} SKIPPED first review: no verdict' in out
+    assert f'LAND for 1234abc1234a cites PR #{live}; no open PR has that head' in out
+
+
+def test_a_land_for_another_open_head_does_not_land_this_pr(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = Fake()
+    other = fake.pull('other', verdict='')
+    live = fake.pull('task', verdict='')
+    _at(fake, live, '5eed' * 10)
+    _say(fake, live, f'LAND #{live} at {_at(fake, other, "0123456789" * 4)[:10]}')
+
+    land(root, [live], fake.doors(), dry_run=True)
+
+    assert f'#{live} SKIPPED first review: no verdict' in capsys.readouterr().out

@@ -59,7 +59,7 @@ def test_every_reading_waives_what_the_commit_declares_unproduced(monkeypatch: p
     """Promote, the queue, the tick and the integration feedback read :func:`unproduced_waived` at the sha."""
     handed = [_status(BASE, hands='workstation:71')]
     texts = {'unproduced': UNPRODUCED, 'declared': PYPROJECT, 'broken': UNPRODUCED.replace('"workstation"]', '"x"]')}
-    monkeypatch.setattr(unproduced, 'pyproject_at', lambda _root, sha: texts[sha])
+    monkeypatch.setattr(unproduced, 'pyproject', lambda _root, sha: texts[sha])
     assert unproduced.unproduced_waived(Path(), 'unproduced', handed) == {'workstation'}
     assert unproduced.unproduced_waived(Path(), 'declared', handed) == frozenset(), 'PLANTED CONTROL'
     assert unproduced.unproduced_waived(Path(), 'broken', handed) == frozenset(), 'doubt waives nothing'

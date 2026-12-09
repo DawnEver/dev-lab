@@ -14,7 +14,7 @@ import pytest
 
 from dev_lab.dev import agenthooks
 from dev_lab.dev.hook_adoption import HookAdoption, render
-from dev_lab.dev.hooks import DENY_RULES, Remedy, UnremediedRule
+from dev_lab.dev.hooks import DENY_RULES, Remedy, UnremediedRule, bypass_door
 from dev_lab.dev.rules import RULES
 
 _RETRY = Remedy('retry-wrapper', 'sh scripts/hooks/with-retry.sh <verb> <args>')
@@ -28,7 +28,9 @@ def test_a_declared_severity_is_the_shipped_rows_severity(tmp_path: Path) -> Non
     """The family row, its reason and door unchanged, refuses where the repo raised it. PLANTED CONTROL: unraised."""
     raised = HookAdoption('a', remedies={'NETWORK-VERB': _RETRY}, severities={'NETWORK-VERB': 'deny'})
     plain = HookAdoption('a', remedies={'NETWORK-VERB': _RETRY})
-    assert _rows(raised)['NETWORK-VERB']['reason'] == _rows(plain)['NETWORK-VERB']['reason']
+    door = '\n' + bypass_door('NETWORK-VERB')  # a refusing row names its bypass door; a hint has none to name
+    assert door in _rows(raised)['NETWORK-VERB']['reason']
+    assert _rows(raised)['NETWORK-VERB']['reason'].replace(door, '') == _rows(plain)['NETWORK-VERB']['reason']
     assert _rows(raised)['NETWORK-VERB'].get('severity', 'deny') == 'deny'
     assert _rows(plain)['NETWORK-VERB']['severity'] == 'hint'
     for name, adoption, refused in (('raised', raised, True), ('plain', plain, False)):

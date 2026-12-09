@@ -403,17 +403,17 @@ def test_the_job_temp_is_no_door(tmp_path: Path) -> None:
 def test_every_refusal_names_its_door_on_a_line_of_its_own(
     family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
-    """EVERY-WALL-TEACHES (#1070, #997): the ledger records ``has_remedy`` of the text, which needs a door LINE."""
+    """EVERY-WALL-TEACHES (#1070, #997): the ledger records ``names_its_door`` of the text, which needs a door LINE."""
     monkeypatch.delenv('NO_SUCH_VARIABLE_1070', raising=False)
     monkeypatch.delenv('f', raising=False)
     line = command.format(temp=family['temp'].as_posix())
     reason = judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=())
     assert reason is not None, line
-    assert walls.has_remedy(reason), reason
+    assert walls.names_its_door(reason), reason
     assert (family['repo'] / 'scratch').as_posix() + '/' in reason
     # Planted control: the same cause with its door dropped is door-less, so the assertion above can say no.
     doorless = (one for one in reason.splitlines() if 'scratch/' not in one and not one.startswith('Door:'))
-    assert not walls.has_remedy('\n'.join(doorless))
+    assert not walls.names_its_door('\n'.join(doorless))
 
 
 def test_the_temp_refusal_names_the_literal_scratch_path(family: dict[str, Path]) -> None:
@@ -532,3 +532,18 @@ def test_a_writer_after_a_loop_keyword_is_judged(family: dict[str, Path]) -> Non
     """#1770: `do cp a /tmp/b` was a segment whose verb read `do`, so its write went unjudged."""
     line = 'for p in a b; do cp a /tmp/b; done'
     assert judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=()) is not None
+
+
+@pytest.mark.parametrize(
+    'line',
+    [
+        'for arm in 1 3; do echo x > scratch/abbox/abbox2-i$arm.toml; done',
+        'for arm in a b-c; do echo x > "scratch/${arm}/f.toml"; done',
+    ],
+)
+def test_a_loop_over_plain_literal_names_writes_inside_the_tree(
+    family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    """#1760: a literal word without a separator or `..` stays in the directory the path spells."""
+    monkeypatch.delenv('arm', raising=False)
+    assert judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=()) is None

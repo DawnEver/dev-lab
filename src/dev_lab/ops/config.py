@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from dev_lab.dev.forge import forge_of_url
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.tablequantity import quantity
 from dev_lab.dev.tablequantity import values as quantities
 from dev_lab.dev.taskkeys import require_bundle
@@ -38,22 +39,24 @@ from dev_lab.ops.configretired import refuse as refuse_retired
 from dev_lab.ops.consentrole import Access, Consent, ConsentClient, SshCa
 from dev_lab.ops.forgerunner import ForgeRunner, runners
 from dev_lab.ops.giteaadmin import Forge
+from dev_lab.ops.giteaini import Gitea
 from dev_lab.ops.httpsdoor import HttpsDoor, behind_allowlist
 from dev_lab.ops.judgerole import Judge
 from dev_lab.ops.pgroles import Postgres
 from dev_lab.ops.placement import Placement
 from dev_lab.ops.proberole import Probe
-from dev_lab.ops.served import served_by
+from dev_lab.ops.retireunits import UNIT_NAME
+from dev_lab.ops.served import credentials_shaped
 from dev_lab.supervise.config import ENV_PREFIX, load_config
 
 __all__ = [
-    'INTEGRATION_REF',
     'OPS_KEYS',
     'Breakglass',
     'ConfigSource',
     'Forge',
     'OpsConfig',
     'Promote',
+    'Relock',
     'Supervise',
     'Upgrade',
     'load',
@@ -71,9 +74,17 @@ class Promote(Placement):
     memory_max: str = '1G'
 
 
-#: The ref every host installs and releases from (user ruling 2026-11-06: every repo tracks integrate/main; nothing
-#: waits for a promotion to ``main`` to take effect).
-INTEGRATION_REF: Final = 'integrate/main'
+@dataclass(frozen=True)
+class Relock(Placement):
+    """The rolling relock of each repo in ``repos`` -- the ones the family binds ``relock`` to this host (D139).
+
+    It runs as the promote user with the promote credential (the host's one forge identity), so ``[ops.relock]``
+    without ``[ops.promote]`` is refused at load. ``schedule`` is the timer's ``OnCalendar``.
+    """
+
+    repos: tuple[str, ...]
+    schedule: str = 'hourly'
+    memory_max: str = '2G'
 
 
 @dataclass(frozen=True)
@@ -124,7 +135,7 @@ class Upgrade:
     """
 
     source: str
-    ref: str = INTEGRATION_REF
+    ref: str = FAMILY_INTEGRATION
     extras: tuple[str, ...] = ()
     packages: tuple[str, ...] = ()
     uv: str = ''
@@ -142,14 +153,15 @@ WAVE_MERGES: Final = 1000
 
 @dataclass(frozen=True)
 class Breakglass(Placement, HttpsDoor):
-    """The emergency merge: the restricted account and its keys, the repos it serves, a token per forge, the waves.
+    """The emergency merge: the restricted account and its keys, a credential per forge, the waves.
 
-    ``repos`` are the clone URLs it may merge into -- ITS OWN set, never ``[ops] repos`` (what promote fetches): a
-    forge host may break glass on repos it does not promote, on any forge. Each URL names its forge (the host);
-    ``tokens`` maps each forge host to the ONE file holding that forge's break-glass token, so every repo on that
-    forge merges as that identity. A repo is named by its full identity ``<host>/<owner>/<repo>``
-    (:attr:`dev_lab.dev.forge.Forge.identity`), so one name on two forges or two owners is two repos. A repo whose
-    forge names no token, a token no repo uses, an empty set and one identity twice are refused at load.
+    The repos it serves are NOT declared here: they derive from the family layer's ``[family_repos]`` (user ruling
+    2026-12-06, :func:`dev_lab.ops.served.family_remotes`), never ``[ops] repos`` (what promote fetches); a host
+    file that still carries ``repos`` is refused (:mod:`dev_lab.ops.configretired`).
+    ``tokens`` maps each forge host to the ONE file holding that forge's break-glass token
+    (``apps`` an App instead), so every repo on that forge merges as that
+    identity. A forge named by both, or a malformed App, is refused at load; a served forge with no credential, a
+    credential no served repo uses and one identity twice are refused when the server derives its set.
 
     ``state`` is a directory (the waves and their reports). A wave's window and merge cap are the params of the
     ``breakglass.wave`` consent credential that opens it (:mod:`dev_lab.ops.consent`); the role declares only their
@@ -167,7 +179,6 @@ class Breakglass(Placement, HttpsDoor):
     account: str
     state: str
     log: str
-    repos: tuple[str, ...] = ()
     tokens: Mapping[str, str] = field(default_factory=dict)
     apps: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     keys: tuple[str, ...] = ()
@@ -180,7 +191,7 @@ class Breakglass(Placement, HttpsDoor):
     def __post_init__(self) -> None:
         """Refuse a declaration that lies (see the class docstring)."""
         HttpsDoor.__post_init__(self)
-        served_by(self.repos, self.tokens, self.apps, '[ops.breakglass]')
+        credentials_shaped(self.tokens, self.apps, '[ops.breakglass]')
         if self.family and not self.family.get('source'):
             msg = '[ops.breakglass.family] names no source (the family file on this host)'
             raise ValueError(msg)
@@ -190,10 +201,6 @@ class Breakglass(Placement, HttpsDoor):
         if self.max_merges_max < 0:
             msg = f'[ops.breakglass] max_merges_max ({self.max_merges_max}) must not be negative'
             raise ValueError(msg)
-
-    def repo(self, identity: str) -> str | None:
-        """The clone URL of the repository ``<host>/<owner>/<repo>`` *identity*, else ``None``."""
-        return next((url for url in self.repos if forge_of_url(url).identity == identity), None)
 
     def token_file(self, url: str) -> str:
         """The file holding the break-glass token of *url*'s forge (a forge with no App: Gitea)."""
@@ -239,6 +246,10 @@ class OpsConfig:
     postgres: Postgres | None = None
     runners: tuple[ForgeRunner, ...] = ()
     ssh_ca: SshCa | None = None
+    gitea: Gitea | None = None
+    relock: Relock | None = None
+    #: Units a live install disables and removes with their drop-ins (:mod:`dev_lab.ops.retireunits`).
+    retired_units: tuple[str, ...] = ()
 
     def checkout(self, url: str) -> Path:
         """Where the host keeps its clone of *url*."""
@@ -248,9 +259,9 @@ class OpsConfig:
 #: Every key ``[ops]`` declares: its scalars and its role tables (``config`` is :class:`ConfigSource`). A key
 #: outside it is refused at load, as each role refuses a key outside its own fields.
 OPS_KEYS: Final = frozenset({
-    'home', 'python', 'repos', 'environment_file',
+    'home', 'python', 'repos', 'environment_file', 'relock', 'retired_units',
     'promote', 'breakglass', 'consent', 'consent_client', 'backup', 'access', 'caddy', 'supervise', 'judge',
-    'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', clientkeys.TABLE,
+    'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', 'gitea', clientkeys.TABLE,
 })  # fmt: skip
 
 
@@ -262,6 +273,7 @@ def repo_name(url: str) -> str:
 def _role[
     T: (
         Promote,
+        Relock,
         Breakglass,
         Consent,
         ConsentClient,
@@ -275,6 +287,7 @@ def _role[
         Probe,
         ConfigSource,
         Forge,
+        Gitea,
         Caddy,
         Status,
         Postgres,
@@ -290,7 +303,7 @@ def _role[
     if unknown := sorted(set(declared) - known - {'enabled'}):
         msg = f'{where} has unknown keys {unknown}; known: {sorted(known)}'
         raise ValueError(msg)
-    values = {
+    values: dict[str, Any] = {
         key: tuple(value) if isinstance(value, list) else value for key, value in declared.items() if key != 'enabled'
     }
     try:
@@ -375,6 +388,10 @@ def load(
             )
             raise ValueError(msg)
     repos = tuple(ops.get('repos', ()))
+    retired = tuple(str(unit) for unit in ops.get('retired_units', ()))
+    if wrong := [unit for unit in retired if not UNIT_NAME.fullmatch(unit)]:
+        msg = f'[ops] retired_units must each be a unit file name (name.service, name.timer, ...): {wrong}'
+        raise ValueError(msg)
     if len(set(names := [repo_name(url) for url in repos])) != len(names):
         msg = f'[ops] repos name one repository twice: {names}'
         raise ValueError(msg)
@@ -405,18 +422,32 @@ def load(
         postgres=_role(Postgres, ops.get('postgres'), '[ops.postgres]'),
         runners=runners(ops.get('runner')),
         ssh_ca=_role(SshCa, ops.get('ssh_ca'), '[ops.ssh_ca]'),
+        gitea=_role(Gitea, ops.get('gitea'), '[ops.gitea]'),
+        relock=_role(Relock, ops.get('relock'), '[ops.relock]'),
+        retired_units=retired,
     )
     found = _with_clients(found, ops.get(clientkeys.TABLE))
     doors = {name: role for name, role in (('consent', found.consent), ('breakglass', found.breakglass))
              if role is not None and role.https_port}  # fmt: skip
     behind_allowlist(doors, None if found.caddy is None else found.caddy.sites)
+    _refuse_unbacked(found)
+    return found
+
+
+def _refuse_unbacked(found: OpsConfig) -> None:
+    """Refuse a role declared without the role it stands on."""
+    if found.relock is not None and found.promote is None:
+        msg = (
+            "[ops.relock] runs as the promote user with its credential (the host's forge identity): declare "
+            '[ops.promote] { user, schedule, credentials } on this host too'
+        )
+        raise ValueError(msg)
     if found.status is not None and (found.caddy is None or found.supervise is None):
         msg = (
             '[ops.status] needs [ops.caddy] (the allowlist the card is served behind) and [ops.supervise] '
             '(the supervisor that writes it)'
         )
         raise ValueError(msg)
-    return found
 
 
 def _with_clients(found: OpsConfig, table: object) -> OpsConfig:

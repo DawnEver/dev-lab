@@ -3,8 +3,9 @@
 A research account runs no cron. The session holding the allocation that assigns the account to its task starts ONE
 bounded pass for the request it just filed: through the account's own transport pinned to its declared login host
 (no raw ssh, as :mod:`dev_lab.dev.hpcaccount.prepretry` does), the ACCOUNT'S OWN kit runs
-``python -m dev_lab.dev.hpcaccount tick <repo> --request <n>`` -- the existing tick, refreshed, serving only that
-request (``forge serve --only-request``) -- and exits. No daemon is left behind.
+``python -m dev_lab.dev.hpcaccount tick <repo> --request <n>`` -- the existing tick, refreshed, serving
+only the requests on PR <n>'s head (a request is its head's status, D525; ``forge serve --only-request``) -- and
+exits. No daemon is left behind.
 
 The pass is refused before anything is filed unless the allocation record assigns the account to the requester's
 task (:func:`assigned_refusal`), naming the integrator's door.
@@ -30,7 +31,7 @@ __all__ = ['assigned_refusal', 'pass_command', 'run_pass']
 
 
 def pass_command(repo: str, number: int) -> list[str]:
-    """The on-account argv of the one pass: the existing tick, narrowed to request *number*."""
+    """The on-account argv of the one pass: the existing tick, narrowed to the requests on PR *number*'s head."""
     return ['-m', 'dev_lab.dev.hpcaccount', 'tick', repo, '--request', str(number)]
 
 
@@ -58,7 +59,7 @@ def run_pass(
     pin: Pin = on_host,
     say: Callable[[str], None] = emit,
 ) -> int:
-    """Run the one pass for request *number* of *repo* on *user*'s declared login host; 2 refused or unreachable."""
+    """Run the one pass for the requests on PR *number* of *repo* on *user*'s declared login host; 2 refused."""
     if not REPO_NAME.fullmatch(repo):
         say(f'--run: {repo!r} is not a repo name')
         return 2
@@ -76,3 +77,7 @@ def run_pass(
     for line in lines[:-1] if lines and lines[-1].startswith('rc=') else lines:
         say(line)
     return 0 if lines and lines[-1] == 'rc=0' else 2
+
+
+# ORIGINAL: 2026-12-04, one on-demand pass of a research seat (D124(1))
+__provenance__ = ('original',)

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import netverb, taskclaim, taskremind
+from dev_lab.dev import netverb, task, taskclaim, taskremind
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.hook_install import PROTECTED, hook_installation
 from dev_lab.dev.labsession import holder
@@ -249,10 +249,33 @@ def test_the_stop_row_says_the_reminder_as_a_system_message_never_a_block(
 ) -> None:
     one = _clone(forge, tmp_path / 'one')
     _git(one, 'switch', '-q', '-c', 'pr/demo/local')
+    assert taskremind.reminder(one) is None  # zero commits beyond integration: nothing to publish
+    (one / 'a.txt').write_text('local\n', encoding='utf-8')
+    _git(one, 'commit', '-q', '-am', 'local')
     assert taskremind.main(['stop'], stdin=io.StringIO(json.dumps({'cwd': str(one)}))) == 0
     said = json.loads(capsys.readouterr().out)
     assert 'decision' not in said
     assert 'never been pushed' in said['systemMessage']
+    assert 'netverb -- git push -u origin pr/demo/local' in said['systemMessage']
+
+
+def test_a_stalled_git_skips_the_reminder_with_one_line_never_stalling_the_stop_row(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A slow object store timed ``git`` out after 30 s in the Stop hook; the branch now comes from HEAD."""
+    one = _clone(forge, tmp_path / 'one')
+    _git(one, 'switch', '-q', '-c', 'pr/demo/local')
+    calls: list[list[str]] = []
+
+    def stalled(cmd: list[str], **kwargs: object) -> object:
+        calls.append(cmd)
+        raise subprocess.TimeoutExpired(cmd, float(kwargs['timeout']))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(taskremind._door, 'run', stalled)
+    assert taskremind.main(['stop'], stdin=io.StringIO(json.dumps({'cwd': str(one / 'sub')}))) == 0
+    said = json.loads(capsys.readouterr().out)['systemMessage']
+    assert said.startswith('[task] reminder skipped: `status --porcelain` took over')
+    assert 'symbolic-ref' not in ' '.join(calls[0])
 
 
 def test_a_claim_needs_an_open_task_and_a_slug_feature_target(
@@ -484,8 +507,6 @@ def test_a_dry_run_start_validates_and_makes_no_branch_worktree_ref_or_pr(
     forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """v1 #2387: `task start --dry-run` published a claim; PLANTED CONTROL: the same start without it does publish."""
-    from dev_lab.dev import task  # noqa: PLC0415
-
     _open_ledger(tmp_path, monkeypatch)
     monkeypatch.setattr(taskclaim, 'client_for', _no_forge)
     one = _clone(forge, tmp_path / 'one')

@@ -54,7 +54,7 @@ class FakeHost:
     def __init__(self) -> None:
         """The green host: every door, a ready verifier, the plan's subjects."""
         self.doors = {('config', 'apply'), ('secret', 'place')}
-        self.ready = (0, '[ops consent] ready: key abcdef, uses register at the local issuer')
+        self.ready: tuple[int, str] = (0, '[ops consent] ready: key abcdef, uses register at the local issuer')
         self.subjects = {'config': APPLY['subject'], 'secret': PLACE['subject']}
         self.refusals: dict[str, str] = {}  # verb -> what its ``--subject`` read refuses with (exit 2)
         self.commands: list[str] = []
@@ -484,7 +484,10 @@ def test_one_plan_runs_across_its_hosts_and_redeems_the_wave_here(tmp_path: Path
     assert [json.loads(text)['id'] for text in hosts[HOST].carried] == ['id-0', 'id-2']
     assert [json.loads(text)['id'] for text in hosts[JUDGE].carried] == ['id-1']
     assert opened == [['dev_lab.dev.forge', 'breakglass', 'open', '--credential', 'id-3']]
-    assert lines[3] == 'step 4 breakglass.wave here: ran ([breakglass] wave open); credential spent, deleted'
+    head, echoed = lines[3].splitlines()
+    assert head.startswith('step 4 breakglass.wave here: ran (1 line(s), whole output: ')
+    assert head.endswith('); credential spent, deleted')
+    assert echoed == '    [breakglass] wave open'
     assert not any(path.exists() for path in written)
 
 
@@ -666,6 +669,42 @@ def test_a_step_without_stdout_local_shows_its_last_line(tmp_path: Path) -> None
     finished, lines = _minting(host, tmp_path, None)
     assert finished, lines
     assert MINTED in lines[1]
+
+
+def test_a_multi_line_step_echoes_every_line_and_keeps_the_whole_output(tmp_path: Path) -> None:
+    """A consent step's evidence is visible: ``applied; changed`` and ``restarted`` never hide behind the last line."""
+    host, _ = FakeHost(), _granted(tmp_path)
+    said = (
+        "[ops config] applied; changed ['app.ini']\nrestarted gitea (app.ini changed)\n"
+        'install -d -m 0755 -o root /var/lib/dev-lab\n'
+    )
+    host.outcomes['secret'] = (said, 0, True)
+    finished, lines = _minting(host, tmp_path, None)
+    assert finished, lines
+    shown = lines[1].splitlines()
+    assert "    [ops config] applied; changed ['app.ini']" in shown
+    assert '    restarted gitea (app.ini changed)' in shown
+    assert '    install -d -m 0755 -o root /var/lib/dev-lab' in shown
+    records = (tmp_path / 'state' / 'consent' / 'outputs' / 'steps').iterdir()
+    kept = next(path for path in records if path.name.startswith('secret-'))  # step 1 keeps its own record
+    assert kept.read_text(encoding='utf-8') == said
+    assert f'whole output: {kept}' in shown[0]
+
+
+def test_a_long_step_output_is_bounded_and_names_its_whole_record(tmp_path: Path) -> None:
+    host, _ = FakeHost(), _granted(tmp_path)
+    said = ''.join(f'line {n}\n' for n in range(200))
+    host.outcomes['secret'] = (said, 0, True)
+    finished, lines = _minting(host, tmp_path, None)
+    assert finished, lines
+    shown = lines[1].splitlines()
+    assert len(shown) <= 62
+    assert '    line 0' in shown
+    assert '    line 199' in shown
+    records = (tmp_path / 'state' / 'consent' / 'outputs' / 'steps').iterdir()
+    kept = next(path for path in records if path.name.startswith('secret-'))
+    assert any(f'lines omitted -- whole output: {kept}' in line for line in shown)
+    assert kept.read_text(encoding='utf-8') == said
 
 
 def test_a_stdout_local_step_writes_its_output_privately_and_never_shows_it(tmp_path: Path) -> None:

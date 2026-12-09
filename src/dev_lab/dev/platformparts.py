@@ -108,7 +108,6 @@ from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev.datedlog import dated_log
 from dev_lab.dev.family import declared_in
-from dev_lab.dev.famtests.alwayson import resource_nodes
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, HOLD_CONTEXT, NOT_PARTS, REVIEW_CONTEXT
 from dev_lab.dev.forgeoutbox import Post, PostFailed, enqueue, flush, run_attempt
@@ -340,6 +339,7 @@ def part_of(record: Mapping[str, Any]) -> Part:
         kept=kept,
         env=str(record.get('env', ''))[:POLICY_CHARS],
         policy=str(record.get('policy', ''))[:POLICY_CHARS],
+        base=str(record.get('base', ''))[:12],
     )
 
 
@@ -388,6 +388,8 @@ def select(
     *collect* takes a pytest marker expression (``''`` for none) and returns the node ids it collects
     in the consumer's checkout: once for everything, once per declared resource.
     """
+    from dev_lab.dev.famtests.alwayson import resource_nodes  # noqa: PLC0415 -- pulls pytest; only a split collects
+
     vocabulary = vocabulary_at(root, sha)
     selecting(vocabulary, part)  # a part that is no need-set over the vocabulary is refused by name
     ids = list(collect(''))
@@ -511,14 +513,16 @@ def _settled(*, failed: bool, problems: Sequence[str]) -> Conclusion:
     return Conclusion.INCONCLUSIVE if problems else Conclusion.PASS
 
 
-def post(root: Path, path: Path, onto: str = '') -> str:
+def post(root: Path, path: Path, onto: str = '', *, base: str = '') -> str:
     """Queue the part *path*'s record proves, with the record attached, and flush; returns the lines.
 
     *onto* names a reach-equivalent descendant (:mod:`dev_lab.dev.forgecarry`): the same part is
-    posted THERE instead, naming the record's sha it was judged at.
+    posted THERE instead, naming the record's sha it was judged at. *base* names the PASS an INCREMENTAL
+    integration run extends (:mod:`dev_lab.dev.increment`) when its record does not say it.
     """
     record = read_record(path)
     part = part_of(record)
+    part = dataclasses.replace(part, base=base[:12]) if base else part
     if not part.policy:  # a record its producer did not stamp: the policy the judged commit declares
         part = dataclasses.replace(part, policy=verdict_policy_at(root, str(record['sha'])))
     part = dataclasses.replace(part, carried=str(record['sha'])[:12]) if onto else part

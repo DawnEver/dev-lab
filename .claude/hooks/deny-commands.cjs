@@ -65,11 +65,30 @@
  * (anthropics/claude-code#79321) where the rewrite is silently dropped; a denied call with an
  * exact rewrite hint in the reason is the reliable shape.
  *
- * Fail-open by construction: unparsable stdin, a missing/invalid rules file, or a bad regex in
- * one rule never blocks a tool call -- an engine that can error closed would turn a typo in the
- * data file into a locked session.
+ * FAILS CLOSED (dev-lab #1778 and its follow-up): unparsable stdin, a missing/invalid rules file, a malformed rule
+ * or a crash while judging blocks the call (exit 2) naming the cause and the re-render door -- a non-2 exit is a
+ * NON-BLOCKING hook error, so an engine that dies any other way lets the call run unjudged. The handlers below come
+ * first and stand alone, so they hold however early the crash. A syntax error in this file never reaches them: the
+ * wired PreToolUse line (agent_wiring.HOOK_COMMAND) turns that exit 1 into a blocking exit 2.
  */
 'use strict';
+
+function crashed(error) {
+  const root = process.argv[2] ? require('path').resolve(process.argv[2], '..', '..', '..') : '<repo>';
+  const reason =
+    `DENY-ENGINE-FAILS-CLOSED: the deny engine crashed: ${error && error.stack ? error.stack : error}, so this call ` +
+    `cannot be judged and is refused -- door: <venv python> -m dev_lab.dev.hook_adoption --repo ${root.replace(/\\/g, '/')} ` +
+    '(re-renders .claude/hooks/)';
+  process.stderr.write(`${reason}\n`);
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+    })
+  );
+  process.exit(2);
+}
+process.on('uncaughtException', crashed);
+process.on('unhandledRejection', crashed);
 
 const fs = require('fs');
 const path = require('path');
@@ -347,7 +366,7 @@ function hostPath(word) {
 
 /** The directory one `git ...` / `uv ...` / dependency-door segment names for itself, or `null`: git's `-C X`
  * among its global options (`-c k=v` and the rest are skipped), uv's `--directory X` / `--project X` (or `=X`)
- * anywhere, the dependency door's `--bootstrap X` / `--lock-upgrade X`, the network door's `--cwd X` joined with
+ * anywhere, the dependency door's `--bootstrap X` / `--lock-upgrade X` / `--root X`, the network door's `--cwd X` joined with
  * whatever the command after its `--` names (`netverb --cwd A -- git -C b pull` acts in `A/b`). */
 function namedDir(words) {
   const program = (words[0] || '').replace(/\.exe$/i, '');
@@ -364,10 +383,10 @@ function namedDir(words) {
   }
   if (/python[\w.]*$/i.test(program) && m > 0 && /^(?:dev_lab|lab_commons)\.dev\.dep$/.test(words[m + 1] || '')) {
     for (let i = m + 2; i < words.length; i += 1) {
-      const eq = /^--(?:bootstrap|lock-upgrade)=(.+)$/.exec(words[i]);
+      const eq = /^--(?:bootstrap|lock-upgrade|root)=(.+)$/.exec(words[i]);
       if (eq) return eq[1];
       const next = words[i + 1];
-      if ((words[i] === '--bootstrap' || words[i] === '--lock-upgrade') && next && !next.startsWith('-')) return next;
+      if (['--bootstrap', '--lock-upgrade', '--root'].includes(words[i]) && next && !next.startsWith('-')) return next;
     }
   } else if (program === 'git') {
     for (let i = 1; i < words.length; i += 1) {
@@ -1046,7 +1065,7 @@ function fileOperands(rule, cmd, cwd) {
  * ONE writer in a DETACHED interpreter, so the refusal the agent sees waits for nothing. No interpreter, no line. The
  * command never leaves this process: only a sha256 prefix of it does, beside the reason's cause line (#825). A
  * reason names a door when a line beyond its cause is not only the `details:` pointer or the cross-repo header --
- * dev_lab.dev.walls.has_remedy, the same test. */
+ * dev_lab.dev.walls.names_its_door, the same test. */
 function hasRemedy(reason) {
   const lines = String(reason).split('\n').map((line) => line.trim()).filter(Boolean);
   return lines.filter((line) => !line.startsWith('details: ') && !/^\[targets .*\]$/.test(line)).length >= 2;
@@ -1135,17 +1154,66 @@ function hooksLiveSaid(session, root) {
   } catch {}
 }
 
+// FAIL CLOSED (2026-12-08, forum c164115/c164122): until then an unreadable stdin or rules file exited 0 and a rule
+// that did not compile was skipped, so the call ran UNJUDGED. Now each blocks (exit 2: the harness refuses the call
+// and hands the agent stderr) naming its cause and the re-render door, and prints the same deny on stdout for a probe.
+const rulesPath = process.argv[2] || '';
+function renderDoor() {
+  const root = rulesPath ? path.resolve(path.dirname(rulesPath), '..', '..') : '<repo>';
+  let python = '<python carrying dev_lab>';
+  try {
+    python = posix(theResolver().interpreter(root)) || python;
+  } catch {}
+  return `door: ${python} -m dev_lab.dev.hook_adoption --repo ${posix(root)} (re-renders .claude/hooks/deny-rules.json)`;
+}
+function failClosed(cause) {
+  const reason = `DENY-ENGINE-FAILS-CLOSED: ${cause}, so this call cannot be judged and is refused -- ${renderDoor()}`;
+  process.stderr.write(`${reason}\n`);
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+    })
+  );
+  process.exit(2);
+}
+function ruleLabel(rule, index) {
+  return rule && typeof rule === 'object' && typeof rule.name === 'string' && rule.name ? `${rule.name} (#${index})` : `#${index}`;
+}
+function malformed(rule) {
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return 'is not an object';
+  if (typeof rule.name !== 'string' || !rule.name) return 'has no name';
+  if (typeof rule.pattern !== 'string') return 'has no pattern';
+  for (const key of ['pattern', 'allow']) {
+    if (rule[key] === undefined) continue;
+    try {
+      new RegExp(rule[key]);
+    } catch (error) {
+      return `has an invalid ${key} (${error.message})`;
+    }
+  }
+  return '';
+}
+
 let input;
 let rules;
 try {
   input = JSON.parse(fs.readFileSync(0, 'utf8'));
-  rules = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-} catch {
-  process.exit(0);
+} catch (error) {
+  failClosed(`the hook payload on stdin is not readable JSON (${error.message})`);
 }
+try {
+  rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
+} catch (error) {
+  failClosed(`the rules file ${posix(rulesPath)} is not readable JSON (${error.message})`);
+}
+if (!Array.isArray(rules)) failClosed(`the rules file ${posix(rulesPath)} is not a JSON array of rules`);
+rules.forEach((rule, index) => {
+  const why = malformed(rule);
+  if (why) failClosed(`rule ${ruleLabel(rule, index)} in ${posix(rulesPath)} ${why}`);
+});
 // EVERY TOOL THAT RUNS A COMMAND LINE. Until 2026-10-08 this read `!== 'Bash'`, and the PowerShell
 // tool -- the same `tool_input.command`, the same shell verbs -- ran every denied shape unjudged.
-if (!SHELL_TOOLS.has(input.tool_name) || !Array.isArray(rules)) process.exit(0);
+if (!input || typeof input !== 'object' || !SHELL_TOOLS.has(input.tool_name)) process.exit(0);
 // `agent_id` is present only when the hook fires inside a subagent (fork included); a row scoped
 // 'subagent' is judged only there. Keyed on agent_id, never agent_type: a main session launched
 // with --agent carries agent_type too.
@@ -1158,13 +1226,13 @@ const hints = [];
 const notLive = hooksLiveNotice(input.session_id, sessionRoot);
 let admitted = null;
 
-for (const rule of rules) {
+for (const [index, rule] of rules.entries()) {
   if (rule.scope === 'subagent' && !subagent) continue;
   let hit;
   try {
     hit = fires(rule, texts, cmd) && !(rule.allow && new RegExp(rule.allow).test(cmd));
-  } catch {
-    continue; // one malformed rule never blocks the session
+  } catch (error) {
+    failClosed(`rule ${ruleLabel(rule, index)} in ${posix(rulesPath)} cannot be judged (${error.message})`);
   }
   if (hit && admitsBy(rule, 'family-sibling-clone') && familySiblingClone(cmd, input.cwd)) continue;
   if (hit && admitsBy(rule, 'bound-worktree-home') && boundWorktreeHome(cmd, input.cwd)) continue;

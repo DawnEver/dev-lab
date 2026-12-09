@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -58,9 +59,10 @@ def test_a_grant_is_spent_only_when_its_transcript_shows_the_user_typed_it(ledge
     with pytest.raises(taskauthority.AuthorityRefused, match='holds no message the user typed'):
         taskauthority.consume(ledger, 'open', 'z', session='sess-3')
     proof = typed('/task open w', 'sess-4')
-    proof['session'] = 'sess-5'  # another session's transcript
-    with pytest.raises(taskauthority.AuthorityRefused, match='no grant recorded'):
-        taskauthority.grant_from_prompt(ledger, '/task open w', **proof)
+    proof['session'] = 'sess-5'  # another session's transcript: recordable at the prompt (a resume), never spent
+    taskauthority.grant_from_prompt(ledger, '/task open w', **proof)
+    with pytest.raises(taskauthority.AuthorityRefused, match='cannot be spent here'):
+        taskauthority.consume(ledger, 'open', 'w', session='sess-5')
     grant = taskauthority.grant_from_prompt(ledger, '/task open v', **typed('/task open v', 'sess-6'))
     assert grant is not None
     assert taskauthority.consume(ledger, 'open', 'v', session='sess-6') == grant[0]['id'], 'planted control'
@@ -107,7 +109,8 @@ def test_a_grant_is_spent_only_by_the_session_it_was_granted_to(ledger: Path) ->
     taskauthority.grant_from_prompt(ledger, f'approve {code}', **typed(f'approve {code}', 'probe-dryrun'))
     with pytest.raises(taskauthority.AuthorityRefused) as other:
         taskauthority.consume(ledger, 'seat', 'gaps', session='real-session')
-    assert "granted to session 'probe-dryrun', and session 'real-session' spends it" in str(other.value)
+    assert "granted to session 'probe-dryrun' (transcript " in str(other.value)
+    assert "and session 'real-session' spends it" in str(other.value)
     with pytest.raises(taskauthority.AuthorityRefused, match='runs in no harness session'):
         taskauthority.consume(ledger, 'seat', 'gaps', session='')
     assert taskauthority.consume(ledger, 'seat', 'gaps', session='probe-dryrun'), 'planted control: its own session'
@@ -218,3 +221,85 @@ def test_the_approve_door_refuses_a_session_with_no_transcript(
     assert taskauthority.main(['approve', code]) == 1
     assert 'approve refused' in capsys.readouterr().out
     assert _granted(ledger) == []
+
+
+def _resumed(prompt: str, old: str, new: str) -> str:
+    """*prompt* typed MID-TURN in session *new*, resumed from *old*: the harness writes on ``<old>.jsonl``.
+
+    The shape is read off a real transcript (2026-12-05): ``sessionId`` stays the old id, ``session_id`` is the new.
+    """
+    transcript = taskproof.harness_projects() / 'C--repo' / f'{old}.jsonl'
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.fromtimestamp(time.time(), UTC).isoformat().replace('+00:00', 'Z')
+    line = {'type': 'attachment', 'isSidechain': False, 'sessionId': old, 'session_id': new, 'timestamp': stamp,
+            'attachment': {'type': 'queued_command', 'prompt': prompt, 'commandMode': 'prompt',
+                           'origin': {'kind': 'human'}, 'humanTurn': True}}  # fmt: skip
+    with transcript.open('a', encoding='utf-8') as out:
+        out.write(json.dumps(line, separators=(',', ':')) + '\n')
+    return str(transcript)
+
+
+def test_a_session_resumed_under_a_new_id_grants_and_spends_from_its_first_transcript(ledger: Path) -> None:
+    """Measured 2026-12-05: `approve` typed in session 1cbf808f, resumed from 141a77d8, was refused at apply."""
+    code = taskauthority.request(ledger, [{'verb': 'seat', 'slug': 'gaps', 'seat': 'WS5-2'}])
+    transcript = _resumed(f'approve {code}', 'old-141a', 'new-1cbf')
+    assert taskproof.transcript_of('new-1cbf') == Path(transcript)
+    assert taskproof.off_harness(transcript, 'new-1cbf') is None
+    assert taskproof.off_harness(transcript, 'stranger') is not None, 'PLANTED CONTROL: another session'
+    taskauthority.grant_from_prompt(ledger, f'approve {code}', 'new-1cbf', transcript=transcript)
+    assert taskauthority.consume(ledger, 'seat', 'gaps', session='new-1cbf')
+
+
+def test_the_first_prompt_after_a_resume_records_its_grant_before_its_line_lands(ledger: Path) -> None:
+    """Seen 2026-12-05: `approve <code>` typed as the first prompt of a resumed session recorded no grant.
+
+    At the UserPromptSubmit hook the old transcript holds no line of the new id yet (the harness writes the prompt
+    around the hook); the recorder took that for a foreign transcript. The spend still proves the line.
+    """
+    code = taskauthority.request(ledger, [{'verb': 'seat', 'slug': 'gaps', 'seat': 'WS5-2'}])
+    transcript = taskproof.harness_projects() / 'C--repo' / 'old-77aa.jsonl'
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text(json.dumps({'type': 'user', 'sessionId': 'old-77aa'}) + '\n', encoding='utf-8')
+    payload = {'prompt': f'approve {code}', 'session_id': 'new-88bb', 'transcript_path': str(transcript)}
+    assert _hook(json.dumps(payload)) == 0
+    assert len(_granted(ledger)) == 1, 'the grant is recorded although no new-id line has landed yet'
+    with pytest.raises(taskauthority.AuthorityRefused):
+        taskauthority.consume(ledger, 'seat', 'gaps', session='new-88bb', dry_run=True)
+    _resumed(f'approve {code}', 'old-77aa', 'new-88bb')  # the line carrying both ids lands after the hook
+    assert taskauthority.consume(ledger, 'seat', 'gaps', session='new-88bb')
+
+
+def test_a_refusal_names_the_transcript_the_live_session_reads(ledger: Path) -> None:
+    typed('hello', 'live-s')
+    with pytest.raises(taskauthority.AuthorityRefused) as refused:
+        taskauthority.consume(ledger, 'open', 'nothing', session='live-s')
+    assert "the live session 'live-s' reads the transcript" in str(refused.value)
+    assert 'live-s.jsonl' in str(refused.value)
+    with pytest.raises(taskauthority.AuthorityRefused, match=r'reads the transcript none \(no .*ghost\.jsonl'):
+        taskauthority.consume(ledger, 'open', 'nothing', session='ghost')
+
+
+def test_a_lock_timeout_at_the_prompt_says_the_request_is_kept(
+    ledger: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'g'}])
+
+    def _stuck(*_: object, **__: object) -> None:
+        msg = 'the authority store stayed locked 30 s; retry'
+        raise TimeoutError(msg)
+
+    monkeypatch.setattr(taskauthority, '_record', _stuck)
+    assert _hook(typed_payload(f'approve {code}')) == 0
+    said = capsys.readouterr().out
+    assert 'still pending' in said
+    assert 'types the same prompt again' in said
+    assert taskauthority.requested(ledger, code), 'the request is kept'
+
+
+def test_an_unanswered_request_says_a_mid_turn_approve_is_not_seen(ledger: Path) -> None:
+    """A message typed while a turn runs reaches no UserPromptSubmit hook, so its `approve` never recorded a grant."""
+    taskauthority.request(ledger, [{'verb': 'open', 'slug': 'midturn', 'goal': 'g'}])
+    with pytest.raises(taskauthority.AuthorityRefused) as refused:
+        taskauthority.consume(ledger, 'open', 'midturn', session='sess-mid')
+    assert 'an approve sent while a turn runs is not seen' in str(refused.value)
+    assert 'send it as a fresh prompt after the turn ends' in str(refused.value)

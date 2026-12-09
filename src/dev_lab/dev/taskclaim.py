@@ -47,14 +47,14 @@ from lab_commons import config as machineconfig
 from lab_commons.quantity import parse
 
 from dev_lab.dev import nativelane
-from dev_lab.dev._task_io import TaskRefused
+from dev_lab.dev._task_io import TaskRefused, refuse_if_dry
 from dev_lab.dev._task_record import slug_of
 from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.harness import PYTHON_ENV, child_env
 from dev_lab.dev.hook_install import HookInstallError, declared_stages, install
 from dev_lab.dev.labsession import current, holder, trailers
-from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.netverb import Diagnosis, run_network_verb
 from dev_lab.dev.taskledger import LEDGER_TABLE, PREFIX, ledger, task_in
 from dev_lab.dev.taskmodules import umbrella_refusal
 from dev_lab.dev.worktreeplace import home
@@ -416,22 +416,22 @@ def _local_claim(root: Path, branch: str, me: str) -> tuple[str, Path]:
 
 
 def _push(root: Path, branch: str) -> tuple[int, str]:
-    """The claim push from *root*, as itself; a timeout is an exit like any other (124), never a raise.
+    """The claim push from *root*, as itself, through the retry door; a timeout is exit 124, never a raise.
 
     From the checkout running the command, never the task's worktree: that is made only once the claim landed, since
     a fresh worktree of a native repo has no venv for the push gates (dev-lab #1472). The push hands this
     interpreter to the hooks as ``LAB_PYTHON``: the one that runs this command imports dev_lab, so a checkout with
     no venv of its own borrows it rather than an older recorded one (v1 #2376).
     """
-    try:
-        done = _door.run(
-            [_GIT, '-C', str(root), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],
-            capture_output=True, text=True, encoding='utf-8', check=False, timeout=_PUSH_TIMEOUT_S,
-            env=child_env({PYTHON_ENV: sys.executable}),
-        )  # fmt: skip
-    except subprocess.TimeoutExpired:
-        return 124, f'git push timed out after {_PUSH_TIMEOUT_S} s'
-    return done.returncode, (done.stdout.strip() or done.stderr.strip())
+    refuse_if_dry(f'the claim push of {branch}')
+    report = run_network_verb(
+        [_GIT, '-C', str(root), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],
+        timeout=_PUSH_TIMEOUT_S, env=child_env({PYTHON_ENV: sys.executable}),
+    )  # fmt: skip
+    output = report.attempts[-1].output.strip() if report.attempts else ''
+    if report.ok:
+        return 0, output
+    return (124 if report.diagnosis is Diagnosis.TIMED_OUT else report.returncode or 1), output or report.remedy
 
 
 def _last(said: str) -> str:

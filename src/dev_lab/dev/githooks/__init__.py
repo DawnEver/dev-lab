@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -63,6 +64,7 @@ __all__ = [
     'HOOK_SUFFIX',
     'KINDS',
     'SCRIPTS',
+    'SCRIPT_TIMEOUT_S',
     'WRAPPER',
     'HookNotShipped',
     'NoBash',
@@ -226,6 +228,10 @@ def bash_executable() -> str:
     raise NoBash(msg)
 
 
+#: The wall on one shipped hook script under bash: a script is a check, never a build.
+SCRIPT_TIMEOUT_S: Final = 900
+
+
 def run_hook(name: str, args: Sequence[str] = (), *, cwd: Path | None = None) -> int:
     """Run a shipped hook and return ITS exit code, unaltered.
 
@@ -251,12 +257,22 @@ def run_hook(name: str, args: Sequence[str] = (), *, cwd: Path | None = None) ->
             f'done nothing, which reads exactly like a hook that passed.'
         )
         raise NotRunnable(msg)
-    done = _door.run(
-        [bash_executable(), str(hook_path(name)), *args],
-        cwd=None if cwd is None else str(cwd),
-        check=False,
-        env=child_env({PYTHON_ENV: sys.executable}),
-    )
+    try:
+        done = _door.run(
+            [bash_executable(), str(hook_path(name)), *args],
+            cwd=None if cwd is None else str(cwd),
+            check=False,
+            env=child_env({PYTHON_ENV: sys.executable}),
+            timeout=SCRIPT_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        emit(
+            f'[githooks] GITHOOKS-SCRIPT-TIMEOUT -- hook script {name} outran its {SCRIPT_TIMEOUT_S}s wall and was '
+            f'stopped. Door: run `python -m dev_lab.dev.githooks script {name}` alone to see where it stalls, fix '
+            f'that, and retry the git command.',
+            err=True,
+        )
+        return 1
     return done.returncode
 
 
@@ -272,7 +288,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     verbs = parser.add_subparsers(dest='verb', required=True)
     run = verbs.add_parser('run', help='run every hook declared for a stage')
-    run.add_argument('stage', choices=STAGES)
+    run.add_argument('stage', help=f'one of {", ".join(STAGES)}; another is skipped with its cause')
     run.add_argument('args', nargs=argparse.REMAINDER, help="git's own hook arguments")
     script = verbs.add_parser('script', help='run, locate or list a shipped script')
     script.add_argument('hook', nargs='?', help=f'which script ({", ".join(SCRIPTS) or "none shipped"})')
