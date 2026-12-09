@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from lab_commons.box import Refused
+from lab_commons.hpc.builds import INCREMENTAL
 
-from dev_lab.dev import cargostep, localpart
+from dev_lab.dev import cargostep, localpart, verify
 from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
-from dev_lab.dev.producer import PRODUCING_VAR, ProducerExit, producing
+from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, ProducerExit, producing
 from tests._box_fake import ended, record
 
 
@@ -42,6 +44,25 @@ def test_the_workspaces_are_the_manifests_declaring_one_and_a_root_package(tmp_p
 
 def test_a_repo_without_rust_has_no_cargo_step(tmp_path: Path) -> None:
     assert cargostep.workspaces(tmp_path, _plant(tmp_path, {'pyproject.toml': ''})) == ()
+
+
+@pytest.mark.parametrize(
+    ('part', 'paths', 'admitted'),
+    [
+        ('', ('src/lib.rs',), True),
+        ('', ('src/lib.rs', 'tests/test_native.py'), False),
+        ('', ('src/lib.rs', '--unknown-option'), False),
+        ('', (), False),
+        ('base', ('src/lib.rs',), False),
+    ],
+)
+def test_only_a_crate_only_measure_needs_no_python_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str, paths: tuple[str, ...], *, admitted: bool
+) -> None:
+    _plant(tmp_path, {'Cargo.toml': '[package]\nname = "demo"\n', 'src/lib.rs': '', 'tests/test_native.py': ''})
+    pending = 'Python native build is pending'
+    monkeypatch.setattr(verify.nativescope, 'gate', lambda *_args, **_kwargs: pending)
+    assert verify._env_refusal(tmp_path, part, paths, targeted=bool(paths)) == (None if admitted else pending)
 
 
 def _boxed(code_of: Callable[[list[str]], int]) -> Callable[[list[str]], int]:
@@ -144,6 +165,39 @@ def test_the_cargo_part_posts_one_cell_per_workspace_as_tests_cargo(
     assert record['cells']['cargo test rust/Cargo.toml']['status'] == 'ok'
 
 
+@pytest.mark.parametrize('fmt_code', [0, 101])
+def test_box_refusals_leave_a_diagnostic_record_but_no_full_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fmt_code: int
+) -> None:
+    posted: list[dict[str, Any]] = []
+    captured: list[dict[str, Any]] = []
+    _producing(monkeypatch, posted)
+    outcome = tmp_path / 'producer.outcome'
+    monkeypatch.setenv(OUTCOME_VAR, str(outcome))
+    monkeypatch.setattr(cargostep, 'write_record', lambda record, path: captured.append(record) or path, raising=False)
+    reason = 'cargo: not admitted -- lacking cpu (4 asked, 3 free)'
+
+    def run(argv: list[str]) -> int:
+        child = argv[argv.index('--') + 1 :] if '--outcome' in argv else argv
+        if child[1] == 'fmt':
+            return _boxed(lambda _child: fmt_code)(argv)
+        record(argv, Refused(reason))
+        return 1
+
+    assert cargostep.produce(_repo(tmp_path / 'repo'), run=run, cargo='cargo') == ProducerExit.UNREACHABLE
+    assert not posted
+    (diagnostic,) = captured
+    assert diagnostic['scope'] == INCREMENTAL
+    cells = diagnostic['cells']
+    assert cells['cargo fmt rust/Cargo.toml']['status'] == ('ok' if fmt_code == 0 else 'rejected')
+    for command in ('clippy', 'doc', 'test'):
+        cell = cells[f'cargo {command} rust/Cargo.toml']
+        assert cell['status'] == 'infra'
+        assert reason in cell['reason']['text']
+    assert 'class=scheduling' in outcome.read_text(encoding='utf-8')
+    assert 'lacking cpu' in outcome.read_text(encoding='utf-8')
+
+
 def test_the_cargo_part_is_refused_outside_its_producer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(PRODUCING_VAR, raising=False)
     assert cargostep.produce(_repo(tmp_path), run=lambda _argv: 0, cargo='cargo') == ProducerExit.USAGE
@@ -203,3 +257,25 @@ def test_a_selected_crate_runs_cargo_test_through_the_verify_native_steps(tmp_pa
     stepped = native_steps(tmp_path, (), (), (crate,), handle=io.StringIO(), cargo=False, tee=tee)
     assert [one.name for one in stepped] == [f'cargo test {crate}']
     assert [argv[-3:] for argv in seen] == [['--manifest-path', crate, '--locked']]
+
+
+def test_a_claim_larger_than_the_box_is_an_environment_outage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """dev-lab #1468: waiting never admits an oversized claim, so it is the producer's environment, not scheduling."""
+    posted: list[dict[str, Any]] = []
+    _producing(monkeypatch, posted)
+    outcome = tmp_path / 'producer.outcome'
+    monkeypatch.setenv(OUTCOME_VAR, str(outcome))
+    monkeypatch.setattr(cargostep, 'write_record', lambda _record, path: path, raising=False)
+    reason = 'cargo: larger than this box, refused at once -- cpu: 4 asked, 3 is all this box has'
+
+    def run(argv: list[str]) -> int:
+        child = argv[argv.index('--') + 1 :] if '--outcome' in argv else argv
+        if child[1] == 'fmt':
+            return _boxed(lambda _child: 0)(argv)
+        record(argv, Refused(reason))
+        return 1
+
+    assert cargostep.produce(_repo(tmp_path / 'repo'), run=run, cargo='cargo') == ProducerExit.UNREACHABLE
+    said = outcome.read_text(encoding='utf-8')
+    assert 'class=environment' in said
+    assert '4 asked, 3 is all this box has' in said

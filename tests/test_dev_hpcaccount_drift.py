@@ -8,6 +8,7 @@ from typing import IO, Final
 
 import pytest
 from _hpcaccount_fakes import FAMILY, FLEET, HOST, fleet_source, home_of, tools_of
+from lab_commons.hpc.cluster import Unreachable
 
 from dev_lab.dev import devhost, hpcaccount
 from dev_lab.dev.hpcaccount import accountset, deploy, drift
@@ -303,3 +304,29 @@ def test_drift_fleet_reports_each_outcome_and_a_failed_remote_fails_the_run(tmp_
         assert code == expected, said
         assert f'alice: exit {status}' in said
         assert any('SyntaxError' in line for line in said) == bool(status)
+
+
+def test_a_silent_login_host_is_refused_per_account_and_the_rest_still_start(tmp_path: Path) -> None:
+    """Measured 2026-12-08: ``drift-fleet --cluster ada`` died with a raw ``Unreachable`` traceback from ``start``.
+
+    PLANTED CONTROL: rita's launch succeeds, so the run went on past alice's refusal.
+    """
+    started: list[str] = []
+    said: list[str] = []
+
+    def launch(dest: str, _command: str, _log: object) -> int:
+        if dest.startswith('alice@'):
+            msg = f'{dest} did not answer true within 25 s; a login-host outage: retry later'
+            raise Unreachable(msg)
+        started.append(dest)
+        return 0
+
+    code = accountset.start_on_selected(
+        FLEET, (), ('c1',), home=tmp_path, source=fleet_source(tmp_path), say=said.append, verb='drift', launch=launch
+    )
+    assert code == 2
+    assert started == ['rita@login01.example']
+    refusal = [line for line in said if line.startswith('alice: refused')]
+    assert len(refusal) == 1, said
+    assert 'retry later' in refusal[0]
+    assert '--at <user@host>' in refusal[0]

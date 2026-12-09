@@ -124,9 +124,33 @@ WRITE_TOOLS: Final = ('Write', 'Edit', 'MultiEdit', 'NotebookEdit')
 DISPATCH_MODULE: Final = 'dev_lab.dev.hookdispatch'
 
 
+#: The event whose row restores a quarantined launcher from the git index before it runs.
+SELF_HEAL_EVENT: Final = 'SessionStart'
+
+
 def dispatch_command(event: str) -> str:
-    """The settings command for *event*: the launcher, the dispatcher, the event -- nothing a release can move."""
-    return f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m {DISPATCH_MODULE} {event}'
+    """The settings command for *event*: the launcher, the dispatcher, the event -- nothing a release can move.
+
+    LAUNCHER-QUARANTINED (2026-12-03): on-access antivirus deletes the tracked launcher, and node's bare
+    ``Cannot find module`` named neither cause nor door. The row checks the launcher in the shell first: absent, it
+    names the cause and the door and passes (exit 0); at :data:`SELF_HEAL_EVENT` it first restores the launcher
+    from the git index and says so.
+    """
+    name = Path(LAUNCHER_REL).name
+    heal = (
+        f'git -C "$CLAUDE_PROJECT_DIR" restore -- {LAUNCHER_REL} 2>/dev/null && [ -f "$l" ] && '
+        f'echo "[hook] restored {name} (likely antivirus quarantine)" >&2; '
+        if event == SELF_HEAL_EVENT
+        else ''
+    )
+    absent = (
+        f'echo "[hook] LAUNCHER-QUARANTINED: {name} absent (likely antivirus quarantine), so {event} hooks did not '
+        f'run -- door: git restore {LAUNCHER_REL}; ask IT for a Sophos exclusion" >&2; exit 0'
+    )
+    return (
+        f'l="$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}"; [ -f "$l" ] || {{ {heal}[ -f "$l" ] || {{ {absent}; }}; }}; '
+        f'node "$l" -m {DISPATCH_MODULE} {event}'
+    )
 
 
 class WireRefused(ValueError):
@@ -235,6 +259,9 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 #: that does not load them itself (inline: they must be in the first context) and the retired-rem notice
 #: (REM-RETIRED: a repo's leftovers, a machine's install). One row per event is the machine's own
 #: (:mod:`dev_lab.dev.machinehooks`): its checks run from the machine's dev-lab environment, not this checkout's kit.
+#: HOOKS-LIVE-OR-LOUD (:mod:`dev_lab.dev.hookslive`): the session start writes its heartbeat and its banner, and the
+#: prompt guard blocks once the first prompt of a session whose start never ran -- both inline guards: the banner must
+#: be in the first context, and a heartbeat written later would race the prompt that reads it.
 #: INLINE ONLY A GUARD OR A CHEAP READ (HOOK-UNDER-FIVE-SECONDS, D24; measured 2026-11-17: the prompt's two readers
 #: imported 0.5-0.8 s, the session start's rows took 10-20 s, the shell reaper 1-3 s). Every row reaching the
 #: network, git beyond one listing, a bootstrap, a process census, a render or a heavy import chain is ``detached``:
@@ -243,9 +270,11 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 WIRING: Final = (
     Wire(('PreToolUse',), 'dev_lab.dev.codeplace', tools=WRITE_TOOLS, may_block=True),
     Wire(('PreToolUse',), 'dev_lab.dev.docrules', tools=WRITE_TOOLS),
+    Wire(('PreToolUse',), 'dev_lab.dev.allocation', tools=WRITE_TOOLS),  # CONFIG-IS-ACCESS-TASK-IS-ALLOCATION
     Wire(('PreToolUse',), 'dev_lab.dev.scratch', ('claim', 'write'), tools=WRITE_TOOLS),
     Wire(('PostToolUse', 'PostToolUseFailure'), 'dev_lab.dev.walls', ('post-tool',), tools=SHELL_TOOLS),
     Wire(('PostToolUse', 'PostToolUseFailure'), 'dev_lab.dev.scratch', ('claim', 'shell'), tools=SHELL_TOOLS),
+    Wire(('UserPromptSubmit',), 'dev_lab.dev.hookslive', ('prompt',), may_block=True),
     Wire(('UserPromptSubmit',), 'dev_lab.dev.taskauthority', ('hook',)),
     Wire(('UserPromptSubmit',), 'dev_lab.dev.hostalarm', ('hook',), detached=True),
     Wire(('UserPromptSubmit',), 'dev_lab.dev.forgefeed', ('inbox',), detached=True),
@@ -254,10 +283,14 @@ WIRING: Final = (
     Wire(('Stop',), 'dev_lab.dev.scratch', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.scratchorphans', detached=True),
     Wire(('Stop',), 'dev_lab.dev.sessionwake', ('stop',), may_block=True),
+    Wire(('Stop',), 'dev_lab.dev.taskbacklog', ('stop',), may_block=True),
     Wire(_STOPS, 'dev_lab.dev.walls', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.shellreaper', ('--hook',), detached=True),
+    Wire(('Stop',), 'dev_lab.dev.reap', ('--apply',), detached=True),  # D496: past-bound leaks stop at every stop
     Wire(('Stop',), 'dev_lab.dev.taskremind', ('stop',), detached=True),
     Wire(('Stop',), 'dev_lab.dev.machinehooks', ('Stop',), detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.hookslive', ('session-start',), may_block=True),
+    Wire(('SessionStart',), 'dev_lab.dev.reap', ('--apply',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.reclaimrun', ('--session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.devhost', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.venvfollow', ('--session-start',), detached=True),
@@ -265,6 +298,7 @@ WIRING: Final = (
     Wire(('SessionStart',), 'dev_lab.dev.automode', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.forgefeed', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.remretired', ('session-start',), once=True, detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.taskmodules', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.machinehooks', ('SessionStart',), once=True, detached=True),
 )
 

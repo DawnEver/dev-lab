@@ -76,6 +76,10 @@ WHAT IS HERE, one module per shared body:
   relative ``.venv`` one or a bare ``python -m``.
 * :mod:`dev_lab.dev.famtests.rulespages` -- the always-loaded pages, pinned per page AND
   in total, because a named set and a budget are each blind to what the other sees.
+* :mod:`dev_lab.dev.famtests.moduleowners` -- a locked document's row ``owner`` names its module path, never a task
+  or seat (D506).
+* :mod:`dev_lab.dev.famtests.siblingprivates` -- a sibling family package is reached through its public
+  names only, never a ``_private`` (a treechecks row, its debt in the repo's manifest).
 * :mod:`dev_lab.dev.famtests.sizesplits` -- no module is a sibling's size overflow (``rows_b.py``),
   beyond a named two-sided debt.
 * :mod:`dev_lab.dev.famtests.restatedrules` -- a rules page cites a registry rule by ID and never

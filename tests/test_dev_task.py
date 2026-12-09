@@ -16,10 +16,10 @@ import time
 from pathlib import Path
 
 import pytest
-from _task_ledger import on_branch, plant_ledger
+from _task_ledger import on_branch, plant_ledger, typed, typed_payload
 from lab_commons.home import part
 
-from dev_lab.dev import ledgerguard, task, taskauthority, taskjournal, taskledger
+from dev_lab.dev import ledgerguard, task, taskauthority, taskgrantstore, taskjournal, taskledger
 from dev_lab.dev._deny_ledger_row import LEDGER_WRITES_THROUGH_ITS_DOOR as ROW
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev._task_record import current, read
@@ -57,7 +57,7 @@ class _NoBranches:
 @pytest.fixture
 def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
     for key, value in {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@x', 'GIT_COMMITTER_NAME': 't',
-                       'GIT_COMMITTER_EMAIL': 't@x'}.items():  # fmt: skip
+                       'GIT_COMMITTER_EMAIL': 't@x', 'CLAUDE_CODE_SESSION_ID': 's'}.items():  # fmt: skip
         monkeypatch.setenv(key, value)
     root = plant_ledger()
     assert str(root).startswith(str(part('repos'))), 'the ledger is the isolated machine home'
@@ -65,9 +65,9 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _grant(root: Path, verb: str, slug: str) -> None:
-    payload = json.dumps({'prompt': f'/task {verb} {slug}', 'session_id': 's'})
+    payload = typed_payload(f'/task {verb} {slug}')
     assert taskauthority.main(['hook'], stdin=io.StringIO(payload)) == 0
-    assert any(e['event'] == 'granted' and e['slug'] == slug for e in taskauthority.events(root))
+    assert any(e['event'] == 'granted' and e['slug'] == slug for e in taskgrantstore.events(root))
 
 
 def _open(root: Path, slug: str = 'toolchain') -> _Forge:
@@ -111,13 +111,16 @@ def test_a_prompt_that_merely_mentions_the_command_grants_nothing(ledger: Path) 
     for prompt in ('please /task open x', 'task open x', '/task opened x'):
         assert taskauthority.grant_from_prompt(ledger, prompt) is None
     code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'goal'}])
-    assert taskauthority.grant_from_prompt(ledger, 'approve 000000') is None, 'planted: an unknown code'
-    grants = taskauthority.grant_from_prompt(ledger, f'approve {code}')
+    unknown = taskauthority.grant_from_prompt(ledger, 'approve 000000', **typed('approve 000000'))
+    assert unknown is None, 'planted: an unknown code'
+    grants = taskauthority.grant_from_prompt(ledger, f'approve {code}', **typed(f'approve {code}'))
     assert grants is not None
     grant = grants[0]
     assert grant is not None
     assert (grant['verb'], grant['slug']) == ('open', 'x')
-    assert taskauthority.grant_from_prompt(ledger, f'approve {code}') is None, 'a code approves once'
+    assert taskauthority.grant_from_prompt(ledger, f'approve {code}', **typed(f'approve {code}')) is None, (
+        'a code approves once'
+    )
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'close', 'x')  # exactly one verb
     assert taskauthority.consume(ledger, 'open', 'x') == grant['id']
@@ -126,13 +129,13 @@ def test_a_prompt_that_merely_mentions_the_command_grants_nothing(ledger: Path) 
 
 
 def test_a_grant_expires(ledger: Path) -> None:
-    taskauthority.grant_from_prompt(ledger, '/task open x', now=0.0)
+    taskauthority.grant_from_prompt(ledger, '/task open x', now=0.0, **typed('/task open x', at=0.0))
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'open', 'x', now=taskauthority.TTL_S + 1.0)
 
 
 def _hook(prompt: str) -> int:
-    return taskauthority.main(['hook'], stdin=io.StringIO(json.dumps({'prompt': prompt, 'session_id': 's'})))
+    return taskauthority.main(['hook'], stdin=io.StringIO(typed_payload(prompt)))
 
 
 def test_an_approve_that_grants_nothing_says_why(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -144,7 +147,7 @@ def test_an_approve_that_grants_nothing_says_why(ledger: Path, capsys: pytest.Ca
     assert f'approve {code} granted nothing' in said
     assert 'past its 30-min life' in said
     assert 'Door: python -m dev_lab.dev.task request open x' in said
-    assert not any(e['event'] == 'granted' for e in taskauthority.events(ledger))
+    assert not any(e['event'] == 'granted' for e in taskgrantstore.events(ledger))
     assert _hook('approve abcdef') == 0
     assert 'no request holds the code abcdef' in capsys.readouterr().out
     fresh = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'y', 'goal': 'goal'}])
@@ -174,16 +177,16 @@ def test_a_grant_dated_in_the_future_is_not_live(ledger: Path) -> None:
     """Measured 2026-11-25: rem's history dates events in ms, so a folded unspent grant read as live forever."""
     now = time.time()
     rem_ms = {'event': 'granted', 'id': 'g1', 'verb': 'close', 'slug': 'a', 'at': int((now - 3600) * 1000)}
-    assert taskauthority.fold(ledger, [json.dumps(rem_ms)]) == 1
-    assert taskauthority.events(ledger)[0]['at'] == pytest.approx(now - 3600, abs=1.0), 'the fold migrates ms to s'
+    assert taskgrantstore.fold(ledger, [json.dumps(rem_ms)]) == 1
+    assert taskgrantstore.events(ledger)[0]['at'] == pytest.approx(now - 3600, abs=1.0), 'the fold migrates ms to s'
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'close', 'a', now=now)
     ahead = {'event': 'granted', 'id': 'g2', 'verb': 'close', 'slug': 'b', 'at': (now + 3600) * 1000}
-    with taskauthority.store(ledger).open('a', encoding='utf-8') as out:  # a record an older fold left as it was
+    with taskgrantstore.store(ledger).open('a', encoding='utf-8') as out:  # a record an older fold left as it was
         out.write(json.dumps(ahead) + '\n')
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'close', 'b', now=now)
-    taskauthority.grant_from_prompt(ledger, '/task close c', now=now)
+    taskauthority.grant_from_prompt(ledger, '/task close c', now=now, **typed('/task close c', at=now))
     assert taskauthority.consume(ledger, 'close', 'c', now=now + 1.0), 'planted control: a fresh grant is live'
 
 
@@ -303,12 +306,12 @@ def test_migrate_moves_a_retired_store_once(ledger: Path, tmp_path: Path) -> Non
     assert 'nothing was written' in plan
     assert not (ledger / 'a').exists()
     assert (sessions / 'old.json').exists()
-    assert not taskauthority.events(ledger)
+    assert not taskgrantstore.events(ledger)
     said = migrate(checkout, forge=_Forge(), user_home=home)
     assert (ledger / 'a' / 'TASK.md').is_file()
     assert not (ledger / '.bindings').exists()
     assert not (sessions / 'old.json').exists()
-    assert taskauthority.events(ledger)[0]['id'] == 'g1'
+    assert taskgrantstore.events(ledger)[0]['id'] == 'g1'
     assert 'rm -r .claude' in said
     assert old.exists(), 'the checkout tree is never deleted'
     assert 'skipped a' in migrate(checkout, forge=_Forge(), user_home=home), 'byte-identical: skipped'
@@ -382,7 +385,7 @@ def test_dry_run_writes_nothing_on_any_writing_verb(
     _open(ledger)
     task.append('toolchain', 'open-item', 'port', date=_DAY)
     journal = ledger / 'toolchain' / 'JOURNAL.md'
-    before, commits, grants = journal.read_text(encoding='utf-8'), _log(ledger), taskauthority.events(ledger)
+    before, commits, grants = journal.read_text(encoding='utf-8'), _log(ledger), taskgrantstore.events(ledger)
     work = on_branch(tmp_path / 'work', 'pr/toolchain/door')
     runs = (
         ['decide', 'use A'],
@@ -398,12 +401,22 @@ def test_dry_run_writes_nothing_on_any_writing_verb(
         assert 'dry-run' in capsys.readouterr().out, argv
     assert journal.read_text(encoding='utf-8') == before
     assert _log(ledger) == commits
-    assert taskauthority.events(ledger) == grants
+    assert taskgrantstore.events(ledger) == grants
     _grant(ledger, 'open', 'other')
-    grants = taskauthority.events(ledger)
+    grants = taskgrantstore.events(ledger)
     assert task.main(['open', 'other', 'a goal', '--dry-run'], cwd=work) == 0
     assert not (ledger / 'other').exists()
-    assert taskauthority.events(ledger) == grants, 'a dry-run spends no grant'
+    assert taskgrantstore.events(ledger) == grants, 'a dry-run spends no grant'
     # PLANTED CONTROL: the same verb without --dry-run writes.
     assert task.main(['decide', 'use A'], cwd=work) == 0
     assert journal.read_text(encoding='utf-8') != before
+
+
+def test_an_unknown_verb_names_the_venvfollow_door(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A verb this install lacks (a venv behind its checkout) is refused naming the follow door, not bare argparse."""
+    with pytest.raises(SystemExit):
+        task.main(['no-such-verb'], cwd=tmp_path)
+    said = capsys.readouterr().err
+    assert 'invalid choice' in said
+    assert 'dev_lab.dev.venvfollow --root' in said
+    assert tmp_path.as_posix() in said

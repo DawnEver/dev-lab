@@ -1,4 +1,4 @@
-"""LEDGER-WRITES-THROUGH-ITS-DOOR: a task's ``TASK.md`` and ``JOURNAL.md`` are written by the ledger CLI alone.
+"""LEDGER-WRITES-THROUGH-ITS-DOOR: a task's ``TASK.md``, ``JOURNAL.md``, ``BACKLOG.md``: written by its CLI alone.
 
 Kept from the retired rem plugin's task guard (user ruling 2026-11-23), now dev-lab's: opening or closing a task is
 the user's act and a journal is append-only, so an agent never writes either file directly -- not with a file tool,
@@ -38,7 +38,7 @@ __all__ = ['DOOR', 'HAZARD', 'LEDGER_DIR_TAIL', 'LEDGER_FILE', 'REMEDY', 'RULE_I
 RULE_ID: Final = 'LEDGER-WRITES-THROUGH-ITS-DOOR'
 DOOR: Final = '{python} -m dev_lab.dev.task'
 #: A ledger file, as the tail of a path (either separator): ``tasks/[archive/<date>/]<slug>/(TASK|JOURNAL).md``.
-LEDGER_FILE: Final = r'(?:^|[\\/])tasks[\\/](?:archive[\\/][^\\/\s]+[\\/])?[^\\/\s]+[\\/](?:TASK|JOURNAL)\.md'
+LEDGER_FILE: Final = r'(?:^|[\\/])tasks[\\/](?:archive[\\/][^\\/\s]+[\\/])?[^\\/\s]+[\\/](?:TASK|JOURNAL|BACKLOG)\.md'
 HAZARD: Final = (
     'opening or closing a task is the user`s act and a journal is append-only: a direct write bypasses both.'
 )

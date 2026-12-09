@@ -222,9 +222,9 @@ def _open_two(
         order.append(f'grant {given} {host}')
         return [tmp_path / 'one.json'] if parsed(json.loads(plan.read_text())).digest.startswith(shown_) else []
 
-    def opener(dest: str, _hours: float, given: str, *, ssh: tuple[str, ...]) -> str:
+    def opener(dest: str, _hours: float, given: sshholdwire.PendingCode, *, ssh: tuple[str, ...]) -> str:
         del ssh
-        order.append(f'open {given} {dest}')
+        order.append(f'open {given.get()} {dest}')
         if dest == refuse:
             msg = f'{dest} did not authenticate: unreachable'
             raise sshholdwire.HoldRefused(msg)

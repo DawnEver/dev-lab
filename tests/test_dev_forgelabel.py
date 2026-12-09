@@ -71,4 +71,6 @@ def test_the_cli_door_routes_label_create_and_a_bad_color_exits_nonzero(server, 
     assert capsys.readouterr().out.strip() == 'n: created'
     assert forgelabel.main([*argv[:-1], 'green'], cwd=repo, env=env, transport=transport) == 1
     assert 'six hex digits' in capsys.readouterr().err
-    assert forgecli.NOUNS['label'] is forgelabel.main, 'the forge door routes the label noun here'
+    entry = forgecli.NOUNS['label']
+    assert isinstance(entry, forgecli.Door)
+    assert entry.target() is forgelabel.main, 'the forge door routes the label noun here'

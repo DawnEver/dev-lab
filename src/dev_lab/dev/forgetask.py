@@ -39,3 +39,8 @@ def record(args: argparse.Namespace, result: object, root: Path) -> None:
         and (said := taskgate.record(root, args.noun, url))
     ):
         emit(f'[forge] {said}', err=True)  # the task names its own PRs and issues
+
+
+# Moved from _original_rows.py at the module-size band (2026-11-25): the forge and PR rows belong here.
+# the forge task verbs, split from forgecli to keep it under the module bound
+__provenance__ = ('original',)

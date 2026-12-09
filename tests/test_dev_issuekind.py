@@ -7,7 +7,7 @@ import json
 import pytest
 from _forge_state import StateForge
 
-from dev_lab.dev import _forgecli_args, forgecli, issuekind
+from dev_lab.dev import _forgecli_args, forgeissuepr, issuekind
 from dev_lab.dev.forgerequesthost import DONE_LABEL
 from dev_lab.dev.issuekind import KINDS, MOVED, SETTLED, create, retire_notices
 
@@ -67,27 +67,27 @@ def test_the_cli_lists_by_label_as_json_and_closes_as_json(monkeypatch, capsys, 
     forge = StateForge()
     forge.add_issue('plain')
     tagged = create(forge, 'tagged', '', 'need', ['task:x'])
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
     # `issue close` reads the checkout's lane policy (a tracked close checks origin/<integration>)
     policy = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
     (tmp_path / 'pyproject.toml').write_text(policy, encoding='utf-8')
-    assert forgecli.issue_and_pr(['issue', 'list', '--label', 'task:x', '--json'], cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(['issue', 'list', '--label', 'task:x', '--json'], cwd=tmp_path, env={}) == 0
     listed = json.loads(capsys.readouterr().out)
     assert [{k: one[k] for k in ('number', 'url', 'state', 'title')} for one in listed] == [
         {'number': tagged.number, 'url': tagged.url, 'state': 'open', 'title': 'tagged'}
     ]
-    assert forgecli.issue_and_pr(['issue', 'list', '--label', 'task:nobody', '--json'], cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(['issue', 'list', '--label', 'task:nobody', '--json'], cwd=tmp_path, env={}) == 0
     assert json.loads(capsys.readouterr().out) == []
-    assert forgecli.issue_and_pr(['issue', 'close', str(tagged.number), '--json'], cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(['issue', 'close', str(tagged.number), '--json'], cwd=tmp_path, env={}) == 0
     assert json.loads(capsys.readouterr().out)['state'] == 'closed'
 
 
 def test_the_cli_creates_with_repeated_labels(monkeypatch, tmp_path) -> None:
     forge = StateForge()
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
     monkeypatch.setattr(_forgecli_args, 'refused', lambda *_a: None)  # the private-marker scan is tested elsewhere
     argv = ['issue', 'create', '--title', 't', '--kind', 'need', '--label', 'a', '--label', 'b']
-    assert forgecli.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
     assert [name for _n, name in forge.labeled] == ['kind:need', 'a', 'b']
 
 
@@ -172,15 +172,34 @@ def test_the_migration_closes_a_settled_request_and_keeps_a_live_one() -> None:
 def test_create_then_view_returns_its_labels_through_the_cli(monkeypatch, capsys, tmp_path) -> None:
     """v1 #2: ``issue create --label`` applies it and ``issue view --json`` returns it; ``label --add`` adds one."""
     forge = StateForge()
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
     argv = ['issue', 'create', '--title', 't', '--kind', 'need', '--label', 'toolchain', '--json']
-    assert forgecli.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
     number = json.loads(capsys.readouterr().out)['number']
-    assert forgecli.issue_and_pr(['issue', 'view', str(number), '--json'], cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(['issue', 'view', str(number), '--json'], cwd=tmp_path, env={}) == 0
     assert json.loads(capsys.readouterr().out)['labels'] == ['kind:need', 'toolchain']
     relabel = ['issue', 'label', str(number), '--add', 'task:v1', '--json']
-    assert forgecli.issue_and_pr(relabel, cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(relabel, cwd=tmp_path, env={}) == 0
     assert 'task:v1' in json.loads(capsys.readouterr().out)['labels']
     plain = forge.add_issue('plain')
-    assert forgecli.issue_and_pr(['issue', 'view', str(plain), '--json'], cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(['issue', 'view', str(plain), '--json'], cwd=tmp_path, env={}) == 0
     assert json.loads(capsys.readouterr().out)['labels'] == [], 'PLANTED CONTROL: an unlabeled issue lists none'
+
+
+@pytest.mark.parametrize(
+    ('branch', 'expected'),
+    [
+        ('pr/v1-migration/thermal-ladder', ['kind:need', 'a', 'task:v1-migration']),
+        ('integrate/main', ['kind:need', 'a']),
+    ],
+)
+def test_an_issue_created_on_a_task_head_subscribes_that_task(monkeypatch, tmp_path, branch, expected) -> None:
+    # TASK-HEARS-ITS-FORGE-EVENTS: a question or wall a seat opens from pr/<slug>/<feature> must reach that task's
+    # queue (v1 #842: 1073 events queued, none of the seat's own issues labeled). The control: no task head, no label.
+    forge = StateForge()
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    monkeypatch.setattr(_forgecli_args, 'refused', lambda *_a: None)
+    monkeypatch.setattr(forgeissuepr.taskledger, 'branch_of', lambda _cwd: branch)
+    argv = ['issue', 'create', '--title', 't', '--kind', 'need', '--label', 'a']
+    assert forgeissuepr.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
+    assert [name for _n, name in forge.labeled] == expected

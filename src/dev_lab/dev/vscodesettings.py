@@ -21,6 +21,7 @@ import tomllib
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
+from lab_commons.compute.durable import durable_text
 from lab_commons.log import emit
 from lab_commons.storage import KINDS
 
@@ -122,10 +123,7 @@ def render(root: Path) -> tuple[str, ...]:
     changed = drift(root)
     if changed:
         merged = {**current, **managed(root)}
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fresh = path.with_name(f'{path.name}.new')
-        fresh.write_text(json.dumps(merged, indent=2) + '\n', encoding='utf-8', newline='\n')
-        fresh.replace(path)
+        durable_text(path, json.dumps(merged, indent=2) + '\n')
     return changed
 
 

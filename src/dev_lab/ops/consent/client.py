@@ -34,11 +34,14 @@ from typing import Any, Final
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from lab_commons.config import section
+from lab_commons.log import emit
 
 from dev_lab.dev.ask import AskRefused
 from dev_lab.dev.ask import code as asked_code
 from dev_lab.dev.consentguard import state_dir
+from dev_lab.dev.datedlog import date_parts
 from dev_lab.dev.native_session import session_of
+from dev_lab.dev.storage import output_path
 from dev_lab.dev.taskledger import ledger, task_in
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, public_key_from, verify
 from dev_lab.ops.consent.door import (
@@ -70,6 +73,7 @@ __all__ = [
     'remote_register',
     'spent_ids',
     'verify_held',
+    'written',
 ]
 
 #: The machine-file table.
@@ -103,10 +107,20 @@ def _task_current(subject: str) -> str:
             f'(`python -m dev_lab.dev.hpcaccount.session request --task {slug}`)')  # fmt: skip
 
 
+def _bypass_current(subject: str) -> str:
+    """A hook-bypass subject's problem (:func:`dev_lab.dev.hookbypass.subject_problem`), ``''`` when grantable."""
+    # Deferred: hookbypass reaches the whole deny table (5 s of imports, measured 2026-12-05) and only a hook-bypass
+    # request reads it; every other consent verb must start in under a second.
+    from dev_lab.dev.hookbypass import subject_problem  # noqa: PLC0415
+
+    return subject_problem(subject)
+
+
 #: Per action, whether a request's subject is still CURRENT: ``''`` when it is, else why and how to write it again.
 SUBJECTS: Final[Mapping[str, Callable[[str], str]]] = {
     'session.integrator': _session_current,
     'task.integrator': _task_current,
+    'hook-bypass': _bypass_current,
 }
 
 #: Registers one use of a credential with the issuer: ``(credential, amount)``; raises :class:`ConsentRefused`.
@@ -178,7 +192,8 @@ def verify_held(
         credential = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError) as missing:
         msg = (f'no held {action} credential {credential_id!r} at {path} ({type(missing).__name__}): ask the user for '
-               f'a code and run `python -m dev_lab.ops.consent grant <request.json> --code <code>` for action '
+               'a code and run `python -m dev_lab.ops.consent grant <request.json>` (it says READY: only '
+               'then ask for the code) for action '
                f'{action} and subject {subject[:12]}..., then pass the granted id')  # fmt: skip
         raise ConsentRefused(msg) from missing
     return redeem(
@@ -213,6 +228,35 @@ def spent_ids(ids: list[str], table: Mapping[str, Any] | None = None, *, send: S
     return {ident for ident in answers[0] if ident in ids}
 
 
+def _is_console(stream: object) -> bool:
+    """Whether *stream* is a real console input (Windows: ``GetConsoleMode`` succeeds; NUL is a char device too)."""
+    if sys.platform != 'win32':
+        return True
+    import ctypes  # noqa: PLC0415 -- Windows only
+    import msvcrt  # noqa: PLC0415 -- Windows only
+
+    try:
+        handle = msvcrt.get_osfhandle(stream.fileno())  # type: ignore[attr-defined]
+    except AttributeError, OSError, ValueError:
+        return False
+    mode = ctypes.c_uint32()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))  # type: ignore[attr-defined]
+
+
+def interactive_stdin() -> bool:
+    """Whether a user can be asked on stdin: a tty that is a real console input.
+
+    ``isatty()`` alone lies on Windows: NUL is a character device, so a background shell's stdin reports True
+    (measured 2026-12-08: ``consent grant`` prompted, died on EOF and wasted the user's code twice). The console
+    check is a fact of the handle itself; an agent-marker env read would be a second, ENV-IS-READ-ONCE-refused
+    source. An agent always passes ``--code-from``, which wins regardless (READY, then the file).
+    """
+    stdin = sys.stdin
+    if stdin is None or not stdin.isatty():
+        return False
+    return _is_console(stdin)
+
+
 def given_code(
     code: str | None, *, tty: bool | None = None, ask: Callable[[str], str] = input,
     read: Callable[[], str] = sys.stdin.readline, what: str = 'this consent',
@@ -226,13 +270,64 @@ def given_code(
         ConsentRefused: not six digits (control characters from a Windows paste, a short copy): nothing is sent.
 
     """
-    on_tty = sys.stdin.isatty() if tty is None else tty
+    on_tty = interactive_stdin() if tty is None else tty
     given = code if code is not None or on_tty else read()
     try:
         return asked_code(given, what=what, ask=ask)
     except AskRefused as refused:
         msg = f'the cluster code {refused}; nothing was sent -- ask the user for a fresh code'
         raise ConsentRefused(msg) from refused
+
+
+#: How long ``--code-from`` waits for the code once the client is warm (a user reads a phone and types six digits).
+CODE_WAIT_S: Final = 600.0
+#: How often ``--code-from`` looks for the code file.
+CODE_POLL_S: Final = 0.2
+
+
+def code_file(who: str, tree: Path | None = None) -> Path:
+    """Where *who* waits for the user's code by default: ``output/logs/<yy>/<mm>/<dd>/consent/<who>.code``.
+
+    Under the checkout *tree* (default the working directory), where an agent already writes consent requests: a
+    machine-home path is outside every writable root (WRITES-STAY-IN-THE-TREE) and ``state/consent`` is the grant's
+    alone (CONSENT-CODE-FROM-THE-USER). READY prints the absolute path, so the agent is never handed a path to guess.
+    """
+    return output_path(Path.cwd() if tree is None else tree, 'logs', *date_parts(), 'consent', f'{who}.code').absolute()
+
+
+def await_code(
+    path: Path,
+    *,
+    who: str,
+    wait_s: float = CODE_WAIT_S,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> str:
+    """The code written to *path* AFTER the client *who* is warm, read the moment it appears; the file is removed.
+
+    A TOTP code lives one 30 s step, and starting a client (its imports, the transport, a holder process) costs more
+    than that (incident lessons 6 and 12; sshhold 2026-12-05: codes dead on arrival). So the client starts first, says
+    READY, and only then is the code asked of the user and written to *path*; it is sent within the poll interval.
+    The one intake of an agent-relayed code (``--code-from``, default :func:`code_file`): ``consent grant``,
+    ``breakglass open`` and ``sshhold open`` (its six digits checked by the caller).
+
+    Raises:
+        ConsentRefused: nothing was written within *wait_s* -- no code was spent, so the door is to run again.
+
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)  # a stale code from an earlier run is never sent
+    emit(f'[{who}] READY: warm and waiting {wait_s:.0f} s -- ask the user for a code NOW and write its six digits '
+         f'to {path} (one line); it is sent the moment it lands', err=True)  # fmt: skip
+    deadline = clock() + wait_s
+    while clock() < deadline:
+        if path.is_file() and (text := path.read_text(encoding='utf-8').strip()):
+            path.unlink(missing_ok=True)
+            return text
+        sleep(CODE_POLL_S)
+    msg = (f'no code reached {path} within {wait_s:.0f} s, so none was spent; door: run the same {who} command '
+           'again, then ask the user once it says READY')  # fmt: skip
+    raise ConsentRefused(msg)
 
 
 def _six_digits(code: str) -> str:
@@ -265,10 +360,18 @@ def _issued(
     plan grants it (one pair on two hosts is two grants).
     Every answer signs *plan*, the digest of the plan asked for (``None``: a lone request), or it is refused.
     """
-    key = public_key(found)
     status, said = send(found, payload)
     if status != 0:
         raise ConsentRefused(said)
+    return written(found, said, home=home, now=now, within=within, plan=plan)
+
+
+def written(
+    found: Mapping[str, Any], said: str, *, home: Path | None, now: float,
+    within: Counter[tuple[str, str]] | None = None, plan: str | None = None,
+) -> list[Path]:  # fmt: skip
+    """Each credential the issuer's answer *said* holds, verified and written private, by path (see :func:`_issued`)."""
+    key = public_key(found)
     # The issuer's host may print notices (an upgrade-on-read warning) around its one JSON answer: the answer is
     # the one line that parses as JSON, never the whole output.
     answers = [parsed for line in said.splitlines() if isinstance(parsed := _json_line(line), (list, dict))]
@@ -334,7 +437,7 @@ def grant(
     request_file: Path,
     *,
     table: Mapping[str, Any] | None = None,
-    code: str | None = None,
+    code: str | Callable[[], str] | None = None,
     tty: bool | None = None,
     ask: Callable[[str], str] = input,
     read: Callable[[], str] = sys.stdin.readline,
@@ -345,7 +448,9 @@ def grant(
 ) -> Path:
     """Ask the issuer for the credential *request_file* describes; the file it was written to.
 
-    A CODE GIVEN IN ADVANCE (``code``, or stdin) is the FIRST request: it is admitted only by a fresh receipt of the
+    *code* is the user's code, or the read that waits for it (:func:`await_code`: READY once every local check
+    passed, so the code is asked only then -- the CLI's one path for an agent). A CODE GIVEN IN ADVANCE is the
+    FIRST request: it is admitted only by a fresh receipt of the
     same request (:func:`.door.require_receipt`, local) and sent with no round trip before it -- a TOTP code lives
     one 30 s step, and a re-run preflight spent it (incident 2026-11-26: four codes in a row). A refusal is then
     reported with the no-code proof (:func:`_proved`) run after it. A code asked at the prompt is asked only after
@@ -360,12 +465,12 @@ def grant(
     public_key(found)  # refused here, before the user spends a code
     request = json.loads(request_file.read_text(encoding='utf-8'))
     requested(request)
-    on_tty = sys.stdin.isatty() if tty is None else tty
+    on_tty = interactive_stdin() if tty is None else tty
     if code is not None or not on_tty:  # the code was asked BEFORE this call: a preflight must have preceded the ask
         require_receipt(request, home=home, now=now())  # local: refused before any network call
     else:  # the prompt follows a green preflight, run here
         preflight(request, table=found, send=send, home=home, now=now(), subjects=subjects)
-    given = _six_digits(given_code(code, tty=on_tty, ask=ask, read=read))
+    given = _six_digits(given_code(code() if callable(code) else code, tty=on_tty, ask=ask, read=read))
     try:
         return _issued(found, {'verb': 'issue', 'request': request, 'code': given}, send=send, home=home,
                        now=now())[0]  # fmt: skip

@@ -65,11 +65,15 @@ def shell_targets(command: str, cwd: Path) -> list[Path]:
 
     Each is read from the directory its segment runs in (:func:`~dev_lab.dev._writeroots_shell.command_segments`:
     a ``cd`` chain, inside a bounded ``bash -c`` too, then git's ``-C``), so the tree judged is the one the line
-    TARGETS (#1199). An interpreter's literals are read from *cwd*.
+    TARGETS (#1199). An interpreter's literals are read from the directory its line runs in: the one a leading
+    ``cd <dir> &&`` moves to, else *cwd* -- so a heredoc writing another repo's file is judged in THAT repo, never
+    against a same-named frozen path of the session's own checkout.
     """
     found: list[Path] = []
-    for spelled, where in command_segments(command):
+    segments = command_segments(command)
+    for spelled, where in segments:
         words, here = _git_dir(spelled, cwd / where)
         targets, rest = _redirects(words)
         found.extend(here / Path(token).expanduser() for token in [*targets, *(_verb_targets(rest) if rest else [])])
-    return [*found, *(cwd / Path(token).expanduser() for token in python_targets(command))]
+    moved = next((where for spelled, where in segments if spelled[:1] not in (['cd'], ['pushd'], ['Set-Location'])), '')
+    return [*found, *(cwd / moved / Path(token).expanduser() for token in python_targets(command))]

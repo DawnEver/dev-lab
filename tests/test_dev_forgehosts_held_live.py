@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from dev_lab.dev import forgehosts
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgetry import room
+from dev_lab.dev.roles import Roles
 
 NOW = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
 TICKED = (NOW - timedelta(hours=4)).isoformat()  # the serve's own card: published as it started, hours ago
@@ -37,7 +38,7 @@ def test_staleness_names_age_last_tick_and_holder() -> None:
 
 def test_try_refusal_says_why_a_card_is_stale() -> None:
     declared = SimpleNamespace(cpu=1.0, mem=1e9, needs=(), name='t')
-    fits, why = room([HostCard('c/b', 'u', 'linux', TICKED)], declared, NOW)  # type: ignore[arg-type]
+    fits, why = room([HostCard('c/b', 'u', 'linux', TICKED)], declared, NOW, roles=Roles({}))  # type: ignore[arg-type]
     assert fits == []
     assert why == [f'c/b: card stale: {HostCard("c/b", "u", "linux", TICKED).staleness(NOW)}']
     assert 'silent 240 min' in why[0]

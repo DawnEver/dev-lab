@@ -20,12 +20,18 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from lab_commons import launch
 
-from dev_lab.dev.forgefailure import RATE_HEADERS, UNAUTHENTICATED, Answer, ForgeCallFailed, diagnose, retried
-from dev_lab.dev.netverb import Diagnosis
+if TYPE_CHECKING:
+    from dev_lab.dev.forgefailure import Answer
+    from dev_lab.dev.netverb import Diagnosis
+
+# The forge loop (forgefailure, netverb: seconds of imports, measured 2026-12-05) is imported by the three functions
+# that call the host's Gitea API, never as this module loads: ``ops.config`` reads this module for its role row, and
+# every consent and break-glass verb reads ``ops.config`` before it parses an argument.
+
 
 __all__ = [
     'BREAKGLASS_SCOPES',
@@ -325,6 +331,8 @@ def run_argv(argv: list[str]) -> tuple[int, str]:
 
 def _exchange(method: str, url: str, token: str, body: Mapping[str, Any] | None) -> Answer:
     """One HTTP exchange with the host's Gitea, a refusal included; a dropped connection raises :class:`OSError`."""
+    from dev_lab.dev.forgefailure import RATE_HEADERS, Answer  # noqa: PLC0415 -- see the note at the imports
+
     headers = {'Authorization': f'token {token}', 'Content-Type': 'application/json'}
     data = None if body is None else json.dumps(body).encode('utf-8')
     request = urllib.request.Request(url, data=data, headers=headers, method=method)  # noqa: S310
@@ -338,6 +346,9 @@ def _exchange(method: str, url: str, token: str, body: Mapping[str, Any] | None)
 
 def _read(answer: Answer, text: str) -> Diagnosis:
     """:func:`~dev_lab.dev.forgefailure.diagnose`, but a 401 is final: the admin token was minted for this use."""
+    from dev_lab.dev.forgefailure import UNAUTHENTICATED, diagnose  # noqa: PLC0415 -- see the note at the imports
+    from dev_lab.dev.netverb import Diagnosis  # noqa: PLC0415
+
     if answer.status == UNAUTHENTICATED:
         return Diagnosis.FORGE_REFUSED
     return diagnose(answer.status, text, answer.headers)
@@ -359,6 +370,8 @@ def local_api(
     retry can clear it) is returned at once as its status for the caller to refuse by name. A forge never reached
     reads status ``0``.
     """
+    from dev_lab.dev.forgefailure import Answer, ForgeCallFailed, retried  # noqa: PLC0415 -- see the note at the imports
+
     seen: list[Answer] = []
 
     def once() -> Answer:

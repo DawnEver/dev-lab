@@ -32,6 +32,21 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ('tests/test_dev_layout.py', 'tests/test_dev_nobackup.py'),
     ),
     (
+        'RECORDS-NEVER-LAND-IN-SCRATCH',
+        (
+            # Why: PROPOSED vocabulary (2026-12-04, user-flagged gap) -- handoffs, notes, ruling drafts, logs, queues
+            # and poll state piled up in a consumer's scratch/ (about 700 MB from many seats), lost when it is cleared.
+            '`scratch/` admits only a one-off experiment. A LOG or RECORD goes to the dated log tree '
+            '`output/logs/<yy>/<mm>/<dd>/<kind>/`; KNOWLEDGE -- a handoff, a note, a ruling draft -- to '
+            '`.claude/memory/<yyyy>/<mm>/<dd>/`. A record is told conservatively: a non-code file named `*.log`, '
+            '`*.jsonl` or `*.md`, or whose name holds handoff, notes, ruling, queue or state, and any shell write that '
+            'APPENDS under scratch (`>>`, `tee -a`, `Add-Content`). The write hook refuses the Write/Edit, the shell '
+            'guard the redirect; where hooks are off, the scratch census reports the records already there -- at '
+            'session start and on the machine hearer`s tick, each once -- and never moves or deletes one.'
+        ),
+        ('tests/test_dev_scratchrecords.py', 'tests/test_dev_scratchcensus.py'),
+    ),
+    (
         'ZERO-CORE-CHANGE',
         (
             # Why: user ruling 2026-11-24 -- application work never changes the core without an architecture decision.
@@ -60,6 +75,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'always-on check (`dev_lab.dev.nativefirst`).'
         ),
         ('tests/test_dev_nativefirst.py',),
+    ),
+    (
+        'NATIVE-WHEELS-DECLARED',
+        (
+            # Why: user-approved 2026-12-06 (D17/D19/D36) -- external users get wheels only through the opt-in.
+            'A GitHub repo whose `[build-system] build-backend` is maturin declares `[tool.dev_lab.native] wheels` '
+            '(the door names `wheels = ["linux", "windows", "macos"]` and the D36 options `versioned`/`existing`); '
+            'a Gitea repo is not judged. Always on in every family checkout building native '
+            '(`dev_lab.dev.nativewheels`).'
+        ),
+        ('tests/test_dev_nativewheels.py',),
     ),
     (
         'OWNER-DAG',
