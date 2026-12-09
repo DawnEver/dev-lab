@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from dev_lab.dev import forum
+from dev_lab.dev.forgefailure import ForgeCallFailed
 
 NOW = datetime(2026, 12, 8, 23, 0, tzinfo=UTC)
 
@@ -135,7 +136,7 @@ def test_census_prints_one_line_per_seat(capsys: pytest.CaptureFixture[str]) -> 
     fake = FakeForge([_c(1, '**S2-1:** hi', minutes_ago=40)])
     forum.main(['census', '--seat', 'S2-1'], client=fake, now=NOW, pushes=dict, seats=list)
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 1
+    assert lines[1:] == ['no origin/pr/*/integration branch in this checkout']
     for word in ('S2-1', 'SILENT', 'c1'):
         assert word in lines[0]
 
@@ -154,7 +155,69 @@ def test_unknown_verb_names_usage(capsys: pytest.CaptureFixture[str]) -> None:
     assert 'usage:' in capsys.readouterr().err
 
 
-def test_seat_of_prefers_known_seats_then_the_opener() -> None:
-    assert forum.seat_of('re: **ENG-2:** done', ['eng-2']) == 'eng-2'
+def test_seat_of_reads_the_speaker_at_the_head() -> None:
+    assert forum.seat_of('**ENG-2:** done', ['eng-2']) == 'eng-2'
     assert forum.seat_of('**lead-7:** landed #3') == 'lead-7'
     assert forum.seat_of('x' * 200 + '**late-1:**') == ''
+
+
+@pytest.mark.parametrize(
+    ('body', 'seat'),
+    [
+        ('[M2-forum] **Double-work guard:** the integrator assigned', 'M2-forum'),
+        ('[M1 · claude · toolchain] Not idle. **Receipt-format migration:** BUILT', 'M1-toolchain'),
+        ('[G · claude · integrate/main] [G-forum] D656 fast review of M5-3 c165585', 'G-forum'),
+        ('[G · claude · pr/em-transient/integration] [G-1 · claude] Back.', 'G-1'),
+        ('[M1 · agy · pr/field-solve/integration] [M1-2 / field-solve] Closed B51', 'M1-2'),
+        ('[M4 · claude · pr/machine-cli/integration] M4-1: checked my edit', 'M4-1'),
+        ('[M2 · codex · pr/circuits/integration] M2-1 LP058 head 21b9719', 'M2-1'),
+        ('[G · claude · integrate/main] G-integrator has taken over integration', 'G-integrator'),
+        ('[M5 · agy · pr/runtime-execution/x] [M5-1 · agy · runtime] -> M2-forum', 'M5-1'),
+        ('[G · claude · integrate/main] [G · claude · toolchain] online', 'G-toolchain'),
+        ('re: **ENG-2:** done', ''),
+        ('-> M5-3: a reply that names another seat', ''),
+    ],
+)
+def test_seat_of_never_takes_a_named_seat_or_a_bold_heading(body: str, seat: str) -> None:
+    assert forum.seat_of(body, ['M5-3', 'M4-1', 'M2-1']) == seat
+
+
+def test_census_skips_machine_posts(capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeForge([_c(1, 'BREAK-GLASS merge (wave w) of abc into integrate/main'), _c(2, '[S2-1] hi')])
+    forum.main(['census', '--json'], client=fake, now=NOW, pushes=dict, seats=list)
+    assert [s['seat'] for s in json.loads(capsys.readouterr().out)['seats']] == ['S2-1']
+
+
+def test_a_break_glass_merge_post_is_noise() -> None:
+    assert forum.noise('BREAK-GLASS merge (wave 20261206T230033Z) of b87884f2c0d0 into integrate/main')
+
+
+def test_an_empty_census_says_so(capsys: pytest.CaptureFixture[str]) -> None:
+    assert forum.main(['census', '--hours', '2'], client=FakeForge([]), now=NOW, pushes=dict, seats=list) == 0
+    out = capsys.readouterr().out
+    assert 'no seat post in the last 2h' in out
+    assert 'no origin/pr/*/integration branch' in out
+
+
+class _Refused(ForgeCallFailed):
+    """A refused forge call carrying only its message."""
+
+    def __init__(self, message: str) -> None:
+        """Carry *message*."""
+        OSError.__init__(self, message)
+
+
+class RefusingForge(FakeForge):
+    """A forge that answers 404 to every call."""
+
+    def call(self, method: str, path: str, body: object = None) -> Any:  # noqa: ANN401 -- JSON
+        msg = f'GET /{path}: the forge answered 404: Not Found'
+        raise _Refused(msg)
+
+
+def test_a_refused_forge_call_names_its_cause_and_door(capsys: pytest.CaptureFixture[str]) -> None:
+    assert forum.main(['census', '--repo', 'o/other'], client=RefusingForge([]), now=NOW, pushes=dict, seats=list) == 1
+    err = capsys.readouterr().err
+    assert 'FORUM REFUSED' in err
+    assert '404' in err
+    assert 'checkout of that repository' in err

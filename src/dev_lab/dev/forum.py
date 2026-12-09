@@ -13,7 +13,7 @@ their shape.
   superseded and retargeted posts and the poster's own tag (``--self``) are dropped. ``--follow`` keeps polling,
   one flushed line per comment, for a Monitor.
 * ``census [--repo R] [--seat S]... [--hours H] [--silent-min N] [--json]`` -- each seat's last post (the seat
-  named in its first 160 characters: an open ledger task's seat or a ``--seat``, else its ``**<TAG>:**`` opener)
+  its speaker read from the post's head by :func:`seat_of`)
   and the last push to each ``origin/pr/*/integration`` (fetched through :mod:`dev_lab.dev.netverb`); a seat silent
   past N minutes is ``SILENT``, one whose last post is a wait or a wall is ``WAIT``.
 * ``read [--repo R] <id>...`` -- each comment printed in full.
@@ -36,12 +36,21 @@ from typing import Any, Final, Protocol, cast
 from lab_commons.compute.durable import durable_text
 from lab_commons.log import emit
 
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import feed_dir, read_json
 
 __all__ = ['census', 'main', 'marks', 'noise', 'watch_once']
 
 #: A post's opener ``**<TAG>:**`` (the board form): the seat a post speaks as when it names no known seat.
 OPENER: Final = re.compile(r'\*\*(?P<tag>[^*\s:][^*\n:]*?):\*\*')
+#: A seat id: a host or role word, a dash, a suffix (``M2-forum``, ``G-1``, ``Meng-2``, ``G-integrator``).
+SEAT: Final = re.compile(r'[A-Za-z]+\d*(?:-[\w]+)+')
+#: The run of ``[...]`` tags a post opens with.
+HEAD_TAGS: Final = re.compile(r'(?:\[[^\]\n]{1,100}\]\s*)+')
+#: One ``[...]`` tag's inside.
+TAG: Final = re.compile(r'\[([^\]\n]+)\]')
+#: The separators inside a machine header tag: the middle dot.
+DOT: Final = '·'
 #: How far into a comment its seat tag must sit.
 TAG_SPAN: Final = 160
 #: The marks a forum reader must not miss.
@@ -50,9 +59,10 @@ MARKS: Final = (
     ('FAST-REVIEW', re.compile(r'\bfast[- ]review', re.IGNORECASE)),
     ('D656', re.compile(r'\bD656\b')),
 )
-#: Machine posts no seat needs to read: forge tidy, folded, superseded, retargeted.
+#: Machine posts no seat needs to read: forge tidy, folded, superseded, retargeted, break-glass merges.
 NOISE: Final = re.compile(
-    r'\*\*forge tidy\*\*|folded into #\d+|\bsuperseded by\b|^\s*retargeted from', re.IGNORECASE | re.MULTILINE
+    r'\*\*forge tidy\*\*|folded into #\d+|\bsuperseded by\b|^\s*retargeted from|^\s*BREAK-GLASS merge\b',
+    re.IGNORECASE | re.MULTILINE,
 )
 #: A last post that says its seat is waiting or walled.
 WAIT: Final = re.compile(r'block|wait|stuck|refus|wall|lacking|cannot|outage|pending|queued', re.IGNORECASE)
@@ -126,20 +136,49 @@ def fetch(client: ForgeReader, since: str) -> list[Comment]:
     return sorted(out, key=lambda c: int(c['id']))
 
 
-def seat_of(body: str, seats: Iterable[str] = ()) -> str:
-    """The seat *body* speaks as, read from its first :data:`TAG_SPAN` characters; ``''`` when none.
+def _known(name: str, known: Sequence[str]) -> str:
+    """*name* in its known spelling when a known seat matches it case-insensitively, else *name*."""
+    return next((k for k in known if k.lower() == name.lower()), name)
 
-    The earliest of the known *seats* named there as a word (case-insensitive, returned in its known spelling),
-    else the tag of an :data:`OPENER` there.
+
+def seat_of(body: str, seats: Iterable[str] = ()) -> str:
+    """The seat *body* speaks as, read from its HEAD only; ``''`` when the head names none.
+
+    A post names its speaker first: its leading ``[...]`` tags, then the words right after them. In order:
+
+    1. a leading tag whose first part (before ``·`` or ``/``) is a seat id (:data:`SEAT`), e.g. ``[M2-forum]``,
+       ``[G-1 · claude]``, ``[M1-2 / field-solve]``;
+    2. the first word after the tags when it is a seat id or a known *seats* name (``M4-1: checked``), or an
+       :data:`OPENER` there (``**lead-7:**``);
+    3. the machine header ``[<host> · <agent> · <role>]`` alone: ``<host>-<role>``, the role a branch's task
+       (``pr/<task>/...``) or bare ``<host>`` on the trunk.
+
+    A seat merely NAMED later (``-> M5-3``, ``re: **ENG-2:**``) or a bold heading inside the text is never the speaker.
     """
-    head = body[:TAG_SPAN]
     known = sorted(set(seats), key=len, reverse=True)
-    if known:
-        names = '|'.join(map(re.escape, known))
-        if found := re.search(rf'(?<![\w-])({names})(?![\w-])', head, re.IGNORECASE):
-            return next(k for k in known if k.lower() == found.group(1).lower())
-    opened = OPENER.search(head)
-    return opened['tag'].strip() if opened else ''
+    head = body[:TAG_SPAN].lstrip()
+    tags = HEAD_TAGS.match(head)
+    parts = [t.strip() for t in TAG.findall(tags.group(0))] if tags else []
+    for tag in parts:
+        first = re.split(rf'\s*[{DOT}/]\s*', tag, maxsplit=1)[0].strip()
+        if SEAT.fullmatch(first):
+            return _known(first, known)
+    rest = head[tags.end() :] if tags else head
+    if opened := re.match(OPENER, rest):
+        return _known(opened['tag'].strip(), known)
+    word = re.match(r'([\w-]+)', rest)
+    if word and (SEAT.fullmatch(word.group(1)) or word.group(1).lower() in {k.lower() for k in known}):
+        return _known(word.group(1), known)
+    found = ''
+    for tag in parts:  # the last header with a role wins: a session's own tag follows its checkout's
+        bits = [b.strip() for b in tag.split(DOT)]
+        if len(bits) == 3:  # noqa: PLR2004 -- host, agent, role
+            host, _agent, role = bits
+            if role.startswith('pr/'):
+                role = role.split('/')[1]
+            trunk = role in {'integrate/main', 'main', ''}
+            found = (found or host) if trunk else f'{host}-{role}'
+    return found
 
 
 def marks(body: str) -> list[str]:
@@ -242,7 +281,7 @@ def census(
     known = set(seats)
     last: dict[str, Comment] = {}
     for c in fetch(client, _stamp(now - timedelta(hours=hours))):
-        if seat := seat_of(_body(c), known):
+        if not noise(_body(c)) and (seat := seat_of(_body(c), known)):
             last[seat] = c
     rows: list[dict[str, Any]] = []
     for seat, c in sorted(last.items(), key=lambda kv: str(kv[1]['created_at'])):
@@ -319,6 +358,10 @@ def _census(run: _Run, args: argparse.Namespace) -> int:
         emit(f'{s["minutes"]:5d}min {s["seat"]:12s} c{s["comment"]} {",".join(s["flags"]):12s} {s["post"]}')
     for b in got['branches']:
         emit(f'{b["minutes"]:5d}min push {b["branch"]}')
+    if not got['seats']:
+        emit(f'no seat post in the last {args.hours:g}h on {run.client.repo}')
+    if not got['branches']:
+        emit('no origin/pr/*/integration branch in this checkout')
     return 0
 
 
@@ -364,11 +407,19 @@ def main(
         seats=seats or ledger_seat_names,
         sleep=sleep,
     )
-    if args.verb == 'read':
-        return _read(run, args.ids)
-    if args.verb == 'census':
-        return _census(run, args)
-    return _watch(run, self_tag=args.self_tag, follow=args.follow, extra=args.seat)
+    try:
+        if args.verb == 'read':
+            return _read(run, args.ids)
+        if args.verb == 'census':
+            return _census(run, args)
+        return _watch(run, self_tag=args.self_tag, follow=args.follow, extra=args.seat)
+    except ForgeCallFailed as failed:
+        emit(
+            f'FORUM REFUSED: {failed} -- door: run from a checkout of that repository (cd into it); '
+            "--repo names another repository on this checkout's forge only",
+            err=True,
+        )
+        return 1
 
 
 if __name__ == '__main__':
