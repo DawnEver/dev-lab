@@ -331,7 +331,7 @@ def test_the_declaration_names_the_judge_and_a_bundle_command_that_reads_the_bun
     assert review_from(_JUDGED, 'x').judge_login == 'review-bot'
     with pytest.raises(ValueError, match='judge_app'):
         review_from('[tool.dev_lab.review]\njudge_login = "a"\njudge_app = 1\n', 'x')
-    with pytest.raises(ValueError, match='where is retired: a repo declares no placement'):
+    with pytest.raises(ValueError, match=r'review\] where` is retired .*: a repo declares no placement'):
         review_from('[tool.dev_lab.review]\nwhere = "judge"\n', 'x')
     with pytest.raises(ValueError, match='bundle'):
         review_from('[tool.dev_lab.review]\nbundle = ["reviewer"]\n', 'x')

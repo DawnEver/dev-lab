@@ -45,3 +45,7 @@ def placed(default: Path, root: str, *, cache: str = '', link: str = '', home: P
         where = (home or Path.home()) / cache[2:] if cache.startswith('~/') else Path(cache)
     inside = PurePosixPath(where.as_posix()).is_relative_to(PurePosixPath(Path(root).as_posix())) if root else False
     return Placement(where, link or ('hardlink' if inside else 'copy'))
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

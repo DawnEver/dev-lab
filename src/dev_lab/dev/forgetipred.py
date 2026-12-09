@@ -65,3 +65,7 @@ def tip_red(root: Path, client: Client, policy: Policy, record: str) -> str | No
         f'stands PASS. Doors: {revert} through the forge (a PR of `git revert -m 1 {tip[:12]}`), or a fix PR; '
         f'either says `{FIXES_RED}: {tip[:12]}` in its body'
     )
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

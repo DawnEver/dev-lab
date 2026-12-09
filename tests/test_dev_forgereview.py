@@ -598,7 +598,7 @@ def test_a_pr_grown_to_the_declared_multiple_is_reviewed_once_more(tmp_path: Pat
 @pytest.mark.parametrize('key', [row.old for row in family().rows_in('field', '[tool.dev_lab.review]')])
 def test_a_key_of_the_retired_in_process_reviewer_is_refused_by_name(key: str) -> None:
     """PLANTED control: the same table without the retired key loads (the declaration test)."""
-    with pytest.raises(ValueError, match=f'`[tool.dev_lab.review] {key}` is retired '):
+    with pytest.raises(ValueError, match=re.escape(f'`[tool.dev_lab.review] {key}` is retired (')):
         review_from(f"[tool.dev_lab.review]\n{key} = 'x'\nmax_diff = '5 B'\n", 'p')
     assert review_from('[tool.dev_lab.review]\nmax_diff = "5 B"\n', 'p').max_diff == 5
 

@@ -19,7 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 _EXEMPT = (
     'src/lab_commons/hpc/retired.py',
     'src/lab_commons/hpc/_retired_compute.py',
+    'src/dev_lab/dev/retired.toml',
     'tests/test_hpc_retired.py',
+    'tests/test_dev_forge_retired_table.py',
     'tests/test_arch_retired_spellings.py',
 )
 _HISTORY = '.claude/memory/'

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 from lab_commons.compute.model import Candidate, Resources, Supply
@@ -27,7 +28,7 @@ HELD = 'concurrent_cores: u/acct holds 14 of 16 (pending + running)'
 def _pass(cpu: float) -> ClaimPass:
     none = cast('Any', None)
     return ClaimPass(
-        Path(), none, none, none, NOW, none, None, dry_run=True, repo='r',
+        Path(), none, SimpleNamespace(hpc=True), none, NOW, none, None, dry_run=True, repo='r',  # a cluster seat
         supply=Supply('slurm:u', Resources({'cpu': cpu})),
         size=lambda _w, _n: {'cpu': 4.0}, cores_held=HELD,
     )  # fmt: skip

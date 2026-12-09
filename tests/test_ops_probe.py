@@ -17,7 +17,7 @@ from _protect_fakes import GITEA_TEXT, GITHUB_TEXT, FakeGitea, FakeGitHub
 
 from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgeprotect import apply, targets
-from dev_lab.dev.roles import ROLES, ROLES_ENV
+from dev_lab.dev.roles import RELOCK, ROLES, ROLES_ENV
 from dev_lab.ops import hostverbs, install
 from dev_lab.ops.config import OpsConfig, load
 from dev_lab.ops.giteaadmin import ForgeRefused
@@ -26,8 +26,15 @@ from dev_lab.ops.probe import run
 HUB = 'https://github.com/owner/alpha.git'
 TEA = 'https://gitea.example/owner/alpha.git'
 
-#: The family file the host's ``[ops.config] family`` places: every role of either forge bound to its CI.
-FAMILY = ''.join(f'[roles.{forge}]\n' + ''.join(f'{role} = "ci"\n' for role in ROLES) for forge in ('github', 'gitea'))
+#: The family file the host's ``[ops.config] family`` places: every role of either forge bound to its CI, but a Gitea
+#: repo's relock, which binds an ops host (user ruling D139).
+FAMILY = (
+    '[roles.github]\n'
+    + ''.join(f'{role} = "ci"\n' for role in ROLES)
+    + '[roles.gitea]\n'
+    + ''.join(f'{role} = "ci"\n' for role in ROLES if role != RELOCK)
+    + f'{RELOCK} = {{ host = "ops" }}\n'
+)
 
 
 def _placing(config: OpsConfig, tmp: Path, *, placed: bool = True) -> OpsConfig:

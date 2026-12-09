@@ -138,3 +138,7 @@ def main(
     for one in lines:
         emit(f'[request full] {args.sha.lower()[:12]} {one}')
     return 0
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)
