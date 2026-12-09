@@ -17,6 +17,7 @@ from dev_lab.dev import (
     _dep_project,
     _dep_python,
     buildidentity,
+    heavybox,
     hoststrength,
     nativelane,
     nativeprebuilt,
@@ -133,8 +134,8 @@ def in_phases(
     if stop := nativelane.held_back(root):
         emit(stop)
         return 0
-    emit(nativelane.queued(root))
-    if code := sync(natives, buildidentity.reinstall(live, natives), census=census):
+    build = lambda: sync(natives, buildidentity.reinstall(live, natives), census=census)  # noqa: E731
+    if code := nativelane.while_queued(root, build, heavybox.build_admitted):
         emit(nativelane.pending(root))
     return code
 

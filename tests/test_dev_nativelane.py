@@ -8,6 +8,8 @@ hours for the 8 GB native admission, and a source-only lane had no declared way 
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -240,3 +242,37 @@ def test_a_weak_host_holds_the_native_back_before_the_box_claim_and_names_the_fo
     assert 'weak host: weakhost has 4 physical cores < 8' in said
     assert "forge's tests/rust part; push and read it" in said
     assert 'strong host: stronghost' in said
+
+
+def test_a_build_the_box_never_admits_names_the_published_env_and_the_doors(lane, capsys) -> None:
+    """A seat sat 40 min on ``lacking mem_gb`` not knowing its Python env (and so its hooks) already worked."""
+    _syncs, run = _box(admits=False)
+    dep.main(['--bootstrap', str(lane)], run=run, cwd=lane)
+    said = ''.join(capsys.readouterr())
+    published = venvpointer.current(lane)
+    assert f'ALREADY published at {published} with dev-lab ' in said
+    assert f'-m dev_lab.dev.nativelane off {lane}' in said
+    assert '-m dev_lab.dev.stoprun --pid ' in said
+
+
+def test_the_waiting_line_repeats_until_the_box_admits(lane, capsys) -> None:
+    gate = threading.Event()
+
+    def build() -> int:
+        time.sleep(0.2)
+        gate.set()
+        time.sleep(0.05)
+        return 0
+
+    def admitted(_root: Path) -> bool:
+        return gate.is_set()
+
+    assert nativelane.while_queued(lane, build, admitted, every=0.01) == 0
+    said = ''.join(capsys.readouterr())
+    assert said.count('is queued for the box') >= 3, said
+
+
+def test_a_queued_build_before_any_env_says_none_is_published(lane) -> None:
+    line = nativelane.queued(lane, pid=4242)
+    assert 'NOT yet published' in line
+    assert '--pid 4242' in line

@@ -17,21 +17,33 @@ detached the first bootstrap. So a lane is created source-only by ``git -c lab.n
 git hands the ``-c`` key to the hook, and the post-checkout follow (:mod:`dev_lab.dev.venvfollow` ``--checkout``)
 keeps it in the new worktree's own config (:func:`adopt`) BEFORE it detaches that bootstrap. No second door: the key
 is the one declaration, and the command line only sets it at creation.
+
+A WAITING BUILD NAMES ITS DOOR (:func:`while_queued`): while the native build waits for box admission, the bootstrap
+says -- at the start of the wait and every :data:`WAIT_EVERY_S` -- whether the Python env is already published (where,
+at which dev-lab), the source-only door and the stop door of the queued build: a seat sat 40 min on ``lacking mem_gb``
+not knowing its hooks already worked.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import shutil
 import sys
+import threading
 import tomllib
+from importlib import metadata
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import buildidentity, hoststrength
+from dev_lab.dev import buildidentity, hoststrength, venvpointer
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 __all__ = [
     'KEY',
@@ -45,12 +57,15 @@ __all__ = [
     'queued',
     'refusal',
     'set_source_only',
+    'while_queued',
 ]
 
 #: The per-worktree git config key; ``false`` declares a source-only lane.
 KEY: Final = 'lab.nativeBuild'
 
 _GIT: Final = shutil.which('git') or 'git'
+#: How often a native build still waiting for box admission repeats :func:`queued` (seconds).
+WAIT_EVERY_S: Final = 300.0
 #: ``git config --unset`` exits 5 when the key is not set: the build is already on.
 _UNSET: Final = 5
 
@@ -145,13 +160,69 @@ def held_back(root: Path) -> str:
     )
 
 
-def queued(root: Path) -> str:
-    """The line saying the Python env is current and the native build now waits for the box."""
+def _site_packages(prefix: Path) -> list[str]:
+    return [str(p) for p in (*prefix.glob('Lib/site-packages'), *prefix.glob('lib/python*/site-packages'))]
+
+
+def dev_lab_at(prefix: Path) -> str:
+    """The dev-lab revision the environment at *prefix* carries: its git commit, else its version; ``'?'`` unknown."""
+    found = list(metadata.distributions(name='dev-lab', path=_site_packages(prefix)))
+    if not found:
+        return '?'
+    dist = found[0]
+    try:
+        url: object = json.loads(dist.read_text('direct_url.json') or '{}')
+    except ValueError:
+        url = {}
+    said = cast('dict[str, object]', url) if isinstance(url, dict) else {}
+    vcs = said.get('vcs_info')
+    if isinstance(vcs, dict) and (commit := cast('dict[str, object]', vcs).get('commit_id')):
+        return str(commit)[:12]
+    if isinstance(where := said.get('url'), str) and where.startswith('file:'):
+        code, head = _git(Path.from_uri(where), 'rev-parse', '--short=12', 'HEAD')
+        if code == 0 and head:
+            return head
+    return dist.version or '?'
+
+
+def queued(root: Path, pid: int | None = None) -> str:
+    """The line while the native build waits for the box: is the Python env already published, and the doors."""
+    env = venvpointer.current(root)
+    if env != Path(root) / venvpointer.POINTER and env.is_dir():
+        now = (
+            f'the Python env is ALREADY published at {env} with dev-lab {dev_lab_at(env)} '
+            f'(dev_lab, hooks and lint run now)'
+        )
+    else:
+        now = f'the Python env is NOT yet published ({Path(root) / venvpointer.POINTER} names none): hooks wait too'
+    stop = f'{sys.executable} -m dev_lab.dev.stoprun --pid {os.getpid() if pid is None else pid} --lane {root}'
     return (
-        f'[dep] the Python env of {root} is published (dev_lab, hooks and lint run now); the native build is queued '
-        f'for the box. A source-only lane skips it: {_door_line(root, "off")}, or up front: '
+        f'[dep] the native build of {root} is queued for the box; {now}. Not needed here: '
+        f'{_door_line(root, "off")} and stop the queued build: {stop}; or up front: '
         f'git -c {KEY}=false worktree add ...'
     )
+
+
+def while_queued(
+    root: Path, build: Callable[[], int], admitted: Callable[[Path], bool], every: float = WAIT_EVERY_S
+) -> int:
+    """Run *build*, saying :func:`queued` now and every *every* seconds until *admitted* (``root``) or it ends."""
+    emit(queued(root))
+    done = threading.Event()
+
+    def repeat() -> None:
+        while not done.wait(every):
+            if admitted(root):
+                return
+            emit(queued(root))
+
+    beat = threading.Thread(target=repeat, name='native-queued', daemon=True)
+    beat.start()
+    try:
+        return build()
+    finally:
+        done.set()
+        beat.join()
 
 
 def pending(root: Path) -> str:
