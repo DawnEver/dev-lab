@@ -289,6 +289,21 @@ _ENFORCED = {
     'SCHEDULER-ONLY-FOR-SERVING': (guard('tests/test_hpc_scheduler_only_for_serving.py'),),
     # 2026-11-20: a new workstation's doors died on a bare host-key failure; remote refuses an undeclared key.
     'SSH-HOST-KEY-DECLARED': (guard('tests/test_dev_remote_host_keys.py'),),
+    # 2026-12-04..09: ten rules landed with their mechanisms in this tree but no row here; each names the guard
+    # its registry row names.
+    'CHECK-RULINGS-BEFORE-ASKING': (guard('tests/test_task_rulings.py'),),
+    'CONFIG-IS-ACCESS-TASK-IS-ALLOCATION': (guard('tests/test_dev_allocation.py'),),
+    'HOOKS-LIVE-OR-LOUD': (guard('tests/test_dev_hookslive.py'),),
+    'NATIVE-WHEELS-DECLARED': (guard('tests/test_dev_nativewheels.py'),),
+    'NEVER-STOP': (guard('tests/test_dev_taskbacklog.py'),),
+    'PROPOSED-BEFORE-COMMIT': (guard('tests/test_dev_frozen.py'), guard('tests/test_dev_frozen_rows.py')),
+    'RECORDS-NEVER-LAND-IN-SCRATCH': (
+        guard('tests/test_dev_scratchrecords.py'),
+        guard('tests/test_dev_scratchcensus.py'),
+    ),
+    'STACKED-ON-DECLARED': (guard('tests/test_dev_pradmit.py'),),
+    'TIP-RED-STOPS-MERGES': (guard('tests/test_dev_forgetipred.py'),),
+    'WORK-FROM-THE-QUEUE': (guard('tests/test_dev_taskbacklog.py'), guard('tests/test_dev_taskmodules.py')),
 }
 
 #: Rules this repo does NOT yet refuse a violation of, BY NAME with the reason. A mapping rather than
