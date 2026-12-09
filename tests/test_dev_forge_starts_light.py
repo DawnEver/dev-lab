@@ -63,6 +63,6 @@ def test_a_verb_module_defers_what_one_subverb_reads(entry: str, absent: tuple[s
     The consent client reads the deny table only for a hook-bypass request; break-glass the audit and the gates
     only for ``audit`` and a gated merge.
     """
+    assert set(absent) <= _loaded(*absent), 'PLANTED CONTROL: the probe sees the deferred modules once imported'
     loaded = _loaded(entry)
-    assert entry in loaded, 'PLANTED CONTROL: the probe reads what the import loaded'
     assert not loaded & set(absent), f'{entry} imported {sorted(loaded & set(absent))} as it loaded'
