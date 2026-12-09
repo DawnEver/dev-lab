@@ -63,9 +63,11 @@ def test_a_declared_host_is_unaffected(tmp_path: Path) -> None:
     assert 'hooks' not in rendered['devhost']
     assert rendered['hpc']['reach'] == ['research']
     assert devprofile.refusal(rendered, 'an HPC action') is None
-    assert devhost.notice({**rendered, 'devhost': {**rendered['devhost'], 'unmanaged': 'ws'}}).startswith(
-        'HOST-CONFIG FIRST: this machine is UNMANAGED'
-    ), 'the session start names the enrollment door first on an unmanaged machine'
+    notice = devhost.notice({**rendered, 'devhost': {**rendered['devhost'], 'unmanaged': 'ws'}})
+    assert notice is not None
+    assert notice.startswith('HOST-CONFIG FIRST: this machine is UNMANAGED'), (
+        'the session start names the enrollment door first on an unmanaged machine'
+    )
 
 
 def test_bridge_hpc_renders_on_every_dev_machine_from_the_family(

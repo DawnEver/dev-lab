@@ -57,7 +57,7 @@ def _snapshot() -> Snapshot:
 def _supply(text: str) -> Supply:
     usage = parse_mmlsquota(text)
     assert usage is not None
-    return SlurmAccount([(_snapshot(), 'normal')], files=usage.files_left).measure('slurm:me')
+    return SlurmAccount([(_snapshot(), 'normal', None)], files=usage.files_left).measure('slurm:me')
 
 
 def test_a_home_at_its_file_limit_refuses_admission_naming_files_and_the_numbers() -> None:
@@ -102,7 +102,7 @@ def test_the_card_states_the_storage_and_says_a_full_home_claims_nothing(tmp_pat
     assert 'AT THE FILE LIMIT' not in storage_text(parse_mmlsquota(AT_BYTE_LIMIT)), 'PLANTED CONTROL'
     assert storage_text(None).startswith('unread'), 'unreadable is stated, never a zero'
     snapshot = _snapshot()
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='carol', slurm_account='a')])
+    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='carol', slurm_account='a', concurrent_cores=None)])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: full)
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: snapshot)
     standing = cluster.standing()

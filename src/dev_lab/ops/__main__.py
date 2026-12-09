@@ -1,6 +1,6 @@
 """``python -m dev_lab.ops --config <toml> <verb>``: the one door of every host role.
 
-Verbs: ``install``, ``promote``, ``judge``,
+Verbs: ``install``, ``promote``, ``relock`` (:mod:`.relock`), ``judge``,
 ``upgrade [--sha S --credential F | --subject | --follow]`` (:mod:`.upgrade`, :mod:`.upgradefollow`),
 ``probe``, ``breakglass serve|tick|landing`` (``landing``: the LAND tick's recorded state as JSON,
 :func:`dev_lab.ops.landtick.report`),
@@ -43,6 +43,7 @@ from dev_lab.ops.hostverbs import (
     judge_verb,
     probe_verb,
     promote_verb,
+    relock_verb,
     show,
 )
 from dev_lab.ops.redeemverbs import forge_verb, redeemer, secret_place, upgrade_verb
@@ -58,6 +59,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     verbs = parser.add_subparsers(dest='verb', required=True)
     verbs.add_parser('install').add_argument('--root', type=Path, default=Path('/'))
     verbs.add_parser('promote')
+    verbs.add_parser('relock', help='one relock pass over [ops.relock] repos')
     verbs.add_parser('judge', help='one judging pass over [ops.judge] repos')
     upgrading = verbs.add_parser('upgrade', help='install dev-lab at the tip of [ops.upgrade] ref')
     upgrading.add_argument('--sha', default='', help='a plan step: the tip sha its ops.upgrade grant names')
@@ -124,6 +126,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             show=lambda link: show(link, uri_only=args.uri),
         ),
         'judge': lambda: judge_verb(config),
+        'relock': lambda: relock_verb(config),
         'upgrade': lambda: upgrade_verb(config, args),
         'config': lambda: (
             configverbs.tick(config, alert=lambda title, detail: alert(config, title, detail), render=rendered)

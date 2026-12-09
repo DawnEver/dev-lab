@@ -119,23 +119,34 @@ class SettledHistories:
         One short page (the newest status; both forges list newest first): a post newer than the kept history --
         a request asked on a settled head -- drops the kept entry and reads the history again. Once per pass.
         """
+        return self._fresh(sha, self._client)
+
+    def prefetch_fresh(self, shas: Iterable[str]) -> None:
+        """:meth:`prefetch` *shas*, then probe every kept one as :meth:`fresh` does, :data:`READERS` at once.
+
+        v1 2026-12-08: ``forge queue`` probed 187 kept heads one by one (5.8 s of its read).
+        """
+        shas = list(dict.fromkeys(sha for sha in shas if sha))
+        self.prefetch(shas)
+        wanted = [sha for sha in shas if sha in self._kept and sha not in self._probed]
+        with ThreadPoolExecutor(max_workers=READERS) as pool:
+            list(pool.map(self._fresh, wanted, [copy.copy(self._client) for _ in wanted]))
+
+    def _fresh(self, sha: str, client: Client) -> tuple[CommitStatus, ...]:
         found = self(sha)
-        if not sha or sha not in self._kept or sha in self._probed:
-            return found
-        self._probed.add(sha)
-        path = (
-            f'{self._client.repo}/commits/{sha}/statuses'
-            if self._client.backend is GITHUB
-            else f'{self._client.repo}/statuses/{sha}'
-        )
-        newest = self._client.call('GET', f'{path}?{self._client.backend.page_param}=1') or []
+        with self._lock:
+            if not sha or sha not in self._kept or sha in self._probed:
+                return found
+            self._probed.add(sha)
+        path = f'{client.repo}/commits/{sha}/statuses' if client.backend is GITHUB else f'{client.repo}/statuses/{sha}'
+        newest: list[dict[str, Any]] = client.call('GET', f'{path}?{client.backend.page_param}=1') or []
         kept = max((one.id for one in found), default=0)
         if not any(int(raw.get('id') or 0) > kept for raw in newest):
             return found
         with self._lock:
             self._kept.pop(sha, None)
             self._memo.pop(sha, None)
-        return self._hold(sha, self._read(self._client, sha))
+        return self._hold(sha, self._read(client, sha))
 
     def previous_head(self, number: int, head: str) -> str:
         """The head PR *number* had when a tick last asked (``''``: never asked); *head* is remembered as its head.

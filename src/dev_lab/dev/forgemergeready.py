@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.log import emit
 
 from dev_lab.dev.branchset import declared_branchset
+from dev_lab.dev.forge import fetch_origin
+from dev_lab.dev.forgeadmission import fetch_pull
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import waiting
@@ -29,6 +31,7 @@ from dev_lab.dev.forgemergecall import MergeRefused, merge
 from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgestatus import status_list, status_post
+from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import (
     FAMILY_INTEGRATION,
     UNDECLARED_INTEGRATION,
@@ -38,6 +41,7 @@ from dev_lab.dev.lanepolicy import (
 )
 from dev_lab.dev.reviewturn import review_turn
 from dev_lab.dev.roles import CI, MERGE, roles_at
+from dev_lab.dev.trialmerge import present
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
@@ -83,7 +87,7 @@ def ready(root: Path, client: Client, number: int) -> str:
         _decide(client, pull.head_sha, 'pending', EXTERNAL)
         return f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} pending: {EXTERNAL}'
     else:
-        decision = judged(root, client, policy, branch=pull.head, number=number, head=pull.head_sha)
+        decision = _judged(root, client, policy, pull)
         if undeclared:
             decision = dataclasses.replace(decision, notes=(*decision.notes, UNDECLARED_INTEGRATION))
     missing = decision.missing
@@ -103,6 +107,13 @@ def ready(root: Path, client: Client, number: int) -> str:
     if unpassed := decision.unreviewed or decision.review:
         client.issue_comment(number, f'Merged WITHOUT a passing review (advisory) -- {unpassed}')
     return said
+
+
+def _judged(root: Path, client: Client, policy: Policy, pull: PullRequest) -> Decision:
+    """:func:`judged` on *pull*'s head, fetched first when absent: a run started for an older head reads the new one."""
+    if not present(root, (pull.head_sha,)):  # document-lab#170: else git cannot compare it and the post is error
+        fetch_pull(root, policy.integration, pull.number)
+    return judged(root, client, policy, branch=pull.head, number=pull.number, head=pull.head_sha)
 
 
 def _stopped(client: Client, pull: PullRequest) -> str:
@@ -137,7 +148,7 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
     """
     now = client.pr_view(pull.number)
     if now.merged:
-        return f'{said}; merged (by the forge before this call)'
+        return f'{said}; merged (by the forge before this call); {_cleaned(root, client, pull.number)}'
     if is_held(now.labels):  # HOLD RE-READ at the merge: a hold put on while it was judged stops it
         held = HELD.format(n=pull.number)
         _decide(client, pull.head_sha, 'pending', held)
@@ -149,10 +160,25 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
         if not client.pr_view(pull.number).merged:
             refusal = f'{said}; NOT merged -- {refused}'
             raise NotMerged(refusal) from refused
+        cleaned = _cleaned(root, client, pull.number)
         if isinstance(refused, MergeRefused):
-            return f'{said}; merged (by the forge before this call)'
-        return f'{said}; merged, but after it: {refused}'
-    return f'{said}; merged' + (f'; {deleted}' if deleted else '')
+            return f'{said}; merged (by the forge before this call); {cleaned}'
+        return f'{said}; merged, but after it: {refused}; {cleaned}'
+    return f'{said}; merged' + (f'; {deleted}' if deleted else '') + f'; {_cleaned(root, client, pull.number)}'
+
+
+def _said(line: str) -> None:
+    emit(f'[merge] {line}')
+
+
+def _cleaned(root: Path, client: Client, number: int) -> str:
+    """The landing's fold cleanup (:func:`~dev_lab.dev.landingfolds.clean_after_landing`), in the same tick."""
+    return clean_after_landing(
+        root, client, number, policy=_policy(root)[0], landed_as='',
+        ephemeral=declared_branchset(root).is_ephemeral, session='forge-merge',
+        say=_said,
+        fetch=fetch_origin,
+    )  # fmt: skip
 
 
 def _policy(root: Path) -> tuple[Policy, str]:

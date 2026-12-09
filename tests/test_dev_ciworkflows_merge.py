@@ -191,3 +191,15 @@ def test_the_merge_job_follows_the_check_workflows_the_repo_renders(tmp_path: Pa
     assert _gitea(tmp_path)[MERGER]['on']['workflow_run']['workflows'] == ['Gates', 'Review'], (
         'a review repo follows it'
     )
+
+
+def test_github_s_merge_tick_lands_on_the_status_that_completes_a_pr() -> None:
+    """A terminal ``admission`` runs the tick; a pending one and merge-ready's own decision do not.
+
+    learn-lab: every part is posted by the job token (it starts no workflow), so the ONE status that starts the tick
+    is ``admission`` (the user's token). The guard skipped it, and a green PR waited for the schedule (~11 h).
+    """
+    guard = tomllib.loads(BASE_PATH.read_text(encoding='utf-8'))['merge-tick.yml']['jobs']['merge-tick']['if']
+    assert "github.event.context == 'admission'" in guard, guard
+    assert "github.event.state != 'pending'" in guard, guard
+    assert "github.event.context != 'tests/merge-ready'" in guard, guard

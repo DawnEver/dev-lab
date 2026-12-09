@@ -78,6 +78,7 @@ def test_the_base_declares_the_family_stages_with_a_floor() -> None:
         'session-branch',
         'milestone-base',
         'closed-pr',
+        'land-wait',
         'lossless-delete',
         'pr-current',
         'pr-notices',
@@ -169,6 +170,7 @@ def test_a_repo_layer_is_read_from_its_pyproject(tmp_path: Path) -> None:
         'session-branch',
         'milestone-base',
         'closed-pr',
+        'land-wait',
         'lossless-delete',
         'pr-current',
         'pr-notices',
@@ -995,7 +997,7 @@ def test_a_row_whose_executable_is_missing_refuses_naming_row_file_and_door(tmp_
     assert code == 1
     assert 'ruff-msg' in said
     assert missing in said
-    assert f'python -m dev_lab.dev.dep --sync in {tmp_path.as_posix()}' in said
+    assert f'python -m dev_lab.dev.dep --bootstrap {tmp_path.as_posix()}' in said
     real = runner._run_hook(hook, [[missing, 'msg']], tmp_path, None, None, env={}, tree='')
     assert real[0] == 1, 'the real subprocess runner is caught the same way'
     assert missing in real[1]

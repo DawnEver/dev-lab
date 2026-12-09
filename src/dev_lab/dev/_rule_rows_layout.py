@@ -77,6 +77,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ('tests/test_dev_nativefirst.py',),
     ),
     (
+        'NATIVE-WHEELS-DECLARED',
+        (
+            # Why: user-approved 2026-12-06 (D17/D19/D36) -- external users get wheels only through the opt-in.
+            'A GitHub repo whose `[build-system] build-backend` is maturin declares `[tool.dev_lab.native] wheels` '
+            '(the door names `wheels = ["linux", "windows", "macos"]` and the D36 options `versioned`/`existing`); '
+            'a Gitea repo is not judged. Always on in every family checkout building native '
+            '(`dev_lab.dev.nativewheels`).'
+        ),
+        ('tests/test_dev_nativewheels.py',),
+    ),
+    (
         'OWNER-DAG',
         (
             # Why: user-approved 2026-11-25 (principles `everything-in-its-place`, `no-detour`; v1 D67/D68).

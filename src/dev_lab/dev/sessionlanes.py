@@ -41,11 +41,13 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons.config import section
+from lab_commons.log import emit
 
 from dev_lab.dev import harness
 from dev_lab.dev.checkout import git_answer
 from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.gitdirs import common_dir, git_dir
+from dev_lab.dev.taskremind import PUSH_DOOR
 
 __all__ = [
     'ALL_DOOR', 'CENSUS_BOUND_S', 'DOOR', 'LANE_BUDGET_S', 'LANE_WORKERS', 'OPEN_PR_CAP',
@@ -58,6 +60,8 @@ OPEN_PR_CAP: Final = 5
 #: The bound of the Stop census's forge read, in seconds: past it the census says nothing.
 CENSUS_BOUND_S: Final = 10.0
 
+#: The flag every census git call leads with: git takes no optional lock (``index.lock`` on a status refresh).
+_READ_ONLY: Final = ('--no-optional-locks',)
 #: The leftover census deadline at Stop, in seconds: a 152-lane box measured its whole Stop at 14 s (2026-12-06).
 LANE_BUDGET_S: Final = 12.0
 #: How many lanes the census checks at once: each check is a few git processes, mostly waiting on the disk.
@@ -66,7 +70,7 @@ LANE_WORKERS: Final = 8
 ALL_DOOR: Final = 'python -m dev_lab.dev.sessionlanes (every lane of this repository, no budget)'
 
 #: What clears a leftover: commit the edits on the lane's branch, then push it.
-DOOR: Final = 'commit it, then python -m dev_lab.dev.netverb -- git push -u origin {branch}'
+DOOR: Final = 'commit it, then ' + PUSH_DOOR
 
 #: The per-tree git files whose time says the tree was worked in.
 _STAMPS: Final = ('index', 'logs/HEAD', 'HEAD')
@@ -77,7 +81,13 @@ class _Spent(Exception):
 
 
 def _git(tree: Path, *args: str, until: float | None = None, clock: Callable[[], float] = time.monotonic) -> str | None:
-    """``git <args>`` in *tree*, or ``None`` when git could not answer; raises :class:`_Spent` past *until*."""
+    """``git <args>`` in *tree*, or ``None`` when git could not answer; raises :class:`_Spent` past *until*.
+
+    READ-ONLY GIT: every call carries ``--no-optional-locks``. A plain ``git status`` refreshes the index and so takes
+    ``index.lock``; a census killed at its budget mid-write left a stale ``index.lock`` in a lane, which then refused
+    that lane's next commit (2026-12-07). The census only reads, so it never takes the lock.
+    """
+    args = (*_READ_ONLY, *args)
     if until is None:
         return git_answer(tree, *args)[0]
     left = until - clock()
@@ -292,7 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     """:data:`ALL_DOOR`: every lane of the current repository holding leftover state, no budget. Always 0."""
     del argv
     for line in leftovers(Path.cwd(), since=0.0):
-        print(line)  # noqa: T201 -- the door's whole output
+        emit(line)
     return 0
 
 

@@ -32,16 +32,18 @@ from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR
 from dev_lab.dev.forgemerge import hidden_reds
+from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import RESUME_DOOR as PAUSE_RESUME_DOOR
 from dev_lab.dev.forgepause import Pause
 from dev_lab.dev.forgestatus import CommitStatus
+from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.netverb import Report
 from dev_lab.dev.reviewgate import DeclarationUnread
 from dev_lab.dev.servelock import held
 from dev_lab.ops import breakglass as breakglass_module
 from dev_lab.ops import hostverbs
 from dev_lab.ops.breakglass import BreakglassRefused, Server, merge_message
-from dev_lab.ops.breakglassforge import ClientForge, NotAncestor, NotFastForward, fast_forward, merge_at
+from dev_lab.ops.breakglassforge import ClientForge, MergeRules, NotAncestor, NotFastForward, fast_forward, merge_at
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES, Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
@@ -82,6 +84,11 @@ class FakeForge:
     refuse_ff: str = ''
     #: A standing landing pause (D132); none by default.
     pause: Pause | None = None
+    #: The integration ``uv.lock`` the relock watch reads; empty plants one the forge cannot serve.
+    lock: str = ''
+    #: ``relock.yml`` runs (epoch seconds) and the dispatches the watch made.
+    runs: list[float] = field(default_factory=list)
+    dispatched: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Not fields, so a subclass built from ``**kwargs`` keeps its signature: what the merge-at tests plant."""
@@ -89,6 +96,9 @@ class FakeForge:
         self.read: list[str] = []
         #: A non-empty reason plants a landed sha the PR head does not descend from.
         self.refuse_at = ''
+        #: A planted forge refusal of the PR merge (a head moved past the pinned one), and the branch it leaves.
+        self.refuse_merge: Exception | None = None
+        self.holds = True
 
     def paused(self) -> Pause | None:
         return self.pause
@@ -97,14 +107,35 @@ class FakeForge:
         """No open PR unless a subclass lists some: the LAND tick reads every served repo's."""
         return []
 
-    def comments(self, number: int) -> list[str]:
-        del number
+    def merge_rules(self, branch: str) -> MergeRules:
+        del branch
+        return MergeRules(can_merge=True)
+
+    def labeled_issues(self, label: str) -> list[int]:
+        del label
         return []
+
+    def open_issue(self, title: str, body: str, label: str) -> int:
+        del title, body, label
+        return 0
 
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:
             raise ForgeCallFailed(Report(f'GET /pulls/{number}', (), 1))
         return self.labeled.get(number, ())
+
+    def file_at(self, path: str, ref: str) -> str:
+        if not self.lock:
+            unread = f'{path} at {ref} cannot be read: 404'
+            raise DeclarationUnread(unread)
+        return self.lock
+
+    def workflow_runs(self, workflow: str) -> list[float]:
+        del workflow
+        return self.runs
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        self.dispatched.append(f'{workflow}@{ref}')
 
     def declaration(self, ref: str) -> str:
         if ref not in self.manifests:
@@ -126,9 +157,14 @@ class FakeForge:
     def comment(self, number: int, body: str) -> None:
         self.calls.append(('comment', number, body))
 
+    def comments(self, number: int) -> list[str]:
+        return [str(call[2]) for call in self.calls if call[0] == 'comment' and call[1] == number]
+
     def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
         del head, force
         self.calls.append(('merge', number, message))
+        if self.refuse_merge is not None:
+            raise self.refuse_merge
         return ''
 
     def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
@@ -140,7 +176,16 @@ class FakeForge:
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """The integration branch re-read after a merge: it holds the merged head (a planted one may not)."""
         self.calls.append(('contains', 0, f'{branch}@{sha}'))
-        return TIP, True
+        return TIP, self.holds
+
+    def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
+        """The landing's fold cleanup: recorded; what it says is the line (a planted failure says so)."""
+        del policy
+        self.calls.append(('folds', number, landed_as))
+        return self.folds_said
+
+    #: What the landing's fold cleanup says (a failure is a line, never an exception).
+    folds_said: str = 'folds cleaned'
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         if self.refuse_ff:
@@ -229,7 +274,7 @@ def host(tmp_path: Path) -> Host:
 def test_a_wave_merges_without_a_code_and_summarizes_on_close(host: Host) -> None:
     assert 'open for 4 h, at most 3' in host.open()
     assert host.merge().startswith(f'merged {ALPHA}#7')
-    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']  # merged, re-read, then said
+    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment', 'folds']  # ... then cleaned
     assert reason(host.forge.calls[0][2]) == 'review-bot is down'  # the existing Break-Glass notice reads it
     report = host.ask('close')
     [(_title, summary)] = host.alerts
@@ -367,7 +412,7 @@ def test_a_merge_beyond_the_cap_is_refused(host: Host) -> None:
     host.merge()
     with pytest.raises(BreakglassRefused, match='no break-glass wave is open'):  # the cap ended the wave
         host.merge()
-    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']  # the one merge only
+    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment', 'folds']  # the one merge only
 
 
 def test_an_unacknowledged_audit_never_blocks_the_next_wave(host: Host) -> None:
@@ -538,7 +583,7 @@ def test_the_declaration_is_read_at_the_prs_base_not_the_default_branch(host: Ho
     host.forge = FakeForge()  # the default branch ``main`` declares nothing; the base ``integrate/main`` does
     host.open()
     assert 'merged' in host.merge()
-    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']
+    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment', 'folds']
 
 
 def test_each_repo_is_merged_on_its_own_forge(host: Host) -> None:
@@ -791,7 +836,7 @@ def test_a_merge_alerts_nothing_while_the_wave_is_open(host: Host) -> None:
     host.merge()
     host.merge(pr=8)
     assert host.alerts == []
-    assert _outcomes(host) == ['opened', 'merged', 'merged']
+    assert _outcomes(host) == ['opened', 'merged', 'folds', 'merged', 'folds']
 
 
 def test_closing_a_wave_that_merged_sends_one_summary_of_every_merge(host: Host) -> None:
@@ -1204,7 +1249,7 @@ def test_at_an_ancestor_lands_that_commit_and_leaves_the_pr_open(host: Host) -> 
     host.open()
     said = host.merge(at=REVIEWED)
     assert f'{ALPHA}#7 at {REVIEWED[:12]}' in said
-    assert [call[0] for call in host.forge.calls] == ['merge_at', 'contains', 'comment']
+    assert [call[0] for call in host.forge.calls] == ['merge_at', 'contains', 'comment', 'folds']
     assert host.forge.calls[0][2].startswith(f'integrate/main@{REVIEWED}')
     assert f'Landed: {REVIEWED}' in host.forge.calls[0][2]  # the merge commit records the landed sha
     assert host.forge.calls[1][2] == f'integrate/main@{REVIEWED}'  # the branch is judged to hold THAT sha
@@ -1224,11 +1269,40 @@ def test_at_a_commit_the_head_does_not_descend_from_is_refused_naming_the_door(h
     assert 'merged' in host.merge(at=REVIEWED)  # CONTROL: the refusal spent nothing
 
 
-def test_at_the_head_is_the_normal_merge(host: Host) -> None:
+def test_at_the_head_lands_that_exact_sha_never_the_prs_merge(host: Host) -> None:
+    """v1 #3364: a PR merge lands the head the forge holds THEN; --at equal to the head lands exactly that sha."""
     host.open()
     host.merge(at=HEAD)
-    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']
-    assert 'stays OPEN' not in host.forge.calls[2][2]
+    assert [call[0] for call in host.forge.calls] == ['merge_at', 'contains', 'comment', 'folds']
+    assert host.forge.calls[0][2].startswith(f'integrate/main@{HEAD}')
+    assert 'stays OPEN' not in host.forge.calls[2][2]  # nothing remains on the branch to name
+
+
+def test_a_head_moved_since_the_review_is_refused_naming_both(host: Host) -> None:
+    host.open()
+    with pytest.raises(BreakglassRefused, match=rf'#7 head is {HEAD[:12]}, not the {REVIEWED[:12]}'):
+        host.merge(head=REVIEWED, at=REVIEWED)
+    assert host.forge.calls == []
+
+
+def test_the_forge_refusing_a_moved_head_is_reported(host: Host) -> None:
+    host.open()
+    host.forge.refuse_merge = MergeRefused(
+        'the head moved: re-review it', ForgeCallFailed(Report(('POST', '/pulls/7/merge'), (), 1))
+    )
+    host.forge.holds = False
+    with pytest.raises(BreakglassRefused, match='the head moved'):
+        host.merge()
+    assert host.forge.calls[0][0] == 'merge'
+
+
+def test_the_audit_records_the_pr_head_and_the_landed_sha(host: Host) -> None:
+    host.open()
+    host.merge(at=REVIEWED)
+    assert host.config.breakglass is not None
+    lines = [json.loads(line) for line in Path(host.config.breakglass.log).read_text(encoding='utf-8').splitlines()]
+    merged = next(line for line in lines if line.get('outcome') == 'merged')
+    assert (merged['head'], merged['landed']) == (HEAD, REVIEWED)
 
 
 def test_merge_at_pushes_a_merge_of_the_ancestor_and_refuses_one_off_the_head(tmp_path: Path) -> None:
@@ -1247,3 +1321,33 @@ def test_merge_at_pushes_a_merge_of_the_ancestor_and_refuses_one_off_the_head(tm
     assert git_out(bare, 'rev-parse', 'integrate/main') == tip
     assert git_out(bare, 'rev-parse', f'{tip}^1', f'{tip}^2').split() == [moved, reviewed]
     assert 'x2.txt' not in git_out(bare, 'ls-tree', '--name-only', tip)
+
+
+def test_the_tick_alarms_a_served_repo_whose_relock_stalled(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RELOCK-IS-CURRENT (PROPOSED): the hourly tick reads each served repo's lock by lock/lag and alerts once."""
+    from dev_lab.ops import relockwatch  # noqa: PLC0415 -- the watch the tick runs
+
+    late = ('uv.lock pins lab-commons 3 landings (51.9 h) behind its integrate/main (window 8.0 h)',)
+    monkeypatch.setattr(relockwatch, 'floating_lag', lambda _lock, _window: late)
+    host.forge.lock = 'LOCK'
+    host.server.tick()
+    host.server.tick()
+    stalled = [title for title, _ in host.alerts if title.startswith('RELOCK STALLED')]
+    assert len(stalled) == 1, host.alerts
+    assert host.forge.dispatched == ['relock.yml@integrate/main'], 'no run listed: the host dispatched it once'
+
+
+def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never_undoes_it(host: Host) -> None:
+    """User ruling 2026-12-06: folds are cleaned AT landing, in the same operation; a failure is said, never undone."""
+    host.open()
+    said = host.merge()
+    assert said.startswith(f'merged {ALPHA}#7'), said
+    assert 'folds cleaned' in said, said
+    assert ('folds', 7, TIP) in host.forge.calls, 'cleaned at the tip that holds the landing'
+    host.forge.folds_said = 'folds NOT cleaned -- fetching failed; the serve sweep retries'
+    again = host.merge(pr=8)
+    assert again.startswith(f'merged {ALPHA}#8'), again
+    assert 'folds NOT cleaned' in again, again
+    assert host.config.breakglass is not None
+    audit = Path(host.config.breakglass.log).read_text(encoding='utf-8')
+    assert 'folds NOT cleaned' in audit, 'the landing log carries the failed cleanup'

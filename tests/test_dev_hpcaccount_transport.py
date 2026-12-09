@@ -150,7 +150,7 @@ def test_the_named_login_host_is_tried_first_and_a_failover_host_is_probed_brief
     assert transport.ordered_targets(_GRANT) == _GRANT.targets
     assert transport.grant_runner(_GRANT, first='alice@login02')('hostname') == 'out'
     assert opened == [
-        ('alice@login02.example', 300.0, 'hostname'),
+        ('alice@login02.example', transport.PROBE_S, 'true'),  # the lead is probed too (#1605)
         ('alice@login01.example', transport.PROBE_S, 'true'),
         ('alice@login01.example', 300.0, 'hostname'),
     ]

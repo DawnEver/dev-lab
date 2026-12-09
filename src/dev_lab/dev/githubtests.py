@@ -5,8 +5,10 @@ workstation -- ever produces a test part of a GitHub repo. Every place that coul
 
 * the family's roles binding (:func:`family_refusals`): ``[roles.github] tests``, or a GitHub repo's
   ``[roles.repos."<owner>/<repo>"] tests``, bound to anything but ``"ci"``;
-* an HPC account's ``[deploy] repos`` row (:func:`account_refusals`): a GitHub repo the family binds a role of to
-  THIS account's grant -- the account would serve its queue -- unless the row claims nothing (``claims = "none"``);
+* an HPC account's ``[deploy] repos`` row (:func:`account_refusals`): a GitHub repo (its remote read from the row,
+  else its ``[family_repos]`` row) that declares ``verify`` or ``claims`` -- an account may deploy one as the kit,
+  never verify it (user ruling 2026-12-06) -- or that the family binds a role of to THIS account's grant;
+* a cluster seat's ``forge serve`` on a GitHub repo (:func:`serve_refusal`): refused before it reads a part;
 * the repo itself (:func:`dev_lab.dev.rolecheck.repo_refusals`): a required part GitHub Actions does not post.
 
 A Gitea repo is untouched: its tests may be bound to a cluster or a host. The forge of a repo is read from its remote
@@ -16,14 +18,14 @@ A Gitea repo is untouched: its tests may be bound to a cluster or a host. The fo
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from dev_lab.dev._forgebackends import backend_for
-from dev_lab.dev.accounthost import grant_of
+from dev_lab.dev.accounthost import grant_of, resolved_repos
 from dev_lab.dev.forge import UnreadableRemote, forge_of_url
 from dev_lab.dev.roles import CI, HPC, ROLES, TESTS, Unbound, binding, executor_from
 
-__all__ = ['DOOR', 'FORGE', 'RULE', 'account_refusals', 'family_refusals', 'on_github']
+__all__ = ['DOOR', 'FORGE', 'RULE', 'VERIFIER', 'account_refusals', 'family_refusals', 'on_github', 'serve_refusal']
 
 #: The rule's registered id (``dev_lab.dev.rules``).
 RULE: Final = 'GITHUB-TESTS-ON-ACTIONS'
@@ -31,6 +33,10 @@ RULE: Final = 'GITHUB-TESTS-ON-ACTIONS'
 FORGE: Final = 'github'
 #: Where a GitHub repo's part that needs more than the base job goes instead of onto a host.
 DOOR: Final = 'its parts come from GitHub Actions: declare them in [tool.dev_lab.parts] hosted'
+#: Why an account never verifies a GitHub repo, and the door: who verifies it instead.
+VERIFIER: Final = 'GitHub CI is its verifier'
+#: The ``[deploy] repos`` keys that make an account verify a repo (its parts, its claims).
+VERIFYING_KEYS: Final = ('verify', 'claims')
 
 
 def _slug(url: str) -> str | None:
@@ -89,10 +95,19 @@ def account_refusals(name: str, host: Mapping[str, Any], layer: Mapping[str, Any
     if grant is None:
         return []  # accounthost.check names a file of no grant
     found: list[str] = []
-    rows: list[Mapping[str, Any]] = host.get('deploy', {}).get('repos', [])
+    resolved: list[object] = resolved_repos(host.get('deploy', {}), layer)
+    rows = [cast('Mapping[str, Any]', row) for row in resolved if isinstance(row, Mapping)]
     for row in rows:
         repo = _slug(str(row.get('url', '')))
-        if repo is None or row.get('claims') == 'none':
+        if repo is None:
+            continue
+        label = f'{name}: [deploy] repos {row.get("name", repo)} ({repo})'
+        if keys := [key for key in VERIFYING_KEYS if key in row]:
+            found.append(
+                f'{label} declares {" and ".join(keys)}, yet its remote is on github.com: an account may deploy a '
+                f'GitHub repo as the kit, never verify it ({RULE}) -- drop {" and ".join(keys)} from the row; '
+                f'{VERIFIER}'
+            )
             continue
         for role in ROLES:
             try:
@@ -102,9 +117,18 @@ def account_refusals(name: str, host: Mapping[str, Any], layer: Mapping[str, Any
             here = executor.cluster == grant.get('cluster') and executor.grant_role == grant.get('role')
             if executor.kind == HPC and here:
                 found.append(
-                    f'{name}: [deploy] repos {row.get("name", repo)} ({repo}) would be served here -- {where} = '
-                    f'{executor} binds it to this account, yet a GitHub repo is tested only by GitHub Actions '
-                    f'({RULE}): bind its roles off this grant, or declare claims = "none" on the row; {DOOR}'
+                    f'{label} would be served here -- {where} = {executor} binds it to this account, yet a GitHub '
+                    f'repo is tested only by GitHub Actions ({RULE}): bind its roles off this grant; {DOOR}'
                 )
                 break
     return found
+
+
+def serve_refusal(repo_url: str) -> str | None:
+    """Why a cluster seat's ``forge serve`` refuses *repo_url* -- a GitHub repo -- else ``None``."""
+    if not on_github(repo_url):
+        return None
+    return (
+        f'{repo_url} is on github.com: a cluster account never verifies a GitHub repo ({RULE}) -- {VERIFIER}; '
+        'serve it nowhere here, and drop any verify or claims on its [deploy] repos row'
+    )

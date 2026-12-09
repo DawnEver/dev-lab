@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -32,11 +31,11 @@ class ReadMemo(dict[tuple[str, str], Any]):
         return copy.deepcopy(self[key])
 
 
-def remembering(client: Callable[[Path], Client]) -> Callable[[Path], Client]:
-    """*client*, each one it builds reading through ONE fresh :class:`ReadMemo`: one pass's."""
+def remembering[K](client: Callable[[K], Client]) -> Callable[[K], Client]:
+    """*client*, each one it builds (per checkout or forge) reading through ONE fresh :class:`ReadMemo`: a pass."""
     memo = ReadMemo()
 
-    def built(here: Path) -> Client:
+    def built(here: K) -> Client:
         made = client(here)
         made.memo = memo
         return made

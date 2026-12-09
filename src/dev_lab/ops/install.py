@@ -32,6 +32,7 @@ from typing import Any, Final
 
 from lab_commons.config import CONFIG_ENV, FAMILY_TABLE
 
+from dev_lab.dev import boxmigrate
 from dev_lab.dev.machinehome import default_layout
 from dev_lab.dev.taskkeys import REVIEW_TASK, loader
 from dev_lab.ops import forcecommand, forgerunner, sshca
@@ -74,6 +75,25 @@ def _promote(config: OpsConfig) -> dict[str, str]:
     return {
         f'etc/systemd/system/{_UNIT}-promote.service': service,
         f'etc/systemd/system/{_UNIT}-promote.timer': timer,
+    }
+
+
+def _relock(config: OpsConfig) -> dict[str, str]:
+    """The relock duty (user ruling D139): the promote user's identity and home, on its own hourly timer."""
+    role, promote = config.relock, config.promote
+    if role is None or promote is None:  # load refuses a relock without promote
+        return {}
+    body = ['Type=oneshot', f'User={promote.user}', f'Environment=HOME={config.home}',
+            f'ExecStart={door(config, "relock")}', f'MemoryMax={role.memory_max}']  # fmt: skip
+    service = service_unit(config, role, 'Relock each bound repo onto its rolling pr/relock (dev_lab.ops)', body,
+                           network=True)  # fmt: skip
+    timer = (
+        '[Unit]\nDescription=Rolling relock (dev_lab.ops)\n'
+        f'[Timer]\nOnCalendar={role.schedule}\nPersistent=true\n[Install]\nWantedBy=timers.target\n'
+    )
+    return {
+        f'etc/systemd/system/{_UNIT}-relock.service': service,
+        f'etc/systemd/system/{_UNIT}-relock.timer': timer,
     }
 
 
@@ -206,9 +226,10 @@ def files(config: OpsConfig) -> dict[str, str]:
     if config.access is not None:
         secret_file(config)  # refuse two TOTP secrets on one host before anything renders
     access = access_files(config.access, sshca.trusted(config.ssh_ca)) if config.access is not None else {}
-    return {
+    rendered = {
         **(sshca.files(ca) if (ca := sshca.trusted(config.ssh_ca)) is not None else {}),
         **_promote(config),
+        **_relock(config),
         **_judge(config),
         **_breakglass(config),
         **_consent(config),
@@ -216,6 +237,10 @@ def files(config: OpsConfig) -> dict[str, str]:
         **scheduled(config),
         **forgerunner.files(config),
     }
+    if both := sorted(unit for unit in config.retired_units if f'etc/systemd/system/{unit}' in rendered):
+        msg = f'[ops] retired_units names units this config renders: {both}; a unit is rendered or retired, not both'
+        raise ValueError(msg)
+    return rendered
 
 
 def _consent_steps(config: OpsConfig, root: Path) -> list[str]:
@@ -234,9 +259,11 @@ def _consent_steps(config: OpsConfig, root: Path) -> list[str]:
 
 def _steps(config: OpsConfig, root: Path, prepared: list[str], access: Prepared | None) -> tuple[str, ...]:
     steps = sshca.steps() if sshca.trusted(config.ssh_ca) is not None else []  # the KRL exists before any sshd reload
+    steps.append(shlex.join(boxmigrate.command(config.python)))  # LEDGER-MIGRATES-ON-INSTALL, before any (re)start
     if config.promote is not None:
         steps += [f'id {config.promote.user} || useradd --system --home-dir {config.home} {config.promote.user}',
                   *prepared, 'systemctl daemon-reload', f'systemctl enable --now {_UNIT}-promote.timer']  # fmt: skip
+        steps += [f'systemctl enable --now {_UNIT}-relock.timer'] * (config.relock is not None)
     else:
         steps += prepared
     steps += _judge_steps(config)

@@ -13,6 +13,7 @@ import tempfile
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, Protocol, cast
@@ -34,7 +35,9 @@ from dev_lab.dev.forgepulls import comment_list, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import GITHUB, Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
-from dev_lab.dev.reviewgate import manifest_at
+from dev_lab.dev.landingfolds import clean_after_landing
+from dev_lab.dev.lanepolicy import Policy
+from dev_lab.dev.reviewgate import file_at, manifest_at
 from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
 from dev_lab.ops.wavesweep import Pull
@@ -44,6 +47,7 @@ __all__ = [
     'Forge',
     'NotAncestor',
     'NotFastForward',
+    'clean_folds_at',
     'contains',
     'credential',
     'fast_forward',
@@ -190,6 +194,35 @@ class MergeRules:
     required: tuple[str, ...] = ()
 
 
+def clean_folds_at(
+    url: str, header: str, client: Client, number: int, *, landed_as: str, policy: Policy,
+    ephemeral: Callable[[str], bool],
+) -> str:  # fmt: skip
+    """PR *number*'s landing fold cleanup (:func:`dev_lab.dev.landingfolds.clean_after_landing`) on *url*; its line.
+
+    Judged in a throwaway repository holding every branch of *url* as ``origin/<branch>`` (whole objects: the content
+    judge reads blobs, and no lazy fetch runs without the header); each delete is a leased push as the break-glass
+    identity. Never raises: a fetch that fails is the line.
+    """
+    env = _env(header)
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-folds-') as held:
+        where = Path(held)
+        _git(where, env, 'init', '-q')
+        got = _git(where, env, 'fetch', '-q', '--no-tags', url, '+refs/heads/*:refs/remotes/origin/*')
+        if got.returncode != 0:
+            return f'folds NOT cleaned -- fetching {url} failed: {got.stderr.strip()[-300:]}; the serve sweep retries'
+
+        def push(root: Path, branch: str, sha: str) -> str:
+            lease = f'--force-with-lease=refs/heads/{branch}:{sha}'
+            done = _git(root, env, 'push', '-q', lease, url, '--delete', f'refs/heads/{branch}')
+            return '' if done.returncode == 0 else done.stderr.strip()[-300:]
+
+        return clean_after_landing(
+            where, client, number, policy=policy, landed_as=landed_as, ephemeral=ephemeral, session='break-glass',
+            say=lambda _line: None, fetch=lambda _root: None, push=push,
+        )  # fmt: skip
+
+
 class Forge(Protocol):
     """The forge calls the role makes, on one repository, as the break-glass identity."""
 
@@ -225,7 +258,7 @@ class Forge(Protocol):
         ...
 
     def labeled_issues(self, label: str) -> Sequence[int]:
-        """The number of every open issue labelled *label*."""
+        """The number of every open issue labeled *label*."""
         ...
 
     def merge_rules(self, branch: str) -> MergeRules:
@@ -233,7 +266,7 @@ class Forge(Protocol):
         ...
 
     def open_issue(self, title: str, body: str, label: str) -> int:
-        """Open an issue *title* saying *body*, labelled *label* (the label made when absent); its number."""
+        """Open an issue *title* saying *body*, labeled *label* (the label made when absent); its number."""
         ...
 
     def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
@@ -255,8 +288,24 @@ class Forge(Protocol):
         """The repository's standing landing pause (:func:`dev_lab.dev.forgepause.paused`), else ``None``."""
         ...
 
+    def file_at(self, path: str, ref: str) -> str:
+        """The text of *path* at *ref*; raises ``ValueError`` when it cannot be read."""
+        ...
+
+    def workflow_runs(self, workflow: str) -> Sequence[float]:
+        """When each listed run of *workflow* was created (epoch seconds), newest first."""
+        ...
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        """Start *workflow* on *ref* (``workflow_dispatch``)."""
+        ...
+
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """``(tip, held)``: *branch* re-read now, and whether it holds *sha*; raises ``OSError`` when unread."""
+        ...
+
+    def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
+        """Close and delete what landed PR *number* folds (:func:`clean_folds_at`); the line said. Never raises."""
         ...
 
 
@@ -332,7 +381,7 @@ class ClientForge:
         return MergeRules(None if push is None else bool(push), tuple(dict.fromkeys(required)))
 
     def labeled_issues(self, label: str) -> Sequence[int]:
-        """Every open issue labelled *label* (the listing :func:`dev_lab.dev.forgepause.paused` reads too)."""
+        """Every open issue labeled *label* (the listing :func:`dev_lab.dev.forgepause.paused` reads too)."""
         return [one.number for one in self._client.issue_list(state='open', labels=(label,))]
 
     def open_issue(self, title: str, body: str, label: str) -> int:
@@ -350,6 +399,21 @@ class ClientForge:
         """A merge of *sha* pushed as the break-glass identity (:func:`merge_at`); the PR stays open."""
         return merge_at(self._url, self._header, number, sha=sha, integration=integration, message=message)
 
+    def file_at(self, path: str, ref: str) -> str:
+        """The text of *path* at *ref*, as the forge holds it (:func:`dev_lab.dev.reviewgate.file_at`)."""
+        return file_at(self._client, path, ref)
+
+    def workflow_runs(self, workflow: str) -> Sequence[float]:
+        """When the newest runs of *workflow* were created (epoch seconds), newest first (GitHub Actions)."""
+        answer: Any = self._client.call('GET', f'{self._client.repo}/actions/workflows/{workflow}/runs?per_page=5')
+        body = cast('dict[str, Any]', answer) if isinstance(answer, dict) else {}
+        runs: list[dict[str, Any]] = body.get('workflow_runs', [])
+        return [datetime.fromisoformat(one['created_at']).timestamp() for one in runs if one.get('created_at')]
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        """Start *workflow* on *ref* by ``workflow_dispatch`` (the App needs ``actions: write``)."""
+        self._client.call('POST', f'{self._client.repo}/actions/workflows/{workflow}/dispatches', {'ref': ref})
+
     @property
     def _header(self) -> str:
         return f'Authorization: {authorization("x-access-token", self._token, "")}'
@@ -357,6 +421,21 @@ class ClientForge:
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """Whether *branch* holds *sha*, re-read as the break-glass identity (:func:`contains`)."""
         return contains(self._url, self._header, branch, sha)
+
+    def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
+        """What landed PR *number* folds, closed and deleted (:func:`clean_folds_at`) under the merge's branch set."""
+        try:
+            found = self._client.pr_view(number)
+            declared = merge_branchset(
+                manifest_at(self._client, found.base), f'pyproject.toml at {found.base}',
+                lambda: manifest_at(self._client, found.head_sha), f'pyproject.toml at {found.head_sha}',
+            )  # fmt: skip
+        except (OSError, ValueError) as unread:
+            return f'folds NOT cleaned -- the branch set was not read: {unread}; the serve sweep retries'
+        return clean_folds_at(
+            self._url, self._header, self._client, number, landed_as=landed_as, policy=policy,
+            ephemeral=declared.is_ephemeral,
+        )  # fmt: skip
 
     def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
         """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend); the delete line.

@@ -27,8 +27,10 @@ from lab_commons.config import config_path, section
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.hpc.retired import refuse_retired_keys
 
+from dev_lab.dev import gpuneeds
 from dev_lab.dev.forgeaffinity import declared
 from dev_lab.dev.forgeseatrequest import bound_of
+from dev_lab.dev.githubtests import serve_refusal
 from dev_lab.dev.hpcaccount.grantslice import refused_with_door
 from dev_lab.dev.hpcaccount.spec import load, schedule_tick
 
@@ -71,14 +73,19 @@ def declaration(
     *withhold*; the rest is served.
 
     Raises:
-        DeclarationRefused: a reader refused the machine file (or the family file under it).
+        DeclarationRefused: a reader refused the machine file (or the family file under it), or a cluster seat
+            was asked to serve a GitHub repo (:func:`dev_lab.dev.githubtests.serve_refusal`).
 
     """
+    if seat is not None and (github := serve_refusal(repo)) is not None:
+        msg = f'released, not served this tick: {github}'
+        raise DeclarationRefused(msg)
     try:
         table = section('schedule') if table is None else table
         schedule_tick(table)  # its period, refused here by name rather than mid-tick
         refuse_retired_keys('serve', section('serve'))
         refuse_retired_keys('capabilities', section('capabilities'))
+        gpuneeds.refuse_declared(section('capabilities'))
         capable = supplied(section('capabilities'), withhold)
         priority = Priority.of(section(PRIORITY_TABLE))
         serves = Serves.of(section(SERVE_TABLE))

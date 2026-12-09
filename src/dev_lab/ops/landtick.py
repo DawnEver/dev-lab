@@ -33,7 +33,7 @@ tick never falls back to a forced merge.
 
 THE HEALTH LINE (:func:`health`): the same pass yields one line per repo -- its open PRs, the oldest one's age, the
 first blocker and whether the integration tip has stood red past :data:`RED_ALARM_S` -- which the server posts every
-:data:`HEALTH_EVERY_S` (:meth:`dev_lab.ops.breakglass.Server.tick`) on the ONE open issue labelled
+:data:`HEALTH_EVERY_S` (:meth:`dev_lab.ops.breakglass.Server.tick`) on the ONE open issue labeled
 :data:`HEALTH_LABEL` (PROPOSED) in the toolchain's own repo (:func:`health_issue`): found by its label, never
 configured; opened once when none is; two open ones are refused, naming both.
 """
@@ -390,7 +390,7 @@ class HealthIssueRefused(RuntimeError):
 
 
 def health_issue(forge: Forge, *, body: str) -> int:
-    """THE open issue labelled :data:`HEALTH_LABEL` on *forge*; opened once with *body* when none is.
+    """THE open issue labeled :data:`HEALTH_LABEL` on *forge*; opened once with *body* when none is.
 
     Two or more open ones raise :class:`HealthIssueRefused` naming every one: which is THE issue is the user's call.
     """

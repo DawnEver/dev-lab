@@ -45,6 +45,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.temp import TEMP_PREFIX
 
+from dev_lab.dev import boxmigrate
 from dev_lab.dev._dep_project import follow_pin
 from dev_lab.dev.familymanifest import TOOLCHAIN  # what this upgrade installs; every OTHER git package is pinned
 from dev_lab.dev.gitenv import unlocated
@@ -255,7 +256,12 @@ def _candidate_loads(config: OpsConfig, probe: Runner, candidate: Callable[[OpsC
 
 
 def _install_locked(config: OpsConfig, ref: str, install: Runner, fetch: Fetcher) -> tuple[int, str]:
-    """Install dev-lab at the commit *ref* names, with that commit's locked family as overrides."""
+    """Install dev-lab at the commit *ref* names, with that commit's locked family as overrides, then migrate.
+
+    LEDGER-MIGRATES-ON-INSTALL: the installed lab-commons refuses an unmigrated box ledger, so it is migrated
+    (:func:`dev_lab.dev.boxmigrate.migrate`) before anything -- the supervisor's next cycle -- opens it; a failed
+    migration fails the install (2026-12-07: the forge supervisor refused every cycle for 10.8 days).
+    """
     if config.upgrade is None:
         msg = f'{config.path} enables no [ops.upgrade]'
         raise ValueError(msg)
@@ -263,7 +269,13 @@ def _install_locked(config: OpsConfig, ref: str, install: Runner, fetch: Fetcher
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}overrides-') as scratch:
         override = Path(scratch) / 'family.txt'
         override.write_text(''.join(f'{line}\n' for line in locked_family(lock)), encoding='utf-8')
-        return install(command(config, sha, override))
+        code, out = install(command(config, sha, override))
+    if code != 0:
+        return code, out
+    if rc := boxmigrate.migrate(config.python):
+        rerun = ' '.join(boxmigrate.command(config.python))
+        return rc, f'{out}\nbox ledger migration FAILED (exit {rc}); every cycle is refused until it succeeds: {rerun}'
+    return code, out
 
 
 def run(

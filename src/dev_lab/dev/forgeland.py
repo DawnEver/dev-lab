@@ -6,7 +6,9 @@ For each PR, in order, the FIRST gate that holds it says its outcome:
 
 * already merged -> ``LANDED <sha>`` (a rerun resumes: nothing is merged twice); closed unmerged, a draft, or held
   (:func:`dev_lab.dev.forgehold.is_held`) -> ``SKIPPED``;
-* FIRST REVIEW -- the thread's latest ``FIRST-REVIEW: <verdict>`` line says :data:`LAND_WORD`; with no such line, a
+* FIRST REVIEW -- the latest verdict line (``FIRST-REVIEW: <verdict>`` or ``LAND``) says :data:`LAND_WORD`, a line
+  naming a head sha resolved to the OPEN PR with that head whichever PR or ``--board`` thread it sits on
+  (:mod:`dev_lab.dev.forgelandverdict`, each misdirection said in one line); with no such line, a
   seat's first-review approval at the head (:func:`dev_lab.dev.forgefirstreview.approvals`);
 * CONFLICT -- the merge integration would make (:func:`dev_lab.dev.prcatchup.catch_up`, its push withheld: the very
   merge break-glass ``--queue`` makes, lock files taken whole) has a real code conflict;
@@ -71,8 +73,8 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgefirstreview import approvals
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgelanding import breakglass_landing, landing_walls
+from dev_lab.dev.forgelandverdict import LAND_WORD, sources
 from dev_lab.dev.forgemergeready import NotMerged, ready
-from dev_lab.dev.forgepulls import comment_list
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError, fold
 from dev_lab.dev.privatemarkers import added_lines
 from dev_lab.dev.trialmerge import rev, touched
@@ -102,9 +104,6 @@ DEADLINE_S: Final = 3600.0
 LOG_KIND: Final = 'land'
 #: The consumer table declaring the skip rules: ``[[tool.dev_lab.land.skip]]``.
 TABLE: Final = 'land'
-#: The first-review verdict word a PR lands on: the thread's latest ``FIRST-REVIEW: <word>`` line.
-LAND_WORD: Final = 'land'
-_VERDICT: Final = re.compile(r'FIRST-REVIEW:\s*([a-z-]+)')
 _REASON: Final = 'forge land: first review "land", pre-merge checks green'
 _RERUN: Final = 'python -m dev_lab.dev.forge land'
 _GIT_EXE: Final = shutil.which('git') or 'git'
@@ -205,6 +204,8 @@ class Doors:
     tip: Callable[[Path, str], str]
     #: ``--batch``: a commit merged onto another by plumbing alone, or its real conflicts (:func:`prcatchup.fold`).
     fold: Callable[[Path, str, str], CatchUp]
+    #: The board threads reviewers also post verdicts on (``--board``), read beside each PR's own thread.
+    boards: tuple[int, ...] = ()
     now: Callable[[], float] = time.monotonic
 
 
@@ -344,7 +345,10 @@ class _Pass:
 
     def _first_review(self, pull: PullRequest) -> str:
         """Why *pull*'s first review does not let it land; empty when it does."""
-        if word := land_verdict([one.body for one in comment_list(self.doors.client, pull.number)]):
+        said = sources(self.doors.client, pull, boards=self.doors.boards)
+        for note in said.notes:
+            emit(f'[land] #{pull.number}: {note}', flush=True)
+        if word := said.latest:
             return '' if word == LAND_WORD else f'first review: the latest verdict is `{word}`'
         if approvals(self.doors.client, pull):
             return ''
@@ -563,7 +567,7 @@ def _unpushed(_root: Path, _branch: str, _old: str, _new: str) -> None:
     """The catch-up's push, withheld: the pass reads the merge; the merge door makes and pushes its own."""
 
 
-def real_doors(root: Path, client: Client, *, wave: bool, reason: str) -> Doors:
+def real_doors(root: Path, client: Client, *, wave: bool, reason: str, boards: tuple[int, ...] = ()) -> Doors:
     """The real doors; *wave*: the landing gate and the merge are break-glass's (``--queue``), else the forge's."""
 
     def merged(at: Path, pull: PullRequest) -> CatchUp:
@@ -595,6 +599,7 @@ def real_doors(root: Path, client: Client, *, wave: bool, reason: str) -> Doors:
         merge=merge,
         tip=lambda at, branch: rev(at, f'refs/remotes/origin/{branch}') or '',
         fold=fold,
+        boards=boards,
     )
 
 
@@ -606,11 +611,21 @@ def main(argv: Sequence[str], *, cwd: Path | None = None, doors: Doors | None = 
     parser.add_argument('--wave', action='store_true', help='merge inside the open break-glass wave (--queue)')
     parser.add_argument('--reason', default=_REASON, help='--wave: the break-glass reason kept in the history')
     parser.add_argument('--dry-run', action='store_true', help='judge and check every PR, merge none')
+    parser.add_argument(
+        '--board',
+        type=int,
+        action='append',
+        default=[],
+        metavar='THREAD',
+        help='a board thread reviewers post LAND lines on, read beside each PR thread (repeatable)',
+    )
     parser.add_argument('--deadline-s', type=float, default=DEADLINE_S, help='the whole time one PR may take')
     args = parser.parse_args(list(argv))
     root = Path.cwd() if cwd is None else cwd
     try:
-        doors = doors or real_doors(root, client_for(root), wave=args.wave, reason=args.reason)
+        doors = doors or real_doors(
+            root, client_for(root), wave=args.wave, reason=args.reason, boards=tuple(args.board)
+        )
         return land(root, args.numbers, doors, dry_run=args.dry_run, batch=args.batch, deadline_s=args.deadline_s)
     except (ValueError, OSError) as refused:
         emit(f'[land] REFUSED: {refused} -- door: fix the named cause, then rerun `{_RERUN} ...`', err=True)

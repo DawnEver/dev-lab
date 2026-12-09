@@ -359,7 +359,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'codexdeny',  # ORIGINAL: the deny registry rendered as Codex execpolicy rules, and its gaps (2026-11-16)
     'trackedrender',  # ORIGINAL: split from agent_guard: a tracked render needs the checkout's kit (2026-11-17)
     'retiredfiles',  # ORIGINAL: split from codeplace: a checkout's own declared retired-file rows (2026-11-17)
-    'retirementclass',  # ORIGINAL: keep-valuable-options -- each retirement classified (O55, 2026-11-20)
+    'retired',  # ORIGINAL: D625 -- one layered retired-name registry, classified rows, one refusal point
     'strays',  # ORIGINAL: split from codeplace: the STRAY-FILE-REFUSED census and its hooks (2026-11-17)
     'metrics',
     'metrics_compute',
@@ -427,6 +427,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'changeselect',  # ORIGINAL: 2026-11-24, the tests a change reaches, run by verify --changed
     'stallwatch',  # ORIGINAL: 2026-11-24, a test run ends when it is dead, not when the wall says so
     'worktreeseeds',  # ORIGINAL: 2026-11-24, the gitignored files a worktree is gated with, as data
+    'worktreeunbare',  # ORIGINAL: 2026-12-08, a linked worktree of a shared core.bare=true repo gets bare = false
     'cratefresh',  # ORIGINAL: 2026-11-24, the Rust side of dependency freshness
     'toolchain',  # ORIGINAL: 2026-11-24, what a checkout needs on this host before its environment can build
     'docrows',  # ORIGINAL: 2026-11-24, a repo's documentation site built from data
@@ -435,6 +436,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'secretkit',  # ORIGINAL: 2026-11-24, TYPED-VALUES-ARE-SHOWN, the kit half: a stale kit never prompts
     'machineroutes',  # ORIGINAL: 2026-11-24, MACHINES-MEET-ONLY-THROUGH-THE-FORGE
     'githubtests',  # ORIGINAL: 2026-11-27, GITHUB-TESTS-ON-ACTIONS
+    'gpuneeds',  # ORIGINAL: 2026-12-06, learn/symbolic hosts chosen by probed GPU memory
     'notices',  # ORIGINAL: 2026-11-24, the third-party license notice generated from the environment
     'portmeasure',  # ORIGINAL: 2026-11-24, MEASURE-BEFORE-PORTING, a new native crate carries its measured reason
     'priorart',  # ORIGINAL: 2026-11-24, PRIOR-ART-FIRST, a new product module named like an existing one cites it

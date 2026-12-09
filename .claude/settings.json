@@ -22,7 +22,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\" -m dev_lab.dev.hookdispatch PreToolUse",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so PreToolUse hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch PreToolUse",
             "timeout": 5
           }
         ]
@@ -34,7 +34,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\" -m dev_lab.dev.hookdispatch PostToolUse",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so PostToolUse hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch PostToolUse",
             "timeout": 5
           }
         ]
@@ -46,7 +46,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\" -m dev_lab.dev.hookdispatch PostToolUseFailure",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so PostToolUseFailure hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch PostToolUseFailure",
             "timeout": 5
           }
         ]
@@ -57,7 +57,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\" -m dev_lab.dev.hookdispatch UserPromptSubmit",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so UserPromptSubmit hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch UserPromptSubmit",
             "timeout": 5
           }
         ]
@@ -68,7 +68,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\" -m dev_lab.dev.hookdispatch Stop",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so Stop hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch Stop",
             "timeout": 5
           }
         ]
@@ -79,7 +79,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\" -m dev_lab.dev.hookdispatch SubagentStop",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so SubagentStop hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch SubagentStop",
             "timeout": 5
           }
         ]
@@ -90,7 +90,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\" -m dev_lab.dev.hookdispatch SessionStart",
+            "command": "l=\"$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs\"; [ -f \"$l\" ] || { git -C \"$CLAUDE_PROJECT_DIR\" restore -- .claude/hooks/py.cjs 2>/dev/null && [ -f \"$l\" ] && echo \"[hook] restored py.cjs (likely antivirus quarantine)\" >&2; [ -f \"$l\" ] || { echo \"[hook] LAUNCHER-QUARANTINED: py.cjs absent (likely antivirus quarantine), so SessionStart hooks did not run -- door: git restore .claude/hooks/py.cjs; ask IT for a Sophos exclusion\" >&2; exit 0; }; }; node \"$l\" -m dev_lab.dev.hookdispatch SessionStart",
             "timeout": 5
           }
         ]

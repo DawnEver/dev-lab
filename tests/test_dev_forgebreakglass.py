@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 from _ops_fixtures import git
 
-from dev_lab.dev import remote
+from dev_lab.dev import forgebreakglass, remote
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forgebreakglass import merge_main, promote_trunk, wave_main
@@ -50,15 +50,14 @@ def test_open_sends_the_granted_credential(tmp_path: Path) -> None:
 def test_open_without_a_granted_credential_is_refused_and_sends_nothing(tmp_path: Path) -> None:
     send = _Recorder()
     assert wave_main(['open', '--credential', 'missing'], table=_TABLE, send=send, home=tmp_path) == 2
-    assert wave_main(['open'], table=_TABLE, send=send, home=tmp_path) == 2
     assert send.sent == []
 
 
 def test_the_open_refusal_names_both_doors_and_the_window(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert wave_main(['open'], table=_TABLE, send=_Recorder(), home=tmp_path) == 2
+    assert wave_main(['open', '--credential', 'missing'], table=_TABLE, send=_Recorder(), home=tmp_path) == 2
     said = capsys.readouterr().err
-    assert '--code <code>' in said
-    assert 'python -m dev_lab.ops.consent grant <request.json> --code <code>' in said
+    assert 'ask for the code when it says READY' in said
+    assert '--code' not in said
     assert '"action": "breakglass.wave"' in said
     assert '30 s' in said
 
@@ -77,9 +76,10 @@ class _Grant:
         return written
 
 
-def test_open_with_a_code_grants_then_opens_once_each(tmp_path: Path) -> None:
+def test_open_with_a_code_grants_then_opens_once_each(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '123456')  # written at READY
     send, grant_ = _Recorder(), _Grant()
-    argv = ['open', '--code', '123456', '--hours', '2', '--max-merges', '3']
+    argv = ['open', '--hours', '2', '--max-merges', '3']
     assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 0
     [(request, code)] = grant_.calls
     assert code == '123456'
@@ -106,17 +106,19 @@ def test_open_via_telegram_grants_on_the_press_then_opens(tmp_path: Path) -> Non
     assert send.sent == [{'action': 'open', 'credential': {'id': 'g1'}}]
 
 
-def test_an_expired_code_is_refused_before_anything_opens(tmp_path: Path) -> None:
+def test_an_expired_code_is_refused_before_anything_opens(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '000000')  # written at READY
     send, grant_ = _Recorder(), _Grant('the code is wrong or outside its 30-second window')
-    argv = ['open', '--code', '000000', '--hours', '1', '--max-merges', '1']
+    argv = ['open', '--hours', '1', '--max-merges', '1']
     assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 2
     assert len(grant_.calls) == 1
     assert send.sent == []
 
 
-def test_open_with_a_code_and_no_bounds_asks_for_the_d495_week(tmp_path: Path) -> None:
+def test_open_with_a_code_and_no_bounds_asks_for_the_d495_week(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '123456')  # written at READY
     send, grant_ = _Recorder(), _Grant()
-    assert wave_main(['open', '--code', '123456'], table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 0
+    assert wave_main(['open'], table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 0
     [(request, _)] = grant_.calls
     assert request['params'] == {'max_merges': WAVE_MERGES, 'hours': WAVE_HOURS}
     assert (WAVE_HOURS, WAVE_MERGES) == (168.0, 1000)  # D495: a week, a thousand merges
@@ -573,8 +575,9 @@ def test_preflight_refuses_an_old_server_asked_above_the_old_limits(
 
 
 def test_preflight_clamps_a_wave_to_an_old_servers_limits_and_open_says_it_again(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '123456')  # written at READY
     old, calls = _Recorder(said='no wave'), []
     assert wave_main(['open', '--preflight'], table=_TABLE, send=old, home=tmp_path,
                      preflight_=_recording(calls)) == 0  # fmt: skip
@@ -586,7 +589,7 @@ def test_preflight_clamps_a_wave_to_an_old_servers_limits_and_open_says_it_again
                        .read_text(encoding='utf-8'))  # fmt: skip
     assert 'clamped to them' in stamp['clamped']
     grant_ = _Grant()
-    assert wave_main(['open', '--code', '123456'], table=_TABLE, send=_Recorder(), home=tmp_path, grant_=grant_) == 0
+    assert wave_main(['open'], table=_TABLE, send=_Recorder(), home=tmp_path, grant_=grant_) == 0
     assert 'the wave is clamped to them: sending 24 h, 100 merges' in capsys.readouterr().out
     assert grant_.calls[0][0]['params'] == {'hours': 24.0, 'max_merges': 100}
 
@@ -611,12 +614,13 @@ def test_preflight_on_a_new_server_is_not_clamped(tmp_path: Path, capsys: pytest
 
 
 def test_an_open_refusal_is_the_last_line_named_as_the_outcome(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The ssh answer joins the server's stderr notices and its refusal; the outcome lifts the refusal out, last."""
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **_k: '123456')  # written at READY
     refusal = f'refused: hours above wave_ceiling = 24 h [{version_line("a" * 40)}]'
     send = _Recorder(status=2, said=f'[ops] repos warning: a config notice\n{refusal}\n[ops] a trailing note')
-    argv = ['open', '--code', '123456', '--hours', '168', '--max-merges', '1000']
+    argv = ['open', '--hours', '168', '--max-merges', '1000']
     assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=_Grant()) == 2
     last = capsys.readouterr().err.strip().splitlines()[-1]
     assert last == f'[breakglass] open REFUSED: {refusal}'
@@ -645,7 +649,7 @@ def test_code_from_says_ready_first_then_sends_the_code_the_moment_it_lands(
 
 def test_code_from_with_no_code_in_time_spends_nothing_and_names_the_door() -> None:
     clock = iter(range(0, 10_000, 100))
-    with pytest.raises(ConsentRefused, match='none was spent; door: run breakglass open --code-from again'):
+    with pytest.raises(ConsentRefused, match='none was spent; door: run the same breakglass command again'):
         await_code(
             Path('never-written.txt'),
             who='breakglass',
@@ -722,11 +726,12 @@ def test_at_a_commit_off_the_head_is_refused_naming_the_cause_and_door(
     assert 'Door:' in err
 
 
-def test_at_the_head_itself_is_the_normal_merge(tmp_path: Path) -> None:
+def test_at_the_head_itself_still_sends_the_exact_sha(tmp_path: Path) -> None:
+    """v1 #3364: --at equal to the head at view time was collapsed to a PR merge, which landed a later push."""
     _reviewed, head, _stray = _moved_branch(tmp_path)
-    send = _Recorder()
-    assert _at(tmp_path, head, head, send) == 2  # the fake forge never holds it merged: NOT MERGED, as without --at
-    assert [request.get('at') for request in send.sent] == [None]
+    send = _Recorder(said='merged')
+    assert _at(tmp_path, head, head, send) == 0
+    assert [request.get('at') for request in send.sent] == [head]
     assert send.sent[0]['head'] == head
 
 
