@@ -329,4 +329,4 @@ def test_a_silent_login_host_is_refused_per_account_and_the_rest_still_start(tmp
     refusal = [line for line in said if line.startswith('alice: refused')]
     assert len(refusal) == 1, said
     assert 'retry later' in refusal[0]
-    assert '--at <user@host>' in refusal[0]
+    assert '--at' not in refusal[0]  # a fleet verb takes no --at: its reach already fails over every login
