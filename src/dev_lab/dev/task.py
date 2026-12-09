@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import io
 import re
 import shutil
 import sys
@@ -628,7 +629,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
 def _read_reason(path: str) -> str:
     """The reason in file *path* ('-': stdin), read as UTF-8 so no code page crosses it (argv on Windows can)."""
     if path == '-':
-        return sys.stdin.buffer.read().decode('utf-8') if hasattr(sys.stdin, 'buffer') else sys.stdin.read()
+        return sys.stdin.buffer.read().decode('utf-8') if isinstance(sys.stdin, io.TextIOWrapper) else sys.stdin.read()
     return Path(path).read_text(encoding='utf-8')
 
 

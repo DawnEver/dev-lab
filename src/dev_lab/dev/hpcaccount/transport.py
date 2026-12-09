@@ -26,7 +26,7 @@ import subprocess
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import IO, Any, Final, Protocol
+from typing import IO, Any, Final, Protocol, runtime_checkable
 
 from lab_commons.hpc.cluster import CONNECT_TIMEOUT, Runner, Unreachable, failover_runner, ssh_runner
 from lab_commons.hpc.grants import Grant
@@ -298,12 +298,16 @@ def outcomes(
 REFUSED: Final = 'refused: '
 
 
+@runtime_checkable
+class _Killable(Protocol):
+    def kill(self) -> None: ...
+
+
 def _ended(handle: object) -> None:
     """End the ssh of an account whose remote already refused: nothing more comes from it."""
-    stop = getattr(handle, 'kill', None)
-    if callable(stop):
+    if isinstance(handle, _Killable):
         with contextlib.suppress(OSError):
-            stop()
+            handle.kill()
 
 
 def _progress(log: Path, seen: dict[Path, int], say: Callable[[str], None]) -> str:

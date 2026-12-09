@@ -588,7 +588,9 @@ def test_the_verdict_separates_checkout_unreachable_denied_and_solver_failure(
         [bash, '-c', f'cd {tmp_path.as_posix()} && rc={rc} && logfeats= && seats= && {lookcheckout.CHECKOUT_VERDICT}'],
         capture_output=True, text=True, encoding='utf-8', check=False,
     ).stdout  # fmt: skip
-    assert getattr(lookcheckout, verdict) in out
+    said = {'UNREACHABLE': lookcheckout.UNREACHABLE, 'DENIED': lookcheckout.DENIED,
+            'SOLVER_FAILED': lookcheckout.SOLVER_FAILED}  # fmt: skip
+    assert said.get(verdict, '') in out
 
 
 def test_checkout_always_runs_on_a_compute_node(monkeypatch: pytest.MonkeyPatch) -> None:

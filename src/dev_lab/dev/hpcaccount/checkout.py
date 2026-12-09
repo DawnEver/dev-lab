@@ -25,11 +25,11 @@ from __future__ import annotations
 
 import getpass
 import shutil
-import subprocess
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import tickholder
@@ -122,7 +122,7 @@ def git_alive() -> bool:
     if pgrep is None:
         return True
     try:
-        found = subprocess.run([pgrep, '-u', getpass.getuser(), '-x', 'git'], capture_output=True, check=False)
+        found = _door.run([pgrep, '-u', getpass.getuser(), '-x', 'git'], capture_output=True, check=False)
     except OSError:
         return True
     return found.returncode != 1

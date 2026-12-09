@@ -53,7 +53,6 @@ from typing import Final
 from lab_commons.log import emit
 
 from dev_lab.dev import _task_numbers
-from dev_lab.dev._netverb_argv import spelled
 from dev_lab.dev._task_io import GIT, NON_INTERACTIVE, TaskRefused, git, locked, refuse_if_dry
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.taskjournal import LINE, QUESTION, scan
@@ -226,8 +225,8 @@ NARROW_FLAGS: Final = (
 )  # fmt: skip
 
 
-def _fetch_argv(root: Path) -> list[str]:
-    """The ledger fetch: ONLY the clone's own branch into its tracking ref, never every head of origin.
+def _fetch_refspecs(root: Path) -> list[str]:
+    """The ledger fetch's refspecs: ONLY the clone's own branch into its tracking ref, never every head of origin.
 
     Measured 2026-12-07 on the v1 box: a bare ``git fetch origin`` of a repo with ~700 heads takes 20-30 s; the
     publish and the read side need one ref -- the one :func:`_merged` and :func:`_fast_forward` compare against.
@@ -235,8 +234,8 @@ def _fetch_argv(root: Path) -> list[str]:
     """
     code, branch = git(root, 'symbolic-ref', '--short', '-q', 'HEAD')
     if code != 0 or not branch:
-        return [GIT, 'fetch', '-q', *NARROW_FLAGS, REMOTE]
-    return [GIT, 'fetch', '-q', *NARROW_FLAGS, REMOTE, f'+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}']
+        return []
+    return [f'+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}']
 
 
 def publish(root: Path) -> str | None:
@@ -254,7 +253,7 @@ def publish(root: Path) -> str | None:
     for attempt in range(1, RACE_ATTEMPTS + 1):
         emit(f'[task] publishing {root.as_posix()}: fetching {REMOTE} (round {attempt}/{RACE_ATTEMPTS})', err=True)
         fetched = run_network_verb(
-            _fetch_argv(root),
+            [GIT, 'fetch', '-q', *NARROW_FLAGS, REMOTE, *_fetch_refspecs(root)],
             cwd=root,
             env=_network_env(),
             sleep=_sleep,
@@ -271,7 +270,7 @@ def publish(root: Path) -> str | None:
             return refused or f'{unpublished}: {detached}.' + chr(10) + f'Door: {door(root)}'
         emit(f'[task] publishing {root.as_posix()}: pushing to {REMOTE} as {refspec}', err=True)
         report = run_network_verb(
-            spelled([GIT, 'push', REMOTE, refspec]),  # the netverb door's own spelling of a push
+            [GIT, 'push', REMOTE, refspec],  # the door pins it to --no-follow-tags
             cwd=root,
             env=_network_env(),
             sleep=_sleep,
@@ -423,7 +422,7 @@ def refresh(root: Path) -> str | None:
     if not _has_origin(root):
         return None
     fetched = run_network_verb(  # outside the ledger lock: a concurrent fetch's ref contention is retried
-        _fetch_argv(root),
+        [GIT, 'fetch', '-q', *NARROW_FLAGS, REMOTE, *_fetch_refspecs(root)],
         cwd=root,
         env=_network_env(),
         attempts=READ_ATTEMPTS,

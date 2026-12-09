@@ -255,7 +255,7 @@ def test_a_verification_account_without_the_role_is_refused_before_any_worktree(
     code = at_integration(
         root, [], say=said.append, fetch=lambda _r, _n: None, integration_of=lambda _r: 'main',
         run=lambda argv, **_: calls.append(argv) or SimpleNamespace(returncode=0),
-        admit=lambda: role_refusal(['r1', 'v1'], reach=_reach_refusing_verification),
+        refusal=lambda: role_refusal(['r1', 'v1'], reach=_reach_refusing_verification),
     )  # fmt: skip
     assert code == 2
     assert calls == [], 'refused before the slow worktree and bootstrap'
@@ -271,7 +271,7 @@ def test_a_research_only_deploy_without_the_role_proceeds(tmp_path: Path) -> Non
     code = at_integration(
         root, [], say=lambda _l: None, fetch=lambda _r, _n: None, integration_of=lambda _r: 'main',
         run=lambda argv, **_: calls.append(argv) or SimpleNamespace(returncode=0),
-        admit=lambda: role_refusal(['r1'], reach=_reach_refusing_verification),
+        refusal=lambda: role_refusal(['r1'], reach=_reach_refusing_verification),
     )  # fmt: skip
     assert code == 0
     assert len(calls) == 5, 'worktree, bootstrap, import, deploy, remove'

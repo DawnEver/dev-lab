@@ -76,6 +76,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
 import lab_commons.launch as _launch
+from lab_commons.log import emit
 
 from dev_lab.dev import _frozen_forum, _frozen_receipts, _frozen_rows
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
@@ -402,7 +403,7 @@ def check(root: Path) -> None:
     except AssertionError as found:
         if (trunk := _check_deferred_to(root)) is None:
             raise
-        sys.stderr.write(PROMOTION_NOTICE.format(trunk=trunk) + str(found) + '\n')
+        emit(PROMOTION_NOTICE.format(trunk=trunk) + str(found), err=True)
 
 
 def _check_deferred_to(root: Path) -> str | None:

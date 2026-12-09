@@ -98,6 +98,7 @@ FAMILY_KINDS: Final[dict[str, dict[str, frozenset[str]]]] = {
     'merge-check': {'.': frozenset({'.jsonl'})},  # purge reads: one classification per parked path
     'prune': {'.': frozenset({'.log'})},  # branchprune --log
     'reclaim': {'.': frozenset({'.log'})},  # reclaimrun
+    'reclaim-machine': {'.': frozenset({'.log'})},  # machinereclaim: the machine-wide pass and its census
     'reaper': {'.': frozenset({'.log'})},  # shellreaper
     'complexity': {'.': frozenset({'.jsonl'})},  # complexity: one owners.jsonl record per run
     'oraclegc': {'.': frozenset({'.md'})},  # oraclegc report: one report per run

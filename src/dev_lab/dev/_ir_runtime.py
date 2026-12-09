@@ -16,7 +16,7 @@ import math
 from collections.abc import Callable, Iterable, Sequence, Sized
 from enum import Enum
 from pathlib import Path
-from typing import NamedTuple, NoReturn, Protocol, cast
+from typing import NamedTuple, NoReturn, Protocol, cast, runtime_checkable
 
 import numpy as np
 
@@ -227,8 +227,8 @@ def _shown(value: object) -> str:
 
 def _token(item: object) -> str:
     """One list entry as JSON text, what ``unique_items`` compares: a record its canonical JSON."""
-    if isinstance(to_json := getattr(item, 'to_json', None), Callable) and hasattr(type(item), '_ir_fields'):
-        return cast('bytes', to_json()).decode()
+    if isinstance(item, Record):
+        return item.to_json().decode()
     return json.dumps(_plain(item), ensure_ascii=False)
 
 
@@ -372,6 +372,15 @@ class Fielded(Protocol):
     _ir_fields: tuple[F, ...]
 
     def _ir_values(self) -> tuple[object, ...]: ...
+
+
+@runtime_checkable
+class Record(Protocol):
+    """A generated record as a list entry: its field table and its canonical JSON."""
+
+    _ir_fields: tuple[F, ...]
+
+    def to_json(self) -> bytes: ...
 
 
 def fields_of(cls: type) -> tuple[F, ...]:

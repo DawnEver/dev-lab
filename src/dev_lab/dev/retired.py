@@ -23,13 +23,14 @@ from __future__ import annotations
 
 import argparse
 import re
-import sys
 import tomllib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import cache, cached_property
 from pathlib import Path
 from typing import Final, NoReturn, cast
+
+from lab_commons.log import emit
 
 __all__ = [
     'CLASSES',
@@ -257,7 +258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parsed = parser.parse_args(argv)
     text = rust_table(load(parsed.root))
     if parsed.out is None:
-        sys.stdout.write(text)
+        emit(text.removesuffix('\n'))
     else:
         parsed.out.write_text(text, encoding='utf-8')
     return 0

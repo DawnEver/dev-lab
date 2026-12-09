@@ -11,6 +11,8 @@ import importlib.util
 import sys
 from types import ModuleType
 
+__all__ = ['lazy']
+
 
 def lazy(name: str) -> ModuleType:
     """*name* bound without running it; its body runs on the first attribute read."""

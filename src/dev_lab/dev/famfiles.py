@@ -244,7 +244,8 @@ def migrate_receipt(root: Path, python: str, run: Callable[[list[str], Path], tu
 def _run(argv: list[str], root: Path) -> tuple[int, str]:
     """*argv* in *root*; its stdout stays live, its stderr is echoed and returned for the refusal to carry."""
     done = _door.run(argv, cwd=root, check=False, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace')
-    sys.stderr.write(done.stderr or '')
+    if done.stderr:
+        emit(done.stderr.rstrip('\n'), err=True)
     return done.returncode, done.stderr or ''
 
 

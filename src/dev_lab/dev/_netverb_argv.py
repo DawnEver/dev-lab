@@ -20,6 +20,7 @@ __all__ = [
     'UV_NETWORK_VERBS',
     'NotANetworkVerb',
     'is_network_verb',
+    'no_followed_tags',
     'spelled',
 ]
 
@@ -115,7 +116,7 @@ class NotANetworkVerb(ValueError):
     """The command after ``--`` is no network verb (:func:`is_network_verb`)."""
 
 
-def _no_followed_tags(words: list[str]) -> list[str]:
+def no_followed_tags(words: list[str]) -> list[str]:
     """A ``git push`` pinned to ``--no-follow-tags`` right after the verb; any other command unchanged.
 
     WHO DECIDED TO PUSH A TAG (wall 2026-11-13): with ``push.followTags`` on, a branch push carried
@@ -129,7 +130,7 @@ def _no_followed_tags(words: list[str]) -> list[str]:
     index = 1
     while index < len(words) and words[index].startswith('-'):
         index += 2 if words[index] in _VALUED['git'] else 1
-    if words[index : index + 1] != ['push']:
+    if words[index : index + 1] != ['push'] or words[index + 1 : index + 2] == ['--no-follow-tags']:
         return words
     return [*words[: index + 1], '--no-follow-tags', *words[index + 1 :]]
 
@@ -137,7 +138,7 @@ def _no_followed_tags(words: list[str]) -> list[str]:
 def spelled(command: Sequence[str]) -> list[str]:
     """The argv to run: ``--`` dropped, ``git`` prepended to a bare git verb, a push held to its named tags.
 
-    A push is pinned to ``--no-follow-tags`` (:func:`_no_followed_tags`).
+    A push is pinned to ``--no-follow-tags`` (:func:`no_followed_tags`).
 
     Only the separator in front is dropped; a later ``--`` is git's own pathspec separator.
 
@@ -149,9 +150,9 @@ def spelled(command: Sequence[str]) -> list[str]:
     if words[:1] == ['--']:
         words = words[1:]
     if words[:1] == ['git'] or is_network_verb(words):
-        return _no_followed_tags(words)
+        return no_followed_tags(words)
     if is_network_verb(['git', *words]):
-        return _no_followed_tags(['git', *words])
+        return no_followed_tags(['git', *words])
     if words[1:3] == ['-m', 'dev_lab.dev.forge']:
         # #1849: the forge client is its own door -- it retries within its read/write budget and records the
         # writer -- so a second retry loop around it would repeat a non-idempotent write (`--append-line`).

@@ -18,7 +18,7 @@ import pytest
 from _task_ledger import plant_ledger
 
 from dev_lab.dev import _task_io, netverb, taskpublish
-from dev_lab.dev._netverb_argv import spelled
+from dev_lab.dev._netverb_argv import no_followed_tags, spelled
 
 _GIT = shutil.which('git') or 'git'
 
@@ -84,8 +84,10 @@ def test_the_publish_push_is_spelled_as_the_netverb_door_spells_it(clone: Path, 
     argv, _, _, _ = _push(seen)
     refspec = taskpublish._refspec(clone)  # the full destination main's publish pushes
     assert refspec is not None
-    assert argv == spelled([_task_io.GIT, 'push', taskpublish.REMOTE, refspec])
-    assert '--no-follow-tags' in argv, 'the control: the door pins a push to the tags it names'
+    ran = no_followed_tags(list(argv))  # what run_network_verb runs: the door pins every push it is handed
+    assert ran == spelled([_task_io.GIT, 'push', taskpublish.REMOTE, refspec])
+    assert '--no-follow-tags' in ran, 'the control: the door pins a push to the tags it names'
+    assert no_followed_tags(ran) == ran, 'pinning twice adds nothing'
 
 
 def test_the_publish_push_is_bounded_by_the_whole_publish_deadline_alone(clone: Path, seen: Seen) -> None:

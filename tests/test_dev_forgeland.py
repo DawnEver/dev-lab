@@ -8,6 +8,7 @@ breaks integration.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -413,7 +414,7 @@ def test_a_first_review_land_on_the_board_naming_the_head_counts(
 
     land(root, [live], doors, dry_run=True)  # the board unread: no verdict
     assert 'SKIPPED first review: no verdict' in capsys.readouterr().out
-    assert land(root, [live], Doors(**{**doors.__dict__, 'boards': (board,)}), dry_run=True) == 0
+    assert land(root, [live], dataclasses.replace(doors, boards=(board,)), dry_run=True) == 0
     assert f'#{live} WOULD-LAND' in capsys.readouterr().out
 
 

@@ -14,10 +14,13 @@ never lose one: a revert of uncommitted edits leaves the key unchanged and the t
 
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
+
+from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev.checkout import git_out
 
@@ -92,12 +95,8 @@ class Memo:
         """Write the memo back (atomically); a write the OS refuses only costs the next pass a re-judgment."""
         if self.path is None:
             return
-        part = self.path.with_name(self.path.name + '.part')
-        try:
-            part.write_text(json.dumps(self.rows, sort_keys=True), encoding='utf-8')
-            part.replace(self.path)
-        except OSError:
-            part.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            durable_text(self.path, json.dumps(self.rows, sort_keys=True))
 
 
 # a new capability, superseding nothing (O54, D87)
