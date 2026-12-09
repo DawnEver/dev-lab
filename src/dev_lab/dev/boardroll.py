@@ -24,7 +24,7 @@ import argparse
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons.log import emit
 
@@ -51,7 +51,8 @@ def marker(predecessor: int) -> str:
 
 def comment_count(client: Client, number: int) -> int:
     """How many comments issue *number* holds, as the forge counts them (both forges answer ``comments``)."""
-    return int((client.call('GET', f'{client.repo}/issues/{number}') or {}).get('comments', 0))
+    found = client.call('GET', f'{client.repo}/issues/{number}')
+    return int(cast('dict[str, int]', found).get('comments', 0)) if isinstance(found, dict) else 0
 
 
 def _successors(client: Client, predecessor: int) -> list[Issue]:
