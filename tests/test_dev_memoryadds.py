@@ -1229,3 +1229,23 @@ def test_published_past_its_budget_refuses_naming_the_gc_door(repo: Path, monkey
     with pytest.raises(memoryadds.MemoryAddsError, match=r'PUBLISHED-PROBE-OVER-BUDGET.*git maintenance run') as caught:
         memoryadds._published(repo, head, rows, ['refs/remotes/origin/pr/r0'])
     assert 'prune' not in str(caught.value)
+
+
+def test_an_added_entry_whose_name_the_filesystem_cannot_stat_is_still_read(repo: Path) -> None:
+    """An added entry whose name the filesystem cannot stat is judged like any other.
+
+    ``git show <rev>:<path>`` stats its argument as a file and dies "failed to stat" on a name too long for the
+    filesystem (a deep worktree on Windows); the blob is read by object name, never as a path on disk.
+    """
+    base = _lane(repo)
+    long_name = f'.claude/memory/2026/10/31/{"x" * 300}.md'
+    blob = subprocess.run(
+        [_GIT, '-C', str(repo), 'hash-object', '-w', '--stdin'],
+        input='---\nname: new\ndescription: d\n---\n\nNew.\n',
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    _git(repo, 'update-index', '--add', '--cacheinfo', f'100644,{blob},{long_name}')
+    _git(repo, 'commit', '-q', '-m', 'add')
+    assert memoryadds.problems_between(repo, base, 'HEAD') == ()
