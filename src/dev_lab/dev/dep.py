@@ -338,7 +338,14 @@ def main(
         if diskfull.caused(exc):
             emit(f'REFUSED: {diskfull.refusal(exc, root, census=census)}')
             return 1
-        if (code := refused(exc, root, (venvcurrent.BuildBusy, devdeclared.UvCacheRefused), say=emit)) is None:
+        if (
+            code := refused(
+                exc,
+                root,
+                (venvcurrent.BuildBusy, devdeclared.UvCacheRefused, _dep_project.ForeignEnvironmentRefused),
+                say=emit,
+            )
+        ) is None:
             raise
         return code
 

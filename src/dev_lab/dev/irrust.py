@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev._ir_errors import refuse
 from dev_lab.dev._ir_metadata import member
+from dev_lab.dev._irrust_constraints import constraint_lines
 from dev_lab.dev._irrust_metadata import metadata, rust_str
 from dev_lab.dev._irrust_runtime import RUNTIME_RS
 from dev_lab.dev.ircheck import boxed
@@ -132,7 +133,7 @@ def _validate(ir: IR, record: Record) -> list[str]:
                 f'ir_runtime::check_csr(&self.{f.rust_name}, self.{record.field(f.csr_values).rust_name}.shape()[0], '
                 f'&format!("{{path}}.{f.name}"))?;'
             )
-    return lines
+    return lines + constraint_lines(record)
 
 
 def _canonicalize(ir: IR, record: Record, here: str) -> list[str]:
