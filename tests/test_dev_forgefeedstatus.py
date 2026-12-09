@@ -72,8 +72,31 @@ def test_an_empty_root_host_starts_the_hearer_from_the_declared_dev_lab_tool_env
     monkeypatch.setattr(forgefeedstatus, 'section', lambda name: repos if name == 'repos' else {})
     started: list[tuple[Path, list[str], Path]] = []
     monkeypatch.setattr(forgefeed, 'detach_argv', lambda root, args, python: started.append((root, args, python)))
+    monkeypatch.setattr(forgefeed, 'part', lambda name: tmp_path / 'home' / name)
     assert forgefeed.ensure()
-    assert [(r.resolve(), p.resolve()) for r, _a, p in started] == [(tool.resolve(), python.resolve())]
+    assert [(r.resolve(), p.resolve()) for r, _a, p in started] == [
+        ((tmp_path / 'home' / 'state').resolve(), python.resolve())
+    ]
+    for tree in (tool, main, lane):
+        assert tree.resolve() not in started[0][0].resolve().parents, 'the hearer never runs inside a checkout'
+
+
+@pytest.mark.parametrize('verb', ['run', 'start'])
+def test_the_hearer_leaves_the_checkout_it_was_launched_from_for_a_neutral_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    """A hearer whose cwd is a checkout holds it under TREE-HAS-A-LIVE-RUN: it runs in the machine state dir."""
+    _main, lane = _empty_root_with_lane(tmp_path)
+    monkeypatch.chdir(lane)
+    monkeypatch.setattr(forgefeed, 'part', lambda name: tmp_path / 'home' / name)
+    seen: list[Path] = []
+    monkeypatch.setattr(forgefeed, '_run_logged', lambda: seen.append(Path.cwd()) or 0)
+    monkeypatch.setattr(forgefeed, '_start', lambda: seen.append(Path.cwd()) or 0)
+    assert forgefeed.entry([verb]) == 0
+    assert [one.resolve() for one in seen] == [(tmp_path / 'home' / 'state').resolve()]
+    assert lane.resolve() not in seen[0].resolve().parents
+    monkeypatch.setattr(forgefeed, 'part', lambda _name: (_ for _ in ()).throw(OSError('no home')))
+    assert forgefeed.neutral_dir() == Path.home(), 'no machine state dir: the user home'
 
 
 def test_no_declared_tool_env_refuses_naming_the_door_and_starts_nothing(

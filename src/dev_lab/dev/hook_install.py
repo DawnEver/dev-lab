@@ -78,6 +78,7 @@ __all__ = [
     'install',
     'report_installation',
     'rewire',
+    'runs_no_stage',
     'unwired',
 ]
 
@@ -327,6 +328,25 @@ def unwired(repo: Path) -> bool:
         return False
 
 
+def runs_no_stage(repo: Path) -> bool:
+    """*repo* declares a stage whose slot runs no family hook: absent, foreign, or a predecessor's.
+
+    HOOKS-ARE-WIRED judges THIS, not :func:`unwired`: a shim of ours that another kit rendered (the kit moved since
+    the install -- a verify that synced the venv, a guard on a sibling checkout's interpreter) still execs
+    ``githooks run`` and judges every stage, and :func:`rewire` brings it current (dev-lab #1802). ``False`` where git
+    or the table cannot answer.
+    """
+    try:
+        stages = hook_installation(repo).stages
+    except subprocess.SubprocessError, OSError, ValueError:
+        return False
+    return any(
+        stage.status in {ABSENT, FOREIGN}
+        or (stage.status == STALE and SHIM_MARKER not in stage.path.read_text(encoding='utf-8', errors='ignore'))
+        for stage in stages
+    )
+
+
 def _retire(repo: Path, path: Path) -> None:
     """Move a predecessor hook or its debris at *path* into the common :data:`RETIRED_HOOKS_DIR`; never deletes."""
     common = Path(_git(repo, 'rev-parse', '--git-common-dir'))
@@ -344,7 +364,7 @@ def _admit(stdin: BinaryIO, stdout: BinaryIO) -> int:
         payload = json.loads(stdin.read().decode('utf-8'))
     except ValueError, OSError:
         return 0
-    reason = payload_refusal(payload, unwired, running_interpreter())
+    reason = payload_refusal(payload, runs_no_stage, running_interpreter())
     if reason is None:
         return 0
     stdout.write(reason.encode('utf-8') + b'\n')

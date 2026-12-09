@@ -20,7 +20,8 @@ and a served repo's declared tool that no longer runs on its account (``needs``)
 and a fleet gone dark -- every host of a platform stale, or a tick serving nothing
 (``fleet``, :mod:`dev_lab.dev.forgefleet`), and a host PRESSED for disk, memory or CPU (``pressure``,
 :mod:`dev_lab.dev.hostalarm`, ruling D54), keyed by which pressure so each repeats on its own, and a lock
-left behind its dependency or a host off its lock (``drift``, :mod:`dev_lab.dev.drift`), keyed by the dependency.
+left behind its dependency or a host off its lock (``drift``, :mod:`dev_lab.dev.drift`), keyed by the dependency,
+and a serve ended at its tick wall, or stopped, naming its phase (``wall``, :mod:`dev_lab.dev.forgerounds`).
 And one is a fact about a UNIT, not a host: the same commit and context gave
 two different results (``nondeterminism``, :func:`dev_lab.dev.forgeoutbox.flush`) -- the first stands.
 
@@ -85,6 +86,7 @@ __all__ = [
     'STARVED',
     'STORAGE',
     'UNTAGGED',
+    'WALL',
     'Alarm',
     'linked',
     'main',
@@ -130,6 +132,8 @@ ESCAPE: Final = 'escape'
 FAMILY: Final = 'family'
 #: A vendor capability with no declared seat count, withheld from this host's supply (:mod:`.forgeservedeclared`).
 SEAT: Final = 'seat'
+#: A serve asked to stop at its tick wall (or by ``tick-stop``), named with its phase (:mod:`.forgerounds`).
+WALL: Final = 'wall'
 #: A question awaiting the user's ruling past its bound (:mod:`dev_lab.dev.taskasks`, PROPOSED); *about* names it.
 ASKS: Final = 'asks'
 
