@@ -214,7 +214,9 @@ def forge_queue(
         """Why *one* is never claimed: its part carries from a docs-only ancestor (DOCS-ONLY-CARRIES)."""
         if one.kind == REQUEST:
             return ''
-        carry = docs_only(root, one.sha, part_standing(history, part_context(one.platform), now))
+        carry = docs_only(
+            root, one.sha, part_standing(history, part_context(one.platform), now), prefetch=history.prefetch
+        )
         return carry.hold if carry is not None else ''
 
     weights = host_weights(section('schedule'))
