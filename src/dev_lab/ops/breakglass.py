@@ -72,6 +72,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Final
 
@@ -84,6 +85,7 @@ from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR, is_held
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import refusal
+from dev_lab.dev.forgepulls import Marker, marker
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy, policy_from
 from dev_lab.dev.roles import RELOCK, TESTS, roles_of_url
@@ -347,7 +349,7 @@ class Server:
             failed = error
         tip, cause = judged(forge.contains, integration, head, failed)
         if cause:  # the branch does not hold it: said so on the PR, then refused (MergeRefused: its cause and door)
-            self._comment(forge, pr, not_merged_text(held.id, head, integration, cause))
+            self._refuse_once(forge, pr, head, not_merged_text(held.id, head, integration, cause), cause)
             if failed is None or isinstance(failed, MergeRefused):
                 raise BreakglassRefused(cause if failed is None else str(failed)) from failed
             raise failed
@@ -370,6 +372,21 @@ class Server:
             self._close(held)
             said += f'; the cap of {held.max_merges} ended the wave'
         return said
+
+    def _refuse_once(self, forge: Forge, pr: int, head: str, body: str, cause: str) -> None:
+        """Say a NOT MERGED on PR *pr* once per (*head*, *cause*): a wave tick re-trying it stays silent.
+
+        The comment carries a hidden :attr:`~dev_lab.dev.forgepulls.Marker.BREAKGLASS_REFUSAL` keyed by the head and a
+        digest of the cause; the wave log still records every attempt (:meth:`ask`'s refusal line).
+        """
+        line = marker(Marker.BREAKGLASS_REFUSAL, f'{head}:{sha256(cause.encode()).hexdigest()[:16]}')
+        try:
+            said = any(line in posted for posted in forge.comments(pr))
+        except OSError as failed:  # unread: say it rather than stay silent on a refusal
+            self._audit({'pr': pr, 'outcome': f'comments unread: {type(failed).__name__}: {failed}'})
+            said = False
+        if not said:
+            self._comment(forge, pr, f'{line}\n{body}')
 
     def _comment(self, forge: Forge, pr: int, body: str) -> bool:
         """Post *body* on PR *pr*; a failure is audited and never undoes what the branch holds."""
