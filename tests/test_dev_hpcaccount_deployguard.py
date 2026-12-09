@@ -16,6 +16,7 @@ import pytest
 from lab_commons.hpc.grants import Grant
 
 from dev_lab.dev.hpcaccount._fleet_kit import DEPLOY_ID, in_job, reaped
+from dev_lab.dev.hpcaccount.cimark import paused_guard
 from dev_lab.dev.hpcaccount.fleet import Target
 from dev_lab.dev.hpcaccount.transport import outcomes
 
@@ -182,3 +183,35 @@ def test_a_kit_job_may_start_on_any_cpu_partition_and_names_the_move_door() -> N
     assert '--partition=shortq,defq ' in line
     assert 'ampereq' not in line
     assert 'scontrol update job=$id partition=shortq,defq' in line
+
+
+def test_an_account_whose_remote_refused_is_said_with_its_door_at_once_and_its_ssh_ended(tmp_path: Path) -> None:
+    """dev-lab #1805: the CI-PAUSED guard refused in seconds but its ssh stayed open; the fleet waited out the window.
+
+    PLANTED CONTROL: the same running ssh with no refusal line in its log is still waited for.
+    """
+    door = paused_guard('/acct').split('echo "', 1)[1].split('"; exit', 1)[0]
+    log = tmp_path / 'alice.log'
+    log.write_text(f'started\n{door}\n', encoding='utf-8')
+    said: list[str] = []
+
+    class Hanging:
+        killed = False
+
+        def poll(self) -> int | None:
+            return None
+
+        def kill(self) -> None:
+            self.killed = True
+
+    ssh = Hanging()
+    naps: list[float] = []
+    assert outcomes([('alice', log, ssh)], said.append, kind='deploy-fleet', nap=naps.append) == 1
+    assert naps == [], 'answered at the first read, never a wait'
+    assert ssh.killed
+    assert any(line.startswith('alice: refused -- CI-PAUSED') and 'ci-resume' in line for line in said), said
+    assert 'alice: refused -- CI-PAUSED' in log.read_text(encoding='utf-8')
+    quiet = tmp_path / 'bob.log'
+    quiet.write_text('started\n', encoding='utf-8')
+    assert outcomes([('bob', quiet, Hanging())], [].append, kind='deploy-fleet', wait_s=2, nap=naps.append) == 1
+    assert naps == [1.0, 1.0], 'PLANTED CONTROL: no refusal line, so the window is waited'

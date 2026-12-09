@@ -46,6 +46,7 @@ import lab_commons.launch as _door
 from lab_commons import config as machineconfig
 from lab_commons.quantity import parse
 
+from dev_lab.dev import nativelane
 from dev_lab.dev._task_io import TaskRefused, refuse_if_dry
 from dev_lab.dev._task_record import slug_of
 from dev_lab.dev.checkoutfollow import integration
@@ -250,7 +251,10 @@ def _wait(left: timedelta) -> str:
     return f'{hours} h {minutes} min' if hours else f'{minutes} min'
 
 
-def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None, dry_run: bool = False) -> str:
+def claim(
+    cwd: Path, target: str, *, take: bool, opener: Opener | None = None, dry_run: bool = False,
+    source_only: bool = False,
+) -> str:  # fmt: skip
     """``task start [--take] <slug>/<feature>``: the task must be open in the ledger, then :func:`start` from *cwd*.
 
     A NEW claim of the umbrella task must pass its feature rule (:func:`dev_lab.dev.taskmodules.umbrella_refusal`).
@@ -270,9 +274,13 @@ def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None, d
         raise TaskRefused(msg)
     if not take and (why := umbrella_refusal(ledger(), slug, feature)):
         raise TaskRefused(why)
+    if take and source_only:
+        msg = '--source-only is for a new worktree. Door: omit it on --take to preserve the claimed lane.'
+        raise TaskRefused(msg)
     if dry_run:
-        return planned(cwd, slug, feature, base=base, take=take)
-    return start(cwd, slug, feature, base=base, opener=opener or _draft(cwd), take=take)
+        plan = planned(cwd, slug, feature, base=base, take=take)
+        return f'{plan}; source-only worktree' if source_only else plan
+    return start(cwd, slug, feature, base=base, opener=opener or _draft(cwd), take=take, source_only=source_only)
 
 
 def planned(
@@ -313,6 +321,7 @@ def _draft(cwd: Path) -> Opener:
 def start(
     root: Path, slug: str, feature: str, *, base: str, opener: Opener, take: bool = False,
     now: datetime | None = None, policy: Windows | None = None, env: Mapping[str, str] | None = None,
+    source_only: bool = False,
 ) -> str:  # fmt: skip
     """Claim (with *take*: take over) ``pr/<slug>/<feature>`` from the checkout at *root*; what was done.
 
@@ -327,7 +336,7 @@ def start(
     if tips[branch]:
         held = _fetch(root, branch, tips[branch])
         if me and holder(root, held) == me:  # a rerun after a kill past the push: our own claim
-            resumed = _take(root, branch, now or datetime.now(UTC), policy or windows(), me)
+            resumed = _take(root, branch, now or datetime.now(UTC), policy or windows(), me, source_only=source_only)
             return f'{resumed}\n{_draft_door(branch, base, f"{slug}: {feature}", "if its draft PR is missing")}'
         raise TaskRefused(_refusal(root, branch))
     sha, place = _local_claim(root, branch, me)
@@ -343,7 +352,7 @@ def start(
     _must(root, 'update-ref', f'refs/remotes/origin/{branch}', sha)
     _must(root, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
     if _worktree_of(root, branch) is None:
-        _must(root, 'worktree', 'add', '-q', str(place), branch)
+        _add_worktree(root, place, str(place), branch, source_only=source_only)
     _wire_claim(place, branch)
     title = f'{slug}: {feature}'
     try:
@@ -355,6 +364,16 @@ def start(
         )
         raise TaskRefused(msg) from failed
     return f'[task] claimed {branch} (draft PR {url}); work in {place.as_posix()}'
+
+
+def _add_worktree(root: Path, place: Path, *args: str, source_only: bool) -> None:
+    """Give post-checkout the existing native opt-out before it can start the bootstrap."""
+    config = ('-c', f'{nativelane.KEY}=false') if source_only else ()
+    _must(root, *config, 'worktree', 'add', '-q', *args)
+    # A clone without post-checkout still needs the same durable, worktree-local declaration.
+    if source_only and (why := nativelane.set_source_only(place, enabled=True)):
+        msg = f'{why}\nDoor: repair this worktree config, then resume the claim.'
+        raise TaskRefused(msg)
 
 
 def _wire_claim(place: Path, branch: str) -> None:
@@ -486,16 +505,24 @@ def _take_check(root: Path, branch: str, now: datetime, policy: Windows, me: str
     return who
 
 
-def _take(root: Path, branch: str, now: datetime, policy: Windows, me: str) -> str:
+def _take(root: Path, branch: str, now: datetime, policy: Windows, me: str, *, source_only: bool = False) -> str:
     who = _take_check(root, branch, now, policy, me)
     own = bool(me) and who == me
     here = _worktree_of(root, branch)
     if here is None:
         here = _place(root, branch)
         if _git(root, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')[0] == 0:
-            _must(root, 'worktree', 'add', '-q', str(here), branch)
+            _add_worktree(root, here, str(here), branch, source_only=source_only)
         else:
-            _must(root, 'worktree', 'add', '-q', '-b', branch, str(here), f'refs/remotes/origin/{branch}')
+            _add_worktree(root, here, '-b', branch, str(here), f'refs/remotes/origin/{branch}', source_only=source_only)
+    elif source_only and not nativelane.opted_out(here):
+        msg = (
+            f'{branch} already has a build-enabled worktree at {here.as_posix()}; --source-only cannot prevent its '
+            'creation-time build retroactively.\n'
+            f'Door: resume without --source-only, or explicitly run python -m dev_lab.dev.nativelane off "{here}" '
+            'before resuming.'
+        )
+        raise TaskRefused(msg)
     _wire_claim(here, branch)
     _must(here, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
     code, said = _git(here, 'merge', '--ff-only', '-q', f'refs/remotes/origin/{branch}')
