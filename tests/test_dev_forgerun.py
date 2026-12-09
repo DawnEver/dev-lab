@@ -552,9 +552,11 @@ def _shipping(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, 
     monkeypatch.setattr(forgeship, 'forge_from_remote', lambda _root: SimpleNamespace(repo='r'))
     big, root = home / 'big', home / 'repo'
     root.mkdir()
-    table = f'[tool.lab_commons.artefacts]\nbackend = "folder"\nremote = "{big.as_posix()}"\nthreshold = "1 MiB"\n'
+    table = (
+        f'[tool.dev_lab.integrator]\nintegration = "{INTEGRATION_REF}"\n'  # declared first: tests append to artefacts
+    )
+    table += f'[tool.lab_commons.artefacts]\nbackend = "folder"\nremote = "{big.as_posix()}"\nthreshold = "1 MiB"\n'
     table += 'member_index_max_members = 100\nmember_index_max = "65536 B"\nmember_index_max_path = "4096 B"\n'
-    table += f'[tool.dev_lab.integrator]\nintegration = "{INTEGRATION_REF}"\n'  # every repo declares it
     (root / 'pyproject.toml').write_text(table, encoding='utf-8')
     record = records.write_record({'sha': SHA, 'platform': 'linux', 'req': 'r1', 'cells': {}}, home / 'gathered')
     tree = record.parent / 'tree'
@@ -2195,7 +2197,9 @@ def test_a_held_run_of_a_per_feature_ref_is_cancelled_and_released_as_no_landing
     """
     for ref, kept in (('pr/v1/old-feature', False), (PR_REF, True)):
         store, alarms, slurm = _Store(), [], _Slurm(home / ref.replace('/', '-'))
-        _submitted_run(home, store, slurm, ref=ref)
+        with monkeypatch.context() as before:  # submitted before D558 made its ref no landing candidate
+            before.setattr(forgesupersede, 'landing', lambda *_a: True)
+            _submitted_run(home, store, slurm, ref=ref)
         monkeypatch.setattr(forgerun, 'tip_of', lambda _root, _ref: SHA)
         monkeypatch.setattr(forgesupersede, 'tip_of', lambda _root, _ref: SHA)
         slurm.started = ['4242']
