@@ -181,6 +181,9 @@ def test_a_foreign_denial_seen_after_a_tool_call_is_an_unremedied_wall(tmp_path:
         ('Exit code 1\nsomething was refused upstream', 'UNNAMED-REFUSAL'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
         ('FIRST-REVIEW: fix -- the earlier mesh was refused\nbox: refused -- no room', 'UNNAMED-BOX'),
+        ('<tool_use_error>Blocked: sleep 60 followed by: ls x. Use Monitor</tool_use_error>', 'HARNESS-REFUSAL'),
+        ('Blocked: sleep 60 followed by: ls x', 'HARNESS-REFUSAL'),
+        ('This action was blocked by auto mode: pushing is not allowed for a subagent', 'HARNESS-REFUSAL'),
     ],
 )
 def test_every_wall_names_a_rule_never_unknown(text: str, rule: str) -> None:
@@ -190,6 +193,23 @@ def test_every_wall_names_a_rule_never_unknown(text: str, rule: str) -> None:
     (``UNNAMED-<DOOR>`` -- that door is the gap), else ``UNNAMED-REFUSAL``.
     """
     assert walls.rule_of(text) == rule
+
+
+def test_a_harness_refusal_is_recorded_as_such_with_its_text(tmp_path: Path) -> None:
+    """A subagent's tool refusal from the harness names no rule dev-lab could add: HARNESS-REFUSAL, its text kept."""
+    said = '<tool_use_error>Blocked: sleep 60 followed by: ls x</tool_use_error>'
+    payload = {
+        'hook_event_name': 'PostToolUseFailure',
+        'tool_name': 'Bash',
+        'tool_input': {'command': 'sleep 60; ls x'},
+        'error': said,
+        'cwd': str(tmp_path),
+        'session_id': SESSION,
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    (line,) = _lines(tmp_path)
+    assert line['rule'] == walls.HARNESS_REFUSAL
+    assert 'Blocked: sleep 60' in str(line['cause'])
 
 
 @pytest.mark.parametrize(

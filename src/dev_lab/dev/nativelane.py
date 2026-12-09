@@ -31,7 +31,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import buildidentity
+from dev_lab.dev import buildidentity, hoststrength
 
 __all__ = ['KEY', 'adopt', 'held_back', 'main', 'missing', 'opted_out', 'pending', 'python_only', 'queued', 'refusal']
 
@@ -117,7 +117,13 @@ def python_only(root: Path, natives: dict[str, str]) -> list[str]:
 
 
 def held_back(root: Path) -> str:
-    """The line saying *root*'s bootstrap stops after the Python env (a declared source-only lane), else ``''``."""
+    """The line saying *root*'s bootstrap stops after the Python env, else ``''``.
+
+    It stops on a WEAK HOST (:func:`dev_lab.dev.hoststrength.weak_here`, user ruling 2026-12-06: below 8 declared
+    cores), before the native build's box claim, and in a declared source-only lane.
+    """
+    if weak := hoststrength.weak_here():
+        return f'[dep] REFUSED native build of {root}: {weak}'
     if not opted_out(root):
         return ''
     return (

@@ -272,25 +272,20 @@ def test_a_non_serving_account_declaring_a_schedule_is_refused() -> None:
     assert not [line for line in admitted if '[schedule]' in line], admitted
 
 
-def test_a_verification_account_declaring_a_capability_is_refused() -> None:
-    """D510: forge tests run only in-house code, so a verification account declares no program it would run.
+def test_a_verification_account_may_declare_any_capability() -> None:
+    """An HPC account is general (user ruling 2026-12-06): a verification account holds what a research one does.
 
-    Each ``[capabilities.<name>]`` row is refused naming its door, a research account (D490/D491).
-    PLANTED CONTROL: the same rows on a research account are admitted.
+    D510 (no vendor program inside a forge test run there) is the serve's refusal (``forgeservedeclared.in_house``).
+    PLANTED CONTROL: before the ruling each row below was refused on a verification account.
     """
 
     def family(role: str) -> dict[str, object]:
         return {'hpc': {'grant': [{'cluster': 'c', 'user': 'u', 'role': role, 'slurm_account': 'a'}]}}
 
     host = {'deploy': {'host': 'login01'}, 'capabilities': {'mapdl': {}, 'openfoam': {'seats': 'unlimited'}}}
-    refused = [line for line in accounthost.check(Path('c-u.toml'), host, family('verification')) if 'D510' in line]
-    assert refused == [
-        f'[capabilities.{name}] on a verification account: forge tests run only in-house code, never a vendor '
-        'program -- move the capability to a research account (D490/D491/D510)'
-        for name in ('mapdl', 'openfoam')
-    ]
-    admitted = accounthost.check(Path('c-u.toml'), host, family('research'))
-    assert not [line for line in admitted if 'capabilities' in line], admitted
+    for role in ('verification', 'research'):
+        found = accounthost.check(Path('c-u.toml'), host, family(role))
+        assert not [line for line in found if 'capabilities' in line], found
 
 
 def test_a_storage_remote_judges_its_keys_by_its_own_secret_keys(tmp_path: Path) -> None:

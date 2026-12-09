@@ -2395,6 +2395,15 @@ scope = "[dev]"
 
 [[retired]]
 kind = "field"
+old = "key_account"
+class = "capability-dropped"
+door = "a client key comment is no longer checked against <key_account>@<hostname> -- delete the key"
+ruling = "user ruling 2026-12-06"
+since = "2026-12-06"
+scope = "[dev]"
+
+[[retired]]
+kind = "field"
 old = "max_tokens"
 class = "baggage"
 door = "the review command bounds its own output; delete the key"
