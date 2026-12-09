@@ -24,6 +24,7 @@ __all__ = [
     'PushLine',
     'clean_merge',
     'git',
+    'merging',
     'parse_push_lines',
     'push_range',
     'pushed_paths',
@@ -105,6 +106,11 @@ def _merge_heads(root: Path) -> tuple[str, ...]:
     path = Path(git(root, 'rev-parse', '--git-path', 'MERGE_HEAD').strip())
     path = path if path.is_absolute() else root / path
     return tuple(path.read_text(encoding='utf-8').split()) if path.is_file() else ()
+
+
+def merging(root: Path) -> bool:
+    """A merge is in progress: its commit takes git's ``MERGE_MSG`` under ``git commit --no-edit``."""
+    return bool(_merge_heads(root))
 
 
 def clean_merge(root: Path) -> bool:

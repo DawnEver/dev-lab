@@ -284,7 +284,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         # the Remedy line is the one a summarizer keeps (netverb quotes Remedy/Door lines), so it carries the classes
         (
             f'merge-resolution: Remedy: one line per conflicted file, `<path>: <class> -- <why>` with <class> one of '
-            f'{_CLASSES_SAID}, then commit again.'
+            f'{_CLASSES_SAID}, written into MERGE_MSG (git rev-parse --git-path MERGE_MSG) so a later abort keeps '
+            'them, then: git commit --no-edit'
         ),
     ]
     if lines_to_paste := paste(conflicts, message):

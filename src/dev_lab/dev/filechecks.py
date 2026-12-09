@@ -36,6 +36,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev.githooks import fitting
+from dev_lab.dev.memoryentry import shape_problems
 
 __all__ = ['ALL', 'CHECKS', 'DOORS', 'LARGE_DOOR', 'Check', 'main']
 
@@ -189,6 +190,11 @@ def _trailing(path: Path, raw: bytes, _args: argparse.Namespace) -> list[Finding
     ]
 
 
+def _memory_shape(path: Path, raw: bytes, _args: argparse.Namespace) -> list[Finding]:
+    """A memory entry's missing frontmatter, met at commit rather than at the push MEMORY-SHAPE judges (#1737)."""
+    return list(shape_problems(str(path), raw.decode('utf-8', 'replace')))
+
+
 def _case_conflicts(paths: Sequence[Path]) -> list[Finding]:
     tracked = _door.run(
         [_GIT, 'ls-files', '-z'], capture_output=True, text=True, encoding='utf-8', check=True, timeout=120
@@ -221,6 +227,7 @@ CHECKS: Final[dict[str, Check]] = {
     'end-of-file': Check(None, _end_of_file),
     'mixed-line-ending': Check(None, _mixed),
     'trailing-whitespace': Check(None, _trailing),
+    'memory-shape': Check(r'(?:^|/)\.claude/memory/.*\.md$', _memory_shape),
 }
 
 
@@ -244,6 +251,8 @@ DOORS: Final[dict[str, str]] = {
     'end-of-file': _rewrite(r"b.rstrip(b'\r\n')+b'\n'") + ' (the file ends in exactly one newline)',
     'mixed-line-ending': 'declared EOL {eol} (.gitattributes, `git check-attr eol`): '
     + _rewrite('{to_eol}').replace('then git add them again', 'then `git add --renormalize {paths}`'),
+    'memory-shape': 'open each entry with `---` / `name: <slug>` / `description: <one line>` / `---`, then '
+    '`git add {paths}` and commit again',
     'trailing-whitespace': 'strip the trailing spaces or tabs at the named lines (where they are data, as a TSV '
     'column, narrow the check with --exclude trailing-whitespace=<path regex>), then git add the file',
 }

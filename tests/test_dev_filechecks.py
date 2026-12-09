@@ -219,3 +219,23 @@ def test_ast_parses_at_the_floor_the_project_declares(tmp_path: Path, monkeypatc
     assert main(['ast', 'm.py']) == 1, 'match is 3.10 syntax: a >=3.9 project refuses it'
     (tmp_path / 'pyproject.toml').write_text('[project]\nrequires-python = ">=3.10"\n', encoding='utf-8')
     assert main(['ast', 'm.py']) == 0
+
+
+def test_a_memory_entry_without_frontmatter_is_refused_at_commit_naming_its_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1737 item 4: the push-time MEMORY-SHAPE wall is met at commit, with the frontmatter to add and the door."""
+    entry = tmp_path / '.claude' / 'memory' / '2026' / '12' / '07' / 'note.md'
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b'a finding\n')
+    assert main(['memory-shape', str(entry)]) == 1
+    said = capsys.readouterr().out
+    assert 'name' in said
+    assert 'description' in said
+    assert f'git add {entry.as_posix()}' in said
+    entry.write_bytes(b'---\nname: note\ndescription: a finding\n---\n\na finding\n')
+    assert main(['memory-shape', str(entry)]) == 0
+    other = tmp_path / 'docs' / 'note.md'
+    other.parent.mkdir()
+    other.write_bytes(b'a finding\n')
+    assert main(['memory-shape', str(other)]) == 0, 'only memory entries are judged'

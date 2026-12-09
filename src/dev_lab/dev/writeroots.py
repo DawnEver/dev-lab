@@ -71,6 +71,7 @@ __all__ = [
     'admitted_paths',
     'allowed_roots',
     'declared',
+    'door_line',
     'excluded_paths',
     'fixed_drives',
     'judge',
@@ -88,8 +89,9 @@ HAZARD: Final = 'outside every checkout nothing scans, ignores or cleans a file,
 #: It names its interpreter by :data:`DOOR_SLOT` (a family door; famtests.remedypaths): the deny engine fills it,
 #: and a live refusal passes through :func:`expand_interpreter`.
 FORGE_BODY_DOOR: Final = (
-    f'A forge comment or PR body needs no file: pipe it, `... | {DOOR_SLOT} -m dev_lab.dev.forge issue comment <N> '
-    '--body-file -`.'
+    'An issue, comment or PR body needs no file: pipe it, '
+    f'`... | {DOOR_SLOT} -m dev_lab.dev.forge issue create --title <title> --body-file -` '
+    '(or `issue comment <N> --body-file -`).'
 )
 #: What to do instead, by hand: the deny row's remedy opens it with ``No door:`` (no command door exists), a live
 #: refusal with ``Door:`` and the literal path to use (#1770: a refusal reading "No door" taught nothing).
@@ -298,7 +300,7 @@ def admitted_paths(
     return tuple(dict.fromkeys(found))
 
 
-def _door(name: str, checkout: Path) -> str:
+def door_line(name: str, checkout: Path) -> str:
     """The door line a refusal ends on: :data:`REMEDY` and the literal path under *checkout* to write instead.
 
     EVERY-WALL-TEACHES (#1070, #997): the door is its own LINE, so :func:`dev_lab.dev.walls.names_its_door` sees it.
@@ -368,7 +370,7 @@ def refuse_outside_tree(
     listed = ', '.join(root.as_posix() for root in allowed.roots) or 'none'
     return (
         f'{RULE_ID}: {Path(path).as_posix()} is outside every writable root of {whose}: {listed} -- {HAZARD}\n'
-        f'{_door(Path(path).name, checkout)} A root this machine truly needs: {DOOR}.\n{details_for(RULE_ID)}'
+        f'{door_line(Path(path).name, checkout)} A root this machine truly needs: {DOOR}.\n{details_for(RULE_ID)}'
     )
 
 
@@ -397,7 +399,7 @@ def judge(
                 f'is resolved before the write is judged; a computed one, `NAME=$(...)`, is not), loop over '
                 f'`$(git ls-files ...)` or a `--name-only` git listing, or write the files with a script under '
                 f'scratch/.\n'
-                f'{_door("" if "$" in name or "%" in name else name, base)}\n{details_for(RULE_ID)}'
+                f'{door_line("" if "$" in name or "%" in name else name, base)}\n{details_for(RULE_ID)}'
             )
         if reason := refuse_outside_tree(path, allowed=allowed, admitted=admitted, checkout=base):
             return reason

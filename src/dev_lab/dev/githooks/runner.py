@@ -55,6 +55,7 @@ from dev_lab.dev.githooks._gitread import (
     PushLine,
     clean_merge,
     git,
+    merging,
     parse_push_lines,
     pushed_paths,
     rewritten_paths,
@@ -199,7 +200,7 @@ def _run_hook(
         if code:
             break
     if hook.stage == 'pre-commit' and (after := worktree_diff(root)) != tree:
-        return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after))}\n', after
+        return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after), merging=merging(root))}\n', after
     return code, output, tree
 
 
@@ -211,9 +212,20 @@ def missing_executable(hook: Hook, executable: str, root: Path) -> str:
     )
 
 
-def rewrote_lines(hook: Hook, paths: Sequence[str]) -> str:
-    """A pre-commit row rewrote *paths*: the commit was NOT made, and the door is staging them (#6998)."""
+def rewrote_lines(hook: Hook, paths: Sequence[str], *, merging: bool) -> str:
+    """A pre-commit row rewrote *paths*: the commit was NOT made, and the door is staging them (#6998).
+
+    During a *merging* commit the door is one command repeated until it passes (#1737): a message given by ``-m``
+    is retyped on every abort, so the resolution lines live in git's ``MERGE_MSG`` and ``--no-edit`` reuses them.
+    """
     named = ' '.join(paths) or 'the working tree'
+    if merging:
+        return (
+            f'{hook.wall_rule()}: commit aborted: {named} changed by pre-commit row {hook.id}; the merge is still '
+            'in progress and its message (with every resolution line) belongs in MERGE_MSG '
+            '(git rev-parse --git-path MERGE_MSG), never in -m\n'
+            f'  Door: git add {named} && git commit --no-edit'
+        )
     return (
         f'{hook.wall_rule()}: commit aborted: {named} changed by pre-commit row {hook.id}; '
         f'git add {named} and commit again\n  Door: git add {named}, review the change, and commit again'
