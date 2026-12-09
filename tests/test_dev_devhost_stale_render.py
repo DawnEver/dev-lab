@@ -73,6 +73,8 @@ def test_session_start_says_the_stale_render_first(tmp_path: Path, capsys: pytes
     assert devhost.main(['--machine', str(machine), 'session-start']) == 0
     said = capsys.readouterr().out
     assert 'HOST-CONFIG STALE: hosts/ws.toml changed since the render' in said
+    assert 'until re-rendered' in said  # what refuses meanwhile (v1 c165917)
+    assert 'Oracle uploads' in said
 
 
 def test_a_drift_that_raises_is_said_never_silent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
