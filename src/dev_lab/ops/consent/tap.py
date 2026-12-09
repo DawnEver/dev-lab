@@ -135,7 +135,7 @@ class TapDoor:
                 f'(expires in {self.window / 60:.0f} min)')  # fmt: skip
         buttons = [[{'text': 'Approve', 'callback_data': f'{_APPROVE}:{nonce}'},
                     {'text': 'Deny', 'callback_data': f'{_DENY}:{nonce}'}]]  # fmt: skip
-        with exclusive(self.state):
+        with exclusive(self.state, what='consent tap ask'):
             posted = cast('dict[str, Any]', self.bot('sendMessage', {'chat_id': self.chat, 'text': text,
                                               'reply_markup': {'inline_keyboard': buttons}}))  # fmt: skip
             asked = cast('dict[str, Any]', request)  # requested() admitted it: a JSON object
@@ -158,7 +158,7 @@ class TapDoor:
             raise ConsentRefused(msg)
         deadline = self.issuer.now() + min(max(seconds, 0.0), WAIT_MAX_S)
         while True:
-            with exclusive(self.state):
+            with exclusive(self.state, what='consent tap wait'):
                 self._poll()
                 record = self._load(nonce) or record
                 if record['decision'] is None and self.issuer.now() > record['expires']:
