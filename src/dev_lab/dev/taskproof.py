@@ -7,9 +7,10 @@ prompt as a message the user typed, dated within :data:`TYPED_SLACK_S` of the gr
 
 A RULING'S PROOF is the same reading (the D487-D503 gap, 2026-12-04): :func:`user_said` finds words the user typed in
 a session's transcript, read directly so no hook need have run (hooks may be off, D500). A tool result, a meta line
-(a peer's cross-session message, a notification), a channel message and a block inside a typed prompt that the user
-did not word -- fenced, tagged or ``>``-quoted, i.e. pasted -- are not the user's words; the user's own line beside
-such a block is (a short reason then verifies as the whole of the prompt outside its pasted blocks).
+(a peer's cross-session message, a notification), a channel message from a sender the machine does not declare and
+a block inside a typed prompt that the user did not word -- fenced, tagged or ``>``-quoted, i.e. pasted -- are not
+the user's words; the user's own line beside such a block is (a short reason
+then verifies as the whole of the prompt outside its pasted blocks).
 
 A MID-TURN MESSAGE IS THE USER'S WORDS ONLY IN THE HARNESS'S OWN LINE (:func:`_queued`). Read off real transcripts
 (2026-12-04): a message typed while a turn runs is written as its OWN top-level transcript line, ``type:
@@ -19,6 +20,13 @@ lives only in that line's ``rendered`` copy and in ``api-request-blob`` lines, n
 is a string nested inside a ``user`` line's ``tool_result`` block (and its ``toolUseResult``) and never becomes a
 top-level line, so a command printing that sentence proves nothing. A peer's, a channel's, a coordinator's or a
 task notification's queued line carries another ``origin`` kind and no ``humanTurn``, and is refused.
+
+A DECLARED CHANNEL'S MESSAGE IS THE USER'S WORDS (D166, user ruling 2026-12-09; :func:`_channel`). A message through a
+channel the machine declares for its user (the session bridge) IS the user. Read off real transcripts (2026-12-09):
+it is a ``user`` line (``isMeta``) or a queued attachment whose ``origin`` is ``{kind: channel, server: <source>}``
+and whose text is exactly one ``<channel source=.. user=.. user_id=.. declared="true">`` block; its body counts when
+that source and sender id are the machine's own declaration (:func:`.devschema.declared_channels`), re-read here so
+the tag's ``declared`` attribute alone proves nothing. Any other channel line is refused.
 
 A RESUMED SESSION KEEPS ITS FIRST TRANSCRIPT (read off a real transcript, 2026-12-05): a session resumed after
 compaction under a NEW native id (``1cbf808f``) goes on writing ``<old id>.jsonl`` (``141a77d8``), each new line
@@ -39,6 +47,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, cast
 
+from dev_lab.dev import devschema
+
 __all__ = [
     'REASON_WORDS',
     'SESSION',
@@ -47,6 +57,7 @@ __all__ = [
     'Said',
     'Unsaid',
     'belongs',
+    'declared',
     'harness_projects',
     'off_harness',
     'own_words',
@@ -68,6 +79,12 @@ REASON_WORDS: Final = 3
 #: a ``>`` quote line -- pasted text.
 _QUOTED: Final = re.compile(
     r'```.*?```|<(?!bash-input\b)([A-Za-z][\w-]*)\b[^>]*>.*?</\1>|^[ \t]*>[^\n]*', re.DOTALL | re.MULTILINE
+)
+
+#: A channel line's whole text as the harness writes it: one tag, attributes in the bridge's fixed order, then a body.
+_CHANNEL: Final = re.compile(
+    r'\s*<channel source="([^"<>]+)" user="[^"<>]*" user_id="([^"<>]+)" declared="true">\n?(.*?)\n?</channel>\s*',
+    re.DOTALL,
 )
 
 
@@ -173,12 +190,51 @@ def _queued(entry: dict[str, object], session: object) -> str | None:
     return prompt if human and isinstance(prompt, str) else None
 
 
+def declared() -> Mapping[str, str]:
+    """Return this machine's channel declaration (source -> its user's id); empty when unreadable: no authority."""
+    try:
+        return devschema.declared_channels()
+    except ValueError:
+        return {}
+
+
+def _channel(entry: dict[str, object], session: object) -> str | None:
+    """The body of *entry* when it is a message from a channel the machine declares for its user, in *session* (D166).
+
+    The line is the harness's own: a top-level ``user`` line or a queued attachment, origin ``{kind: channel}``.
+    """
+    if entry.get('isSidechain') or not _mine(entry, session):
+        return None
+    attachment = entry.get('attachment')
+    if entry.get('type') == 'user' and entry.get('toolUseResult') is None:
+        origin, text = entry.get('origin'), _text(entry)
+    elif entry.get('type') == 'attachment' and isinstance(attachment, dict):
+        queued = cast('dict[str, object]', attachment)
+        if queued.get('type') != 'queued_command' or queued.get('commandMode') != 'prompt':
+            return None
+        origin, text = queued.get('origin'), queued.get('prompt')
+    else:
+        return None
+    if not isinstance(origin, dict) or not isinstance(text, str):
+        return None
+    tag = _CHANNEL.fullmatch(text)
+    origin = cast('dict[str, object]', origin)
+    if tag is None or origin.get('kind') != 'channel' or origin.get('server') != tag[1] or '</channel>' in tag[3]:
+        return None
+    return tag[3] if declared().get(tag[1]) == tag[2] else None
+
+
 def _said_in(entry: object, session: object) -> str | None:
-    """The words the user typed in transcript line *entry* of *session*: a top-level prompt or a mid-turn message."""
+    """The words the user typed in transcript line *entry* of *session*.
+
+    A top-level prompt, a mid-turn message or a message through a channel the machine declares for its user (D166).
+    """
     if not isinstance(entry, dict):
         return None
     line = cast('dict[str, object]', entry)
-    return _text(line) if _human(line, session) else _queued(line, session)
+    if _human(line, session):
+        return _text(line)
+    return _queued(line, session) or _channel(line, session)
 
 
 def _text(entry: dict[str, object]) -> str | None:
@@ -382,7 +438,9 @@ def user_said(words: str, session: str | None = None) -> Said:
     msg = (
         f'session {here!r} holds no prompt the user typed containing {plain!r}, top-level or mid-turn'
         + (f' ({REASON_WORDS - 1} words or fewer verify only as a whole prompt)' if short else '')
-        + "; a tool result (even one printing the harness's mid-turn sentence), a peer or channel message, a "
+        + "; a tool result (even one printing the harness's mid-turn sentence), a peer message, a message through a "
+        'channel this machine does not declare for its user (declared in hosts-config hosts/<machine>.toml [dev] '
+        'channels, read by python -m dev_lab.dev.devhost channels --json), a '
         "notification and a pasted or quoted block are not the user's words"
     )
     raise Unsaid(msg)
