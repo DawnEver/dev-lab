@@ -36,7 +36,6 @@ __all__ = [
     'is_link',
     'lock_digest',
     'named',
-    'pin_started_env',
     'shell_function',
     'shell_interpreter',
     'superseded',
@@ -153,33 +152,6 @@ def current_interpreter(executable: str | Path | None = None) -> str:
         return str(python)
     candidate = current(root) / python.parent.name / python.name
     return str(candidate) if candidate.is_file() else str(python)
-
-
-def pin_started_env() -> None:
-    """Hold THIS process in the environment it started in: resolve a linked ``sys.prefix`` once, at start.
-
-    A process launched through ``ROOT/.venv/Scripts/python.exe`` has its prefix, executable and site directories
-    spelled through the link; a later :func:`swap` would serve its lazy imports from the NEW environment (mixed
-    versions). Rewriting every such path to the published ``.venvs/<name>`` the link names now pins it; children
-    still start from the current environment (:func:`current_interpreter`). A prefix that is no link is left alone.
-    """
-    link = Path(sys.prefix)
-    if not is_link(link):
-        return
-    try:
-        target = link.resolve(strict=True)
-    except OSError:
-        return
-    spelled = os.path.normcase(str(link))
-
-    def pinned(path: str) -> str:
-        folded = os.path.normcase(path)
-        if folded == spelled or folded.startswith((spelled + os.sep, spelled + '/')):
-            return str(target) + path[len(spelled) :]
-        return path
-
-    sys.prefix, sys.exec_prefix, sys.executable = pinned(sys.prefix), pinned(sys.exec_prefix), pinned(sys.executable)
-    sys.path[:] = [pinned(entry) for entry in sys.path]
 
 
 #: The rendered POSIX twin's home and markers (``node venv_resolver.cjs --shell``).

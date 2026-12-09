@@ -134,3 +134,7 @@ def kit_behind_lock(stage: str, root: Path, *, installed: Sequence[lockpins.Inst
         f'[githooks] {stage}: Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv to the '
         'lock), then retry.'
     )
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

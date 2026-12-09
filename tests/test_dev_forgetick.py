@@ -66,7 +66,7 @@ from dev_lab.dev.forgerequest import request_context, request_line
 from dev_lab.dev.forgeschedule import NOT_ADMITTED, OVER_BUDGET, candidates, load_schedule
 from dev_lab.dev.forgestatus import CommitStatus, status_history
 from dev_lab.dev.forgetick import tick
-from dev_lab.dev.forgewait import NEVER_FITS, RESEARCH_SEAT_DOOR, Box
+from dev_lab.dev.forgewait import NEVER_FITS, RESEARCH_SEAT_DOOR, WAITS_PREFIX, Box
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.producer import Owner, ProducerExit, release_reason
 from dev_lab.dev.testcost import NO_BUDGET_FITS
@@ -428,6 +428,11 @@ def test_a_cluster_seat_claims_a_cluster_part_and_no_argv(server, tmp_path: Path
 BOX = Supply('G', Resources(cpu=4, mem_gb=32), frozenset({'cpu', 'mem_gb', 'windows'}))
 
 
+#: D558: a PR head is served only when it LANDS -- a task's integration branch (``topic/a`` carries its commits).
+LANE = 'pr/a/integration'
+OTHER_LANE = 'pr/b/integration'  # ``wip/b``'s commits under a second task's integration head
+
+
 def _sized(**by_ref: float) -> object:
     """A fake demand: a core and *by_ref* GB for the candidate of each ref (``integrate/main`` spelled ``head``).
 
@@ -435,7 +440,7 @@ def _sized(**by_ref: float) -> object:
     """
 
     def size(wanted: Candidate, _needs: frozenset[str]) -> Demand:
-        return Demand(cpu=1, mem_gb=by_ref['head' if wanted.ref == 'integrate/main' else wanted.ref.replace('/', '_')])
+        return Demand(cpu=1, mem_gb=by_ref[{'integrate/main': 'head', LANE: 'lane'}.get(wanted.ref, wanted.ref)])
 
     return size
 
@@ -446,7 +451,7 @@ def _head_and_pr(tips: dict[str, str], *, claim_pr: bool = True, claim_head: boo
     User ruling 2026-11-07: the integration tip ranks ahead of every PR head, a user-boosted one included.
     """
     head, lane = tips['integrate/main'], tips['topic/a']
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', lane, 'priority:user')]))
+    answer('GET', f'{API}/pulls', (200, [_pull(7, LANE, lane, 'priority:user')]))
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     for sha, claimed in ((head, claim_head), (lane, claim_pr)):
         answer('GET', f'{API}/statuses/{sha}', (200, []), *([(200, [_post(1, ME)])] if claimed else []))
@@ -459,6 +464,7 @@ def test_a_running_demand_keeps_what_it_holds(server, tmp_path: Path) -> None:
     repo, tips = _origin(tmp_path)
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{tips["integrate/main"]}', (200, []))
+    answer('POST', f'{API}/statuses/{tips["integrate/main"]}', (201, {}))  # its wait is told (waits/<part>)
     report = _tick(repo, server, supply=BOX, demand=_sized(head=8), running=[Demand(mem_gb=30)])
     assert report.claimed == ()
     assert [(w.state, item.blocked) for w, item in zip(report.work, report.queue, strict=True)] == [
@@ -473,12 +479,17 @@ def test_two_small_jobs_are_both_admitted_on_one_tick(server, tmp_path: Path) ->
     """
     repo, tips = _origin(tmp_path)
     head, lane = _head_and_pr(tips)
-    report = _tick(repo, server, supply=BOX, demand=_sized(head=8, topic_a=8))
+    report = _tick(repo, server, supply=BOX, demand=_sized(head=8, lane=8))
     assert [w.sha for w in report.claimed] == [head, lane]
     assert [dict(w.demand) for w in report.claimed] == [{'cpu': 1, 'mem_gb': 8}] * 2, (
         'each carries what it was admitted at'
     )
     assert [item.blocked for item in report.queue] == []
+
+
+def _claim_posts() -> list[dict[str, Any]]:
+    """Every status POSTed but a part's told wait (``waits/<part>``, posted from its first not-admitted tick)."""
+    return [r for r in Recorder.received if r['method'] == 'POST' and not r['body']['context'].startswith(WAITS_PREFIX)]
 
 
 @pytest.mark.parametrize('box_gib', [10, 32], ids=['one-fits', 'both-fit'])
@@ -497,16 +508,16 @@ def test_the_tick_takes_the_box_claim_before_it_claims_a_part(
     head, lane = _head_and_pr(tips)
     size = Capacity(cpu=4.0, mem_bytes=box_gib * 2**30, seats={})
     reserve = functools.partial(forgerounds.reserve, root=repo, capacity=lambda: size, read=quiet(size))
-    report = _tick(repo, server, supply=BOX, demand=_sized(head=8, topic_a=8), reserve=reserve)
+    report = _tick(repo, server, supply=BOX, demand=_sized(head=8, lane=8), reserve=reserve)
     rows = {one.id for one in holdings()}
     assert {w.box for w in report.claimed} == rows, 'each claimed part carries its own ledger row'
-    posted = {r['path'] for r in Recorder.received if r['method'] == 'POST'}
+    posted = {r['path'] for r in _claim_posts()}
     if box_gib == 32:
         assert [w.sha for w in report.claimed] == [head, lane]
         assert len(rows) == 2
         return
     assert [w.sha for w in report.claimed] == [head]
-    assert f'{API}/statuses/{lane}' not in posted, 'a part the box refused is not posted: no claim, no error'
+    assert f'{API}/statuses/{lane}' not in posted, 'a part the box refused is told its wait only: no claim, no error'
     (waiting,) = report.queue
     assert waiting.candidate.sha == lane
     assert waiting.blocked.startswith(NOT_ADMITTED)
@@ -538,14 +549,14 @@ def test_a_big_job_is_skipped_and_a_smaller_lower_ranked_one_is_claimed(server, 
     """
     repo, tips = _origin(tmp_path)
     head, lane = _head_and_pr(tips, claim_head=False)
-    report = _tick(repo, server, supply=BOX, demand=_sized(head=40, topic_a=8))
+    report = _tick(repo, server, supply=BOX, demand=_sized(head=40, lane=8))
     assert [w.sha for w in report.claimed] == [lane]
     (waiting,) = report.queue
     assert (waiting.candidate.sha, waiting.blocked) == (head, f'{NOT_ADMITTED}: lacking mem_gb (40 asked, 32 free)')
     Recorder.received.clear()
     _head_and_pr(tips)
     roomy = Supply('G', Resources(cpu=4, mem_gb=64), BOX.listed)
-    assert [w.sha for w in _tick(repo, server, supply=roomy, demand=_sized(head=40, topic_a=8)).claimed] == [head, lane]
+    assert [w.sha for w in _tick(repo, server, supply=roomy, demand=_sized(head=40, lane=8)).claimed] == [head, lane]
 
 
 def _box_of(gib: int, *held: Holding) -> Box:
@@ -564,7 +575,7 @@ def test_a_box_holds_back_a_smaller_part_that_would_delay_a_waiting_larger_one(s
     head, lane = _head_and_pr(tips, claim_head=False)
     verify = Holding('verify:lane', 4242, 1, 16 * GB, {}, NOW.timestamp() + 3600)
     free = Supply('G', Resources(cpu=4, mem_gb=16), BOX.listed)
-    report = _tick(repo, server, supply=free, demand=_sized(head=20, topic_a=14), box=_box_of(32, verify))
+    report = _tick(repo, server, supply=free, demand=_sized(head=20, lane=14), box=_box_of(32, verify))
     assert report.claimed == ()
     blocked = {item.candidate.sha: item.blocked for item in report.queue}
     assert blocked[head] == (
@@ -574,7 +585,7 @@ def test_a_box_holds_back_a_smaller_part_that_would_delay_a_waiting_larger_one(s
     assert blocked[lane].startswith(f'{NOT_ADMITTED}: queued behind integrate/main@{head[:12]}:base, which ranks first')
     Recorder.received.clear()
     _head_and_pr(tips, claim_head=False)
-    control = _tick(repo, server, supply=free, demand=_sized(head=20, topic_a=4), box=_box_of(32, verify))
+    control = _tick(repo, server, supply=free, demand=_sized(head=20, lane=4), box=_box_of(32, verify))
     assert [w.sha for w in control.claimed] == [lane]
 
 
@@ -585,7 +596,7 @@ def test_a_part_larger_than_every_live_host_is_refused_on_its_commit_at_once(ser
     """
     repo, tips = _origin(tmp_path)
     head, lane = _head_and_pr(tips, claim_pr=False)
-    report = _tick(repo, server, supply=BOX, demand=_sized(head=8, topic_a=40), box=_box_of(32))
+    report = _tick(repo, server, supply=BOX, demand=_sized(head=8, lane=40), box=_box_of(32))
     assert [w.sha for w in report.claimed] == [head]
     (refusal,) = [
         r['body'] for r in Recorder.received if r['method'] == 'POST' and r['path'] == f'{API}/statuses/{lane}'
@@ -596,8 +607,8 @@ def test_a_part_larger_than_every_live_host_is_refused_on_its_commit_at_once(ser
     Recorder.received.clear()
     _head_and_pr(tips, claim_pr=False)
     big = HostCard('big', 'bob', 'windows', NOW.isoformat(), supply={'cpu': 64}, size={'cpu': 64, 'mem_gb': 256})
-    waits = _tick(repo, server, supply=BOX, demand=_sized(head=8, topic_a=40), box=_box_of(32), cards=[big])
-    assert not [r for r in Recorder.received if r['method'] == 'POST' and r['path'] == f'{API}/statuses/{lane}']
+    waits = _tick(repo, server, supply=BOX, demand=_sized(head=8, lane=40), box=_box_of(32), cards=[big])
+    assert not [r for r in _claim_posts() if r['path'] == f'{API}/statuses/{lane}'], 'its wait is told, no refusal'
     (waiting,) = waits.queue
     assert waiting.blocked.endswith(f'{NEVER_FITS} here: mem_gb 40 asked of a 32 size; {RESEARCH_SEAT_DOOR}')
 
@@ -617,7 +628,7 @@ def test_a_part_no_live_hosts_test_budget_fits_is_refused_on_its_commit_naming_t
     repo, tips = _origin(tmp_path)
     head, lane = _head_and_pr(tips)
     small = HostCard('box1', 'bob', 'windows', NOW.isoformat(), supply={'cpu': 8}, test_s=600.0)
-    report = _tick(repo, server, supply=BOX, demand=_sized(head=8, topic_a=8), cards=[small])
+    report = _tick(repo, server, supply=BOX, demand=_sized(head=8, lane=8), cards=[small])
     assert report.claimed == ()
     for sha in (head, lane):
         (refusal,) = [
@@ -630,7 +641,7 @@ def test_a_part_no_live_hosts_test_budget_fits_is_refused_on_its_commit_naming_t
     Recorder.received.clear()
     _head_and_pr(tips)
     big = HostCard('ada/v1', 'bob', 'windows', NOW.isoformat(), supply={'cpu': 96}, test_s=7200.0)
-    waits = _tick(repo, server, supply=BOX, demand=_sized(head=8, topic_a=8), cards=[small, big])
+    waits = _tick(repo, server, supply=BOX, demand=_sized(head=8, lane=8), cards=[small, big])
     assert not [r for r in Recorder.received if r['method'] == 'POST']
     assert [item.blocked.startswith('over this host test budget') for item in waits.queue] == [True, True]
 
@@ -662,7 +673,7 @@ def test_every_host_names_every_class_one_candidate_per_ref(server, tmp_path: Pa
     """One queue: the integration head, PRs into it, every branch the rule classes, requests."""
     repo, tips = _origin(tmp_path)
     (repo / 'pyproject.toml').write_text(PRODUCE + _RULE, 'utf-8')
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', tips['topic/a'], 'priority:user')]))
+    answer('GET', f'{API}/pulls', (200, [_pull(7, LANE, tips['topic/a'], 'priority:user')]))
     forge = Forge('forge.example.org', 'o', 'r')
     built = client(forge, Loopback(server))
     found = candidates(
@@ -672,11 +683,11 @@ def test_every_host_names_every_class_one_candidate_per_ref(server, tmp_path: Pa
     got = {(c.ref, c.sha, c.kind, c.labels) for c in found}
     assert got == {
         ('integrate/main', tips['integrate/main'], INTEGRATION, ()),
-        ('topic/a', tips['topic/a'], PR, ('priority:user',)),
+        (LANE, tips['topic/a'], PR, ('priority:user',)),
         ('wip/b', tips['wip/b'], FEATURE, ()),
         ('other', tips['other'], 'branch', ()),
         (request_context('femm_goldens'), tips['integrate/main'], REQUEST, ()),
-    }, 'topic/a is a PR head, so it is served once, as pr'
+    }, 'the lane is a PR head, so it is served once, as pr'
 
 
 def test_a_feature_branch_sha_is_never_a_candidate_for_a_full_part_its_refs_exclude(server, tmp_path: Path) -> None:
@@ -691,7 +702,7 @@ def test_a_feature_branch_sha_is_never_a_candidate_for_a_full_part_its_refs_excl
     repo, tips = _origin(tmp_path)
     refs = '[tool.dev_lab.parts.refs.windows]\nfull = ["integrate/main", "main"]\n'
     (repo / 'pyproject.toml').write_text(PRODUCE + refs + _RULE, 'utf-8')
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', tips['topic/a'])]))
+    answer('GET', f'{API}/pulls', (200, [_pull(7, LANE, tips['topic/a'])]))
     notes: list[str] = []
     found = candidates(
         repo, client(Forge('forge.example.org', 'o', 'r'), Loopback(server)), repo='o/r',
@@ -701,7 +712,7 @@ def test_a_feature_branch_sha_is_never_a_candidate_for_a_full_part_its_refs_excl
     assert {(c.ref, c.platform) for c in found} == {
         ('integrate/main', 'windows'),
         ('integrate/main', 'jmag'),
-        ('topic/a', 'jmag'),
+        (LANE, 'jmag'),
         ('wip/b', 'jmag'),
         ('other', 'jmag'),
         (request_context('femm_goldens'), ''),
@@ -709,7 +720,7 @@ def test_a_feature_branch_sha_is_never_a_candidate_for_a_full_part_its_refs_excl
     assert sorted(note for note in notes if 'tests/windows' in note) == sorted(
         f'[serve] {ref} is not served tests/windows at full: [tool.dev_lab.parts.refs.windows] full '
         f"admits ['integrate/main', 'main']"
-        for ref in ('topic/a', 'wip/b', 'other')
+        for ref in (LANE, 'wip/b', 'other')
     )
 
 
@@ -724,7 +735,7 @@ def test_a_ref_filter_names_a_resource_and_binds_every_part_that_needs_it(server
     both = '["integrate/main", "main"]'
     refs = f'[tool.dev_lab.parts.refs]\nheavy.full = {both}\nwindows.full = {both}\n'
     (repo / 'pyproject.toml').write_text(PRODUCE + refs + _RULE, 'utf-8')
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', tips['topic/a'])]))
+    answer('GET', f'{API}/pulls', (200, [_pull(7, LANE, tips['topic/a'])]))
     answer('GET', f'{API}/issues', (200, []))
     parts = ('heavy', 'femm+heavy', 'heavy+simba+workstation', 'femm+windows', 'femm', 'base')
     notes: list[str] = []
@@ -734,10 +745,10 @@ def test_a_ref_filter_names_a_resource_and_binds_every_part_that_needs_it(server
     )  # fmt: skip
     served = {(c.ref, c.platform) for c in found}
     assert served == {('integrate/main', part) for part in parts} | {
-        (ref, part) for ref in ('topic/a', 'wip/b', 'other') for part in ('femm', 'base')
+        (ref, part) for ref in (LANE, 'wip/b', 'other') for part in ('femm', 'base')
     }
     assert (
-        '[serve] topic/a is not served tests/femm+heavy at full: [tool.dev_lab.parts.refs.heavy] full '
+        f'[serve] {LANE} is not served tests/femm+heavy at full: [tool.dev_lab.parts.refs.heavy] full '
         "admits ['integrate/main', 'main']"
     ) in notes
 
@@ -762,14 +773,16 @@ def test_a_tick_claims_the_integration_tip_ahead_of_a_boosted_pr(server, tmp_pat
     repo, tips = _origin(tmp_path)
     head, lane, other = tips['integrate/main'], tips['topic/a'], tips['wip/b']
     lacking = f'{NOT_ADMITTED}: lacking cpu (4 asked, 0 free), mem_gb (8 asked, 0 free)'
-    for boosted, trailing in (('topic/a', 'wip/b'), ('wip/b', 'topic/a')):
+    for boosted, trailing in ((LANE, OTHER_LANE), (OTHER_LANE, LANE)):
         Recorder.received.clear()
-        pulls = [_pull(7, 'topic/a', lane), _pull(8, 'wip/b', other)]
-        pulls[0 if boosted == 'topic/a' else 1]['labels'] = [{'name': 'priority:user'}]
+        pulls = [_pull(7, LANE, lane), _pull(8, OTHER_LANE, other)]
+        pulls[0 if boosted == LANE else 1]['labels'] = [{'name': 'priority:user'}]
         answer('GET', f'{API}/pulls', (200, pulls))
         answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
         answer('GET', f'{API}/statuses/{head}', (200, []), (200, [_post(1, ME)]))
         answer('POST', f'{API}/statuses/{head}', (201, {}))
+        for waiting in (lane, other):  # each unadmitted PR is told its wait (waits/<part>)
+            answer('POST', f'{API}/statuses/{waiting}', (201, {}))
         report = _tick(repo, server, demand=_whole_box)
         assert [w.ref for w in report.claimed] == ['integrate/main']
         assert [(item.candidate.ref, item.blocked) for item in report.queue] == [
@@ -787,6 +800,7 @@ def test_over_budget_or_not_admitted_is_not_claimed_and_says_so(server, tmp_path
     )
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{head}', (200, []))
+    answer('POST', f'{API}/statuses/{head}', (201, {}))  # a not-admitted part is told its wait (waits/<part>)
     over = _tick(repo, server, usage={head[:12]: 12.0})
     assert over.claimed == ()
     assert over.queue[0].blocked == f'{OVER_BUDGET}: integrate/main used 12.0 of 10 core-h in 24 h'
@@ -805,7 +819,9 @@ def test_over_budget_or_not_admitted_is_not_claimed_and_says_so(server, tmp_path
         demand=lambda *_: Demand(cpu=1),
     )
     assert busy.queue[0].blocked == f'{NOT_ADMITTED}: lacking cpu (1 asked, 0 free)'
-    assert not [r for r in Recorder.received if r['method'] == 'POST']
+    posted = [r['body']['context'] for r in Recorder.received if r['method'] == 'POST']
+    assert posted, 'PLANTED CONTROL: a not-admitted part is told its wait from the first tick'
+    assert all(context.startswith(WAITS_PREFIX) for context in posted), 'nothing but its wait is posted: no claim'
 
 
 def _integrate(server, tmp_path: Path, notes: list[str]) -> set[tuple[str, str]]:
@@ -987,7 +1003,7 @@ def test_a_refused_declaration_blocks_its_own_sha_and_the_good_head_is_claimed(s
     bad = _declare(repo, tips, PRODUCE + '[tool.lab_commons.tomorrow]\nrows = 1\n')
     run_git(repo, 'update-ref', 'refs/remotes/origin/topic/a', bad)
     head = _declare(repo, tips, PRODUCE)
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', bad, 'priority:user')]))
+    answer('GET', f'{API}/pulls', (200, [_pull(7, LANE, bad, 'priority:user')]))
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{bad}', (200, []))
     answer('GET', f'{API}/statuses/{head}', (200, []), (200, [_post(1, ME)]))
@@ -995,7 +1011,7 @@ def test_a_refused_declaration_blocks_its_own_sha_and_the_good_head_is_claimed(s
     report = _tick(repo, server)
     assert [w.ref for w in report.claimed] == ['integrate/main']
     (waiting,) = report.queue
-    assert waiting.candidate.ref == 'topic/a'
+    assert waiting.candidate.ref == LANE
     assert waiting.blocked.startswith(f'declaration at {bad[:12]} refused: this lab-commons does not know')
     assert not [r for r in Recorder.received if r['method'] == 'POST' and bad in r['path']]
 
@@ -1010,7 +1026,7 @@ def test_a_retired_declaration_is_refused_once_on_its_own_commit_and_never_waits
     bad = _declare(repo, tips, PRODUCE + f'{RETIRED_TABLE}\nrows = 1\n')
     run_git(repo, 'update-ref', 'refs/remotes/origin/topic/a', bad)
     head = _declare(repo, tips, PRODUCE)
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', bad, 'priority:user')]))
+    answer('GET', f'{API}/pulls', (200, [_pull(7, LANE, bad, 'priority:user')]))
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{bad}', (200, []))
     answer('POST', f'{API}/statuses/{bad}', (201, {}))
@@ -1049,7 +1065,7 @@ def test_the_kit_declaring_a_table_its_server_does_not_know_is_refused_on_its_ow
     bad = _declare(repo, tips, '[project]\nname = "dev-lab"\n' + PRODUCE + '[tool.lab_commons.tomorrow]\n')
     run_git(repo, 'update-ref', 'refs/remotes/origin/topic/a', bad)
     head = _declare(repo, tips, PRODUCE)
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', bad, 'priority:user')]))
+    answer('GET', f'{API}/pulls', (200, [_pull(7, LANE, bad, 'priority:user')]))
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{bad}', (200, []))
     answer('POST', f'{API}/statuses/{bad}', (201, {}))
@@ -1084,6 +1100,7 @@ def test_a_box_job_is_admitted_at_the_cores_it_measured_never_capped_to_the_box(
     head = tips['integrate/main']
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{head}', (200, []))
+    answer('POST', f'{API}/statuses/{head}', (201, {}))  # its wait is told (waits/<part>)
     wide = _tick(repo, server, supply=BOX, demand=lambda _wanted, _needs: Demand(cpu=8))
     assert wide.claimed == ()
     assert wide.queue[0].blocked == f'{NOT_ADMITTED}: lacking cpu (8 asked, 4 free)'
@@ -1106,10 +1123,10 @@ def _stamped_lane(repo: Path, tips: dict[str, str], host: str) -> str:
 @pytest.mark.parametrize(
     ('favored', 'owners', 'second'),
     [
-        ({'sessions': ['topic/a']}, {}, 'topic/a'),
-        ({'hosts': ['B']}, {'B': ('bob',)}, 'topic/a'),  # bob authored the PR and publishes B: the trailer stands
-        ({'hosts': ['B']}, {'B': ('carol',)}, 'wip/b'),  # CONTROL: B is carol's, bob cannot vouch for it
-        ({'sessions': ['fix/b']}, {}, 'wip/b'),  # CONTROL: another session
+        ({'sessions': [LANE]}, {}, LANE),
+        ({'hosts': ['B']}, {'B': ('bob',)}, LANE),  # bob authored the PR and publishes B: the trailer stands
+        ({'hosts': ['B']}, {'B': ('carol',)}, OTHER_LANE),  # CONTROL: B is carol's, bob cannot vouch for it
+        ({'sessions': ['fix/b']}, {}, OTHER_LANE),  # CONTROL: another session
     ],
 )
 def test_a_job_this_hosts_priority_names_ranks_first_after_the_integration_tip(
@@ -1121,7 +1138,7 @@ def test_a_job_this_hosts_priority_names_ranks_first_after_the_integration_tip(
     """
     repo, tips = _origin(tmp_path)
     lane = _stamped_lane(repo, tips, 'B')
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', lane), _pull(8, 'wip/b', tips['wip/b'], 'priority:user')]))
+    answer('GET', f'{API}/pulls', (200, [_pull(7, LANE, lane), _pull(8, OTHER_LANE, tips['wip/b'], 'priority:user')]))
     for sha in (lane, tips['integrate/main']):
         answer('GET', f'{API}/statuses/{sha}', (200, []))
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
@@ -1141,7 +1158,7 @@ def test_a_sha_that_cannot_be_produced_blocks_itself_and_the_good_head_is_claime
     stale = _declare(repo, tips, '')
     run_git(repo, 'update-ref', 'refs/remotes/origin/topic/a', stale)
     head = _declare(repo, tips, PRODUCE)
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', stale, 'priority:user')]))
+    answer('GET', f'{API}/pulls', (200, [_pull(7, LANE, stale, 'priority:user')]))
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{stale}', (200, []))
     answer('POST', f'{API}/statuses/{stale}', (201, {}))

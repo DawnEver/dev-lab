@@ -23,15 +23,13 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'MERGE-OR-DELETE',
         (
-            'A merged branch is DELETED and an unmerged one is MERGED -- into its task`s `pr/<task>/integration`, '
-            'else into integration -- no third state: an `archive/*` tag or untracked rename hides work and is debt '
-            '-- `branchset` lists it, deletes it when a declared branch or a task`s integration branch holds its '
-            'tip, else names it to merge. A task`s integration branch outlives each land and continues from the '
-            'landed tip until its task closes (D558). A worktree is a lease for one task: `branchset --apply` '
-            '(also run at session start) reclaims a landed clean tree, and gives every other local branch or tree '
-            'one of two fates (ruling 2026-11-15) -- kept for a NAMED live owner, else cleaned when merged with '
-            'nothing unlanded, else listed with its doors, never parked (D31) '
-            '(`dev_lab.dev.reclaim`, `dev_lab.dev.branchfate`).'
+            'A merged branch is DELETED and an unmerged one is MERGED -- into its task`s `pr/<task>/integration`, else'
+            ' into integration -- no third state: an `archive/*` tag or untracked rename hides work and is debt -- '
+            '`branchset` lists it, deletes it when a declared branch or a task`s integration branch holds its tip, '
+            'else names it to merge. A worktree is a lease for one task: `branchset --apply` (also run at session '
+            'start) reclaims a landed clean tree, and gives every other local branch or tree one of two fates -- kept '
+            'for a NAMED live owner, else cleaned when merged with nothing unlanded, else listed with its doors, never'
+            ' parked (D31) (`dev_lab.dev.reclaim`, `dev_lab.dev.branchfate`).'
         ),
         ('tests/test_dev_branchset_apply.py', 'tests/test_dev_reclaim.py', 'tests/test_dev_branchfate.py'),
     ),
@@ -148,16 +146,13 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PR-HEAD-IS-CURRENT',
         (
-            'A `pr/*` head is STALE when its tip lacks a first-parent landing of `origin/<integration>` '
-            '(fetched afresh) older than `locklag.LAG_WINDOW`, or its `uv.lock` is not the blob '
-            '`origin/<integration>` holds unless the branch declares its own dependency change '
-            '(`prcurrent.lock_differs`): lock lag is the integration branch`s, fixed there by ONE relock PR, never '
-            'per PR. Staleness alone never refuses (D452, dev-lab #1372): `forge pr ready` refuses only a head '
-            'origin cannot serve, and the landing catches a stale head up itself (`prcatchup`, relocking after a '
-            'declared dependency change). A `pr/*` push is WARNED at pre-push on the judgment '
-            'and on a stale pushing kit (`prcurrent.kit_stale`): the forge status `pr-current` is an alarm, never a '
-            'merge gate (dev-lab #661). Each names `forge sync`, which merges integration and relocks only on the '
-            'relock branch, never on a child.'
+            'A `pr/*` head is STALE when its tip lacks a first-parent landing of `origin/<integration>` older than '
+            '`locklag.LAG_WINDOW`, or its `uv.lock` is not the blob `origin/<integration>` holds unless the branch '
+            'declares its own dependency change: lock lag is the integration branch`s, fixed there by ONE relock PR, '
+            'never per PR. Staleness alone never refuses (D452): `forge pr ready` refuses only a head origin cannot '
+            'serve, and the landing catches a stale head up itself (`prcatchup`). A `pr/*` push is WARNED at pre-push '
+            'on the judgment and on a stale pushing kit: the forge status `pr-current` is an alarm, never a merge '
+            'gate. Each names `forge sync`.'
         ),
         (
             'tests/test_dev_prcurrent.py',
@@ -282,14 +277,13 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PUSHED-HEAD-CARRIES-ITS-TASK',
         (
-            'Branch names follow the task (user ruling D25, 2026-11-17): an agent session creates or updates a '
-            'head in the task namespace (`[tool.dev_lab.branchset] task_heads`, default `pr/<task>/<feature>`) '
-            'only as `<task>/<feature>` of a task open in the machine`s one task ledger (`dev_lab.dev.taskledger`; '
-            'user ruling 2026-11-23: the branch IS the task, no binding store); a task`s one branch is '
-            '`pr/<task>/integration` (D558). A flat '
-            '`pr/<feature>`, the bare `pr/<task>` (which git cannot hold beside its heads) and a head naming a task '
-            'the ledger does not hold open are refused at pre-push in the `session-branch` row, naming the door. '
-            'A human push, the forge and a machine branch (`MACHINE_BRANCHES`, the rolling `pr/relock`) are not judged.'
+            'Branch names follow the task (user ruling D25, 2026-11-17): an agent session creates or updates a head in'
+            ' the task namespace (`[tool.dev_lab.branchset] task_heads`, default `pr/<task>/<feature>`) only as '
+            '`<task>/<feature>` of a task open in the machine`s one task ledger (the branch IS the task); a task`s one'
+            ' branch is `pr/<task>/integration` (D558). A flat `pr/<feature>`, the bare `pr/<task>` (which git cannot '
+            'hold beside its heads) and a head naming a task the ledger does not hold open are refused at pre-push in '
+            'the `session-branch` row, naming the door. A human push, the forge and a machine branch '
+            '(`MACHINE_BRANCHES`, the rolling `pr/relock`) are not judged.'
         ),
         ('tests/test_dev_sessionbranch.py',),
     ),

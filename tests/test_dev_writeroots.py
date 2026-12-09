@@ -24,6 +24,7 @@ from dev_lab.dev._deny_writeroots_row import WRITES_STAY_IN_THE_TREE
 from dev_lab.dev._writeroots_shell import shell_targets
 from dev_lab.dev.codeplace import main
 from dev_lab.dev.famtests import tempprefix
+from dev_lab.dev.venvpath import DOOR_SLOT
 from dev_lab.dev.writeallow import allow_defects
 from dev_lab.dev.writeroots import (
     Allowance,
@@ -277,7 +278,10 @@ def test_planted_control_a_real_out_of_tree_redirect_still_refuses_with_a_door(
     reason = judge(_payload(command, family['repo']), allowed=_fallback(family), admitted=())
     assert reason is not None, command
     assert 'elsewhere/f' in reason
-    assert f'Door: {writeroots.REMEDY.removeprefix("No door: ")}' in reason, reason
+    # the live door fills the remedy's interpreter slot (venvpath.expand_interpreter): each side of it is said verbatim
+    before, after = writeroots.REMEDY.removeprefix('No door: ').split(DOOR_SLOT)
+    assert f'Door: {before}' in reason, reason
+    assert after in reason, reason
     assert 'scratch/f' in reason
 
 

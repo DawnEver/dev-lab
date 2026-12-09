@@ -141,3 +141,7 @@ def strong_seats(seats: Iterable[str]) -> str:
     """The strong ones of *seats*, each with its strength, comma-joined; a placeholder when none is."""
     strong = sorted({s for s in seats if s and not is_weak(s)})
     return ', '.join(f'{s} [{strength(s)}]' for s in strong) or '(no strong seat in the ledger)'
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

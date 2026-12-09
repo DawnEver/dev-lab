@@ -52,7 +52,8 @@ def test_the_measurement_is_the_real_join_and_not_a_recorded_number() -> None:
     """
     found = measure(ROOT, ROWS[0].selected, at_head=False)
     assert found.files >= FILE_FLOORS[HERE], found.files
-    assert (found.errors, found.degrades, found.unresolved) == (frozenset(), frozenset(), frozenset())
+    # psutil: guarded by importorskip and supplied by no manifest here (see the row's why).
+    assert (found.errors, found.degrades, found.unresolved) == (frozenset(), frozenset(), frozenset({'psutil'}))
 
 
 def test_the_census_refuses_a_drift_planted_into_the_real_row() -> None:

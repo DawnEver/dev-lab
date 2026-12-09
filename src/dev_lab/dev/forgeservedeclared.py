@@ -35,7 +35,7 @@ from lab_commons.hpc.retired import refuse_retired_keys
 from dev_lab.dev import gpuneeds
 from dev_lab.dev.forgeaffinity import declared
 from dev_lab.dev.forgeseatrequest import bound_of
-from dev_lab.dev.githubtests import serve_refusal
+from dev_lab.dev.githubtests import github_serve_refusal
 from dev_lab.dev.hpcaccount.grantslice import refused_with_door
 from dev_lab.dev.hpcaccount.spec import VERIFICATION, load, schedule_tick
 
@@ -93,10 +93,10 @@ def declaration(
 
     Raises:
         DeclarationRefused: a reader refused the machine file (or the family file under it), or a cluster seat
-            was asked to serve a GitHub repo (:func:`dev_lab.dev.githubtests.serve_refusal`).
+            was asked to serve a GitHub repo (:func:`dev_lab.dev.githubtests.github_serve_refusal`).
 
     """
-    if seat is not None and (github := serve_refusal(repo)) is not None:
+    if seat is not None and (github := github_serve_refusal(repo)) is not None:
         msg = f'released, not served this tick: {github}'
         raise DeclarationRefused(msg)
     try:

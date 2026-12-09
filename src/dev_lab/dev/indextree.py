@@ -75,3 +75,7 @@ def index_tree(root: Path, prefix: str = '') -> str:
             raise IndexTreeError(msg) from error
     finally:
         scratch.unlink(missing_ok=True)
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

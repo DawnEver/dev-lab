@@ -123,7 +123,7 @@ def test_every_git_the_verb_starts_reads_the_promote_credential(tmp_path: Path) 
     elsewhere = tmp_path / 'not-a-clone'
     elsewhere.mkdir()
     argv = [shutil.which('git') or 'git', 'config', '--get', 'credential.helper']
-    said = subprocess.run(argv, cwd=elsewhere, env=env, capture_output=True, text=True, check=True)
+    said = subprocess.run(argv, cwd=elsewhere, env=env, capture_output=True, text=True, encoding='utf-8', check=True)
     assert said.stdout.strip() == read_only_helper('/srv/creds')
 
 
@@ -188,7 +188,9 @@ def test_the_promote_credential_is_read_and_never_written(tmp_path: Path) -> Non
 
     def cred(verb: str, text: str) -> subprocess.CompletedProcess[str]:
         argv = [git_exe, 'credential', verb]
-        return subprocess.run(argv, input=text, env=env, cwd=tmp_path, capture_output=True, text=True, check=False)
+        return subprocess.run(
+            argv, input=text, env=env, cwd=tmp_path, capture_output=True, text=True, encoding='utf-8', check=False
+        )
 
     filled = cred('fill', 'protocol=https\nhost=forge.example\n\n')
     assert f'password={secret}' in filled.stdout, filled.stderr

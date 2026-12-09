@@ -28,8 +28,8 @@ BACKGROUND_BOUNDED: dict[str, object] = {
     'hazard': f'a background shell outlives its purpose and its session; the reaper stops one at {_MINUTES} '
     'unless the user granted more.',
     'remedy': f"Start the line with timeout {_MINUTES} <command> (compound: timeout {_MINUTES} bash -c '<line>'; "
-    'forking with &: via lab_commons.launch, see refusals.md). '
-    'Longer: ask the user to approve it; after the approval, given its code, run '
+    'a & fork: lab_commons.launch). '
+    "Longer: on the user's approval, run "
     '{python} -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code).',
     'needs': None,
     'refuses': (

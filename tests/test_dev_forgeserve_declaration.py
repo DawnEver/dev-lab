@@ -143,7 +143,7 @@ def test_a_cluster_seat_never_serves_a_github_repo(monkeypatch: pytest.MonkeyPat
     """
     _host(monkeypatch, tmp_path)
     for url in ('https://gitea.example/t/r.git', 'https://github.com/o/r.git'):
-        monkeypatch.setattr(forgeservedeclared, 'section', lambda _name: {'period': '5m'})
+        monkeypatch.setattr(forgeservedeclared, 'section', lambda name: {'period': '5m'} if name == 'schedule' else {})
         seat = ClusterAccount('c1', 'alice')
         if 'gitea' in url:
             monkeypatch.setattr(forgeservedeclared, 'declared', lambda *_a: ())

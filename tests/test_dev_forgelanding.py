@@ -75,7 +75,7 @@ def test_a_head_without_its_evidence_is_refused_naming_admission(
     number = _pull(forge, body='trust me')
     (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
     assert wall.rule == ADMISSION
-    assert 'VERDICT line' in wall.cause
+    assert 'needs-evidence: the forge tests/<part> verdict' in wall.cause  # VERDICTS-FROM-THE-FORGE
     assert f'forge admission {number}' in wall.door
 
 

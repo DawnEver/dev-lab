@@ -24,7 +24,9 @@ def _git(root: Path, *args: str, when: datetime = _EPOCH) -> str:
     stamp = f'{int(when.timestamp())} +0000'
     env = os.environ | {'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_DATE': stamp}
     env |= {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@x', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@x'}
-    done = subprocess.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, check=True, env=env)
+    done = subprocess.run(
+        [_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8', check=True, env=env
+    )
     return done.stdout.strip()
 
 

@@ -69,7 +69,7 @@ written: no `[reserve]`, no seats. Every other table, key and comment of the fil
 
 Re-run the deploy: a second run changes nothing, and `[task] lab-forge-serve ... none installed` says nothing
 ticks here. Where a sha stands is read from the forge, from any machine: `python -m dev_lab.dev.forge queue`.
-`python -m dev_lab.dev.workstation serve` is refused by name with the producer ruling.
+The workstation's retired serve verb is refused by name with the producer ruling (`src/dev_lab/dev/retired.toml`).
 
 ## Retiring a workstation
 

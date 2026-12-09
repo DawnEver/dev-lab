@@ -26,3 +26,7 @@ def lazy(name: str) -> ModuleType:
     sys.modules[name] = module
     loader.exec_module(module)
     return module
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

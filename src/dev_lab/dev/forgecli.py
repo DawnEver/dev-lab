@@ -201,7 +201,11 @@ def env_behind_lock(args: Sequence[str], cwd: Path) -> str | None:
     from dev_lab.dev.venvpath import current_os_name, remedy_interpreter  # noqa: PLC0415
 
     top = (git_out(cwd, 'rev-parse', '--show-toplevel') or '').strip()
-    if not top or not (stale := lockpins.lock_freshness(Path(top))):
+    try:
+        stale = lockpins.lock_freshness(Path(top)) if top else None
+    except RetiredTable:  # the verb itself says RETIRED-TABLE as its wall; an advisory line never crashes first
+        return None
+    if not stale:
         return None
     root = Path(top)
     own = remedy_interpreter(root, os_name=current_os_name())

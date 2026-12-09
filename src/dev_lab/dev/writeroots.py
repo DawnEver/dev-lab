@@ -85,19 +85,17 @@ __all__ = [
 RULE_ID: Final = 'WRITES-STAY-IN-THE-TREE'
 HAZARD: Final = 'outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.'
 #: A forge comment or PR body is text sent, never a file kept: the write refusals a body file meets name this
-#: door (MEASURED on a consumer: scratch/, output/logs and the job temp dir each refused it, none naming stdin).
+#: door (MEASURED on a consumer: scratch/, output/logs/<yy>/ and the job temp dir each refused it, none naming stdin).
 #: It names its interpreter by :data:`DOOR_SLOT` (a family door; famtests.remedypaths): the deny engine fills it,
 #: and a live refusal passes through :func:`expand_interpreter`.
 FORGE_BODY_DOOR: Final = (
-    'An issue, comment or PR body needs no file: pipe it, '
-    f'`... | {DOOR_SLOT} -m dev_lab.dev.forge issue create --title <title> --body-file -` '
-    '(or `issue comment <N> --body-file -`).'
+    f'Pipe a forge body, never a file: `... | {DOOR_SLOT} -m dev_lab.dev.forge issue create|comment ... --body-file -`.'
 )
 #: What to do instead, by hand: the deny row's remedy opens it with ``No door:`` (no command door exists), a live
 #: refusal with ``Door:`` and the literal path to use (#1770: a refusal reading "No door" taught nothing).
 _BY_HAND: Final = (
     "write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an "
-    'experiment to scratch/ of the checkout you work in (user ruling 2026-11-23: no job temp dir either). '
+    'experiment to scratch/ of this checkout (no job temp dir). '
     f'{FORGE_BODY_DOOR}'
 )
 REMEDY: Final = f'No door: {_BY_HAND}'

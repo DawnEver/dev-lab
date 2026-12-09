@@ -690,11 +690,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev import secretkit',
     ): 'secretkit reads git and the lock; only paid when a person is actually asked',
     (
-        'src/dev_lab/dev/docrows.py',
-        'PLC0415',
-        'from markdown_it import MarkdownIt',
-    ): "markdown_it is an optional docs dependency, gated by Module('markdown_it')",
-    (
         'src/dev_lab/dev/frozen.py',
         'PLC0415',
         'from dev_lab.dev.gitdirs import checkout_of',
@@ -795,16 +790,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'raw: object = json.load(stdin or sys.stdin)',
     ): 'sys.stdin is TextIO | None in typeshed; a hook always has one',
     (
-        'src/dev_lab/dev/taskauthority.py',
-        'PLC0415',
-        'from dev_lab.dev.harness import context',
-    ): 'same prompt hook: the harness context loads only when the transcript directory is asked for',
-    (
-        'src/dev_lab/dev/taskauthority.py',
-        'PLC0415',
-        'from dev_lab.dev.native_session import session_of',
-    ): 'same prompt hook: the native session loads only when a grant is spent',
-    (
         'src/dev_lab/dev/taskpublish.py',
         'S311',
         '_sleep(random.uniform(*RACE_BACKOFF_S))',
@@ -827,11 +812,6 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'tests/test_dev_forgehosts_held_live.py',
         'arg-type',
-        "fits, why = room([HostCard('c/b', 'u', 'linux', TICKED)], declared, NOW)",
-    ): 'a SimpleNamespace stands in for the declared part: room() reads only the fields it carries',
-    (
-        'tests/test_dev_forgehosts_held_live.py',
-        'arg-type',
         "assert forgehosts.mark_held(None, 'c/a', {'pid': 7, 'since': TICKED, 'phase': 'p'}, now=NOW) == 'edited'",
     ): 'the forge client is None because read_cards and publish are patched; nothing reaches it',
     (
@@ -840,20 +820,10 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev import task as door',
     ): 'task imports taskgate: the door loads only when a PR or issue opened, and a top-level import is a cycle',
     (
-        'src/dev_lab/dev/writeroots.py',
-        'S108',
-        "if text == '/tmp' or text.startswith('/tmp/'):",
-    ): "Git Bash's /tmp spelling is recognized to translate it, never written to",
-    (
         'tests/test_dev_frozen.py',
         'S607',
         "subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)",
     ): "a fixture repo's git on PATH, as every git-initialized fixture here",
-    (
-        'tests/test_dev_frozen.py',
-        'arg-type',
-        '(root / frozen.RECEIPT_FILE).write_bytes(_credential(want, **kwargs))',
-    ): 'the fixture forwards loose kwargs to the credential builder to plant malformed receipts',
     (
         'tests/test_dev_frozen.py',
         'index',
@@ -1081,11 +1051,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'why = ClaimPass._beyond_test_budget(host, part)',
     ): _CLAIMPASS_DOUBLE,
     (
-        'src/dev_lab/dev/_task_io.py',
-        'PLC0415',
-        'from dev_lab.dev.taskpublish import publish',
-    ): 'taskpublish imports GIT and git from _task_io, so a top-level import would be a cycle',
-    (
         'src/dev_lab/dev/taskpublish.py',
         'PLC0415',
         'from dev_lab.dev.netverb import Diagnosis, run_network_verb',
@@ -1237,15 +1202,1942 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.checkoutfollow import integration',
     ): "frozen runs in the write hook's hot path; only a rows judgment pays for the integration lookup",
     (
-        'src/dev_lab/dev/_frozen_since.py',
-        'PLC0415',
-        'from dev_lab.dev import taskledger',
-    ): 'same hot path: only a commit that cites a ruling pays for the ledger',
-    (
         'src/dev_lab/dev/_frozen_rows.py',
         'PLC0415',
         'from dev_lab.dev.taskjournal import USER_RULING, scan',
     ): "frozen's rows run in the write hook's hot path; only a commit that cites a ruling pays for the journal",
+    (
+        'src/dev_lab/dev/_branch_sweep.py',
+        'PLC0415',
+        'from dev_lab.dev import taskjournal',
+    ): 'the ledger is read only when a stale head names a task',
+    (
+        'src/dev_lab/dev/_branch_sweep.py',
+        'PLC0415',
+        'from dev_lab.dev.taskledger import ledger',
+    ): (
+        'dev_lab.dev.taskledger is deferred: only owner_of() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_dep_bootstrap.py',
+        'E731',
+        'build = lambda: sync(natives, buildidentity.reinstall(live, natives), census=census)',
+    ): 'the deferred build is a thunk handed to the attempt loop; a def for one call adds a name and no meaning',
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev import _frozen_receipts, frozen',
+    ): 'the freeze judgment',
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev import _frozen_rows',
+    ): 'the freeze judgment',
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev import _frozen_rows, frozen',
+    ): 'the freeze judgment',
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev import taskledger',
+    ): 'only a grant pays for the ledger',
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev._frozen_receipts import Row',
+    ): (
+        'dev_lab.dev._frozen_receipts is deferred: only the path that uses it needs it, so importing this module '
+        'stays light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev._frozen_since import git_or_none',
+    ): "the frozen module's git reads",
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev._frozen_since import ledger_journal',
+    ): (
+        'dev_lab.dev._frozen_since is deferred: only _journal() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev.family import declared_table',
+    ): (
+        'dev_lab.dev.family is deferred: only _repo_at() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev.lanepolicy import load_policy',
+    ): (
+        'dev_lab.dev.lanepolicy is deferred: only trunk_of() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev.taskjournal import USER_RULING',
+    ): (
+        'dev_lab.dev.taskjournal is deferred: only grant_problems() needs it, so importing this module stays '
+        'light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev.taskjournal import scan',
+    ): (
+        'dev_lab.dev.taskjournal is deferred: only _decisions() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_receipts.py',
+        'PLC0415',
+        'from dev_lab.dev import frozen',
+    ): (
+        'dev_lab.dev is deferred: only covered_by() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_receipts.py',
+        'PLC0415',
+        'from dev_lab.dev.frozen import RECEIPT_FILE',
+    ): (
+        'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in '
+        'retired_format_refusal'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_receipts.py',
+        'PLC0415',
+        'from dev_lab.dev.frozen import RECEIPT_FILE, _python',
+    ): (
+        'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in '
+        'retired_format_refusal'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_receipts.py',
+        'PLC0415',
+        'from dev_lab.dev.frozen import SELF',
+    ): 'the freeze module imports this one',
+    (
+        'src/dev_lab/dev/_frozen_receipts.py',
+        'TRY004',
+        'raise ValueError(msg)',
+    ): 'every malformed receipt is one ValueError for its reader, whatever shape was wrong',
+    (
+        'src/dev_lab/dev/_frozen_since.py',
+        'PLC0415',
+        'from dev_lab.dev import frozen',
+    ): 'the freeze module imports this one',
+    (
+        'src/dev_lab/dev/_frozen_since.py',
+        'PLC0415',
+        'from dev_lab.dev import taskledger, taskpublish',
+    ): 'only a citing commit pays for the ledger',
+    (
+        'src/dev_lab/dev/_frozen_since.py',
+        'PLC0415',
+        'from dev_lab.dev._task_io import git as ledger_git',
+    ): 'only a citing commit reads the ledger',
+    (
+        'src/dev_lab/dev/_netverb_push.py',
+        'PLR2004',
+        "if len(rest) != 2 or any(w.startswith('-') for w in rest):",
+    ): 'a git push argv shape: exactly <remote> <refspec>, and -C takes one path -- git syntax, not a tunable',
+    (
+        'src/dev_lab/dev/_netverb_push.py',
+        'PLR2004',
+        "if words[1:2] == ['-C'] and len(words) > 2:",
+    ): 'a git push argv shape: exactly <remote> <refspec>, and -C takes one path -- git syntax, not a tunable',
+    (
+        'src/dev_lab/dev/_task_io.py',
+        'PLC0415',
+        'from dev_lab.dev import _task_lock',
+    ): (
+        'dev_lab.dev is deferred: only locked() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_task_io.py',
+        'PLC0415',
+        'from dev_lab.dev.taskpublish import request',
+    ): 'it reads GIT and git from here',
+    (
+        'src/dev_lab/dev/_userwords.py',
+        'attr-defined',
+        "stream.reconfigure(encoding='utf-8')",
+    ): 'reconfigure exists on the real text stream; the declared type is the TextIO protocol that lacks it',
+    (
+        'src/dev_lab/dev/accountsweep.py',
+        'S607',
+        "['squeue', '-h', '-u', getpass.getuser(), '-o', '%i %j %Z %k'],",
+    ): "squeue is the cluster's scheduler on the account's PATH; its location differs per cluster",
+    (
+        'src/dev_lab/dev/allocation.py',
+        'PLC0415',
+        'from dev_lab.dev import accounthost',
+    ): (
+        'dev_lab.dev is deferred: only reachable() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/allocation.py',
+        'PLC0415',
+        'from dev_lab.dev.devdeclared import declared',
+    ): (
+        'dev_lab.dev.devdeclared is deferred: only reachable() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/allocation.py',
+        'PLC0415',
+        'from lab_commons import config as machineconfig',
+    ): (
+        'lab_commons is deferred: only config_clone() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/boardroll.py',
+        'BLE001',
+        'except Exception as failed:',
+    ): 'one board failing to roll is reported by name and the sweep goes on to the next board',
+    (
+        'src/dev_lab/dev/boardroll.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for',
+    ): 'forge only when ticking',
+    (
+        'src/dev_lab/dev/boardroll.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for as client_of',
+    ): 'forge only when ticking',
+    (
+        'src/dev_lab/dev/devhost.py',
+        'BLE001',
+        'except Exception as failed:',
+    ): 'a host file that fails to render is reported with its cause; the render of the others continues',
+    (
+        'src/dev_lab/dev/diskusage.py',
+        'PLC0415',
+        'from ctypes import wintypes',
+    ): (
+        'ctypes is deferred: only loaded_images() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/diskusage.py',
+        'PLC0415',
+        'import ctypes',
+    ): (
+        'ctypes is deferred: only loaded_images() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/diskusage.py',
+        'PLR2004',
+        'if loaded is None or path.stat().st_nlink < 2:',
+    ): 'a hardlink count of 2 or more is what marks a shared file; the number is the definition',
+    (
+        'src/dev_lab/dev/famfiles.py',
+        'PLC0415',
+        'from dev_lab.dev._frozen_receipts import is_retired_format',
+    ): (
+        'dev_lab.dev._frozen_receipts is deferred: only migrate_receipt() needs it, so importing this module '
+        'stays light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/famfiles.py',
+        'PLC0415',
+        'from dev_lab.dev.frozen import RECEIPT_FILE',
+    ): (
+        'dev_lab.dev.frozen is deferred: only migrate_receipt() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/forge.py',
+        'PLC0415',
+        'from dev_lab.dev import netverb',
+    ): '1.2 s of imports; `python -m` this module must start light',
+    (
+        'src/dev_lab/dev/forgebreakglass.py',
+        'PLC0415',
+        'from dev_lab.dev import breakglassaudit',
+    ): '5 s of imports only `audit` reads (2026-12-05)',
+    (
+        'src/dev_lab/dev/forgebreakglass.py',
+        'PLC0415',
+        'from dev_lab.dev import forgelanding',
+    ): '4 s of imports, read only when a merge is gated',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import _forgecli_args',
+    ): "the pr verbs' table, read only for a pr verb",
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import forgedraft, prcurrent',
+    ): 'a door, imported when its verb runs',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import forgefirstreview_cli, forgereview_bundle, forgetakeover',
+    ): (
+        'dev_lab.dev is deferred: only _review() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import forgelandingboard, forgepause',
+    ): 'a door, imported when its verb runs',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import forgeserve, servelock',
+    ): 'a door, imported when its verb runs',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import forgetaskplan, prcurrent',
+    ): 'a door, imported when its verb runs',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import lockpins',
+    ): "a verb's door, kept off the light start",
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import metrics',
+    ): 'read once the verb is done, never to start it',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev.checkout import git_out',
+    ): (
+        'dev_lab.dev.checkout is deferred: only env_behind_lock() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev.family import retired_table_wall',
+    ): (
+        'dev_lab.dev.family is deferred: only _walled() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefailure import ForgeCallFailed',
+    ): 'kept off the light start',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev.forgegates import ready_walls',
+    ): (
+        'dev_lab.dev.forgegates is deferred: only _drafted() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev.venvpath import current_os_name, remedy_interpreter',
+    ): (
+        'dev_lab.dev.venvpath is deferred: only env_behind_lock() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/forgefeedstatus.py',
+        'PLC0415',
+        'from dev_lab.dev.venvfollow import kit_lag',
+    ): "the follow's import set, kept off the light start",
+    (
+        'src/dev_lab/dev/forgegates.py',
+        'E731',
+        'inherited = lambda: base_reds(client, pull)',
+    ): 'gate inputs are deferred thunks evaluated only when the gate that needs them runs',
+    (
+        'src/dev_lab/dev/forgegates.py',
+        'E731',
+        'parts = lambda: parts_gap(root, client, pull, inherited=inherited)',
+    ): 'gate inputs are deferred thunks evaluated only when the gate that needs them runs',
+    (
+        'src/dev_lab/dev/forgehttpcache.py',
+        'PLR2004',
+        "counted = row.get('kind') == 'sent' and row.get('status') != 304",
+    ): 'HTTP 304 Not Modified is the protocol status a conditional read answers, not a tunable',
+    (
+        'src/dev_lab/dev/forgepublish.py',
+        'PLC0415',
+        'from dev_lab.dev.forgerequestfull import main as full_main',
+    ): 'its own door, imported on use',
+    (
+        'src/dev_lab/dev/forgetick.py',
+        'override',
+        'def __iadd__(self, lines: Iterable[str]) -> Self:',
+    ): 'the line accumulator returns Self from += so a tick keeps one collector; the list base types it as list',
+    (
+        'src/dev_lab/dev/forgework.py',
+        'ANN401',
+        'def _cached(self, write: Write) -> Any:',
+    ): "the cache returns whatever the wrapped forge write returns; its type is the caller's",
+    (
+        'src/dev_lab/dev/forum.py',
+        'ANN401',
+        'def call(self, method: str, path: str) -> Any:',
+    ): "the forge's JSON body: any JSON value, typed by the route that reads it",
+    (
+        'src/dev_lab/dev/forum.py',
+        'PLC0415',
+        'from dev_lab.dev._forgefeed_hear import ledger_seats',
+    ): 'read only by census and watch',
+    (
+        'src/dev_lab/dev/forum.py',
+        'PLC0415',
+        'from dev_lab.dev.checkout import git_out',
+    ): (
+        'dev_lab.dev.checkout is deferred: only integration_pushes() needs it, so importing this module stays '
+        'light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/forum.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for',
+    ): 'the one forge client',
+    (
+        'src/dev_lab/dev/forum.py',
+        'PLC0415',
+        'from dev_lab.dev.netverb import run_network_verb',
+    ): (
+        'dev_lab.dev.netverb is deferred: only integration_pushes() needs it, so importing this module stays '
+        'light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/forum.py',
+        'PLR2004',
+        'if len(bits) == 3:',
+    ): 'a forum reference has exactly three parts (owner/repo#n); the count is the syntax',
+    (
+        'src/dev_lab/dev/frozen.py',
+        'PLC0415',
+        'from dev_lab.dev._frozen_since import git_or_none',
+    ): (
+        'dev_lab.dev._frozen_since is deferred: only _check_deferred_to() needs it, so importing this module '
+        'stays light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/frozen.py',
+        'PLC0415',
+        'from dev_lab.dev.harness import child_env',
+    ): 'only a draft pays for it',
+    (
+        'src/dev_lab/dev/githooks/_rowdoor.py',
+        'PLC0415',
+        'from dev_lab.dev.commitmsg import EXPECTED',
+    ): 'read only when that row failed',
+    (
+        'src/dev_lab/dev/githooks/kitlag.py',
+        'PLC0415',
+        'from dev_lab.dev.mainsync import registered, tracking',
+    ): "mainsync's graph imports the hook runner",
+    (
+        'src/dev_lab/dev/hookslive.py',
+        'BLE001',
+        'except Exception:',
+    ): 'HOOKS-LIVE-OR-LOUD reports any failure of the probe as a dead-hook finding rather than crashing session start',
+    (
+        'src/dev_lab/dev/hookslive.py',
+        'PLC0415',
+        'from dev_lab.dev.devdeclared import this_machine',
+    ): 'the machine file, only when diagnosing',
+    (
+        'src/dev_lab/dev/hoststrength.py',
+        'PLC0415',
+        'from dev_lab.dev.native_session import machine_name',
+    ): 'the machine file, only for this check',
+    (
+        'src/dev_lab/dev/hpcaccount/__init__.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount import cronowner',
+    ): 'the package imports no verb',
+    (
+        'src/dev_lab/dev/hpcaccount/cronline.py',
+        'PLR2004',
+        'if step < 60:',
+    ): 'sixty seconds in a minute: a step under one minute cannot be a cron line',
+    (
+        'src/dev_lab/dev/hpcaccount/division.py',
+        'PLC0415',
+        'from dev_lab.dev import devhost',
+    ): 'the render stack only on refusal',
+    (
+        'src/dev_lab/dev/hpcaccount/division.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.session import looked_for',
+    ): 'the consent stack only on refusal',
+    (
+        'src/dev_lab/dev/hpcaccount/lookproc.py',
+        'PLR2004',
+        'if not (text.isascii() and text.isdigit()) or int(text) < 2:',
+    ): 'pids 0 and 1 are the idle and init processes, never a session to look up',
+    (
+        'src/dev_lab/dev/hpcaccount/tickquota.py',
+        'FBT001',
+        'def _sweep(root: str, full: bool) -> object:',
+    ): 'the sweep callable mirrors the scheduler signature it is registered under, which passes full positionally',
+    (
+        'src/dev_lab/dev/hpcaccount/tickquota.py',
+        'FBT003',
+        'sweep(root, False)',
+    ): 'the scheduler signature passes full positionally; the two calls are the light and the full sweep',
+    (
+        'src/dev_lab/dev/hpcaccount/tickquota.py',
+        'FBT003',
+        'sweep(root, True)',
+    ): 'the scheduler signature passes full positionally; the two calls are the light and the full sweep',
+    (
+        'src/dev_lab/dev/landingfolds.py',
+        'BLE001',
+        'except Exception as error:',
+    ): 'a fold that fails to close or post is named in the landing report; the landing does not stop on it',
+    (
+        'src/dev_lab/dev/landingfolds.py',
+        'BLE001',
+        'except Exception as unposted:',
+    ): 'a fold that fails to close or post is named in the landing report; the landing does not stop on it',
+    (
+        'src/dev_lab/dev/landwait.py',
+        'BLE001',
+        'except Exception as failed:',
+    ): 'a wait that fails is reported with its cause and the landing is left as it stood',
+    (
+        'src/dev_lab/dev/lockreach.py',
+        'PLR2004',
+        'if len(sides) != 2:',
+    ): 'a lock line is exactly two sides (holder, reach); the count is the format',
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefeedstatus import KIT_RULE, refresh_door',
+    ): 'run-time only, as _stable',
+    (
+        'src/dev_lab/dev/machinereclaim.py',
+        'PLC0415',
+        'import ctypes',
+    ): (
+        'ctypes is deferred: only lower_priority() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/nativeprebuilt.py',
+        'PLC0415',
+        'from dev_lab.dev import forgerecords',
+    ): 'the forge client is loaded only when the switch is on',
+    (
+        'src/dev_lab/dev/nativeprebuilt.py',
+        'PLC0415',
+        'from dev_lab.dev.checkoutfollow import integration',
+    ): 'read only once a native part passed',
+    (
+        'src/dev_lab/dev/nativeprebuilt.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for',
+    ): (
+        'dev_lab.dev.forgeclient is deferred: only resolved() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/nativeprebuilt.py',
+        'PLR0917',
+        'def _fetch(',
+    ): 'the fetch takes the identity parts positionally as the prebuilt store names them',
+    (
+        'src/dev_lab/dev/nativeprebuilt.py',
+        'PLR2004',
+        'if len(parts) < 5:',
+    ): 'a prebuilt name carries at least five dash-separated parts; the count is the naming scheme',
+    (
+        'src/dev_lab/dev/openfix.py',
+        'BLE001',
+        'except Exception as exc:',
+    ): '`task next` must never fail because the open-FIX probe failed; the probe reports nothing and next goes on',
+    (
+        'src/dev_lab/dev/openfix.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for',
+    ): 'a network leaf, read only by task next',
+    (
+        'src/dev_lab/dev/openfix.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import pr_by_head',
+    ): (
+        'dev_lab.dev.forgepulls is deferred: only task_line() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/openfix.py',
+        'PLC0415',
+        'from dev_lab.dev.landwait import FIX_WARNING, latest_at',
+    ): (
+        'dev_lab.dev.landwait is deferred: only task_line() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/openfix.py',
+        'PLC0415',
+        'from dev_lab.dev.lanepolicy import load_policy',
+    ): (
+        'dev_lab.dev.lanepolicy is deferred: only task_line() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/platformparts.py',
+        'PLC0415',
+        'from dev_lab.dev.famtests.alwayson import resource_nodes',
+    ): 'pulls pytest; only a split collects',
+    (
+        'src/dev_lab/dev/prlanded.py',
+        'PLC0415',
+        'from dev_lab.dev import task as door',
+    ): "the door's imports only when a rescue lands",
+    (
+        'src/dev_lab/dev/prlanded.py',
+        'PLR2004',
+        "if len(parts) < 3 or parts[0] != 'pr':",
+    ): 'a task branch is pr/<task>/<feature>: at least three segments, the branch scheme itself',
+    (
+        'src/dev_lab/dev/reclaimrun.py',
+        'PLC0415',
+        'from dev_lab.dev._branch_sweep import sweep',
+    ): 'the forge client is built only for an origin run',
+    (
+        'src/dev_lab/dev/reclaimrun.py',
+        'PLC0415',
+        'from dev_lab.dev.forge import fetch_origin',
+    ): (
+        'dev_lab.dev.forge is deferred: only _origin() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/reclaimrun.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for',
+    ): (
+        'dev_lab.dev.forgeclient is deferred: only _origin() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/reclaimrun.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefailure import ForgeCallFailed',
+    ): (
+        'dev_lab.dev.forgefailure is deferred: only _origin() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/reclaimrun.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import ListingIncomplete',
+    ): (
+        'dev_lab.dev.forgepulls is deferred: only _origin() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.drift import alarm_of, relock_finding',
+    ): "drift reads this module's TITLE",
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.forgealarm import DRIFT, Alarm, sound',
+    ): (
+        'dev_lab.dev.forgealarm is deferred: only main() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for',
+    ): (
+        'dev_lab.dev.forgeclient is deferred: only main() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import pr_list',
+    ): (
+        'dev_lab.dev.forgepulls is deferred: only main() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.lanepolicy import load_policy',
+    ): (
+        'dev_lab.dev.lanepolicy is deferred: only main() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from lab_commons.log import emit',
+    ): "the CLI's own; the module stays importable without it",
+    (
+        'src/dev_lab/dev/retired.py',
+        'FIX002',
+        '# TODO(D625 B pending):  # noqa: FIX002, TD003',
+    ): 'the pending half of D625 B is a tracked ruling, named in the TODO itself',
+    (
+        'src/dev_lab/dev/retired.py',
+        'TD003',
+        '# TODO(D625 B pending):  # noqa: FIX002, TD003',
+    ): 'the TODO cites its ruling (D625 B) in place of an issue link',
+    (
+        'src/dev_lab/dev/scratch.py',
+        'PLR2004',
+        "if len(rest) != 3 or rest[1] != '--as':",
+    ): 'the scratch verb is exactly <path> --as <class>; the count is the argv syntax',
+    (
+        'src/dev_lab/dev/scratchcensus.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.session import INTEGRATOR, held',
+    ): 'the consent client, only on a tick',
+    (
+        'src/dev_lab/dev/sessioncheck.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefeedstatus import NoStableInterpreter, stable_python',
+    ): "the forge's imports",
+    (
+        'src/dev_lab/dev/sessionlanes.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for',
+    ): 'the forge only when a seat is named',
+    (
+        'src/dev_lab/dev/sessionlanes.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import pr_list',
+    ): (
+        'dev_lab.dev.forgepulls is deferred: only _declared_open_bodies() needs it, so importing this module '
+        'stays light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/sessionowner.py',
+        'PLC0415',
+        'from ctypes import wintypes',
+    ): 'ctypes is deferred: only _windows() needs it, so importing this module stays light (HOOK-UNDER-FIVE-SECONDS)',
+    (
+        'src/dev_lab/dev/sessionowner.py',
+        'PLC0415',
+        'import ctypes',
+    ): 'ctypes is deferred: only _windows() needs it, so importing this module stays light (HOOK-UNDER-FIVE-SECONDS)',
+    (
+        'src/dev_lab/dev/sessionowner.py',
+        'no-cover',
+        'def _windows(pid: int) -> dict[str, str] | None:',
+    ): 'the Windows process reader runs only on Windows; the Linux suite cannot cover it',
+    (
+        'src/dev_lab/dev/shellplace.py',
+        'S108',
+        "if text == '/tmp' or text.startswith('/tmp/'):",
+    ): "Git Bash's /tmp spelling is recognized to translate it, never written to",
+    (
+        'src/dev_lab/dev/sshhold.py',
+        'PLC0415',
+        'from dev_lab.ops.installunits import SUDO_DOOR',
+    ): 'read only on that refusal',
+    (
+        'src/dev_lab/dev/task.py',
+        'PLR2004',
+        "if words[:1] in (['done'], ['reopen'], ['claim']) and len(words) == 2:",
+    ): 'done/reopen/claim take exactly one argument; the count is the verb syntax',
+    (
+        'src/dev_lab/dev/task.py',
+        'arg-type',
+        'super().__init__(*args, **kwargs)',
+    ): 'the argparse subclass forwards its constructor arguments unchanged to ArgumentParser',
+    (
+        'src/dev_lab/dev/taskauthority.py',
+        'PLC0415',
+        'from dev_lab.dev.taskledger import LedgerUnresolvedError',
+    ): (
+        'dev_lab.dev.taskledger is deferred: only _approve_door() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/taskbacklog.py',
+        'PLC0415',
+        'from dev_lab.dev._task_journal import append',
+    ): 'the journal door imports the ledger graph',
+    (
+        'src/dev_lab/dev/taskbacklog.py',
+        'PLC0415',
+        'from dev_lab.dev.mainsync import tracking',
+    ): 'mainsync pulls the forge and box stacks onto the hook path; only map_rows reads it (test_dev_hook_budget)',
+    (
+        'src/dev_lab/dev/hpcaccount/session.py',
+        'PLC0415',
+        'from dev_lab.ops.consent.client import public_key',
+    ): 'the consent client pulls the ops stack onto the hook path; only a held-role check reads the key',
+    (
+        'src/dev_lab/dev/forgelandverdict.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import comment_list, pr_list',
+    ): 'the walls read only the verdict grammar on the hook path; the forge client loads where sources() reads',
+    (
+        'src/dev_lab/dev/taskmodules.py',
+        'PLC0415',
+        'from dev_lab.dev._task_record import current',
+    ): (
+        'dev_lab.dev._task_record is deferred: only rulings_digest() needs it, so importing this module stays '
+        'light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/taskpublish.py',
+        'PLC0415',
+        'from dev_lab.dev.netverb import run_network_verb',
+    ): 'the retry loop, only when a reader runs',
+    (
+        'src/dev_lab/dev/taskpublish.py',
+        'PLC0415',
+        'from dev_lab.dev.servelock import held',
+    ): (
+        'dev_lab.dev.servelock is deferred: only drain() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/taskpublish.py',
+        'PLC0415',
+        'import lab_commons.launch as _door',
+    ): 'only a write pays for the launcher',
+    (
+        'src/dev_lab/dev/testcost.py',
+        'PLC0415',
+        'import pytest',
+    ): (
+        'pytest is deferred: only the path that uses it needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/venvpointer.py',
+        'PLC0415',
+        'from ctypes import wintypes',
+    ): (
+        'ctypes is deferred: only _retarget_junction() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/venvpointer.py',
+        'PLC0415',
+        'from dev_lab.dev.storage import bound_root',
+    ): 'lazy: venvpath resolves through this module',
+    (
+        'src/dev_lab/dev/venvpointer.py',
+        'PLC0415',
+        'import ctypes',
+    ): (
+        'ctypes is deferred: only _retarget_junction() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/venvpointer.py',
+        'PLC0415',
+        'import struct',
+    ): (
+        'struct is deferred: only _retarget_junction() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/venvshare.py',
+        'assignment',
+        'parser.optionxform = str',
+    ): 'configparser keeps key case only when optionxform is replaced by str, its documented idiom',
+    (
+        'src/dev_lab/dev/venvshare.py',
+        'method-assign',
+        'parser.optionxform = str',
+    ): 'configparser keeps key case only when optionxform is replaced by str, its documented idiom',
+    (
+        'src/dev_lab/dev/worktreeunbare.py',
+        'S607',
+        "['git', 'config', '--file', str(file), *args],",
+    ): "git on PATH, as every git call of the kit's light doors",
+    (
+        'src/dev_lab/ops/configcheck.py',
+        'PLC0415',
+        'from dev_lab.dev import taskmodules',
+    ): 'the ledger, only when the CLI runs',
+    (
+        'src/dev_lab/ops/configcheck.py',
+        'PLC0415',
+        'from dev_lab.dev.taskledger import ledger',
+    ): (
+        'dev_lab.dev.taskledger is deferred: only open_tasks() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'PLC0415',
+        'from dev_lab.dev.hookbypass import subject_problem',
+    ): (
+        'dev_lab.dev.hookbypass is deferred: only _bypass_current() needs it, so importing this module stays '
+        'light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'PLC0415',
+        'import ctypes',
+    ): (
+        'ctypes is deferred: only _is_console() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'PLC0415',
+        'import msvcrt',
+    ): (
+        'msvcrt is deferred: only _is_console() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'attr-defined',
+        'handle = msvcrt.get_osfhandle(stream.fileno())',
+    ): 'msvcrt/windll exist only on Windows, where this branch runs; the type checker reads the Linux stubs',
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'attr-defined',
+        'return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))',
+    ): 'msvcrt/windll exist only on Windows, where this branch runs; the type checker reads the Linux stubs',
+    (
+        'src/dev_lab/ops/giteaadmin.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefailure import Answer, ForgeCallFailed, retried',
+    ): 'see the note at the imports',
+    (
+        'src/dev_lab/ops/giteaadmin.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefailure import RATE_HEADERS, Answer',
+    ): 'see the note at the imports',
+    (
+        'src/dev_lab/ops/giteaadmin.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefailure import UNAUTHENTICATED, diagnose',
+    ): 'see the note at the imports',
+    (
+        'src/dev_lab/ops/giteaadmin.py',
+        'PLC0415',
+        'from dev_lab.dev.netverb import Diagnosis',
+    ): (
+        'dev_lab.dev.netverb is deferred: only the path that uses it needs it, so importing this module stays '
+        'light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/upgradefollow.py',
+        'PLC0415',
+        'from dev_lab.ops.installunits import SUPERVISE',
+    ): 'installunits imports this module',
+    (
+        'tests/test_dev_boardroll.py',
+        'ANN401',
+        'def call(self, method: str, path: str, payload: Any = None) -> Any:',
+    ): "a recording test double forwards whatever the wrapped call returns; its type is the real callee's",
+    (
+        'tests/test_dev_boardroll.py',
+        'arg-type',
+        "assert 'rolls over with --apply' in boardroll.roll(forge)[0]",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_boardroll.py',
+        'arg-type',
+        'assert boardroll.roll(forge, apply=True) == ()',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_boardroll.py',
+        'arg-type',
+        'boardroll.roll(forge, apply=True)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_branchprune.py',
+        'ANN401',
+        'def counted(*args: Any, **kwargs: Any) -> Any:',
+    ): "subprocess.run's own signature",
+    (
+        'tests/test_dev_branchprune_sweep.py',
+        'E731',
+        'later = lambda: 10**10',
+    ): 'a clock far past every tip',
+    (
+        'tests/test_dev_branchset_discard.py',
+        'PLC0415',
+        'from dev_lab.dev import branchset',
+    ): (
+        'the test imports dev_lab.dev inside '
+        'test_cjk_approval_words_round_trip_byte_exact_through_a_cp1252_pipe, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_branchset_discard.py',
+        'PLC0415',
+        'import io',
+    ): (
+        'the test imports io inside test_cjk_approval_words_round_trip_byte_exact_through_a_cp1252_pipe, after '
+        'its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_branchset_discard.py',
+        'PLC0415',
+        'import sys',
+    ): (
+        'the test imports sys inside test_cjk_approval_words_round_trip_byte_exact_through_a_cp1252_pipe, after '
+        'its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_ciworkflows_relock_job.py',
+        'S105',
+        "assert relock['env']['GITHUB_TOKEN'] == '${{ steps.app.outputs.token || github.token }}'",
+    ): 'a GitHub Actions expression string, not a secret',
+    (
+        'tests/test_dev_closedpush.py',
+        'PLC0415',
+        'from dev_lab.dev import closedpush',
+    ): (
+        'the test imports dev_lab.dev inside '
+        'test_the_printed_refusal_names_its_door_on_a_line_the_wall_ledger_reads, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_closedpush.py',
+        'PLC0415',
+        'from dev_lab.dev._walls_text import names_its_door',
+    ): (
+        'the test imports dev_lab.dev._walls_text inside '
+        'test_the_printed_refusal_names_its_door_on_a_line_the_wall_ledger_reads, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_closedpush.py',
+        'PLC0415',
+        'import io',
+    ): (
+        'the test imports io inside test_the_printed_refusal_names_its_door_on_a_line_the_wall_ledger_reads, '
+        'after its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_closedpush.py',
+        'method-assign',
+        'forge._page = page',
+    ): 'the test replaces one method of a real object with a recording stub',
+    (
+        'tests/test_dev_commitmsg.py',
+        'PLC0415',
+        'from dev_lab.dev.githooks._rowdoor import door_lines',
+    ): "the runner's door, not this module's",
+    (
+        'tests/test_dev_commitmsg.py',
+        'PLC0415',
+        'from dev_lab.dev.githooks.table import Hook',
+    ): (
+        'the test imports dev_lab.dev.githooks.table inside '
+        'test_the_hook_runner_names_the_form_on_any_failure_of_the_row, after its environment and monkeypatches '
+        'are in place'
+    ),
+    (
+        'tests/test_dev_deny_nobackup_segment.py',
+        'union-attr',
+        "@pytest.mark.parametrize('command', [str(c) for c in NO_BACKUP_COPIES['refuses']])",
+    ): 'the test asserts on a value the line before proves present; a None here is the failure the assert reports',
+    (
+        'tests/test_dev_dep_sync_failure_refusal.py',
+        'arg-type',
+        'run=lambda *_a, **_k: None, environment={}, census=None,',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forge_env_behind_lock.py',
+        'PLC0415',
+        'from dev_lab.dev._walls_text import names_its_door',
+    ): (
+        'the test imports dev_lab.dev._walls_text inside '
+        'test_a_write_verb_behind_the_lock_warns_naming_both_doors_and_runs_on, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_forge_pr_edit.py',
+        'PLC0415',
+        'from dev_lab.dev._walls_text import names_its_door',
+    ): (
+        'the test imports dev_lab.dev._walls_text inside '
+        'test_a_missing_body_file_names_the_stdin_door_on_a_door_line, after its environment and monkeypatches '
+        'are in place'
+    ),
+    (
+        'tests/test_dev_forgeadmission.py',
+        'E731',
+        "base = lambda: frozenset({'::family::NO-CJK', 'ruff'})",
+    ): 'a one-line stub handed to the code under test; a def adds a name and no meaning',
+    (
+        'tests/test_dev_forgeadmission.py',
+        'E731',
+        "gap = lambda: 'the forge tests/<part> verdict at head bbbbbbbbbbbb does not stand: MISSING'",
+    ): 'a one-line stub handed to the code under test; a def adds a name and no meaning',
+    (
+        'tests/test_dev_forgeadmission.py',
+        'E731',
+        "gap = lambda: 'the forge tests/<part> verdict does not stand'",
+    ): 'a one-line stub handed to the code under test; a def adds a name and no meaning',
+    (
+        'tests/test_dev_forgeadmission.py',
+        'PLC0415',
+        'from dataclasses import replace',
+    ): (
+        'the test imports dataclasses inside '
+        'test_only_the_producers_own_branch_and_title_count_as_the_rolling_relock, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_forgeadmission.py',
+        'PLC0415',
+        'from dev_lab.dev._forge_records import PullRequest',
+    ): (
+        'the test imports dev_lab.dev._forge_records inside '
+        'test_only_the_producers_own_branch_and_title_count_as_the_rolling_relock, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_forgeadmission.py',
+        'PLC0415',
+        'from dev_lab.dev.relock import BRANCH, TITLE',
+    ): (
+        'the test imports dev_lab.dev.relock inside '
+        'test_only_the_producers_own_branch_and_title_count_as_the_rolling_relock, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_forgebreakglass.py',
+        'PLC0415',
+        'from _forge_state import StateForge',
+    ): 'the stateful forge, read by this test alone',
+    (
+        'tests/test_dev_forgebreakglass.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepause import RESUME_DOOR, pause, paused, resume',
+    ): (
+        'the test imports dev_lab.dev.forgepause inside '
+        'test_a_merge_is_refused_before_sending_while_landing_is_paused, after its environment and monkeypatches '
+        'are in place'
+    ),
+    (
+        'tests/test_dev_forgefeed.py',
+        'arg-type',
+        'super().__init__(rows, **kwargs)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgefeedstatus.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefeedstatus import kit_fault',
+    ): (
+        'the test imports dev_lab.dev.forgefeedstatus inside '
+        'test_a_kit_that_cannot_import_the_hearer_says_so_with_its_door, after its environment and monkeypatches '
+        'are in place'
+    ),
+    (
+        'tests/test_dev_forgehosts_held_live.py',
+        'arg-type',
+        "fits, why = room([HostCard('c/b', 'u', 'linux', TICKED)], declared, NOW, roles=Roles({}))",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgemerge.py',
+        'PLC0415',
+        'from dev_lab.dev.forgemergewaits import inherited_parts',
+    ): (
+        'the test imports dev_lab.dev.forgemergewaits inside '
+        'test_a_red_part_failing_only_where_its_base_fails_is_inherited_and_waits_on_nothing, after its '
+        'environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_forgereopen.py',
+        'arg-type',
+        "assert forgepr.reopen(client, 705, 'closed by a wrong fold', pull=False) == 'issue 705'",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgereopen.py',
+        'arg-type',
+        "forgepr.reopen(client, 1, '  ', pull=False)",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgereopen.py',
+        'arg-type',
+        "forgepr.reopen(client, 2340, 'a stack base, not a copy', pull=True)",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        'assert forgerequesthost.answer_malformed(object(), [free], upsert=upsert) == []',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        "assert remind(_Commenter(), [_waiting(0)], hours=6.0, host='G') == []",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        "assert remind(forge, [_waiting(9)], hours=6.0, host='G', cause=cause) == []",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        'said = forgerequesthost.answer_malformed(object(), [free], upsert=upsert)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        "said = remind(forge, [_waiting(9)], hours=6.0, host='G', cause=cause)",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        "status_post(client, 'a' * 40, context=request_context(TESTS), state='pending', description=line)",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequest_issue.py',
+        'arg-type',
+        'forgepublish.publish(tmp_path, NoIssues(), forgerequest.TESTS, SHA)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'again = carry_requests(forge, pull, OLD)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        "assert carry_requests(forge, pull, '') == [], 'a head never seen before carries nothing'",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        "assert carry_requests(forge, pull, NEW) == [], 'an unmoved head carries nothing'",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        "assert expire(forge, OLD, status_history(forge, OLD), NOW) == [], 'settled once'",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'latest = {one.context: one for one in status_list(forge, OLD)}',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'lines = carry_requests(forge, pull, OLD)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'lines = expire(forge, OLD, status_history(forge, OLD), NOW)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'status_post(forge, sha, context=request_context(producer), state=state, description=said)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgeretry.py',
+        'PLC0415',
+        'from dev_lab.dev import forgecli',
+    ): (
+        'the test imports dev_lab.dev inside '
+        'test_every_forge_verb_turns_a_rate_limit_into_a_named_refusal_never_a_traceback, after its environment '
+        'and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_forgeunit.py',
+        'arg-type',
+        "keyed = UnitJob.of(kw['paths']).unit_hash[:16]",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forgeunit.py',
+        'arg-type',
+        "published.append((producer, sha, kw['paths']))",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_forum.py',
+        'ANN401',
+        'def call(self, method: str, path: str, body: object = None) -> Any:',
+    ): "a recording test double forwards whatever the wrapped call returns; its type is the real callee's",
+    (
+        'tests/test_dev_frozen.py',
+        'PLC0415',
+        'from dev_lab.dev import _frozen_since',
+    ): (
+        'the test imports dev_lab.dev inside '
+        'test_a_git_timeout_is_a_named_refusal_with_its_door_never_a_traceback, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_frozen.py',
+        'arg-type',
+        'credential = json.loads(_credential(frozen.subject(_REPO, freeze), **kwargs))',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev import taskledger',
+    ): "the fixture's patched ledger",
+    (
+        'tests/test_dev_frozen_forum.py',
+        'S607',
+        "['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args],",
+    ): "a fixture repo's git on PATH, as every git-initialized fixture here",
+    (
+        'tests/test_dev_frozen_promotion.py',
+        'arg-type',
+        'assert forgelanding.breakglass_landing(repo, object(), pull) == []',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_frozen_promotion.py',
+        'arg-type',
+        'found = integrate.decide(repo, object(), Policy(integration=_INTEGRATION), tip)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_frozen_receipts.py',
+        'PLC0415',
+        'from dev_lab.dev import famfiles',
+    ): (
+        'the test imports dev_lab.dev inside '
+        'test_a_relock_across_the_format_change_converts_the_legacy_receipt_and_it_passes, after its environment '
+        'and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_frozen_receipts.py',
+        'PLC0415',
+        'from dev_lab.dev.layout import judge',
+    ): (
+        'the test imports dev_lab.dev.layout inside test_what_the_door_writes_passes_declared_layout, after its '
+        'environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_frozen_receipts.py',
+        'S607',
+        "['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args],",
+    ): "a fixture repo's git on PATH, as every git-initialized fixture here",
+    (
+        'tests/test_dev_githooks_borrowed.py',
+        'PLC0415',
+        'from dev_lab.dev import lockpins',
+    ): (
+        'the test imports dev_lab.dev inside test_a_borrowed_kit_behind_the_targets_lock_launches_no_bootstrap, '
+        'after its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_hpcaccount_fleet.py',
+        'PLC0415',
+        'from dev_lab.dev.forgealarm import RUN, Alarm',
+    ): 'local to the one test that needs it',
+    (
+        'tests/test_dev_increment.py',
+        'E731',
+        'judge = lambda sha: increment.Verdict(Conclusion.PASS if sha in passing else Conclusion.INCONCLUSIVE)',
+    ): 'a one-line stub handed to the code under test; a def adds a name and no meaning',
+    (
+        'tests/test_dev_increment.py',
+        'arg-type',
+        'assert increment.base_of(tmp_path, None, head, judge=judge) == tip',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_increment.py',
+        'arg-type',
+        'assert increment.base_of(tmp_path, None, head, judge=lambda _: increment.Verdict(Conclusion.FAIL)) is None',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_increment.py',
+        'arg-type',
+        "assert scoped_files(tmp_path, SimpleNamespace(sha=tip, base='', scope='full')) is None",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_increment.py',
+        'arg-type',
+        "assert scoped_files(tmp_path, run) == frozenset({'tests/test_a.py'})",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_increment.py',
+        'union-attr',
+        "assert parsed(CommitStatus(context='tests/base', state='success', description=plain, url='')).base == ''",
+    ): 'the test asserts on a value the line before proves present; a None here is the failure the assert reports',
+    (
+        'tests/test_dev_indextree.py',
+        'S607',
+        "done = subprocess.run(['git', *args], cwd=root, capture_output=True, text=True, encoding='utf-8', check=True)",
+    ): "a fixture repo's git on PATH, as every git-initialized fixture here",
+    (
+        'tests/test_dev_indextree.py',
+        'S607',
+        "subprocess.run(['git', 'commit', '-q', '--no-edit', '-a'], cwd=merging, env=env, check=True)",
+    ): "a fixture repo's git on PATH, as every git-initialized fixture here",
+    (
+        'tests/test_dev_indextree.py',
+        'S607',
+        "subprocess.run(['git', 'merge', '-q', 'theirs'], cwd=merging, capture_output=True, check=False)",
+    ): "a fixture repo's git on PATH, as every git-initialized fixture here",
+    (
+        'tests/test_dev_ir_constraints_generated.py',
+        'PLR0124',
+        "if field == 'grid' or bad != bad:",
+    ): 'NaN is the one value unequal to itself',
+    (
+        'tests/test_dev_ir_constraints_generated.py',
+        'attr-defined',
+        'row.from_json(raw)',
+    ): 'the attribute exists on the generated or runtime object; the static type does not declare it',
+    (
+        'tests/test_dev_ir_constraints_generated.py',
+        'attr-defined',
+        'valid = json.loads(_build(row, VALID).to_json())',
+    ): 'the attribute exists on the generated or runtime object; the static type does not declare it',
+    (
+        'tests/test_dev_kit_lag_said.py',
+        'arg-type',
+        'forgefeed.poll_once(clients=lambda _f: None, now=100.0)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_kit_lag_said.py',
+        'arg-type',
+        'said = forgefeedstatus.status(None, clients=lambda _f: None, forges=[], pending=lambda _s: [], now=now)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_machinereclaim.py',
+        'PLC0415',
+        'from dev_lab.dev import reclaim',
+    ): (
+        'the test imports dev_lab.dev inside test_an_unchanged_unlanded_tree_is_not_judged_landed_again, after '
+        'its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_machinereclaim.py',
+        'arg-type',
+        'return real(tree, *args)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def slow(command: list[str], **kwargs: Any) -> Any:',
+    ): 'a spy forwards launch.run verbatim',
+    (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def spy(command: list[str], **kwargs: Any) -> Any:',
+    ): 'a spy forwards launch.run verbatim',
+    (
+        'tests/test_dev_mergeaudit.py',
+        'ANN401',
+        'def flaky(argv: list[str], **kwargs: Any) -> Any:',
+    ): 'subprocess keywords, passed through',
+    (
+        'tests/test_dev_mergeresolution.py',
+        'PLC0415',
+        'from dev_lab.dev import netverb',
+    ): 'the summarizer whose filter this pins',
+    (
+        'tests/test_dev_nativelane.py',
+        'PLC0415',
+        'from dev_lab.dev import hoststrength, native_session',
+    ): (
+        'the test imports dev_lab.dev inside '
+        'test_a_weak_host_holds_the_native_back_before_the_box_claim_and_names_the_forge_door, after its '
+        'environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_nativeprebuilt.py',
+        'PLC0415',
+        'from dev_lab.dev import checkoutfollow',
+    ): (
+        'the test imports dev_lab.dev inside test_publication_is_due_after_a_native_pass_at_the_integration_tip, '
+        'after its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_netverb_push_timeout.py',
+        'arg-type',
+        "raise subprocess.TimeoutExpired(argv, float(kwargs['timeout']))",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_nobackup.py',
+        'PLC0415',
+        'from dev_lab.dev import _deny_nobackup_row',
+    ): (
+        'the test imports dev_lab.dev inside test_a_worktree_named_with_scratch_in_it_is_not_a_scratch_root, '
+        'after its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_nobackup.py',
+        'PLC0415',
+        'import re',
+    ): 'the test imports re inside itself, after its environment and monkeypatches are in place',
+    (
+        'tests/test_dev_openfix.py',
+        'arg-type',
+        "return openfix.task_line(Path(), slug, integration='integrate/main', client=object, **kw)",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_reap.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.transport import DEPLOY_S',
+    ): 'the bound the row must sit past',
+    (
+        'tests/test_dev_relock.py',
+        'PLC0415',
+        'from dev_lab.dev.netverb import Attempt, Diagnosis, Report',
+    ): (
+        'the test imports dev_lab.dev.netverb inside _ls_remote_saying, after its environment and monkeypatches '
+        'are in place'
+    ),
+    (
+        'tests/test_dev_relock.py',
+        'PLC0415',
+        'import inspect',
+    ): (
+        'the test imports inspect inside test_the_carry_defaults_to_the_lock_only_writer_and_renderer, after its '
+        'environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_repomaint.py',
+        'arg-type',
+        'return real(argv, **kwargs)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_scratchcensus.py',
+        'E731',
+        'deliver = lambda session, line: said.append((session, line))',
+    ): 'a one-line stub handed to the code under test; a def adds a name and no meaning',
+    (
+        'tests/test_dev_scratchrecords.py',
+        'PLC0415',
+        'from dev_lab.dev._deny_report_row import REPORTS_LIVE_IN_MEMORY',
+    ): (
+        'the test imports dev_lab.dev._deny_report_row inside '
+        'test_every_write_refusal_a_forge_body_file_meets_names_the_stdin_door, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_scratchrecords.py',
+        'PLC0415',
+        'from dev_lab.dev._deny_writeroots_row import WRITES_STAY_IN_THE_TREE',
+    ): (
+        'the test imports dev_lab.dev._deny_writeroots_row inside '
+        'test_every_write_refusal_a_forge_body_file_meets_names_the_stdin_door, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_sshhold.py',
+        'PLC0415',
+        'from dev_lab.dev import sshhold',
+    ): 'the test imports dev_lab.dev inside itself, after its environment and monkeypatches are in place',
+    (
+        'tests/test_dev_sshhold.py',
+        'PLC0415',
+        'from dev_lab.ops.installunits import RELOCK_NOW, UPGRADE_NOW',
+    ): (
+        'the test imports dev_lab.ops.installunits inside '
+        'test_a_run_refused_by_sudo_or_polkit_names_the_allowed_systemctl_forms, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_task_lock_names_its_holder.py',
+        'union-attr',
+        'assert _task_lock.read(lock).pid == os.getpid()',
+    ): 'the test asserts on a value the line before proves present; a None here is the failure the assert reports',
+    (
+        'tests/test_dev_task_publish.py',
+        'PLC0415',
+        'from dev_lab.dev import forge',
+    ): (
+        'the test imports dev_lab.dev inside '
+        'test_the_queue_fetch_reads_only_matching_heads_and_skips_the_fetch_when_nothing_moved, after its '
+        'environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_task_publish.py',
+        'PLC0415',
+        'from dev_lab.dev._frozen_since import ledger_journal',
+    ): (
+        'the test imports dev_lab.dev._frozen_since inside '
+        'test_the_frozen_rows_journal_read_targets_the_ledger_under_a_hook_git_dir, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_task_publish.py',
+        'PLC0415',
+        'import sys',
+    ): (
+        'the test imports sys inside test_a_hung_local_git_is_refused_at_its_bound_naming_cause_and_door, after '
+        'its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_task_publish.py',
+        'arg-type',
+        'return real(argv, **kw)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_task_publish.py',
+        'operator',
+        "assert 'core.editor=true' in seen['argv']",
+    ): 'the recorded argv is a list at runtime; the spy dict is typed loosely',
+    (
+        'tests/test_dev_taskbacklog.py',
+        'PLC0415',
+        'from dev_lab.dev import hoststrength, native_session',
+    ): 'the test imports dev_lab.dev inside _weak_here, after its environment and monkeypatches are in place',
+    (
+        'tests/test_dev_taskbatch.py',
+        'PLC0415',
+        'from dev_lab.dev import allocation',
+    ): (
+        'the test imports dev_lab.dev inside test_an_allocation_lands_in_task_md_only_through_the_users_grant, '
+        'after its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_taskbatch.py',
+        'arg-type',
+        'return real(slug, *args, **kwargs)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_taskclaim.py',
+        'PLC0415',
+        'from dev_lab.dev import task',
+    ): (
+        'the test imports dev_lab.dev inside test_source_only_is_not_silently_ignored_by_other_task_verbs, after '
+        'its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_taskclaim.py',
+        'arg-type',
+        "raise subprocess.TimeoutExpired(cmd, float(kwargs['timeout']))",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_taskclaim.py',
+        'arg-type',
+        'return real(argv, **kwargs)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_taskmodules.py',
+        'union-attr',
+        "assert taskmodules.module_owner(tasks, 'src/pkg/models/materials').task == 'models'",
+    ): 'the test asserts on a value the line before proves present; a None here is the failure the assert reports',
+    (
+        'tests/test_dev_typecheck.py',
+        'PLC0415',
+        'import subprocess',
+    ): (
+        'the test imports subprocess inside test_a_crashed_pyright_shows_its_stderr_cause_and_door, after its '
+        'environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_venvshare.py',
+        'PLC0415',
+        'from dev_lab.dev import buildidentity, dep',
+    ): (
+        'the test imports dev_lab.dev inside '
+        'test_the_native_build_installs_only_the_natives_editable_from_this_source, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_dev_verify_says_refused.py',
+        'arg-type',
+        "code, lines = verify._judge(tmp_path, ('t.py',), None, tmp_path / 'c', wait_s=60.0, post=None)",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_dev_vocabularies.py',
+        'ANN401',
+        'def counted(*args: Any, **kwargs: Any) -> Any:',
+    ): "subprocess.run's own signature",
+    (
+        'tests/test_dev_worktreeunbare.py',
+        'S607',
+        (
+            "return subprocess.run(['git', '-C', str(cwd), *args], capture_output=True, text=True, "
+            "encoding='utf-8', check=False)"
+        ),
+    ): "a fixture repo's git on PATH, as every git-initialized fixture here",
+    (
+        'tests/test_forgelabels_one_labeled_issue.py',
+        'arg-type',
+        "assert labeled_issues(client, 'board') == (705, 706)",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_hpc_deploy_checkout_converges.py',
+        'FBT001',
+        'alive: bool,',
+    ): 'a parametrized row',
+    (
+        'tests/test_hpc_deploy_checkout_converges.py',
+        'arg-type',
+        'return real(self, what, argv, **kw)',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_hpc_tick_light_load.py',
+        'ANN202',
+        'def _clock(*readings: float):',
+    ): 'a fake perf_counter',
+    (
+        'tests/test_hpc_tick_light_load.py',
+        'arg-type',
+        "machine.write_text(spec.render(spec.parse({'deploy': _DEPLOY}, tmp_path)), encoding='utf-8')",
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_ops_breakglass.py',
+        'PLC0415',
+        'from dev_lab.ops import relockwatch',
+    ): 'the watch the tick runs',
+    (
+        'tests/test_ops_breakglass.py',
+        'no-cover',
+        'yield',
+    ): 'the fixture teardown after yield runs only when the test body completes',
+    (
+        'tests/test_ops_breakglass_record.py',
+        'method-assign',
+        'host.forge.comment = failing',
+    ): 'the test replaces one method of a real object with a recording stub',
+    (
+        'tests/test_ops_consent_code_first.py',
+        'PLC0415',
+        'from dev_lab.ops.consent import __main__ as cli',
+    ): 'the CLI under test',
+    (
+        'tests/test_ops_consent_code_first.py',
+        'PLC0415',
+        'from dev_lab.ops.consent import client',
+    ): (
+        'the test imports dev_lab.ops.consent inside test_a_non_console_stdin_is_not_interactive, after its '
+        'environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_ops_consent_code_first.py',
+        'PLC0415',
+        'from dev_lab.ops.consent.__main__ import main',
+    ): 'the CLI under test',
+    (
+        'tests/test_ops_consent_code_first.py',
+        'PLC0415',
+        'import argparse',
+    ): (
+        'the test imports argparse inside test_an_explicit_code_from_is_read_even_when_stdin_claims_a_terminal, '
+        'after its environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_ops_relock.py',
+        'PLC0415',
+        'from _roles_fixtures import _SEATS_FAMILY',
+    ): (
+        'the test imports _roles_fixtures inside '
+        'test_a_relock_render_reads_the_ops_family_layer_with_no_machine_file, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_ops_relock.py',
+        'PLC0415',
+        'from dev_lab.dev.ciworkflows import workflows',
+    ): (
+        'the test imports dev_lab.dev.ciworkflows inside '
+        'test_a_relock_render_reads_the_ops_family_layer_with_no_machine_file, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_ops_relock.py',
+        'PLC0415',
+        'from dev_lab.ops.config import load',
+    ): (
+        'the test imports dev_lab.ops.config inside test_the_duty_needs_the_promote_identity, after its '
+        'environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_ops_relock.py',
+        'PLC0415',
+        'from dev_lab.ops.relock import family_overlay',
+    ): (
+        'the test imports dev_lab.ops.relock inside '
+        'test_a_relock_render_reads_the_ops_family_layer_with_no_machine_file, after its environment and '
+        'monkeypatches are in place'
+    ),
+    (
+        'tests/test_ops_statelock.py',
+        'PLC0415',
+        'from dev_lab.ops import statelock',
+    ): (
+        'the test imports dev_lab.ops inside test_a_record_whose_pid_is_gone_is_called_stale, after its '
+        'environment and monkeypatches are in place'
+    ),
+    (
+        'tests/test_ops_upgrade_migrates_the_box_ledger.py',
+        'arg-type',
+        'host,',
+    ): (
+        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
+        'type checker sees'
+    ),
+    (
+        'tests/test_supervise_daemon.py',
+        'assignment',
+        'loop.notifier = sent',
+    ): 'the test replaces one attribute of a real object with a recording stub',
+    (
+        'tests/test_supervise_daemon.py',
+        'attr-defined',
+        "assert 'lab_commons.box migrate' in notice.action",
+    ): 'the attribute exists on the generated or runtime object; the static type does not declare it',
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

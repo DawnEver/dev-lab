@@ -80,3 +80,7 @@ def claim(main: Path, session: Callable[[], str], cap: Callable[[], int | None])
     except ValueError as unnamed:  # a misconfigured harness identity refuses, never bypasses the cap
         return '', str(unnamed)
     return owner, refusal(main, owner, cap())
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

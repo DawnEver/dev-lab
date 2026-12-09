@@ -54,13 +54,12 @@ __all__ = [
 
 RULE_ID: Final = 'RECORDS-NEVER-LAND-IN-SCRATCH'
 HAZARD: Final = (
-    'scratch/ admits only a one-off experiment and is cleared, so a record there (a handoff, note, ruling draft, log, '
-    'queue or poll state) is lost with it.'
+    'scratch/ is cleared, so a record there (a handoff, note, ruling draft, log, queue or poll state) is lost with it.'
 )
 #: Where each kind goes instead -- the one statement every refusal and report ends on.
 DOOR: Final = (
-    'a log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/ (the dated log tree); knowledge -- a handoff, a '
-    'note, a ruling draft -- to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md; scratch/ admits only a one-off experiment. '
+    'a log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/; knowledge (a handoff, note, ruling draft) to '
+    '.claude/memory/<yyyy>/<mm>/<dd>/<slug>.md. '
     f'{FORGE_BODY_DOOR}'
 )
 #: The suffixes that make a file a record, and what each is.

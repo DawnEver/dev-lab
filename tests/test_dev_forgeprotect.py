@@ -40,7 +40,10 @@ JUDGED = '[tool.dev_lab.review]\njudge_login = "review-bot"\n'
         (GITEA_TEXT.replace(_TABLE, _TABLE + 'extra = 1\n'), 'unknown key'),
         # a RETIRED key names its migration, never "unknown key": measured 2026-11-22, four repos still declared
         # `producer` and the refusal named no door, so none of them could be planned or applied
-        (GITEA_TEXT.replace(_TABLE, _TABLE + 'producer = "hpc"\n'), r'producer is retired .* \[roles\.<forge>\]'),
+        (
+            GITEA_TEXT.replace(_TABLE, _TABLE + 'producer = "hpc"\n'),
+            r'protection\] producer` is retired .* \[roles\.<forge>\]',
+        ),
         (INTEGRATOR + '[tool.dev_lab.protection.forges."gitea.example"]\npromote = ["p"]\n', 'names no breakglass'),
         (INTEGRATOR + '[tool.dev_lab.protection.forges."gitea.example"]\nbreakglass = "b"\nwho = 1\n', 'unknown'),
         (GITEA_TEXT.replace(_TABLE, _TABLE + 'approvals = 1\n'), 'the judge is advisory'),

@@ -31,7 +31,7 @@ from dev_lab.dev.producer import (
 def test_every_meaning_has_its_own_code() -> None:
     assert len({int(code) for code in ProducerExit}) == len(ProducerExit)
     assert {code.name for code in ProducerExit} == {
-        'PASS', 'FAIL', 'USAGE', 'INCONCLUSIVE', 'UNREACHABLE', 'PART_REFUSED'
+        'PASS', 'FAIL', 'USAGE', 'INCONCLUSIVE', 'UNREACHABLE', 'PART_REFUSED', 'REFUSED'
     }  # fmt: skip
 
 

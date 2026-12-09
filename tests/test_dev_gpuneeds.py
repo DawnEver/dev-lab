@@ -48,7 +48,8 @@ def test_a_declared_learn_or_symbolic_capability_is_refused() -> None:
     assert gpuneeds.declared_defects({'jmag': {'seats': 4}}) == []
     found = gpuneeds.declared_defects({'learn': {}, 'symbolic': {}, 'jmag': {}})
     assert len(found) == 2
-    assert all('delete the row' in line and 'vram_gb' in line for line in found)
+    assert all('delete the row' in line for line in found)
+    assert 'vram_gb' in found[0]  # learn is GPU-probed; symbolic needs no host at all
 
 
 def test_configcheck_refuses_a_declared_learn_capability(tmp_path: Path) -> None:

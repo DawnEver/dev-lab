@@ -16,16 +16,20 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from lab_commons.config import section
 from lab_commons.log import emit
 
+from dev_lab.dev.familymanifest import FAMILY_TABLE
 from dev_lab.dev.forge import forge_of_url, forge_transport
+from dev_lab.ops.config import Breakglass
+from dev_lab.ops.served import family_remotes
 
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Mapping
 
     from dev_lab.dev.forge import Transport
-    from dev_lab.ops.config import Breakglass, OpsConfig
+    from dev_lab.ops.config import OpsConfig
     from dev_lab.ops.judgerole import Judge
     from dev_lab.ops.proberole import Probe
 
@@ -98,6 +102,13 @@ def _placement(config: OpsConfig, role: str) -> Breakglass | Probe | Judge | Non
     return {'breakglass': config.breakglass, 'probe': config.probe, 'judge': config.judge}[role]
 
 
+def _repos(placement: Breakglass | Probe | Judge) -> tuple[str, ...]:
+    """The role's repos: break-glass's derive from the family layer's ``[family_repos]`` (user ruling 2026-12-06)."""
+    if isinstance(placement, Breakglass):
+        return family_remotes(section(FAMILY_TABLE), retired=True)
+    return placement.repos
+
+
 def run(config: OpsConfig, args: argparse.Namespace) -> int:
     """``forge token whoami``: 0 with the login said, 2 when not configured or refused."""
     placement = _placement(config, args.role)
@@ -105,7 +116,7 @@ def run(config: OpsConfig, args: argparse.Namespace) -> int:
         emit(f'refused: {config.path} enables no [ops.{args.role}]', err=True)
         return 2
     try:
-        for line in whoami(placement.tokens, placement.repos, role=args.role, forge=args.forge):
+        for line in whoami(placement.tokens, _repos(placement), role=args.role, forge=args.forge):
             emit(line)
     except (WhoRefused, OSError) as refused:
         emit(f'refused: {refused}', err=True)

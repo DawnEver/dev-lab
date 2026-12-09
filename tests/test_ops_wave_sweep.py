@@ -59,8 +59,8 @@ class Fleet(Host):
 
 def _host(tmp_path, pulls: list[Pull], by_head: dict[str, tuple[CommitStatus, ...]] | None = None,
           *, glass: tuple[str, ...] = GLASS) -> Fleet:  # fmt: skip
-    return Fleet(config(tmp_path, [], extra='wave_ceiling = "4 h"', glass=glass), family=family_of(glass),
-                 forge=ListingForge(pulls=pulls, by_head=by_head or {}))  # fmt: skip
+    return Fleet(config(tmp_path, [], extra='wave_ceiling = "4 h"', glass=glass),
+                 forge=ListingForge(pulls=pulls, by_head=by_head or {}), family=family_of(glass))  # fmt: skip
 
 
 def _merged(host: Host) -> list[int]:

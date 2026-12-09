@@ -334,7 +334,8 @@ def test_a_promote_refused_on_its_parts_names_the_break_glass_door(
     assert integrate.main(['promote', tip], cwd=repo, client=built, fetch=lambda _: None) == 2
     said = capsys.readouterr().err
     assert f'integrate promote {tip} --breakglass --reason' in said
-    assert 'forge breakglass open --code' in said
+    assert 'forge breakglass open --hours' in said
+    assert 'READY: only then ask for the code' in said
     assert git_out(bare, 'rev-parse', 'main') == before
 
 

@@ -24,7 +24,9 @@ print(json.dumps(sorted(loaded)))
 
 
 def _loaded() -> list[str]:
-    out = subprocess.run([sys.executable, '-c', _PROBE], capture_output=True, text=True, check=True, timeout=120)
+    out = subprocess.run(
+        [sys.executable, '-c', _PROBE], capture_output=True, text=True, encoding='utf-8', check=True, timeout=120
+    )
     return json.loads(out.stdout)
 
 

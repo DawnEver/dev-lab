@@ -220,11 +220,11 @@ def migrate_receipt(root: Path, python: str, run: Callable[[list[str], Path], tu
     signed and verifies it before writing -- no new user code. RAISES :class:`ValueError` naming the door when it
     cannot (no new interpreter, or the credential no longer approves the freeze file as it stands).
     """
-    from dev_lab.dev._frozen_receipts import is_legacy  # noqa: PLC0415
+    from dev_lab.dev._frozen_receipts import is_retired_format  # noqa: PLC0415
     from dev_lab.dev.frozen import RECEIPT_FILE  # noqa: PLC0415
 
     placed = root / RECEIPT_FILE
-    if not (placed.is_file() and is_legacy(placed.read_bytes())):
+    if not (placed.is_file() and is_retired_format(placed.read_bytes())):
         return False
     argv = [python, '-m', 'dev_lab.dev.frozen', 'receipt', RECEIPT_FILE]
     if not python:
@@ -234,7 +234,7 @@ def migrate_receipt(root: Path, python: str, run: Callable[[list[str], Path], tu
         )
         raise ValueError(msg)
     exited, said = run(argv, root)
-    if exited != 0 or is_legacy(placed.read_bytes()):
+    if exited != 0 or is_retired_format(placed.read_bytes()):
         msg = f'the receipt conversion exited {exited} in {root}: {" ".join(argv[1:])}'
         raise ValueError(f'{msg} -- it said: {said.strip()}' if said.strip() else msg)
     emit(f'[famfiles] converted {RECEIPT_FILE} to the receipt list (FORMATS-MIGRATE-ONCE); commit it with the lock')
