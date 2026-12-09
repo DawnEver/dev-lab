@@ -143,7 +143,7 @@ the session's next prompt. No Monitor is armed and no `Stop` gate waits on a PR.
   (`issuer.Issuer.issue_plan`), so `grant_plan`/`recover` refuse an answer of another plan and `planrun` carries
   only a credential whose `plan` is the plan it runs -- no ledger needed. An irreversible use is registered
   online, failing closed (`dev_lab.ops.consent.client::redeem`). A `breakglass.wave` is the user's one-code grant
-  for a window (`max_merges`, `hours`); each merge is refused outside `[ops.breakglass] repos`, pinned to the head
+  for a window (`max_merges`, `hours`); each merge is refused outside the family layer's `[family_repos]`, pinned to the head
   shown, and audited as (repo, PR, head, reason, tests) under the id of the credential that opened the wave
   (`dev_lab.ops.breakglass.Server`). The review is advisory: `dev_lab.dev.forgemerge::decide` never lists it as
   missing, merge-ready says why a head is unreviewed and the merged PR is told (`ready`), Break-Glass pushes

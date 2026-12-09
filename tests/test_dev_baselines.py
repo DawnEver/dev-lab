@@ -5,18 +5,20 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
-from pathlib import Path
+from collections.abc import Collection, Sequence
+from pathlib import Path, PurePosixPath
 
 import pytest
+from lab_commons.objects import NotLocked, OutOfScope, OverCapacity, RcloneObjects
 
-from dev_lab.dev import baselines
+from dev_lab.dev import _baselines_store, baselines
 from dev_lab.dev.baselines import Row
 
 _GIT = shutil.which('git') or 'git'
 
 
 class _Store:
-    """A planted content-addressed store: the same put/get contract as the run store's."""
+    """A planted content-addressed store: the same lock-admitting put/get contract as the object door's."""
 
     name = 'planted'
 
@@ -24,15 +26,32 @@ class _Store:
         self.where = where
         self.where.mkdir(parents=True, exist_ok=True)
 
-    def put(self, path: Path) -> str:
+    def put(self, path: Path, *, lock: Collection[str], kind: str) -> str:
         sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert sha in lock, kind
         shutil.copyfile(path, self.where / sha)
         return sha
 
-    def get(self, sha256: str, dest: Path) -> Path:
+    def get(self, sha256: str, dest: Path, *, lock: Collection[str]) -> Path:
+        assert sha256 in lock
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(self.where / sha256, dest)
         return dest
+
+
+class _Capped(RcloneObjects):
+    """The real object door with its remote replaced: :attr:`held` bytes measured, nothing listed, nothing run."""
+
+    held = 0
+
+    def measured(self) -> int:
+        return self.held
+
+    def _listed(self, key: str) -> None:
+        del key
+
+    def _run(self, *args: str, ok: Sequence[int] = (0,)) -> subprocess.CompletedProcess[str]:
+        raise AssertionError(args, ok)
 
 
 def _row(name: str = 'torque', sha: str = 'a' * 64) -> Row:
@@ -62,38 +81,99 @@ def test_a_malformed_lock_row_is_refused_by_line(tmp_path: Path, text: str, name
         baselines.read_lock(lock)
 
 
-def test_put_then_get_reads_through_the_local_cache(tmp_path: Path) -> None:
-    store = _Store(tmp_path / 'oracle')
-    source = tmp_path / 'torque.csv'
-    source.write_text('1,2\n', encoding='utf-8')
+_CASE_LOCK = PurePosixPath('data/cases/ipm/references.lock')
+
+
+def _repo(tmp_path: Path) -> tuple[Path, Path]:
+    """A repo declaring tests/baselines.lock and case references.lock files, and a source file to publish."""
     root = tmp_path / 'repo'
     root.mkdir()
-    row = baselines.put(root, source, name='torque', test='t', command='c', source_sha='s' * 40, store=store)
+    (root / 'pyproject.toml').write_text(
+        '[tool.dev_lab.baselines]\nlocks = ["tests/baselines.lock", "data/cases/**/references.lock"]\n',
+        encoding='utf-8',
+    )
+    source = tmp_path / 'torque.csv'
+    source.write_bytes(b'1,2\n')
+    return root, source
+
+
+def _put(root: Path, source: Path, store: baselines.Store, lock: PurePosixPath = baselines.LOCK) -> Row:
+    return baselines.put(
+        root, source, lock=lock, name='torque', test='t', command='c', source_sha='s' * 40, kind='reference',
+        store=store,
+    )  # fmt: skip
+
+
+def test_put_then_get_reads_through_the_local_cache(tmp_path: Path) -> None:
+    store = _Store(tmp_path / 'oracle')
+    root, source = _repo(tmp_path)
+    row = _put(root, source, store)
     assert baselines.read_lock(root / baselines.LOCK) == [row]
-    got = baselines.get(root, 'torque', store=store)
+    got = baselines.get(root, 'torque', lock=baselines.LOCK, store=store)
     assert got == root / 'output' / 'cache' / 'planted' / 'baselines' / row.sha256
     assert got.read_text(encoding='utf-8') == '1,2\n'
     (store.where / row.sha256).unlink()  # the cache answers without the store now
-    assert baselines.get(root, 'torque', store=store).read_text(encoding='utf-8') == '1,2\n'
+    assert baselines.get(root, 'torque', lock=baselines.LOCK, store=store).read_text(encoding='utf-8') == '1,2\n'
+
+
+def test_a_consumer_publishes_under_its_own_references_lock_and_reads_by_it(tmp_path: Path) -> None:
+    store = _Store(tmp_path / 'oracle')
+    root, source = _repo(tmp_path)
+    row = _put(root, source, store, _CASE_LOCK)
+    assert baselines.read_lock(root / _CASE_LOCK) == [row]
+    assert not (root / baselines.LOCK).exists()
+    assert baselines.get(root, 'torque', lock=_CASE_LOCK, store=store).read_text(encoding='utf-8') == '1,2\n'
+
+
+def test_a_lock_the_repo_does_not_declare_is_refused_naming_the_declaration(tmp_path: Path) -> None:
+    root, source = _repo(tmp_path)
+    with pytest.raises(baselines.LockRefused, match=r'elsewhere/references\.lock.*\[tool\.dev_lab\.baselines\] locks'):
+        _put(root, source, _Store(tmp_path / 'oracle'), PurePosixPath('elsewhere/references.lock'))
+
+
+def test_a_name_another_lock_holds_is_refused_by_the_named_lock(tmp_path: Path) -> None:
+    store = _Store(tmp_path / 'oracle')
+    root, source = _repo(tmp_path)
+    _put(root, source, store, _CASE_LOCK)
+    with pytest.raises(baselines.LockRefused, match=r'torque.*tests/baselines\.lock'):
+        baselines.get(root, 'torque', lock=baselines.LOCK, store=store)
+
+
+def test_an_over_cap_publication_is_refused_naming_size_cap_and_door_and_the_lock_is_restored(
+    tmp_path: Path,
+) -> None:
+    capped = _Capped('oracle:objects', ('rclone',), cap=10)
+    capped.held = 8
+    root, source = _repo(tmp_path)
+    with pytest.raises(OverCapacity, match=r'asks 4 bytes.*measures 8 bytes.*cap is 10 bytes.*objects_cap.*oraclegc'):
+        _put(root, source, _baselines_store.ObjectStore('oracle', capped), _CASE_LOCK)
+    assert not (root / _CASE_LOCK).exists()
+
+
+def test_the_object_door_refuses_an_object_the_lock_does_not_name(tmp_path: Path) -> None:
+    store = _baselines_store.ObjectStore('oracle', _Capped('oracle:objects', ('rclone',), cap=10))
+    source = tmp_path / 'torque.csv'
+    source.write_text('1,2\n', encoding='utf-8')
+    with pytest.raises(OutOfScope, match='named by no lock'):
+        store.put(source, lock=frozenset({'a' * 64}), kind='reference')
+    with pytest.raises(NotLocked, match='not named by the lock'):
+        store.get('b' * 64, tmp_path / 'got', lock=frozenset({'a' * 64}))
 
 
 def test_a_cached_file_that_no_longer_hashes_is_refetched_never_served(tmp_path: Path) -> None:
     """PLANTED CONTROL: a tampered cache entry is a miss."""
     store = _Store(tmp_path / 'oracle')
-    source = tmp_path / 'torque.csv'
-    source.write_text('1,2\n', encoding='utf-8')
-    root = tmp_path / 'repo'
-    root.mkdir()
-    row = baselines.put(root, source, name='torque', test='t', command='c', source_sha='s' * 40, store=store)
-    cached = baselines.get(root, 'torque', store=store)
+    root, source = _repo(tmp_path)
+    row = _put(root, source, store)
+    cached = baselines.get(root, 'torque', lock=baselines.LOCK, store=store)
     cached.write_text('9,9\n', encoding='utf-8')
-    assert baselines.get(root, 'torque', store=store).read_text(encoding='utf-8') == '1,2\n'
+    assert baselines.get(root, 'torque', lock=baselines.LOCK, store=store).read_text(encoding='utf-8') == '1,2\n'
     assert row.sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
 
 
 def test_an_unknown_baseline_is_refused_naming_the_lock(tmp_path: Path) -> None:
     with pytest.raises(baselines.LockRefused, match=r'nope.*baselines\.lock'):
-        baselines.get(tmp_path, 'nope', store=_Store(tmp_path / 'o'))
+        baselines.get(tmp_path, 'nope', lock=baselines.LOCK, store=_Store(tmp_path / 'o'))
 
 
 def test_a_rewrite_must_quote_old_and_new_numbers() -> None:
