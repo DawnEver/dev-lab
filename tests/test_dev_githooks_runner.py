@@ -1001,3 +1001,11 @@ def test_a_row_whose_executable_is_missing_refuses_naming_row_file_and_door(tmp_
     real = runner._run_hook(hook, [[missing, 'msg']], tmp_path, None, None, env={}, tree='')
     assert real[0] == 1, 'the real subprocess runner is caught the same way'
     assert missing in real[1]
+
+
+def test_a_stage_this_dev_lab_does_not_know_is_skipped_with_its_door(capsys: pytest.CaptureFixture[str]) -> None:
+    """A shim newer than its interpreter's dev_lab (a stale venv) never fails the git command it rides on (#1765)."""
+    assert githooks_main(['run', 'post-future-stage']) == 0
+    note = capsys.readouterr().err
+    assert 'post-future-stage' in note
+    assert 'dev_lab.dev.dep --bootstrap' in note

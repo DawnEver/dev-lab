@@ -99,6 +99,7 @@ from dev_lab.dev.forgefeedstatus import (
     deaf,
     hearer_faults,
     hearer_retired,
+    kit_fault,
     lock_path,
     running,
     stable_python,
@@ -376,12 +377,17 @@ def ensure() -> bool:
     older environment: it is stopped and replaced -- the designed upgrade path, never a second hearer beside it.
 
     Raises:
-        NoStableInterpreter: no tool environment is declared or it is missing; never started from a session tree.
+        NoStableInterpreter: no tool environment is declared or it is missing, or it cannot import the hearer
+            (:func:`~dev_lab.dev.forgefeedstatus.kit_fault`: recorded as the crash and said with its door); never
+            started from a session tree.
 
     """
     if current_hearer():
         return False
     tool, python = stable_python()
+    if fault := kit_fault(tool, python, 'dev_lab.dev.forgefeed'):
+        record_crash(ImportError(fault))
+        raise NoStableInterpreter(fault)
     if detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python) is False:
         died = OSError('Windows refused the breakaway, so the hearer dies with the process that started it')
         record_crash(died)
