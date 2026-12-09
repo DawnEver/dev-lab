@@ -5,9 +5,9 @@ that a live session, a watch or an MCP server may never leave. So no environment
 process: :mod:`dev_lab.dev.dep` builds each new one beside the live one at ``ROOT/.venvs/<name>/`` and
 :func:`publish` makes it current by swapping ONE link, ``ROOT/.venv`` (user ruling 2026-11-20: ``.venv`` is the
 name every tool expects): a symlink on POSIX, replaced atomically (a temp link ``os.replace``-d over it); a junction on
-Windows, where no directory replace is atomic, so a temp junction is made first and the swap is a removal and a
-rename -- measured 2026-11-20 at a 5-8 ms gap for a remove-and-create, with processes running from the old target
-and through the link itself; a reader in that gap finds no ``.venv`` and names the bootstrap door. A running process
+Windows, retargeted IN PLACE by one reparse-point write, since no directory replace is atomic there -- the retired
+removal-and-rename left a 5-8 ms gap (measured 2026-11-20) in which a process running through the link lazily
+imported a module and got ``FileNotFoundError`` (measured 2026-12-09, mid ``dep --sync``). A running process
 keeps the environment it started from (every resolver answers ``.venv`` RESOLVED); every new launch takes the new one.
 
 A plain ``.venv`` directory (a checkout never published) is its own environment until a publish moves it into
