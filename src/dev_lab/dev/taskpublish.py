@@ -10,7 +10,9 @@
   journals merge by UNION, so two seats appending ``O13`` at once leave it minted twice: the merge renumbers every id
   OUR side minted that origin's side also mints to the next free one, rewriting our lines' citations of it, in the
   merge commit itself, whose message says so in one line (:func:`_unique_ids`). Ours is renumbered because it is
-  unpublished, so nothing outside this clone can cite it yet; origin's ids are already seen. A failed
+  unpublished, so nothing outside this clone can cite it yet; origin's ids are already seen. A backlog item
+  ``B<n>`` origin minted concurrently is renumbered on the local side BEFORE the merge, and two appends to one
+  ``BACKLOG.md`` are merged structurally (:mod:`dev_lab.dev._task_numbers`). A failed
   publish is REPORTED by name with its door and never raised: the local write already stands;
 * :func:`request` -- THE WRITE PATH NEVER WAITS ON THE NETWORK (v1, 2026-12-07: writers holding ``task.lock``
   through 6 fetch-merge-push rounds refused every other seat after 30 s; one ``withdraw`` took 600 s). A verb commits
@@ -50,6 +52,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev import _task_numbers
 from dev_lab.dev._netverb_argv import spelled
 from dev_lab.dev._task_io import GIT, NON_INTERACTIVE, TaskRefused, git, locked, refuse_if_dry
 from dev_lab.dev.gitenv import unlocated
@@ -317,8 +320,12 @@ def _merged(root: Path) -> str | None:
         return None
     if git(root, 'merge-base', '--is-ancestor', upstream, 'HEAD')[0] == 0:
         return None
-    code, said = git(root, 'merge', '-q', '--no-edit', upstream)
+    code, base = git(root, 'merge-base', 'HEAD', upstream)
     if code == 0:
+        for line in _task_numbers.renumber(root, base, upstream):
+            emit(f'[task] {line}', err=True)
+    code, said = git(root, 'merge', '-q', '--no-edit', upstream)
+    if code == 0 or _resolved(root):
         return _unique_ids(root, upstream)
     git(root, 'merge', '--abort')
     reason = said.splitlines()[-1] if said else f'exit {code}'
@@ -327,6 +334,17 @@ def _merged(root: Path) -> str | None:
         f'the local write stands, unpublished.\nDoor: {_merge_door(root, upstream)} '
         f'(resolve, commit), then {door(root)}'
     )
+
+
+def _resolved(root: Path) -> bool:
+    """Settle a merge whose every conflict is a ``BACKLOG.md`` (:func:`~dev_lab.dev._task_numbers.resolve_backlog`)."""
+    code, said = git(root, 'diff', '--name-only', '--diff-filter=U')
+    conflicted = said.splitlines() if code == 0 else []
+    if not conflicted or not all(
+        p.endswith('/BACKLOG.md') and _task_numbers.resolve_backlog(root, p) for p in conflicted
+    ):
+        return False
+    return git(root, 'commit', '-q', '--no-edit')[0] == 0
 
 
 def _minted(line: str) -> str | None:
