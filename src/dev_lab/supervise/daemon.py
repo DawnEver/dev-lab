@@ -36,6 +36,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib.metadata
+import os
 import shlex
 import signal
 import sys
@@ -155,6 +156,11 @@ def _installed_version() -> str:
         return 'uninstalled'
 
 
+def _uid() -> int | None:
+    """The user id of this process; ``None`` on Windows, which has no owner id, so no ledger is this process's."""
+    return None if sys.platform == 'win32' else os.getuid()
+
+
 @runtime_checkable
 class _AtPath(Protocol):
     """A box refusal naming its ledger (lab-commons' ``LedgerVersionRefused``, ``LedgerFull``)."""
@@ -258,11 +264,9 @@ class Loop:
         path, found = exc.path, exc.found
         if not isinstance(path, Path) or not isinstance(found, int):
             return False
-        owned = False
-        with contextlib.suppress(ImportError, OSError):
-            from os import getuid  # noqa: PLC0415 -- POSIX only: Windows has no owner id, so nothing is owned
-
-            owned = path.stat().st_uid == getuid()
+        uid, owned = _uid(), False
+        with contextlib.suppress(OSError):
+            owned = uid is not None and path.stat().st_uid == uid
         if not owned:
             return False
         emit(f'supervise: box ledger {path} is at schema version {found}; migrating it once', flush=True)

@@ -324,7 +324,7 @@ def test_a_refused_cycle_alarms_once_per_cause_with_its_door(tmp_path: Path, mon
         raise _BehindLedger(ledger)
 
     monkeypatch.setattr(daemon, 'run_cycle', refuse)
-    monkeypatch.setattr(os, 'getuid', lambda: -1, raising=False)  # not the ledger's owner: no migration
+    monkeypatch.setattr(daemon, '_uid', lambda: -1)  # not the ledger's owner: no migration
     assert loop.once(_CLOCK) is None
     assert loop.once(_CLOCK) is None
     assert len(sent.notices) == 1
@@ -349,7 +349,7 @@ def test_the_owner_migrates_a_behind_ledger_once_and_runs_the_cycle(
         return cast('Callable[..., object]', real)(*a, **k)
 
     monkeypatch.setattr(daemon, 'run_cycle', cycle)
-    monkeypatch.setattr(os, 'getuid', lambda: ledger.stat().st_uid, raising=False)
+    monkeypatch.setattr(daemon, '_uid', lambda: ledger.stat().st_uid)
     loop.migrate = lambda python: (migrated.append(python), 0)[1]
     assert loop.once(_CLOCK) is not None
     assert len(migrated) == 1
