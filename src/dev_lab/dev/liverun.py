@@ -73,6 +73,7 @@ from dev_lab.dev.processkinds import (
     describe,
     is_session,
     is_transient,
+    is_viewer,
     is_watch,
     label,
     ssh_holder_dest,
@@ -298,13 +299,13 @@ def reads_tree(one: Process, root: Path | str) -> bool:
 
 
 def live_runs(root: Path | str, *, census: Census = processes, me: int | None = None) -> tuple[Process, ...]:
-    """TREE LOCK: every run READING checkout *root* (:func:`reads_tree`) -- never a venv user nor a hearer.
+    """TREE LOCK: every run READING checkout *root* (:func:`reads_tree`) -- never a venv user, a hearer nor a viewer.
 
-    A process that only uses the venv, and an armed :data:`FORGE_HEARER`, read nothing of the tree.
+    A process that only uses the venv, an armed :data:`FORGE_HEARER` and a file viewer execute nothing of the tree.
     """
     return _others(
         tuple(census()),
-        lambda one: not FORGE_HEARER.search(one.command_line or '') and reads_tree(one, root),
+        lambda one: not FORGE_HEARER.search(one.command_line or '') and not is_viewer(one) and reads_tree(one, root),
         os.getpid() if me is None else me,
     )
 

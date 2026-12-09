@@ -42,7 +42,7 @@ from dev_lab.dev import native_session, taskledger
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 __all__ = [
     'DOOR',
@@ -178,12 +178,22 @@ def _deferred_line(d: Deferral) -> str:
 
 
 def claim(
-    root: Path, slug: str, session: str, *, defer: tuple[str, ...] = (), reason: str = '', dry_run: bool = False
+    root: Path,
+    slug: str,
+    session: str,
+    *,
+    defer: tuple[str, ...] = (),
+    reason: str = '',
+    dry_run: bool = False,
+    skip: Callable[[Item], bool] | None = None,
+    skipped: str = '',
 ) -> Item:
     """*session*'s unfinished claim on *slug*, else the first open item, now claimed by *session* (*dry_run*: not).
 
     *defer* names items *session* cannot take, journaled with *reason*: a claim on one is released and it is skipped
     while its deferral lives (:func:`deferrals`).
+    An open item *skip* passes over is never claimed; when every open item is skipped so, the refusal lists them and
+    ends with *skipped*, the caller's cause and door.
     """
     if not session:
         msg = 'no session to claim for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
@@ -200,9 +210,13 @@ def claim(
         queue = [Item(i.id, 'open', i.days, i.source, i.title) if i.id in wanted and i.state == mine else i
                  for i in queue]  # fmt: skip
         new = [Deferral(d, session, reason) for d in wanted]
-        skipped = {d.id for d in [*deferrals(root, slug, queue), *new] if d.session == session}
+        deferred = {d.id for d in [*deferrals(root, slug, queue), *new] if d.session == session}
         held = next((i for i in queue if i.state == mine), None)
-        free = held or next((i for i in queue if i.state == 'open' and i.id not in skipped), None)
+        takeable = [i for i in queue if i.state == 'open' and i.id not in deferred]
+        free = held or next((i for i in takeable if skip is None or not skip(i)), None)
+        if free is None and takeable:
+            msg = f'every open item of the {slug} backlog is skipped here ({", ".join(i.id for i in takeable)}): '
+            raise TaskRefused(msg + skipped)
         if free is None:
             mine_now = [d for d in [*deferrals(root, slug, queue), *new] if d.session == session]
             listed_ = ''.join(f'\n  {_deferred_line(d)}' for d in mine_now)
