@@ -871,14 +871,39 @@ def test_render_refuses_a_worktree_source_naming_the_main_clone_door(
     assert machine.read_bytes() == before
 
 
-def test_render_refuses_a_detached_source(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_render_preview_reads_a_worktree_draft_and_says_it_is_not_main(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clone = _git_clone(tmp_path)
+    worktree = tmp_path / 'wt'
+    git(clone, 'worktree', 'add', '-q', '-b', 'draft', str(worktree))
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    before = machine.read_bytes()
+    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(worktree)]) == 0
+    out = capsys.readouterr()
+    assert 'previewed draft' in out.err
+    assert git(worktree, 'rev-parse', 'HEAD') in out.err
+    assert 'NOT main' in out.err
+    assert '[devhost]' in out.out
+    assert machine.read_bytes() == before
+
+
+def test_render_write_refuses_a_detached_source(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     clone = _git_clone(tmp_path)
     git(clone, 'checkout', '-q', '--detach')
     machine = _write(tmp_path, 'machine/m.toml', LOCAL)
-    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(clone)]) == 2
+    argv = ['--machine', str(machine), 'render', '--host', 'ws', '--from', str(clone), '--write']
+    assert devhost.main(argv) == 2
     said = capsys.readouterr().err
     assert 'detached HEAD' in said
     assert 'main checked out and fetched' in said
+
+
+def test_a_render_preview_of_main_says_no_draft_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    clone = _git_clone(tmp_path)
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(clone)]) == 0
+    assert 'previewed draft' not in capsys.readouterr().err
 
 
 def test_the_render_records_the_source_sha_it_was_rendered_from(tmp_path: Path) -> None:
