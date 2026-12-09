@@ -30,7 +30,7 @@ from dev_lab.dev.lockcheck import (
 )
 from dev_lab.dev.uvfollow import follow
 from dev_lab.dev.venvpath import VENV_LAYOUTS
-from dev_lab.dev.venvpointer import current
+from dev_lab.dev.venvpointer import POINTER, current, env_checkout
 from dev_lab.dev.worktreeunbare import unbare
 
 #: The package every family kit builds on: a kit moved without it imports modules its floor does not carry (#994).
@@ -261,6 +261,22 @@ def anchor_paths(root: Path, anchors: object) -> tuple[Path, ...]:
     return paths
 
 
+class ForeignEnvironmentRefused(ValueError):
+    """A checkout's ``.venv`` links to an environment another checkout owns: a mutation would build into it."""
+
+
+def own_environment(root: Path, prefix: Path) -> bool:
+    """Whether *prefix* (``ROOT/.venv`` resolved) is *root*'s own: inside the tree, or in its bound venvs home.
+
+    A machine that binds ``[storage.roots] venvs`` outside the checkout volume (v1 #705) publishes into
+    ``<bound>/<checkout>/.venvs``, whose :data:`~dev_lab.dev.venvpointer.CHECKOUT_MARK` names the checkout.
+    """
+    if prefix.resolve().is_relative_to(root.resolve()):
+        return True
+    owner = env_checkout(prefix)
+    return owner is not None and owner.resolve() == root.resolve()
+
+
 def read_project(root: Path, requested: Sequence[str] | None) -> tuple[str, tuple[str, ...], tuple[Path, ...]]:
     """Validate target-owned environment, extras and anchors before mutation.
 
@@ -280,12 +296,12 @@ def read_project(root: Path, requested: Sequence[str] | None) -> tuple[str, tupl
         msg = f'unknown dependency extras: {sorted(unknown)}'
         raise ValueError(msg)
     prefix = current(root)
-    if not prefix.resolve().is_relative_to(root.resolve()):
+    if not own_environment(root, prefix):
         msg = (
-            f'{root} must use its own environment, not the alias {prefix} -> {prefix.resolve()}; '
-            f'door: python -m dev_lab.dev.dep --bootstrap {root}, then run the door from the interpreter of that tree'
+            f'{root} must use its own environment, not the alias {root / POINTER} -> {prefix}; door: remove that '
+            f'link (it holds no environment), then python -m dev_lab.dev.dep --bootstrap {root}'
         )
-        raise ValueError(msg)
+        raise ForeignEnvironmentRefused(msg)
     python = str(prefix.joinpath(*VENV_LAYOUTS[os.name][1:]))
     return python, tuple(selected), anchor_paths(root, declared_table(manifest, 'anchors', {}).get('paths', ()))
 

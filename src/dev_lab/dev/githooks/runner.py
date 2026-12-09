@@ -200,7 +200,10 @@ def _run_hook(
         if code:
             break
     if hook.stage == 'pre-commit' and (after := worktree_diff(root)) != tree:
-        return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after), merging=merging(root))}\n', after
+        said = rewrote_lines(
+            hook, rewritten_paths(tree, after), merging=merging(root), pathspec=pathspec_commit({**os.environ, **env})
+        )
+        return code or 1, f'{output}{said}\n', after
     return code, output, tree
 
 
@@ -212,13 +215,30 @@ def missing_executable(hook: Hook, executable: str, root: Path) -> str:
     )
 
 
-def rewrote_lines(hook: Hook, paths: Sequence[str], *, merging: bool) -> str:
+def pathspec_commit(env: Mapping[str, str]) -> bool:
+    """Whether the commit a pre-commit hook judges is a pathspec one (``git commit -- <paths>``).
+
+    git builds such a commit in a temporary ``next-index-*.lock`` index handed down as ``GIT_INDEX_FILE``, leaving the
+    shared index -- and whatever another session staged in it -- out of the commit.
+    """
+    return Path(env.get('GIT_INDEX_FILE', '')).name.startswith('next-index')
+
+
+def rewrote_lines(hook: Hook, paths: Sequence[str], *, merging: bool, pathspec: bool = False) -> str:
     """A pre-commit row rewrote *paths*: the commit was NOT made, and the door is staging them (#6998).
 
     During a *merging* commit the door is one command repeated until it passes (#1737): a message given by ``-m``
     is retyped on every abort, so the resolution lines live in git's ``MERGE_MSG`` and ``--no-edit`` reuses them.
+    A *pathspec* commit's door adds the rewritten paths to its pathspec, never ``git add``: the shared index may hold
+    another session's staged files, which a plain commit after ``git add`` would sweep in (#1737 item 5, option A).
     """
     named = ' '.join(paths) or 'the working tree'
+    if pathspec and not merging:
+        return (
+            f'{hook.wall_rule()}: commit aborted: {named} changed by pre-commit row {hook.id} in a pathspec commit\n'
+            f'  Door: git commit -- {named} <the paths you committed> (the same pathspec commit with these added; '
+            'never git add, which would sweep in what another session staged)'
+        )
     if merging:
         return (
             f'{hook.wall_rule()}: commit aborted: {named} changed by pre-commit row {hook.id}; the merge is still '
@@ -283,7 +303,8 @@ def _selected(
         )
         emit(
             f'[githooks] {stage}: refused -- {root.as_posix()} {cause}, and {", ".join(needing)} run only there '
-            f'(a kit_only row runs on any interpreter that imports dev_lab). Bootstrap it: {door} -- a tree that '
+            f'(a kit_only row runs on any interpreter that imports dev_lab).\n'
+            f'[githooks] {stage}: Door: bootstrap it: {door} -- a tree that '
             "builds native code queues there for the box's build claim, and a refusal names the holder: "
             're-issue when that holder ends.',
             err=True,
@@ -316,7 +337,8 @@ def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:
         main = '<main checkout>'
     return (
         f"[githooks] {stage}: ENV-BEHIND-LOCK -- the borrowed kit {sys.executable} is behind {root.as_posix()}'s "
-        f'lock ({lagging}), so nothing was launched. Bring the kit current: {sys.executable} -m '
+        f'lock ({lagging}), so nothing was launched.\n'
+        f'[githooks] {stage}: Door: bring the kit current: {sys.executable} -m '
         f'dev_lab.dev.venvfollow --root {main}; then bootstrap this checkout with that current kit: {door}'
     )
 

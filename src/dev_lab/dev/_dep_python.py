@@ -55,8 +55,8 @@ def declared_env(root: Path, base: Mapping[str, str]) -> dict[str, str]:
     ambient = base.get(_UV_PYTHON, '').strip()
     if (release := pinned_release(ambient)) is not None and not release_fits(release, spec):
         emit(
-            f'{DECLARED_RULE}: the inherited UV_PYTHON={ambient} contradicts {root} requires-python {spec}; refused '
-            f'for this child uv, which runs UV_PYTHON={spec} (the declaration). The user environment is unchanged.',
+            f'{DECLARED_RULE}: the inherited UV_PYTHON={ambient} contradicts {root} requires-python {spec}; this '
+            f'child uv runs UV_PYTHON={spec} (the declaration) instead, and the user environment is unchanged.',
             err=True,
         )
     return {**base, _UV_PYTHON: spec}

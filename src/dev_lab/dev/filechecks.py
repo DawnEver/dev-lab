@@ -7,9 +7,9 @@ over once and each file is read once, whatever the number of checks. Each findin
 (:data:`DOORS`, the failing paths spelled in where the remedy is a command); the exit is 1 when any check found one.
 
 EACH CHECK STAYS ITS OWN, BY NAME. A check knows which paths it judges (:data:`CHECKS`: ``ast`` reads Python,
-``json`` JSON); a repo skips one (``--skip``) or narrows one (``--exclude CHECK=REGEX``, re.search over the
-repo-relative POSIX path) by restating the base row's ``run`` in its own ``[[tool.dev_lab.hooks.pre-commit]]``
-row of the same id; a single name still runs that one check alone.
+``json`` JSON, ``jsonl`` exactly one JSON object per line); a repo skips one (``--skip``) or narrows one
+(``--exclude CHECK=REGEX``, re.search over the repo-relative POSIX path) by restating the base row's ``run`` in its
+own ``[[tool.dev_lab.hooks.pre-commit]]`` row of the same id; a single name still runs that one check alone.
 
 WHY THEY NEVER REWRITE. A fixer that edits a staged file changes the thing under review to fit the
 tool, and has twice destroyed content whose bytes were the point (a TSV whose trailing tab is a
@@ -42,12 +42,13 @@ __all__ = ['ALL', 'CHECKS', 'DOORS', 'LARGE_DOOR', 'Check', 'main']
 
 #: pre-commit-hooks' own default for the large-file check, kept so a repo's measured threshold holds.
 DEFAULT_MAX_KB: Final = 500
-#: What a large-file finding names: keep the file out, or narrow the check where the repo declares it.
+#: What a large-file finding names: recorded data to the store; a curated card split, or the check narrowed.
 LARGE_DOOR: Final = (
-    'keep it out of git -- recorded data a test compares against goes to the object store '
+    'recorded data a test compares against stays out of git, in the object store '
     '(`python -m dev_lab.dev.baselines put <file> --name N --test T --command "<cmd>"`, one tests/baselines.lock '
-    'lock row; docs in dev_lab.dev.baselines) -- or narrow the check in the repo pyproject: a '
-    '[[tool.dev_lab.hooks.pre-commit]] row '
+    'lock row; docs in dev_lab.dev.baselines); a curated text card the repo keeps in git (its layout places it, '
+    'e.g. under data/): split it into cards each under the ceiling, or -- with the user receipt where the repo '
+    'freezes its hook table -- narrow the check in the repo pyproject: a [[tool.dev_lab.hooks.pre-commit]] row '
     'id = "filechecks" restating the base run with --exclude large-files=<path regex> or --max-kb N'
 )
 
@@ -120,6 +121,29 @@ def _json(path: Path, data: bytes, _args: argparse.Namespace) -> list[Finding]:
     except (ValueError, UnicodeDecodeError) as exc:
         return [f'{path}: not valid JSON ({exc})']
     return []
+
+
+def _jsonl(path: Path, data: bytes, _args: argparse.Namespace) -> list[Finding]:
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        return [f'{path}: not UTF-8 ({exc})']
+    found: list[Finding] = []
+    decoder = json.JSONDecoder()
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            found.append(f'{path}:{number}: empty line')
+            continue
+        try:
+            value, end = decoder.raw_decode(line.strip())
+        except ValueError as exc:
+            found.append(f'{path}:{number}: not valid JSON ({exc})')
+            continue
+        if end != len(line.strip()):
+            found.append(f'{path}:{number}: not one JSON value (text follows column {end + 1})')
+        elif not isinstance(value, dict):
+            found.append(f'{path}:{number}: not a JSON object ({type(value).__name__})')
+    return found
 
 
 def _toml(path: Path, data: bytes, _args: argparse.Namespace) -> list[Finding]:
@@ -221,6 +245,7 @@ CHECKS: Final[dict[str, Check]] = {
     'ast': Check(_PY, _ast),
     'case-conflict': Check(None, None),
     'json': Check(r'\.json$', _json),
+    'jsonl': Check(r'\.jsonl$', _jsonl),
     'merge-conflict': Check(None, _merge_conflict),
     'toml': Check(r'\.toml$', _toml),
     'debug-statements': Check(_PY, _debug),
@@ -245,6 +270,8 @@ DOORS: Final[dict[str, str]] = {
     'ast': 'fix the syntax at the named line; the file must parse under the Python the hook runs',
     'case-conflict': 'rename one path so no two differ only in case (`git mv <old> <new>`), then commit again',
     'json': 'fix the named JSON so it parses (`python -m json.tool <path>` shows the first error)',
+    'jsonl': 'rewrite the named lines so the file holds exactly one JSON object per line (no blank line, no '
+    'array or scalar, no second value on a line), then git add the file',
     'merge-conflict': 'resolve the conflict at the named line and delete every marker, then git add the file',
     'toml': 'fix the named TOML so it parses (the finding names the line and column)',
     'debug-statements': 'delete the named debugger import or breakpoint() call, then git add the file',

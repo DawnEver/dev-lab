@@ -58,6 +58,7 @@ from dev_lab.dev.family import declared_table
 from dev_lab.dev.familymanifest import manifest_text
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.reclaim import QUIET_S, reclaim
+from dev_lab.dev.reclaimmemo import Memo
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
@@ -362,6 +363,7 @@ def apply_local(
     quiet_s: float = QUIET_S,
     say: Callable[[str], None] | None = None,
     budget_s: float | None = None,
+    memo: Memo | None = None,
 ) -> tuple[str, ...] | None:
     """THE LOCAL CLEANUP DOOR: delete every deletable LOCAL candidate; one line per branch. ``None``: unread.
 
@@ -382,11 +384,14 @@ def apply_local(
     moment it is decided (every wall teaches: a run over hundreds of trees is never silent), and the last line counts
     the branch verdicts (:func:`branch_summary`). *budget_s* bounds the run's time: past it, every tree and branch
     not yet judged is said ``deferred`` and a last line names the door that continues (measured 2026-12-06, v1: an
-    unbounded run over 175 trees decided nothing in 40 min).
+    unbounded run over 175 trees decided nothing in 40 min). *memo* lets a tree whose HEAD, index and holder tips
+    are unchanged keep its remembered keep verdict unjudged (:mod:`dev_lab.dev.reclaimmemo`).
     """
     deadline = None if budget_s is None else time.monotonic() + budget_s
     held_by = holders(root, branchset)
-    trees = reclaim(root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s, say=say, deadline=deadline)
+    trees = reclaim(
+        root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s, say=say, deadline=deadline, memo=memo
+    )
     rows = merge_candidates(root, branchset)
     if rows is None or trees is None:
         return None
