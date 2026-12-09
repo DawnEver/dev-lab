@@ -27,7 +27,7 @@
       "env": {
         "GITHUB_TOKEN": "${{ github.token }}"
       },
-      "if": "${{ github.event_name != 'status' || (startsWith(github.event.context, 'tests/') && github.event.context != 'tests/merge-ready' && github.event.state != 'pending') }}",
+      "if": "${{ github.event_name != 'status' || ((github.event.context == 'admission' || (startsWith(github.event.context, 'tests/') && github.event.context != 'tests/merge-ready')) && github.event.state != 'pending') }}",
       "runs-on": "ubuntu-latest",
       "outputs": {
         "due": "${{ steps.ready.outputs.due }}"

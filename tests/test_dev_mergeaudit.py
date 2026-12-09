@@ -496,3 +496,48 @@ def test_the_refusal_ends_with_ready_to_paste_trailers_that_pass_once_reasoned(
     filled = [line.replace('<reason>', 'moved upstream') for line in pasted]
     message.write_text('merge lane\n\n' + '\n'.join(filled) + '\n', encoding='utf-8')
     assert mergeaudit.main([str(message)]) == 0
+
+
+def _failing_batch(monkeypatch: pytest.MonkeyPatch, failures: int) -> list[int]:
+    """Make the first *failures* ``cat-file --batch`` calls fail as git would; the calls are counted."""
+    calls, real = [], mergeaudit._door.run
+
+    def flaky(argv: list[str], **kwargs: Any) -> Any:  # noqa: ANN401 -- subprocess keywords, passed through
+        if 'cat-file' in argv and '--batch' in argv:
+            calls.append(1)
+            if len(calls) <= failures:
+                return subprocess.CompletedProcess(argv, 128, b'', b'fatal: planted batch failure')
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(mergeaudit._door, 'run', flaky)
+    return calls
+
+
+def test_a_batch_read_that_fails_once_is_retried(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _pending_merge_dropping_b(repo)
+    monkeypatch.chdir(repo)
+    calls = _failing_batch(monkeypatch, 1)
+    message = repo / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeaudit.main([str(message)]) == 1
+    assert len(calls) == 2
+    assert 'LOST test_b' in capsys.readouterr().err, 'the retry judged the merge'
+
+
+def test_a_batch_read_that_fails_twice_names_the_audit_as_the_cause_and_the_door(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _pending_merge_dropping_b(repo)
+    monkeypatch.chdir(repo)
+    calls = _failing_batch(monkeypatch, 2)
+    message = repo / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeaudit.main([str(message)]) == 1
+    err = capsys.readouterr().err
+    assert len(calls) == 2
+    assert 'the audit could not read' in err, err
+    assert 'planted batch failure' in err, err
+    assert 'Door: rerun the commit' in err, err
+    assert 'lost or rewrote tests' not in err, 'its own failure is never blamed on the merge'

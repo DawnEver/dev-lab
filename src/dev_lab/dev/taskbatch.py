@@ -2,10 +2,11 @@
 
 ``python -m dev_lab.dev.task request ...`` records ONE request listing every item (:func:`items_of`):
 ``open <slug> "<goal>" [--seat <seat>]``, ``close <slug> [<slug> ...]``, ``seat <slug> <seat>``, ``modules <slug>
-<module>...``, or ``batch <file.toml>`` holding ``[[open]] slug=.. goal=.. [seat=..] [modules=[..]]`` and
-``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]``, ``[[seat]] slug=.. seat=..`` and ``[[modules]] slug=..
-modules=[..]`` tables (:func:`parse_file`; D145: one code reseats or remodules many tasks); ``journal_only`` keeps
-those decisions in the journal only, as ``task close --journal-only`` does.
+<module>...``, ``allocate <slug> <host> <what>``, or ``batch <file.toml>`` holding ``[[open]] slug=.. goal=..
+[seat=..] [modules=[..]]``, ``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]``, ``[[seat]]``, ``[[modules]]``
+and ``[[allocate]] slug=.. host=.. what=..`` tables (:func:`parse_file`; D145: one code reseats
+or remodules many tasks); ``journal_only`` keeps those decisions in the journal only, as ``task close
+--journal-only`` does.
 The user's ONE ``approve <code>`` grants every item (:func:`dev_lab.dev.taskauthority.grant_from_prompt`), and
 ``task apply <code>`` (:func:`apply`) applies them in order through the ordinary verbs, so each item lands as its own
 journal line and commit -- history reads exactly as N single requests.
@@ -20,6 +21,11 @@ approve is unchanged: only the user's own prompt grants.
 A task's MODULES (D506) are its TASK.md field ``modules: ["<path>", ...]``, the only home of assignment, written by
 ``task open`` (a batch's ``modules``) and changed by ``task modules <slug> <module>...`` (:func:`set_modules`) under
 the user's ``modules`` grant; :func:`dev_lab.dev.taskmodules.check_modules` refuses a module another open task claims.
+
+A task's ALLOCATIONS (CONFIG-IS-ACCESS-TASK-IS-ALLOCATION) are its TASK.md field ``allocations: ["<host>:<what>", ...]``
+-- which host USES which account or software for this task, a fact hosts-config may not hold -- added by ``task
+allocate <slug> <host> <what>`` (:func:`set_allocation`) under the user's ``allocate`` grant, once
+:func:`dev_lab.dev.allocation.reach_refusal` finds the reach in hosts-config.
 """
 
 from __future__ import annotations
@@ -30,12 +36,24 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, cast
 
-from dev_lab.dev import taskauthority, taskmodules
+from dev_lab.dev import allocation, taskauthority, taskmodules
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, check_seat, check_text, open_record, slug_of
 from dev_lab.dev.taskledger import ledger
 
-__all__ = ['UsageError', 'apply', 'check', 'items_of', 'modules_field', 'parse_file', 'run', 'set_modules', 'set_seat']
+__all__ = [
+    'UsageError',
+    'allocations_of',
+    'apply',
+    'check',
+    'items_of',
+    'modules_field',
+    'parse_file',
+    'run',
+    'set_allocation',
+    'set_modules',
+    'set_seat',
+]
 
 #: The fields each verb's item may carry, its slug first.
 _FIELDS: Final = {
@@ -43,13 +61,17 @@ _FIELDS: Final = {
     'close': ('slug', 'journal_only'),
     'seat': ('slug', 'seat'),
     'modules': ('slug', 'modules'),
+    'allocate': ('slug', 'host', 'what'),
 }
 #: The tables a batch file may hold.
-_TABLES: Final = tuple(_FIELDS)
+_TABLES: Final = ('open', 'close', 'modules', 'seat', 'allocate')
 _OPEN_ARGS: Final = 3
 _SEAT_ARGS: Final = 3
 #: A modules item: the slug and at least one module.
 _MODULES_ARGS: Final = 2
+#: An allocate item: the slug, the host and the account or software.
+_ALLOCATE_ARGS: Final = 3
+_ALLOCATIONS: Final = re.compile(r'(?m)^allocations: (.*)$')
 
 
 class _Through(NamedTuple):
@@ -93,6 +115,32 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
         check_seat(item.get('seat', ''))
     if verb == 'modules' or item.get('modules'):
         taskmodules.check_modules(root, slug, _modules(item))
+    if verb == 'allocate':
+        _check_allocation(root, slug, item.get('host', ''), item.get('what', ''))
+
+
+def allocations_of(head: str) -> list[str]:
+    """The ``allocations:`` a TASK.md text *head* declares, ``<host>:<what>`` each, in order; ``[]`` when none."""
+    found = _ALLOCATIONS.search(head.partition('\n---\n')[0])
+    return [one.strip().strip('"') for one in found[1].strip().strip('[]').split(',') if one.strip()] if found else []
+
+
+def _check_allocation(root: Path, slug: str, host: str, what: str, clone: Path | None = None) -> str:
+    """The ``<host>:<what>`` entry task *slug* may add; refused when malformed, present, or not reached."""
+    if not re.fullmatch(r'[\w.-]+', host) or not re.fullmatch(r'[\w./@-]+', what):
+        msg = f'task allocate {slug} names host {host!r} and {what!r}: each is one name (no blank, comma or colon)'
+        raise TaskRefused(msg)
+    entry = f'{host}:{what}'
+    if entry in allocations_of((open_record(root, slug).dir / 'TASK.md').read_text(encoding='utf-8')):
+        msg = f'task {slug} already allocates {entry}'
+        raise TaskRefused(msg)
+    try:
+        where = clone or allocation.config_clone()
+    except LookupError as unknown:
+        raise TaskRefused(str(unknown)) from None
+    if refused := allocation.reach_refusal(where, host, what):
+        raise TaskRefused(refused)
+    return entry
 
 
 def _modules(item: dict[str, str]) -> list[str]:
@@ -134,14 +182,14 @@ def check(root: Path, items: Sequence[dict[str, str]]) -> None:
 
 
 def parse_file(path: Path) -> list[dict[str, str]]:
-    """The items of a batch file: its tables, one per verb, in file order."""
+    """The items of a batch file: its tables (:data:`_TABLES`), in the order the file states them."""
     try:
         table = tomllib.loads(path.read_text(encoding='utf-8'))
     except (OSError, tomllib.TOMLDecodeError) as failed:
         msg = f'the batch file {path.as_posix()} does not read as TOML: {failed}'
         raise TaskRefused(msg) from None
     if extra := sorted(set(table) - set(_TABLES)):
-        msg = f'the batch file holds {", ".join(extra)}; its tables are {", ".join(f"[[{t}]]" for t in _TABLES)}'
+        msg = f'the batch file holds {", ".join(extra)}; its tables are ' + ', '.join(f'[[{t}]]' for t in _TABLES)
         raise TaskRefused(msg)
     items: list[dict[str, str]] = []
     for verb, rows in table.items():
@@ -172,6 +220,8 @@ def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
         return [{'verb': 'seat', 'slug': rest[0], 'seat': rest[1]}]
     if sub == 'modules' and len(rest) >= _MODULES_ARGS and not seat:
         return [{'verb': 'modules', 'slug': rest[0], 'modules': ','.join(rest[1:])}]
+    if sub == 'allocate' and len(rest) == _ALLOCATE_ARGS and not seat:
+        return [{'verb': 'allocate', 'slug': rest[0], 'host': rest[1], 'what': rest[2]}]
     if sub == 'batch' and len(rest) == 1 and not seat:
         return parse_file(Path(rest[0]))
     raise UsageError(sub)
@@ -217,6 +267,34 @@ def set_modules(slug: str, modules: Sequence[str], *, date: str | None = None, d
     return line
 
 
+def set_allocation(
+    slug: str, host: str, what: str, *, clone: Path | None = None, date: str | None = None, dry_run: bool = False
+) -> str:
+    """Add ``<host>:<what>`` to task *slug*'s ``allocations:`` under the user's ``allocate`` grant; the journal line.
+
+    Refused before the grant is spent when hosts-config (*clone*, default this machine's) does not record the reach.
+    """
+    root = ledger()
+    with locked(root):
+        found = open_record(root, slug)
+        entry = _check_allocation(root, slug, host, what, clone)
+        authority = taskauthority.consume(root, 'allocate', slug, dry_run=dry_run)
+        said = f'allocation: {entry} (authority {authority})'
+        line = append_line(found, 'progress', said, date, dry_run=True)
+        if dry_run:
+            return line
+        head = found.dir / 'TASK.md'
+        text = head.read_text(encoding='utf-8')
+        entries = [*allocations_of(text), entry]
+        front, sep, body = text.partition('\n---\n')
+        front = re.sub(r'(?m)^allocations: .*\n?', '', front).rstrip('\n')
+        front += '\nallocations: [' + ', '.join(f'"{e}"' for e in entries) + ']'
+        head.write_text(front + sep + body, encoding='utf-8')
+        append_line(found, 'progress', said, date)
+        commit(root, f'chore(tasks): allocate {slug} {entry}', slug)
+    return line
+
+
 def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through) -> str:
     from dev_lab.dev import task  # noqa: PLC0415 -- the door's verbs import this module
 
@@ -234,6 +312,8 @@ def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through) -
         return f'[task] closed {slug}; archived to {where.as_posix()}'
     if verb == 'modules':
         return f'[task] {set_modules(slug, _modules(item), date=date, dry_run=dry_run)}'
+    if verb == 'allocate':
+        return f'[task] {set_allocation(slug, item["host"], item["what"], date=date, dry_run=dry_run)}'
     return f'[task] {set_seat(slug, item["seat"], date=date, dry_run=dry_run)}'
 
 
@@ -276,7 +356,7 @@ def apply(
 
 
 def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: bool = False) -> str:
-    """The CLI's ``request``, ``apply``, ``seat`` and ``modules`` verbs; :class:`UsageError` when words do not fit."""
+    """The CLI's ``request``, ``apply``, ``seat``, ``modules`` and ``allocate`` verbs; :class:`UsageError` else."""
     if verb == 'apply':
         if len(words) != 1:
             raise UsageError(verb)
@@ -289,6 +369,10 @@ def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: 
         if len(words) < _MODULES_ARGS:
             raise UsageError(verb)
         return f'[task] {set_modules(words[0], words[1:], dry_run=dry_run)}'
+    if verb == 'allocate':
+        if len(words) != _ALLOCATE_ARGS:
+            raise UsageError(verb)
+        return f'[task] {set_allocation(*words, dry_run=dry_run)}'
     items = items_of(words, seat=seat)
     check(ledger(), items)
     listed = '\n'.join(f'  {_named(i)}' for i in items)

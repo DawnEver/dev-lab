@@ -399,3 +399,35 @@ def test_read_by_each_reads_history_once_whatever_the_runs_and_tips(tmp_path: Pa
     assert each[a1] == [a1, c0]
     assert each[c0] == [c0], 'PLANTED CONTROL: a root has no ancestor run'
     assert forgecarry.read_by(tmp_path, m, runs[:3])[2] == c0, 'two back is behind every one-back ancestor'
+
+
+def test_an_equivalence_judged_once_is_kept_for_the_next_process_and_a_doubt_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 2026-12-08: every ``forge queue`` re-judged the same immutable (sha, sha) pairs -- 41 s of footprints.
+
+    Kept in the repository's git dir, keyed by the judging code: a new process answers without git; the judging code
+    changed, it judges again; a doubt (git could not read the pair) is never kept.
+    """
+    a = _repo(tmp_path)
+    docs = _commit(tmp_path, DOCS, 'docs')
+    code = _commit(tmp_path, {'src/a.py': 'x = 2\n'}, 'code')
+    assert forgecarry.equivalent(tmp_path, a, docs)
+    assert not forgecarry.equivalent(tmp_path, a, code)
+    forgecarry._EQUIVALENT.clear()  # a new process
+
+    def unjudged(*_args: object) -> None:
+        msg = 'a kept answer is not judged again'
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(forgecarry, '_judged', unjudged)
+    assert forgecarry.equivalent(tmp_path, a, docs)
+    assert not forgecarry.equivalent(tmp_path, a, code)
+
+    forgecarry._EQUIVALENT.clear()
+    monkeypatch.setattr(forgecarry, '_CODE', 'another judging code')
+    monkeypatch.setattr(forgecarry, '_judged', lambda *_args: None)  # a doubt
+    assert not forgecarry.equivalent(tmp_path, a, docs), 'another code judges again'
+    forgecarry._EQUIVALENT.clear()
+    monkeypatch.undo()
+    assert forgecarry.equivalent(tmp_path, a, docs), 'the doubt was not kept'

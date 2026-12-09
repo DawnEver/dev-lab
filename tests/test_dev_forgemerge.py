@@ -748,3 +748,13 @@ def test_a_head_adding_a_crate_waits_for_its_measured_port_record(tmp_path: Path
         reviewed=status_gate(github_posted),
     )
     assert found.ready, found.missing
+
+
+def test_a_red_part_failing_only_where_its_base_fails_is_inherited_and_waits_on_nothing() -> None:
+    """D141: a part whose every red id is red on the merge base too is no new failure; one new id is its own wait."""
+    from dev_lab.dev.forgemergewaits import inherited_parts  # noqa: PLC0415
+
+    base = {'tests/base': frozenset({'::family::NO-CJK', 'ruff'})}
+    assert inherited_parts({'tests/base': frozenset({'ruff'})}, base) == {'tests/base'}
+    assert inherited_parts({'tests/base': frozenset({'ruff', 'tests/t.py::new'})}, base) == frozenset()
+    assert inherited_parts({'tests/base': frozenset()}, base) == frozenset(), 'CONTROL: nothing read inherits nothing'

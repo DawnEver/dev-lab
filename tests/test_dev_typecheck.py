@@ -44,7 +44,7 @@ def test_the_ratchet_is_two_sided() -> None:
     assert typecheck.problems({'alpha': 3}, {'alpha': 3}) == []
     assert 'a regression of 1' in typecheck.problems({'alpha': 4}, {'alpha': 3})[0]
     assert 'lower the record to 2' in typecheck.problems({'alpha': 2}, {'alpha': 3})[0]
-    assert 'records no beta' in typecheck.problems({'alpha': 3, 'beta': 1}, {'alpha': 3})[0]
+    assert 'record has no beta' in typecheck.problems({'alpha': 3, 'beta': 1}, {'alpha': 3})[0]
     assert '(delete the entry)' in typecheck.problems({}, {'alpha': 3})[0]
 
 
@@ -82,8 +82,8 @@ def test_the_real_checker_judges_each_platform_against_its_own_record(tmp_path: 
     assert typecheck.check(tmp_path, handle=out, platform='windows') == typecheck.FOUND
     assert 'lower the record to 1' in out.getvalue()
     assert typecheck.check(tmp_path, handle=io.StringIO(), platform='windows', write=True) == typecheck.CLEAN
-    assert 'windows = { alpha = 1 }' in _text(tmp_path)
-    assert 'linux = { alpha = 1 }' in _text(tmp_path)
+    assert 'windows = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
+    assert 'linux = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
 
 
 def test_write_never_raises_and_touches_only_its_platform(tmp_path: Path) -> None:
@@ -108,15 +108,19 @@ def test_a_platform_without_a_record_is_refused_with_its_door(tmp_path: Path) ->
     assert typecheck.check(tmp_path, handle=out, platform='windows', record_platform=True) == typecheck.FOUND
     assert 'already records' in out.getvalue()
     assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux', record_platform=True) == typecheck.CLEAN
-    assert 'linux = { alpha = 1 }' in _text(tmp_path)
+    assert 'linux = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
     assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux') == typecheck.CLEAN
 
 
-def test_a_flat_record_is_refused_as_unkeyed(tmp_path: Path) -> None:
+def test_a_flat_record_is_refused_as_unkeyed_with_its_door(tmp_path: Path) -> None:
+    """EVERY-WALL-TEACHES: the pre-D137 flat record names the nesting to write and the rule's details."""
     _repo(tmp_path, 'alpha = 1')
     out = io.StringIO()
     assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.ERRORED
-    assert 'platform -> { owner -> count' in out.getvalue()
+    text = out.getvalue()
+    assert 'platform -> { owner -> count' in text
+    assert 'nest it under the platform it was measured on: linux = { alpha = 1 }' in text
+    assert typecheck._DETAILS in text
 
 
 def test_a_repo_without_the_base_is_not_judged_and_says_so(tmp_path: Path) -> None:
@@ -124,3 +128,33 @@ def test_a_repo_without_the_base_is_not_judged_and_says_so(tmp_path: Path) -> No
     out = io.StringIO()
     assert typecheck.check(tmp_path, handle=out) == typecheck.CLEAN
     assert 'not judged' in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ('stderr', 'cause'),
+    [
+        ('Config file "pyproject.toml" could not be parsed', 'its configuration'),
+        ("'node' is not recognized as an internal or external command", 'its Node.js runtime'),
+        ("ModuleNotFoundError: No module named 'nodeenv'", 'an import'),
+        ('something else entirely', 'an unclassified crash'),
+    ],
+)
+def test_a_crashed_pyright_shows_its_stderr_cause_and_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stderr: str, cause: str
+) -> None:
+    """EVERY-WALL-TEACHES: exit 2+ is pyright crashing, never a count -- its own words, a named cause, a door."""
+    import subprocess  # noqa: PLC0415
+
+    _repo(tmp_path, 'linux = { alpha = 1 }')
+    monkeypatch.setattr(
+        typecheck._door,
+        'run',
+        lambda argv, **_: subprocess.CompletedProcess(argv, 3, stdout='', stderr=f'{stderr}\nsecond line\n'),
+    )
+    out = io.StringIO()
+    assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.ERRORED
+    text = out.getvalue()
+    assert 'pyright exited 3' in text
+    assert stderr in text
+    assert cause in text
+    assert 'Door:' in text

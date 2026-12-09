@@ -60,6 +60,7 @@ from lab_commons.census import processes
 from lab_commons.log import emit
 
 from dev_lab.dev import reclaimrun
+from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
 from dev_lab.dev.backgroundrun import repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset, holders
 from dev_lab.dev.checkout import authority_for, git_out, linked, worktrees
@@ -270,6 +271,12 @@ def _named(args: argparse.Namespace) -> int | None:
         return 1 if any(not line.startswith(('made', 'removed')) for line in lines) else 0
     if not (args.salvage or args.reap_orphans or args.remove):
         return None
+    record_in_utf8()  # a --remove line echoes the user's --approved words: the record, byte-exact
+    try:
+        args.approved = approval(args.approved, args.approved_file, speaker='worktrees')
+    except ValueError as lost:
+        emit(str(lost), err=True)
+        return 2
     done = [salvage(args.root, name) for name in args.salvage or ()]
     reaped = reap_orphans(args.root, salvage=args.salvage is not None) if args.reap_orphans else ()
     done += [remove(args.root, name, approved=args.approved) for name in args.remove]
@@ -308,6 +315,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         metavar='WORDS',
         help="with --remove: the user's words approving the discard of the unlanded work in it",
     )
+    parser.add_argument('--approved-file', default='', metavar='PATH', help=f'with --remove: {APPROVED_FILE_HELP}')
     parser.add_argument(
         '--add',
         nargs=3,

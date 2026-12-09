@@ -110,6 +110,7 @@ _IGNORED: Final = (
     'build/lib/x.py',
     'dist/x-1.0-py3-none-any.whl',
     'src/pkg/__version__.py',
+    'src/pkg/_native.pdb',
     'output/logs/26/11/24/verify/x.log',
     'output/cache/pytest/v/cache/nodeids',
     'temp/x.txt',
