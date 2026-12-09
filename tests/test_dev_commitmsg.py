@@ -62,6 +62,14 @@ def test_a_refused_prefix_lists_every_allowed_type_and_gives_an_example() -> Non
     assert "e.g. 'feat(scope): add a thing'" in (refusal('add a thing') or '')
 
 
+@pytest.mark.parametrize('subject', ['merge: sync origin/main into the lane', 'merge(lane): sync origin/main'])
+def test_a_refused_merge_subject_gets_the_merge_commit_example(subject: str) -> None:
+    """#1737 item 2: a hand-titled merge commit is shown the family's merge form, ``chore(merge): ...``."""
+    said = refusal(subject)
+    assert said is not None
+    assert "e.g. 'chore(merge): sync origin/main" in said
+
+
 @pytest.mark.parametrize(
     'message',
     ['Merge branch x into y', 'Revert "feat: x"', 'fixup! feat: x', 'squash! x', 'amend! x'],

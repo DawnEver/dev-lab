@@ -112,6 +112,8 @@ def _example(subject: str) -> str:
     head = _HEAD.match(subject)
     scope = (head.group('scope') if head else None) or 'scope'
     text = (subject[head.end() :] if head else subject).strip() or 'what the change does'
+    if subject.lower().startswith('merge'):  # #1737: a hand-titled merge is shown the family's merge form
+        return f"e.g. 'chore(merge): {text}' (a merge commit is a chore scoped merge)"
     return f"e.g. 'feat({scope}): {text}'"
 
 
