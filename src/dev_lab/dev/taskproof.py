@@ -32,6 +32,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -42,6 +43,7 @@ __all__ = [
     'REASON_WORDS',
     'SESSION',
     'TYPED_SLACK_S',
+    'Mangled',
     'Said',
     'Unsaid',
     'belongs',
@@ -79,6 +81,10 @@ class Said:
 
 class Unsaid(ValueError):
     """Why words are not proven typed by the user in a session."""
+
+
+class Mangled(Unsaid):
+    """Words that lost characters on their way in (U+FFFD, or a ``??`` run the transcript lacks): never stored."""
 
 
 def harness_projects() -> Path:
@@ -286,18 +292,44 @@ def session_here() -> str:
 
 
 def _spaced(text: str) -> str:
-    return ' '.join(text.split())
+    """*text* as compared: NFKC (full-width forms read as their plain ones), whitespace collapsed to one space."""
+    return ' '.join(unicodedata.normalize('NFKC', text).split())
+
+
+def _wide(char: str) -> bool:
+    return unicodedata.east_asian_width(char) == 'W'
+
+
+def _count(words: str) -> int:
+    """How many words *words* holds: a whitespace token each, a CJK character half a one (CJK has no spaces)."""
+    wide = sum(map(_wide, words))
+    return len(''.join(c for c in words if not _wide(c)).split()) + wide // 2
+
+
+def _joined(left: str, right: str) -> bool:
+    """Whether *left* and *right* sit inside one Latin word (a CJK neighbor bounds a phrase)."""
+    return all(c.isalnum() and not _wide(c) for c in (left, right))
 
 
 def _holds(text: str, words: str) -> bool:
     """Whether typed *text* holds *words* in the user's own wording, outside its pasted blocks.
 
-    A short reason must be all of the prompt's own words; a long one a phrase of them.
+    A short reason must be all of the prompt's own words; a long one a phrase of them, not inside a Latin word.
     """
     own = _spaced(_QUOTED.sub(' ', text))
-    if len(words.split()) < REASON_WORDS:
+    if _count(words) < REASON_WORDS:
         return own == words
-    return re.search(rf'(?<!\w){re.escape(words)}(?!\w)', own) is not None
+    at = own.find(words)
+    while at >= 0:
+        end = at + len(words)
+        if not (at and _joined(own[at - 1], words[0])) and not (end < len(own) and _joined(words[-1], own[end])):
+            return True
+        at = own.find(words, at + 1)
+    return False
+
+
+def _mangled(words: str) -> bool:
+    return '\N{REPLACEMENT CHARACTER}' in words or '??' in words
 
 
 def user_said(words: str, session: str | None = None) -> Said:
@@ -331,7 +363,13 @@ def user_said(words: str, session: str | None = None) -> Said:
             if text is not None and _holds(text, plain):
                 stamp = datetime.fromisoformat(str(cast('dict[str, object]', entry).get('timestamp', '')))
                 return Said(plain, here, stamp.astimezone(UTC).date().isoformat())
-    short = len(plain.split()) < REASON_WORDS
+    if _mangled(plain):
+        msg = (
+            f'{plain!r} lost characters on its way in (U+FFFD or a "??" run no prompt of session {here!r} holds): '
+            'argv crossed a code page. Door: pass the words as UTF-8 with --reason-file <path> (- reads stdin)'
+        )
+        raise Mangled(msg)
+    short = _count(plain) < REASON_WORDS
     msg = (
         f'session {here!r} holds no prompt the user typed containing {plain!r}, top-level or mid-turn'
         + (f' ({REASON_WORDS - 1} words or fewer verify only as a whole prompt)' if short else '')

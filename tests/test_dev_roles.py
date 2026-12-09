@@ -30,10 +30,12 @@ from dev_lab.dev.roles import (
     Unbound,
     accounts,
     machine_layer,
+    optional_needs_at,
+    optional_needs_each,
     optional_needs_from,
     optional_parts,
     producible,
-    retired_placement,
+    retired_keys,
     roles_at,
     roles_for,
     roles_of_url,
@@ -127,7 +129,7 @@ def test_a_repo_override_binds_one_repo_over_its_forge() -> None:
 def test_an_unbound_role_is_refused_naming_both_tables() -> None:
     layer = _layer(github={'tests': 'ci', 'review': 'ci', 'merge': 'ci', 'promote': 'ci'})
     with pytest.raises(Unbound, match=r'prune is unbound -- bind it in \[roles\.github\] or \[roles\.repos\."o/x"\]'):
-        roles_for(layer, 'github', 'o/x')
+        roles_for(layer, 'github', 'o/x').of('prune')
 
 
 def test_no_roles_table_is_refused_naming_the_table_to_add() -> None:
@@ -152,7 +154,7 @@ def test_a_binding_its_role_cannot_take_or_the_family_cannot_resolve_is_refused(
     table = dict(LAYER['roles']['gitea'])
     table[role] = value
     with pytest.raises(Unbound, match=match):
-        roles_for(_layer(gitea=table), 'gitea', 'team/app')
+        roles_for(_layer(gitea=table), 'gitea', 'team/app').of(role)
 
 
 def test_an_unknown_role_is_refused() -> None:
@@ -214,13 +216,25 @@ def test_a_gitea_repo_relocks_on_a_host_and_a_github_repo_in_ci_by_default() -> 
 def test_a_gitea_repo_with_no_relock_binding_is_refused_naming_the_door() -> None:
     table = {role: value for role, value in LAYER['roles']['gitea'].items() if role != 'relock'}
     with pytest.raises(Unbound, match=r'relock is unbound -- bind it in \[roles\.gitea\].*carries \[ops\.relock\]'):
-        roles_for(_layer(gitea=table), 'gitea', 'team/app')
+        roles_for(_layer(gitea=table), 'gitea', 'team/app').of('relock')
+
+
+def test_a_reader_asking_one_role_never_resolves_an_unbound_other() -> None:
+    """Measured 2026-12-07: ``forge queue`` (a read asking ``tests``) exited 1 because ``relock`` was unbound.
+
+    PLANTED CONTROL: asking the unbound role itself still refuses, naming its door.
+    """
+    table = {role: value for role, value in LAYER['roles']['gitea'].items() if role != 'relock'}
+    roles = roles_for(_layer(gitea=table), 'gitea', 'team/app')
+    assert roles.kind('tests') == HPC
+    with pytest.raises(Unbound, match='relock is unbound'):
+        roles.kind('relock')
 
 
 def test_a_gitea_relock_on_ci_is_refused_naming_the_host_door() -> None:
     table = {**LAYER['roles']['gitea'], 'relock': 'ci'}
     with pytest.raises(Unbound, match=r'carries no relock workflow \(user ruling D139\) -- bind \{ host = "<name>" \}'):
-        roles_for(_layer(gitea=table), 'gitea', 'team/app')
+        roles_for(_layer(gitea=table), 'gitea', 'team/app').of('relock')
 
 
 def test_a_hosts_list_is_the_binding_or_refused(tmp_path: Path) -> None:
@@ -259,14 +273,14 @@ def test_a_hosts_list_is_the_binding_or_refused(tmp_path: Path) -> None:
     ],
 )
 def test_a_repo_declaring_a_placement_is_refused_with_its_migration(text: str, key: str) -> None:
-    (found,) = retired_placement(text, 'x')
-    assert f'[tool.dev_lab.{key} is retired' in found
+    (found,) = retired_keys(text, 'x')
+    assert f'`[tool.dev_lab.{key}` is retired' in found
     assert '[roles.' in found
 
 
 def test_this_repo_declares_no_placement() -> None:
     """PLANTED CONTROL for the refusals above: dev-lab's own pyproject is clean."""
-    assert retired_placement(OWN, 'dev-lab') == []
+    assert retired_keys(OWN, 'dev-lab') == []
 
 
 # -- the render -------------------------------------------------------------------------------------------------------
@@ -400,12 +414,12 @@ def test_a_catalogued_program_marker_outside_optional_needs_is_refused(tmp_path:
     assert not [line for line in repo_refusals(root, 'github', GITHUB) if 'D510' in line]
 
 
-def test_a_retired_placement_is_one_of_the_repo_refusals(tmp_path: Path) -> None:
+def test_a_retired_keys_is_one_of_the_repo_refusals(tmp_path: Path) -> None:
     root = _repo(tmp_path, OWN, GITHUB)
     assert repo_refusals(root, 'github', GITHUB) == []  # PLANTED CONTROL
     planted = OWN.replace('[tool.dev_lab.review]\n', '[tool.dev_lab.review]\nwhere = "judge"\n')
     (root / 'pyproject.toml').write_text(planted, encoding='utf-8')
-    assert [line for line in repo_refusals(root, 'github', GITHUB) if 'review] where is retired' in line]
+    assert [line for line in repo_refusals(root, 'github', GITHUB) if 'review] where` is retired' in line]
 
 
 def test_a_serve_table_on_a_host_that_is_no_hpc_account_is_refused() -> None:
@@ -483,3 +497,30 @@ def test_the_unbound_refusal_names_the_render_door_for_a_rendered_machine(tmp_pa
     """A dev machine whose file predates [roles] heals by re-rendering it, not by hand-declaring [family]."""
     with pytest.raises(Unbound, match=r'devhost render --write'):
         roles_at(tmp_path, layer={}, env={})
+
+
+def test_optional_needs_of_every_commit_come_from_one_batch_read_as_each_read_alone(tmp_path: Path) -> None:
+    """v1 2026-12-08: two git processes per candidate for its pyproject (7 s of a queue read); now one for all.
+
+    PLANTED CONTROLS: a commit with no pyproject, an unknown sha and a malformed declaration each name no need.
+    """
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'config', 'user.email', 't@t')
+    git(tmp_path, 'config', 'user.name', 't')
+    (tmp_path / 'x').write_text('x', encoding='utf-8')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-q', '-m', 'bare')
+    bare = git(tmp_path, 'rev-parse', 'HEAD')
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noptional_needs = ["jmag"]\n', encoding='utf-8')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-q', '-m', 'declared')
+    declared = git(tmp_path, 'rev-parse', 'HEAD')
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noptional_needs = 3\n', encoding='utf-8')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-q', '-m', 'malformed')
+    malformed = git(tmp_path, 'rev-parse', 'HEAD')
+    unknown = 'f' * 40
+    shas = [bare, declared, malformed, unknown]
+    each = optional_needs_each(tmp_path, shas)
+    assert each == {sha: optional_needs_at(tmp_path, sha) for sha in shas}
+    assert each[declared] == frozenset({'jmag'})

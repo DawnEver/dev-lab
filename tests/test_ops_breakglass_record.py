@@ -197,3 +197,18 @@ def test_contains_re_reads_the_remote_branch_against_a_real_bare_repository(tmp_
     assert contains(url, '', 'integrate/main', 'f' * 40) == (tip, False)
     with pytest.raises(OSError, match='fetching nowhere failed'):
         contains(url, '', 'nowhere', first)
+
+
+def test_a_refusal_is_said_once_per_head_and_cause_while_each_attempt_is_logged(host: PlantedHost) -> None:
+    """PLANTED: the wave tick re-tried a conflicting PR every 5 min and posted the SAME NOT MERGED six times."""
+    host.forge.merge_fails = _refused()
+    host.open()
+    for _ in range(3):
+        with pytest.raises(BreakglassRefused, match='conflicts with integrate/main'):
+            host.merge()
+    assert len(_comments(host)) == 1, 'the same head and cause is said once'
+    assert sum('conflicts with integrate/main' in outcome for outcome in _outcomes(host)) == 3
+    host.forge.merge_fails = MergeRefused('another cause', ForgeCallFailed(Report(('POST', '/x'), (), 1)))
+    with pytest.raises(BreakglassRefused, match='another cause'):
+        host.merge()
+    assert len(_comments(host)) == 2, 'a new cause is said'

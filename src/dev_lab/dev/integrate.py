@@ -17,7 +17,10 @@ promotion -- and says ``promotable`` with when the job runs. On Gitea the host's
   stands PASS at scope full -- or at scope incremental on a base that itself stands, each link verified
   (:func:`dev_lab.dev.increment.stands`, user ruling D141) -- under the policy *sha* declares, each naming its env
   -- save a part needing a resource of `[tool.dev_lab.parts] optional_needs` (:mod:`dev_lab.dev.roles`), never a
-  condition (:func:`decide`, the standing push admission reads, over the commit's whole status history).
+  condition (:func:`decide`, the standing push admission reads, over the commit's whole status history) -- and
+  whose frozen changes all hold the user's consent: a forum pass that let one land provisionally on a task's
+  integration branch (user ruling D656, :func:`dev_lab.dev._frozen_forum.unreceipted`) is refused here, each grant
+  named with the one batch door that collects the receipts.
   Never a merge onto the trunk.
 * ``promote --newest <tip>`` -- the same decision on each first parent of *tip* down to the trunk (at most
   :data:`DEPTH`), promoting the NEWEST that passes (W5, dev-lab#644: integration moves faster than a full run, so the
@@ -55,6 +58,7 @@ from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import metrics
 from dev_lab.dev._forgebackends import GITHUB, actions_token, backend_for
+from dev_lab.dev._frozen_forum import BATCH_DOOR, unreceipted
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgebreakglass import promote_trunk
 from dev_lab.dev.forgeclient import client_for
@@ -76,8 +80,9 @@ DEPTH: Final = 64
 
 #: A promotion refused on its parts names the emergency door (every-wall-teaches).
 EMERGENCY: Final = (
-    'emergency: open a break-glass wave (python -m dev_lab.dev.forge breakglass open --code <code> --hours H '
-    '--max-merges N), then python -m dev_lab.dev.integrate promote <sha> --breakglass --reason "<why>"'
+    'emergency: open a break-glass wave (python -m dev_lab.dev.forge breakglass open --hours H '
+    '--max-merges N; it says READY: only then ask for the code), then python -m dev_lab.dev.integrate '
+    'promote <sha> --breakglass --reason "<why>"'
 )
 
 #: The refusal's id in the metrics log (:mod:`dev_lab.dev.metrics`).
@@ -155,6 +160,9 @@ def decide(root: Path, client: Client, policy: Policy, sha: str) -> Promotion:
     if trunk is not None and not contains(root, found, trunk):
         why = f'{policy.trunk} ({trunk[:12]}) is not an ancestor of {found[:12]}: it cannot fast-forward'
         return Promotion('refused', found, (why,))
+    if grants := unreceipted(root, trunk, found):  # D656: a forum pass grants provisionally, never past the trunk
+        why = f'{found[:12]} carries frozen changes the user has not yet consented to'
+        return Promotion('refused', found, (why, *grants, f'Door: {BATCH_DOOR}'))
     verdict = stands(root, client, found)  # full, or incremental on a base that itself stands (D141)
     if verdict.result is not Conclusion.PASS:
         why = f'the parts of {found[:12]} stand {verdict.result.name}'

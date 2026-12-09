@@ -11,9 +11,10 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Any, Final, Protocol, cast
 
 import lab_commons.launch as _door
 from lab_commons.temp import TEMP_PREFIX
@@ -25,13 +26,13 @@ from dev_lab.dev.forgeapp import installation
 from dev_lab.dev.forgecred import authorization
 from dev_lab.dev.forgemergecall import merge
 from dev_lab.dev.forgepause import Pause, paused
-from dev_lab.dev.forgepulls import pr_list
+from dev_lab.dev.forgepulls import comment_list, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import Policy
-from dev_lab.dev.reviewgate import manifest_at
+from dev_lab.dev.reviewgate import file_at, manifest_at
 from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
 from dev_lab.ops.wavesweep import Pull
@@ -223,6 +224,10 @@ class Forge(Protocol):
         """Comment on PR *number*."""
         ...
 
+    def comments(self, number: int) -> Sequence[str]:
+        """The body of every comment on PR *number*, oldest first."""
+        ...
+
     def merge(self, number: int, *, head: str, message: str) -> str:
         """Merge PR *number* at *head* with a merge commit saying *message*; the head-delete line, else ``''``."""
         ...
@@ -237,6 +242,18 @@ class Forge(Protocol):
 
     def paused(self) -> Pause | None:
         """The repository's standing landing pause (:func:`dev_lab.dev.forgepause.paused`), else ``None``."""
+        ...
+
+    def file_at(self, path: str, ref: str) -> str:
+        """The text of *path* at *ref*; raises ``ValueError`` when it cannot be read."""
+        ...
+
+    def workflow_runs(self, workflow: str) -> Sequence[float]:
+        """When each listed run of *workflow* was created (epoch seconds), newest first."""
+        ...
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        """Start *workflow* on *ref* (``workflow_dispatch``)."""
         ...
 
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
@@ -286,6 +303,10 @@ class ClientForge:
         """Comment on PR *number*."""
         self._client.issue_comment(number, body)
 
+    def comments(self, number: int) -> Sequence[str]:
+        """The body of every comment on PR *number* (:func:`dev_lab.dev.forgepulls.comment_list`)."""
+        return [one.body for one in comment_list(self._client, number)]
+
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha* as the break-glass identity (:func:`fast_forward`); returns the trunk before."""
         return fast_forward(self._url, self._header, trunk, integration, sha)
@@ -293,6 +314,21 @@ class ClientForge:
     def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
         """A merge of *sha* pushed as the break-glass identity (:func:`merge_at`); the PR stays open."""
         return merge_at(self._url, self._header, number, sha=sha, integration=integration, message=message)
+
+    def file_at(self, path: str, ref: str) -> str:
+        """The text of *path* at *ref*, as the forge holds it (:func:`dev_lab.dev.reviewgate.file_at`)."""
+        return file_at(self._client, path, ref)
+
+    def workflow_runs(self, workflow: str) -> Sequence[float]:
+        """When the newest runs of *workflow* were created (epoch seconds), newest first (GitHub Actions)."""
+        answer: Any = self._client.call('GET', f'{self._client.repo}/actions/workflows/{workflow}/runs?per_page=5')
+        body = cast('dict[str, Any]', answer) if isinstance(answer, dict) else {}
+        runs: list[dict[str, Any]] = body.get('workflow_runs', [])
+        return [datetime.fromisoformat(one['created_at']).timestamp() for one in runs if one.get('created_at')]
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        """Start *workflow* on *ref* by ``workflow_dispatch`` (the App needs ``actions: write``)."""
+        self._client.call('POST', f'{self._client.repo}/actions/workflows/{workflow}/dispatches', {'ref': ref})
 
     @property
     def _header(self) -> str:

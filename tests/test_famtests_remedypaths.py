@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from lab_commons.census import Process
 
-from dev_lab.dev import agenthooks, forgecred, forgeoutbox, liverun
+from dev_lab.dev import agenthooks, forgecred, forgeoutbox, liverun, scratchrecords, writeroots
 from dev_lab.dev._deny_interpreter_row import INTERPRETER_REMEDY
 from dev_lab.dev.famtests.remedypaths import (
     assert_a_planted_relative_remedy_is_convicted,
@@ -112,6 +112,8 @@ def test_every_remedy_this_kit_prints_names_an_absolute_interpreter(tmp_path: Pa
         'forge credential gone': forgecred.AUTH_GONE,
         'forge credential kept': forgecred.AUTH_KEPT,
         'forge outbox': forgeoutbox._REMEDY,
+        'write-root live door': writeroots._door('x.txt', root),
+        'scratch record live refusal': scratchrecords._refusal(root / 'scratch' / 'x.log', root, 'a log'),
     }
     assert_remedies_name_absolute_interpreters(texts, floor=len(DENY_RULES))
 

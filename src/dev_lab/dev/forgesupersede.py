@@ -32,7 +32,7 @@ from dev_lab.dev.forgecarry import contained, data_only, equivalent
 from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgecoalesce import DRAINING, PUBLISHING, earlier_tips
 from dev_lab.dev.forgerunstate import Cluster, Draining, Run, drop
-from dev_lab.dev.forgeschedule import coalesced
+from dev_lab.dev.forgeschedule import coalesced, landing, load_schedule
 from dev_lab.dev.forgestatus import status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
@@ -40,6 +40,7 @@ from dev_lab.dev.producer import Owner, owned
 from dev_lab.supervise.notice import Context
 
 __all__ = [
+    'NOT_LANDING',
     'REF_GONE',
     'SUPERSEDED_BY',
     'drain_settled',
@@ -52,6 +53,8 @@ __all__ = [
 
 #: :func:`superseding_tip` for a run whose ref is gone (merged or closed) and no live head carries it.
 REF_GONE: Final = '(ref gone)'
+#: :func:`superseding_tip` for a run whose ref is no landing candidate (:func:`dev_lab.dev.forgeschedule.landing`).
+NOT_LANDING: Final = '(not landing)'
 #: The description prefix of a part settled for a newer head: ``superseded by <sha> -- <why>``; DONE, never OPEN.
 SUPERSEDED_BY: Final = 'superseded by'
 #: The status contexts a part's claim lives in (:func:`dev_lab.dev.platformparts.part_context`).
@@ -72,7 +75,9 @@ def superseding_tip(root: Path, run: Run) -> str:
     on this run and then carries every outcome its diff cannot reach (:func:`dev_lab.dev.forgecarry.docs_only`).
     A run of any ref but the integration branch whose sha the integration tip already CONTAINS is superseded by
     that tip (:func:`_landed`, user ruling 2026-11-07). :data:`REF_GONE` when the ref itself is gone and no live
-    head carries the run (:func:`_ref_gone`).
+    head carries the run (:func:`_ref_gone`). :data:`NOT_LANDING` when its ref is no landing candidate under
+    D558 (a per-feature ref, :func:`~dev_lab.dev.forgeschedule.landing`): every job is cancelled, the claim released
+    (the user, 2026-12-07: useless HPC work is cleaned up by the mechanism, never by a hand cancel).
     A STARTED run of the INTEGRATION branch (a job submitted) is never superseded (D111): it is the only verdict
     ``integrate promote`` can read, and the branch moves faster than one run finishes.
     """
@@ -83,6 +88,8 @@ def superseding_tip(root: Path, run: Run) -> str:
         return landed
     if _ref_gone(root, run):
         return REF_GONE
+    if not landing(root, run.ref, load_schedule(root), load_policy(root)):
+        return NOT_LANDING
     if run.job_ids and run.ref == integration:
         return ''
     tip = tip_of(root, run.ref)
@@ -120,11 +127,17 @@ def _ref_gone(root: Path, run: Run) -> bool:
 
 
 def _cancel_orphan(
-    client: Client, run: Run, *, cluster: Cluster, say: Callable[[str], None], alarm: Callable[[Alarm], None], tag: str
+    client: Client,
+    run: Run,
+    *,
+    cluster: Cluster,
+    say: Callable[[str], None],
+    alarm: Callable[[Alarm], None],
+    tag: str,
+    reason: str,
 ) -> None:
-    """Cancel every job of *run* -- started ones too -- release it superseded and drop it: one alarm."""
+    """Cancel every job of *run* -- started ones too -- release it with *reason* and drop it: one alarm."""
     ids = cluster.cancel(run)
-    reason = superseded_reason(REF_GONE, f'{run.ref} is gone and no live head carries its result')
     why = f'jobs {" ".join(ids) or "none"} cancelled'
     alarm(
         Alarm(RUN, run.repo_url, f'the cluster run of {run.sha[:12]} was orphaned', why, context=Context(sha=run.sha))
@@ -154,7 +167,12 @@ def supersede(
     ``superseded by <tip>`` and dropped: one alarm.
     """
     if tip == REF_GONE:  # no tip to drain for: every job goes, started ones too
-        _cancel_orphan(client, run, cluster=cluster, say=say, alarm=alarm, tag=tag)
+        reason = superseded_reason(REF_GONE, f'{run.ref} is gone and no live head carries its result')
+        _cancel_orphan(client, run, cluster=cluster, say=say, alarm=alarm, tag=tag, reason=reason)
+        return None
+    if tip == NOT_LANDING:  # nothing it verifies can land: every job goes, started ones too
+        reason = owned(Owner.SCHEDULING, f'released: {run.ref} is not a landing candidate (D558)')
+        _cancel_orphan(client, run, cluster=cluster, say=say, alarm=alarm, tag=tag, reason=reason)
         return None
     started, cut = cluster.withdraw(run), []
     if started:

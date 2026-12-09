@@ -7,9 +7,10 @@ Two calls, one plan (user ruling 2026-11-20, "you must be able to do it yourself
    ONE consent plan whose grants are one ``ops.forge.token`` mint per login -- the token named after this machine --
    and its steps file (:mod:`dev_lab.dev.planrun`), and prints the digest to ask the user's code for. Nothing missing:
    nothing is written and it says so.
-2. ``devhost enroll --forge-config F --plan <plan> --code <the user's code>`` opens the plan with that code
-   (``sshhold open --plan``), runs its steps (``planrun run``), places each minted token through
-   :func:`dev_lab.dev.devcredential.place` (verified by the forge answering as the login), DELETES the minted file
+2. ``devhost enroll --forge-config F --plan <plan>`` opens the plan (``sshhold open --plan``: it says READY, and only
+   then is the user asked for the code, written to its code file -- ``--code`` was removed 2026-12-08), runs its
+   steps (``planrun run``), places each minted token through :func:`dev_lab.dev.devcredential.place` (verified by
+   the forge answering as the login), DELETES the minted file
    once it is placed, and re-reads the drift. A refused placement KEEPS it (owner-only, in the private consent
    state) and names the door that places it: the mint spent the user's code, and deleting it threw that code away
    (2026-11-23).
@@ -45,6 +46,7 @@ from dev_lab.dev import devcredential, forgecredential
 from dev_lab.dev.credstore import CredentialRefused, DeclaredForge, read_forge
 from dev_lab.dev.planrunsteps import stdout_path
 from dev_lab.dev.venvpath import running_interpreter
+from dev_lab.ops.consent.client import code_file
 from dev_lab.ops.consent.plan import digest
 from dev_lab.ops.forgerequests import TokenRequest
 
@@ -234,7 +236,6 @@ type Runner = Callable[[Sequence[str]], int]
 def complete(
     enrollment: Enrollment,
     *,
-    code: str,
     dev: Mapping[str, Any],
     forge: DeclaredForge,
     python: str,
@@ -243,10 +244,10 @@ def complete(
     home: Path | None = None,
     place: Callable[..., int] = devcredential.place,
 ) -> int:
-    """Open the plan with *code*, mint, place each token, delete each placed one; 0 only when all were placed."""
+    """Open the plan (sshhold says READY, then waits for the code), mint, place, delete each token; 0 if all placed."""
     plan, steps, shown = str(enrollment.plan), str(enrollment.steps), enrollment.digest
     hold = [python, '-m', 'dev_lab.dev.sshhold', 'open', '--hours', '1', '--plan', plan, '--digest', shown]
-    if run([*hold, '--code', code]):
+    if run(hold):
         say('enroll: refused -- the plan did not open with that code (sshhold open); no token was minted')
         return 2
     status = run([python, '-m', 'dev_lab.dev.planrun', 'run', '--plan', plan, '--digest', shown, '--steps', steps])
@@ -291,7 +292,6 @@ def add_enroll(verbs: argparse._SubParsersAction[argparse.ArgumentParser]) -> No
     )  # fmt: skip
     enrolling.add_argument('--dest', default='', help='the forge host address (default: the [consent] endpoint host)')
     enrolling.add_argument('--plan', type=Path, default=None, help='the plan the first call wrote, to redeem')
-    enrolling.add_argument('--code', default='', help='the one code the user gave for --plan')
 
 
 def _forge_file(source: Path, given: Path | None, dev: Mapping[str, Any]) -> Path:
@@ -325,11 +325,9 @@ def _enroll_run(args: argparse.Namespace, own: Mapping[str, Any], dev: Mapping[s
     forge_file = _forge_file(source, args.forge_config, dev)
     forge = read_forge(forge_file)
     if args.plan is not None:
-        if not args.code:
-            _refuse('--plan needs --code: the one code the user gave for that plan')
         steps = args.plan.with_name(args.plan.name.replace('.plan.json', '.steps.json'))
         status = complete(
-            load_enrollment(args.plan, steps), code=args.code, dev=dev, forge=forge,
+            load_enrollment(args.plan, steps), dev=dev, forge=forge,
             python=running_interpreter(), run=lambda argv: _door.run(list(argv), check=False).returncode, say=emit,
         )  # fmt: skip
         for line in forgecredential.drift(dev):
@@ -349,8 +347,9 @@ def _enroll_run(args: argparse.Namespace, own: Mapping[str, Any], dev: Mapping[s
     if enrollment is not None:
         python = running_interpreter()
         emit(f'enroll: plan {enrollment.plan} (digest {enrollment.digest}) mints {[m[0] for m in enrollment.mints]}; '
-             f'show it with {python} -m dev_lab.ops.consent plan {enrollment.plan}, ask the user for the one code, '
-             f'then: {python} -m dev_lab.dev.devhost enroll --plan {enrollment.plan} --code <the code>')  # fmt: skip
+             f'show it with {python} -m dev_lab.ops.consent plan {enrollment.plan}, then run '
+             f'{python} -m dev_lab.dev.devhost enroll --plan {enrollment.plan} and ask the user for the one code only '
+             f'once it says READY, writing it to {code_file("sshhold")}')  # fmt: skip
     return 0
 
 
