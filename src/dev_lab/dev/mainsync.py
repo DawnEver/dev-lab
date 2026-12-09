@@ -1,5 +1,8 @@
 """A MAIN CHECKOUT FOLLOWS ITS BRANCH: ``python -m dev_lab.dev.mainsync --root <checkout> [--branch B] [--dry-run]``.
 
+The branch is the repo's REGISTERED integration branch (``[tool.dev_lab.integrator] integration``, user ruling
+D82: integrate/main is the primary maintained branch; tracking ``main`` is a breach); ``--branch`` overrides it.
+
 INCIDENT 2026-11-14: a main checkout sat on a detached HEAD 174 commits behind, and an untracked file
 byte-identical to the one its branch tracks blocked ``git switch``; the only way past was a forced checkout,
 which a guard rightly refuses because it cannot tell a lossless overwrite from a lost edit. This door can:
@@ -29,6 +32,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.hostrefresh import network, read, sync_venv
 from dev_lab.dev.hpcaccount.steps import Step, Tools
+from dev_lab.dev.lanepolicy import load_policy
 
 __all__ = ['main', 'sync']
 
@@ -82,12 +86,20 @@ def _check(step: Step, here: Sequence[str], name: str, branch: str) -> _Plan:
 
 
 def sync(
-    root: Path, *, branch: str = 'main', bootstrap: Sequence[str] = BOOTSTRAP, git: Sequence[str] = ('git',),
+    root: Path, *, branch: str | None = None, bootstrap: Sequence[str] = BOOTSTRAP, git: Sequence[str] = ('git',),
     dry: bool = False,
 ) -> str:  # fmt: skip
-    """Bring the main checkout *root* to ``origin/<branch>`` and its venv in step; ``''``, else why it cannot be."""
+    """Bring the main checkout *root* to ``origin/<branch>`` and its venv in step; ``''``, else why it cannot be.
+
+    *branch* ``None`` is *root*'s registered integration branch (:func:`registered`).
+    """
     if not (root / '.git').exists():
         return f'{root} is not a checkout'
+    if branch is None:
+        try:
+            branch = registered(root)
+        except (OSError, ValueError) as refused:
+            return f'{root.name} {refused}; or name the branch it follows with --branch'
     here, target = [*git, '-C', str(root)], f'origin/{branch}'
     step = Step(Tools(git=tuple(git)), dry=dry)
     if (plan := _check(step, here, root.name, branch)).why:
@@ -108,17 +120,24 @@ def sync(
     return ''
 
 
+def registered(root: Path) -> str:
+    """*root*'s registered integration branch (:func:`dev_lab.dev.lanepolicy.load_policy`); refused when undeclared."""
+    return load_policy(root).integration
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """``mainsync --root <checkout> [--branch B] [--dry-run]``: 0, else 2 with the reason."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.mainsync', description=__doc__.splitlines()[0])
     parser.add_argument('--root', type=Path, required=True, help='the main checkout')
-    parser.add_argument('--branch', default='main', help='the branch it follows (default: main)')
+    parser.add_argument('--branch', help="the branch it follows (default: the repo's registered integration branch)")
     parser.add_argument('--dry-run', action='store_true', help='print each change; make none')
     args = parser.parse_args(argv)
-    if why := sync(args.root.resolve(), branch=args.branch, dry=args.dry_run):
+    root = args.root.resolve()
+    if why := sync(root, branch=args.branch, dry=args.dry_run):
         emit(f'[mainsync] refused: {why}')
         return 2
-    emit(f'[mainsync] {args.root.name}: on {args.branch}, current with origin/{args.branch}')
+    branch = args.branch or registered(root)
+    emit(f'[mainsync] {root.name}: on {branch}, current with origin/{branch}')
     return 0
 
 
