@@ -58,6 +58,7 @@ from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.prcontinue import serve_continue_landed
 from dev_lab.dev.prcurrent import ready_refusals
 from dev_lab.dev.producer import ProducerExit
+from dev_lab.dev.relocktrigger import step as relock_step
 from dev_lab.dev.roles import HPC, MERGE, PRUNE, REVIEW, roles_at
 from dev_lab.dev.trunkbehind import step as trunk_step
 
@@ -311,7 +312,8 @@ def repo_wide(
     reply (:func:`malformed_requests`), the request carry (:func:`dev_lab.dev.forgerequestreap.serve_step`), starve,
     prompt, the trunk-behind alarm (:mod:`dev_lab.dev.trunkbehind`), the drift census (:mod:`dev_lab.dev.drift`),
     and every declared server's supervisor card (:func:`dev_lab.dev.forgefleet.watch_servers`: a dead supervisor
-    cannot alarm about itself). No tick relocks: the bound relock executor does (:mod:`dev_lab.dev.relock`). The
+    cannot alarm about itself), and the relock trigger (:mod:`dev_lab.dev.relocktrigger`, D79): a lock past
+    ``lock/lag`` starts the bound relock executor (:mod:`dev_lab.dev.relock`); no tick relocks itself. The
     family watch is per machine, not here (:func:`family`). The prune duty is the ``prune`` role's, run here only
     where the family binds it to ``hpc`` (:mod:`dev_lab.dev.roles`, D70).
     """
@@ -328,6 +330,7 @@ def repo_wide(
     starved(root, repo, client(root), cards, say=say, alarm=alarm)
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
     trunk_step(root, repo, client(root), say=say, alarm=alarm, now=clock())  # the trunk behind integration
+    relock_step(root, client(root), say=say, now=clock())  # a lock past lock/lag triggers its relock
     data_runs(root, say=say, alarm=alarm)  # a data PR this checkout consumes runs its tests here
     try:
         drift_step(root, repo, say=say, alarm=alarm, now=clock())

@@ -22,6 +22,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'pythontoolchain',
     'lockcheck',
     'relock',
+    # ORIGINAL: a stale lock waited for a hand-made relock PR; the lag now triggers the relock (D79, 2026-12-09).
+    'relocktrigger',
     'syncpins',
     # ORIGINAL: how far a floated sibling's pin lags its line was never read; split from relock (2026-11-07).
     'locklag',
