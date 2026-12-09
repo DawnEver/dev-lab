@@ -11,8 +11,10 @@ An editable kit (dev-lab's own checkout) has no git commit (PEP 610 ``dir_info``
 lock pinning no dev-lab is skipped quietly. Cost: three git reads.
 
 Only a PUSH is refused (:data:`JUDGED`): the doors are commits -- the lane's work in progress, then the merge of
-integration -- so refusing ``pre-commit``/``commit-msg`` refused the doors themselves while a stash is denied (v1
-c164662). A dirty lane is told to commit the named paths first (door 0), so the merge never meets a dirty tree.
+integration, or the commit of integration's ``uv.lock`` taken into the lane (door 2, which a dirty tree can take
+without a merge; bootstrapping the lane's OWN old lock never cleared the wall) -- so refusing ``pre-commit``/
+``commit-msg`` refused the doors themselves while a stash is denied (v1 c164662).
+A dirty lane is told to commit the named paths first (door 0), so the merge never meets a dirty tree.
 """
 
 from __future__ import annotations
@@ -22,7 +24,6 @@ from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import lockpins
 from dev_lab.dev.githooks._gitread import git
-from dev_lab.dev.lanepolicy import load_policy
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -74,11 +75,12 @@ def kit_behind_integration(
     kit = next((one.commit for one in present if one.name == KIT), None)
     if stage not in JUDGED or kit is None:
         return None
+    from dev_lab.dev.mainsync import registered, tracking  # noqa: PLC0415 -- mainsync's graph imports the hook runner
+
     try:
-        name = load_policy(root).integration
+        name, ref = registered(root), tracking(root)
     except OSError, ValueError, RuntimeError:
         return None
-    ref = f'refs/remotes/origin/{name}'
     upstream = _pin(root, ref)
     if upstream is None or upstream == kit:
         return None
@@ -92,5 +94,7 @@ def kit_behind_integration(
         f'[githooks] {stage}: KIT-BEHIND-INTEGRATION -- this hook runs dev-lab {kit[:12]}, but origin/{name} pins '
         f'{upstream[:12]}: the lane was cut before integration moved its kit, so its walls are stale. Doors, in order: '
         f'{_commit_door(root)}(1) merge origin/{name} into the lane (DOWNSTREAM-SYNCS-INTEGRATION); '
-        f'(2) python -m dev_lab.dev.dep --bootstrap {root.as_posix()}; (3) retry.'
+        f'(2) else take its lock into the lane: git -C {root.as_posix()} checkout origin/{name} -- uv.lock, then '
+        f'python -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv to that lock), then commit uv.lock; '
+        f'(3) retry.'
     )
