@@ -143,17 +143,10 @@ DRAFT_NAME: Final = 'frozen-draft.json'
 #: What one request approves, by its subject digest, until ``receipt`` places it: ``frozen-approves-<digest>.json``.
 _APPROVES: Final = 'frozen-approves-{digest}.json'
 REMEDY: Final = (
-    'Only the USER approves, and the agent never writes the file by hand: '
-    '`{python} -m dev_lab.dev.frozen draft <file> --from <path with the proposed bytes>` (per file), then '
-    '`{python} -m dev_lab.dev.frozen request`, run its grant '
+    'Only the USER approves: `frozen draft <file> --from <path>`, `frozen request`, '
     '`{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code), '
-    '`{python} -m dev_lab.dev.frozen receipt <credential.json>`, then `{python} -m dev_lab.dev.frozen apply` '
-    f'writes the drafted files and {FREEZE_FILE}; commit them with {RECEIPT_FILE}. '
-    'File the question so it reaches the user: `{python} -m dev_lab.dev.task ask "<question>" --option "<a>" '
-    '--recommend a --frozen <path> --blocks <pr>`. '
-    'Or PROVISIONALLY, without waiting (user ruling D656), on pr/<task>/integration only: '
-    + _frozen_forum.DOOR.replace('`python', '`{python}')
-    + '; `{python} -m dev_lab.dev.frozen apply --forum-pass <task>/D<n>` writes the draft.'
+    '`frozen receipt <credential.json>`, `frozen apply`; or a forum pass on '
+    'pr/<task>/integration (D656).'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the

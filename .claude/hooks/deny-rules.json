@@ -10,7 +10,7 @@
     "name": "BACKGROUND-SHELL-IS-BOUNDED",
     "pattern": "^(?![ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*timeout[ \\t]+(?:-\\S+[ \\t]+)*\\d)",
     "matches": "line",
-    "reason": "BACKGROUND-SHELL-IS-BOUNDED: a background shell outlives its purpose and its session; the reaper stops one at 50m unless the user granted more.\nStart the line with timeout 50m <command> (compound: timeout 50m bash -c '<line>'; forking with &: via lab_commons.launch, see refusals.md). Longer: ask the user to approve it; after the approval, given its code, run {python} -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#background-shell-is-bounded (dev-lab)",
+    "reason": "BACKGROUND-SHELL-IS-BOUNDED: a background shell outlives its purpose and its session; the reaper stops one at 50m unless the user granted more.\nStart the line with timeout 50m <command> (compound: timeout 50m bash -c '<line>'; a & fork: lab_commons.launch). Longer: on the user's approval, run {python} -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#background-shell-is-bounded (dev-lab)",
     "when": "background"
   },
   {
@@ -73,7 +73,7 @@
     "name": "USER-FROZEN-FILES",
     "pattern": "(?:\\d?>(?!&)|\\b(?:tee|sed\\s+[^\\n;&|]*-[a-zA-Z]*i|cp|mv|rm|touch|truncate)\\b|Set-Content|Out-File|Add-Content|Clear-Content|New-Item|Copy-Item|Move-Item|Remove-Item|(?:^|[\\s/\\\\;&|(])(?:python[\\d.]*|py)(?:\\.exe)?(?=\\s)[\\s\\S]*?(?:open\\([^)]*,\\s*(?:mode\\s*=\\s*)?['\\\"](?:[wax]|r\\+)|\\.write_(?:text|bytes)\\(|\\.(?:unlink|rename|replace|touch|rmdir)\\(|\\bos\\.(?:remove|unlink|rename|replace)\\(|\\bshutil\\.))",
     "matches": "line",
-    "reason": "USER-FROZEN-FILES: a file or directory the user finalized is frozen: its content changes only with their consent.\nOnly the USER approves, and the agent never writes the file by hand: `{python} -m dev_lab.dev.frozen draft <file> --from <path with the proposed bytes>` (per file), then `{python} -m dev_lab.dev.frozen request`, run its grant `{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code), `{python} -m dev_lab.dev.frozen receipt <credential.json>`, then `{python} -m dev_lab.dev.frozen apply` writes the drafted files and freeze.toml; commit them with freeze.receipt.json. File the question so it reaches the user: `{python} -m dev_lab.dev.task ask \"<question>\" --option \"<a>\" --recommend a --frozen <path> --blocks <pr>`. Or PROVISIONALLY, without waiting (user ruling D656), on pr/<task>/integration only: forum reviews the change and journals its pass in the task's ledger, `{python} -m dev_lab.dev.task --task <task> decide \"(forum) pass: <what changed and why it is sound>\"`, then the change commits on pr/<task>/integration with the trailer `Forum-Pass: <task>/D<n>` (user ruling D656: the user's receipt is collected afterwards in one batch and gates only the move to main); `{python} -m dev_lab.dev.frozen apply --forum-pass <task>/D<n>` writes the draft.\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)",
+    "reason": "USER-FROZEN-FILES: a file or directory the user finalized is frozen: its content changes only with their consent.\nOnly the USER approves: `frozen draft <file> --from <path>`, `frozen request`, `{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code), `frozen receipt <credential.json>`, `frozen apply`; or a forum pass on pr/<task>/integration (D656).\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)",
     "asks": "dev_lab.dev.frozen"
   },
   {
@@ -263,7 +263,7 @@
     "name": "REPORTS-LIVE-IN-MEMORY",
     "pattern": "(?:>>?|\\btee\\b(?:\\s+-a)?|\\bOut-File\\b(?:\\s+-FilePath)?|\\b(?:Set|Add)-Content\\b(?:\\s+-Path)?)\\s*[\"\\']?(?:[^\\s\"\\'<>|;&]*[/\\\\])?output[/\\\\][^\\s\"\\'<>|;&]*\\.md(?=[\"\\'\\s;&|)]|$)",
     "matches": "argument",
-    "reason": "REPORTS-LIVE-IN-MEMORY: a written report (audit, analysis, design, plan, findings) is not regenerable, and output/ holds only what a program can regenerate.\nNo door: write it with your Write tool as a dated memory entry: .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md with the MEMORY-SHAPE frontmatter (name, description, created; never accessed). An issue, comment or PR body needs no file: pipe it, `... | {door} -m dev_lab.dev.forge issue create --title <title> --body-file -` (or `issue comment <N> --body-file -`).\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight REPORTS-LIVE-IN-MEMORY:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#reports-live-in-memory (dev-lab)",
+    "reason": "REPORTS-LIVE-IN-MEMORY: a written report (audit, analysis, design, plan, findings) is not regenerable, and output/ holds only what a program can regenerate.\nNo door: write it with your Write tool as a dated memory entry: .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md with the MEMORY-SHAPE frontmatter (name, description, created). Pipe a forge body, never a file: `... | {door} -m dev_lab.dev.forge issue create|comment ... --body-file -`.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight REPORTS-LIVE-IN-MEMORY:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#reports-live-in-memory (dev-lab)",
     "bypass": "true"
   },
   {
@@ -284,14 +284,14 @@
     "name": "WRITES-STAY-IN-THE-TREE",
     "pattern": "^(?=[\\s\\S]*(?:>(?!&)|\\b(?:tee|mkdir|touch|cp|mv|copy|move|rsync|install|dd|[nN][eE][wW]-[iI][tT][eE][mM]|[nN][iI]|[oO][uU][tT]-[fF][iI][lL][eE]|[sS][eE][tT]-[cC][oO][nN][tT][eE][nN][tT]|[aA][dD][dD]-[cC][oO][nN][tT][eE][nN][tT]|[cC][oO][pP][yY]-[iI][tT][eE][mM]|[mM][oO][vV][eE]-[iI][tT][eE][mM])\\b))(?=[\\s\\S]*(?:^|[\\s\"'=>])(?:/(?!dev/(?:null|stdout|stderr|tty)(?![\\w/]))|[A-Za-z]:[\\\\/]|~|\\$|%\\w+%|\\.\\.(?:[\\\\/]|$|[\\s\"'])))",
     "matches": "line",
-    "reason": "WRITES-STAY-IN-THE-TREE: outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.\nNo door: write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an experiment to scratch/ of the checkout you work in (user ruling 2026-11-23: no job temp dir either). An issue, comment or PR body needs no file: pipe it, `... | {door} -m dev_lab.dev.forge issue create --title <title> --body-file -` (or `issue comment <N> --body-file -`).\ndetails: docs-src/dev/refusals.md#writes-stay-in-the-tree (dev-lab)",
+    "reason": "WRITES-STAY-IN-THE-TREE: outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.\nNo door: write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an experiment to scratch/ of this checkout (no job temp dir). Pipe a forge body, never a file: `... | {door} -m dev_lab.dev.forge issue create|comment ... --body-file -`.\ndetails: docs-src/dev/refusals.md#writes-stay-in-the-tree (dev-lab)",
     "asks": "dev_lab.dev.writeroots"
   },
   {
     "name": "RECORDS-NEVER-LAND-IN-SCRATCH",
     "pattern": "^(?=[\\s\\S]*(?:>(?!&)|\\btee\\b|\\b(?:Out-File|Set-Content|Add-Content|out-file|set-content|add-content)\\b))(?=[\\s\\S]*(?:^|[\\s\"'=/\\\\])scratch(?:[/\\\\\\s\"';&|)]|$))",
     "matches": "line",
-    "reason": "RECORDS-NEVER-LAND-IN-SCRATCH: scratch/ admits only a one-off experiment and is cleared, so a record there (a handoff, note, ruling draft, log, queue or poll state) is lost with it.\nNo door: a log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/ (the dated log tree); knowledge -- a handoff, a note, a ruling draft -- to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md; scratch/ admits only a one-off experiment. An issue, comment or PR body needs no file: pipe it, `... | {door} -m dev_lab.dev.forge issue create --title <title> --body-file -` (or `issue comment <N> --body-file -`).\ndetails: docs-src/dev/refusals.md#records-never-land-in-scratch (dev-lab)",
+    "reason": "RECORDS-NEVER-LAND-IN-SCRATCH: scratch/ is cleared, so a record there (a handoff, note, ruling draft, log, queue or poll state) is lost with it.\nNo door: a log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/; knowledge (a handoff, note, ruling draft) to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md. Pipe a forge body, never a file: `... | {door} -m dev_lab.dev.forge issue create|comment ... --body-file -`.\ndetails: docs-src/dev/refusals.md#records-never-land-in-scratch (dev-lab)",
     "asks": "dev_lab.dev.scratchrecords"
   },
   {
@@ -305,13 +305,13 @@
     "name": "CI-CRON-NEEDS-CONSENT",
     "pattern": "\\S*python[\\w.]*(?:\\.exe)?\\s+-m\\s+dev_lab\\.dev\\.hpcaccount\\s+(?:ci\\-resume\\-fleet|ci\\-pause\\-fleet|ci\\-resume|ci\\-pause)(?![\\w-])(?![^;&|\\n]*\\s--credential(?:[\\s=]|$))",
     "matches": "command",
-    "reason": "CI-CRON-NEEDS-CONSENT: pausing or resuming CI rewrites a cluster account's crontab; an agent never does it on its own (user ruling 2026-11-16).\nRead first: {python} -m dev_lab.dev.hpcaccount drift-fleet. Then the user runs it, or approves a consent plan on the cluster plus its account list (request: {python} -m dev_lab.ops.consent preflight <request.json>; then {python} -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code)), then runs it with --credential <id>.\ndetails: docs-src/dev/refusals.md#ci-cron-needs-consent (dev-lab)"
+    "reason": "CI-CRON-NEEDS-CONSENT: pausing or resuming CI rewrites a cluster account's crontab; an agent never does it on its own (user ruling 2026-11-16).\nFirst: {python} -m dev_lab.dev.hpcaccount drift-fleet. Then the user runs it or approves a plan: {python} -m dev_lab.ops.consent preflight <request.json>, then {python} -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code); then --credential <id>.\ndetails: docs-src/dev/refusals.md#ci-cron-needs-consent (dev-lab)"
   },
   {
     "name": "HPC-THROUGH-THE-DOOR",
     "pattern": "(?:(?:ssh|scp|sftp|rsync)\\b[^\\n;&|]*?[\\s@][\\w-]*[Ll][Oo][Gg][Ii][Nn][\\w-]*(?:\\.[\\w.-]+)?(?=[\\s:/\"\\x27]|$)|ssh\\b[^\\n]*?\\b(?:sbatch|srun|salloc|scancel)\\b|(?:sbatch|srun|salloc|scancel)\\b)",
     "matches": "command",
-    "reason": "HPC-THROUGH-THE-DOOR: an agent on an HPC login host or Slurm opens connections nobody budgets; a poll loop took the cluster's ssh down (2026-11-06).\nDoors ({python} -m dev_lab.dev.<door>): TOTP host `sshhold open|run` (it says READY: only then ask for the code) (key-only: no code); deploy `hpcaccount <verb>`; verify: push, `forge queue|run show <sha>`; batch `lab_commons.hpc plan|submit|status|gather|retry|run`; clean `lab_commons.hpc clean`.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight HPC-THROUGH-THE-DOOR:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#hpc-through-the-door (dev-lab)",
+    "reason": "HPC-THROUGH-THE-DOOR: an agent on an HPC login host or Slurm opens connections nobody budgets; a poll loop took the cluster's ssh down (2026-11-06).\nDoors ({python} -m dev_lab.dev.<door>): TOTP host `sshhold open|run` (READY: only then ask for the code; key-only: none); deploy `hpcaccount <verb>`; verify: push, `forge queue|run show <sha>`; batch `lab_commons.hpc plan|submit|status|gather|retry|run`; clean `lab_commons.hpc clean`.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight HPC-THROUGH-THE-DOOR:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#hpc-through-the-door (dev-lab)",
     "bypass": "true"
   },
   {
