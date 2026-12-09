@@ -78,6 +78,10 @@ def issuer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(frozen, 'issuer_key', _ISSUER.public_key)
 
 
+#: The real D82 deferral, before the autouse fixture below replaces it.
+_DEFERRED_TO = frozen._deferred_to
+
+
 @pytest.fixture(autouse=True)
 def judged_as_on_the_trunk(monkeypatch: pytest.MonkeyPatch) -> None:
     """The hooks' judgment itself, as the trunk meets it; off it they only warn (D82, test_dev_frozen_promotion)."""
@@ -192,6 +196,30 @@ def test_apply_writes_a_draft_without_a_receipt_under_a_forum_pass(repo: Path) -
     assert 'not a forum pass' in said
     assert _said(['apply', '--forum-pass', f'{_TASK}/D700']) == ''
     assert (repo / _SETTINGS).read_bytes() == b'{"a": 9}\n'
+
+
+def test_a_forum_pass_commit_off_the_trunk_over_an_old_shape_receipt_only_warns(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 D82 follow-up: `apply --forum-pass` then a trailer commit, the repo's receipt an older credential shape."""
+    monkeypatch.setattr(frozen, '_deferred_to', _DEFERRED_TO)
+    old = json.loads((repo / frozen.RECEIPT_FILE).read_text(encoding='utf-8'))
+    for entry in old['receipts']:
+        del entry['credential']['params_hash']  # the older shape: no longer "exactly the fields"
+    (repo / frozen.RECEIPT_FILE).write_text(json.dumps(old), encoding='utf-8')
+    _git(repo, 'add', frozen.RECEIPT_FILE)
+    _git(repo, 'commit', '-qm', 'chore: an old-shape receipt')
+    source = repo / '.git' / 'new-settings'
+    source.write_bytes(b'{"a": 9}\n')
+    assert frozen.main(['draft', _SETTINGS, '--from', str(source)], stdout=io.BytesIO()) == 0
+    assert frozen.main(['apply', '--forum-pass', f'{_TASK}/D700'], stdout=io.BytesIO()) == 0
+    _git(repo, 'add', '.')
+    (repo / '.git' / 'MSG').write_text(f'feat: x\n\nForum-Pass: {_TASK}/D700\n', encoding='utf-8')
+    for argv in (['commit'], ['commit-msg', str(repo / '.git' / 'MSG')]):
+        out = io.BytesIO()
+        assert frozen.main(argv, stdout=out) == 0
+        said = out.getvalue().decode('utf-8')
+        assert not said or said.startswith('warning (USER-FROZEN-FILES, user ruling D82)')
 
 
 # ---- the always-on check and the promotion gate ---------------------------------------------------------------------

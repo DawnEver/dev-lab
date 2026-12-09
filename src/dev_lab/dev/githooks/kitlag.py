@@ -15,6 +15,11 @@ integration, or the commit of integration's ``uv.lock`` taken into the lane (doo
 without a merge; bootstrapping the lane's OWN old lock never cleared the wall) -- so refusing ``pre-commit``/
 ``commit-msg`` refused the doors themselves while a stash is denied (v1 c164662).
 A dirty lane is told to commit the named paths first (door 0), so the merge never meets a dirty tree.
+
+ENV-BEHIND-LOCK at the hook (:func:`kit_behind_lock`, v1 D82 follow-up): the lane's OWN venv ran a kit an EARLIER
+revision of the lane's ``uv.lock`` pinned while its current lock pins another -- a USER-FROZEN-FILES refusal D82 had
+removed fired from it. Every judged stage (:data:`JUDGED_LOCK`) refuses it by name before any rule: its door is a
+bootstrap, not a commit. "Older" is told from the lock's own history (a kit no revision pinned is its author's).
 """
 
 from __future__ import annotations
@@ -29,12 +34,16 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-__all__ = ['JUDGED', 'KIT', 'kit_behind_integration']
+__all__ = ['JUDGED', 'JUDGED_LOCK', 'KIT', 'kit_behind_integration', 'kit_behind_lock']
 
 #: The canonical name of the kit whose pin is judged.
 KIT: Final = 'dev-lab'
 #: The stages this wall refuses: a push publishes stale walls; a commit is the way out, never refused.
 JUDGED: Final = frozenset({'pre-push'})
+#: The stages :func:`kit_behind_lock` refuses: every one that applies the kit's rules to the lane's work.
+JUDGED_LOCK: Final = frozenset({'pre-commit', 'commit-msg', 'pre-push'})
+#: How many revisions of the lane's ``uv.lock`` :func:`kit_behind_lock` reads back to tell "older".
+_LOCK_HISTORY: Final = 64
 #: How many dirty paths door (0) names before it counts the rest.
 _NAMED: Final = 8
 #: The width of ``git status --porcelain``'s status column (``XY `` before the path).
@@ -97,4 +106,31 @@ def kit_behind_integration(
         f'(2) else take its lock into the lane: git -C {root.as_posix()} checkout origin/{name} -- uv.lock, then '
         f'python -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv to that lock), then commit uv.lock; '
         f'(3) retry.'
+    )
+
+
+def kit_behind_lock(stage: str, root: Path, *, installed: Sequence[lockpins.Installed] | None = None) -> str | None:
+    """The refusal when the running kit is one an earlier ``uv.lock`` of *root* pinned, not its current pin.
+
+    ``None`` off :data:`JUDGED_LOCK`, for an editable kit, a lock pinning no dev-lab, a matching kit, or a kit no
+    revision of the lock pinned (not provably older).
+    """
+    present = lockpins.installed_git() if installed is None else installed
+    kit = next((one.commit for one in present if one.name == KIT), None)
+    if stage not in JUDGED_LOCK or kit is None:
+        return None
+    pin = lockpins.locked_git(root / 'uv.lock').get(KIT)
+    if pin is None or pin == kit:
+        return None
+    try:
+        revisions = git(root, 'log', f'-{_LOCK_HISTORY}', '--format=%H', 'HEAD', '--', 'uv.lock').split()
+    except subprocess.CalledProcessError:
+        return None
+    if not any(_pin(root, rev) == kit for rev in revisions):
+        return None
+    return (
+        f"[githooks] {stage}: ENV-BEHIND-LOCK -- the hook kit {kit[:12]} is older than this lane's lock "
+        f'{pin[:12]}: its rules are stale, so none was applied.\n'
+        f'[githooks] {stage}: Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv to the '
+        'lock), then retry.'
     )

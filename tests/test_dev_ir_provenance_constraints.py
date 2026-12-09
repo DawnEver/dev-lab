@@ -74,6 +74,11 @@ type = "float"
 optional = true
 exclusive_minimum = 0.0
 exclusive_maximum = 1.0
+[record.Row.field.gap]
+type = "float"
+quantity = "length"
+optional = true
+exclusive_minimum = "0 mm"
 [record.Row.field.values]
 type = "list:float"
 [record.Row.field.radii]
@@ -165,6 +170,9 @@ REFUSALS = [
     ('exceeds = "start"', 'exceeds = "values"', 'values'),
     ('exclusive_minimum = 0.0', 'exclusive_minimum = "low"', 'exclusive_minimum'),
     ('exclusive_minimum = 0.0', 'exclusive_minimum = 1.0', 'exclusive_minimum'),
+    ('exclusive_minimum = "0 mm"', 'exclusive_minimum = "0 s"', 'exclusive_minimum'),
+    ('exclusive_minimum = "0 mm"', 'exclusive_minimum = 0.0', 'exclusive_minimum'),
+    ('exclusive_minimum = "0 mm"', 'exclusive_minimum = "0 mm"\nexclusive_maximum = "-1 m"', 'exclusive_minimum'),
     ('status_of = "values"', 'status_of = "start"', 'start'),
     ('signed = "Axis"', 'signed = "Nowhere"', 'Nowhere'),
     ('signed = "Axis"', 'signed = "Axis"\nvalues = ["x"]', 'signed'),

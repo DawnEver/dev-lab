@@ -231,6 +231,8 @@ _ENFORCED = {
     'PUSHED-HEAD-IS-WATCHED': (guard('tests/test_dev_pushwatch.py'),),
     # User ruling 2026-11-11: lab-commons #158 went red and nothing told the session.
     'TASK-HEARS-ITS-FORGE-EVENTS': (guard('tests/test_dev_sessionwatch.py'),),
+    # User ruling 2026-12-09 (D166): a declared channel's message IS the user; its words verify a ruling or grant.
+    'CHANNEL-IS-THE-USER': (guard('tests/test_task_ruling_channel.py'),),
     # User ruling 2026-11-13: every wall teaches -- a refusal that named no door is a gap closed before the task.
     'WALLS-ARE-RECORDED': (guard('tests/test_dev_walls.py'), guard('tests/test_dev_hooks.py')),
     # User ruling 2026-11-17 (D24): a slow hook let a 30-second TOTP code expire.
