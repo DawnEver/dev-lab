@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final, cast
 
-from dev_lab.dev._ir_metadata import enforced
 from dev_lab.dev._irrust_metadata import rust_str
+from dev_lab.dev.ircheck import enforced
 
 if TYPE_CHECKING:
-    from dev_lab.dev.irmodel import Field, Record
+    from dev_lab.dev.irmodel import IR, Field, Record
 
 __all__ = ['CONSTRAINTS_RS', 'constraint_lines']
 
@@ -107,10 +107,10 @@ def _sibling(record: Record, name: str) -> str:
     return f'self.{f.rust_name}.as_ref()' if f.optional else f'Some(&self.{f.rust_name})'
 
 
-def _calls(record: Record, f: Field) -> list[str]:
+def _calls(ir: IR, record: Record, f: Field) -> list[str]:
     """The checks of field *f*, its value bound to ``v`` (a reference) and its path to ``p``."""
     lines: list[str] = []
-    for key, want in enforced(f):
+    for key, want in enforced(ir, f):
         if key in ('length', 'minimum_items'):
             lines.append(f'ir_runtime::check_count(&p, v.len(), {want}, {str(key == "length").lower()})?;')
         elif key == 'unique_items':
@@ -131,11 +131,11 @@ def _calls(record: Record, f: Field) -> list[str]:
     return lines
 
 
-def constraint_lines(record: Record) -> list[str]:
+def constraint_lines(ir: IR, record: Record) -> list[str]:
     """Every constrained field's checks, inside ``validate_into`` (whose ``path`` is the record's)."""
     lines: list[str] = []
     for f in record.fields:
-        if not (calls := _calls(record, f)):
+        if not (calls := _calls(ir, record, f)):
             continue
         bind = f'if let Some(v) = &self.{f.rust_name} {{' if f.optional else f'{{ let v = &self.{f.rust_name};'
         lines += [bind, f'    let p = format!("{{path}}.{f.name}");', *(f'    {c}' for c in calls), '}']
