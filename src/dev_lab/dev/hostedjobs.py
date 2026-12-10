@@ -13,6 +13,7 @@ import shlex
 from typing import TYPE_CHECKING, Any, Final
 
 from dev_lab.dev.jobparts import hosted_runner
+from dev_lab.dev.ostiers import SHARD_ARGS, SHARD_NAME
 from dev_lab.dev.taskkeys import loader, secret_name
 
 if TYPE_CHECKING:
@@ -50,6 +51,9 @@ _FORGET_KEYS: Final = {
     'run': f'git credential-cache {_KEY_SOCKET} exit || true',
 }
 
+#: The shard spellings as the JSON template holds them (quotes escaped): a hosted part's job is never a shard.
+_SHARD_NAME, _SHARD_ARGS = json.dumps(SHARD_NAME)[1:-1], json.dumps(SHARD_ARGS)[1:-1]
+
 
 def _cache_step(name: str, cache: Cache) -> dict[str, Any]:
     """The step restoring part *name*'s *cache* before its setup, saved after the job; keyed on file hash and OS."""
@@ -78,7 +82,8 @@ def hosted_jobs(workflow: dict[str, Any], declared: Mapping[str, Hosted]) -> dic
     at = next(i for i, step in enumerate(jobs['part']['steps']) if 'produce ${{ matrix.part }}' in step.get('run', ''))
     added = {}
     for name, part in sorted(declared.items()):
-        one = json.loads(template.replace('${{ matrix.part }}', name))
+        one = json.loads(template.replace(_SHARD_NAME, '').replace(_SHARD_ARGS, '').replace('${{ matrix.part }}', name))
+        one['steps'] = [step for step in one['steps'] if 'matrix.shard' not in step.get('if', '')]  # never a shard
         before: list[dict[str, Any]] = [_cache_step(name, part.cache)] if part.cache else []
         before += [{'name': f'Set up tests/{name}', 'run': f'{_SETUP} {name}'}] if part.setup else []
         after: list[dict[str, Any]] = []

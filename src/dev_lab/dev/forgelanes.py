@@ -93,7 +93,7 @@ def open_lanes(
     content integration lacks (:func:`dev_lab.dev.branchdelete.landed`), with no open PR (*open_heads*). THE relock
     branch opens its own (:func:`dev_lab.dev.relock.carry`), and a lane whose PR was closed UNMERGED is its
     owner's "do not land": never reopened, only said. The title is the head's newest subject; on GitHub the PR
-    is put on auto-merge (:func:`dev_lab.dev.forgemergecall.auto_merge`), as ``forge pr create`` does.
+    is put on auto-merge (:func:`dev_lab.dev.forgemergecall.auto_merge`), as ``forge pr create --auto-merge`` does.
     """
     try:
         declared = declared_branchset(root)

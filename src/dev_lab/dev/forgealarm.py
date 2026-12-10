@@ -22,6 +22,8 @@ and a fleet gone dark -- every host of a platform stale, or a tick serving nothi
 :mod:`dev_lab.dev.hostalarm`, ruling D54), keyed by which pressure so each repeats on its own, and a lock
 left behind its dependency or a host off its lock (``drift``, :mod:`dev_lab.dev.drift`), keyed by the dependency,
 and a serve ended at its tick wall, or stopped, naming its phase (``wall``, :mod:`dev_lab.dev.forgerounds`).
+And one is raised from a workflow, not a host: a full (nightly or promotion) run's red row -- the Windows and macOS
+legs a pull request no longer runs among them (``nightly``, :mod:`dev_lab.dev.nightlyred`, D178), keyed by its row.
 And one is a fact about a UNIT, not a host: the same commit and context gave
 two different results (``nondeterminism``, :func:`dev_lab.dev.forgeoutbox.flush`) -- the first stands.
 
@@ -78,6 +80,7 @@ __all__ = [
     'INTEGRATION',
     'LEASE',
     'NEEDS',
+    'NIGHTLY',
     'NONDETERMINISM',
     'PRESSURE',
     'PRUNED',
@@ -134,6 +137,8 @@ FAMILY: Final = 'family'
 SEAT: Final = 'seat'
 #: A serve asked to stop at its tick wall (or by ``tick-stop``), named with its phase (:mod:`.forgerounds`).
 WALL: Final = 'wall'
+#: A full run's row read red, opened as a FIX (:mod:`dev_lab.dev.nightlyred`, D178); *about* names the row.
+NIGHTLY: Final = 'nightly'
 #: A question awaiting the user's ruling past its bound (:mod:`dev_lab.dev.taskasks`, PROPOSED); *about* names it.
 ASKS: Final = 'asks'
 
