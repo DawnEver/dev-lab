@@ -56,13 +56,23 @@ __all__ = [
 ROWS_VALUE: Final = 'rows'
 
 
-@dataclass(frozen=True, slots=True, order=True)
+@dataclass(frozen=True, slots=True)
 class Row:
-    """One frozen fact as it stands after a change: its path, rows-mode row key (``None``: a [frozen] entry), value."""
+    """One frozen fact as it stands after a change: its path, rows-mode row key (``None``: a [frozen] entry), value.
+
+    Ordered totally by (path, row, value), ``None`` first: one request may hold a whole-file row beside a
+    row-frozen one.
+    """
 
     path: str
     row: str | None
     value: str | None
+
+    def _key(self) -> tuple[str, bool, str, bool, str]:
+        return (self.path, self.row is not None, self.row or '', self.value is not None, self.value or '')
+
+    def __lt__(self, other: Row) -> bool:
+        return self._key() < other._key()
 
     def as_json(self) -> dict[str, str | None]:
         return {'path': self.path, 'value': self.value} | ({'row': self.row} if self.row is not None else {})

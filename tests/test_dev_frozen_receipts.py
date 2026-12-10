@@ -225,6 +225,30 @@ def test_a_whole_file_request_approves_the_freeze_file_as_drafted(repo: Path) ->
     assert _said(['apply']) == ''
 
 
+def test_one_request_holds_a_whole_file_row_beside_a_row_frozen_one(repo: Path) -> None:
+    _draft(repo, _SETTINGS, b'{"a": 8}\n')
+    (repo / _SCHEMA / 'case.toml').write_text(_RULED.replace('"b"]', '"b", "c"]'), encoding='utf-8')
+    request = _request(repo)  # no --row: every changed row, of both kinds
+    digest = str(request['subject']).rsplit(' ', 1)[1]
+    approves = next((repo / 'output' / 'logs').rglob(f'frozen-approves-{digest}.json'))
+    rows = json.loads(approves.read_text(encoding='utf-8'))['rows']
+    assert [(r['path'], 'row' in r) for r in rows] == [(_SETTINGS, False), (f'{_SCHEMA}/case.toml', True)]
+
+
+def test_the_whole_file_row_orders_before_a_row_of_the_same_path() -> None:
+    whole, keyed = Row('s.toml', None, 'x'), Row('s.toml', '[t]', None)
+    assert sorted({keyed, whole}) == [whole, keyed]
+    assert _frozen_receipts.canonical([keyed, whole]) == _frozen_receipts.canonical([whole, keyed])
+
+
+def test_draft_of_a_row_frozen_file_is_refused_naming_the_row_door(repo: Path) -> None:
+    source = repo / '.git' / 'proposed'
+    source.write_bytes(_RULED.encode())
+    said = _said(['draft', f'{_SCHEMA}/case.toml', '--from', str(source)])
+    assert 'frozen per row' in said
+    assert f'request --row {_SCHEMA}/case.toml' in said
+
+
 def test_a_receipt_for_no_request_is_refused(repo: Path) -> None:
     _draft(repo, _SETTINGS, b'{"a": 7}\n')
     assert 'no request' in _grant(repo, {'subject': f'{_REPO} {"0" * 64}'})
@@ -279,7 +303,7 @@ def test_what_the_door_writes_passes_declared_layout(repo: Path) -> None:
     """A draft and a request sidecar land in the family's dated consent kind, so DECLARED-LAYOUT admits them."""
     from dev_lab.dev.layout import judge  # noqa: PLC0415
 
-    _draft(repo, f'{_SCHEMA}/case.toml', _RULED.replace('"b"', '"y"').encode())
+    _draft(repo, _SETTINGS, b'{"a": 9}\n')
     _request(repo)
     written = [p.relative_to(repo).as_posix() for p in (repo / 'output').rglob('*') if p.is_file()]
     assert any('frozen-draft' in w for w in written), written

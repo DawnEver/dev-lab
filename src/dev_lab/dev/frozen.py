@@ -542,7 +542,14 @@ def _draft(root: Path, path: str, source: Path) -> str:
     data = source.read_bytes()
     record = drafted(root) or {'files': {}}
     text = _draft_freeze(root)
-    rows = parse(text).frozen
+    declared = parse(text)
+    if any(path == r or path.startswith(f'{r}/') for r in declared.rows):
+        msg = (
+            f'{path} is frozen per row ({{ mode = "rows" }}), not drafted whole: edit it in place, then '
+            f'`{_python()} -m dev_lab.dev.frozen request --row {path}` asks for its changed rows'
+        )
+        raise ValueError(msg)
+    rows = declared.frozen
     row = next((r for r in sorted(rows, key=len, reverse=True) if path == r or path.startswith(f'{r}/')), path)
     if rows.get(row) == SELF:
         msg = f'{FREEZE_FILE} is drafted by editing it, not through `draft`'
