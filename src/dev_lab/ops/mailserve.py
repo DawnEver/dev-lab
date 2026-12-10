@@ -32,13 +32,16 @@ import time
 import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev.forge import forge_transport
+from dev_lab.dev.forge import forge_of_url, forge_transport
+from dev_lab.dev.forgework import Client
+from dev_lab.dev.mail import GiteaMailbox
 from dev_lab.dev.tablequantity import quantity
 from dev_lab.ops.mailstore import DB_NAME, MailStore
 
@@ -94,7 +97,7 @@ def _gitea_user(base: str, token: str) -> str | None:
         payload = answer.read()
     finally:
         conn.close()
-    if answer.status != 200:  # noqa: PLR2004 -- HTTP OK
+    if answer.status != HTTPStatus.OK:
         return None
     login = json.loads(payload or b'{}').get('login')
     return str(login) if login else None
@@ -203,7 +206,7 @@ def handler(store: MailStore, auth: GiteaAuth) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:
             self._serve('POST')
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002, ANN401, ARG002 -- the base's signature
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002, ARG002 -- the base's signature
             return  # no bodies, no tokens in the journal
 
     return Handler
@@ -230,10 +233,6 @@ def serve(store: MailStore, auth: GiteaAuth, port: int, *, host: str = '127.0.0.
 
 
 def _fallback(repo: str, token_file: str) -> MailTransport:
-    from dev_lab.dev.forge import forge_of_url  # noqa: PLC0415 -- only a declared ingest reads the forge
-    from dev_lab.dev.forgework import Client  # noqa: PLC0415
-    from dev_lab.dev.mail import GiteaMailbox  # noqa: PLC0415 -- slice 1's transport
-
     return GiteaMailbox(Client(forge_of_url(repo), Path(token_file).read_text(encoding='utf-8').strip()))
 
 

@@ -18,7 +18,16 @@ _GIT = shutil.which('git') or 'git'
 
 
 def _git(cwd: Path, *args: str) -> str:
-    done = subprocess.run([_GIT, *args], cwd=cwd, capture_output=True, text=True, check=True, timeout=60)
+    done = subprocess.run(
+        [_GIT, *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        check=True,
+        timeout=60,
+    )
     return done.stdout
 
 

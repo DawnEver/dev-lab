@@ -3168,6 +3168,41 @@ ALLOWED: Final[dict[Site, str]] = {
         'attr-defined',
         "assert 'lab_commons.box migrate' in notice.action",
     ): 'the attribute exists on the generated or runtime object; the static type does not declare it',
+    (
+        'src/dev_lab/dev/mail.py',
+        'PLC0415',
+        'from dev_lab.dev._forgefeed_hear import ledger_seats',
+    ): 'the hearer imports this module at its top: a top-level import back is a cycle',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'A002',
+        'def log_message(self, format: str, *args: object) -> None:',
+    ): "BaseHTTPRequestHandler.log_message's own signature: the override keeps the base's parameter name",
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'ARG002',
+        'def log_message(self, format: str, *args: object) -> None:',
+    ): 'the override silences the journal (no bodies, no tokens): it reads none of what the base passes',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'BLE001',
+        'except Exception as failed:',
+    ): 'the server boundary: a down forge is logged and retried next period, never a dead mail server',
+    (
+        'tests/test_ops_mailserve.py',
+        'A002',
+        'def log_message(self, format: str, *args: object) -> None:',
+    ): "BaseHTTPRequestHandler.log_message's own signature: the fake keeps the base's parameter name",
+    (
+        'tests/test_ops_mailserve.py',
+        'S105',
+        "token = 'tok-a'",
+    ): "a fake client's token, one of the fake Gitea's TOKENS: no secret",
+    (
+        'tests/test_ops_mail_install.py',
+        'S105',
+        "self.token = 'tok'",
+    ): "a fake client's token: no secret",
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

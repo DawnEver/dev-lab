@@ -6,7 +6,7 @@ import io
 import sqlite3
 import tarfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from _ops_fixtures import config
@@ -17,6 +17,9 @@ from dev_lab.ops.backup import export
 from dev_lab.ops.backuprole import Backup
 from dev_lab.ops.install import _steps, files, https_doors
 from dev_lab.ops.mailstore import MailStore
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 MAIL = """
 [ops.mail]
@@ -92,8 +95,10 @@ def test_beat_tick_needs_a_declared_server_and_a_repo_on_its_host(monkeypatch: p
         return {}
 
     monkeypatch.setattr(mailserver, 'server_url', lambda: '')
-    assert mailserver.beat_tick(lambda _f: _Beats(), [], seats, machine='m') == []  # type: ignore[arg-type,return-value]
+    assert mailserver.beat_tick(lambda _f: cast('Client', _Beats()), [], seats, machine='m') == []
     assert asked == []  # no server declared: the ledger is not even read
     monkeypatch.setattr(mailserver, 'server_url', lambda: 'https://forge-a1.example/dev-lab')
     with pytest.raises(ValueError, match='door: declare a checkout'):
-        mailserver.beat_tick(lambda _f: _Beats(), [Forge('other.example', 'o', 'r')], seats, machine='m')  # type: ignore[arg-type,return-value]
+        mailserver.beat_tick(
+            lambda _f: cast('Client', _Beats()), [Forge('other.example', 'o', 'r')], seats, machine='m'
+        )

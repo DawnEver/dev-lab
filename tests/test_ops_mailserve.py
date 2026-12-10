@@ -14,20 +14,25 @@ from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import pytest
 
+from dev_lab.dev import mail
 from dev_lab.dev.mailserver import FallbackTransport, MailRefused, MailUnreachable, ServerTransport, heartbeat
 from dev_lab.dev.mailtransport import Message
 from dev_lab.ops import mailserve
 from dev_lab.ops.mailstore import MailStore
 
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
+
 TOKENS = {'tok-a': 'alice', 'tok-b': 'bob'}
 
 
 class FakeGitea(BaseHTTPRequestHandler):
-    asked: list[str] = []  # noqa: RUF012 -- the class is the fake's whole state
+    asked: ClassVar[list[str]] = []
 
     def do_GET(self) -> None:
         token = (self.headers.get('Authorization') or '').removeprefix('token ')
@@ -39,7 +44,7 @@ class FakeGitea(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002, ANN401
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base's signature
         return
 
 
@@ -125,7 +130,8 @@ def test_a_bad_request_is_refused_not_unreachable(base: str) -> None:
 class FakeGiteaBox:
     """A fallback transport holding messages in memory, Gitea's cursor shape."""
 
-    def __init__(self) -> None:  # noqa: D107
+    def __init__(self) -> None:
+        """No messages yet."""
         self.boxes: dict[str, list[Message]] = {}
 
     def send(self, to: str, body: str, *, sender: str, harness: str, reply_to: str = '') -> str:
@@ -185,17 +191,23 @@ class _Client:
 
     token = 'tok-a'  # noqa: S105 -- a fake
 
-    class forge:  # noqa: N801 -- mirrors Client.forge
-        identity = 'forge.example/o/r'
+    forge = SimpleNamespace(identity='forge.example/o/r')
 
 
 def test_the_cli_sends_through_the_server_and_who_reads_presence(base: str, capsys: pytest.CaptureFixture[str]) -> None:
-    from dev_lab.dev import mail  # noqa: PLC0415 -- the CLI under test
-
     env = {'LAB_SEAT': 'seat-b'}
-    assert mail.main(['send', 'S', '--body-file', '-'], client=_Client(), env=env, stdin='via server', server=base) == 0  # type: ignore[arg-type]
+    assert (
+        mail.main(
+            ['send', 'S', '--body-file', '-'],
+            client=cast('Client', _Client()),
+            env=env,
+            stdin='via server',
+            server=base,
+        )
+        == 0
+    )
     heartbeat(ServerTransport(base, 'tok-a'), {'s1': {'S'}}, harness='claude', machine='m1')
-    assert mail.main(['who', '--json'], client=_Client(), env=env, server=base) == 0  # type: ignore[arg-type]
+    assert mail.main(['who', '--json'], client=cast('Client', _Client()), env=env, server=base) == 0
     said = json.loads(capsys.readouterr().out.split('\n', 1)[1])
     assert [(p['session'], p['seat']) for p in said['presence']] == [('s1', 'S')]
     assert [m.body for m in ServerTransport(base, 'tok-b').since('S', {})[0]] == ['via server']

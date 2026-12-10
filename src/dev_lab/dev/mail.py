@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Final
 from lab_commons.compute.durable import durable_text
 from lab_commons.log import emit
 
+from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgelabels import add_label, ensure_labels
 from dev_lab.dev.forgethreads import feed_dir, read_json
@@ -111,8 +112,7 @@ class GiteaMailbox:
 
     def send(self, to: str, body: str, *, sender: str, harness: str, reply_to: str = '') -> str:
         """Post *body* to *to*'s inbox issue under its head; the comment id."""
-        number = self.inbox(to, create=True)
-        assert number is not None  # noqa: S101 -- create=True always answers a number
+        number = self._boxes().get(to) or self._open(to)
         posted = self.client.issue_comment(number, f'{head(sender, to, harness, reply_to)}\n\n{body.rstrip()}\n')
         return str(posted.id)
 
@@ -294,8 +294,6 @@ def main(
     if args.verb == 'inbox' and not (args.seat or seat):
         return _refuse('seat')
     if client is None:
-        from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415 -- the one forge client
-
         client = client_for(Path.cwd(), repo=args.repo)
     try:
         transport = transport_for(client, GiteaMailbox(client), server=server)

@@ -18,6 +18,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons.config import section
@@ -70,7 +71,7 @@ class ServerTransport:
     #: Seconds a ``since`` read long-polls the server for a first message (0: answer at once).
     wait: float = 0.0
 
-    def call(self, method: str, path: str, body: Mapping[str, Any] | None = None, *, query: str = '') -> Any:  # noqa: ANN401 -- JSON
+    def call(self, method: str, path: str, body: Mapping[str, Any] | None = None, *, query: str = '') -> dict[str, Any]:
         """One call to ``<base>/<path>``; :class:`MailUnreachable` when it cannot answer, :class:`MailRefused`."""
         parts = urllib.parse.urlsplit(self.base)
         target = f'{parts.path.rstrip("/")}/{path}' + (f'?{query}' if query else '')
@@ -91,11 +92,13 @@ class ServerTransport:
             msg = f'the mail server {self.base} is down ({answer.status} from its front)'
             raise MailUnreachable(msg)
         found: Any = json.loads(payload or b'{}') if payload.strip()[:1] in {b'{', b'['} else {}
-        if answer.status != 200:  # noqa: PLR2004 -- HTTP OK
-            said = str(cast('dict[str, Any]', found).get('error') or '') if isinstance(found, dict) else ''
+        if not isinstance(found, dict):
+            found = {}
+        if answer.status != HTTPStatus.OK:
+            said = str(cast('dict[str, Any]', found).get('error') or '')
             msg = f'{method} {target}: {answer.status} {said or payload[:200].decode("utf-8", "replace")}'
             raise MailRefused(msg)
-        return found
+        return cast('dict[str, Any]', found)
 
     def send(self, to: str, body: str, *, sender: str, harness: str, reply_to: str = '') -> str:
         """``POST /mail``; the message id."""
@@ -116,7 +119,7 @@ class ServerTransport:
         """Every addressee the server log holds mail for."""
         return dict(self.presence()['addressees'])
 
-    def harnesses(self, now: datetime) -> dict[str, str]:  # noqa: ARG002 -- the server keeps its own window
+    def harnesses(self, _now: datetime) -> dict[str, str]:
         """Each recent sender -> the harness its last message declared (the server's window)."""
         return dict(self.presence()['harnesses'])
 
