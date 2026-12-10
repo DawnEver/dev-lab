@@ -404,7 +404,8 @@ def test_a_warranted_notice_reaches_the_channel(tmp_path: Path) -> None:
     _Probe.anomalies = [Anomaly(kind='bad', severity=Severity.CRITICAL, message='bad')]
     transport = _Transport()
     config = _config()
-    config['alerts'] = {'telegram': {'enabled': True, 'token': 't', 'chat': 'c'}}
+    # A probe's anomaly is a digest kind (ruling 2026-12-10); `[alerts] page` promotes it to page here.
+    config['alerts'] = {'telegram': {'enabled': True, 'token': 't', 'chat': 'c'}, 'page': ['probe.bad']}
     notifier = Notifier(config=config, transport=transport)
     result = _run(_registry(_Probe()), tmp_path, config=config, notifier=notifier)
     assert [delivery.channel for delivery in result.deliveries] == ['telegram']

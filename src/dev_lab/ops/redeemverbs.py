@@ -28,7 +28,7 @@ from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consent.client import redeem
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.giteaadmin import ForgeRefused
-from dev_lab.ops.hostverbs import alert
+from dev_lab.ops.hostverbs import alerting, consent_alerting
 
 __all__ = ['forge_verb', 'redeemer', 'secret_place', 'upgrade_verb']
 
@@ -40,7 +40,7 @@ def redeemer(config: OpsConfig) -> Callable[[str], forgeaccounts.Redeem]:
         ConsentRefused: no verifier key is reachable.
 
     """
-    key, register = consentverbs.ends(config, alert=lambda title, detail: alert(config, title, detail))
+    key, register = consentverbs.ends(config, alert=consent_alerting(config))
     return lambda action: (
         lambda found, subject: redeem(found, action=action, subject=subject, key=key, register=register,
                                       now=time.time())
@@ -96,7 +96,7 @@ def upgrade_verb(config: OpsConfig, args: argparse.Namespace) -> int:
         return 2
     try:
         if args.follow:  # the timer: authorized by the declaration, never a credential
-            code, said = upgradefollow.follow(config, alert=lambda title, detail: alert(config, title, detail))
+            code, said = upgradefollow.follow(config, alert=alerting(config, 'upgrade'))
             emit(f'[ops upgrade --follow] {said}', err=code != 0)
             return code
         if args.subject:  # what a preflight compares with the plan's ops.upgrade grant; nothing is installed

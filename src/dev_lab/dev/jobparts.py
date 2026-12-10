@@ -6,11 +6,15 @@ ONE LIFECYCLE ON BOTH FORGES (user ruling 2026-10-29); only who PRODUCES and who
 * ``python -m dev_lab.dev.jobparts matrix [--runners hosted] [--event <name>]`` prints the checkout's parts, each
   with the runner its need-set needs (:func:`runner_for`), as the JSON a workflow's ``fromJSON`` fans out over --
   the matrix is this COMMAND's output, never a list typed into a workflow. A part that names no OS and runs hosted
-  runs on every OS of the EVENT (:func:`systems_for`, ruling D84): a pull request on linux and windows, any other
-  event on macos too (a merge's smoke run passes ``--event pull_request``, D48-1A). Its row off its own runner is
-  ``<part>@<os>`` (``tests/base@windows``), its own status, so two
-  OSes are two settled results; a part that names an OS keeps exactly that OS;
-* each job runs ``produce <part>``: the ONE declared producer (:func:`dev_lab.dev.platformparts.producer_argv`),
+  runs on every OS of the EVENT (:func:`systems_for`): a pull request on linux alone, and on every OS only when it
+  touches a declared platform-sensitive path (``--changed-from <base>``, :mod:`dev_lab.dev.ostiers`, D178);
+  any other event -- the nightly schedule, the promotion dispatch -- on every OS (a merge's smoke run passes
+  ``--event pull_request``, D48-1A). Its row off its own runner is ``<part>@<os>`` (``tests/base@windows``), its
+  own status, so two OSes are two settled results; a part that names an OS keeps exactly that OS. A row on an OS
+  declaring N > 1 shards (:func:`dev_lab.dev.ostiers.shard_counts`, D179) is N rows, each ``shard = "<i>/<N>"``:
+  one job each, composed into the one part by :mod:`dev_lab.dev.partshards`;
+* each job runs ``produce <part> [--shard <i>/<N> --records <dir>]``: the ONE declared producer
+  (:func:`dev_lab.dev.platformparts.producer_argv`),
   which posts its part as any local verify does, the job token being the credential there
   (:func:`dev_lab.dev.forgework.actions_token`);
 * an ``if: always()`` job runs ``absent <sha>`` over the SAME event's matrix: ABSENT IS A STATE, NOT A FAILURE
@@ -79,7 +83,8 @@ from lab_commons.hpc.shell import parse_collection_errors, parse_ids
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import cargostep
+from dev_lab.dev import cargostep, ostiers
+from dev_lab.dev._jobparts_refused import say_no_matrix
 from dev_lab.dev.commandtests import declared_command
 from dev_lab.dev.famtests.alwayson import assert_required_collected, resource_nodes
 from dev_lab.dev.forgeci import FAILED_JOB
@@ -122,8 +127,9 @@ __all__ = [
 #: The GitHub-hosted runner of each OS resource (the values of :data:`lab_commons.compute.probe.OS_NAMES`).
 HOSTED_RUNNERS: Final = {'linux': 'ubuntu-latest', 'macos': 'macos-latest', 'windows': 'windows-latest'}
 
-#: The OSes a pull request's OS-free parts run on (ruling D84); every other event runs them on every hosted OS.
-PULL_REQUEST_SYSTEMS: Final = ('linux', 'windows')
+
+#: The OS of each hosted runner (the inverse of :data:`HOSTED_RUNNERS`): the shard count a row's runner takes.
+_SYSTEMS: Final = {runner: system for system, runner in HOSTED_RUNNERS.items()}
 
 #: What an expected part no job settled says (``pending``): never a part's own description, so never a part.
 ABSENT: Final = 'absent: no job settled this part'
@@ -219,16 +225,25 @@ def off_gate(parts: Iterable[str], declared: Mapping[str, Hosted]) -> frozenset[
     )
 
 
-def systems_for(event: str) -> tuple[str, ...]:
-    """The OSes a part naming none runs on for GitHub *event*: :data:`PULL_REQUEST_SYSTEMS`, else every one."""
-    return PULL_REQUEST_SYSTEMS if event == 'pull_request' else tuple(sorted(HOSTED_RUNNERS))
+def systems_for(event: str, *, platform: bool = True) -> tuple[str, ...]:
+    """The OSes a part naming none runs on for GitHub *event*; a pull request's widen only on a *platform* change."""
+    return ostiers.pull_request_systems(platform=platform) if event == 'pull_request' else tuple(sorted(HOSTED_RUNNERS))
 
 
-def rows(part: str, event: str, declared: Mapping[str, Hosted]) -> list[dict[str, Any]]:
+def rows(
+    part: str,
+    event: str,
+    declared: Mapping[str, Hosted],
+    *,
+    platform: bool = True,
+    shards: Mapping[str, int] | None = None,
+) -> list[dict[str, Any]]:
     """*part*'s matrix rows: one per OS of *event* when it runs hosted and names no OS, else its one runner.
 
     A *declared* hosted part has one :func:`hosted_runner` row carrying its secrets' names (its own job's mark),
-    and none on a pull request when it names any; a ``manual`` one has a row on a manual dispatch alone.
+    and none on a pull request when it names any; a ``manual`` one has a row on a manual dispatch alone. A pull
+    request's OSes widen on a *platform* change (:func:`systems_for`); each generic row splits into its OS's
+    *shards* (:func:`dev_lab.dev.ostiers.sharded`).
     """
     if part in declared and declared[part].manual and event != 'workflow_dispatch':
         return []
@@ -238,17 +253,28 @@ def rows(part: str, event: str, declared: Mapping[str, Hosted]) -> list[dict[str
     home = runner_for(part)
     if home is None:
         return []
-    if part == cargostep.PART or needs_of_row(part) & set(OS_NAMES.values()):
+    if part == cargostep.PART:
         return [{'part': part, 'runs-on': home}]
-    runners = {system: HOSTED_RUNNERS[system] for system in systems_for(event)}
-    return [
-        {'part': part if runner == home else f'{part}{ROW_SEPARATOR}{system}', 'runs-on': runner}
-        for system, runner in runners.items()
-    ]
+    if needs_of_row(part) & set(OS_NAMES.values()):
+        return ostiers.sharded([{'part': part, 'runs-on': home}], shards or {}, _SYSTEMS)
+    runners = {system: HOSTED_RUNNERS[system] for system in systems_for(event, platform=platform)}
+    return ostiers.sharded(
+        [
+            {'part': part if runner == home else f'{part}{ROW_SEPARATOR}{system}', 'runs-on': runner}
+            for system, runner in runners.items()
+        ],
+        shards or {},
+        _SYSTEMS,
+    )
 
 
 def matrix(
-    root: Path, *, collect: Callable[[str], Sequence[str]], event: str, hosted: bool = False
+    root: Path,
+    *,
+    collect: Callable[[str], Sequence[str]],
+    event: str,
+    hosted: bool = False,
+    changed: Sequence[str] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """The rows of the parts *root*'s checkout derives (:data:`BASE` always) for GitHub *event*: a fromJSON matrix.
 
@@ -257,10 +283,13 @@ def matrix(
     A checkout tracking a Cargo workspace has the :data:`~dev_lab.dev.cargostep.PART` row too (dev-lab#1033).
     *hosted* keeps only the rows the generic job produces on a GitHub-hosted runner -- a declared hosted row
     (it carries ``secrets``, maybe none) has its own job (:func:`dev_lab.dev.hostedjobs.hosted_jobs`) -- and
-    :func:`absent` then names the rest.
+    :func:`absent` then names the rest. *changed* (``None``: unknown) are the paths a pull request touches
+    (:func:`dev_lab.dev.ostiers.touches_platform`); a command part is never sharded.
     """
     pyproject = root / 'pyproject.toml'
     text = pyproject.read_text(encoding='utf-8') if pyproject.is_file() else ''
+    split = {} if command_part(text) else ostiers.shard_counts(text)
+    platform = ostiers.touches_platform(changed, ostiers.platform_paths(text))
     if command_part(text):
         derived = {BASE}
     else:
@@ -272,7 +301,7 @@ def matrix(
         derived.add(cargostep.PART)
     names = sorted(derived - unproduced_parts(derived, unproduced(text)))
     declared = hosted_parts(text)
-    every = [row for name in names for row in rows(name, event, declared)]
+    every = [row for name in names for row in rows(name, event, declared, platform=platform, shards=split)]
     generic = [row for row in every if 'secrets' not in row]
     return {'include': generic if hosted else every}
 
@@ -306,11 +335,13 @@ def run_jobs(client: Client, run: str) -> dict[str, Job]:
     except ForgeCallFailed:
         return {}
     jobs = listed.get('jobs', []) if isinstance(listed, dict) else []
-    return {
-        str(job['name']): Job(str(job['conclusion']), str(job.get('html_url') or ''))
-        for job in jobs
-        if isinstance(job, dict) and job.get('name') and job.get('conclusion')
-    }
+    found: dict[str, Job] = {}
+    for job in jobs:  # a shard's job (``tests/<row> shard <i>/<N>``) is its row's; a failed one names the row
+        if isinstance(job, dict) and job.get('name') and job.get('conclusion'):
+            row = str(job['name']).split(ostiers.SHARD_JOB)[0]
+            one = Job(str(job['conclusion']), str(job.get('html_url') or ''))
+            found[row] = one if row not in found or one.conclusion in FAILED_JOB else found[row]
+    return found
 
 
 def absent(
@@ -350,7 +381,9 @@ def absent(
     return lines
 
 
-def produce(root: Path, part: str, client: Client, *, env: Mapping[str, str] | None = None) -> int:
+def produce(
+    root: Path, part: str, client: Client, *, env: Mapping[str, str] | None = None, shard: str = '', records: str = ''
+) -> int:
     """Run the one declared producer of *part* at *root*'s HEAD with this interpreter, cwd *root*; its exit code.
 
     The job IS the producer of ``tests/<part>`` at that sha, so the child carries :func:`producing` -- the same
@@ -359,6 +392,8 @@ def produce(root: Path, part: str, client: Client, *, env: Mapping[str, str] | N
     A producer that ends with no settled part (unreachable, inconclusive, refused, crashed) leaves no row
     pending: the job posts it ``error`` on *client* -- the reason the producer declared (:func:`outage_said`),
     else its exit code's (:func:`release_reason`) -- naming this run, and exits non-zero.
+    A *shard* (``<i>/<N>``) posts nothing: its producer writes a record under *records*, which
+    :mod:`dev_lab.dev.partshards` composes with its siblings' into the one part; the job's exit is the producer's.
     """
     given = os.environ if env is None else env
     sha = head_sha(root)
@@ -367,8 +402,11 @@ def produce(root: Path, part: str, client: Client, *, env: Mapping[str, str] | N
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         outcome = Path(scratch) / 'outcome'
         child = {**given, **producing(context, sha), OUTCOME_VAR: str(outcome)}
+        child |= {ostiers.SHARD_VAR: shard, ostiers.RECORDS_VAR: records} if shard else {}
         code = _door.run([sys.executable, *argv], cwd=root, env=child, check=False).returncode
         said = outcome.read_text(encoding='utf-8') if outcome.is_file() else ''
+    if shard:
+        return code
     for line in deliver_unit(root, client, sha, context):  # its own held result first (forgeoutbox.deliver_unit)
         emit(f'[jobparts] {line}', err=True)
     if _settled(client, sha, context):
@@ -407,7 +445,7 @@ def run_url(env: Mapping[str, str]) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """``matrix [--runners hosted]``, ``produce <row>``, ``absent <sha>``; each list per ``--event`` (module docs)."""
+    """``matrix [--runners hosted] [--changed-from <base>]``, ``produce <row>``, ``absent <sha> [--matrix <json>]``."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.jobparts', description=__doc__.splitlines()[0])
     verbs = parser.add_subparsers(dest='verb', required=True)
     listing = verbs.add_parser('matrix', help="print the checkout's parts and their runners as a fromJSON matrix")
@@ -415,29 +453,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         '--runners', choices=('all', 'hosted'), default='all',
         help='hosted: only the parts a GitHub-hosted runner produces (absent names the rest)',
     )  # fmt: skip
-    verbs.add_parser('produce', help='run the declared producer of one part at HEAD').add_argument('part')
+    listing.add_argument('--changed-from', default='', help="a pull request's base: its OSes widen on a platform path")
+    producing_one = verbs.add_parser('produce', help='run the declared producer of one part at HEAD')
+    producing_one.add_argument('part')
+    producing_one.add_argument('--shard', default='', help='<i>/<N>: produce one shard, write its record, post nothing')
+    producing_one.add_argument('--records', default='', help="where a shard's record goes (partshards gathers it)")
     verbs.add_parser('absent', help='post pending (absent) on every derived part no job settled').add_argument('sha')
-    for sub in (listing, verbs.choices['absent']):
-        sub.add_argument(
-            '--event', default='push', help='the GitHub event whose OSes the rows span (default push: every OS)'
-        )
+    verbs.choices['absent'].add_argument('--matrix', required=True, help="the run's own matrix (the parts job's)")
+    listing.add_argument(
+        '--event', default='push', help='the GitHub event whose OSes the rows span (default push: every OS)'
+    )
     for sub in verbs.choices.values():
         sub.add_argument('--root', type=Path, default=Path.cwd(), help='the checkout the parts are derived from')
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
-    collect = pytest_collector(args.root)
     if args.verb == 'matrix':
+        collect = pytest_collector(args.root)
         try:
-            found = matrix(args.root, collect=collect, event=args.event, hosted=args.runners == 'hosted')
+            changed = ostiers.changed_paths(args.root, args.changed_from)
+            found = matrix(
+                args.root, collect=collect, event=args.event, hosted=args.runners == 'hosted', changed=changed
+            )
         except ValueError as cause:  # UndeclaredPart among them
-            emit(f'[jobparts] {no_matrix(client_for(args.root), head_sha(args.root), cause, os.environ)}', err=True)
+            failed: Exception = cause  # a name the post closes over, typed
+            say_no_matrix(
+                f'{part_context(BASE)}: {NO_MATRIX}: {failed}',
+                lambda: no_matrix(client_for(args.root), head_sha(args.root), failed, os.environ),
+            )
             return 1
         emit(json.dumps(found))
         return 0
     client = client_for(args.root)
     if args.verb == 'produce':
-        return produce(args.root, args.part, client)
+        return produce(args.root, args.part, client, shard=args.shard, records=args.records)
     jobs = run_jobs(client, os.environ.get('GITHUB_RUN_ID', ''))
-    for line in absent(client, args.sha, matrix(args.root, collect=collect, event=args.event), jobs=jobs):
+    for line in absent(client, args.sha, json.loads(args.matrix), jobs=jobs):
         emit(f'[jobparts] {line}')
     return 0
 

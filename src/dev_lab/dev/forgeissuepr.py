@@ -51,7 +51,7 @@ from dev_lab.dev.native_session import current, session_of
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-__all__ = ['READ_BUDGET_S', 'WRITE_BUDGET_S', 'issue_and_pr']
+__all__ = ['NOT_ARMED', 'READ_BUDGET_S', 'WRITE_BUDGET_S', 'issue_and_pr']
 
 
 def _dispatch(
@@ -192,6 +192,12 @@ def _render(item: Issue | PullRequest | Comment) -> str:
     return f'#{item.number} [{item.state}] {item.title}  {item.url}'
 
 
+#: What ``pr create`` says when it arms nothing (B58, 2026-12-10): ``--ready`` armed GitHub's native auto-merge
+#: unasked, so a head merged the moment its required checks went green, outside merge-ready's one decision.
+NOT_ARMED: Final = (
+    "auto-merge NOT armed (pass --auto-merge to arm the forge's native auto-merge); "
+    'merge-ready merges the head once every condition stands'
+)
 #: The whole time an issue verb (or ``pr view``) may wait on the forge: one full 30 s attempt and a cut second.
 #: v1 #2: reads hung 90-120 s without a word -- three 30 s socket timeouts and two backoffs, the retry loop's whole
 #: bound, while the forge did not answer. Past the budget the verb ends, naming what each attempt measured.
@@ -254,7 +260,8 @@ def issue_and_pr(
         viewed = args.verb == 'view'
         thread, unread = issuecomments.comments_unread(client, args.number) if viewed else ((), None)
         if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
-            emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
+            armed = forgemergecall.auto_merge(client, result.number) if args.auto_merge else NOT_ARMED
+            emit(f'[forge] {armed}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
                 emit(f'[forge] {pushwatch.heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED
     except (

@@ -17,7 +17,7 @@ from _forge_fake import Loopback, Recorder, answer, client, git_out, run_git, se
 from dev_lab.dev import forgesync, labsession
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeintegration import CONTEXT, retarget_note, tick
-from dev_lab.dev.forgelanes import OWNER_CLOSED, open_lanes
+from dev_lab.dev.forgelanes import LANE_NOT_ARMED, OWNER_CLOSED, open_lanes
 from dev_lab.dev.forgepulls import Marker, comment_upsert, marker
 from dev_lab.dev.forgerecords import RECORDS_TAG, attach, listing
 from dev_lab.dev.lanepolicy import Policy, load_policy
@@ -372,8 +372,6 @@ def test_only_a_pushed_unlanded_lane_without_a_pr_gets_one(server, tmp_path: Pat
     closed = [_closed(7, 'pr/refused', merged=False), _closed(8, 'pr/new', merged=True)]
     answer('GET', f'{api}/pulls', (200, closed))
     answer('POST', f'{api}/pulls', (201, _pr(9, 'pr/new', 'integrate/main', '')))
-    answer('GET', f'{api}/pulls/9', (200, _pr(9, 'pr/new', 'integrate/main', '') | {'node_id': 'N9'}))
-    answer('POST', '/graphql', (200, {'data': {}}))
     built = client(forge, Loopback(server))
     lines, opened = open_lanes(work, built, POLICY, {'pr/open'})
     creates = [r['body'] for r in Recorder.received if (r['method'], r['path']) == ('POST', f'{api}/pulls')]
@@ -384,8 +382,8 @@ def test_only_a_pushed_unlanded_lane_without_a_pr_gets_one(server, tmp_path: Pat
     assert [(branch, pr) for branch, _sha, pr in opened] == [('pr/new', 9)]
     assert OWNER_CLOSED.format(branch='pr/refused', number=7) in lines
     graphql = [r for r in Recorder.received if r['path'] == '/graphql']
-    assert len(graphql) == (1 if forge is GITHUB else 0), 'GitHub puts the opened PR on auto-merge'
-    assert any('auto-merge enabled' in line for line in lines) is (forge is GITHUB)
+    assert graphql == [], 'B58: an opened lane arms no auto-merge on any forge -- merge-ready merges it'
+    assert f'pr/new: opened #9 -- {LANE_NOT_ARMED}' in lines
 
 
 def test_a_repo_without_ephemeral_lanes_lists_no_closed_pr(server, tmp_path: Path) -> None:

@@ -6,10 +6,12 @@ verb alerts through :func:`alert`, every ``[alerts]`` channel.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -53,13 +55,17 @@ from dev_lab.ops.installunits import UNIT
 from dev_lab.ops.request import version_line
 from dev_lab.ops.statelock import StateBusy
 from dev_lab.supervise.alert import Notifier
+from dev_lab.supervise.alertlevel import Router
 from dev_lab.supervise.notice import Context, Notice, host_label
 
 __all__ = [
+    'OPS_EVENT',
     'access_verb',
     'alert',
+    'alerting',
     'backup_verb',
     'breakglass_verb',
+    'consent_alerting',
     'gitea_show_verb',
     'install_verb',
     'judge_verb',
@@ -70,25 +76,44 @@ __all__ = [
 ]
 
 
+#: The ``event`` of every ops alert line on stderr.
+OPS_EVENT: Final = 'dev_lab.ops.alert'
 #: Where a promotion pass's full output is: its service journal.
 PROMOTE_LOG: Final = f'journalctl -u {UNIT}-promote.service'
 #: Where a relock pass's full output is.
 RELOCK_LOG: Final = f'journalctl -u {UNIT}-relock.service'
 
 
-def alert(config: OpsConfig, title: str, detail: str) -> bool:
-    """Send through every ``[alerts]`` channel; whether any channel took it."""
-    return any(
-        delivery.ok
-        for delivery in Notifier(config.merged).send(
-            Notice(
-                title,
-                host=host_label(config.merged.get('notify', {})),
-                context=Context(service='dev_lab.ops'),
-                findings=(detail,),
-            )
-        )
+def alert(config: OpsConfig, kind: str, title: str, detail: str) -> bool:
+    """Route one ops alert of *kind* by its level; whether it was taken (paged, or recorded for the digest).
+
+    User ruling, toolchain ledger 2026-12-10 (:mod:`dev_lab.supervise.alertlevel`): an unsolicited consent lockout
+    pages; every other ops alert -- relock, promote, judge, backup, config, upgrade, breakglass, probe -- waits for the
+    one daily digest. Its structured line goes to stderr (the unit's journal) every time.
+    """
+    notice = Notice(
+        title,
+        host=host_label(config.merged.get('notify', {})),
+        context=Context(service='dev_lab.ops'),
+        findings=(detail,),
     )
+    alerts = config.merged.get('alerts', {})
+    said = Router(alerts, Notifier(config.merged).send).alert(kind, notice)
+    taken = [one.channel for one in said if one.ok]
+    emit(
+        json.dumps({'event': OPS_EVENT, 'kind': kind, 'subject': title, 'detail': detail, 'delivered': taken}), err=True
+    )
+    return bool(taken)
+
+
+def alerting(config: OpsConfig, kind: str) -> Callable[[str, str], bool]:
+    """:func:`alert` of *kind*, as the ``(title, detail)`` callback a verb is handed."""
+    return lambda title, detail: alert(config, kind, title, detail)
+
+
+def consent_alerting(config: OpsConfig) -> consentverbs.Alert:
+    """The consent issuer's ``(title, detail)`` callback; a lockout gets its own kind (:func:`consentverbs.routed`)."""
+    return consentverbs.routed(config, lambda kind, title, detail: alert(config, kind, title, detail))
 
 
 def _secret(path: str) -> str:
@@ -197,11 +222,11 @@ def promote_verb(config: OpsConfig) -> int:
     try:
         outcomes = promote.run(config)
     except (OSError, ValueError, LookupError, RuntimeError, ImportError) as broke:
-        alert(config, 'promote FAILED', f'{type(broke).__name__}: {broke} -- the full output: {PROMOTE_LOG}')
+        alert(config, 'promote', 'promote FAILED', f'{type(broke).__name__}: {broke} -- the full output: {PROMOTE_LOG}')
         return 1
     for outcome in outcomes:
         if outcome.state in {'failed', 'refused'} or outcome.alarmed:
-            alert(config, f'promote {outcome.state.upper()} {outcome.repo}', outcome.detail)
+            alert(config, 'promote', f'promote {outcome.state.upper()} {outcome.repo}', outcome.detail)
     return 1 if any(o.state == 'failed' for o in outcomes) else 0
 
 
@@ -213,11 +238,11 @@ def relock_verb(config: OpsConfig) -> int:
     try:
         outcomes = relock.run(config)
     except (OSError, ValueError, LookupError, RuntimeError, ImportError) as broke:
-        alert(config, 'relock FAILED', f'{type(broke).__name__}: {broke} -- the full output: {RELOCK_LOG}')
+        alert(config, 'relock', 'relock FAILED', f'{type(broke).__name__}: {broke} -- the full output: {RELOCK_LOG}')
         return 1
     for outcome in outcomes:
         if outcome.state == 'failed':
-            alert(config, f'relock FAILED {outcome.repo}', outcome.detail)
+            alert(config, 'relock', f'relock FAILED {outcome.repo}', outcome.detail)
     return 1 if any(o.state == 'failed' for o in outcomes) else 0
 
 
@@ -228,7 +253,7 @@ def judge_verb(config: OpsConfig) -> int:
         return 2
     failed = [o for o in judge.run(config) if o.state == 'failed']
     for outcome in failed:
-        alert(config, f'judge FAILED {outcome.repo}', outcome.detail)
+        alert(config, 'judge', f'judge FAILED {outcome.repo}', outcome.detail)
     return 1 if failed else 0
 
 
@@ -270,14 +295,14 @@ def backup_verb(config: OpsConfig, verb: str) -> int:
         emit(f'[ops backup] kept {kept} ({len(files)} file(s))' + (', off-site copied' if role.offsite else ''))
     except (backup.BackupRefused, OSError, ValueError) as failed:
         emit(f'[ops backup] {failed}', err=True)
-        alert(config, f'backup {verb} FAILED', str(failed))
+        alert(config, 'backup', f'backup {verb} FAILED', str(failed))
         return 1
     return 0
 
 
 def _issuer(config: OpsConfig, role: Consent) -> Issuer:
     """The consent issuer of *role*, alerting through this host's channels."""
-    return consentverbs.issuer(role, alert=lambda title, detail: alert(config, title, detail), ca=config.ssh_ca)
+    return consentverbs.issuer(role, alert=consent_alerting(config), ca=config.ssh_ca)
 
 
 def breakglass_verb(config: OpsConfig, verb: str) -> int:
@@ -292,14 +317,14 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
         return 2
     os.environ.update(install.family_env(role))  # its roles binding comes from the family layer install rendered
     try:
-        verifier, register = consentverbs.ends(config, alert=lambda title, detail: alert(config, title, detail))
+        verifier, register = consentverbs.ends(config, alert=consent_alerting(config))
     except ConsentRefused as refused:
         emit(f'refused: {refused}', err=True)
         return 2
     server = breakglass.Server(
         config,
         forge_for=lambda url: breakglassforge.ClientForge(url, breakglassforge.credential(role, url, secret=_secret)),
-        alert=lambda title, detail: alert(config, title, detail),
+        alert=alerting(config, 'breakglass'),
         now=time.time,
         consent_key=verifier,
         register=register,
@@ -329,7 +354,7 @@ def probe_verb(config: OpsConfig) -> int:
         said = probe.run(
             config,
             lambda url: Client(forge_of_url(url), _secret(role.token_file(url))),
-            lambda title, detail: alert(config, title, detail),
+            alerting(config, 'probe'),
         )
     except ForgeRefused as refused:  # its roles are the placed family file's: none placed, nothing renders
         emit(f'refused: {refused}', err=True)

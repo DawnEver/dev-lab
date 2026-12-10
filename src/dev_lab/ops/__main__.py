@@ -23,6 +23,7 @@ from lab_commons.log import emit
 
 from dev_lab.ops import (
     alertless,
+    configretired,
     configverbs,
     consentverbs,
     disk,
@@ -34,9 +35,10 @@ from dev_lab.ops import (
 from dev_lab.ops.config import load
 from dev_lab.ops.hostverbs import (
     access_verb,
-    alert,
+    alerting,
     backup_verb,
     breakglass_verb,
+    consent_alerting,
     gitea_show_verb,
     install_verb,
     judge_verb,
@@ -98,7 +100,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sized = disk.measure(args.gitea_data) if args.verb == 'disk' else None
         return sized if sized is not None else disk.clean(args.gitea_data, args.journal_max_mb)
     try:
-        config = load(args.config, alerts=not alertless.sends_no_alert(args))
+        config = load(
+            args.config,
+            alerts=not alertless.sends_no_alert(args),
+            retired_keys=configretired.live_retired(args, lambda said: emit(said, err=True)),
+        )
     except (ValueError, TypeError) as bad:
         emit(f'[ops] {bad}', err=True)
         return 2
@@ -121,20 +127,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             config,
             args.action,
             force=args.force,
-            alert=lambda title, detail: alert(config, title, detail),
+            alert=consent_alerting(config),
             show=lambda link: show(link, uri_only=args.uri),
         ),
         'judge': lambda: judge_verb(config),
         'relock': lambda: relock_verb(config),
         'upgrade': lambda: upgrade_verb(config, args),
         'config': lambda: (
-            configverbs.tick(config, alert=lambda title, detail: alert(config, title, detail), render=rendered)
+            configverbs.tick(config, alert=alerting(config, 'config'), render=rendered)
             if args.action == 'tick'
             else configverbs.apply(
                 config,
                 args.candidate,
                 args.credential,
-                alert=lambda title, detail: alert(config, title, detail),
+                alert=alerting(config, 'config'),
                 redeemer=lambda: redeemer(config),
                 render=rendered,
                 subject=args.subject,

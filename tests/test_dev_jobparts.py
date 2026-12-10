@@ -11,7 +11,7 @@ import pytest
 from _forge_fake import make_repo, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgemergewaits, hostedjobs, hostedparts, jobparts, localpart, partrows, platformparts
+from dev_lab.dev import forgemergewaits, hostedjobs, hostedparts, jobparts, localpart, ostiers, partrows, platformparts
 from dev_lab.dev.forge import NoCredential
 from dev_lab.dev.forgeci import FAILED_JOB
 from dev_lab.dev.forgeclient import client_for
@@ -54,6 +54,31 @@ def test_a_failed_collection_cannot_publish_a_partial_matrix(tmp_path: Path, mon
     (posted,) = status_list(forge, SHA)
     assert (posted.context, posted.state) == ('tests/base', 'error')
     assert posted.description.startswith(f'{jobparts.NO_MATRIX}: pytest collection failed')
+
+
+def test_a_refused_error_post_still_says_the_collection_error_first_and_names_the_token(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """lab-commons, ai-lab: a 403 on the tests/base post hid the collection error behind a credential remedy."""
+    (tmp_path / 'pyproject.toml').write_text(PYPROJECT, encoding='utf-8')
+
+    def broken(_expression: str) -> list[str]:
+        msg = "pytest collection failed with exit 2: ModuleNotFoundError: No module named 'gone'"
+        raise ValueError(msg)
+
+    def refused(*_args: object, **_kwargs: object) -> None:
+        denied = Attempt(1, 403, 'Resource not accessible by integration', Diagnosis.FORGE_REFUSED)
+        raise ForgeCallFailed(Report(('POST', 'statuses'), (denied,), 1))
+
+    monkeypatch.setattr(jobparts, 'pytest_collector', lambda _root: broken)
+    monkeypatch.setattr(jobparts, 'client_for', lambda _root: StateForge())
+    monkeypatch.setattr(jobparts, 'head_sha', lambda _root: SHA)
+    monkeypatch.setattr(jobparts, 'status_post', refused)
+    assert jobparts.main(['matrix', '--root', str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    cause = err.index("No module named 'gone'")
+    assert cause < err.index('refused'), 'the collection error comes first, the refused post after it'
+    assert 'statuses: write' in err, "the refusal names the token's missing permission"
 
 
 def test_no_matrix_is_a_named_merge_ready_refusal_never_an_endless_wait(tmp_path: Path, monkeypatch) -> None:
@@ -239,38 +264,68 @@ def test_a_heavy_part_is_kept_and_off_the_github_gate_and_a_secret_hosted_or_os_
 def test_the_matrix_is_every_need_set_the_collection_derives_and_base_always(tmp_path: Path) -> None:
     (tmp_path / 'pyproject.toml').write_text(PYPROJECT, encoding='utf-8')
     carrying = {'': ['t::a', 't::w', 't::fw'], 'femm': ['t::fw'], 'windows': ['t::w', 't::fw']}
-    found = jobparts.matrix(tmp_path, collect=lambda expression: carrying[expression], event='pull_request')
+    found = jobparts.matrix(tmp_path, collect=carrying.__getitem__, event='pull_request', changed=['README.md'])
     assert found == {
         'include': [
             {'part': 'base', 'runs-on': 'ubuntu-latest'},
-            {'part': 'base@windows', 'runs-on': 'windows-latest'},
-            {'part': 'windows', 'runs-on': 'windows-latest'},
+            *({'part': 'windows', 'runs-on': 'windows-latest', 'shard': f'{i}/4'} for i in range(1, 5)),
         ]
-    }
-    nothing = jobparts.matrix(tmp_path, collect=lambda _expression: [], event='pull_request')
-    assert [row['part'] for row in nothing['include']] == ['base', 'base@windows'], 'base is always wanted'
+    }, 'D178: no platform path -- base on linux alone; an OS part keeps its OS, split into its shards (D179)'
+    nothing = jobparts.matrix(tmp_path, collect=lambda _expression: [], event='pull_request', changed=[])
+    assert [row['part'] for row in nothing['include']] == ['base'], 'base is always wanted'
+
+
+def _parts(found: dict[str, list[dict[str, object]]]) -> list[object]:
+    """The distinct parts of a matrix, in order: its shards are one part."""
+    return list(dict.fromkeys(row['part'] for row in found['include']))
+
+
+def test_a_row_splits_into_its_os_shards_and_a_repo_declares_its_own_counts(tmp_path: Path) -> None:
+    """D179: windows and macos legs fan out across 4 runners by default, linux stays one; a repo overrides one OS."""
+    (tmp_path / 'pyproject.toml').write_text(PYPROJECT, encoding='utf-8')
+    found = jobparts.matrix(tmp_path, collect=lambda e: [] if e else ['t::a'], event='schedule', hosted=True)
+    shards = [(row['part'], row.get('shard')) for row in found['include']]
+    assert shards[0] == ('base', None), 'linux is one shard: no shard key'
+    assert [shard for part, shard in shards if part == 'base@windows'] == ['1/4', '2/4', '3/4', '4/4']
+    assert [shard for part, shard in shards if part == 'base@macos'] == ['1/4', '2/4', '3/4', '4/4']
+    own = PYPROJECT + '\n[tool.dev_lab.parts]\nshards = { windows = 1, macos = 2 }\n'
+    (tmp_path / 'pyproject.toml').write_text(own, encoding='utf-8')
+    found = jobparts.matrix(tmp_path, collect=lambda e: [] if e else ['t::a'], event='schedule', hosted=True)
+    assert [(row['part'], row.get('shard')) for row in found['include']] == [
+        ('base', None), ('base@macos', '1/2'), ('base@macos', '2/2'), ('base@windows', None)
+    ]  # fmt: skip
+
+
+_EVERY_OS = ['base', 'base@macos', 'base@windows', 'macos', 'windows']
 
 
 @pytest.mark.parametrize(
-    ('event', 'rows'),
+    ('event', 'changed', 'rows'),
     [
-        ('pull_request', ['base', 'base@windows', 'macos', 'windows']),
-        ('push', ['base', 'base@macos', 'base@windows', 'macos', 'windows']),
-        ('workflow_dispatch', ['base', 'base@macos', 'base@windows', 'macos', 'windows']),
+        ('pull_request', ['docs-src/dev/integration.md'], ['base', 'macos', 'windows']),
+        ('pull_request', ['src/dev_lab/dev/heavybox.py'], _EVERY_OS),
+        ('pull_request', None, _EVERY_OS),
+        ('push', ['docs-src/dev/integration.md'], _EVERY_OS),
+        ('workflow_dispatch', None, _EVERY_OS),
+        ('schedule', [], _EVERY_OS),
     ],
 )
 def test_an_os_free_part_runs_on_every_os_of_the_event_and_an_os_part_keeps_its_one_os(
-    tmp_path: Path, event: str, rows: list[str]
+    tmp_path: Path, event: str, changed: list[str] | None, rows: list[str]
 ) -> None:
-    """D84: a pull request runs linux + windows; a push to integration (or a dispatch) adds macos."""
+    """D178: a pull request runs linux alone unless it touches a platform path (or its change is unknown).
+
+    The nightly schedule and the promotion dispatch run every OS. An OS part keeps its one OS.
+    """
     declared = '[tool.lab_commons.tests]\nresources = ["macos", "windows"]\n'
     (tmp_path / 'pyproject.toml').write_text(declared, encoding='utf-8')
     carrying = {'': ['t::a', 't::m', 't::w'], 'macos': ['t::m'], 'windows': ['t::w']}
-    found = jobparts.matrix(tmp_path, collect=lambda expression: carrying[expression], event=event, hosted=True)
-    assert [row['part'] for row in found['include']] == rows
+    found = jobparts.matrix(tmp_path, collect=carrying.__getitem__, event=event, hosted=True, changed=changed)
+    assert _parts(found) == rows
     runner = {row['part']: row['runs-on'] for row in found['include']}
     assert (runner['macos'], runner['windows']) == ('macos-latest', 'windows-latest'), 'an OS part keeps its OS'
-    expected = {jobparts.HOSTED_RUNNERS[system] for system in jobparts.systems_for(event)}
+    platform = ostiers.touches_platform(changed, ostiers.FAMILY_PLATFORM_PATHS)
+    expected = {jobparts.HOSTED_RUNNERS[system] for system in jobparts.systems_for(event, platform=platform)}
     assert {runner[row] for row in rows if row.startswith('base')} == expected
 
 
@@ -287,9 +342,9 @@ def test_the_matrix_command_prints_json_a_workflow_reads_with_fromjson(tmp_path:
     (tmp_path / 'pyproject.toml').write_text(PYPROJECT, encoding='utf-8')
     monkeypatch.setattr(jobparts, 'pytest_collector', lambda _root: lambda expression: [] if expression else ['t::a'])
     assert jobparts.main(['matrix', '--root', str(tmp_path), '--event', 'pull_request']) == 0
-    assert json.loads(capsys.readouterr().out) == {
-        'include': [{'part': 'base', 'runs-on': 'ubuntu-latest'}, {'part': 'base@windows', 'runs-on': 'windows-latest'}]
-    }
+    found = json.loads(capsys.readouterr().out)
+    assert _parts(found) == ['base', 'base@macos', 'base@windows'], 'no --changed-from: the change is unknown, so wide'
+    assert found['include'][0] == {'part': 'base', 'runs-on': 'ubuntu-latest'}
 
 
 def test_every_expected_part_with_no_settled_status_is_posted_pending_absent_and_a_settled_one_is_left() -> None:
@@ -378,7 +433,7 @@ def test_hosted_keeps_only_the_parts_a_hosted_runner_produces(tmp_path: Path) ->
     (tmp_path / 'pyproject.toml').write_text(PYPROJECT, encoding='utf-8')
     carrying = {'': ['t::a', 't::fw'], 'femm': ['t::fw'], 'windows': ['t::fw']}
     found = jobparts.matrix(tmp_path, collect=lambda expression: carrying[expression], event='push', hosted=True)
-    assert [row['part'] for row in found['include']] == ['base', 'base@macos', 'base@windows']
+    assert _parts(found) == ['base', 'base@macos', 'base@windows']
 
 
 @pytest.mark.parametrize(('row', 'other'), [('base', 'femm'), ('base@windows', 'base'), ('base@macos', 'base@windows')])
@@ -646,6 +701,31 @@ def test_a_row_whose_job_succeeded_or_is_unknown_stays_absent_and_a_posted_error
     jobparts.absent(forge, SHA, expected, jobs=jobs, now=T0)
     latest = {s.context: s.state for s in status_list(forge, SHA)}
     assert latest == {'tests/base': 'pending', 'tests/base@windows': 'error'}
+
+
+def test_a_shard_produces_its_record_alone_and_posts_nothing_not_even_an_error(tmp_path: Path, monkeypatch) -> None:
+    """D179: a slice is no part; its job's exit is its producer's, and partshards composes the one part."""
+    seen: dict[str, str] = {}
+
+    def child(env: dict[str, str], _forge: StateForge) -> int:
+        seen.update({key: env[key] for key in (ostiers.SHARD_VAR, ostiers.RECORDS_VAR)})
+        return 3
+
+    forge = _producing(monkeypatch, child)
+    assert jobparts.produce(tmp_path, 'base@windows', forge, env={}, shard='2/4', records='R') == 3
+    assert seen == {ostiers.SHARD_VAR: '2/4', ostiers.RECORDS_VAR: 'R'}
+    assert not status_list(forge, SHA), 'a shard never posts its row: a sibling may still be running'
+
+
+def test_a_failed_shard_job_names_its_row_and_outranks_a_sibling_that_succeeded() -> None:
+    listed = {
+        'jobs': [
+            {'name': 'tests/base@windows shard 1/2', 'conclusion': 'success', 'html_url': 'u1'},
+            {'name': 'tests/base@windows shard 2/2', 'conclusion': 'failure', 'html_url': 'u2'},
+        ]
+    }
+    client = SimpleNamespace(repo='r', call=lambda *_a, **_k: listed)
+    assert jobparts.run_jobs(client, '7') == {'tests/base@windows': jobparts.Job('failure', 'u2')}
 
 
 def test_run_jobs_reads_the_concluded_jobs_by_name_and_an_unreadable_run_is_none() -> None:

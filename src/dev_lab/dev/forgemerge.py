@@ -25,8 +25,9 @@ number: every open PR into integration), which posts the decision as ONE status,
 ``merge`` (:mod:`dev_lab.dev.roles`, D73): bound to ``ci``, that job merges (GitHub's ``ci.yml`` and merge tick,
 Gitea's ``merge.yml`` on the light runner) and the serve tick only says the decision; bound to an ``hpc`` executor,
 its serve tick merges on the same :func:`judged`.
-GitHub still enforces the branch's required checks on that merge; one still pending refuses it, and the native
-auto-merge ``forge pr create`` enabled merges once they are green. GitHub refuses to enable auto-merge on a PR
+GitHub still enforces the branch's required checks on that merge; one still pending refuses it,
+and a native auto-merge ``forge pr create --auto-merge`` armed merges once they are green (none
+armed unasked, B58). GitHub refuses to enable auto-merge on a PR
 that is already mergeable (dev-lab#15), which is why the job that posts ready merges rather than waiting on it.
 The PR base is :attr:`~dev_lab.dev.lanepolicy.Policy.integration`.
 

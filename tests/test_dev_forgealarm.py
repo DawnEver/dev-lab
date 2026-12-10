@@ -28,6 +28,8 @@ from dev_lab.supervise.verdict import Severity
 
 NOW = datetime(2026, 10, 11, 12, tzinfo=UTC)
 ALARM = Alarm(AUTH, 'https://f/o/r.git', 'the forge refused the stored credential', 'remedy: auth login')
+#: ``auth`` is a digest kind by default (ruling 2026-12-10); these tests promote it to page through ``[alerts] page``.
+PAGED = {'page': [AUTH]}
 
 
 @pytest.fixture(autouse=True)
@@ -40,14 +42,14 @@ def _line(capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
 
 
 def test_every_alarm_is_one_structured_line_a_consumer_routes(capsys) -> None:
-    """With no channel configured the line IS the delivery -- and it carries no token, only what happened."""
-    assert sound(ALARM, alerts={}, now=NOW) == ()
+    """A digest kind is recorded for the daily digest -- and the line carries no token, only what happened."""
+    assert sound(ALARM, alerts={}, now=NOW) == ('digest',)
     line = _line(capsys)
     assert (line['event'], line['kind'], line['repo'], line['delivered'], line['repeat']) == (
         EVENT,
         AUTH,
         'https://f/o/r.git',
-        [],
+        ['digest'],
         False,
     )
 
@@ -59,13 +61,15 @@ def test_a_configured_channel_takes_it_and_a_repeat_inside_the_window_is_not_del
         sent.append(notice)
         return [Delivery('telegram', ok=True)]
 
-    assert sound(ALARM, send=telegram, now=NOW) == ('telegram',)
+    assert sound(ALARM, alerts=PAGED, send=telegram, now=NOW) == ('telegram',)
     assert sent[0].title == ALARM.subject
     assert sent[0].findings == tuple(ALARM.body.splitlines())
-    assert sound(ALARM, send=telegram, now=NOW + timedelta(minutes=5)) == ()
+    assert sound(ALARM, alerts=PAGED, send=telegram, now=NOW + timedelta(minutes=5)) == ()
     assert _line(capsys)['repeat'] is True, 'a five-minute cron does not page every five minutes'
     assert len(sent) == 1
-    assert sound(ALARM, send=telegram, now=NOW + timedelta(hours=6)) == ('telegram',), 'PLANTED CONTROL: past it'
+    assert sound(ALARM, alerts=PAGED, send=telegram, now=NOW + timedelta(hours=6)) == ('telegram',), (
+        'PLANTED CONTROL: past it'
+    )
 
 
 def test_the_repeat_window_is_the_receivers_declaration() -> None:
@@ -77,7 +81,7 @@ def test_the_repeat_window_is_the_receivers_declaration() -> None:
         return [Delivery('telegram', ok=True)]
 
     assert repeat_window({}) == timedelta(hours=6)
-    hourly = {'repeat': '1 h'}
+    hourly = {'repeat': '1 h', **PAGED}
     assert sound(ALARM, alerts=hourly, send=telegram, now=NOW) == ('telegram',)
     assert sound(ALARM, alerts=hourly, send=telegram, now=NOW + timedelta(minutes=30)) == ()
     assert sound(ALARM, alerts=hourly, send=telegram, now=NOW + timedelta(hours=1)) == ('telegram',)
@@ -99,8 +103,8 @@ def test_a_channel_that_failed_is_tried_again_next_tick() -> None:
         tries.append(True)
         return [Delivery('telegram', ok=len(tries) > 1, detail='timeout')]
 
-    assert sound(ALARM, send=flaky, now=NOW) == ()
-    assert sound(ALARM, send=flaky, now=NOW + timedelta(minutes=5)) == ('telegram',)
+    assert sound(ALARM, alerts=PAGED, send=flaky, now=NOW) == ()
+    assert sound(ALARM, alerts=PAGED, send=flaky, now=NOW + timedelta(minutes=5)) == ('telegram',)
 
 
 def test_a_process_that_imports_no_dev_code_raises_one_through_the_cli(capsys) -> None:

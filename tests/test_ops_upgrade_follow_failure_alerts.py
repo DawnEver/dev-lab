@@ -114,7 +114,7 @@ def test_a_promote_pass_that_raises_alerts_naming_the_journal(tmp_path: Path, mo
         raise RuntimeError(msg)
 
     monkeypatch.setattr(hostverbs.promote, 'run', broken)
-    monkeypatch.setattr(hostverbs, 'alert', lambda _config, title, detail: alerted.append((title, detail)))
+    monkeypatch.setattr(hostverbs, 'alert', lambda _config, _kind, title, detail: alerted.append((title, detail)))
     assert hostverbs.promote_verb(_config(tmp_path)) == 1
     said = f'RuntimeError: integrate: no such option --newest -- the full output: {hostverbs.PROMOTE_LOG}'
     assert alerted == [('promote FAILED', said)]

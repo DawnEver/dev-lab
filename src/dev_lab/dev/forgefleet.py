@@ -12,9 +12,13 @@ nothing (:func:`dev_lab.dev.forgeprovides.supplied`), so a tool whose every prov
 The cards watched are the ones the serve READS (:func:`dev_lab.dev.forgehosts.serving_cards`): a seat the family binds
 no role to (a research account) stopped serving by ruling, and its last card never makes anything dark.
 
-ONE ALARM PER EPISODE: an episode starts when the condition first holds and ends when it no longer does (a host of
-the platform ticks again; the tick serves a repo). The open episodes live in ``forge-fleet.json`` beside the
-machine file; inside one nothing is raised again, whatever the alarm channel's own repeat window.
+A DARK PLATFORM PAGES (user ruling, toolchain ledger 2026-12-10): it is read every tick as a ``fleet-dark``
+condition, and :mod:`dev_lab.supervise.alertlevel` pages it once after an hour dark and once on recovery.
+
+ONE ALARM PER EPISODE (the other fleet alarms): an episode starts when the condition first holds and ends when it no
+longer does (a host of the platform ticks again; the tick serves a repo). The open episodes live in ``forge-
+fleet.json`` beside the machine file; inside one nothing is raised again, whatever the alarm channel's own repeat
+window.
 
 A DEAD SERVER SUPERVISOR IS SOUNDED FROM ELSEWHERE (:func:`watch_servers`, 2026-12-07): forge-a1's supervisor stopped
 cycling right after its own dev-lab upgrade and its card said STALE for 10.8 days to nobody, because a card is read
@@ -45,6 +49,7 @@ from dev_lab.dev.forgeprovides import supplied
 from dev_lab.dev.opsserver import Server, declared_servers
 from dev_lab.ops.installunits import SUPERVISE
 from dev_lab.supervise import card as status_card
+from dev_lab.supervise.alertlevel import FLEET_DARK
 from dev_lab.supervise.transport import fetch_json, https_only
 
 __all__ = ['dark_platforms', 'dark_resources', 'serve_off', 'stale_supervisor', 'watch', 'watch_servers']
@@ -100,16 +105,15 @@ def dark_resources(cards: Iterable[HostCard], now: datetime) -> dict[str, tuple[
 
 
 def watch(cards: Iterable[HostCard], now: datetime, *, alarm: Callable[[Alarm], object], repo: str) -> None:
-    """Alarm once per platform going dark; close its episode when a host of it ticks again."""
+    """Read each platform's darkness every tick (:data:`FLEET_DARK`); alarm once per resource going dark."""
     cards = tuple(cards)
     dark = dark_platforms(cards, now)
     for platform in sorted({card.platform for card in cards}):
         hosts = dark.get(platform, ())
         subject = f'every {platform} host is stale: nothing serves {platform} work'
         body = f'{", ".join(hosts)}: no tick published -- check `serve` in each ~/.config/lab-commons/config.toml'
-        _episode(f'dark:{platform}', on=bool(hosts), raise_=lambda s=subject, b=body, p=platform: alarm(
-            Alarm(FLEET, repo, s, b, about=p)
-        ))  # fmt: skip
+        # A CONDITION READ EVERY TICK: the router pages it after an hour dark and once on recovery (ruling 2026-12-10).
+        alarm(Alarm(FLEET_DARK, repo, subject, body, about=platform, cleared=not hosts))
     dark_tools = dark_resources(cards, now)
     for name in sorted({tool for card in cards for tool in card.tools_present()}):
         hosts = dark_tools.get(name, ())

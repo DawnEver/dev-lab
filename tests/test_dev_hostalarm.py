@@ -182,7 +182,8 @@ def test_the_humans_get_it_through_the_notifier_and_never_a_credential() -> None
 
     raised: list[Alarm] = []
     hostalarm.step(Path(), 'r', who='gitea', alarm=raised.append, table={}, measuring=lambda *_a, **_k: PRESSED)
-    assert sound(raised[0], alerts=ALERTS, send=send, now=NOW) == ('telegram',)
+    # a workstation's pressure is a digest kind (ruling 2026-12-10); `[alerts] page` promotes it here
+    assert sound(raised[0], alerts={**ALERTS, 'page': ['pressure']}, send=send, now=NOW) == ('telegram',)
     (notice,) = sent
     assert json.dumps(LANE) in markdown(notice)
     assert headline(notice) == 'CRITICAL · gitea · / 98.0% used, 2.0 GB free'

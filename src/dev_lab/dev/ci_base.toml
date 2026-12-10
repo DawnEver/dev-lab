@@ -12,15 +12,20 @@
 # `forge serve` runs: the same tests/<part> parts, the same review, the same merge decision -- only
 # who PRODUCES and who TRIGGERS differ. Every job runs a dev_lab door; none holds logic of its own:
 #
-#   parts         `jobparts matrix --runners hosted --event`: the commit's parts and the runner each need-set needs, an
-#                 OS-free part on every OS of the event -- PR linux+windows, a full run also macos (D84) -- (the
-#                 matrix is the COMMAND's output, never a list typed here). PARTS_EVENT names the event: a merge
-#                 (a push, or merge-ready's `smoke` dispatch) takes the PR's set as its SMOKE -- every part, no
-#                 macos -- because the head was just tested as a PR (D48-1A); the nightly schedule and an on-demand
-#                 dispatch run the full set, and only while `integrate pending` says main lacks the tip
+#   parts         `jobparts matrix --runners hosted --event --changed-from`: the commit's parts and the runner each
+#                 need-set needs, an OS-free part on every OS of the event -- a PR on linux alone, and on every OS
+#                 only when it touches a declared platform-sensitive path (CHANGE_BASE, dev_lab.dev.ostiers, D178);
+#                 a full run on every OS -- each OS's rows split into its declared shards (D179) (the matrix is the
+#                 COMMAND's output, never a list typed here). PARTS_EVENT names the event: a merge (a push, or
+#                 merge-ready's `smoke` dispatch) takes the PR's set as its SMOKE because the head was just tested as
+#                 a PR (D48-1A); the nightly schedule and an on-demand (promotion) dispatch run the full set -- the
+#                 Windows/macOS backstop -- and only while `integrate pending` says main lacks the tip
 #   part          one job per row: `jobparts produce <row>`, the declared producer, posts tests/<row>
-#                 (tests/<part>, or tests/<part>@<os> off its own runner)
-#   absent-parts  always: `jobparts absent --event` posts pending (absent) on every expected row no job settled
+#                 (tests/<part>, or tests/<part>@<os> off its own runner); a SHARD row writes its record alone
+#   absent-parts  always: `partshards gather` composes each sharded row's records into its one part (a shard missing
+#                 or red: never PASS), then `jobparts absent --matrix` posts pending (absent) on every row of the
+#                 run's own matrix no job settled
+#   nightly-red   a full run: `nightlyred` opens (or comments on) one kind:defect FIX issue per red row, and fails
 #   security      `forge security run --pr N`: tests/security
 #   head-gates    `forge headgate run --pr N`: session-branch, pr-current, lock/lag -- the pre-push rows'
 #                 own judges, posted by the forge (user ruling 2026-11-07: a family check never depends on a
@@ -114,6 +119,9 @@ FAMILY_SOURCE = "${{ github.server_url }}/${{ github.repository_owner }}/"  # th
 PARTS_EVENT = "${{ (github.event_name == 'push' || inputs.smoke || inputs.pr != '') && 'pull_request' || github.event_name }}"
 # The PR this run is: the event's, else the dispatched one's (continue.yml); empty outside a PR.
 PR_NUMBER = "${{ github.event.pull_request.number || inputs.pr }}"
+# What this run's change is measured from (D178, `jobparts matrix --changed-from`): a PR's base, a dispatched PR's
+# integration tip, a push's previous tip, else (a merge's smoke dispatch) the merge's first parent.
+CHANGE_BASE = "${{ github.event.pull_request.base.sha || (inputs.pr != '' && 'origin/@integration@') || github.event.before || 'HEAD~1' }}"
 
 # ciworkflows isolates every other job and makes only this expanded setup's checkout credential-free.
 ["ci.yml".jobs.measurement]
@@ -139,8 +147,13 @@ runs-on = "ubuntu-latest"
 steps = [
     { use-steps = "setup" },
     { id = "pending", name = "Whether main still lacks the tip", if = "${{ env.PARTS_EVENT != 'pull_request' && github.ref == 'refs/heads/@integration@' }}", run = 'uv run --no-sync python -m dev_lab.dev.integrate pending "$HEAD_SHA" >> "$GITHUB_OUTPUT"' },
-    { id = "matrix", name = "The parts and their runners", if = "${{ steps.pending.outputs.pending != 'false' }}", run = 'matrix="$(uv run --no-sync python -m dev_lab.dev.jobparts matrix --runners hosted --event "$PARTS_EVENT")"; echo "matrix=$matrix" >> "$GITHUB_OUTPUT"' },
+    { id = "matrix", name = "The parts and their runners", if = "${{ steps.pending.outputs.pending != 'false' }}", run = 'matrix="$(uv run --no-sync python -m dev_lab.dev.jobparts matrix --runners hosted --event "$PARTS_EVENT" --changed-from "$CHANGE_BASE")"; echo "matrix=$matrix" >> "$GITHUB_OUTPUT"' },
 ]
+
+# A failed collection posts tests/base error from this job (jobparts.no_matrix), hence statuses: write.
+["ci.yml".jobs.parts.permissions]
+contents = "read"
+statuses = "write"
 
 # An empty matrix (a tip main already holds) runs no part, no absent-parts and no promote.
 ["ci.yml".jobs.parts.outputs]
@@ -156,7 +169,8 @@ role = "tests"  # ciworkflows renders it only where the family binds this role t
 env = { GITHUB_TOKEN = "${{ github.token }}", LAB_COMMONS_BOX = "${{ github.workspace }}/../lab-commons/box.sqlite" }
 needs = "parts"
 if = "${{ needs.parts.outputs.matrix != '' }}"
-name = "tests/${{ matrix.part }}"
+# A shard's job is its row's, ` shard <i>/<N>` added (jobparts.SHARD_JOB): run_jobs reads a failed one as its row's.
+name = "tests/${{ matrix.part }}${{ matrix.shard && format(' shard {0}', matrix.shard) || '' }}"
 runs-on = "${{ matrix.runs-on }}"
 # The repo's selection wall plus a margin (ciworkflows.part_timeout_minutes): a hung part ran to GitHub's 360-minute
 # default and its run never reached promote (dev-lab, 2026-11-20).
@@ -171,7 +185,9 @@ steps = [
     # Through buildidentity, dep --sync's native half: each stale declared native rebuilt from the tree and stamped,
     # else verify refuses the environment (numerics-lab's root native, v1 #1274); a repo with none syncs as is.
     { name = "Sync the part's extras", shell = "bash", run = 'uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen @python@ $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part "${{ matrix.part }}")' },
-    { name = "Produce and post the part", run = "uv run --no-sync python -m dev_lab.dev.jobparts produce ${{ matrix.part }}" },
+    { name = "Produce and post the part", shell = "bash", run = 'uv run --no-sync python -m dev_lab.dev.jobparts produce ${{ matrix.part }} --shard "${{ matrix.shard }}" --records "${{ runner.temp }}/shard-records"' },
+    # A SHARD posts nothing (D179): its record is kept for absent-parts, which composes the row from every shard.
+    { name = "Keep the shard's record", if = "${{ always() && matrix.shard }}", uses = "actions/upload-artifact@v4", with = { name = "shard-${{ matrix.part }}-${{ strategy.job-index }}", path = "${{ runner.temp }}/shard-records/", if-no-files-found = "ignore" } },
     # A red, hung or cancelled part kept no log, so its cause was unreadable (document-lab tests/windows, 2026-11-18):
     # the run's verify log is attached whatever ended the job (always(): a failure, a cancel, the job timeout).
     # With it, the run's per-test cells: a session the wall cut prints no summary, so its log names no red (11-21).
@@ -189,19 +205,41 @@ matrix = "${{ fromJSON(needs.parts.outputs.matrix) }}"
 
 ["ci.yml".jobs.absent-parts]
 role = "tests"  # ciworkflows renders it only where the family binds this role to ci (roles, D73)
-env = { GITHUB_TOKEN = "${{ github.token }}" }
+env = { GITHUB_TOKEN = "${{ github.token }}", MATRIX = "${{ needs.parts.outputs.matrix }}" }
 needs = ["parts", "part"]
 if = "${{ always() && needs.parts.result == 'success' && needs.parts.outputs.matrix != '' }}"
 runs-on = "ubuntu-latest"
 steps = [
     { use-steps = "setup" },
-    { name = "Post every part no job settled", run = 'uv run --no-sync python -m dev_lab.dev.jobparts absent "$HEAD_SHA" --event "$PARTS_EVENT"' },
+    { name = "Fetch the shard records", uses = "actions/download-artifact@v4", with = { pattern = "shard-*", path = "${{ runner.temp }}/shard-records", merge-multiple = true } },
+    { name = "Compose each sharded part", run = 'uv run --no-sync python -m dev_lab.dev.partshards gather "$HEAD_SHA" --matrix "$MATRIX" --records "${{ runner.temp }}/shard-records"' },
+    { name = "Post every part no job settled", run = 'uv run --no-sync python -m dev_lab.dev.jobparts absent "$HEAD_SHA" --matrix "$MATRIX"' },
 ]
 
+# A composed part's record is attached to the records prerelease (dev_lab.dev.forgerecords), hence contents: write.
 ["ci.yml".jobs.absent-parts.permissions]
-contents = "read"
+contents = "write"
 actions = "read"  # jobparts.run_jobs: a part whose job concluded failed with no record is error, not absent
 statuses = "write"
+
+# THE NIGHTLY RED IS LOUD (D178): a full run's red row -- the Windows/macOS legs a PR no longer runs among them --
+# opens one kind:defect FIX issue per row (a still-open one gets a comment), closes the FIX of a row green again, and
+# fails this job (dev-lab: macOS red every night from 12-01, unnoticed until 12-10).
+["ci.yml".jobs.nightly-red]
+role = "tests"  # ciworkflows renders it only where the family binds this role to ci (roles, D73)
+env = { GITHUB_TOKEN = "${{ github.token }}", MATRIX = "${{ needs.parts.outputs.matrix }}" }
+needs = ["parts", "absent-parts"]
+if = "${{ always() && needs.parts.outputs.matrix != '' && needs.parts.outputs.event != 'pull_request' }}"
+runs-on = "ubuntu-latest"
+steps = [
+    { use-steps = "setup" },
+    { name = "Raise every red row as a FIX", run = 'uv run --no-sync python -m dev_lab.dev.nightlyred "$HEAD_SHA" --matrix "$MATRIX"' },
+]
+
+["ci.yml".jobs.nightly-red.permissions]
+contents = "read"
+statuses = "read"
+issues = "write"
 
 ["ci.yml".jobs.security]
 role = "merge"  # ciworkflows renders it only where the family binds this role to ci (roles, D73)

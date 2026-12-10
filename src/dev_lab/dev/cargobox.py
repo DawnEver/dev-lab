@@ -22,7 +22,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, gitdirs, heavybox, storage
+from dev_lab.dev import buildidentity, cargoincremental, gitdirs, heavybox, storage
 from dev_lab.dev.platformparts import origin_url
 
 __all__ = [
@@ -203,6 +203,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         run, record = spelled(targeted(args, root=root), root=root, cost=cost, outcome=Path(scratch) / 'outcome.json')
         code = _door.run(run, cwd=cwd, check=False).returncode
+        if said := cargoincremental.bound(root):
+            emit(f'cargobox: {said}', err=True)
         if record is None:
             return code
         heavybox.learn_cargo(repo, record, key, source)
