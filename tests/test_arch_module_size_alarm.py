@@ -106,7 +106,7 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/forgework.py': 306,  # D170 (1): to be split
     'src/dev_lab/dev/forum.py': 324,  # D170 (1): to be split
     'src/dev_lab/dev/frozen.py': 587,  # D170 (1): to be split
-    'src/dev_lab/dev/githooks/runner.py': 363,  # D170 (1): to be split
+    'src/dev_lab/dev/githooks/runner.py': 350,  # D170 (1): to be split
     'src/dev_lab/dev/hpcaccount/deploy.py': 322,  # D170 (1): to be split
     'src/dev_lab/dev/hpcaccount/fleet.py': 372,  # D170 (1): to be split
     'src/dev_lab/dev/hpcaccount/spec.py': 333,  # D170 (1): to be split
@@ -128,7 +128,7 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/verify.py': 322,  # D170 (1): to be split
     'src/dev_lab/dev/walls.py': 301,  # D170 (1): to be split
     'src/dev_lab/ops/breakglass.py': 407,  # D170 (1): to be split
-    'src/dev_lab/ops/config.py': 325,  # D170 (1): to be split
+    'src/dev_lab/ops/config.py': 309,  # D170 (1): to be split
     'src/dev_lab/ops/configcheck.py': 310,  # D170 (1): to be split
     'src/dev_lab/ops/consent/client.py': 355,  # D170 (1): to be split
 }

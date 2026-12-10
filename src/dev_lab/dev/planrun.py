@@ -9,6 +9,7 @@ its digest -- topology.md 5.1)::
     python -m dev_lab.dev.planrun run --plan <plan.json> --digest <D> --steps <steps.json>   # after the code
     python -m dev_lab.dev.planrun subject --forge <host> --repo <owner/name> [--ref R]   # an ops.forge.protect grant
     python -m dev_lab.dev.planrun subject --config <host name> [--ref R]                # an ops.config grant
+    python -m dev_lab.dev.planrun subject --upgrade <host name>                         # an ops.upgrade grant
     python -m dev_lab.dev.planrun subject --account <login> --dest <user@host>          # an ops.forge.account grant
 
 The STEPS FILE says what each grant of the plan runs, in the plan's order (one step per grant). A HOST step runs an
@@ -54,7 +55,10 @@ forge at the ref, rendered as the host renders it), so building the plan needs n
 prints it. So does an ``ops.config`` step naming its host's declaration (``{"argv": ["config", "apply"],
 "config_host": "<name>"}``): :func:`dev_lab.ops.configdoor.local_subject` reads ``hosts/<name>.toml`` (and the family
 file it declares) from the config source -- the ``origin`` of the clone the machine file's ``[devhost]`` names
-(:func:`.devsource.config_source`) -- through the forge client, and digests exactly what the host's fetch reads. A host
+(:func:`.devsource.config_source`) -- through the forge client, and digests exactly what the host's fetch reads. An
+``ops.upgrade`` step naming ``config_host`` too (``{"argv": ["upgrade", ...], "config_host": "<name>"}``) is derived
+here the same way: the tip of the ``[ops.upgrade]`` ref that file declares (:mod:`.planrunupgrade`), so an upgrade on a
+host that is not the consent issuer is green before the code; the host re-checks the tip at run. A host
 that does not answer (no held session for a second-factor account) is UNREACHABLE: its derivable steps are checked
 here and its doors at run (``run`` asks every host first); any other step on it is blocked. A host that answers is
 still asked for the subject. A remote is the held session when one is open, else key-only ssh (:mod:`.planremote`).
@@ -85,7 +89,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import sshholdwire, walls
+from dev_lab.dev import devhost, planrunupgrade, sshholdwire, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.planremote import remote_for
@@ -111,6 +115,7 @@ from dev_lab.ops.consent.plan import Plan, parsed
 from dev_lab.ops.consent.plan import load as load_plan
 from dev_lab.ops.forgerequests import ACCOUNT_ACTION
 from dev_lab.ops.totp import write_private
+from dev_lab.ops.upgrade import ACTION as UPGRADE_ACTION
 
 __all__ = ['main', 'run_plan']
 
@@ -266,12 +271,16 @@ def _parser() -> argparse.ArgumentParser:
     running.add_argument('--digest', required=True, help="the plan's digest, as shown to the user")
     deriving = verbs.add_parser(
         'subject',
-        help=f'print the {forgeprotection.ACTION} or {CONFIG_ACTION} subject (derived here), or the {ACCOUNT_ACTION} '
+        help=f'print the {forgeprotection.ACTION}, {CONFIG_ACTION} or {UPGRADE_ACTION} subject (derived here), or the '
+        f'{ACCOUNT_ACTION} '
         "one (read through the issuer's read-only subject verb, no code)",
     )
     which = deriving.add_mutually_exclusive_group(required=True)
     which.add_argument('--forge', help=f'{forgeprotection.ACTION}: the public forge host whose declaration row applies')
     which.add_argument('--config', help=f'{CONFIG_ACTION}: the host whose reviewed file is hosts/<name>.toml')
+    which.add_argument(
+        '--upgrade', metavar='HOST', help=f'{UPGRADE_ACTION}: the host whose reviewed file declares [ops.upgrade]'
+    )
     which.add_argument('--account', metavar='LOGIN', help=f'{ACCOUNT_ACTION}: the login `forge account ensure` makes')
     deriving.add_argument('--dest', help=f'{ACCOUNT_ACTION}: the forge host (user@host) its grant names')
     deriving.add_argument('--repo', help=f'{forgeprotection.ACTION}: owner/name')
@@ -289,6 +298,10 @@ def _subject(args: argparse.Namespace, readers: Readers) -> str:
         if refusal:
             emit(f'planrun: as it stands {args.dest} would refuse it: {refusal}', err=True)
         return subject
+    if args.upgrade:
+        return planrunupgrade.declared_subject(
+            devhost.host_file(args.upgrade), readers.text, readers.config_source(), readers.tip
+        )
     if args.config:
         return config_subject(
             args.config, readers.text, readers.config_source(), args.ref or 'main', listed=readers.listed

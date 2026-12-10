@@ -54,7 +54,7 @@ from lab_commons.log import emit
 from lab_commons.proc import kill_process_tree
 from lab_commons.quantity import parse
 
-from dev_lab.dev import indexlock
+from dev_lab.dev import indexlock, sessionworktrees
 from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
 from dev_lab.dev.harness import context
 from dev_lab.dev.sessionowner import owner
@@ -410,6 +410,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.apply:
         for line in indexlock.clear(Path.cwd()):
             emit(f'reap: {line}')
+    if held := sessionworktrees.stop_line(Path.cwd()):
+        emit(f'reap: {held}')
     kept = len(findings) - len(chosen)
     if kept:
         emit(f'reap: {kept} listed and left running -- {DOOR}')

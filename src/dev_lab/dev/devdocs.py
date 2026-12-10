@@ -188,6 +188,11 @@ PAGES: Final[tuple[Page, ...]] = (
         'Local cleanup and run stops are checked doors both clients allow unprompted',
     ),
     Page('refusals', 'Refusals', 'Every deny refusal is a clause, a door and a pointer; the full text of each row'),
+    Page(
+        'devlab-host',
+        'The devlab host: mail between sessions',
+        'One `mail` verb any session sends with, one `MailTransport` behind it; PROPOSED, waiting on the receipt',
+    ),
     Page('feedback', 'Every wall teaches', 'The feedback layers, the wall ledger, and closing a gap before the task'),
     Page(
         'project-files',

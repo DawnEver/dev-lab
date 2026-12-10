@@ -56,6 +56,31 @@ def test_a_failed_collection_cannot_publish_a_partial_matrix(tmp_path: Path, mon
     assert posted.description.startswith(f'{jobparts.NO_MATRIX}: pytest collection failed')
 
 
+def test_a_refused_error_post_still_says_the_collection_error_first_and_names_the_token(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """lab-commons, ai-lab: a 403 on the tests/base post hid the collection error behind a credential remedy."""
+    (tmp_path / 'pyproject.toml').write_text(PYPROJECT, encoding='utf-8')
+
+    def broken(_expression: str) -> list[str]:
+        msg = "pytest collection failed with exit 2: ModuleNotFoundError: No module named 'gone'"
+        raise ValueError(msg)
+
+    def refused(*_args: object, **_kwargs: object) -> None:
+        denied = Attempt(1, 403, 'Resource not accessible by integration', Diagnosis.FORGE_REFUSED)
+        raise ForgeCallFailed(Report(('POST', 'statuses'), (denied,), 1))
+
+    monkeypatch.setattr(jobparts, 'pytest_collector', lambda _root: broken)
+    monkeypatch.setattr(jobparts, 'client_for', lambda _root: StateForge())
+    monkeypatch.setattr(jobparts, 'head_sha', lambda _root: SHA)
+    monkeypatch.setattr(jobparts, 'status_post', refused)
+    assert jobparts.main(['matrix', '--root', str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    cause = err.index("No module named 'gone'")
+    assert cause < err.index('refused'), 'the collection error comes first, the refused post after it'
+    assert 'statuses: write' in err, "the refusal names the token's missing permission"
+
+
 def test_no_matrix_is_a_named_merge_ready_refusal_never_an_endless_wait(tmp_path: Path, monkeypatch) -> None:
     """cc-market #29: the matrix came out empty, no part job ran, and merge-ready waited on tests/base forever."""
     (tmp_path / 'pyproject.toml').write_text(PYPROJECT, encoding='utf-8')

@@ -84,6 +84,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import cargostep, ostiers
+from dev_lab.dev._jobparts_refused import say_no_matrix
 from dev_lab.dev.commandtests import declared_command
 from dev_lab.dev.famtests.alwayson import assert_required_collected, resource_nodes
 from dev_lab.dev.forgeci import FAILED_JOB
@@ -473,7 +474,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.root, collect=collect, event=args.event, hosted=args.runners == 'hosted', changed=changed
             )
         except ValueError as cause:  # UndeclaredPart among them
-            emit(f'[jobparts] {no_matrix(client_for(args.root), head_sha(args.root), cause, os.environ)}', err=True)
+            failed: Exception = cause  # a name the post closes over, typed
+            say_no_matrix(
+                f'{part_context(BASE)}: {NO_MATRIX}: {failed}',
+                lambda: no_matrix(client_for(args.root), head_sha(args.root), failed, os.environ),
+            )
             return 1
         emit(json.dumps(found))
         return 0

@@ -188,7 +188,7 @@ def test_await_prints_every_new_comment_on_a_changed_thread_and_moves_the_read_r
     assert 'carol' in out
     assert 'alice' not in out, 'the receipt moved: a comment read once is not shown again'
     assert 'bob' not in out, 'PLANTED CONTROL: the comment AT the receipt time is not shown twice'
-    assert asked[-1] == '2026-11-30T10:05:00Z'
+    assert asked[1] == '2026-11-30T10:05:00Z', 'the next await reads from the receipt'
 
 
 def test_any_live_await_for_the_session_counts_whoever_launched_it(tmp_path: Path) -> None:

@@ -829,6 +829,12 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   session in it without a task; SessionStart subscribes them and says what still keeps one unheard.
 * :mod:`dev_lab.dev.forum` -- the forum seat's verbs (watch, census, read): first surface of devlab-host stage 4
   presence and watch, presence computed from forge and git facts until the host's ``sessions`` registry.
+* :mod:`dev_lab.dev.mail` -- PROPOSED addressed mail between seats and sessions (send, inbox, who) behind one
+  ``MailTransport``: the server mailbox first, the forge's labeled inbox issues its fallback; the hearer delivers
+  it whole.
+* :mod:`dev_lab.dev.mailtransport` -- the one interface addressed mail is carried through (PROPOSED).
+* :mod:`dev_lab.dev.mailserver` -- the forge-a1 server mailbox client, Gitea fallback only while it is unreachable,
+  and the hearer's presence beat (PROPOSED).
 * :mod:`dev_lab.dev.sessionfeed` -- what each session hears (tasks, threads, its PRs), whatever its branch.
 * :mod:`dev_lab.dev.sessionwake` -- an idle session woken from its one queue, one adapter per harness.
 * :mod:`dev_lab.dev.sessionreceipt` -- read receipts: the comments on a thread a session has not read, said once.
@@ -912,6 +918,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   each its own verify step and result, produced as ``tests/cargo`` by a hosted job -- never wrapped in a pytest test.
 * :mod:`dev_lab.dev.heavybox` -- heavy native work (cargo, native syncs) takes the box at a declared cost.
 * :mod:`dev_lab.dev.cargobox` -- an agent's own compiling cargo line runs in the box at its learned cost.
+* :mod:`dev_lab.dev.cargoincremental` -- after a cargo build, each crate keeps its newest incremental generations alone.
 * :mod:`dev_lab.dev.nativelock` -- a native build runs cargo ``--locked``; a commit tracking no ``Cargo.lock`` is
   refused before any build (an HPC prep job, a local sync).
 * :mod:`dev_lab.dev.testcost` -- cost is DERIVED: the ledger against the host's ``[test_budget]`` runs what
@@ -939,6 +946,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.scratchrecords` -- RECORDS-NEVER-LAND-IN-SCRATCH: a record is never written under ``scratch/``.
 * :mod:`dev_lab.dev.sessionowner` -- the agent session that owns a process, from the pid its environment inherited.
 * :mod:`dev_lab.dev.sessionworktrees` -- SESSION-WORKTREE-CAP: the most live linked worktrees one session holds.
+* :mod:`dev_lab.dev.sessionworktreeguard` -- SESSION-WORKTREE-CAP at the raw git verbs: the guard's judge, the mark.
 * :mod:`dev_lab.dev.taskbacklog` -- the work queue: a task's ordered backlog, so no session on it sits idle.
 * :mod:`dev_lab.dev.trunkbehind` -- the trunk falling behind integration is an alarm (D130).
 * :mod:`dev_lab.dev.vocabularies` -- the vocabulary many commits declare, read in one git process.
