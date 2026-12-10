@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from _task_ledger import open_task, plant_ledger
 
-from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, forum, mail, sessionfeed
+from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, forum, harness, mail, sessionfeed
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgework import Issue
 
@@ -139,13 +139,13 @@ def test_send_refuses_without_a_sender_naming_its_door(capsys: pytest.CaptureFix
     assert code == 2
     err = capsys.readouterr().err
     assert '--from' in err
-    assert mail.SEAT_ENV in err
+    assert harness.SEAT_ENV in err
     assert forge.writes == [], 'PLANTED CONTROL: a refused send writes nothing'
 
 
 def test_send_through_main_reads_the_body_from_stdin_and_says_the_id(capsys: pytest.CaptureFixture[str]) -> None:
     forge = MailForge()
-    env = {mail.SEAT_ENV: 'WSd', 'CODEX_HOME': 'x'}
+    env = {harness.SEAT_ENV: 'WSd', 'CODEX_HOME': 'x'}
     assert mail.main(['send', 'G', '--body-file', '-'], client=forge, env=env, stdin='hi G', server='') == 0  # type: ignore[arg-type]
     assert '[WSd -> G · codex]' in forge.comments[100][0]['body']
     assert 'c500' in capsys.readouterr().out

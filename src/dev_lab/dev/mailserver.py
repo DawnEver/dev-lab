@@ -18,7 +18,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons.config import section
 
@@ -92,7 +92,7 @@ class ServerTransport:
             raise MailUnreachable(msg)
         found: Any = json.loads(payload or b'{}') if payload.strip()[:1] in {b'{', b'['} else {}
         if answer.status != 200:  # noqa: PLR2004 -- HTTP OK
-            said: Any = found.get('error') if isinstance(found, dict) else ''
+            said = str(cast('dict[str, Any]', found).get('error') or '') if isinstance(found, dict) else ''
             msg = f'{method} {target}: {answer.status} {said or payload[:200].decode("utf-8", "replace")}'
             raise MailRefused(msg)
         return found

@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 import time
@@ -44,6 +43,7 @@ from lab_commons.log import emit
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgelabels import add_label, ensure_labels
 from dev_lab.dev.forgethreads import feed_dir, read_json
+from dev_lab.dev.harness import SEAT_ENV, context
 from dev_lab.dev.issuecomments import IssueComment, issue_comments
 from dev_lab.dev.mailserver import FallbackTransport, MailRefused, MailUnreachable, transport_for
 from dev_lab.dev.mailtransport import MailTransport, Message
@@ -57,8 +57,6 @@ __all__ = ['MAILBOX', 'GiteaMailbox', 'head', 'inbox_once', 'main', 'parse_head'
 MAILBOX: Final = 'seat-inbox'
 #: An inbox issue's title prefix; the addressee follows it.
 TITLE: Final = 'inbox: '
-#: The env var naming the seat a shell speaks as when ``--from`` / ``--seat`` is not given.
-SEAT_ENV: Final = 'LAB_SEAT'
 #: A message's head: ``[<from> -> <to> · <harness>]`` and an optional `` re: c<id>``.
 HEAD: Final = re.compile(r'^\[(?P<frm>[^\]\n]+?) -> (?P<to>[^\]\n]+?) · (?P<harness>[^\]\n]+)\](?: re: c(?P<re>\d+))?')
 #: The poll period of ``inbox --follow`` over Gitea alone; over the server it is the long-poll's wait instead.
@@ -89,17 +87,6 @@ def message_of(to: str, comment: IssueComment) -> Message:
     parsed = parse_head(comment.body)
     sender, harness, answers = (parsed[0], parsed[2], parsed[3]) if parsed else (comment.author, '?', '')
     return Message(str(comment.id), sender, to, harness, comment.created, comment.body, answers)
-
-
-def harness_of(env: Mapping[str, str]) -> str:
-    """The harness this process runs under, read from the variables each one sets; ``shell`` when none."""
-    if env.get('CLAUDECODE'):
-        return 'claude'
-    if any(k.startswith('CODEX_') for k in env):
-        return 'codex'
-    if any(k.startswith(('ANTIGRAVITY', 'AGY_')) for k in env):
-        return 'agy'
-    return 'shell'
 
 
 @dataclass(frozen=True)
@@ -134,7 +121,8 @@ class GiteaMailbox:
         number = self.inbox(to, create=False)
         if number is None:
             return [], dict(cursor)
-        stamp, seen = str(cursor.get('since') or ''), {str(s) for s in cursor.get('seen') or []}
+        held: list[Any] = list(cursor.get('seen') or [])
+        stamp, seen = str(cursor.get('since') or ''), {str(s) for s in held}
         fresh = [c for c in issue_comments(self.client, number, since=stamp or None) if str(c.id) not in seen]
         if not fresh:
             return [], dict(cursor)
@@ -268,14 +256,14 @@ def _run(
     args: argparse.Namespace,
     *,
     seat: str,
-    env: Mapping[str, str],
+    agent: str,
     stdin: str | None,
     sleep: Callable[[float], None],
     where: str,
 ) -> int:
     if args.verb == 'send':
         body = _body(args.body_file, stdin)
-        harness = args.harness or harness_of(env)
+        harness = args.harness or agent
         sent = transport.send(args.to, body, sender=args.sender or seat, harness=harness, reply_to=args.reply_to)
         emit(f'sent c{sent} to {args.to}')
         return 0
@@ -299,8 +287,8 @@ def main(
         emit(USAGE, err=True)
         return 2
     args = _parser().parse_args(words)
-    env = os.environ if env is None else env
-    seat = env.get(SEAT_ENV, '')
+    found = context(env)  # the ONE environment read: the harness entry (ENV-IS-READ-ONCE)
+    seat = found.seat
     if args.verb == 'send' and not (args.sender or seat):
         return _refuse('from')
     if args.verb == 'inbox' and not (args.seat or seat):
@@ -311,7 +299,9 @@ def main(
         client = client_for(Path.cwd(), repo=args.repo)
     try:
         transport = transport_for(client, GiteaMailbox(client), server=server)
-        return _run(transport, args, seat=seat, env=env, stdin=stdin, sleep=sleep, where=client.forge.identity)
+        return _run(
+            transport, args, seat=seat, agent=found.agent, stdin=stdin, sleep=sleep, where=client.forge.identity
+        )
     except MailRefused as refused:
         emit(f'MAIL REFUSED by the server mailbox: {refused}', err=True)
         return 1
