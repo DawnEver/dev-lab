@@ -46,6 +46,7 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
+    _task_ready,
     hoststrength,
     native_session,
     openfix,
@@ -510,13 +511,12 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     words, dry = args.words, args.dry_run
     if args.verb == 'next':
         fields = taskmodules.fields_of(root, slug)
-        skip, skipped = _weak_skip(root, fields)
-        served = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd), seat=args.seat or '',
-                                   defer=tuple(args.defer or ()), reason=args.reason or '', dry_run=dry, skip=skip,
-                                   skipped=skipped)  # fmt: skip
+        served, waits = _task_ready.claim(root, slug, cwd, _weak_skip(root, fields), seat=args.seat or '',
+                                          defer=tuple(args.defer or ()), reason=args.reason or '',
+                                          dry_run=dry)  # fmt: skip
         item = served.item
         seat = _seat_shown(args.seat or fields.get('seat', '').strip())
-        passed = ''.join(f'[task] skipped {ref}: assigned to {owner}\n' for ref, owner in served.skipped)
+        passed = _task_ready.passed(waits, served.skipped)
         if dry:
             return _dry(f'{passed}[task] next for {slug} (seat {seat}) would claim (from {served.task} {item.source}): '
                         f'{item.line}', dry=dry)  # fmt: skip
@@ -524,8 +524,7 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
             f'{passed}[task] next for {slug} (seat {seat}) (from {served.task} {item.source}): {item.line}\n'
             f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served.task}'
         )
-        fix = openfix.task_line(cwd, slug)
-        return f'{said}\n{fix}' if fix else said
+        return _task_ready.joined(said, _task_ready.alarm(root, slug, args.seat or ''), openfix.task_line(cwd, slug))
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
                                dry_run=dry)  # fmt: skip
