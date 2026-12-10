@@ -11,19 +11,36 @@ never denies, because it is opinion. ``dbg_macro`` and ``todo`` are left-in debu
 ``unsafe_op_in_unsafe_fn`` makes every unsafe operation its own audited block (Rust 2024's default), and
 ``unused_must_use`` turns an ignored ``Result`` into an error. ``unsafe_code`` is NOT forbidden: a workspace's FFI
 crates need it, and which crates may is ``dependencies.toml`` ``[rust.std] unsafe``'s (OWNER-DAG), not a lint's.
+
+THE NAMED PEDANTIC DENIES (:data:`DENIED_PEDANTIC`, the family's rule): three pedantic lints guard numeric casts that
+silently lose a value -- truncation, a lost sign, lost precision -- so they are denied while the rest of ``pedantic``
+stays warn. They are declared HERE once: the rendered ``[workspace.lints.clippy]`` denies them, and the cargo step's
+clippy flags derive from the same rows (:func:`denied_lints`), so CI denies exactly what the manifest denies and a
+pedantic warning outside the set never fails the step.
 """
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Final, cast
 
-__all__ = ['CARGO_FILE', 'CARGO_SECTION_PREFIX', 'CARGO_SECTION_ROWS', 'CLIPPY_LINTS', 'RUST_LINTS']
+__all__ = [
+    'CARGO_FILE',
+    'CARGO_SECTION_PREFIX',
+    'CARGO_SECTION_ROWS',
+    'CLIPPY_LINTS',
+    'DENIED_PEDANTIC',
+    'RUST_LINTS',
+    'denied_lints',
+]
 
 CARGO_FILE: Final = 'Cargo.toml'
 RUST_LINTS: Final = '[workspace.lints.rust]'
 CLIPPY_LINTS: Final = '[workspace.lints.clippy]'
 #: One home, as the pyproject tables: the tables live in the workspace manifest under their full path.
 CARGO_SECTION_PREFIX: Final[tuple[str, ...]] = ()
+
+#: The pedantic lints denied by name; the rest of ``pedantic`` warns.
+DENIED_PEDANTIC: Final[tuple[str, ...]] = ('cast_possible_truncation', 'cast_sign_loss', 'cast_precision_loss')
 
 #: ``(dotted path, EXACT scalars, SETS)``, the shape of every section rows table.
 CARGO_SECTION_ROWS: Final[dict[str, tuple[tuple[str, ...], dict[str, object], dict[str, tuple[str, ...]]]]] = {
@@ -39,7 +56,22 @@ CARGO_SECTION_ROWS: Final[dict[str, tuple[tuple[str, ...], dict[str, object], di
             'pedantic': {'level': 'warn', 'priority': -1},
             'dbg_macro': 'deny',
             'todo': 'deny',
+            **dict.fromkeys(DENIED_PEDANTIC, 'deny'),
         },
         {},
     ),
 }
+
+
+def _level(value: object) -> object:
+    """A lint row's level: the scalar itself, or a table's ``level``."""
+    return cast('dict[str, object]', value).get('level') if isinstance(value, dict) else value
+
+
+def denied_lints() -> tuple[str, ...]:
+    """Every lint the rows deny, as a ``-D`` flag names it: ``clippy::<lint>`` for clippy's, bare for rustc's."""
+    found: list[str] = []
+    for table, prefix in ((CLIPPY_LINTS, 'clippy::'), (RUST_LINTS, '')):
+        _, exact, _ = CARGO_SECTION_ROWS[table]
+        found += [f'{prefix}{lint}' for lint, value in exact.items() if _level(value) == 'deny']
+    return tuple(found)

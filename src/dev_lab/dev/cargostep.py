@@ -1,4 +1,8 @@
-"""THE CARGO PART -- ``cargo fmt``, ``clippy``/``doc`` (``-D warnings``) and ``cargo test``, run natively beside pytest.
+"""THE CARGO PART -- ``cargo fmt``, ``clippy`` (the family's denied lints), ``doc -D warnings`` and ``cargo test``.
+
+Run natively beside pytest. Clippy denies exactly the lints the family's lint rows deny
+(:func:`dev_lab.dev._famconfig_cargo_rows.denied_lints`: clippy's default groups and a named set of pedantic ones);
+the rest of ``pedantic`` warns and never fails the step.
 
 User ruling 2026-11-24 (T8). A repo's Rust suite runs one step per workspace and :data:`COMMANDS` entry, each with
 its own :class:`~dev_lab.dev.reports.StepReport` and so its own result in the verdict: a red names
@@ -44,6 +48,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, heavybox
+from dev_lab.dev._famconfig_cargo_rows import denied_lints
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url, part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
@@ -77,7 +82,7 @@ __all__ = [
 BANNER: Final = '--- cargo test ---\n'
 #: The forge part the Rust suite posts as, ``tests/cargo``: its own result, never inside a pytest part.
 PART: Final = 'cargo'
-#: Each workspace's commands, cheapest first: formatting, lints and rustdoc (``-D warnings``), then the tests.
+#: Each workspace's commands, cheapest first: formatting, lints (the denied rows), rustdoc (``-D warnings``), tests.
 COMMANDS: Final = ('fmt', 'clippy', 'doc', 'test')
 #: The lab-commons array entry (``module:function``) that runs one :func:`items` entry on a compute node.
 ITEM_ENTRY: Final = 'dev_lab.dev.cargostep:run_item'
@@ -226,12 +231,17 @@ def workspaces(root: Path, tracked: Iterable[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _deny_flags() -> list[str]:
+    """``-D <lint>`` for every lint the family's rows deny -- never ``-D warnings``, which would deny pedantic too."""
+    return [flag for lint in denied_lints() for flag in ('-D', lint)]
+
+
 def argv(cargo: str, manifest: str, command: str) -> list[str]:
     """The cargo argv of one :data:`COMMANDS` entry -- or ``check``, ``forge land``'s compile gate -- for *manifest*."""
     tail = {
         'check': ['--workspace', '--all-targets', '--locked'],
         'fmt': ['--all', '--', '--check'],
-        'clippy': ['--workspace', '--all-targets', '--locked', '--', '-D', 'warnings'],
+        'clippy': ['--workspace', '--all-targets', '--locked', '--', *_deny_flags()],
         # rustdoc's own flags as a --config, so the deny rides the argv on every host, not an env to forget.
         'doc': ['--workspace', '--no-deps', '--locked', '--config', 'build.rustdocflags=["-D", "warnings"]'],
         'test': ['--workspace', '--locked'],
