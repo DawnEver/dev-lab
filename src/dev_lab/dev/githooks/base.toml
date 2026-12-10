@@ -318,6 +318,14 @@ id = "reclaim"
 run = ["python", "-m", "dev_lab.dev.reclaimrun", "--background"]
 always_run = true
 
+# A NEW WORKTREE OF A SHARED core.bare = true REPO RUNS GIT (dev_lab.dev.worktreeunbare, toolchain B44): a raw
+# `git worktree add` reaches no dev-lab door, and under extensions.worktreeConfig the tree then refuses every git
+# command; the row writes its config.worktree core.bare = false and names the door. FIRST: before any row runs git.
+[[post-checkout]]
+id = "unbare"
+run = ["python", "-m", "dev_lab.dev.worktreeunbare"]
+always_run = true
+
 # KEEP WHAT GIT STOPPED TRACKING BUT THE REPO NOW IGNORES (dev_lab.dev.keepignored): a commit that untracks a path
 # beside a .gitignore line (local state moved out of git) would have git DELETE it from every checkout that takes the
 # commit in; the row writes the previous head's bytes back, never over a file, never for a path still tracked or not
