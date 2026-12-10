@@ -22,13 +22,12 @@ THE BINDING IS THE FAMILY'S, NEVER A REPO'S: dev-lab names no machine and no clo
     merge = "ci"
     promote = { host = "<name>" }
     prune = "ci"
-    relock = { host = "<name>" }         # GitHub's default is "ci" (:data:`DEFAULTS`); Gitea binds a host (D139)
+    relock = { host = "<name>" }         # every forge: the ops host's [ops.relock] (D139, 2026-12-09)
 
     [roles.repos."<owner>/<repo>"]       # optional: one repo's roles over its forge's
     tests = "ci"
 
-A role unbound for a repo takes its forge's :data:`DEFAULTS` kind if it has one; else it, a kind its role cannot
-take (:data:`TAKES`), a kind its forge refuses for it (:data:`REFUSED_ON`), or an ``hpc`` binding no declared grant
+A role unbound for a repo, a kind its role cannot take (:data:`TAKES`), or an ``hpc`` binding no declared grant
 resolves is refused by name, naming the table to add (:class:`Unbound`). A process with no family layer -- a forge CI
 job -- reads the KINDS the render carried into its environment (:data:`ROLES_ENV`, rendered from this same
 binding by :mod:`dev_lab.dev.ciworkflows`), never a default.
@@ -71,7 +70,6 @@ from dev_lab.dev.retired import family
 
 __all__ = [
     'CI',
-    'DEFAULTS',
     'DUTIES',
     'HOST',
     'HPC',
@@ -79,7 +77,6 @@ __all__ = [
     'MERGE',
     'PROMOTE',
     'PRUNE',
-    'REFUSED_ON',
     'RELOCK',
     'REVIEW',
     'ROLES',
@@ -118,7 +115,7 @@ REVIEW: Final = 'review'
 MERGE: Final = 'merge'
 PROMOTE: Final = 'promote'
 PRUNE: Final = 'prune'
-#: The rolling relock of the integration lock (``relock.yml``, D129, D131).
+#: The rolling relock of the integration lock: an ops host's ``[ops.relock]`` duty on every forge (D139, 2026-12-09).
 RELOCK: Final = 'relock'
 #: Every role a repo's PR lifecycle has, in lifecycle order.
 ROLES: Final = (TESTS, REVIEW, MERGE, PROMOTE, PRUNE, RELOCK)
@@ -138,13 +135,8 @@ TAKES: Final = {
     MERGE: (CI, HPC),
     PROMOTE: (CI, HOST),
     PRUNE: (CI, HPC, HOST),
-    RELOCK: (CI, HOST),
+    RELOCK: (HOST,),  # ONE relock producer (user ruling 2026-12-09): GitHub's relock.yml is retired
 }
-#: The kind a role takes, per forge, when the family binds it nowhere: a GitHub repo relocks in GitHub Actions
-#: (D129, D131); a Gitea repo has no default -- it relocks on its ops host's ``[ops.relock]`` (user ruling D139).
-DEFAULTS: Final = {'github': {RELOCK: CI}}
-#: The kinds a forge refuses for a role, each with why: a Gitea repo carries no relock workflow (D139).
-REFUSED_ON: Final = {('gitea', RELOCK, CI): 'a Gitea repo carries no relock workflow (user ruling D139)'}
 #: The ``[ops.<duty>]`` a :data:`HOST` bound to a role must carry.
 DUTIES: Final = {REVIEW: 'judge', PROMOTE: 'promote', RELOCK: 'relock'}
 
@@ -214,9 +206,9 @@ class Roles:
     def of_kinds(cls, **kinds: str) -> Roles:
         """Roles naming only kinds (a planted fixture, or what :data:`ROLES_ENV` carries, every role named).
 
-        A planted fixture naming no ``relock`` takes GitHub's default, ``ci``.
+        A planted fixture naming no ``relock`` takes its one kind, ``host``.
         """
-        return cls({role: Executor(kinds[role] if role in kinds else DEFAULTS['github'][role]) for role in ROLES})
+        return cls({role: Executor(kinds[role] if role in kinds else {RELOCK: HOST}[role]) for role in ROLES})
 
 
 def _is_hpc(value: object) -> bool:
@@ -282,9 +274,6 @@ def binding(layer: Mapping[str, Any], forge: str, repo: str, role: str) -> tuple
     elif role in table.get(forge, {}):
         where = f'[roles.{forge}] {role}'
         value = table[forge][role]
-    elif role in DEFAULTS.get(forge, {}):
-        where = f'[roles.{forge}] {role} (default)'
-        value = DEFAULTS[forge][role]
     else:
         msg = (
             f'{repo} on {forge}: {role} is unbound -- bind it in [roles.{forge}] or [roles.repos."{repo}"] ({_SHAPES})'
@@ -299,9 +288,6 @@ def _bound(layer: Mapping[str, Any], forge: str, repo: str, role: str) -> Execut
     where, executor = binding(layer, forge, repo, role)
     if executor.kind not in TAKES[role]:
         msg = f'{where} = {executor}: {role} is performed by {list(TAKES[role])} alone'
-        raise Unbound(msg)
-    if (why := REFUSED_ON.get((forge, role, executor.kind))) is not None:
-        msg = f'{where} = {executor}: {why} -- bind {{ host = "<name>" }}, a host carrying [ops.{DUTIES[role]}]'
         raise Unbound(msg)
     if executor.kind == HPC and not accounts(executor, layer):
         msg = (

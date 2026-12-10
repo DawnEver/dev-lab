@@ -85,6 +85,7 @@ review = { host = "judgehost" }
 merge = "ci"
 promote = "ci"
 prune = "ci"
+relock = { host = "relockhost" }
 
 [roles.gitea]
 tests = { hpc = "alpha", role = "verification" }
@@ -198,6 +199,7 @@ def test_a_host_binding_needs_a_host_file_carrying_the_duty() -> None:
     del cards['promotehost']['ops']['promote']
     del cards['relockhost']['ops']['relock']
     assert role_host_refusals(LAYER, cards) == [
+        '[roles.github] relock = { host = "relockhost" }: that host carries no [ops.relock]',
         '[roles.gitea] promote = { host = "promotehost" }: that host carries no [ops.promote]',
         '[roles.gitea] relock = { host = "relockhost" }: that host carries no [ops.relock]',
     ]
@@ -205,12 +207,17 @@ def test_a_host_binding_needs_a_host_file_carrying_the_duty() -> None:
     assert lone[0].endswith('no host file declares that host')
 
 
-def test_a_gitea_repo_relocks_on_a_host_and_a_github_repo_in_ci_by_default() -> None:
-    """User ruling D139: the ci default is GitHub's alone."""
+def test_every_forge_relocks_on_its_bound_host() -> None:
+    """User ruling 2026-12-09 (one relock producer): GitHub alike -- the ops host's [ops.relock] duty."""
     assert roles_for(LAYER, 'gitea', 'team/app').of('relock') == Executor(HOST, host='relockhost')
-    assert roles_for(LAYER, 'github', 'owner/lib').kind('relock') == CI
-    hosted = _layer(github={**LAYER['roles']['github'], 'relock': {'host': 'relockhost'}})
-    assert roles_for(hosted, 'github', 'owner/lib').of('relock') == Executor(HOST, host='relockhost')
+    assert roles_for(LAYER, 'github', 'owner/lib').of('relock') == Executor(HOST, host='relockhost')
+
+
+def test_a_github_repo_with_no_relock_binding_is_refused_naming_the_door() -> None:
+    """No forge defaults its relock: GitHub's relock.yml is retired (user ruling 2026-12-09)."""
+    table = {role: value for role, value in LAYER['roles']['github'].items() if role != 'relock'}
+    with pytest.raises(Unbound, match=r'relock is unbound -- bind it in \[roles\.github\].*carries \[ops\.relock\]'):
+        roles_for(_layer(github=table), 'github', 'owner/lib').of('relock')
 
 
 def test_a_gitea_repo_with_no_relock_binding_is_refused_naming_the_door() -> None:
@@ -231,10 +238,11 @@ def test_a_reader_asking_one_role_never_resolves_an_unbound_other() -> None:
         roles.kind('relock')
 
 
-def test_a_gitea_relock_on_ci_is_refused_naming_the_host_door() -> None:
-    table = {**LAYER['roles']['gitea'], 'relock': 'ci'}
-    with pytest.raises(Unbound, match=r'carries no relock workflow \(user ruling D139\) -- bind \{ host = "<name>" \}'):
-        roles_for(_layer(gitea=table), 'gitea', 'team/app').of('relock')
+@pytest.mark.parametrize(('forge', 'repo'), [('gitea', 'team/app'), ('github', 'owner/lib')])
+def test_a_relock_on_ci_is_refused_on_every_forge(forge: str, repo: str) -> None:
+    table = {**LAYER['roles'][forge], 'relock': 'ci'}
+    with pytest.raises(Unbound, match=r"relock is performed by \['host'\] alone"):
+        roles_for(_layer(**{forge: table}), forge, repo).of('relock')
 
 
 def test_a_hosts_list_is_the_binding_or_refused(tmp_path: Path) -> None:
@@ -254,11 +262,7 @@ def test_a_hosts_list_is_the_binding_or_refused(tmp_path: Path) -> None:
             'promotehost: [ops] repos lists https://github.com/owner/lib.git, whose promote the family binds to '
             '"ci": the binding is the source'
         ),
-        (
-            'relockhost: [ops.relock] repos lists https://github.com/owner/lib.git, whose relock the family binds '
-            'to "ci": the binding is the source'
-        ),
-    ]
+    ], 'a GitHub repo relocks on its bound host too (user ruling 2026-12-09)'
 
 
 # -- the retired placements --------------------------------------------------------------------------------------------
@@ -289,13 +293,13 @@ def test_this_repo_declares_no_placement() -> None:
 def test_a_gitea_repo_off_ci_renders_no_workflow() -> None:
     """D77: the judge prepares its own bundle, so a Gitea repo of the HPC and a judge renders no lifecycle workflow.
 
-    Nor a relock: its ops host relocks it (user ruling D139).
+    Nor a relock, on any forge: its ops host relocks it (user rulings D139, 2026-12-09).
 
     PLANTED CONTROL: the same Gitea repo with every role on the forge's CI renders, and GitHub's ``ci.yml`` does.
     """
     assert set(placed(OWN_GITEA, 'x', 'gitea', GITEA)) == set()
     assert 'relock.yml' not in placed(OWN_GITEA, 'x', 'gitea', EVERY_CI), 'a Gitea repo carries no relock workflow'
-    assert 'relock.yml' in placed(OWN, 'x', 'github', GITHUB), "PLANTED CONTROL: GitHub's default relocks in CI"
+    assert 'relock.yml' not in placed(OWN, 'x', 'github', EVERY_CI), 'nor a GitHub repo (user ruling 2026-12-09)'
     assert placed(OWN_GITEA, 'x', 'gitea', EVERY_CI), 'PLANTED CONTROL: on the forge CI the same Gitea repo renders'
     assert CI_WORKFLOW in placed(OWN, 'x', 'github', GITHUB)
 

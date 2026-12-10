@@ -19,6 +19,7 @@ from dev_lab.dev import drift, forgeservesteps
 from dev_lab.dev.forgealarm import DRIFT, Alarm
 from dev_lab.dev.lockpins import Installed
 from dev_lab.dev.relock import TITLE as RELOCK_TITLE
+from dev_lab.ops.installunits import RELOCK_NOW
 
 _GIT = shutil.which('git') or 'git'
 _NOW = datetime(2026, 11, 3, 12, tzinfo=UTC)
@@ -170,7 +171,7 @@ def test_the_repo_wide_pass_runs_the_census_and_never_relocks_and_a_failure_is_s
     """The census rides the elected poller's repo-wide pass; one that cannot run is said, never a crash."""
     order: list[str] = []
     for name in ('serve_continue_landed', 'prune_duty', 'hygiene', 'malformed_requests', 'request_statuses', 'starved',
-                 'prompt', 'trunk_step', 'relock_step'):  # fmt: skip
+                 'prompt', 'trunk_step'):  # fmt: skip
         monkeypatch.setattr(forgeservesteps, name, lambda *_a, **_k: None)
     carry(monkeypatch, HPC_REPO)  # the hpc tick prunes: prune is bound to hpc
 
@@ -184,7 +185,7 @@ def test_the_repo_wide_pass_runs_the_census_and_never_relocks_and_a_failure_is_s
     forgeservesteps.repo_wide(
         tmp_path, 'r', lambda _r: None, 'h', (), clock=lambda: _NOW, say=said.append, alarm=lambda _a: None
     )  # fmt: skip
-    assert order == ['drift'], 'no tick relocks itself: it triggers the bound executor (D129, D79)'
+    assert order == ['drift'], "no tick relocks: the ops host's [ops.relock] does (user ruling 2026-12-09)"
     assert said == ['[serve] the drift census did not run: git show failed']
 
 
@@ -275,10 +276,10 @@ def _consumer(tmp_path: Path, url: str, pinned: str, *, relocked: datetime | Non
     return clone
 
 
-def test_a_silent_relock_is_a_drift_finding_keyed_relock_naming_the_dispatch(
+def test_a_silent_relock_is_a_drift_finding_keyed_relock_naming_the_host_duty(
     dependency: tuple[str, str, str], tmp_path: Path
 ) -> None:
-    """D129: a sibling ahead past the bound and no relock commit inside it -- the CI job did not run."""
+    """D129: a sibling ahead past the bound and no relock commit inside it -- the ops host's duty did not run."""
     url, pinned, _ = dependency
     clone = _consumer(tmp_path, url, pinned, relocked=_NOW - timedelta(days=4))
     lag = drift.lag('dev-lab', url, pinned, cache=tmp_path / 'cache', schemes=_LOCAL)
@@ -286,8 +287,8 @@ def test_a_silent_relock_is_a_drift_finding_keyed_relock_naming_the_dispatch(
     assert found is not None
     assert found.about == 'relock'
     assert 'dev-lab' in found.subject
-    assert 'relock.yml' in found.action
-    assert 'workflow_dispatch' in found.action
+    assert RELOCK_NOW in found.action
+    assert 'relock.yml' not in found.action, 'no workflow relocks (user ruling 2026-12-09)'
     alarm = drift.alarm_of('o/x', found)
     assert (alarm.kind, alarm.about) == (DRIFT, 'relock')
 

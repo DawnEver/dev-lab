@@ -1,21 +1,25 @@
-"""A GITEA REPO IS RELOCKED BY ITS OPS HOST (user ruling D139): the ``[ops.relock]`` duty, never a Gitea workflow.
+"""EVERY FAMILY REPO IS RELOCKED BY ITS OPS HOST: the ``[ops.relock]`` duty is the ONE relock producer.
 
-The family binds ``[roles.gitea] relock = { host = "<name>" }`` (:mod:`dev_lab.dev.roles`); that host's
-``[ops.relock] repos`` lists the repos it relocks, and the config-source check holds the list to the binding
-(:func:`dev_lab.ops.configcheck.check_roles`). Each pass (the hourly timer, :mod:`dev_lab.ops.install`), per repo:
+User rulings D139 (a Gitea repo) and 2026-12-09 (GitHub alike: GitHub Actions skipped its scheduled ``relock.yml``
+runs for weeks, silently; that workflow is retired). The family binds ``relock = { host = "<name>" }`` for each forge
+(:mod:`dev_lab.dev.roles`); that host's ``[ops.relock] repos`` lists the repos it relocks, and the config-source check
+holds the list to the binding (:func:`dev_lab.ops.configcheck.check_roles`). Each pass (the hourly timer,
+:mod:`dev_lab.ops.install`), per repo:
 
-* fetches the host's clone (:func:`dev_lab.ops.clones.sync`, made on first use) with the promote credential -- the
-  host's one forge identity, which the clone's own ``credential.helper`` hands both git and the forge client;
+* picks the repo's credential (:func:`credentials_for`): on a forge where the host acts as an App
+  (``[ops.breakglass.apps]``, GitHub) an installation token minted for this pass, else the promote credential;
+* fetches the host's clone (:func:`dev_lab.ops.clones.sync`, made on first use) with it -- the clone's own
+  ``credential.helper`` hands it to both git and the forge client;
 * checks out ``origin/<integration>`` in a fresh worktree under ``[ops] home`` and the family temp prefix;
-* runs the SAME verb the GitHub ``relock.yml`` job runs, ``python -m dev_lab.dev.relock --root <checkout>``, bounded
-  by :data:`TIMEOUT_S`: it relocks lock-only, pushes :data:`dev_lab.dev.relock.BRANCH` with a lease, opens or edits
-  the rolling pull request, and sounds the ``relock`` drift alarm on a failure or a silent relock;
+* runs ``python -m dev_lab.dev.relock --root <checkout>``, bounded by :data:`TIMEOUT_S`: it relocks lock-only, pushes
+  :data:`dev_lab.dev.relock.BRANCH` with a lease, opens or edits the rolling pull request, and sounds the ``relock``
+  drift alarm on a failure or a silent relock;
 * removes the checkout.
 
-The verb runs with the promote credential in its environment (:func:`credential_overlay`), not only in the clone's
-config: ``uv lock`` fetches a private git dependency on the same forge from uv's own cache, where the
-clone's ``credential.helper`` is not read -- forge-a1 2026-12-07, every resolution of v1 ended in ``could not read
-Username ... terminal prompts disabled``.
+The verb runs with the repo's credential, then the promote credential, in its environment
+(:func:`credential_overlay`), not only in the clone's config: ``uv lock`` fetches a private git dependency from uv's
+own cache, where the clone's ``credential.helper`` is not read -- forge-a1 2026-12-07, every resolution of v1 ended
+in ``could not read Username ... terminal prompts disabled``.
 
 A failed pass is an alert naming what the verb said (:func:`dev_lab.ops.hostverbs.relock_verb`); one failing repo
 never stops the next.
@@ -35,16 +39,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+from urllib.parse import urlsplit
 
 import lab_commons.launch as _door
 from lab_commons.config import CONFIG_ENV, FAMILY_TABLE
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
+from dev_lab.dev.forge import forge_of_url
+from dev_lab.dev.forgeapp import installation
 from dev_lab.ops.clones import CloneUnusable, declared, git, read_only_helper, sync
 from dev_lab.ops.config import OpsConfig, repo_name
+from dev_lab.ops.served import app_of_forge
 
-__all__ = ['TIMEOUT_S', 'Outcome', 'credential_overlay', 'family_overlay', 'run']
+__all__ = ['TIMEOUT_S', 'Mint', 'Outcome', 'credential_overlay', 'credentials_for', 'family_overlay', 'run']
 
 #: The bound on one repo's relock: twice the door's own (:data:`dev_lab.dev.relock.DOOR_TIMEOUT_S`).
 TIMEOUT_S: Final = 3600.0
@@ -67,17 +75,59 @@ class Outcome:
 Relock = Callable[[list[str], Path], tuple[int, str]]
 
 
-def credential_overlay(credentials: str) -> dict[str, str]:
-    """The environment overlay giving every git a child starts ``credential.helper`` reading *credentials*.
+#: An App's installation token for a repository: its URL, the App id and its key file -> the token.
+Mint = Callable[[str, int, Path], str]
 
-    Git's ``GIT_CONFIG_COUNT`` keys, so a git anywhere -- uv's cache included -- authenticates as the promote identity;
-    the helper is :func:`~dev_lab.ops.clones.read_only_helper`, so no git ever writes or locks beside the file.
+
+def _installation_token(url: str, app_id: int, key_file: Path) -> str:
+    return installation(forge_of_url(url), app_id, key_file)[1]
+
+
+def credentials_for(config: OpsConfig, url: str, held: Path, *, mint: Mint = _installation_token) -> str:
+    """The credential store the relock of *url* presents: its forge's App, else the promote credential.
+
+    Where ``[ops.breakglass.apps]`` names an App for *url*'s forge (GitHub refuses a standing token) the host's ONE
+    identity there is that App: an installation token is minted (:func:`dev_lab.dev.forgeapp.installation`, the one
+    minting code) from the relock's own key ``[ops.relock] app_key`` -- never the break-glass key, root's alone --
+    and written to a store file in *held*, the pass's own directory, so it outlives no pass. No ``app_key`` there
+    is a :class:`ValueError` naming it and its door.
     """
-    return {
-        'GIT_CONFIG_COUNT': '1',
-        'GIT_CONFIG_KEY_0': 'credential.helper',
-        'GIT_CONFIG_VALUE_0': read_only_helper(credentials),
-    }
+    apps = config.breakglass.apps if config.breakglass is not None else {}
+    found = app_of_forge(apps, url) if urlsplit(url).hostname in apps else None
+    if found is None:
+        return config.promote.credentials if config.promote is not None else ''  # load refuses that: no promote
+    key = config.relock.app_key if config.relock is not None else ''
+    if not key:
+        msg = (
+            f"{url}'s forge acts as an App, yet {config.path} declares no [ops.relock] app_key (the relock's own "
+            'key of that App, promote-owned): declare it, then place it with '
+            '`python -m dev_lab.ops secret place --path <app_key>`'
+        )
+        raise ValueError(msg)
+    host = forge_of_url(url).host
+    store = held / f'{host}-credentials'
+    store.write_text(
+        f'https://x-access-token:{mint(url, found[0], Path(key))}@{host}\n', encoding='utf-8', newline='\n'
+    )
+    store.chmod(0o600)
+    return store.as_posix()
+
+
+def credential_overlay(*stores: str) -> dict[str, str]:
+    """The environment overlay giving every git a child starts a ``credential.helper`` per store, in order.
+
+    Git's ``GIT_CONFIG_COUNT`` keys, so a git anywhere -- uv's cache included -- authenticates: each store answers
+    for its own host (the repo's forge first, then the promote credential, a sibling on another forge). Each helper
+    is :func:`~dev_lab.ops.clones.read_only_helper`, so no git ever writes or locks beside a file.
+    """
+    once = list(dict.fromkeys(stores))
+    overlay = {'GIT_CONFIG_COUNT': str(len(once))}
+    for index, store in enumerate(once):
+        overlay |= {
+            f'GIT_CONFIG_KEY_{index}': 'credential.helper',
+            f'GIT_CONFIG_VALUE_{index}': read_only_helper(store),
+        }
+    return overlay
 
 
 def family_overlay(family: str, held: Path) -> dict[str, str]:
@@ -145,17 +195,25 @@ def _cause_first(said: str) -> str:
     return f'{cause.strip()} -- tail: {tail}' if cause and cause not in tail else tail
 
 
-def run(config: OpsConfig, *, relock: Relock | None = None) -> list[Outcome]:
+def run(config: OpsConfig, *, relock: Relock | None = None, mint: Mint = _installation_token) -> list[Outcome]:
     """Relock every ``[ops.relock]`` repo, one line each; a failure in one never stops the next."""
     if config.relock is None or config.promote is None:
         msg = f'{config.path} enables no [ops.relock]'
         raise ValueError(msg)
     family = config.config_source.family.get('to', '') if config.config_source is not None else ''
     config.home.mkdir(parents=True, exist_ok=True)
+    outcomes: list[Outcome] = []
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}relock-family-', dir=config.home) as held:
-        overlay = {**credential_overlay(config.promote.credentials), **family_overlay(family, Path(held))}
-        verb = _verb(config.python, overlay) if relock is None else relock
-        outcomes = [_one(config, url, config.promote.credentials, verb) for url in config.relock.repos]
+        layer = family_overlay(family, Path(held))
+        for url in config.relock.repos:
+            try:
+                credentials = credentials_for(config, url, Path(held), mint=mint)
+            except (OSError, ValueError, TypeError) as unminted:  # the App refused, its key unreadable
+                outcomes.append(Outcome(repo_name(url), 'failed', f'no credential: {unminted}'))
+                continue
+            overlay = {**credential_overlay(credentials, config.promote.credentials), **layer}
+            verb = _verb(config.python, overlay) if relock is None else relock
+            outcomes.append(_one(config, url, credentials, verb))
     for outcome in outcomes:
         emit(f'[ops relock] {outcome.repo}: {outcome.state} {outcome.detail}'.rstrip())
     return outcomes

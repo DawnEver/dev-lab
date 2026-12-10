@@ -31,7 +31,6 @@ from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import Policy
-from dev_lab.dev.relocktrigger import ClientExecutor, Run
 from dev_lab.dev.reviewgate import file_at, manifest_at
 from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
@@ -248,14 +247,6 @@ class Forge(Protocol):
         """The text of *path* at *ref*; raises ``ValueError`` when it cannot be read."""
         ...
 
-    def workflow_runs(self, workflow: str) -> Sequence[Run]:
-        """The newest listed runs of *workflow*, newest first."""
-        ...
-
-    def dispatch(self, workflow: str, ref: str) -> None:
-        """Start *workflow* on *ref* (``workflow_dispatch``)."""
-        ...
-
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """``(tip, held)``: *branch* re-read now, and whether it holds *sha*; raises ``OSError`` when unread."""
         ...
@@ -318,14 +309,6 @@ class ClientForge:
     def file_at(self, path: str, ref: str) -> str:
         """The text of *path* at *ref*, as the forge holds it (:func:`dev_lab.dev.reviewgate.file_at`)."""
         return file_at(self._client, path, ref)
-
-    def workflow_runs(self, workflow: str) -> Sequence[Run]:
-        """The newest runs of *workflow*, newest first (:func:`dev_lab.dev.relocktrigger.runs_of`)."""
-        return ClientExecutor(self._client).workflow_runs(workflow)
-
-    def dispatch(self, workflow: str, ref: str) -> None:
-        """Start *workflow* on *ref* by ``workflow_dispatch`` (the App needs ``actions: write``)."""
-        ClientExecutor(self._client).dispatch(workflow, ref)
 
     @property
     def _header(self) -> str:
