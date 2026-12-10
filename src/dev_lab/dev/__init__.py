@@ -719,7 +719,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   tag in the family grammar on ``origin/<integration>`` or ``origin/<trunk>``; VERSION-TAG-NEEDS-APPROVAL: an
   agent session creates a ``v*`` tag only approved.
 * :mod:`dev_lab.dev.landwait` -- PUSH-WAITS-FOR-ITS-LAND (PROPOSED): a push onto ``pr/<task>/integration`` waits
-  while its open PR holds an unmerged LAND for the head origin holds.
+  while its open PR holds an unmerged LAND for the head origin holds; over an open FIX only ``fix:`` commits go (B37).
 * :mod:`dev_lab.dev.closedpush` -- NO-PUSH-ONTO-A-CLOSED-PR: a push onto a branch whose PR the forge closed
   unmerged, with no open PR for it, is refused at pre-push; an unreadable forge refuses.
 * :mod:`dev_lab.dev.prcontinue` -- LANDED-BRANCH-CONTINUES: a push onto a merged PR's branch gets a continuation PR
@@ -928,7 +928,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.lazymodule` -- a module bound now and executed on its first attribute read.
 * :mod:`dev_lab.dev.nativeprebuilt` -- the native follows the tree: a seat fetches the prebuilt native its tree's
   identity names (PROPOSED, default off).
-* :mod:`dev_lab.dev.openfix` -- ``task next`` names an open FIX on the task's integration head (D442, PROPOSED).
+* :mod:`dev_lab.dev.openfix` -- ``task next`` names an open FIX on the task's integration head (D442).
 * :mod:`dev_lab.dev.reclaimmemo` -- a reclaim pass remembers each worktree's KEEP verdict and re-judges only a
   changed tree.
 * :mod:`dev_lab.dev.scratchcensus` -- the read-only scratch census: every entry with its size, age, owner and class.
