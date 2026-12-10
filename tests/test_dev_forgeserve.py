@@ -368,11 +368,11 @@ def test_an_unbound_seats_stale_card_feeds_no_fleet_alarm_and_names_its_door(mon
         'ada/rhea', 'alice', 'linux', (NOW - timedelta(days=19)).isoformat(), tools={'femm': {'present': True}}
     )
     _report, said, alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), on_forge=(stale,))
-    assert not [one for one in alarms if one.kind == 'fleet'], alarms
+    assert not [one for one in alarms if one.kind in {'fleet', 'fleet-dark'} and not one.cleared], alarms
     assert any('ada/rhea' in line and 'forge hosts retire ada/rhea' in line for line in said), said
     monkeypatch.setattr(forgehosts, 'machine_layer', lambda: seats_family('verification'))
     _report, _said, alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), on_forge=(stale,))
-    subjects = {one.subject for one in alarms if one.kind == 'fleet'}
+    subjects = {one.subject for one in alarms if one.kind in {'fleet', 'fleet-dark'} and not one.cleared}
     assert 'every linux host is stale: nothing serves linux work' in subjects
     assert 'no host supplies femm: every host providing it is stale' in subjects
 

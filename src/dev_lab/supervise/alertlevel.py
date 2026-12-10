@@ -45,7 +45,7 @@ from lab_commons.compute.durable import durable_text
 from lab_commons.config import config_path
 
 from dev_lab.supervise.alert import Delivery
-from dev_lab.supervise.notice import Notice, headline, host_label
+from dev_lab.supervise.notice import Notice, host_label
 from dev_lab.supervise.verdict import Anomaly, Severity
 
 __all__ = [
@@ -145,7 +145,7 @@ class Router:
         self.flush(now=now)
         if level(kind, self.alerts) == PAGE:
             return self.send(notice)
-        self._record(kind, headline(notice), now)
+        self._record(kind, notice.title, now)
         return [Delivery(DIGEST, ok=True)]
 
     def state(
@@ -173,7 +173,7 @@ class Router:
                     said = self.send(notice)
                     row['raised'] = bool(not said or any(one.ok for one in said))
                 else:
-                    self._record(kind, headline(notice), now)
+                    self._record(kind, notice.title, now)
                     said, row['raised'] = [Delivery(DIGEST, ok=True)], True
             rows[ident] = row
         elif not active and isinstance(row, dict):
