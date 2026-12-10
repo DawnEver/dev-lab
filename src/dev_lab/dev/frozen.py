@@ -81,6 +81,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import _frozen_forum, _frozen_receipts, _frozen_rows
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
+from dev_lab.dev._frozen_manifest import RULE_ID, TABLE, UnnamedRepoError, declared, repo_name
 from dev_lab.dev._frozen_shell import shell_targets
 from dev_lab.dev._frozen_since import (
     GIT_TIMEOUT_S,
@@ -92,7 +93,6 @@ from dev_lab.dev._frozen_since import (
     rows_parse,
 )
 from dev_lab.dev.datedlog import CONSENT_BASE, CONSENT_KIND, dated_found, dated_log
-from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -129,12 +129,10 @@ __all__ = [
     'subject',
 ]
 
-RULE_ID: Final = 'USER-FROZEN-FILES'
 FREEZE_FILE: Final = 'freeze.toml'
 RECEIPT_FILE: Final = 'freeze.receipt.json'
 ACTION: Final = 'repo.freeze.change'
 SELF: Final = 'self'
-_TABLE: Final = 'freeze'
 _OID: Final = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 HAZARD: Final = 'a file or directory the user finalized is frozen: its content changes only with their consent.'
 #: The dated records ``draft``, ``request`` and ``receipt`` keep their state in: the family's consent kind
@@ -263,7 +261,6 @@ def credential_problems(data: object, key: Ed25519PublicKey, want: str) -> list[
     from dev_lab.ops.consent.credential import ConsentRefused, verify  # noqa: PLC0415
 
     try:
-        issued = cast('dict[str, object]', data).get('issued') if isinstance(data, dict) else None
         issued = data.get('issued') if isinstance(data, dict) else None
         when = float(issued) if isinstance(issued, int | float) and not isinstance(issued, bool) else time.time()
         credential = verify(cast('Any', data), key, now=when)
@@ -280,40 +277,6 @@ def credential_problems(data: object, key: Ed25519PublicKey, want: str) -> list[
 def consent_problems(repo: str, old: Freeze | None, new: Freeze, receipt: bytes | None) -> list[str]:
     """Every ``[frozen]`` row *new* changes against *old* that no receipt in *receipt* covers; empty when all are."""
     return _frozen_receipts.uncovered(repo, receipt, _frozen_receipts.freeze_changes(old, new), issuer_key())
-
-
-def _manifest(root: Path) -> dict[str, Any] | None:
-    try:
-        return tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
-    except OSError:
-        return None
-    except ValueError:
-        return {}
-
-
-def declared(root: Path) -> bool:
-    """Whether *root*'s ``pyproject.toml`` opts in with ``[tool.dev_lab.freeze]``; a broken manifest opts in."""
-    data = _manifest(root)
-    return data is not None and (not data or declared_table(data, _TABLE) is not None)
-
-
-class UnnamedRepoError(ValueError):
-    """The repo declares no ``[tool.dev_lab.freeze] repo``; the message names the table to add."""
-
-
-def repo_name(root: Path) -> str:
-    """The repo name *root* declares in `[tool.dev_lab.freeze]`: half the consent subject; raises when unnamed."""
-    table = declared_table(_manifest(root) or {}, _TABLE) or {}
-    repo = table.get('repo')
-    if not isinstance(repo, str) or not repo:
-        msg = (
-            f'{RULE_ID}: {root.as_posix()}/pyproject.toml names no repo in [tool.dev_lab.{_TABLE}], half the consent '
-            'subject, so no freeze can be requested or receipted.\nDoor: add to pyproject.toml the table '
-            f'`[tool.dev_lab.{_TABLE}]` with `repo = "<this repo name>"` (how a repo opts in), then run the frozen '
-            'verb again.\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
-        )
-        raise UnnamedRepoError(msg)
-    return repo
 
 
 def _staged(root: Path, path: str) -> bytes | None:
@@ -349,7 +312,7 @@ def _problems(root: Path, *, granted: Callable[[], bool] | None = None) -> list[
         return []
     text = _staged(root, FREEZE_FILE)
     if text is None:
-        return [f'[tool.dev_lab.{_TABLE}] is declared but {FREEZE_FILE} is not tracked']
+        return [f'[tool.dev_lab.{TABLE}] is declared but {FREEZE_FILE} is not tracked']
     try:
         repo = repo_name(root)
         freeze = parse(text.decode('utf-8'))
@@ -866,8 +829,7 @@ def _requested(root: Path, args: argparse.Namespace, out: BinaryIO) -> str | Non
     """``request`` in *root*: the refusal, else ``None`` once the request is written."""
     if drafted(root) is None:  # a door draft pins its own bytes; the root's freeze must pin the tree's
         held = _root_freeze(root)
-        reason = _no_freeze_refusal(root) if held is None else _stale_draft(root, parse(held))
-        if reason is not None:
+        if (reason := _no_freeze_refusal(root) if held is None else _stale_draft(root, parse(held))) is not None:
             return reason
     try:
         out.write(_request(root, args.row, whole_file=args.whole_file).encode() + b'\n')

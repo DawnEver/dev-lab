@@ -829,7 +829,7 @@ def test_a_first_freeze_drafts_requests_receipts_and_applies(unfrozen: Path, mon
     assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
     pinned = frozen.parse((unfrozen / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
     assert pinned[frozen.FREEZE_FILE] == frozen.SELF
-    assert pinned['layout.toml'] == frozen.index_object(unfrozen, 'layout.toml')[1]  # type: ignore[index]
+    assert pinned['layout.toml'] == (frozen.index_object(unfrozen, 'layout.toml') or ('', ''))[1]
     assert set(pinned) == {frozen.FREEZE_FILE, 'layout.toml', 'dependencies.toml'}
 
 
