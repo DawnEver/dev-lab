@@ -30,6 +30,7 @@ from typing import Any, Final
 from lab_commons.box import hold
 
 from dev_lab.supervise.alert import Delivery, Notifier
+from dev_lab.supervise.alertlevel import CONDITIONS, DIGEST, SUPERVISION, Router, anomaly_kind
 from dev_lab.supervise.component import ActionContext, CheckContext, Registry
 from dev_lab.supervise.config import DEFAULTS
 from dev_lab.supervise.notice import Notice, host_label
@@ -315,7 +316,10 @@ def _notify(
     clock: datetime,
     notifier: Notifier,
 ) -> list[Delivery]:
-    """Decide what is worth saying, and say it.
+    """Decide what is worth saying, and say it -- by its kind's level (:mod:`dev_lab.supervise.alertlevel`).
+
+    User ruling, toolchain ledger 2026-12-10: a failing health check and a critically pressed server are CONDITIONS,
+    paged once on entry and once on recovery; every other anomaly is recorded for the one daily digest.
 
     Args:
         anomalies: what is wrong.
@@ -330,15 +334,22 @@ def _notify(
 
     """
     sent: list[Delivery] = []
+    router = Router(config.get('alerts', {}), notifier.send)
+    reading: set[str] = set()
     for anomaly in anomalies:
+        kind = anomaly_kind(anomaly)
+        notice = anomaly.notice or _wrapped(anomaly, config)
+        if kind in CONDITIONS:  # paged once on entry (after its hold) and once on recovery (ruling 2026-12-10)
+            reading.add(f'{kind}:{(key := f"{SUPERVISION}{anomaly.source}")}')
+            sent.extend(router.state(kind, notice, active=True, key=key, now=clock))
+            continue
         escalation = _escalation_for(registry, anomaly.kind)
         verdict = decide(
             state, anomaly.source, anomaly.signature or anomaly.message, config, clock=clock, escalate_after=escalation
         )
         if not verdict.notify:
             continue
-        notice = anomaly.notice or _wrapped(anomaly, config)
-        delivered = notifier.send(notice)
+        delivered = router.alert(kind, notice, now=clock)  # every other anomaly waits for the daily digest
         sent.extend(delivered)
         # RECORDED ONLY IF SOMETHING TOOK IT, and this ordering is the point. The decision to send
         # used to write `last_alert` itself, before the notifier ran -- so a notice every channel
@@ -350,7 +361,8 @@ def _notify(
         # failure -- there was no channel to lose, so there is nothing to retry either.
         if any(one.ok for one in delivered):
             mark_notified(state, anomaly.source, clock.isoformat())
-    return sent
+    sent.extend(router.settle(SUPERVISION, reading, now=clock))  # what this reading no longer reports recovered
+    return [one for one in sent if one.channel != DIGEST]  # a line kept for the digest was sent to nobody yet
 
 
 def _wrapped(anomaly: Anomaly, config: Mapping[str, Any]) -> Notice:
