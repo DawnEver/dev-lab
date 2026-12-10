@@ -829,6 +829,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   session in it without a task; SessionStart subscribes them and says what still keeps one unheard.
 * :mod:`dev_lab.dev.forum` -- the forum seat's verbs (watch, census, read): first surface of devlab-host stage 4
   presence and watch, presence computed from forge and git facts until the host's ``sessions`` registry.
+* :mod:`dev_lab.dev.mail` -- PROPOSED addressed mail between seats and sessions (send, inbox, who) behind one
+  ``MailTransport``: devlab-host slice 1, the forge's labeled inbox issues; the hearer delivers it whole.
 * :mod:`dev_lab.dev.sessionfeed` -- what each session hears (tasks, threads, its PRs), whatever its branch.
 * :mod:`dev_lab.dev.sessionwake` -- an idle session woken from its one queue, one adapter per harness.
 * :mod:`dev_lab.dev.sessionreceipt` -- read receipts: the comments on a thread a session has not read, said once.
