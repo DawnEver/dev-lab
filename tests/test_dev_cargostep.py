@@ -13,11 +13,18 @@ import pytest
 from lab_commons.box import Refused
 from lab_commons.hpc.builds import INCREMENTAL
 
-from dev_lab.dev import cargostep, localpart, verify
+from dev_lab.dev import cargostep, heavybox, localpart, verify
 from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, ProducerExit, producing
 from tests._box_fake import ended, record
+
+
+@pytest.fixture(autouse=True)
+def _enforced_box(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A platform the box enforces, outside any claim, whatever this OS is (CI tests/base@macos runs bare)."""
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
 
 
 def _plant(root: Path, files: dict[str, str]) -> list[str]:

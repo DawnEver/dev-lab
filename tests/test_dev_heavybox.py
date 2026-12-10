@@ -26,6 +26,7 @@ def outside_a_claim(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv(INSIDE_ENV, raising=False)
     monkeypatch.setenv(BOX_ENV, str(tmp_path / 'box.sqlite'))
     monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here; sys.platform stays real
+    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 64.0)  # a box larger than every claim here (CI: 7 GB macOS)
 
 
 @pytest.mark.usefixtures('outside_a_claim')
@@ -511,3 +512,11 @@ def test_a_native_build_the_box_cannot_reach_builds_lean_at_a_scaled_claim(
 def test_a_native_build_out_of_reach_names_the_prebuilt_wheel_door() -> None:
     """The refusal of a build no box here can admit names the prebuilt wheel switch (dev-lab #1774)."""
     assert '[tool.dev_lab.native] prebuilt = true' in heavybox.NO_NATIVE_HERE_DOOR
+
+
+def test_an_unenforced_platform_runs_cargo_bare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """An unenforced platform (darwin) has no box: the argv runs as is and no record is read."""
+    monkeypatch.delenv(INSIDE_ENV, raising=False)
+    monkeypatch.setattr(heavybox.sys, 'platform', 'darwin')
+    spelled, kept = heavybox.boxed(_CARGO_TEST, 'test', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json')
+    assert (spelled, kept) == (_CARGO_TEST, None)
