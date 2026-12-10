@@ -130,6 +130,12 @@ lab-commons = { git = "https://github.com/DawnEver/lab-commons.git" }
 # children a test spawns) crossed 1 GiB ~8000 tests into one worker; a whole serial run needs ~1.5 GiB.
 [tool.dev_lab.verify]
 worker_mem = "1.5 GiB"
+# The deploy watchdog signals its POSIX process group; MSYS bash (Windows) has none, so these two skip there and run on
+# Linux. Their text is pinned by the bash-free tests in the same module.
+allowed_skips = [
+    "tests/test_dev_hpcaccount_deployguard.py::test_a_deploy_dies_with_its_ssh_session",
+    "tests/test_dev_hpcaccount_deployguard.py::test_a_shell_inside_another_group_never_signals_that_group",
+]
 
 [tool.dev_lab.dep]
 extras = ["test", "ops"]
