@@ -29,6 +29,14 @@ def _bash() -> str:
     return bash
 
 
+def _no_process_groups() -> None:
+    """Skip as not applicable where this bash cannot name its process group (MSYS has none); login hosts are Linux."""
+    probe = subprocess.run([_bash(), '-c', 'ps -o pgid= -p $$ 2>/dev/null'], capture_output=True, text=True,
+                           encoding='utf-8', check=False)  # fmt: skip
+    if not probe.stdout.strip().isdigit():
+        pytest.skip('this bash has no POSIX process group (`ps -o pgid`); the watchdog is a login-host fact')
+
+
 def _unix(path: Path) -> str:
     probe = f'cygpath -u {path.as_posix()!r} 2>/dev/null || echo {path.as_posix()!r}'
     return subprocess.run(
@@ -45,11 +53,17 @@ def _stubs(tmp_path: Path, **tools: str) -> Path:
     return stubs
 
 
-def _run(tmp_path: Path, stubs: Path, script: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, 'STUBS': _unix(stubs)}
-    line = f'export PATH="$STUBS:$PATH"; {script}'
-    return subprocess.run([_bash(), '-c', line], capture_output=True, text=True, encoding='utf-8', env=env,
-                          cwd=tmp_path, timeout=timeout, check=False)  # fmt: skip
+def _run(
+    tmp_path: Path, stubs: Path, script: str, timeout: float = 60, *, nested: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """Run *script* in bash in a session of its own: a line that signals its group never reaches the test runner.
+
+    *nested*: the line runs in an inner bash that does NOT lead its group (the outer bash does).
+    """
+    env = {**os.environ, 'STUBS': _unix(stubs), 'DEPLOY_LINE': f'export PATH="$STUBS:$PATH"; {script}'}
+    argv = [_bash(), '-c', 'bash -c "$DEPLOY_LINE"' if nested else 'eval "$DEPLOY_LINE"']
+    return subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', env=env, cwd=tmp_path,
+                          timeout=timeout, check=False, start_new_session=True)  # fmt: skip
 
 
 def _target(tmp_path: Path) -> Target:
@@ -135,9 +149,10 @@ def test_a_new_deploy_reaps_an_older_deploys_processes_and_pending_kit_jobs_each
     assert 'scancel 88' in calls
 
 
-@pytest.mark.linux  # MSYS bash has no POSIX process group for `kill 0`; the login hosts are Linux
+@pytest.mark.not_applicable
 def test_a_deploy_dies_with_its_ssh_session(tmp_path: Path) -> None:
     """Once the session's process is gone, the watchdog ends the deploy's process group: no orphan stays behind."""
+    _no_process_groups()
     stubs = _stubs(tmp_path, squeue='', scancel='')
     proc = tmp_path / 'proc'
     proc.mkdir()
@@ -146,6 +161,28 @@ def test_a_deploy_dies_with_its_ssh_session(tmp_path: Path) -> None:
     done = _run(tmp_path, stubs, f'{session}{line}; sleep 40; echo SURVIVED', timeout=30)
     assert 'SURVIVED' not in done.stdout
     assert done.returncode != 0
+
+
+def test_the_session_watchdog_is_armed_only_in_a_shell_that_leads_its_group() -> None:
+    """``kill -TERM 0`` signals the caller's WHOLE group: armed only behind the group-leader check (exit 241, CI)."""
+    line = reaped(_GRANT)
+    assert 'kill -TERM 0' in line
+    assert line.index('[ "$g" = "$$" ]') < line.index('kill -TERM 0'), line
+
+
+@pytest.mark.not_applicable
+def test_a_shell_inside_another_group_never_signals_that_group(tmp_path: Path) -> None:
+    """2026-12-10: the Linux CI pytest run died with SIGTERM (exit 241) -- the watchdog signaled the runner's group.
+
+    PLANTED CONTROL: the leader case above ends its group; here the same line in a non-leader shell signals nothing.
+    """
+    _no_process_groups()
+    stubs = _stubs(tmp_path, squeue='', scancel='')
+    proc = tmp_path / 'proc'
+    proc.mkdir()
+    line = reaped(_GRANT, proc=_unix(proc), session='SESSION').replace('w=SESSION', 'w=$s')
+    done = _run(tmp_path, stubs, f'sleep 2 & s=$!; {line}; sleep 10; echo SURVIVED', timeout=30, nested=True)
+    assert 'SURVIVED' in done.stdout, done.stdout + done.stderr
 
 
 def test_a_deploys_progress_lines_are_said_as_they_land(tmp_path: Path) -> None:
