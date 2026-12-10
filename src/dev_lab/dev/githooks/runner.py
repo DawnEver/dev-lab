@@ -50,7 +50,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import familyroot, lockpins, metrics, venvpointer, walls
-from dev_lab.dev.githooks import fitting, inprocess, kitlag
+from dev_lab.dev.githooks import fitting, inprocess, kitlag, novenv
 from dev_lab.dev.githooks._gitread import (
     PushLine,
     clean_merge,
@@ -295,20 +295,7 @@ def _selected(
         )
     )
     if stage not in ADVISORY:
-        probe = os.environ.get(IMPORT_ERROR_ENV, '').strip()
-        cause = (
-            f'has an interpreter that cannot import dev_lab ({probe})'
-            if probe
-            else 'has no venv of its own that imports dev_lab (missing or half-built)'
-        )
-        emit(
-            f'[githooks] {stage}: refused -- {root.as_posix()} {cause}, and {", ".join(needing)} run only there '
-            f'(a kit_only row runs on any interpreter that imports dev_lab).\n'
-            f'[githooks] {stage}: Door: bootstrap it: {door} -- a tree that '
-            "builds native code queues there for the box's build claim, and a refusal names the holder: "
-            're-issue when that holder ends.',
-            err=True,
-        )
+        emit(novenv.refusal(stage, root, needing, door, probe=os.environ.get(IMPORT_ERROR_ENV, '').strip()), err=True)
         return None
     if said := _kit_behind_lock(stage, root, door):
         emit(said, err=True)
