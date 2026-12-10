@@ -128,8 +128,10 @@ lab-commons = { git = "https://github.com/DawnEver/lab-commons.git" }
 # pytest exited 0xC0000017 (STATUS_NO_MEMORY) at ~48% serial (`--mem-gb 1`) and ~86-93% on 2 workers
 # (`--mem-gb 2`), every integrate/main run since 2026-12-09. The tree (controller + worker + the git/python
 # children a test spawns) crossed 1 GiB ~8000 tests into one worker; a whole serial run needs ~1.5 GiB.
+# Raised to 2 GiB: promote run 48543095824 died 3221225495 (STATUS_NO_MEMORY) again after #1864 added tests;
+# sharding (D179) is the structural fix in flight.
 [tool.dev_lab.verify]
-worker_mem = "1.5 GiB"
+worker_mem = "2 GiB"
 
 [tool.dev_lab.dep]
 extras = ["test", "ops"]
