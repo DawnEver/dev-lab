@@ -679,6 +679,36 @@ def test_apply_refuses_without_a_draft_or_a_matching_receipt(repo: Path, monkeyp
     assert (repo / _SETTINGS).read_bytes() == _BYTES
 
 
+def test_withdraw_drops_an_unapproved_draft_so_apply_writes_only_the_approved_bytes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale draft the receipt never covered blocks apply, names the withdraw door; withdrawn, it stays unwritten."""
+    monkeypatch.chdir(repo)
+    assert _draft(repo, _SETTINGS, _NEW) == 0
+    assert frozen.main(['request'], stdout=io.BytesIO()) == 0
+    request = json.loads(next((repo / 'output' / 'logs').rglob('freeze-*.json')).read_text(encoding='utf-8'))
+    credential = repo / 'granted.json'
+    credential.write_bytes(_credential(request['subject']))
+    assert frozen.main(['receipt', str(credential)], stdout=io.BytesIO()) == 0
+    assert _draft(repo, f'{_DOCS}/b.md', b'# B\n') == 0  # the unrelated draft no receipt covers
+    out = io.BytesIO()
+    assert frozen.main(['apply'], stdout=out) == 1
+    assert 'frozen withdraw <file>' in out.getvalue().decode(), out.getvalue()
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', 'nowhere.txt'], stdout=out) == 1
+    assert f'drafted: {_SETTINGS}, {_DOCS}/b.md' in out.getvalue().decode(), out.getvalue()
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', f'{_DOCS}/b.md'], stdout=out) == 0
+    assert f'still drafted: {_SETTINGS}' in out.getvalue().decode()
+    receipt = (repo / frozen.RECEIPT_FILE).read_bytes()
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
+    assert (repo / _SETTINGS).read_bytes() == _NEW
+    assert not (repo / _DOCS / 'b.md').exists()
+    assert (repo / frozen.RECEIPT_FILE).read_bytes() == receipt
+    _git(repo, 'add', '.')
+    assert _commit_refusal(repo, monkeypatch) == ''
+
+
 def test_the_shell_judge_admits_the_door_and_still_refuses_a_hand_write(repo: Path) -> None:
     assert _admit(f'python -m dev_lab.dev.frozen draft {_SETTINGS} --from scratch/proposed', repo) == 0
     assert _admit('python -m dev_lab.dev.frozen apply', repo) == 0

@@ -70,6 +70,7 @@ import hashlib
 import json
 import re
 import sys
+import tempfile
 import time
 import tomllib
 from dataclasses import dataclass
@@ -599,7 +600,9 @@ def _apply(root: Path, forum_pass: str | None = None) -> list[str]:
     if problems and forum_pass is not None:
         problems = _forum_pass_problems(root, forum_pass)
     if problems:
-        return problems
+        names = ', '.join(sorted(draft['files']))
+        door = f'`{_python()} -m dev_lab.dev.frozen withdraw <file>`'
+        return [*problems, f'drafted: {names} -- withdraw one with {door} if it is not part of this receipt']
     for path, data in sorted(draft['files'].items()):
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -607,6 +610,29 @@ def _apply(root: Path, forum_pass: str | None = None) -> list[str]:
     (root / FREEZE_FILE).write_bytes(text)
     _drop(root, DRAFT_NAME)
     return []
+
+
+def _withdraw(root: Path, path: str) -> str:
+    """Remove *path*'s entry from the draft record and re-pin the drafted freeze file without it; what it removed.
+
+    The remaining drafts are re-drafted onto the root's freeze file, so the draft changes only their rows; the tracked
+    file and every receipt stay untouched. Raises ValueError naming the drafted files when *path* has none.
+    """
+    path = path.replace('\\', '/').strip('/')
+    draft = drafted(root)
+    files: dict[str, str] = draft['files'] if draft else {}
+    if path not in files:
+        msg = f'{path} has no draft entry; drafted: {", ".join(sorted(files)) or "nothing"}'
+        raise ValueError(msg)
+    kept = {p: base64.b64decode(d) for p, d in files.items() if p != path}
+    _drop(root, DRAFT_NAME)
+    with tempfile.TemporaryDirectory() as scratch:
+        source = Path(scratch) / 'proposed'
+        for name, data in sorted(kept.items()):
+            source.write_bytes(data)
+            _draft(root, name, source)
+    left = ', '.join(sorted(kept)) or 'nothing (the draft record is removed)'
+    return f'withdrew the draft of {path}; still drafted: {left}'
 
 
 def _forum_pass_problems(root: Path, forum_pass: str) -> list[str]:
@@ -770,11 +796,14 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
     ``request [--row <path>] [--whole-file]``: write the consent request for the changed rows awaiting consent.
 
     ``draft <file> --from <path>``: draft *path*'s bytes as frozen *file*. ``receipt <credential.json>``: place a
-    granted credential as the receipt. ``apply``: write the draft the receipt approves. ``--admit``: judge a shell
+    granted credential as the receipt. ``withdraw <file>``: drop *file*'s entry from the draft record.
+    ``apply``: write the draft the receipt approves. ``--admit``: judge a shell
     hook payload on stdin. A refusal exits 1 with its reason on stdout.
     """
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.frozen', description=main.__doc__)
-    parser.add_argument('mode', nargs='?', choices=('commit', 'commit-msg', 'draft', 'request', 'receipt', 'apply'))
+    parser.add_argument(
+        'mode', nargs='?', choices=('commit', 'commit-msg', 'draft', 'withdraw', 'request', 'receipt', 'apply')
+    )
     parser.add_argument('file', nargs='?', type=Path, help='the credential, message file or drafted file')
     parser.add_argument('--from', dest='source', type=Path, help='draft: the file holding the proposed bytes')
     parser.add_argument('--forum-pass', help='apply: the forum pass <task>/D<n> granting provisionally (D656)')
@@ -868,6 +897,11 @@ def _judged(
         reason = _commit_msg(Path.cwd(), args.file.read_text(encoding='utf-8'))
     elif args.mode == 'apply' or (args.mode == 'draft' and args.file is not None and args.source is not None):
         reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.forum_pass)
+    elif args.mode == 'withdraw' and args.file is not None:
+        try:
+            out.write(_withdraw(Path.cwd(), args.file.as_posix()).encode('utf-8') + b'\n')
+        except (ValueError, RuntimeError, OSError) as exc:
+            reason = _refusal(f'cannot withdraw {args.file.as_posix()}: {exc}')
     elif args.mode == 'receipt' and args.file is not None:
         problems = _receipt(Path.cwd(), args.file)
         reason = _refusal('; '.join(problems)) if problems else None
