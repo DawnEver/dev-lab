@@ -23,7 +23,9 @@ from dev_lab.dev.famtests import alwayson
 
 pytest_plugins = ['pytester']
 
-_CHAR = chr(cjk.CJK_RANGES[2][0])
+# An ASSIGNED character of the range: its first code point (U+3040) is unassigned, and APFS refuses it in a file name
+# (macOS CI: OSError Errno 92 Illegal byte sequence).
+_CHAR = chr(cjk.CJK_RANGES[2][0] + 1)
 _ROOT = Path(__file__).resolve().parents[1]
 _GIT = shutil.which('git') or 'git'
 
