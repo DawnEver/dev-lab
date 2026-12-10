@@ -18,6 +18,7 @@ from dev_lab.dev import sshhold, sshholdprobe, sshholdstate
 from dev_lab.dev.sshholdwire import HoldRefused, PendingCode
 from dev_lab.ops.consent.client import await_code, code_file
 from dev_lab.ops.consent.credential import ConsentRefused
+from dev_lab.ops.consent.relay import relay_dir
 
 FAKE = (sys.executable, str(Path(__file__).with_name('_sshhold_fake.py')))
 CODE = '481516'
@@ -74,7 +75,7 @@ def test_the_cli_waits_for_the_file_only_when_the_opener_asks_for_the_code(
     order: list[str] = []
     drop = tmp_path / 'code.txt'
 
-    def awaited(path: Path, *, who: str) -> str:
+    def awaited(path: Path, *, who: str, **_relay: object) -> str:
         order.append(f'await {who} {path.name}')
         return CODE
 
@@ -125,3 +126,14 @@ def test_no_code_in_time_names_the_sshhold_door_and_spends_nothing() -> None:
         await_code(
             Path('never.txt'), who='sshhold', wait_s=300, sleep=lambda _s: None, clock=lambda: float(next(clock))
         )
+
+
+def test_open_waits_on_the_bridge_relay_naming_the_dest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An sshhold READY is announced on the session bridge relay too (user ruling 2026-12-09)."""
+    seen: list[dict] = []
+    monkeypatch.setattr(sshholdprobe, 'probe', lambda _dest, _ssh: 'proven')
+    monkeypatch.setattr(sshhold, 'await_code', lambda _path, **kw: seen.append(kw) or CODE)
+    monkeypatch.setattr(sshhold, 'open_session', lambda dest, _h, code, *, ssh: f'{dest}: {code.get()} {ssh[0]}')
+    assert sshhold.main(['open', 'alice@login.example', '--hours', '1']) == 0
+    assert seen[0]['relay'] == relay_dir()
+    assert seen[0]['about'] == 'sshhold open alice@login.example'
