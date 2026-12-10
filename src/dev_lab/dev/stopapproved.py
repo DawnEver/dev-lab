@@ -145,12 +145,16 @@ class _ApprovedTree:
                     return f'original member {member} disappeared before its identity could be proved'
                 self.stopped.add(member)  # exited with its stopped ancestor: recorded, never killed
                 continue
+            stamp = born(member)
+            if stamp is None and self._below_stopped(member):
+                # Listed by the census but already gone when its stamp is read: it exited with its stopped
+                # ancestor -- recorded, never killed. A DIFFERENT stamp is a stranger on a reused pid: refused below.
+                self.stopped.add(member)
+                continue
             if never := unstoppable(member, current):
                 return never
-            if born(member) != self.stamps[member] or command_hash(current[member][1]) != command_hash(
-                self.table[member][1]
-            ):
-                return f'original member {member} changed creation stamp or complete command'
+            if stamp != self.stamps[member] or command_hash(current[member][1]) != command_hash(self.table[member][1]):
+                return f'original member {member} changed creation stamp or complete command (a reused pid stays)'
             parent = self.table[member][0]
             if current[member][0] != parent and parent not in self.stopped:
                 return f'original member {member} changed parent while its proved parent was not stopped'

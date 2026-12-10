@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -438,7 +439,7 @@ class _ApprovedScene:
         }
         self.created = {30: 100, 31: 101, 32: 102, 40: 90}
         self.killed = []
-        self.after_kill = lambda _pid: None
+        self.after_kill: Callable[[int], None] = lambda _pid: None
 
     def born(self, pid) -> int | None:
         return self.created.get(pid) if pid in self.table else None
@@ -592,6 +593,39 @@ def test_a_member_that_exits_with_its_stopped_controller_is_recorded_and_never_k
     assert scene.killed == [30]
     assert sum('exited with its stopped parent' in line for line in lines) == 2
     assert 40 in scene.table
+
+
+def test_a_member_listed_but_already_exited_when_reached_is_stopped_not_partial() -> None:
+    """The census still lists the child, but its stamp is unreadable: it exited with its stopped controller."""
+    scene = _ApprovedScene()
+
+    def cascade(pid) -> None:
+        if pid == 30:
+            scene.created.pop(31)
+            scene.created.pop(32)
+
+    scene.after_kill = cascade
+    code, lines = scene.stop()
+    assert code == 0, lines
+    assert scene.killed == [30]
+    assert sum('exited with its stopped parent' in line for line in lines) == 2
+
+
+def test_a_member_pid_reused_by_a_stranger_reports_partial_and_leaves_the_stranger_untouched() -> None:
+    scene = _ApprovedScene()
+
+    def reuse(pid) -> None:
+        if pid == 30:
+            scene.table.pop(31)
+            scene.table[32] = (1, 'python a_stranger.py')
+            scene.created[32] = 500
+
+    scene.after_kill = reuse
+    code, lines = scene.stop()
+    assert code == 3, lines
+    assert scene.killed == [30]
+    assert 'a reused pid stays' in lines[-1]
+    assert scene.table[32] == (1, 'python a_stranger.py')
 
 
 def test_planted_a_member_gone_before_any_stop_still_refuses() -> None:
