@@ -222,7 +222,11 @@ def _judge_ref(root: Path, policy: Policy, fields: Sequence[str]) -> list[str]:
     local, sha, remote, old = fields
     branch = remote[len(_HEADS) :]
     if _zero(sha):
-        return [f'{P3}: deleting {branch} is refused; a session branch only grows']
+        door = (
+            f'retire {branch} from [tool.dev_lab.branchset] sessions first (a frozen change, the user receipt), '
+            f'then python -m dev_lab.dev.branchprune delete {branch}'
+        )
+        return [f'{P3}: deleting {branch} is refused; a declared session branch only grows\n    Door: {door}']
     found = []
     if (named := _local(root, local)) != remote:
         found.append(
@@ -231,8 +235,8 @@ def _judge_ref(root: Path, policy: Policy, fields: Sequence[str]) -> list[str]:
         )
     if not _zero(old) and _git(root, 'merge-base', '--is-ancestor', old, sha).returncode != 0:
         found.append(
-            f'{P3}: {branch} at {old[:12]} on origin is not an ancestor of {sha[:12]}; history only grows: '
-            f'fetch, merge origin/{branch} into {branch}, push again (never force)'
+            f'{P3}: {branch} at {old[:12]} on origin is not an ancestor of {sha[:12]}; history only grows\n'
+            f'    Door: fetch, merge origin/{branch} into {branch}, push again (never force)'
         )
     if branch == policy.integration and policy.pr_merges_since:
         found += _forge_merges_only(root, policy, old, sha)

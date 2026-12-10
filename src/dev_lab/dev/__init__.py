@@ -272,7 +272,6 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.lockcheck` -- the PIN reading (half of PIN + FRESHNESS): a commit commits ``uv.lock`` and
   every hold below the newest declares its reason; judged on the forge by ``famtests.lockpin``, relocked by ``relock``.
 * :mod:`dev_lab.dev.relock` -- the bound executor relocks a stale integration lock through ONE pull request.
-* :mod:`dev_lab.dev.relocktrigger` -- a lock past ``lock/lag`` triggers that executor from the tick itself (D79).
 * :mod:`dev_lab.dev.locklag` -- how far a lock's floated siblings lag their line, in TIME: one window for every door
 * :mod:`dev_lab.dev.drift` -- the serve tick alarms a lock pin left behind its dependency, or a host off its lock.
 * :mod:`dev_lab.dev.forgeheadgate` -- ``session-branch``, ``pr-current``, ``lock/lag`` and ``hooks-wired``
@@ -719,7 +718,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   tag in the family grammar on ``origin/<integration>`` or ``origin/<trunk>``; VERSION-TAG-NEEDS-APPROVAL: an
   agent session creates a ``v*`` tag only approved.
 * :mod:`dev_lab.dev.landwait` -- PUSH-WAITS-FOR-ITS-LAND (PROPOSED): a push onto ``pr/<task>/integration`` waits
-  while its open PR holds an unmerged LAND for the head origin holds.
+  while its open PR holds an unmerged LAND for the head origin holds; over an open FIX only ``fix:`` commits go (B37).
 * :mod:`dev_lab.dev.closedpush` -- NO-PUSH-ONTO-A-CLOSED-PR: a push onto a branch whose PR the forge closed
   unmerged, with no open PR for it, is refused at pre-push; an unreadable forge refuses.
 * :mod:`dev_lab.dev.prcontinue` -- LANDED-BRANCH-CONTINUES: a push onto a merged PR's branch gets a continuation PR
@@ -928,7 +927,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.lazymodule` -- a module bound now and executed on its first attribute read.
 * :mod:`dev_lab.dev.nativeprebuilt` -- the native follows the tree: a seat fetches the prebuilt native its tree's
   identity names (PROPOSED, default off).
-* :mod:`dev_lab.dev.openfix` -- ``task next`` names an open FIX on the task's integration head (D442, PROPOSED).
+* :mod:`dev_lab.dev.openfix` -- ``task next`` names an open FIX on the task's integration head (D442).
 * :mod:`dev_lab.dev.reclaimmemo` -- a reclaim pass remembers each worktree's KEEP verdict and re-judges only a
   changed tree.
 * :mod:`dev_lab.dev.scratchcensus` -- the read-only scratch census: every entry with its size, age, owner and class.

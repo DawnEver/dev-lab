@@ -231,7 +231,8 @@ always_run = true
 
 # PUSH-WAITS-FOR-ITS-LAND (dev_lab.dev.landwait, PROPOSED): an update of pr/<task>/integration is refused while its
 # open PR's latest verdict naming the head origin holds is LAND -- the push would move the head and restart the
-# landing (a LAND matches by sha, #1696). A FIX never holds the push that answers it. The forge read is bounded and
+# landing (a LAND matches by sha, #1696). An open FIX takes only the fix (D442, B37): a push adding a non-`fix:`
+# commit over it is refused with the door "land #N first". The forge read is bounded and
 # fails OPEN with a warning: a network hiccup never strands a push.
 [[pre-push]]
 id = "land-wait"
@@ -316,6 +317,14 @@ advisory = true
 [[post-merge]]
 id = "reclaim"
 run = ["python", "-m", "dev_lab.dev.reclaimrun", "--background"]
+always_run = true
+
+# A NEW WORKTREE OF A SHARED core.bare = true REPO RUNS GIT (dev_lab.dev.worktreeunbare, toolchain B44): a raw
+# `git worktree add` reaches no dev-lab door, and under extensions.worktreeConfig the tree then refuses every git
+# command; the row writes its config.worktree core.bare = false and names the door. FIRST: before any row runs git.
+[[post-checkout]]
+id = "unbare"
+run = ["python", "-m", "dev_lab.dev.worktreeunbare"]
 always_run = true
 
 # KEEP WHAT GIT STOPPED TRACKING BUT THE REPO NOW IGNORES (dev_lab.dev.keepignored): a commit that untracks a path

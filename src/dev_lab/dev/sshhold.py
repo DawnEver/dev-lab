@@ -74,6 +74,7 @@ from dev_lab.dev.sshholdstate import audit, forget, read_session, state_dir, sta
 from dev_lab.dev.sshholdwire import HoldRefused, PendingCode, held, live, ping, request
 from dev_lab.ops.consent.client import await_code, code_file, given_code
 from dev_lab.ops.consent.credential import ConsentRefused
+from dev_lab.ops.consent.relay import relay_dir
 
 #: A remote refusal of the privilege itself: sudo's (no row matched) and polkit's (``systemctl`` without sudo).
 _SUDO_REFUSED: Final = re.compile(r'(?i)sudo: a password is required|interactive authentication required')
@@ -320,7 +321,8 @@ def _pending(args: argparse.Namespace) -> PendingCode:
     The only path (2026-12-08: a code given in advance reached ssh past its 30 s step, again and again).
     """
     path = args.code_from or code_file('sshhold')
-    return PendingCode(lambda: given_code(await_code(path, who='sshhold')))
+    about = f'sshhold open {args.dest or args.plan}'
+    return PendingCode(lambda: given_code(await_code(path, who='sshhold', relay=relay_dir(), about=about)))
 
 
 def _open(args: argparse.Namespace) -> int:

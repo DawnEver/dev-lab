@@ -150,6 +150,23 @@ def test_the_declared_set_names_each_role_reader(tmp_path: Path) -> None:
     assert owners[(tmp_path / 'creds').as_posix()] == 'promote'
 
 
+def test_the_relock_app_key_is_declared_for_the_promote_user(tmp_path: Path) -> None:
+    """``[ops.relock] app_key`` is placeable, promote-owned 600 (D169/D170); a key it does not declare is refused."""
+    key = '/etc/relock/app.pem'
+    host = config(tmp_path, [], extra=f'[ops.relock]\nrepos = []\napp_key = "{key}"\n')
+    owners, root, owned = secretplace.declared(host), tmp_path / 'root', []
+    assert owners[key] == 'promote'
+    said = secretplace.place(owners, str(host.path), key, SECRET, redeem=_Consent(secretplace.subject(key, SECRET)),
+                             credential={}, chown=_chown(owned), root=root)  # fmt: skip
+    placed = root / key.lstrip('/')
+    assert placed.read_bytes() == SECRET
+    assert owned == [('.app.pem.placing', 'promote')]
+    assert SECRET.decode().strip() not in said
+    with pytest.raises(SecretRefused):
+        secretplace.place(owners, str(host.path), '/etc/relock/other.pem', SECRET, redeem=_Consent(''),
+                          credential={}, chown=_chown([]), root=root)  # fmt: skip
+
+
 def test_the_ops_cli_routes_secret_place_and_reads_stdin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     host = _host(tmp_path)
     seen: dict[str, object] = {}

@@ -3,7 +3,8 @@
 ``python -m dev_lab.dev.metrics_report [--since T] [--until T] [--days N] [--json]`` reads every repository of
 the family -- the machine file's ``[repos]`` (:func:`family`) -- over one window with
 both bounds; ``record <kind> ...`` appends one line through :func:`dev_lab.dev.metrics.record` (the agent guard
-engine calls it). The figures are :mod:`dev_lab.dev.metrics_compute`'s.
+engine calls it). The figures are :mod:`dev_lab.dev.metrics_compute`'s; the goal's weekly table (wall found to fix
+landed, silent hangs, D586) is :mod:`dev_lab.dev._walls_week`'s -- ``--days 7`` reads the last week.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from lab_commons.config import config_path
 from lab_commons.home import repos
 from lab_commons.log import emit
 
+from dev_lab.dev._walls_week import Week, ledger_lines, weekly
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgepulls import pages
 from dev_lab.dev.lanepolicy import policy_at
@@ -65,8 +67,11 @@ def _measure(root: Path, *, since: datetime, until: datetime) -> Metrics:
 def _cli_read(args: argparse.Namespace) -> int:
     until = args.until or datetime.now(UTC)
     since = args.since or until - timedelta(days=args.days)
-    found = {root.name: asdict(_measure(root, since=since, until=until)) for root in family()}
+    roots = family()
+    found = {root.name: asdict(_measure(root, since=since, until=until)) for root in roots}
+    weeks = {root.name: weekly(ledger_lines(root), since=since, until=until) for root in roots}
     if args.json:
+        found = {name: {**found[name], 'walls_by_week': [asdict(w) for w in weeks[name]]} for name in found}
         emit(json.dumps(found, indent=2))
         return 0
     emit(f'window [{since.isoformat()}, {until.isoformat()})')
@@ -78,7 +83,18 @@ def _cli_read(args: argparse.Namespace) -> int:
         cells = [found[name][field] for name in names]
         shown = ['-' if v is None else round(v, 3) if isinstance(v, float) else v for v in cells]
         emit(f'{field:<30}' + ''.join(f'{cell!s:>17}' for cell in shown))
+    _emit_weeks(weeks)
     return 0
+
+
+def _emit_weeks(weeks: Mapping[str, Sequence[Week]]) -> None:
+    """The goal per week (D586): gaps found and fixed, the median wall-to-fix hours, the silent hangs."""
+    emit('walls by week (gap: a wall naming no door; docs-src/dev/feedback.md)')
+    emit(f'{"repo":<20}{"week":<10}{"found":>7}{"fixed":>7}{"wall_to_fix_h":>15}{"silent_hangs":>14}')
+    for name, rows in weeks.items():
+        for w in rows:
+            fix = '-' if w.median_wall_to_fix_h is None else round(w.median_wall_to_fix_h, 1)
+            emit(f'{name:<20}{w.week:<10}{w.found:>7}{w.fixed:>7}{fix!s:>15}{w.silent_hangs:>14}')
 
 
 def _instant(text: str) -> datetime:

@@ -1645,6 +1645,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.commitmsg import EXPECTED',
     ): 'read only when that row failed',
     (
+        'src/dev_lab/dev/githooks/_rowdoor.py',
+        'PLC0415',
+        'from dev_lab.dev.mergeaudit import TRAILER',
+    ): 'read only when that row failed',
+    (
         'src/dev_lab/dev/githooks/kitlag.py',
         'PLC0415',
         'from dev_lab.dev.mainsync import registered, tracking',
@@ -2241,11 +2246,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'the test imports sys inside test_cjk_approval_words_round_trip_byte_exact_through_a_cp1252_pipe, after '
         'its environment and monkeypatches are in place'
     ),
-    (
-        'tests/test_dev_ciworkflows_relock_job.py',
-        'S105',
-        "assert relock['env']['GITHUB_TOKEN'] == '${{ steps.app.outputs.token || github.token }}'",
-    ): 'a GitHub Actions expression string, not a secret',
     (
         'tests/test_dev_closedpush.py',
         'PLC0415',

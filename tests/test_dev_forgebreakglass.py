@@ -22,6 +22,7 @@ from dev_lab.ops.consent import door as consent_door
 from dev_lab.ops.consent.client import await_code
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import Send, ssh_send
+from dev_lab.ops.consent.relay import relay_dir
 from dev_lab.ops.request import version_line
 
 _TABLE = {'endpoint': 'bg@host'}
@@ -759,3 +760,13 @@ def test_a_merge_is_refused_before_sending_while_landing_is_paused(
         assert part in err
     resume(forge)  # PLANTED CONTROL: resumed, the same forge pauses nothing
     assert paused(forge) is None
+
+
+def test_open_waits_on_the_bridge_relay_naming_the_wave(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The wave's READY is announced on the session bridge relay of the same machine home (user ruling 2026-12-09)."""
+    seen: list[dict] = []
+    monkeypatch.setattr(forgebreakglass, 'await_code', lambda _path, **kw: seen.append(kw) or '123456')
+    assert wave_main(['open', '--hours', '2', '--max-merges', '3'], table=_TABLE, send=_Recorder(), home=tmp_path,
+                     grant_=_Grant()) == 0  # fmt: skip
+    assert seen[0]['relay'] == relay_dir(tmp_path)
+    assert seen[0]['about'].startswith('breakglass.wave ')

@@ -251,14 +251,16 @@ def test_an_explicit_code_from_is_read_even_when_stdin_claims_a_terminal(
     seen: list[Path] = []
     monkeypatch.setattr(cli, 'await_code', lambda path, **_kw: (seen.append(path), code(0))[1])
     path = tmp_path / 'grant.code'
-    read = cli._awaited(argparse.Namespace(code_from=path))
+    request = tmp_path / 'request.json'
+    request.write_text(json.dumps({'action': 'forge.merge', 'subject': 's'}), encoding='utf-8')
+    read = cli._awaited(argparse.Namespace(code_from=path, request=request))
     assert read is not None
     assert read() == code(0)
     assert seen == [path]
     monkeypatch.setattr(cli, 'interactive_stdin', lambda: True)
-    assert cli._awaited(argparse.Namespace(code_from=None)) is None
+    assert cli._awaited(argparse.Namespace(code_from=None, request=request)) is None
     monkeypatch.setattr(cli, 'interactive_stdin', lambda: False)
-    assert cli._awaited(argparse.Namespace(code_from=None)) is not None
+    assert cli._awaited(argparse.Namespace(code_from=None, request=request)) is not None
 
 
 def test_a_non_console_stdin_is_not_interactive(monkeypatch: pytest.MonkeyPatch) -> None:

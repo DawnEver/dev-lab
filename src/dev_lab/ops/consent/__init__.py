@@ -10,7 +10,8 @@ with or a plan no green preflight offered (:mod:`.door`); an irreversible action
 its use online (:func:`.client.redeem`). Break-glass waves open on ``breakglass.wave`` credentials
 (:mod:`dev_lab.ops.breakglass`).
 PROPOSED: a lone request may instead be approved by the user's Telegram press (:mod:`.tap` on the issuer,
-:mod:`.tapgrant` on the client), TOTP staying the alternative.
+:mod:`.tapgrant` on the client), TOTP staying the alternative. A waiting grant is announced on the session bridge and
+the declared user's six-digit reply there is its code (:mod:`.relay`, user ruling 2026-12-09).
 """
 
 __all__: list[str] = []

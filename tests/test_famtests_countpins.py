@@ -345,7 +345,8 @@ _MEASURING_SUFFIXES = _SUFFIXES
 #: RE-MEASURED 2026-10-21 after the PR auto-sync and the PR admission (labsession, pradmit).
 #: RE-MEASURED 2026-10-22 AT 708 after the split left lab-commons' trees behind: 640 keeps 68.
 #: RE-MEASURED 2026-11-14 AT 1284 after the host-keyed consent grants: 1214 keeps 70.
-CONSTANT_FLOOR = 1214
+#: RE-MEASURED 2026-12-10 AT 2429 after the held train's merged test trees: 2359 keeps 70.
+CONSTANT_FLOOR = 2359
 CONSTANT_HEADROOM = 90
 
 

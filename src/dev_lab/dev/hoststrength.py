@@ -29,8 +29,9 @@ from lab_commons import config as machineconfig
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.devdeclared import OWN_TABLE
 
-__all__ = ['HEAVY_WORK', 'WEAK_BELOW_CORES', 'cores_of', 'heavy', 'heavy_work', 'host_of', 'hosts_clone', 'is_weak',
-           'refuse_weak_heavy', 'strength', 'strong_hosts', 'strong_seats', 'weak_here']  # fmt: skip
+__all__ = ['HEAVY_WORK', 'WEAK_BELOW_CORES', 'cores_of', 'declares_build_profile', 'heavy', 'heavy_work', 'host_of',
+           'hosts_clone', 'is_weak', 'native_build_held', 'refuse_weak_heavy', 'strength', 'strong_hosts',
+           'strong_seats', 'weak_here']  # fmt: skip
 
 #: A host declaring fewer physical cores than this is weak (user ruling 2026-12-06).
 WEAK_BELOW_CORES: Final = 8
@@ -116,6 +117,35 @@ def weak_here(machine: str | None = None) -> str:
         f'weak host: {machine} has {cores} physical cores < {WEAK_BELOW_CORES} (user ruling 2026-12-06), so its native '
         'build is held back before any disk reservation; the Python env is published.\nDoor: native evidence comes '
         f"from the forge's tests/rust part; push and read it (or move the work to a strong host: {strong})"
+    )
+
+
+def declares_build_profile(host: str) -> bool:
+    """Whether *host*'s hosts-config file declares ``[dev] native_build_env``, its low-memory native build profile."""
+    clone = hosts_clone()
+    path = None if clone is None else clone / 'hosts' / f'{host}.toml'
+    if path is None or not path.is_file():
+        return False
+    parsed: dict[str, Any] = tomllib.loads(path.read_text(encoding='utf-8'))
+    return bool(parsed.get('dev', {}).get('native_build_env'))
+
+
+def native_build_held(machine: str | None = None) -> str:
+    """The refusal of a native BUILD on this machine (or *machine*), else ``''``.
+
+    A weak host (:func:`weak_here`) builds native when its host file declares its low-memory build profile
+    (``[dev] native_build_env``, amended D2 2026-12-08, user 2026-12-09): it is then only not ASSIGNED heavy items
+    (``task next`` keeps :func:`weak_here`). Without the profile the refusal names that door too.
+    """
+    if machine is None:
+        from dev_lab.dev.native_session import machine_name  # noqa: PLC0415 -- the machine file, only for this check
+
+        machine = machine_name()
+    if not (weak := weak_here(machine)) or declares_build_profile(machine):
+        return ''
+    return (
+        f'{weak}\nOr declare its low-memory build profile in hosts-config hosts/{machine}.toml [dev] '
+        'native_build_env, render it, and bootstrap again'
     )
 
 

@@ -99,6 +99,7 @@ from dev_lab.ops.config import Breakglass, OpsConfig, repo_name
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
+from dev_lab.ops.consent.issuer import expiring
 from dev_lab.ops.served import family_remotes, served_by
 from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.wave import merged_label, tests_at
@@ -523,20 +524,51 @@ class Server:
         return '\n'.join([requests.version_line(self.version, params), *(listed or ['no wave'])])
 
     def tick(self) -> str:
-        """The timer's step: land what is green, end an expired wave, resend unsent summaries.
+        """The timer's step: land what is green or reviewed LAND, alarm expiring grants, end an expired wave, resend.
 
-        An open wave lands each green, non-draft PR it serves (:mod:`dev_lab.ops.wavesweep`) through :meth:`_merge`.
+        An open wave lands each green, non-draft PR it serves, and each whose head the review marked LAND with its
+        required parts PASS (:mod:`dev_lab.ops.wavesweep`), through :meth:`_merge`; :meth:`_expiry_alarms` follows.
         Only each wave read and each landing hold the role lock; the sweep's forge reads between them do not, so a
         request waits for one landing at most, never for the whole sweep.
         """
         landed = sweep(self.served(retired=False), self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                        refused=BreakglassRefused)  # fmt: skip
         watched = self._watch_relocks()
+        expiring_said = self._expiry_alarms()
         with exclusive(self.state, what='break-glass tick'):
             for wave in waves.held(self.state):
                 if wave.closed is not None:
                     self._summarize(wave)
-            return '\n'.join([*landed, *watched, self._status(None)])
+            return '\n'.join([*landed, *watched, *expiring_said, self._status(None)])
+
+    def _expiry_alarms(self) -> list[str]:
+        """Alert ONCE per consent grant about to expire (:func:`~dev_lab.ops.consent.issuer.expiring`); what was said.
+
+        D586 M2 (2026-12-07: an integrator grant lapsed unnoticed and landing stopped for ~17 h). The issuer's ledger
+        on this host is read; a grant alerted is kept in ``<state>/expiry-alarmed.json`` and never alerted again. A
+        host with no ``[ops.consent]`` has no ledger to read: nothing is said.
+        """
+        if (consent := self.config.consent) is None:
+            return []
+        try:
+            due = expiring(Path(consent.state), now=self.now())
+        except (OSError, ValueError) as unread:
+            return [f'[expiry] the consent ledger is unread: {unread} -- door: let this account read {consent.state}']
+        stamp = self.state / 'expiry-alarmed.json'
+        with exclusive(self.state, what='break-glass expiry alarm'):
+            alarmed: set[str] = set(json.loads(stamp.read_text(encoding='utf-8'))) if stamp.is_file() else set()
+            said: list[str] = []
+            for grant in (one for one in due if one.id not in alarmed):
+                when = datetime.fromtimestamp(grant.expires, UTC).isoformat(timespec='minutes')
+                body = (f'consent grant {grant.id} ({grant.action} {grant.subject}) expires at {when}; what it '
+                        'authorizes stops then -- door: request a new grant before it lapses, the user approves it '
+                        'with their code')  # fmt: skip
+                self._audit({'outcome': 'grant expiring', 'id': grant.id, 'expires': grant.expires})
+                self._send(f'Consent grant expiring: {grant.action}', body)
+                alarmed.add(grant.id)
+                said.append(f'[expiry] {body}')
+            stamp.write_text(json.dumps(sorted(alarmed)), encoding='utf-8')
+        return said
 
     def _watch_relocks(self) -> list[str]:
         """RELOCK-IS-CURRENT (PROPOSED, :mod:`dev_lab.ops.relockwatch`) over every served repo; never fatal.

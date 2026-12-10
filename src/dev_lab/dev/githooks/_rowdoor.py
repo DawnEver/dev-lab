@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 def known_door(hook: Hook, paths: Sequence[str]) -> str:
-    """The door of a family tool row that declares none (ruff check, ruff format, commitmsg), else ``''`` (#1240)."""
+    """The door of a family tool row that declares none (ruff, commitmsg, the merge rows), else ``''`` (#1240)."""
     tool = hook.run[2:] if hook.run[:2] == ('python', '-m') else hook.run
     python, named = Path(sys.executable).as_posix(), ' '.join(paths) or '<paths>'
     if tool[:2] == ('ruff', 'check'):
@@ -27,6 +27,18 @@ def known_door(hook: Hook, paths: Sequence[str]) -> str:
         from dev_lab.dev.commitmsg import EXPECTED  # noqa: PLC0415 -- read only when that row failed
 
         return f'reword the message: {EXPECTED} (git commit --amend for the last commit, else commit again)'
+    if tool[:1] == ('dev_lab.dev.mergeaudit',):  # B42: a crash before its own Remedy line still names the form
+        from dev_lab.dev.mergeaudit import TRAILER  # noqa: PLC0415 -- read only when that row failed
+
+        return (
+            f'restore what the resolution dropped, or name each deviation as `{TRAILER}: <KIND> <test> -- <reason>` '
+            'in the message, then commit again; a crash above that recurs names what the audit could not read'
+        )
+    if tool[:1] == ('dev_lab.dev.mergeresolution',):
+        return (
+            'declare each conflicted file in MERGE_MSG (git rev-parse --git-path MERGE_MSG) as '
+            '`<path>: <class> -- <why>`, then git commit --no-edit'
+        )
     return ''
 
 
