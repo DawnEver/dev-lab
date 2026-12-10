@@ -61,7 +61,7 @@ def _run(
     *nested*: the line runs in an inner bash that does NOT lead its group (the outer bash does).
     """
     env = {**os.environ, 'STUBS': _unix(stubs), 'DEPLOY_LINE': f'export PATH="$STUBS:$PATH"; {script}'}
-    argv = [_bash(), '-c', 'bash -c "$DEPLOY_LINE"' if nested else 'eval "$DEPLOY_LINE"']
+    argv = [_bash(), '-c', 'bash -c "$DEPLOY_LINE"; :' if nested else 'eval "$DEPLOY_LINE"']
     return subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', env=env, cwd=tmp_path,
                           timeout=timeout, check=False, start_new_session=True)  # fmt: skip
 
