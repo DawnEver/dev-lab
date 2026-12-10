@@ -215,11 +215,12 @@ VERBS: Final = (
         'agent',
         (
             '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
-            '| claim B<n> --seat <seat> '
+            '| claim B<n> --seat <seat> | assign B<n> --seat <seat> '
             '| --check | --migrate-claims [--dry-run]] [--module <path>]'
         ),
         (
             "the task's work queue; claim: the integrator re-keys one claimed row to a known seat (D164); "
+            'assign (PROPOSED): the integrator directs one open row to a seat, served first by its next; '
             '--check names every open task under a week; --migrate-claims moves pre-D164 '
             "session-keyed claims to their seat; --module: the task carrying a row's owner"
         ),
@@ -230,6 +231,7 @@ VERBS: Final = (
         '[--module <path>] [--seat <seat>] [--defer B<n>]... [--reason "<why>"]',
         (
             "this seat's claimed item (any of its sessions'), else the first open one it may take, claimed; "
+            '--task X serves only X, in its own order (PROPOSED); '
             '--defer skips items '
             'this session cannot take, journaled with --reason, while the item is unchanged (PROPOSED)'
         ),
@@ -513,7 +515,7 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
         fields = taskmodules.fields_of(root, slug)
         served, waits = _task_ready.claim(root, slug, cwd, _weak_skip(root, fields), seat=args.seat or '',
                                           defer=tuple(args.defer or ()), reason=args.reason or '',
-                                          dry_run=dry)  # fmt: skip
+                                          dry_run=dry, scoped=bool(args.task))  # fmt: skip
         item = served.item
         seat = _seat_shown(args.seat or fields.get('seat', '').strip())
         passed = _task_ready.passed(waits, served.skipped)
@@ -529,7 +531,7 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
                                dry_run=dry)  # fmt: skip
         return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
-    if words[:1] in (['done'], ['reopen'], ['claim']) and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
+    if words[:1] in (['done'], ['reopen'], ['claim'], ['assign']) and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
         return _row(args, root, slug)
     if not words:
         return taskbacklog.listed(root, slug)
@@ -537,7 +539,7 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
 
 
 def _row(args: argparse.Namespace, root: Path, slug: str) -> str:
-    """One backlog row's verb: ``done``, ``reopen`` or the integrator's ``claim`` (D164)."""
+    """One backlog row's verb: ``done``, ``reopen``, or the integrator's ``claim`` (D164) and ``assign`` (PROPOSED)."""
     (verb, ref), dry = args.words, args.dry_run
     if verb == 'done':
         return _dry(f'[task] {slug} backlog: {taskbacklog.done(root, slug, ref, dry_run=dry).line}', dry=dry)
@@ -546,6 +548,9 @@ def _row(args: argparse.Namespace, root: Path, slug: str) -> str:
         return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
     if not args.seat:
         raise _usage(args.verb)
+    if verb == 'assign':
+        item = taskbacklog.assign(root, slug, ref, args.seat, dry_run=dry)
+        return _dry(f'{slug} {item.id} open -> {item.state}', dry=dry)
     old, item = taskbacklog.rekey(root, slug, ref, args.seat, dry_run=dry)
     return _dry(f'{slug} {item.id} {old} -> {item.state}', dry=dry)
 
