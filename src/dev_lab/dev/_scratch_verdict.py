@@ -11,7 +11,9 @@ but ``promoted`` is checked against the content (:func:`misfits`), so ``--as pyc
 file is refused: ``pycache`` (interpreter and tool caches), ``regenerable-forge-dump`` (forge text fetched again),
 ``run-output`` (a finished run's captured streams), ``empty`` (no file at all), ``spent-helper`` (an agent-written
 script or note whose step is finished and whose content has no owner -- refused on owned-shaped work: a test file, a
-package ``__init__.py`` or a project manifest says the content has an owner, so it is promoted). ``promoted`` removes
+package ``__init__.py`` or a project manifest says the content has an owner, so it is promoted), ``regenerable``
+(a finished analysis's output re-derivable from tracked commits by a named command, such as a checker's report at
+named SHAs -- refused on code and owned-shaped files, which are work, not output). ``promoted`` removes
 what is left once the content lives at its owner.
 
 Why per entry: the door was ``scratch clear --yes``, a bulk delete with no named target, and Claude Code's auto-mode
@@ -37,6 +39,7 @@ REASONS: Final = {
     'run-output': "a finished run's captured streams (*.out, *.err)",
     'empty': 'no file at all',
     'spent-helper': 'an agent-written script or note whose step is finished and whose content has no owner',
+    'regenerable': 'a finished analysis output re-derivable from tracked commits by a named command',
     'promoted': 'its content now lives at its owner (src/ with tests, memory, output/logs)',
 }
 #: Each promote class and the owner it names.
@@ -74,6 +77,8 @@ def _fits(reason: str, path: Path, entry: Path) -> bool:
         return bool(_FORGE.match(path.name))
     if reason == 'spent-helper':
         return not _OWNED.match(path.name)
+    if reason == 'regenerable':
+        return not _OWNED.match(path.name) and path.suffix.casefold() not in CODE_SUFFIXES
     return reason == 'promoted'
 
 

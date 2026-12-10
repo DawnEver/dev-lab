@@ -54,7 +54,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from lab_commons import launch
 from lab_commons.log import emit
@@ -207,6 +207,11 @@ def scratch_reminder(root: Path) -> str | None:
     return '\n'.join(said) or None
 
 
+_PROMOTE_DOOR: Final = (
+    f'move its content to its owner (src/ with tests, memory, output/logs), then {DISCARD_DOOR} <entry> --as promoted'
+)
+
+
 def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> str:
     """Delete ONE entry or file under *root*'s declared scratch for the named *reason*; return it repo-relative.
 
@@ -222,8 +227,10 @@ def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> 
 
     """
     if reason not in REASONS:
-        msg = f'--as {reason!r}: not a discard reason; the reasons are ' + '; '.join(
-            f'{name} ({what})' for name, what in REASONS.items()
+        msg = (
+            f'--as {reason!r}: not a discard reason; the reasons are '
+            + '; '.join(f'{name} ({what})' for name, what in REASONS.items())
+            + f'. Content no reason fits has an owner: {_PROMOTE_DOOR}'
         )
         raise ValueError(msg)
     scratch = (root / scratch_placement(root).scratch).resolve()
@@ -242,8 +249,7 @@ def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> 
     if wrong := misfits(path, reason):
         msg = (
             f'{raw}: --as {reason} does not fit: it holds {", ".join(wrong[:_SHOWN])}; nothing deleted. '
-            f'Move its content to its owner (src/ with tests, memory, output/logs), then {DISCARD_DOOR} {raw} '
-            '--as promoted'
+            f'The reasons: {", ".join(REASONS)}. {_PROMOTE_DOOR.replace("<entry>", raw)}'
         )
         raise ValueError(msg)
     if entry:
