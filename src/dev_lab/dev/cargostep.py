@@ -1,8 +1,8 @@
 """THE CARGO PART -- ``cargo fmt``, ``clippy`` (the family's denied lints), ``doc -D warnings`` and ``cargo test``.
 
-Run natively beside pytest. Clippy denies exactly the lints the family's lint rows deny
-(:func:`dev_lab.dev._famconfig_cargo_rows.denied_lints`: clippy's default groups and a named set of pedantic ones);
-the rest of ``pedantic`` warns and never fails the step.
+Run natively beside pytest. Clippy denies every warning, allows ``pedantic``, then denies the lints the family's
+lint rows deny (:func:`dev_lab.dev._famconfig_cargo_rows.denied_lints`, a named set of pedantic ones among them):
+the rest of ``pedantic`` never fails the step.
 
 User ruling 2026-11-24 (T8). A repo's Rust suite runs one step per workspace and :data:`COMMANDS` entry, each with
 its own :class:`~dev_lab.dev.reports.StepReport` and so its own result in the verdict: a red names
@@ -232,8 +232,13 @@ def workspaces(root: Path, tracked: Iterable[str]) -> tuple[str, ...]:
 
 
 def _deny_flags() -> list[str]:
-    """``-D <lint>`` for every lint the family's rows deny -- never ``-D warnings``, which would deny pedantic too."""
-    return [flag for lint in denied_lints() for flag in ('-D', lint)]
+    """Clippy's lint flags: every warning denied, pedantic allowed, then every lint the family's rows deny.
+
+    rustc applies lint flags in order and the last one naming a lint wins, so ``-A clippy::pedantic`` after
+    ``-D warnings`` lifts only pedantic (which stays ``warn`` in the rendered manifest, seen locally), and the rows'
+    denies after it put the named pedantic lints back: every rustc and default-group warning still fails CI.
+    """
+    return ['-D', 'warnings', '-A', 'clippy::pedantic', *(f for lint in denied_lints() for f in ('-D', lint))]
 
 
 def argv(cargo: str, manifest: str, command: str) -> list[str]:
