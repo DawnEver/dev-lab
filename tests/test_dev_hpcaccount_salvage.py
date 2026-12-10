@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
+from _gnu_userland import gnu_path
 from lab_commons.hpc.cluster import Runner
 
 from dev_lab.dev.datedlog import FAMILY_KINDS
@@ -58,7 +59,7 @@ def _commit(repo: Path, name: str, text: str, message: str) -> str:
 def _runner(home: Path) -> Runner:
     """The account's Runner: the fixed line in a real POSIX shell with *home* as ``$HOME``."""
     assert _SH is not None, 'no sh on PATH: every runner (Linux, Git for Windows) carries one'
-    sh, env = _SH, {**os.environ, **_ENV, 'HOME': home.as_posix()}
+    sh, env = _SH, {**os.environ, **_ENV, 'PATH': gnu_path(), 'HOME': home.as_posix()}
 
     def run(command: str, _stdin: str | None = None) -> str:
         done = subprocess.run([sh, '-c', command], capture_output=True, env=env, check=False)

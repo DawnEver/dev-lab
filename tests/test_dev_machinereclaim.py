@@ -175,7 +175,7 @@ def test_a_pass_runs_below_normal_priority() -> None:
         '    k = ctypes.windll.kernel32; k.GetCurrentProcess.restype = ctypes.c_void_p\n'
         '    print(k.GetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess())))\n'
         'else:\n'
-        '    print(os.nice(0))\n'
+        '    print(os.getpriority(os.PRIO_PROCESS, 0))\n'
     )
     out = subprocess.run(
         [sys.executable, '-c', probe], check=True, capture_output=True, text=True, encoding='utf-8', timeout=60

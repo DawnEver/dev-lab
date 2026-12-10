@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import TypedDict
 
 import pytest
+from _gnu_userland import gnu_path
 from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant
 
@@ -685,7 +686,14 @@ def test_each_seats_path_is_marked_ok_or_failed_with_its_error(out: str, rc: int
     script = f'{lookmodule._ATTEMPT}attempt probe sh -c {probe}'
     assert (
         said
-        in subprocess.run([bash, '-c', script], capture_output=True, text=True, encoding='utf-8', check=False).stdout
+        in subprocess.run(
+            [bash, '-c', script],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            env={**os.environ, 'PATH': gnu_path()},
+            check=False,
+        ).stdout
     )
 
 
@@ -837,7 +845,7 @@ def _tutorials(tmp_path: Path, cases: dict[str, str]) -> str:
     for case, text in cases.items():
         (tmp_path / case / 'system').mkdir(parents=True)
         (tmp_path / case / 'system' / 'controlDict').write_text(text, encoding='utf-8')
-    env = {'PATH': os.environ.get('PATH', ''), 'FOAM_TUTORIALS': tmp_path.as_posix()}
+    env = {'PATH': gnu_path(), 'FOAM_TUTORIALS': tmp_path.as_posix()}
     return subprocess.run(
         [bash, '-c', lookmodule.TUTORIALS_WALK], capture_output=True, text=True, encoding='utf-8', check=False, env=env
     ).stdout

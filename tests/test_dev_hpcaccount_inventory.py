@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _gnu_userland import gnu_path
 
 from dev_lab.dev.hpcaccount import inventory, look
 
@@ -34,7 +35,13 @@ def _git(repo: Path, *args: str) -> str:
 def _read(home: Path, path: str) -> str:
     """Run the inventory's fixed line in a real POSIX shell with *home* as ``$HOME``."""
     assert _SH is not None, 'no sh on PATH: every runner (Linux, Git for Windows) carries one'
-    env = {**os.environ, 'HOME': home.as_posix(), 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+    env = {
+        **os.environ,
+        'PATH': gnu_path(),
+        'HOME': home.as_posix(),
+        'GIT_CONFIG_GLOBAL': os.devnull,
+        'GIT_CONFIG_NOSYSTEM': '1',
+    }
     line = inventory.command(path)
     done = subprocess.run([_SH, '-c', line], capture_output=True, text=True, encoding='utf-8', env=env, check=False)
     assert done.returncode == 0, done.stderr
