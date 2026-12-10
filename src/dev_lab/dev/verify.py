@@ -75,6 +75,7 @@ from dev_lab.dev.localpart import part_selection, post_cited, post_part
 from dev_lab.dev.lockpins import lock_freshness
 from dev_lab.dev.lockwait import lock_wait_arg
 from dev_lab.dev.logref import UnverifiableLog
+from dev_lab.dev.partshards import Sharded, narrowed
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
 from dev_lab.dev.runcache import cache_path, cached, remember
@@ -249,14 +250,9 @@ def _main(argv: list[str] | None) -> int:
     # #1429: verify tests THIS tree, never another checkout's src/ its interpreter would import
     refused = refused or foreign_import_refusal(root) or (None if targeted else outside)
     refused = refused or _env_refusal(root, parsed.part, arguments, targeted=targeted)
-    try:
-        posted, arguments = (
-            arguments,
-            (*part_selection(root, '' if parsed.part == cargostep.PART else parsed.part), *arguments),
-        )
-    except ValueError as why:
-        refused = refused or f'verify: refused -- {why}'
-    refused = refused or scan_refusal(root)  # DECLARED-LAYOUT / NO-BACKUP-COPIES: the incremental scan, every run
+    posted, arguments, shard, why = _selection(root, parsed.part, arguments)
+    parsed.rerun = parsed.rerun or shard is not None  # a slice never cites, nor is cited as, the whole part
+    refused = refused or why or scan_refusal(root)  # DECLARED-LAYOUT / NO-BACKUP-COPIES, every run
     # IR-STALE-GENERATED / IR-VERSION-NOT-BUMPED (dev.irschema); OWNER-DAG / NO-DETOUR, when declared
     refused = refused or stale_refusal(root) or ownerdag.refusal(root) or passthrough.refusal(root)
     if parsed.part == cargostep.PART:  # T8: the Rust suite is its own part, produced natively beside pytest
@@ -287,7 +283,7 @@ def _main(argv: list[str] | None) -> int:
     stored, check = _stored(root, parsed.part, key, producer=post is not None and not posted and not parsed.rerun)
     if stored is not None and check is None:
         return EXIT_CODES[stored.result]
-    code = _lead(root, arguments, key, cache, wait_s=wait_s, post=post)
+    code = _lead(root, arguments, key, cache, wait_s=wait_s, post=shard.post if shard and post else post)
     if stored is not None and check is not None:
         emit(after_run(check, stored, _CONCLUSION_OF.get(code, Conclusion.INCONCLUSIVE)))
     return code
@@ -333,6 +329,23 @@ def _outside(root: Path, part: str, arguments: tuple[str, ...], *, targeted: boo
 _CONCLUSION_OF: Final = {code: conclusion for conclusion, code in EXIT_CODES.items()}
 
 
+def _post_cited(root: Path, log: str, posted: tuple[str, ...], *, part: str, producer: bool) -> None:
+    """The PRODUCER's cited run posts from its own outcomes, beside *log*; nothing re-runs, and nobody else posts."""
+    if producer:
+        emit(post_cited(root, log, posted, head=head_sha(root), dirt=status_paths(root), part=part))
+
+
+def _selection(
+    root: Path, part: str, asked: tuple[str, ...]
+) -> tuple[tuple[str, ...], tuple[str, ...], Sharded | None, str | None]:
+    """``(asked, its pytest arguments, the shard, None)`` for *part* -- a slice under a shard (D179) -- or a refusal."""
+    try:
+        selected = (*part_selection(root, '' if part == cargostep.PART else part), *asked)
+        return (asked, *narrowed(root, part, selected, os.environ), None)
+    except ValueError as why:
+        return asked, asked, None, f'verify: refused -- {why}'
+
+
 def _stored(root: Path, part: str, key: RunKey, *, producer: bool) -> tuple[Found | None, Client | None]:
     """A *producer*'s dedupe of its full *part* by content key (:mod:`dev_lab.dev.workstationverdict`).
 
@@ -352,12 +365,6 @@ def _stored(root: Path, part: str, key: RunKey, *, producer: bool) -> tuple[Foun
     if decision.found is None:
         return None, None
     return decision.found, (None if decision.cited else client)
-
-
-def _post_cited(root: Path, log: str, posted: tuple[str, ...], *, part: str, producer: bool) -> None:
-    """The PRODUCER's cited run posts from its own outcomes, beside *log*; nothing re-runs, and nobody else posts."""
-    if producer:
-        emit(post_cited(root, log, posted, head=head_sha(root), dirt=status_paths(root), part=part))
 
 
 def _env_refusal(root: Path, part: str, asked: tuple[str, ...], *, targeted: bool) -> str | None:
@@ -412,11 +419,7 @@ def _retired(argv: list[str]) -> str | None:
 
 def run_key(root: Path, pytest_args: tuple[str, ...]) -> RunKey:
     """What makes two verify requests ONE run: the tree address, the env key and the selection."""
-    return RunKey(
-        tree=tree_address(root),
-        env=verdict_env(root),
-        selector=' '.join(('verify', *pytest_args)),
-    )
+    return RunKey(tree=tree_address(root), env=verdict_env(root), selector=' '.join(('verify', *pytest_args)))
 
 
 def refused_line(exc: Refused, held: list[Holding], wait_s: float) -> str:

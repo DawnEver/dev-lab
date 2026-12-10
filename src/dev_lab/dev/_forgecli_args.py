@@ -208,6 +208,10 @@ def parser() -> argparse.ArgumentParser:
         help='open it ready for review; the default is a DRAFT, marked ready by `forge pr ready N` (D53)',
     )  # fmt: skip
     opened.add_argument(
+        '--auto-merge', action='store_true',
+        help="arm the forge's native auto-merge on the opened PR; without it none is armed and merge-ready merges",
+    )  # fmt: skip
+    opened.add_argument(
         '--ready-when-current', action='store_true',
         help=f'open a DRAFT the serve marks ready once its head is current (`{forgedraft.READY_WHEN}` in the body)',
     )  # fmt: skip

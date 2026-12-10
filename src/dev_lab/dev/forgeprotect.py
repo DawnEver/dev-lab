@@ -96,7 +96,7 @@ _TABLE: Final = 'protection'
 INTEGRATION: Final = 'integration'
 TRUNK: Final = 'trunk'
 
-#: The job every GitHub ``ci.yml`` fans the parts out under: its name is the part's context.
+#: The job every GitHub ``ci.yml`` fans the parts out under: its name starts with the part's context.
 _PART_JOB: Final = f'{CONTEXT_PREFIX}${{{{ matrix.part }}}}'
 
 #: The event a promotion's parts run under: not a pull request, so every OS row.
@@ -213,7 +213,7 @@ def required_contexts(
     steps = {step.get('name') for job in jobs for step in job.get('steps', ())}
     integration = (MERGE_READY_CONTEXT,) if MERGE_READY_CONTEXT in steps else ()
     integration += policy_from(text, origin).merge_checks  # the repo's declared merge checks (2026-11-12)
-    if any(job.get('name') == _PART_JOB for job in jobs):
+    if any(str(job.get('name', '')).startswith(_PART_JOB) for job in jobs):  # a shard's adds ` shard <i>/<N>`
         trunk = tuple(sorted(f'{CONTEXT_PREFIX}{row["part"]}' for row in rows(BASE, _PROMOTION_EVENT, {})))
     else:
         trunk = (f'{CONTEXT_PREFIX}{BASE}',)
