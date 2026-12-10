@@ -123,6 +123,14 @@ lab-commons = { git = "https://github.com/DawnEver/lab-commons.git" }
 
 # THE FAMILY PLACEMENT MAP (`dev_lab.dev.codeplace.FAMILY_HOMES`) plus this repo's delta: none.
 # D78: extras install on demand; this repo's own suite needs both.
+# One xdist worker's measured peak (verifybox.declared_worker_gb): a hosted runner holds no learned table, so
+# without it each worker was priced at the 1 GB floor and the Windows job's commit limit failed an allocation --
+# pytest exited 0xC0000017 (STATUS_NO_MEMORY) at ~48% serial (`--mem-gb 1`) and ~86-93% on 2 workers
+# (`--mem-gb 2`), every integrate/main run since 2026-12-09. The tree (controller + worker + the git/python
+# children a test spawns) crossed 1 GiB ~8000 tests into one worker; a whole serial run needs ~1.5 GiB.
+[tool.dev_lab.verify]
+worker_mem = "1.5 GiB"
+
 [tool.dev_lab.dep]
 extras = ["test", "ops"]
 
@@ -254,6 +262,12 @@ cache_dir = "output/cache/pytest"
 # The per-test ceiling, below the verify wall: a wedge dies as its own named red (Windows: a `node down`
 # xdist names and restarts) instead of the wall killing the session unnamed (tests/test_a_hang_names_its_test.py).
 timeout = 600
+# An unclosed sqlite connection is a red, not a warning: `with sqlite3.connect(...)` commits but never closes, and
+# the leaked handle surfaces at a later test's GC. The finalizer's warning becomes an unraisable exception there.
+filterwarnings = [
+    "error:unclosed database:ResourceWarning",
+    "error:(?s).*unclosed database:pytest.PytestUnraisableExceptionWarning",
+]
 markers = [
     "not_applicable: a skip of this test is NOT_APPLICABLE (lab_commons.hpc.pytest_item.judged); any other skip is refused",
 ]

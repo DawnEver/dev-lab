@@ -6,6 +6,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from dev_lab.ops.giteaadmin import Forge, ForgeRefused, TokenStore
 
 def _db(tmp_path: Path) -> Path:
     path = tmp_path / 'gitea.db'
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute('CREATE TABLE "user" (id INTEGER PRIMARY KEY, lower_name TEXT)')
         db.execute('CREATE TABLE access_token (id INTEGER PRIMARY KEY, uid INTEGER, name TEXT, token_hash TEXT)')
         db.executemany('INSERT INTO "user" VALUES (?, ?)', [(1, 'server-reader'), (2, 'site-admin')])
@@ -55,7 +56,7 @@ def test_names_are_read_per_login_and_no_hash_reaches_them(tmp_path: Path) -> No
 def test_a_delete_removes_only_that_logins_named_token(tmp_path: Path) -> None:
     store, db = _store(tmp_path)
     store.delete_token('server-reader', 'host-a')
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         rows = sorted(conn.execute('SELECT uid, name FROM access_token').fetchall())
     assert rows == [(1, 'host-b'), (2, 'host-a')]
 
@@ -65,7 +66,7 @@ def test_a_name_shaped_like_sql_is_refused_and_deletes_nothing(tmp_path: Path) -
     store, db = _store(tmp_path)
     with pytest.raises(ForgeRefused, match='not a token name'):
         store.delete_token('server-reader', "x' OR '1'='1")
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         assert conn.execute('SELECT count(*) FROM access_token').fetchone() == (3,)
 
 
