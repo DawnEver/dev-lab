@@ -29,7 +29,10 @@ a directory below it iff its twin under the mirrored root is declared (a mirror 
 ``extra`` names directories with no twin; ``depth = N`` binds the twin requirement to the first N levels below the
 row only, deeper ones being judged by the ordinary rows -- recursive by default). Among the rows matching one
 directory, a row with no glob character beats a globbed one, then the row with fewer wildcards wins, and rows still
-tied are refused by name as ambiguous.
+tied are refused by name as ambiguous. RECURSIVE GLOB (user ruling D172 (B)): a whole ``**`` segment matches ONE OR
+MORE path segments, never zero (``'data/projects/**'`` declares a project at any depth, ``data/projects`` keeps its
+own row); when a ``**`` row is among the matches, more literal segments win first, so ``'data/projects/**/cases/*'``
+judges ``data/projects/a/b/cases/x`` -- a literal segment beats ``**`` absorbing it.
 Nothing is allowed by default: a new directory or format is refused until it is declared on purpose.
 
 THE FAMILY HOLDS FOUR THINGS, NOT THE TREE (a repo's formats are its own): every family home
