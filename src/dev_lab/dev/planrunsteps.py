@@ -24,6 +24,7 @@ from dev_lab.ops import forgeprotection
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.plan import Plan
 from dev_lab.ops.totp import write_private
+from dev_lab.ops.upgrade import ACTION as UPGRADE_ACTION
 
 __all__ = [
     'CONFIG_ACTION',
@@ -103,6 +104,10 @@ class Step:
     forge: str = ''
     config_host: str = ''
 
+    def derivable(self, action: str) -> bool:
+        """Its subject is derived here: a forge protection's, or a config step's from its ``config_host`` file."""
+        return bool(self.forge or (self.config_host and action == CONFIG_ACTION))
+
 
 @dataclass(frozen=True)
 class Steps:
@@ -156,9 +161,9 @@ def _step(index: int, step: object, action: str, data: dict[str, Any], dest: str
     if 'forge' in step and action != forgeprotection.ACTION:
         msg = f'{name} names forge, which only an {forgeprotection.ACTION} step derives its subject from'
         raise ConsentRefused(msg)
-    if 'config_host' in step and (action != CONFIG_ACTION or '--from' in argv):
-        msg = (f'{name} names config_host, which only an {CONFIG_ACTION} step reading its reviewed source (no --from) '
-               'derives its subject from')  # fmt: skip
+    if 'config_host' in step and not (action == UPGRADE_ACTION or (action == CONFIG_ACTION and '--from' not in argv)):
+        msg = (f'{name} names config_host, which an {CONFIG_ACTION} step reading its reviewed source (no --from) '
+               f'derives its subject from, and an {UPGRADE_ACTION} step loads under the target release')  # fmt: skip
         raise ConsentRefused(msg)
     if '--credential' in argv or '--subject' in argv:
         msg = f'{name} names --credential or --subject itself: the runner adds them'

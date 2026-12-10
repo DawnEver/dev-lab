@@ -50,7 +50,7 @@ def test_a_step_after_an_upgrade_is_deferred_and_listed_unchecked_never_blocked(
     green, lines = planrunpreflight.preflight(plan, steps, lambda _dest: _old_host(), readers=READERS)
     assert green, lines
     assert lines[2].startswith(f'step 2 {forgeprotection.ACTION}: after step 1 (subject derived once step 1 applied)')
-    assert 'green, but 1 step(s) are unchecked' in lines[-1]
+    assert 'green, but 2 step(s) are unchecked' in lines[-1]  # and the upgrade names no config_host
     assert 'as it stands the host cannot derive it: refused: owner/alpha: no family layer' in lines[-1]
 
 
@@ -107,7 +107,8 @@ def test_the_same_mismatch_on_a_host_that_rebuilds_is_green() -> None:
     """The PLANTED CONTROL: an installed upgrade that rebuilds carries the mismatch itself."""
     green, lines = _upgrading('3.12.3\nrebuilds\n')
     assert green, lines
-    assert lines[-1].startswith('preflight: green, every door checked')
+    assert lines[-1].startswith('preflight: green, but 1 step(s) are unchecked')
+    assert 'the step names no config_host' in lines[-1]  # its release gate: tests/test_ops_upgrade_release_gate.py
 
 
 def test_an_old_upgrade_whose_python_fits_the_target_is_green() -> None:

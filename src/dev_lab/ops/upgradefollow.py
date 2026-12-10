@@ -53,7 +53,7 @@ from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.netverb import run_network_verb
-from dev_lab.ops import upgrade, upgraderebuild
+from dev_lab.ops import upgrade, upgradegate, upgraderebuild
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.statelock import exclusive
 from dev_lab.supervise import card as status_card
@@ -169,6 +169,7 @@ def follow(
     probe: upgrade.Runner = upgrade.run_check,
     fetch: upgrade.Fetcher = upgrade.fetch_lock,
     candidate: Callable[[OpsConfig], str | None] | None = None,
+    stage: upgradegate.Stager = upgradegate.staged,
     card: CardReader | None = None,
     restart: upgrade.Runner = upgrade.run_check,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -194,7 +195,7 @@ def follow(
             return said
         try:
             return _tick(config, old, alert=alert, line=line, install=install, probe=probe, fetch=fetch,
-                         candidate=candidate)  # fmt: skip
+                         candidate=candidate, stage=stage)  # fmt: skip
         except (OSError, ValueError) as broke:
             said = door(config, f'failed: the tick raised {type(broke).__name__}: {broke}')
             _record(config, alert, {'from': old, 'to': '', 'result': 'failed', 'detail': said})
@@ -268,6 +269,7 @@ def _tick(
     probe: upgrade.Runner,
     fetch: upgrade.Fetcher,
     candidate: Callable[[OpsConfig], str | None] | None,
+    stage: upgradegate.Stager,
 ) -> tuple[int, str]:
     """The tick under the state lock, from the installed *old* (see the module docstring)."""
     role = upgrade.upgrade_role(config)
@@ -289,7 +291,7 @@ def _tick(
     def pinned(source: str, ref: str) -> tuple[str, str]:  # the tip judged IS the tip installed
         return (seen.tip, seen.lock) if ref == role.ref else fetch(source, ref)
 
-    code, said = upgrade.run(config, install=install, probe=probe, fetch=pinned, candidate=candidate)
+    code, said = upgrade.run(config, install=install, probe=probe, fetch=pinned, candidate=candidate, stage=stage)
     result = 'installed' if code == 0 else 'rolled-back' if 'restored' in said else 'failed'
     said = said if code == 0 else door(config, said)
     _record(config, alert, {**row, 'result': result, 'detail': said})

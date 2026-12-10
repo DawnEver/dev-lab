@@ -22,7 +22,9 @@ roles -- and the granted step was refused at run). The host's ``--subject`` runs
 host that cannot derive it BLOCKS; an unreached host's is listed unchecked, as its door is.
 
 AN UPGRADE ITS HOST CANNOT CARRY OUT BLOCKS (2026-11-29: a code spent on an install uv refused): a reached host's
-installed upgrade is asked whether it reaches the granted commit (:mod:`dev_lab.dev.planrunupgrade`).
+installed upgrade is asked whether it reaches the granted commit (:mod:`dev_lab.dev.planrunupgrade`); and, reached or
+not, its host's reviewed file (the step's ``config_host``) is loaded here with the granted commit's loader -- a release
+is never carried to a host whose config it refuses (user ruling 2026-12-10).
 """
 
 from __future__ import annotations
@@ -175,6 +177,7 @@ class Readers:
     listed: configdoor.SourceLister = listed_at
     config_source: Callable[[], str] = devsource.config_source
     issued: IssuerSubject = issuer_subject
+    target: planrunupgrade.TargetTree = planrunupgrade.target_here
 
 
 def config_subject(
@@ -189,12 +192,8 @@ def _rederives(action: str) -> bool:
     return action in ACTIONS and ACTIONS[action].rederives
 
 
-def _derivable(step: Step) -> bool:
-    return bool(step.forge or step.config_host)
-
-
 def _local_subject(step: Step, readers: Readers) -> tuple[str, str]:
-    """``(subject, where it was read)`` of a :func:`_derivable` step."""
+    """``(subject, where it was read)`` of a :meth:`~.planrunsteps.Step.derivable` step."""
     if step.config_host:
         source = readers.config_source()
         return config_subject(step.config_host, readers.text, source, listed=readers.listed), source
@@ -332,7 +331,7 @@ def _host_check(plan: Plan, steps: Steps, index: int, remote: Remote, readers: R
     after = _rederived_by(plan, steps, index)
     changed = plan.grants[after - 1]['action'] if after else ''
     if status:
-        if after and _derivable(step):
+        if after and step.derivable(grant['action']):
             verdict, blocked = _derived_here(grant['subject'], step, readers)
             return (f'{verdict}; its door after step {after} (installed by that {changed})', blocked,
                     f'its door, installed by step {after}')  # fmt: skip
@@ -427,7 +426,7 @@ def preflight(
                        f'green (here: python -m {shlex.join(step.argv)} via {endpoint})')  # fmt: skip
         elif step.dest in unreached:
             verdict, fault, later = (
-                (*_derived_here(grant['subject'], step, readers), '') if _derivable(step) else
+                (*_derived_here(grant['subject'], step, readers), '') if step.derivable(grant['action']) else
                 _read_unreached(plan, steps, index, readers)
             )  # fmt: skip
             if not fault and step.config_host and (unsettled := _unsettled(plan, steps, index, readers)):
@@ -437,6 +436,7 @@ def preflight(
         else:
             verdict, fault, later = _host_check(plan, steps, index, remotes(step.dest), readers)
             verdict = f'{verdict} on {step.dest}'
+        verdict, fault, later = planrunupgrade.gated(grant, step, (verdict, fault, later), readers)
         if grant['action'] in stale:
             verdict, fault = f'BLOCKED -- {not_registered([grant["action"]])}', True
         lines.append(f'{name}: {verdict}')

@@ -10,19 +10,51 @@ own installed ``fetch_lock``) and the source its dev-lab came from.
 
 A mismatch on a host that cannot rebuild BLOCKS, naming the one-time bootstrap
 (:func:`dev_lab.ops.upgraderebuild.bootstrap_door`). A probe that cannot answer is listed unchecked, never guessed.
+
+A RELEASE IS NEVER CARRIED TO A HOST WHOSE CONFIG IT REFUSES (user ruling 2026-12-10, the host's own gate is
+:mod:`dev_lab.ops.upgradegate`): :func:`config_refused` reads the step's ``config_host`` file (``hosts/<host>.toml``)
+from the config source and loads it, by structure, with the GRANTED sha's loader -- that sha's ``src`` archived from
+the dev-lab checkout this preflight runs from. A refusal BLOCKS with the key named; a step naming no
+``config_host``, a sha this checkout lacks or a loader that does not import here is listed unchecked.
 """
 
 from __future__ import annotations
 
 import shlex
-from typing import Final
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Generator, Mapping
+from contextlib import AbstractContextManager, contextmanager
+from pathlib import Path
+from typing import Final, Protocol
 
+from lab_commons.temp import TEMP_PREFIX
+
+import dev_lab
 from dev_lab.dev.githooks.fitting import fits
 from dev_lab.dev.planremote import Remote
 from dev_lab.dev.planrunsteps import Step, last_line
+from dev_lab.ops import upgradegate
+from dev_lab.ops.upgrade import ACTION, Runner, run_check
 from dev_lab.ops.upgraderebuild import bootstrap_door
 
-__all__ = ['PROBE', 'REBUILDS', 'doomed']
+__all__ = ['PROBE', 'REBUILDS', 'config_refused', 'doomed', 'gated', 'target_here']
+
+
+class Readers(Protocol):
+    """What :func:`gated` reads through (:class:`dev_lab.dev.planrunpreflight.Readers` is one)."""
+
+    @property
+    def text(self) -> Callable[[str, str, str], str]: ...
+    @property
+    def config_source(self) -> Callable[[], str]: ...
+    @property
+    def target(self) -> TargetTree: ...
+
+
+#: ``sha`` -> that commit's ``src``, staged for the duration of the context.
+type TargetTree = Callable[[str], AbstractContextManager[Path]]
 
 #: What :data:`PROBE` prints on its second line when the installed upgrade rebuilds by itself.
 REBUILDS: Final = 'rebuilds'
@@ -62,3 +94,60 @@ def doomed(step: Step, sha: str, remote: Remote) -> tuple[str | None, str]:
         f'and its installed dev-lab predates the upgrade that rebuilds the venv on the target Python: the code '
         f'would be spent on a failed install. Bootstrap the host once -- {door} -- then every upgrade rebuilds itself'
     ), ''
+
+
+@contextmanager
+def target_here(sha: str) -> Generator[Path]:
+    """*sha*'s ``src``, archived from the dev-lab checkout this process imports (its ``src`` parent)."""
+    checkout = Path(dev_lab.__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}target-') as scratch:
+        yield upgradegate.archived(['git', '-C', str(checkout)], sha, Path(scratch))
+
+
+def config_refused(
+    host: str, sha: str, *, text: Callable[[], str], tree: TargetTree = target_here, probe: Runner = run_check
+) -> tuple[str | None, str]:
+    """``(blocker, unchecked)`` of carrying *sha* to *host*: its reviewed file (*text*) under *sha*'s loader."""
+    if not host:
+        return None, f'whether {sha[:12]} loads its config: the step names no config_host (its hosts/<host>.toml)'
+    file = f'hosts/{host}.toml'
+    try:
+        reviewed = text()
+        with tree(sha) as src, tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}reviewed-') as scratch:
+            path = Path(scratch) / f'{host}.toml'
+            path.write_text(reviewed, encoding='utf-8')
+            said = upgradegate.target_loads(sys.executable, src, path, probe, structure=True)
+    except (OSError, ValueError, subprocess.CalledProcessError) as unread:
+        return None, f'whether {sha[:12]} loads {file} (unread here: {unread})'
+    if said.refused:
+        return (
+            f'BLOCKED -- release {sha[:12]} refuses the reviewed {file} ({said.said}): carried there, it would not '
+            f'load its own config. Door: fix {file} in the config source first, land it with `config apply`, then '
+            'plan the upgrade'
+        ), ''
+    return None, f'whether {sha[:12]} loads {file} ({said.said})' if said.unchecked else ''
+
+
+def gated(
+    grant: Mapping[str, str],
+    step: Step,
+    checked: tuple[str, bool, str],
+    readers: Readers,
+) -> tuple[str, bool, str]:
+    """*checked* ``(verdict, blocked, unchecked)``, BLOCKED when an upgrade's sha refuses its host's reviewed file.
+
+    *readers* (:class:`dev_lab.dev.planrunpreflight.Readers`) name the config source, read its file and stage the sha.
+    """
+    verdict, fault, later = checked
+    if grant['action'] != ACTION or fault:
+        return checked
+    path = f'hosts/{step.config_host}.toml'
+    blocker, unchecked = config_refused(
+        step.config_host,
+        grant['subject'],
+        text=lambda: readers.text(readers.config_source(), path, 'main'),
+        tree=readers.target,
+    )
+    if blocker:
+        return blocker, True, ''
+    return verdict, False, '; '.join(one for one in (later, unchecked) if one)
