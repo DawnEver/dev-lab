@@ -544,7 +544,7 @@ def _draft(root: Path, path: str, source: Path) -> str:
     record = drafted(root) or {'files': {}}
     text = _draft_freeze(root)
     declared = parse(text)
-    if any(path == r or path.startswith(f'{r}/') for r in declared.rows):
+    if path not in declared.frozen and any(path == r or path.startswith(f'{r}/') for r in declared.rows):
         msg = (
             f'{path} is frozen per row ({{ mode = "rows" }}), not drafted whole: edit it in place, then '
             f'`{_python()} -m dev_lab.dev.frozen request --row {path}` asks for its changed rows'

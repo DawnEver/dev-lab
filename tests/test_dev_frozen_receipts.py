@@ -367,3 +367,45 @@ def test_a_legacy_receipt_at_pre_commit_is_refused_naming_the_conversion_door(re
     assert 'no receipt covers' not in said
     assert said.count('FORMATS-MIGRATE-ONCE') == 1
     assert '\n' not in said
+
+
+_PIN = f'{_SCHEMA}/pin.toml'
+
+
+@pytest.fixture
+def pinned(repo: Path) -> Path:
+    """*repo* with one file pinned whole-file inside the row-frozen schema directory, on ``main``."""
+    (repo / _PIN).write_text('[enum.Pin]  # RULED D91\nwords = ["p"]\n', encoding='utf-8')
+    pin = _git(repo, 'hash-object', _PIN)
+    text = _freeze_text(repo).replace(f'"{_SCHEMA}" =', f'"{_PIN}" = "{pin}"\n"{_SCHEMA}" =')
+    (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    whole = {'freeze': text, 'credential': _credential(frozen.subject(_REPO, text.encode()))}
+    (repo / frozen.RECEIPT_FILE).write_bytes(_frozen_receipts.add(None, whole))
+    _git(repo, 'add', '.')
+    _git(repo, 'commit', '-qm', 'chore: pin')
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    return repo
+
+
+def test_a_whole_file_pin_inside_a_row_frozen_directory_requests_receipts_and_applies(pinned: Path) -> None:
+    new = b'[enum.Pin]  # RULED D91\nwords = ["p", "q"]\n'
+    _draft(pinned, _PIN, new)
+    request = _request(pinned, '--row', _PIN)
+    assert _grant(pinned, request) == ''
+    assert _said(['apply']) == ''
+    assert (pinned / _PIN).read_bytes() == new
+
+
+def test_canonical_bytes_of_rows_of_one_kind_are_unchanged() -> None:
+    whole = [Row('a', None, 'x'), Row('b', None, None)]
+    keyed = [Row('s.toml', '[t]', 'y'), Row('s.toml', '[u]', None)]
+    assert _frozen_receipts.canonical(whole) == '[{"path":"a","value":"x"},{"path":"b","value":null}]'
+    assert _frozen_receipts.canonical(keyed) == (
+        '[{"path":"s.toml","row":"[t]","value":"y"},{"path":"s.toml","row":"[u]","value":null}]'
+    )
+
+
+def test_a_whole_file_row_and_a_keyed_row_of_one_path_order_totally() -> None:
+    rows = [Row('s/p.toml', '[t]', 'y'), Row('s/p.toml', None, 'x'), Row('s/p.toml', None, None)]
+    assert _frozen_receipts.canonical(rows) == _frozen_receipts.canonical(reversed(rows))
+    assert [r.row for r in sorted(rows)] == [None, None, '[t]']
