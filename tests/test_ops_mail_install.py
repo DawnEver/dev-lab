@@ -66,8 +66,11 @@ def test_the_backup_exports_one_snapshot_of_the_mail_log(tmp_path: Path) -> None
     assert names == ['mail.sqlite3']
     with tarfile.open(fileobj=io.BytesIO(out.getvalue())) as tar:
         tar.extractall(tmp_path / 'out', filter='data')
-    with sqlite3.connect(tmp_path / 'out' / 'mail.sqlite3') as copy:
+    copy = sqlite3.connect(tmp_path / 'out' / 'mail.sqlite3')
+    try:
         assert copy.execute('SELECT body FROM messages').fetchall() == [('kept',)]
+    finally:
+        copy.close()
 
 
 @pytest.mark.parametrize('declared', [{'dumpers': ('mail',)}, {'mail_state': '/var/lib/x'}])
