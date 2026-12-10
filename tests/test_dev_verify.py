@@ -1684,7 +1684,7 @@ def test_a_selection_runs_its_pytest_step_in_the_box_and_a_producer_never_twice(
     _boxed_on(monkeypatch, 2.0, xdist=True)
     argv, record = verifybox.boxed(Path('r'), ['py', '-m', 'pytest'], queue_s=5, outcome=Path('o.json'))
     assert argv[1:4] == ['-m', 'lab_commons.box', 'run']
-    assert _claimed(argv) == ('2', ['py', '-m', 'pytest', '-n', '2']), 'capped at the box, -n built from it'
+    assert _claimed(argv) == ('1', ['py', '-m', 'pytest', '-n', '1']), 'one under the box ceiling, -n built from it'
     assert argv[argv.index('--queue-s') + 1] == '5'
     assert record == Path('o.json')
     assert argv[argv.index('--outcome') + 1] == 'o.json'
@@ -1730,12 +1730,12 @@ def test_a_platform_with_no_box_enforcer_runs_its_step_unboxed_and_says_so(monke
 @pytest.mark.parametrize(
     ('xdist', 'given', 'cores', 'runs'),
     [
-        (True, [], '4', ['-n', '4']),
+        (True, [], '3', ['-n', '3']),
         (False, [], '1', []),
         (True, ['-n0'], '1', ['-n0']),
         (True, ['-n', '2'], '2', ['-n', '2']),
         (True, ['--numprocesses=3'], '3', ['--numprocesses=3']),
-        (True, ['-n', 'auto'], '4', ['-n', 'auto']),
+        (True, ['-n', 'auto'], '3', ['-n', 'auto']),
         (True, ['-p', 'no:xdist'], '1', ['-p', 'no:xdist']),
     ],
 )
@@ -1743,8 +1743,8 @@ def test_a_selection_declares_the_workers_its_pytest_runs(monkeypatch, xdist, gi
     """Declared == used: the claim's cores ARE the -n the step runs (one interpreter when serial).
 
     PLANTED CONTROLS: without xdist, ``-n0`` and ``-p no:xdist`` all run ONE interpreter and claim one
-    core, never the cap; an explicit width is the caller's and is declared as given. The box has 4 cores, so the
-    width xdist is handed is its cores (:func:`verifybox.selection_width`).
+    core, never the cap; an explicit width is the caller's and is declared as given. The box has 4 cores, all
+    free, so the width xdist is handed is one under that ceiling (:func:`verifybox.selection_width`).
     """
     _boxed_on(monkeypatch, 4.0, xdist=xdist)
     argv, _record = verifybox.boxed(Path('r'), ['py', '-m', 'pytest', *given], queue_s=5, outcome=Path('o.json'))
@@ -1813,6 +1813,22 @@ def test_a_selections_width_is_the_machines_cores_narrowed_by_its_memory(cores, 
     room = Resources(cpu=cores, mem_gb=free_gb)
     assert verifybox.selection_width(room, files=0, per_gb=per_gb) == expect
     assert verifybox.selection_width(room, files=3, per_gb=per_gb) == min(3, expect), 'one worker per file at most'
+
+
+@pytest.mark.parametrize(
+    ('free', 'ceiling', 'expect'),
+    [
+        (3.0, 3.0, 2),  # dev-lab #1882: a reading of the WHOLE ceiling asks one less, so a later reading admits it
+        (24.0, 24.0, 23),
+        (4.0, 24.0, 4),  # PLANTED CONTROL: a reading below the ceiling is unchanged
+        (2.91, 3.0, 2),  # below the ceiling: floor, as before
+        (1.0, 1.0, 1),  # never under one worker
+    ],
+)
+def test_a_selection_never_asks_the_whole_admissible_cpu(free, ceiling, expect) -> None:
+    """A width of every admissible core is admitted only by another perfectly idle reading: it takes one less."""
+    room = Resources(cpu=free, mem_gb=63.0)
+    assert verifybox.selection_width(room, files=0, per_gb=1.5, ceiling=ceiling) == expect
 
 
 _ORDER_DEPENDENT: Final = """

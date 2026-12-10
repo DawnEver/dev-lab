@@ -130,26 +130,33 @@ def free_room(capacity: Capacity) -> Resources:
     return room(capacity, held, Reading.now([one.pid for one in held]))
 
 
-def selection_width(room: Resources, *, files: int, per_gb: float) -> int:
+def selection_width(room: Resources, *, files: int, per_gb: float, ceiling: float | None = None) -> int:
     """The workers a selection of *files* (``0``: unknown) runs in *room*: one a file, at most its cores.
+
+    A MEASURED *room* whose cores reach the box's whole admissible *ceiling* (:attr:`Capacity.cpu`) takes one
+    less (never under one): a width asking every core is admitted only by another perfectly idle reading, and
+    dev-lab #1882 tests/base queued 30 min asking 3 of 3 against 2.91 then 2.995 free. ``None``: no reading
+    (a declared size), so the room's cores stand.
 
     No fixed cap: :func:`~lab_commons.compute.learned.fit_width` of the *room*'s cores, narrowed by its memory
     at *per_gb* a worker -- memory is the binding constraint, the cores only the ceiling. Measured 2026-11-10:
     a fixed cap of 4 held a 24-core / 63 GB box to 4 workers with its CPU at ~15-20 %.
     """
     cores = max(1, math.floor(room['cpu']))
-    return learned.fit_width(min(cores, files or cores), cpu=room['cpu'], mem_gb=room['mem_gb'], per_gb=per_gb)
+    if ceiling is not None and cores >= math.floor(ceiling):
+        cores = max(1, math.floor(ceiling) - 1)
+    return learned.fit_width(min(cores, files or cores), cpu=cores, mem_gb=room['mem_gb'], per_gb=per_gb)
 
 
 def selection_workers(
-    argv: Sequence[str], free: Resources, *, files: int, per_gb: float, xdist: bool
+    argv: Sequence[str], free: Resources, *, files: int, per_gb: float, xdist: bool, ceiling: float | None = None
 ) -> tuple[int, list[str]]:
     """The workers *argv*'s pytest runs, and the ``-n`` to append so it runs exactly that many.
 
     The caller's own width is honored as given; else (and for ``auto``) xdist runs :func:`selection_width`
     of the *free* room, and without xdist the step is one interpreter: ``0``.
     """
-    fit = selection_width(free, files=files, per_gb=per_gb)
+    fit = selection_width(free, files=files, per_gb=per_gb, ceiling=ceiling)
     if not xdist:
         return 0, []
     given = _explicit_width(argv)
@@ -339,7 +346,9 @@ def boxed(root: Path, argv: list[str], *, queue_s: float, outcome: Path) -> tupl
     repo, files = _repo(root), selection_files(root, argv)
     declared = declared_worker_gb(root)
     per = selection_mem_gb(repo, files, 1, declared_gb=declared)
-    workers, width = selection_workers(argv, free_room(size), files=len(files), per_gb=per, xdist=xdist_installed())
+    workers, width = selection_workers(
+        argv, free_room(size), files=len(files), per_gb=per, xdist=xdist_installed(), ceiling=size.cpu
+    )
     demand = selection_demand(
         workers, selection_mem_gb(repo, files, workers, declared_gb=declared), selection_needs(argv)
     )
