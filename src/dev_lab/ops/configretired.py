@@ -5,10 +5,10 @@ the live door and the config-source CI (:mod:`dev_lab.ops.configcheck`, ``struct
 A host's file is migrated ONCE, in its reviewed source, and lands through ``config apply``; nothing upgrades it on
 read. A key of a role table outside :data:`RETIRED` is the role's own "unknown keys" refusal.
 
-The verbs that REPLACE the live file (:data:`PAST_RETIRED`: ``config apply`` and the ``consent`` verbs its credential
-needs) load the LIVE file past its retired keys (:func:`pending`): each is reported "pending config apply" and dropped,
-so a retirement never locks a host out of the one door that lands it. Every other verb and every candidate still
-refuse (:func:`refuse`), the refusal naming ``config apply`` as the door.
+The verbs that REPLACE the live file or the code reading it (:data:`PAST_RETIRED`: ``config apply``, ``upgrade`` and
+the ``consent`` verbs their credentials need) load the LIVE file past its retired keys (:func:`pending`): each is
+reported "pending config apply" and dropped, so a retirement never locks a host out of the one door that lands it.
+Every other verb and every candidate still refuse (:func:`refuse`), the refusal naming ``config apply`` as the door.
 """
 
 from __future__ import annotations
@@ -49,9 +49,10 @@ RETIRED: Final = (
                                   'repos = ["<owner>/<name>", ...] (#402)'),
 )  # fmt: skip
 
-#: ``(verb, action)``: the verb forms that load the LIVE file past its retired keys -- the door that replaces it,
-#: and the issuer verbs that verify and redeem its credential.
-PAST_RETIRED: Final = frozenset({('config', 'apply'), ('consent', 'ready'), ('consent', 'serve')})
+#: ``(verb, action)``: the verb forms that load the LIVE file past its retired keys -- the door that replaces it, the
+#: issuer verbs that verify and redeem its credential, and ``upgrade`` (every form: ``--sha --credential``, the
+#: timer's ``--follow``, the ``--subject`` the issuer reads), so a host reaches a fixed release and self-heals.
+PAST_RETIRED: Final = frozenset({('config', 'apply'), ('consent', 'ready'), ('consent', 'serve'), ('upgrade', None)})
 
 #: The door every refusal names: the reviewed source migrates, ``config apply`` lands it.
 _DOOR: Final = 'fix the reviewed source; the live file lands it through `config apply`, which loads past retired keys'

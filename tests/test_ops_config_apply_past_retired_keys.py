@@ -14,10 +14,12 @@ from pathlib import Path
 import pytest
 from _ops_fixtures import config
 
-from dev_lab.ops import configverbs, upgrade
+from dev_lab.ops import configverbs, upgrade, upgradefollow
 from dev_lab.ops.__main__ import main
 from dev_lab.ops.configdoor import digest
 
+_UPGRADE = '[ops.upgrade]\nsource = "https://github.com/owner/dev-lab.git"\n'
+_TIP = 'a' * 40
 _RETIRED = 'repos = ["https://gitea.example/owner/alpha.git"]\n'
 
 
@@ -25,7 +27,7 @@ def _host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     """The live file holding the retired key, and the reviewed candidate without it."""
     monkeypatch.setattr('dev_lab.ops.config._is_root', lambda: False)
     monkeypatch.setattr(upgrade, 'checks', lambda _config: {})
-    live = config(tmp_path, []).path
+    live = config(tmp_path, [], extra=_UPGRADE).path
     clean = live.read_text(encoding='utf-8')
     candidate = tmp_path / 'candidate.toml'
     candidate.write_text(clean, encoding='utf-8')
@@ -78,3 +80,25 @@ def test_a_candidate_holding_a_retired_key_is_still_refused(
     assert main(['--config', str(live), 'config', 'apply', '--from', str(candidate)]) == 2
     assert '[ops.breakglass] repos is retired' in capsys.readouterr().err
     assert _RETIRED not in live.read_text(encoding='utf-8')
+
+
+def test_upgrade_subject_reads_the_tip_past_a_retired_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    live, _ = _host(tmp_path, monkeypatch)
+    monkeypatch.setattr(upgrade, 'subject', lambda _config: _TIP)
+    assert main(['--config', str(live), 'upgrade', '--subject']) == 0
+    said = capsys.readouterr()
+    assert _TIP in said.out
+    assert 'pending config apply' in said.err
+
+
+def test_upgrade_follow_reaches_its_install_past_a_retired_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    live, _ = _host(tmp_path, monkeypatch)
+    followed: list[object] = []
+    monkeypatch.setattr(upgradefollow, 'follow', lambda config, **_: followed.append(config) or (0, 'installed'))
+    assert main(['--config', str(live), 'upgrade', '--follow']) == 0
+    assert followed
+    assert 'pending config apply' in capsys.readouterr().err
