@@ -445,19 +445,22 @@ def test_a_reclaim_the_census_cannot_see_a_holder_for_keeps_the_held_environment
 
     A process launched through the ``.venv`` link keeps that launch path, so the census of ``.venvs/<name>`` misses
     it once the link moves on; the reclaim moved the env aside and deleted all but the running interpreter under it.
-    Held, an environment is kept WHOLE under its own name. The OS's held-image probe is faked, so this runs on every
-    OS. PLANTED CONTROL: freed, it is reclaimed.
+    Held, an environment is kept WHOLE under its own name. The OS's held-image probe is faked on a mapped image
+    (``.pyd``) every OS's layout carries alike -- POSIX's ``bin/python`` has no mapped suffix, so faking the hold on
+    it tested nothing there. PLANTED CONTROL: freed, it is reclaimed.
     """
     root = tmp_path / 'main'
     old = _project(root)
     new = built_env(root / venvpointer.HOME / 'new')
     venvcurrent.publish(root, new, census=list)
-    interpreter = old.joinpath(*TAIL)
-    monkeypatch.setattr(venvcurrent, 'held_file', lambda t: diskusage.held_file(t, probe=lambda p: p == interpreter))
+    image = old / 'Lib' / 'mod.pyd'
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.touch()
+    monkeypatch.setattr(venvcurrent, 'held_file', lambda t: diskusage.held_file(t, probe=lambda p: p == image))
     (line,) = venvcurrent.reclaim(root, census=list)  # the census sees no holder
     assert line.startswith(f'kept     {old}'), line
-    assert str(interpreter) in line, 'the held file is named'
-    assert interpreter.is_file(), 'the interpreter stays'
+    assert str(image) in line, 'the held file is named'
+    assert image.is_file(), 'the held image stays'
     assert (old / 'pyvenv.cfg').is_file(), 'nothing of the held environment is removed'
     assert not old.with_name(old.name + venvcurrent.RECLAIMING).exists(), 'nor moved aside'
     monkeypatch.setattr(venvcurrent, 'held_file', lambda t: diskusage.held_file(t, probe=lambda _p: False))

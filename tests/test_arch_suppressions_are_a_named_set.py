@@ -1889,11 +1889,6 @@ ALLOWED: Final[dict[Site, str]] = {
         '(HOOK-UNDER-FIVE-SECONDS)'
     ),
     (
-        'src/dev_lab/dev/relock.py',
-        'PLC0415',
-        'from lab_commons.log import emit',
-    ): "the CLI's own; the module stays importable without it",
-    (
         'src/dev_lab/dev/retired.py',
         'FIX002',
         '# TODO(D625 B pending):  # noqa: FIX002, TD003',
@@ -1980,6 +1975,21 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev._task_journal import append',
     ): 'the journal door imports the ledger graph',
     (
+        'src/dev_lab/dev/taskbacklog.py',
+        'PLC0415',
+        'from dev_lab.dev.mainsync import tracking',
+    ): 'mainsync pulls the forge and box stacks onto the hook path; only map_rows reads it (test_dev_hook_budget)',
+    (
+        'src/dev_lab/dev/hpcaccount/session.py',
+        'PLC0415',
+        'from dev_lab.ops.consent.client import public_key',
+    ): 'the consent client pulls the ops stack onto the hook path; only a held-role check reads the key',
+    (
+        'src/dev_lab/dev/forgelandverdict.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import comment_list, pr_list',
+    ): 'the walls read only the verdict grammar on the hook path; the forge client loads where sources() reads',
+    (
         'src/dev_lab/dev/taskmodules.py',
         'PLC0415',
         'from dev_lab.dev._task_record import current',
@@ -2053,11 +2063,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'parser.optionxform = str',
     ): 'configparser keeps key case only when optionxform is replaced by str, its documented idiom',
     (
-        'src/dev_lab/dev/worktreeunbare.py',
-        'S607',
-        "['git', 'config', '--file', str(file), *args],",
-    ): "git on PATH, as every git call of the kit's light doors",
-    (
         'src/dev_lab/ops/configcheck.py',
         'PLC0415',
         'from dev_lab.dev import taskmodules',
@@ -2104,6 +2109,46 @@ ALLOWED: Final[dict[Site, str]] = {
         'attr-defined',
         'return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))',
     ): 'msvcrt/windll exist only on Windows, where this branch runs; the type checker reads the Linux stubs',
+    (
+        'src/dev_lab/dev/checkout.py',
+        'PLC0415',
+        'from dev_lab.dev.storage import worktrees_root',
+    ): (
+        'dev_lab.dev.storage is deferred: only orphan_directories() needs it, so importing this module stays '
+        'light (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'PLC0415',
+        'from dev_lab.dev.datedlog import date_parts',
+    ): (
+        'dev_lab.dev.datedlog is deferred: only code_file() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'PLC0415',
+        'from dev_lab.dev.storage import output_path',
+    ): (
+        'dev_lab.dev.storage is deferred: only code_file() needs it, so importing this module stays light '
+        '(HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/ops/installunits.py',
+        'PLC0415',
+        'from dev_lab.ops.upgradefollow import TIMER',
+    ): (
+        'dev_lab.ops.upgradefollow is deferred: only _upgrade_follow() needs it, and its follow graph is heavy '
+        'for a reader of the unit constants'
+    ),
+    (
+        'src/dev_lab/ops/installunits.py',
+        'PLC0415',
+        'from dev_lab.ops.upgradefollow import AUDIT',
+    ): (
+        'dev_lab.ops.upgradefollow is deferred: only _supervise() needs it, and its follow graph is heavy '
+        'for a reader of the unit constants'
+    ),
     (
         'src/dev_lab/ops/giteaadmin.py',
         'PLC0415',

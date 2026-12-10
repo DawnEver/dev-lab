@@ -63,7 +63,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import _netverb_push, devdeclared
 from dev_lab.dev._hook_admit import refusal, write_targets
-from dev_lab.dev._netverb_argv import NotANetworkVerb, program_of, spelled
+from dev_lab.dev._netverb_argv import NotANetworkVerb, no_followed_tags, program_of, spelled
 from dev_lab.dev._netverb_diverged import diverged_door, repo_of
 from dev_lab.dev._netverb_rows import REMEDIES, ROWS
 from dev_lab.dev.bounded import run_bounded
@@ -489,7 +489,7 @@ def run_network_verb(
     if attempts < 1:
         msg = f'attempts must be at least 1, got {attempts}'
         raise ValueError(msg)
-    argv = tuple(argv)
+    argv = tuple(no_followed_tags(list(argv)))  # a push carries only the tags it names, whoever spelled it
     child_env = _child_env(env, no_prompt=no_prompt)
     if argv and program_of(argv[0]) == 'uv':
         child_env = devdeclared.uv_env(child_env, door='netverb')  # the machine's declared uv cache, else uv's own

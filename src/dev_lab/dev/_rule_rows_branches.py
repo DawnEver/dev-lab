@@ -23,10 +23,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'MERGE-OR-DELETE',
         (
-            'A merged branch is DELETED and an unmerged one is MERGED -- into its task`s `pr/<task>/integration`, else'
-            ' into integration -- no third state: an `archive/*` tag or untracked rename hides work and is debt -- '
-            '`branchset` lists it, deletes it when a declared branch or a task`s integration branch holds its tip, '
-            'else names it to merge. A worktree is a lease for one task: `branchset --apply` (also run at session '
+            'A merged branch is DELETED and an unmerged one MERGED into its task`s `pr/<task>/integration` (D558), '
+            'else integration: no third state (an `archive/*` tag or untracked rename hides work). `branchset` lists '
+            'it, deletes it when a declared branch or a task`s integration branch holds its tip, else names it to '
+            'merge. A worktree is a lease for one task: `branchset --apply` (also run at session '
             'start) reclaims a landed clean tree, and gives every other local branch or tree one of two fates -- kept '
             'for a NAMED live owner, else cleaned when merged with nothing unlanded, else listed with its doors, never'
             ' parked (D31) (`dev_lab.dev.reclaim`, `dev_lab.dev.branchfate`).'

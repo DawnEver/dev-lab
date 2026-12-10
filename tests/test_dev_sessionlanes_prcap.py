@@ -91,17 +91,22 @@ def test_without_a_budget_the_census_checks_every_lane(tmp_path: Path, monkeypat
     assert len(sessionlanes.leftovers(tmp_path, since=0)) == 5
 
 
+def _verb(args: tuple[str, ...]) -> str:
+    """The git subcommand of a census call, past the read-only options every call carries."""
+    return args[len(sessionlanes._READ_ONLY)]
+
+
 def test_unpushed_work_is_judged_on_local_refs_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """The census never reaches the network: every git call it makes reads local refs (no fetch or ls-remote)."""
     calls: list[tuple[str, ...]] = []
 
     def local(_tree: Path, *args: str, **_k: object) -> tuple[str, str]:
         calls.append(args)
-        return ('2' if args[0] == 'rev-list' else ''), ''
+        return ('2' if _verb(args) == 'rev-list' else ''), ''
 
     monkeypatch.setattr(sessionlanes, 'git_answer', local)
     assert sessionlanes._left(Path(), 'pr/t/x') == ['2 unpushed commit(s)']
-    assert all(call[0] in {'status', 'rev-parse', 'rev-list'} for call in calls)
+    assert all(_verb(call) in {'status', 'rev-parse', 'rev-list'} for call in calls)
 
 
 def test_a_lane_whose_origin_branch_holds_head_skips_the_all_remotes_walk(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -110,7 +115,7 @@ def test_a_lane_whose_origin_branch_holds_head_skips_the_all_remotes_walk(monkey
 
     def local(_tree: Path, *args: str, **_k: object) -> tuple[str, str]:
         calls.append(args)
-        return ('0' if args[0] == 'rev-list' else ''), ''
+        return ('0' if _verb(args) == 'rev-list' else ''), ''
 
     monkeypatch.setattr(sessionlanes, 'git_answer', local)
     assert sessionlanes._left(Path(), 'pr/t/x') == []
@@ -123,7 +128,7 @@ def test_every_git_call_of_a_budgeted_census_is_bounded_by_what_is_left(monkeypa
 
     def local(_tree: Path, *args: str, timeout: float = 30.0) -> tuple[str, str]:
         timeouts.append(timeout)
-        return ('0' if args[0] == 'rev-list' else ''), ''
+        return ('0' if _verb(args) == 'rev-list' else ''), ''
 
     monkeypatch.setattr(sessionlanes, 'git_answer', local)
     sessionlanes._left(Path(), 'pr/t/x', 5.0, lambda: 3.0)

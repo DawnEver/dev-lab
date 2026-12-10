@@ -150,7 +150,7 @@ def deploy_gate(args: argparse.Namespace) -> int | None:
     kit, running = found
     if args.at_integration:
         rest = [*(f'--account={a}' for a in args.account), *(['--dry-run'] if args.dry_run else [])]
-        return at_integration(kit, rest, say=say, ref=args.ref, admit=lambda: role_refusal(args.account))
+        return at_integration(kit, rest, say=say, ref=args.ref, refusal=lambda: role_refusal(args.account))
     why = kit_behind(kit, pinned=args.pinned) if running else (
         f'{RULE}: this runs dev_lab installed in {sys.prefix}, not the kit checkout {kit}, so what it '
         f'would deploy cannot be judged current: rerun with {AT_INTEGRATION}, or from {kit}'
@@ -208,20 +208,20 @@ def at_integration(
     run: Callable[..., Any] = _door.run,
     integration_of: Integration = integration,
     ref: str = '',
-    admit: Callable[[], str | None] = lambda: None,
+    refusal: Callable[[], str | None] = lambda: None,
 ) -> int:
     """Deploy ``origin/<integration>`` from a temporary worktree: bootstrap it, run ``deploy-fleet *argv*``, remove.
 
     The sha is resolved ONCE (origin's tip, or *ref* when it is already on integration), the worktree is cut at it and
     the inner run is judged against it (``--pinned``), so integration moving during the build refuses nothing.
 
-    *admit* refuses HERE, before the slow worktree and bootstrap (:func:`role_refusal` from the CLI), and the child
+    *refusal* refuses HERE, before the slow worktree and bootstrap (:func:`role_refusal` from the CLI), and the child
     -- in a detached worktree naming no task -- is
     passed this run's proving checkout (:data:`~dev_lab.dev.hpcaccount.session.CHECKOUT_ENV`), from which it verifies
     the same task grant itself.
     """
     name = integration_of(root)
-    why = admit() or ('' if name else f'deploy-fleet: refused -- {RULE}: {root} declares no integration branch')
+    why = refusal() or ('' if name else f'deploy-fleet: refused -- {RULE}: {root} declares no integration branch')
     if why or not name:
         say(why)
         return 2

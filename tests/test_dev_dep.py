@@ -12,6 +12,7 @@ than skipped.
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import os
 import shutil
@@ -569,7 +570,8 @@ def test_a_host_declared_build_profile_runs_the_native_build_and_claims_its_core
     monkeypatch.setattr(_dep_build.nativelock, 'refusal', lambda _root, _sha='HEAD': None)
     thin = {'CARGO_PROFILE_RELEASE_LTO': 'thin', 'CARGO_BUILD_JOBS': '1'}
     monkeypatch.setattr(heavybox.devdeclared, 'native_build_env', lambda: dict(thin))
-    assert not hasattr(_dep_build, 'devdeclared'), 'heavybox.fit_build alone reads the host profile (c164895)'
+    with pytest.raises(AttributeError):  # heavybox.fit_build alone reads the host profile (c164895)
+        _ = importlib.import_module(_dep_build.__name__).devdeclared
     built = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
     assert built.env['CARGO_PROFILE_RELEASE_LTO'] == 'thin'
     assert built.env['CARGO_BUILD_JOBS'] == '1'

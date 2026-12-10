@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, cast
 
+from lab_commons.compute.durable import durable_text
 from lab_commons.liveness import creation_stamp, still_the_same_process
 
 from dev_lab.dev.servelock import held
@@ -96,9 +97,7 @@ def exclusive(state: Path, *, what: str, wait_s: float = WAIT_S) -> Iterator[Non
                     'pid': pid, 'created': creation_stamp(pid), 'what': what,
                     'since': datetime.now(UTC).isoformat(timespec='seconds'), 'host': socket.gethostname(),
                 }  # fmt: skip
-                partial = record.with_name(f'{record.name}.{pid}.tmp')
-                partial.write_text(json.dumps(mine), encoding='utf-8')
-                partial.replace(record)
+                durable_text(record, json.dumps(mine))
                 try:
                     yield
                 finally:

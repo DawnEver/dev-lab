@@ -7,6 +7,7 @@ write. Every refusal has its planted control.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -314,7 +315,7 @@ def test_a_ready_move_the_forge_did_not_make_is_refused_never_reported() -> None
     class Ignoring(StateForge):
         def call(self, method: str, path: str, body: object = None, durable: object = None) -> object:
             if method == 'PATCH' and '/pulls/' in path:
-                return self.pr_view(int(path.rsplit('/', 1)[1])).__dict__
+                return dataclasses.asdict(self.pr_view(int(path.rsplit('/', 1)[1])))
             return super().call(method, path, body, durable)
 
     stuck = Ignoring()

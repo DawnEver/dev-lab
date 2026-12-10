@@ -27,15 +27,19 @@ from _arch_corpus import assert_floor, parse, rel, source_modules
 from dev_lab.dev._netverb_argv import is_network_verb
 
 #: Callables that run a network argv through the retry door, and the argv's positional index in each.
-ROUTERS: Final = {'run_network_verb': 0, 'network': 2}
+ROUTERS: Final = {'run_network_verb': 0, 'network': 2, 'run_change': 0}
 
 #: Modules whose network argv cannot reach the door, each with the reason. The set is the ceiling: a
 #: module leaves it by routing its argv, never by a broader pattern.
 EXEMPT: Final[dict[str, str]] = {
     'src/dev_lab/dev/_dep_project.py': 'builds the `uv sync`/`uv lock` argv _dep_network.run_change routes through '
     'run_network_verb by is_network_verb',
-    'src/dev_lab/dev/_dep_python.py': 'builds the `uv python install` argv _dep_network.run_change routes through '
-    'run_network_verb by is_network_verb (moved out of _dep_project by concept)',
+    'src/dev_lab/dev/dep.py': '_native_build hands its editable-native `uv pip install` argv to _change, which runs it '
+    'through run_change (the seat and the env-key census live there)',
+    'src/dev_lab/dev/relock.py': 'render_kit hands its uv venv/pip argv to an injected runner whose default _net_exit '
+    'routes through run_network_verb (injected so the tests run offline)',
+    'src/dev_lab/dev/branchdelete.py': 'delete_landed hands its fetch/push argv to an injected `network` runner whose '
+    'default is run_network_verb itself (injected so the tests run offline)',
     'src/dev_lab/dev/_dep_pip.py': 'pip_argv returns the uv pip argv _dep_network.run_change routes',
     'src/dev_lab/ops/configdoor.py': 'fetch hands its config-source clone argv to an injected runner whose default '
     '(ops.configverbs._git_with_env) routes through run_network_verb (injected so the tests run offline)',

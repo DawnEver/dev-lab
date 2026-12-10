@@ -9,6 +9,7 @@ because a retired spelling survives longest in PROSE.
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 from typing import Final
 
@@ -16,7 +17,7 @@ import pytest
 from _arch_corpus import assert_floor, docs_pages, module_names, rules_pages, source_modules, suite_modules
 
 from dev_lab.dev import branchprune, pushwatch, retired, sessionprs
-from dev_lab.dev.famtests.retirednames import assert_no_retired_spelling, assert_rows_sound
+from dev_lab.dev.famtests.retirednames import RetiredSpelling, assert_no_retired_spelling, assert_rows_sound
 
 PROSE_FLOOR: Final = 100
 REGISTRY: Final = retired.family()
@@ -25,11 +26,13 @@ _BASE: Final = Path(retired.__file__).with_name(retired.LAB_FILE)
 #: with the registry's message: the only declared exemptions.
 _REFUSAL_TESTS: Final = (
     'test_dev_retired.py',
+    'test_dev_deptable.py',
     'test_dev_devhost.py',
     'test_dev_forge_retired_table.py',
     'test_dev_host_identity.py',
     'test_dev_rustdeps.py',
     'test_dev_workstation.py',
+    'test_famtests_reviewcommand.py',
     'test_hpc_retired.py',
 )
 EXEMPT: Final = (_BASE, Path(__file__), *(Path(__file__).with_name(name) for name in _REFUSAL_TESTS))
@@ -49,6 +52,16 @@ def test_no_live_file_spells_a_retired_name() -> None:
     corpus = _corpus()
     assert_floor(len(corpus), PROSE_FLOOR, 'retired-spelling')
     assert_no_retired_spelling(REGISTRY, corpus, exempt=EXEMPT)
+
+
+def test_a_planted_retired_spelling_is_refused_and_an_exempt_one_passes(tmp_path: Path) -> None:
+    """PLANTED CONTROL: the real guard convicts a file saying a registry row's spelling; exempting it clears it."""
+    row = REGISTRY.rows[0]
+    planted = tmp_path / 'planted.py'
+    planted.write_text(f'# still says {row.spelled} here\n', encoding='utf-8')
+    with pytest.raises(RetiredSpelling, match=re.escape(str(planted))):
+        assert_no_retired_spelling(REGISTRY, (planted,), exempt=())
+    assert_no_retired_spelling(REGISTRY, (planted,), exempt=(planted,))
 
 
 @pytest.mark.parametrize('row', REGISTRY.rows, ids=lambda row: f'{row.kind}:{row.scope}:{row.old}')

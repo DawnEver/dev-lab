@@ -573,12 +573,6 @@ class _Publisher:
         assert '/issues' not in path, 'D525: a request never touches an issue'
         return {**(body or {}), 'id': len(self.calls), 'status': (body or {}).get('state', '')}
 
-    def __getattr__(self, name: str) -> object:
-        if name.startswith('issue'):
-            msg = f'D525: a request never touches an issue ({name})'
-            raise AssertionError(msg)
-        raise AttributeError(name)
-
 
 def test_a_request_is_published_only_when_a_host_could_reproduce_it(tmp_path: Path) -> None:
     """P3: the verb validates the producer at the sha, its lock, origin's reach, and that a served ref heads it.

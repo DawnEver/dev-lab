@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
 import inspect
+
+import pytest
 
 from dev_lab.dev import lanepolicy
 from dev_lab.ops import config, forgeprotection
@@ -21,8 +24,10 @@ def test_a_release_is_fetched_from_each_repository_registered_branch_by_default(
 
 def test_the_family_default_has_one_home() -> None:
     """No module keeps a copy of the family's integration branch beside :data:`lanepolicy.FAMILY_INTEGRATION`."""
-    assert not hasattr(config, 'INTEGRATION_REF')
-    assert not hasattr(forgeprotection, 'DEFAULT_REF')
+    with pytest.raises(AttributeError):
+        _ = importlib.import_module(config.__name__).INTEGRATION_REF
+    with pytest.raises(AttributeError):
+        _ = importlib.import_module(forgeprotection.__name__).DEFAULT_REF
 
 
 def test_a_declared_ref_is_still_honored() -> None:

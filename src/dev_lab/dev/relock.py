@@ -66,6 +66,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev._dep_project import OtherUvRefused, lock_writer, pin_file, uv_remedy
@@ -303,8 +304,10 @@ def _exit_said(argv: list[str], tree: Path, env: dict[str, str] | None = None) -
     """:func:`_exit`, both streams captured and passed on; RAISES :class:`RelockFailed` with its last lines."""
     done = _door.run(argv, check=False, timeout=DOOR_TIMEOUT_S, cwd=tree, env=env, capture_output=True, text=True,
                      encoding='utf-8', errors='replace')  # fmt: skip
-    sys.stdout.write(done.stdout or '')
-    sys.stderr.write(done.stderr or '')
+    if done.stdout:
+        emit(done.stdout.rstrip('\n'))
+    if done.stderr:
+        emit(done.stderr.rstrip('\n'), err=True)
     if done.returncode == 0:
         return 0
     said = f'{done.stdout or ""}{os.linesep}{done.stderr or ""}'
@@ -599,8 +602,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     ``--github-output FILE`` appends ``pr=<n>`` when a relock commit was pushed, so the job can start the pull
     request's run (a push the job token makes starts no workflow).
     """
-    from lab_commons.log import emit  # noqa: PLC0415 -- the CLI's own; the module stays importable without it
-
     from dev_lab.dev.drift import alarm_of, relock_finding  # noqa: PLC0415 -- drift reads this module's TITLE
     from dev_lab.dev.forgealarm import DRIFT, Alarm, sound  # noqa: PLC0415
     from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415

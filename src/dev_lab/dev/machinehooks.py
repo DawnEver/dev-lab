@@ -83,7 +83,8 @@ def _failed(python: str, failed: Exception) -> str:
     """The named line for a machine environment that did not run its checks: its last error and the kit's door."""
     from dev_lab.dev.forgefeedstatus import KIT_RULE, refresh_door  # noqa: PLC0415 -- run-time only, as _stable
 
-    err = str(getattr(failed, 'stderr', '') or '')
+    said_err = isinstance(failed, (subprocess.CalledProcessError, subprocess.TimeoutExpired))
+    err = str(failed.stderr or '') if said_err else ''
     said = next((line.strip() for line in reversed(err.splitlines()) if line.strip()), str(failed))
     return (
         f'{KIT_RULE}: dev_lab.dev.machinehooks did not run in the machine environment {python} -- {said}. '

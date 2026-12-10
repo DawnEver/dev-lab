@@ -10,9 +10,9 @@ creation dev-lab owns: ``worktrees --add``, ``--scratch`` and the target check o
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
+import lab_commons.launch as _door
 from lab_commons.log import emit
 
 __all__ = ['unbare']
@@ -20,8 +20,8 @@ __all__ = ['unbare']
 
 def _config(file: Path, *args: str) -> str | None:
     """``git config --file <file> <args>``'s stdout, or ``None`` when it exits non-zero."""
-    done = subprocess.run(
-        ['git', 'config', '--file', str(file), *args],  # noqa: S607 -- git from PATH, as every checkout door
+    done = _door.run(
+        ['git', 'config', '--file', str(file), *args],
         capture_output=True,
         text=True,
         encoding='utf-8',
