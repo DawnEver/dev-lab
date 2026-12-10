@@ -35,10 +35,10 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 from urllib.parse import urlsplit
 
 import lab_commons.launch as _door
@@ -92,7 +92,7 @@ def credentials_for(config: OpsConfig, url: str, held: Path, *, mint: Mint = _in
     and written to a store file in *held*, the pass's own directory, so it outlives no pass. No ``app_key`` there
     is a :class:`ValueError` naming it and its door.
     """
-    apps = config.breakglass.apps if config.breakglass is not None else {}
+    apps: Mapping[str, Mapping[str, Any]] = config.breakglass.apps if config.breakglass is not None else {}
     found = app_of_forge(apps, url) if urlsplit(url).hostname in apps else None
     if found is None:
         return config.promote.credentials if config.promote is not None else ''  # load refuses that: no promote
