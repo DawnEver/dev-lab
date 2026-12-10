@@ -73,7 +73,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgefirstreview import approvals
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgelanding import breakglass_landing, landing_walls
-from dev_lab.dev.forgelandverdict import LAND_WORD, sources
+from dev_lab.dev.forgelandverdict import LAND_WORD, sources, verdicts
 from dev_lab.dev.forgemergeready import NotMerged, ready
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError, fold
 from dev_lab.dev.privatemarkers import added_lines
@@ -122,8 +122,8 @@ def land_verdict(bodies: Sequence[str]) -> str:
     A PR is MARKED LAND when this is :data:`LAND_WORD`; ``forge land`` and the host's LAND tick
     (:mod:`dev_lab.ops.landtick`) both read it here.
     """
-    words = [word for body in bodies for word in _VERDICT.findall(body)]
-    return words[-1] if words else ''
+    said = [one for order, body in enumerate(bodies) for one in verdicts(body, thread=0, order=order)]
+    return said[-1].word if said else ''
 
 
 @dataclass(frozen=True)
