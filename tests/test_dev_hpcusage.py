@@ -91,13 +91,7 @@ def test_a_tick_reads_sacct_once_for_both_the_budget_and_the_card(
         return SACCT if command.startswith('sacct') else ''
 
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot())
-    machine: Any = SimpleNamespace(
-        grants=[
-            SimpleNamespace(
-                user='alice', slurm_account='a', concurrent_cores=None, request_cores=16, request_cores_source=''
-            )
-        ]
-    )
+    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: shell, lambda: None)
     standing = cluster.standing()
     assert [c for c in calls if c.startswith('sacct')] == [hpcusage.COMMAND]

@@ -24,9 +24,9 @@ starves a large one.
 
 ON A CLUSTER SEAT ``cpu`` IS THE CONCURRENT-CORE CEILING (U-HPC-CONCURRENT, user rulings 2026-12-03: "not a 24 h
 total -- at most 16 cores at once", and 2026-12-04: 16 because verification's main job is testing, no cap on a
-research account): the supply's ``cpu`` is each ceilinged grant's ``concurrent_cores`` -- its Slurm account's
-``cores`` (D182/D183), else a grant override, else 16 on a ``verification`` grant, none on research -- less what
-its pending and running tasks hold
+research account): the supply's ``cpu`` is each ceilinged grant's ``concurrent_cores`` -- a grant override, else
+its Slurm account's MEASURED ``GrpTRES`` cpu (user 2026-12-10), else its declared ``cores``, else 16 on
+``verification`` -- less what its pending and running tasks hold
 (:func:`lab_commons.hpc.plan.headroom`), and a ``cpu`` refusal names the ceiling, the use
 (:attr:`ClaimPass.cores_held`) and the door (:data:`CORES_DOOR`). A test REQUEST (outside CI) is held to its own
 field, the seat grant's ``request_cores`` (:attr:`ClaimPass.request_cap`,
@@ -101,8 +101,8 @@ __all__ = ['CORES_DOOR', 'ClaimPass', 'seat_runs', 'skips']
 
 #: What a part refused ``cpu`` under a grant's concurrent-core ceiling may do: wait, or raise the declared ceiling.
 CORES_DOOR: Final = (
-    'it starts as held cores end; to run more at once, raise the source the ceiling names in hosts-config family.toml '
-    "(its account's slurm_accounts.<account> cores, D182/D183, or a [[hpc.grant]] concurrent_cores override)"
+    "it starts as held cores end; the ceiling is the account's MEASURED GrpTRES cpu (sacctmgr, user 2026-12-10) -- "
+    'only the cluster raises it; a lower one is a [[hpc.grant]] concurrent_cores override in hosts-config family.toml'
 )
 
 

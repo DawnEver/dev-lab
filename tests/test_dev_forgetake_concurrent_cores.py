@@ -38,7 +38,7 @@ def _pass(cpu: float) -> ClaimPass:
 def test_a_cpu_refusal_names_the_ceiling_the_use_and_the_door() -> None:
     why = _pass(2.0)._admission(WANTED, frozenset())
     assert why.startswith(f'not admitted: lacking cpu (4 asked, 2 free); {HELD}')
-    assert 'slurm_accounts' in why, "the door (D182/D183): raise the account's cores where it is declared"
+    assert 'MEASURED GrpTRES cpu' in why, 'the door (user 2026-12-10): the ceiling is measured, not declared'
     assert _pass(8.0)._admission(WANTED, frozenset()) == '', 'PLANTED CONTROL: room admits'
 
 

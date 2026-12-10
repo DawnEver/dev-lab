@@ -45,9 +45,9 @@ family default and a repository overrides key by key (a table key by table key):
     request_unadmitted = "6 h"         # a request waiting unclaimed this long is told why, once
 
 ``daily_budget`` is an OPTIONAL per-ref meter of a day's core time; it is not the HPC limit. What a cluster seat may
-hold AT ONCE for CI parts is each grant's ``concurrent_cores`` (its Slurm account's ``cores``, D182/D183; else a
-``[[hpc.grant]]`` override, else 16 on a verification grant, none on research; U-HPC-CONCURRENT), and for test
-requests the grant's ``request_cores`` (16 by family default, user 2026-12-10),
+hold AT ONCE for CI parts is each grant's ``concurrent_cores`` (a ``[[hpc.grant]]`` override, else its Slurm
+account's MEASURED ``GrpTRES`` cpu, else its declared ``cores``, else 16 on verification; U-HPC-CONCURRENT), and
+for test requests the grant's ``request_cores`` (16 by family default, user 2026-12-10),
 judged at admission as the supply's ``cpu`` (:mod:`dev_lab.dev.forgetake`).
 
 Every duration is a quantity string (:mod:`lab_commons.quantity`); the loader maps it onto

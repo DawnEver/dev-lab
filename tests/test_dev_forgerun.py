@@ -28,6 +28,7 @@ from lab_commons.config import CONFIG_ENV
 from lab_commons.hpc import records
 from lab_commons.hpc import run as hpc_run
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.accountcores import recorded
 from lab_commons.hpc.cluster import Unreachable
 from lab_commons.hpc.config import Config
 from lab_commons.hpc.declared import RetiredTable
@@ -1316,13 +1317,7 @@ def test_untagged_counts_only_jobs_that_are_not_the_forges_own(tmp_path: Path, m
     )
     snapshot = dataclasses.replace(_snapshot_untagged(), usage=parse_usage(squeue))
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: snapshot)
-    machine: Any = SimpleNamespace(
-        grants=[
-            SimpleNamespace(
-                user='alice', slurm_account='a', concurrent_cores=None, request_cores=16, request_cores_source=''
-            )
-        ]
-    )
+    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     assert cluster.standing().facts['untagged'] == 2
 
@@ -1335,13 +1330,7 @@ def test_the_standing_carries_the_most_any_grant_gives(tmp_path: Path, monkeypat
     """
     capped = _snapshot_untagged()
     capped = dataclasses.replace(capped, quota=dataclasses.replace(capped.quota, mem_mb=240 * 1024))
-    machine: Any = SimpleNamespace(
-        grants=[
-            SimpleNamespace(
-                user='alice', slurm_account='a', concurrent_cores=None, request_cores=16, request_cores_source=''
-            )
-        ]
-    )
+    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: capped)
     assert cluster.standing().ceiling_gb == 240.0
@@ -1358,13 +1347,7 @@ def test_a_cargo_part_is_admitted_once_the_prep_job_stamped_cargo_proven(
     probes none. PLANTED CONTROL: before the stamp, the same part waits ``lacking cargo``.
     """
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot_untagged())
-    machine: Any = SimpleNamespace(
-        grants=[
-            SimpleNamespace(
-                user='alice', slurm_account='a', concurrent_cores=None, request_cores=16, request_cores_source=''
-            )
-        ]
-    )
+    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     part = Job('repo', 'a' * 40, 'tests/cargo', frozenset({'cargo'}))
     assert admit(part, {}, cluster.standing().supply).why == 'lacking cargo'
@@ -1383,13 +1366,7 @@ def test_a_proven_need_is_counted_as_well_as_listed(tmp_path: Path, monkeypatch:
     PLANTED CONTROL: before the stamp, the same demand waits ``lacking cargo``.
     """
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot_untagged())
-    machine: Any = SimpleNamespace(
-        grants=[
-            SimpleNamespace(
-                user='alice', slurm_account='a', concurrent_cores=None, request_cores=16, request_cores_source=''
-            )
-        ]
-    )
+    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     needs = frozenset({'cargo'})
     part, demand = Job('repo', 'a' * 40, 'tests/cargo', needs), learned.CLUSTER_PRIOR.demand(needs)
@@ -1399,6 +1376,29 @@ def test_a_proven_need_is_counted_as_well_as_listed(tmp_path: Path, monkeypatch:
     prep.stamp_tools(tmp_path, ['cargo'])
     verdict = admit(part, demand, cluster.standing().supply)
     assert verdict.admitted, verdict.why
+
+
+def test_the_standing_measures_each_accounts_grptres_cpu_and_admits_against_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """User 2026-12-10 (toolchain): uon-free's ceiling is its MEASURED GrpTRES cpu (96), never a declared 90.
+
+    The standing's probe measures it, records it with its time, and the cpu refusal names it. PLANTED CONTROL: a
+    grant's own concurrent_cores still overrides the measurement.
+    """
+    snapshot = _snapshot_untagged()
+    snapshot = dataclasses.replace(snapshot, quota=dataclasses.replace(snapshot.quota, grp_cpus=96))
+    monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: snapshot)
+    grant = Grant(user='alice', hosts=('h',), slurm_account='a', concurrent_cores=90, account_cores=90)
+    machine: Any = SimpleNamespace(grants=[grant])
+    cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
+    held = cluster.standing().cores_held
+    assert 'holds 0 of 96 from a GrpTRES cpu = 96, measured ' in held, held
+    assert 'declared slurm_accounts.a cores = 90 disagrees' in held
+    assert recorded()['a'].cpus == 96, 'the measurement persists with its time for every grant reader'
+    own = dataclasses.replace(grant, concurrent_cores=32, concurrent_cores_source='own', cores_override=32)
+    machine.grants = [own]
+    assert 'holds 0 of 32 from own' in cluster.standing().cores_held
 
 
 def _snapshot_untagged() -> Snapshot:
