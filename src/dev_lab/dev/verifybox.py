@@ -370,8 +370,12 @@ def _when(epoch: float) -> str:
 
 
 def holders_line(held: Sequence[Holding], *, mine: str) -> str:
-    """Who holds the box besides *mine*, the first to free its room first: ``what (pid N) until <time>, ...``."""
-    others = sorted((h for h in held if h.what != mine), key=lambda h: h.deadline)
+    """Who holds the box besides *mine*, the first to free its room first: ``what (pid N) until <time>, ...``.
+
+    This process's own claims are never named: its in-flight seat (:func:`dev_lab.dev.inflight.run_once`) waits on
+    the very run that queues, and the box already counts only their use against its ask (dev-lab #1882).
+    """
+    others = sorted((h for h in held if h.what != mine and h.pid != os.getpid()), key=lambda h: h.deadline)
     named = ', '.join(f'{h.what} (pid {h.pid}) until {_when(h.deadline)}' for h in others)
     return named or 'no claim on the ledger (the room is held outside it)'
 
