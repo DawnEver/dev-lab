@@ -13,7 +13,6 @@ incremental_keep = <n>`` (``0`` turns the bound off).
 
 from __future__ import annotations
 
-import os
 import shutil
 import tomllib
 from pathlib import Path
@@ -53,10 +52,9 @@ def _configured(root: Path) -> Path | None:
 
 
 def targets(root: Path) -> list[Path]:
-    """Every existing cargo target *root* builds into: ``CARGO_TARGET_DIR``, the bound ``build`` root, its config's."""
-    found = [Path(os.environ['CARGO_TARGET_DIR'])] if os.environ.get('CARGO_TARGET_DIR') else []
-    found += [one for one in (storage.bound_root('build', root), _configured(root), root / 'target') if one]
-    return list(dict.fromkeys(one for one in found if one.is_dir()))
+    """Every existing cargo target *root* builds into: the bound ``build`` root, its cargo config's, ``target/``."""
+    found = (storage.bound_root('build', root), _configured(root), root / 'target')
+    return list(dict.fromkeys(one for one in found if one is not None and one.is_dir()))
 
 
 def pruned(target: Path, kept: int) -> list[Path]:

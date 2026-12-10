@@ -34,10 +34,7 @@ def _repo(tmp_path: Path, declared: str = '') -> Path:
     return root
 
 
-def test_each_crate_keeps_its_newest_generations_in_the_configured_target(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv('CARGO_TARGET_DIR', raising=False)
+def test_each_crate_keeps_its_newest_generations_in_the_configured_target(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     target = root / 'output' / 'cache' / 'cargo'
     core = _generations(target, 'core_crate', 4)
@@ -51,8 +48,7 @@ def test_each_crate_keeps_its_newest_generations_in_the_configured_target(
     assert cargoincremental.bound(root) is None, 'a second pass finds nothing past the bound'
 
 
-def test_the_bound_is_declared_and_zero_turns_it_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv('CARGO_TARGET_DIR', raising=False)
+def test_the_bound_is_declared_and_zero_turns_it_off(tmp_path: Path) -> None:
     root = _repo(tmp_path, '[tool.dev_lab.cargo]\nincremental_keep = 0\n')
     made = _generations(root / 'output' / 'cache' / 'cargo', 'core_crate', 4)
     assert cargoincremental.keep(root) == 0
