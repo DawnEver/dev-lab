@@ -283,7 +283,9 @@ def _mirror_row(manifest: Path, pattern: str, value: dict) -> tuple[object, tupl
 
 
 #: What makes a pattern segment a glob (:func:`fnmatch.fnmatchcase`): each match is one wildcard.
-_GLOB: Final = re.compile(r'[*?]|\[[^]]*\]')
+_GLOB: Final = re.compile(r'\*\*|[*?]|\[[^]]*\]')
+#: The recursive segment (user ruling D172 (B)): a whole pattern segment matching ONE OR MORE path segments.
+DEEP: Final = '**'
 #: How many mirror hops a twin lookup follows (a mirror of a mirror is two); a cycle stops here, undeclared.
 _MIRROR_HOPS: Final = 8
 
@@ -292,10 +294,26 @@ class AmbiguousRowError(ValueError):
     """Two or more rows judge one directory with equal precedence: the table must say which."""
 
 
-def _precedence(pattern: str) -> tuple[bool, int]:
-    """Among the rows of one depth: an explicit (unglobbed) row wins, then fewer wildcards win."""
+def matches(parts: list[str], segs: list[str]) -> bool:
+    """Whether directory *parts* matches pattern *segs*: one glob per segment, a ``**`` segment one or more."""
+    if not segs:
+        return not parts
+    if not parts:
+        return False
+    if segs[0] == DEEP:
+        return any(matches(parts[n:], segs[1:]) for n in range(1, len(parts) + 1))
+    return fnmatch.fnmatchcase(parts[0], segs[0]) and matches(parts[1:], segs[1:])
+
+
+def _precedence(pattern: str, *, deep: bool) -> tuple[bool, int, int]:
+    """Among the rows matching one directory: an explicit (unglobbed) row wins, then fewer wildcards win.
+
+    When a ``**`` row is among them (*deep*), more literal segments win first: ``**/cases/*`` beats ``**`` absorbing
+    ``cases`` (D172 (B)).
+    """
     wildcards = len(_GLOB.findall(pattern))
-    return (wildcards == 0, -wildcards)
+    literals = sum(not _GLOB.search(s) for s in pattern.split('/')) if deep else 0
+    return (wildcards == 0, literals, -wildcards)
 
 
 def _mirrored(parts: list[str], pattern: str, layout: Layout, hops: int) -> bool:
@@ -330,20 +348,17 @@ def row_for(rel_dir: str, layout: Layout, hops: int = 0) -> tuple[str, frozenset
         return ('.', layout.rows['.']) if '.' in layout.rows else None
     parts = rel_dir.split('/')
     rows = layout.judging(parts)  # inside a family kind, the family's rows alone
-    matching = [
-        pattern
-        for pattern in rows
-        if pattern != '.'
-        and len(segs := pattern.split('/')) == len(parts)
-        and all(fnmatch.fnmatchcase(p, s) for p, s in zip(parts, segs, strict=False))
-    ] or [pattern for pattern in layout.mirrors if rows is layout.rows and _mirrored(parts, pattern, layout, hops)]
+    matching = [pattern for pattern in rows if pattern != '.' and matches(parts, pattern.split('/'))] or [
+        pattern for pattern in layout.mirrors if rows is layout.rows and _mirrored(parts, pattern, layout, hops)
+    ]
     if not matching:
         return None
-    top = max(map(_precedence, matching))
-    best = sorted(p for p in matching if _precedence(p) == top)
+    deep = any(DEEP in p.split('/') for p in matching)
+    top = max(_precedence(p, deep=deep) for p in matching)
+    best = sorted(p for p in matching if _precedence(p, deep=deep) == top)
     if len(best) > 1:
         msg = (
-            f'rows {best} judge {rel_dir} equally (same depth, same wildcard count): ambiguous; declare an explicit '
+            f'rows {best} judge {rel_dir} equally (same literal and wildcard count): ambiguous; declare an explicit '
             f'row for it or make one pattern narrower'
         )
         raise AmbiguousRowError(msg)
