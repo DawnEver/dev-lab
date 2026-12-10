@@ -20,6 +20,8 @@ from typing import Final
 
 from dev_lab.dev import storage
 
+__provenance__ = ('original',)  # a new module: no consumer fork behind it (O54)
+
 __all__ = ['KEEP', 'bound', 'keep', 'pruned', 'targets']
 
 #: Generations kept per crate when the repo declares none: the current one and the one before it.

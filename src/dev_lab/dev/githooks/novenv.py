@@ -16,6 +16,8 @@ from lab_commons.box.disk import TREE, verdict
 from lab_commons.box.ledger import box_path
 from lab_commons.storage import free_floor
 
+__provenance__ = ('original',)  # a new module: no consumer fork behind it (O54)
+
 __all__ = ['floor_refusal', 'refusal']
 
 
