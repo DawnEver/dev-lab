@@ -46,6 +46,7 @@ How the family's repositories are developed: who writes code, who proves it, and
 | [Auto mode runs the doors](./auto-doors.md) | Local cleanup and run stops are checked doors both clients allow unprompted |
 | [Refusals](./refusals.md) | Every deny refusal is a clause, a door and a pointer; the full text of each row |
 | [Every wall teaches](./feedback.md) | The feedback layers, the wall ledger, and closing a gap before the task |
+| [Third-party notices](./notices.md) | The notice build: its declaration keys and the Python, Cargo and npm sources |
 | [Project files](./project-files.md) | Every project file is rendered from a family base plus a delta, or owned by the repo; hooks and CI are TOML |
 
 ## How a consuming repo uses these pages

@@ -18,4 +18,4 @@ There is no build step here: `docs-src/` is the source and also what a reader re
 | Branches | [integration](dev/integration.md), [layers](dev/branch-layers.md), [branch set](dev/branch-set.md), [alignment](dev/alignment.md) |
 | Machines | [box](dev/box-resources.md), [storage](dev/storage.md), [orphans](dev/orphans.md), [shared checkout](dev/shared-checkout.md) |
 | Clusters | [HPC](dev/hpc.md), [from a workstation](dev/hpc-from-a-workstation.md), [ssh certificates](dev/ssh-certificates.md) |
-| Code and docs | [IR schemas](dev/ir-schema.md), [retirement](dev/retirement.md), [docs pipeline](dev/docs-pipeline.md), [translations](dev/translations.md) |
+| Code and docs | [IR schemas](dev/ir-schema.md), [retirement](dev/retirement.md), [docs pipeline](dev/docs-pipeline.md), [translations](dev/translations.md), [notices](dev/notices.md) |
