@@ -34,6 +34,7 @@ from dev_lab.supervise.alertlevel import (
     SERVER_PRESSURE,
     SUPERVISE_REFUSED,
     Router,
+    digest_at,
     level,
 )
 from dev_lab.supervise.component import CheckContext, Component, Registry
@@ -275,7 +276,7 @@ def test_email_and_telegram_receive_the_identical_set(tmp_path: Path) -> None:
     alerts = {
         'email': {'enabled': True, 'method': 'resend', 'sender': 's@x', 'recipients': ['u@x'], 'api_key': 'k'},
         'telegram': {'enabled': True, 'token': 't', 'chat': 'c'},
-        'digest_hour': 8,
+        'digest_at': '08:00 UTC',
     }
     wire = _Wire()
     router = Router(alerts, Notifier({'alerts': alerts}, transport=wire).send, home=tmp_path)
@@ -303,3 +304,24 @@ def test_hosts_config_moves_a_kind_between_page_and_digest(tmp_path: Path) -> No
     demoted.state(HEALTH, Notice('site down'), active=True, now=T0 + timedelta(hours=1))
     assert demoted.state(HEALTH, Notice('site down'), active=True, now=T0 + timedelta(hours=2))[0].channel == DIGEST
     assert sent.titles() == ['relock FAILED'], 'a demoted condition is recorded, not paged'
+
+
+def test_digest_at_is_a_clock_time_with_its_zone() -> None:
+    assert digest_at({}) == (8, 0, UTC)
+    assert digest_at({'digest_at': '06:30 UTC'})[:2] == (6, 30)
+    for bad in ('8', '25:00 UTC', '08:00', '08:00 Mars/Base', 8):
+        with pytest.raises(ValueError, match='digest_at'):
+            digest_at({'digest_at': bad})
+
+
+def test_the_retired_digest_hour_is_refused_naming_digest_at(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=r'digest_hour .*retired.*write digest_at = "08:00 UTC"'):
+        Router({'digest_hour': 8}, _Sent(), home=tmp_path).flush(now=T0)
+
+
+def test_the_digest_goes_out_at_the_declared_time(tmp_path: Path) -> None:
+    sent = _Sent()
+    router = Router({'digest_at': '09:30 UTC'}, sent, home=tmp_path)
+    router.alert('relock', Notice('relock FAILED'), now=T0)
+    assert router.flush(now=T0 + timedelta(minutes=29)) == []
+    assert router.flush(now=T0 + timedelta(minutes=30)), 'at 09:30 UTC the day flushes'
