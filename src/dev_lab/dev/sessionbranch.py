@@ -46,8 +46,11 @@ The invariants refused here by name, with NO network call beyond the push itself
   (``[tool.dev_lab.branchset] task_heads``, default ``pr/<task>/<feature>``) only as ``<task>/<feature>`` of a task
   OPEN in the machine's task ledger (:func:`dev_lab.dev.taskledger.ledger`; user ruling 2026-11-23: the branch IS
   the task, no binding store), one feature per PR. A flat ``pr/<feature>``, the bare ``pr/<task>`` and a head naming
-  a task the ledger does not hold open are refused naming the door. A human push and the forge (which holds no
-  session) are not judged; local fan-out never reaches origin.
+  a task the ledger does not hold open are refused naming the door. A task declaring a public alias
+  (:func:`dev_lab.dev.taskledger.alias_of`) is pushed as ``<alias>/<feature>`` where the forge says the repo is
+  public (:func:`dev_lab.dev.privatemarkers.repo_is_private`, the one visibility read; unreadable is public) and as
+  ``<task>/<feature>`` elsewhere; the other spelling is refused naming the one to use. A human push and the forge
+  (which holds no session) are not judged; local fan-out never reaches origin.
 
 THE FORGE DECIDES; this hook is EARLY FEEDBACK (user ruling 2026-11-07: a family check never depends on a consumer's
 local hook being current). The same :func:`refusals` runs on every open PR head as the forge's ``session-branch``
@@ -81,8 +84,18 @@ from dev_lab.dev.breakglass import BREAK_GLASS, reason
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.native_session import session_of
+from dev_lab.dev.privatemarkers import repo_is_private
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
-from dev_lab.dev.taskledger import DOOR, LedgerUnresolvedError, ledger, slug_of, task_in, task_of
+from dev_lab.dev.taskledger import (
+    DOOR,
+    LedgerUnresolvedError,
+    alias_of,
+    ledger,
+    slug_named,
+    slug_of,
+    task_in,
+    task_of,
+)
 
 __all__ = [
     'HOOK_ID',
@@ -283,7 +296,7 @@ def _undeclared(root: Path, declared: BranchSet, branch: str) -> list[str]:
     ]
 
 
-def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
+def _off_task(root: Path, declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
     """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task.
 
     A *new* head (none on origin) on the umbrella task is refused naming the module tasks
@@ -302,22 +315,26 @@ def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str], *, new: 
         return [f'{P7}: {branch} is a task head and this agent session cannot be read: {unread}']
     if not judged:
         return []
-    slug, _, feature = branch[len(namespace) :].partition('/')
+    name, _, feature = branch[len(namespace) :].partition('/')
     if not feature:
         return [
             (
                 f'{P7}: a pushed head carries its task ({declared.task_heads}), one feature per PR, and {branch} '
-                f'names none.\nDoor: {DOOR}; then push it as {declared.task_head("<task>", slug or "<feature>")}.'
+                f'names none.\nDoor: {DOOR}; then push it as {declared.task_head("<task>", name or "<feature>")}.'
             )
         ]
     try:
-        task_in(ledger(), slug)
+        tasks = ledger()
+        slug = slug_named(tasks, name)
+        task_in(tasks, slug)
     except LedgerUnresolvedError as unresolved:
-        return [f'{P7}: {branch} names task {slug}, and the task ledger cannot be read: {unresolved}']
+        return [f'{P7}: {branch} names task {name}, and the task ledger cannot be read: {unresolved}']
     except ValueError as closed:
-        return [f'{P7}: {branch} names task {slug}, which the task ledger does not hold open: {closed}.\nDoor: {DOOR}.']
-    umbrella = taskmodules.umbrella_refusal(ledger(), slug, feature) if new else None
-    return [] if umbrella is None else [f'{P7}: {umbrella}']
+        return [f'{P7}: {branch} names task {name}, which the task ledger does not hold open: {closed}.\nDoor: {DOOR}.']
+    found = _alias_refusal(root, declared, branch, slug=slug, feature=feature)
+    if found is None and new:
+        found = taskmodules.umbrella_refusal(tasks, slug, feature)
+    return [] if found is None else [f'{P7}: {found}']
 
 
 def _misnamed(root: Path, local: str, target: str, sha: str) -> list[str]:
@@ -382,6 +399,25 @@ def _trusted(root: Path, pushed: Policy | None, old: str) -> Policy | None:
     return held if pushed is None or held.integration != pushed.integration else pushed
 
 
+def _alias_refusal(root: Path, declared: BranchSet, branch: str, *, slug: str, feature: str) -> str | None:
+    """Why *branch* (a head of task *slug*) spells its task wrongly for *root*'s remote, else ``None``.
+
+    A task with a public alias is pushed under the alias on a public remote and under its slug on a private one.
+    """
+    alias = alias_of(ledger(), slug)
+    if alias is None:
+        return None
+    private, why = repo_is_private(root)
+    want, where = (slug, 'private') if private else (alias, f'public{f" ({why})" if why else ""}')
+    if branch == declared.task_head(want, feature):
+        return None
+    return (
+        f'{branch} names task {slug}, which declares the public alias {alias}, and this remote is {where}: '
+        f'its heads here carry {want}.\nDoor: push it as {declared.task_head(want, feature)} '
+        f'(`git branch -m {branch} {declared.task_head(want, feature)}`).'
+    )
+
+
 def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> list[str]:
     """Every refusal for the push *lines* describe, from local reads; *env* names the pushing session (P7).
 
@@ -408,7 +444,7 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
             policy = None
         if not _zero(fields[1]):
             found += _undeclared(root, declared, fields[2][len(_HEADS) :])
-            found += _off_task(declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
+            found += _off_task(root, declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
         if fields[2] in {f'{_HEADS}{name}' for name in declared.sessions | {declared.trunk}}:
             if (judged := _trusted(root, policy, fields[3])) is not None:
                 found += _judge_ref(root, judged, fields)

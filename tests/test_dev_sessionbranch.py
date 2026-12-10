@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import open_task, plant_ledger
 
+from dev_lab.dev import sessionbranch
 from dev_lab.dev._rename_door import rename_remedy
 from dev_lab.dev.branchset import branchset_from
 from dev_lab.dev.breakglass import notices
@@ -24,7 +25,7 @@ from dev_lab.dev.metrics import BYPASS, HAND_ACTION, read
 from dev_lab.dev.native_session import harness_keys
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.sessionbranch import MACHINE_BRANCHES, P2, P3, P5, P6, P7, head_refusals, refusals
-from dev_lab.dev.taskledger import DOOR
+from dev_lab.dev.taskledger import DOOR, slug_named
 
 _GIT = shutil.which('git') or 'git'
 _BASE = 'integrate/main'  # the integration branch whose declaration names the forge
@@ -827,3 +828,50 @@ def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(repo: Path) 
     tip = _git(repo, 'rev-parse', 'stable')
     updated = f'refs/heads/pr/toolchain/x {tip} refs/heads/pr/toolchain/x {tip}'
     assert not [line for line in refusals(repo, updated, env=_AGENT) if line.startswith(P7)], 'on origin: exempt'
+
+
+# --- P7 a task's public alias: its heads on a public remote --------------------------------------------------------
+
+
+def _visibility(monkeypatch: pytest.MonkeyPatch, *, private: bool) -> None:
+    monkeypatch.setattr(sessionbranch, 'repo_is_private', lambda _root: (private, ''))
+
+
+def test_a_public_alias_is_accepted_on_a_public_remote(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    _visibility(monkeypatch, private=False)
+    assert _p7(repo, 'pr/neutral/integration', _AGENT) == []
+
+
+def test_the_slug_is_refused_on_a_public_remote_naming_the_alias(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    _visibility(monkeypatch, private=False)
+    [said] = _p7(repo, 'pr/toolchain/integration', _AGENT)
+    assert 'public alias neutral' in said
+    assert said.split('\n')[1].startswith('Door: push it as pr/neutral/integration')
+
+
+def test_a_private_remote_keeps_the_slug_and_refuses_the_alias(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    _visibility(monkeypatch, private=True)
+    assert _p7(repo, 'pr/toolchain/integration', _AGENT) == []
+    [said] = _p7(repo, 'pr/neutral/integration', _AGENT)
+    assert 'Door: push it as pr/toolchain/integration' in said
+
+
+def test_a_task_without_an_alias_never_asks_the_visibility(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _tasks()
+    monkeypatch.setattr(sessionbranch, 'repo_is_private', lambda _root: pytest.fail('asked'))
+    assert _p7(repo, 'pr/toolchain/x', _AGENT) == []
+
+
+def test_a_head_name_resolves_to_its_task_by_slug_or_open_alias() -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    assert slug_named(ledger, 'neutral') == 'toolchain'
+    assert slug_named(ledger, 'toolchain') == 'toolchain'
+    open_task(ledger, 'toolchain', status='closed', extra='public_alias: neutral\n')
+    assert slug_named(ledger, 'neutral') == 'neutral', 'a closed task lends no alias'
