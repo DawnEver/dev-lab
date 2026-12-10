@@ -36,7 +36,7 @@ from typing import Any, Final
 
 from lab_commons.config import section
 
-from dev_lab.dev import devhost, devsource, forgesecrets, planrunupgrade, sshholdprobe, sshholdwire
+from dev_lab.dev import _planrun_secret, devhost, devsource, forgesecrets, planrunupgrade, sshholdprobe, sshholdwire
 from dev_lab.dev import remote as ssh_remote
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.planremote import Remote
@@ -299,8 +299,8 @@ def _rederived_by(plan: Plan, steps: Steps, index: int) -> int | None:
 def _read_unreached(plan: Plan, steps: Steps, index: int, readers: Readers) -> Checked:
     """The verdict of a step on an unreached host whose subject only that host derives: read, no code."""
     grant, step = plan.grants[index], steps.steps[index]
-    if step.stdin_local is not None or step.stdin_task is not None:
-        return 'BLOCKED -- its host is unreachable and its subject hashes stdin that never leaves here', True, ''
+    if (stdin := _planrun_secret.stdin_verdict(grant, step)) is not None:
+        return stdin
     try:
         derived, refusal = readers.issued(step.dest, grant['action'], list(step.argv))
     except (ConsentRefused, OSError) as unread:
