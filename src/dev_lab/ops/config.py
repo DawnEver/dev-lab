@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Final, cast
@@ -355,7 +355,7 @@ def _is_root() -> bool:
 
 def load(
     path: Path, *, environ: dict[str, str] | None = None, as_root: bool | None = None, structure_only: bool = False,
-    alerts: bool = True,
+    alerts: bool = True, retired_keys: Callable[[dict[str, Any]], dict[str, Any]] = refuse_retired,
 ) -> OpsConfig:  # fmt: skip
     """Read *path*'s ``[ops]`` table and its environment (see the module docstring).
 
@@ -370,7 +370,7 @@ def load(
         msg = f'{path} has no [ops] table'
         raise TypeError(msg)
     ops = cast('dict[str, Any]', table)
-    refuse_retired(ops)
+    ops = retired_keys(ops)  # refused; past them only for the live file of configretired.PAST_RETIRED
     if unknown := sorted(set(ops) - OPS_KEYS):
         msg = f'[ops] has unknown keys {unknown}; known: {sorted(OPS_KEYS)}'
         raise ValueError(msg)
