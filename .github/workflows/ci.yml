@@ -207,6 +207,11 @@
           "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --extra test --extra ops"
         },
         {
+          "name": "Install the GNU userland on macOS",
+          "if": "${{ runner.os == 'macOS' }}",
+          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils findutils"
+        },
+        {
           "name": "Sync the part's extras",
           "shell": "bash",
           "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
