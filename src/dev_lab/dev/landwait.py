@@ -11,11 +11,16 @@ integration branch (:func:`dev_lab.dev.forgepulls.pr_by_head`). When that PR is 
 verdict lines (:func:`dev_lab.dev.forgelandverdict.verdicts`) that name the REMOTE head -- the sha origin holds now,
 the one the push would replace -- are read, and the push is refused when the latest of them says ``LAND``.
 
-WHY ONLY A LAND AT THE REMOTE HEAD. A FIX (``FIRST-REVIEW: fix``) is resolved by pushing the fix, so a FIX never
-blocks; a FIX posted after a LAND at the same head supersedes it and the push passes. A LAND naming an older head no
-longer matches anything: the landing already restarted, and holding the push would only strand it. A sha-less LAND
-is not judged: it cannot say which head it approved, and a stale one would hold the branch forever. When that
-latest word is FIX the push passes with :data:`FIX_WARNING` (D607's note, D442): the FIX takes only the fix.
+WHY ONLY A LAND AT THE REMOTE HEAD. A LAND naming an older head no longer matches anything: the landing already
+restarted, and holding the push would only strand it. A sha-less LAND is not judged: it cannot say which head it
+approved, and a stale one would hold the branch forever. A FIX posted after a LAND at the same head supersedes it.
+
+AN OPEN FIX TAKES ONLY THE FIX (D442; user ruling B37, 2026-12-10, refusing what D607 only warned). When the latest
+word at the remote head is FIX, the push passes only when it IS the fix: every first-parent non-merge commit it adds
+(``git rev-list --first-parent --no-merges <remote>..<new>``) has a conventional ``fix`` subject (``fix:`` or
+``fix(<scope>):``); a sync merge on the first-parent line is neutral. Any other commit is a new slice stacked on the
+FIX and is refused naming the PR and the door: land #N first (push the fix alone, keep the slice committed locally).
+``task next`` names the same open FIX where new work is taken (:mod:`dev_lab.dev.openfix`).
 
 BOUNDED AND FAIL-OPEN. The forge read runs within :data:`DEADLINE_S` seconds; a forge that cannot be read, or does
 not answer in time, PASSES the push with a warning naming the unjudged branch -- a network hiccup never strands a
@@ -45,19 +50,22 @@ from dev_lab.dev.refspec import pushed_refs
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['DEADLINE_S', 'FIX_WARNING', 'HOOK_ID', 'RULE', 'Judged', 'judge', 'latest_at', 'main']
+__all__ = ['DEADLINE_S', 'FIX_SUBJECT', 'FIX_WARNING', 'HOOK_ID', 'RULE', 'Judged', 'judge', 'latest_at', 'main']
 
 RULE: Final = 'PUSH-WAITS-FOR-ITS-LAND'
 #: The id this guard runs under in ``githooks/base.toml``.
 HOOK_ID: Final = 'land-wait'
 #: Seconds the forge read may take before the push passes unjudged.
 DEADLINE_S: Final = 20.0
-#: The warning an open FIX at the remote head prints (D607 note, D442): the push passes, the stacking is said.
+#: What an open FIX at the head says (D442, B37): only the fix may be pushed onto it.
 FIX_WARNING: Final = (
     'D442: an open FIX takes only the fix; stacking new slices on it restarts review -- push the fix alone'
 )
 _FIX_WORD: Final = 'fix'
+#: A commit subject that IS a fix: the conventional ``fix`` type.
+FIX_SUBJECT: Final = re.compile(r'^fix(\([^)]*\))?!?:')
 
+_SHOWN: Final = 3
 _TASK_BRANCH: Final = re.compile(r'^pr/[^/]+/integration$')
 _DETAILS: Final = 'details: docs-src/dev/refusals.md#push-waits-for-its-land (dev-lab)'
 _GIT: Final = shutil.which('git') or 'git'
@@ -95,9 +103,36 @@ def _refusal(pull: PullRequest, branch: str, head: str) -> str:
         f'{RULE}: PR #{pull.number} holds a LAND for {branch} at {head[:12]}, the head origin holds now, and it is not '
         f'merged yet; this push would move the head, the LAND (matched by sha) would no longer match, and the landing '
         f'would restart. Door: wait for #{pull.number} to merge and keep committing locally; push once it is merged '
-        f'(`python -m dev_lab.dev.forge pr view {pull.number}`). A FIX on it never holds the push that answers it.\n'
+        f'(`python -m dev_lab.dev.forge pr view {pull.number}`). A FIX on it never holds'
+        f' the `fix:` push that answers it.\n'
         f'  {_DETAILS}'
     )
+
+
+def _slices_refusal(pull: PullRequest, branch: str, head: str, slices: Sequence[str]) -> str:
+    shown = '; '.join(slices[:_SHOWN]) + (f' (+{len(slices) - _SHOWN} more)' if len(slices) > _SHOWN else '')
+    return (
+        f'{RULE}: PR #{pull.number} is judged FIX for {branch} at {head[:12]}, and this push stacks new slices on it '
+        f'({shown}). {FIX_WARNING}. Door: land #{pull.number} first -- push only `fix:`/`fix(<scope>):` commits '
+        f'answering it, keep the slice committed locally, and push it once #{pull.number} is merged '
+        f'(`python -m dev_lab.dev.forge pr view {pull.number}`).\n'
+        f'  {_DETAILS}'
+    )
+
+
+def _git_subjects(root: Path) -> Callable[[str, str], list[str]]:
+    def read(old: str, new: str) -> list[str]:
+        out = _door.run(
+            [_GIT, '-C', str(root), 'rev-list', '--first-parent', '--no-merges', '--format=%s', f'{old}..{new}'],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            check=True,
+            timeout=60,
+        ).stdout
+        return [line for line in out.splitlines() if line and not line.startswith('commit ')]
+
+    return read
 
 
 def _unjudged(branches: Sequence[str], cause: str) -> str:
@@ -114,18 +149,22 @@ def judge(
     integration: str = '',
     client: Callable[[], Client] | None = None,
     deadline_s: float = DEADLINE_S,
+    subjects: Callable[[str, str], list[str]] | None = None,
 ) -> Judged:
-    """Every refusal and warning for the push *lines*; *integration* defaults to *root*'s declaration."""
-    judged: list[tuple[str, str]] = [
-        (ref.branch, ref.remote_sha)
+    """Every refusal and warning for the push *lines*; *integration* defaults to *root*'s declaration.
+
+    *subjects* reads the first-parent non-merge commit subjects of ``old..new`` (git in *root* by default).
+    """
+    judged: list[tuple[str, str, str]] = [
+        (ref.branch, ref.remote_sha, ref.local_sha)
         for ref in pushed_refs(lines.splitlines())
         if ref.branch and not ref.deleted and not ref.created and _TASK_BRANCH.match(ref.branch)
     ]
     if not judged:
         return Judged()
     base = integration or load_policy(root).integration
-    branches = [branch for branch, _ in judged]
-    answer: list[list[tuple[PullRequest, str, str, str]]] = []
+    branches = [branch for branch, _, _ in judged]
+    answer: list[list[tuple[PullRequest, str, str, str, str]]] = []
     failure: list[BaseException] = []
 
     def read() -> None:
@@ -133,8 +172,8 @@ def judge(
             forge = client_for(root) if client is None else client()
             answer.append(
                 [
-                    (*found, branch, head)
-                    for branch, head in judged
+                    (*found, branch, head, new)
+                    for branch, head, new in judged
                     if (found := _latest(forge, branch, head, base)) is not None
                 ]
             )
@@ -149,10 +188,16 @@ def judge(
         return Judged(warnings=[_unjudged(branches, f'the forge cannot be read ({type(failed).__name__}: {failed})')])
     if not answer:
         return Judged(warnings=[_unjudged(branches, f'the forge did not answer within {deadline_s:g}s')])
-    return Judged(
-        refusals=[_refusal(pull, branch, head) for pull, word, branch, head in answer[0] if word == LAND_WORD],
-        warnings=[FIX_WARNING for _pull, word, _branch, _head in answer[0] if word == _FIX_WORD],
-    )
+    read_subjects = subjects or _git_subjects(root)
+    refusals: list[str] = []
+    for pull, word, branch, head, new in answer[0]:
+        if word == LAND_WORD:
+            refusals.append(_refusal(pull, branch, head))
+        elif word == _FIX_WORD:
+            slices = [one for one in read_subjects(head, new) if not FIX_SUBJECT.match(one)]
+            if slices:
+                refusals.append(_slices_refusal(pull, branch, head, slices))
+    return Judged(refusals=refusals)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
