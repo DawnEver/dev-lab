@@ -593,8 +593,10 @@ def test_a_push_that_really_times_out_and_never_lands_leaves_nothing(
     _gate(one, '#!/bin/sh\nsleep 5\nexit 1\n')
     monkeypatch.setattr(taskclaim, '_PUSH_TIMEOUT_S', 1)
     monkeypatch.setattr(taskclaim, '_LANDING', (0.0, 0.0))
-    with pytest.raises(TaskRefused, match=r'(?s)claim push of pr/demo/feat failed.*killed at its 1 s bound.*Door:'):
+    with pytest.raises(TaskRefused, match=r'(?s)claim push of pr/demo/feat failed.*Door:') as refused:
         _claim(one, 'session-one')
+    # The bound or the remote hanging up on the killed gate may fire first (Windows); either is a named cause.
+    assert any(cause in str(refused.value) for cause in ('killed at its 1 s bound', 'remote end hung up'))
     _nothing_made(one, forge)
 
 

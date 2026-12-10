@@ -199,14 +199,28 @@ def test_a_canary_the_engine_lets_through_is_a_cause(monkeypatch: pytest.MonkeyP
     assert 'DENY-CANARY' in banner
 
 
-def test_the_canary_is_refused_by_the_shipped_engine_and_rules(tmp_path: Path) -> None:
-    """The planted denial is real: the shipped engine refuses it under the family's rendered rules."""
+def _shipped(tmp_path: Path) -> Path:
     root = _checkout(tmp_path / 'repo')
     (root / '.claude' / 'hooks' / 'deny-commands.cjs').write_bytes(engine_path('deny-commands').read_bytes())
     (root / '.claude' / 'hooks' / 'deny-rules.json').write_bytes(FAMILY_RULES.read_bytes())
+    return root
+
+
+def test_the_canary_is_refused_by_the_shipped_engine_and_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The planted denial is real: the shipped engine refuses it under the family's rendered rules.
+
+    The bound is lifted so a slow runner cannot turn the verdict into ``unproven`` (that branch has its own test).
+    """
+    monkeypatch.setattr(hookslive, 'CANARY_BOUND_S', 120.0)
+    root = _shipped(tmp_path)
     assert hookslive._canary(root) == ''
     (root / '.claude' / 'hooks' / 'deny-rules.json').write_text('[]', encoding='utf-8')
     assert 'let the planted' in hookslive._canary(root)
+
+
+def test_an_engine_past_the_bound_is_unproven(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hookslive, 'CANARY_BOUND_S', 1e-6)
+    assert hookslive._canary(_shipped(tmp_path)).startswith('unproven: the deny engine took over')
 
 
 def test_a_slow_canary_is_unproven_never_a_cause(monkeypatch: pytest.MonkeyPatch, repo: Path) -> None:
