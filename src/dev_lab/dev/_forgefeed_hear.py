@@ -12,13 +12,15 @@ holds (:func:`session_seats`) with the comment's id and first line -- once per s
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import re
+import socket
 from typing import TYPE_CHECKING, Final
 
 from lab_commons import home as _home
 
-from dev_lab.dev import _forgefeed_inbox, native_session, sessionfeed, sessionprs, taskjournal, taskledger
+from dev_lab.dev import _forgefeed_inbox, mailserver, native_session, sessionfeed, sessionprs, taskjournal, taskledger
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import Thread, feed_dir, is_own, own, read_feed, read_json, route
 from dev_lab.dev.issuecomments import IssueComment, issue_comments
@@ -132,7 +134,8 @@ def hear_feed(
     pr_tasks, mine, subs = open_pr_tasks(), own(), sessionfeed.subscribers()
     by_task: dict[str, str] | None = None
     heard_repos: list[str] = []
-    for forge in sorted(set(forges), key=lambda f: f.identity):
+    declared = sorted(set(forges), key=lambda f: f.identity)
+    for forge in declared:
         try:
             threads = read_feed(clients(forge))
         except (ForgeCallFailed, OSError, ValueError) as failed:
@@ -149,6 +152,12 @@ def hear_feed(
                     (faults if faults is not None else []).append(
                         f'{thread.key} board comments: {str(failed).splitlines()[0]}'
                     )
+    try:  # MAIL-PRESENCE (PROPOSED): this machine's sessions beat on the server mailbox, when one is declared
+        seats = functools.partial(session_seats, subs, by_task) if by_task is not None else None
+        held = seats or (lambda: session_seats(subs, ledger_seats()))
+        mailserver.beat_tick(clients, declared, held, machine=socket.gethostname())
+    except (ForgeCallFailed, OSError, ValueError) as failed:
+        (faults if faults is not None else []).append(f'mail presence: {str(failed).splitlines()[0]}')
     return tuple(heard_repos)
 
 

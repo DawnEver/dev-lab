@@ -5,7 +5,8 @@
   user) writes one file into a private work directory, an EMPTY file is refused, and ONE tar of them goes to stdout.
   ``git_mirror`` = every ``mirrors`` repository on any forge, kept as ``git clone --mirror`` in ``mirror_cache`` and
   bundled per repo (``git bundle --all``), plus its pulls, reviews, statuses and issues as JSON when
-  ``mirror_metadata`` is set (:func:`metadata`). An empty repository contributes no bundle. One mirror that cannot be
+  ``mirror_metadata`` is set (:func:`metadata`); ``mail`` = the server mailbox's log as one sqlite snapshot
+  (``mail_state``, :mod:`dev_lab.ops.mailserve`). An empty repository contributes no bundle. One mirror that cannot be
   fetched refuses the WHOLE export, deliberately: the alert names it, and a backup silently missing a repository is
   the failure this role exists to prevent. A dumper is a function returning its files, so another forge or
   database is one more entry, never a new role.
@@ -21,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import sqlite3
 import subprocess
 import tarfile
 import tempfile
@@ -37,6 +39,7 @@ from dev_lab.dev.forgepulls import pages
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.ops.backuprole import Backup
+from dev_lab.ops.mailstore import DB_NAME
 from dev_lab.ops.mirrors import mirror_host, mirror_name
 
 __all__ = ['DUMPERS', 'STAMP', 'BackupRefused', 'Dumper', 'export', 'git_mirror', 'metadata', 'pull']
@@ -79,6 +82,22 @@ def _postgresql(role: Backup, tmp: Path) -> Sequence[Path]:
     target = tmp / f'{role.pg_database}.pgdump'
     with target.open('wb') as out:
         _checked([_RUNUSER, '-u', role.pg_user, '--', 'pg_dump', '-Fc', role.pg_database], stdout=out)
+    return (target,)
+
+
+def _mail(role: Backup, tmp: Path) -> Sequence[Path]:
+    """The server mailbox's log as one consistent snapshot (sqlite's online backup: safe while it serves)."""
+    source = Path(role.mail_state) / DB_NAME
+    if not source.is_file():
+        msg = f'mail: no log at {source} -- door: check [ops.backup] mail_state against [ops.mail] state'
+        raise BackupRefused(msg)
+    target = tmp / DB_NAME
+    live, copy = sqlite3.connect(f'{source.as_uri()}?mode=ro', uri=True), sqlite3.connect(target)
+    try:
+        live.backup(copy)
+    finally:
+        live.close()
+        copy.close()
     return (target,)
 
 
@@ -160,7 +179,9 @@ def git_mirror(*, meta: Metadata = _api_metadata) -> Dumper:
 
 
 #: The dumpers a config may name in ``dumpers``.
-DUMPERS: Final[Mapping[str, Dumper]] = {'gitea': _gitea, 'postgresql': _postgresql, 'git_mirror': git_mirror()}
+DUMPERS: Final[Mapping[str, Dumper]] = {
+    'gitea': _gitea, 'postgresql': _postgresql, 'git_mirror': git_mirror(), 'mail': _mail,
+}  # fmt: skip
 
 
 def export(role: Backup, out: BinaryIO, *, dumpers: Mapping[str, Dumper] = DUMPERS) -> list[str]:
