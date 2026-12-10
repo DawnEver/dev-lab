@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Final
 
-from dev_lab.dev import baselines, cargostep
+from dev_lab.dev import baselines, cargoincremental, cargostep
 from dev_lab.dev._verify_address import _git_z
 from dev_lab.dev.commandtests import declared_command, script_paths, selected_command
 from dev_lab.dev.jsrun import NoEngine, node_path
@@ -89,16 +89,21 @@ def native_steps(
     if (
         scripts or crates or is_targeted(root, pytest_args)
     ):  # a selection (pytest or script) judges itself, not the tree
-        return steps
+        return _bounded(root, steps, built=bool(crates), handle=handle)
     steps.append(baselines.step(root))
     if not cargo:
         return steps
     tracked = _git_z(root, 'ls-files', '-z') or ()
-    return [
-        *steps,
-        *(
-            cargostep.step(root, one, command, handle=handle, tee=tee)
-            for one in cargostep.workspaces(root, tracked)
-            for command in cargostep.COMMANDS
-        ),
+    built = [
+        cargostep.step(root, one, command, handle=handle, tee=tee)
+        for one in cargostep.workspaces(root, tracked)
+        for command in cargostep.COMMANDS
     ]
+    return _bounded(root, [*steps, *built], built=bool(built), handle=handle)
+
+
+def _bounded(root: Path, steps: list[StepReport], *, built: bool, handle: IO[str]) -> list[StepReport]:
+    """*steps*, after a cargo build among them bounded its incremental generations (:mod:`.cargoincremental`)."""
+    if built and (said := cargoincremental.bound(root)):
+        handle.write(f'{said}\n')
+    return steps
