@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from dev_lab.dev.deptable import ALL, Declared, edge_to
 
@@ -49,7 +49,7 @@ def _read(root: Path, rel: str) -> Mapping[str, Any] | str:
         data: object = json.loads((root / rel).read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:
         return f'{rel}: does not parse ({exc}), so its dependencies cannot be judged'
-    return data if isinstance(data, dict) else f'{rel}: is not a JSON object'
+    return cast('dict[str, Any]', data) if isinstance(data, dict) else f'{rel}: is not a JSON object'
 
 
 def packages(root: Path, files: Iterable[str]) -> tuple[dict[str, Package], list[str]]:
@@ -64,7 +64,7 @@ def packages(root: Path, files: Iterable[str]) -> tuple[dict[str, Package], list
         if isinstance(data, str):
             unread.append(data)
             continue
-        names = [n for s in SECTIONS if isinstance(sec := data.get(s), dict) for n in sec]
+        names = [str(n) for s in SECTIONS if isinstance(sec := data.get(s), dict) for n in cast('dict[str, Any]', sec)]
         found[str(path.parent)] = Package(str(path.parent), str(data.get('name', '')), tuple(dict.fromkeys(names)))
     return found, unread
 
