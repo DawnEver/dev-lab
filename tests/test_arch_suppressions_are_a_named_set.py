@@ -2247,11 +2247,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'its environment and monkeypatches are in place'
     ),
     (
-        'tests/test_dev_ciworkflows_relock_job.py',
-        'S105',
-        "assert relock['env']['GITHUB_TOKEN'] == '${{ steps.app.outputs.token || github.token }}'",
-    ): 'a GitHub Actions expression string, not a secret',
-    (
         'tests/test_dev_closedpush.py',
         'PLC0415',
         'from dev_lab.dev import closedpush',

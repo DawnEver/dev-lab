@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 from typing import Final
 
+from lab_commons.compute.durable import durable_text
 from lab_commons.home import home as machine_home
 
 from dev_lab.dev.native_session import session_of
@@ -58,9 +59,7 @@ def announce(relay: Path, *, who: str, about: str, path: Path, deadline: float) 
     relay.mkdir(parents=True, exist_ok=True)
     doc = {'who': who, 'about': about, 'code_from': str(path), 'deadline': deadline,
            'session': _session(), 'pid': os.getpid()}  # fmt: skip
-    tmp = relay / f'{WAITING}.{os.getpid()}.tmp'
-    tmp.write_text(json.dumps(doc), encoding='utf-8')
-    tmp.replace(relay / WAITING)
+    durable_text(relay / WAITING, json.dumps(doc))
 
 
 def withdraw(relay: Path) -> None:

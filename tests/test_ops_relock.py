@@ -253,6 +253,6 @@ def test_every_git_reads_the_repos_own_forge_first_then_the_promote_credential(t
     """A GitHub repo's lock may float a Gitea sibling: both stores answer, each for its own host."""
     env = {'PATH': os.environ['PATH'], **credential_overlay('/srv/app', '/srv/creds')}
     argv = [shutil.which('git') or 'git', 'config', '--get-all', 'credential.helper']
-    said = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
+    said = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, encoding='utf-8', check=True)
     assert said.stdout.splitlines()[-2:] == [read_only_helper('/srv/app'), read_only_helper('/srv/creds')]
     assert credential_overlay('/srv/creds', '/srv/creds') == credential_overlay('/srv/creds'), 'one store once'
