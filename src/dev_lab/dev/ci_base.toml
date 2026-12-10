@@ -150,6 +150,11 @@ steps = [
     { id = "matrix", name = "The parts and their runners", if = "${{ steps.pending.outputs.pending != 'false' }}", run = 'matrix="$(uv run --no-sync python -m dev_lab.dev.jobparts matrix --runners hosted --event "$PARTS_EVENT" --changed-from "$CHANGE_BASE")"; echo "matrix=$matrix" >> "$GITHUB_OUTPUT"' },
 ]
 
+# A failed collection posts tests/base error from this job (jobparts.no_matrix), hence statuses: write.
+["ci.yml".jobs.parts.permissions]
+contents = "read"
+statuses = "write"
+
 # An empty matrix (a tip main already holds) runs no part, no absent-parts and no promote.
 ["ci.yml".jobs.parts.outputs]
 matrix = "${{ steps.matrix.outputs.matrix }}"
