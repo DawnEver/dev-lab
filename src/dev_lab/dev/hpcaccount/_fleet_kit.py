@@ -214,7 +214,10 @@ def reaped(grant: Grant, *, proc: str = '/proc', session: str = '') -> str:
     under *proc* carrying an OLDER id is killed, said with its pid and command, and each of the account's PENDING kit
     jobs (:data:`KIT_JOBS`) is cancelled, said -- a RUNNING one is left to finish (killing a sync mid-way breaks the
     venv). Then a watchdog ends this deploy's process group (``kill 0``) once its ssh session's process -- the login
-    shell's parent, or *session* when given -- is gone, so a killed local deploy leaves nothing behind.
+    shell's parent, or *session* when given -- is gone, so a killed local deploy leaves nothing behind. The watchdog
+    is armed only when this shell LEADS its process group (sshd starts the login shell as a session leader): a shell
+    inside someone else's group -- a test runner's -- would signal that whole group, so it is never armed there
+    (measured 2026-12-10: the Linux CI pytest run died with SIGTERM, exit 241, from this ``kill 0``).
     """
     who = f'[deploy] {grant.user}:'
     me = f'${DEPLOY_ID}'
@@ -232,7 +235,8 @@ def reaped(grant: Grant, *, proc: str = '/proc', session: str = '') -> str:
     )
     watched = shlex.quote(session) if session else '$(ps -o ppid= -p $PPID 2>/dev/null | tr -d " ")'
     watch = (
-        f'w={watched}; [ -n "$w" ] && [ "$w" != 1 ] &&'
+        'g=$(ps -o pgid= -p $$ 2>/dev/null | tr -d " "); [ "$g" = "$$" ] &&'
+        f' w={watched}; [ -n "$w" ] && [ "$w" != 1 ] &&'
         ' ( while kill -0 "$w" 2>/dev/null; do sleep 5; done; kill -TERM 0 ) >/dev/null 2>&1 &'
     )
     return f'export {DEPLOY_ID}="$(date +%s).$$"; {{ {kill}; }}; {{ {cancel}; }}; {{ {watch} }}; true'

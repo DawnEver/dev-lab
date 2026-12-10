@@ -22,6 +22,8 @@ from dev_lab.dev.failprint import subject_lines, subjects_of
 
 #: Test modules permitted to skip, each with the reason. Measured 2026-12-09.
 ALLOWED_SKIPS: dict[str, str] = {
+    'tests/test_dev_hpcaccount_deployguard.py': 'the deploy watchdog signals its POSIX process group; a bash with no '
+    'process group (MSYS) cannot ask the question, and the watchdog text is pinned by a bash-free test there',
     'tests/test_dev_hpcaccount_look.py': 'the reads are POSIX shell scripts run under a local bash; a box without '
     'bash cannot execute them, and their text is still pinned by the bash-free tests in the same module',
 }
