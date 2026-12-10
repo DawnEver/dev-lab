@@ -100,13 +100,20 @@ def moved_beyond(root: Path, client: Client, pr: PullRequest, *, judged: str = '
     """The refusal when *pr*'s CURRENT head (re-read from the forge now) is not on origin's base, else ``''``.
 
     v1 #796: a listing or a claim sha can be stale; closing on it dropped real work, so the decision reads the head
-    the forge holds at this moment and names the commits the base lacks. A head still at *judged* -- the sha its
-    caller judged landed, by ancestry or by content (a squash land: no ancestor of the base) -- has not moved.
+    the forge holds at this moment and names the commits the base lacks. LANDED MEANS ANCESTRY ONLY (v1 #3611): a
+    head whose diff against the base is empty but which is no ancestor of it is NOT landed -- its content is already
+    on the base or was dropped -- so it is said ``nothing to land`` and left open for its owner to judge.
     """
     now = client.pr_view(pr.number).head_sha
     base = f'{_ORIGIN}{pr.base}'
-    if now and (now == judged or git_out(root, 'merge-base', '--is-ancestor', now, base) is not None):
+    if now and git_out(root, 'merge-base', '--is-ancestor', now, base) is not None:
         return ''
+    if now and now == judged:
+        return (
+            f'#{pr.number}: NOT closed -- nothing to land: head {now[:12]} is no ancestor of {pr.base}; its content '
+            f'is already on {pr.base} or was dropped -- door: close it yourself if that is intended, or push the '
+            'change again'
+        )
     lacks = (git_out(root, 'log', '--oneline', '--no-decorate', f'{base}..{now}') or '').strip() if now else ''
     listed = '; '.join(lacks.splitlines()) or '(not fetched here: fetch origin and look)'
     return (
