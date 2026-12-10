@@ -16,6 +16,8 @@ Every role is generic; a deployment is the ``[ops]`` table of the host's supervi
   grants a signed per-action credential (``python -m dev_lab.ops.consent grant``);
 * :mod:`dev_lab.ops.probe` -- per declared repo on either forge, protection drift (``forge protect check``) and a
   failed scheduled or integration CI run, each alerted once;
+* :mod:`dev_lab.ops.mailserve` -- the server mailbox and presence (``[ops.mail]``, PROPOSED): one append-only log
+  (:mod:`dev_lab.ops.mailstore`), forge-token auth, ingest of the Gitea fallback on recovery;
 * :mod:`dev_lab.ops.install` -- render the systemd units, sshd drop-in and sudoers line the config asks for.
 * :mod:`dev_lab.ops.configdoor` -- ``config apply``: the ONE way the host's config changes; routine keys on the
   operator's word, the security boundary only with an ``ops.config`` consent credential for exactly that file.

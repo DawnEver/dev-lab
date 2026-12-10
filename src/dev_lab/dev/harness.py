@@ -33,6 +33,7 @@ __all__ = [
     'PROJECT_DIR_ENV',
     'PYTHON_ENV',
     'ROLE_CHECKOUT_ENV',
+    'SEAT_ENV',
     'SUDO_USER_ENV',
     'USER_ENVS',
     'UV_PYTHON_ENV',
@@ -50,6 +51,8 @@ CLAUDE_CONFIG_ENV: Final = 'CLAUDE_CONFIG_DIR'
 CODEX_HOME_ENV: Final = 'CODEX_HOME'
 #: The machine name a harness declares for its forge claims, over the host name.
 MACHINE_ENV: Final = 'HARNESS_MACHINE'
+#: The seat of the task ledger a shell speaks as (``mail send`` / ``inbox`` without ``--from`` / ``--seat``).
+SEAT_ENV: Final = 'LAB_SEAT'
 #: The account that ran a door under ``sudo``.
 SUDO_USER_ENV: Final = 'SUDO_USER'
 #: The interpreter request every uv this process starts inherits (:mod:`dev_lab.dev.uvpin` judges it).
@@ -107,6 +110,9 @@ class Harness:
     uv_python: str = ''
     lab_python: str = ''
     role_checkout: str = ''
+    seat: str = ''
+    #: The agent harness this process runs under: ``claude``, ``codex``, ``agy`` or ``shell`` (:func:`agent_of`).
+    agent: str = 'shell'
 
 
 def context(env: Mapping[str, str] | None = None) -> Harness:
@@ -122,7 +128,20 @@ def context(env: Mapping[str, str] | None = None) -> Harness:
         uv_python=env.get(UV_PYTHON_ENV, '').strip(),
         lab_python=env.get(PYTHON_ENV, '').strip(),
         role_checkout=env.get(ROLE_CHECKOUT_ENV, '').strip(),
+        seat=env.get(SEAT_ENV, '').strip(),
+        agent=agent_of(env),
     )
+
+
+def agent_of(env: Mapping[str, str]) -> str:
+    """The agent harness *env* belongs to, read from the variables each one sets; ``shell`` when none."""
+    if env.get('CLAUDECODE'):
+        return 'claude'
+    if any(k.startswith('CODEX_') for k in env):
+        return 'codex'
+    if any(k.startswith(('ANTIGRAVITY', 'AGY_')) for k in env):
+        return 'agy'
+    return 'shell'
 
 
 def child_env(*overlays: Mapping[str, str], drop: Iterable[str] = ()) -> dict[str, str]:
