@@ -1645,6 +1645,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.commitmsg import EXPECTED',
     ): 'read only when that row failed',
     (
+        'src/dev_lab/dev/githooks/_rowdoor.py',
+        'PLC0415',
+        'from dev_lab.dev.mergeaudit import TRAILER',
+    ): 'read only when that row failed',
+    (
         'src/dev_lab/dev/githooks/kitlag.py',
         'PLC0415',
         'from dev_lab.dev.mainsync import registered, tracking',
