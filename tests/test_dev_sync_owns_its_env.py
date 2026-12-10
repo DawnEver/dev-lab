@@ -308,6 +308,8 @@ def test_a_child_uv_runs_the_declared_interpreter_whatever_the_ambient_pin(tmp_p
     assert env == {'UV_PYTHON': '==3.14.*', 'PATH': 'p'}
     said = capsys.readouterr().err
     assert f'{_dep_python.DECLARED_RULE}: the inherited UV_PYTHON=3.13' in said
+    assert walls.names_its_door(said), 'B39: the notice names its remedy on a Door: line where it fires'
+    assert 'UV_PYTHON' in said.splitlines()[-1]
 
 
 def test_the_declared_interpreter_notice_is_no_wall_and_never_hides_the_refusal_beside_it(tmp_path, capsys) -> None:
