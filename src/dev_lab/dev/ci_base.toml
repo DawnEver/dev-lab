@@ -163,6 +163,9 @@ runs-on = "${{ matrix.runs-on }}"
 timeout-minutes = "@part-timeout-minutes@"
 steps = [
     { use-steps = "setup" },
+    # The GNU userland the fixed HPC login-host lines are written for (find -printf, stat --printf, timeout): macOS
+    # carries BSD's, so its tests ran none of them (dev-lab tests/base@macos, 2026-12-10); the tests put gnubin first.
+    { name = "Install the GNU userland on macOS", if = "${{ runner.os == 'macOS' }}", run = "HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils findutils" },
     # THE PART'S OWN EXTRAS (user, 2026-11-20: most parts need no torch): the declared extras plus those its need-set
     # maps to, from the repo's one declaration (dev_lab.dev.depneeds flags -> lab_commons.extras); never all of them.
     # Through buildidentity, dep --sync's native half: each stale declared native rebuilt from the tree and stamped,

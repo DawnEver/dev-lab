@@ -258,8 +258,11 @@ function baseMissing(python) {
     cfg.split(/\r?\n/).map((line) => line.match(/^\s*([\w-]+)\s*=\s*(.*?)\s*$/)).filter(Boolean)
       .map((m) => [m[1], m[2]]),
   );
-  // Sophos deletes the executable alone, so its directory standing proves nothing.
-  const exe = path.join(keys.home || '', process.platform === 'win32' ? 'python.exe' : 'python3');
-  if (!keys.home || fs.existsSync(exe)) return null;
-  return { home: keys.home, version: keys.version_info || keys.version || '<version>' };
+  // Sophos deletes the executable alone, so its directory standing proves nothing. A legitimate base names its
+  // interpreter any of these ways: Homebrew's framework bin carries `python3.14` and no `python3` (dev-lab macOS CI).
+  const version = keys.version_info || keys.version || '<version>';
+  const minor = version.split('.').slice(0, 2).join('.');
+  const names = ['python.exe', 'python3', 'python', `python${minor}`];
+  if (!keys.home || names.some((name) => fs.existsSync(path.join(keys.home, name)))) return null;
+  return { home: keys.home, version };
 }

@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from types import FrameType
 
-__all__ = ['DEADLINE_S', 'RULE_ID', 'WAITS', 'bounded', 'child_of', 'phase_of', 'refusal']
+__all__ = ['DEADLINE_S', 'RULE_ID', 'WAITS', 'bounded', 'child_of', 'phase_of', 'refusal', 'stdlib_roots']
 
 RULE_ID: Final = 'FORGE-VERB-DEADLINE'
 #: The whole time one forge verb may take, in seconds: every wait under it (network, git, lock, stdin) summed.
@@ -45,7 +45,20 @@ _PHASES: Final = (
 _OWN: Final = 'forgedeadline'
 #: The functions that read a verb's text from stdin (:mod:`dev_lab.dev._forgecli_args`).
 _STDIN_READERS: Final = frozenset({'stdin_bytes', '_body_read'})
-_STDLIB: Final = sysconfig.get_paths()['stdlib'].replace('\\', '/')
+
+
+def stdlib_roots(*places: str) -> tuple[str, ...]:
+    """Every spelling of the standard library at *places*, each as given and resolved, ``/``-separated.
+
+    A frame carries the file as it was loaded (``os.__file__``'s directory), which on macOS differs from a venv's
+    ``sysconfig`` stdlib by a symlink; matching only the latter took ``socket.py`` for the verb's own code (dev-lab CI
+    ``tests/base@macos``, 2026-12).
+    """
+    spelled = {one for place in places for one in (place, os.path.realpath(place))}
+    return tuple(sorted(one.replace('\\', '/') for one in spelled))
+
+
+_STDLIB: Final = stdlib_roots(sysconfig.get_paths()['stdlib'], str(PurePath(os.__file__).parent))
 
 
 def _stack(frame: FrameType | None) -> list[FrameType]:
@@ -60,7 +73,7 @@ def _stack(frame: FrameType | None) -> list[FrameType]:
 def _ours(filename: str) -> bool:
     """Whether *filename* is code of the verb -- not the standard library, an installed package, or this watcher."""
     path = filename.replace('\\', '/')
-    foreign = path.startswith((_STDLIB, '<frozen')) or '/site-packages/' in path
+    foreign = path.startswith((*_STDLIB, '<frozen')) or '/site-packages/' in path
     return PurePath(path).stem != _OWN and ('/dev_lab/' in path or not foreign)
 
 

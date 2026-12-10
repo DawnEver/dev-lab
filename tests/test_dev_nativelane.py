@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -256,15 +255,18 @@ def test_a_build_the_box_never_admits_names_the_published_env_and_the_doors(lane
 
 
 def test_the_waiting_line_repeats_until_the_box_admits(lane, capsys) -> None:
+    # Paced by the beat itself, not the wall clock: a slow runner (macOS CI) said only 2 lines in a fixed 0.2 s.
     gate = threading.Event()
+    asked = threading.Semaphore(0)
 
     def build() -> int:
-        time.sleep(0.2)
+        for _ in range(3):
+            assert asked.acquire(timeout=30), 'the waiting line stopped asking the box'
         gate.set()
-        time.sleep(0.05)
         return 0
 
     def admitted(_root: Path) -> bool:
+        asked.release()
         return gate.is_set()
 
     assert nativelane.while_queued(lane, build, admitted, every=0.01) == 0
