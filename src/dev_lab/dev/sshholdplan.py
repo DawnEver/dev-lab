@@ -66,18 +66,24 @@ def open_planned(
         msg = f'the plan was not granted, no code sent: {not_registered(stale)}'
         raise HoldRefused(msg)
     said = {dest: f'{dest}: held session reused (no code sent)' for dest in found.hosts if (held or live_hold)(dest)}
+    unspent: dict[str, ConsentRefused] = {}
 
     def one(dest: str) -> None:
         try:
             said[dest] = opener(dest, hours, pending, ssh=routes(dest))
         except (HoldRefused, OSError) as refused:
             said[dest] = f'{dest}: NOT opened ({refused})'
+        except ConsentRefused as refused:  # the code never came: its refusal carries its own door
+            unspent[dest] = refused
 
     threads = [threading.Thread(target=one, args=(dest,), daemon=True) for dest in found.hosts if dest not in said]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    if unspent:
+        msg = '; '.join(f'{dest}: {refused}' for dest, refused in unspent.items())
+        raise HoldRefused(msg) from next(iter(unspent.values()))
     lines = [said[dest] for dest in found.hosts]
     if failed := ', '.join(dest for dest in found.hosts if 'NOT opened' in said[dest]):
         lines.append(
