@@ -20,7 +20,14 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 import pytest
 
 from dev_lab.dev import mail
-from dev_lab.dev.mailserver import FallbackTransport, MailRefused, MailUnreachable, ServerTransport, heartbeat
+from dev_lab.dev.mailserver import (
+    FallbackTransport,
+    MailRefused,
+    MailUnreachable,
+    ServerTransport,
+    heartbeat,
+    served_at,
+)
 from dev_lab.dev.mailtransport import Message
 from dev_lab.ops import mailserve
 from dev_lab.ops.mailstore import MailStore
@@ -214,7 +221,6 @@ def test_the_cli_sends_through_the_server_and_who_reads_presence(base: str, caps
 
 
 def test_the_mailbox_url_is_derived_from_the_one_host_serving_it(tmp_path: Path) -> None:
-    from dev_lab.dev.mailserver import served_at  # noqa: PLC0415 -- the derivation under test
 
     hosts = tmp_path / 'hosts'
     hosts.mkdir()

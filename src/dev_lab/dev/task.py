@@ -90,6 +90,7 @@ _task_broadcast = lazy('dev_lab.dev._task_broadcast')
 taskasks = lazy('dev_lab.dev.taskasks')
 taskbacklog = lazy('dev_lab.dev.taskbacklog')
 _task_ready = lazy('dev_lab.dev._task_ready')
+_task_assign = lazy('dev_lab.dev._task_assign')
 taskclaim = lazy('dev_lab.dev.taskclaim')
 
 __all__ = [
@@ -531,28 +532,11 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
                                dry_run=dry)  # fmt: skip
         return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
-    if words[:1] in (['done'], ['reopen'], ['claim'], ['assign']) and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
-        return _row(args, root, slug)
+    if said := _task_assign.row(root, slug, words, seat=args.seat or '', reason=args.reason or '', dry_run=dry):
+        return _dry(said, dry=dry)
     if not words:
         return taskbacklog.listed(root, slug)
     raise _usage(args.verb)
-
-
-def _row(args: argparse.Namespace, root: Path, slug: str) -> str:
-    """One backlog row's verb: ``done``, ``reopen``, or the integrator's ``claim`` (D164) and ``assign`` (PROPOSED)."""
-    (verb, ref), dry = args.words, args.dry_run
-    if verb == 'done':
-        return _dry(f'[task] {slug} backlog: {taskbacklog.done(root, slug, ref, dry_run=dry).line}', dry=dry)
-    if verb == 'reopen':
-        item = taskbacklog.reopen(root, slug, ref, reason=args.reason or '', dry_run=dry)
-        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
-    if not args.seat:
-        raise _usage(args.verb)
-    if verb == 'assign':
-        item = taskbacklog.assign(root, slug, ref, args.seat, dry_run=dry)
-        return _dry(f'{slug} {item.id} open -> {item.state}', dry=dry)
-    old, item = taskbacklog.rekey(root, slug, ref, args.seat, dry_run=dry)
-    return _dry(f'{slug} {item.id} {old} -> {item.state}', dry=dry)
 
 
 class _Parser(argparse.ArgumentParser):

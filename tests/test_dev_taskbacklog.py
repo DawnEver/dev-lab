@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import on_branch, open_task, plant_ledger
 
-from dev_lab.dev import task, taskbacklog
+from dev_lab.dev import _task_assign, task, taskbacklog
 from dev_lab.dev._task_io import TaskRefused
 
 
@@ -392,7 +392,7 @@ def test_claim_rekeys_one_claimed_row_to_a_seat(
     ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """D164 follow-up: the integrator re-keys a claimed row to a known seat in one ledger commit."""
-    monkeypatch.setattr(taskbacklog, 'roles', lambda: frozenset({taskbacklog.INTEGRATOR}))
+    monkeypatch.setattr(_task_assign, 'roles', lambda: frozenset({_task_assign.INTEGRATOR}))
     work = _claimed_b1(ledger, tmp_path, capsys)
     code, said = _cli('backlog', 'claim', 'B1', '--seat', 'S-2', cwd=work, capsys=capsys)
     assert code == 0, said
@@ -407,32 +407,32 @@ def test_claim_rekeys_one_claimed_row_to_a_seat(
 def test_claim_refuses_a_non_integrator(
     ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(taskbacklog, 'roles', frozenset)
+    monkeypatch.setattr(_task_assign, 'roles', frozenset)
     _claimed_b1(ledger, tmp_path, capsys)
     with pytest.raises(TaskRefused, match='integrator alone'):
-        taskbacklog.rekey(ledger, 'toolchain', 'B1', 'S-2')
+        _task_assign.rekey(ledger, 'toolchain', 'B1', 'S-2')
     assert taskbacklog.items(ledger, 'toolchain')[0].state == 'claimed:toolchain'
 
 
 def test_claim_refuses_an_unknown_seat(
     ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(taskbacklog, 'roles', lambda: frozenset({taskbacklog.INTEGRATOR}))
+    monkeypatch.setattr(_task_assign, 'roles', lambda: frozenset({_task_assign.INTEGRATOR}))
     _claimed_b1(ledger, tmp_path, capsys)
     with pytest.raises(TaskRefused, match='no known seat'):
-        taskbacklog.rekey(ledger, 'toolchain', 'B1', 'S-9')
+        _task_assign.rekey(ledger, 'toolchain', 'B1', 'S-9')
 
 
 def test_claim_refuses_a_closed_or_missing_row(
     ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(taskbacklog, 'roles', lambda: frozenset({taskbacklog.INTEGRATOR}))
+    monkeypatch.setattr(_task_assign, 'roles', lambda: frozenset({_task_assign.INTEGRATOR}))
     work = _claimed_b1(ledger, tmp_path, capsys)
     _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)
     with pytest.raises(TaskRefused, match='not claimed'):
-        taskbacklog.rekey(ledger, 'toolchain', 'B1', 'S-2')
+        _task_assign.rekey(ledger, 'toolchain', 'B1', 'S-2')
     with pytest.raises(TaskRefused, match='no item B7'):
-        taskbacklog.rekey(ledger, 'toolchain', 'B7', 'S-2')
+        _task_assign.rekey(ledger, 'toolchain', 'B7', 'S-2')
 
 
 def test_next_with_task_claims_only_from_that_tasks_backlog(
@@ -475,7 +475,7 @@ def test_next_with_task_and_nothing_open_there_names_the_doors(
 def test_assign_directs_an_open_row_to_a_seat_whose_next_returns_it_first(
     ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(taskbacklog, 'roles', lambda: frozenset({taskbacklog.INTEGRATOR}))
+    monkeypatch.setattr(_task_assign, 'roles', lambda: frozenset({_task_assign.INTEGRATOR}))
     open_task(ledger, 'toolchain', extra='seat: s-a\n')
     open_task(ledger, 'other', extra='seat: s-b\n')
     work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
@@ -495,20 +495,20 @@ def test_assign_directs_an_open_row_to_a_seat_whose_next_returns_it_first(
 
 
 def test_assign_refuses_a_non_integrator_naming_the_door(ledger: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(taskbacklog, 'roles', frozenset)
+    monkeypatch.setattr(_task_assign, 'roles', frozenset)
     open_task(ledger, 'other', extra='seat: S-2\n')
     taskbacklog.add(ledger, 'toolchain', 'first', source='#1', estimate='1d')
     with pytest.raises(TaskRefused, match='ask the integrator'):
-        taskbacklog.assign(ledger, 'toolchain', 'B1', 'S-2')
+        _task_assign.assign(ledger, 'toolchain', 'B1', 'S-2')
     assert taskbacklog.items(ledger, 'toolchain')[0].state == 'open'
 
 
 def test_assign_refuses_a_row_not_open(
     ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(taskbacklog, 'roles', lambda: frozenset({taskbacklog.INTEGRATOR}))
+    monkeypatch.setattr(_task_assign, 'roles', lambda: frozenset({_task_assign.INTEGRATOR}))
     _claimed_b1(ledger, tmp_path, capsys)
     with pytest.raises(TaskRefused, match='backlog claim B1'):
-        taskbacklog.assign(ledger, 'toolchain', 'B1', 'S-2')
+        _task_assign.assign(ledger, 'toolchain', 'B1', 'S-2')
     with pytest.raises(TaskRefused, match='no known seat'):
-        taskbacklog.assign(ledger, 'toolchain', 'B1', 'S-9')
+        _task_assign.assign(ledger, 'toolchain', 'B1', 'S-9')
