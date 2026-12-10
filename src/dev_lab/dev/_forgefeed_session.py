@@ -16,6 +16,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import (
     _forgefeed_death,
+    _forgefeed_hear,
     _forgefeed_inbox,
     forgewaves,
     forumthreads,
@@ -58,7 +59,7 @@ def await_events(words: Sequence[str]) -> int:
     """``await``: the session first hears the task its checkout works on (:func:`hear_task`), then waits."""
     if said := hear_task(session_named(words), Path.cwd()):
         emit(said)
-    return sessionwake.cli(words, unread=unread)
+    return sessionwake.cli(words, unread=unread, catch_up=catch_up)
 
 
 def session_named(words: Sequence[str]) -> str:
@@ -129,14 +130,38 @@ def reader(key: str) -> Callable[[str | None], Sequence[IssueComment]]:
     return lambda since: issue_comments(client, int(number), since=since)
 
 
-def unread(session: str, key: str) -> list[str]:
-    """The comments on thread *key* *session* has not read, its receipt moved; a failed read is said with its cause."""
+def names_of(session: str) -> tuple[str, ...]:
+    """What *session* answers to: its subscribed tasks and the seats the ledger gives them."""
+    tasks = sessionfeed.subscriptions(session).tasks
+    seats = _forgefeed_hear.ledger_seats()
+    return tuple(sorted({*tasks, *(seats[t] for t in tasks if t in seats)}))
+
+
+def _comments(session: str, key: str) -> list[str]:
+    """*session*'s unread comments on *key*, said; a failed read is said with its cause and door."""
     try:
-        return sessionreceipt.unread(session, key, reader(key))
+        return sessionreceipt.unread(session, key, reader(key), names=names_of(session))
     except (ForgeCallFailed, OSError, ValueError) as failed:
         where, number = key.rsplit('#', 1)
         door = f'python -m dev_lab.dev.forge issue view {number} in a checkout of {where}'
         return [f'  (its comments were not read: {failed}; read them: {door})']
+
+
+def unread(session: str, key: str) -> list[str]:
+    """The comments on thread *key* *session* has not read, its receipt moved; never nothing (v1 #705)."""
+    return _comments(session, key) or [sessionreceipt.nothing_new(session, key)]
+
+
+def catch_up(session: str) -> list[str]:
+    """Every comment newer than *session*'s receipt on each thread it holds one on or subscribes to, said.
+
+    Comments that landed while no await ran, or whose change event the hearer did not route to it, are not lost.
+    """
+    lines: list[str] = []
+    for key in sorted({*sessionreceipt.keys(session), *sessionfeed.subscriptions(session).threads}):
+        if said := _comments(session, key):
+            lines += [f'{key} comments since your last read:', *said]
+    return lines
 
 
 SUBSCRIBE_FORM: Final = 'subscribe [--session <id>] task:<slug>|<forge>/<owner>/<repo>#<n> ...'

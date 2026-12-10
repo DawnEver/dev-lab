@@ -8,7 +8,8 @@ start one. Each adapter (:data:`ADAPTERS`) names that surface and the line that 
   prints it as a prompt and exits (:func:`await_events`; bounded by ``--timeout``, then it names its re-arm line).
   Under each changed thread it prints every comment the session has not read yet, and moves the session's read
   receipt past them (:mod:`dev_lab.dev.sessionreceipt`, read through the reader :mod:`dev_lab.dev.forgefeed` gives).
-  Every harness that re-enters an idle session when a background command exits wakes on it.
+  Every harness that re-enters an idle session when a background command exits wakes on it. On start it first says
+  every comment newer than the session's receipts (``catch_up``), so one landing while no await ran is not lost.
 * THE STREAM: ``await --follow`` (:func:`follow`) prints each event as ONE line as it lands, so a harness that wakes
   on a streamed line (a Claude Code Monitor) hears every event. With ``--timeout`` it ends CLEANLY at its bound,
   naming the line that continues it -- the form a background shell runs under BACKGROUND-SHELL-IS-BOUNDED.
@@ -241,13 +242,19 @@ def _said(
     return lines
 
 
-def cli(args: Sequence[str], *, unread: Callable[[str, str], list[str]] | None = None) -> int:
+def cli(
+    args: Sequence[str],
+    *,
+    unread: Callable[[str, str], list[str]] | None = None,
+    catch_up: Callable[[str], list[str]] | None = None,
+) -> int:
     """``await [--session <id>] [--timeout <duration> | --follow]``: the events as a prompt, or the re-arm line.
 
     ``--follow`` streams each event as one line (:func:`follow`): without ``--timeout`` it never exits; with it, it
     ends at the bound naming the line that continues it.
 
-    *unread* (session, thread key) says the thread's comments the session has not read, moving its read receipt.
+    *unread* (session, thread key) says the thread's comments the session has not read, moving its read receipt;
+    *catch_up* (session) says, on start, every comment newer than its receipts, and an await returns them at once.
     """
     words = list(args)
     session = timeout = ''
@@ -266,12 +273,16 @@ def cli(args: Sequence[str], *, unread: Callable[[str, str], list[str]] | None =
         emit(f'{RULE}: no session to wake; run inside a harness or pass --session <native id>', err=True)
         return 1
     bound = parse('--timeout', timeout, 'duration', positive=True) if timeout else DEFAULT_TIMEOUT_S
+    missed = catch_up(session) if catch_up is not None else []
     if streams:
+        for line in missed:
+            emit(line, flush=True)
         follow(session, unread=unread, bound_s=bound if timeout else None)
         emit(f'{RULE}: the follow reached its {bound:.0f} s bound; re-arm: {bounded_await_line(session, follow=True)}')
         return 0
-    if found := await_events(session, timeout_s=bound):
-        emit(f"{RULE}: news on this session's task:\n" + '\n'.join(_said(session, found, unread)))
+    found = _forgefeed_inbox.take_events(session) if missed else await_events(session, timeout_s=bound)
+    if missed or found:
+        emit(f"{RULE}: news on this session's task:\n" + '\n'.join([*missed, *_said(session, found, unread)]))
     else:
         emit(f'{RULE}: nothing in {bound:.0f} s; re-arm: {await_line(session)}')
     return 0

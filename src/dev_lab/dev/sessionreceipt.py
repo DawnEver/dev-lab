@@ -1,8 +1,12 @@
 """READ RECEIPTS (D314): the newest comment each session has read on each thread, and what it has not read yet.
 
 ``forgefeed await`` wakes a session on a changed thread; the event says only that it changed. :func:`unread` reads
-the thread's comments since the session's receipt for it, says each one (author, time, its first lines) and moves the
-receipt to the newest, so a comment is said to a session once. The receipt lives under the hearer's directory,
+the thread's comments since the session's receipt for it, says each one and moves the receipt to the newest, so a
+comment is said to a session once. A comment naming one of the session's NAMES (its tasks and their seats, as a whole
+word: ``**G-toolchain:**``, ``-> toolchain``) is said WHOLE; any other says its id, author, first lines and the door
+that reads it whole (v1 #705: asks cut to three lines went unseen for hours). A change with no new comment is said as
+such, with the door to the thread (:func:`nothing_new`), never as a bare "changed at".
+The receipt lives under the hearer's directory,
 ``<home>/forgefeed/receipts/<session>.json``: ``{thread key: {"id": newest comment id, "at": its created time}}``.
 Without a receipt the session has read nothing on the thread since it subscribed (:mod:`dev_lab.dev.sessionfeed`).
 """
@@ -11,7 +15,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from typing import TYPE_CHECKING, Final, cast
+
+from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev import sessionfeed
 from dev_lab.dev.forgethreads import feed_dir
@@ -22,9 +29,9 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgeissue import IssueComment
 
-__all__ = ['FIRST_LINES', 'receipt', 'unread']
+__all__ = ['FIRST_LINES', 'addressed', 'keys', 'nothing_new', 'receipt', 'unread']
 
-#: How many lines of each comment body are said; the rest is counted.
+#: How many lines of a comment not addressed to the session are said; the rest is counted, with its door.
 FIRST_LINES: Final = 3
 
 
@@ -48,19 +55,48 @@ def receipt(session: str, key: str) -> tuple[int, str]:
     return (found if isinstance(found, int) else 0), str(row.get('at') or '')
 
 
-def _said(comment: IssueComment) -> str:
+def keys(session: str) -> tuple[str, ...]:
+    """Every thread *session* holds a receipt on."""
+    return tuple(sorted(_receipts(session)))
+
+
+def addressed(body: str, names: Sequence[str]) -> bool:
+    """Whether *body* names any of *names* as a whole word, whatever its case."""
+    return any(re.search(rf'(?<!\w){re.escape(name)}(?!\w)', body, re.IGNORECASE) for name in names if name)
+
+
+def _where(key: str) -> tuple[str, str]:
+    where, number = key.rsplit('#', 1)
+    return where, number
+
+
+def _said(key: str, comment: IssueComment, names: Sequence[str]) -> str:
     lines = comment.body.splitlines() or ['']
+    head = f'  comment {comment.id} {comment.author} {comment.created}: {lines[0]}'
+    if addressed(comment.body, names):
+        return '\n'.join([head + '  [names you: said whole]', *(f'    {x}' for x in lines[1:])])
     rest = len(lines) - FIRST_LINES
-    more = [f'    (+{rest} more lines)'] if rest > 0 else []
-    return '\n'.join(
-        [f'  {comment.author} {comment.created}: {lines[0]}', *(f'    {x}' for x in lines[1:FIRST_LINES]), *more]
-    )
+    door = f'python -m dev_lab.dev.forge issue comment-view {comment.id} in a checkout of {_where(key)[0]}'
+    more = [f'    (+{rest} more lines; read it whole: {door})'] if rest > 0 else []
+    return '\n'.join([head, *(f'    {x}' for x in lines[1:FIRST_LINES]), *more])
 
 
-def unread(session: str, key: str, read: Callable[[str | None], Sequence[IssueComment]]) -> list[str]:
+def nothing_new(session: str, key: str) -> str:
+    """The line for a change on *key* that brought *session* no comment: what it was not, and the door to see it."""
+    newest, _at = receipt(session, key)
+    where, number = _where(key)
+    after = f'comment {newest}' if newest else 'your subscription'
+    door = f'python -m dev_lab.dev.forge issue view {number} in a checkout of {where}'
+    return f'  (no new comment since {after}: the change is a label, edit, push or state; see it: {door})'
+
+
+def unread(
+    session: str, key: str, read: Callable[[str | None], Sequence[IssueComment]], *, names: Sequence[str] = ()
+) -> list[str]:
     """Each comment on thread *key* newer than *session*'s receipt, said; the receipt moves to the newest.
 
-    *read* lists the thread's comments created at or after its argument (``None``: all of them).
+    *read* lists the thread's comments created at or after its argument (``None``: all of them); a comment naming
+    one of *names* is said whole.
     """
     newest, at = receipt(session, key)
     if not at and (since := sessionfeed.subscriptions(session).since):
@@ -70,8 +106,8 @@ def unread(session: str, key: str, read: Callable[[str | None], Sequence[IssueCo
         held = _receipts(session)
         held[key] = {'id': fresh[-1].id, 'at': fresh[-1].created}
         _path(session).parent.mkdir(parents=True, exist_ok=True)
-        _path(session).write_text(json.dumps(held), encoding='utf-8')
-    return [_said(one) for one in fresh]
+        durable_text(_path(session), json.dumps(held))
+    return [_said(key, one, names) for one in fresh]
 
 
 # ORIGINAL: 2026-11-30, read receipts: the newest comment each session read (D314)
