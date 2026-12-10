@@ -115,7 +115,8 @@ def test_every_job_holds_least_permissions_and_the_workflow_only_reads(tmp_path:
     granted = {name: job.get('permissions', {}) for name, job in ci['jobs'].items()}
     assert granted == {
         'measurement': {'contents': 'read'},
-        'parts': {},
+        # statuses: write -- the parts job posts its own collection error as the head's status
+        'parts': {'contents': 'read', 'statuses': 'write'},
         'part': {'contents': 'write', 'statuses': 'write'},
         # actions: read -- jobparts.run_jobs lists the run's concluded jobs so a failed part reads error, not absent
         # contents: write -- partshards gather attaches a composed part's record to the records prerelease

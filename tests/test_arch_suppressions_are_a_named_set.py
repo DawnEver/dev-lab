@@ -873,6 +873,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.lanepolicy import policy_at',
     ): 'only a pushing repo reads its lane policy, in the pre-push row',
     (
+        'src/dev_lab/ops/mailserve.py',
+        'PLC0415',
+        'from dev_lab.dev.forgework import Client',
+    ): 'starts light: ops.config imports mailserve, so only the Gitea fallback reads the forge client',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'PLC0415',
+        'from dev_lab.dev.mail import GiteaMailbox',
+    ): 'starts light: ops.config imports mailserve, so only the Gitea fallback reads the mail verb',
+    (
         'src/dev_lab/dev/famfiles.py',
         'PLC0415',
         'from dev_lab.dev import agentsection',

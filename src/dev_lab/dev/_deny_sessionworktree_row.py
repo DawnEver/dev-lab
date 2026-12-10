@@ -20,8 +20,8 @@ SESSION_WORKTREE_CAP: dict[str, object] = {
     'matches': 'command',
     'asks': 'dev_lab.dev.sessionworktreeguard',
     'hazard': (
-        "a session holding worktrees past its cap fills the disk and the box; removing another live session's "
-        'worktree destroys its work in progress.'
+        "worktrees past a session's cap fill the disk and the box; removing another live session's worktree "
+        'destroys its work.'
     ),
     'remedy': (
         'Land one of your worktrees and remove it: {python} -m dev_lab.dev.worktrees --remove <name>; a tree another '
