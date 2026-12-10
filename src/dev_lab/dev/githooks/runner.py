@@ -267,7 +267,7 @@ def _selected(
     the checkout's own environment would run in the wrong one. A judged stage whose every row is ``kit_only`` runs
     whole (a push of committed work needs no environment build); one holding any other row is REFUSED naming those
     rows and the bootstrap door, and an advisory stage runs only its ``bootstraps`` rows -- the ones that create the
-    missing venv (dev-lab #639).
+    missing venv (dev-lab #639) -- and its ``kit_only`` ones (the session-worktree mark of a new tree).
 
     Git's protocol: a push whose every ref is already up to date (a retry after an attempt that
     landed) still runs pre-push, with no ref line. It publishes nothing, so nothing is judged.
@@ -318,7 +318,7 @@ def _selected(
             emit(
                 f'[githooks] {stage}: this checkout has no venv -- {hook.id} bootstraps it; else run: {door}', err=True
             )
-    return tuple(hook for hook in chosen if hook.bootstraps)
+    return tuple(hook for hook in chosen if hook.bootstraps or hook.kit_only)
 
 
 def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:

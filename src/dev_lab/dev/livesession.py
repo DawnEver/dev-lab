@@ -3,7 +3,9 @@
 Issue dev-lab#1125 (2026-11-28): the guard read the index mtime, and ``git status`` refreshes the index stat
 cache, so the reading session itself made a tree look live. A commit, checkout, reset or rebase writes ``HEAD``
 or its reflog ``logs/HEAD``; nothing read-only does. Split from :mod:`dev_lab.dev.reclaim`, which, with
-:mod:`dev_lab.dev.branchfate` and :mod:`dev_lab.dev.worktrees`, judges a tree by it.
+:mod:`dev_lab.dev.branchfate` and :mod:`dev_lab.dev.worktrees`, judges a tree by it. A tree ANOTHER live session
+marked is live whatever its HEAD (:func:`dev_lab.dev.sessionworktrees.foreign`, user ruling 2026-12-10: one seat's
+cleanup deleted another's worktrees).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from pathlib import Path
 from typing import Final
 
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.sessionworktrees import foreign
 
 __all__ = ['LIVE_SESSION', 'live_session', 'moved_age_s']
 
@@ -39,7 +42,9 @@ def moved_age_s(tree: Path) -> float | None:
 
 
 def live_session(tree: Path, quiet_s: float) -> str:
-    """Why *tree* is a LIVE SESSION -- its HEAD moved within *quiet_s* -- with the wait left; ``''`` when quiet."""
+    """Why *tree* is a LIVE SESSION -- another live session's, or its HEAD moved within *quiet_s*; ``''`` when free."""
+    if held := foreign(tree):
+        return f'{LIVE_SESSION}: {held}'
     age = moved_age_s(tree)
     if age is None or age >= quiet_s:
         return ''
