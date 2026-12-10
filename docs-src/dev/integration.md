@@ -2,32 +2,31 @@
 
 Every change is committed on its task's ONE integration branch, `pr/<task>/integration`, cut from
 `integrate/main` and returned by ONE pull request per task into `integrate/main` on the forge, the single source of
-truth (D558). The FORGE is the only merger of `integrate/main`; `main` moves only by `integrate promote`. No
-per-feature branch, lane write-back or `train/<module>` exists (D558).
+truth. The FORGE is the only merger of `integrate/main`; `main` moves only by `integrate promote`. No
+per-feature branch, lane write-back or `train/<module>` exists.
 
 ## The path of one change
 
 1. Cut `pr/<task>/integration` from `origin/integrate/main` once per task (`ephemeral = ['pr/*']` lets it be
    pushed with no row); every seat on the task commits there and pushes it normally, and its one PR into
    `integrate/main` (`forge pr create`) stays open across commits. Sync with `forge sync`, never rebase. A missing
-   verdict never blocks a commit or push to it; it gates only the land (D554).
-2. The forge produces its `tests/<part>` parts, and they GATE THE MERGE (RED-INTEGRATION-MERGES, user rulings
-   2026-11-06/11-12/11-17, D18): every part it needs RAN at the head and each FAIL is ON RECORD as a
+   verdict never blocks a commit or push to it; it gates only the land.
+2. The forge produces its `tests/<part>` parts, and they GATE THE MERGE (RED-INTEGRATION-MERGES): every part it needs RAN at the head and each FAIL is ON RECORD as a
    `Red-On-Record: <part> -- <residual>` line in the PR; integration may be red, only `main` must be green
-   (`integrate promote` asks every part PASS at scope full, or incremental on a base that stands, D141). Each
+   (`integrate promote` asks every part PASS at scope full, or incremental on a base that stands). Each
    tick (`forge integration`, and every `forge serve`), a PR whose parts, review and `tests/security` stand, whose head merges cleanly into `integrate/main`, and whose merge passes the
    merge audit is MERGED BY THE FORGE: a merge commit carrying `Merged-Branch: <head>` and `Forge-Pull: <N>`
    (`dev_lab.dev.forgemerge`), the `pr/*` head deleted with it. Otherwise its one integration comment says
    what is missing -- on a conflict, "merge `integrate/main` into the branch".
 
-   TIP-RED-STOPS-MERGES (user rulings D125 (a) and D163, after #1368: two PRs green at their own heads broke integration
+   TIP-RED-STOPS-MERGES (two PRs green at their own heads broke integration
    together): while the integration tip tracks a Cargo workspace and its `tests/cargo` is failing or NOT YET RUN, the
    decision merges NO PR (`dev_lab.dev.forgetipred`). The wall names the last merged PR (the tip's `Forge-Pull:`)
    and two doors -- revert it through the forge (a PR of `git revert -m 1 <tip>`), or a fix PR -- and either is
    admitted by one PR body line, `Fixes-Red: <tip sha>`. The line names THAT tip, so it expires when the tip moves
    and never waives the next red.
 
-   LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (user ruling 2026-12-02; no local train): the merge decision and
+   LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (no local train): the merge decision and
    break-glass (`forge pr breakglass N [--queue]`) ask ONE gate, `dev_lab.dev.forgelanding.landing_walls` --
    admission passed, no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
    decision's own reading), and a `tests/review` success on an admission-substantive head. Break-glass waives the
@@ -36,7 +35,7 @@ per-feature branch, lane write-back or `train/<module>` exists (D558).
    when the forge holds the PR merged at that head and the branch's tip is still it, never a fork's or a declared
    long-lived branch; a refused delete is said once in the merge's line, never retried.
 
-   SCARCE PARTS BY REACH (user ruling 2026-10-22, `dev_lab.dev.forgescarce`). A part whose need-set holds a
+   SCARCE PARTS BY REACH (`dev_lab.dev.forgescarce`). A part whose need-set holds a
    resource the repo declares scarce -- ONE table, `[tool.lab_commons.tests] scarce = ["femm", "jmag", ...]`, a
    subset of `resources` -- is produced for a PR only when a path of `merge-base..head` reaches one of its test
    files (the carry's footprint rule; the files are read off the `handed` map of the record the head's
@@ -47,7 +46,7 @@ per-feature branch, lane write-back or `train/<module>` exists (D558).
    merge since its last green and the sessions (`Lab-Session`/`Claude-Session` trailers) that merge brought.
 3. `integrate/main` takes nothing else: with `pr_merges_since` declared, a client push adding a commit to it is
    refused at pre-push (`INTEGRATION-TAKES-ONLY-FORGE-MERGES`). The one exception is the emergency
-   BREAK-GLASS (user ruling 2026-10-19), for when the forge itself is down or its auto-merge is broken, so
+   BREAK-GLASS, for when the forge itself is down or its auto-merge is broken, so
    the fix cannot arrive through a PR. A direct push is admitted only when EVERY new first-parent commit
    carries a `Break-Glass: <reason>` trailer. No env var or config flag opens it, and an empty reason is
    refused at commit-msg. Every `forge serve` tick then keeps one `integration` issue per break-glass
@@ -55,21 +54,21 @@ per-feature branch, lane write-back or `train/<module>` exists (D558).
    the emergency fix through it, follow up with a PR for anything else, and close the notice by moving
    `pr_merges_since` past the commit in that PR.
 
-   The same door is the INTEGRATOR'S BACK DOOR (user ruling 2026-10-21): the integrator may merge a PR the
+   The same door is the INTEGRATOR'S BACK DOOR: the integrator may merge a PR the
    forge cannot auto-merge. Merge its head into `integrate/main` locally (`git merge --no-ff`, never a rebase),
    write `Break-Glass: <named reason>` in the merge message beside any `Merge-Audit:` lines, and push. The
    notice records WHO (the commit author) and WHY (the reason).
 
    A WAVE (`forge pr breakglass N --reason ...`) merges server-side, at the forge's head of the PR, inside a
    window the user opened with their code. A wave is capped by merges as well as hours (the server's
-   `max_merges_max`; by default a week and 1000 merges, D495), an exhausted wave must be closed before a new one opens, and the user acknowledges its
+   `max_merges_max`; by default a week and 1000 merges), an exhausted wave must be closed before a new one opens, and the user acknowledges its
    audit. Merge only after the push is verified and the head's `tests/base`, `tests/base@windows` and
    `tests/security` are green: a refused push followed by a merge lands the OLD head. Operating details
-   (endpoint, the pre-#311 open line, ops logins) are in `.claude/memory/2026/11/08/servers-waves-and-ops-are-written-down.md`.
+   (endpoint, ops logins) are kept in the operator's private notes, not on this page.
 
 4. `main` moves only by `integrate promote <sha>` on a full PASS, as below.
 
-All maintenance happens on gitea (user ruling 2026-10-19): PRs are opened, judged and merged there, and
+All maintenance happens on gitea: PRs are opened, judged and merged there, and
 auto-merge is gitea-only. GitHub (`DawnEver/*`) is ONLY a push mirror (`branch-set.md`); nothing reads or
 writes its pull requests.
 
@@ -83,7 +82,7 @@ pr_merges_since = "<the integrate/main sha the rule starts after>"
 
 ## Auto-sync: the forge syncs a PR head whose lock alone conflicts
 
-User ruling 2026-10-21: integration is automatic. A head that is merely BEHIND is left alone: the merge decision
+Integration is automatic. A head that is merely BEHIND is left alone: the merge decision
 trial-merges it against the current integration tip, and a sync would only restart every `tests/<part>` (user
 report 2026-11-06: syncing every behind head on every integration move kept every PR's tests from finishing).
 Wherever the forge merges PRs, each `forge serve` tick (the integration step, `dev_lab.dev.forgeautosync`) takes
@@ -109,10 +108,9 @@ auto_sync_quiet = "10 min"  # the default
 
 ## Test load: what a head runs, and what supersedes it
 
-User ruling 2026-11-07: one PR's tests finish within an hour.
+One PR's tests finish within an hour.
 
-- Integration verdicts are TIP-ONLY (user ruling 2026-12-02, replacing D395's every-first-parent-commit
-  scheduling of 2026-12-01): the serve offers only the integration branch's current tip, and an older integration
+- Integration verdicts are TIP-ONLY (not every first-parent commit): the serve offers only the integration branch's current tip, and an older integration
   head is superseded like any coalesced ref's head (below). A tree already judged cites its stored PASS per
   (tree, env key, part); no older head is backfilled.
 - The full suite runs only on the integration tip. Any other head's cluster part runs at `incremental` scope: only
@@ -154,14 +152,14 @@ Each tick, and nothing else:
 1. `python -m dev_lab.dev.forge queue` -- what is waiting, what is starved, which host is idle.
 2. `python -m dev_lab.dev.forge integration` -- every child's standing, the forge's merges, the branch rows.
 3. A PR stuck past an hour: its reason is already its one integration comment; route it to its task's seat.
-   A task carries ONE PR, its `pr/<task>/integration` (D558): land it as one, and close every other PR of the task
+   A task carries ONE PR, its `pr/<task>/integration`: land it as one, and close every other PR of the task
    after folding its head into that branch, with a comment naming the cause (`folded into #<N>`). The landing
    itself does the closing (`dev_lab.dev.landingfolds`, the merge tick and break-glass alike): every PR the task PR
    names on a `Folds: #12, #34` body line, or whose head is `pr/<task>/*`, is closed `folded into #<N> (landed as
    <sha>)` and its head deleted once its content is on integration; one that is not is reported on the task PR as
    `named but not folded`, and a failed cleanup never undoes the merge (the serve sweep retries it).
 4. `integrate promote <sha>` when an integration commit's every part stands PASS at scope `full`, or `incremental`
-   on a base that stands (D141).
+   on a base that stands.
 5. Break-glass notices: read the `integration` issue each break-glass commit opened, and close it with the PR
    that moves `pr_merges_since` past the commit.
 6. A PR left open after its head landed is closed by the forge's tick; to do it now:
@@ -181,14 +179,14 @@ An integrator runs no test, merges no branch by hand, and pushes nothing to `int
 
 ## The PR review is one-shot advice
 
-`PR-REVIEW-IS-ONE-SHOT-ADVICE` (`dev_lab.dev.forgereview`, user rulings 2026-11-06). The PR review is ONE
+`PR-REVIEW-IS-ONE-SHOT-ADVICE` (`dev_lab.dev.forgereview`). The PR review is ONE
 small-scale independent acceptance check per PR, with suggestions. One session keeps one task in one PR: a PR is
 never split for its review, and acting on its advice happens in the same PR. The forge only orchestrates: each
 ready PR into `integrate/main` is reviewed by the command the repo declares; its stdout is the sharp-review findings
 JSON (`schema_version` 3, read by `dev_lab.dev.forgereview_findings`; any other version is refused by name). The
 forge posts ONE PR comment (`dev_lab.dev.forgereview_advice`) and a `tests/review` commit status.
 
-**Review runs last, and is advisory** (user ruling 2026-11-05; integrator ruling M8 2026-11-06: "first ready head" is the
+**Review runs last, and is advisory** ("first ready head" is the
 first MERGE-READY head). The review is the one merge condition that costs a model call, so it is asked for only
 once every OTHER condition stands for the head -- its test parts, `tests/security`, a clean merge with integration,
 the merge audit, the messages, not a draft. The merge decision (`reviewturn.review_turn`, run by
@@ -200,7 +198,7 @@ the merge audit, the messages, not a draft. The merge decision (`reviewturn.revi
   `merge-ready` job and `merge-tick.yml` read `; review due` in the decision's line and start their `review` job
   (`forge review run --pr N` / `--due`, which also resumes pending batches); the next tick merges. Gitea: the
   decision applies the PR label `review-due`, whose `pull_request_target` `labeled` event starts `review.yml` (a judge
-  repo starts nothing: the judge fetches and prepares the head itself, D77). Gitea starts no workflow for its Actions user's event, so inside `merge.yml` the decision
+  repo starts nothing: the judge fetches and prepares the head itself). Gitea starts no workflow for its Actions user's event, so inside `merge.yml` the decision
   only says the review is due and the serve's tick (its own login) asks;
 - `forgereview.review_pull` reviews nothing whose latest `tests/review` is absent or `waits`, whoever started it (a
   push, a hand-added label, a serve tick); the judge (review bound to a host) judges only a head called due.
@@ -216,8 +214,7 @@ reviewed again only when the PR's own reviewable code has grown to `forgereview.
 the review measured, or when a session asks: `python -m dev_lab.dev.forge review again <pr>` (on GitHub the
 comment it leaves starts the `review-again.yml` workflow; on Gitea the serve's next tick honors it).
 
-**A landed branch continues; the merged PR is never reused** (LANDED-BRANCH-CONTINUES, user-approved design
-2026-11-07). A merged PR stays the record of what was reviewed and tested at its head. A push onto its branch is
+**A landed branch continues; the merged PR is never reused** (LANDED-BRANCH-CONTINUES). A merged PR stays the record of what was reviewed and tested at its head. A push onto its branch is
 carried by a NEW PR the forge opens from the same branch (`dev_lab.dev.prcontinue`): Gitea's serve tick, before any
 prune, over unlanded origin branches with no open PR; GitHub's `continue.yml` on the push; by hand
 `python -m dev_lab.dev.forge pr continue [--head <branch> --sha <sha>]`. It is titled `<title> (continues #N)` and its
@@ -238,8 +235,7 @@ for the review again. A HIGH finding is advice like any other. No session review
 forge posts `tests/review` (`forgereview_identity`); a raw `status post` on `tests/review` is refused. A PR-less
 head's review comment is its `review of commit <sha>` issue, numbered like a PR.
 
-**A review that did not run never holds the merge** (`dev_lab.dev.reviewcap`, user rulings 2026-11-05 and
-2026-11-06). A failed attempt on the serve tick is `error` `review attempt failed, retried once: ...`, and the next
+**A review that did not run never holds the merge** (`dev_lab.dev.reviewcap`). A failed attempt on the serve tick is `error` `review attempt failed, retried once: ...`, and the next
 tick tries once more. A second failure, a failure in a review job, every reviewer unsupported, exhausted or
 unauthorized, no review key (a fork PR's job), or a reached dollar cap (`dev_lab.dev.reviewbudget`, raised by the
 integrator with `forge review cap <pr> --usd <n> --why`) is recorded on the PR (`review-capped`) with its cause,
@@ -250,7 +246,7 @@ PR's trusted comments, never from a status description, and a later review recor
 internal PR auto-merges** (`forgemerge.external`): on GitHub a fork's head, or an author without write permission
 (`Client.trusts`, the one trust test cap raises use), is tested and reviewed but never merged by the forge --
 `tests/merge-ready` stays `pending` `external PR: a maintainer merges it`. Gitea is private and vets no author
-(`Backend.vets_authors`, user ruling 2026-11-06): nor whoever posted a `tests/review` success -- the serve's login,
+(`Backend.vets_authors`): nor whoever posted a `tests/review` success -- the serve's login,
 an Actions job's null creator, an agent -- while on GitHub only its Actions bot's counts (`reviewgate.forge_posted`).
 
 **What is read** (`REVIEW-SCOPE`, `dev_lab.dev.forgereview_scope`). The budget is the reviewer's, so it bounds a
@@ -268,7 +264,7 @@ slice, not whether a head is read at all:
   `synthesis` command then reads it (`{findings}`) over the whole range for what crosses slices.
 
 **It is not a part**: `integrate promote` and push admission never wait on `tests/review`. A head is NEVER
-held for its size, and NEVER reviewed without a diff (D123, user rulings 2026-10-31 and 2026-11-06): every slice
+held for its size, and NEVER reviewed without a diff: every slice
 names its paths, so every call is a diff review -- the one call mode the forge's headless run allows. Past
 `max_total`, slices are taken strictest lens first and the code left out is LISTED in the review comment
 (`Scope.unread`). `forge review plan <sha>` prints the slices and what is left out. A HOST that cannot run the
@@ -311,7 +307,7 @@ released claim (`released by ...`) or a claim older than `claim_stale` (default 
 own 30 min timeout): a host that died mid-review never blocks a head for good.
 
 Undeclared, nothing is reviewed. Exit 2 is the command's named refusal (bad method, version or range): its
-stderr reason is the `error` status. Exit 75 is a model BATCH still running (`{batch}`, user ruling 2026-11-04):
+stderr reason is the `error` status. Exit 75 is a model BATCH still running (`{batch}`):
 no verdict -- `tests/review` is `pending` `review batch pending, merge waits: ...` naming the batch, its state
 (batch ids, no reply, no key) is a `review-batch` comment on the PR, and the next run of that head (a tick, a job
 re-run, a takeover, the judge's next tick) resumes it instead of resubmitting
@@ -327,11 +323,10 @@ branch is one of them. One host's one repo may carry SEVERAL sessions at once, e
 worktree (the main checkout is just one more worktree). So a branch is protected for what it IS, never for
 where it is checked out or which box pushes it: both move.
 
-ONE-WRITER-PER-SESSION-BRANCH is git's own two mechanisms, and nothing is built for it (user ruling
-2026-10-14: no lease refs -- every push would read and write origin, and every fetch would carry them):
+ONE-WRITER-PER-SESSION-BRANCH is git's own two mechanisms, and nothing is built for it (no lease refs -- every push would read and write origin, and every fetch would carry them):
 
 - **Locally**, a branch is checked out in at most one worktree, so the seats of one host on a task share its
-  `pr/<task>/integration` worktree (SHARED-CHECKOUT) or commit on a local fan-out branch merged into it (D558).
+  `pr/<task>/integration` worktree (SHARED-CHECKOUT) or commit on a local fan-out branch merged into it.
 - **Remotely**, a plain push is compare-and-swap: origin refuses a non-fast-forward, so a writer on a stale
   tip loses and must merge first. SESSION-HISTORY-ONLY-GROWS refuses the force that would bypass it.
 
@@ -353,19 +348,18 @@ continues it (LANDED-BRANCH-CONTINUES, above).
 The base row `lossless-delete` (`dev_lab.dev.pushdelete`) judges EVERY branch a push deletes, however the push was
 spelled, with the judgment `branchprune delete` makes (`dev_lab.dev.deletejudge`), after a fresh fetch and against
 the open PR heads; an unreadable forge or origin refuses (`docs-src/dev/refusals.md#lossless-delete`). A tag holds
-nothing (D22). A machine branch its producer regenerates whole is declared DERIVED (D23) and goes whatever it carries:
+nothing. A machine branch its producer regenerates whole is declared DERIVED and goes whatever it carries:
 
 ```toml
 [tool.dev_lab.integrator]
 derived = [{ branch = "pr/relock", producer = "dev_lab.dev.relock" }]
 ```
 
-The base row `pr-current` (`dev_lab.dev.prcurrent`, user ruling 2026-11-07) WARNS on a `pr/*` push whose tip
+The base row `pr-current` (`dev_lab.dev.prcurrent`) WARNS on a `pr/*` push whose tip
 lacks `origin/<integration>` (fetched afresh; a failed fetch is named) or whose `uv.lock` is not the one
-`origin/<integration>` holds, naming `forge sync`, and never refuses it (`advisory = true`, dev-lab #661): on the forge `pr-current` is an
-ALARM, never a merge condition (W5, dev-lab#644; the trial merge at merge time decides). `forge pr ready` refuses on
-the same judgment of the pushed head -- never on the local tree, so it works from any checkout (user ruling
-2026-11-13). A head holding integration's lock is current however old its pins are: lock lag is the integration
+`origin/<integration>` holds, naming `forge sync`, and never refuses it (`advisory = true`): on the forge `pr-current` is an
+ALARM, never a merge condition (the trial merge at merge time decides). `forge pr ready` refuses on
+the same judgment of the pushed head -- never on the local tree, so it works from any checkout. A head holding integration's lock is current however old its pins are: lock lag is the integration
 branch's, fixed by the one relock pull request, and `forge sync` on a child merges and commits no relock
 ([PR-HEAD-IS-CURRENT](refusals.md#pr-head-is-current)).
 
@@ -379,7 +373,7 @@ The CPU/box seat stays a RESOURCE lock; it decides no ownership.
 
 ## A folded PR continues on its task branch
 
-A task keeps ONE branch, `pr/<task>/integration` (D558), however long it runs: it lands as one PR, and after the
+A task keeps ONE branch, `pr/<task>/integration`, however long it runs: it lands as one PR, and after the
 land the same branch continues from the landed tip. A leftover per-feature head of the task is folded into that
 branch by the integrator, who closes its PR with a comment naming the cause (`folded into #<N>`); a further push
 onto the folded head is refused by NO-PUSH-ONTO-A-CLOSED-PR, whose door is:
@@ -406,15 +400,15 @@ python -m dev_lab.dev.forge sync --watch origin/<ref>  # opt in to one more upst
 - It never pushes. The owner measures what they touched and pushes.
 - A child more than `[tool.dev_lab.integrator] behind_max` commits behind integration is the forge's to say:
   `forge serve` runs the behind/conflict report every tick and raises an `integration` alarm, naming this command,
-  for each child past the bound or conflicting. No push is refused for it (toolchain plan P3).
+  for each child past the bound or conflicting. No push is refused for it.
 - The watched set is the checkout's git config `branch.<child>.labSyncFrom`, never a committed file.
 
 ## Pull requests target integration
 
 `PRS-TARGET-INTEGRATION`: every pull request targets integration; one opened against the trunk is retargeted
-with a comment saying why. Each task carries ONE PR, from its `pr/<task>/integration` (D558).
+with a comment saying why. Each task carries ONE PR, from its `pr/<task>/integration`.
 
-`ONE-BRANCH-ONE-OWNER` (user design 2026-11-29, D558): one task, one branch, one PR -- the claim IS the task's
+`ONE-BRANCH-ONE-OWNER` (user design 2026-11-29): one task, one branch, one PR -- the claim IS the task's
 branch (`python -m dev_lab.dev.task start [--take] <slug>/integration`, `dev_lab.dev.taskclaim`). Its owner is the
 tip commit's `Lab-Session` trailer and its lease the tip's time, with no heartbeat; a takeover waits
 `[tasks] takeover_after` (default 2 h) for a branch held on this machine, in that machine's worktree, and
@@ -423,26 +417,25 @@ harness session with its agent, `<agent>:<native id>` (`dev_lab.dev.native_sessi
 `native_session.json`), inherited by every child. The `lab-session` commit-msg row writes it as a `Lab-Session:`
 trailer (the machine stays in the hashed `Forge-Host:`) (`dev_lab.dev.labsession`);
 `python -m dev_lab.dev.native_session whoami` prints it with its derived display name
-`<machine> · <agent> · <6-hex suffix>`. A commit without a native session is never refused (user ruling
-2026-10-21): a human's shell carries no trailer and the rule does not judge it; an ambiguous or invalid native
+`<machine> · <agent> · <6-hex suffix>`. A commit without a native session is never refused: a human's shell carries no trailer and the rule does not judge it; an ambiguous or invalid native
 identity is refused by name. `Claude-Session:` is prose nothing reads. A session may hold several tasks, one branch
 each; at the end of a turn the Stop row reminds a task branch with uncommitted or unpushed work to
-push, so another session can take it over. A PR never blocks the flow (user ruling 2026-10-25).
+push, so another session can take it over. A PR never blocks the flow.
 
 `NO-STACKED-PRS`: `forge pr create` tells a head holding a commit of another open PR's head that integration does
 not hold (`trialmerge.shares_unmerged`) that it is stacked and lands only after that PR, and opens it anyway.
 
-`DRAFT-UNTIL-READY` (D53): the rule row states it; the mechanism -- each forge's draft, the `pr ready`/`pr draft`
+`DRAFT-UNTIL-READY`: the rule row states it; the mechanism -- each forge's draft, the `pr ready`/`pr draft`
 doors, the pending `tests/merge-ready`, the idle-draft alarm and `pr create --ready-when-current` (the serve readies
 the draft once its head is current) -- is `dev_lab.dev.forgedraft`'s docstring.
-A draft RUNS NOTHING (user ruling 2026-11-05): every job of a PR-started workflow on either forge is guarded at
+A draft RUNS NOTHING: every job of a PR-started workflow on either forge is guarded at
 render by `forgedraft.READY_ONLY`, and the serve claims no part, syncs and gates no head of a draft; marking it
 ready (`ready_for_review`, or on Gitea the serve's next tick after the title edit) starts everything. A consumer takes it by re-rendering
 (`python -m dev_lab.dev.ciworkflows render`).
 
 HOLD: where `pr draft` is refused (GitHub, a caller without convert rights), `forge pr hold <N>` puts the `hold`
 label on the PR and `forge pr release <N>` takes it off; merge-ready posts `pending` naming the release door and
-the merge decision never lands a held head. Break-glass honors it too (user ruling D48, 2026-11-17): a manual
+the merge decision never lands a held head. Break-glass honors it too: a manual
 `forge pr breakglass` and a wave's sweep refuse a held PR, naming the release door. The mechanism is `dev_lab.dev.forgehold`'s docstring.
 
 ## The integration tick
@@ -481,7 +474,7 @@ refuses naming the missing parts or the missing link, and refuses a trunk that i
 rather than merging. No merge commit ever lands on the trunk; the push admission row checks the same standing
 when the holder pushes it.
 
-INCREMENTAL VERIFICATION (user ruling D141): no landing pause waits for a verdict -- integration keeps landing, and
+INCREMENTAL VERIFICATION: no landing pause waits for a verdict -- integration keeps landing, and
 a tip is judged by what changed since the last PASS, never by a full re-run. For an integration head the cluster
 producer takes as BASE the nearest first parent that stands PASS, runs only the test files whose footprint meets
 `git diff base tip` (`dev_lab.dev.increment`), and posts the part at scope `incremental` naming `base=<sha12>`
@@ -491,7 +484,7 @@ stands when each incremental part's base is its ancestor and itself stands -- tr
 at most 64 links -- down to a full PASS. `forge request full` stays the explicit door to a full run. A local
 (box) producer still runs its part whole.
 
-EMERGENCY (user ruling D105): `integrate promote <sha> --breakglass --reason "<why>"` asks the open break-glass
+EMERGENCY: `integrate promote <sha> --breakglass --reason "<why>"` asks the open break-glass
 wave's server (`forge breakglass open` opened it) to move the trunk past the parts. The server keeps
 the shape rule -- `<sha>` on integration, a fast-forward -- pushes non-forced as the break-glass identity, counts
 it as one of the wave's merges and audits the parts state it read; it posts no status. `forge protect apply
@@ -540,7 +533,7 @@ carries no state: it only means "derive again now". Polling is the floor that ma
 queue (`integrator.observe`), and every row that asks a session to act -- a PR READY to merge, the
 integration tip PROMOTE-able, a child or tip BLOCKED on a red to route -- is an ALARM (the stderr JSONL line,
 the host card `forge queue` prints, `[alerts]`), re-derived each tick, so a row no longer derived simply
-leaves. It is never an issue (user rulings 2026-11-14 and 2026-11-19), nor is a `starved` part or a
+leaves. It is never an issue, nor is a `starved` part or a
 break-glass commit: a break-glass wave's audit is the wave ledger's (`forge breakglass status` / `ack`).
 
 ## Failure modes

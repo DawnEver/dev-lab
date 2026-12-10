@@ -1,6 +1,6 @@
 # How a task hears the forge
 
-A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-FORGE-EVENTS`, D79, D81).
+A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-FORGE-EVENTS`).
 
 - **Subscribe with a label.** Put `task:<slug>` on an issue or PR. A PR a session of the task opened or pushed is
   subscribed already. Nothing else subscribes.
@@ -20,7 +20,7 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   (`task ask`, `Q<n>`, `dev_lab.dev.taskasks`): one still `asked` past `[asks] alarm` (a duration; default `"2 h"`)
   sounds an `asks` alarm to the declared `[alerts]` channels, and one `presented` re-alarms every `[asks] stale`
   (default `"24 h"`); `task present` hands the user the batch, `task decide --answers <slug>:Q<n>` closes one.
-- **Delivered per session, on any branch (D319).** Each session hears its own subscription
+- **Delivered per session, on any branch.** Each session hears its own subscription
   (`<home>/sessions/<session>.subs`): `python -m dev_lab.dev.forgefeed subscribe task:<slug> <forge>/<o>/<r>#<n>`
   names tasks and threads (e.g. a coordination issue addressed to its role); a PR it authored is heard without
   subscribing. A session on `main`, `integrate/main` or a review worktree hears as well as one on `pr/<slug>/<x>`;
@@ -36,9 +36,9 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   issue) in its own pyproject, `[tool.dev_lab.forum] threads = [1, 13]`; SessionStart subscribes the session to
   them by the checkout's origin, no task binding needed, and warns with the door while one is still unheard (hearer
   down, stale or not ticking; the repository under no `[repos]` entry): `dev_lab.dev.forumthreads`.
-- **The forum seat's verbs (PROPOSED, D656).** `python -m dev_lab.dev.forum watch [--repo R] [--self TAG]
+- **The forum seat's verbs (PROPOSED).** `python -m dev_lab.dev.forum watch [--repo R] [--self TAG]
   [--seat S]... [--follow]` streams every comment repo-wide through the one forge client and a machine-local
-  cursor, marking PROPOSED, fast-review and D656 posts and dropping tidy, folded, superseded and retargeted ones;
+  cursor, marking PROPOSED, fast-review and provisional-pass posts and dropping tidy, folded, superseded and retargeted ones;
   `census [--seat S]... [--silent-min N] [--json]` gives each seat's last post (the seat an open ledger task or a
   `--seat` names, else a `**TAG:**` opener) and each `origin/pr/*/integration` push, flagging SILENT and WAIT;
   `read <id>...` prints comments whole. They are the first consumer-facing surface of the seat-presence and watch
@@ -48,11 +48,11 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   task-pending <slug>` lists it); every session whose checkout is on the task's branch `pr/<slug>/integration` reads
   it once, through its own cursor. A cursor is per session and persisted under the machine home: an event
   read once is never replayed after the hearer or the session restarts, and one still being appended is read on
-  the next take, never counted and lost (D319).
+  the next take, never counted and lost.
   A PR a session pushed belongs to the task its branch names. A comment this
   machine posted is not news.
 
-- **An idle session is woken (D319).** The session's inbox is its one harness-neutral queue. `python -m
+- **An idle session is woken.** The session's inbox is its one harness-neutral queue. `python -m
   dev_lab.dev.forgefeed await --session <id> [--timeout <duration>]` blocks until it holds an event, prints it as a
   prompt and exits (else names its re-arm line at the bound); run in the background, its exit re-enters the idle
   session. Under each changed thread it prints every comment the session has not read (author, time, first lines)
@@ -67,12 +67,12 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
 - **One stable hearer, and a question that answers it.** `forgefeed start` and the session-start hook run the
   hearer from the DECLARED dev-lab tool environment -- the current environment of the checkout the machine file
   names as `[repos] dev-lab` -- on every host layout: the caller's main tree may be an empty root with no
-  pyproject, or on any branch (D319). Never a worktree's (republished or pruned under it); with none declared or
+  pyproject, or on any branch. Never a worktree's (republished or pruned under it); with none declared or
   bootstrapped the start is refused naming the declaration, the bootstrap and `forgefeed start`. A `task:<slug>` label
   written while no hearer runs says so with that door. `python -m dev_lab.dev.forgefeed status [<slug>]` answers
   whether the hearer runs (pid, interpreter, last tick), then EACH SESSION by name: whether it hears and since
   when, else why not and the door; and which open issues carry `task:<slug>`. The session-start hook says the same
-  reasons for its own session, so no session starts silently deaf (D319).
+  reasons for its own session, so no session starts silently deaf.
 - **A forge read is bounded.** `forge issue ...` and the forge's `pr view` read end within 45 s, naming what each attempt
   measured, instead of sitting through the retry loop's 96 s in silence.
 

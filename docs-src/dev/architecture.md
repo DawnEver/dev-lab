@@ -39,8 +39,7 @@ commit that is green. Mechanism: [branch layers](branch-layers.md), [the integra
 ## Who runs what, per forge
 
 The placement is data: `[roles.gitea]` and `[roles.github]` in the family file (`dev_lab.dev.roles`) bind each
-role to a host or a grant role; which machine holds each is the [topology](topology.md)'s fact. The shape (user
-ruling 2026-11-27, architecture v2):
+role to a host or a grant role; which machine holds each is the [topology](topology.md)'s fact. The shape:
 
 | forge | tests | fast gates | review | merge / prune | break-glass, promote |
 |---|---|---|---|---|---|

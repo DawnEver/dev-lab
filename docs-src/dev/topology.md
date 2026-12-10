@@ -39,13 +39,13 @@ host configuration (private): data only, consumed by the dev kit's ops door on e
 
 ```
 lane/* feat/* fix/*   (local only; fan-out in worktrees)
-   -> pr/<task-slug>/integration   (the task's one branch: every seat commits here; one PR per task, D558)
+   -> pr/<task-slug>/integration   (the task's one branch: every seat commits here; one PR per task)
         -> integrate/main   (the forge merges a green, reviewed PR; merges only)
              -> main        (integrate promote: fast-forward only, every part a full PASS)
 ```
 
 - Fan-out branches are local; the pushed head is the task's one `pr/<task-slug>/integration`, landed as one PR
-  (D558), and `integrate/main` is the only declared long-lived branch ([branch set](branch-set.md), `PUSHED-HEAD-CARRIES-ITS-TASK`).
+ , and `integrate/main` is the only declared long-lived branch ([branch set](branch-set.md), `PUSHED-HEAD-CARRIES-ITS-TASK`).
 - A PR targets the integration branch (`PRS-TARGET-INTEGRATION`); the integration branch takes only forge merges
   (`INTEGRATION-IS-MERGES-ONLY`, from `[tool.dev_lab.integrator] merges_only_since` / `pr_merges_since`).
 - A child takes integration by `forge sync` (a merge, never a rebase); the forge auto-syncs a head whose lock alone
@@ -113,7 +113,7 @@ the same on both (`python -m dev_lab.dev.forge ...`, the backend chosen by the U
   derived on the workstation, then asked of a reached host). The roles it renders under are those of the family
   file `[ops.config] family` places (its `to`), whichever login runs it; a host declaring none is refused by name;
   an undeclared repo (`[ops.forge.accounts]`) is refused before the forge is asked (`dev_lab.ops.forgeprotection`).
-- Who produces is the forge's data (`_forgebackends.Backend.producers`, user rulings 2026-11-11): a GitHub repo is
+- Who produces is the forge's data (`_forgebackends.Backend.producers`): a GitHub repo is
   gated and promoted by its Actions jobs alone -- no forge serve host, cluster or workstation; a part no
   hosted runner produces (a heavy test) is kept and off its gate (`jobparts.off_gate`). Gitea wires every producer.
 - Review: the family layer's `review = { host = "<judge>" }` (`[roles.<forge>]`, `dev_lab.dev.roles`) sends every PR to the judge host, whose verdict is
@@ -131,7 +131,7 @@ declares (`dev_lab.ops.config.load`).
 | forge host | `[ops]`, `[ops.promote]`, `[ops.relock]`, `[ops.breakglass]` (+ `.tokens`, `.apps`), `[ops.consent]`, `[ops.backup]` (export), `[ops.forge]` (+ `.accounts.*`), `[ops.caddy]`, `[ops.gitea]` (+ `.app_ini.<section>`), `[ops.status]`, `[ops.access]`, `[ops.supervise]`, `[ops.upgrade]`, `[ops.config]` | the Gitea, promotion, the Gitea repos' relock, the break-glass server and its `tick`, the consent issuer, backup export, the reverse proxy allowlist, the declared Gitea app.ini keys, supervision |
 | backup host | `[ops.backup]` (pull, `.offsite`), `[ops.supervise]`, `[ops.access]`, `[ops.upgrade]`, `[ops.config]` | backup pull and offsite copy, mirrors, a health probe of the forge host |
 | judge host | `[ops.judge]` (+ `.tokens`, `.apps`), `[ops.access]`, `[ops.upgrade]`, `[ops.config]` | `forge review judge` per declared repo on its schedule |
-| workstation | the machine file's `[capabilities.*]` | never serves (user ruling 2026-11-16): `workstation deploy` declares it and keeps its checkouts current -- [adding a workstation](adding-a-workstation.md) |
+| workstation | the machine file's `[capabilities.*]` | never serves: `workstation deploy` declares it and keeps its checkouts current -- [adding a workstation](adding-a-workstation.md) |
 | verify account (HPC) | a `[[hpc.grant]]` in `family.toml` | `hpcaccount tick` from cron: claims parts with the `write` login ([HPC](hpc.md)) |
 | research account / host | a grant or a host with the `read` login | pulls code, submits research jobs; never posts ([from a workstation](hpc-from-a-workstation.md)) |
 | CI runner | the forge's Actions runners | the rendered workflows (`dev_lab.dev.ciworkflows`) |
@@ -199,7 +199,7 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
    the digest covers both, so the user approves where each grant runs (`dev_lab.ops.consent.plan`). The old
    `{"host", "grants"}` shape is refused by name with its one-time migration, never upgraded on read.
 2. `sshhold open --plan` opens every unheld host's session first, concurrently, then grants (the issuer) with the
-   same code (issue #1072: granting first spent the code before a login that then failed). A host that fails is
+   same code (granting first spent the code before a login that then failed). A host that fails is
    reported, never retried with the code, and the code is then never sent to the issuer: the same command with a
    new code reuses the hosts that opened (`dev_lab.dev.sshholdplan.open_planned`). A plan host already held is
    reused: with every host held the code goes to the issuer alone.
@@ -212,11 +212,11 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
    preflight` was green for its digest -- every door and every subject -- and recorded it.
    A subject only an unreached plan host derives is READ, no code, through the issuer's `subject` verb: it runs only
    the registry's declared read form (`Action.reads` + `--subject`; a credential, `--follow` or another verb is
-   refused) on the issuer's own host, so a plan takes exactly ONE code (user ruling 2026-11-16).
+   refused) on the issuer's own host, so a plan takes exactly ONE code.
 
 ## 6. Break-glass waves
 
-- Break-glass merges a PR past the review AND its tests (user ruling 2026-11-11): unrun, pending or red, it merges
+- Break-glass merges a PR past the review AND its tests: unrun, pending or red, it merges
   inside an open wave, and its test state at merge time -- `passed`, `red: <contexts>` or `untested` -- is named in
   the PR comment, the audit line and the wave's summary (`tests_at`, `dev_lab.ops.breakglass`). The host's own
   sweep still lands only green PRs (`dev_lab.ops.wavesweep`); an untested merge is always an explicit request.
@@ -224,10 +224,10 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
   a login the protection admits (`dev_lab.dev.forgemergecall.merge`, `force`); GitHub's ruleset names the actor.
 - It runs only inside a WAVE the user opened with a `breakglass.wave` credential whose params are the window
   (`hours`) and the cap (`max_merges`), each up to the host's `[ops.breakglass] wave_ceiling` / `max_merges_max`
-  (default and ceiling both a week / 1000 merges, D495: `dev_lab.ops.config.WAVE_HOURS` / `WAVE_MERGES`) -- above a ceiling it is refused, never clamped. The merge that reaches the cap ends the wave.
+  (default and ceiling both a week / 1000 merges: `dev_lab.ops.config.WAVE_HOURS` / `WAVE_MERGES`) -- above a ceiling it is refused, never clamped. The merge that reaches the cap ends the wave.
 - While a wave is open, the host's `tick` sweeps it: each green, non-draft PR (`pr-current` is an alarm, never a condition) in
   the family layer's `[family_repos]` lands -- a `retired` row never (it is merged only on request while it still has open PRs);
-  break-glass declares no repo list of its own (user ruling 2026-12-06: a host file holding `[ops.breakglass] repos` is refused). A refused PR is skipped with its reason (`dev_lab.ops.wavesweep`).
+  break-glass declares no repo list of its own (a host file holding `[ops.breakglass] repos` is refused). A refused PR is skipped with its reason (`dev_lab.ops.wavesweep`).
 - Each merge carries a `Break-Glass: <reason>` trailer (at least `min_reason` characters) that opens a follow-up
   issue; the wave sends ONE summary alert when it ends. Its PR comment says `merged` only once the re-read
   integration branch holds the head, else `NOT MERGED` with its cause (`dev_lab.ops.breakglassrecord`). Client:

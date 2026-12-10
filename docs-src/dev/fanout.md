@@ -24,7 +24,7 @@ forge's job, not yours.
   builds the new lock; commit the `uv.lock` it writes. For a relock to be measured on the forge rather than built
   on the workstation, add `--lock-only`: it writes the lock without updating the worktree environment. The lock-lag
   check names the relock door when a kit falls behind.
-- Extras are installed ON DEMAND (D78). With no `--extra` and nothing declared, a sync installs the base
+- Extras are installed ON DEMAND. With no `--extra` and nothing declared, a sync installs the base
   dependencies and NO extra -- never every available one. A consumer declares the extras every worktree needs, and
   maps each test need (a resource marker, the need-set a part is named for) to the extra that serves it; explicit
   `--extra` flags replace the declared list. `--dry-run` checks without mutating.
@@ -84,7 +84,7 @@ forge's job, not yours.
 
 ## No barrier: land each item when it is done
 
-- `no-barrier-fan-out` (the family section of `AGENTS.md`, user ruling 2026-11-13): split the work into items that
+- `no-barrier-fan-out` (the family section of `AGENTS.md`): split the work into items that
   stand alone, and land each one (commit, hand back, push) the moment it is green. A barrier makes every item
   wait for the slowest sibling, so the fan-out runs at the speed of its worst agent.
 - Do not use barrier-style orchestration -- a dynamic workflow, or any driver that spawns agents and joins on

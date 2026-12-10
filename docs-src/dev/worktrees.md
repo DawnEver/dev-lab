@@ -15,7 +15,7 @@ The location is spelled once: `dev_lab.dev.worktreeplace.WORKTREES_REL`.
 | DETECT | `dev_lab.dev.famtests.worktreeplace.assert_every_worktree_stays_inside(root=...)` | any `git worktree list --porcelain` entry (main checkout excepted) not inside `<main>/.claude/worktrees/`; the red names the `git worktree move` that fixes it |
 | IGNORE | the family `.gitignore` base's Claude section: `**/.claude/**` with only the shared directories re-included | a worktree showing up as untracked content of its own repository |
 
-- The NAME is its own rule, `WORKTREE-NAMES-ITS-TASK` (user ruling 2026-11-22): `<name>` says what the tree does under
+- The NAME is its own rule, `WORKTREE-NAMES-ITS-TASK`: `<name>` says what the tree does under
   its task, never a hash (`dev_lab.dev.worktreename`). The deny row of that ID refuses `worktree add|move` to a
   hash-like name; `assert_every_worktree_names_its_task(root=...)` detects one made any other way.
 - A tree never NESTS (`WORKTREES-DO-NOT-NEST`): an agent spawned with worktree isolation already has its tree and
@@ -44,11 +44,10 @@ The location is spelled once: `dev_lab.dev.worktreeplace.WORKTREES_REL`.
 ## Reclaiming a finished tree
 
 A worktree is a lease on a branch for one task. It ends when the branch's content is landed (on the trunk or a
-declared session) and it holds nothing unlanded: no TRACKED change and no untracked, not-ignored file (D31, user
-2026-11-17: a worktree's work is MERGED or the tree CLEANED, never parked aside). What git IGNORES -- `.venv`,
+declared session) and it holds nothing unlanded: no TRACKED change and no untracked, not-ignored file (a worktree's work is MERGED or the tree CLEANED, never parked aside). What git IGNORES -- `.venv`,
 caches, builds -- is regenerable and goes with the tree. A tree holding unlanded work is kept and listed with its
 doors: commit it on its branch and land it through a PR, or the user discards it with
-`python -m dev_lab.dev.branchset --discard <branch> --approved "<the user words>"`. Its run output goes WITH it (NO-BACKUP-COPIES, user 2026-11-23): `output/` holds regenerable logs and cache, results of record live in the run store, so nothing is moved into the main checkout. Each run ends with a summary line counting every kept tree by reason. An orphan directory under the worktree
+`python -m dev_lab.dev.branchset --discard <branch> --approved "<the user words>"`. Its run output goes WITH it (NO-BACKUP-COPIES): `output/` holds regenerable logs and cache, results of record live in the run store, so nothing is moved into the main checkout. Each run ends with a summary line counting every kept tree by reason. An orphan directory under the worktree
 home is judged the same way. What blocks reclaim: a tracked change (staged or not), an untracked not-ignored file, commits not landed (`git cherry`), a
 live process, a `git worktree lock`. `dev_lab.dev.reclaim.reclaimable` is the
 one decision; `python -m dev_lab.dev.worktrees --prune` and `python -m dev_lab.dev.branchset --apply` act on it,
@@ -60,7 +59,7 @@ each removal deletes a tree's `.venv` (~12.8k files, ~12 s measured 2026-11-17),
 trees outran an agent's 50-minute shell. The exact
 criteria are in [auto mode runs the doors](auto-doors.md).
 
-The machine reclaims ON A CLOCK too (user ruling 2026-12-07, D163): every `Stop` of every family session
+The machine reclaims ON A CLOCK too: every `Stop` of every family session
 (`dev_lab.dev.machinehooks`) detaches `python -m dev_lab.dev.machinereclaim`, at most once per 6 h unless a
 volume is under its `[storage]` floor. One pass walks every `[repos]` checkout -- merged, clean, idle lanes lose their
 `.venvs` first, then `venvprune`, then the reclaim and landed-branch delete above -- stops at its time budget or once
@@ -75,7 +74,7 @@ every commit, merge or push from it is refused by HOOKS-ARE-WIRED ([refusals](re
 door makes the tree, bootstraps its venv and installs its hooks in one act:
 
 ```text
-<venv python> -m dev_lab.dev.worktrees --add <name> <branch> <base>   # e.g. fam-14 pr/toolchain/fam-14 origin/integrate/main
+<venv python> -m dev_lab.dev.worktrees --add <name> <branch> <base>   # e.g. fam-14 pr/<task>/fam-14 origin/integrate/main
 ```
 
 A tree it made but could not bootstrap or wire is reported `FAILED`, naming the two commands that finish it.
@@ -105,9 +104,8 @@ tree on a branch or detached -- never the raw git removal, which `RECURSIVE-DELE
 holding unlanded work (a tracked change or an untracked, not-ignored file, named with its doors), a detached
 commit no ref contains, a holding process, a live session and the main checkout; otherwise it removes it, its
 run outputs with it. With `--approved "<the user words>"` it discards the unlanded work too (the door for a
-DETACHED tree, which has no branch for `branchset --discard`; dev-lab#1123); a process and an unheld commit still
-refuse. A live session is a HEAD moved within the hour, never an index a read refreshed (dev-lab#1125). A branch the tree held
-stays for `branchset --apply`. D31 retired the flag that saved a tree's work aside; it is refused by name.
+DETACHED tree, which has no branch for `branchset --discard`); a process and an unheld commit still
+refuse. A live session is a HEAD moved within the hour, never an index a read refreshed. A branch the tree held
+stays for `branchset --apply`. The flag that saved a tree's work aside is retired and refused by name.
 A submodule the tree never checked out (its directory absent or empty, its gitlink unchanged in HEAD and the
-index: `git status` shows ` D <path>`) holds nothing of the tree's own, so it never keeps a tree (D280 (6),
-`dev_lab.dev.checkout.never_checked_out`); a submodule checked out at ANOTHER commit still names its checkout door.
+index: `git status` shows ` D <path>`) holds nothing of the tree's own, so it never keeps a tree (`dev_lab.dev.checkout.never_checked_out`); a submodule checked out at ANOTHER commit still names its checkout door.

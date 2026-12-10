@@ -73,19 +73,14 @@ class Page(NamedTuple):
     subject: str
 
 
-#: One row per page under :data:`CANONICAL_TREE`. ORDER IS READING ORDER, not alphabetical: the migration
-#: page first for a workstation arriving from the old model, then the participants before the verdict they
-#: all cite, and the verdict before the branch layers that spend it.
+#: One row per page under :data:`CANONICAL_TREE`. ORDER IS READING ORDER, not alphabetical: onboarding
+#: first, then the participants before the verdict they all cite, and the verdict before the branch layers that
+#: spend it.
 PAGES: Final[tuple[Page, ...]] = (
     Page(
         'onboarding',
         'Onboarding a repo',
         'The one call, every declaration a new repo supplies, and the order that matters',
-    ),
-    Page(
-        'migrate',
-        'Migrating a workstation',
-        'Start here if you used to run the gate before a push: what to stop, and the five commands that replace it',
     ),
     Page(
         'architecture',

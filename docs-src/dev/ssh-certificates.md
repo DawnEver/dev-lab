@@ -1,7 +1,7 @@
 # Short-lived ssh certificates
 
 The user's TOTP code stays the human proof; its output can be a short-lived ssh user certificate that every
-server the family administers admits (user ruling 2026-11-28, dev-lab #1058). Code: `dev_lab.ops.sshca`.
+server the family administers admits. Code: `dev_lab.ops.sshca`.
 
 - **Who signs.** The consent issuer, with a CA key it alone holds (`[ops.ssh_ca] key`, made once by
   `ops consent ca-keygen`). It certifies only a LIVE credential it issued, so no second code is asked

@@ -39,7 +39,7 @@ full suite to learn whether a sha is green, and you never wait for one to push.
 
 `python -m dev_lab.dev.forge serve` is the one call a crontab or harness makes on a producer host. It
 takes no mode: EVERY HOST SERVES EVERY CANDIDATE CLASS from one queue ([scheduling](#scheduling)). The rank
-decides ORDER and the admission decides FIT; nothing is reserved, lent or preempted (user ruling 2026-10-14).
+decides ORDER and the admission decides FIT; nothing is reserved, lent or preempted.
 Each tick it:
 
 1. flushes the status outbox;
@@ -51,7 +51,7 @@ Each tick it:
 6. ON THE ONE POLLER of the repo ([one poller per repo](#one-poller-per-repo)): closes landed PRs, prunes
    merged branches and old records, tidies the issues, raises starved parts, keeps one forge issue per
    integration row (prompting the session whose row it is when it writes one, [integration alarm](#alarms));
-   it never relocks -- the bound relock executor does (`relock.yml` on GitHub, the ops host on Gitea, D129, D139);
+   it never relocks -- the bound relock executor does (`relock.yml` on GitHub, the ops host on Gitea);
 7. ON EVERY HOST, poller or not, runs the PR review where its declared command can run (a host whose
    `[runtimes]` cannot fill or start it says so once and reads no PR; the head's claim keeps one review
    per head across hosts; a head held over its cap is the integrator's takeover,
@@ -59,8 +59,8 @@ Each tick it:
 
 ### One poller per repo
 
-Measured 2026-10-24 on the gitea host (2 cores): 9425 API requests in ten minutes, 97% from two Ada login
-nodes, gitea at 135% CPU -- five accounts each ran `hpcaccount tick` for seven repos every five minutes, and every
+Measured on a 2-core forge host: 9425 API requests in ten minutes, 97% from two cluster login
+nodes, the forge at 135% CPU -- five accounts each ran `hpcaccount tick` for seven repos every five minutes, and every
 tick re-derived the same repo-wide answers. So the repo-wide poll (step 6) runs on ONE host per repo:
 
 - **The lease is a comment on the hosts issue** (`forgepoller`, marker `poller`): `holder: <card host>` and
@@ -88,7 +88,7 @@ What every host still reads, kept small:
 - **`--lock [PATH]`: one serve per host.** A second serve on a held lock exits 0 and says so. A bare
   `--lock` is `<forge home>/serve.lock`. The FORGE HOME (`dev_lab.dev.servelock.forge_home`, the one place it is
   named) is `%LOCALAPPDATA%/lab-forge` on Windows, `${XDG_DATA_HOME:-~/.local/share}/lab-forge` elsewhere.
-- **A workstation never serves** (user ruling 2026-11-16): only the executors the family binds -- the forge's CI and the HPC
+- **A workstation never serves**: only the executors the family binds -- the forge's CI and the HPC
   accounts (the roles the family binds to them, `dev_lab.dev.roles`) produce. the workstation's retired serve verb is
   refused by name with that ruling, and [the workstation deploy](#deploy-a-windows-workstation) deletes the
   retired `lab-forge-serve` Task where an older deploy registered it.
@@ -128,24 +128,23 @@ What every host still reads, kept small:
   must be one this lab-commons knows (`lab_commons.hpc.declared.KNOWN_TABLES`); an unknown table is refused
   with the remedy -- update the serving checkout -- instead of being read as an absent, empty table. The
   other way round, a RETIRED table (`lab_commons.hpc.retired`) is refused naming its replacement: the
-  declaration is older than the kit ([migrating a repo](migrate.md#migrating-a-repo-to-need-set-parts)).
-- **PIN + FRESHNESS (user ruling 2026-10-17).** Every repo commits `uv.lock`, and every install -- `dep
+  declaration is older than the kit ([parts by need-set](hpc.md#parts-by-need-set)).
+- **PIN + FRESHNESS.** Every repo commits `uv.lock`, and every install -- `dep
   --bootstrap`, a cluster's served venv, a workstation refresh -- is `uv sync --frozen` from the commit's lock:
   a commit's code and its exact dependencies are tested together and identical on every host, and the lock's
   hash keys the served venv. So a RUN judges its environment against the checkout's own lock and nothing
   else: `verify` refuses as STALE only when a git-installed package's commit differs from the one `uv.lock` at
   HEAD pins (`dev_lab.dev.lockpins`) -- never against a dependency's remote tip, which would leave every
   commit locked before its dependency moved without a producible part. The forge refuses (`dev_lab.dev.famtests.lockpin`, in the repo's own suite at the
-  checked-out sha; no pre-push row reads the lock, user ruling 2026-10-24) a commit
+  checked-out sha; no pre-push row reads the lock) a commit
   that commits no lock, or that holds a requirement below the newest (an upper bound, an exact
   pin, a git rev) with no reason on its line or the comment line above. A reasoned range is the only way to
-  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the
-  family-bound `relock` executor -- for a GitHub repo its own CI by default (user rulings D129, D131: the rendered
+  stay below latest. Every commit is judged on its pin alone: freshness is ONE party's job, the
+  family-bound `relock` executor -- for a GitHub repo its own CI by default (the rendered
   `relock.yml`, hourly and on `workflow_dispatch`), for a Gitea repo, which carries no relock workflow, the hourly
-  `[ops.relock]` duty of the ops host `[roles.gitea] relock = { host = "<name>" }` names (user ruling D139,
-  `dev_lab.ops.relock`), never a serve tick, HPC account or workstation -- relocks `origin/<integration>` LOCK-ONLY
+  `[ops.relock]` duty of the ops host `[roles.gitea] relock = { host = "<name>" }` names (`dev_lab.ops.relock`), never a serve tick, HPC account or workstation -- relocks `origin/<integration>` LOCK-ONLY
   (`dep --lock-upgrade --lock-only`: no environment of the repo is built; a due render runs under a dev-lab-only kit
-  of the new pin) through THE one rolling `pr/relock` pull request (`dev_lab.dev.relock`; user ruling 2026-11-05),
+  of the new pin) through THE one rolling `pr/relock` pull request (`dev_lab.dev.relock`),
   pushed with the job token or the ops host's forge identity. A relock that did not happen
   -- an in-house sibling ahead past `[tool.dev_lab.drift] max_behind` and no relock commit inside it -- is the drift
   census's `relock` finding (`dev_lab.dev.drift.relock_finding`), naming a run of the relock as its door: a run that finds the lock stale again rebuilds it on the current
@@ -154,10 +153,10 @@ What every host still reads, kept small:
   packages, the Rust toolchain, the uv pin) wait for `[tool.dev_lab.relock] third_party_every` (default `1 day`),
   and an in-house relock before then moves only the sibling names. It merges like any other, and its parts run only
   the tests whose footprint imports a moved distribution (`dev_lab.dev.lockreach`); a lane takes it with `forge sync`. Every open PR head into integration
-  carries ONE lock status, `lock/lag` (`dev_lab.dev.forgeheadgate`; issue #575): `failure` when its `uv.lock` does
+  carries ONE lock status, `lock/lag` (`dev_lab.dev.forgeheadgate`): `failure` when its `uv.lock` does
   not render from its own `pyproject.toml` (`dev_lab.dev.lockcheck.unrendered`, `uv lock --check`, once per head
   sha), or pins a floated sibling past the lag window (`dev_lab.dev.locklag`). It is an alarm, never a gate. A PR
-  never chases the lock (user ruling 2026-10-28): a lock behind its siblings' heads but within the window is the
+  never chases the lock: a lock behind its siblings' heads but within the window is the
   relock pull request's to carry. By hand, one
   upgrades through the door `<venv python> -m dev_lab.dev.dep --lock-upgrade
   [ROOT]` (`uv lock --upgrade` under the same reasoned-hold rules, then a frozen sync of that checkout), then
@@ -167,7 +166,7 @@ What every host still reads, kept small:
   `rust-toolchain.toml` below the newest stable, and dev-lab's uv pin (`src/dev_lab/dev/uv.toml`, THE uv that writes
   every family lock and that host deploys install) below the newest uv release tag (user directive 2026-11-05).
   A relock raising the uv pin is written BY the new uv, and every lock by the pinned one: a host whose uv is
-  another FOLLOWS first (`dev_lab.dev.uvfollow`, user ruling 2026-11-06) -- `winget install --id astral-sh.uv
+  another FOLLOWS first (`dev_lab.dev.uvfollow`) -- `winget install --id astral-sh.uv
   --exact --version <version>` for a WinGet install, `uv self update <version>` otherwise, retried as a network
   verb -- and only when that cannot land is the lock refused naming why, never written by the old uv.
 - **The HOST refreshes a served repo before its forge runs; a repo never updates itself** (incident 2026-10-13:
@@ -190,7 +189,7 @@ What every host still reads, kept small:
 
 The counterpart of the cluster's `python -m dev_lab.dev.hpcaccount deploy`, and the complete runbook for a JMAG
 workstation: run once per box, in PowerShell, as the user who works there. It declares the box and keeps its
-checkouts current; it never serves a merge's parts (user ruling 2026-11-16). A workstation that never runs
+checkouts current; it never serves a merge's parts. A workstation that never runs
 heavy compute deploys the `light` role instead: [adding a forge workstation](adding-a-workstation.md). A person's
 heavy JMAG work is declared on the box's ledger (step 8), and a local run takes only what lies outside it.
 
@@ -204,7 +203,7 @@ heavy JMAG work is declared on the box's ledger (step 8), and a local run takes 
   together, each with its remedy.
 - Disk: the deploy checks none. Each repo is a SERVE checkout plus its own `.venv` at
   `%LOCALAPPDATA%\lab-forge\repos\<repo>`, beside the serve lock and log; it is derived, never configured, and
-  never one of your dev checkouts (user ruling 2026-10-26). Check the drive first (`Get-PSDrive C`), leaving
+  never one of your dev checkouts. Check the drive first (`Get-PSDrive C`), leaving
   room for JMAG's own scratch.
 - The registry role: this machine's entry in the synced `hosts.json` carries role `"forge"`, and
   it is synced under this user's OneDrive sync root (`Sync/workstation/jmag-job-system/hosts.json`, found from `OneDriveCommercial`, `OneDrive` or `OneDriveConsumer`, never declared); see the rule below.
@@ -241,7 +240,7 @@ nothing. In order, it:
    installs each repo's hooks where they are not live;
 4. merges into `~/.config/lab-commons/config.toml`: `[capabilities.<name>]` (`jmag:4` is `seats = 4`; a `jmag`
    row also gets `in_use = { process = [...] }`, step 7); a present `[serve]` is removed, never written (a
-   workstation never serves a merge's parts, user ruling 2026-11-16). It writes no `[reserve]`:
+   workstation never serves a merge's parts). It writes no `[reserve]`:
    nothing is reserved for the person at the box (step 8). Every other table, key and comment is kept;
 5. deletes the retired `lab-forge-serve` Task where an older deploy registered it; nothing on the box ticks.
 
@@ -273,7 +272,7 @@ a `supply` probe that cannot say, lends no seat and the refusal names why. `[res
 core) and `mem_margin` (default 0.10 of memory) are OS HEADROOM, kept free above what the OS shows in use so the
 machine stays responsive; they are not a reservation for people and deploy leaves them at their defaults.
 
-**8. People and sessions declare their use** (user ruling 2026-10-25). Nothing on the box is reserved for a
+**8. People and sessions declare their use**. Nothing on the box is reserved for a
 person by configuration. Before heavy work -- a JMAG study, a long Designer session, a sweep -- the person (or an
 agent session) declares what it will use, for how long, as an ordinary claim on the box's ONE ledger:
 
@@ -311,7 +310,7 @@ The cluster serve (`lab_commons.hpc`) does not read the registry.
 - **Progress travels on the claim**: the owner re-posts ` -- building`, ` -- queued 3/93`,
   ` -- running 40/93 done 12/93`, ` -- publishing`, cut to the forge's 140 characters.
 - **NEWEST-HEAD-ONLY: a coalesced ref's run loses its pending tasks the tick its ref moves on, never a started one**
-  (user ruling 2026-10-22, `dev_lab.dev.forgerun`). For a class in `Schedule.coalesce`, a run whose sha is no
+  (`dev_lab.dev.forgerun`). For a class in `Schedule.coalesce`, a run whose sha is no
   longer its ref's tip has every not-yet-started task withdrawn (`scancel --state=PENDING`); its started tasks run
   to the end under a ` -- draining` claim, the tip waits behind it, and the tip's run carries what they finished.
   Then it is released as superseded naming the tip, with one alarm. Only a deliberate stop (`hpc.run.cancel_run`)
@@ -332,22 +331,22 @@ The cluster serve (`lab_commons.hpc`) does not read the registry.
   - PER PART (a class tested at every sha): every test file at A carries and no test file is added -- the run
     finishes and its part is also posted on the tip as `... carried from <sha12>: docs-only`.
     No ancestry, a malformed declaration, or a tip already settled: no carry.
-  - DOCS-ONLY-CARRIES (user ruling 2026-10-21; `forgecarry.docs_only`): a head PER PART-equivalent to the nearest
+  - DOCS-ONLY-CARRIES (`forgecarry.docs_only`): a head PER PART-equivalent to the nearest
     tested or running head of its first-parent history -- memory written after the code commit -- is never claimed.
     Settled there: the verdict is posted on it `carried from <sha12>: docs-only`, no job. Running there: it waits
     `waiting behind <sha12> (docs-only: ...)`, that run is never superseded for it, and its result carries when it
     lands. An untested code head in between makes the diff reach a test, so the head runs. The PR review of such a
     head is carried the same way: the earlier head's review stands and no command runs.
-  - DATA-ONLY WAITS (2026-10-22, `forgecarry.data_only`): a head whose diff holds no Python, no `ALWAYS` path and
+  - DATA-ONLY WAITS (`forgecarry.data_only`): a head whose diff holds no Python, no `ALWAYS` path and
     no `everywhere` glob but that a whole-tree read (`reads = ["*"]`) still reaches is not equivalent -- it WAITS
     while its source runs, then runs carrying every outcome its diff cannot reach, instead of running beside it
-    and carrying nothing. Measured: consumer-a `a3b326d0a829` (docs(memory), 2026-10-20) ran beside its running
+    and carrying nothing. Measured: consumer-a `a3b326d0a829` (docs(memory)) ran beside its running
     parent with `carried 0`; 427 of 5124 test files there reach a memory path through declared `"*"` reads.
 
 ## Scheduling
 
 One work queue, derived from git and the forge every tick and never stored. Each candidate is a part a ref's
-newest commit lacks, or a request status on a served head (user ruling D525).
+newest commit lacks, or a request status on a served head.
 
 - **Candidates** (`forgeschedule.candidates`), the same on every host: the integration branch
   (`integration`), every open PR into it (`pr`), every other origin branch the ONE CLASS RULE names
@@ -371,7 +370,7 @@ newest commit lacks, or a request status on a served head (user ruling D525).
 - **Value** is `base[class] + boost + aging_rate * wait_hours`; a claimer takes the highest
   `weight[repo] * value / expected_cost` (weighted shortest job first). Aging grows without bound, so no
   class starves forever.
-- **Order on a scarce host** (user ruling 2026-10-22, `compute.model.rank`): a host's `[priority]` first, then
+- **Order on a scarce host** (`compute.model.rank`): a host's `[priority]` first, then
   a candidate the user boosted, then the `served_first` classes strictly in their order (`integration`, then
   `pr`), then every other class by score. Within an `oldest_first` class (`pr`) the OLDEST sha goes first, not
   the cheapest -- G is the only Windows forge host, so a PR never waits behind a lane or a newer PR. A `pr` head
@@ -402,7 +401,7 @@ classes_by_ref = {"feat/*" = "feature", "fix/*" = "feature", "lane/*" = "branch"
 coalesce = ["integration", "feature", "pr"]       # one run per (ref, part) in flight; the tip waits behind it
 served_first = ["integration", "pr"]              # served strictly before every other class, in this order
 oldest_first = ["pr"]                             # ordered by age, not score
-request_label = "forge:request"                   # read only to refuse and drain a request issue (D525)
+request_label = "forge:request"                   # read only to refuse and drain a request issue
 prior_cost = "4 h"
 request_unadmitted = "6 h"
 ```
@@ -412,7 +411,7 @@ Every duration carries its unit and is read once by `lab_commons.quantity`; a re
 
 ### HPC account affinity
 
-User ruling 2026-10-30, `dev_lab.dev.forgeaffinity`. A few cluster accounts are the DEFAULT producers of a repo's
+`dev_lab.dev.forgeaffinity`. A few cluster accounts are the DEFAULT producers of a repo's
 verify parts: they hold the warmest venv and caches for it. Each says so ONCE, on its own deploy table -- the
 `[deploy] repos` row of that repo in its machine file:
 
@@ -423,8 +422,7 @@ repos = [
 ]
 ```
 
-A row may also narrow what the account claims of that repo while the integrator reopens it step by step (user
-ruling 2026-11-20: a returning verification account first verifies each repo's integration tip, one repo at a time):
+A row may also narrow what the account claims of that repo while the integrator reopens it step by step (a returning verification account first verifies each repo's integration tip, one repo at a time):
 `claims = "none"` claims nothing, `claims = "integration"` only the integration branch's tip; with no `claims` the
 account claims everything. A held part waits, named `held by this seat's [deploy] claims`; widening is the
 integrator's edit of the account file.
@@ -436,7 +434,7 @@ On a cluster seat only (a workstation and a request are never gated):
 
 - An affined seat orders a covered part before every other candidate and claims it at once. This is OR'd into its
   `[priority]`, which stays as each machine file declares it.
-- Any other seat (the research accounts) never claims a `tests/<part>` (user ruling 2026-12-03): it waits as
+- Any other seat (the research accounts) never claims a `tests/<part>`: it waits as
   `deferred to the verify accounts`, and when no live affined card covers the part as `deferred to the verify
   accounts: no verification seat live for tests/<part>`. That is the claim side of the no-borrow rule; the rule
   and its one opt-in (`allocate --borrow verify->research`) are stated once in
@@ -524,7 +522,7 @@ output. Every other task of the sha is listed as healthy; no other job is cancel
 
 A part a CI job produced (GitHub Actions, or Gitea Actions where the forge serves its Actions run API) says only
 why it is red in one line; the cause is in the job's log and in the verify log the job uploaded. Both are read
-through the forge door, READ-ONLY (user ruling 2026-11-26: never a re-run, a cancel, or a token taken from git's
+through the forge door, READ-ONLY (never a re-run, a cancel, or a token taken from git's
 store by hand):
 
 ```
@@ -564,7 +562,7 @@ email's plain part carry that Markdown; Telegram and the email's HTML part rende
 ## A review judged on its own host: `forge review judge`
 
 A repo whose review the family binds to a host (`dev_lab.dev.roles`) is reviewed by an isolated judge
-host and never by `forge serve` (one mode per repo). Nothing runs on the forge's CI for it (D77): the judge host
+host and never by `forge serve` (one mode per repo). Nothing runs on the forge's CI for it: the judge host
 runs `python -m dev_lab.dev.forge review judge --url <repo web url> [--token-file <path>]`
 on a timer. For each head called due it fetches the head itself into a bare, blobless repository (no checkout,
 no hook, no submodule: nothing the head carries runs), builds the bundle, verifies it against the forge's own diff
@@ -591,7 +589,7 @@ identity. The mechanism is the module docstring of
 
 A shared venv's native extension was built from whatever the trunk was at its last bootstrap, so after every Rust
 land it is stale: verify refuses it (`buildidentity.refusal`), a production verb crashes on a symbol the old binary
-lacks, and a seat that never builds native (D73, a source-only lane) has no door. What exists already: the build
+lacks, and a seat that never builds native (a source-only lane) has no door. What exists already: the build
 identity (`dev_lab.dev.buildidentity`, a hash of the native's tracked inputs, stamped into its `.dist-info`) names
 which binary a tree needs; `nativelane` publishes a Python-only env when a seat does not build; `nativescope` admits
 a targeted run that imports no native. `nativewheels` is for EXTERNAL users -- GitHub runners, trunk-keyed rolling
@@ -609,7 +607,7 @@ The smallest complete path, keyed by the identity that already exists:
   installs the wheels into that env and stamps them; each carries a `BUILD_SOURCE` marker so the env key and verify
   judge it as that tree's build. Wheels are cached under `.venvs/prebuilt/<identity>/`.
 - **No wheel yet.** A native-capable seat builds locally, as today. A no-build seat publishes the Python env and
-  hears `NATIVE-PREBUILT-ABSENT`, naming the door: push and read `tests/rust`, or ask the CC (D632) to publish.
+  hears `NATIVE-PREBUILT-ABSENT`, naming the door: push and read `tests/rust`, or ask the CC to publish.
 
 Built: the fetch side (`dev_lab.dev.nativeprebuilt`, `_dep_bootstrap.in_phases`), the publish verb, and its
 automatic run: the serve host's producer, after a `tests/rust` PASS at the integration tip, publishes from that clean

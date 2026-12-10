@@ -1,6 +1,6 @@
 # HPC clusters
 
-A Slurm cluster is one more `forge serve` host, shaped by one ruling (user, 2026-11-27, architecture v2):
+A Slurm cluster is one more `forge serve` host, shaped by one rule:
 
 - **One login poller.** A verification account runs ONE cron tick on its one login host; the tick only polls the
   forge over HTTPS and drives Slurm. Nothing reaches it inbound.
@@ -28,7 +28,7 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
 [ -x ~/.local/bin/uv ] || curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh; F=https://<forge>/<org>; D=~/src/dev-lab; { [ -d $D/.git ] || git clone -q -b integrate/main $F/dev-lab.git $D; } && git -C $D pull -q --ff-only && cd $D && ~/.local/bin/uv run --managed-python python -m dev_lab.dev.hpcaccount deploy --host <login host> --repo dev-lab=$F/dev-lab.git@integrate/main --repo <repo>=$F/<repo>.git@integrate/main --partition <partition> ... --role <verification|research>
 ```
 
-- **Every account declares its role** (user ruling 2026-11-06), once, as `[deploy] role` in its own machine
+- **Every account declares its role**, once, as `[deploy] role` in its own machine
   file (`--role` on the first run): `"verification"` -- a Forge Verification account, the only kind that runs
   the forge serve cron -- or `"research"`, which gets its checkouts and venvs and NO serve line: its deploy
   removes any marked line it finds and prints each one. Undeclared, the deploy refuses naming the key, and a
@@ -43,7 +43,7 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
   `python -m dev_lab.dev.hpcaccount tick <repo>...` from the dev-lab checkout: it checks out each repo at its
   deployed ref and serves it only from an environment stamped with the key of its inputs (its committed `uv.lock`
   among them; `dev_lab.dev.hpcaccount.prep.prepared`): THE HOST KIT's `forge serve` with the repo checkout as its
-  cwd. **The tick never builds** (ONE-LOGIN-POLLER, user ruling 2026-11-27): a key that moved is asked of a Slurm
+  cwd. **The tick never builds** (ONE-LOGIN-POLLER): a key that moved is asked of a Slurm
   PREP JOB (`dev_lab.dev.hpcaccount.prep.submit`, lab-commons' `submit_env_prep`: venv, native build, `needs`
   probes and uv's pin all run there) and the repo is released for that tick, naming the key. The repo's venv only runs its producers, in their trees, so one host runs one scheduler. A repo whose refresh fails is
   released for that tick, its reason in its log; a kit that cannot move is reported and the repo serves with
@@ -56,8 +56,7 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
   writes one marked line (`# lab-commons-deploy:path`) putting `~/.local/bin:~/.cargo/bin` first on the PATH into
   `~/.bashrc` and the login file bash reads (`.bash_profile`, else an existing `.bash_login`/`.profile`), once, each
   backed up to `<file>.lab-deploy.bak` first, so the login shell runs what the tick runs; replaces its own marked
-  crontab lines with the account's one line. **It builds nothing on the login node** (ONE-LOGIN-POLLER, user ruling
-  2026-11-27): each repo whose environment is not stamped with the key of its inputs gets its Slurm PREP JOB asked
+  crontab lines with the account's one line. **It builds nothing on the login node** (ONE-LOGIN-POLLER): each repo whose environment is not stamped with the key of its inputs gets its Slurm PREP JOB asked
   (`dev_lab.dev.hpcaccount.prep`) at the memory, CPUs and wall the repo's `[tool.lab_commons.hpc] prep`
   declares (default sized for a release Rust build: `lab_commons.hpc.builds.PrepAsk`; an ask no grant's ceiling
   holds is refused by name before `sbatch`), which runs the kit's own `hpcaccount prep-build <repo>` on a compute node --
@@ -65,8 +64,7 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
   `uv tool`, any other missing `needs` refused by name (`<tool> --version` on the node: a rustup shim with no
   toolchain is not a cargo), then the `.venv` with the repo's own `[tool.lab_commons.hpc] install` and `native`
   build on a uv-managed CPython -- exactly what the repo's committed `uv.lock` pins, with nothing installed over it,
-  so a repo's producers import the lab-commons its commit was tested with (PIN + FRESHNESS, user ruling
-  2026-10-17). Where the machine file declares `[capabilities.femm]` and the family's one FEMM 5 release
+  so a repo's producers import the lab-commons its commit was tested with (PIN + FRESHNESS). Where the machine file declares `[capabilities.femm]` and the family's one FEMM 5 release
   (`dev_lab.dev.toolrelease.FEMM_QT`) is not installed, a Slurm job (`hpcaccount femm-build`) builds it from its
   pinned source into `<tools>/femm/<version>/bin` (`dev_lab.dev.hpcaccount.femm`: a failed build is refused naming
   its log and keeps the install in place). The first install of a kit with no venv, and the fleet's kit refresh,
@@ -79,8 +77,7 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
   `[schedule] tick` (whole minutes dividing an
   hour or whole hours dividing a day, default `"30 min"`; the host card is judged stale against the same number) at a minute offset derived from the
   account's home, so accounts never tick in lockstep. Each tick refreshes its repo and serves its queue only
-  where the family binds a role of the repo to the account's grant (`[roles.<forge>]`, `dev_lab.dev.roles`, D73;
-  ruling 2026-11-16). The line:
+  where the family binds a role of the repo to the account's grant (`[roles.<forge>]`, `dev_lab.dev.roles`). The line:
   `<offset>-59/<minutes> * * * * PATH=...; cd <root>/repos/dev-lab && .venv/bin/python -m dev_lab.dev.hpcaccount tick <repo>... --lock <root>/serve/tick.lock --wall-minutes <wall> >> <root>/serve/tick.log 2>&1 # lab-commons-deploy:tick`.
   The tick takes the account's one lock and writes who holds it beside it (`<lock>.holder`: pid, start, phase); it runs
   within `[schedule] tick_wall` (whole minutes, default `"40 min"`) and past it ends its serve, releases the lock and prints
@@ -95,7 +92,7 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
   `sacct` rows and the log its kind writes (an envprep's `prep.log`, a deploy job's `serve/<name>-<id>.log`, a run's
   `results.jsonl`); a read that prints nothing says why; `inventory` lists each entry's files, bytes and newest change and judges every git checkout under
   the path pushed or NOT PUSHED (`dev_lab.dev.hpcaccount.inventory`).
-  **A tick adds little load to the shared filesystem** (PROPOSED 2026-12-08, Ada GPFS slowdown). It first takes two
+  **A tick adds little load to the shared filesystem** (PROPOSED, after a shared-filesystem slowdown). It first takes two
   cheap readings and SKIPS ITSELF, exit 0, one `[tick] skipped ...` line in its log naming the reading and its key,
   when a `stat` of the home and root takes longer than `[schedule] slow_stat` (default `"2 s"`) or the login node's
   load per CPU exceeds `[schedule] slow_load` (default `2.0`; `0` reads none) (`dev_lab.dev.hpcaccount.tickload`).
@@ -129,7 +126,7 @@ account it reads that account's own `[deploy]` host, root and role, then one det
 `deploy`, one log each under
 `~/.cache/dev-lab/<yy>/<mm>/<dd>/deploy-fleet/<user>.log`. An account outside the grants is refused.
 
-**An account is a render, never a backup** (user ruling 2026-11-16). The config source -- `family.toml`
+**An account is a render, never a backup**. The config source -- `family.toml`
 (`[hpc.clusters.*]`, `[[hpc.grant]]`) and `hosts/<cluster>-<user>.toml` -- is the one truth; an account's machine
 file and this tool's crontab lines are renders of it, its checkouts are copies of origin, and its results are each
 agent's own. Nothing on an account is backed up. What an account holds that the source cannot render is read with
@@ -137,7 +134,7 @@ agent's own. Nothing on an account is backed up. What an account holds that the 
 values print as a hash): fold each item into the config source, or discard it. `ci-pause-fleet` refuses an account
 while it drifts, naming each item; `--discard-drift` accepts the loss (`dev_lab.dev.hpcaccount.drift`).
 
-**Cleaning an account completely** (user ruling 2026-11-25) goes per directory: read it
+**Cleaning an account completely** goes per directory: read it
 (`look --account <user> inventory <path>`); a directory of caches, or of checkouts all proven pushed, goes through
 `python -m lab_commons.hpc clean`. A checkout NOT PUSHED is first brought home,
 `python -m dev_lab.dev.hpcaccount salvage --account <user> <path|.> [--into <repo> --reason <why> --apply]`: per
@@ -147,9 +144,9 @@ the checkout's origin's repository name: each ref on a `salvage/<yyyymmdd>-<acco
 diff and untracked files as one commit on its HEAD (`...-@worktree`). Then push them through the network door
 (`python -m dev_lab.dev.netverb -- git -C <repo> push origin <branches>`, the line the door prints). The invoking
 checkout's `output/logs/<yy>/<mm>/<dd>/salvage/` keeps one JSON record per run -- branch, sha, source checkout and
-the reason -- never a bundle or diff (user ruling A, 2026-11-27; `dev_lab.dev.hpcaccount.salvage`). Anything holding results of record
+the reason -- never a bundle or diff (`dev_lab.dev.hpcaccount.salvage`). Anything holding results of record
 is first published through `python -m dev_lab.dev.baselines put <file> --lock <references.lock> --kind ...` (Oracle
-holds lock-named objects only, user ruling 2026-12-03); then `python -m dev_lab.dev.hpcaccount archive-clean
+holds lock-named objects only); then `python -m dev_lab.dev.hpcaccount archive-clean
 --account <user> <path> [--regenerable '<why>'] [--apply]` deletes it through the clean door only when every file
 under it hashes to a sha256 a declared lock of the family's checkouts names, or the rest is declared regenerable
 (the reason is logged); else it refuses, naming the unpublished files (`dev_lab.dev.hpcaccount.archive`).
@@ -186,10 +183,9 @@ movable = "30 min"                   # rerun-safe AND this short = movable
 - A missing table, a duplicate account or an empty `hosts` is refused with the key named; a `cpus` share is retired
   and refused by name: admission fits each job against what the account has free now ([admission](forge.md#admission)).
   No secrets in the file.
-- **The accounts are one pool; a session has a share, and no machine file holds it** (user ruling 2026-10-17:
-  an allocation between sessions is temporary). Every job carries `--comment=lc:session=<$LC_HPC_SESSION>`; the
+- **The accounts are one pool; a session has a share, and no machine file holds it** (an allocation between sessions is temporary). Every job carries `--comment=lc:session=<$LC_HPC_SESSION>`; the
   planner sums what each tag holds (tasks, CPUs, memory; pending included, `squeue -r`) over every account.
-  - *Derived default.* The pool is measured: every account's `GrpTRES` ceiling summed (Ada: `cpu=96, mem=360G`
+  - *Derived default.* The pool is measured: every account's `GrpTRES` ceiling summed (e.g. `cpu=96, mem=360G`
     per account). It is divided by max-min fairness, work-conserving, among the ACTIVE streams -- the tags
     holding tasks now, plus `untagged` for jobs without one (the forge alarms on those). An idle session gets 0
     and its share lends out; two busy sessions meet at equal halves. No registry, no heartbeat: Slurm is the
@@ -205,7 +201,7 @@ movable = "30 min"                   # rerun-safe AND this short = movable
     jobs are untagged and uncapped. A leftover per-session machine table is refused by name.
 - **Usage is read, never stored.** Account headroom is the quota minus what the account's jobs hold, read from
   `squeue --me`; a grant with room (group memory included, `AssocGrpMemLimit`) is chosen over one without.
-- **Paged placement** (user design 2026-10-17, OS memory management over the pool), only with `[hpc.paging]`:
+- **Paged placement** (OS memory management over the pool), only with `[hpc.paging]`:
   - *Paging.* A task's size is its pages, the larger of `cpus/page_cpus` and `mem/page_mem`: small (one),
     medium, large (more than `large_pages`). Page-sized tasks keep free memory from shattering into holes.
   - *Movable.* Rerun-safe (declared: `[job] rerun_safe`, forge test parts always) AND a wall within
@@ -217,7 +213,7 @@ movable = "30 min"                   # rerun-safe AND this short = movable
     region (`hpc.region.may_place`).
   - *Drain, not kill.* While a large task waits nothing new enters the region, so it empties within one
     movable wall. Running work is never cancelled. The session caps still apply on top.
-- **Research and verify accounts never borrow from each other** (user ruling 2026-10-30), in either direction,
+- **Research and verify accounts never borrow from each other**, in either direction,
   unless the user opts in. This is the one statement of the rule; [forge.md](forge.md#hpc-account-affinity) and
   [hpc-from-a-workstation.md](hpc-from-a-workstation.md#which-account-takes-the-work) link here.
   - *Verify accounts* are the host cards showing `verify first`, each declared once on its own `[deploy] repos`
@@ -225,8 +221,7 @@ movable = "30 min"                   # rerun-safe AND this short = movable
     reader (`lab_commons.hpc.affinity`, filled by `dev_lab.dev.forgeaffinity.research_affinity`).
   - *Research side.* A job-file submit goes to the other accounts only, by the rules above, even when a verify
     account is idle. Work they cannot take now waits there; nothing is cancelled or reserved.
-  - *Claim side.* A research seat never claims a `tests/<part>`, however long it has waited (user ruling
-    2026-12-03: research and verification accounts are strictly separate). With no live verify card covering it the
+  - *Claim side.* A research seat never claims a `tests/<part>`, however long it has waited (research and verification accounts are strictly separate). With no live verify card covering it the
     part waits, named `no verification seat live for tests/<part>`; the cure is a live verification seat, never a
     research fallback.
   - *The only opt-in* is the expiring allocation record:
@@ -390,8 +385,8 @@ keeps its tree. The format is declared (`[job] artifact`, `run build --artifact`
   removed on exit); only a native build stays keyed in `<root>/native/<key>`. A task unpacks it into node-local
   `$TMPDIR`, sources `activate.sh` and runs in `$ART/tree`. Needs only `tar` on the node.
 - `image` -- an Apptainer/Singularity image, REFUSED by name. Phase 6 (container images) is CLOSED, not
-  pending (user ruling 2026-10-19): `uv sync --frozen` from the committed lock already gives a reproducible
-  env, and Ada offers only singularity 3.8.5 as a module. No image code path exists; the refusal is kept.
+  pending: `uv sync --frozen` from the committed lock already gives a reproducible
+  env, and the cluster offers only singularity 3.8.5 as a module. No image code path exists; the refusal is kept.
 
 Not carried: git submodules (`git archive` omits them) -- declare their data in `artifact_paths` from a
 checkout that has them, or keep that job on a test layout. Retention keeps an artifact while a queued or
