@@ -1889,11 +1889,6 @@ ALLOWED: Final[dict[Site, str]] = {
         '(HOOK-UNDER-FIVE-SECONDS)'
     ),
     (
-        'src/dev_lab/dev/relock.py',
-        'PLC0415',
-        'from lab_commons.log import emit',
-    ): "the CLI's own; the module stays importable without it",
-    (
         'src/dev_lab/dev/retired.py',
         'FIX002',
         '# TODO(D625 B pending):  # noqa: FIX002, TD003',
@@ -2067,11 +2062,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'method-assign',
         'parser.optionxform = str',
     ): 'configparser keeps key case only when optionxform is replaced by str, its documented idiom',
-    (
-        'src/dev_lab/dev/worktreeunbare.py',
-        'S607',
-        "['git', 'config', '--file', str(file), *args],",
-    ): "git on PATH, as every git call of the kit's light doors",
     (
         'src/dev_lab/ops/configcheck.py',
         'PLC0415',
