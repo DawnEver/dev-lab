@@ -64,7 +64,8 @@ def test_a_host_file_declaring_no_upgrade_names_the_cause() -> None:
 
 
 class _Down:
-    def run(self, command: str, _stdin: bytes | None = None) -> tuple[str, int]:
+    def run(self, command: str, stdin: bytes | None = None) -> tuple[str, int]:
+        del stdin
         msg = f'no held session ({command})'
         raise sshholdwire.HoldRefused(msg)
 

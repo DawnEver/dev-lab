@@ -9,6 +9,7 @@ PLANTED CONTROL: an opener that succeeds yields its line.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,7 @@ def _plan(tmp_path: Path) -> Path:
     return plan
 
 
-def _open(plan: Path, opener: object) -> tuple[bool, list[str]]:
+def _open(plan: Path, opener: Callable[..., str]) -> tuple[bool, list[str]]:
     return sshholdplan.open_planned(
         1, '123456', plan, 'abc', grant=lambda *_a: [], routes=lambda _d: (), opener=opener, held=lambda _d: False
     )

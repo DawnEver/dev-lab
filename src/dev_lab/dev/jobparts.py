@@ -84,6 +84,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import cargostep, ostiers
+from dev_lab.dev._jobparts_refused import say_no_matrix
 from dev_lab.dev.commandtests import declared_command
 from dev_lab.dev.famtests.alwayson import assert_required_collected, resource_nodes
 from dev_lab.dev.forgeci import FAILED_JOB
@@ -305,13 +306,6 @@ def matrix(
     return {'include': generic if hosted else every}
 
 
-#: Why a refused ``tests/base`` error post is the TOKEN's grant, not the credential: the job must hold it.
-POST_REFUSED: Final = (
-    'the tests/base error post above was refused: the job token lacks `statuses: write` -- the rendered ci.yml '
-    'grants it to the parts job (dev_lab.dev.ci_base.toml); re-render the workflow, never re-store a credential'
-)
-
-
 def command_part(text: str) -> bool:
     """Whether pyproject *text* declares :mod:`dev_lab.dev.commandpart` its producer: one part, never collected."""
     return declared_command(text) is not None
@@ -480,11 +474,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.root, collect=collect, event=args.event, hosted=args.runners == 'hosted', changed=changed
             )
         except ValueError as cause:  # UndeclaredPart among them
-            emit(f'[jobparts] {part_context(BASE)}: {NO_MATRIX}: {cause}', err=True)  # the cause first, posted or not
-            try:
-                emit(f'[jobparts] {no_matrix(client_for(args.root), head_sha(args.root), cause, os.environ)}', err=True)
-            except ForgeCallFailed as refused:
-                emit(f'[jobparts] {POST_REFUSED}: {refused}', err=True)
+            failed: Exception = cause  # a name the post closes over, typed
+            say_no_matrix(
+                f'{part_context(BASE)}: {NO_MATRIX}: {failed}',
+                lambda: no_matrix(client_for(args.root), head_sha(args.root), failed, os.environ),
+            )
             return 1
         emit(json.dumps(found))
         return 0
