@@ -54,7 +54,7 @@ from dev_lab.dev.planrunsteps import (
     step_stdin,
 )
 from dev_lab.dev.reviewgate import DeclarationUnread
-from dev_lab.ops import configdoor, forgeprotection
+from dev_lab.ops import configdoor, forgeprotection, secretsubject
 from dev_lab.ops.consent.actions import ACTIONS, read_answer
 from dev_lab.ops.consent.client import TABLE
 from dev_lab.ops.consent.credential import ConsentRefused
@@ -296,9 +296,28 @@ def _rederived_by(plan: Plan, steps: Steps, index: int) -> int | None:
     return next((i + 1 for i in reversed(here) if _rederives(plan.grants[i]['action'])), None)
 
 
+def _secret_derived_here(grant: Mapping[str, str], step: Step) -> Checked:
+    """An ``ops.secret.place`` subject derived HERE: its ``--path`` and the sha256 of its ``stdin_local`` bytes.
+
+    A fresh host admits no login without a code, so nothing there can be read; the bytes never enter a line.
+    """
+    if missing := _no_stdin(step):
+        return f'BLOCKED -- {missing}', True, ''
+    argv = list(step.argv)
+    if '--path' not in argv[:-1]:
+        return f'BLOCKED -- `{shlex.join(argv)}` names no --path to derive its subject from', True, ''
+    derived = secretsubject.subject(argv[argv.index('--path') + 1], Path(str(step.stdin_local)).read_bytes())
+    if derived != grant['subject']:
+        why = f'derived here {derived} from {step.stdin_local}, the plan grants {grant["subject"]}'
+        return f'BLOCKED -- {why}', True, ''
+    return 'green (subject derived here)', False, 'whether its host declares that path'
+
+
 def _read_unreached(plan: Plan, steps: Steps, index: int, readers: Readers) -> Checked:
     """The verdict of a step on an unreached host whose subject only that host derives: read, no code."""
     grant, step = plan.grants[index], steps.steps[index]
+    if grant['action'] == secretsubject.ACTION and step.stdin_local is not None:
+        return _secret_derived_here(grant, step)
     if step.stdin_local is not None or step.stdin_task is not None:
         return 'BLOCKED -- its host is unreachable and its subject hashes stdin that never leaves here', True, ''
     try:

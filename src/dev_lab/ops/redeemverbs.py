@@ -21,6 +21,7 @@ from dev_lab.ops import (
     forgeprotection,
     forgewho,
     secretplace,
+    secretsubject,
     upgrade,
     upgradefollow,
 )
@@ -72,7 +73,7 @@ def forge_verb(config: OpsConfig, args: argparse.Namespace) -> int:
 def secret_place(config: OpsConfig, args: argparse.Namespace) -> int:
     """``secret place`` (:mod:`dev_lab.ops.secretplace`): the content on stdin, the consent redeemed here."""
     if args.subject:  # what a preflight compares with the plan's grant; nothing is placed
-        emit(secretplace.subject(args.path, sys.stdin.buffer.read()))
+        emit(secretsubject.subject(args.path, sys.stdin.buffer.read()))
         return 0
     if not args.credential:
         emit('refused: secret place needs --credential (or --subject)', err=True)
@@ -81,7 +82,7 @@ def secret_place(config: OpsConfig, args: argparse.Namespace) -> int:
         granted = json.loads(Path(args.credential).read_text(encoding='utf-8'))
         said = secretplace.place(secretplace.declared(config), str(config.path), args.path,
                                  sys.stdin.buffer.read(), redeem=redeemer(config)(
-            secretplace.ACTION), credential=granted, chown=shutil.chown)  # fmt: skip
+            secretsubject.ACTION), credential=granted, chown=shutil.chown)  # fmt: skip
     except (secretplace.SecretRefused, ConsentRefused, OSError, ValueError) as refused:
         emit(f'refused: {refused}', err=True)
         return 2

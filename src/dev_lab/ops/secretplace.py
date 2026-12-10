@@ -47,7 +47,7 @@ import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 
 from lab_commons import config as machineconfig
 from lab_commons.log import emit
@@ -65,10 +65,10 @@ from dev_lab.ops import secretdistribute
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consent.client import grant, interactive_stdin, verify_held
 from dev_lab.ops.consent.credential import ConsentRefused
+from dev_lab.ops.secretsubject import ACTION, subject
 from dev_lab.ops.served import credential_files
 
 __all__ = [
-    'ACTION',
     'SecretRefused',
     'add_parser',
     'declared',
@@ -77,12 +77,9 @@ __all__ = [
     'path_of',
     'place',
     'request',
-    'subject',
     'unreached',
     'workstation_declared',
 ]
-
-ACTION: Final = 'ops.secret.place'
 
 #: Redeem a consent credential for a subject; raises ``ConsentRefused`` when it does not consent.
 type Redeem = Callable[[Mapping[str, Any], str], object]
@@ -98,12 +95,6 @@ type Check = Callable[[str], str]
 
 class SecretRefused(RuntimeError):
     """A placement that cannot proceed; the message says why and what to do."""
-
-
-def subject(path: str, content: bytes) -> str:
-    """The consent subject of writing *content* at *path*: both bound, the value itself never carried."""
-    text = f'{ACTION}\npath={path}\nsha256={hashlib.sha256(content).hexdigest()}'
-    return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
 def request(path: str, content: bytes) -> dict[str, str]:
