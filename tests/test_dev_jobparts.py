@@ -20,7 +20,7 @@ from dev_lab.dev.forgestatus import CommitStatus, status_list, status_post
 from dev_lab.dev.forgework import GITEA_ACTIONS_LOGIN
 from dev_lab.dev.lanepolicy import FAMILY_MERGE_SYSTEMS
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
-from dev_lab.dev.producer import OUTCOME_VAR, Owner, full_suite_refusal, owner_of, unreachable
+from dev_lab.dev.producer import OUTCOME_VAR, Owner, delivered, full_suite_refusal, owner_of, unreachable
 
 SHA = 'b' * 40
 T0 = datetime(2026, 11, 1, tzinfo=UTC)
@@ -844,6 +844,29 @@ def test_a_part_the_list_shows_late_is_read_back_and_never_overwritten_with_erro
     forge = _producing(monkeypatch, posts, _LaggingForge(0))
     assert jobparts.produce(tmp_path, 'base@windows', forge, env={}) == (0 if states == ['success'] else 1)
     assert [s.state for s in status_list(forge, SHA)] == states
+
+
+def test_a_part_its_producer_declares_delivered_is_never_overwritten_however_long_the_list_lags(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The producer KNOWS it delivered: the job trusts that word, never only the forge's lagging list.
+
+    dev-lab #1880 (2026-12-10): tests/base posted success at 20:28:30, the list stayed blind past the bound and
+    the job posted error over it at 20:28:41.
+    """
+
+    def posts(env: dict[str, str], forge: _LaggingForge) -> int:
+        status_post(forge, SHA, context='tests/base@windows', state='success', description='scope=full ran=1')
+        monkeypatch.setenv(OUTCOME_VAR, env[OUTCOME_VAR])
+        delivered('tests/base@windows')
+        forge.lag = jobparts.SETTLE_READS * 10
+        return 0
+
+    forge = _LaggingForge(0)
+    _producing(monkeypatch, posts, forge)
+    assert jobparts.produce(tmp_path, 'base@windows', forge, env={}) == 0
+    forge.lag = 0
+    assert [s.state for s in status_list(forge, SHA)] == ['success']
 
 
 def _rust_repo(root: Path, *, workspace: bool) -> Path:
