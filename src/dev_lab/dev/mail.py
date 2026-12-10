@@ -6,9 +6,10 @@ addressee (a seat of the task ledger, or a session id) has ONE inbox issue, labe
 ``inbox: <NAME>``, opened on the first send; each message is one comment on it whose first line is its head
 ``[<from> -> <to> · <harness>]`` (:func:`head`), which :func:`dev_lab.dev.forum.seat_of` reads as its sender. Every
 write goes through the ONE forge client (:func:`~dev_lab.dev.forgeclient.client_for`) and its journaled write door.
-With ``[mail] server`` declared, the forge-a1 server mailbox (:mod:`dev_lab.dev.mailserver`) is the primary transport
-and this one its fallback, used only while the server is unreachable (:func:`~dev_lab.dev.mailserver.transport_for`);
-``who`` then reads the server's presence and ``inbox --follow`` long-polls it.
+With a host of the config source serving ``[ops.mail]``, the forge-a1 server mailbox (:mod:`dev_lab.dev.mailserver`)
+is the primary transport and this one its fallback, used only while the server is unreachable
+(:func:`~dev_lab.dev.mailserver.transport_for`); ``who`` then reads the server's presence and ``inbox --follow``
+long-polls it.
 
 * ``send <seat|session> --body-file <path|-> [--reply-to <id>] [--from S] [--harness H] [--repo R]`` -- post it;
   the sender is ``--from``, else ``$LAB_SEAT`` (:data:`SEAT_ENV`); prints the message id.

@@ -99,7 +99,6 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         depneeds,
         devdeclared,
         diskfull,
-        hoststrength,
         nativelane,
         nativeprebuilt,
         venvcurrent,
@@ -403,7 +402,7 @@ def _run(
                 run=run,
                 census=census,
                 natives=_native_build(root, natives, environment=environment, run=run, census=census)
-                if _asks_native(root, natives)
+                if nativelane.asks_native(root, natives)
                 else None,  # a source-only lane or a held native build never asks the box for the native price
             )
         )
@@ -426,15 +425,6 @@ def _run(
         _sync, args, root, base=base, selected=selected, paths=paths, environment=environment, locking=locking, run=run
     )
     return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping)
-
-
-def _asks_native(root: Path, natives: object) -> bool:
-    """Whether bootstrapping *root* asks the box for its native build.
-
-    It does when *root* has natives, its lane builds them, and the host's native build is not held
-    (:func:`hoststrength.native_build_held`: a weak host builds once it declares its low-memory build profile).
-    """
-    return bool(natives) and not (nativelane.opted_out(root) or hoststrength.native_build_held())
 
 
 def _native_build(

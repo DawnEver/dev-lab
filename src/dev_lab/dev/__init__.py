@@ -947,7 +947,9 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.sessionowner` -- the agent session that owns a process, from the pid its environment inherited.
 * :mod:`dev_lab.dev.sessionworktrees` -- SESSION-WORKTREE-CAP: the most live linked worktrees one session holds.
 * :mod:`dev_lab.dev.sessionworktreeguard` -- SESSION-WORKTREE-CAP at the raw git verbs: the guard's judge, the mark.
-* :mod:`dev_lab.dev.taskbacklog` -- the work queue: a task's ordered backlog, so no session on it sits idle.
+* :mod:`dev_lab.dev.taskbacklog` -- the work queue: a task's ordered backlog, so no session on it sits idle;
+  ``task next --task X`` serves only X, and ``task backlog assign B<n> --seat <S>`` is the integrator's
+  door to direct one open row to a seat.
 * :mod:`dev_lab.dev.trunkbehind` -- the trunk falling behind integration is an alarm (D130).
 * :mod:`dev_lab.dev.vocabularies` -- the vocabulary many commits declare, read in one git process.
 

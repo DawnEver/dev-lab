@@ -7,6 +7,7 @@ waiting on a run that would never execute. The refusal is terminal: one line, it
 
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
@@ -77,3 +78,17 @@ def test_the_door_names_the_holder_the_box_blames_over_an_earlier_one() -> None:
 def test_a_refusal_that_is_no_full_queue_names_its_own_cause_as_the_door() -> None:
     line = verify.refused_line(Refused('a: refused at once, a volume is below the free-space floor'), [], 60.0)
     assert 'Door: clear the cause it names and re-run' in line
+
+
+def test_a_queued_verify_never_names_its_own_in_flight_seat_as_whom_it_waits_for() -> None:
+    """A queued verify never names its own in-flight seat.
+
+    MEASURED 2026-12-10 (dev-lab #1882 tests/base): a verify queued 30 min "waiting for inflight:<key> (pid 2323)"
+    -- its OWN in-flight seat (:func:`dev_lab.dev.inflight.run_once`, held by this very process while its pytest
+    child queues), so the reader hunted a parent holding the child's seat while the box lacked cpu held outside
+    the ledger. PLANTED CONTROL: another pid's claim is still named.
+    """
+    own = Holding(what='inflight:b4daff504a1e003b9d4d60c7', pid=os.getpid(), cpu=0, mem_bytes=0, seats={}, deadline=9e9)
+    assert verifybox.holders_line([own], mine=MINE) == 'no claim on the ledger (the room is held outside it)'
+    other = _holder('dep build:x', 2_000_000_000.0)
+    assert verifybox.holders_line([own, other], mine=MINE).startswith('dep build:x (pid 7)')

@@ -235,7 +235,7 @@
     "name": "SESSION-WORKTREE-CAP",
     "pattern": "\\bgit(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*\\s+worktree\\s+(?:add|remove)\\b",
     "matches": "command",
-    "reason": "SESSION-WORKTREE-CAP: a session holding worktrees past its cap fills the disk and the box; removing another live session's worktree destroys its work in progress.\nLand one of your worktrees and remove it: {python} -m dev_lab.dev.worktrees --remove <name>; a tree another live session holds is that session's to remove -- ask it, or wait until it ends.\ndetails: docs-src/dev/refusals.md#session-worktree-cap (dev-lab)",
+    "reason": "SESSION-WORKTREE-CAP: worktrees past a session's cap fill the disk and the box; removing another live session's worktree destroys its work.\nLand one of your worktrees and remove it: {python} -m dev_lab.dev.worktrees --remove <name>; a tree another live session holds is that session's to remove -- ask it, or wait until it ends.\ndetails: docs-src/dev/refusals.md#session-worktree-cap (dev-lab)",
     "asks": "dev_lab.dev.sessionworktreeguard"
   },
   {

@@ -1,7 +1,8 @@
 """THE SERVER MAILBOX CLIENT (PROPOSED, toolchain 2026-12-10): mail over forge-a1 first, Gitea only when it is down.
 
 :class:`ServerTransport` is a :class:`~dev_lab.dev.mailtransport.MailTransport` over the server mailbox
-(:mod:`dev_lab.ops.mailserve`) at the family's ``[mail] server`` URL (:func:`server_url`), through the forge
+(:mod:`dev_lab.ops.mailserve`) at the URL DERIVED from the config source -- the one host declaring ``[ops.mail]``,
+``https://<its site>`` + :data:`~dev_lab.ops.mailserve.PREFIX` (:func:`server_url`) -- through the forge
 client's connection door (:func:`~dev_lab.dev.forge.forge_transport`: HTTPS with the system trust store, plain
 HTTP only to loopback) and presenting the forge client's own token -- the server checks it against Gitea.
 :class:`FallbackTransport` puts it first and slice 1's Gitea inbox issues second, used ONLY while the server is
@@ -14,17 +15,22 @@ from __future__ import annotations
 
 import http.client
 import json
+import tomllib
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
-from lab_commons.config import section
+from lab_commons.config import machine
+from lab_commons.log import emit
 
+from dev_lab.dev.devdeclared import OWN_TABLE
 from dev_lab.dev.forge import forge_transport
 from dev_lab.dev.mailtransport import MailTransport, Message
+from dev_lab.ops.mailserve import PREFIX
 
 if TYPE_CHECKING:
     from dev_lab.dev.forge import Forge
@@ -35,8 +41,6 @@ __all__ = [
     'transport_for',
 ]  # fmt: skip
 
-#: The ``[mail]`` key (family file) naming the server mailbox's base URL, e.g. ``https://<forge-a1 site>/dev-lab``.
-SERVER_KEY: Final = 'server'
 #: How many Gitea message ids a fallback cursor remembers (to skip their ingested copies on the server).
 SEEN_KEEP: Final = 500
 _SERVER_DOWN: Final = frozenset({502, 503, 504})
@@ -50,9 +54,38 @@ class MailRefused(ValueError):
     """The server mailbox answered and refused the call; its message names the cause and the door."""
 
 
+#: Said when no host of the config source serves the mailbox: the Gitea transport carries mail alone.
+NO_SERVER: Final = 'mail: no host serves [ops.mail] in the config source; the Gitea inboxes carry mail alone'
+
+
+def served_at(hosts: Path) -> str:
+    """``https://<site>`` + :data:`PREFIX` of the one host file under *hosts* whose ``[ops.mail]`` names a site; ``''``.
+
+    Raises:
+        ValueError: two host files serve it (the client cannot tell which is the mailbox).
+
+    """
+    sites: dict[str, str] = {}
+    for path in sorted(hosts.glob('*.toml')):
+        try:
+            table: Any = tomllib.loads(path.read_text(encoding='utf-8')).get('ops', {}).get('mail')
+        except OSError, tomllib.TOMLDecodeError:
+            continue
+        if isinstance(table, dict) and (site := str(cast('dict[str, Any]', table).get('site') or '')):
+            sites[path.stem] = site
+    if len(sites) > 1:
+        msg = f'[ops.mail] is served by {sorted(sites)}: one host serves the mailbox -- door: keep it on one host file'
+        raise ValueError(msg)
+    return next((f'https://{site}{PREFIX}' for site in sites.values()), '')
+
+
 def server_url() -> str:
-    """The family's ``[mail] server`` URL; empty when none is declared (then Gitea alone carries mail)."""
-    return str(section('mail').get(SERVER_KEY) or '').rstrip('/')
+    """The mailbox URL derived from the config source clone this machine renders from (``[devhost] source``).
+
+    ``''`` when the machine names no config source or no host there serves ``[ops.mail]``.
+    """
+    source = str(machine().get(OWN_TABLE, {}).get('source') or '')
+    return served_at(Path(source) / 'hosts') if source else ''
 
 
 def _message(row: Mapping[str, Any]) -> Message:
@@ -175,6 +208,8 @@ def transport_for(client: Client, gitea: MailTransport, *, server: str | None = 
     *gitea* is the Gitea inbox transport over the same *client* (``dev_lab.dev.mail.GiteaMailbox(client)``).
     """
     url = server_url() if server is None else server
+    if not url:
+        emit(NO_SERVER, err=True)
     return FallbackTransport(ServerTransport(url, client.token), gitea) if url else gitea
 
 

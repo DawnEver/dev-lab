@@ -49,6 +49,7 @@ __all__ = [
     'KEY',
     'SCRATCH_KEY',
     'adopt',
+    'asks_native',
     'bootstrap_line',
     'door_line',
     'held_back',
@@ -92,6 +93,15 @@ def opted_out(root: Path) -> bool:
     except OSError:
         return False
     return code == 0 and value == 'false'
+
+
+def asks_native(root: Path, natives: object) -> bool:
+    """Whether bootstrapping *root* asks the box for its native build.
+
+    It does when *root* has natives, its lane builds them, and the host's native build is not held
+    (:func:`hoststrength.native_build_held`: a weak host builds once it declares its low-memory build profile).
+    """
+    return bool(natives) and not (opted_out(root) or hoststrength.native_build_held())
 
 
 def _declared_here(root: Path) -> bool:

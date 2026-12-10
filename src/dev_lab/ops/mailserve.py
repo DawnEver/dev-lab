@@ -46,10 +46,12 @@ from dev_lab.ops.mailstore import DB_NAME, MailStore
 if TYPE_CHECKING:
     from dev_lab.dev.mailtransport import MailTransport
 
-__all__ = ['PATHS', 'GiteaAuth', 'Mail', 'handler', 'ingest', 'main', 'serve']
+__all__ = ['PATHS', 'PREFIX', 'GiteaAuth', 'Mail', 'handler', 'ingest', 'main', 'serve']
 
+#: The prefix every mailbox path sits under; a client's base URL is ``https://<[ops.mail] site>`` + it.
+PREFIX: Final = '/dev-lab'
 #: The URL paths the server answers, inside the allowlisted Caddy site.
-PATHS: Final = ('/dev-lab/mail', '/dev-lab/presence')
+PATHS: Final = (f'{PREFIX}/mail', f'{PREFIX}/presence')
 #: The longest a ``GET /mail`` holds its answer open waiting for a first message.
 WAIT_MAX_S: Final = 55.0
 #: How recent a heartbeat must be for ``GET /presence`` to list its session.

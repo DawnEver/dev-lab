@@ -1968,11 +1968,6 @@ ALLOWED: Final[dict[Site, str]] = {
     ): 'read only on that refusal',
     (
         'src/dev_lab/dev/task.py',
-        'PLR2004',
-        "if words[:1] in (['done'], ['reopen'], ['claim']) and len(words) == 2:",
-    ): 'done/reopen/claim take exactly one argument; the count is the verb syntax',
-    (
-        'src/dev_lab/dev/task.py',
         'arg-type',
         'super().__init__(*args, **kwargs)',
     ): 'the argparse subclass forwards its constructor arguments unchanged to ArgumentParser',
