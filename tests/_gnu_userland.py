@@ -23,7 +23,9 @@ def _gnu(path: str) -> bool:
     sh = shutil.which('sh')
     assert sh is not None, 'no sh on PATH: every runner (Linux, Git for Windows, macOS) carries one'
     env = {**os.environ, 'PATH': path}
-    done = subprocess.run([sh, '-c', 'find --version'], capture_output=True, text=True, env=env, check=False)
+    done = subprocess.run(
+        [sh, '-c', 'find --version'], capture_output=True, text=True, encoding='utf-8', env=env, check=False
+    )
     return done.returncode == 0 and 'GNU' in done.stdout
 
 
