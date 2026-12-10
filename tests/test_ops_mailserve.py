@@ -211,3 +211,17 @@ def test_the_cli_sends_through_the_server_and_who_reads_presence(base: str, caps
     said = json.loads(capsys.readouterr().out.split('\n', 1)[1])
     assert [(p['session'], p['seat']) for p in said['presence']] == [('s1', 'S')]
     assert [m.body for m in ServerTransport(base, 'tok-b').since('S', {})[0]] == ['via server']
+
+
+def test_the_mailbox_url_is_derived_from_the_one_host_serving_it(tmp_path: Path) -> None:
+    from dev_lab.dev.mailserver import served_at  # noqa: PLC0415 -- the derivation under test
+
+    hosts = tmp_path / 'hosts'
+    hosts.mkdir()
+    (hosts / 'ws.toml').write_text('[dev]\nmachine = "ws"\n', encoding='utf-8')
+    assert served_at(hosts) == ''  # no host serves it: the Gitea transport alone
+    (hosts / 'forge.toml').write_text('[ops.mail]\nport = 8793\nsite = "forge.example"\n', encoding='utf-8')
+    assert served_at(hosts) == 'https://forge.example/dev-lab'
+    (hosts / 'other.toml').write_text('[ops.mail]\nport = 1\nsite = "other.example"\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='one host serves the mailbox'):
+        served_at(hosts)
