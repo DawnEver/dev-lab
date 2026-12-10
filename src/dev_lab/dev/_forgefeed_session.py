@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Final, TextIO, cast
 from lab_commons.log import emit
 
 from dev_lab.dev import (
+    _forgefeed_death,
     _forgefeed_inbox,
     forgewaves,
     forumthreads,
@@ -105,8 +106,10 @@ def inbox_hook(stdin: TextIO) -> None:
     lines += _forgefeed_inbox.take_unread(session)
     if native_session.valid(session):
         lines += forgewaves.news(session)
-    if lines := list(dict.fromkeys(lines)):
-        said = f"{RULE}: news on this session's task:\n" + '\n'.join(lines)
+    told = [f"{RULE}: news on this session's task:\n" + '\n'.join(dict.fromkeys(lines))] if lines else []
+    if died := _forgefeed_death.death():  # every-wall-teaches: the hearer's unplanned death is said, never silence
+        told.insert(0, died)
+    if said := '\n'.join(told):
         emit(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': said}}))
 
 
