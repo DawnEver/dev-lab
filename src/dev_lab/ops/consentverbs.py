@@ -9,6 +9,7 @@ verb on this host could verify a credential and register its use.
 from __future__ import annotations
 
 import getpass
+import json
 import os
 import stat
 import subprocess
@@ -17,6 +18,7 @@ import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 import lab_commons.launch as _door
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -27,17 +29,68 @@ from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consent import serve
 from dev_lab.ops.consent.client import Register, public_key, remote_register
 from dev_lab.ops.consent.credential import ConsentRefused, public_text
-from dev_lab.ops.consent.issuer import Issuer, keygen
+from dev_lab.ops.consent.issuer import LEDGER, Issuer, keygen
 from dev_lab.ops.consent.tap import TapDoor, bot_api
 from dev_lab.ops.consentrole import Consent, SshCa
+from dev_lab.supervise.alertlevel import CONSENT_LOCKOUT, CONSENT_LOCKOUT_SOLICITED
 
-__all__ = ['VERBS', 'issuer', 'ready', 'run', 'tap_door', 'visible']
+__all__ = ['CONSENT', 'IN_FLIGHT_S', 'LOCKED_OUT', 'VERBS', 'issuer', 'ready', 'routed', 'run', 'solicited', 'tap_door',
+           'visible']  # fmt: skip
 
 #: Every ``ops consent`` verb.
 VERBS = ('serve', 'enroll', 'keygen', 'ca-keygen', 'ready')
 
 #: Raise one alert ``(title, detail)`` through the host's channels.
 type Alert = Callable[[str, str], object]
+#: Route one alert ``(kind, title, detail)`` by its kind's level (:mod:`dev_lab.supervise.alertlevel`).
+type Route = Callable[[str, str, str], object]
+
+#: The title of the lockout's alert, which :func:`routed` gives its own kind.
+LOCKED_OUT = 'consent LOCKED OUT'
+#: The kind of every other consent alert: the daily digest.
+CONSENT = 'consent'
+#: How recent a grant must be for the user to be counted as at work on this issuer.
+IN_FLIGHT_S = 15 * 60
+
+
+def solicited(state: Path, now: float) -> bool:
+    """Whether a consent grant of the user is IN FLIGHT on the issuer under *state*.
+
+    In flight: a tap request still undecided inside its window (``<state>/tap/<nonce>.json``), or a grant the ledger
+    recorded within :data:`IN_FLIGHT_S`. A lockout then is the user mistyping, not someone else guessing.
+    """
+    for record in sorted((state / 'tap').glob('*.json')) if (state / 'tap').is_dir() else []:
+        try:
+            found = json.loads(record.read_text(encoding='utf-8'))
+        except OSError, ValueError:
+            continue
+        tap = cast('dict[str, Any]', found) if isinstance(found, dict) else {'decision': 'unreadable'}
+        if tap.get('decision') is None and float(tap.get('expires', 0)) > now:
+            return True
+    ledger = state / LEDGER
+    lines = ledger.read_text(encoding='utf-8').splitlines() if ledger.is_file() else []
+    return any(
+        event.get('event') == 'granted' and float(event.get('issued', 0)) >= now - IN_FLIGHT_S
+        for event in map(json.loads, filter(None, lines))
+    )
+
+
+def routed(config: OpsConfig, route: Route) -> Alert:
+    """*route* as an :data:`Alert` of this host's consent issuer: each alert given its kind.
+
+    User ruling, toolchain ledger 2026-12-10: the lockout PAGES only when UNSOLICITED -- no grant of the user in flight
+    on the issuer (:func:`solicited`) -- as ``consent-lockout``; while the user is at work it is
+    ``consent-lockout-solicited``, told in the daily digest like every other consent alert.
+    """
+
+    def said(title: str, detail: str) -> object:
+        kind = CONSENT
+        if title == LOCKED_OUT and config.consent is not None:
+            ours = solicited(Path(config.consent.state), time.time())
+            kind = CONSENT_LOCKOUT_SOLICITED if ours else CONSENT_LOCKOUT
+        return route(kind, title, detail)
+
+    return said
 
 
 def issuer(role: Consent, *, alert: Alert, ca: SshCa | None = None) -> Issuer:
@@ -45,7 +98,7 @@ def issuer(role: Consent, *, alert: Alert, ca: SshCa | None = None) -> Issuer:
 
     def locked(until: float) -> None:
         when = datetime.fromtimestamp(until, UTC).isoformat(timespec='seconds')
-        alert('consent LOCKED OUT', f'{role.lockout_after} wrong codes; every code refused until {when}')
+        alert(LOCKED_OUT, f'{role.lockout_after} wrong codes; every code refused until {when}')
 
     return Issuer(Path(role.totp), Path(role.key), Path(role.state), role.issuer, time.time,
                   role.lockout_after, role.lockout / 60, locked, role.max_grants, ca)  # fmt: skip
