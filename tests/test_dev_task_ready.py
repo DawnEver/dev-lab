@@ -70,3 +70,19 @@ def test_a_seat_with_five_ready_items_is_not_alarmed(
 ) -> None:
     _fill(ledger, 6)
     assert 'ALARM' not in _next(on_branch(tmp_path / 'w', 'pr/toolchain/x'), capsys)[1]
+
+
+def test_a_seat_holding_no_task_in_the_ledger_is_alarmed(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fill(ledger, 6)
+    said = _next(on_branch(tmp_path / 'w', 'pr/toolchain/x'), capsys, '--seat', 'Z-9')[1]
+    assert 'ALARM: seat Z-9 holds no task in the ledger (D586 M3)' in said
+    assert 'task seat <slug> Z-9' in said, 'the alarm names the door that gives the seat a task'
+
+
+def test_a_seat_holding_a_task_is_not_alarmed_for_it(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fill(ledger, 6)
+    assert 'holds no task' not in _next(on_branch(tmp_path / 'w', 'pr/toolchain/x'), capsys, '--seat', 'G-1')[1]

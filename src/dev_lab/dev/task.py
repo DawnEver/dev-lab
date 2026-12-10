@@ -511,10 +511,9 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     words, dry = args.words, args.dry_run
     if args.verb == 'next':
         fields = taskmodules.fields_of(root, slug)
-        skip, skipped, waits = _task_ready.skip_waiting(root, slug, *_weak_skip(root, fields))
-        served = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd), seat=args.seat or '',
-                                   defer=tuple(args.defer or ()), reason=args.reason or '', dry_run=dry, skip=skip,
-                                   skipped=skipped)  # fmt: skip
+        served, waits = _task_ready.claim(root, slug, cwd, _weak_skip(root, fields), seat=args.seat or '',
+                                          defer=tuple(args.defer or ()), reason=args.reason or '',
+                                          dry_run=dry)  # fmt: skip
         item = served.item
         seat = _seat_shown(args.seat or fields.get('seat', '').strip())
         passed = _task_ready.passed(waits, served.skipped)

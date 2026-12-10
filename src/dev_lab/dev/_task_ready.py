@@ -3,7 +3,8 @@
 An item is READY when it is open, not another seat's (:func:`taskbacklog.assigned_seat`) and not waiting on a user
 receipt: an open question of the ledger (``task ask --blocks <ref>``) blocks it, or its title marks it ``PROPOSED``
 (D267: proposed work waits for the user's review). ``task next`` skips a waiting item, names the question it waits
-on, and alarms the seat when fewer than :data:`READY_FLOOR` ready items stay behind the one it serves.
+on, and alarms the seat when fewer than :data:`READY_FLOOR` ready items stay behind the one it serves, or when the
+seat holds no task in the ledger at all (D586 M3).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import re
 from typing import TYPE_CHECKING
 
 from dev_lab.dev import taskbacklog, taskjournal, taskmodules
+from dev_lab.dev._task_io import TaskRefused
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -67,7 +69,42 @@ def joined(*lines: str) -> str:
     return '\n'.join(line for line in lines if line)
 
 
+def homeless(root: Path, seat: str) -> str:
+    """The alarm of a *seat* that holds no task in the ledger (D586 M3), else ``''``."""
+    if not seat or seat in taskmodules.seats(root):
+        return ''
+    return (
+        f'[task] ALARM: seat {seat} holds no task in the ledger (D586 M3). Door: the integrator gives it one '
+        f'(ASSIGN-BY-MODULE): python -m dev_lab.dev.task seat <slug> {seat}'
+    )
+
+
 def alarm(root: Path, slug: str, seat: str) -> str:
+    """The seat's alarms after a served item: :func:`homeless` and :func:`short`; ``''`` when neither sounds."""
+    return joined(homeless(root, seat), short(root, slug, seat))
+
+
+def claim(
+    root: Path, slug: str, cwd: Path, weak: tuple[Callable[[taskbacklog.Item], bool] | None, str], *, seat: str,
+    defer: tuple[str, ...], reason: str, dry_run: bool,
+) -> tuple[taskbacklog.Served, list[str]]:  # fmt: skip
+    """:func:`taskbacklog.claim` over only ready items (*weak*: a weak host's skip and door); its skipped lines.
+
+    A refusal leads with :func:`homeless`: a seat holding no task is the cause before an empty queue is.
+    """
+    skip, skipped, waits = skip_waiting(root, slug, *weak)
+    try:
+        served = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd), skip=skip,
+                                   skipped=skipped, seat=seat, defer=defer, reason=reason,
+                                   dry_run=dry_run)  # fmt: skip
+    except TaskRefused as refused:
+        if said := homeless(root, seat):
+            raise TaskRefused(joined(said, str(refused))) from None
+        raise
+    return served, waits
+
+
+def short(root: Path, slug: str, seat: str) -> str:
     """The seat's alarm line when fewer than :data:`READY_FLOOR` ready items remain in *slug*'s backlog, else ``''``."""
     fields = taskmodules.fields_of(root, slug)
     owner = fields.get('seat', '').strip()
