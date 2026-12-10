@@ -789,3 +789,67 @@ def foreign_fold(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_merged_in_published_citation_is_not_judged_against_this_task(foreign_fold: Path) -> None:
     """2026-12-05: a merged-in commit's bare `User-Ruling: D457` was judged as this task's D457 and refused."""
     assert _message_refusal(foreign_fold, 'Merge other-task' + NL + NL + 'User-Ruling: D401' + NL) == ''
+
+
+# ---- the first freeze: a repo holding no freeze.toml ---------------------------------------------------------------
+
+
+@pytest.fixture
+def unfrozen(tmp_path: Path) -> Path:
+    """A repo opting in with layout.toml and dependencies.toml but no freeze.toml yet."""
+    _git(tmp_path, 'init', '-q')
+    manifest = f'[project]\nname = "x"\n\n[tool.dev_lab.freeze]\nrepo = "{_REPO}"\n'
+    (tmp_path / 'pyproject.toml').write_text(manifest, encoding='utf-8')
+    (tmp_path / 'layout.toml').write_text('[layout]\n', encoding='utf-8')
+    (tmp_path / 'dependencies.toml').write_text('[python.owners]\n', encoding='utf-8')
+    _git(tmp_path, 'add', '.')
+    return tmp_path
+
+
+def test_request_without_freeze_or_draft_refuses_naming_the_first_freeze_door(
+    unfrozen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(unfrozen)
+    out = io.BytesIO()
+    assert frozen.main(['request'], stdout=out) == 1  # was an unhandled FileNotFoundError
+    said = out.getvalue().decode('utf-8')
+    assert 'holds no freeze.toml' in said
+    assert 'draft <file> --from <file>' in said
+
+
+def test_a_first_freeze_drafts_requests_receipts_and_applies(unfrozen: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(unfrozen)
+    for name in ('layout.toml', 'dependencies.toml'):
+        assert frozen.main(['draft', name, '--from', name], stdout=io.BytesIO()) == 0
+    assert frozen.main(['request'], stdout=io.BytesIO()) == 0
+    request = json.loads(next((unfrozen / 'output' / 'logs').rglob('freeze-*.json')).read_text(encoding='utf-8'))
+    credential = unfrozen / 'granted.json'
+    credential.write_bytes(_credential(request['subject']))
+    assert frozen.main(['receipt', str(credential)], stdout=io.BytesIO()) == 0
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
+    pinned = frozen.parse((unfrozen / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    assert pinned[frozen.FREEZE_FILE] == frozen.SELF
+    assert pinned['layout.toml'] == frozen.index_object(unfrozen, 'layout.toml')[1]  # type: ignore[index]
+    assert set(pinned) == {frozen.FREEZE_FILE, 'layout.toml', 'dependencies.toml'}
+
+
+def test_a_first_freeze_applies_nothing_without_the_receipt(unfrozen: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(unfrozen)
+    assert frozen.main(['draft', 'layout.toml', '--from', 'layout.toml'], stdout=io.BytesIO()) == 0
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 1
+    assert not (unfrozen / frozen.FREEZE_FILE).exists()
+
+
+def test_a_repo_naming_no_freeze_table_is_refused_with_the_table_to_add(
+    unfrozen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (unfrozen / 'pyproject.toml').write_text('[project]\nname = "x"\n', encoding='utf-8')
+    monkeypatch.chdir(unfrozen)
+    assert frozen.main(['draft', 'layout.toml', '--from', 'layout.toml'], stdout=io.BytesIO()) == 0
+    for argv in (['request'], ['apply']):
+        out = io.BytesIO()
+        assert frozen.main(argv, stdout=out) == 1  # a refusal, never a traceback
+        said = out.getvalue().decode('utf-8')
+        assert '[tool.dev_lab.freeze]' in said
+        assert 'repo = ' in said
+        assert 'Door:' in said
