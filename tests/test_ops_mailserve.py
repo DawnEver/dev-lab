@@ -178,3 +178,24 @@ def test_a_refusal_never_falls_back(base: str) -> None:
 def test_unreachable_is_an_oserror() -> None:
     with pytest.raises(MailUnreachable):
         ServerTransport(f'http://127.0.0.1:{_closed_port()}/dev-lab', 't').presence()
+
+
+class _Client:
+    """The two facts the CLI reads of a forge client before any Gitea call: its token and repository identity."""
+
+    token = 'tok-a'  # noqa: S105 -- a fake
+
+    class forge:  # noqa: N801 -- mirrors Client.forge
+        identity = 'forge.example/o/r'
+
+
+def test_the_cli_sends_through_the_server_and_who_reads_presence(base: str, capsys: pytest.CaptureFixture[str]) -> None:
+    from dev_lab.dev import mail  # noqa: PLC0415 -- the CLI under test
+
+    env = {'LAB_SEAT': 'seat-b'}
+    assert mail.main(['send', 'S', '--body-file', '-'], client=_Client(), env=env, stdin='via server', server=base) == 0  # type: ignore[arg-type]
+    heartbeat(ServerTransport(base, 'tok-a'), {'s1': {'S'}}, harness='claude', machine='m1')
+    assert mail.main(['who', '--json'], client=_Client(), env=env, server=base) == 0  # type: ignore[arg-type]
+    said = json.loads(capsys.readouterr().out.split('\n', 1)[1])
+    assert [(p['session'], p['seat']) for p in said['presence']] == [('s1', 'S')]
+    assert [m.body for m in ServerTransport(base, 'tok-b').since('S', {})[0]] == ['via server']

@@ -166,7 +166,8 @@ def seat_of(body: str, seats: Iterable[str] = (), trunks: Collection[str] = FAMI
     A post names its speaker first: its leading ``[...]`` tags, then the words right after them. In order:
 
     1. a leading tag whose first part (before ``·`` or ``/``) is a seat id (:data:`SEAT`), e.g. ``[M2-forum]``,
-       ``[G-1 · claude]``, ``[M1-2 / field-solve]``;
+       ``[G-1 · claude]``, ``[M1-2 / field-solve]``, a seat message's ``[WSa -> G · codex]`` (a known *seats*
+       name counts as one here: ``G``);
     2. the first word after the tags when it is a seat id or a known *seats* name (``M4-1: checked``), or an
        :data:`OPENER` there (``**lead-7:**``);
     3. the machine header ``[<host> · <agent> · <role>]`` alone: ``<host>-<role>``, the role a branch's task
@@ -179,8 +180,8 @@ def seat_of(body: str, seats: Iterable[str] = (), trunks: Collection[str] = FAMI
     tags = HEAD_TAGS.match(head)
     parts = [t.strip() for t in TAG.findall(tags.group(0))] if tags else []
     for tag in parts:
-        first = re.split(rf'\s*[{DOT}/]\s*', tag, maxsplit=1)[0].strip()
-        if SEAT.fullmatch(first):
+        first = re.split(rf'\s*(?:[{DOT}/]|->)\s*', tag, maxsplit=1)[0].strip()
+        if SEAT.fullmatch(first) or first.lower() in {k.lower() for k in known}:
             return _known(first, known)
     rest = head[tags.end() :] if tags else head
     if opened := re.match(OPENER, rest):
