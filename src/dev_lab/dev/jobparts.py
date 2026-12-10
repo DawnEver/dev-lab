@@ -96,7 +96,7 @@ from dev_lab.dev.harness import actions_run
 from dev_lab.dev.hostedparts import Hosted, hosted_parts
 from dev_lab.dev.partrows import ROW_SEPARATOR, needs_of_row, row_part
 from dev_lab.dev.platformparts import part_context, producer_argv
-from dev_lab.dev.producer import OUTCOME_VAR, Owner, outage_said, owned, producing, release_reason
+from dev_lab.dev.producer import OUTCOME_VAR, Owner, delivered_said, outage_said, owned, producing, release_reason
 from dev_lab.dev.unproduced import unproduced, unproduced_parts
 
 if TYPE_CHECKING:
@@ -409,7 +409,7 @@ def produce(
         return code
     for line in deliver_unit(root, client, sha, context):  # its own held result first (forgeoutbox.deliver_unit)
         emit(f'[jobparts] {line}', err=True)
-    if _settled(client, sha, context):
+    if delivered_said(said, context) or _settled(client, sha, context):
         return code
     description = outage_said(said) or release_reason(code, outage=None)
     status_post(client, sha, context=context, state='error', description=description, target_url=run_url(given))
