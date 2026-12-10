@@ -2,8 +2,9 @@
 
 The user (2026-12-03): "not a 24 h total -- at most 16 cores at once"; (2026-12-04) 16 on a verification grant,
 whose main job is testing, and no cap on a research one. The ceiling is the grant's ``concurrent_cores``
-(:attr:`lab_commons.hpc.grants.Grant.concurrent_cores`); what its pending and running tasks
-hold counts against it, and a part that does not fit is told the ceiling, the use and the door.
+(:attr:`lab_commons.hpc.grants.Grant.concurrent_cores`, derived from its Slurm account, D182/D183);
+what its pending and running tasks hold counts against it, and a part that does not fit is told the ceiling, its source,
+the use and the door.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from dev_lab.dev.forgetake import ClaimPass
 
 NOW = datetime(2026, 12, 4, tzinfo=UTC)
 WANTED = Candidate('r', 'main', 'a' * 40, 'base', 'part', NOW, 'slurm:u')
-HELD = 'concurrent_cores: u/acct holds 14 of 16 (pending + running)'
+HELD = 'concurrent_cores: u/acct holds 14 of 16 from acct cores = 16 (pending + running)'
 
 
 def _pass(cpu: float) -> ClaimPass:
@@ -37,12 +38,14 @@ def _pass(cpu: float) -> ClaimPass:
 def test_a_cpu_refusal_names_the_ceiling_the_use_and_the_door() -> None:
     why = _pass(2.0)._admission(WANTED, frozenset())
     assert why.startswith(f'not admitted: lacking cpu (4 asked, 2 free); {HELD}')
-    assert '[[hpc.grant]]' in why, 'the door: raise the grant ceiling where it is declared'
+    assert 'slurm_accounts' in why, "the door (D182/D183): raise the account's cores where it is declared"
     assert _pass(8.0)._admission(WANTED, frozenset()) == '', 'PLANTED CONTROL: room admits'
 
 
 def test_the_held_line_reads_each_grants_ceiling_against_its_pending_and_running_cores() -> None:
-    grant = Grant(user='u', hosts=('h',), slurm_account='acct', concurrent_cores=16)
+    grant = Grant(
+        user='u', hosts=('h',), slurm_account='acct', concurrent_cores=16, concurrent_cores_source='acct cores = 16'
+    )
     quota = Quota(account='acct', cpus=96, mem_mb=None, gpus=None, default_qos='normal')
     snapshot = Snapshot(nodes=(), partitions={}, quota=quota, usage={'forge': Held(1, 8.0), '': Held(1, 6.0)})
     assert cores_held([(grant, snapshot)]) == HELD

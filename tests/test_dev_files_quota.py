@@ -102,7 +102,13 @@ def test_the_card_states_the_storage_and_says_a_full_home_claims_nothing(tmp_pat
     assert 'AT THE FILE LIMIT' not in storage_text(parse_mmlsquota(AT_BYTE_LIMIT)), 'PLANTED CONTROL'
     assert storage_text(None).startswith('unread'), 'unreadable is stated, never a zero'
     snapshot = _snapshot()
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='carol', slurm_account='a', concurrent_cores=None)])
+    machine: Any = SimpleNamespace(
+        grants=[
+            SimpleNamespace(
+                user='carol', slurm_account='a', concurrent_cores=None, request_cores=16, request_cores_source=''
+            )
+        ]
+    )
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: full)
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: snapshot)
     standing = cluster.standing()

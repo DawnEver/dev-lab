@@ -280,6 +280,7 @@ def tick(
     clock: Callable[[], float] = time.monotonic,
     say: Callable[[str], None] = lambda _line: None,
     cores_held: str = '',
+    request_cap: tuple[float, str] | None = None,
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
 
@@ -323,7 +324,8 @@ def tick(
     pass to the requests its head carries (D124(1): a research seat's one on-demand pass, ``forge request --run``).
     *say* hears each line the moment the tick adds it.
     *cores_held* is the cluster standing's concurrent-core line (:func:`dev_lab.dev.forgeslurm.cores_held`), said
-    on a ``cpu`` refusal; ``''`` on a box.
+    on a ``cpu`` refusal; ``''`` on a box. *request_cap* is the seat grant's request cap and its source
+    (:attr:`lab_commons.hpc.grants.Grant.request_cores`), what its running requests may hold together.
     """
     began = clock()
     lines = _Said(say, status_flushed(root, client))
@@ -373,11 +375,10 @@ def tick(
         serves=serves or Serves.of(section(SERVE_TABLE)), reserve=reserve, box=box,
         test_budget=read_budget(section),
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
-        files_held=account_files_held if serve.hpc else lambda: '',
-        seat_role=role, allocation=_allocation(built) if serve.hpc else None,
+        files_held=account_files_held if serve.hpc else lambda: '', seat_role=role,
         request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
         seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
-        cores_held=cores_held,
+        cores_held=cores_held, request_cap=request_cap, allocation=_allocation(built) if serve.hpc else None,
         runs_tests=bool(serve.hpc) and (seat_runs_tests(root) if runs_tests is None else runs_tests),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches
