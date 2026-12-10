@@ -4,18 +4,24 @@
 the live door and the config-source CI (:mod:`dev_lab.ops.configcheck`, ``structure_only``) refuse the same shapes.
 A host's file is migrated ONCE, in its reviewed source, and lands through ``config apply``; nothing upgrades it on
 read. A key of a role table outside :data:`RETIRED` is the role's own "unknown keys" refusal.
+
+The verbs that REPLACE the live file (:data:`PAST_RETIRED`: ``config apply`` and the ``consent`` verbs its credential
+needs) load the LIVE file past its retired keys (:func:`pending`): each is reported "pending config apply" and dropped,
+so a retirement never locks a host out of the one door that lands it. Every other verb and every candidate still
+refuse (:func:`refuse`), the refusal naming ``config apply`` as the door.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+import argparse
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from dev_lab.dev._forgebackends import GITHUB, backend_for
 from dev_lab.dev.forge import forge_of_url
 
-__all__ = ['RETIRED', 'Retired', 'refuse']
+__all__ = ['PAST_RETIRED', 'RETIRED', 'Retired', 'live_retired', 'pending', 'refuse']
 
 
 @dataclass(frozen=True)
@@ -42,6 +48,13 @@ RETIRED: Final = (
     Retired('forge', 'read_only', 'declare each login as [ops.forge.accounts.<login>] role = "read", '
                                   'repos = ["<owner>/<name>", ...] (#402)'),
 )  # fmt: skip
+
+#: ``(verb, action)``: the verb forms that load the LIVE file past its retired keys -- the door that replaces it,
+#: and the issuer verbs that verify and redeem its credential.
+PAST_RETIRED: Final = frozenset({('config', 'apply'), ('consent', 'ready'), ('consent', 'serve')})
+
+#: The door every refusal names: the reviewed source migrates, ``config apply`` lands it.
+_DOOR: Final = 'fix the reviewed source; the live file lands it through `config apply`, which loads past retired keys'
 
 #: The roles that act on GitHub as an App since #403, never with a standing token.
 _APP_ROLES: Final = ('breakglass', 'judge')
@@ -71,7 +84,38 @@ def _found(ops: Mapping[str, Any]) -> Iterator[str]:
     yield from _github_tokens(ops)
 
 
-def refuse(ops: Mapping[str, Any]) -> None:
-    """Raise :class:`ValueError` naming EVERY retired shape *ops* holds, each with its migration; else return."""
+def refuse(ops: dict[str, Any]) -> dict[str, Any]:
+    """Raise :class:`ValueError` naming EVERY retired shape *ops* holds, each with its migration; else return *ops*."""
     if found := list(_found(ops)):
-        raise ValueError('; '.join(found))
+        msg = f'{"; ".join(found)} ({_DOOR})'
+        raise ValueError(msg)
+    return ops
+
+
+def pending(ops: dict[str, Any], warn: Callable[[str], object]) -> dict[str, Any]:
+    """*ops* without its retired shapes, each *warn*-ed "pending config apply" (the live file, :data:`PAST_RETIRED`).
+
+    A retired key drops from its table; a retired GitHub token drops its host from the role's ``tokens``.
+    """
+    for said in _found(ops):
+        warn(f'[ops] warning: {said} (pending config apply)')
+    kept: dict[str, Any] = {}
+    for name, value in ops.items():
+        if not isinstance(value, Mapping):
+            kept[name] = value
+            continue
+        table: dict[str, Any] = {key: cell for key, cell in cast('Mapping[str, Any]', value).items()
+                                 if not any(row.table == name and row.key == key for row in RETIRED)}  # fmt: skip
+        tokens: Any = table.get('tokens')
+        if name in _APP_ROLES and isinstance(tokens, Mapping):
+            held = cast('Mapping[str, Any]', tokens)
+            table['tokens'] = {host: token for host, token in held.items() if not _on_github(host)}
+        kept[name] = table
+    return kept
+
+
+def live_retired(args: argparse.Namespace, warn: Callable[[str], object]) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """How *args*' verb loads the LIVE file's retired shapes: :func:`pending` for :data:`PAST_RETIRED`, else refused."""
+    if (args.verb, args.action) in PAST_RETIRED:
+        return lambda ops: pending(ops, warn)
+    return refuse

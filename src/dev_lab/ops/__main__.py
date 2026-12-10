@@ -23,6 +23,7 @@ from lab_commons.log import emit
 
 from dev_lab.ops import (
     alertless,
+    configretired,
     configverbs,
     consentverbs,
     disk,
@@ -98,7 +99,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sized = disk.measure(args.gitea_data) if args.verb == 'disk' else None
         return sized if sized is not None else disk.clean(args.gitea_data, args.journal_max_mb)
     try:
-        config = load(args.config, alerts=not alertless.sends_no_alert(args))
+        config = load(
+            args.config,
+            alerts=not alertless.sends_no_alert(args),
+            retired_keys=configretired.live_retired(args, lambda said: emit(said, err=True)),
+        )
     except (ValueError, TypeError) as bad:
         emit(f'[ops] {bad}', err=True)
         return 2
