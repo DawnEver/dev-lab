@@ -165,6 +165,10 @@
           "run": "matrix=\"$(uv run --no-sync python -m dev_lab.dev.jobparts matrix --runners hosted --event \"$PARTS_EVENT\")\"; echo \"matrix=$matrix\" >> \"$GITHUB_OUTPUT\""
         }
       ],
+      "permissions": {
+        "contents": "read",
+        "statuses": "write"
+      },
       "outputs": {
         "matrix": "${{ steps.matrix.outputs.matrix }}",
         "event": "${{ env.PARTS_EVENT }}",

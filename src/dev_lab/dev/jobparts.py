@@ -277,6 +277,13 @@ def matrix(
     return {'include': generic if hosted else every}
 
 
+#: Why a refused ``tests/base`` error post is the TOKEN's grant, not the credential: the job must hold it.
+POST_REFUSED: Final = (
+    'the tests/base error post above was refused: the job token lacks `statuses: write` -- the rendered ci.yml '
+    'grants it to the parts job (dev_lab.dev.ci_base.toml); re-render the workflow, never re-store a credential'
+)
+
+
 def command_part(text: str) -> bool:
     """Whether pyproject *text* declares :mod:`dev_lab.dev.commandpart` its producer: one part, never collected."""
     return declared_command(text) is not None
@@ -429,7 +436,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             found = matrix(args.root, collect=collect, event=args.event, hosted=args.runners == 'hosted')
         except ValueError as cause:  # UndeclaredPart among them
-            emit(f'[jobparts] {no_matrix(client_for(args.root), head_sha(args.root), cause, os.environ)}', err=True)
+            emit(f'[jobparts] {part_context(BASE)}: {NO_MATRIX}: {cause}', err=True)  # the cause first, posted or not
+            try:
+                emit(f'[jobparts] {no_matrix(client_for(args.root), head_sha(args.root), cause, os.environ)}', err=True)
+            except ForgeCallFailed as refused:
+                emit(f'[jobparts] {POST_REFUSED}: {refused}', err=True)
             return 1
         emit(json.dumps(found))
         return 0
