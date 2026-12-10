@@ -25,21 +25,24 @@ THE PAGING KINDS ARE CONDITIONS (:data:`CONDITIONS`), paged by :meth:`Router.sta
 ``alert-pages.json`` beside the machine file. Every other alert is an EVENT (:meth:`Router.alert`): a page-level one
 is sent now, a digest one is appended to ``alert-digest.jsonl`` beside ``forge-alarms.json``.
 
-THE DIGEST IS FLUSHED ONCE A DAY (:meth:`Router.flush`) at the first route at or after ``[alerts] digest_hour``
-(UTC, default :data:`DIGEST_HOUR`): every route calls it, and so do the forge serve tick and each supervision cycle,
-so a quiet day still flushes yesterday's lines. ONE message per day to every enabled channel, grouped by kind with
-its count and its latest subject; an empty day sends nothing. Nothing is deleted from the record: the forge's own
-records and the structured stderr lines keep every alert; only the paging is demoted.
+THE DIGEST IS FLUSHED ONCE A DAY (:meth:`Router.flush`) at the first route at or after ``[alerts] digest_at``
+(``"HH:MM <UTC or IANA zone>"``, default :data:`DIGEST_AT`, :func:`digest_at`): every route calls it, and so do the
+forge serve tick and each supervision cycle, so a quiet day still flushes yesterday's lines. ONE message per day to
+every enabled channel, grouped by kind with its count and its latest subject; an empty day sends nothing. Nothing is
+deleted from the record: the forge's own records and the structured stderr lines keep every alert; only the paging is
+demoted.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Final, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lab_commons.compute.durable import durable_text
 from lab_commons.config import config_path
@@ -53,7 +56,7 @@ __all__ = [
     'CONSENT_LOCKOUT',
     'CONSENT_LOCKOUT_SOLICITED',
     'DIGEST',
-    'DIGEST_HOUR',
+    'DIGEST_AT',
     'FLEET_DARK',
     'HEALTH',
     'HEALTH_COMPONENTS',
@@ -66,6 +69,7 @@ __all__ = [
     'SUPERVISION',
     'Router',
     'anomaly_kind',
+    'digest_at',
     'digest_notice',
     'episodes',
     'level',
@@ -90,8 +94,12 @@ PAGES: Final = frozenset({HEALTH, FLEET_DARK, SUPERVISE_REFUSED, SERVER_PRESSURE
 CONDITIONS: Final = PAGES
 #: How long a condition must hold continuously before it pages.
 HOLD: Final[Mapping[str, timedelta]] = {HEALTH: timedelta(minutes=15), FLEET_DARK: timedelta(hours=1)}
-#: The UTC hour the day's digest goes out, unless ``[alerts] digest_hour`` declares another.
-DIGEST_HOUR: Final = 8
+#: When the day's digest goes out, unless ``[alerts] digest_at`` declares another (toolchain ledger D191).
+DIGEST_AT: Final = '08:00 UTC'
+#: The key ``digest_at`` replaced (D191: a value carries its unit and zone), refused naming its replacement.
+_RETIRED_DIGEST_HOUR: Final = 'digest_hour'
+#: ``HH:MM <zone>``: a 24-hour clock time and ``UTC`` or an IANA zone name.
+_CLOCK: Final = re.compile(r'(?P<hour>\d{1,2}):(?P<minute>\d{2}) +(?P<zone>\S+)')
 
 _PAGES_NAME: Final = 'alert-pages.json'
 _DIGEST_NAME: Final = 'alert-digest.jsonl'
@@ -112,6 +120,32 @@ def level(kind: str, alerts: Mapping[str, Any]) -> str:
     return PAGE if kind in PAGES or kind in _names(alerts, PAGE) else DIGEST
 
 
+def digest_at(alerts: Mapping[str, Any]) -> tuple[int, int, tzinfo]:
+    """``[alerts] digest_at`` as ``(hour, minute, zone)``; ``"HH:MM UTC"`` or ``"HH:MM <IANA zone>"``.
+
+    Raises:
+        ValueError: the retired ``digest_hour`` is declared, or ``digest_at`` is not a clock time with its zone.
+
+    """
+    if _RETIRED_DIGEST_HOUR in alerts:
+        msg = (
+            f'[alerts] digest_hour = {alerts[_RETIRED_DIGEST_HOUR]!r} is retired (toolchain ledger D191: a time '
+            f'carries its zone): write digest_at = "{DIGEST_AT}" (your hour as "HH:MM <UTC or IANA zone>")'
+        )
+        raise ValueError(msg)
+    value: object = alerts.get('digest_at', DIGEST_AT)
+    found = _CLOCK.fullmatch(value.strip()) if isinstance(value, str) else None
+    msg = f'[alerts] digest_at = {value!r} is not a clock time with its zone: write e.g. digest_at = "{DIGEST_AT}"'
+    if found is None:
+        raise ValueError(msg)
+    try:
+        zone: tzinfo = UTC if found['zone'] == 'UTC' else ZoneInfo(found['zone'])
+        when = datetime(2000, 1, 1, int(found['hour']), int(found['minute']), tzinfo=zone)
+    except (ValueError, ZoneInfoNotFoundError) as error:
+        raise ValueError(msg) from error
+    return when.hour, when.minute, zone
+
+
 def _home() -> Path:
     return config_path().parent
 
@@ -129,7 +163,7 @@ class Router:
     """Route each alert by its kind's level: page through *send* now, or record it for the day's digest.
 
     Attributes:
-        alerts: the ``[alerts]`` table (its ``page``, ``digest`` and ``digest_hour`` keys).
+        alerts: the ``[alerts]`` table (its ``page``, ``digest`` and ``digest_at`` keys).
         send: the single sender -- :meth:`dev_lab.supervise.alert.Notifier.send`, every enabled channel.
         home: where the page episodes and the digest live (default: beside the machine file).
 
@@ -205,11 +239,11 @@ class Router:
 
     def flush(self, *, now: datetime | None = None) -> list[Delivery]:
         """Send the day's digest once, at or after the declared hour; an empty day marks the day and sends nothing."""
-        now = now or datetime.now(UTC)
-        hour = int(self.alerts.get('digest_hour', DIGEST_HOUR))
-        day = now.date().isoformat()
+        hour, minute, zone = digest_at(self.alerts)
+        local = (now or datetime.now(UTC)).astimezone(zone)
+        day = local.date().isoformat()
         mark = self.home / _FLUSHED_NAME
-        if now.hour < hour or _read(mark).get('day') == day:
+        if (local.hour, local.minute) < (hour, minute) or _read(mark).get('day') == day:
             return []
         path = self.home / _DIGEST_NAME
         lines = path.read_text(encoding='utf-8').splitlines() if path.is_file() else []
