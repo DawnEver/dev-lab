@@ -46,7 +46,6 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
-    _task_ready,
     hoststrength,
     native_session,
     openfix,
@@ -90,6 +89,7 @@ from dev_lab.dev.taskmigrate import migrate
 _task_broadcast = lazy('dev_lab.dev._task_broadcast')
 taskasks = lazy('dev_lab.dev.taskasks')
 taskbacklog = lazy('dev_lab.dev.taskbacklog')
+_task_ready = lazy('dev_lab.dev._task_ready')
 taskclaim = lazy('dev_lab.dev.taskclaim')
 
 __all__ = [
