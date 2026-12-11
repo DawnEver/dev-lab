@@ -116,6 +116,9 @@ class FakeForge:
             raise DeclarationUnread(unread)
         return self.lock
 
+    def relock_pull(self) -> tuple[int, str] | None:
+        return None
+
     def declaration(self, ref: str) -> str:
         if ref not in self.manifests:
             unread = f'pyproject.toml at {ref} cannot be read: 404'

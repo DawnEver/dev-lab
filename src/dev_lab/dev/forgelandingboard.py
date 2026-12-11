@@ -15,6 +15,10 @@ Every gate is the existing judge's, asked read-only (:func:`dev_lab.dev.forgelan
 :func:`dev_lab.dev.forgestatus.status_list`); the board re-implements none. Reads are bounded: ONE listing (a
 repeated page stops it, :func:`dev_lab.dev.forgepulls.pages`), then per-PR reads.
 
+ORDER is oldest first, save one: while integration's lock lags (:func:`lock_lags`, THE ``lock/lag`` reading), the
+rolling relock PR (:func:`dev_lab.dev.forgegates.rolling_relock`) ranks first -- landing it is the one fix of every
+PR's red ``lock/lag`` (2026-12-11).
+
 AGE is since the PR was OPENED (``created_at``): neither forge's pull JSON carries the moment it became ready, and
 the board says so on every row. A PR past :data:`OVERDUE_H` is flagged; ``--post N`` keeps ONE comment on
 integration thread *N* naming them, updated in place (:func:`dev_lab.dev.forgepulls.comment_upsert`, the door
@@ -38,18 +42,34 @@ from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, NOT_PARTS
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgefirstreview import FIRST_REVIEW
 from dev_lab.dev.forgegates import CONFLICT as ADMISSION_CONFLICT
+from dev_lab.dev.forgegates import rolling_relock
+from dev_lab.dev.forgeheadgate import lag_verdict
 from dev_lab.dev.forgehold import is_held
 from dev_lab.dev.forgelanding import ADMISSION, REVIEW, landing_walls
 from dev_lab.dev.forgepulls import Marker, comment_upsert, pages, pull_of
 from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.lanepolicy import load_policy
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from dev_lab.dev.forgegates import Wall
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['AWAITING', 'CONFLICT', 'EVIDENCE', 'FINAL', 'FIRST', 'HELD', 'OVERDUE_H', 'Row', 'board', 'main', 'text']
+__all__ = [
+    'AWAITING',
+    'CONFLICT',
+    'EVIDENCE',
+    'FINAL',
+    'FIRST',
+    'HELD',
+    'OVERDUE_H',
+    'Row',
+    'board',
+    'lock_lags',
+    'main',
+    'text',
+]
 
 HELD: Final = 'held'
 CONFLICT: Final = 'conflict'
@@ -73,6 +93,7 @@ class Row:
     since: str
     gate: str
     detail: str
+    relock: bool = False
 
     @property
     def overdue(self) -> bool:
@@ -119,16 +140,22 @@ def gate(root: Path, client: Client, pull: PullRequest) -> tuple[str, str]:
     return AWAITING, 'every landing wall clear; the forge merges it server-side'
 
 
-def board(root: Path, client: Client, *, now: datetime) -> list[Row]:
-    """Every open non-draft PR as a :class:`Row`, oldest first: ONE bounded listing, then per-PR reads."""
+def lock_lags(root: Path) -> bool:
+    """Whether ``origin/<integration>``'s lock is red on ``lock/lag`` (``forgeheadgate.lag_verdict``)."""
+    return lag_verdict(root, f'origin/{load_policy(root).integration}')[0] == 'failure'
+
+
+def board(root: Path, client: Client, *, now: datetime, lagging: Callable[[Path], bool] = lock_lags) -> list[Row]:
+    """Every open non-draft PR as a :class:`Row`, oldest first, the relock first while the lock lags."""
     rows: list[Row] = []
     for raw in pages(client, f'{client.repo}/pulls', {'state': 'open'}, bound=None):
         pull = pull_of(raw)
         if pull.draft or pull.state != 'open':
             continue
         name, detail = gate(root, client, pull)
-        rows.append(Row(pull.number, pull.title, _age(raw, now), SINCE, name, detail))
-    return sorted(rows, key=lambda row: (-(row.age_h or 0.0), row.number))
+        rows.append(Row(pull.number, pull.title, _age(raw, now), SINCE, name, detail, rolling_relock(pull)))
+    first = any(row.relock for row in rows) and lagging(root)
+    return sorted(rows, key=lambda row: (not (first and row.relock), -(row.age_h or 0.0), row.number))
 
 
 def _hours(row: Row) -> str:

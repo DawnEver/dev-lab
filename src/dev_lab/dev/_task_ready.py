@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from dev_lab.dev import taskbacklog, taskjournal, taskmodules
+from dev_lab.dev import hoststrength, native_session, taskbacklog, taskjournal, taskmodules
 from dev_lab.dev._task_io import TaskRefused
 
 if TYPE_CHECKING:
@@ -122,3 +122,16 @@ def short(root: Path, slug: str, seat: str) -> str:
         f'one (fewer than {READY_FLOOR}, D586 M2). Door: refill with python -m dev_lab.dev.task backlog add '
         f'"<item>" --source <ref> --estimate <d> --task {slug}, or answer the receipts it waits on (task asks)'
     )
+
+
+def weak_skip(root: Path, fields: dict[str, str]) -> tuple[Callable[[taskbacklog.Item], bool] | None, str]:
+    """On a weak host, ``task next``'s skip of native-heavy items (goal or title, :mod:`hoststrength`) and its door."""
+    if not hoststrength.weak_here(machine := native_session.machine_name()):
+        return None, ''
+    goal = hoststrength.heavy_work(fields.get('description', ''))
+    skipped = (
+        f'weak host: {machine} ({hoststrength.strength(machine)}) takes no native-heavy item (a goal or title naming '
+        f'{hoststrength.HEAVY_WORK.pattern}).\nDoor: reassign to a strong host -- strong seats: '
+        f'{hoststrength.strong_seats(taskmodules.seats(root))}'
+    )
+    return (lambda item: goal or hoststrength.heavy_work(item.title)), skipped
