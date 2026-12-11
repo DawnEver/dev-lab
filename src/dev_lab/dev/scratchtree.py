@@ -284,7 +284,8 @@ def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callab
             ''
             if base
             else f'not declared disposable -- only a tree made by --scratch is discarded; an ordinary or '
-            f'detached tree holding nothing unlanded goes by: --remove {name}'
+            f'detached tree holding nothing unlanded goes by: --remove {name}; one holding unlanded work, '
+            f'untracked files included, on the user words: --remove {name} --approved "<the user words>"'
         )
         or ('locked (git worktree unlock first)' if tree in locked else '')
         or sessionworktrees.foreign(tree)
