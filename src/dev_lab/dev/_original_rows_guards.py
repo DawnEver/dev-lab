@@ -19,6 +19,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'writeallow',  # ORIGINAL: 2026-11-30, the [writeroots] allow spelling judge, split from writeroots
     'sessioncheck',  # ORIGINAL: 2026-11-30, MAIN-CHECKOUT-ON-INTEGRATION and the env fit, said at session start
     'sessionlanes',  # ORIGINAL: 2026-11-30, a session's lanes left uncommitted or unpushed, reported at Stop
+    'ephemeralbox',  # ORIGINAL: 2026-12-11, an ephemeral box ([dev] persist) rebuilds what a reboot lost
     'machinehooks',  # ORIGINAL: 2026-11-30, the trampoline running session checks from the machine's dev-lab env
     'ruletext',  # ORIGINAL: 2026-11-27, BARE-PYTHON in prose, a rule page's code span names its interpreter
     'reap',  # ORIGINAL: 2026-12-01, the reap door for leaked family processes

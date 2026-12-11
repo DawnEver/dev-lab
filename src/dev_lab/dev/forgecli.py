@@ -41,7 +41,7 @@ from lab_commons.hpc.declared import RetiredTable
 from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedeadline, forgegittimeout
+from dev_lab.dev import ephemeralbox, forgedeadline, forgegittimeout
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -179,6 +179,9 @@ def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -
 
     The verb ends within *deadline_s* (:mod:`dev_lab.dev.forgedeadline`), naming the phase it was stopped in.
     """
+    if rebuilding := ephemeralbox.refusal(Path.cwd()):  # an ephemeral box mid-rebuild: the ETA, not a half-built env
+        emit(rebuilding, err=True)
+        return 2
     if behind := env_behind_lock(argv, Path.cwd()):  # local and quick: said before the deadline clock starts
         emit(behind, err=True)
     code = forgedeadline.bounded(
