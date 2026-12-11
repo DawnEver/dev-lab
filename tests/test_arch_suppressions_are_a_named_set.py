@@ -1516,7 +1516,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/forgecli.py',
         'PLC0415',
-        'from dev_lab.dev import forgetaskplan, prcurrent',
+        'from dev_lab.dev import forgetaskplan, prcurrent, prheads',
     ): 'a door, imported when its verb runs',
     (
         'src/dev_lab/dev/forgecli.py',

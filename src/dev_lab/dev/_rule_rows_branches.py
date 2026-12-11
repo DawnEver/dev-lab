@@ -116,9 +116,13 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'folded into it with a comment naming the cause (folded into #<N>); one opened against the trunk is '
             'retargeted with a comment saying why. Each task branch carries ONE integration comment (or, without a '
             'PR, one `integration` commit status) updated in place by `forge integration`, never a new one per '
-            'tick; a missing or failing verdict gates only the land onto integrate/main (D554).'
+            'tick; a missing or failing verdict gates only the land onto integrate/main (D554). Where a repo '
+            'declares `[tool.dev_lab.integrator] pr_heads = "integration"` (a consumer ruling, D97), `forge pr '
+            'create` and `pr ready` refuse any head but an open task`s `pr/<task>/integration` (its `derived` '
+            'branches and `pr/relock` excepted), naming the merge into it as the door, and frozen rows ride that '
+            'one PR, the landing checking their receipt; elsewhere a PR may open from any head.'
         ),
-        ('tests/test_dev_branchflow.py',),
+        ('tests/test_dev_branchflow.py', 'tests/test_dev_prheads.py'),
     ),
     (
         'ONE-WRITER-PER-SESSION-BRANCH',

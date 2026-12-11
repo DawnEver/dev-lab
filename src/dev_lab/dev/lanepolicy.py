@@ -28,6 +28,7 @@ from dev_lab.dev.familymanifest import manifest_text
 __all__ = [
     'FAMILY_INTEGRATION',
     'FAMILY_MERGE_SYSTEMS',
+    'PR_HEADS',
     'UNDECLARED_INTEGRATION',
     'Derived',
     'IntegrationNotDeclared',
@@ -43,6 +44,9 @@ _TABLE: Final = 'integrator'
 #: The family's integration branch name: what a repo declaring no ``integration`` is told to declare, and the one
 #: PR base a checkout without the table is still judged against (:mod:`dev_lab.dev.forgemergeready`).
 FAMILY_INTEGRATION: Final = 'integrate/main'
+
+#: The values of ``pr_heads``: ``any`` (the default) or ``integration`` (one PR per task).
+PR_HEADS: Final[tuple[str, ...]] = ('any', 'integration')
 
 #: The hosted OSes whose parts gate a merge beside ``base`` (``tests/windows``, ``tests/base@windows``), when a repo
 #: declares no ``merge_systems`` (user ruling 2026-11-27, dev-lab #1045): Windows is a merge condition, macOS is
@@ -120,6 +124,10 @@ class Policy:
     #: The DERIVED machine branches (:class:`Derived`): each regenerated whole by its producer, so LOSSLESS-DELETE
     #: deletes it whatever it carries. ``()``: every branch is judged by its content.
     derived: tuple[Derived, ...] = ()
+    #: Which heads ``forge pr create`` / ``pr ready`` accept (:mod:`dev_lab.dev.prheads`, PROPOSED): ``"any"``
+    #: opens a PR from any branch; ``"integration"`` only from ``pr/<task>/integration`` of an open task, one PR per
+    #: task, feature branches merged into it (a consumer ruling, D97) -- ``derived`` branches excepted.
+    pr_heads: str = 'any'
 
 
 def load_policy(root: Path) -> Policy:
@@ -173,6 +181,9 @@ def policy_from(text: str, origin: str) -> Policy:
             f'[tool.dev_lab.{_TABLE}] merge_systems in {origin} names {unknown_os}, which no hosted runner is; '
             f'the OS names are {sorted(OS_NAMES.values())}'
         )
+        raise ValueError(msg)
+    if declared.get('pr_heads', 'any') not in PR_HEADS:
+        msg = f'[tool.dev_lab.{_TABLE}] pr_heads in {origin} is {declared["pr_heads"]!r}; the values are {PR_HEADS}'
         raise ValueError(msg)
     if 'derived' in declared:
         declared = declared | {'derived': _derived(declared['derived'], origin)}
