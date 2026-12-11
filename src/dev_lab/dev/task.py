@@ -241,12 +241,7 @@ VERBS: Final = (
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
     ('list', 'agent', '', 'every open task: slug, open items, decisions, goal'),
     ('show', 'agent', '[<slug>]', 'TASK.md and the whole journal (an archived task too)'),
-    (
-        'index',
-        'agent',
-        '[<slug>] [--out <toml>]',
-        'every decision and the clauses a citation names (taskjournal.CITATION) as TOML; --out rewrites that file',
-    ),
+    ('index', 'agent', '[<slug>] [--out <toml>]', 'every decision and the clauses its citations name, as TOML'),
     ('migrate', 'owner', '<checkout>... [--dry-run]', 'the one-time move of retired stores; open tasks get issues'),
 )
 

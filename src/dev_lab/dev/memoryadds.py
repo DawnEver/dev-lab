@@ -255,12 +255,9 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
                     'a memory entry is immutable -- write a new entry with `corrects:` instead; a line that is WRONG '
                     'is corrected in place only with the user-approved note `> '
                     + AMENDMENT_NOTE.format(day='<yyyy-mm-dd>', reason='<why>', approved="<the user's words>")
-                    + '` and the other lines replaced one-for-one (each removed line replaced by exactly one, none '
-                    "added or removed) or moved verbatim into the same change's D26 translation `<stem>.zh.md`, or "
-                    'only the missing name/description frontmatter added; '
-                    'a missing `created:` is added alone, and only as the date of the directory holding the entry; '
-                    'an edit that only removes CJK is admitted (CJK-REMOVAL): no CJK left, each changed line held CJK '
-                    'and keeps its other characters in order, a gloss may stand in its place'
+                    + '` and the other lines replaced one-for-one or moved verbatim into its D26 `<stem>.zh.md`; '
+                    'or name/description or a lone `created:` (its directory date) added; an edit that only removes '
+                    'CJK is admitted (CJK-REMOVAL): each changed line held CJK, its other characters kept in order'
                 )
                 out.append(f'{old}: {remedy}')
         elif status in 'DRT' and is_memory(old) and not (status == 'D' and is_attachment(old)):

@@ -1931,6 +1931,21 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/sessionlanes.py',
         'PLC0415',
+        'from dev_lab.dev.lanepolicy import load_policy',
+    ): 'the lane policy is read only for an unpushed feature lane, off the Stop hook light start',
+    (
+        'src/dev_lab/dev/famtests/familykeys.py',
+        'S607',
+        "['git', 'show', f'origin/{TRUNK}:{FAMILY_FILE}'],",
+    ): 'git resolved on PATH as every family check does; the arguments are fixed, no user input',
+    (
+        'tests/test_dev_toolcensus.py',
+        'E731',
+        "ok = lambda _p: (True, 'install complete')",
+    ): 'a one-line fake probe handed to the code under test',
+    (
+        'src/dev_lab/dev/sessionlanes.py',
+        'PLC0415',
         'from dev_lab.dev.forgeclient import client_for',
     ): 'the forge only when a seat is named',
     (

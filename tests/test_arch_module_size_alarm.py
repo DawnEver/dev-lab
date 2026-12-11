@@ -119,7 +119,7 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/reclaim.py': 367,  # D170 (1): to be split
     'src/dev_lab/dev/relock.py': 398,  # D170 (1): to be split
     'src/dev_lab/dev/roles.py': 327,  # D170 (1): to be split
-    'src/dev_lab/dev/task.py': 541,  # D170 (1): to be split
+    'src/dev_lab/dev/task.py': 537,  # D170 (1): to be split
     'src/dev_lab/dev/taskauthority.py': 349,  # D170 (1): to be split
     'src/dev_lab/dev/taskbacklog.py': 469,  # D170 (1): to be split
     'src/dev_lab/dev/taskclaim.py': 371,  # D170 (1): to be split
