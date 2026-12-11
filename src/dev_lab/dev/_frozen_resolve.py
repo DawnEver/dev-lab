@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
 from dev_lab.dev._frozen_since import git
-from dev_lab.dev.mergeresolution import conflicted
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -142,6 +141,8 @@ def _merged(
 
 def resolve(spec: Freezing, root: Path) -> list[str]:
     """Settle *root*'s mid-merge freeze file; the causes it is not admitted, else empty (written and staged)."""
+    from dev_lab.dev.mergeresolution import conflicted  # noqa: PLC0415 -- see the suppression's declaration
+
     if _git_or_none(root, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD') is None:
         return ['no merge is in progress (MERGE_HEAD absent): `frozen resolve` settles a sync merge only']
     try:

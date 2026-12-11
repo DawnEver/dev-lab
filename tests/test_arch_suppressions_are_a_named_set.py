@@ -235,6 +235,12 @@ ALLOWED: Final[dict[Site, str]] = {
     ): 'the deadline names the phase a blocked main thread is in, and the interpreter offers that stack to '
     'another thread only as sys._current_frames (documented in the sys module; no public spelling exists)',
     (
+        'src/dev_lab/dev/_frozen_resolve.py',
+        'PLC0415',
+        'from dev_lab.dev.mergeresolution import conflicted',
+    ): 'frozen imports this module on every frozen-files hook (HOOK-UNDER-FIVE-SECONDS), and mergeresolution pulls '
+    'mergeaudit and the forge stack; only a mid-merge `frozen resolve` asks for the conflicted set',
+    (
         'src/dev_lab/dev/indexlock.py',
         'PLC0415',
         'from dev_lab.dev import liverun',
