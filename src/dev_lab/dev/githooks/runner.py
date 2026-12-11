@@ -49,7 +49,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import familyroot, lockpins, metrics, venvpointer, walls
+from dev_lab.dev import lockpins, metrics, venvpointer, walls
 from dev_lab.dev.githooks import fitting, inprocess, kitlag, novenv
 from dev_lab.dev.githooks._gitread import (
     PushLine,
@@ -313,20 +313,18 @@ def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:
 
     Consumer v1 #1557: a new worktree's post-checkout fell back to the main checkout's stale kit, whose follow
     ignored ``lab.nativeBuild=false`` and detached a native build. A kit behind the target's lock launches nothing.
+    The door is the target's own bootstrap only: following the main checkout first (2026-12-11) stalled whenever that
+    checkout held another session's uncommitted edits, and its lock is not the target's anyway.
     """
     stale = lockpins.mismatches(lockpins.installed_git(), lockpins.locked_git(root / 'uv.lock'))
     if not stale:
         return None
     lagging = '; '.join(f'{one.name} {one.commit[:12]}, lock pins {pin[:12]}' for one, pin in stale)
-    try:
-        main = familyroot.main_checkout(root).as_posix()
-    except RuntimeError:
-        main = '<main checkout>'
     return (
         f"[githooks] {stage}: ENV-BEHIND-LOCK -- the borrowed kit {sys.executable} is behind {root.as_posix()}'s "
         f'lock ({lagging}), so nothing was launched.\n'
-        f'[githooks] {stage}: Door: bring the kit current: {sys.executable} -m '
-        f'dev_lab.dev.venvfollow --root {main}; then bootstrap this checkout with that current kit: {door}'
+        f'[githooks] {stage}: Door: {door} --no-native (it syncs THIS checkout`s own lock whatever kit '
+        'runs it and builds no native: a hook needs none, verify still does), then retry.'
     )
 
 

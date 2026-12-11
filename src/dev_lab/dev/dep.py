@@ -402,7 +402,7 @@ def _run(
                 run=run,
                 census=census,
                 natives=_native_build(root, natives, environment=environment, run=run, census=census)
-                if nativelane.asks_native(root, natives)
+                if nativelane.asks_native(root, natives) and not args.no_native
                 else None,  # a source-only lane or a held native build never asks the box for the native price
             )
         )
@@ -425,7 +425,7 @@ def _run(
     sync = functools.partial(
         _sync, args, root, base=base, selected=selected, paths=paths, environment=environment, locking=locking, run=run
     )
-    return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping)
+    return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping, no=args.no_native)
 
 
 def _native_build(

@@ -182,7 +182,7 @@ def install_verb(config: OpsConfig, root: Path) -> int:
         steps += _retire_and_join(config, root, live=True)
         if config.gitea is not None and (owed := gitea_restart_step(config.gitea)) in steps:
             restarted = gitea_restart(config.gitea, root, lambda argv: launch.run(argv, check=False).returncode)
-            emit(f'{"restarted" if restarted else "FAILED":9} {config.gitea.service} (app.ini changed)')
+            emit(f'{"restarted" if restarted else "FAILED":9} {config.gitea.service} (app.ini or drop-in changed)')
             steps = tuple(step for step in steps if step != owed) if restarted else steps
         if config.postgres is not None:  # declared roles: ensured, like the units, only from a consented config
             ensured = pgroles.ensure(config.postgres)

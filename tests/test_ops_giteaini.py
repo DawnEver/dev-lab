@@ -90,7 +90,7 @@ def test_a_changed_file_is_backed_up_and_restarted_once(tmp_path: Path) -> None:
     assert done.next_steps.count(restart_step(config.gitea)) == 1
     calls: list[list[str]] = []
     assert restart(config.gitea, root, lambda argv: calls.append(argv) or 0)
-    assert calls == [['systemctl', 'restart', 'gitea']]
+    assert calls == [['systemctl', 'daemon-reload'], ['systemctl', 'restart', 'gitea']]
     # unchanged and the restart stamped: no write, no restart owed
     again = install(config, root)
     assert again.paths['var/lib/gitea/custom/conf/app.ini'] == 'unchanged'
@@ -140,3 +140,40 @@ def test_show_of_a_file_holding_every_key_says_so(tmp_path: Path) -> None:
     root, live = _root(tmp_path)
     live.write_text(merged(_INI, role.lines()), encoding='utf-8')
     assert show(role, root) == ['[git.timeout] DEFAULT: live 900, declared 900 -- holds']
+
+
+_DROPIN = 'etc/systemd/system/gitea.service.d/dev-lab-memory.conf'
+
+
+def test_declared_memory_renders_a_drop_in_and_one_restart_for_both(tmp_path: Path) -> None:
+    """D201: ``memory_high``/``memory_max`` render a systemd drop-in; app.ini and drop-in share ONE restart."""
+    table = _TABLE.replace('[ops.gitea]\n', '[ops.gitea]\nmemory_high = "6G"\nmemory_max = "8G"\n')
+    config = load(_config(tmp_path, table))
+    assert config.gitea is not None
+    assert (config.gitea.memory_high, config.gitea.memory_max) == ('6G', '8G')
+    root, _live = _root(tmp_path)
+    done = install(config, root)
+    dropin = root / _DROPIN
+    assert dropin.read_text(encoding='utf-8') == '[Service]\nMemoryHigh=6G\nMemoryMax=8G\n'
+    assert done.paths[_DROPIN] == 'written'
+    assert done.next_steps.count(restart_step(config.gitea)) == 1
+    assert restart_step(config.gitea).startswith('systemctl daemon-reload && systemctl restart gitea')
+    assert restart(config.gitea, root, lambda _argv: 0)
+    assert restart_step(config.gitea) not in install(config, root).next_steps
+    # only the drop-in changed: still exactly one restart owed
+    dropin.write_text('[Service]\nMemoryMax=2G\n', encoding='utf-8')
+    again = install(config, root)
+    assert again.paths[_DROPIN] == 'written'
+    assert again.paths['var/lib/gitea/custom/conf/app.ini'] == 'unchanged'
+    assert again.next_steps.count(restart_step(config.gitea)) == 1
+
+
+def test_no_memory_declared_renders_no_drop_in_and_a_bad_size_is_refused(tmp_path: Path) -> None:
+    config = load(_config(tmp_path))
+    assert config.gitea is not None
+    root, _live = _root(tmp_path)
+    done = install(config, root)
+    assert not (root / _DROPIN).exists()
+    assert _DROPIN not in done.paths
+    with pytest.raises(ValueError, match='memory_max'):
+        load(_config(tmp_path, '[ops.gitea]\nmemory_max = "8G\\nExecStart=/bin/sh"\n[ops.gitea.app_ini.server]\nX=1\n'))

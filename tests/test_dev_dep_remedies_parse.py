@@ -83,3 +83,10 @@ def test_the_missing_extra_remedy_runs_as_printed(tmp_path: Path) -> None:
     assert refusal is not None
     tail = refusal.split('-m dev_lab.dev.dep', 1)[1]
     assert not _accepts(tail), tail
+
+
+def test_no_native_installs_a_lock_and_never_rides_a_relock() -> None:
+    """The ENV-BEHIND-LOCK door (2026-12-11): a 7.1 GB box met the 8 GB native claim; a hook kit needs no native."""
+    assert _accepts(' --bootstrap D:/x --no-native') == ''
+    assert _accepts(' --sync --root D:/x --no-native') == ''
+    assert '--no-native' in _accepts(' --lock-upgrade D:/x --no-native')

@@ -84,6 +84,7 @@ ROUTINE: Final[tuple[str, ...]] = (
     'ops.*.schedule',
     'ops.*.tick',
     'ops.*.memory_max',
+    'ops.*.memory_high',
     'ops.breakglass.min_reason',
     'ops.breakglass.wave_ceiling',
     'ops.breakglass.max_merges_max',

@@ -9,10 +9,16 @@ seat holds no task in the ledger at all (D586 M3).
 
 from __future__ import annotations
 
+import argparse
+import io
 import re
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dev_lab.dev import hoststrength, native_session, taskbacklog, taskjournal, taskmodules
+from lab_commons.log import emit
+
+from dev_lab.dev import ephemeralbox, hoststrength, native_session, taskbacklog, taskjournal, taskmodules
 from dev_lab.dev._task_io import TaskRefused
 
 if TYPE_CHECKING:
@@ -135,3 +141,22 @@ def weak_skip(root: Path, fields: dict[str, str]) -> tuple[Callable[[taskbacklog
         f'{hoststrength.strong_seats(taskmodules.seats(root))}'
     )
     return (lambda item: goal or hoststrength.heavy_work(item.title)), skipped
+
+
+def precheck(parser: argparse.ArgumentParser, args: argparse.Namespace, cwd: Path | None) -> int | None:
+    """An exit code when the run must stop before it starts (an ephemeral box mid-rebuild); else ``None``."""
+    if rebuilding := ephemeralbox.refusal(cwd or Path.cwd()):  # an ephemeral box mid-rebuild: the ETA
+        emit(rebuilding, err=True)
+        return 2
+    if args.source_only and args.verb != 'start':
+        parser.error('--source-only applies only to task start; omit it for an existing task or worktree')
+    if args.reason_file:
+        args.reason = _read_reason(args.reason_file)
+    return None
+
+
+def _read_reason(path: str) -> str:
+    """The reason in file *path* ('-': stdin), read as UTF-8 so no code page crosses it (argv on Windows can)."""
+    if path == '-':
+        return sys.stdin.buffer.read().decode('utf-8') if isinstance(sys.stdin, io.TextIOWrapper) else sys.stdin.read()
+    return Path(path).read_text(encoding='utf-8')
