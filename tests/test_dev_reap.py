@@ -244,7 +244,20 @@ def test_sweep_stops_what_apply_stops(tmp_path: Path, monkeypatch: pytest.Monkey
     killed: list[int] = []
     lines = reap.sweep(kill=lambda pid: killed.append(pid) or frozenset({pid}))
     assert sorted(killed) == [90, 91]
-    assert 'reap: stopped 91 box-holder and its tree (1 gone)' in lines
+    stopped = 'reap: stopped 91 box-holder and its tree (1 gone) -- holds a box claim and parent 999 is dead: '
+    assert f"{stopped}'C:/x/vendor.exe --solve'" in lines
+
+
+def test_a_stop_line_names_what_it_matched(tmp_path: Path) -> None:
+    """A stop line says what it stopped: the finding's cause and command line, as the report line does.
+
+    v1 #705: the hearer's stderr held twelve ``reap: stopped <pid> family-module and its tree`` lines and not one said
+    WHAT was stopped -- whether the reaper took the machine hearer could not be read from its own log.
+    """
+    found = reap.find([_p(90, 999, _WALLS)], me=1, transcripts=tmp_path, now=time.time())
+    (line,) = reap.reap(found, kill=lambda pid: frozenset({pid}))
+    assert line.startswith('reap: stopped 90 walls and its tree (1 gone) -- parent 999 is dead')
+    assert line.endswith(f': {_WALLS!r}')
 
 
 def test_a_detached_deploy_fleet_is_live_work_up_to_its_own_wall(tmp_path: Path) -> None:
