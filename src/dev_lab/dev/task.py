@@ -46,6 +46,7 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
+    ephemeralbox,
     hoststrength,
     native_session,
     openfix,
@@ -600,6 +601,9 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--module')
     parser.add_argument('--defer', action='append')
     args = parser.parse_args(argv)
+    if rebuilding := ephemeralbox.refusal(cwd or Path.cwd()):  # an ephemeral box mid-rebuild: the ETA
+        emit(rebuilding, err=True)
+        return 2
     if args.source_only and args.verb != 'start':
         parser.error('--source-only applies only to task start; omit it for an existing task or worktree')
     if args.reason_file:
