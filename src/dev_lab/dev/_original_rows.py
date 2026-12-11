@@ -67,6 +67,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     # ORIGINAL: a part status read as a (part, env, policy) fact; split from platformparts (2026-11-12).
     'partfacts',
     'partrefs',
+    # ORIGINAL: a red part judged the host's native fault (environment, not FAIL); from platformparts (2026-12-11).
+    'partenvironment',
     'claudesettings',
     # ORIGINAL: nothing refused a credential value reaching a log line (ruling C, 2026-11-24).
     'secretlog',
