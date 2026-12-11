@@ -277,7 +277,7 @@ def test_carried_ids_are_never_submitted_and_the_record_names_their_origin() -> 
     assert (part.ran, part.kept, part.result) == (3, {A_SHA[:12]: 2}, Conclusion.FAIL), (
         'carried is never counted as run'
     )
-    assert part.description().endswith(f'kept={A_SHA[:12]}:2')
+    assert part.description().endswith(f'kept={A_SHA[:12]}:2 failing=1: tests/a.py::t2'), 'a carried red is named'
     assert (
         parts_of([CommitStatus(f'tests/{part.platform}', 'failure', part.description(), '')])[0][part.platform] == part
     )

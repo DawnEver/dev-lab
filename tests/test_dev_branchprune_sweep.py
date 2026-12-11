@@ -97,15 +97,34 @@ def test_landed_branches_are_deleted_and_every_other_branch_survives(tmp_path: P
     assert len(alarms) == 1
 
 
-def test_a_landed_open_pr_is_closed_and_its_head_deleted(tmp_path: Path) -> None:
+def test_an_ancestor_landed_open_pr_is_closed_and_its_head_deleted(tmp_path: Path) -> None:
     work = _repo(tmp_path)
-    head = _squash_landed(work, 'pr/landed')
+    head = advance(work, 'integrate/main', 'a.txt', 'a\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{head}:refs/heads/pr/landed')
     forge = StateForge()
     number = forge.add_pull('pr/landed', 'integrate/main', sha=head)
     code, said, _ = _sweep(work, forge)
     assert code == 0, said
     assert forge.pulls[number]['state'] == 'closed'
     assert not _on_origin(work, 'pr/landed')
+
+
+def test_an_open_pr_with_no_diff_but_no_ancestry_is_said_nothing_to_land_and_left_open(tmp_path: Path) -> None:
+    """v1 #3611: a head synced to the base's content (empty diff) but no ancestor was closed "landed ... merged by".
+
+    LANDED MEANS ANCESTRY: its content is already on the base or was dropped; the owner judges, nothing is closed.
+    """
+    work = _repo(tmp_path)
+    head = _squash_landed(work, 'pr/synced')
+    forge = StateForge()
+    number = forge.add_pull('pr/synced', 'integrate/main', sha=head)
+    _, said, _ = _sweep(work, forge)
+    assert forge.pulls[number]['state'] == 'open', said
+    assert not forge.comments[number]
+    assert _on_origin(work, 'pr/synced')
+    line = next(one for one in said if f'#{number}' in one)
+    assert 'nothing to land' in line
+    assert 'door: close it yourself' in line
 
 
 def test_a_second_sweep_does_nothing(tmp_path: Path) -> None:

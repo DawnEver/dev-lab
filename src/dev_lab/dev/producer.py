@@ -230,6 +230,26 @@ def outage_said(text: str) -> str | None:
     return owned(owner, f'unreachable: {found["why"]}')
 
 
+def delivered(context: str) -> None:
+    """Declare *context*'s part delivered to the forge in the record the job named (:data:`OUTCOME_VAR`).
+
+    The job reads this first-hand word, never only the forge's status list, which lags its post past any bound
+    (dev-lab #1880: a success read absent for 11 s had error posted over it). Outside a job nothing is written.
+    """
+    if target := os.environ.get(OUTCOME_VAR):
+        with Path(target).open('a', encoding='utf-8') as record:
+            record.write(f'{_DELIVERED}{context}\n')
+
+
+def delivered_said(text: str, context: str) -> bool:
+    """Whether the outcome record *text* declares *context* delivered (:func:`delivered`)."""
+    return f'{_DELIVERED}{context}' in text.splitlines()
+
+
+#: The line :func:`delivered` writes before a context.
+_DELIVERED: Final = 'delivered: '
+
+
 #: What :func:`unreachable` writes: ``unreachable: class=<owner> <why>``.
 _DECLARED: Final = re.compile(r'unreachable: class=(?P<owner>[a-z-]+) (?P<why>.*)', re.DOTALL)
 

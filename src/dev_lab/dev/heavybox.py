@@ -168,16 +168,21 @@ def cargo_cost(
     return {**CARGO_COST, 'mem_gb': min(cap, max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3)))}
 
 
-def learn_cargo(repo: str, record: Path, crate: str, source: str) -> None:
+def learn_cargo(repo: str, record: Path, crate: str, source: str, *, jobs: float | None = None) -> None:
     """Keep what the box measured of the cargo step on *crate* at *source* recorded at *record*, if it ran.
 
     The crate's cold measure keeps its largest peak; a memory kill is learned at its peak (the claim it died at), so
-    the retry claims the headroom above it, never the same.
+    the retry claims the headroom above it, never the same. A run at *jobs* other than :data:`CARGO_COST`'s cores
+    is learned as its peak at those cores (a base plus a per-job share, as the claim was scaled down): a box
+    2026-12-11 died at -j 1 at 3.0 GB three times, its peak read as a full-width one below the known, never rising.
     """
     ended = read_ended(record)
     if not repo or not isinstance(ended, ProcessEnd) or ended.peak_mem_bytes <= 0:
         return
-    run = learned.Run(ended.peak_mem_bytes / GB, ended.cpu_s, max(ended.wall_s, 1e-3))
+    peak = ended.peak_mem_bytes / GB
+    if jobs:
+        peak = CARGO_FLOOR_GB + max(0.0, peak - CARGO_FLOOR_GB) * CARGO_COST['cpu'] / jobs
+    run = learned.Run(peak, ended.cpu_s, max(ended.wall_s, 1e-3))
     cold = learned.run_of(repo, CARGO_PRODUCER, (crate,))
     if ended.reason == 'memory' or cold is None or run.peak_mem_gb > cold.peak_mem_gb:
         learned.record_run(repo, CARGO_PRODUCER, (crate,), run, ended=ended.reason)

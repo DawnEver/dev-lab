@@ -22,6 +22,8 @@ and a fleet gone dark -- every host of a platform stale, or a tick serving nothi
 :mod:`dev_lab.dev.hostalarm`, ruling D54), keyed by which pressure so each repeats on its own, and a lock
 left behind its dependency or a host off its lock (``drift``, :mod:`dev_lab.dev.drift`), keyed by the dependency,
 and a serve ended at its tick wall, or stopped, naming its phase (``wall``, :mod:`dev_lab.dev.forgerounds`).
+And one is raised from a workflow, not a host: a full (nightly or promotion) run's red row -- the Windows and macOS
+legs a pull request no longer runs among them (``nightly``, :mod:`dev_lab.dev.nightlyred`, D178), keyed by its row.
 And one is a fact about a UNIT, not a host: the same commit and context gave
 two different results (``nondeterminism``, :func:`dev_lab.dev.forgeoutbox.flush`) -- the first stands.
 
@@ -34,6 +36,10 @@ email, webhook -- exactly as supervision does. No table, or none enabled, delive
 line, and says so on the line (``"delivered": []``).
 AND EVERY ALARM A TICK RAISES RIDES ON THAT HOST'S CARD (:mod:`dev_lab.dev.forgehosts`), which
 ``forge queue`` prints: the forge is the channel every machine reads, with or without ``[alerts]``.
+
+ONLY FOUR KINDS PAGE (user ruling, toolchain ledger 2026-12-10, :mod:`dev_lab.supervise.alertlevel`): of these, a
+platform dark for an hour (``fleet-dark``) and a pressed SERVER (``server-pressure``) page once on entry and once on
+recovery; every other kind is recorded and told in ONE daily digest, unless ``[alerts] page`` promotes it.
 
 A CRON TICK EVERY FIVE MINUTES MUST NOT PAGE EVERY FIVE MINUTES. A delivery of one ``(kind, repo)``
 is repeated at most once per REPEAT WINDOW, which belongs to the person the alarms reach and so is
@@ -60,6 +66,7 @@ from lab_commons.quantity import Renamed, parse, refuse_renamed
 
 from dev_lab.dev import metrics
 from dev_lab.supervise.alert import Notifier
+from dev_lab.supervise.alertlevel import CONDITIONS, Router
 from dev_lab.supervise.notice import Context, Notice, host_label
 from dev_lab.supervise.verdict import Severity
 
@@ -78,6 +85,7 @@ __all__ = [
     'INTEGRATION',
     'LEASE',
     'NEEDS',
+    'NIGHTLY',
     'NONDETERMINISM',
     'PRESSURE',
     'PRUNED',
@@ -134,6 +142,8 @@ FAMILY: Final = 'family'
 SEAT: Final = 'seat'
 #: A serve asked to stop at its tick wall (or by ``tick-stop``), named with its phase (:mod:`.forgerounds`).
 WALL: Final = 'wall'
+#: A full run's row read red, opened as a FIX (:mod:`dev_lab.dev.nightlyred`, D178); *about* names the row.
+NIGHTLY: Final = 'nightly'
 #: A question awaiting the user's ruling past its bound (:mod:`dev_lab.dev.taskasks`, PROPOSED); *about* names it.
 ASKS: Final = 'asks'
 
@@ -174,6 +184,8 @@ class Alarm:
     about: str = ''
     context: Context = field(default_factory=Context)
     notice: Notice | None = None
+    #: A CONDITION's reading that no longer holds (:data:`~dev_lab.supervise.alertlevel.CONDITIONS`): its recovery.
+    cleared: bool = False
 
     def as_notice(self) -> Notice:
         """What the humans are sent: the raiser's own notice, else the subject, the context and the body."""
@@ -222,17 +234,31 @@ def sound(
     now: datetime | None = None,
     root: Path | None = None,
 ) -> tuple[str, ...]:
-    """Write the alarm's line; deliver it through the configured channels unless delivered within the window.
+    """Write the alarm's line; route it by its kind's level unless delivered within the window.
 
-    The window is :func:`repeat_window` of *alerts*.
+    The window is :func:`repeat_window` of *alerts*. The level is :mod:`dev_lab.supervise.alertlevel`'s (user ruling,
+    toolchain ledger 2026-12-10): a paging kind is sent now, every other kind is recorded for the daily digest
+    (``delivered: ["digest"]``). A CONDITION kind (a dark platform, a pressed server) pages once on entry and once
+    when an alarm with ``cleared`` says it recovered, never in between.
 
     *alerts* is the ``[alerts]`` table (default: the machine file's); *send* replaces the notifier.
     Returns the channels that took it.
     """
     now = now or datetime.now(UTC)
     table = section('alerts') if alerts is None else alerts
-    deliver = send or Notifier({'alerts': table}).send
+    router = Router(table, send or Notifier({'alerts': table}).send)
     key = ':'.join(filter(None, (alarm.kind, alarm.repo, alarm.about)))
+    if alarm.kind in CONDITIONS:  # entered once (after its hold), recovered once, never repeated
+        where_ = ':'.join(filter(None, (alarm.repo, alarm.about)))
+        results = router.state(alarm.kind, alarm.as_notice(), active=not alarm.cleared, key=where_, now=now)
+        due = bool(results)
+        if alarm.cleared and not due:
+            return ()
+        delivered = tuple(d.channel for d in results if d.ok)
+        _emit(alarm, delivered, due=due)
+        return delivered
+    if alarm.cleared:
+        return ()
     path = _state()
     last = _last(path)
     due = key not in last or now - datetime.fromisoformat(last[key]) >= repeat_window(table)
@@ -241,13 +267,17 @@ def sound(
         where = running_checkout() if root is None else root
         metrics.record(metrics.HOST_FAILURE, root=where, repo=alarm.repo, rule=alarm.kind, reason=alarm.kind)
     if due:
-        results = deliver(alarm.as_notice())
+        results = router.alert(alarm.kind, alarm.as_notice(), now=now)  # pages, or waits for the daily digest
         delivered = tuple(d.channel for d in results if d.ok)
         if delivered or not results:  # taken, or nothing to retry: the line alone is the delivery
             durable_text(path, json.dumps({**last, key: now.isoformat()}))
+    _emit(alarm, delivered, due=due)
+    return delivered
+
+
+def _emit(alarm: Alarm, delivered: tuple[str, ...], *, due: bool) -> None:
     line = {'event': EVENT, 'kind': alarm.kind, 'repo': alarm.repo, 'subject': alarm.subject}
     emit(json.dumps({**line, 'body': alarm.body, 'delivered': list(delivered), 'repeat': not due}), err=True)
-    return delivered
 
 
 def running_checkout() -> Path:

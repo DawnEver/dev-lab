@@ -253,7 +253,9 @@ def lane(
             f'`{running_interpreter()} -m dev_lab.dev.dep --bootstrap {tree}` then '
             f'`{running_interpreter()} -m dev_lab.dev.hook_install --repo {tree} --install`'
         )
-    return _wire(tree) or f'made     {tree}  [{branch} from {base}, venv bootstrapped, hooks wired]'
+    made = _wire(tree) or f'made     {tree}  [{branch} from {base}, venv bootstrapped, hooks wired]'
+    warned = sessionworktrees.held_line(main, owner, cap())
+    return f'{made}\n{warned}' if warned else made
 
 
 def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callable[[Path], bool] | None = None) -> str:
@@ -282,9 +284,11 @@ def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callab
             ''
             if base
             else f'not declared disposable -- only a tree made by --scratch is discarded; an ordinary or '
-            f'detached tree holding nothing unlanded goes by: --remove {name}'
+            f'detached tree holding nothing unlanded goes by: --remove {name}; one holding unlanded work, '
+            f'untracked files included, on the user words: --remove {name} --approved "<the user words>"'
         )
         or ('locked (git worktree unlock first)' if tree in locked else '')
+        or sessionworktrees.foreign(tree)
         or scrap_unsaved(tree, base, declared_generated(main))
         or (LIVE_REASON if (occupied or occupancy())(tree) else '')
     )

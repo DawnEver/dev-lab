@@ -548,6 +548,15 @@ def test_under_a_borrowed_interpreter_a_bootstrapping_row_runs_and_names_the_doo
     assert f'-m dev_lab.dev.dep --bootstrap {repo.as_posix()}' in said
 
 
+def test_under_a_borrowed_interpreter_an_advisory_kit_only_row_runs(repo: Path) -> None:
+    """SESSION-WORKTREE-CAP (2026-12-10): a new worktree has no venv, and its session mark needs only the kit."""
+    seen = _Recorder()
+    mark = Hook(stage='post-checkout', id='session-worktree', run=('python', '-m', 'm'), always_run=True, kit_only=True)
+    other = Hook(stage='post-checkout', id='reclaim', run=('python', '-m', 'y'), always_run=True)
+    assert run_stage('post-checkout', root=repo, hooks=(mark, other), runner=seen, borrowed=True) == 0
+    assert [argv[-1] for argv, _ in seen.calls] == ['m']
+
+
 def test_under_a_borrowed_interpreter_a_judged_stage_is_refused_naming_the_door(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

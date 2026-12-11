@@ -873,6 +873,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.lanepolicy import policy_at',
     ): 'only a pushing repo reads its lane policy, in the pre-push row',
     (
+        'src/dev_lab/ops/mailserve.py',
+        'PLC0415',
+        'from dev_lab.dev.forgework import Client',
+    ): 'starts light: ops.config imports mailserve, so only the Gitea fallback reads the forge client',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'PLC0415',
+        'from dev_lab.dev.mail import GiteaMailbox',
+    ): 'starts light: ops.config imports mailserve, so only the Gitea fallback reads the mail verb',
+    (
         'src/dev_lab/dev/famfiles.py',
         'PLC0415',
         'from dev_lab.dev import agentsection',
@@ -1921,6 +1931,16 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/sessionlanes.py',
         'PLC0415',
+        'from dev_lab.dev.lanepolicy import load_policy',
+    ): 'the lane policy is read only for an unpushed feature lane, off the Stop hook light start',
+    (
+        'tests/test_dev_toolcensus.py',
+        'E731',
+        "ok = lambda _p: (True, 'install complete')",
+    ): 'a one-line fake probe handed to the code under test',
+    (
+        'src/dev_lab/dev/sessionlanes.py',
+        'PLC0415',
         'from dev_lab.dev.forgeclient import client_for',
     ): 'the forge only when a seat is named',
     (
@@ -1956,11 +1976,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'from dev_lab.ops.installunits import SUDO_DOOR',
     ): 'read only on that refusal',
-    (
-        'src/dev_lab/dev/task.py',
-        'PLR2004',
-        "if words[:1] in (['done'], ['reopen'], ['claim']) and len(words) == 2:",
-    ): 'done/reopen/claim take exactly one argument; the count is the verb syntax',
     (
         'src/dev_lab/dev/task.py',
         'arg-type',
@@ -3168,6 +3183,41 @@ ALLOWED: Final[dict[Site, str]] = {
         'attr-defined',
         "assert 'lab_commons.box migrate' in notice.action",
     ): 'the attribute exists on the generated or runtime object; the static type does not declare it',
+    (
+        'src/dev_lab/dev/mail.py',
+        'PLC0415',
+        'from dev_lab.dev._forgefeed_hear import ledger_seats',
+    ): 'the hearer imports this module at its top: a top-level import back is a cycle',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'A002',
+        'def log_message(self, format: str, *args: object) -> None:',
+    ): "BaseHTTPRequestHandler.log_message's own signature: the override keeps the base's parameter name",
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'ARG002',
+        'def log_message(self, format: str, *args: object) -> None:',
+    ): 'the override silences the journal (no bodies, no tokens): it reads none of what the base passes',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'BLE001',
+        'except Exception as failed:',
+    ): 'the server boundary: a down forge is logged and retried next period, never a dead mail server',
+    (
+        'tests/test_ops_mailserve.py',
+        'A002',
+        'def log_message(self, format: str, *args: object) -> None:',
+    ): "BaseHTTPRequestHandler.log_message's own signature: the fake keeps the base's parameter name",
+    (
+        'tests/test_ops_mailserve.py',
+        'S105',
+        "token = 'tok-a'",
+    ): "a fake client's token, one of the fake Gitea's TOKENS: no secret",
+    (
+        'tests/test_ops_mail_install.py',
+        'S105',
+        "self.token = 'tok'",
+    ): "a fake client's token: no secret",
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

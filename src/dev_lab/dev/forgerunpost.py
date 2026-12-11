@@ -25,6 +25,7 @@ from dev_lab.dev.forgerequesthost import verdict
 from dev_lab.dev.forgerunstate import Killed, Run, save
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_post
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.partenvironment import CAUSE, DOOR
 from dev_lab.dev.platformparts import PartRefusal, part_of, run_tag
 from dev_lab.dev.producer import RETRYABLE, Owner, ProducerExit, owned, release_reason
 from dev_lab.supervise.notice import Context
@@ -93,6 +94,8 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
             )
         )
         return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=f': {why}')
+    if isinstance(why, PartRefusal) and str(why).startswith(CAUSE):  # the host's: requeued, never the author's red
+        return owned(Owner.ENVIRONMENT, f'released: {CAUSE}; {DOOR}')
     if isinstance(why, PartRefusal):  # it ran; its record was refused a part: its own class (dev-lab#644)
         return release_reason(ProducerExit.PART_REFUSED, outage=None, detail=f': {why}')
     if isinstance(why, NoRoom):  # a fact about this HOST: the part stays open to every host (forgeclaim.assess)

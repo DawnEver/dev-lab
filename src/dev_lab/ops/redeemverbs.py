@@ -21,6 +21,7 @@ from dev_lab.ops import (
     forgeprotection,
     forgewho,
     secretplace,
+    secretsubject,
     upgrade,
     upgradefollow,
 )
@@ -28,7 +29,7 @@ from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consent.client import redeem
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.giteaadmin import ForgeRefused
-from dev_lab.ops.hostverbs import alert
+from dev_lab.ops.hostverbs import alerting, consent_alerting
 
 __all__ = ['forge_verb', 'redeemer', 'secret_place', 'upgrade_verb']
 
@@ -40,7 +41,7 @@ def redeemer(config: OpsConfig) -> Callable[[str], forgeaccounts.Redeem]:
         ConsentRefused: no verifier key is reachable.
 
     """
-    key, register = consentverbs.ends(config, alert=lambda title, detail: alert(config, title, detail))
+    key, register = consentverbs.ends(config, alert=consent_alerting(config))
     return lambda action: (
         lambda found, subject: redeem(found, action=action, subject=subject, key=key, register=register,
                                       now=time.time())
@@ -72,7 +73,7 @@ def forge_verb(config: OpsConfig, args: argparse.Namespace) -> int:
 def secret_place(config: OpsConfig, args: argparse.Namespace) -> int:
     """``secret place`` (:mod:`dev_lab.ops.secretplace`): the content on stdin, the consent redeemed here."""
     if args.subject:  # what a preflight compares with the plan's grant; nothing is placed
-        emit(secretplace.subject(args.path, sys.stdin.buffer.read()))
+        emit(secretsubject.subject(args.path, sys.stdin.buffer.read()))
         return 0
     if not args.credential:
         emit('refused: secret place needs --credential (or --subject)', err=True)
@@ -81,7 +82,7 @@ def secret_place(config: OpsConfig, args: argparse.Namespace) -> int:
         granted = json.loads(Path(args.credential).read_text(encoding='utf-8'))
         said = secretplace.place(secretplace.declared(config), str(config.path), args.path,
                                  sys.stdin.buffer.read(), redeem=redeemer(config)(
-            secretplace.ACTION), credential=granted, chown=shutil.chown)  # fmt: skip
+            secretsubject.ACTION), credential=granted, chown=shutil.chown)  # fmt: skip
     except (secretplace.SecretRefused, ConsentRefused, OSError, ValueError) as refused:
         emit(f'refused: {refused}', err=True)
         return 2
@@ -96,7 +97,7 @@ def upgrade_verb(config: OpsConfig, args: argparse.Namespace) -> int:
         return 2
     try:
         if args.follow:  # the timer: authorized by the declaration, never a credential
-            code, said = upgradefollow.follow(config, alert=lambda title, detail: alert(config, title, detail))
+            code, said = upgradefollow.follow(config, alert=alerting(config, 'upgrade'))
             emit(f'[ops upgrade --follow] {said}', err=code != 0)
             return code
         if args.subject:  # what a preflight compares with the plan's ops.upgrade grant; nothing is installed

@@ -7,21 +7,37 @@ BOARD-SEAT-WAKE: a changed issue labeled :data:`BOARD` has its new comments read
 its own cursor); a comment line opening ``**<SEAT>:**`` or ``**<SEAT> or <SEAT>:**`` (:data:`SEAT_LINE`), each SEAT
 a seat the task ledger assigns (:func:`ledger_seats`), wakes every session here whose subscribed tasks that seat
 holds (:func:`session_seats`) with the comment's id and first line -- once per session (:func:`wake`).
+
+MAIL (PROPOSED): a changed issue labeled :data:`~dev_lab.dev.mail.MAILBOX` is an addressee's inbox; each
+new message on it is delivered WHOLE to every session here whose subscribed tasks hold that seat, or whose id it is,
+once per session (:func:`hear_mailbox`).
 """
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import re
+import socket
 from typing import TYPE_CHECKING, Final
 
 from lab_commons import home as _home
 
-from dev_lab.dev import _forgefeed_inbox, native_session, sessionfeed, sessionprs, taskjournal, taskledger
+from dev_lab.dev import (
+    _forgefeed_inbox,
+    mail,
+    mailserver,
+    native_session,
+    sessionfeed,
+    sessionprs,
+    taskjournal,
+    taskledger,
+)
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import Thread, feed_dir, is_own, own, read_feed, read_json, route
 from dev_lab.dev.issuecomments import IssueComment, issue_comments
+from dev_lab.dev.mailtransport import MailTransport
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -68,23 +84,32 @@ def _woken_path(session: str) -> Path:
     return _home.home() / native_session.SESSIONS / f'{session}.woken'
 
 
+def _once(session: str, mark: str, line: str, thread: str) -> bool:
+    """Deliver *line* to *session* unless *mark* was delivered to it before; whether it was delivered now."""
+    path = _woken_path(session)
+    with contextlib.suppress(OSError):
+        if mark in path.read_text(encoding='utf-8').split('\n'):
+            return False
+    _forgefeed_inbox.deliver(session, line, thread=thread)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a', encoding='utf-8') as out:
+        out.write(mark + '\n')
+    return True
+
+
 def wake(thread: str, comment: IssueComment, seats: set[str], held: dict[str, set[str]]) -> list[str]:
     """Deliver *comment* on *thread* to each session holding one of *seats*, once per session; who was woken."""
     first = next((line.strip() for line in comment.body.splitlines() if line.strip()), '')
-    mark = f'{thread}/{comment.id}'
-    woken: list[str] = []
-    for session in sorted(s for s, mine in held.items() if mine & seats):
-        path = _woken_path(session)
-        with contextlib.suppress(OSError):
-            if mark in path.read_text(encoding='utf-8').split('\n'):
-                continue
-        named = ' '.join(sorted(held[session] & seats))
-        _forgefeed_inbox.deliver(session, f'{thread} comment {comment.id} names seat {named}: {first}', thread=thread)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open('a', encoding='utf-8') as out:
-            out.write(mark + '\n')
-        woken.append(session)
-    return woken
+    return [
+        session
+        for session in sorted(s for s, mine in held.items() if mine & seats)
+        if _once(
+            session,
+            f'{thread}/{comment.id}',
+            f'{thread} comment {comment.id} names seat {" ".join(sorted(held[session] & seats))}: {first}',
+            thread,
+        )
+    ]
 
 
 def _board_cursor(thread: Thread) -> Path:
@@ -104,6 +129,29 @@ def hear_board(client: Client, thread: Thread, by_task: dict[str, str], subs: di
     newest = max([since, *(c.created for c in comments)])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'since': newest}), encoding='utf-8')
+
+
+def hear_mailbox(
+    transport: MailTransport, thread: Thread, by_task: dict[str, str], subs: dict[str, sessionfeed.Subs]
+) -> None:
+    """Deliver each new message on inbox *thread* WHOLE to the sessions its addressee names, once per session.
+
+    The addressee (the title after :data:`~dev_lab.dev.mail.TITLE`) is a seat held by a session's subscribed tasks,
+    or a session id; its messages are read through *transport* from the thread's own cursor (first sight: since its
+    change).
+    """
+    if not thread.title.startswith(mail.TITLE):
+        return
+    name = thread.title.removeprefix(mail.TITLE)
+    path = _board_cursor(thread)
+    cursor = read_json(path) or {'since': thread.updated}
+    messages, moved = transport.since(name, cursor)
+    held = session_seats(subs, by_task)
+    for session in sorted({*(s for s, mine in held.items() if name in mine), *(s for s in subs if s == name)}):
+        for message in messages:
+            _once(session, f'{thread.key}/{message.id}', message.rendered(), thread.key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(moved), encoding='utf-8')
 
 
 def say_thread(thread: Thread) -> str:
@@ -132,7 +180,8 @@ def hear_feed(
     pr_tasks, mine, subs = open_pr_tasks(), own(), sessionfeed.subscribers()
     by_task: dict[str, str] | None = None
     heard_repos: list[str] = []
-    for forge in sorted(set(forges), key=lambda f: f.identity):
+    declared = sorted(set(forges), key=lambda f: f.identity)
+    for forge in declared:
         try:
             threads = read_feed(clients(forge))
         except (ForgeCallFailed, OSError, ValueError) as failed:
@@ -149,6 +198,20 @@ def hear_feed(
                     (faults if faults is not None else []).append(
                         f'{thread.key} board comments: {str(failed).splitlines()[0]}'
                     )
+            if thread.kind == 'issue' and mail.MAILBOX in thread.labels:
+                by_task = ledger_seats() if by_task is None else by_task
+                try:
+                    hear_mailbox(mail.GiteaMailbox(clients(forge)), thread, by_task, subs)
+                except (ForgeCallFailed, OSError, ValueError) as failed:
+                    (faults if faults is not None else []).append(
+                        f'{thread.key} inbox messages: {str(failed).splitlines()[0]}'
+                    )
+    try:  # MAIL-PRESENCE (PROPOSED): this machine's sessions beat on the server mailbox, when one is declared
+        seats = functools.partial(session_seats, subs, by_task) if by_task is not None else None
+        held = seats or (lambda: session_seats(subs, ledger_seats()))
+        mailserver.beat_tick(clients, declared, held, machine=socket.gethostname())
+    except (ForgeCallFailed, OSError, ValueError) as failed:
+        (faults if faults is not None else []).append(f'mail presence: {str(failed).splitlines()[0]}')
     return tuple(heard_repos)
 
 

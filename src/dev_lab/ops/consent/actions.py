@@ -101,6 +101,9 @@ ACTIONS: Final[Mapping[str, Action]] = MappingProxyType({
         # and the rendered protection's digest.
         Action('ops.forge.protect', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=True,
                reads=('forge', 'protect', 'apply')),
+        # One `ops service restart --unit U` (one unit the host declares restarted; PROPOSED 2026-12-11); subject = U.
+        Action('ops.service.restart', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=False,
+               reads=('service', 'restart')),
         # One `ops secret place` (one declared secret file written); subject = path + the content's SHA-256.
         Action('ops.secret.place', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=True),
         # One session holds the integrator role (verification HPC accounts) until expiry; subject = the session id,

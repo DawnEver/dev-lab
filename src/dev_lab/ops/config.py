@@ -22,10 +22,10 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
@@ -42,12 +42,16 @@ from dev_lab.ops.giteaadmin import Forge
 from dev_lab.ops.giteaini import Gitea
 from dev_lab.ops.httpsdoor import HttpsDoor, behind_allowlist
 from dev_lab.ops.judgerole import Judge
+from dev_lab.ops.mailserve import Mail
 from dev_lab.ops.pgroles import Postgres
 from dev_lab.ops.placement import Placement
 from dev_lab.ops.proberole import Probe
 from dev_lab.ops.retireunits import UNIT_NAME
 from dev_lab.ops.served import credentials_shaped
 from dev_lab.supervise.config import ENV_PREFIX, load_config
+
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
 
 __all__ = [
     'OPS_KEYS',
@@ -253,6 +257,7 @@ class OpsConfig:
     ssh_ca: SshCa | None = None
     gitea: Gitea | None = None
     relock: Relock | None = None
+    mail: Mail | None = None
     #: Units a live install disables and removes with their drop-ins (:mod:`dev_lab.ops.retireunits`).
     retired_units: tuple[str, ...] = ()
 
@@ -266,7 +271,8 @@ class OpsConfig:
 OPS_KEYS: Final = frozenset({
     'home', 'python', 'repos', 'environment_file', 'relock', 'retired_units',
     'promote', 'breakglass', 'consent', 'consent_client', 'backup', 'access', 'caddy', 'supervise', 'judge',
-    'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', 'gitea', clientkeys.TABLE,
+    'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', 'gitea', 'mail',
+    clientkeys.TABLE,
 })  # fmt: skip
 
 
@@ -275,29 +281,7 @@ def repo_name(url: str) -> str:
     return url.rstrip('/').rsplit('/', 1)[-1].removesuffix('.git')
 
 
-def _role[
-    T: (
-        Promote,
-        Relock,
-        Breakglass,
-        Consent,
-        ConsentClient,
-        SshCa,
-        Backup,
-        Offsite,
-        Access,
-        Supervise,
-        Judge,
-        Upgrade,
-        Probe,
-        ConfigSource,
-        Forge,
-        Gitea,
-        Caddy,
-        Status,
-        Postgres,
-    )
-](cls: type[T], table: object, where: str) -> T | None:
+def _role[T: DataclassInstance](cls: type[T], table: object, where: str) -> T | None:
     if table is None or (isinstance(table, dict) and table.get('enabled') is False):
         return None
     if not isinstance(table, dict):
@@ -312,7 +296,7 @@ def _role[
         key: tuple(value) if isinstance(value, list) else value for key, value in declared.items() if key != 'enabled'
     }
     try:
-        return cls(**values)
+        return cast('Any', cls)(**values)  # every role is a dataclass taking its fields as keywords
     except TypeError as missing:
         msg = f'{where}: {missing}'
         raise ValueError(msg) from missing
@@ -355,7 +339,7 @@ def _is_root() -> bool:
 
 def load(
     path: Path, *, environ: dict[str, str] | None = None, as_root: bool | None = None, structure_only: bool = False,
-    alerts: bool = True,
+    alerts: bool = True, retired_keys: Callable[[dict[str, Any]], dict[str, Any]] = refuse_retired,
 ) -> OpsConfig:  # fmt: skip
     """Read *path*'s ``[ops]`` table and its environment (see the module docstring).
 
@@ -370,7 +354,7 @@ def load(
         msg = f'{path} has no [ops] table'
         raise TypeError(msg)
     ops = cast('dict[str, Any]', table)
-    refuse_retired(ops)
+    ops = retired_keys(ops)  # refused; past them only for the live file of configretired.PAST_RETIRED
     if unknown := sorted(set(ops) - OPS_KEYS):
         msg = f'[ops] has unknown keys {unknown}; known: {sorted(OPS_KEYS)}'
         raise ValueError(msg)
@@ -429,6 +413,7 @@ def load(
         ssh_ca=_role(SshCa, ops.get('ssh_ca'), '[ops.ssh_ca]'),
         gitea=_role(Gitea, ops.get('gitea'), '[ops.gitea]'),
         relock=_role(Relock, ops.get('relock'), '[ops.relock]'),
+        mail=_role(Mail, ops.get('mail'), '[ops.mail]'),
         retired_units=retired,
     )
     found = _with_clients(found, ops.get(clientkeys.TABLE))

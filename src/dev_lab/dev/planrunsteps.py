@@ -5,6 +5,7 @@ Split out of :mod:`dev_lab.dev.planrun` (preflight, the run and the CLI); the fi
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
@@ -19,11 +20,13 @@ import lab_commons.launch as _door
 
 from dev_lab.dev import forgesecrets
 from dev_lab.dev.consentguard import state_dir
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.planremote import Remote
 from dev_lab.ops import forgeprotection
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.plan import Plan
 from dev_lab.ops.totp import write_private
+from dev_lab.ops.upgrade import ACTION as UPGRADE_ACTION
 
 __all__ = [
     'CONFIG_ACTION',
@@ -37,6 +40,7 @@ __all__ = [
     'last_line',
     'load_steps',
     'ops_command',
+    'protect_target',
     'run_local',
     'shown_output',
     'stdout_path',
@@ -156,9 +160,10 @@ def _step(index: int, step: object, action: str, data: dict[str, Any], dest: str
     if 'forge' in step and action != forgeprotection.ACTION:
         msg = f'{name} names forge, which only an {forgeprotection.ACTION} step derives its subject from'
         raise ConsentRefused(msg)
-    if 'config_host' in step and (action != CONFIG_ACTION or '--from' in argv):
+    reviewed = action == UPGRADE_ACTION or (action == CONFIG_ACTION and '--from' not in argv)
+    if 'config_host' in step and not reviewed:
         msg = (f'{name} names config_host, which only an {CONFIG_ACTION} step reading its reviewed source (no --from) '
-               'derives its subject from')  # fmt: skip
+               f'or an {UPGRADE_ACTION} step derives its subject from')  # fmt: skip
         raise ConsentRefused(msg)
     if '--credential' in argv or '--subject' in argv:
         msg = f'{name} names --credential or --subject itself: the runner adds them'
@@ -336,3 +341,15 @@ def last_line(output: str) -> str:
     """The last non-blank line of *output*, stripped; ``''`` when it has none."""
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     return lines[-1] if lines else ''
+
+
+def protect_target(argv: Sequence[str]) -> tuple[str, str]:
+    """``(repo, ref)`` a ``forge protect apply`` argv names; the ref defaults as the host's parser does."""
+    if '--repo' not in argv:
+        msg = f'`{shlex.join(argv)}` names no --repo'
+        raise ConsentRefused(msg)
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--repo')
+    parser.add_argument('--ref', default=FAMILY_INTEGRATION)
+    found, _ = parser.parse_known_args(list(argv))
+    return found.repo, found.ref

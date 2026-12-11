@@ -94,7 +94,15 @@ def test_discard_names_one_entry_and_its_reason_and_judges_derived_classes(tmp_p
     assert not (tmp_path / 'scratch/cache').exists()
     assert main(['discard', 'scratch/mixed', '--as', 'empty']) == 2  # PLANTED CONTROL: it holds files
     assert main(['discard', 'scratch/mixed', '--as', 'promoted']) == 0
-    assert set(REASONS) == {'pycache', 'regenerable-forge-dump', 'run-output', 'empty', 'spent-helper', 'promoted'}
+    assert set(REASONS) == {
+        'pycache',
+        'regenerable-forge-dump',
+        'run-output',
+        'empty',
+        'spent-helper',
+        'repro-repo',
+        'promoted',
+    }
 
 
 def test_a_spent_helper_is_discarded_and_owned_shaped_work_is_refused(tmp_path, monkeypatch, capsys) -> None:
@@ -168,3 +176,51 @@ def test_the_census_suggests_each_entry_its_exit(tmp_path) -> None:
         'scratch/__pycache__': 'discard:pycache',
         'scratch/probe.py': 'promote-src',
     }
+
+
+def _git(*args: str) -> None:
+    launch.run(['git', *args], check=True)
+
+
+def _repro(path) -> None:
+    _git('init', '-q', str(path))
+    _plant(path.parent.parent, f'scratch/{path.name}/test_fixture.py')
+    _git('-C', str(path), 'add', 'test_fixture.py')
+    _git('-C', str(path), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'repro')
+
+
+def test_a_spent_repro_repo_is_discarded_and_one_with_a_remote_or_stash_is_refused(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """2026-12-11: a throwaway repo an agent built to reproduce a test had no honest discard reason."""
+    _repo(tmp_path)
+    for name in ('spent', 'remoted', 'stashed', 'plain', 'tracking'):
+        if name != 'plain':
+            _repro(tmp_path / 'scratch' / name)
+    _plant(tmp_path, 'scratch/plain/probe.py')
+    _git('-C', str(tmp_path / 'scratch/tracking'), 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    _plant(tmp_path, 'scratch/halfbuilt/.git/objects/0a/0b86ed')  # a .git that git does not recognize
+    _git('-C', str(tmp_path / 'scratch/remoted'), 'remote', 'add', 'origin', str(tmp_path))
+    _plant(tmp_path, 'scratch/stashed/test_fixture.py', 'changed\n')
+    _git('-C', str(tmp_path / 'scratch/stashed'), '-c', 'user.name=t', '-c', 'user.email=t@t', 'stash', '-q')
+    old = time.time() - 7200
+    for path in (tmp_path / 'scratch').rglob('*'):
+        os.utime(path, (old, old))
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/remoted', '--as', 'repro-repo']) == 2  # PLANTED CONTROL: it has a remote
+    assert 'remote' in capsys.readouterr().out
+    assert main(['discard', 'scratch/stashed', '--as', 'repro-repo']) == 2  # PLANTED CONTROL: it holds a stash
+    assert 'stash' in capsys.readouterr().out
+    assert main(['discard', 'scratch/plain', '--as', 'repro-repo']) == 2  # PLANTED CONTROL: not a git repo
+    assert 'not its own git repo' in capsys.readouterr().out
+    assert main(['discard', 'scratch/spent', '--as', 'spent-helper']) == 2  # its .git still refuses spent-helper
+    capsys.readouterr()
+    assert main(['discard', 'scratch/spent', '--as', 'repro-repo']) == 0
+    assert 'discarded scratch/spent (repro-repo)' in capsys.readouterr().out
+    assert not (tmp_path / 'scratch/spent').exists()
+    assert (tmp_path / 'scratch/remoted').exists()
+    assert main(['discard', 'scratch/tracking', '--as', 'repro-repo']) == 0  # simulated remote: no remote configured
+    assert main(['discard', 'scratch/halfbuilt', '--as', 'repro-repo']) == 0  # no repository: nothing to lose
+    assert not (tmp_path / 'scratch/tracking').exists()
+    assert not (tmp_path / 'scratch/halfbuilt').exists()
+    assert (tmp_path / 'scratch/stashed').exists()

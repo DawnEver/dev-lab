@@ -99,7 +99,6 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         depneeds,
         devdeclared,
         diskfull,
-        hoststrength,
         nativelane,
         nativeprebuilt,
         venvcurrent,
@@ -403,8 +402,8 @@ def _run(
                 run=run,
                 census=census,
                 natives=_native_build(root, natives, environment=environment, run=run, census=census)
-                if natives and not (nativelane.opted_out(root) or hoststrength.weak_here())
-                else None,  # a source-only lane or a weak host never asks the box for the native price
+                if nativelane.asks_native(root, natives)
+                else None,  # a source-only lane or a held native build never asks the box for the native price
             )
         )
         is not None

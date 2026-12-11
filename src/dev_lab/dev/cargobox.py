@@ -22,7 +22,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, gitdirs, heavybox, storage
+from dev_lab.dev import buildidentity, cargoincremental, gitdirs, heavybox, storage
 from dev_lab.dev.platformparts import origin_url
 
 __all__ = [
@@ -170,6 +170,17 @@ def _command(args: Sequence[str]) -> str | None:
     return next((one for one in args if not one.startswith(('-', '+'))), None)
 
 
+def _capped(cost: dict[str, float], usable_gb: float) -> str:
+    """Why a kill of a claim lowered to fit the box is the box's cap, not the need, and the doors past it."""
+    return (
+        f'the claim ran at -j {int(cost["cpu"])} ({cost["mem_gb"]:g} GB), lowered to fit the usable {usable_gb:g} GB '
+        f'(host memory less the machine file [reserve] margin, heavybox.usable_mem_gb); the next run claims more '
+        f'(a lower -j as it must; refused by name once even -j 1 cannot fit) -- or run it on a box with more '
+        f'memory, as the forge tests/rust part; or drop debuginfo for this run (WS5-1: a 2.9 GB kill compiled in '
+        f'2m26s): CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0'
+    )
+
+
 def spelled(args: Sequence[str], *, root: Path, cost: dict[str, float], outcome: Path) -> tuple[list[str], Path | None]:
     """``cargo <args>`` as the box runs it at *cost*, and the record to read (``None`` when it runs unboxed)."""
     run = ['cargo', *unjobbed(args)]
@@ -203,10 +214,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         run, record = spelled(targeted(args, root=root), root=root, cost=cost, outcome=Path(scratch) / 'outcome.json')
         code = _door.run(run, cwd=cwd, check=False).returncode
+        if bound := cargoincremental.bound(root):
+            emit(f'cargobox: {bound}', err=True)
         if record is None:
             return code
-        heavybox.learn_cargo(repo, record, key, source)
+        heavybox.learn_cargo(repo, record, key, source, jobs=cost['cpu'])
         if cut := heavybox.refused(record):
+            if said and heavybox.memory_killed(record):
+                cut = (*cut, _capped(cost, usable))
             emit(f'cargobox: {"; ".join(cut)}', err=True)
             return code or 1  # a refusal or a missing record never passes as the box's 0
     return code

@@ -198,12 +198,14 @@ def _notes_rewritten(old_notes: list[str], new_notes: list[str]) -> bool | None:
     return None
 
 
-def only_amended(old: str, new: str) -> bool:
+def only_amended(old: str, new: str, translation: str = '') -> bool:
     """An approved amendment: ONE new note, plus one-for-one line replacements or a frontmatter completion.
 
     One-for-one: the other lines replaced, none added or removed -- an existing note included, which keeps
-    its date (:func:`_notes_rewritten`). Completion (user ruling 2026-11-13): the missing
-    :data:`REQUIRED_KEYS` added to a published entry's frontmatter and nothing else changed.
+    its date (:func:`_notes_rewritten`). A line removed from *new* that the same change's D26 translation
+    ``<stem>.zh.md`` (*translation*) holds verbatim was moved, not removed (2026-12-07). Completion (user
+    ruling 2026-11-13): the missing :data:`REQUIRED_KEYS` added to a published entry's frontmatter and nothing
+    else changed.
     """
     old_lines, new_lines = lf(old).splitlines(), lf(new).splitlines()
     rewritten = _notes_rewritten(
@@ -212,11 +214,12 @@ def only_amended(old: str, new: str) -> bool:
     )
     if rewritten is None:
         return False
-    before = [line for line in old_lines if line.strip() and not _AMEND_LINE.fullmatch(line)]
+    moved = set(lf(translation).splitlines()) - set(new_lines)
+    before = [line for line in old_lines if line.strip() and not _AMEND_LINE.fullmatch(line) and line not in moved]
     if (completed := _completed(old, new)) is not None:
         return before == [line for line in completed if line.strip() and not _AMEND_LINE.fullmatch(line)]
     after = [line for line in new_lines if line.strip() and not _AMEND_LINE.fullmatch(line)]
-    return len(before) == len(after) and (before != after or rewritten)
+    return len(before) == len(after) and (before != after or rewritten or bool(moved & set(old_lines)))
 
 
 def only_redacted(old: str, new: str) -> bool:

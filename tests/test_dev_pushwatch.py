@@ -126,6 +126,28 @@ def test_forge_pr_create_prints_the_heard_line_for_the_pr_head(tmp_path: Path, m
     assert heard_line(head) in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ('flags', 'expect'), [(['--ready'], 'unarmed'), ([], 'unarmed'), (['--ready', '--auto-merge'], 'armed')]
+)
+def test_forge_pr_create_arms_auto_merge_only_when_asked_and_says_so(
+    tmp_path: Path, monkeypatch, capsys, flags: list[str], expect: str
+) -> None:
+    """B58 (2026-12-10): `--ready` armed GitHub's native auto-merge unasked; merge-ready merges a green head itself."""
+    work, _head = _work(tmp_path)
+    run_git(work, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/pr/w')
+    forge, asked = StateForge(), []
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    monkeypatch.setattr(forgeissuepr.pradmit, 'create_advice', lambda *_a, **_k: ())
+    monkeypatch.setattr(forgeissuepr.forgemergecall, 'auto_merge', lambda *_a: asked.append(1) or 'auto-merge enabled')
+    monkeypatch.setattr(forgeissuepr.branchnotices, 'report', lambda *_a, **_k: '')
+    argv = ['pr', 'create', '--title', 't', '--head', 'pr/w', '--base', 'integrate/main', *flags]
+    assert forgeissuepr.issue_and_pr(argv, cwd=work, env={}) == 0
+    err, armed = capsys.readouterr().err, expect == 'armed'
+    assert bool(asked) is armed
+    assert ('auto-merge NOT armed' in err) is not armed, 'an unarmed PR says so, naming the flag'
+    assert ('--auto-merge' in err) is not armed
+
+
 def test_one_watch_takes_many_heads_and_ends_on_the_first_that_settles() -> None:
     forge, first, second = StateForge(), 'd' * 40, 'e' * 40
     _post(forge, first, 'tests/base', 'pending')

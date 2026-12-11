@@ -29,7 +29,7 @@ from lab_commons.box import BOX_ENV, GB, Capacity, NotAdmitted, ProcessEnd, Refu
 from lab_commons.census import Process
 from lab_commons.compute.model import Demand
 
-from dev_lab.dev import _dep_build, heavybox, liverun
+from dev_lab.dev import _dep_build, heavybox, hoststrength, liverun, nativelane
 from dev_lab.dev import dep as dep_module
 from dev_lab.dev._dep_pip import Mode, Version, has_pip, pip_argv
 from dev_lab.dev.dep import (
@@ -579,3 +579,16 @@ def test_a_host_declared_build_profile_runs_the_native_build_and_claims_its_core
     monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: True)  # no claim of its own: the profile still runs it
     nested = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
     assert (nested.record, nested.env['CARGO_PROFILE_RELEASE_LTO']) == (None, 'thin')
+
+
+def test_bootstrap_asks_native_unless_the_native_build_is_held(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # dev-lab #1843 follow-up: the bootstrap's native gate reads native_build_held, so a weak host declaring its
+    # low-memory build profile reaches _native_build; weak_here alone (no profile read) held it back.
+    monkeypatch.setattr(nativelane, 'opted_out', lambda _root: False)
+    monkeypatch.setattr(hoststrength, 'weak_here', lambda *_a: 'weak host: profiledhost')
+    monkeypatch.setattr(hoststrength, 'native_build_held', lambda *_a: '')
+    assert nativelane.asks_native(tmp_path, ['example-native'])
+    monkeypatch.setattr(hoststrength, 'native_build_held', lambda *_a: 'weak host: weakhost ... native_build_env')
+    assert not nativelane.asks_native(tmp_path, ['example-native'])
+    monkeypatch.setattr(hoststrength, 'native_build_held', lambda *_a: '')
+    assert not nativelane.asks_native(tmp_path, [])

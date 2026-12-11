@@ -13,6 +13,12 @@ which limit, nor that 1.34 M of the files were one experiment directory the forg
 :func:`pressure_text` states bytes and files used/limit, which one binds, and the biggest directories of
 the home by FILE COUNT (:func:`consumers`), each one outside the declared account root marked "not forge-owned,
 not touched".
+
+THE VOLUME OF THE PATH, NEVER THE DRIVE LETTER (2026-12-07). A Windows profile on an FSLogix disk (a mounted VHD)
+sat at 0 GB free while ``C:`` showed 237 GB, so a figure read off the drive letter misled. :func:`volume_text`
+measures ``shutil.disk_usage(<the path written>)``, which resolves a mount point or junction, and names the drive
+root's own figure too when the two differ. :func:`largest` lists what a directory (the profile) holds by bytes,
+read-only: moving a cache off it is the user's step (``[dev] uv_cache``), never a bulk delete from Python.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
 __all__ = [
     'HELD_PROBE',
@@ -40,6 +47,7 @@ __all__ = [
     'extended',
     'files_first',
     'held_file',
+    'largest',
     'loaded_images',
     'measure',
     'parse_mmlsquota',
@@ -49,6 +57,7 @@ __all__ = [
     'refuses_write',
     'remove_tree',
     'storage_text',
+    'volume_text',
     'writable',
 ]
 
@@ -159,6 +168,40 @@ def measure(path: Path) -> tuple[int, int]:
             files += 1
         files += len(dirs)
     return size, files + 1
+
+
+def _gib(size: int) -> str:
+    return f'{size / 2**30:.2f} GiB'
+
+
+def volume_text(path: Path, *, usage: Callable[[Path], Any] | None = None) -> str:
+    """The free space of the volume holding *path* (nearest existing ancestor), and its drive root's when different."""
+    measure_ = usage or shutil.disk_usage
+    here = next((p for p in (path, *path.parents) if p.exists()), path)
+    try:
+        disk = measure_(here)
+    except OSError as exc:
+        return f'the volume holding {path} (free space unmeasured: {exc})'
+    said = f'the volume holding {path} has {_gib(disk.free)} free of {_gib(disk.total)}'
+    anchor = Path(here.anchor) if here.anchor else None
+    if anchor is None or anchor == here:
+        return said
+    try:
+        root = measure_(anchor)
+    except OSError:
+        return said
+    if (root.total, root.free) == (disk.total, disk.free):
+        return said
+    return f'{said}; {anchor} itself has {_gib(root.free)} free (another volume: a mount point or profile disk)'
+
+
+def largest(
+    root: Path, *, top: int = 15, size: Callable[[Path], tuple[int, int]] | None = None
+) -> list[tuple[Path, int]]:
+    """The *top* directories directly under *root* by bytes, most first; read-only."""
+    weigh = size or measure
+    rows = [(p, weigh(p)[0]) for p in sorted(root.iterdir()) if p.is_dir() and not p.is_symlink()]
+    return sorted(rows, key=lambda row: -row[1])[:top]
 
 
 def count_files(path: Path) -> int:
@@ -334,3 +377,9 @@ def writable(func: Callable[..., Any], path: str, _exc: BaseException) -> None:
     """``rmtree``'s ``onexc``: make *path* writable and retry -- a read-only git object on Windows."""
     Path(path).chmod(stat.S_IWRITE)  # a read-only git object on Windows
     func(path)
+
+
+if __name__ == '__main__':
+    _home = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home()
+    for _line in (volume_text(_home), *(f'{_gib(size):>12}  {path}' for path, size in largest(_home))):
+        emit(_line)

@@ -86,7 +86,7 @@ def alarm(root: Path, slug: str, seat: str) -> str:
 
 def claim(
     root: Path, slug: str, cwd: Path, weak: tuple[Callable[[taskbacklog.Item], bool] | None, str], *, seat: str,
-    defer: tuple[str, ...], reason: str, dry_run: bool,
+    defer: tuple[str, ...], reason: str, dry_run: bool, scoped: bool = False,
 ) -> tuple[taskbacklog.Served, list[str]]:  # fmt: skip
     """:func:`taskbacklog.claim` over only ready items (*weak*: a weak host's skip and door); its skipped lines.
 
@@ -96,7 +96,7 @@ def claim(
     try:
         served = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd), skip=skip,
                                    skipped=skipped, seat=seat, defer=defer, reason=reason,
-                                   dry_run=dry_run)  # fmt: skip
+                                   dry_run=dry_run, scoped=scoped)  # fmt: skip
     except TaskRefused as refused:
         if said := homeless(root, seat):
             raise TaskRefused(joined(said, str(refused))) from None

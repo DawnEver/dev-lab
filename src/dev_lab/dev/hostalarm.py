@@ -40,12 +40,14 @@ from dev_lab.dev.forgealarm import PRESSURE, Alarm
 from dev_lab.dev.hpcaccount.spec import schedule_tick
 from dev_lab.supervise import hostalarms
 from dev_lab.supervise.alert import Delivery, Notifier
+from dev_lab.supervise.alertlevel import SERVER_PRESSURE, episodes
 from dev_lab.supervise.config import load_config
 from dev_lab.supervise.notice import Notice, headline, host_label, markdown
 from dev_lab.supervise.pressure import Declared, Measured, measure
 from dev_lab.supervise.reading import psutil_module
 
-__all__ = ['CHANNELS', 'REMINDED_NAME', 'REMIND_EVERY', 'TEST_AGAIN', 'channel_test', 'due', 'hook', 'main', 'step']
+__all__ = ['CHANNELS', 'REMINDED_NAME', 'REMIND_EVERY', 'TEST_AGAIN', 'channel_test', 'due', 'hook', 'main',
+           'pressure_kind', 'step']  # fmt: skip
 
 #: The channels :class:`~dev_lab.supervise.alert.Notifier` delivers through, as ``[alerts]`` names them.
 CHANNELS: Final = ('email', 'telegram', 'webhook')
@@ -149,10 +151,32 @@ def step(
         else {k: v for k, v in state['alarms'].items() if v.get('source') == hostalarms.FORGE}
     )
     label = host_label(default=who)
+    paging: set[str] = set()
     for kind, one in sorted(mine.items()):
         notice = hostalarms.notice(one, host=label, owner=owner)
-        alarm(Alarm(PRESSURE, repo, headline(notice), markdown(notice), about=kind, notice=notice))
+        level = pressure_kind(owner, one)
+        paging |= {kind} if level == SERVER_PRESSURE else set()
+        alarm(Alarm(level, repo, headline(notice), markdown(notice), about=kind, notice=notice))
+    for about in _open(repo) - paging:  # a pressed server's recovery pages once
+        alarm(Alarm(SERVER_PRESSURE, repo, f'{about} no longer pressed', '', about=about, cleared=True))
     return state or {}
+
+
+def pressure_kind(owner: str, row: Mapping[str, Any]) -> str:
+    """A SERVER (the integrator's host, never a workstation) critically pressed pages; any other is ``pressure``.
+
+    User ruling, toolchain ledger 2026-12-10: disk >= 95 % or memory exhausted -- the ``critical`` severity -- on a
+    server is one of the four paging kinds (:mod:`dev_lab.supervise.alertlevel`); everything else waits for the digest.
+    """
+    critical = owner == hostalarms.INTEGRATOR and row.get('severity') == 'critical'
+    return SERVER_PRESSURE if critical else PRESSURE
+
+
+def _open(repo: str) -> set[str]:
+    """The pressures of *repo* whose server-pressure episode is open."""
+    prefix = f'{repo}:'
+    keys = episodes(SERVER_PRESSURE)
+    return {key.removeprefix(prefix) for key in keys if key.startswith(prefix)}
 
 
 #: What a message id may look like (an int, a UUID): anything else is not printed.

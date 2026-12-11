@@ -11,15 +11,19 @@ from lab_commons.box import Refused
 from dev_lab.dev import verify
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT
 from dev_lab.dev.producer import (
+    OUTCOME_VAR,
     PRODUCING_VAR,
     RETRYABLE,
     Owner,
     ProducerExit,
     box_release_reason,
     declared_outage,
+    delivered,
+    delivered_said,
     full_suite_refusal,
     license_outage,
     outage_env,
+    outage_said,
     owned,
     owner_of,
     producing,
@@ -163,3 +167,16 @@ def test_a_part_refusal_is_its_own_class_and_exit() -> None:
     assert owner_of('error', said) is Owner.PART_REFUSAL, said
     assert said.startswith('released: part refused (exit 5)'), said
     assert owner_of('error', release_reason(ProducerExit.INCONCLUSIVE, outage=None)) is Owner.ENVIRONMENT, 'CONTROL'
+
+
+def test_a_delivered_part_is_declared_in_the_outcome_record_for_its_context_only(tmp_path, monkeypatch) -> None:
+    """dev-lab #1880: the job reads the producer's own word that it posted, never only a lagging list."""
+    record = tmp_path / 'outcome'
+    delivered('tests/base')
+    assert not record.exists(), 'outside a job nothing is written'
+    monkeypatch.setenv(OUTCOME_VAR, str(record))
+    delivered('tests/base')
+    said = record.read_text(encoding='utf-8')
+    assert delivered_said(said, 'tests/base')
+    assert not delivered_said(said, 'tests/base@windows'), 'PLANTED CONTROL: another context is not delivered'
+    assert outage_said(said) is None, 'a delivery is never read as an outage'

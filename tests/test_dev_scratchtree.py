@@ -170,6 +170,7 @@ def test_each_refusal_names_its_one_cause_and_its_door(tmp_path: Path) -> None:
     undeclared = discard(work, 'plain', occupied=_free)
     assert _refused(undeclared, 'not declared disposable'), undeclared
     assert '--remove plain' in undeclared, undeclared
+    assert '--remove plain --approved' in undeclared, 'a detached tree holding untracked work has its door named'
     assert (tree / '.git').is_file()
 
 

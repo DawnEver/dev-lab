@@ -30,4 +30,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'uvfollow',  # uv follows the version its pin needs, through the route it was installed by, new here
     # ORIGINAL: a native path dependency synced by name and version kept a stale build (v1 #1 67154, 2026-12-01).
     'buildidentity',
+    'familykeys',  # ORIGINAL: FAMILY-KEY-DECLARED, the landing side, read against hosts-config main (2026-12-09)
+    'goal',  # ORIGINAL: the repo's declared goal file, shown or named as one line (toolchain fold, 2026-12)
+    'ratchetmerge',  # ORIGINAL: RATCHET-MERGES-BY-MINIMUM, the ratchet-min git merge driver (toolchain fold, 2026-12)
+    'toolcensus',  # ORIGINAL: the seat's measured tool census beside its declarations (toolchain fold, 2026-12)
 )
