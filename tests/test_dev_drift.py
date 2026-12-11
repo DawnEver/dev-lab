@@ -293,6 +293,22 @@ def test_a_silent_relock_is_a_drift_finding_keyed_relock_naming_the_host_duty(
     assert (alarm.kind, alarm.about) == (DRIFT, 'relock')
 
 
+def test_a_lock_no_relock_commit_moved_is_dated_by_its_last_move_not_ever(
+    dependency: tuple[str, str, str], tmp_path: Path
+) -> None:
+    """claude-code-config 2026-12-11: "no relock ... ever" -- its lock last moved under a retired relock title.
+
+    With no relock commit, the finding dates the silence from the lock's last change, which is when its pins were set.
+    """
+    url, pinned, _ = dependency
+    clone = _consumer(tmp_path, url, pinned)
+    lag = drift.lag('dev-lab', url, pinned, cache=tmp_path / 'cache', schemes=_LOCAL)
+    found = drift.relock_finding(clone, now=_NOW, lags=[lag], bound=timedelta(days=2))
+    assert found is not None
+    assert 'ever' not in found.subject
+    assert f'{_NOW - timedelta(days=30):%Y-%m-%d}' in found.subject, found.subject
+
+
 def test_planted_control_a_relock_inside_the_bound_is_no_finding(
     dependency: tuple[str, str, str], tmp_path: Path
 ) -> None:

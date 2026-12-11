@@ -268,10 +268,14 @@ RELOCK_DOOR: Final = (
 )
 
 
-def _relocked_at(root: Path, ref: str) -> datetime | None:
-    """When the newest relock commit reachable from *ref* was made; ``None`` when there is none (or no *ref*)."""
+def _relocked_at(root: Path, ref: str, *only: str) -> datetime | None:
+    """When the newest relock commit reachable from *ref* was made; ``None`` when there is none (or no *ref*).
+
+    *only* narrows the log instead (``'--', 'uv.lock'``: the lock's last move, whatever its title).
+    """
+    which = [ref, *only] if only else ['--fixed-strings', f'--grep={RELOCK_TITLE}', ref]
     try:
-        stamp = _git(root, 'log', '-1', '--format=%ct', '--fixed-strings', f'--grep={RELOCK_TITLE}', ref)
+        stamp = _git(root, 'log', '-1', '--format=%ct', *which)
     except OSError, ValueError:
         return None
     return datetime.fromtimestamp(int(stamp), UTC) if stamp.isdigit() else None
@@ -307,7 +311,11 @@ def relock_finding(
     newest = max((stamp for stamp in stamps if stamp is not None), default=None)
     if newest is not None and now - newest <= bound:
         return None
-    since = f'since {newest:%Y-%m-%d %H:%M} UTC' if newest else 'ever'
+    if newest is not None:
+        since = f'since {newest:%Y-%m-%d %H:%M} UTC'
+    else:  # no relock commit (an older one carried a retired title): the lock's last move set its pins
+        moved_at = _relocked_at(root, f'origin/{integration}', '--', 'uv.lock')
+        since = f'since its lock last moved {moved_at:%Y-%m-%d %H:%M} UTC' if moved_at else 'since its lock was made'
     moved = ', '.join(f'{one.dist} ({one.behind} behind)' for one in late)
     return Finding(
         'relock',

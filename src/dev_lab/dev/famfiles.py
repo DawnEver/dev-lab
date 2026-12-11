@@ -188,8 +188,9 @@ def render_repo(
     """THE ONE DOOR: run every renderer due in *root* under *python* (``run(argv, root)`` -> its exit and stderr).
 
     Answers one line per renderer of :data:`RENDERERS`, ``"<name>: rendered"`` or ``"<name>: skipped -- <why>"``.
-    RAISES :class:`ValueError` naming the renderer when a declared input is missing or it exits non-zero -- with the
-    last :data:`_SAID_LINES` lines it said, one line -- before any later renderer runs. A TRACKED file moves only
+    RAISES :class:`ValueError` naming the renderer when a declared input is missing or it exits non-zero -- its last
+    line (the cause) ahead of its argv, so a cut alert keeps it, then the last :data:`_SAID_LINES` lines it said, one
+    line -- before any later renderer runs. A TRACKED file moves only
     under the checkout's own kit in a linked worktree
     (:mod:`dev_lab.dev.trackedrender`): *kit* is the one rendering, default the one *python* runs; otherwise every
     moved tracked file is put back and :class:`~dev_lab.dev.trackedrender.RenderRefused` names files, kit and door.
@@ -203,9 +204,10 @@ def render_repo(
                 continue
             exited, said = run(argv, root)
             if exited != 0:
-                tail = ' | '.join([line.strip() for line in said.splitlines() if line.strip()][-_SAID_LINES:])
-                msg = f'the renderer {renderer.name} exited {exited} in {root}: {" ".join(argv[1:])}'
-                raise ValueError(f'{msg} -- it said: {tail}' if tail else msg)
+                lines = [line.strip() for line in said.splitlines() if line.strip()]
+                cause = f': {lines[-1]}' if lines else ' (it said nothing)'
+                msg = f'the renderer {renderer.name} exited {exited}{cause} -- ran {" ".join(argv[1:])} in {root}'
+                raise ValueError(f'{msg} -- it said: {" | ".join(lines[-_SAID_LINES:])}' if lines else msg)
         return tuple(f'{r.name}: skipped -- {why}' if why else f'{r.name}: rendered' for r, why, _argv in steps)
 
     return guard_render(root, render, lambda: kit or interpreter_kit(python), RENDER_COMMAND)
