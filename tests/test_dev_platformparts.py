@@ -16,8 +16,9 @@ from lab_commons.hpc.testcells import TestCell
 from lab_commons.hpc.tree import NotSubmitted
 from lab_commons.outcomes import Cell, Conclusion, Expectation, Reason, Status
 
-from dev_lab.dev import localpart, platformparts, producer
+from dev_lab.dev import forgerunpost, localpart, platformparts, producer
 from dev_lab.dev.forgeoutbox import PostFailed
+from dev_lab.dev.forgerunstate import Run
 from dev_lab.dev.forgestatus import CommitStatus, state_for
 from dev_lab.dev.producer import Owner, ProducerExit, owned, release_reason
 from dev_lab.dev.verdictenv import verdict_env_record
@@ -495,3 +496,35 @@ def test_a_retired_install_key_is_refused_by_name(tmp_path: Path) -> None:
     repo, sha = _checkout(tmp_path, DECLARED.replace('needs = ', 'install = "uv sync"\nneeds = '))
     with pytest.raises(platformparts.UndeclaredPart, match='install is retired'):
         platformparts.cluster_part(repo, sha)
+
+
+def _red(why: str) -> dict[str, object]:
+    return TestCell(Cell(Status.REJECTED, reason=Reason('error', why))).to_plain()
+
+
+def test_a_record_red_for_a_missing_native_build_is_the_environments_and_never_posted() -> None:
+    """Measured 2026-12-11: a host without a stamped native posted FAIL; the same ids passed on a synced native."""
+    stamp = 'Refused: pkg_native: missing BUILD_IDENTITY stamp under /x -- run dep --sync'
+    reds = {'t::a': _red(stamp), 't::b': _red("ModuleNotFoundError: No module named 'pkg_native'")}
+    record = _record({}) | {'cells': {'t::ok': _cell('ok').to_plain(), **reds}}
+    with pytest.raises(platformparts.PartRefusal, match=r'^environment: native not built .* 2 of 2 red') as got:
+        platformparts.part_of(record)
+    reason = forgerunpost_reason(got.value)
+    assert producer.owner_of('error', reason) is Owner.ENVIRONMENT, reason
+    assert 'forge request full --sha' in reason, 'the release names its re-run door'
+
+
+def test_a_minority_of_native_reds_beside_real_ones_stays_the_authors_fail() -> None:
+    record = _record({}) | {
+        'cells': {
+            't::a': _red('missing BUILD_IDENTITY stamp'),
+            't::b': _red('AssertionError: 1 != 2'),
+            't::c': _red('AssertionError: 3 != 4'),
+        }
+    }
+    assert platformparts.part_of(record).result is Conclusion.FAIL
+
+
+def forgerunpost_reason(why: Exception) -> str:
+    run = Run(repo_url='u', sha=SHA, ref='r', collect='tests', output='o', owner='o', platform=BASE)
+    return forgerunpost.release_reason_for(run, why, lambda _alarm: None)

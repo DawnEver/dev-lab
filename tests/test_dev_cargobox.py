@@ -255,3 +255,39 @@ def test_a_package_check_is_priced_for_the_package_not_the_workspace(monkeypatch
     learned[(one,)] = heavybox.learned.Run(2.0 / heavybox.learned.BOX_HEADROOM, 1.0, 1.0)
     measured = cargobox.priced(one, 'Cargo.toml', repo='r', source='s')
     assert measured['mem_gb'] == pytest.approx(2.0, abs=1e-9), 'its own learned measure, once it has one'
+
+
+#: The crate peak whose claim (times the headroom) lowered to -j 1 asks exactly 3.0 GB: the 2026-12-11 kill.
+_AT_3GB_J1 = (heavybox.CARGO_FLOOR_GB + 2.0 * heavybox.CARGO_COST['cpu']) / heavybox.learned.BOX_HEADROOM
+
+
+@pytest.mark.usefixtures('enforced')
+def test_a_kill_at_a_lowered_jobs_raises_the_next_claim_and_names_the_cap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A Windows box (2026-12-11): -j lowered to fit 3.x GB usable, killed at 3.0 GB three times, the claim never rose.
+
+    The kill at -j 1 was learned as if measured at the full ``-j`` (``heavybox.jobs``), below the crate's known
+    measure, so nothing grew; it is learned at the jobs it ran at, and the kill names the cap that lowered it.
+    """
+    monkeypatch.setattr(heavybox.learned, 'directory', lambda: tmp_path / 'learned')
+    _door_ends(monkeypatch, tmp_path, ProcessEnd(-1, 'memory', 3 * GB, 9.0, 9.0, 'fake', 'k', None))
+    monkeypatch.setattr(cargobox, 'origin_url', lambda _root: 'https://g/v1.git')
+    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 3.2)
+    args = ['--', 'cargo', 'test', '-p', 'compile_discretize']
+    key = cargobox.priced_as(args[2:], 'Cargo.toml')
+    heavybox.learned.record_run(
+        'https://g/v1.git', heavybox.CARGO_PRODUCER, (key,), heavybox.learned.Run(_AT_3GB_J1, 1.0, 1.0), ended='exit'
+    )
+    before, _ = cargobox.fitted(cargobox.priced(key, 'Cargo.toml', repo='https://g/v1.git', source='src'), None, 9e9)
+    assert cargobox.main(args) != 0
+    err = capsys.readouterr().err
+    assert 'usable 3.2 GB' in err
+    assert '[reserve]' in err
+    assert 'CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0' in err
+    after, _ = cargobox.fitted(cargobox.priced(key, 'Cargo.toml', repo='https://g/v1.git', source='src'), None, 9e9)
+    assert before is not None
+    assert after is not None
+    assert (
+        cargobox.scaled(after, 1)['mem_gb'] > 3.0 * heavybox.learned.BOX_HEADROOM > cargobox.scaled(before, 1)['mem_gb']
+    )
