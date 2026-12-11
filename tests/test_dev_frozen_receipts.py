@@ -343,3 +343,23 @@ def test_a_legacy_receipt_at_pre_commit_is_refused_naming_the_conversion_door(re
     assert 'no receipt covers' not in said
     assert said.count('FORMATS-MIGRATE-ONCE') == 1
     assert '\n' not in said
+
+
+def test_a_row_request_over_only_added_rows_says_they_need_none_and_names_what_commit_requires(repo: Path) -> None:
+    """A wall: a row request over only ADDED rows said nothing awaits consent, and not what commit needs.
+
+    ``request --row`` over a change that only ADDS rows said only that nothing awaits consent,
+    while ``frozen commit`` of the same change named other files. The refusal says an added row needs no consent
+    and names what ``frozen commit`` requires. PLANTED CONTROL: with nothing else staged, it says commit admits it.
+    """
+    case = repo / _SCHEMA / 'case.toml'
+    case.write_text(_RULED + '\n[enum.Other]\nwords = ["c"]\n', encoding='utf-8')
+    _git(repo, 'add', '.')
+    said = _said(['request', '--row', f'{_SCHEMA}/case.toml'])
+    assert 'ADDED' in said
+    assert 'frozen commit admits the staged index' in said
+    _repin(repo, _CFG, b'{"c": 9}\n')
+    said = _said(['request', '--row', f'{_SCHEMA}/case.toml'])
+    assert 'ADDED' in said
+    assert f'no receipt covers the changed frozen row {_CFG}' in said
+    assert '--row' in said.split('frozen commit')[-1]
