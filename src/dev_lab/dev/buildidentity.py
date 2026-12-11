@@ -15,6 +15,10 @@ key read cost a whole checkout per call (dev-lab #1212: a tree importing dev-lab
 :func:`refusal` stops ``verify`` while an installed native's stamp differs from its tree's identity, naming the door
 ``dep --sync``. A hosted CI job has no ``dep`` seat: its rendered ``uv sync`` runs through :func:`synced`
 (``python -m dev_lab.dev.buildidentity -- uv sync ...``), the reinstall and stamp ``dep --sync`` applies (v1 #1274).
+A cluster run shares one lock-keyed env across shas and builds each native into its own flat ``--target`` directory,
+keyed by its inputs (lab-commons ``[tool.lab_commons.hpc] native``): :func:`stamp_target` stamps it right after its
+build and :func:`target_refusal` gates every sha's tree on it -- ``--stamp-target`` / ``--check-target``, the
+declared ``native.stamp`` / ``native.check`` doors (user ruling D196 A).
 """
 
 from __future__ import annotations
@@ -43,8 +47,8 @@ _Editable = tuple[str, metadata.Distribution, Path, bool]
 __all__ = [
     'SOURCE', 'STAMP', 'UNSTAMPED', 'declared', 'identity', 'inputs_root', 'installed', 'keyed_lines', 'main',
     'native_suffix',
-    'refusal', 'reinstall', 'sources', 'stamp',
-    'stamped', 'synced',
+    'refusal', 'reinstall', 'sources', 'stamp', 'stamp_target',
+    'stamped', 'synced', 'target_refusal',
 ]  # fmt: skip
 
 #: The file in an editable native's ``.dist-info`` naming the identity of the inputs it was built from.
@@ -287,11 +291,65 @@ def synced(argv: list[str], *, root: Path, prefix: Path, run: Callable[[list[str
     return stamped(lambda: run([*argv, *reinstall(prefix, natives)]), prefix, natives)()
 
 
+def _in_target(target: Path, natives: dict[str, str]) -> dict[str, metadata.Distribution]:
+    """``{normalized name: distribution}`` of each of *natives* installed in the flat directory *target*."""
+    found = ((_normalized(d.metadata['Name'] or ''), d) for d in metadata.distributions(path=[str(target)]))
+    return {name: dist for name, dist in found if name in natives}
+
+
+def stamp_target(root: Path, target: Path) -> int:
+    """Stamp each declared native of *root* built into the flat directory *target* with *root*'s identity.
+
+    A declared native absent from *target* fails naming it: a build that stamps nothing would be refused by every
+    check, so the build is refused instead.
+    """
+    natives = declared(root)
+    built = _in_target(target, natives)
+    for name, dist in built.items():
+        (_info(dist) / STAMP).write_text(natives[name], encoding='utf-8')
+    if missed := sorted(set(natives) - set(built)):
+        emit(
+            f'REFUSED: buildidentity: the declared native(s) {", ".join(missed)} of {root} are not installed in '
+            f'{target}, so nothing was stamped for them. Check the native build command and its log.'
+        )
+        return 1
+    return 0
+
+
+def target_refusal(root: Path, target: Path) -> str | None:
+    """Why the natives in the flat directory *target* are not *root*'s build (missing, unstamped or other inputs)."""
+    natives = declared(root)
+    built = _in_target(target, natives)
+    lines = [
+        f'{name} (installed {_installed_identity(built[name]) if name in built else "absent"}, tree {tree})'
+        for name, tree in sorted(natives.items())
+        if name not in built or _installed_identity(built[name]) != tree
+    ]
+    if not lines:
+        return None
+    return (
+        f'REFUSED: the native build in {target} is not the tree`s at {root}: {"; ".join(lines)}. A run would judge a '
+        'binary of other inputs. Door: its build directory is keyed by the native inputs, so remove it to have the '
+        'next run rebuild and stamp it (python -m dev_lab.dev.buildidentity --stamp-target <dir> after the build).'
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m dev_lab.dev.buildidentity -- uv sync ...``: :func:`synced` into this interpreter's environment."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.buildidentity', description=synced.__doc__)
+    door = parser.add_mutually_exclusive_group()
+    door.add_argument('--stamp-target', type=Path, help='stamp the natives built into this flat directory')
+    door.add_argument('--check-target', type=Path, help='refuse unless this flat directory holds the tree`s natives')
     parser.add_argument('sync', nargs=argparse.REMAINDER, help='-- then the uv sync argv the job runs')
-    sync = list(parser.parse_args(argv).sync)
+    args = parser.parse_args(argv)
+    if args.stamp_target is not None:
+        return stamp_target(Path.cwd(), args.stamp_target)
+    if args.check_target is not None:
+        if why := target_refusal(Path.cwd(), args.check_target):
+            emit(why)
+            return 1
+        return 0
+    sync = list(args.sync)
     sync = sync[1:] if sync[:1] == ['--'] else sync
     if sync[1:2] != ['sync']:
         parser.error('name the uv sync argv after --, e.g. -- uv sync --frozen')
