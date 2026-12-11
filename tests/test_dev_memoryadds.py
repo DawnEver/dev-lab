@@ -1250,3 +1250,51 @@ def test_an_added_entry_whose_name_the_filesystem_cannot_stat_is_still_read(repo
     _git(repo, 'update-index', '--add', '--cacheinfo', f'100644,{blob},{long_name}')
     _git(repo, 'commit', '-q', '-m', 'add')
     assert memoryadds.problems_between(repo, base, 'HEAD') == ()
+
+
+# CJK-REMOVAL (user ruling D195, option A): a real consumer fix glossed its zh labels in English. The CJK is
+# written as escapes so this file stays clean of it.
+_ZH = '\u5206\u7ea7\u91c7\u6837'
+_ZH_ENTRY = f'---\nname: an-entry\ndescription: d\n---\n\n## rows\n```toml\nlabel = "{_ZH}"\nlabel_status = "p"\n```\n'
+
+
+def _published_zh(repo: Path) -> str:
+    _write(repo, ENTRY, _ZH_ENTRY)
+    _commit(repo, 'zh', ENTRY)
+    _git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    return _lane(repo)
+
+
+def test_an_edit_that_only_replaces_cjk_with_an_english_gloss_passes(repo: Path) -> None:
+    base = _published_zh(repo)
+    fixed = _ZH_ENTRY.replace(_ZH, '<zh label: graded sampling>').replace(
+        '```toml\n', 'The zh labels are written at landing; memory holds English only.\n```toml\n'
+    )
+    _write(repo, ENTRY, fixed)
+    _commit(repo, 'gloss', ENTRY)
+    assert memoryadds.problems_between(repo, base, 'HEAD') == ()
+
+
+@pytest.mark.parametrize(
+    'fixed',
+    [
+        _ZH_ENTRY.replace(_ZH, 'graded').replace('label_status = "p"', 'label_status = "adopted"'),  # English changed
+        _ZH_ENTRY.replace(f'label = "{_ZH}"', 'name = "graded"'),  # the gloss does not keep the line's other text
+        _ZH_ENTRY.replace(f'label = "{_ZH}"\n', ''),  # the CJK line dropped
+        _ZH_ENTRY.replace(_ZH, _ZH[:2]),  # CJK left behind
+    ],
+)
+def test_planted_a_cjk_removal_never_admits_another_edit(repo: Path, fixed: str) -> None:
+    base = _published_zh(repo)
+    _write(repo, ENTRY, fixed)
+    _commit(repo, 'edit', ENTRY)
+    [found] = memoryadds.problems_between(repo, base, 'HEAD')
+    assert 'an edit that only removes CJK is admitted' in found
+
+
+def test_planted_a_cjk_removal_never_admits_a_move(repo: Path) -> None:
+    base = _published_zh(repo)
+    _git(repo, 'mv', ENTRY, '.claude/memory/2026/10/01/moved.md')
+    _write(repo, '.claude/memory/2026/10/01/moved.md', _ZH_ENTRY.replace(_ZH, '<zh label: graded sampling>'))
+    _commit(repo, 'move', '.claude/memory/2026/10/01/moved.md', ENTRY)
+    assert any('never deleted or moved' in line for line in memoryadds.problems_between(repo, base, 'HEAD'))
