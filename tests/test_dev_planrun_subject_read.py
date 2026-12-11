@@ -195,7 +195,7 @@ def test_every_declared_read_is_a_verb_with_a_subject_flag() -> None:
         assert parsed_ok.value.code == 0, (row.name, shlex.join(words))
     assert set(seen) == {
         'ops.config', 'ops.forge.account', 'ops.forge.token', 'ops.forge.tokens', 'ops.forge.revoke', 'ops.upgrade',
-        'ops.forge.protect',
+        'ops.forge.protect', 'ops.service.restart',
     }  # fmt: skip
 
 
