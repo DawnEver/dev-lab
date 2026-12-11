@@ -53,3 +53,7 @@ def test_the_derived_machine_branches_are_the_exceptions(tmp_path: Path, head: s
 def test_an_unknown_value_is_refused_naming_the_values() -> None:
     with pytest.raises(ValueError, match='pr_heads'):
         policy_from('[tool.dev_lab.integrator]\nintegration = "i"\npr_heads = "one"\n', 'x')
+
+
+def test_a_checkout_declaring_no_integrator_table_opens_any_head(tmp_path: Path) -> None:
+    assert prheads.head_refusal(_repo(tmp_path, ''), 'pr/meshing/b54-notch', open_tasks=()) == ''

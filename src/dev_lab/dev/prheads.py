@@ -12,8 +12,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev import taskmodules
+from dev_lab.dev.lanepolicy import IntegrationNotDeclared, load_policy
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
+from dev_lab.dev.taskledger import ledger
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -26,7 +28,10 @@ _SUFFIX: Final = '/integration'
 
 def head_refusal(root: Path, head: str, *, open_tasks: Collection[str] | None = None) -> str:
     """Why *root* refuses a PR from *head*, or ``''``; *open_tasks* defaults to the machine ledger's open slugs."""
-    policy = load_policy(root)
+    try:
+        policy = load_policy(root)
+    except IntegrationNotDeclared:
+        return ''  # a checkout declaring no integrator table declares no pr_heads: the default, any head
     if policy.pr_heads != 'integration' or head in {RELOCK_BRANCH, *(row.branch for row in policy.derived)}:
         return ''
     task = head.removeprefix('pr/').split('/', 1)[0] if head.startswith('pr/') else ''
@@ -51,9 +56,6 @@ def head_refusal(root: Path, head: str, *, open_tasks: Collection[str] | None = 
 
 def _open_tasks() -> list[str]:
     """The ledger's open task slugs; ``[]`` where no ledger resolves (every integration head then refused)."""
-    from dev_lab.dev import taskmodules  # noqa: PLC0415 -- the ledger, only when the door runs
-    from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
-
     try:
         return taskmodules.open_slugs(ledger())
     except LookupError, OSError:
