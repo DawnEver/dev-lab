@@ -11,9 +11,12 @@ from _forge_state import FORGE, StateForge
 
 from dev_lab.dev import forgewatch, sessionprs
 from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.partfacts import failures_door
 
 SHA = 'a' * 40
 NEWER = 'b' * 40
+#: A red base part's event line: its status, then its door (the verb that reads its red ids).
+RED_BASE = f'tests/base failure tests/base failure -- door: {failures_door(SHA, "base")}'
 
 
 def _post(forge: StateForge, sha: str, context: str, state: str) -> None:
@@ -65,7 +68,7 @@ def test_a_red_then_green_then_merge_is_reported_once_each_and_the_watch_ends(
     ])  # fmt: skip
     assert code == 0
     assert said == [
-        f'{key} {SHA[:12]} tests/base failure tests/base failure',
+        f'{key} {SHA[:12]} {RED_BASE}',
         f'{key} {SHA[:12]} green',
         f'{key} merged',
         'session s1: no open PR left',
@@ -205,7 +208,7 @@ def test_a_re_armed_watch_never_re_reports_a_state_the_session_already_heard(
     key = f'{FORGE.identity}#{number}'
     _post(forge, SHA, 'tests/base', 'failure')
     first = _watch_until_deadline(forge)
-    assert f'{key} {SHA[:12]} tests/base failure tests/base failure' in first
+    assert f'{key} {SHA[:12]} {RED_BASE}' in first
     assert _watch_until_deadline(forge) == ['session s1: deadline, 1 PR(s) still open'], 'heard once per session'
     _post(forge, SHA, 'tests/base', 'success')
     assert f'{key} {SHA[:12]} green' in _watch_until_deadline(forge), 'PLANTED CONTROL: a new state is heard'

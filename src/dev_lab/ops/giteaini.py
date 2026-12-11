@@ -80,12 +80,15 @@ class Gitea:
     """The host's Gitea ``app.ini`` keys (:mod:`dev_lab.ops.giteaini`).
 
     ``app_ini`` is ``{section: {key: value}}``, each merged into ``file``; ``service`` is the systemd unit restarted
-    when the file changes.
+    when the file changes and the unit ``service restart`` may restart (:mod:`dev_lab.ops.servicerestart`); ``api``
+    is Gitea's local base URL (``http://127.0.0.1:3000``) whose ``/api/v1/version`` latency the probe measures
+    (:mod:`dev_lab.ops.servicehealth`) -- empty, it is not measured.
     """
 
     app_ini: Mapping[str, Mapping[str, Any]] = field(default_factory=dict[str, Mapping[str, Any]])
     file: str = '/var/lib/gitea/custom/conf/app.ini'
     service: str = 'gitea'
+    api: str = ''
 
     def __post_init__(self) -> None:
         """Refuse a section, key or value that is not plain (see the module docstring)."""

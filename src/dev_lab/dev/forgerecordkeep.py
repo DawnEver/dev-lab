@@ -31,6 +31,7 @@ __all__ = [
     'generationless_of',
     'kept_shas',
     'sha_of',
+    'sha_row',
 ]
 
 #: How many first-parent trunk commits keep their records by default.
@@ -53,7 +54,7 @@ GENERATIONLESS_UNIT_RESULT: Final = re.compile(r'^unit-[0-9a-f]{64}-[0-9a-f]{64}
 _TRACKING: Final = 'refs/remotes/origin/'
 
 
-def _sha_row(name: str) -> tuple[str, str] | None:
+def sha_row(name: str) -> tuple[str, str] | None:
     """The ``(sha, row)`` a record's file name carries, or ``None`` for a file that is not a run record."""
     found = _RECORD_NAME.match(name)
     return (found['sha'], found['row']) if found and is_row(found['row']) else None
@@ -61,7 +62,7 @@ def _sha_row(name: str) -> tuple[str, str] | None:
 
 def sha_of(name: str) -> str | None:
     """The sha a record's file name carries, or ``None`` for a file that is not a run record."""
-    found = _sha_row(name)
+    found = sha_row(name)
     return found[0] if found else None
 
 
@@ -100,7 +101,7 @@ def doomed_of(
     stale = {item.id for item in units[: max(len(units) - unit_results, 0)]}
     rows: dict[tuple[str, str], list[int]] = {}
     for item in found:
-        key = _sha_row(item.name)
+        key = sha_row(item.name)
         if key is None:
             continue
         if key[0] not in keep:
