@@ -17,6 +17,7 @@ import pytest
 from lab_commons.liveness import creation_stamp
 from lab_commons.proc import pid_alive
 
+from dev_lab.dev import proctable
 from dev_lab.dev import stoprun as door
 from dev_lab.dev.proctable import process_table, subtree
 from dev_lab.dev.servelock import was_stopped
@@ -372,7 +373,35 @@ def test_a_pid_whose_creation_stamp_moved_is_not_killed() -> None:
     code, lines = stop(10, _TABLE, dry_run=False, kill=killed.append, born=born)
     assert code == 0
     assert killed == [12, 10]
-    assert any('skipped 11' in line for line in lines)
+    assert any(line.startswith('skipped 11: a stale record') for line in lines), lines
+
+
+def test_an_unreadable_snapshot_stamp_cannot_disprove_the_run_and_a_gone_member_is_said_exited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stamp unreadable at the snapshot and readable now is no recycled pid; a member gone since is an exit.
+
+    It was skipped as "another process": the run lived on and TREE-HAS-A-LIVE-RUN kept naming it. Cannot-disprove is
+    held (:func:`still_the_same_process`); a member gone since the snapshot exited with its run.
+    """
+    monkeypatch.setattr(proctable, 'pid_alive', lambda pid: pid != 12)
+    killed: list[int] = []
+    reads: dict[int, int] = {}
+
+    def born(pid: int) -> int | None:
+        reads[pid] = reads.get(pid, 0) + 1
+        if pid == 11:
+            return None if reads[pid] == 1 else 1011  # unreadable at the snapshot, readable at the kill
+        if pid == 12:
+            return 1012 if reads[pid] == 1 else None  # exited with its run before its turn
+        return 1000 + pid
+
+    table = {pid: (row[0], row[1]) for pid, row in _TABLE.items()}
+    code, lines = stop(10, table, dry_run=False, kill=killed.append, born=born)
+    assert code == 0
+    assert killed == [11, 10], lines
+    assert any(line.startswith('12 already exited') for line in lines), lines
+    assert not any('another process' in line for line in lines), lines
 
 
 def test_an_orphaned_multiprocessing_worker_is_an_orphan_by_liverun_s_rule() -> None:
