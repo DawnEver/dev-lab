@@ -20,7 +20,9 @@ PYPROJECT = '[project]\nname = "app"\n[tool.uv.sources]\nnative = { path = "rust
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run([_GIT, '-C', str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        [_GIT, '-C', str(root), *args], check=True, capture_output=True, text=True, encoding='utf-8'
+    ).stdout.strip()
 
 
 def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
