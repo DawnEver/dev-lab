@@ -68,7 +68,9 @@ test = [
 ]
 # A FORGE HOST'S extra (dev_lab.ops): `access enroll` / `consent enroll` draw the otpauth QR on the enrolling
 # terminal with segno (pure Python, no dependencies of its own). The test extra carries it so the QR is tested.
-ops = ["segno"]
+# psutil: supervision's process monitor, workstation pressure and the task lock read it (supervise.reading
+# psutil_module); without it a host's supervise reports `no_psutil` and stays DEGRADED.
+ops = ["segno", "psutil"]
 
 [dependency-groups]
 # THE REVIEW METHOD the CI review jobs run (ci_base.toml `method` steps): dev-lab is the code that calls it, so this
