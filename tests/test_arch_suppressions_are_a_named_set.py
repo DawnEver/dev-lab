@@ -1151,6 +1151,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'def _plan(**over: Any) -> TaskPlan:',
     ): 'a TaskPlan field override: each keyword is replace()d onto a field of its own type (str or tuple[str, ...])',
     (
+        'tests/test_dev_notices.py',
+        'PLC0415',
+        'import _winapi',
+    ): '_winapi exists only on Windows; imported on the branch where an unprivileged symlink fails',
+    (
         'tests/test_dev_hpcaccount_fleet.py',
         'PLC0415',
         'import _winapi',
