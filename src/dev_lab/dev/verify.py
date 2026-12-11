@@ -84,12 +84,7 @@ from dev_lab.dev.skipallowance import MalformedAllowance
 from dev_lab.dev.treedirt import status_paths
 from dev_lab.dev.verdictenv import verdict_env
 from dev_lab.dev.verdictstore import ContentKey, Found
-from dev_lab.dev.verifybox import (
-    MEASURE_WAIT_S,
-    WAIT_S,
-    holders_line,
-    serial_width,
-)
+from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S, holders_line, serial_width
 from dev_lab.dev.verifysteps import run_verify
 from dev_lab.dev.workstationverdict import after_run, before_run, head_tree, workstation_fields, workstation_refusal
 
@@ -235,6 +230,7 @@ def _main(argv: list[str] | None) -> int:
         help='price every test: serial, no per-test timeout (--timeout=0) and every duration (--durations=0)',
     )
     parser.add_argument('--rerun', action='store_true', help='run even when the run cache already judged this key')
+    parser.add_argument(nativescope.NATIVE_FREE, action='store_true', help='only the tests no pending native reaches')
     parser.add_argument('pytest_args', nargs='*', help='extra arguments forwarded to pytest, after a bare --')
     if retired := _retired(sys.argv[1:] if argv is None else argv):
         emit(retired, err=True)
@@ -243,6 +239,7 @@ def _main(argv: list[str] | None) -> int:
     root = project_root()
     chosen = () if parsed.changed is None else changed_selection(root, parsed.changed)
     arguments = (*(() if isinstance(chosen, int) else chosen), *parsed.pytest_args, *_mode_args(parsed))
+    arguments = nativescope.native_free(root, arguments) if parsed.native_free else arguments  # PROPOSED
     targeted = is_targeted(root, arguments)
     outside, workstation = _outside(root, parsed.part, arguments, targeted=targeted)
     missing = missing_paths(root, arguments)
