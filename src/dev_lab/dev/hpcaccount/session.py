@@ -15,6 +15,10 @@ TOTP code, held by one of two identities:
   user's own task-open wrote with the ``authority`` minted then: a task closed and reopened under the same slug is a
   new id, so an old grant never carries over.
 
+A ROLE CHECKOUT is a checkout whose branch names a task holding the grant (:func:`role_checkout`): every session
+started in it holds the role, so a worktree remover keeps it (issue 2026-12-11: ``reclaim`` took the integrator's
+landed, quiet checkout twice and its session lost the role).
+
 A SESSION WORKS ON THE TASK ITS BRANCH NAMES: the checkout's ``pr/<slug>/<feature>`` of a task open in the ledger
 (:func:`dev_lab.dev.taskledger.task_of`, user ruling 2026-11-23), read here as the task whose grant it inherits.
 
@@ -49,7 +53,7 @@ from dev_lab.ops.consent.credential import ConsentRefused, verify
 
 __all__ = [
     'ACTION', 'CHECKOUT_ENV', 'INTEGRATOR', 'TASK_ACTION', 'held', 'holder', 'looked_for', 'main', 'proving_checkout',
-    'request', 'roles',
+    'request', 'role_checkout', 'roles',
 ]  # fmt: skip
 
 #: The role this module proves.
@@ -106,6 +110,20 @@ def holder(
     session = session_of() if session is None else session
     if not session:
         return None
+    wanted = {(ACTION, session): f'session {session}'}
+    if task := _task():
+        wanted[(TASK_ACTION, task)] = f'task {task}'
+    return _granted(wanted, home=home, now=now, table=table)
+
+
+def _granted(
+    wanted: Mapping[tuple[str, str], str],
+    *,
+    home: Path | None,
+    now: float | None,
+    table: Mapping[str, Any] | None,
+) -> str | None:
+    """The label of the first (action, subject) of *wanted* a credential verifies for; fail closed."""
     # The consent client pulls the ops stack; this module sits on the hook path (test_dev_hook_budget).
     from dev_lab.ops.consent.client import public_key  # noqa: PLC0415
 
@@ -114,10 +132,6 @@ def holder(
     except ConsentRefused:
         return None
     when = time.time() if now is None else now
-    wanted = {(ACTION, session): f'session {session}'}
-    task = _task()
-    if task:
-        wanted[(TASK_ACTION, task)] = f'task {task}'
     for path in sorted(state_dir(home).glob('*.json')):
         try:
             found = verify(json.loads(path.read_text(encoding='utf-8')), key, now=when)
@@ -138,6 +152,23 @@ def held(
     """The roles *session* holds, by its own credential or its branch's task's (:func:`holder`)."""
     found = holder(session=session, home=home, now=now, table=table)
     return frozenset({INTEGRATOR}) if found else frozenset()
+
+
+def role_checkout(
+    checkout: Path,
+    *,
+    home: Path | None = None,
+    now: float | None = None,
+    table: Mapping[str, Any] | None = None,
+) -> str:
+    """``task <id>`` when *checkout*'s branch names an open task holding the role, whoever asks; ``''`` otherwise."""
+    try:
+        task = task_of(checkout) if checkout.is_dir() else None
+    except ValueError, LookupError, OSError:
+        return ''
+    if not task:
+        return ''
+    return _granted({(TASK_ACTION, task): f'task {task}'}, home=home, now=now, table=table) or ''
 
 
 def roles() -> frozenset[str]:
