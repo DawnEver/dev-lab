@@ -132,7 +132,7 @@ def test_a_kit_an_earlier_lane_lock_pinned_is_refused_by_name_with_the_bootstrap
     said = kitlag.kit_behind_lock(stage, lane, installed=_kit(OLD))
     assert said is not None
     assert f"the hook kit {OLD[:12]} is older than this lane's lock {LANE[:12]}" in said
-    assert f'python -m dev_lab.dev.dep --bootstrap {lane.as_posix()}' in said
+    assert f'python -m dev_lab.dev.dep --bootstrap {lane.as_posix()} --no-native' in said  # a hook needs no native
 
 
 def test_a_kit_at_the_lanes_own_pin_passes(lane: Path) -> None:

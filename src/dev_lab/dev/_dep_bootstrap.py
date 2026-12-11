@@ -121,6 +121,7 @@ def in_phases(
     *,
     census: Census,
     first: bool,
+    no: bool = False,
 ) -> int:
     """Run *sync* (``sync(natives, flags, census=...)``) once, or -- a bootstrap whose natives build -- twice.
 
@@ -128,7 +129,10 @@ def in_phases(
     back on; otherwise the second builds them boxed, from the env just published, and republishes when it lands.
     With the prebuilt switch on (:mod:`dev_lab.dev.nativeprebuilt`), a wheel for every native is fetched and installed
     beside ONE Python-only sync instead; a source-only lane without one hears :func:`nativeprebuilt.absent`.
+    *no* (``--no-native``) runs only the Python-only sync: a hook kit needs no native, verify still does.
     """
+    if no:  # `dep --no-native`, the hook kit's door (ENV-BEHIND-LOCK): the lock's Python packages, no build, no claim
+        return sync({}, nativelane.python_only(root, natives), census=census)
     rebuilt = buildidentity.reinstall(live, natives)  # natives whose inputs the live env's build does not carry
     prebuilt = nativeprebuilt.enabled(root) and (bool(rebuilt) or nativeprebuilt.fetched(live))
     if prebuilt and (wheels := nativeprebuilt.resolved(root, natives)) is not None:

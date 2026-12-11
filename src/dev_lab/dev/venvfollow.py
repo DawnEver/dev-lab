@@ -175,7 +175,7 @@ def stamp(checkout: Path, key: str) -> str:
         return (
             f'[venvfollow] REFUSED to stamp {env}: it holds other git pins than {checkout.as_posix()}/uv.lock '
             f'({stale_pins}), so it stays stale and lends nothing. Door: {sys.executable} -m dev_lab.dev.dep --sync '
-            f'--root {checkout.as_posix()} (a fresh sync from the lock, no borrow), then retry.'
+            f'--root {checkout.as_posix()} --no-native (a fresh sync from the lock, no borrow), then retry.'
         )
     path = env / ENV_STAMP
     path.parent.mkdir(parents=True, exist_ok=True)

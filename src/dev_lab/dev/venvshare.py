@@ -39,6 +39,7 @@ from __future__ import annotations
 import configparser
 import os
 import shutil
+import tomllib
 from importlib import metadata
 from pathlib import Path
 from typing import Final
@@ -113,7 +114,11 @@ def unpinned(env: Path, lock: Path) -> str:
     seen: dict[str, lockpins.Installed] = {}
     for one in lockpins.installed_git(lambda: metadata.distributions(path=paths)):
         seen.setdefault(one.name, one)  # the first on the path wins, as at import
-    stale = lockpins.mismatches(seen.values(), lockpins.locked_git(lock))
+    try:
+        pins = lockpins.locked_git(lock)
+    except tomllib.TOMLDecodeError:
+        return ''  # a lock uv cannot read either: its sync refused already, so no pin is held against it
+    stale = lockpins.mismatches(seen.values(), pins)
     return '; '.join(f'{one.name} installed {one.commit[:12]}, lock pins {pin[:12]}' for one, pin in stale)
 
 

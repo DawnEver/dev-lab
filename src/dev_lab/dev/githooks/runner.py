@@ -323,8 +323,8 @@ def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:
     return (
         f"[githooks] {stage}: ENV-BEHIND-LOCK -- the borrowed kit {sys.executable} is behind {root.as_posix()}'s "
         f'lock ({lagging}), so nothing was launched.\n'
-        f'[githooks] {stage}: Door: {door} (it syncs THIS checkout`s own lock whatever kit runs it; the main '
-        'checkout need not move first), then retry.'
+        f'[githooks] {stage}: Door: {door} --no-native (it syncs THIS checkout`s own lock whatever kit '
+        'runs it and builds no native: a hook needs none, verify still does), then retry.'
     )
 
 
