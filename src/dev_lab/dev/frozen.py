@@ -86,7 +86,9 @@ from dev_lab.dev._frozen_since import (
     GitTimedOut,
     branch_log,
     change_base,
+    consent_rows,
     git,
+    outgrown,
     row_problems,
     rows_parse,
 )
@@ -643,37 +645,6 @@ def _stale_draft(root: Path, draft: Freeze) -> str | None:
     )
 
 
-def _consent_base(root: Path) -> str | None:
-    """Where the rows awaiting consent began: the fork from ``origin/<trunk>``, else :func:`change_base`.
-
-    From the trunk, so one batch collects every grant past it (D656).
-    """
-    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
-
-    trunk = _frozen_forum.trunk_of(root)
-    found = git_or_none(root, 'merge-base', 'HEAD', f'refs/remotes/origin/{trunk}') if trunk else None
-    return found.decode().strip() if found else change_base(root)
-
-
-def consent_rows(root: Path, base: str | None, freeze: Freeze) -> set[_frozen_receipts.Row]:
-    """Every row a receipt may cover in *root*.
-
-    *freeze*'s ``[frozen]`` entries, and the RULED rows of its rows-mode files the working tree changes since *base*.
-    """
-    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
-
-    found = _frozen_receipts.freeze_changes(None, freeze)
-    if not freeze.rows or not base:
-        return found
-    listed = git_or_none(root, '-c', 'core.quotepath=off', 'diff', '--name-only', '-z', base, '--', *freeze.rows)
-    for path in sorted(p for p in (listed or b'').decode('utf-8').split('\0') if p.endswith('.toml')):
-        old = git_or_none(root, 'show', f'{base}:{path}')
-        new = (root / path).read_text(encoding='utf-8') if (root / path).is_file() else None
-        for _, key, digest in _frozen_rows.changes(path, old.decode('utf-8') if old is not None else None, new):
-            found.add(_frozen_receipts.Row(path, key, digest))
-    return found
-
-
 def _request(root: Path, picked: list[str] | None = None, *, whole_file: bool = False) -> str:
     """Write the consent request for the rows awaiting consent; the line naming the grant.
 
@@ -689,7 +660,7 @@ def _request(root: Path, picked: list[str] | None = None, *, whole_file: bool = 
     else:
         placed = root / RECEIPT_FILE
         held, _ = _frozen_receipts.covered(repo, placed.read_bytes() if placed.is_file() else None, issuer_key())
-        rows = consent_rows(root, _consent_base(root), freeze) - held
+        rows = consent_rows(root, freeze) - held
         if picked:
             rows = {r for r in rows if r.path in picked or f'{r.path} {r.row}' in picked}
         if not rows:  # say what an added row needs, and what `frozen commit` requires instead (a seat's wall)
@@ -698,7 +669,8 @@ def _request(root: Path, picked: list[str] | None = None, *, whole_file: bool = 
         what = '; '.join(map(str, sorted(rows)))
     digest = want.rsplit(' ', 1)[1]
     approves_name = _APPROVES.format(digest=digest)
-    _drop(root, approves_name)
+    _drop(root, _APPROVES.format(digest='*'))  # a new request supersedes every older one: none is left to sign
+    _drop(root, 'freeze-*.json')
     sidecar = dated_log(root, approves_name, base=_BASE, kind=CONSENT_KIND)
     sidecar.write_text(json.dumps(approves, indent=2) + '\n', encoding='utf-8')
     request = dated_log(root, f'freeze-{digest[:12]}.json', base=_BASE, kind=CONSENT_KIND)
@@ -727,6 +699,8 @@ def _receipt(root: Path, credential: Path) -> list[str]:
     asked = _records(root, approves_name) if digest else []
     if asked:
         entry: dict[str, object] = json.loads(asked[-1].read_text(encoding='utf-8'))
+        if 'rows' in entry and (gone := outgrown(root, entry['rows'], parse(_draft_freeze(root)))):
+            return [f'{gone}: the grant is refused. Door: run `{_python()} -m dev_lab.dev.frozen request` again']
     else:
         text = _draft_freeze(root).replace('\r\n', '\n')
         if subject(repo_name(root), text.encode('utf-8')) != said:

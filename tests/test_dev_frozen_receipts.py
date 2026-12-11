@@ -363,3 +363,46 @@ def test_a_row_request_over_only_added_rows_says_they_need_none_and_names_what_c
     assert 'ADDED' in said
     assert f'no receipt covers the changed frozen row {_CFG}' in said
     assert '--row' in said.split('frozen commit')[-1]
+
+
+# ---- a request names exactly the working change (the integrator's wall, 2026-12-11) ---------------------------------
+
+
+def test_rows_sort_when_one_path_holds_an_entry_and_a_row() -> None:
+    """A file both pinned in [frozen] (row ``None``) and under a rows-mode entry sorts, never comparing None to str."""
+    rows = {Row('s/case.toml', None, 'x' * 40), Row('s/case.toml', '[t]', None), Row('a', None, None)}
+    assert [r.path for r in sorted(rows)] == ['a', 's/case.toml', 's/case.toml']
+    assert _frozen_receipts.canonical(rows)
+
+
+def test_a_request_skips_a_trunk_pin_no_receipt_covers(repo: Path) -> None:
+    """A pin the trunk already holds is no change of this branch: the request names only the drafted change."""
+    _repin(repo, _CFG, b'{"c": 9}\n')
+    _commit(repo, 'chore: a trunk pin with no receipt of its own')
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    _draft(repo, _SETTINGS, b'{"a": 9}\n')
+    _request(repo)
+    approves = json.loads(next((repo / 'output' / 'logs').rglob('frozen-approves-*.json')).read_text('utf-8'))
+    assert [r['path'] for r in approves['rows']] == [_SETTINGS]
+
+
+def test_a_new_request_supersedes_the_old_and_a_stale_grant_is_refused(repo: Path) -> None:
+    _draft(repo, _SETTINGS, b'{"a": 8}\n')
+    old = _request(repo)
+    _draft(repo, _SETTINGS, b'{"a": 10}\n')
+    new = _request(repo)
+    assert old['subject'] != new['subject']
+    logs = repo / 'output' / 'logs'
+    assert len(list(logs.rglob('freeze-*.json'))) == 1
+    assert len(list(logs.rglob('frozen-approves-*.json'))) == 1
+    assert 'no request' in _grant(repo, old)
+    assert _grant(repo, new) == ''
+
+
+def test_a_grant_for_a_request_the_change_outgrew_is_refused(repo: Path) -> None:
+    _draft(repo, _SETTINGS, b'{"a": 11}\n')
+    request = _request(repo)
+    _draft(repo, _SETTINGS, b'{"a": 12}\n')  # the change moved on; no new request yet
+    said = _grant(repo, request)
+    assert 'no longer' in said
+    assert _SETTINGS in said
