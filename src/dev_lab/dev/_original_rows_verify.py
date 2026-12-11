@@ -19,4 +19,5 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'oraclegc',  # ORIGINAL: 2026-11-25, a report-only GC of the run store, every branch a root (D86)
     'rangebase',  # ORIGINAL: 2026-11-26, one family answer for no merge base with the integration branch
     'partenvironment',  # ORIGINAL: 2026-12-11, a red part that is the host's native fault is environment, not FAIL
+    'forgerecordfailures',  # ORIGINAL: 2026-12-11, a failed part's door prints every red id of its run record (D196)
 )
