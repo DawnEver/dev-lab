@@ -24,6 +24,12 @@ A repo that declares natives borrows too (D142): its natives' rewritten editable
 and :func:`dev_lab.dev._dep_bootstrap.borrow` builds only them into the overlay (``uv pip install --no-deps -e``),
 so the dependency layer is shared and only the native module is built per worktree.
 
+A DONOR HOLDS ITS LOCK'S PINS (consumer v1, 2026-12-11): a stamp keys ``pyproject.toml`` + ``uv.lock`` as they were
+when it was written, not what the sync installed -- an env stamped at a relocked key still held the old git-pinned
+dev-lab, every overlay laid on it imported that kit, and ENV-BEHIND-LOCK refused each lane's commits. So
+:func:`unpinned` reads the env's installed git distributions (PEP 610 ``direct_url.json``) against the lock, and a
+donor with any mismatch is passed over; :func:`dev_lab.dev.venvfollow.stamp` refuses to stamp one.
+
 RECLAIM SPARES A LENT ENVIRONMENT: :func:`borrowers` names every overlay, in any worktree of the repository, that
 reads an environment; :func:`dev_lab.dev.venvcurrent.reclaim` keeps an environment while one does.
 """
@@ -33,16 +39,18 @@ from __future__ import annotations
 import configparser
 import os
 import shutil
+from importlib import metadata
 from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev import lockpins
 from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import HOME, named
 
-__all__ = ['BORROWED', 'BORROW_PTH', 'borrowers', 'donor', 'lay_overlay', 'site_packages']
+__all__ = ['BORROWED', 'BORROW_PTH', 'borrowers', 'donor', 'lay_overlay', 'site_packages', 'unpinned']
 
 #: The file at an overlay's root naming the environment it borrows (one absolute path).
 BORROWED: Final = 'borrowed-env.txt'
@@ -93,7 +101,23 @@ def _carry(env: Path, prefix: Path, lent: Path) -> None:
             shutil.copy2(one, target / one.name)
 
 
-def _healthy(env: Path, key: str, stamp_name: str) -> bool:
+def unpinned(env: Path, lock: Path) -> str:
+    """Each git distribution *env* holds at another commit than *lock* pins, named; ``''`` when all match.
+
+    An overlay is read through to the environment it borrows (:data:`BORROWED`), its own ``site-packages`` first.
+    """
+    places = [site_packages(env)]
+    if (mark := env / BORROWED).is_file():
+        places.append(site_packages(Path(mark.read_text(encoding='utf-8').strip())))
+    paths = [str(one) for one in places if one is not None]
+    seen: dict[str, lockpins.Installed] = {}
+    for one in lockpins.installed_git(lambda: metadata.distributions(path=paths)):
+        seen.setdefault(one.name, one)  # the first on the path wins, as at import
+    stale = lockpins.mismatches(seen.values(), lockpins.locked_git(lock))
+    return '; '.join(f'{one.name} installed {one.commit[:12]}, lock pins {pin[:12]}' for one, pin in stale)
+
+
+def _healthy(env: Path, key: str, stamp_name: str, lock: Path) -> bool:
     stamp = env / stamp_name
     return (
         _interpreter(env).is_file()
@@ -101,6 +125,7 @@ def _healthy(env: Path, key: str, stamp_name: str) -> bool:
         and site_packages(env) is not None
         and stamp.is_file()
         and stamp.read_text(encoding='utf-8').strip() == key
+        and not unpinned(env, lock)
     )
 
 
@@ -108,7 +133,8 @@ def donor(root: Path, key: str, *, stamp: str, checkouts: tuple[Path, ...] | Non
     """``(donor checkout, its environment)``: another worktree's published env whose *stamp* file reads *key*.
 
     *stamp* is :data:`dev_lab.dev.venvfollow.ENV_STAMP` (passed in: venvfollow imports this module's reader).
-    An overlay never donates: only a built environment holds the packages.
+    An overlay never donates: only a built environment holds the packages; nor does one whose installed git pins
+    differ from *root*'s ``uv.lock`` (:func:`unpinned`).
     """
     if checkouts is None:
         checkouts = tuple(path for path, _ in worktrees(root) or ())
@@ -117,7 +143,7 @@ def donor(root: Path, key: str, *, stamp: str, checkouts: tuple[Path, ...] | Non
         if Path(checkout).resolve() == here:
             continue
         env = named(Path(checkout))
-        if env is not None and _healthy(env, key, stamp):
+        if env is not None and _healthy(env, key, stamp, here / 'uv.lock'):
             return Path(checkout), env
     return None
 

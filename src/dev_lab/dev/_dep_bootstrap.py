@@ -107,7 +107,9 @@ def borrow(
     emit(f'[dep] borrowing {env} (built in {donor_root} at this env key): an overlay, no resolution built')
     if code := publish_built(root, prefix, Path(root) / POINTER, ok=True, census=census):
         return code
-    venvfollow.stamp(root, key)
+    if refused := venvfollow.stamp(root, key):
+        emit(refused)
+        return 1
     return after_sync(root, str(venvfollow.venv_python(root)), run=run)
 
 
@@ -165,8 +167,9 @@ def settle(
 ) -> int:
     """After one sync into *prefix*: publish it (or drop a failed one), stamp it, name what failed, follow up."""
     stale = publish_built(root, prefix, live, ok=not returncode, census=census)
-    if not dry_run and not returncode:  # venvfollow: this env IS current for its inputs (v1 #1 67672)
-        venvfollow.stamp(root, venvfollow.env_key(root))
+    if not dry_run and not returncode and (refused := venvfollow.stamp(root, venvfollow.env_key(root))):
+        emit(refused)  # venvfollow: stamped only when it holds its lock's pins (v1 #1 67672, 2026-12-11)
+        returncode = 1
     _dep_project.name_a_stale_lock(command, root, failed=bool(returncode), run=run, environment=environment)
     _dep_python.name_an_unfit_python(command, root, failed=bool(returncode))
     synced = not dry_run and not returncode
