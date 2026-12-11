@@ -111,7 +111,7 @@ from dev_lab.dev.family import declared_in
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, HOLD_CONTEXT, NOT_PARTS, REVIEW_CONTEXT
 from dev_lab.dev.forgeoutbox import Post, PostFailed, enqueue, flush, run_attempt
-from dev_lab.dev.partfacts import Part, facts_of, latest, parsed, quoted
+from dev_lab.dev.partfacts import Part, facts_of, failing_of, latest, parsed, quoted
 from dev_lab.dev.partrows import is_row, needs_of_row, row_part
 from dev_lab.dev.producer import AUTHORS_RED, Owner, unreachable, whose
 from dev_lab.dev.verdictenv import POLICY_CHARS, verdict_policy_at
@@ -328,15 +328,15 @@ def part_of(record: Mapping[str, Any]) -> Part:
     if unowned:
         msg = f'the {platform} record for {sha} hands {len(unowned)} test(s) to no part: {_elided(unowned)}'
         raise PartRefusal(msg)
-    hands = dict(Counter(handed.values()))
     kept = dict(Counter(origin[:12] for node, origin in record.get('carried', {}).items() if node in covered))
     return Part(
         platform=platform,
         scope=scope,
         result=result,
         ran=len(covered) - sum(kept.values()),
-        hands=hands,
+        hands=dict(Counter(handed.values())),
         kept=kept,
+        **failing_of(covered),
         env=str(record.get('env', ''))[:POLICY_CHARS],
         policy=str(record.get('policy', ''))[:POLICY_CHARS],
         base=str(record.get('base', ''))[:12],
