@@ -86,7 +86,8 @@ def _fits(reason: str, path: Path, entry: Path) -> bool:
 
 
 def _git(entry: Path, *args: str) -> str:
-    return launch.run(['git', '-C', str(entry), *args], capture_output=True, text=True, check=False).stdout.strip()
+    done = launch.run(['git', '-C', str(entry), *args], capture_output=True, text=True, encoding='utf-8', check=False)
+    return done.stdout.strip()
 
 
 def repro_repo_misfit(entry: Path) -> str | None:
