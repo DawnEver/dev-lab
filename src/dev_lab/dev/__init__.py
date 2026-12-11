@@ -102,7 +102,7 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.unit_slices` -- the unit-in-name gap that scan does NOT see, measured as
   named slices (locals, attributes, output keys, Rust identifiers, comment units, absolute
   tolerances) and reported, never a verdict; ``python -m dev_lab.dev.units report <root>``.
-* :mod:`dev_lab.dev.cjk` — the family's ONE "no CJK in tracked source" guard (user directive,
+* :mod:`dev_lab.dev.translations` — the family's ONE script guard, SCRIPT-MATCHES-LANGUAGE (user directive,
   2026-09-16): the scan, the five CJK ranges, the ``attic/``/``archived/`` exemptions (memory
   and tasks are English only since D26, 2026-11-17), translations in every declared language
   (``<stem>.<tag>.{md,toml,json}``, ``<root>/<tag>/<rel>``) judged by their own script, and the floor are
@@ -114,7 +114,7 @@ are too unqualified to survive being flattened into a namespace this wide.
   how long each line is, so this caps columns too, at 120 -- the ceiling every repo already uses for
   code. The injected-document corpus (``AGENTS.md``/``CLAUDE.md`` by basename,
   ``.claude/memory/`` excluded) is DATA a consumer may override, and the ratchet shape is the same
-  named-set declaration as :mod:`dev_lab.dev.cjk`.
+  named-set declaration as :mod:`dev_lab.dev.translations`.
 * :mod:`dev_lab.dev.principles` — the family's engineering PRINCIPLES, one tuple (user ruling 2026-10-27):
   rendered into the family section of every repo's ``AGENTS.md`` by :mod:`dev_lab.dev.agentsection` (pinned by
   :mod:`dev_lab.dev.famtests.agentsection`), and handed to the review method as ``--principles <json>``.

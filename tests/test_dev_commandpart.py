@@ -12,11 +12,11 @@ from lab_commons.outcomes import Conclusion
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import commandpart
-from dev_lab.dev.cjk import CJK_RANGES
 from dev_lab.dev.famtests.alwayson import required_ids
 from dev_lab.dev.platformparts import part_context, part_of
 from dev_lab.dev.producer import PRODUCING_VAR, ProducerExit, producing
 from dev_lab.dev.testtemp import SCRIPT_KIND
+from dev_lab.dev.translations import CJK_RANGES
 
 _SHA = 'a' * 40
 _ENVS: list[dict[str, str]] = []

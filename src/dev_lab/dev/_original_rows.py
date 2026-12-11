@@ -70,7 +70,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'claudesettings',
     # ORIGINAL: nothing refused a credential value reaching a log line (ruling C, 2026-11-24).
     'secretlog',
-    'cjk',
+    'translations',
     'content',
     # ORIGINAL, and both halves are the reason. No consumer file is being replaced -- the mechanism
     # is new to the family -- and the two rows that LOOK like candidates are not: `netverb` is the

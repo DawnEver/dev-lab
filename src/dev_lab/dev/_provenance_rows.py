@@ -167,11 +167,11 @@ PROVENANCE: Final[dict[str, tuple[str, ...]]] = {
     # THREE consumer files under ONE filename, which is the counter-example to this package's own
     # counter-example: the two labs' copies share their nine test-function NAMES line for line and
     # differ in four values. NOT a second spelling of an injected-width body: measured 2026-09-18,
-    # `dev.cjk` and `dev.docwidth` publish 12 and 14 names with an EMPTY intersection, the declared
+    # `dev.translations` and `dev.docwidth` publish 12 and 14 names with an EMPTY intersection, the declared
     # set is keyed by FILE here and by `path:line` there, and only the width guard has a ceiling on
     # its escape hatch. The argument is in the module, because it is a fact about the two scanners.
-    'trackedcjk': ('supersedes', 'tests/architecture/test_no_cjk_in_tracked_source.py'),
-    # THE OTHER HALF OF THAT PAIR, and a separate row for the reasons `trackedcjk` records. The two
+    'trackedscripts': ('supersedes', 'tests/architecture/test_no_cjk_in_tracked_source.py'),
+    # THE OTHER HALF OF THAT PAIR, and a separate row for the reasons `trackedscripts` records. The two
     # bodies each refuse the OTHER's ledger shape -- a SITE here, a FILE there -- which is what keeps
     # a consumer from copying one declaration into the other file, where it would pass every arm but
     # orphan every entry. Also NOT `famtests.rulespages`: that pins how many LINES a page has and

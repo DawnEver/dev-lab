@@ -1,4 +1,4 @@
-"""The family's ONE "no CJK in tracked source" guard -- the scan, the exemptions, the floor.
+"""The family's ONE script guard (SCRIPT-MATCHES-LANGUAGE) -- the scan, the exemptions, the floor.
 
 THE USER DIRECTIVE, 2026-09-16, translated rather than quoted: across every repo in this family,
 no content that git tracks may contain CJK (Chinese/Japanese/Korean) characters -- only English
@@ -232,7 +232,7 @@ def language_scripts(tag: str) -> tuple[str, ...]:
     scripts = LANGUAGE_SCRIPTS.get(tag) or LANGUAGE_SCRIPTS.get(tag.split('-', maxsplit=1)[0])
     if not _TAG.fullmatch(tag) or scripts is None:
         msg = (
-            f'declared language {tag!r} has no script mapping: add a row to dev_lab.dev.cjk.LANGUAGE_SCRIPTS '
+            f'declared language {tag!r} has no script mapping: add a row to dev_lab.dev.translations.LANGUAGE_SCRIPTS '
             f'(and its blocks to SCRIPT_RANGES if the script is new), or correct the tag in '
             f'[tool.dev_lab.translations] languages.'
         )
@@ -553,9 +553,35 @@ def assert_floor(reached: int, floor: int, what: str = 'CJK') -> None:
         raise VacuousScan(msg)
 
 
+def twin_shaped_tag(name: str) -> str:
+    """The tag *name* is shaped as a translation in (``a/b.zh.md`` -> ``'zh'``), or ``''``.
+
+    Shape only: the tag must have a :data:`LANGUAGE_SCRIPTS` row and the extension be one of
+    :data:`TRANSLATION_EXTENSIONS`. It is how an English-source refusal tells an UNDECLARED translation
+    (a repo adopting the table) from English text that needs translating, and names the one line to add.
+    """
+    for ext in TRANSLATION_EXTENSIONS:
+        stem, dot, tag = name.removesuffix(ext).rpartition('.')
+        if name.endswith(ext) and dot and stem and not stem.endswith('/') and _TAG.fullmatch(tag):
+            try:
+                language_scripts(tag)
+            except UnknownLanguage:
+                continue
+            return tag
+    return ''
+
+
 def remedy(occurrence: Occurrence) -> str:
     """One refusal line for *occurrence* -- the exact file:line and the remedy, no CJK in the text."""
     point = ord(occurrence.char)
+    tag = '' if occurrence.language else twin_shaped_tag(occurrence.path)
+    if tag:
+        return (
+            f'{occurrence.path}:{occurrence.line}: a {script_of(occurrence.char)} character (U+{point:04X}) in a '
+            f'file named as a {tag!r} translation, but {tag!r} is not a declared language, so the file is judged '
+            f'as English source. Declare it in pyproject.toml: [tool.{NAMESPACE}.{TABLE}] languages = ["{tag}"] '
+            f'(add "{tag}" to the list if the table exists; docs-src/dev/translations.md#adopting).'
+        )
     if occurrence.language:
         allowed = ' + '.join(language_scripts(occurrence.language))
         return (

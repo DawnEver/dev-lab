@@ -86,7 +86,7 @@ _IDS = frozenset(
         'NAMED-SETS-NOT-COUNTS',
         'NETWORK-RETRY-THEN-REPORT',
         'NEVER-LOG-SECRETS',
-        'NO-CJK-IN-TRACKED-SOURCE',
+        'SCRIPT-MATCHES-LANGUAGE',
         'SHARE-FOLDER-HOLDS-DATA',
         'NO-LAZY-IMPORT',
         'NO-REFLECTION',

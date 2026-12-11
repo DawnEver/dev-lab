@@ -29,7 +29,7 @@ from dev_lab.dev.famtests.injectedwidth import (
     assert_widths_are_the_named_set,
     take_scan,
 )
-from dev_lab.dev.famtests.trackedcjk import (
+from dev_lab.dev.famtests.trackedscripts import (
     assert_the_declaration_is_the_shape_the_ratchet_keys_on as cjk_shape,
 )
 

@@ -111,10 +111,11 @@ def only_volatile_stripped(old: str, new: str) -> bool:
 
 #: A dated memory path, ``.claude/memory/<yyyy>/<mm>/<dd>/...`` at any depth, the date captured: the ONE statement
 #: of what dated memory is. An entry is an immutable record of what happened (MEMORY-SHAPE; integrator ruling
-#: 2026-11-02). :mod:`dev_lab.dev.ephemeralrefs`, :mod:`dev_lab.dev.spelling` and :mod:`dev_lab.dev.cjk` derive from it.
+#: 2026-11-02). :mod:`dev_lab.dev.ephemeralrefs`, :mod:`dev_lab.dev.spelling`
+#: and :mod:`dev_lab.dev.translations` derive from it.
 DATED_MEMORY: Final = re.compile(r'(?:^|/)\.claude/memory/(\d{4})/(\d{2})/(\d{2})/')
 
-#: The cutoff (US-SPELLING-IS-CHECKED, user ruling 2026-11-24; extended to NO-CJK-IN-TRACKED-SOURCE by the user
+#: The cutoff (US-SPELLING-IS-CHECKED, user ruling 2026-11-24; extended to SCRIPT-MATCHES-LANGUAGE by the user
 #: ruling 2026-12-06, option A): dated memory before it is history, exempt from the typos check and the CJK guard.
 #: New entries stay English only (D26), a user's words translated and marked ``(user, translated)``.
 MEMORY_CUTOFF: Final = date(2026, 11, 24)

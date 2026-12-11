@@ -320,12 +320,12 @@ ALLOWED: Final[dict[Site, str]] = {
         'scan = real(paths, **kwargs)',
     ): 'a monkeypatch stand-in takes the shipped call untyped and forwards it verbatim to the real one',
     (
-        'tests/test_famtests_trackedcjk.py',
+        'tests/test_famtests_trackedscripts.py',
         'ANN003',
         'def _forgetful(paths, **kwargs):',
     ): 'the same stand-in shape: annotating it would assert a signature the patch is not claiming',
     (
-        'tests/test_famtests_trackedcjk.py',
+        'tests/test_famtests_trackedscripts.py',
         'ANN202',
         'def _forgetful(paths, **kwargs):',
     ): 'its return is whatever the shipped scanner returns, so a written return type would be a second claim',

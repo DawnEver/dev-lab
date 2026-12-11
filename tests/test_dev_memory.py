@@ -152,12 +152,12 @@ def test_delete_refuses_an_entry_and_an_empty_approval(tmp_path: Path) -> None:
     assert path.exists()
 
 
-#: A Chinese approval, written as escapes so this source stays ASCII (NO-CJK-IN-TRACKED-SOURCE).
+#: A Chinese approval, written as escapes so this source stays ASCII (SCRIPT-MATCHES-LANGUAGE).
 _CHINESE = '\u540c\u610f\u4fee\u6539'
 
 
 def test_a_non_ascii_approval_is_refused_before_any_write_and_names_its_door(tmp_path: Path) -> None:
-    """The door wrote ``--approved`` verbatim and the note then redded NO-CJK-IN-TRACKED-SOURCE after the write.
+    """The door wrote ``--approved`` verbatim and the note then redded SCRIPT-MATCHES-LANGUAGE after the write.
 
     PLANTED CONTROLS: a Chinese approval is refused by amend, rename and delete with the file unchanged; the same
     approval rendered in English and marked ``(user, translated)`` writes.

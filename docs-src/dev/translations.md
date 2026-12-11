@@ -2,9 +2,9 @@
 
 English is the source of every tracked fact. Each further language (`zh`, `zh-Hant`, `fr`, `ja`, ...) is a
 translation over the English file, declared once per repo; adding a language is a declaration, never a tool change.
-No English-source file may contain a CJK character (`NO-CJK-IN-TRACKED-SOURCE`); a translation may contain its own
-language's script and no other. Write or change the English file first, then the translation beside it in the same
-commit.
+Each file keeps to its language's script (`SCRIPT-MATCHES-LANGUAGE`): English source carries no CJK; a
+translation carries its own language's script and no other. Write or change the English file first, then the
+translation beside it in the same commit.
 
 ## Declaring the languages
 
@@ -17,8 +17,24 @@ roots = ["docs-src"]                  # optional: directories holding <root>/<ta
 declared = []                         # optional: the migration set, may only shrink
 ```
 
-A tag with no script mapping is refused naming `dev_lab.dev.cjk.LANGUAGE_SCRIPTS`, the table to extend (with
+A tag with no script mapping is refused naming `dev_lab.dev.translations.LANGUAGE_SCRIPTS`, the table to extend (with
 `SCRIPT_RANGES` for a new script). A tag is looked up whole, then by its primary subtag (`fr-CA` -> `fr`).
+
+## Adopting
+
+A repo that already tracks translations (`<stem>.zh.md` beside `<stem>.md`, or a `<root>/zh/` tree) before it
+declares a language is judged as English source in every such file: each non-English character is refused at its
+`file:line`, and the refusal for a twin-shaped name (`<stem>.<tag>.<ext>` with a mapped tag) names the line to add.
+Each adopter adds one line per language it carries, in the same commit that takes this dev-lab:
+
+```toml
+[tool.dev_lab.translations]
+languages = ["zh"]        # every tag its twins use: "zh", "ja", "fr", ...
+```
+
+A repo with `<root>/<tag>/<rel>` trees also adds `roots = ["<root>"]`; a repo still on the retired
+`[tool.dev_lab.cjk]` table is refused by name and moves its keys here (`declared` stays, its directory list becomes
+`roots`). A repo with no translation adds nothing.
 
 ## The rule
 
@@ -40,12 +56,12 @@ A tag with no script mapping is refused naming `dev_lab.dev.cjk.LANGUAGE_SCRIPTS
 
 ## Where it is implemented
 
-- `dev_lab.dev.cjk`: `Translations`, `declared_translations` (reads the table), `LANGUAGE_SCRIPTS`,
+- `dev_lab.dev.translations`: `Translations`, `declared_translations` (reads the table), `LANGUAGE_SCRIPTS`,
   `SCRIPT_RANGES`, `TRANSLATION_EXTENSIONS`, `translation_twin`, `file_language`, `forbidden_ranges`,
   `orphaned_translations`. `scan_files` and `scan_non_ascii` take `translations=` and an optional `corpus=`.
-- `dev_lab.dev.famtests.trackedcjk`: `take_scan` and `assert_every_translation_has_its_source` take the repo's
+- `dev_lab.dev.famtests.trackedscripts`: `take_scan` and `assert_every_translation_has_its_source` take the repo's
   `translations=`; each repo calls them from its own architecture suite over its tracked corpus.
-- `dev_lab.dev.famtests.alwayson.check_no_cjk`: the always-on row, reading the table itself.
+- `dev_lab.dev.famtests.alwayson.check_scripts`: the always-on row, reading the table itself.
 
 ## Adding or updating a translation
 
@@ -59,7 +75,7 @@ A tag with no script mapping is refused naming `dev_lab.dev.cjk.LANGUAGE_SCRIPTS
 
 ## The goal: no non-ASCII at all
 
-- `dev_lab.dev.cjk.scan_non_ascii` applies the same exemptions and languages to every non-ASCII character (a
+- `dev_lab.dev.translations.scan_non_ascii` applies the same exemptions and languages to every non-ASCII character (a
   translation's own script is not counted), and `non_ascii_distance` reports how far a repo is from zero.
-  `famtests.trackedcjk.assert_no_tracked_non_ascii` is the goal test a repo wires, failing on purpose until the
+  `famtests.trackedscripts.assert_no_tracked_non_ascii` is the goal test a repo wires, failing on purpose until the
   distance is zero.

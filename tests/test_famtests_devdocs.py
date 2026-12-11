@@ -74,8 +74,8 @@ def test_a_recopied_family_page_is_refused() -> None:
 
 
 def test_a_family_subject_under_a_local_name_is_refused_unless_allowlisted() -> None:
-    page = '# Translations\n\n- How `dev_lab.dev.cjk` exempts a translation.\n'
-    assert family_subjects(page) == {'dev_lab.dev.cjk'}
+    page = '# Translations\n\n- How `dev_lab.dev.translations` exempts a translation.\n'
+    assert family_subjects(page) == {'dev_lab.dev.translations'}
     problems = residue_problems({'local-cjk': page}, _family(), subject_allowlist={})
     assert any('FAMILY module' in p for p in problems), problems
     assert residue_problems({'local-cjk': page}, _family(), subject_allowlist={'local-cjk': 'ours'}) == ()

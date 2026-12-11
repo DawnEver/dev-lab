@@ -1,4 +1,4 @@
-"""The controls for :mod:`dev_lab.dev.cjk` -- the scanner, the ranges, the exemptions and the ratchet.
+"""The controls for :mod:`dev_lab.dev.translations` -- the scanner, the ranges, the exemptions and the ratchet.
 
 Planted violations through the REAL scanner, in both directions (a clean file, an exempt file, a
 binary file). The scan of a repo's OWN tracked files is not here: it is the always-on family row
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev.cjk import (
+from dev_lab.dev.translations import (
     CJK_RANGES,
     EXEMPT_PREFIXES,
     LANGUAGE_SCRIPTS,
@@ -37,6 +37,7 @@ from dev_lab.dev.cjk import (
     scan_files,
     scan_non_ascii,
     translation_twin,
+    twin_shaped_tag,
 )
 
 
@@ -74,7 +75,7 @@ def test_an_escape_sequence_is_ascii_source_and_passes(tmp_path: Path) -> None:
 def test_exempted_matches_the_declared_prefixes_and_nothing_wider() -> None:
     assert exempted('attic/motor_solver/old.py')
     assert exempted('archived/thing.py')
-    assert not exempted('src/dev_lab/dev/cjk.py')
+    assert not exempted('src/dev_lab/dev/translations.py')
     assert EXEMPT_PREFIXES == ('attic/', '/archived/')
 
 
@@ -205,6 +206,24 @@ def test_remedy_names_the_file_line_and_code_point_and_is_itself_cjk_free() -> N
     assert 'U+4E2D' in line
     for lo, hi in CJK_RANGES:
         assert not any(lo <= ord(char) <= hi for char in line)
+
+
+def test_an_undeclared_twin_names_the_language_line_to_add() -> None:
+    """A repo adopting the table has `.zh.md` twins and no `languages`: the door is the exact config line."""
+    line = remedy(Occurrence('docs/guide.zh.md', 2, 1, chr(0x4E2D)))
+    assert 'docs/guide.zh.md:2' in line
+    assert '[tool.dev_lab.translations] languages = ["zh"]' in line
+    plain = remedy(Occurrence('docs/guide.md', 2, 1, chr(0x4E2D)))
+    assert 'languages = ["' not in plain.split('declared in the repo', maxsplit=1)[0]
+
+
+@pytest.mark.parametrize(
+    ('name', 'tag'),
+    [('a/b.zh.md', 'zh'), ('b.zh-Hant.json', 'zh-Hant'), ('b.fr.toml', 'fr'), ('b.md', ''), ('b.py.md', ''),
+     ('a/.zh.md', ''), ('b.zh.py', '')],
+)  # fmt: skip
+def test_twin_shaped_tag_reads_the_shape_only(name: str, tag: str) -> None:
+    assert twin_shaped_tag(name) == tag
 
 
 def test_assert_floor_refuses_a_scan_that_read_too_little() -> None:
