@@ -167,6 +167,12 @@ TRANSLATION_SUFFIXES: Final[tuple[str, ...]] = ('.zh.md', '.zh.toml', '.zh.json'
 
 _LOCALE_MARK: Final = '.zh'
 
+#: The locale directory of a declared TRANSLATION ROOT: a repo that keeps its English pages under
+#: ``<root>/`` may keep their translations under ``<root>/zh/`` at the same relative path, declared as
+#: ``[tool.dev_lab.cjk] translation_roots = ["<root>", ...]``. Same rule as a suffix translation:
+#: ``<root>/zh/<rel>`` is exempt only while ``<root>/<rel>`` is in the corpus.
+_LOCALE_DIR: Final = 'zh/'
+
 
 class VacuousScan(RuntimeError):
     """A scan reached fewer files than its floor, so finding nothing proves nothing."""
@@ -269,13 +275,20 @@ def exempted(name: str, prefixes: Collection[str] = EXEMPT_PREFIXES) -> bool:
     return False
 
 
-def translation_source(name: str) -> str | None:
+def translation_source(name: str, roots: Collection[str] = ()) -> str | None:
     """The English source a translation *name* renders (``a/b.zh.md`` -> ``a/b.md``), or ``None``.
+
+    Under a declared translation root in *roots*, ``<root>/zh/<rel>`` renders ``<root>/<rel>``.
 
     ``None`` means *name* is not a translation at all, so the translation mechanism has nothing to
     say about it. The answer is a NAME, not a verdict: whether that source exists is a fact about the
     corpus, which :func:`translation_exempted` and :func:`orphaned_translations` are handed.
     """
+    for root in roots:
+        base = root.strip('/')
+        prefix = f'{base}/{_LOCALE_DIR}'
+        if name.startswith(prefix) and len(name) > len(prefix):
+            return f'{base}/{name[len(prefix) :]}'
     for suffix in TRANSLATION_SUFFIXES:
         stem = name[: -len(suffix)]
         if name.endswith(suffix) and stem and not stem.endswith('/'):
@@ -283,13 +296,13 @@ def translation_source(name: str) -> str | None:
     return None
 
 
-def translation_exempted(name: str, corpus: Collection[str]) -> bool:
+def translation_exempted(name: str, corpus: Collection[str], roots: Collection[str] = ()) -> bool:
     """Whether *name* is a translation whose English source is also in *corpus* -- nothing else is."""
-    source = translation_source(name)
+    source = translation_source(name, roots)
     return source is not None and source in corpus
 
 
-def orphaned_translations(corpus: Iterable[str]) -> tuple[str, ...]:
+def orphaned_translations(corpus: Iterable[str], roots: Collection[str] = ()) -> tuple[str, ...]:
     """One refusal per translation in *corpus* with no English source in *corpus*, naming the remedy.
 
     *corpus* is repo-relative POSIX names -- a repo's tracked files. A translation whose source is
@@ -300,7 +313,7 @@ def orphaned_translations(corpus: Iterable[str]) -> tuple[str, ...]:
     names = frozenset(corpus)
     problems: list[str] = []
     for name in sorted(names):
-        source = translation_source(name)
+        source = translation_source(name, roots)
         if source is not None and source not in names:
             problems.append(
                 f'ORPHANED TRANSLATION {name!r} -- its English source {source!r} is not tracked. The '

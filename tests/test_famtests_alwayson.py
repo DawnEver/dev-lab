@@ -270,6 +270,33 @@ def test_a_zh_json_beside_its_json_passes_and_an_orphan_names_its_source(tmp_pat
         alwayson.check_no_cjk(tmp_path)
 
 
+_ROOTS = '[tool.dev_lab.cjk]\ntranslation_roots = ["docs-src"]\n'
+
+
+def test_a_zh_page_under_a_declared_root_beside_its_english_twin_passes(tmp_path: Path) -> None:
+    files = {'pyproject.toml': _ROOTS, 'docs-src/guide/a.md': 'x\n', 'docs-src/zh/guide/a.md': f'{_CHAR}\n'}
+    _git_repo(tmp_path, files)
+    alwayson.check_no_cjk(tmp_path)
+
+
+def test_an_orphan_zh_page_under_a_declared_root_is_refused_naming_its_twin(tmp_path: Path) -> None:
+    _git_repo(tmp_path, {'pyproject.toml': _ROOTS, 'docs-src/zh/lone.md': f'{_CHAR}\n'})
+    with pytest.raises(AssertionError, match=r"ORPHANED TRANSLATION 'docs-src/zh/lone.md'.*'docs-src/lone.md'"):
+        alwayson.check_no_cjk(tmp_path)
+
+
+def test_a_zh_page_under_an_undeclared_root_is_refused(tmp_path: Path) -> None:
+    _git_repo(tmp_path, {'docs-src/a.md': 'x\n', 'docs-src/zh/a.md': f'{_CHAR}\n'})
+    with pytest.raises(AssertionError, match=r'docs-src/zh/a\.md'):
+        alwayson.check_no_cjk(tmp_path)
+
+
+def test_a_malformed_translation_roots_is_refused_by_name(tmp_path: Path) -> None:
+    _git_repo(tmp_path, {'pyproject.toml': '[tool.dev_lab.cjk]\ntranslation_roots = "docs-src"\n', 'a.md': 'x\n'})
+    with pytest.raises(AssertionError, match=r'translation_roots'):
+        alwayson.check_no_cjk(tmp_path)
+
+
 def test_the_pattern_is_derived_from_the_shared_ranges() -> None:
     narrowed = ((0x4E00, 0x4E00),)
     assert alwayson.cjk_pattern(narrowed).pattern == f'[{chr(0x4E00)}-{chr(0x4E00)}]'

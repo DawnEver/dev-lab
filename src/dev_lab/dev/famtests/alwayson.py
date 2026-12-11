@@ -116,13 +116,31 @@ def declared_cjk(root: Path) -> tuple[str, ...]:
     return tuple(entries)
 
 
+def translation_roots(root: Path) -> tuple[str, ...]:
+    """The declared translation roots: ``[tool.dev_lab.cjk] translation_roots`` in *root*'s ``pyproject.toml``.
+
+    Each ``<dir>`` lets ``<dir>/zh/<rel>`` stand as the translation of ``<dir>/<rel>``. No manifest or no
+    key is none; a value that is not a list of directory names is refused by name.
+    """
+    try:
+        text = (root / 'pyproject.toml').read_text(encoding='utf-8')
+    except OSError:
+        return ()
+    entries = declared_table(tomllib.loads(text), 'cjk', {}).get('translation_roots', [])
+    if not isinstance(entries, list) or not all(isinstance(entry, str) and entry.strip('/') for entry in entries):
+        msg = f'[tool.dev_lab.cjk] translation_roots must be a list of repo-relative directories, not {entries!r}'
+        raise AssertionError(msg)
+    return tuple(entries)
+
+
 def check_no_cjk(root: Path) -> None:
     """Raise unless no tracked, non-exempt file under *root* carries CJK and no translation is orphaned."""
     tracked = tracked_files(root)  # raises rather than answering empty
-    problems = list(cjk.orphaned_translations(tracked))
+    roots = translation_roots(root)
+    problems = list(cjk.orphaned_translations(tracked, roots))
     if not tracked:
         problems.append('git ls-files listed no file, so a clean result would mean nothing')
-    hits = [name for name in candidates(root) if not cjk.translation_exempted(name, tracked)]
+    hits = [name for name in candidates(root) if not cjk.translation_exempted(name, tracked, roots)]
     scan = cjk.scan_files([root / name for name in hits], exempt_prefixes=cjk.EXEMPT_PREFIXES, root=root)
     problems.extend(cjk.ratchet(scan.occurrences, declared_cjk(root)))
     if problems:

@@ -14,6 +14,11 @@ The English file is the source of truth.
   (option A); a newer entry is English only.
 - A `<stem>.zh.<ext>` is exempt **only while `<stem>.<ext>` is tracked beside it**. An orphaned translation is
   scanned like any other file, and the `TRANSLATION-HAS-ITS-SOURCE` refusal names the English file to add.
+- Translation roots: a repo that keeps its English pages under a directory and their translations under
+  `<dir>/zh/` at the same relative path declares the directory in its `pyproject.toml` as
+  `[tool.dev_lab.cjk] translation_roots = ["docs-src"]`. Then `<dir>/zh/<rel>` is exempt **only while
+  `<dir>/<rel>` is tracked**; an orphan is refused naming that twin, and a `zh/` tree under an undeclared
+  directory is scanned like any other file.
 - Migration: a repo lists the files that still carry CJK in its `pyproject.toml` as
   `[tool.dev_lab.cjk] declared = ["<repo-relative path>", ...]`. The set may only shrink: a declared file with no
   CJK left is refused until its entry is removed in the same commit.
@@ -24,7 +29,8 @@ The English file is the source of truth.
   `orphaned_translations`. `scan_files` treats the paths it is handed as the corpus.
 - `dev_lab.dev.famtests.trackedcjk.assert_every_translation_has_its_source`: each repo calls it from its own
   architecture suite over its tracked corpus.
-- `dev_lab.dev.famtests.alwayson.check_no_cjk`: the always-on row; `declared_cjk` reads the migration set.
+- `dev_lab.dev.famtests.alwayson.check_no_cjk`: the always-on row; `declared_cjk` reads the migration set and
+  `translation_roots` the declared translation roots.
 
 ## Adding or updating a translation
 
