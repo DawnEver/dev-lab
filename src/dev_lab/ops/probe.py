@@ -9,7 +9,9 @@ identity (``[ops.probe.tokens]``, one read-only token per forge host):
   rendered by :func:`dev_lab.dev.forgeprotect.plan`; any difference is drift (``forge protect check``'s reading);
 * CI RUNS: the latest completed run of each workflow among the ``schedule`` runs and the ``push`` runs of the
   integration branch; a ``failure``, ``timed_out`` or ``startup_failure`` is a failed run;
-* a repository the probe cannot read is a finding too: a probe that cannot see is not a clean one.
+* a repository the probe cannot read is a finding too: a probe that cannot see is not a clean one;
+* THE HOST'S OWN GITEA (gap 2026-12-11, a 45-minute stall nothing said): not active, its local API slow, or its
+  cgroup stalled on memory (:func:`dev_lab.ops.servicehealth.findings`), each naming the ``service restart`` door.
 
 ONE ALERT PER NEW FINDING, through the configuration's ``[alerts]``. ``<state>/probe.json`` keeps each standing
 finding's key and mark: a finding alerts when its key is new or its mark moved (a different drift; a workflow
@@ -125,8 +127,16 @@ def _save(path: Path, state: dict[str, str]) -> None:
     durable_text(path, json.dumps(state, indent=2, sort_keys=True) + '\n')
 
 
-def run(config: OpsConfig, api_for: Callable[[str], forgeprotect.Api], alert: Callable[[str, str], bool]) -> list[str]:
+def run(
+    config: OpsConfig,
+    api_for: Callable[[str], forgeprotect.Api],
+    alert: Callable[[str, str], bool],
+    host: Iterable[Finding] = (),
+) -> list[str]:
     """Probe every declared repository; alert each NEW finding once (see the module docstring); the lines said.
+
+    *host* are this host's own findings, alerted the same way: the declared Gitea's health
+    (:func:`dev_lab.ops.servicehealth.findings`).
 
     Protection renders under the family file this host's ``[ops.config] family`` places, never the probe login's
     machine file (the defect #912 fixed for ``forge protect``).
@@ -145,17 +155,16 @@ def run(config: OpsConfig, api_for: Callable[[str], forgeprotect.Api], alert: Ca
         before = _load(state_dir / _STATE)
         after: dict[str, str] = {}
         said = []
-        for url in role.repos:
-            for found in findings(url, api_for(url), layer):
-                if before.get(found.key) == found.mark:
-                    after[found.key] = found.mark
-                    continue
-                delivered = alert(found.title, found.detail)
-                said.append(f'{"alerted" if delivered else "UNDELIVERED"} {found.key}')
-                if delivered:
-                    after[found.key] = found.mark
-                elif found.key in before:  # the old mark stands, so the new one is sent again next tick
-                    after[found.key] = before[found.key]
+        for found in [*host, *(each for url in role.repos for each in findings(url, api_for(url), layer))]:
+            if before.get(found.key) == found.mark:
+                after[found.key] = found.mark
+                continue
+            delivered = alert(found.title, found.detail)
+            said.append(f'{"alerted" if delivered else "UNDELIVERED"} {found.key}')
+            if delivered:
+                after[found.key] = found.mark
+            elif found.key in before:  # the old mark stands, so the new one is sent again next tick
+                after[found.key] = before[found.key]
         said += [f'cleared {key}' for key in sorted(set(before) - set(after))]
         _save(state_dir / _STATE, after)
     return said

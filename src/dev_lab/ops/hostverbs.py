@@ -38,6 +38,7 @@ from dev_lab.ops import (
     promote,
     relock,
     retireunits,
+    servicehealth,
     sshkey,
     totp,
     upgrade,
@@ -355,6 +356,9 @@ def probe_verb(config: OpsConfig) -> int:
             config,
             lambda url: Client(forge_of_url(url), _secret(role.token_file(url))),
             alerting(config, 'probe'),
+            servicehealth.findings(
+                config, run=servicehealth.run, read=servicehealth.read_text, fetch=servicehealth.fetch_latency
+            ),
         )
     except ForgeRefused as refused:  # its roles are the placed family file's: none placed, nothing renders
         emit(f'refused: {refused}', err=True)
