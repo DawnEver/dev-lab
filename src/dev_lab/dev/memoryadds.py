@@ -28,11 +28,11 @@ global tasks repo by the task door, :func:`dev_lab.dev.taskledger.ledger`, user 
   ``/`` that carry a whole scope), with the user's words (:func:`dev_lab.dev.memoryentry.move_approved`). Git
   reads it as ``R`` or as ``D`` + ``A``; both are judged as the move (:func:`_without_approved_moves`);
 * a CJK removal (CJK-REMOVAL, user ruling D195 option A, 2026-12-11) -- NO-CJK-IN-TRACKED-SOURCE covers memory, so
-  an entry carrying CJK is fixed in place: the new text holds no CJK, and line by line (:func:`only_cjk_removed`)
-  every removed line held CJK and pairs, in order within its hunk, with an added line containing that removed line
-  minus its CJK as a character subsequence (a gloss such as ``<zh label: graded sampling>`` may stand where the CJK
-  stood); added lines beyond the pairs are admitted, as memory is added to. A dropped line, a changed line without
-  CJK, or a move stays refused.
+  an entry carrying CJK is fixed in place (:mod:`dev_lab.dev._memory_cjkremoval`): the new text holds no CJK, and
+  line by line every removed line held CJK and pairs, in order within its hunk, with an added line containing that
+  removed line minus its CJK as a character subsequence (a gloss such as ``<zh label: graded sampling>`` may stand
+  where the CJK stood); added lines beyond the pairs are admitted, as memory is added to.
+  A dropped line, a changed line without CJK, or a move stays refused.
 
 A MERGED ENTRY CITES. An added entry with ``merged_from:`` names sources that are memory files of its
 OWN scope existing at the base the change is judged against or added by that same change, and every
@@ -53,7 +53,6 @@ need no frontmatter of their own.
 
 from __future__ import annotations
 
-import difflib
 import re
 import shutil
 import subprocess
@@ -65,7 +64,7 @@ from typing import TYPE_CHECKING, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev.cjk import find_cjk
+from dev_lab.dev._memory_cjkremoval import only_cjk_removed
 from dev_lab.dev.lanepolicy import policy_at
 from dev_lab.dev.memoryentry import (
     AMENDMENT_NOTE,
@@ -74,7 +73,6 @@ from dev_lab.dev.memoryentry import (
     deletion_approved,
     is_attachment,
     is_memory,
-    lf,
     merged_entry_problems,
     move_approved,
     only_amended,
@@ -92,7 +90,6 @@ if TYPE_CHECKING:
 __all__ = [
     'MemoryAddsError',
     'main',
-    'only_cjk_removed',
     'problems_between',
     'pushed',
 ]
@@ -224,27 +221,6 @@ def _without_retired_summaries(rows: list[tuple[str, str, str]]) -> list[tuple[s
             continue
         out.append((status, old, new))
     return out
-
-
-def _keeps(was: str, now: str) -> bool:
-    """*was* minus its CJK is a character subsequence of *now*, and *was* held CJK to remove."""
-    if not find_cjk(was):
-        return False
-    rest = iter(now)
-    return all(char in rest for char in was if not find_cjk(char))
-
-
-def only_cjk_removed(old: str, new: str) -> bool:
-    """CJK-REMOVAL: *new* holds no CJK and each removed line of *old* is a CJK line kept, minus its CJK, in *new*."""
-    if find_cjk(new) or not find_cjk(old):
-        return False
-    before, after = lf(old).splitlines(), lf(new).splitlines()
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
-        if tag in {'delete', 'replace'} and not (
-            i2 - i1 <= j2 - j1 and all(_keeps(before[i], after[j1 + i - i1]) for i in range(i1, i2))
-        ):
-            return False
-    return True
 
 
 def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, str]]) -> tuple[str, ...]:
