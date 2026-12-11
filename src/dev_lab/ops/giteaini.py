@@ -102,8 +102,8 @@ class Gitea:
 
     def __post_init__(self) -> None:
         """Refuse a section, key or value that is not plain (see the module docstring)."""
-        for name in ('memory_high', 'memory_max'):
-            if (size := getattr(self, name)) and not _SIZE.fullmatch(size):
+        for name, size in (('memory_high', self.memory_high), ('memory_max', self.memory_max)):
+            if size and not _SIZE.fullmatch(size):
                 msg = f'[ops.gitea] {name} = {size!r} is not a systemd size ({_SIZE.pattern}), e.g. "6G"'
                 raise ValueError(msg)
         if not self.app_ini:
