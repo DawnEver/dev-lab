@@ -21,13 +21,21 @@ STALE = ('uv.lock pins lab-commons 3 landings (51.9 h) behind its integrate/main
 @dataclass
 class Fake:
     lock: str = 'LOCK'
+    #: The open relock PR's number, head and lock; none by default.
+    relock: tuple[int, str, str] | None = None
 
     def declaration(self, ref: str) -> str:
         raise AssertionError(ref)
 
     def file_at(self, path: str, ref: str) -> str:
-        assert (path, ref) == ('uv.lock', 'integrate/main')
+        assert path == 'uv.lock'
+        if self.relock is not None and ref == self.relock[1]:
+            return self.relock[2]
+        assert ref == 'integrate/main'
         return self.lock
+
+    def relock_pull(self) -> tuple[int, str] | None:
+        return None if self.relock is None else self.relock[:2]
 
 
 def _run(tmp_path: Path, repos: list[Repo], lagged: tuple[str, ...], *, now: float = NOW) -> list[tuple[str, str]]:
@@ -60,3 +68,23 @@ def test_recovery_clears_once(tmp_path: Path) -> None:
 def test_other_relock_kinds_and_unresolved_readings_raise_nothing(tmp_path: Path) -> None:
     assert _run(tmp_path, [Repo('h', 'hpc', Fake())], STALE) == []
     assert _run(tmp_path, [Repo('r', 'host', Fake())], (f'{UNRESOLVED}: lab-commons: fetch failed',)) == []
+
+
+def _lock(sha: str) -> str:
+    return (
+        '[[package]]\nname = "lab-commons"\nversion = "1"\n'
+        f'source = {{ git = "https://example.invalid/lab-commons?branch=integrate/main#{sha}" }}\n'
+    )
+
+
+def test_a_relock_pr_unlanded_past_the_window_is_the_alerts_first_door(tmp_path: Path) -> None:
+    """2026-12-11: a relock PR sat unlanded for hours; the integrator is told once that landing it is the fix.
+
+    PLANTED CONTROL: a relock PR pinning what integration pins already is no door; the host duty's door remains.
+    """
+    old, new = 'b' * 40, 'c' * 40
+    [(_, body)] = _run(tmp_path, [Repo('consumer', 'host', Fake(_lock(old), (3632, 'h' * 40, _lock(new))))], STALE)
+    assert f'Door: land the relock PR #3632 (it pins {new[:12]})' in body
+    assert '[ops.relock]' in body
+    [(_, same)] = _run(tmp_path / 'b', [Repo('m', 'host', Fake(_lock(old), (1, 'h' * 40, _lock(old))))], STALE)
+    assert 'relock PR #' not in same, 'CONTROL: a relock pinning the same commit is no door'

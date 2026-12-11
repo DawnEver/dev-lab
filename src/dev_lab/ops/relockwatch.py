@@ -12,7 +12,10 @@ calls :func:`watch` over ``[ops.breakglass] repos``. For each repo whose ``reloc
 * its ``origin/<integration>:uv.lock`` is judged by THE ``lock/lag`` reading,
   :func:`dev_lab.dev.locklag.floating_lag` at :data:`~dev_lab.dev.locklag.LAG_WINDOW` -- never restated here;
 * past the window it is ONE condition, alerted ONCE through the server's ``[alerts]`` path, naming the duty that
-  relocks it and its door; recovery alerts once that it cleared.
+  relocks it and its door -- the open relock PR first, when it pins a sibling anew
+  (:func:`dev_lab.dev.locklag.relock_door`): a relock PR unlanded past the window is the one fix; recovery alerts
+  once that it cleared. The alert goes through the break-glass ``alert`` kind, which waits for the daily digest
+  (:func:`dev_lab.ops.hostverbs.alert`, user ruling 2026-12-10: only a consent lockout pages).
   The condition is kept in ``<breakglass state>/relockwatch.json`` so an hourly tick never repeats it.
 
 The tick triggers nothing: the duty is hourly, and its own failure is already its alert
@@ -29,7 +32,7 @@ from pathlib import Path
 from typing import Final, Protocol
 
 from dev_lab.dev.lockcheck import UNRESOLVED
-from dev_lab.dev.locklag import LAG_WINDOW, floating_lag, hours
+from dev_lab.dev.locklag import LAG_WINDOW, floating_lag, hours, relock_door
 from dev_lab.dev.roles import HOST
 from dev_lab.ops.installunits import RELOCK_NOW
 
@@ -54,6 +57,10 @@ class RelockForge(Protocol):
 
     def file_at(self, path: str, ref: str) -> str:
         """The text of *path* at *ref*; raises ``ValueError`` when it cannot be read."""
+        ...
+
+    def relock_pull(self) -> tuple[int, str] | None:
+        """The open relock PR's number and head sha (:data:`dev_lab.dev.relock.BRANCH`), else ``None``."""
         ...
 
 
@@ -85,6 +92,15 @@ def late(found: Sequence[str]) -> list[str]:
     return [one for one in found if not one.startswith(UNRESOLVED)]
 
 
+def _relock_door(forge: RelockForge, lock: str) -> list[str]:
+    """The open relock PR as the alert's first door when it pins a sibling *lock* lags; none otherwise."""
+    pull = forge.relock_pull()
+    if pull is None:
+        return []
+    said = relock_door(pull[0], lock, forge.file_at('uv.lock', pull[1]))
+    return [f'Door: {said.removeprefix("door: ")}; it stays unlanded past the lock/lag window.'] if said else []
+
+
 def watch(
     repos: Iterable[Repo],
     *,
@@ -107,7 +123,8 @@ def watch(
             continue
         try:
             integration = integration_of(repo.forge)
-            found = late(lag(repo.forge.file_at('uv.lock', integration), LAG_WINDOW))
+            lock = repo.forge.file_at('uv.lock', integration)
+            found = late(lag(lock, LAG_WINDOW))
         except (OSError, ValueError) as unread:
             lines.append(f'[relockwatch] {repo.name}: unread: {unread}')
             continue
@@ -124,9 +141,13 @@ def watch(
         if (kept := held.get(repo.name)) is not None:
             lines.append(f'[relockwatch] {repo.name}: still stale (alerted at {_stamp(kept["since"])}); {cause}')
             continue
+        try:
+            door = _relock_door(repo.forge, lock)
+        except (OSError, ValueError) as unread:
+            door = [f'the relock PR could not be read: {unread}']
         held[repo.name] = {'since': now}
         title = f'RELOCK STALLED: {repo.name} uv.lock past lock/lag on {integration}'
-        alert(title, '\n'.join([*found, cause, _HOST_DOOR]))
+        alert(title, '\n'.join([*found, cause, *door, _HOST_DOOR]))
         lines.append(f'[relockwatch] {repo.name}: alerted; {cause}')
     _save(state, held)
     return lines

@@ -26,12 +26,13 @@ from dev_lab.dev.forgecred import authorization
 from dev_lab.dev.forgelandverdict import Resolved, sources
 from dev_lab.dev.forgemergecall import merge
 from dev_lab.dev.forgepause import Pause, paused
-from dev_lab.dev.forgepulls import comment_list, pr_list
+from dev_lab.dev.forgepulls import comment_list, open_pr_on, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import Policy
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.reviewgate import file_at, manifest_at
 from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
@@ -252,6 +253,10 @@ class Forge(Protocol):
         """The text of *path* at *ref*; raises ``ValueError`` when it cannot be read."""
         ...
 
+    def relock_pull(self) -> tuple[int, str] | None:
+        """The open relock PR's number and head sha, else ``None``."""
+        ...
+
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """``(tip, held)``: *branch* re-read now, and whether it holds *sha*; raises ``OSError`` when unread."""
         ...
@@ -318,6 +323,11 @@ class ClientForge:
     def file_at(self, path: str, ref: str) -> str:
         """The text of *path* at *ref*, as the forge holds it (:func:`dev_lab.dev.reviewgate.file_at`)."""
         return file_at(self._client, path, ref)
+
+    def relock_pull(self) -> tuple[int, str] | None:
+        """The open relock PR's number and head sha (:func:`dev_lab.dev.forgepulls.open_pr_on`), else ``None``."""
+        pull = open_pr_on(self._client, RELOCK_BRANCH)
+        return None if pull is None else (pull.number, pull.head_sha)
 
     @property
     def _header(self) -> str:
