@@ -402,9 +402,7 @@ def test_a_catalogued_program_marker_outside_optional_needs_is_refused(tmp_path:
     The programs are the lab-commons tool catalogue's names (jmag among them); an OS marker or a name the catalogue
     does not hold is no program. PLANTED CONTROL: the same marker declared an optional need is not refused.
     """
-    planted = OWN.replace(
-        '[tool.lab_commons.tests]\n', '[tool.lab_commons.tests]\nresources = ["jmag", "solverx", "windows"]\n', 1
-    )
+    planted = OWN.replace('resources = ["hostsconfig"]\n', 'resources = ["jmag", "solverx", "windows"]\n', 1)
     root = _repo(tmp_path, planted, GITHUB)
     refused = [line for line in repo_refusals(root, 'github', GITHUB) if 'D510' in line]
     door = (
