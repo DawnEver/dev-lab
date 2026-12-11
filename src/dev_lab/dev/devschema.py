@@ -54,7 +54,7 @@ SCHEMA: Final = {
     'helpers': dict, 'channels': dict, 'bridge': dict, 'hooks': str, 'default': dict, 'apps': list,
     'client_keys': list, 'hostname': str, 'forge_reach': list, 'servers': dict,
     'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str, 'native_build_env': dict,
-    'session_worktrees': int,
+    'session_worktrees': int, 'persist': str,
 }  # fmt: skip
 #: ``[dev] session_worktrees``: the most live linked worktrees one agent session holds per checkout -- the family
 #: default in ``family.toml``, a host may declare its own; enforced when a lane is cut
@@ -98,7 +98,9 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: ``[devhost] uv_python``, which silences the session-start notice of a pin the repo refuses
 #: (:mod:`dev_lab.dev.uvpin`); ``native_build_env`` -- the env overrides this machine's native builds run under (a
 #: weak host's low-memory profile), rendered as ``[devhost] native_build_env``
-#: (:func:`dev_lab.dev.devdeclared.native_build_env`).
+#: (:func:`dev_lab.dev.devdeclared.native_build_env`); ``persist`` -- the absolute root an EPHEMERAL box keeps across
+#: a reboot, rendered as ``[devhost] persist``: every tool home derives under it and session start rebuilds the rest
+#: (:func:`dev_lab.dev.devdeclared.persisted`, :mod:`dev_lab.dev.ephemeralbox`).
 HOST_ONLY: Final = (
     'channels',
     'client_keys',
@@ -109,6 +111,7 @@ HOST_ONLY: Final = (
     'uv_cache',
     'uv_python',
     'native_build_env',
+    'persist',
 )
 #: ``[dev]`` keys the family declares for every machine and a host may OVERRIDE with a different value: ``forges`` --
 #: the workstation login is one person's, so another person's machine names its own. A host restating the family's

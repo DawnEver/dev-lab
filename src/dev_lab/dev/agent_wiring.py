@@ -300,6 +300,7 @@ WIRING: Final = (
     Wire(('SessionStart',), 'dev_lab.dev.remretired', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.taskmodules', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.machinehooks', ('SessionStart',), once=True, detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.ephemeralbox', ('session-start',), once=True, detached=True),
 )
 
 

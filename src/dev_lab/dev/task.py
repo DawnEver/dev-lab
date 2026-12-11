@@ -46,8 +46,8 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
+    ephemeralbox,
     hoststrength,
-    native_session,
     openfix,
     taskauthority,
     taskbatch,
@@ -501,25 +501,12 @@ def _seat_shown(seat: str) -> str:
     return f'{seat} [{hoststrength.strength(seat)}]' if seat else '(none)'
 
 
-def _weak_skip(root: Path, fields: dict[str, str]) -> tuple[Callable[[taskbacklog.Item], bool] | None, str]:
-    """On a weak host, ``task next``'s skip of native-heavy items (goal or title, :mod:`hoststrength`) and its door."""
-    if not hoststrength.weak_here(machine := native_session.machine_name()):
-        return None, ''
-    goal = hoststrength.heavy_work(fields.get('description', ''))
-    skipped = (
-        f'weak host: {machine} ({hoststrength.strength(machine)}) takes no native-heavy item (a goal or title naming '
-        f'{hoststrength.HEAVY_WORK.pattern}).\nDoor: reassign to a strong host -- strong seats: '
-        f'{hoststrength.strong_seats(taskmodules.seats(root))}'
-    )
-    return (lambda item: goal or hoststrength.heavy_work(item.title)), skipped
-
-
 def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
     words, dry = args.words, args.dry_run
     if args.verb == 'next':
         fields = taskmodules.fields_of(root, slug)
-        served, waits = _task_ready.claim(root, slug, cwd, _weak_skip(root, fields), seat=args.seat or '',
+        served, waits = _task_ready.claim(root, slug, cwd, _task_ready.weak_skip(root, fields), seat=args.seat or '',
                                           defer=tuple(args.defer or ()), reason=args.reason or '',
                                           dry_run=dry, scoped=bool(args.task))  # fmt: skip
         item = served.item
@@ -600,6 +587,9 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--module')
     parser.add_argument('--defer', action='append')
     args = parser.parse_args(argv)
+    if rebuilding := ephemeralbox.refusal(cwd or Path.cwd()):  # an ephemeral box mid-rebuild: the ETA
+        emit(rebuilding, err=True)
+        return 2
     if args.source_only and args.verb != 'start':
         parser.error('--source-only applies only to task start; omit it for an existing task or worktree')
     if args.reason_file:

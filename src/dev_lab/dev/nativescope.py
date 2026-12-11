@@ -10,25 +10,39 @@ importing the native and where (module level, or inside which function). It FAIL
 selected path that is not a ``.py`` file or a directory of test files, or a module that can import by a computed
 name (``import_module``, a subprocess) keeps the refusal. A READ BY PATH does not: it widens the carry footprint
 (``[tool.dev_lab.carry.reads]``), but reading a file loads no extension, so it is no door here.
+
+``verify --native-free`` (PROPOSED, a seat's wall 2026-12-11: after a crate move every verify was refused until a
+native rebuild that itself waited on a frozen grant) is the declared door meanwhile: :func:`native_free` narrows the
+selection -- the whole suite when none is named -- to the tests whose closure reaches no stale or pending native, each
+other one ``--ignore``-d by name; those stay refused. Every refusal here names it (:data:`DOOR`).
 """
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
 from dev_lab.dev import buildidentity, nativelane
 from dev_lab.dev.footprint import Footprints
-from dev_lab.dev.selection import selected_paths
+from dev_lab.dev.selection import is_targeted, selected_paths
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from importlib import metadata
 
-__all__ = ['gate', 'import_names', 'refusal']
+__all__ = ['DOOR', 'NATIVE_FREE', 'gate', 'import_names', 'native_free', 'refusal']
+
+#: The verify flag running only the tests no stale or pending native reaches (PROPOSED).
+NATIVE_FREE: Final = '--native-free'
+
+#: The door every native refusal names for the tests that do not need the native.
+DOOR: Final = (
+    f'Meanwhile: python -m dev_lab.dev.verify {NATIVE_FREE} [-- <paths>] runs only the selected tests (the whole '
+    'suite when none is named) whose imports reach no stale or pending native; the native-needing ones stay refused.'
+)
 
 
 def import_names(dist: metadata.Distribution) -> frozenset[str]:
@@ -57,6 +71,62 @@ def _tests(footprints: Footprints, root: Path, arguments: tuple[str, ...]) -> li
     return tests or None
 
 
+def _ignored(arguments: tuple[str, ...]) -> frozenset[str]:
+    """The paths *arguments* ``--ignore`` (``--ignore=P`` or ``--ignore P``), POSIX."""
+    glued = [arg.removeprefix('--ignore=') for arg in arguments if arg.startswith('--ignore=')]
+    spaced = [arguments[i + 1] for i, arg in enumerate(arguments[:-1]) if arg == '--ignore']
+    return frozenset(Path(path).as_posix() for path in (*glued, *spaced))
+
+
+def _native_names(
+    root: Path, dists: list[metadata.Distribution] | None, prefix: Path | None
+) -> tuple[str | None, frozenset[str]]:
+    """``(refusal, import names)`` of the stale -- else the pending or opted-out -- natives; ``(None, ...)``: none."""
+    names = frozenset(name for dist, _line in buildidentity.stale(dists) for name in import_names(dist))
+    if (why := buildidentity.refusal(dists)) is None:
+        env = Path(sys.prefix) if prefix is None else prefix
+        names = frozenset(name.replace('-', '_') for name in nativelane.missing(root, env))
+        why = nativelane.refusal(root, env) if names else None
+    return why, names
+
+
+def _reaching(footprints: Footprints, tests: Iterable[str], names: frozenset[str]) -> dict[str, list[str]]:
+    """Each of *tests* whose import closure reaches one of *names*, or can import dynamically: why, by module."""
+    details: dict[str, list[str]] = {}
+    for test in dict.fromkeys(tests):
+        reach = footprints.imports(test)
+        said = details.setdefault(test, [])
+        sites = [f'{module} imports {name} {where}' for module, name, where in reach.sites if name in names]
+        if sites:
+            reached = sorted({name for _module, name, _where in reach.sites if name in names})
+            said.append(f'{test} reaches native import(s): {", ".join(reached)} ({"; ".join(sites)}).')
+        for module, mechanism in reach.dynamic:
+            said.append(
+                f'{test}: {module} can import dynamically ({mechanism}), so no native import can be ruled out. '
+                f'Door: import by a literal name in {module}, or measure it where the native is built.'
+            )
+    return {test: said for test, said in details.items() if said}
+
+
+def native_free(
+    root: Path,
+    arguments: tuple[str, ...],
+    *,
+    distributions: Iterable[metadata.Distribution] | None = None,
+    prefix: Path | None = None,
+) -> tuple[str, ...]:
+    """*arguments* narrowed to the tests no stale or pending native reaches: each other one ``--ignore``-d.
+
+    An untargeted run selects every collected test's top directory first. Nothing stale or pending ignores nothing.
+    """
+    _why, names = _native_names(root, None if distributions is None else list(distributions), prefix)
+    footprints = Footprints.working(root)
+    tops = sorted({test.split('/')[0] for test in footprints.tests()})
+    selected = arguments if is_targeted(root, arguments) else (*tops, *arguments)
+    tests = _tests(footprints, root, selected) or []
+    return (*selected, *(f'--ignore={test}' for test in _reaching(footprints, tests, names) if names))
+
+
 def refusal(
     root: Path,
     arguments: tuple[str, ...],
@@ -69,13 +139,9 @@ def refusal(
 
     A native *root* declares and the environment at *prefix* (this interpreter's) lacks -- a Python-first env whose
     native build is pending, or a source-only lane (:mod:`dev_lab.dev.nativelane`) -- is judged like a stale one.
+    A test the arguments ``--ignore`` (:func:`native_free`) is not judged.
     """
-    dists = None if distributions is None else list(distributions)
-    names = frozenset(name for dist, _line in buildidentity.stale(dists) for name in import_names(dist))
-    if (why := buildidentity.refusal(dists)) is None:
-        env = Path(sys.prefix) if prefix is None else prefix
-        names = frozenset(name.replace('-', '_') for name in nativelane.missing(root, env))
-        why = nativelane.refusal(root, env) if names else None
+    why, names = _native_names(root, None if distributions is None else list(distributions), prefix)
     if why is None or not targeted:
         return why, None
     try:
@@ -83,20 +149,10 @@ def refusal(
         tests = _tests(footprints, root, arguments)
     except OSError, ValueError:
         return why, None
-    if tests is None:
+    tests = [test for test in tests or () if test not in _ignored(arguments)]
+    if not tests:
         return why, None
-    details: list[str] = []
-    for test in dict.fromkeys(tests):
-        reach = footprints.imports(test)
-        sites = [f'{module} imports {name} {where}' for module, name, where in reach.sites if name in names]
-        if sites:
-            reached = sorted({name for _module, name, _where in reach.sites if name in names})
-            details.append(f'{test} reaches native import(s): {", ".join(reached)} ({"; ".join(sites)}).')
-        for module, mechanism in reach.dynamic:
-            details.append(
-                f'{test}: {module} can import dynamically ({mechanism}), so no native import can be ruled out. '
-                f'Door: import by a literal name in {module}, or measure it where the native is built.'
-            )
+    details = [detail for said in _reaching(footprints, tests, names).values() for detail in said]
     if details:
         return '\n'.join([why, *(f'Native scope: {detail}' for detail in details)]), None
     shown = ', '.join(sorted(names))
@@ -111,4 +167,4 @@ def gate(root: Path, arguments: tuple[str, ...], *, targeted: bool) -> str | Non
     why, note = refusal(root, arguments, targeted=targeted)
     if note:
         emit(note)
-    return why
+    return why and f'{why}\n{DOOR}'

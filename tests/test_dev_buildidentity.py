@@ -469,3 +469,23 @@ def test_the_target_doors_run_from_the_tree(tmp_path: Path, monkeypatch: pytest.
     assert buildidentity.main(['--check-target', str(target)]) == 1
     assert buildidentity.main(['--stamp-target', str(target)]) == 0
     assert buildidentity.main(['--check-target', str(target)]) == 0
+
+
+def test_native_free_ignores_each_test_reaching_the_native_and_the_refusal_names_it(tmp_path: Path) -> None:
+    """A wall: verify over a pending native had no door for the tests that never import it.
+
+    After a crate move every verify was refused (NATIVE-BUILD-PENDING) until a native rebuild
+    that itself waited on a frozen grant, with no door for the pure-Python tests. ``verify --native-free`` narrows
+    to the tests no stale native reaches -- the whole suite when none is named -- and the refusal names it.
+    PLANTED CONTROL: the same selection without the narrowing is still refused.
+    """
+    root, dists = _scoped(tmp_path)
+    narrowed = nativescope.native_free(root, (), distributions=dists)
+    assert narrowed == ('tests', '--ignore=tests/test_native.py')
+    why, note = nativescope.refusal(root, narrowed, targeted=True, distributions=dists)
+    assert why is None
+    assert note is not None
+    why, _note = nativescope.refusal(root, ('tests',), targeted=True, distributions=dists)
+    assert why is not None
+    assert nativescope.native_free(root, ('tests/test_native.py',), distributions=dists)[-1].startswith('--ignore=')
+    assert nativescope.NATIVE_FREE in nativescope.DOOR

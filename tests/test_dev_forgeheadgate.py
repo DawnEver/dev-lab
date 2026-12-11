@@ -10,7 +10,7 @@ from _branch_repos import clone_pair
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgeheadgate, prcurrent, sessionbranch
+from dev_lab.dev import forgeheadgate, locklag, prcurrent, sessionbranch
 from dev_lab.dev.forgeintegration import tick
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.lanepolicy import Policy
@@ -65,8 +65,12 @@ def _renders(*answers: tuple[str, str] | None) -> Callable[..., tuple[str, str] 
     return lambda _root, _head: queue.pop(0)
 
 
-def _gate(tmp_path: Path, render: Callable[..., tuple[str, str] | None], branch: str = 'pr/x') -> list[str]:
-    return forgeheadgate.judge(tmp_path, None, _SHA, branch, integration='integrate/main', render=render)
+def _gate(
+    tmp_path: Path, render: Callable[..., tuple[str, str] | None], branch: str = 'pr/x', door: str = ''
+) -> list[str]:
+    return forgeheadgate.judge(
+        tmp_path, None, _SHA, branch, integration='integrate/main', render=render, door=lambda *_a: door
+    )
 
 
 @pytest.mark.usefixtures('statuses')
@@ -362,3 +366,31 @@ def test_a_head_commit_without_the_commit_stage_stamp_is_named_by_sha(tmp_path: 
     assert forgeheadgate.stamped_verdict(work, bare, 'no/such')[0] == 'error'
     assert forgeheadgate.HOOKS_WIRED_CONTEXT in forgeheadgate.ALARMS
     assert forgeheadgate.HOOKS_WIRED_CONTEXT not in forgeheadgate.GATES
+
+
+def _lock(sha: str) -> str:
+    return (
+        '[[package]]\nname = "lab-commons"\nversion = "1"\n'
+        f'source = {{ git = "https://example.invalid/lab-commons?branch=integrate/main#{sha}" }}\n'
+    )
+
+
+def test_a_lag_the_relock_pr_fixes_names_that_pr_as_its_door(
+    tmp_path: Path, statuses: _Statuses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-11: a relock PR sat unlanded for hours while every PR read only "N landings behind".
+
+    PLANTED CONTROLS: a relock PR pinning the same commit is no door; an unrendered lock never names one.
+    """
+    old, new = 'b' * 40, 'c' * 40
+    assert locklag.relock_door(7, _lock(old), _lock(new)) == f'door: land the relock PR #7 (it pins {new[:12]})'
+    assert locklag.relock_door(7, _lock(old), _lock(old)) == '', 'CONTROL: a relock pinning the same is no door'
+    behind = 'uv.lock pins lab-commons 3 landings (9.0 h) behind its integrate/main (window 8.0 h)'
+    monkeypatch.setattr(forgeheadgate, 'lag_verdict', lambda *_a: ('failure', behind))
+    door = 'door: land the relock PR #7 (it pins cccccccccccc)'
+    said = _gate(tmp_path, _renders(None), door=door)
+    assert 'lock/lag: failure' in said
+    [(_, state, text)] = [post for post in statuses.posts[_SHA] if post[0] == 'lock/lag']
+    assert (state, text) == ('failure', f'{behind} -- {door}')
+    unrendered = ('failure', f'{NOT_RENDERED}: run the door')
+    assert forgeheadgate._doored(unrendered, lambda: door) == unrendered, 'CONTROL: only a lag names the relock'

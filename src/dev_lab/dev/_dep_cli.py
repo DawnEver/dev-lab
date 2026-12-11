@@ -21,6 +21,9 @@ def parser(description: str) -> argparse.ArgumentParser:
     parser.add_argument('--extra', action='append')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--upgrade-package', action='append', default=[])
+    parser.add_argument(
+        '--pin', action='append', default=[], metavar='NAME=REV', help='relock holding NAME at REV (PROPOSED)'
+    )
     parser.add_argument('--local', action='append', default=[], metavar='NAME', help='overlay this sibling for one run')
     return parser
 
@@ -29,6 +32,8 @@ def argv_error(args: argparse.Namespace, *, locking: bool) -> str:
     """Why *args* name no change this door makes, else ``''``."""
     if args.lock_only and (not locking or args.sync or args.extra or args.local):
         return '--lock-only requires --lock-upgrade and does not install extras, overlays, or sync an environment'
+    if args.pin and (not locking or any(not name or not rev for name, _, rev in (p.partition('=') for p in args.pin))):
+        return '--pin NAME=REV relocks: --lock-upgrade [ROOT] --pin NAME=REV (REV: a version, or a git commit)'
     if args.upgrade_package and not locking:
         # A sync installs the committed lock and never moves it (user ruling 2026-11-27): ONE path moves a package.
         return 'a sync installs the committed lock; move a package with --lock-upgrade [ROOT] --upgrade-package NAME'

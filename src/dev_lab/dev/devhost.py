@@ -90,7 +90,7 @@ from dev_lab.dev._devhost_layers import family_facts_stay_home
 from dev_lab.dev._machinefile import dumps, merged
 from dev_lab.dev.backedup import backups_dir, replace_backed_up
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.devdeclared import NATIVE_BUILD_ENV, OWN_TABLE, declared, declared_by, layered
+from dev_lab.dev.devdeclared import NATIVE_BUILD_ENV, OWN_TABLE, PERSIST, declared, declared_by, layered
 from dev_lab.dev.devprofile import merge
 from dev_lab.dev.devschema import CHANNELS_TABLE, hpc_reach
 from dev_lab.dev.harness import context
@@ -202,7 +202,7 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
         layered = merge(layered, devprofile.bridge_tables(dev, live))
         layered = merge(layered, {OWN_TABLE: {'hooks': dev['hooks']}} if 'hooks' in dev else {})
         layered = merge(layered, {OWN_TABLE: {'forge_reach': dev['forge_reach']}} if 'forge_reach' in dev else {})
-        layered = merge(layered, {OWN_TABLE: {'uv_cache': dev['uv_cache']}} if 'uv_cache' in dev else {})
+        layered = merge(layered, {OWN_TABLE: {k: dev[k] for k in ('uv_cache', PERSIST) if k in dev}})
         layered = merge(
             layered, {OWN_TABLE: {NATIVE_BUILD_ENV: dev[NATIVE_BUILD_ENV]}} if NATIVE_BUILD_ENV in dev else {}
         )
