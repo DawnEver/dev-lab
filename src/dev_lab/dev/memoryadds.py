@@ -247,7 +247,7 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
             if not (
                 only_volatile_stripped(before, after)
                 or only_redacted(before, after)
-                or only_amended(before, after)
+                or only_amended(before, after, _translation(root, new_rev, new))
                 or only_dated(old, before, after)
                 or only_cjk_removed(before, after)
             ):
@@ -255,10 +255,9 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
                     'a memory entry is immutable -- write a new entry with `corrects:` instead; a line that is WRONG '
                     'is corrected in place only with the user-approved note `> '
                     + AMENDMENT_NOTE.format(day='<yyyy-mm-dd>', reason='<why>', approved="<the user's words>")
-                    + '` and lines replaced one-for-one, or only the missing name/description frontmatter added; '
-                    'a missing `created:` is added alone, and only as the date of the directory holding the entry; '
-                    'an edit that only removes CJK is admitted (CJK-REMOVAL): no CJK left, each changed line held CJK '
-                    'and keeps its other characters in order, a gloss may stand in its place'
+                    + '` and the other lines replaced one-for-one or moved verbatim into its D26 `<stem>.zh.md`; '
+                    'or name/description or a lone `created:` (its directory date) added; an edit that only removes '
+                    'CJK is admitted (CJK-REMOVAL): each changed line held CJK, its other characters kept in order'
                 )
                 out.append(f'{old}: {remedy}')
         elif status in 'DRT' and is_memory(old) and not (status == 'D' and is_attachment(old)):
@@ -267,6 +266,13 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
                 f'{_move_door(old, new, status)}{_SUMMARY_DOOR}'
             )
     return tuple(out)
+
+
+def _translation(root: Path, rev: str, path: str) -> str:
+    """The D26 translation ``<stem>.zh.md`` of memory entry *path* at *rev*; empty when it has none."""
+    zh = path.removesuffix('.md') + '.zh.md'
+    code, text, _ = _run(root, 'cat-file', 'blob', f'{rev}:{zh}')  # by object name, as :func:`_blob`
+    return text if code == 0 and zh != path else ''
 
 
 def _move_door(old: str, new: str, status: str) -> str:

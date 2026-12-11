@@ -537,6 +537,30 @@ def test_planted_an_amendment_needs_its_note_its_approval_and_one_for_one_lines(
     assert len(found) == 1, found
 
 
+_ZH = ENTRY.removesuffix('.md') + '.zh.md'
+
+
+@pytest.mark.parametrize(
+    ('zh', 'accepted'), [('The user said: D31 decide it NOT yourself.\n', True), ('Other.\n', False)]
+)
+def test_planted_lines_moved_verbatim_into_the_zh_translation_are_an_amendment(
+    repo: Path, *, zh: str, accepted: bool
+) -> None:
+    """D26: a line removed from <stem>.md is admitted only when the same change's <stem>.zh.md holds it verbatim."""
+    _write(repo, ENTRY, _WRONG)
+    _commit(repo, 'wrong', ENTRY)
+    _git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    base = _lane(repo)
+    _write(repo, ENTRY, f'---\nname: an-entry\ndescription: d\n---\n\n{_amend_note()}\n\nBody.\n')
+    _write(repo, _ZH, zh)
+    _commit(repo, 'move to zh', ENTRY, _ZH)
+    found = [p for p in memoryadds.problems_between(repo, base, 'HEAD') if p.startswith(ENTRY)]
+    assert (found == []) is accepted, found
+    if not accepted:
+        assert 'one-for-one' in found[0]
+        assert '.zh.md' in found[0]
+
+
 _HEAD = '---\nname: an-entry\ndescription: d\n---\n\n'
 _NOTED = _HEAD + '> Amended 2026-11-13: a typo -- approved: "\u540c\u610f\u8865\u5168"\n\nBody.\n'
 _TRANSLATED = '> Amended 2026-11-13: a typo -- approved: "agreed, complete it" (user, translated)'
@@ -1254,12 +1278,12 @@ def test_an_added_entry_whose_name_the_filesystem_cannot_stat_is_still_read(repo
 
 # CJK-REMOVAL (user ruling D195, option A): a real consumer fix glossed its zh labels in English. The CJK is
 # written as escapes so this file stays clean of it.
-_ZH = '\u5206\u7ea7\u91c7\u6837'
-_ZH_ENTRY = f'---\nname: an-entry\ndescription: d\n---\n\n## rows\n```toml\nlabel = "{_ZH}"\nlabel_status = "p"\n```\n'
+_CJK = '\u5206\u7ea7\u91c7\u6837'
+_CJK_ROWS = f'---\nname: an-entry\ndescription: d\n---\n\n## rows\n```toml\nlabel = "{_CJK}"\nlabel_status = "p"\n```\n'
 
 
 def _published_zh(repo: Path) -> str:
-    _write(repo, ENTRY, _ZH_ENTRY)
+    _write(repo, ENTRY, _CJK_ROWS)
     _commit(repo, 'zh', ENTRY)
     _git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
     return _lane(repo)
@@ -1267,7 +1291,7 @@ def _published_zh(repo: Path) -> str:
 
 def test_an_edit_that_only_replaces_cjk_with_an_english_gloss_passes(repo: Path) -> None:
     base = _published_zh(repo)
-    fixed = _ZH_ENTRY.replace(_ZH, '<zh label: graded sampling>').replace(
+    fixed = _CJK_ROWS.replace(_CJK, '<zh label: graded sampling>').replace(
         '```toml\n', 'The zh labels are written at landing; memory holds English only.\n```toml\n'
     )
     _write(repo, ENTRY, fixed)
@@ -1278,10 +1302,10 @@ def test_an_edit_that_only_replaces_cjk_with_an_english_gloss_passes(repo: Path)
 @pytest.mark.parametrize(
     'fixed',
     [
-        _ZH_ENTRY.replace(_ZH, 'graded').replace('label_status = "p"', 'label_status = "adopted"'),  # English changed
-        _ZH_ENTRY.replace(f'label = "{_ZH}"', 'name = "graded"'),  # the gloss does not keep the line's other text
-        _ZH_ENTRY.replace(f'label = "{_ZH}"\n', ''),  # the CJK line dropped
-        _ZH_ENTRY.replace(_ZH, _ZH[:2]),  # CJK left behind
+        _CJK_ROWS.replace(_CJK, 'graded').replace('label_status = "p"', 'label_status = "adopted"'),  # English changed
+        _CJK_ROWS.replace(f'label = "{_CJK}"', 'name = "graded"'),  # the gloss does not keep the line's other text
+        _CJK_ROWS.replace(f'label = "{_CJK}"\n', ''),  # the CJK line dropped
+        _CJK_ROWS.replace(_CJK, _CJK[:2]),  # CJK left behind
     ],
 )
 def test_planted_a_cjk_removal_never_admits_another_edit(repo: Path, fixed: str) -> None:
@@ -1295,6 +1319,6 @@ def test_planted_a_cjk_removal_never_admits_another_edit(repo: Path, fixed: str)
 def test_planted_a_cjk_removal_never_admits_a_move(repo: Path) -> None:
     base = _published_zh(repo)
     _git(repo, 'mv', ENTRY, '.claude/memory/2026/10/01/moved.md')
-    _write(repo, '.claude/memory/2026/10/01/moved.md', _ZH_ENTRY.replace(_ZH, '<zh label: graded sampling>'))
+    _write(repo, '.claude/memory/2026/10/01/moved.md', _CJK_ROWS.replace(_CJK, '<zh label: graded sampling>'))
     _commit(repo, 'move', '.claude/memory/2026/10/01/moved.md')  # git mv staged the old path's removal
     assert any('never deleted or moved' in line for line in memoryadds.problems_between(repo, base, 'HEAD'))

@@ -56,6 +56,7 @@ from dev_lab.dev import (
     taskpublish,
 )
 from dev_lab.dev._task_distill import undistilled, undistilled_door
+from dev_lab.dev._task_index import index
 from dev_lab.dev._task_io import (
     Branches,
     Forge,
@@ -241,6 +242,7 @@ VERBS: Final = (
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
     ('list', 'agent', '', 'every open task: slug, open items, decisions, goal'),
     ('show', 'agent', '[<slug>]', 'TASK.md and the whole journal (an archived task too)'),
+    ('index', 'agent', '[<slug>] [--out <toml>]', 'every decision and the clauses its citations name, as TOML'),
     ('migrate', 'owner', '<checkout>... [--dry-run]', 'the one-time move of retired stores; open tasks get issues'),
 )
 
@@ -412,6 +414,8 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         return _backlog(args, cwd)
     if verb == 'list':
         return listing()
+    if verb == 'index':
+        return index(slug_of(words[0]) if words else bound(cwd, args.task), out=Path(args.out) if args.out else None)
     if verb in {'status', 'show'}:
         return shown(verb, slug_of(words[0]) if words else bound(cwd, args.task))
     if verb == 'migrate':
@@ -570,6 +574,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     reasons.add_argument('--reason')
     reasons.add_argument('--reason-file', help="the reason read as UTF-8 from a file ('-': stdin); argv can lose it")
     parser.add_argument('--journal-only')
+    parser.add_argument('--out')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
     parser.add_argument('--source-only', action='store_true')
