@@ -555,11 +555,12 @@ door = [
 cd "$RUNNER_TEMP"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${FORGE_URL:-$GITHUB_SERVER_URL}/.extraHeader" GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "${FAMILY_READ_TOKEN:-$GITHUB_TOKEN}" | base64 -w0)"
 [ -n "$DOOR_SHA" ] || { echo "no commit names the door: no pull request base and no INTEGRATION_SHA"; exit 1; }
-# A repo that locks no Python (a data repo) pins no door: the family's integration line is the door it runs.
+# A repo whose base pins no door -- no uv.lock (a data repo), or a lock without dev-lab (a manifest repo, its
+# pyproject depending on nothing) -- runs the family's integration line as its door.
 if ! git -C "$GITHUB_WORKSPACE" cat-file -e "$DOOR_SHA:uv.lock" 2>/dev/null; then DEV_LAB_REF=integrate/main; else
 DEV_LAB_REF=$(git -C "$GITHUB_WORKSPACE" show "$DOOR_SHA:uv.lock" | python3 -I -c 'import sys, tomllib
 lock = tomllib.loads(sys.stdin.read())
-(source,) = [p["source"] for p in lock.get("package", []) if p["name"] == "dev-lab"] or sys.exit("the base lock pins no dev-lab")
+(source,) = [p["source"] for p in lock.get("package", []) if p["name"] == "dev-lab"] or [{"git": "#integrate/main"}]
 if "git" in source:
     print(source["git"].rpartition("#")[2])
 elif source.get("editable") == ".":
@@ -734,8 +735,8 @@ try:
 except urllib.error.HTTPError as absent:
     if absent.code != 404:
         raise
-    lock = {"package": [{"name": "dev-lab", "source": {"git": "#integrate/main"}}]}  # no lock: the family line
-(source,) = [p["source"] for p in lock.get("package", []) if p["name"] == "dev-lab"] or sys.exit("the base lock pins no dev-lab")
+    lock = {}  # no lock: the family line, as a lock pinning no dev-lab (a manifest repo)
+(source,) = [p["source"] for p in lock.get("package", []) if p["name"] == "dev-lab"] or [{"git": "#integrate/main"}]
 if "git" in source:
     text = get(env["FAMILY_SOURCE"] + "dev-lab/raw/" + source["git"].rpartition("#")[2] + "/" + path, {})
 elif source.get("editable") == ".":

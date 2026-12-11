@@ -950,20 +950,19 @@ def _locked_ref(run: str, lock: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_the_door_reads_the_locked_git_revision_and_refuses_any_other_source(tmp_path: Path) -> None:
-    """A consumer's lock names a git revision; dev-lab's own (editable) is its base; anything else refuses."""
+    """A consumer's lock names a git revision; dev-lab's own (editable) is its base; no dev-lab, the family line."""
     run = _door_steps(tmp_path)[0]['run']
     lock = '[[package]]\nname = "{name}"\nsource = {source}\n'
     git = lock.format(name='dev-lab', source='{ git = "https://github.com/DawnEver/dev-lab.git#' + 'a' * 40 + '" }')
     assert _locked_ref(run, git).stdout.strip() == 'a' * 40
     own = lock.format(name='dev-lab', source='{ editable = "." }')
     assert _locked_ref(run, own).stdout.strip() == 'b' * 40, 'dev-lab reviews itself with its base'
-    for refused in (
-        lock.format(name='dev-lab', source='{ registry = "https://pypi.org/simple" }'),
-        lock.format(name='other', source='{ editable = "." }'),
-    ):
-        done = _locked_ref(run, refused)
-        assert done.returncode != 0, refused
-        assert not done.stdout.strip(), refused
+    none = lock.format(name='other', source='{ editable = "." }')
+    assert _locked_ref(run, none).stdout.strip() == 'integrate/main', 'a lock pinning no dev-lab: the family line'
+    refused = lock.format(name='dev-lab', source='{ registry = "https://pypi.org/simple" }')
+    done = _locked_ref(run, refused)
+    assert done.returncode != 0, refused
+    assert not done.stdout.strip(), refused
 
 
 def test_every_workflow_names_the_branches_the_repo_declares(tmp_path: Path) -> None:
@@ -1684,6 +1683,27 @@ def test_a_repo_that_locks_no_python_runs_the_family_line_s_door(tmp_path: Path)
     assert locked.stdout.strip() == pin, locked.stderr
 
 
+def test_a_manifest_repo_whose_lock_pins_no_dev_lab_runs_the_family_line_s_door(tmp_path: Path) -> None:
+    """hosts-config 2026-12-11: a pyproject with no dependencies locks no dev-lab; every PR's gates failed on it.
+
+    Its lock is the data repo's absent one in effect -- it names no door -- so the door is the family line too.
+    """
+    run = _door_steps(tmp_path)[0]['run']
+    workspace = tmp_path / 'ws'
+    workspace.mkdir()
+    env = unlocated()
+    git = ['git', '-C', str(workspace), '-c', 'user.name=t', '-c', 'user.email=t@t']
+    subprocess.run([*git, 'init', '-q'], check=True, env=env)
+    (workspace / 'uv.lock').write_text(
+        'version = 1\n[[package]]\nname = "hosts-config"\nsource = { virtual = "." }\n', encoding='utf-8'
+    )
+    subprocess.run([*git, 'add', '.'], check=True, env=env)
+    subprocess.run([*git, 'commit', '-q', '-m', 'manifest'], check=True, env=env)
+    done = _door_ref(run, workspace, tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == 'integrate/main'
+
+
 def test_a_part_job_keeps_its_verify_log_whatever_ends_it(tmp_path: Path) -> None:
     """A part that failed or hung uploaded no verify log, so its red was unreadable (document-lab tests/windows, 11-18).
 
@@ -1820,8 +1840,10 @@ def test_a_job_whose_macos_interpreter_is_not_the_provisioned_one_is_refused_at_
     (tmp_path / 'pyproject.toml').write_text(
         ACTIONS_REPO + f'[tool.dev_lab.ci."ci.yml"]\n[tool.dev_lab.ci._steps]\nsetup = {setup}\n', encoding='utf-8'
     )
-    with pytest.raises(ValueError, match=f'MACOS-INTERPRETER.*{said}'):
+    with pytest.raises(ValueError, match=f'MACOS-INTERPRETER.*{said}') as refused:
         workflows(tmp_path)
+    # claude-code-config 2026-12-11: its node-adding `setup` replaced the base's whole; the door names that layer
+    assert '[tool.dev_lab.ci._steps]' in str(refused.value)
 
 
 #: A data repo's check job as it was declared (2026-11-29): a venv on the light runner's own python3.
