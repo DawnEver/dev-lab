@@ -1296,5 +1296,5 @@ def test_planted_a_cjk_removal_never_admits_a_move(repo: Path) -> None:
     base = _published_zh(repo)
     _git(repo, 'mv', ENTRY, '.claude/memory/2026/10/01/moved.md')
     _write(repo, '.claude/memory/2026/10/01/moved.md', _ZH_ENTRY.replace(_ZH, '<zh label: graded sampling>'))
-    _commit(repo, 'move', '.claude/memory/2026/10/01/moved.md', ENTRY)
+    _commit(repo, 'move', '.claude/memory/2026/10/01/moved.md')  # git mv staged the old path's removal
     assert any('never deleted or moved' in line for line in memoryadds.problems_between(repo, base, 'HEAD'))
