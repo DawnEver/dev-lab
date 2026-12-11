@@ -103,6 +103,19 @@ def test_the_description_round_trips_through_a_status() -> None:
     assert 'not a settled part' in claimed[0]
 
 
+def test_a_failed_part_names_its_first_red_ids_and_round_trips() -> None:
+    """EVERY-WALL-TEACHES: a FAIL names its first red ids, then ``+K more``; a seat needs no other read to start."""
+    reds = {f't::r{n}': 'rejected' for n in range(7)}
+    part = platformparts.part_of(_record({'t::a': 'ok', **reds}))
+    assert (part.failed, part.failing) == (7, tuple(f't::r{n}' for n in range(5)))
+    assert part.description().endswith(' failing=7: t::r0, t::r1, t::r2, t::r3, t::r4, +2 more')
+    one = platformparts.part_of(_record({'t::a': 'ok', 't::x': 'rejected'}))
+    assert one.description() == 'scope=full ran=2 hands=- failing=1: t::x'
+    for posted in (part, one):
+        status = CommitStatus(platformparts.part_context(BASE), posted.state, posted.description(), 'u')
+        assert platformparts.parts_of([status])[0] == {BASE: posted}
+
+
 def _posted(*parts: platformparts.Part) -> list[CommitStatus]:
     return [CommitStatus(platformparts.part_context(one.platform), one.state, one.description(), '') for one in parts]
 
