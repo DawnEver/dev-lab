@@ -194,10 +194,12 @@ def test_a_spent_repro_repo_is_discarded_and_one_with_a_remote_or_stash_is_refus
 ) -> None:
     """2026-12-11: a throwaway repo an agent built to reproduce a test had no honest discard reason."""
     _repo(tmp_path)
-    for name in ('spent', 'remoted', 'stashed', 'plain'):
+    for name in ('spent', 'remoted', 'stashed', 'plain', 'tracking'):
         if name != 'plain':
             _repro(tmp_path / 'scratch' / name)
     _plant(tmp_path, 'scratch/plain/probe.py')
+    _git('-C', str(tmp_path / 'scratch/tracking'), 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    _plant(tmp_path, 'scratch/halfbuilt/.git/objects/0a/0b86ed')  # a .git that git does not recognize
     _git('-C', str(tmp_path / 'scratch/remoted'), 'remote', 'add', 'origin', str(tmp_path))
     _plant(tmp_path, 'scratch/stashed/test_fixture.py', 'changed\n')
     _git('-C', str(tmp_path / 'scratch/stashed'), '-c', 'user.name=t', '-c', 'user.email=t@t', 'stash', '-q')
@@ -217,4 +219,8 @@ def test_a_spent_repro_repo_is_discarded_and_one_with_a_remote_or_stash_is_refus
     assert 'discarded scratch/spent (repro-repo)' in capsys.readouterr().out
     assert not (tmp_path / 'scratch/spent').exists()
     assert (tmp_path / 'scratch/remoted').exists()
+    assert main(['discard', 'scratch/tracking', '--as', 'repro-repo']) == 0  # simulated remote: no remote configured
+    assert main(['discard', 'scratch/halfbuilt', '--as', 'repro-repo']) == 0  # no repository: nothing to lose
+    assert not (tmp_path / 'scratch/tracking').exists()
+    assert not (tmp_path / 'scratch/halfbuilt').exists()
     assert (tmp_path / 'scratch/stashed').exists()
