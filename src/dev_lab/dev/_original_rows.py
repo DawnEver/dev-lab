@@ -447,4 +447,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'repodeltas',  # loading a repo's DELTAS module, split from famfiles (2026-11-26)
     'standby',  # ORIGINAL: 2026-11-28, v1 ruling D218, a posted standby is a resting state
     'diskfull',  # ORIGINAL: 2026-12-04, v1 #2743, DISK-FULL names the full volume, its holders and the door
+    'familykeys',  # ORIGINAL: FAMILY-KEY-DECLARED, the landing side, read against hosts-config main (2026-12-09)
+    'goal',  # ORIGINAL: the repo's declared goal file, shown or named as one line (toolchain fold, 2026-12)
+    'ratchetmerge',  # ORIGINAL: RATCHET-MERGES-BY-MINIMUM, the ratchet-min git merge driver (toolchain fold, 2026-12)
+    'toolcensus',  # ORIGINAL: the seat's measured tool census beside its declarations (toolchain fold, 2026-12)
 )

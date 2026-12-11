@@ -1934,11 +1934,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.lanepolicy import load_policy',
     ): 'the lane policy is read only for an unpushed feature lane, off the Stop hook light start',
     (
-        'src/dev_lab/dev/famtests/familykeys.py',
-        'S607',
-        "['git', 'show', f'origin/{TRUNK}:{FAMILY_FILE}'],",
-    ): 'git resolved on PATH as every family check does; the arguments are fixed, no user input',
-    (
         'tests/test_dev_toolcensus.py',
         'E731',
         "ok = lambda _p: (True, 'install complete')",

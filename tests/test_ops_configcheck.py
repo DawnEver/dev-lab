@@ -8,7 +8,7 @@ import pytest
 
 from dev_lab.dev import accounthost
 from dev_lab.ops import config as opsconfig
-from dev_lab.ops import configcheck
+from dev_lab.ops import configcheck, forgewrite
 from dev_lab.ops.configcheck import check_family, check_host, needs_consent
 
 HOST = """\
@@ -413,9 +413,7 @@ def test_a_write_account_covering_every_forge_repo_or_withholding_by_name_passes
 
 def test_a_read_account_may_hold_a_subset() -> None:
     """Control: only a write account works on the repos; a reader's subset is its own business."""
-    assert (
-        configcheck.write_gaps({'repos': ['o/a', 'o/b'], 'accounts': {'r': {'role': 'read', 'repos': ['o/a']}}}) == []
-    )
+    assert forgewrite.write_gaps({'repos': ['o/a', 'o/b'], 'accounts': {'r': {'role': 'read', 'repos': ['o/a']}}}) == []
 
 
 REPO_FAMILY = {
@@ -488,12 +486,3 @@ def test_a_value_naming_an_open_task_is_refused(tmp_path: Path) -> None:
     assert configcheck.check_slugs([host], ['wdg-optimization'])[0].startswith(
         "G.toml: dev.os names the open task 'wdg-optimization'"
     )
-
-
-def test_a_family_file_retiring_a_required_key_is_refused_naming_it(tmp_path: Path) -> None:
-    """FAMILY-KEY-DECLARED, the retiring side: a key the locked lab-commons still requires stays declared."""
-    kept = _write(tmp_path, 'family.toml', '[storage]\nobjects = "r:b"\nobjects_cap = "20 GiB"\n')
-    assert configcheck.required_key_defects(kept) == []
-    retired = _write(tmp_path, 'retired.toml', '[storage]\nobjects = "r:b"\n')
-    (line,) = configcheck.required_key_defects(retired)
-    assert line.startswith('retired.toml: storage.objects_cap is required by the locked lab-commons')

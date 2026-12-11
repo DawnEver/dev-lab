@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
 __all__ = [
     'HELD_PROBE',
@@ -380,5 +381,5 @@ def writable(func: Callable[..., Any], path: str, _exc: BaseException) -> None:
 
 if __name__ == '__main__':
     _home = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home()
-    _lines = [volume_text(_home), *(f'{_gib(size):>12}  {path}' for path, size in largest(_home))]
-    sys.stdout.write(''.join(f'{line}{os.linesep}' for line in _lines))
+    for _line in (volume_text(_home), *(f'{_gib(size):>12}  {path}' for path, size in largest(_home))):
+        emit(_line)

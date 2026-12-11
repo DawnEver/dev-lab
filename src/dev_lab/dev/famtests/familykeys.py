@@ -21,11 +21,11 @@ ruling 2026-12-09: hosts-config should always be reachable; never a silent pass,
 
 from __future__ import annotations
 
-import subprocess
 import tomllib
 import warnings
 from typing import TYPE_CHECKING, Any, Final
 
+import lab_commons.launch as _door
 import pytest
 from lab_commons import storage
 
@@ -34,12 +34,14 @@ from dev_lab.dev import allocation, netverb
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['FamilyKeyUnchecked', 'FamilyKeysUndeclared', 'assert_family_keys_declared', 'main_family']
+__all__ = ['UNREACHED', 'FamilyKeyUnchecked', 'FamilyKeysUndeclared', 'assert_family_keys_declared', 'main_family']
 
 #: The family file's path in hosts-config and the branch it lands on.
 FAMILY_FILE: Final = 'family.toml'
 TRUNK: Final = 'main'
 _FETCH_TIMEOUT_S: Final = 60.0
+#: The outcome an unreached family file raises (the ruled skip): named so a caller asserts it by this name.
+UNREACHED: Final = pytest.skip.Exception
 
 
 class FamilyKeyUnchecked(UserWarning):
@@ -63,8 +65,8 @@ def main_family(clone: Path) -> tuple[dict[str, Any], str]:
         ['git', 'fetch', '--quiet', 'origin', TRUNK], cwd=clone, timeout=_FETCH_TIMEOUT_S
     )
     if fetched.ok:
-        shown = subprocess.run(
-            ['git', 'show', f'origin/{TRUNK}:{FAMILY_FILE}'],  # noqa: S607
+        shown = _door.run(
+            ['git', 'show', f'origin/{TRUNK}:{FAMILY_FILE}'],
             cwd=clone, capture_output=True, text=True, encoding='utf-8', check=False,
         )  # fmt: skip
         if shown.returncode == 0:

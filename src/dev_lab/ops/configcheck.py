@@ -21,9 +21,9 @@ Seven checks, each generic (the repository's own facts arrive as the files it ho
   host for that role -- the host's list and the binding are one fact, the binding its source;
 - no development machine's host file declares a route (ssh jump, host key, endpoint) to another one
   (:func:`check_routes`, MACHINES-MEET-ONLY-THROUGH-THE-FORGE): they meet only through the forge;
-- a forge's ``write`` account covers every ``[ops.forge] repos`` entry or withholds it BY NAME (:func:`write_gaps`):
-  agents push, open PRs and read the CI that gates them through it, and a repo it does not hold may refuse it
-  that CI's logs;
+- a forge's ``write`` account covers every ``[ops.forge] repos`` entry or withholds it BY NAME
+  (:func:`~dev_lab.ops.forgewrite.write_gaps`): agents push, open PRs and read the CI that gates them through it,
+  and a repo it does not hold may refuse it that CI's logs;
 - a fact is declared once, a restatement refused (hosts-config #44): a host file naming its class's family profile
   (``profile = "<name>"``, :mod:`dev_lab.dev.devprofile`) restates none of its leaves and is judged merged over it;
   an account's ``[deploy] repos`` row naming a ``[family_repos]`` row takes its url and ref from it
@@ -36,7 +36,7 @@ Seven checks, each generic (the repository's own facts arrive as the files it ho
   naming an open task (``--tasks``, default the machine's ledger); each refusal names ``task allocate``;
 - FAMILY-KEY-DECLARED (:mod:`dev_lab.dev.famtests.familykeys`, the reverse side): the family file keeps every key
   the locked lab-commons reads with no fallback (:func:`lab_commons.storage.required_family_keys`), so retiring
-  one is refused until lab-commons no longer requires it (:func:`required_key_defects`);
+  one is refused until lab-commons no longer requires it (:func:`dev_lab.ops.familykeys.required_key_defects`);
 - a change NEEDS CONSENT when it touches a boundary key (:func:`dev_lab.ops.configdoor.boundary`): merging it
   grants nothing, applying it still needs the user's ``ops.config`` consent, so the PR is labeled :data:`LABEL`.
 
@@ -53,7 +53,6 @@ from pathlib import Path
 from typing import Any, Final, cast
 from urllib.parse import urlsplit
 
-from lab_commons import storage
 from lab_commons.box.machine import seat_count
 from lab_commons.log import emit
 
@@ -72,7 +71,7 @@ from dev_lab.dev import (
     writeallow,
 )
 from dev_lab.dev.machineroutes import route_defects
-from dev_lab.ops import clientkeys
+from dev_lab.ops import clientkeys, familykeys, forgewrite
 from dev_lab.ops import config as opsconfig
 from dev_lab.ops.configdoor import boundary, changes
 from dev_lab.supervise.config import DEFAULTS
@@ -89,9 +88,7 @@ __all__ = [
     'main',
     'needs_consent',
     'open_tasks',
-    'required_key_defects',
     'vendor_seat_defects',
-    'write_gaps',
 ]
 
 #: Tables a machine holds for itself; the family layer never carries them.
@@ -183,7 +180,7 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
         except (ValueError, TypeError, KeyError) as bad:
             return [*found, f'{path.name}: {bad}']
         found += [f'{path.name}: {line}' for line in _forge_repos(parsed.get('ops', {}), shared)]
-        found += [f'{path.name}: {line}' for line in write_gaps(parsed.get('ops', {}).get('forge', {}))]
+        found += [f'{path.name}: {line}' for line in forgewrite.write_gaps(parsed.get('ops', {}).get('forge', {}))]
     schema = {
         **DEFAULTS,
         'ops': {},
@@ -238,41 +235,6 @@ def _forge_repos(ops: Mapping[str, Any], family: Mapping[str, Any]) -> list[str]
     if extra:
         found.append(f'[ops.forge] repos has extra {extra}: no [family_repos] row on {sorted(sites)}')
     return found
-
-
-def write_gaps(forge: Mapping[str, Any]) -> list[str]:
-    """Each ``write`` account of ``[ops.forge]`` that omits a forge repo without withholding it by name.
-
-    A write account is one agents work through: it pushes, opens PRs and reads the CI that gates them on every
-    forge repo, and only a repo it holds as a collaborator gives it the Actions unit (a team-only reach may not).
-    So its ``repos`` (absent: the forge's set) must cover ``[ops.forge] repos``, except the repos its ``withheld``
-    names -- the explicit exclusion. A withheld repo the account holds, or one the forge lacks, is refused too.
-    """
-    shared, found = _names(forge.get('repos')), list[str]()
-    accounts: Mapping[str, Any] = forge.get('accounts') or {}
-    for login, row in accounts.items():
-        if not isinstance(row, Mapping) or cast('Mapping[str, Any]', row).get('role') != 'write':
-            continue
-        declared = cast('Mapping[str, Any]', row)
-        withheld = _names(declared.get('withheld'))
-        held = set(_names(declared['repos'])) if 'repos' in declared else set(shared) - set(withheld)
-        where = f'[ops.forge.accounts.{login}]'
-        if stray := sorted(set(withheld) - set(shared)):
-            found.append(f'{where} withheld names {stray}, no [ops.forge] repos entry')
-        if granted := sorted(set(withheld) & held):
-            found.append(f'{where} withheld names {granted}, which its repos grant: drop one')
-        if missing := [repo for repo in shared if repo not in held and repo not in withheld]:
-            whole = held | set(missing) == set(shared)
-            add = 'drop its repos line (it then holds the whole set)' if whole else f'add {missing} to its repos'
-            named = ', '.join(f'"{repo}"' for repo in missing)
-            found.append(f'{where} repos omits {missing}: a write account works on, and reads the CI of, every '
-                         f'[ops.forge] repo -- {add}, or exclude by name: withheld = [{named}]')  # fmt: skip
-    return found
-
-
-def _names(value: object) -> list[str]:
-    """A TOML list of repo names as strings; anything else holds none."""
-    return [str(item) for item in cast('list[object]', value)] if isinstance(value, list) else []
 
 
 def _leaves(table: Mapping[str, Any], prefix: str = '') -> Iterator[tuple[str, Any]]:
@@ -335,19 +297,6 @@ def check_family(path: Path) -> list[str]:
         if named or _SECRET_SHAPE.match(value):
             found.append(f'{path.name}: {dotted} holds a secret value; name a file holding it (`*_file`)')
     return found
-
-
-def required_key_defects(path: Path) -> list[str]:
-    """Each required key the family file at *path* lacks (FAMILY-KEY-DECLARED, the retiring side)."""
-    try:
-        parsed = tomllib.loads(path.read_text(encoding='utf-8'))
-    except tomllib.TOMLDecodeError:
-        return []  # check_family names the file as not TOML
-    return [
-        f'{path.name}: {key} is required by the locked lab-commons (lab_commons.storage.FAMILY_KEYS): keep it '
-        'declared until a lab-commons change that no longer reads it has landed (FAMILY-KEY-DECLARED)'
-        for key in storage.undeclared_family_keys(parsed)
-    ]
 
 
 def _listed(name: str, card: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:
@@ -433,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
     defects += check_routes(args.hosts)
     if args.family is not None:
         defects += check_family(args.family) + check_roles(args.family, args.hosts)
-        defects += required_key_defects(args.family)
+        defects += familykeys.required_key_defects(args.family)
     for line in defects:
         emit(f'refused: {line}', err=True)
     if args.against is not None:

@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
+
+import lab_commons.launch as _door
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -121,10 +122,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Git's driver call ``%O %A %B``: merge into %A; 0 when clean, 1 while a conflict stays for a person."""
     base, ours, theirs = (Path(p) for p in (sys.argv[1:] if argv is None else argv))
     git = shutil.which('git') or 'git'
-    subprocess.run(
+    _door.run(
         [git, 'merge-file', '-L', 'ours', '-L', 'base', '-L', 'theirs', str(ours), str(base), str(theirs)],
         check=False,
         capture_output=True,
+        text=True,
+        encoding='utf-8',
     )
     text, clean = _resolve(ours.read_text(encoding='utf-8'))
     ours.write_text(text, encoding='utf-8', newline='')

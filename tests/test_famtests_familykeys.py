@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from dev_lab.dev.famtests.familykeys import (
+    UNREACHED,
     FamilyKeysUndeclared,
     FamilyKeyUnchecked,
     assert_family_keys_declared,
@@ -66,6 +67,6 @@ def test_an_unfetchable_main_reads_the_local_checkout(tmp_path: Path) -> None:
 
 
 def test_no_reachable_family_file_skips_with_one_warning_naming_the_cause(tmp_path: Path) -> None:
-    with pytest.warns(FamilyKeyUnchecked, match='no hosts-config clone') as said, pytest.raises(pytest.skip.Exception):
+    with pytest.warns(FamilyKeyUnchecked, match='no hosts-config clone') as said, pytest.raises(UNREACHED):
         assert_family_keys_declared(clone=tmp_path / 'absent')
     assert len(said) == 1

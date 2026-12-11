@@ -60,7 +60,9 @@ def test_the_js_resolver_gives_the_same_answer(tmp_path: Path) -> None:
     root = tmp_path / 'co'
     _venv(root, tmp_path / 'gone')
     code = f'process.stdout.write(require({str(RESOLVER)!r}).missingBase({str(root)!r}) || "")'
-    said = subprocess.run([str(node_path()), '-e', code], capture_output=True, text=True, check=True).stdout
+    said = subprocess.run(
+        [str(node_path()), '-e', code], capture_output=True, text=True, encoding='utf-8', check=True
+    ).stdout
     assert said == missing_base(root / '.venv', root=root)
 
 

@@ -271,7 +271,7 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
 def _translation(root: Path, rev: str, path: str) -> str:
     """The D26 translation ``<stem>.zh.md`` of memory entry *path* at *rev*; empty when it has none."""
     zh = path.removesuffix('.md') + '.zh.md'
-    code, text, _ = _run(root, 'show', f'{rev}:{zh}')
+    code, text, _ = _run(root, 'cat-file', 'blob', f'{rev}:{zh}')  # by object name, as :func:`_blob`
     return text if code == 0 and zh != path else ''
 
 

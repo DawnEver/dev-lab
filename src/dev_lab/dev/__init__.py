@@ -533,6 +533,10 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgeroute` -- a run record's reds grouped by ``[tool.dev_lab.areas]``, one issue per area.
 * :mod:`dev_lab.dev.integrator` -- the merge queue DERIVED from origin refs and the tests/<part> parts.
 * :mod:`dev_lab.dev.trialmerge` -- what a merge WOULD do (behind, conflicts) from objects alone, no checkout.
+* :mod:`dev_lab.dev.ratchetmerge` -- the ``ratchet-min`` git merge driver: a TYPES-RATCHET record conflict resolves
+  to the per-owner minimum; any other hunk stays a conflict.
+* :mod:`dev_lab.dev.toolcensus` -- the tool census: what third-party tools this seat really has, measured, beside
+  what its machine file declares (``--post`` publishes the host card).
 * :mod:`dev_lab.dev.forgepulls` -- PR list/retarget, ONE marker-found comment per subject, the incremental issue
   read, both forges.
 * :mod:`dev_lab.dev.integrate` -- ``promote <sha>``: ORIGIN's trunk fast-forwards, by a non-forced push, to a
