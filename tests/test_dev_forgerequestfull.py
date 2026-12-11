@@ -10,16 +10,20 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from _branch_repos import advance, clone_pair
 from _forge_fake import Loopback, Recorder, answer, client, git_out, serve
 
-from dev_lab.dev import forgepublish
+from dev_lab.dev import forgepublish, forgerequestfull
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgepublish import RequestRefused
 from dev_lab.dev.forgerequestfull import requeue_full
 from dev_lab.dev.verdictenv import verdict_policy_at
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 GITEA = Forge('forge.example.org', 'o', 'r')
 GAPI = '/api/v1/repos/o/r'
@@ -76,9 +80,9 @@ def test_requeue_refuses_a_sha_off_integration_or_unserved_naming_the_door(serve
     tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
     built = client(GITEA, Loopback(server))
     stray = git_out(repo, 'commit-tree', 'HEAD^{tree}', '-m', 'stray')
-    with pytest.raises(RequestRefused, match=r'not a commit of origin/integrate/main.*door'):
-        requeue_full(repo, built, stray, now=datetime.now(UTC), served=lambda _sha: 0)
-    with pytest.raises(RequestRefused, match='no served ref heads'):
+    with pytest.raises(RequestRefused, match=r'not a commit of origin/integrate/main.*--pr <N>'):
+        requeue_full(repo, built, stray, now=datetime.now(UTC), served=lambda _sha: None)
+    with pytest.raises(RequestRefused, match=r'no served ref heads.*--pr <N>'):
         requeue_full(repo, built, tip, now=datetime.now(UTC), served=lambda _sha: None)
     with pytest.raises(RequestRefused, match='40-hex'):
         requeue_full(repo, built, tip[:12], now=datetime.now(UTC), served=lambda _sha: 0)
@@ -89,3 +93,33 @@ def test_the_request_door_routes_full_to_the_requeue(tmp_path: Path, capsys: pyt
     _, repo = clone_pair(tmp_path)
     assert forgepublish.main(['full', '--sha', 'abc'], cwd=repo, env={}, fetch=lambda _root: None) == 2
     assert '[request full] refused, nothing posted: supply the full 40-hex' in capsys.readouterr().err
+
+
+def test_requeue_opens_a_served_pr_heads_parts_and_keeps_a_pass_at_its_scope(server, tmp_path: Path) -> None:
+    """D97: a task integration head is the only PR head, so its parts are re-queued there too (off integration)."""
+    _, repo = clone_pair(tmp_path)
+    head = git_out(repo, 'commit-tree', 'HEAD^{tree}', '-m', 'the PR head')
+    built = client(GITEA, Loopback(server))
+    answer('GET', '/api/v1/user', (200, {'login': 'integrator'}))
+    answer('GET', f'{GAPI}/statuses/{head}', (200, [
+        _part(repo, head, 'jmag', 'incremental', 'success', ident=1),
+        {'id': 2, 'context': 'tests/security', 'status': 'success', 'description': 'clean'},
+    ]))  # fmt: skip
+    answer('POST', f'{GAPI}/statuses/{head}', (201, {'id': 9, 'context': 'tests/base', 'status': 'pending'}))
+    lines = requeue_full(repo, built, head, now=datetime.now(UTC), served=lambda _sha: 3547)
+    assert _posted() == {'tests/base': 'pending'}, lines
+    assert any(line.startswith('tests/jmag: PASS at scope incremental, kept') for line in lines)
+
+
+def test_pr_names_the_head_a_serve_host_reads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rows = [('pr/t/integration', 'a' * 40, 'pr', (), 3547, 'alice'), ('integrate/main', 'b' * 40, 'pr', (), 0, '')]
+    monkeypatch.setattr(forgerequestfull, '_served_rows', lambda _root, _client: rows)
+    assert forgerequestfull.pr_head(tmp_path, cast('Client', None), 3547) == 'a' * 40
+    with pytest.raises(RequestRefused, match=r'PR #12 heads no served ref.*forge pr view 12'):
+        forgerequestfull.pr_head(tmp_path, cast('Client', None), 12)
+
+
+def test_the_request_door_takes_sha_or_pr_never_both(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _, repo = clone_pair(tmp_path)
+    assert forgepublish.main(['full'], cwd=repo, env={}, fetch=lambda _root: None) == 2
+    assert 'name the head: --sha <40-hex> or --pr <N>' in capsys.readouterr().err
