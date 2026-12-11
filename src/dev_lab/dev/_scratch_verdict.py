@@ -11,7 +11,12 @@ but ``promoted`` is checked against the content (:func:`misfits`), so ``--as pyc
 file is refused: ``pycache`` (interpreter and tool caches), ``regenerable-forge-dump`` (forge text fetched again),
 ``run-output`` (a finished run's captured streams), ``empty`` (no file at all), ``spent-helper`` (an agent-written
 script or note whose step is finished and whose content has no owner -- refused on owned-shaped work: a test file, a
-package ``__init__.py`` or a project manifest says the content has an owner, so it is promoted). ``promoted`` removes
+package ``__init__.py``, a git repo's ``.git`` (it leaves as ``repro-repo``) or a project manifest says the
+content has an owner, so it is promoted), ``repro-repo``
+(PROPOSED 2026-12-11: a throwaway git repo an agent built to reproduce a test -- admitted only for a top-level entry
+that is its own repo with no remote, no remote-tracking ref, no alternates and no stash, so nothing it holds exists or
+was meant to exist anywhere else; that its tracked content is a fixture is the caller's honesty, as for
+``spent-helper``). ``promoted`` removes
 what is left once the content lives at its owner.
 
 Why per entry: the door was ``scratch clear --yes``, a bulk delete with no named target, and Claude Code's auto-mode
@@ -25,6 +30,8 @@ import re
 from pathlib import Path
 from typing import Final
 
+from lab_commons import launch
+
 from dev_lab.dev.codeplace import CODE_SUFFIXES
 
 __all__ = ['CLASSES', 'DISCARD_DOOR', 'REASONS', 'door', 'misfits', 'suggest']
@@ -37,6 +44,7 @@ REASONS: Final = {
     'run-output': "a finished run's captured streams (*.out, *.err)",
     'empty': 'no file at all',
     'spent-helper': 'an agent-written script or note whose step is finished and whose content has no owner',
+    'repro-repo': 'a throwaway git repo built to reproduce a test: its own repo, no remote, no stash, a fixture',
     'promoted': 'its content now lives at its owner (src/ with tests, memory, output/logs)',
 }
 #: Each promote class and the owner it names.
@@ -73,12 +81,34 @@ def _fits(reason: str, path: Path, entry: Path) -> bool:
     if reason == 'regenerable-forge-dump':
         return bool(_FORGE.match(path.name))
     if reason == 'spent-helper':
-        return not _OWNED.match(path.name)
+        return not _OWNED.match(path.name) and '.git' not in path.relative_to(entry).parts
     return reason == 'promoted'
+
+
+def _git(entry: Path, *args: str) -> str:
+    return launch.run(['git', '-C', str(entry), *args], capture_output=True, text=True, check=False).stdout.strip()
+
+
+def repro_repo_misfit(entry: Path) -> str | None:
+    """Why *entry* is not a spent repro repo (its own git repo, nothing borrowed or published), or None."""
+    dot = entry / '.git'
+    if not dot.is_dir() or Path(_git(entry, 'rev-parse', '--absolute-git-dir') or '.').resolve() != dot.resolve():
+        return 'not its own git repo (no .git directory of its own)'
+    if remotes := _git(entry, 'remote'):
+        return f'it has a remote ({remotes.split()[0]}): it may be a clone or hold pushed work'
+    if _git(entry, 'for-each-ref', 'refs/remotes'):
+        return 'it holds remote-tracking refs: it was a clone'
+    if (dot / 'objects' / 'info' / 'alternates').is_file():
+        return 'it borrows objects through alternates'
+    if _git(entry, 'stash', 'list'):
+        return 'it holds a stash'
+    return None
 
 
 def misfits(entry: Path, reason: str) -> list[str]:
     """The files of *entry* that contradict *reason* (``[]`` when it fits)."""
+    if reason == 'repro-repo':
+        return [f'{entry.name}/ ({why})'] if (why := repro_repo_misfit(entry)) else []
     return sorted(p.relative_to(entry.parent).as_posix() for p in _files(entry) if not _fits(reason, p, entry))
 
 
