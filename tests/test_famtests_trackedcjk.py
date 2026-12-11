@@ -47,7 +47,12 @@ def _plant(root: Path, name: str, body: str) -> Path:
 
 
 def _scan(root: Path) -> cjk.Scan:
-    return take_scan(sorted(p for p in root.rglob('*') if p.is_file()), root=root, exempt_prefixes=_PREFIXES)
+    return take_scan(
+        sorted(p for p in root.rglob('*') if p.is_file()),
+        root=root,
+        exempt_prefixes=_PREFIXES,
+        translations=cjk.Translations(),
+    )
 
 
 # -- THE VERDICT: the floor first, then the ratchet, in that order. ---------------------------------
@@ -272,9 +277,10 @@ def test_the_segment_arm_reds_when_an_anchored_prefix_matches_nested(monkeypatch
 
 
 def test_an_orphaned_translation_is_refused_and_a_paired_one_is_not() -> None:
-    assert_every_translation_has_its_source(('docs/a.md', 'docs/a.zh.md'))
+    zh = cjk.Translations(languages=('zh',))
+    assert_every_translation_has_its_source(('docs/a.md', 'docs/a.zh.md'), translations=zh)
     with pytest.raises(OrphanedTranslation, match=r'docs/a\.md'):
-        assert_every_translation_has_its_source(('docs/a.zh.md',))
+        assert_every_translation_has_its_source(('docs/a.zh.md',), translations=zh)
 
 
 def test_the_non_ascii_arm_fails_with_the_distance_and_passes_on_ascii(tmp_path: Path) -> None:

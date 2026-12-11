@@ -103,8 +103,8 @@ HINT: a bare network verb loses only the retry; force, delete and no-verify push
 
 ## NO-CJK-IN-TRACKED-SOURCE
 
-- **Why it is refused.** No tracked file may carry a CJK character (`dev_lab.dev.cjk`, run by the always-on row `dev_lab.dev.famtests.alwayson.check_no_cjk`). `.claude/memory/` and the task ledger are English only (user). a dated memory entry before the cutoff (`dev_lab.dev.memoryentry.MEMORY_CUTOFF`) is immutable history and is exempt, as it is from the typos check; one dated on or after it is judged like any source file.
-- **The exit.** Translate the text to English; a user's words quoted in memory or a task are translated and marked `(user, translated)`. A rendered translation goes beside its English source as `<stem>.zh.md` / `.zh.toml` / `.zh.json` ([Translations](./translations.md)); a repo migrating a population too large for one commit declares it in `[tool.dev_lab.cjk] declared`, a set that may only shrink.
+- **Why it is refused.** English is the source of every tracked fact: no English-source file may carry a CJK character, and a translation may carry only its own language's script (`dev_lab.dev.cjk`, run by the always-on row `dev_lab.dev.famtests.alwayson.check_no_cjk`). `.claude/memory/` and the task ledger are English only (user). a dated memory entry before the cutoff (`dev_lab.dev.memoryentry.MEMORY_CUTOFF`) is immutable history and is exempt, as it is from the typos check; one dated on or after it is judged like any source file.
+- **The exit.** Translate the text to English; a user's words quoted in memory or a task are translated and marked `(user, translated)`. A rendered translation goes beside its English source as `<stem>.<tag>.md` / `.toml` / `.json` for a tag declared in `[tool.dev_lab.translations] languages` ([Translations](./translations.md)); text of another script in a translation moves to that language's own twin. A repo migrating a population too large for one commit declares it in `[tool.dev_lab.translations] declared`, a set that may only shrink.
 
 ## STRAY-FILE-REFUSED
 

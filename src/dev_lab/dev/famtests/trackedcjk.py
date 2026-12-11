@@ -95,7 +95,7 @@ class UndeclaredCjk(AssertionError):
 
 
 class OrphanedTranslation(AssertionError):
-    """A ``<stem>.zh.md`` translation is tracked without the English ``<stem>.md`` it must render."""
+    """A ``<stem>.<tag>.md`` translation is tracked without the English ``<stem>.md`` it must render."""
 
 
 class NonAsciiRemains(AssertionError):
@@ -106,7 +106,9 @@ class MisdeclaredWaiver(AssertionError):
     """A declared waiver is spelled in a shape the ratchet cannot key on, so it can only ever orphan."""
 
 
-def take_scan(paths: Iterable[Path], *, root: Path, exempt_prefixes: Collection[str]) -> cjk.Scan:
+def take_scan(
+    paths: Iterable[Path], *, root: Path, exempt_prefixes: Collection[str], translations: cjk.Translations
+) -> cjk.Scan:
     """Read *paths* once, naming every record relative to *root*. One walk, under the name the arms use.
 
     Args:
@@ -119,13 +121,15 @@ def take_scan(paths: Iterable[Path], *, root: Path, exempt_prefixes: Collection[
             :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES` exists and every consumer passes exactly it --
             an exemption set is the one argument whose wrong value WIDENS the silence, and a repo that
             inherits it has never said it agrees.
+        translations: the repo's declared languages and roots -- :func:`dev_lab.dev.cjk.declared_translations`
+            over its root. NO DEFAULT: an empty declaration reads every twin as English source.
 
     Returns:
         A :class:`dev_lab.dev.cjk.Scan`, whose ``exempted`` and ``undecodable`` are NAMED rather
         than counted: "could not be decoded" is not evidence of "contains no CJK".
 
     """
-    return cjk.scan_files(paths, exempt_prefixes=exempt_prefixes, root=root)
+    return cjk.scan_files(paths, exempt_prefixes=exempt_prefixes, root=root, translations=translations)
 
 
 def assert_no_undeclared_cjk(
@@ -235,21 +239,22 @@ def assert_the_exemptions_match_a_path_segment(exempt_prefixes: Collection[str])
             raise AssertionError(msg)
 
 
-def assert_every_translation_has_its_source(corpus: Collection[str]) -> None:
-    """``TRANSLATION-HAS-ITS-SOURCE``: every tracked ``<stem>.zh.md`` has its English ``<stem>.md``.
+def assert_every_translation_has_its_source(corpus: Collection[str], *, translations: cjk.Translations) -> None:
+    """``TRANSLATION-HAS-ITS-SOURCE``: every tracked ``<stem>.<tag>.md`` has its English ``<stem>.md``.
 
-    The translation is exempt from the CJK guard only BESIDE its source, and the scan already reads
+    A translation is judged in its language only BESIDE its source, and the scan already reads
     an orphan like any other file -- this arm is what names the orphan AS an orphan, with the remedy,
     instead of leaving it to surface as one more anonymous CJK hit someone is tempted to declare.
 
     Args:
         corpus: the consumer's repo-relative tracked names -- the same corpus its scan reads.
+        translations: the repo's declared languages and roots (:func:`dev_lab.dev.cjk.declared_translations`).
 
     Raises:
         OrphanedTranslation: a translation has no English source in *corpus*.
 
     """
-    problems = cjk.orphaned_translations(corpus)
+    problems = cjk.orphaned_translations(corpus, translations)
     if problems:
         raise OrphanedTranslation('\n  '.join(('a translation without its source:', *problems)))
 
@@ -321,7 +326,7 @@ def assert_the_scanner_still_convicts(plant_root: Path, *, exempt_prefixes: Coll
     # the scanner reads what it is handed, so the control died on a PermissionError instead of
     # reporting. A corpus is a list of files -- every consumer's `tracked_files` already is one.
     planted_files = sorted(path for path in plant_root.rglob('*') if path.is_file())
-    scan = take_scan(planted_files, root=plant_root, exempt_prefixes=prefixes)
+    scan = take_scan(planted_files, root=plant_root, exempt_prefixes=prefixes, translations=cjk.Translations())
     named = [(hit.path, hit.line, hit.col) for hit in scan.occurrences]
     if named != [('dirty.md', 2, 7)]:
         msg = (

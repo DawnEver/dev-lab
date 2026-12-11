@@ -4,9 +4,10 @@ THE ONE EXCEPTION TO THIS PACKAGE'S SHAPE, and it is a user ruling (2026-11-07),
 NO-CJK-IN-TRACKED-SOURCE is enforced in every family repo from ONE place, with no per-repo copy and
 no opt-out. Every other body in :mod:`dev_lab.dev.famtests` is parametrized by a consumer file that
 names its repo's facts; this rule has none left to name -- the corpus is the repo's tracked files,
-the exemptions are :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES`, and the declared set is DATA in the repo's
-own manifest (``[tool.dev_lab.cjk] declared``, :func:`declared_cjk`; added for D26, 2026-11-17, when
-memory and tasks lost their exemption) -- so a consumer file could only be a copy, or a place to forget it.
+the exemptions are :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES`, and the languages, roots and declared set are DATA in
+the repo's own manifest (``[tool.dev_lab.translations]``, :func:`dev_lab.dev.cjk.declared_translations`; the
+set added for D26, 2026-11-17, when memory and tasks lost their exemption) -- so a consumer file could only be a
+copy, or a place to forget it.
 
 HOW IT REACHES A REPO. dev-lab registers :mod:`dev_lab.pytest_family` under pytest's ``pytest11``
 entry point, so any pytest session in an environment where dev-lab is installed loads it, and that
@@ -21,15 +22,14 @@ A DECLARED CHECKOUT ALSO GETS THE TREE CHECKS (:mod:`dev_lab.dev.famtests.treech
 ONE STREAMED SCAN FINDS THE CANDIDATES (:func:`dev_lab.dev.rules.tracked_texts`): not ``git grep -P``,
 which a git built without PCRE (the HPC verification hosts) refuses, so the row never ran there. The
 coordinator ruling of 2026-11-07 stands on cost: a pure-ASCII file is dropped by a C-speed byte test before
-any decode, so only non-ASCII text meets the character class built from
-:data:`dev_lab.dev.cjk.CJK_RANGES`; binaries and :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES` are skipped. The
-translation exemption and orphan check run on the short list, and only hit files are re-read to name line
-and column. The floor: ``git ls-files`` lists at least one file.
+any decode, so only non-ASCII text meets the character class its language forbids
+(:func:`dev_lab.dev.cjk.forbidden_ranges`: CJK in English source, any other script in a translation); binaries
+and :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES` are skipped. The orphan check runs on the tracked names, and only
+hit files are re-read to name line and column. The floor: ``git ls-files`` lists at least one file.
 """
 
 from __future__ import annotations
 
-import re
 import shutil
 import subprocess
 import tomllib
@@ -66,8 +66,6 @@ __all__ = [
     'assert_required_collected',
     'candidates',
     'check_no_cjk',
-    'cjk_pattern',
-    'declared_cjk',
     'required_ids',
     'resource_nodes',
     'rows',
@@ -78,71 +76,46 @@ _GIT_TIMEOUT_S: Final = 60
 _GIT: Final = shutil.which('git') or 'git'
 
 
-def cjk_pattern(ranges: tuple[tuple[int, int], ...] = cjk.CJK_RANGES) -> re.Pattern[str]:
-    """A character class over *ranges* -- DERIVED from :data:`dev_lab.dev.cjk.CJK_RANGES`, never copied."""
-    return re.compile('[' + ''.join(f'{chr(lo)}-{chr(hi)}' for lo, hi in ranges) + ']')
-
-
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     return run([_GIT, *args], cwd=root, capture_output=True, check=False, timeout=_GIT_TIMEOUT_S)
 
 
-def candidates(root: Path) -> tuple[str, ...]:
-    """Tracked, text, non-exempt files under *root* holding a CJK character, sorted. Raises when git fails."""
-    pattern = cjk_pattern()
+def candidates(root: Path, translations: cjk.Translations, corpus: frozenset[str]) -> tuple[str, ...]:
+    """Tracked, text, non-exempt files under *root* holding a character their language forbids, sorted.
+
+    Raises when git fails. English source is searched for CJK, a translation beside its source for every
+    script but its own (:func:`dev_lab.dev.cjk.forbidden_ranges`).
+    """
     judged = partial(_not_exempt, cjk.EXEMPT_PREFIXES)
-    return tuple(name for name, text in tracked_texts(root, judged, ascii_too=False) if pattern.search(text))
+    return tuple(
+        name
+        for name, text in tracked_texts(root, judged, ascii_too=False)
+        if cjk.find_cjk(text, cjk.forbidden_ranges(cjk.file_language(name, corpus, translations)))
+    )
 
 
 def _not_exempt(prefixes: tuple[str, ...], name: str) -> bool:
     return not cjk.exempted(name, prefixes)
 
 
-def declared_cjk(root: Path) -> tuple[str, ...]:
-    """The repo's migration ledger: ``[tool.dev_lab.cjk] declared`` in *root*'s ``pyproject.toml``.
-
-    Repo-relative POSIX paths still carrying CJK; the set may only shrink (:func:`dev_lab.dev.cjk.ratchet`
-    refuses a declared file with none left). No manifest or no table is the empty set. A value that is
-    not a list of strings is refused by name rather than read as empty, which would hide every entry.
-    """
+def _declared(root: Path) -> tuple[cjk.Translations, tuple[str, ...]]:
     try:
-        text = (root / 'pyproject.toml').read_text(encoding='utf-8')
-    except OSError:
-        return ()
-    entries = declared_table(tomllib.loads(text), 'cjk', {}).get('declared', [])
-    if not isinstance(entries, list) or not all(isinstance(entry, str) for entry in entries):
-        msg = f'[tool.dev_lab.cjk] declared must be a list of repo-relative paths, not {entries!r}'
-        raise AssertionError(msg)
-    return tuple(entries)
-
-
-def translation_roots(root: Path) -> tuple[str, ...]:
-    """The declared translation roots: ``[tool.dev_lab.cjk] translation_roots`` in *root*'s ``pyproject.toml``.
-
-    Each ``<dir>`` lets ``<dir>/zh/<rel>`` stand as the translation of ``<dir>/<rel>``. No manifest or no
-    key is none; a value that is not a list of directory names is refused by name.
-    """
-    try:
-        text = (root / 'pyproject.toml').read_text(encoding='utf-8')
-    except OSError:
-        return ()
-    entries = declared_table(tomllib.loads(text), 'cjk', {}).get('translation_roots', [])
-    if not isinstance(entries, list) or not all(isinstance(entry, str) and entry.strip('/') for entry in entries):
-        msg = f'[tool.dev_lab.cjk] translation_roots must be a list of repo-relative directories, not {entries!r}'
-        raise AssertionError(msg)
-    return tuple(entries)
+        return cjk.declared_translations(root)
+    except cjk.UnknownLanguage as exc:
+        raise AssertionError(str(exc)) from exc
 
 
 def check_no_cjk(root: Path) -> None:
-    """Raise unless no tracked, non-exempt file under *root* carries CJK and no translation is orphaned."""
+    """Raise unless every tracked, non-exempt file under *root* keeps to its language and no translation is orphaned."""
     tracked = tracked_files(root)  # raises rather than answering empty
-    roots = translation_roots(root)
-    problems = list(cjk.orphaned_translations(tracked, roots))
+    translations, declared = _declared(root)
+    corpus = frozenset(tracked)
+    problems = list(cjk.orphaned_translations(tracked, translations))
     if not tracked:
         problems.append('git ls-files listed no file, so a clean result would mean nothing')
-    hits = [name for name in candidates(root) if not cjk.translation_exempted(name, tracked, roots)]
-    scan = cjk.scan_files([root / name for name in hits], exempt_prefixes=cjk.EXEMPT_PREFIXES, root=root)
-    problems.extend(cjk.ratchet(scan.occurrences, declared_cjk(root)))
+    hits = candidates(root, translations, corpus)
+    scan = cjk.scan_files([root / name for name in hits], root=root, translations=translations, corpus=corpus)
+    problems.extend(cjk.ratchet(scan.occurrences, declared))
     if problems:
         raise AssertionError('\n  '.join(('NO-CJK-IN-TRACKED-SOURCE:', *problems)))
 

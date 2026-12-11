@@ -3,8 +3,13 @@
 THE USER DIRECTIVE, 2026-09-16, translated rather than quoted: across every repo in this family,
 no content that git tracks may contain CJK (Chinese/Japanese/Korean) characters -- only English
 letters, digits and symbols. Exempt: ``attic/`` and ``archived/`` (the last at the repo root only,
-since 2026-09-23), and a ``<stem>.zh.md`` / ``.zh.toml`` / ``.zh.json`` translation beside its English
-``<stem>.md`` / ``.toml`` / ``.json`` (:data:`TRANSLATION_SUFFIXES`). ``.claude/memory/`` is NOT
+since 2026-09-23). A TRANSLATION is not exempt but judged by its own language: English is the source of
+every fact and each further language is a twin over it, declared once per repo in
+``[tool.dev_lab.translations] languages`` (:class:`Translations`, :func:`declared_translations`). A twin
+``<stem>.<tag>.<ext>`` beside its English ``<stem>.<ext>`` (:data:`TRANSLATION_EXTENSIONS`), or
+``<root>/<tag>/<rel>`` beside ``<root>/<rel>`` under a declared root, may carry its language's script
+(:data:`LANGUAGE_SCRIPTS` -> :data:`SCRIPT_RANGES`) and no other script; adding a language is a
+declaration, never a tool change. ``.claude/memory/`` is NOT
 exempt (D26, user, 2026-11-17): it is English only, as is the global task ledger. D26 STANDS, and the
 user ruling 2026-12-06 (option A) records beside it: a dated memory entry before the cutoff
 (:data:`dev_lab.dev.memoryentry.MEMORY_CUTOFF`, :func:`~dev_lab.dev.memoryentry.memory_history`) is
@@ -82,6 +87,7 @@ f-string built from the offending path, line and code point, never from a repeat
 from __future__ import annotations
 
 import re
+import tomllib
 import unicodedata
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Sequence
@@ -90,49 +96,42 @@ from functools import cache
 from pathlib import Path
 from typing import Final, NamedTuple
 
+from dev_lab.dev.family import NAMESPACE, declared_table
 from dev_lab.dev.memoryentry import memory_history
 
 __all__ = [
     'CJK_RANGES',
     'EXEMPT_PREFIXES',
-    'TRANSLATION_SUFFIXES',
+    'LANGUAGE_SCRIPTS',
+    'SCRIPT_RANGES',
+    'TABLE',
+    'TRANSLATION_EXTENSIONS',
     'NonAsciiScan',
     'Occurrence',
     'Scan',
+    'Translations',
+    'Twin',
+    'UnknownLanguage',
     'VacuousScan',
     'assert_floor',
     'char_class',
+    'declared_translations',
     'exempted',
+    'file_language',
     'find_cjk',
+    'forbidden_ranges',
     'is_cjk',
+    'language_scripts',
+    'native_ranges',
     'non_ascii_distance',
     'orphaned_translations',
     'ratchet',
     'remedy',
     'scan_files',
     'scan_non_ascii',
-    'translation_exempted',
-    'translation_source',
+    'script_of',
+    'translation_twin',
 ]
-
-#: The CJK blocks the directive refuses -- Han, kana and hangul (kana and hangul ruled 2026-11-13).
-#: See the module docstring for what each one is and why
-#: the set stops here rather than widening to "any non-ASCII" -- that is a measured, not a guessed,
-#: boundary.
-CJK_RANGES: Final[tuple[tuple[int, int], ...]] = (
-    (0x1100, 0x11FF),
-    (0x3000, 0x303F),
-    (0x3040, 0x30FF),
-    (0x3130, 0x318F),
-    (0x31F0, 0x31FF),
-    (0x3400, 0x4DBF),
-    (0x4E00, 0x9FFF),
-    (0xA960, 0xA97F),
-    (0xAC00, 0xD7AF),
-    (0xD7B0, 0xD7FF),
-    (0xF900, 0xFAFF),
-    (0xFF00, 0xFFEF),
-)
 
 #: Where CJK is permitted without a declaration. DATA, not a literal scattered through the scan, so
 #: an adopting repo can read what it inherited rather than re-deriving it from behavior.
@@ -150,7 +149,7 @@ CJK_RANGES: Final[tuple[tuple[int, int], ...]] = (
 #: ``(user, translated)``. Dated memory before the cutoff is history and is skipped by the scans, not by
 #: a prefix here (user ruling 2026-12-06, option A; :func:`dev_lab.dev.memoryentry.memory_history`).
 #: A repo migrates its remaining files through its declared named set
-#: (``[tool.dev_lab.cjk] declared``, read by :mod:`dev_lab.dev.famtests.alwayson`), which may only shrink.
+#: (``[tool.dev_lab.translations] declared``, :func:`declared_translations`), which may only shrink.
 #:
 #: ``archived/`` IS ROOT-ONLY (user directive, 2026-09-23). It names ONE repo-root directory in every
 #: family repo that has it, and a segment match made ``x/archived/f.py`` exempt too -- a directory of
@@ -158,20 +157,147 @@ CJK_RANGES: Final[tuple[tuple[int, int], ...]] = (
 EXEMPT_PREFIXES: Final[tuple[str, ...]] = ('attic/', '/archived/')
 
 #: THE TRANSLATION MECHANISM (``TRANSLATION-HAS-ITS-SOURCE``, user directive 2026-09-23; locale data
-#: added by D26, 2026-11-17). A tracked file named ``<stem>.zh.<ext>`` for an ``<ext>`` here is a
-#: TRANSLATION, exempt from this guard ONLY while its English SOURCE ``<stem>.<ext>`` -- the suffix
-#: minus ``.zh`` -- sits beside it in the same corpus: the English file is the source of truth and the
-#: translation renders it. An ORPHANED translation is not exempt -- it is read like any other file,
-#: and :func:`orphaned_translations` refuses it by name.
-TRANSLATION_SUFFIXES: Final[tuple[str, ...]] = ('.zh.md', '.zh.toml', '.zh.json')
+#: added by D26, 2026-11-17; generalized to every declared language by the adopting-repo ruling that
+#: language is not essential to any fact). A tracked ``<stem>.<tag>.<ext>`` for a declared language
+#: ``<tag>`` and an ``<ext>`` here is a TRANSLATION while its English SOURCE ``<stem>.<ext>`` sits beside
+#: it in the same corpus; an ORPHANED one is read as English and :func:`orphaned_translations` refuses
+#: it by name.
+TRANSLATION_EXTENSIONS: Final[tuple[str, ...]] = ('.md', '.toml', '.json')
 
-_LOCALE_MARK: Final = '.zh'
+#: Every script a translation may be written in, as code-point ranges -- LETTERS of the script (plus,
+#: for Han, the CJK punctuation and full-width forms its prose uses), never a shared symbol block, so
+#: an em dash or a degree sign is no script's and stays legal everywhere the English rule allows it.
+#: A script missing here is added here, once, with its blocks.
+SCRIPT_RANGES: Final[dict[str, tuple[tuple[int, int], ...]]] = {
+    'Han': (
+        (0x3000, 0x303F),
+        (0x3400, 0x4DBF),
+        (0x4E00, 0x9FFF),
+        (0xF900, 0xFAFF),
+        (0xFF00, 0xFF65),
+        (0xFFE0, 0xFFEF),
+    ),
+    'Kana': ((0x3040, 0x30FF), (0x31F0, 0x31FF), (0xFF66, 0xFF9F)),
+    'Hangul': (
+        (0x1100, 0x11FF),
+        (0x3130, 0x318F),
+        (0xA960, 0xA97F),
+        (0xAC00, 0xD7AF),
+        (0xD7B0, 0xD7FF),
+        (0xFFA0, 0xFFDC),
+    ),
+    'Cyrillic': ((0x0400, 0x052F), (0x1C80, 0x1C8F), (0x2DE0, 0x2DFF), (0xA640, 0xA69F)),
+    'Greek': ((0x0370, 0x03FF), (0x1F00, 0x1FFF)),
+    'Latin': ((0x00C0, 0x00D6), (0x00D8, 0x00F6), (0x00F8, 0x024F), (0x1E00, 0x1EFF)),
+}
 
-#: The locale directory of a declared TRANSLATION ROOT: a repo that keeps its English pages under
-#: ``<root>/`` may keep their translations under ``<root>/zh/`` at the same relative path, declared as
-#: ``[tool.dev_lab.cjk] translation_roots = ["<root>", ...]``. Same rule as a suffix translation:
-#: ``<root>/zh/<rel>`` is exempt only while ``<root>/<rel>`` is in the corpus.
-_LOCALE_DIR: Final = 'zh/'
+#: A language tag -> the scripts its translation may carry beside ASCII. Looked up by the full tag,
+#: then by its primary subtag (``fr-CA`` -> ``fr``). A declared tag with no row here is REFUSED by
+#: :class:`Translations` naming this table: a guessed script would let any text through.
+LANGUAGE_SCRIPTS: Final[dict[str, tuple[str, ...]]] = {
+    'zh': ('Han',),
+    'zh-Hans': ('Han',),
+    'zh-Hant': ('Han',),
+    'ja': ('Han', 'Kana'),
+    'ko': ('Hangul',),
+    **dict.fromkeys(('ru', 'uk', 'be', 'bg', 'sr', 'mk', 'kk'), ('Cyrillic',)),
+    'el': ('Greek',),
+    **dict.fromkeys(
+        (
+            'fr', 'it', 'de', 'es', 'pt', 'nl', 'ca', 'ro', 'pl', 'cs', 'sk', 'sl', 'hr', 'hu',
+            'sv', 'da', 'nb', 'nn', 'no', 'fi', 'et', 'lv', 'lt', 'is', 'ga', 'tr', 'vi', 'id', 'ms',
+        ),
+        ('Latin',),
+    ),
+}  # fmt: skip
+
+_TAG: Final = re.compile(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*')
+
+
+def _union(scripts: Iterable[str]) -> tuple[tuple[int, int], ...]:
+    return tuple(sorted(span for script in scripts for span in SCRIPT_RANGES[script]))
+
+
+#: The CJK blocks the directive refuses in English source -- Han, kana and hangul (kana and hangul
+#: ruled 2026-11-13), DERIVED from :data:`SCRIPT_RANGES` so the two can never disagree.
+CJK_RANGES: Final[tuple[tuple[int, int], ...]] = _union(('Han', 'Kana', 'Hangul'))
+
+
+class UnknownLanguage(ValueError):
+    """A declared language tag is malformed or has no row in :data:`LANGUAGE_SCRIPTS`."""
+
+
+def language_scripts(tag: str) -> tuple[str, ...]:
+    """The scripts a *tag* translation may carry; raises :class:`UnknownLanguage` naming the table to extend."""
+    scripts = LANGUAGE_SCRIPTS.get(tag) or LANGUAGE_SCRIPTS.get(tag.split('-', maxsplit=1)[0])
+    if not _TAG.fullmatch(tag) or scripts is None:
+        msg = (
+            f'declared language {tag!r} has no script mapping: add a row to dev_lab.dev.cjk.LANGUAGE_SCRIPTS '
+            f'(and its blocks to SCRIPT_RANGES if the script is new), or correct the tag in '
+            f'[tool.dev_lab.translations] languages.'
+        )
+        raise UnknownLanguage(msg)
+    return scripts
+
+
+@dataclass(frozen=True, slots=True)
+class Translations:
+    """A repo's declared languages and translation roots -- validated when built, so a bad tag never scans.
+
+    *languages* are BCP 47-style tags (``zh``, ``zh-Hant``, ``fr``); *roots* are repo-relative directories
+    whose ``<root>/<tag>/<rel>`` renders ``<root>/<rel>``. The empty default declares no language, so
+    every file is English source.
+    """
+
+    languages: tuple[str, ...] = ()
+    roots: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse a tag with no script mapping before any scan runs."""
+        for tag in self.languages:
+            language_scripts(tag)
+
+
+class Twin(NamedTuple):
+    """A translation's English *source* name and its *language* tag."""
+
+    source: str
+    language: str
+
+
+#: The pyproject table a repo declares its languages, roots and migration set in.
+TABLE: Final = 'translations'
+
+
+def declared_translations(root: Path) -> tuple[Translations, tuple[str, ...]]:
+    """``[tool.dev_lab.translations]`` in *root*'s ``pyproject.toml``: ``(Translations, declared)``.
+
+    *declared* is the migration ledger -- files still carrying text outside their language's script, a set
+    that may only shrink (:func:`ratchet`). No manifest or no table declares nothing. A malformed value,
+    an unknown language, and the retired table this one replaced (``dev_lab/dev/retired.toml``) are each
+    refused by name.
+    """
+    try:
+        text = (root / 'pyproject.toml').read_text(encoding='utf-8')
+    except OSError:
+        return Translations(), ()
+    data = tomllib.loads(text)
+    if declared_table(data, 'cjk') is not None:
+        msg = (
+            f'[tool.{NAMESPACE}.cjk] is retired: move its keys to [tool.{NAMESPACE}.{TABLE}] -- '
+            f'`declared` stays, its directory list becomes `roots`, and every translation '
+            f'language is listed in `languages` (e.g. ["zh"]).'
+        )
+        raise UnknownLanguage(msg)
+    table = declared_table(data, TABLE, {})
+    values: dict[str, tuple[str, ...]] = {}
+    for key in ('languages', 'roots', 'declared'):
+        entries = table.get(key, [])
+        if not isinstance(entries, list) or not all(isinstance(e, str) and e.strip('/') for e in entries):
+            msg = f'[tool.{NAMESPACE}.{TABLE}] {key} must be a list of non-empty strings, not {entries!r}'
+            raise UnknownLanguage(msg)
+        values[key] = tuple(entries)
+    return Translations(values['languages'], values['roots']), values['declared']
 
 
 class VacuousScan(RuntimeError):
@@ -184,19 +310,22 @@ class Occurrence(NamedTuple):
     *path* is as the caller named it, or relative to *root* when :func:`scan_files` was given one --
     an absolute path is a fact about one box, and a reader elsewhere cannot check it. *line* and
     *col* are both 1-based, matching how an editor and a ``file:line`` citation both count.
+    *language* is the tag of the translation the character was found in, or ``''`` for English source.
     """
 
     path: str
     line: int
     col: int
     char: str
+    language: str = ''
 
 
 @dataclass(frozen=True, slots=True)
 class Scan:
     """What a scan found, together with what it could not read -- the three facts are one answer.
 
-    *occurrences* is every CJK character in a non-exempt, decodable, tracked file. *exempted* names
+    *occurrences* is every character its file's language forbids (:func:`forbidden_ranges`) in a non-exempt,
+    decodable, tracked file. *exempted* names
     every file the exemption list excused, and *undecodable* names every file that could not be read
     as UTF-8 text -- both NAMED rather than folded into a count, for the same reason
     :class:`~dev_lab.dev.units.Scan` names its own carve-outs: a count cannot say which file, and
@@ -275,34 +404,54 @@ def exempted(name: str, prefixes: Collection[str] = EXEMPT_PREFIXES) -> bool:
     return False
 
 
-def translation_source(name: str, roots: Collection[str] = ()) -> str | None:
-    """The English source a translation *name* renders (``a/b.zh.md`` -> ``a/b.md``), or ``None``.
+def translation_twin(name: str, translations: Translations) -> Twin | None:
+    """The English source and language a translation *name* renders, or ``None`` when it is no translation.
 
-    Under a declared translation root in *roots*, ``<root>/zh/<rel>`` renders ``<root>/<rel>``.
-
-    ``None`` means *name* is not a translation at all, so the translation mechanism has nothing to
-    say about it. The answer is a NAME, not a verdict: whether that source exists is a fact about the
-    corpus, which :func:`translation_exempted` and :func:`orphaned_translations` are handed.
+    ``a/b.fr.md`` -> ``Twin('a/b.md', 'fr')`` for a declared ``fr``; under a declared root,
+    ``<root>/<tag>/<rel>`` -> ``Twin('<root>/<rel>', tag)``. An undeclared tag names no translation, so
+    its file is English source. The answer is a NAME, not a verdict: whether the source exists is a fact
+    about the corpus, which :func:`file_language` and :func:`orphaned_translations` are handed.
     """
-    for root in roots:
+    for root in translations.roots:
         base = root.strip('/')
-        prefix = f'{base}/{_LOCALE_DIR}'
-        if name.startswith(prefix) and len(name) > len(prefix):
-            return f'{base}/{name[len(prefix) :]}'
-    for suffix in TRANSLATION_SUFFIXES:
-        stem = name[: -len(suffix)]
-        if name.endswith(suffix) and stem and not stem.endswith('/'):
-            return stem + suffix.removeprefix(_LOCALE_MARK)
+        for tag in translations.languages:
+            prefix = f'{base}/{tag}/'
+            if name.startswith(prefix) and len(name) > len(prefix):
+                return Twin(f'{base}/{name[len(prefix) :]}', tag)
+    for tag in translations.languages:
+        for ext in TRANSLATION_EXTENSIONS:
+            suffix = f'.{tag}{ext}'
+            stem = name[: -len(suffix)]
+            if name.endswith(suffix) and stem and not stem.endswith('/'):
+                return Twin(stem + ext, tag)
     return None
 
 
-def translation_exempted(name: str, corpus: Collection[str], roots: Collection[str] = ()) -> bool:
-    """Whether *name* is a translation whose English source is also in *corpus* -- nothing else is."""
-    source = translation_source(name, roots)
-    return source is not None and source in corpus
+def file_language(name: str, corpus: Collection[str], translations: Translations) -> str:
+    """The language *name* is judged in: a translation's tag beside its source, else ``''`` (English)."""
+    twin = translation_twin(name, translations)
+    return twin.language if twin is not None and twin.source in corpus else ''
 
 
-def orphaned_translations(corpus: Iterable[str], roots: Collection[str] = ()) -> tuple[str, ...]:
+def native_ranges(language: str) -> tuple[tuple[int, int], ...]:
+    """The script ranges a *language* file may carry beyond ASCII; English (``''``) has none."""
+    return _union(language_scripts(language)) if language else ()
+
+
+def forbidden_ranges(language: str) -> tuple[tuple[int, int], ...]:
+    """What a *language* file may NOT carry: CJK for English source, every other known script for a translation."""
+    if not language:
+        return CJK_RANGES
+    own = language_scripts(language)
+    return _union(script for script in SCRIPT_RANGES if script not in own)
+
+
+def script_of(char: str) -> str:
+    """The :data:`SCRIPT_RANGES` script *char* belongs to, or ``'no script'``."""
+    return next((s for s, spans in SCRIPT_RANGES.items() if is_cjk(char, spans)), 'no script')
+
+
+def orphaned_translations(corpus: Iterable[str], translations: Translations) -> tuple[str, ...]:
     """One refusal per translation in *corpus* with no English source in *corpus*, naming the remedy.
 
     *corpus* is repo-relative POSIX names -- a repo's tracked files. A translation whose source is
@@ -313,11 +462,12 @@ def orphaned_translations(corpus: Iterable[str], roots: Collection[str] = ()) ->
     names = frozenset(corpus)
     problems: list[str] = []
     for name in sorted(names):
-        source = translation_source(name, roots)
-        if source is not None and source not in names:
+        twin = translation_twin(name, translations)
+        if twin is not None and twin.source not in names:
+            source = twin.source
             problems.append(
-                f'ORPHANED TRANSLATION {name!r} -- its English source {source!r} is not tracked. The '
-                f'English file is the source of truth and a translation is exempt only beside it: add '
+                f'ORPHANED TRANSLATION {name!r} ({twin.language}) -- its English source {source!r} is not '
+                f'tracked. The English file is the source of truth and a translation stands only beside it: add '
                 f'(or restore) {source!r} with the English text, or delete the translation.'
             )
     return tuple(problems)
@@ -339,13 +489,16 @@ def scan_files(
     *,
     exempt_prefixes: Collection[str] = EXEMPT_PREFIXES,
     root: Path | None = None,
+    translations: Translations = Translations(),
+    corpus: Collection[str] | None = None,
 ) -> Scan:
-    """Every CJK character in *paths*, skipping exempt and undecodable files. Never raises a verdict.
+    """Every forbidden character in *paths*, skipping exempt and undecodable files. Never raises a verdict.
 
-    *paths* is the caller's own list and is never walked: this function reads exactly the files it
-    is handed, which is what lets a control drive it against a planted tree instead of a real
-    checkout. The paths handed over ARE the corpus the translation mechanism consults: a
-    ``<stem>.zh.<ext>`` is exempted only when ``<stem>.<ext>`` is among them.
+    Forbidden is per file (:func:`file_language`, :func:`forbidden_ranges`): CJK in English source, and
+    any script but its own in a translation beside its source. *paths* is the caller's own list and is
+    never walked: this function reads exactly the files it is handed, which is what lets a control drive
+    it against a planted tree instead of a real checkout. *corpus* (repo-relative names) is what a twin's
+    source is looked up in, defaulting to the paths handed over.
     Pair it with :func:`dev_lab.dev.rules.tracked_files` to scan a repo's real corpus.
 
     Raises:
@@ -358,12 +511,12 @@ def scan_files(
     undecodable: list[str] = []
     base = Path(root).resolve() if root is not None else None
     named_paths = [(Path(item), _named(Path(item), base)) for item in paths]
-    corpus = frozenset(named for _, named in named_paths)
+    names = frozenset(named for _, named in named_paths) if corpus is None else frozenset(corpus)
     read = 0
     for path, named in named_paths:
         if not path.is_file():
             continue  # not a regular file: a submodule's tracked path is a directory, never read
-        if exempted(named, exempt_prefixes) or translation_exempted(named, corpus) or memory_history(named):
+        if exempted(named, exempt_prefixes) or memory_history(named):
             skipped.append(named)
             continue
         try:
@@ -372,7 +525,11 @@ def scan_files(
             undecodable.append(named)
             continue
         read += 1
-        occurrences.extend(Occurrence(named, line, col, char) for line, col, char in find_cjk(text))
+        language = file_language(named, names, translations)
+        occurrences.extend(
+            Occurrence(named, line, col, char, language)
+            for line, col, char in find_cjk(text, forbidden_ranges(language))
+        )
     return Scan(
         occurrences=tuple(sorted(occurrences)),
         files_read=read,
@@ -399,6 +556,16 @@ def assert_floor(reached: int, floor: int, what: str = 'CJK') -> None:
 def remedy(occurrence: Occurrence) -> str:
     """One refusal line for *occurrence* -- the exact file:line and the remedy, no CJK in the text."""
     point = ord(occurrence.char)
+    if occurrence.language:
+        allowed = ' + '.join(language_scripts(occurrence.language))
+        return (
+            f'{occurrence.path}:{occurrence.line}: a {script_of(occurrence.char)} character (U+{point:04X}) at '
+            f'column {occurrence.col} is outside the script of this {occurrence.language!r} translation, which '
+            f'carries ASCII and {allowed} only. Render the fragment in {occurrence.language!r}, or move text of '
+            f"another language to that language's own twin; a value that must survive verbatim is written as a "
+            f'\\uXXXX escape. While a file is still being migrated, declare it in [tool.dev_lab.translations] '
+            f'declared = ["<path>", ...] -- a named set that may only shrink.'
+        )
     return (
         f'{occurrence.path}:{occurrence.line}: a CJK character (U+{point:04X}) at column {occurrence.col} is not '
         f'permitted in tracked source. Translate it to English letters, digits and symbols, faithfully rather '
@@ -406,9 +573,10 @@ def remedy(occurrence: Occurrence) -> str:
         f'asserting that a guard REJECTS non-ASCII input -- write it as a \\uXXXX escape sequence instead: the '
         f'source becomes plain ASCII while the runtime value stays byte-identical, so the test still tests '
         f"what it tested. Memory and task files are English only (D26): a user's words quoted there are "
-        f'translated and marked (user, translated). A translation is named <stem>.zh.md / .zh.toml / .zh.json '
-        f'beside its English <stem>.md / .toml / .json. While a file is still being migrated, declare it in '
-        f'the repo\'s pyproject.toml under [tool.dev_lab.cjk] declared = ["<path>", ...] -- a named set that '
+        f'translated and marked (user, translated). A translation is named <stem>.<tag>.md / .toml / .json '
+        f"beside its English <stem>.md / .toml / .json, for a <tag> declared in the repo's pyproject.toml as "
+        f'[tool.dev_lab.translations] languages = ["zh", ...]. While a file is still being migrated, declare it '
+        f'under [tool.dev_lab.translations] declared = ["<path>", ...] -- a named set that '
         f'may only shrink.'
     )
 
@@ -502,32 +670,32 @@ def scan_non_ascii(
     *,
     exempt_prefixes: Collection[str] = EXEMPT_PREFIXES,
     root: Path | None = None,
+    translations: Translations = Translations(),
+    corpus: Collection[str] | None = None,
 ) -> NonAsciiScan:
-    """Every non-ASCII character in *paths*, under exactly the exemptions :func:`scan_files` grants.
+    """Every non-ASCII character in *paths*, under exactly the exemptions and languages :func:`scan_files` uses.
 
-    Undecodable files are skipped exactly as there; a translation beside its source is exempt exactly
-    as there, so the two readings can never disagree about which files are in scope.
+    Undecodable files are skipped exactly as there; a translation beside its source is judged in its
+    language exactly as there -- its own script is not counted, every other non-ASCII character is --
+    so the two readings can never disagree about which files are in scope.
     """
     base = Path(root).resolve() if root is not None else None
     named_paths = [(Path(item), _named(Path(item), base)) for item in paths]
-    corpus = frozenset(named for _, named in named_paths)
+    names = frozenset(named for _, named in named_paths) if corpus is None else frozenset(corpus)
     by_file: dict[str, Counter[str]] = {}
     read = 0
     for path, named in named_paths:
-        if (
-            not path.is_file()
-            or exempted(named, exempt_prefixes)
-            or translation_exempted(named, corpus)
-            or memory_history(named)
-        ):
+        if not path.is_file() or exempted(named, exempt_prefixes) or memory_history(named):
             continue  # a submodule's tracked path is a directory: not a regular file, never read
         try:
             text = path.read_bytes().decode('utf-8')
         except UnicodeDecodeError:
             continue
         read += 1
-        if not text.isascii():
-            by_file[named] = Counter(char_class(char) for char in text if not char.isascii())
+        native = native_ranges(file_language(named, names, translations))
+        counts = Counter(char_class(char) for char in text if not char.isascii() and not is_cjk(char, native))
+        if counts:
+            by_file[named] = counts
     return NonAsciiScan(by_file=by_file, files_read=read)
 
 

@@ -2501,3 +2501,67 @@ door = "python -m dev_lab.dev.baselines put --lock <references.lock> --kind ... 
 ruling = "user ruling 2026-12-03: Oracle holds lock-named objects only (D332); the directory upload retired"
 since = "2026-12-03"
 scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.dev_lab.cjk"
+class = "renamed"
+new = "tool.dev_lab.translations"
+door = "declare [tool.dev_lab.translations] languages = [...], roots = [...], declared = [...]; dev_lab.dev.cjk.declared_translations refuses the old table by name"
+ruling = "adopting-repo ruling 2026-12-11: language is not essential to any fact; English is the source, every further language a declared translation"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "option"
+old = "translation_roots"
+class = "renamed"
+new = "roots"
+door = "[tool.dev_lab.translations] roots = [\"<dir>\", ...]: <dir>/<tag>/<rel> renders <dir>/<rel> for every declared language"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "TRANSLATION_SUFFIXES"
+class = "renamed"
+new = "TRANSLATION_EXTENSIONS"
+door = "dev_lab.dev.cjk.TRANSLATION_EXTENSIONS with the declared languages (dev_lab.dev.cjk.Translations): <stem>.<tag>.<ext>"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "translation_source"
+class = "renamed"
+new = "translation_twin"
+door = "dev_lab.dev.cjk.translation_twin(name, translations) -> Twin(source, language) | None"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "translation_exempted"
+class = "renamed"
+new = "file_language"
+door = "dev_lab.dev.cjk.file_language(name, corpus, translations): a translation is judged in its language, no longer exempt"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "declared_cjk"
+class = "renamed"
+new = "declared_translations"
+door = "dev_lab.dev.cjk.declared_translations(root) -> (Translations, declared)"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "cjk_pattern"
+class = "renamed"
+new = "forbidden_ranges"
+door = "dev_lab.dev.cjk.forbidden_ranges(language) with dev_lab.dev.cjk.find_cjk(text, ranges)"
+since = "2026-12-11"
+scope = "family"

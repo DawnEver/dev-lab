@@ -358,11 +358,14 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'NO-CJK-IN-TRACKED-SOURCE',
         (
-            'No tracked CJK except under `attic/`, root `archived/`, and `<stem>.zh.md|toml|json` beside its English '
-            '`<stem>.md|toml|json` (an orphan is refused by name); memory and tasks are English only, quotes marked '
-            '`(user, translated)` (D26). A population too large for one commit is a RATCHET: a repo declares files '
-            'still carrying CJK in `[tool.dev_lab.cjk] declared`, a NAMED SET that may only shrink; a declared file '
-            'with no CJK left is an ORPHANED waiver, refused like an undeclared one.'
+            'English is the source: no tracked CJK except under `attic/` and root `archived/`, and a translation in '
+            'a language declared in `[tool.dev_lab.translations] languages` -- `<stem>.<tag>.md|toml|json` beside '
+            'its English `<stem>.md|toml|json`, or `<root>/<tag>/<rel>` beside `<root>/<rel>` for a declared '
+            '`roots` entry -- carries ASCII and its own script only (an orphan is refused by name, an unmapped tag '
+            'names `cjk.LANGUAGE_SCRIPTS`); memory and tasks are English only, quotes marked `(user, translated)` '
+            '(D26). A population too large for one commit is a RATCHET: a repo declares files still carrying '
+            'forbidden text in `[tool.dev_lab.translations] declared`, a NAMED SET that may only shrink; a '
+            'declared file with none left is an ORPHANED waiver, refused like an undeclared one.'
         ),
         ('tests/test_dev_cjk.py', 'tests/test_famtests_alwayson.py'),
     ),

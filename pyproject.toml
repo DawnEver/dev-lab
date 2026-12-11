@@ -353,8 +353,10 @@ ignore = [
 [tool.dev_lab.review]
 judge_app = 5619495
 
-# NO-CJK-IN-TRACKED-SOURCE (D26): files still carrying CJK, a set that may only shrink.
-[tool.dev_lab.cjk]
+# NO-CJK-IN-TRACKED-SOURCE (D26): translation languages + roots (docs-src/dev/translations.md) and the files
+# still carrying text outside their language's script, a set that may only shrink.
+[tool.dev_lab.translations]
+languages = []
 declared = []
 
 [tool.pyright]
