@@ -62,7 +62,7 @@ class NativeBuild:
         source = ':'.join(buildidentity.identity((cwd / one).parent) for one in workspaces)
         cost = heavybox.build_cost(native=True, repo=repo, source=source)
         unboxed = not cost or sys.platform in heavybox.UNENFORCED_PLATFORMS
-        reach = math.inf if unboxed else heavybox.build_reach_gb()  # no box: nothing to fit, a host profile still runs
+        reach = math.inf if unboxed else heavybox.reach_mem_gb()  # no box: nothing to fit, a host profile still runs
         cost, profile, profile_env, note = heavybox.fit_build(cost, repo=repo, source=source, reach_gb=reach)
         if note:
             emit(note, err=True)

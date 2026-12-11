@@ -15,14 +15,14 @@ from __future__ import annotations
 
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, cargoincremental, gitdirs, heavybox, storage
+from dev_lab.dev import buildidentity, cargoincremental, gitdirs, harness, heavybox, storage
 from dev_lab.dev.platformparts import origin_url
 
 __all__ = [
@@ -41,18 +41,21 @@ __all__ = [
 _USAGE = 'usage: python -m dev_lab.dev.cargobox -- cargo <command> [args...]'
 
 
-def asked_jobs(args: Sequence[str]) -> int | None:
-    """The caller's own ``-j``/``--jobs`` before cargo's ``--``; ``None`` when it gives none."""
+def asked_jobs(args: Sequence[str], env: Mapping[str, str] | None = None) -> int | None:
+    """The caller's own job count: its ``-j``/``--jobs`` before cargo's ``--``, else ``CARGO_BUILD_JOBS``; ``None``.
+
+    Cargo reads both, the flag first; the claim scales with either (:func:`scaled`), so a smaller count asks less.
+    """
     for at, one in enumerate(args):
         if one == '--':
-            return None
+            break
         if one in {'-j', '--jobs'} and at + 1 < len(args) and args[at + 1].isdigit():
             return int(args[at + 1])
         if one.startswith('--jobs=') and one[7:].isdigit():
             return int(one[7:])
         if one.startswith('-j') and one[2:].isdigit():
             return int(one[2:])
-    return None
+    return harness.cargo_jobs(env)
 
 
 def unjobbed(args: Sequence[str]) -> list[str]:
@@ -81,10 +84,11 @@ def scaled(cost: dict[str, float], jobs: int) -> dict[str, float]:
 
 
 def fitted(cost: dict[str, float], asked: int | None, usable_gb: float) -> tuple[dict[str, float] | None, str]:
-    """The claim to run at within *usable_gb*, and what to say; ``None`` and the refusal when none can fit.
+    """The claim to run at within *usable_gb* (the reach), and what to say; ``None`` and the refusal when none fits.
 
-    An *asked* ``-j`` is kept exactly; the default (*cost*'s cores) lowers to the largest ``-j`` that fits, down to 1.
-    The claim is never above *usable_gb*.
+    An *asked* job count is kept exactly; the default (*cost*'s cores) lowers to the largest ``-j`` that fits, down
+    to 1. The claim is never above *usable_gb*: past it the box could never admit it, so it is refused NOW naming
+    the cause and the doors, never left to wait for a drain that cannot free memory held outside the ledger.
     """
     top = asked or int(cost['cpu'])
     for jobs in range(top, 0, -1):
@@ -95,18 +99,28 @@ def fitted(cost: dict[str, float], asked: int | None, usable_gb: float) -> tuple
             if asked is None:
                 return claim, (
                     f'cargobox: -j lowered from {top} to {jobs}: the claim at -j {top} '
-                    f'({scaled(cost, top)["mem_gb"]:g} GB) exceeds the usable {usable_gb:g} GB; '
+                    f'({scaled(cost, top)["mem_gb"]:g} GB) exceeds usable memory {usable_gb:g} GB{_REACH}; '
                     f'-j {jobs} claims {claim["mem_gb"]:g} GB'
                 )
             return None, (
-                f'cargobox: refused -- the asked -j {asked} claims {scaled(cost, asked)["mem_gb"]:g} GB, more than '
-                f'the usable {usable_gb:g} GB, so it could never be admitted; ask -j {jobs} (or omit -j)'
+                f'cargobox: refused -- the asked -j {asked} claims {scaled(cost, asked)["mem_gb"]:g} GB, which '
+                f'exceeds usable memory {usable_gb:g} GB{_REACH}, so it could never be admitted (waiting would '
+                f'not help); ask -j {jobs} or CARGO_BUILD_JOBS={jobs} (or omit both), or close what holds memory '
+                f'outside the box ledger'
             )
     return None, (
-        f'cargobox: refused -- even -j 1 claims {scaled(cost, 1)["mem_gb"]:g} GB, more than the usable '
-        f'{usable_gb:g} GB, so it could never be admitted here; run it as the forge tests/rust part, or take the '
-        f'compile check (CC <sha>, D632) from another native-capable seat'
+        f'cargobox: refused -- even -j 1 claims {scaled(cost, 1)["mem_gb"]:g} GB, which exceeds usable memory '
+        f'{usable_gb:g} GB{_REACH}, so it could never be admitted here; close what holds memory outside the box '
+        f'ledger, run it as the forge tests/rust part, or take the compile check (CC <sha>, D632) from another '
+        f'native-capable seat'
     )
+
+
+#: What "usable" means in a refusal: the reach (:func:`dev_lab.dev.heavybox.reach_mem_gb`).
+_REACH = (
+    ' (free once every box claim ends, less the [reserve] margin: memory held outside the box ledger by editors, '
+    'browsers and the OS counts against it)'
+)
 
 
 def manifest(args: Sequence[str], *, root: Path, cwd: Path) -> str:
@@ -174,7 +188,8 @@ def _capped(cost: dict[str, float], usable_gb: float) -> str:
     """Why a kill of a claim lowered to fit the box is the box's cap, not the need, and the doors past it."""
     return (
         f'the claim ran at -j {int(cost["cpu"])} ({cost["mem_gb"]:g} GB), lowered to fit the usable {usable_gb:g} GB '
-        f'(host memory less the machine file [reserve] margin, heavybox.usable_mem_gb); the next run claims more '
+        f'(free once every box claim ends, less the machine file [reserve] margin, heavybox.reach_mem_gb); '
+        f'the next run claims more '
         f'(a lower -j as it must; refused by name once even -j 1 cannot fit) -- or run it on a box with more '
         f'memory, as the forge tests/rust part; or drop debuginfo for this run (WS5-1: a 2.9 GB kill compiled in '
         f'2m26s): CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0'
@@ -205,7 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     source = buildidentity.identity((root / crate).parent)
     key = priced_as(args, crate)
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
-        usable = heavybox.usable_mem_gb()
+        usable = heavybox.reach_mem_gb()
         learned = priced(key, crate, repo=repo, source=source)
         cost, said = fitted(learned, asked_jobs(args), usable)
         if said:

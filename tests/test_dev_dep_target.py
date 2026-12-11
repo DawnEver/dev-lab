@@ -195,7 +195,7 @@ def test_a_bootstrap_dry_run_exits_zero_with_its_plan_on_a_box_that_admits_nothi
     monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
     monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
     monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
-    monkeypatch.setattr(heavybox, 'build_reach_gb', lambda: 64.0)  # the default build fits, whatever this host's RAM
+    monkeypatch.setattr(heavybox, 'reach_mem_gb', lambda: 64.0)  # the default build fits, whatever this host's RAM
     monkeypatch.setattr(dep, 'current_env_key', lambda: 'stable')
     monkeypatch.setattr(buildidentity, 'declared', lambda _root: {'native': 'moved'})  # never built: it builds
     asked = []

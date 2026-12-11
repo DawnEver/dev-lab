@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold
@@ -520,3 +521,15 @@ def test_an_unenforced_platform_runs_cargo_bare(monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setattr(heavybox.sys, 'platform', 'darwin')
     spelled, kept = heavybox.boxed(_CARGO_TEST, 'test', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json')
     assert (spelled, kept) == (_CARGO_TEST, None)
+
+
+def test_the_reach_counts_memory_held_outside_the_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reach is free now plus every claim's own use, less the reserve: 22.7 GB held by editors is not reachable."""
+    reading = SimpleNamespace(available_bytes=int(30.0 * GB), usage={7: SimpleNamespace(resident_bytes=int(11.1 * GB))})
+
+    one = Holding('cargo', 7, 4, int(12 * GB), {}, 0.0)
+    monkeypatch.setattr(heavybox, 'holdings', lambda: [one])
+    monkeypatch.setattr(heavybox.Reading, 'now', staticmethod(lambda _pids: reading))
+    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 57.3)
+    monkeypatch.setattr(heavybox, 'reserve_mem_gb', lambda: 6.4)
+    assert heavybox.reach_mem_gb() == pytest.approx(30.0 + 11.1 - 6.4)

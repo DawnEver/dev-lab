@@ -111,7 +111,7 @@ def _door_ends(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, what: ProcessEnd
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cargobox, 'origin_url', lambda _root: '')
     monkeypatch.setattr(cargobox.buildidentity, 'identity', lambda _folder: 'src')
-    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 64.0)
+    monkeypatch.setattr(heavybox, 'reach_mem_gb', lambda: 64.0)
 
     def ran(argv: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         record(argv, what)
@@ -213,7 +213,7 @@ def test_a_learned_claim_is_capped_at_the_box(monkeypatch: pytest.MonkeyPatch) -
 def test_the_door_runs_the_ws5_case_at_the_callers_j1(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """End to end: the deadlocked WS5 line now runs, at -j 1 and a claim within the box."""
     _door_ends(monkeypatch, tmp_path, ProcessEnd(0, 'exit', GB, 1.0, 1.0, 'fake', 'k', None))
-    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: BOX_GB)
+    monkeypatch.setattr(heavybox, 'reach_mem_gb', lambda: BOX_GB)
     monkeypatch.setattr(heavybox, 'cargo_cost', lambda **_k: dict(WS5))
     seen: list[list[str]] = []
     ran = cargobox._door.run
@@ -273,7 +273,7 @@ def test_a_kill_at_a_lowered_jobs_raises_the_next_claim_and_names_the_cap(
     monkeypatch.setattr(heavybox.learned, 'directory', lambda: tmp_path / 'learned')
     _door_ends(monkeypatch, tmp_path, ProcessEnd(-1, 'memory', 3 * GB, 9.0, 9.0, 'fake', 'k', None))
     monkeypatch.setattr(cargobox, 'origin_url', lambda _root: 'https://g/v1.git')
-    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 3.2)
+    monkeypatch.setattr(heavybox, 'reach_mem_gb', lambda: 3.2)
     args = ['--', 'cargo', 'test', '-p', 'compile_discretize']
     key = cargobox.priced_as(args[2:], 'Cargo.toml')
     heavybox.learned.record_run(
@@ -291,3 +291,47 @@ def test_a_kill_at_a_lowered_jobs_raises_the_next_claim_and_names_the_cap(
     assert (
         cargobox.scaled(after, 1)['mem_gb'] > 3.0 * heavybox.learned.BOX_HEADROOM > cargobox.scaled(before, 1)['mem_gb']
     )
+
+
+#: The live litz_winding ask (a consumer, 2026-12-11): 36.132 GB learned at -j 4; the 63.7 GB box reaches ~34.7 GB.
+LITZ = {'cpu': 4.0, 'mem_gb': 36.132}
+LITZ_REACH_GB = 34.7
+
+
+def test_the_cargo_build_jobs_variable_is_the_callers_jobs() -> None:
+    """(c) ``CARGO_BUILD_JOBS`` lowers the ask like ``-j``; an explicit ``-j`` wins over it."""
+    assert cargobox.asked_jobs(['test'], env={'CARGO_BUILD_JOBS': '2'}) == 2
+    assert cargobox.asked_jobs(['test', '-j', '3'], env={'CARGO_BUILD_JOBS': '2'}) == 3
+    assert cargobox.asked_jobs(['test'], env={'CARGO_BUILD_JOBS': 'default'}) is None
+    assert cargobox.asked_jobs(['test'], env={}) is None
+
+
+def test_a_smaller_job_count_lowers_the_live_ask() -> None:
+    assert cargobox.scaled(LITZ, 2)['mem_gb'] < cargobox.scaled(LITZ, 4)['mem_gb'] == pytest.approx(36.132)
+
+
+def test_an_ask_past_the_reach_is_refused_at_once_as_exceeding_usable_memory() -> None:
+    """(a) the live -j 4 ask can never be free: refused now naming the cause and doors, never "wait for drain"."""
+    claim, said = cargobox.fitted(LITZ, 4, LITZ_REACH_GB)
+    assert claim is None
+    assert 'exceeds usable memory' in said
+    assert 'outside the box ledger' in said
+    assert 'ask -j 3' in said
+    assert 'drain' not in said
+
+
+def test_the_default_jobs_is_capped_at_the_reach() -> None:
+    claim, said = cargobox.fitted(LITZ, None, LITZ_REACH_GB)
+    assert claim is not None
+    assert claim['mem_gb'] <= LITZ_REACH_GB
+    assert 'lowered from 4 to 3' in said
+
+
+@pytest.mark.usefixtures('enforced')
+def test_the_door_fits_the_claim_to_the_reach_not_the_total(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The door reads the reach (memory held outside the ledger counts), never the bare total less the reserve."""
+    _door_ends(monkeypatch, tmp_path, None)
+    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 57.3)
+    monkeypatch.setattr(heavybox, 'reach_mem_gb', lambda: LITZ_REACH_GB)
+    monkeypatch.setattr(heavybox, 'cargo_cost', lambda **_k: dict(LITZ))
+    assert cargobox.main(['--', 'cargo', 'test', '-j', '4', '--release', '-p', 'x']) == 2
