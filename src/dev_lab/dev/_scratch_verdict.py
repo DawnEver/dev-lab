@@ -91,14 +91,19 @@ def _git(entry: Path, *args: str) -> str:
 
 
 def repro_repo_misfit(entry: Path) -> str | None:
-    """Why *entry* is not a spent repro repo (its own git repo, nothing borrowed or published), or None."""
+    """Why *entry* is not a spent repro repo (its own git repo, nothing borrowed or published), or None.
+
+    A ``.git`` directory git does not recognize as a repository (no HEAD: a half-built repro) is admitted: no
+    branch, ref or stash names anything in it, so nothing git-readable can be lost. Remote-tracking refs without a
+    configured remote (a fixture's simulated ``origin``) cannot send or receive, so only a configured remote refuses.
+    """
     dot = entry / '.git'
+    if dot.is_dir() and not _git(entry, f'--git-dir={dot}', 'rev-parse', '--absolute-git-dir'):
+        return None
     if not dot.is_dir() or Path(_git(entry, 'rev-parse', '--absolute-git-dir') or '.').resolve() != dot.resolve():
         return 'not its own git repo (no .git directory of its own)'
     if remotes := _git(entry, 'remote'):
         return f'it has a remote ({remotes.split()[0]}): it may be a clone or hold pushed work'
-    if _git(entry, 'for-each-ref', 'refs/remotes'):
-        return 'it holds remote-tracking refs: it was a clone'
     if (dot / 'objects' / 'info' / 'alternates').is_file():
         return 'it borrows objects through alternates'
     if _git(entry, 'stash', 'list'):
