@@ -65,6 +65,7 @@ from dev_lab.dev import (
     nativelane,
     processkinds,
     venvcurrent,
+    venvshare,
     vscodesettings,
 )
 from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python
@@ -163,11 +164,23 @@ def stale(checkout: Path) -> str | None:
     return key
 
 
-def stamp(checkout: Path, key: str) -> None:
-    """Record that *checkout*'s venv was bootstrapped at *key*."""
-    path = current(checkout) / ENV_STAMP
+def stamp(checkout: Path, key: str) -> str:
+    """Record that *checkout*'s venv was bootstrapped at *key*; ``''``, else the refusal and nothing written.
+
+    A venv whose installed git pins differ from *checkout*'s ``uv.lock`` is never stamped
+    (:func:`dev_lab.dev.venvshare.unpinned`): a stamp is what makes it current and lends it to every sibling.
+    """
+    env = current(checkout)
+    if stale_pins := venvshare.unpinned(env, checkout / 'uv.lock'):
+        return (
+            f'[venvfollow] REFUSED to stamp {env}: it holds other git pins than {checkout.as_posix()}/uv.lock '
+            f'({stale_pins}), so it stays stale and lends nothing. Door: {sys.executable} -m dev_lab.dev.dep --sync '
+            f'--root {checkout.as_posix()} --no-native (a fresh sync from the lock, no borrow), then retry.'
+        )
+    path = env / ENV_STAMP
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(key, encoding='utf-8')
+    return ''
 
 
 def busy(checkout: Path, *, census: Callable[[], Iterable[Process]] = processes) -> str:
@@ -233,7 +246,8 @@ def follow(
         return f'{NO_PYTHON}; {wall}'
     if bootstrap(checkout):
         return FAILED
-    stamp(checkout, key)
+    if refused := stamp(checkout, key):
+        return f'{FAILED}: {refused}'
     return BOOTSTRAPPED
 
 

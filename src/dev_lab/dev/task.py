@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import io
 import re
 import shutil
 import sys
@@ -46,7 +45,6 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
-    ephemeralbox,
     hoststrength,
     openfix,
     taskauthority,
@@ -587,13 +585,8 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--module')
     parser.add_argument('--defer', action='append')
     args = parser.parse_args(argv)
-    if rebuilding := ephemeralbox.refusal(cwd or Path.cwd()):  # an ephemeral box mid-rebuild: the ETA
-        emit(rebuilding, err=True)
-        return 2
-    if args.source_only and args.verb != 'start':
-        parser.error('--source-only applies only to task start; omit it for an existing task or worktree')
-    if args.reason_file:
-        args.reason = _read_reason(args.reason_file)
+    if (refused := _task_ready.precheck(parser, args, cwd)) is not None:
+        return refused
     try:
         with dry_run(on=args.dry_run):
             said = _run(args, cwd or Path.cwd())
@@ -611,13 +604,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         emit(said)
     _warn_ahead()
     return 0
-
-
-def _read_reason(path: str) -> str:
-    """The reason in file *path* ('-': stdin), read as UTF-8 so no code page crosses it (argv on Windows can)."""
-    if path == '-':
-        return sys.stdin.buffer.read().decode('utf-8') if isinstance(sys.stdin, io.TextIOWrapper) else sys.stdin.read()
-    return Path(path).read_text(encoding='utf-8')
 
 
 def _warn_ahead() -> None:
