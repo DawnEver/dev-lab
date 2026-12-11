@@ -15,7 +15,6 @@ import argparse
 import json
 import posixpath
 import shutil
-import sys
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -117,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     except NotDerivable as why:
         emit(f'REFUSED: nativespec: {why}')
         return 2
-    sys.stdout.write(json.dumps(spec, sort_keys=True) + '\n')
+    emit(json.dumps(spec, sort_keys=True))
     return 0
 
 
