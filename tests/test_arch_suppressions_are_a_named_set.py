@@ -2000,6 +2000,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.mainsync import tracking',
     ): 'mainsync pulls the forge and box stacks onto the hook path; only map_rows reads it (test_dev_hook_budget)',
     (
+        'src/dev_lab/dev/livesession.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.session import role_checkout',
+    ): 'the role check pulls the consent stack; the light merge door imports livesession without it',
+    (
         'src/dev_lab/dev/hpcaccount/session.py',
         'PLC0415',
         'from dev_lab.ops.consent.client import public_key',

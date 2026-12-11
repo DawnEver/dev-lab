@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Final
 
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.hpcaccount.session import role_checkout
 from dev_lab.dev.sessionworktrees import foreign
 
 __all__ = ['LIVE_SESSION', 'ROLE_CHECKOUT', 'live_session', 'moved_age_s']
@@ -51,6 +50,9 @@ def live_session(tree: Path, quiet_s: float) -> str:
 
     ``''`` when free.
     """
+    # The role's credential check pulls the consent stack; the light merge door imports this module without it.
+    from dev_lab.dev.hpcaccount.session import role_checkout  # noqa: PLC0415
+
     if task := role_checkout(tree):
         return f'{ROLE_CHECKOUT} -- {task} holds a granted role, held by every session there; never reclaimed'
     if held := foreign(tree):

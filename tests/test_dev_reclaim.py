@@ -394,7 +394,7 @@ def test_a_role_checkout_is_never_reclaimed_and_its_line_says_so(tmp_path: Path,
     def bound(tree: Path) -> str:
         return 'task integrator@a1' if tree.name == 'landed' else ''
 
-    monkeypatch.setattr('dev_lab.dev.livesession.role_checkout', bound)
+    monkeypatch.setattr('dev_lab.dev.hpcaccount.session.role_checkout', bound)
     leases = {lease.path.name: lease for lease in reclaimable(work, _HOLDERS, occupied=_free) or ()}
     assert leases['landed'].reason.startswith('role checkout -- task integrator@a1'), leases['landed']
     assert leases['squashed'].reclaimable, 'planted control: an unbound landed tree still goes'
