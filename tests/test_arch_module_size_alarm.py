@@ -105,7 +105,7 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/forgetick.py': 330,  # D170 (1): to be split
     'src/dev_lab/dev/forgework.py': 306,  # D170 (1): to be split
     'src/dev_lab/dev/forum.py': 324,  # D170 (1): to be split
-    'src/dev_lab/dev/frozen.py': 587,  # D170 (1): to be split
+    'src/dev_lab/dev/frozen.py': 586,  # D170 (1): to be split
     'src/dev_lab/dev/githooks/runner.py': 350,  # D170 (1): to be split
     'src/dev_lab/dev/hpcaccount/deploy.py': 322,  # D170 (1): to be split
     'src/dev_lab/dev/hpcaccount/fleet.py': 372,  # D170 (1): to be split
@@ -125,7 +125,7 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/taskclaim.py': 371,  # D170 (1): to be split
     'src/dev_lab/dev/taskpublish.py': 350,  # D170 (1): to be split
     'src/dev_lab/dev/unit_tokens.py': 310,  # 408 raw; a token registry, 10 lines over
-    'src/dev_lab/dev/verify.py': 322,  # D170 (1): to be split
+    'src/dev_lab/dev/verify.py': 319,  # D170 (1): to be split
     'src/dev_lab/dev/walls.py': 301,  # D170 (1): to be split
     'src/dev_lab/ops/breakglass.py': 407,  # D170 (1): to be split
     'src/dev_lab/ops/config.py': 309,  # D170 (1): to be split

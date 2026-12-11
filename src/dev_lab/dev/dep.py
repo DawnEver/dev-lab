@@ -418,6 +418,7 @@ def _run(
             environment=environment,
             packages=args.upgrade_package,
             lock_only=args.lock_only,
+            pins=dict(pin.split('=', 1) for pin in args.pin),
         )
         if code or args.lock_only:
             return code

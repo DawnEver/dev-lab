@@ -692,9 +692,8 @@ def _request(root: Path, picked: list[str] | None = None, *, whole_file: bool = 
         rows = consent_rows(root, _consent_base(root), freeze) - held
         if picked:
             rows = {r for r in rows if r.path in picked or f'{r.path} {r.row}' in picked}
-        if not rows:
-            msg = f'no changed frozen row awaits consent{f" among {picked}" if picked else ""}'
-            raise ValueError(msg)
+        if not rows:  # say what an added row needs, and what `frozen commit` requires instead (a seat's wall)
+            raise ValueError(_frozen_rows.none_awaits(picked, _problems(root)))
         want, approves = _frozen_receipts.subject(repo, rows), {'rows': [r.as_json() for r in sorted(rows)]}
         what = '; '.join(map(str, sorted(rows)))
     digest = want.rsplit(' ', 1)[1]

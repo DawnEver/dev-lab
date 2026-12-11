@@ -4,7 +4,7 @@ import os
 import shutil
 import sys
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -14,6 +14,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import uvrelease, venvpointer
 from dev_lab.dev._dep_network import CHILD_WALL_S, run_change
+from dev_lab.dev._dep_pin import frozen_manifest_note, git_locked, pending_frozen_manifests, pin_git
 from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python, env_fits, env_version, requires_python
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.lockcheck import (
@@ -225,11 +226,20 @@ def stale_lock_note(root: Path) -> str:
 
 
 def lock_upgrade_command(
-    root: Path, python: str, required: str, packages: Sequence[str] = (), *, lock_only: bool = False
+    root: Path,
+    python: str,
+    required: str,
+    packages: Sequence[str] = (),
+    *,
+    lock_only: bool = False,
+    pins: Mapping[str, str] = {},
 ) -> list[str]:
     """``uv lock --upgrade`` for *root* by uv *required*: every requirement re-resolved to the newest it admits.
 
-    Named *packages* move alone (``--upgrade-package``); everything else stays where the lock holds it.
+    Named *packages* move alone (``--upgrade-package``); everything else stays where the lock holds it. *pins*
+    (``--pin NAME=REV``, PROPOSED) hold each NAME at REV: a registry package through uv's own
+    ``--upgrade-package NAME==REV``, a git-sourced one by its locked commit (:func:`pin_git`); with pins and no
+    *packages* the run is a PLAIN relock (no ``--upgrade``), so nothing else moves.
     """
     uv = shutil.which('uv')
     if uv is None:
@@ -242,7 +252,14 @@ def lock_upgrade_command(
     )
     uv = lock_writer(uv, required, pin_file(root))
     moves = [part for package in sorted(with_family_floor(set(packages))) for part in ('--upgrade-package', package)]
-    moves = moves or ['--upgrade']
+    git = git_locked(root)
+    moves += [
+        part
+        for name, rev in sorted(pins.items())
+        if name not in git
+        for part in ('--upgrade-package', f'{name}=={rev}')
+    ]
+    moves = moves or ([] if pins else ['--upgrade'])
     return [uv, 'lock', *moves, '--project', str(root), '--python', interpreter]
 
 
@@ -317,6 +334,7 @@ def lock_upgrade(
     newest: Callable[[], str] = newest_uv,
     packages: Sequence[str] = (),
     lock_only: bool = False,
+    pins: Mapping[str, str] = {},
 ) -> int:
     """Rewrite *root*'s lock at the newest resolution -- the remedy :mod:`dev_lab.dev.lockcheck` names.
 
@@ -334,20 +352,27 @@ def lock_upgrade(
         emit('REFUSED: ' + '; '.join(f'{hold} {UNREASONED_HOLD}' for hold in holds))
         return 1
     try:
-        required = uv_due(root, newest()) if (root / UV_PIN).is_file() and not packages else uv_version(root)
+        whole = not packages and not pins  # a named or pinned move leaves the third-party pins where they are
+        required = uv_due(root, newest()) if (root / UV_PIN).is_file() and whole else uv_version(root)
         # Read BEFORE anything is written (#996): a toolchain that cannot be resolved refuses a run that moved nothing.
-        toolchain = stable() if not packages and (root / TOOLCHAIN).is_file() else None
-        command = lock_upgrade_command(root, python, required, packages, lock_only=lock_only)
+        toolchain = stable() if whole and (root / TOOLCHAIN).is_file() else None
+        command = lock_upgrade_command(root, python, required, packages, lock_only=lock_only, pins=pins)
+        problems = pin_git(root, pins, write=not dry_run)
     except (*REFUSALS, OSError) as exc:
         emit(f'REFUSED: {exc}')
+        return 1
+    if problems:
+        emit(f'REFUSED: {"; ".join(problems)}')
         return 1
     if dry_run:
         emit('would run: ' + ' '.join(command))
         return 0
     code = run_change(command, run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment)
+    if code and (pending := pending_frozen_manifests(root)):
+        emit(frozen_manifest_note(root, pending))
     if code == 0 and toolchain is not None:
         pin_stable(root, toolchain)
-    if code == 0 and not packages and (root / UV_PIN).is_file():
+    if code == 0 and whole and (root / UV_PIN).is_file():
         moved = uvrelease.release(pin_file(root), required)
         pin_uv(root, required, {key: digest for key, (_asset, digest) in moved.assets.items()})
     return code

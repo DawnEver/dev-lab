@@ -28,6 +28,7 @@ __all__ = [
     'changes',
     'citation_problems',
     'citations',
+    'none_awaits',
     'parse_problem',
     'row_changes',
     'rows',
@@ -222,3 +223,24 @@ def citation_problems(
                 '--session <the session they typed it in>` marks this one'
             )
     return problems
+
+
+def none_awaits(picked: list[str] | None, commit_problems: list[str]) -> str:
+    """Why ``frozen request`` found no row awaiting consent, and what ``frozen commit`` requires instead.
+
+    A rows-mode row needs consent only when RULED and changed, deleted or promoted: an ADDED (PROPOSED) row needs
+    none, so a change that only adds rows has nothing to request. *commit_problems*: what ``frozen commit`` names
+    for the staged index -- a whole-file pin that moved is requested by its own path.
+    """
+    among = f' among {picked}' if picked else ''
+    said = (
+        f'no changed frozen row awaits consent{among} -- a row needs consent only when it is RULED and was changed, '
+        'deleted or promoted to RULED; an ADDED (PROPOSED) row needs none, so a change that only adds rows has '
+        'nothing to request'
+    )
+    if not commit_problems:
+        return f'{said}; frozen commit admits the staged index as it stands'
+    return (
+        f'{said}; frozen commit requires instead: {"; ".join(commit_problems)} -- request those with '
+        '`python -m dev_lab.dev.frozen request --row <that path>` (or without --row for every one)'
+    )
