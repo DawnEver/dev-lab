@@ -149,9 +149,11 @@ extras = ["test", "ops"]
 output = "output/logs"
 
 # One need vocabulary (lab_commons.hpc.needsets): user ruling 2026-11-05, every test completes on a hosted
-# runner, so this repo declares no resource and its one part is tests/base. `produce` is the ONE local
+# runner, except one that reads a reachable hosts-config clone (D197): `hostsconfig`, its part
+# tests/hostsconfig; a host without it reports the resource not present. `produce` is the ONE local
 # producer of every part ({part} filled); a cluster part runs from [tool.lab_commons.hpc].
 [tool.lab_commons.tests]
+resources = ["hostsconfig"]
 produce = ["-m", "dev_lab.dev.verify", "--part", "{part}"]
 
 # The tool FLOORS this repo's parts need (D21): `<tool> = {floor = "<version>", reason = "<why>"}`. A
