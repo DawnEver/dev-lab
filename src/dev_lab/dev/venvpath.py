@@ -234,9 +234,40 @@ def unportable_row(entry: str) -> str | None:
     )
 
 
+#: The base interpreter names a venv's ``pyvenv.cfg`` ``home`` may hold (Windows, then POSIX).
+_BASE_NAMES: Final = ('python.exe', 'python3', 'python')
+
+
+def missing_base(env: Path, *, root: Path) -> str | None:
+    """The refusal for a venv whose BASE interpreter is gone, else None (BASE-PYTHON-QUARANTINED, 2026-12-03).
+
+    An endpoint scanner removed uv's managed ``python.exe`` at boot; every venv on it failed with the uv trampoline's
+    bare ``entity not found``. ``pyvenv.cfg`` ``home`` names the base, ``version_info`` the version to reinstall.
+    The JS twin is ``missingBase`` in ``venv_resolver.cjs``; tests/test_dev_missing_base_python.py holds them to one
+    answer.
+    """
+    try:
+        text = (Path(env) / 'pyvenv.cfg').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+    cfg = {key.strip(): value.strip() for key, sep, value in (line.partition('=') for line in text.splitlines()) if sep}
+    home = cfg.get('home')
+    if not home or any(Path(home, name).is_file() for name in _BASE_NAMES):
+        return None
+    exe = _BASE_NAMES[0] if os.name == 'nt' else _BASE_NAMES[1]
+    version = cfg.get('version_info') or '<version>'
+    return (
+        f"BASE-PYTHON-QUARANTINED: the venv's base interpreter {Path(home).as_posix()}/{exe} is missing "
+        f'(removed or quarantined), so {Path(env).as_posix()} cannot start; door: python -m dev_lab.dev.netverb -- '
+        f'uv python install {version} --reinstall, then python -m dev_lab.dev.venvfollow --root {Path(root).as_posix()}'
+    )
+
+
 def checkout_interpreter(root: Path, *, os_name: str) -> Path:
     """Require this checkout's own CURRENT interpreter (:mod:`dev_lab.dev.venvpointer`); a lane never borrows main's."""
     env = current(root)
+    if (gone := missing_base(env, root=root)) is not None:
+        raise FileNotFoundError(gone)
     own = env.joinpath(*VENV_LAYOUTS[os_name][1:])
     if not own.is_file() or not env.resolve().is_relative_to(root.resolve()):
         msg = f'{root} has no own environment; run {running_interpreter()} -m dev_lab.dev.dep --bootstrap "{root}"'
