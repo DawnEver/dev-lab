@@ -216,12 +216,13 @@ VERBS: Final = (
         'agent',
         (
             '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
-            '| claim B<n> --seat <seat> | assign B<n> --seat <seat> '
+            '| claim B<n> --seat <seat> | assign B<n> --seat <seat> | move B<n> --to <task> '
             '| --check | --migrate-claims [--dry-run]] [--module <path>]'
         ),
         (
             "the task's work queue; claim: the integrator re-keys one claimed row to a known seat (D164); "
             'assign (PROPOSED): the integrator directs one open row to a seat, served first by its next; '
+            'move (PROPOSED): the integrator carries one open or claimed row to another open task; '
             '--check names every open task under a week; --migrate-claims moves pre-D164 '
             "session-keyed claims to their seat; --module: the task carrying a row's owner"
         ),
@@ -532,7 +533,9 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
                                dry_run=dry)  # fmt: skip
         return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
-    if said := _task_assign.row(root, slug, words, seat=args.seat or '', reason=args.reason or '', dry_run=dry):
+    if said := _task_assign.row(
+        root, slug, words, seat=args.seat or '', reason=args.reason or '', dry_run=dry, to=args.to or ''
+    ):
         return _dry(said, dry=dry)
     if not words:
         return taskbacklog.listed(root, slug)
@@ -571,6 +574,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--take', action='store_true')
     parser.add_argument('--source-only', action='store_true')
     parser.add_argument('--seat')
+    parser.add_argument('--to')
     parser.add_argument('--session')
     parser.add_argument('--supersedes', action='append')
     parser.add_argument('--standing', action='store_true')
