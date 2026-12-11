@@ -131,8 +131,8 @@ def kit_behind_lock(stage: str, root: Path, *, installed: Sequence[lockpins.Inst
     return (
         f"[githooks] {stage}: ENV-BEHIND-LOCK -- the hook kit {kit[:12]} is older than this lane's lock "
         f'{pin[:12]}: its rules are stale, so none was applied.\n'
-        f'[githooks] {stage}: Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv to the '
-        'lock), then retry.'
+        f'[githooks] {stage}: Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()} --no-native (syncs the '
+        "venv's Python packages to the lock, no native: a hook needs none, verify still does), then retry."
     )
 
 
