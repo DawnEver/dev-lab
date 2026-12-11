@@ -78,7 +78,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 import lab_commons.launch as _launch
 from lab_commons.log import emit
 
-from dev_lab.dev import _frozen_forum, _frozen_receipts, _frozen_rows
+from dev_lab.dev import _frozen_forum, _frozen_receipts, _frozen_resolve, _frozen_rows
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
 from dev_lab.dev._frozen_shell import shell_targets
 from dev_lab.dev._frozen_since import (
@@ -154,7 +154,7 @@ REMEDY: Final = (
 LIVE_DOORS: Final = (
     'No receipt yet: `{python} -m dev_lab.dev.task ask "<question>" --frozen <path> --blocks <pr>`; on '
     'pr/<task>/integration, `frozen apply --forum-pass <task>/D<n>` and the trailer `Forum-Pass: <task>/D<n>` '
-    f'(D656); a receipt commits as {RECEIPT_FILE}.'
+    f'(D656); a receipt commits as {RECEIPT_FILE}; a sync merge`s conflict: `{{python}} -m dev_lab.dev.frozen resolve`.'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
@@ -749,11 +749,14 @@ def _receipt(root: Path, credential: Path) -> list[str]:
     return []
 
 
-def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str | None = None) -> str | None:
-    """``draft`` *file* from *source* (both given), else ``apply``, in the working directory; the refusal, else none."""
+_FREEZING: Final = _frozen_resolve.Freezing(FREEZE_FILE, RECEIPT_FILE, SELF, parse)
+
+
+def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str | None, mode: str) -> str | None:
+    """``draft`` *file* from *source* (both given), else ``apply`` or ``resolve`` here; the refusal, else none."""
     root = Path.cwd()
     if file is None or source is None:
-        problems = _apply(root, forum_pass)
+        problems = _frozen_resolve.resolve(_FREEZING, root) if mode == 'resolve' else _apply(root, forum_pass)
         return _refusal('; '.join(problems)) if problems else None
     try:
         out.write(_draft(root, file.as_posix(), source).encode('utf-8') + b'\n')
@@ -768,11 +771,12 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
     ``request [--row <path>] [--whole-file]``: write the consent request for the changed rows awaiting consent.
 
     ``draft <file> --from <path>``: draft *path*'s bytes as frozen *file*. ``receipt <credential.json>``: place a
-    granted credential as the receipt. ``apply``: write the draft the receipt approves. ``--admit``: judge a shell
+    granted credential as the receipt. ``apply``: write the draft the receipt approves. ``resolve``: mid-merge,
+    settle the freeze file from pins a parent receipted (:mod:`dev_lab.dev._frozen_resolve`). ``--admit``: judge a shell
     hook payload on stdin. A refusal exits 1 with its reason on stdout.
     """
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.frozen', description=main.__doc__)
-    parser.add_argument('mode', nargs='?', choices=('commit', 'commit-msg', 'draft', 'request', 'receipt', 'apply'))
+    parser.add_argument('mode', nargs='?', help='commit, commit-msg, draft, request, receipt, apply or resolve')
     parser.add_argument('file', nargs='?', type=Path, help='the credential, message file or drafted file')
     parser.add_argument('--from', dest='source', type=Path, help='draft: the file holding the proposed bytes')
     parser.add_argument('--forum-pass', help='apply: the forum pass <task>/D<n> granting provisionally (D656)')
@@ -854,16 +858,13 @@ def _judged(
                 reason = _refusal(str(exc))
     elif args.mode == 'commit-msg' and args.file is not None:
         reason = _commit_msg(Path.cwd(), args.file.read_text(encoding='utf-8'))
-    elif args.mode == 'apply' or (args.mode == 'draft' and args.file is not None and args.source is not None):
-        reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.forum_pass)
+    elif args.mode in {'apply', 'resolve'} or (args.mode == 'draft' and args.file and args.source):
+        reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.forum_pass, args.mode)
     elif args.mode == 'receipt' and args.file is not None:
         problems = _receipt(Path.cwd(), args.file)
         reason = _refusal('; '.join(problems)) if problems else None
     else:
-        parser.error(
-            'name a mode: commit, commit-msg <message file>, draft <file> --from <path>, request, '
-            'receipt <credential.json>, apply, or --admit'
-        )
+        parser.error(f'name a mode or --admit: {main.__doc__}')
     return reason
 
 

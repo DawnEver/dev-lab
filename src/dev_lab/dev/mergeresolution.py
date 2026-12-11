@@ -109,6 +109,12 @@ _GIT: Final = shutil.which('git') or 'git'
 _CLASSES_SAID: Final = ', '.join(f'{cls} ({"/".join(GROUNDS[cls])})' for cls in sorted(CLASSES))
 #: The refusal's last header; every line after it is a declaration to paste, ``<class>`` and ``<why>`` to fill.
 PASTE_HEADER: Final = 'merge-resolution: Paste into the message, filling <class> and <why>:'
+#: The frozen-pins file, whose conflict no hand may resolve, and its door (:mod:`dev_lab.dev._frozen_resolve`).
+FREEZE_FILE: Final = 'freeze.toml'
+FROZEN_DOOR: Final = (
+    'merge-resolution: freeze.toml conflicts -- a frozen file no hand resolves; when each side`s pins are receipted '
+    'on that side: python -m dev_lab.dev.frozen resolve (settles, stages and declares it), else the user`s receipt'
+)
 _GIT_TIMEOUT_S: Final = 120
 _CONFLICTS_EXIT: Final = 1
 _PARENTS: Final = 2
@@ -288,6 +294,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             'them, then: git commit --no-edit'
         ),
     ]
+    if FREEZE_FILE in conflicts:
+        lines.append(FROZEN_DOOR)
     if lines_to_paste := paste(conflicts, message):
         lines += [PASTE_HEADER, *lines_to_paste]
     emit('\n'.join(lines), err=True)

@@ -18,7 +18,16 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import _frozen_receipts, codeplace, frozen, indextree, walls
+from dev_lab.dev import (
+    _frozen_receipts,
+    _frozen_resolve,
+    _frozen_since,
+    codeplace,
+    frozen,
+    indextree,
+    mergeresolution,
+    walls,
+)
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
 from dev_lab.dev.famtests import alwayson
 from dev_lab.ops.consent.actions import ACTIONS
@@ -789,3 +798,92 @@ def foreign_fold(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_merged_in_published_citation_is_not_judged_against_this_task(foreign_fold: Path) -> None:
     """2026-12-05: a merged-in commit's bare `User-Ruling: D457` was judged as this task's D457 and refused."""
     assert _message_refusal(foreign_fold, 'Merge other-task' + NL + NL + 'User-Ruling: D401' + NL) == ''
+
+
+# ---- resolve: a sync merge's freeze file from pins each parent receipted ------------------------------------------
+
+_EXTRA = 'cfg/extra.toml'
+
+
+def _oid(root: Path, path: str) -> str:
+    found = frozen.index_object(root, path)
+    assert found is not None, path
+    return found[1]
+
+
+def _receipted(root: Path) -> None:
+    """Re-pin every row to its staged object, with the user's whole-file receipt; stage and commit it."""
+    _git(root, 'add', '.')
+    listed = frozen.parse((root / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    rows = {p: _oid(root, p) for p in listed if p != frozen.FREEZE_FILE}
+    text = '[frozen]\n' + ''.join(f'"{p}" = "{o}"\n' for p, o in rows.items()) + f'"{frozen.FREEZE_FILE}" = "self"\n'
+    (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    (root / frozen.RECEIPT_FILE).write_bytes(_whole_file(text.encode()))
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'pin', '--no-verify')
+
+
+@pytest.fixture
+def sync_merge(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Main re-pins the settings, the task freezes a new file, each receipted on its side; the task merges main."""
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base', '--no-verify')
+    _git(repo, 'branch', '-M', 'main')
+    _git(repo, 'checkout', '-qb', 'task')
+    (repo / 'cfg').mkdir()
+    (repo / _EXTRA).write_text('x = 1\n', encoding='utf-8')
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8')
+    (repo / frozen.FREEZE_FILE).write_text(text.replace('[frozen]\n', f'[frozen]\n"{_EXTRA}" = "{"0" * 40}"\n'))
+    _receipted(repo)
+    _git(repo, 'checkout', '-q', 'main')
+    (repo / _SETTINGS).write_bytes(b'{}\n')
+    _receipted(repo)
+    _git(repo, 'checkout', '-q', 'task')
+    with pytest.raises(subprocess.CalledProcessError):  # the freeze file conflicts
+        _git(repo, 'merge', '--no-ff', 'main')
+    monkeypatch.chdir(repo)
+    return repo
+
+
+def _resolve() -> tuple[int, str]:
+    out = io.BytesIO()
+    code = frozen.main(['resolve'], stdout=out)
+    return code, out.getvalue().decode('utf-8')
+
+
+def test_resolve_settles_a_merge_of_rows_each_side_receipted(sync_merge: Path) -> None:
+    code, said = _resolve()
+    assert code == 0, said
+    pins = frozen.parse((sync_merge / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    assert pins[_EXTRA] == _oid(sync_merge, _EXTRA)
+    assert pins[_SETTINGS] == _oid(sync_merge, _SETTINGS)
+    assert not _frozen_since.git(sync_merge, 'ls-files', '-u')
+    assert frozen.main(['commit'], stdout=io.BytesIO()) == 0  # every row covered by a side's receipt
+    message = (sync_merge / '.git' / 'MERGE_MSG').read_text(encoding='utf-8')
+    assert not mergeresolution.undeclared(mergeresolution.conflicted(sync_merge, ['HEAD', 'MERGE_HEAD']), message)
+
+
+def test_resolve_refuses_merged_bytes_no_parent_receipted(sync_merge: Path) -> None:
+    (sync_merge / _SETTINGS).write_bytes(b'{"new": 1}\n')
+    _git(sync_merge, 'add', _SETTINGS)
+    code, said = _resolve()
+    assert code == 1
+    assert _SETTINGS in said
+    assert 'no parent`s receipted pin' in said
+    assert _frozen_resolve.REFUSED in said
+    assert 'consent grant' in said  # the user's receipt door
+
+
+def test_resolve_refuses_outside_a_merge(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(repo)
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base', '--no-verify')
+    code, said = _resolve()
+    assert code == 1
+    assert 'MERGE_HEAD absent' in said
+
+
+def test_every_frozen_wall_and_the_conflict_refusal_name_resolve(sync_merge: Path) -> None:
+    assert 'frozen resolve' in frozen.LIVE_DOORS
+    assert 'frozen resolve' in mergeresolution.FROZEN_DOOR
+    msg = sync_merge / 'msg.txt'
+    msg.write_text('Merge main\n', encoding='utf-8')
+    assert mergeresolution.main([str(msg)]) == 1
