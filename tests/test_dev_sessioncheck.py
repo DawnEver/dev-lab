@@ -251,3 +251,47 @@ def test_the_leftover_census_runs_only_read_only_git(tmp_path: Path, monkeypatch
     assert any('uncommitted' in line for line in said), said
     assert any('status' in args for args in argvs)
     assert all(args[0] == '--no-optional-locks' for args in argvs), argvs
+
+
+def _stale_lane(tmp_path: Path) -> tuple[Path, Path]:
+    """A lane pr/t/f whose commit its task branch pr/t/integration holds, plus a sync merge no origin ref has."""
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
+    (lane / 'pyproject.toml').write_text(_DECLARED + '# edit\n', encoding='utf-8')
+    _git(lane, 'commit', '-q', '-am', 'c2')
+    _git(root, 'update-ref', 'refs/remotes/origin/pr/t/integration', 'pr/t/f')
+    (root / 'other.txt').write_text('x', encoding='utf-8')
+    _git(root, 'add', 'other.txt')
+    _git(root, 'commit', '-q', '-m', 'c3')
+    _git(root, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    _git(lane, 'merge', '-q', '--no-edit', 'integrate/main')
+    return root, lane
+
+
+def test_a_lane_whose_work_its_task_branch_holds_is_told_to_delete_not_push(tmp_path: Path) -> None:
+    """A closed or folded lane's leftover is only sync merges: its door is MERGE-OR-DELETE's delete, never a push.
+
+    The push door led into NO-PUSH-ONTO-A-CLOSED-PR (v1 presentation-reports-* lanes, 2026-12-07).
+    """
+    root, lane = _stale_lane(tmp_path)
+    said = [line for line in sessionlanes.leftovers(root, since=0.0) if 'pr/t/f' in line]
+    assert len(said) == 1
+    assert 'unpushed' not in said[0] or 'already holds' in said[0]
+    assert 'branchset --apply' in said[0]
+    assert f'worktrees --remove {lane.name}' in said[0]
+    assert 'git push -u origin pr/t/f' not in said[0]
+
+
+def test_a_lane_with_unlanded_work_names_both_doors_and_the_merge_into_its_task_branch(tmp_path: Path) -> None:
+    """The PR's state is not read at Stop (no network in the budget): push if open, else merge into pr/t/integration."""
+    root, lane = _stale_lane(tmp_path)
+    (lane / 'new.txt').write_text('y', encoding='utf-8')
+    _git(lane, 'add', 'new.txt')
+    _git(lane, 'commit', '-q', '-m', 'c4')
+    said = next(line for line in sessionlanes.leftovers(root, since=0.0) if 'pr/t/f' in line)
+    assert 'PR state unknown' in said
+    assert 'git push -u origin pr/t/f' in said
+    assert 'git merge pr/t/f' in said
+    assert 'git push origin pr/t/integration' in said
+    assert 'branchset' not in said
