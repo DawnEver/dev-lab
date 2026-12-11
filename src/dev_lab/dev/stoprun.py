@@ -97,7 +97,7 @@ from dev_lab.dev._reap_rows import ORPHANS as REAP_ROWS
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.gitdirs import checkout_of, run_owner, same_owner
 from dev_lab.dev.lanerun import lane_roots, lane_run, stop_lane
-from dev_lab.dev.proctable import INIT, Proc, process_cwds, process_table, subtree, unstoppable, whose
+from dev_lab.dev.proctable import INIT, Proc, identity_moved, process_cwds, process_table, subtree, unstoppable, whose
 from dev_lab.dev.reap import DOOR as REAP_DOOR
 from dev_lab.dev.servelock import note_stopped
 from dev_lab.dev.stopapproved import ApprovedRun, stop_approved
@@ -378,8 +378,8 @@ def stop_subtree(
         if serve and member == pid and not dry_run and gone(pid, SERVE_GRACE_S):
             lines.append(f'serve {pid} released its claim and exited')
             continue
-        if not dry_run and born(member) != stamps[member]:
-            lines.append(f'skipped {member}: its pid now names another process (creation stamp moved)')
+        if not dry_run and (moved := identity_moved(member, stamps[member], born)):
+            lines.append(moved)
             continue
         lines.append(f'{"would stop" if dry_run else "stopped"} {member}  {table[member][1][:120]}')
         if not dry_run:

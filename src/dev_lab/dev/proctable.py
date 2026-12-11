@@ -11,11 +11,23 @@ import os
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.census import processes
+from lab_commons.proc import pid_alive
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
-__all__ = ['INIT', 'Proc', 'ancestors', 'chain', 'process_cwds', 'process_table', 'subtree', 'unstoppable', 'whose']
+__all__ = [
+    'INIT',
+    'Proc',
+    'ancestors',
+    'chain',
+    'identity_moved',
+    'process_cwds',
+    'process_table',
+    'subtree',
+    'unstoppable',
+    'whose',
+]
 
 #: The pid POSIX reparents an orphan to; a ppid at or below it names no live creator.
 INIT: Final = 1
@@ -80,3 +92,24 @@ def unstoppable(pid: int, table: Mapping[int, Proc]) -> str | None:
     if pid in ancestors(table, os.getpid()):
         return f'{pid} is an ancestor of this process'
     return None
+
+
+def identity_moved(member: int, was: int | None, born: Callable[[int], int | None]) -> str:
+    """Why *member* is no longer the process the snapshot stamped *was*; ``''`` when it still is or cannot be disproved.
+
+    The identity rule of :func:`lab_commons.liveness.still_the_same_process`: a stamp unreadable at either read
+    proves nothing, so the member is still stopped; gone now is an exit (it went with its run), never "another
+    process"; only two readable stamps that differ name a recycled pid -- a stale record, its run already gone.
+    """
+    now = born(member)
+    if was is None:
+        return ''
+    if now is None:
+        return '' if pid_alive(member) else f'{member} already exited (it went with its run)'
+    if now != was:
+        return (
+            f'skipped {member}: a stale record -- its pid now names another process (creation stamp moved), so the '
+            f'run it named is gone; a guard still naming {member} names that new process: judge it afresh with '
+            f'stoprun --pid {member}'
+        )
+    return ''
