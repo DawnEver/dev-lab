@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from _ops_fixtures import config
+from _ops_fixtures import config, unstaged
 from test_ops_upgrade_installs_the_locked_family import LOCK, OLD, TIP, _config
 
 from dev_lab.dev import boxmigrate
@@ -34,6 +34,7 @@ def _run(host: object, calls: list[str]) -> tuple[int, str]:
         probe=lambda argv: (0, next(commits, TIP)) if '-c' in argv and 'direct_url' in argv[-1] else (0, ''),
         fetch=lambda _source, _ref: (TIP, LOCK),
         follow=lambda _c, _p: '',
+        stage=unstaged,
     )
 
 
