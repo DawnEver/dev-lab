@@ -419,3 +419,53 @@ def test_a_dynamic_import_or_a_non_python_selection_fails_closed(tmp_path: Path)
     assert why.count('tests/test_dyn.py: lib/dyn.py can import dynamically') == 1
     assert 'tests/test_native.py reaches native import(s): native' in why
     assert note is None
+
+
+def _target(tmp_path: Path) -> Path:
+    """A flat ``pip install --target`` directory holding the ``native`` distribution, unstamped."""
+    target = tmp_path / 'target'
+    info = target / 'native-0.0.0.dist-info'
+    info.mkdir(parents=True)
+    (info / 'METADATA').write_text('Metadata-Version: 2.1\nName: native\nVersion: 0.0.0\n', encoding='utf-8')
+    return target
+
+
+def _native_root(tmp_path: Path) -> Path:
+    root = _repo(tmp_path)
+    (root / 'pyproject.toml').write_text(
+        '[project]\nname = "app"\n[tool.uv.sources]\nnative = { path = "rust/pybind/native", editable = true }\n',
+        encoding='utf-8',
+    )
+    return root
+
+
+def test_a_cluster_target_is_stamped_with_the_tree_identity_and_checked_per_tree(tmp_path: Path) -> None:
+    """User ruling D196 A: the per-key native is stamped after its build and every sha's tree is gated on it."""
+    root, target = _native_root(tmp_path), _target(tmp_path)
+    refused = buildidentity.target_refusal(root, target)
+    assert refused is not None
+    assert 'installed unstamped' in refused
+    assert 'Door:' in refused
+    assert buildidentity.stamp_target(root, target) == 0
+    assert buildidentity.target_refusal(root, target) is None
+    (root / 'rust' / 'pybind' / 'native' / 'lib.rs').write_text('fn b() {}\n', encoding='utf-8')
+    moved = buildidentity.target_refusal(root, target)
+    assert moved is not None, "another tree's inputs refuse"
+    assert 'native (installed' in moved
+
+
+def test_a_stamp_over_a_target_missing_the_native_fails_naming_it(tmp_path: Path) -> None:
+    root, empty = _native_root(tmp_path), tmp_path / 'empty'
+    empty.mkdir()
+    assert buildidentity.stamp_target(root, empty) == 1
+    refused = buildidentity.target_refusal(root, empty)
+    assert refused is not None
+    assert 'installed absent' in refused
+
+
+def test_the_target_doors_run_from_the_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, target = _native_root(tmp_path), _target(tmp_path)
+    monkeypatch.chdir(root)
+    assert buildidentity.main(['--check-target', str(target)]) == 1
+    assert buildidentity.main(['--stamp-target', str(target)]) == 0
+    assert buildidentity.main(['--check-target', str(target)]) == 0
