@@ -14,7 +14,6 @@ import pytest
 from lab_commons.census import Process
 
 from dev_lab.dev import _forgefeed_death, forgefeed, forgefeedstatus, reap
-from dev_lab.dev._reap_rows import ORPHANS
 
 _VENV = 'C:/tool/.venvs/abc-20261201T000000Z/Scripts/python.exe'
 
@@ -60,12 +59,24 @@ def test_a_raised_hearer_is_said_and_an_old_crash_or_a_clean_end_is_not(
     assert _forgefeed_death.death() is None, 'PLANTED CONTROL: a running hearer is no death'
 
 
-def test_the_reaper_never_reaps_the_detached_machine_hearer(tmp_path: Path) -> None:
-    """v1 #705 c170248: ``forgefeed run`` (parent gone by design) was reaped as a 600 s family-module orphan."""
+def test_the_reaper_spares_the_hearer_its_lock_names_and_reaps_a_stray_one(tmp_path: Path) -> None:
+    """v1 #705 c170248: ``forgefeed run`` (parent gone by design) was reaped as a 600 s family-module orphan.
+
+    The hearer's own lock (pid and creation stamp) marks the one launched on purpose; a ``forgefeed run`` no lock
+    names -- a stray second hearer -- is a true orphan and is still reaped.
+    """
     hearer = Process(60, 999, _VENV, f'{_VENV} -m dev_lab.dev.forgefeed run', 7 * 3600.0, '')
-    assert not any(row.pattern.search(hearer.command_line) for row in ORPHANS)
-    assert reap.find([hearer], me=1, transcripts=tmp_path, now=time.time()) == []
-    other = Process(61, 999, _VENV, f'{_VENV} -m dev_lab.dev.forgefeed status', 7 * 3600.0, '')
-    assert [hit.process.pid for hit in reap.find([other], me=1, transcripts=tmp_path, now=time.time())] == [61], (
-        'PLANTED CONTROL: any other orphaned family module is still reaped'
+    real = Process(62, 60, 'C:/py/python.exe', 'C:/py/python.exe -m dev_lab.dev.forgefeed run', 7 * 3600.0, '')
+    now = time.time()
+    assert reap.find([hearer, real], me=1, transcripts=tmp_path, now=now, kept=[62]) == []
+    assert [hit.process.pid for hit in reap.find([hearer, real], me=1, transcripts=tmp_path, now=now)] == [60], (
+        'PLANTED CONTROL: a hearer no lock names is an orphan like any other'
     )
+
+
+def test_the_hearer_lock_names_the_live_hearer_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    _plant('lock.json', {'pid': 4242, 'created': 1.0, 'at': time.time()})
+    monkeypatch.setattr(forgefeedstatus, 'still_the_same_process', lambda _pid, _created: True)
+    assert reap.long_lived() == {4242}
+    monkeypatch.setattr(forgefeedstatus, 'still_the_same_process', lambda _pid, _created: False)
+    assert reap.long_lived() == set(), 'a recycled pid marks nothing'
