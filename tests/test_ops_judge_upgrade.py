@@ -94,7 +94,7 @@ def test_the_judge_runs_one_pass_and_a_failing_repo_does_not_stop_the_next(tmp_p
 def test_the_judge_verb_alerts_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     host = _config(tmp_path, _judge_table(tmp_path))
     alerts: list[str] = []
-    monkeypatch.setattr(hostverbs, 'alert', lambda _c, title, _d: alerts.append(title))
+    monkeypatch.setattr(hostverbs, 'alert', lambda _c, _kind, title, _d: alerts.append(title))
     monkeypatch.setattr(judge, '_subprocess', lambda argv: 1 if BETA in argv else 0)
     assert door.main(['--config', str(host.path), 'judge']) == 1
     assert alerts == [f'judge FAILED {BETA}']

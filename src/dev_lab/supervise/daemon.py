@@ -55,6 +55,7 @@ from lab_commons.log import emit
 from dev_lab.dev import boxmigrate
 from dev_lab.supervise import notify
 from dev_lab.supervise.alert import Notifier
+from dev_lab.supervise.alertlevel import SUPERVISE_REFUSED, Router
 from dev_lab.supervise.component import Registry
 from dev_lab.supervise.loop import CycleResult, run_cycle
 from dev_lab.supervise.notice import Notice, host_label
@@ -202,7 +203,6 @@ class Loop:
     stop: threading.Event = field(default_factory=threading.Event)
     definition: Definition | None = None
     migrate: Callable[[str], int] = boxmigrate.migrate
-    alarmed: set[str] = field(default_factory=set[str])
 
     def interval(self) -> int:
         """Return how long to wait between cycles.
@@ -222,7 +222,7 @@ class Loop:
         Returns:
             The cycle's result, or None when the box refused it. Another cycle holding the seat is a
             skip and not a failure, because the other cycle is the one doing the work; any other
-            refusal alarms once per cause (a schema-behind ledger this process owns is migrated first).
+            refusal pages once until a cycle runs again (a schema-behind ledger this process owns is migrated first).
 
         """
         try:
@@ -234,7 +234,7 @@ class Loop:
             # NOT A HELD SEAT, AND SAID SO: the box refused the cycle outright (a volume under the machine's
             # free-space floor, a ledger at an older schema). Nothing else is doing this cycle's work, so it is
             # never only a log line: a ledger this process owns at an older schema is migrated once and the cycle
-            # retried; anything else alarms once per cause, carrying the refusal's own door (2026-12-07: a
+            # retried; anything else pages once per refusing episode, carrying the refusal's own door (2026-12-07: a
             # schema-behind ledger left the forge's card STALE for 10.8 days with no alarm).
             if self._migrated(exc):
                 try:
@@ -243,7 +243,7 @@ class Loop:
                     return self._refused(again)
             else:
                 return self._refused(exc)
-        self.alarmed.clear()  # a cycle that ran ends every refusal; its recurrence alarms again
+        self._router().state(SUPERVISE_REFUSED, None, active=False, key=self._target())  # a cycle ran: recovered
         return result
 
     def _cycle(self, clock: datetime | None) -> CycleResult:
@@ -273,24 +273,31 @@ class Loop:
         return self.migrate(sys.executable) == 0
 
     def _refused(self, exc: Refused) -> None:
-        """Log the refused cycle and alarm once per cause, naming the refusal's door."""
+        """Log the refused cycle; page once on entering the refusing state and once when a cycle runs again.
+
+        ``supervise-refused`` is one of the four paging kinds (user ruling, toolchain ledger 2026-12-10,
+        :mod:`dev_lab.supervise.alertlevel`): the first refusal pages, carrying the refusal's door; the next ones
+        are log lines; the cycle that runs again pages its recovery.
+        """
         emit(f'supervise: skipped, the box refused this cycle ({exc})', flush=True)
-        cause = f'{type(exc).__name__}:{exc.path if isinstance(exc, _AtPath) else ""}'
-        if cause in self.alarmed:
-            return
-        self.alarmed.add(cause)
         behind = 'lab_commons.box migrate' in str(exc)
         notice = Notice(
             title='supervise: the box refuses every cycle',
             severity=Severity.CRITICAL,
-            host=host_label(default=str(self.config.get('target', {}).get('name', ''))),
+            host=host_label(default=self._target()),
             findings=(str(exc),),
             action=f'Clear the refusal: {exc}',
             commands=(shlex.join(boxmigrate.command(sys.executable)),) if behind else (),
         )
-        for delivery in (self.notifier or Notifier(config=self.config)).send(notice):
+        for delivery in self._router().state(SUPERVISE_REFUSED, notice, active=True, key=self._target()):
             if not delivery.ok:
                 emit(f'supervise: alarm via {delivery.channel} FAILED ({delivery.detail})', flush=True)
+
+    def _target(self) -> str:
+        return str(self.config.get('target', {}).get('name', ''))
+
+    def _router(self) -> Router:
+        return Router(self.config.get('alerts', {}), (self.notifier or Notifier(config=self.config)).send)
 
     def cycles(self, clock: Callable[[], datetime] | None = None) -> Iterator[CycleResult]:
         """Yield one cycle at a time until the stop flag is set.

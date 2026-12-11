@@ -105,10 +105,10 @@ def test_every_need_names_a_real_body() -> None:
 def test_no_test_of_the_kit_judges_the_box() -> None:
     """User ruling 2026-11-05: every dev-lab test completes on a hosted runner, so none calls a box body.
 
-    Read against the REAL pyproject, which must declare no resource: any box-body call is then an
-    undeclared need and reds by name (the refusal arms are planted above); floor 0 because the expected
+    Read against the REAL pyproject, whose one resource is ``hostsconfig`` (D197), no box need: any box-body call
+    is then an undeclared need and reds by name (the refusal arms are planted above); floor 0 because the expected
     count IS zero.
     """
     declared = (ROOT / 'pyproject.toml').read_text(encoding='utf-8')
-    assert read_vocabulary(declared).resources == ()
+    assert read_vocabulary(declared).resources == ('hostsconfig',)
     assert_box_bodies_are_marked(tests=ROOT / 'tests', pyproject=declared, floor=0)

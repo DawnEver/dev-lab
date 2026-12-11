@@ -15,6 +15,7 @@ from lab_commons.config import CONFIG_ENV
 from dev_lab.dev.forgealarm import FLEET, Alarm
 from dev_lab.dev.forgefleet import dark_platforms, dark_resources, serve_off, watch
 from dev_lab.dev.forgehosts import HostCard
+from dev_lab.supervise.alertlevel import FLEET_DARK
 
 NOW = datetime(2026, 10, 27, 12, tzinfo=UTC)
 REPO = 'https://f/o/r.git'
@@ -43,6 +44,7 @@ def test_a_dark_resource_alarms_once_per_episode() -> None:
     cards = [_card('HOST1', 'windows', age_min=60, tools=('jmag',)), _card('box', 'windows', age_min=1)]
     watch(cards, NOW, alarm=raised.append, repo=REPO)
     watch(cards, NOW, alarm=raised.append, repo=REPO)
+    raised = [a for a in raised if a.kind == FLEET]
     assert [(a.kind, a.about) for a in raised] == [(FLEET, 'jmag')]
     assert 'no host supplies jmag' in raised[0].subject
 
@@ -55,16 +57,16 @@ def test_a_platform_is_dark_only_when_every_host_of_it_is_stale() -> None:
     assert dark_platforms(cards, NOW) == {}
 
 
-def test_a_dark_platform_alarms_once_per_episode_and_clears_when_a_host_ticks_again() -> None:
+def test_a_dark_platform_is_read_every_tick_as_a_condition_and_its_recovery_too() -> None:
+    """The router pages it once after an hour and once on recovery (test_supervise_alertlevel); here: the readings."""
     raised: list[Alarm] = []
     dark = [_card('ada-a', 'linux', age_min=60)]
     watch(dark, NOW, alarm=raised.append, repo=REPO)
     watch(dark, NOW, alarm=raised.append, repo=REPO)
-    assert [(a.kind, a.about) for a in raised] == [(FLEET, 'linux')]
+    assert [(a.kind, a.about, a.cleared) for a in raised] == [(FLEET_DARK, 'linux', False)] * 2
     assert 'ada-a' in raised[0].body
-    watch([_card('ada-a', 'linux', age_min=1)], NOW, alarm=raised.append, repo=REPO)  # the episode ends
-    watch(dark, NOW, alarm=raised.append, repo=REPO)  # a new one alarms again
-    assert len(raised) == 2
+    watch([_card('ada-a', 'linux', age_min=1)], NOW, alarm=raised.append, repo=REPO)  # a host ticks again
+    assert (raised[-1].kind, raised[-1].cleared) == (FLEET_DARK, True)
 
 
 def test_a_tick_whose_every_repo_is_serve_false_alarms_loudly_once_and_a_serving_tick_clears_it(capsys) -> None:

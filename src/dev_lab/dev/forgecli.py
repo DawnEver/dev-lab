@@ -99,6 +99,11 @@ def _landing(argv: list[str]) -> int:
     return (forgepause.main if argv and argv[0] in forgepause.VERBS else forgelandingboard.main)(argv)
 
 
+def _records(argv: list[str]) -> int:
+    """``forge records failures`` is :mod:`~dev_lab.dev.forgerecordfailures`'s; every other verb the records'."""
+    return Door('forgerecordfailures' if argv[:1] == ['failures'] else 'forgerecords')(argv)
+
+
 NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'admission': Door('forgeadmission'),
     'asks': Door('forgeasks'),
@@ -108,7 +113,7 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'status': Door('forgestatus'),
     'protect': Door('forgeprotect'),
     'publish': Door('forgeoutbox'),
-    'records': Door('forgerecords'),
+    'records': _records,
     'run': Door('forgerunshow'),
     'route': Door('forgeroute'),
     'serve': _serve,

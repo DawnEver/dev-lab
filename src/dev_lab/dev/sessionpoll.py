@@ -15,6 +15,7 @@ from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, status_list
+from dev_lab.dev.partfacts import failures_door
 from dev_lab.dev.platformparts import BASE
 from dev_lab.dev.producer import Owner, owner_of
 
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.forge import Forge
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['RED', 'REQUIRED', 'TESTS', 'green', 'poll_session', 'pull_of', 'reds']
+__all__ = ['RED', 'REQUIRED', 'TESTS', 'green', 'poll_session', 'pull_of', 'red_line', 'reds']
 
 _NOT_FOUND: Final = 404
 #: The context prefix a part's verdict is posted under.
@@ -75,6 +76,15 @@ def reds(statuses: Sequence[CommitStatus]) -> list[CommitStatus]:
     return [status for status in statuses if status.state in RED and _authors(status)]
 
 
+def red_line(sha: str, status: CommitStatus) -> str:
+    """*status* as an event line; a part's ``failure`` ends with its door: its record and the verb that reads it."""
+    line = f'{status.context} {status.state} {status.description}'.rstrip()
+    if status.state != 'failure' or not status.context.startswith(TESTS):
+        return line
+    record = f' record {status.url};' if status.url else ''
+    return f'{line} -- door:{record} {failures_door(sha, status.context.removeprefix(TESTS))}'
+
+
 def _authors(status: CommitStatus) -> bool:
     return owner_of(status.state, status.description) in {None, Owner.CODE}
 
@@ -111,7 +121,7 @@ def _poll(session: str, row: sessionprs.Row, client: Client, say: Callable[[str]
         _say_once(session, f'{row.key} {done}', say, seen)
         return False
     statuses = status_list(client, pr.head_sha) if pr.head_sha else ()
-    lines = [f'{row.key} {pr.head_sha[:12]} {s.context} {s.state} {s.description}'.rstrip() for s in reds(statuses)]
+    lines = [f'{row.key} {pr.head_sha[:12]} {red_line(pr.head_sha, s)}' for s in reds(statuses)]
     if green(statuses) is True:
         lines.append(f'{row.key} {pr.head_sha[:12]} green')
     for line in lines:

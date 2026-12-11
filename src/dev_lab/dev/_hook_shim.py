@@ -46,7 +46,7 @@ def _fallback_word(recorded: Path) -> str:
     return f'"$(_current_env {_sh_quote(root.as_posix())})/{recorded.parent.name}/{recorded.name}"'
 
 
-def shim(stage: str, fallback: str | None = None) -> str:
+def shim(stage: str, fallback: str | None = None, module: str | None = None) -> str:
     """The ``.git/hooks/<stage>`` file: this checkout's venv, else the main checkout's, else a family one, else REFUSE.
 
     Every candidate is PROBED (``import dev_lab.dev.githooks``), its own venv included: a half-built venv is
@@ -56,7 +56,8 @@ def shim(stage: str, fallback: str | None = None) -> str:
     (:func:`dev_lab.dev.githooks.runner.borrowed_interpreter`) refuses a judged stage there naming the bootstrap
     door, running only the rows that create the venv at an advisory one (dev-lab #639). With no interpreter
     anywhere the commit or push is REFUSED naming the bootstrap and install doors: a commit no hook judged was
-    made silently, and a message or a marker it carried cannot be taken back once pushed.
+    made silently, and a message or a marker it carried cannot be taken back once pushed. *module* (default the
+    stage runner) is what the found interpreter runs instead, e.g. a merge driver.
     """
     recorded = Path(fallback if fallback is not None else sys.executable)
     found = ' '.join(
@@ -78,7 +79,7 @@ def shim(stage: str, fallback: str | None = None) -> str:
         '  [ -x "$found" ] || continue\n'
         '  if said=$("$found" -c "import dev_lab.dev.githooks" 2>&1); then\n'
         f'    export {IMPORT_ERROR_ENV}="$why"\n'
-        f'    exec "$found" -m dev_lab.dev.githooks run {stage} "$@"\n'
+        f'    exec "$found" -m {module or f"dev_lab.dev.githooks run {stage}"} "$@"\n'
         '  fi\n'
         '  [ -n "$why" ] || why="$found: $(echo "$said" | tail -n 1)"\n'
         'done\n'

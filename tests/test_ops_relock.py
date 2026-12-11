@@ -91,7 +91,7 @@ def test_every_failure_is_alerted(monkeypatch: pytest.MonkeyPatch) -> None:
     alerted: list[tuple[str, str]] = []
     passes = [Outcome('a', 'failed', 'relock exit 1: red'), Outcome('b', 'relocked', 'ok')]
     monkeypatch.setattr(hostverbs.relock, 'run', lambda _config: passes)
-    monkeypatch.setattr(hostverbs, 'alert', lambda _config, title, detail: alerted.append((title, detail)))
+    monkeypatch.setattr(hostverbs, 'alert', lambda _config, _kind, title, detail: alerted.append((title, detail)))
     assert hostverbs.relock_verb(cast('OpsConfig', None)) == 1
     assert alerted == [('relock FAILED a', 'relock exit 1: red')]
 

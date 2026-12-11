@@ -20,7 +20,7 @@ def test_context_reads_each_named_fact_and_says_empty_where_the_environment_is_s
         'USERNAME': 'win',
         'SUDO_USER': 'admin',
     }
-    assert harness.context(env) == Harness('/p', '/c', '/x', 'box', 'win', 'admin')
+    assert harness.context(env) == Harness('/p', '/c', '/x', 'box', 'win', 'admin', agent='codex')
     assert harness.context({}) == Harness()
 
 

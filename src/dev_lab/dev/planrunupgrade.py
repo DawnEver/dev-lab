@@ -16,30 +16,54 @@ A RELEASE IS NEVER CARRIED TO A HOST WHOSE CONFIG IT REFUSES (user ruling 2026-1
 from the config source and loads it, by structure, with the GRANTED sha's loader -- that sha's ``src`` archived from
 the dev-lab checkout this preflight runs from. A refusal BLOCKS with the key named; a step naming no
 ``config_host``, a sha this checkout lacks or a loader that does not import here is listed unchecked.
+
+THE SUBJECT IS DERIVED ON THE WORKSTATION (2026-12-10: an upgrade step on a host that is not the consent issuer could
+never preflight green -- that host admits no login before the code and the issuer reads only its own host). A step
+naming its host's ``config_host`` has its subject derived here, as an ``ops.config`` one is
+(:func:`declared_subject`): the ``[ops.upgrade]`` source and ref its reviewed ``hosts/<name>.toml`` declares, then
+that ref's tip read with ``git ls-remote`` through the network door (:func:`ref_tip`). The host still refuses at run
+a sha that is not its live declaration's tip (:func:`dev_lab.ops.upgrade.planned`).
 """
 
 from __future__ import annotations
 
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections.abc import Callable, Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final, Protocol, cast
 
 from lab_commons.temp import TEMP_PREFIX
 
 import dev_lab
 from dev_lab.dev.githooks.fitting import fits
+from dev_lab.dev.harness import child_env
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
+from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.planremote import Remote
 from dev_lab.dev.planrunsteps import Step, last_line
 from dev_lab.ops import upgradegate
+from dev_lab.ops.configdoor import SourceReader
 from dev_lab.ops.upgrade import ACTION, Runner, run_check
 from dev_lab.ops.upgraderebuild import bootstrap_door
 
-__all__ = ['PROBE', 'REBUILDS', 'config_refused', 'doomed', 'gated', 'target_here']
+__all__ = [
+    'PROBE',
+    'REBUILDS',
+    'TipReader',
+    'carried',
+    'config_refused',
+    'declared_subject',
+    'doomed',
+    'gated',
+    'ref_tip',
+    'target_here',
+]
 
 
 class Readers(Protocol):
@@ -151,3 +175,55 @@ def gated(
     if blocker:
         return blocker, True, ''
     return verdict, False, '; '.join(one for one in (later, unchecked) if one)
+
+
+#: ``(source url, ref)`` -> the commit *ref* names in *source* now, read here.
+type TipReader = Callable[[str, str], str]
+
+_TIP: Final = re.compile(r'^(?P<sha>[0-9a-f]{40})\t(?P<name>\S+)$', re.MULTILINE)
+
+
+def ref_tip(source: str, ref: str) -> str:
+    """The commit *ref* names in *source*: ``git ls-remote`` through the network door, no clone and no prompt.
+
+    Raises:
+        ValueError: the source cannot be read or names no such ref (the message names which).
+
+    """
+    report = run_network_verb(['git', 'ls-remote', source, ref], env=child_env({'GCM_INTERACTIVE': 'never'}))
+    if not report.ok:
+        msg = f'{source} cannot be read for {ref}: {report.remedy}'
+        raise ValueError(msg)
+    names = {found['name']: found['sha'] for found in _TIP.finditer(report.attempts[-1].output)}
+    for name in (ref, f'refs/heads/{ref}', f'refs/tags/{ref}'):
+        if name in names:
+            return names[name]
+    msg = f'{source} names no ref {ref} (git ls-remote listed {sorted(names) or "nothing"})'
+    raise ValueError(msg)
+
+
+def declared_subject(path: str, read: SourceReader, source: str, tip: TipReader, ref: str = 'main') -> str:
+    """The ``ops.upgrade`` subject of the host whose reviewed file is *path*: its ``[ops.upgrade]`` ref's tip.
+
+    Raises:
+        ValueError: the file is not TOML or declares no ``[ops.upgrade] source``, or the tip cannot be read.
+
+    """
+    try:
+        table = tomllib.loads(read(source, path, ref)).get('ops', {}).get('upgrade')
+    except tomllib.TOMLDecodeError as bad:
+        msg = f'{path}@{ref} is not TOML: {bad}'
+        raise ValueError(msg) from bad
+    declared = cast('dict[str, object]', table) if isinstance(table, dict) else {}
+    if not declared.get('source'):
+        msg = f"{path}@{ref} of {source} declares no [ops.upgrade] source: its subject is the host's to derive"
+        raise ValueError(msg)
+    return tip(str(declared['source']), str(declared.get('ref', FAMILY_INTEGRATION)))
+
+
+def carried(action: str, step: Step, granted: str, remote: Remote) -> tuple[str, bool, str]:
+    """``(verdict, blocked, unchecked)``: green, unless *action* is an upgrade its host cannot carry out."""
+    if action != ACTION:
+        return 'green', False, ''
+    blocker, unchecked = doomed(step, granted, remote)
+    return (blocker, True, '') if blocker else ('green', False, unchecked)

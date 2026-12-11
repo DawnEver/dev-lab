@@ -65,9 +65,9 @@ def _through_the_loop(monkeypatch: pytest.MonkeyPatch) -> Notice:
     for one in anomalies:
         one.source = f'host_pressure.{one.kind}'
     notifier = _Capture()
-    loop._notify(
-        anomalies, Registry(), config={'notify': {'host_label': 'Gitea'}}, state={}, clock=NOW, notifier=notifier
-    )
+    # A WARNING pressure is a digest kind (ruling 2026-12-10); `[alerts] page` promotes it so its rendering is read.
+    config = {'notify': {'host_label': 'Gitea'}, 'alerts': {'page': [one.source for one in anomalies]}}
+    loop._notify(anomalies, Registry(), config=config, state={}, clock=NOW, notifier=notifier)
     (notice,) = notifier.sent
     return notice
 

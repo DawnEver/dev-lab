@@ -70,6 +70,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgerecords import attach
 from dev_lab.dev.forgestatus import STATES, CommitStatus, status_history, status_post
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.producer import delivered
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.supervise.notice import Context
 
@@ -269,10 +270,12 @@ def _deliver(root: Path, built: Client, post: Post, alarm: Callable[[Alarm], obj
         status_post(
             built, post.sha, context=post.context, state=post.state, description=post.description, target_url=url
         )
+        delivered(post.context)
         line = f'status: {post.context}={post.state} on {post.sha[:12]}' + (f' -> {url}' if url else '')
         if first is not None:
             line += f' (re-run attempt {post.attempt} supersedes the first {first.state})'
     elif first.state == post.state:
+        delivered(post.context)  # the forge already holds this very result
         line = f'status: {post.context} on {post.sha[:12]} already holds {first.state} -- the identical result dropped'
     else:
         forge = built.forge

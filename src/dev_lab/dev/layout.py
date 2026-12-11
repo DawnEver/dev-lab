@@ -178,12 +178,19 @@ def _in_scratch(rel_dir: str, layout: Layout) -> bool:
     return _within(rel_dir, (layout.scratch,))
 
 
-def _scratch_door(rel_dir: str, layout: Layout) -> str:
-    """The door out of a copy at *rel_dir* inside scratch: discard its top-level entry; empty elsewhere."""
+def _scratch_door(rel_dir: str, layout: Layout, *, repo: bool = False) -> str:
+    """The door out of a copy at *rel_dir* inside scratch: discard its top-level entry; empty elsewhere.
+
+    A top-level entry that is its own git repo (*repo*) is named with ``--as repro-repo``, which the discard itself
+    admits only when the repo has no remote and no stash.
+    """
     if not _in_scratch(rel_dir, layout) or rel_dir == layout.scratch:
         return ''
     entry = '/'.join(rel_dir.split('/')[: layout.scratch.count('/') + 2])
-    return f' An experiment of this session leaves by: python -m dev_lab.dev.scratch discard {entry}'
+    door = f' An experiment of this session leaves by: python -m dev_lab.dev.scratch discard {entry}'
+    if repo and entry == rel_dir:
+        door += ' --as repro-repo (a throwaway repo built to reproduce a test; refused if it has a remote or a stash)'
+    return door
 
 
 def copy_marker(rel_dir: str, files: set[str], dirs: set[str]) -> str | None:
@@ -316,7 +323,8 @@ def _scan_dir(rel_dir: str, folder: Path, layout: Layout) -> tuple[list[str], li
     """``(subdirectories to descend, violations)`` of one directory: a copy is named whole and not descended."""
     files, dirs = _listing(folder)
     if (why := copy_marker(rel_dir, set(files), set(dirs))) is not None:
-        return [], [f'{rel_dir}/: {COPY_RULE_ID}: {why}. {COPY_DOOR}{_scratch_door(rel_dir, layout)}']
+        door = _scratch_door(rel_dir, layout, repo='.git' in dirs)
+        return [], [f'{rel_dir}/: {COPY_RULE_ID}: {why}. {COPY_DOOR}{door}']
     lines = _dir_verdicts(rel_dir, files, layout)
     if rel_dir != '.' and _SCOPED in dirs:
         lines.append(f'{rel_dir}/{_SCOPED}/: {_SCOPED_CAUSE}')

@@ -18,7 +18,6 @@ import lab_commons.launch as _door
 from dev_lab.dev.branchdelete import landed
 from dev_lab.dev.branchset import BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
-from dev_lab.dev.forgemergecall import auto_merge
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
@@ -28,7 +27,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
     from dev_lab.dev.lanepolicy import Policy
 
-__all__ = ['OPENED', 'OWNER_CLOSED', 'TRACKING', 'fetch_pull', 'open_lanes', 'read_git', 'tracked']
+__all__ = ['LANE_NOT_ARMED', 'OPENED', 'OWNER_CLOSED', 'TRACKING', 'fetch_pull', 'open_lanes', 'read_git', 'tracked']
 
 #: Where this checkout tracks origin's branches.
 TRACKING: Final = 'refs/remotes/origin/'
@@ -84,6 +83,11 @@ OPENED: Final = (
 OWNER_CLOSED: Final = '{branch}: no PR opened -- #{number} was closed unmerged by its owner: do not land'
 
 
+#: What an opened lane's line says (B58, 2026-12-10): GitHub's native auto-merge merged a head the moment its
+#: required checks went green, outside merge-ready's one decision -- so a lane's PR arms none.
+LANE_NOT_ARMED: Final = 'auto-merge NOT armed; merge-ready merges it once every condition stands'
+
+
 def open_lanes(
     root: Path, client: Client, policy: Policy, open_heads: set[str]
 ) -> tuple[list[str], list[tuple[str, str, int]]]:
@@ -92,8 +96,8 @@ def open_lanes(
     A lane is an origin branch in a declared ephemeral namespace (``[tool.dev_lab.branchset] ephemeral``) holding
     content integration lacks (:func:`dev_lab.dev.branchdelete.landed`), with no open PR (*open_heads*). THE relock
     branch opens its own (:func:`dev_lab.dev.relock.carry`), and a lane whose PR was closed UNMERGED is its
-    owner's "do not land": never reopened, only said. The title is the head's newest subject; on GitHub the PR
-    is put on auto-merge (:func:`dev_lab.dev.forgemergecall.auto_merge`), as ``forge pr create`` does.
+    owner's "do not land": never reopened, only said. The title is the head's newest subject; the PR arms no
+    auto-merge on any forge (:data:`LANE_NOT_ARMED`, B58), as ``forge pr create`` without ``--auto-merge``.
     """
     try:
         declared = declared_branchset(root)
@@ -118,7 +122,7 @@ def open_lanes(
         glob = next(g for g in declared.ephemeral if fnmatch.fnmatchcase(branch, g))
         body = OPENED.format(branch=branch, glob=glob, integration=policy.integration)
         pr = client.pr_create(title, body, head=branch, base=policy.integration, draft=False)  # a lane is done work
-        lines.append(f'{branch}: opened #{pr.number} -- {auto_merge(client, pr.number)}')
+        lines.append(f'{branch}: opened #{pr.number} -- {LANE_NOT_ARMED}')
         opened.append((branch, sha, pr.number))
     return lines, opened
 

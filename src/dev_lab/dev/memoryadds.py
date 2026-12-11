@@ -26,7 +26,13 @@ global tasks repo by the task door, :func:`dev_lab.dev.taskledger.ledger`, user 
   ``.claude/memory/`` in the same dated directory, its text byte-identical, when the same pushed range adds an
   amendment note whose reason says ``moved`` and names ``<old> -> <new>`` (the paths, or two directories ending
   ``/`` that carry a whole scope), with the user's words (:func:`dev_lab.dev.memoryentry.move_approved`). Git
-  reads it as ``R`` or as ``D`` + ``A``; both are judged as the move (:func:`_without_approved_moves`).
+  reads it as ``R`` or as ``D`` + ``A``; both are judged as the move (:func:`_without_approved_moves`);
+* a CJK removal (CJK-REMOVAL, user ruling D195 option A, 2026-12-11) -- NO-CJK-IN-TRACKED-SOURCE covers memory, so
+  an entry carrying CJK is fixed in place (:mod:`dev_lab.dev._memory_cjkremoval`): the new text holds no CJK, and
+  line by line every removed line held CJK and pairs, in order within its hunk, with an added line containing that
+  removed line minus its CJK as a character subsequence (a gloss such as ``<zh label: graded sampling>`` may stand
+  where the CJK stood); added lines beyond the pairs are admitted, as memory is added to.
+  A dropped line, a changed line without CJK, or a move stays refused.
 
 A MERGED ENTRY CITES. An added entry with ``merged_from:`` names sources that are memory files of its
 OWN scope existing at the base the change is judged against or added by that same change, and every
@@ -58,6 +64,7 @@ from typing import TYPE_CHECKING, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev._memory_cjkremoval import only_cjk_removed
 from dev_lab.dev.lanepolicy import policy_at
 from dev_lab.dev.memoryentry import (
     AMENDMENT_NOTE,
@@ -240,15 +247,17 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
             if not (
                 only_volatile_stripped(before, after)
                 or only_redacted(before, after)
-                or only_amended(before, after)
+                or only_amended(before, after, _translation(root, new_rev, new))
                 or only_dated(old, before, after)
+                or only_cjk_removed(before, after)
             ):
                 remedy = (
                     'a memory entry is immutable -- write a new entry with `corrects:` instead; a line that is WRONG '
                     'is corrected in place only with the user-approved note `> '
                     + AMENDMENT_NOTE.format(day='<yyyy-mm-dd>', reason='<why>', approved="<the user's words>")
-                    + '` and lines replaced one-for-one, or only the missing name/description frontmatter added; '
-                    'a missing `created:` is added alone, and only as the date of the directory holding the entry'
+                    + '` and the other lines replaced one-for-one or moved verbatim into its D26 `<stem>.zh.md`; '
+                    'or name/description or a lone `created:` (its directory date) added; an edit that only removes '
+                    'CJK is admitted (CJK-REMOVAL): each changed line held CJK, its other characters kept in order'
                 )
                 out.append(f'{old}: {remedy}')
         elif status in 'DRT' and is_memory(old) and not (status == 'D' and is_attachment(old)):
@@ -257,6 +266,13 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
                 f'{_move_door(old, new, status)}{_SUMMARY_DOOR}'
             )
     return tuple(out)
+
+
+def _translation(root: Path, rev: str, path: str) -> str:
+    """The D26 translation ``<stem>.zh.md`` of memory entry *path* at *rev*; empty when it has none."""
+    zh = path.removesuffix('.md') + '.zh.md'
+    code, text, _ = _run(root, 'cat-file', 'blob', f'{rev}:{zh}')  # by object name, as :func:`_blob`
+    return text if code == 0 and zh != path else ''
 
 
 def _move_door(old: str, new: str, status: str) -> str:

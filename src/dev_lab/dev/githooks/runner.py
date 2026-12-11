@@ -50,7 +50,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import familyroot, lockpins, metrics, venvpointer, walls
-from dev_lab.dev.githooks import fitting, inprocess, kitlag
+from dev_lab.dev.githooks import fitting, inprocess, kitlag, novenv
 from dev_lab.dev.githooks._gitread import (
     PushLine,
     clean_merge,
@@ -267,7 +267,7 @@ def _selected(
     the checkout's own environment would run in the wrong one. A judged stage whose every row is ``kit_only`` runs
     whole (a push of committed work needs no environment build); one holding any other row is REFUSED naming those
     rows and the bootstrap door, and an advisory stage runs only its ``bootstraps`` rows -- the ones that create the
-    missing venv (dev-lab #639).
+    missing venv (dev-lab #639) -- and its ``kit_only`` ones (the session-worktree mark of a new tree).
 
     Git's protocol: a push whose every ref is already up to date (a retry after an attempt that
     landed) still runs pre-push, with no ref line. It publishes nothing, so nothing is judged.
@@ -295,20 +295,7 @@ def _selected(
         )
     )
     if stage not in ADVISORY:
-        probe = os.environ.get(IMPORT_ERROR_ENV, '').strip()
-        cause = (
-            f'has an interpreter that cannot import dev_lab ({probe})'
-            if probe
-            else 'has no venv of its own that imports dev_lab (missing or half-built)'
-        )
-        emit(
-            f'[githooks] {stage}: refused -- {root.as_posix()} {cause}, and {", ".join(needing)} run only there '
-            f'(a kit_only row runs on any interpreter that imports dev_lab).\n'
-            f'[githooks] {stage}: Door: bootstrap it: {door} -- a tree that '
-            "builds native code queues there for the box's build claim, and a refusal names the holder: "
-            're-issue when that holder ends.',
-            err=True,
-        )
+        emit(novenv.refusal(stage, root, needing, door, probe=os.environ.get(IMPORT_ERROR_ENV, '').strip()), err=True)
         return None
     if said := _kit_behind_lock(stage, root, door):
         emit(said, err=True)
@@ -318,7 +305,7 @@ def _selected(
             emit(
                 f'[githooks] {stage}: this checkout has no venv -- {hook.id} bootstraps it; else run: {door}', err=True
             )
-    return tuple(hook for hook in chosen if hook.bootstraps)
+    return tuple(hook for hook in chosen if hook.bootstraps or hook.kit_only)
 
 
 def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:

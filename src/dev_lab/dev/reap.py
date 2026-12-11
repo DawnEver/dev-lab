@@ -6,6 +6,9 @@ names every process one of the declared signatures (:mod:`dev_lab.dev._reap_rows
 * an ORPHAN -- a family hook, runner, ledger writer or monitor script whose parent is dead or recycled (the parent
   is gone from the census, or is younger than its child), older than its row's budget;
   A tree that holds a box claim anywhere is never an orphan: a deliberate job's claim is judged by the ledger;
+  nor is one holding a LONG-LIVED process its launcher marked (:func:`long_lived`: the machine hearer its own lock
+  names by pid and creation stamp), detached on purpose to outlive every session; the same command line no mark
+  names (a stray second hearer) is an orphan like any other;
 * an ORPHANED BOX HOLDER -- any process holding a box claim (not a kept or external one, which outlive their launcher
   by design) whose parent is dead or recycled: a run forked under ``timeout`` outlived its shell and holds the room
   (dev-lab #1222). It matches no family signature; USER RULING D503: ``--apply`` stops it like any orphan. A live
@@ -54,7 +57,7 @@ from lab_commons.log import emit
 from lab_commons.proc import kill_process_tree
 from lab_commons.quantity import parse
 
-from dev_lab.dev import indexlock
+from dev_lab.dev import forgefeedstatus, indexlock, sessionworktrees
 from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
 from dev_lab.dev.harness import context
 from dev_lab.dev.sessionowner import owner
@@ -62,8 +65,8 @@ from dev_lab.dev.sessionwake import DEFAULT_TIMEOUT_S as AWAIT_DEFAULT_S
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
-    'BOUND_GRACE_S', 'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'git_busy', 'main',
-    'nothing_line',
+    'BOUND_GRACE_S', 'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'git_busy',
+    'long_lived', 'main', 'nothing_line',
     'reap', 'sweep',
     'transcript_age',
 ]  # fmt: skip
@@ -303,12 +306,14 @@ def find(
     now: float,
     held: Collection[int] = (),
     claimed: Collection[int] = (),
+    kept: Collection[int] = (),
     owner: Callable[[int], int | None] = lambda _pid: None,
 ) -> list[Finding]:
     """Every leaked ROOT in *census*: no finding sits inside another's tree, and none inside *me*'s own tree.
 
     *held* are the pids holding a box claim that may not outlive their launcher; *claimed* every pid holding any claim
-    (:func:`_claims`): no orphan row matches a tree that contains one. *owner* names the session pid a process's
+    (:func:`_claims`): no orphan row matches a tree that contains one; nor one that contains a *kept* pid
+    (:func:`long_lived`). *owner* names the session pid a process's
     environment inherited (:func:`dev_lab.dev.sessionowner.owner`): a tree whose owning session lives is never an
     orphan or a stray box holder -- a hook row excepted, whose orphan answers no one.
     """
@@ -321,7 +326,8 @@ def find(
     for one in table.values():
         if one.pid in spared or one.pid in mine:
             continue
-        orphan = None if claimed and _subtree(table, one.pid) & set(claimed) else _orphan(table, one, rows)
+        held_on = set(claimed) | set(kept)
+        orphan = None if held_on and _subtree(table, one.pid) & held_on else _orphan(table, one, rows)
         hit = orphan or _box_holder(table, one, held) or _idle(one, idle, transcripts, now)
         if hit is not None and hit.row not in HOOK_ROWS and hit.row is not idle and _session_lives(table, one, owner):
             continue
@@ -360,6 +366,16 @@ def _claims() -> tuple[set[int], set[int]]:
     return {one.pid for one in rows}, {one.pid for one in rows if not one.kept and one.probe is None}
 
 
+def long_lived() -> set[int]:
+    """The pids launched detached ON PURPOSE that still run: the machine hearer its own lock names.
+
+    The mark is the launcher's record (pid and creation stamp, :func:`dev_lab.dev.forgefeedstatus.alive`), never a
+    command line: a recycled pid marks nothing, and a ``forgefeed run`` the lock does not name is a stray.
+    """
+    held = forgefeedstatus.read_json(forgefeedstatus.lock_path())
+    return {int(str(held['pid']))} if forgefeedstatus.alive(held) else set()
+
+
 def _transcripts() -> Path:
     return Path(context().claude_config_dir or Path.home() / '.claude') / 'projects'
 
@@ -372,7 +388,14 @@ def _found() -> tuple[list[Finding], int] | None:
         return None
     claimed, held = _claims()
     found = find(
-        census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=held, claimed=claimed, owner=owner
+        census,
+        me=os.getpid(),
+        transcripts=_transcripts(),
+        now=time.time(),
+        held=held,
+        claimed=claimed,
+        kept=long_lived(),
+        owner=owner,
     )
     return found, len(census)
 
@@ -410,6 +433,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.apply:
         for line in indexlock.clear(Path.cwd()):
             emit(f'reap: {line}')
+    if held := sessionworktrees.stop_line(Path.cwd()):
+        emit(f'reap: {held}')
     kept = len(findings) - len(chosen)
     if kept:
         emit(f'reap: {kept} listed and left running -- {DOOR}')

@@ -45,6 +45,7 @@ from dev_lab.ops.httpsdoor import PATHS, HttpsDoor
 from dev_lab.ops.installpaths import Chown, keys_dir, prepare_paths, under
 from dev_lab.ops.installunits import SUPERVISE, UNIT, door, scheduled, service_unit
 from dev_lab.ops.judgerole import Judge
+from dev_lab.ops.mailserve import PATHS as MAIL_PATHS
 from dev_lab.ops.totp import write_private
 
 __all__ = ['BREAKGLASS_MACHINE', 'Rendered', 'family_env', 'files', 'install']
@@ -171,9 +172,39 @@ def _https_door(config: OpsConfig, name: str, role: HttpsDoor, account: str) -> 
 
 
 def https_doors(config: OpsConfig) -> list[Door]:
-    """The Caddy route of every declared HTTPS door."""
+    """The Caddy route of every declared HTTPS door, and the server mailbox's paths when it names a site."""
     roles = (('consent', config.consent), ('breakglass', config.breakglass))
-    return [Door(role.https_site, PATHS[name], role.https_port) for name, role in roles if role and role.https_port]
+    doors = [Door(role.https_site, PATHS[name], role.https_port) for name, role in roles if role and role.https_port]
+    mail = config.mail
+    return doors + ([Door(mail.site, path, mail.port) for path in MAIL_PATHS] if mail and mail.site else [])
+
+
+def _mail(config: OpsConfig) -> dict[str, str]:
+    """The server mailbox's unit (:mod:`dev_lab.ops.mailserve`), on 127.0.0.1 only, as its own account."""
+    if (role := config.mail) is None:
+        return {}
+    serve = [config.python, '-m', 'dev_lab.ops.mailserve', '--port', str(role.port), '--state', role.state,
+             '--gitea', role.gitea, '--auth-ttl', f'{role.auth_ttl:g}',
+             '--ingest-every', f'{role.ingest_every:g}']  # fmt: skip
+    if role.fallback_repo:
+        serve += ['--fallback-repo', role.fallback_repo, '--fallback-token-file', role.fallback_token_file]
+    unit = (
+        f'[Unit]\nDescription=Server mailbox and presence on 127.0.0.1:{role.port} (dev_lab.ops)\n'
+        'Wants=network-online.target\nAfter=network-online.target\n'
+        f'[Service]\nUser={role.user}\nExecStart={shlex.join(serve)}\nRestart=always\nRestartSec=5\n'
+        '[Install]\nWantedBy=multi-user.target\n'
+    )
+    return {f'etc/systemd/system/{_UNIT}-mail.service': unit}
+
+
+def _mail_steps(config: OpsConfig) -> list[str]:
+    """The mailbox's account and state directory (the log's owner), then (re)start its unit."""
+    if (role := config.mail) is None:
+        return []
+    unit = f'{_UNIT}-mail.service'
+    return [f'id {role.user} || useradd --system {role.user}',
+            f'install -d -o {role.user} -g {role.user} -m 0750 {shlex.quote(role.state)}',
+            'systemctl daemon-reload', f'systemctl enable {unit} && systemctl restart {unit}']  # fmt: skip
 
 
 def _https_steps(config: OpsConfig) -> list[str]:
@@ -236,6 +267,7 @@ def files(config: OpsConfig) -> dict[str, str]:
         **access,
         **scheduled(config),
         **forgerunner.files(config),
+        **_mail(config),
     }
     if both := sorted(unit for unit in config.retired_units if f'etc/systemd/system/{unit}' in rendered):
         msg = f'[ops] retired_units names units this config renders: {both}; a unit is rendered or retired, not both'
@@ -272,6 +304,7 @@ def _steps(config: OpsConfig, root: Path, prepared: list[str], access: Prepared 
                   f'systemctl enable --now {_UNIT}-breakglass-tick.timer']  # fmt: skip
     steps += _consent_steps(config, root)
     steps += _https_steps(config)
+    steps += _mail_steps(config)
     if (backup := config.backup) is not None and backup.dumpers:
         steps += [f'id {backup.account} || useradd --create-home --shell /bin/sh {backup.account}',
                   f'visudo -cf /etc/sudoers.d/{_UNIT}-{backup.account}', 'sshd -t && systemctl reload ssh']  # fmt: skip

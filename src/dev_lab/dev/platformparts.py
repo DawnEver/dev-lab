@@ -111,7 +111,8 @@ from dev_lab.dev.family import declared_in
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, HOLD_CONTEXT, NOT_PARTS, REVIEW_CONTEXT
 from dev_lab.dev.forgeoutbox import Post, PostFailed, enqueue, flush, run_attempt
-from dev_lab.dev.partfacts import Part, facts_of, latest, parsed, quoted
+from dev_lab.dev.partenvironment import elided, fault
+from dev_lab.dev.partfacts import Part, facts_of, failing_of, latest, parsed, quoted
 from dev_lab.dev.partrows import is_row, needs_of_row, row_part
 from dev_lab.dev.producer import AUTHORS_RED, Owner, unreachable, whose
 from dev_lab.dev.verdictenv import POLICY_CHARS, verdict_policy_at
@@ -158,9 +159,6 @@ PART_FIELD: Final = '{part}'
 
 #: How many hex digits of the sha a run's log prefix shows (:func:`run_tag`).
 _TAG_SHA: Final = 8
-
-#: How many ids a refusal names before eliding; the count is always given.
-_NAMED: Final = 5
 
 #: The remedy a missing part names: a host whose resources admit it claims it and runs :func:`producer_argv`.
 _PRODUCE: Final = 'a `dev_lab.dev.forge serve` host having every resource it needs claims and produces it'
@@ -293,10 +291,6 @@ def cluster_part(root: Path, head: str) -> ClusterPart:
     )
 
 
-def _elided(ids: Sequence[str]) -> str:
-    return ', '.join(ids[:_NAMED]) + (', ...' if len(ids) > _NAMED else '')
-
-
 def part_of(record: Mapping[str, Any]) -> Part:
     """The part a run record proves, by the strict rule in the module docstring.
 
@@ -308,35 +302,37 @@ def part_of(record: Mapping[str, Any]) -> Part:
     if not covered:
         msg = f'the {platform} record for {sha} covers no test -- an empty part is not a pass'
         raise PartRefusal(msg)
+    if why := fault(record):
+        raise PartRefusal(why)  # the host's, released class=environment (forgerunpost)
     flaky = sorted(record.get('flaky', ()))
     result = conclude(covered.values(), flaky)
     if result is Conclusion.INCONCLUSIVE:
         unanswered = sorted(node for node, one in covered.items() if one.met is None)
         msg = (
             f'the {platform} record for {sha} is INCONCLUSIVE: {len(unanswered)} of {len(covered)} covered test(s) '
-            f'gave no answer ({_elided(unanswered)})'
-            + (f' and {len(flaky)} were decided both ways ({_elided(flaky)})' if flaky else '')
+            f'gave no answer ({elided(unanswered)})'
+            + (f' and {len(flaky)} were decided both ways ({elided(flaky)})' if flaky else '')
             + ' -- gather again or re-submit; it is not posted, so no admission can cite it'
         )
         raise PartRefusal(msg)
     handed = {node: str(owner) for node, owner in record['handed'].items()}
     disowned = sorted(node for node, owner in handed.items() if owner == row_part(platform))
     if disowned:
-        msg = f'the {platform} record for {sha} hands off {len(disowned)} test(s) of its own part: {_elided(disowned)}'
+        msg = f'the {platform} record for {sha} hands off {len(disowned)} test(s) of its own part: {elided(disowned)}'
         raise PartRefusal(msg)
     unowned = sorted(node for node, owner in handed.items() if not PART_NAME.match(owner))
     if unowned:
-        msg = f'the {platform} record for {sha} hands {len(unowned)} test(s) to no part: {_elided(unowned)}'
+        msg = f'the {platform} record for {sha} hands {len(unowned)} test(s) to no part: {elided(unowned)}'
         raise PartRefusal(msg)
-    hands = dict(Counter(handed.values()))
     kept = dict(Counter(origin[:12] for node, origin in record.get('carried', {}).items() if node in covered))
     return Part(
         platform=platform,
         scope=scope,
         result=result,
         ran=len(covered) - sum(kept.values()),
-        hands=hands,
+        hands=dict(Counter(handed.values())),
         kept=kept,
+        **failing_of(covered),
         env=str(record.get('env', ''))[:POLICY_CHARS],
         policy=str(record.get('policy', ''))[:POLICY_CHARS],
         base=str(record.get('base', ''))[:12],

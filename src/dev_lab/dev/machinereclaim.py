@@ -101,8 +101,9 @@ _NICE: Final = 10
 def lower_priority() -> None:
     """Run this process (and the git it spawns) after every session's work: below-normal CPU, background I/O."""
     if sys.platform != 'win32':
+        # setpriority, not os.nice: after os.nice a macOS child still read niceness 0 (promote run 48543095824).
         with contextlib.suppress(OSError):
-            os.nice(_NICE)
+            os.setpriority(os.PRIO_PROCESS, 0, os.getpriority(os.PRIO_PROCESS, 0) + _NICE)
         return
     import ctypes  # noqa: PLC0415 -- Windows only
 

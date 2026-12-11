@@ -103,6 +103,7 @@ def test_a_detached_trees_name_is_refused_naming_its_door(lane: Path, tmp_path: 
 def test_a_remote_tracking_name_is_not_a_local_branch(lane: Path) -> None:
     code, line = discard(lane, _DECLARED, 'origin/main', _WORDS, quiet_s=0)
     assert (code, 'no local branch' in line) == (1, True), line
+    assert 'worktrees --remove <tree name> --approved' in line, 'a name that is no tree still names the detached door'
 
 
 def test_a_commit_free_worktree_needs_no_approval(lane: Path, tmp_path: Path) -> None:

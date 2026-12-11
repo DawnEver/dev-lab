@@ -29,7 +29,6 @@ is never carried to a host whose config it refuses (user ruling 2026-12-10).
 
 from __future__ import annotations
 
-import argparse
 import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -39,10 +38,9 @@ from typing import Any, Final
 
 from lab_commons.config import section
 
-from dev_lab.dev import devhost, devsource, forgesecrets, planrunupgrade, sshholdprobe, sshholdwire
+from dev_lab.dev import _planrun_secret, devhost, devsource, forgesecrets, planrunupgrade, sshholdprobe, sshholdwire
 from dev_lab.dev import remote as ssh_remote
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.planremote import Remote
 from dev_lab.dev.planrunsources import declared_at, listed_at, text_at
 from dev_lab.dev.planrunsteps import (
@@ -54,6 +52,7 @@ from dev_lab.dev.planrunsteps import (
     Steps,
     last_line,
     ops_command,
+    protect_target,
     step_stdin,
 )
 from dev_lab.dev.reviewgate import DeclarationUnread
@@ -80,7 +79,6 @@ __all__ = [
     'host_ready',
     'issuer_subject',
     'preflight',
-    'protect_target',
 ]
 
 #: ``(forge host, owner/name, ref)`` -> the repo's ``pyproject.toml`` text at the ref, read here.
@@ -144,18 +142,6 @@ def _no_stdin(step: Step) -> str | None:
     return None
 
 
-def protect_target(argv: Sequence[str]) -> tuple[str, str]:
-    """``(repo, ref)`` a ``forge protect apply`` argv names; the ref defaults as the host's parser does."""
-    if '--repo' not in argv:
-        msg = f'`{shlex.join(argv)}` names no --repo'
-        raise ConsentRefused(msg)
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument('--repo')
-    parser.add_argument('--ref', default=FAMILY_INTEGRATION)
-    found, _ = parser.parse_known_args(list(argv))
-    return found.repo, found.ref
-
-
 #: ``(dest, action, argv)`` -> ``(subject, standing refusal)`` *dest* answers for that step, read without a code.
 type IssuerSubject = Callable[[str, str, list[str]], tuple[str, str | None]]
 
@@ -178,6 +164,7 @@ class Readers:
     config_source: Callable[[], str] = devsource.config_source
     issued: IssuerSubject = issuer_subject
     target: planrunupgrade.TargetTree = planrunupgrade.target_here
+    tip: planrunupgrade.TipReader = planrunupgrade.ref_tip
 
 
 def config_subject(
@@ -192,10 +179,18 @@ def _rederives(action: str) -> bool:
     return action in ACTIONS and ACTIONS[action].rederives
 
 
-def _local_subject(step: Step, readers: Readers) -> tuple[str, str]:
-    """``(subject, where it was read)`` of a :meth:`~.planrunsteps.Step.derivable` step."""
+def _derivable(step: Step) -> bool:
+    return bool(step.forge or step.config_host)
+
+
+def _local_subject(action: str, step: Step, readers: Readers) -> tuple[str, str]:
+    """``(subject, where it was read)`` of a :func:`_derivable` step granting *action*."""
     if step.config_host:
         source = readers.config_source()
+        if action == UPGRADE_ACTION:  # the tip of the [ops.upgrade] ref hosts/<name>.toml declares in *source*
+            return planrunupgrade.declared_subject(
+                devhost.host_file(step.config_host), readers.text, source, readers.tip
+            ), source
         return config_subject(step.config_host, readers.text, source, listed=readers.listed), source
     repo, ref = protect_target(step.argv)
     read = partial(readers.declared, step.forge, repo)
@@ -212,10 +207,11 @@ BLOCKED_DOOR: Final = 'Door: fix each blocker named above, then run preflight ag
 UNREAD: Final = (ForgeRefused, DeclarationUnread, ForgeCallFailed, ConsentRefused, ValueError)
 
 
-def _derived_here(granted: str, step: Step, readers: Readers) -> tuple[str, bool]:
+def _derived_here(grant: Mapping[str, str], step: Step, readers: Readers) -> tuple[str, bool]:
     """``(verdict, blocked)`` of a step whose subject is derived HERE rather than asked of its host."""
+    granted = grant['subject']
     try:
-        derived, where = _local_subject(step, readers)
+        derived, where = _local_subject(grant['action'], step, readers)
     except UNREAD as unread:
         return f'BLOCKED -- the subject cannot be derived here ({unread})', True
     if derived != granted:
@@ -306,8 +302,8 @@ def _rederived_by(plan: Plan, steps: Steps, index: int) -> int | None:
 def _read_unreached(plan: Plan, steps: Steps, index: int, readers: Readers) -> Checked:
     """The verdict of a step on an unreached host whose subject only that host derives: read, no code."""
     grant, step = plan.grants[index], steps.steps[index]
-    if step.stdin_local is not None or step.stdin_task is not None:
-        return 'BLOCKED -- its host is unreachable and its subject hashes stdin that never leaves here', True, ''
+    if (stdin := _planrun_secret.stdin_verdict(grant, step)) is not None:
+        return stdin
     try:
         derived, refusal = readers.issued(step.dest, grant['action'], list(step.argv))
     except (ConsentRefused, OSError) as unread:
@@ -331,8 +327,8 @@ def _host_check(plan: Plan, steps: Steps, index: int, remote: Remote, readers: R
     after = _rederived_by(plan, steps, index)
     changed = plan.grants[after - 1]['action'] if after else ''
     if status:
-        if after and step.derivable(grant['action']):
-            verdict, blocked = _derived_here(grant['subject'], step, readers)
+        if after and _derivable(step):
+            verdict, blocked = _derived_here(grant, step, readers)
             return (f'{verdict}; its door after step {after} (installed by that {changed})', blocked,
                     f'its door, installed by step {after}')  # fmt: skip
         if after:
@@ -340,7 +336,7 @@ def _host_check(plan: Plan, steps: Steps, index: int, remote: Remote, readers: R
                     f'its door and subject, after step {after}')  # fmt: skip
         return f'BLOCKED -- no sudo door for `{shlex.join(step.argv)}` ({last_line(said)})', True, ''
     if step.forge:  # derived here (it names where a mismatch was read), THEN asked of its reached host
-        verdict, blocked = _derived_here(grant['subject'], step, readers)
+        verdict, blocked = _derived_here(grant, step, readers)
         if blocked:
             return verdict, True, ''
     return _asked_of_host(plan, steps, index, remote, after)
@@ -359,15 +355,9 @@ def _asked_of_host(plan: Plan, steps: Steps, index: int, remote: Remote, after: 
         why = (f'the host could not derive the subject ({derived})' if status else
                f'the host derives subject {derived}, the plan grants {granted}')  # fmt: skip
         return f'BLOCKED -- {why}', True, ''
-    return _stands(refusal, plan, steps, index) or _carried(plan.grants[index]['action'], step, granted, remote)
-
-
-def _carried(action: str, step: Step, granted: str, remote: Remote) -> Checked:
-    """Green, unless *action* is an upgrade its host's INSTALLED upgrade cannot carry out (:mod:`.planrunupgrade`)."""
-    if action != UPGRADE_ACTION:
-        return 'green', False, ''
-    blocker, unchecked = planrunupgrade.doomed(step, granted, remote)
-    return (blocker, True, '') if blocker else ('green', False, unchecked)
+    return _stands(refusal, plan, steps, index) or planrunupgrade.carried(
+        plan.grants[index]['action'], step, granted, remote
+    )
 
 
 #: What no preflight can ask of a host it did not reach, whichever way the step's subject was checked.
@@ -426,10 +416,15 @@ def preflight(
                        f'green (here: python -m {shlex.join(step.argv)} via {endpoint})')  # fmt: skip
         elif step.dest in unreached:
             verdict, fault, later = (
-                (*_derived_here(grant['subject'], step, readers), '') if step.derivable(grant['action']) else
+                (*_derived_here(grant, step, readers), '') if _derivable(step) else
                 _read_unreached(plan, steps, index, readers)
             )  # fmt: skip
-            if not fault and step.config_host and (unsettled := _unsettled(plan, steps, index, readers)):
+            if (
+                not fault
+                and grant['action'] == CONFIG_ACTION
+                and step.config_host
+                and (unsettled := _unsettled(plan, steps, index, readers))
+            ):
                 verdict, fault = unsettled, True
             verdict = f'{verdict} on {step.dest} (unreachable: its door is checked at run)'
             later = f'{_UNREACHED}; {later}' if later else _UNREACHED

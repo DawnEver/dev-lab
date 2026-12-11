@@ -24,7 +24,7 @@ from dev_lab.ops.consent.client import spent_ids
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.issuer import Issuer, keygen
 from dev_lab.ops.consent.plan import parsed
-from dev_lab.ops.secretplace import subject
+from dev_lab.ops.secretsubject import subject
 
 HOST = 'ops@judge.example.org'
 CANDIDATE = '/srv/plan/candidate.toml'

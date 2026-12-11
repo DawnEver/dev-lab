@@ -54,7 +54,7 @@ READ: Final = 'read'
 #: collaborator's permission holds on EVERY unit of the repo, Actions included, so a held repo's CI is readable; a
 #: repo reached only through an org team holds that team's units, and one without ``repo.actions`` refuses the
 #: Actions API ("user should have specific read permission") -- why configcheck refuses a write account that omits
-#: a forge repo (:func:`dev_lab.ops.configcheck.write_gaps`). A review
+#: a forge repo (:func:`dev_lab.ops.forgewrite.write_gaps`). A review
 #: posts a pull review and a commit status; Gitea routes ``POST /repos/{o}/{r}/statuses/{sha}`` behind
 #: ``reqRepoWriter(unit.TypeCode)``, so a reviewer is a WRITE collaborator and its token's scopes are its limit. A
 #: break-glass merger merges past branch protection, which Gitea allows only a REPOSITORY admin -- never org or site.

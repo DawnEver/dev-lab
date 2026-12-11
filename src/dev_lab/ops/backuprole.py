@@ -47,6 +47,9 @@ class Backup(Placement):
     ``mirror_metadata`` adds each repo's pulls (with reviews and head statuses) and issues as JSON, read through the
     forge's API with the read token in ``mirror_tokens[<host>]`` (a file), anonymously for a host naming none. A
     ``git_mirror`` with no mirror or no cache, one repository twice, or a token no mirror uses is refused at load.
+
+    The ``mail`` dumper copies the server mailbox's log (``mail_state``, the ``[ops.mail] state`` directory) as one
+    consistent sqlite snapshot; ``mail`` without ``mail_state``, or ``mail_state`` without ``mail``, is refused.
     """
 
     dumpers: tuple[str, ...] = ()
@@ -70,9 +73,13 @@ class Backup(Placement):
     mirror_cache: str = ''
     mirror_metadata: bool = False
     mirror_tokens: Mapping[str, str] = field(default_factory=dict)
+    mail_state: str = ''
 
     def __post_init__(self) -> None:
-        """Refuse a ``git_mirror`` declaration that lies (see the class docstring)."""
+        """Refuse a ``git_mirror`` or ``mail`` declaration that lies (see the class docstring)."""
+        if ('mail' in self.dumpers) != bool(self.mail_state):
+            msg = '[ops.backup] the mail dumper and mail_state go together: name both (mail_state = [ops.mail] state)'
+            raise ValueError(msg)
         if 'git_mirror' not in self.dumpers:
             declared = zip(
                 _MIRROR_KEYS, (self.mirrors, self.mirror_cache, self.mirror_metadata, self.mirror_tokens), strict=True
