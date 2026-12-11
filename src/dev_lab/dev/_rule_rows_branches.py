@@ -114,11 +114,12 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'Every pull request targets the integration branch, and a task lands as ONE PR whose head is its '
             '`pr/<task>/integration` (D558), never one PR per feature: the integrator lands it and closes each PR '
             'folded into it with a comment naming the cause (folded into #<N>); one opened against the trunk is '
-            'retargeted with a comment saying why. Each task branch carries ONE integration comment (or, without a '
-            'PR, one `integration` commit status) updated in place by `forge integration`, never a new one per '
-            'tick; a missing or failing verdict gates only the land onto integrate/main (D554).'
+            'retargeted with a comment saying why. Its ONE integration comment is updated in place; a missing '
+            'verdict gates only the land (D554). A repo declaring `[tool.dev_lab.integrator] pr_heads = '
+            '"integration"` (D97) has `forge pr create`/`ready` refuse any other head (`derived`, `pr/relock` '
+            'excepted); frozen rows ride that PR.'
         ),
-        ('tests/test_dev_branchflow.py',),
+        ('tests/test_dev_branchflow.py', 'tests/test_dev_prheads.py'),
     ),
     (
         'ONE-WRITER-PER-SESSION-BRANCH',

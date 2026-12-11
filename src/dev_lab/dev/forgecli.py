@@ -142,10 +142,11 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
 
 
 def _ready_refusals(root: Path, client: Client, pull: PullRequest) -> list[str]:
-    """The ready door's judgment: a current head (:mod:`prcurrent`) inside its task's scope (TASK-SCOPE)."""
-    from dev_lab.dev import forgetaskplan, prcurrent  # noqa: PLC0415 -- a door, imported when its verb runs
+    """The ready door's judgment: a declared head (:mod:`prheads`), current, in scope (TASK-SCOPE)."""
+    from dev_lab.dev import forgetaskplan, prcurrent, prheads  # noqa: PLC0415 -- a door, imported when its verb runs
 
-    return [*prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
+    heads = [said] if (said := prheads.head_refusal(root, pull.head)) else []
+    return [*heads, *prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
 
 
 def _drafted(verb: str, argv: list[str]) -> int:

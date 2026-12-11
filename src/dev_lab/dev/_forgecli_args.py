@@ -15,7 +15,7 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
+from dev_lab.dev import forgedraft, forgepr, issuetracked, prheads, privatemarkers
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.forgepublish import issue_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
@@ -222,6 +222,15 @@ def parser() -> argparse.ArgumentParser:
     return built
 
 
+def _branch_refusal(args: argparse.Namespace, root: Path) -> str:
+    """A ``pr create`` head the repo's ``pr_heads`` refuses, or a ``pr retarget`` base it does not declare."""
+    if (args.noun, args.verb) == ('pr', 'create'):
+        return prheads.head_refusal(root, args.head)
+    if (args.noun, args.verb) == ('pr', 'retarget'):
+        return forgepr.retarget_refusal(args.number, args.base, forgepr.declared_bases(root))
+    return ''
+
+
 def refused(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
@@ -242,9 +251,7 @@ def refused(
         parser.error('pr edit: nothing to write -- give --title T, --body B, --body-file F or --append-line L')
     if (args.noun, args.verb) == ('pr', 'create') and args.ready and args.ready_when_current:
         parser.error('pr create: --ready opens it ready; --ready-when-current opens a draft -- choose one')
-    if (args.noun, args.verb) == ('pr', 'retarget') and (
-        said := forgepr.retarget_refusal(args.number, args.base, forgepr.declared_bases(root))
-    ):
+    if said := _branch_refusal(args, root):
         return said
     if (published := _PUBLISHED_TEXT.get((args.noun, args.verb))) is None:
         return None
