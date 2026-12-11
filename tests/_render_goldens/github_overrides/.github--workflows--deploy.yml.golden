@@ -1,0 +1,82 @@
+# Rendered by dev_lab.dev.ciworkflows from TOML (dev_lab/dev/ci_base.toml + [tool.dev_lab.ci] in pyproject.toml). Hand edits are refused; edit the TOML and run `python -m dev_lab.dev.ciworkflows render`.
+{
+  "name": "Deploy",
+  "on": {
+    "push": {
+      "branches": [
+        "main"
+      ]
+    },
+    "workflow_dispatch": {}
+  },
+  "concurrency": {
+    "group": "deploy",
+    "cancel-in-progress": false
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "jobs": {
+    "deploy": {
+      "if": "${{ github.ref == 'refs/heads/main' }}",
+      "runs-on": "ubuntu-latest",
+      "env": {
+        "HEAD_SHA": "${{ github.sha }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v4",
+          "with": {
+            "ref": "${{ env.HEAD_SHA }}",
+            "fetch-depth": 0
+          }
+        },
+        {
+          "name": "Install uv",
+          "uses": "astral-sh/setup-uv@v5",
+          "with": {
+            "enable-cache": true
+          }
+        },
+        {
+          "name": "Install the macOS interpreter and its Tk",
+          "if": "${{ runner.os == 'macOS' }}",
+          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+        },
+        {
+          "name": "Sync the environment",
+          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+        },
+        {
+          "name": "Check out backend at its pin",
+          "shell": "bash",
+          "env": {
+            "REPOSITORY": "https://forge.example/owner/backend.git",
+            "REV": "0123456789abcdef0123456789abcdef01234567",
+            "WHERE": "backend",
+            "TOKEN": "${{ secrets.BACKEND_READ_TOKEN }}"
+          },
+          "run": "set -euo pipefail\nurl=\"$REPOSITORY\"\nif [ -n \"${TOKEN:-}\" ]; then url=\"https://x-access-token:${TOKEN}@${REPOSITORY#https://}\"; fi\ngit init -q \"$WHERE\"\ngit -C \"$WHERE\" fetch -q --depth 1 \"$url\" \"$REV\"\ngit -C \"$WHERE\" checkout -q FETCH_HEAD\n"
+        },
+        {
+          "name": "Build the environment of backend",
+          "run": "uv run --no-sync python -m dev_lab.dev.dep --bootstrap backend"
+        },
+        {
+          "name": "Build: python scripts/build_site.py --backend backend",
+          "run": "uv run --no-sync python scripts/build_site.py --backend backend"
+        },
+        {
+          "name": "Deploy output/site (cloudflare-assets)",
+          "working-directory": "output/site",
+          "shell": "bash",
+          "run": "set -euo pipefail\nnode=\"$(uv run --no-sync python -c 'from dev_lab.dev.jsrun import node_path; print(node_path())')\"\nbin=\"$(dirname \"$node\")\"\nPATH=\"$bin:$PATH\" \"$node\" \"$bin/../lib/node_modules/npm/bin/npx-cli.js\" --yes wrangler@4 deploy\n",
+          "env": {
+            "CLOUDFLARE_API_TOKEN": "${{ secrets.CLOUDFLARE_API_TOKEN }}",
+            "CLOUDFLARE_ACCOUNT_ID": "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
+          }
+        }
+      ]
+    }
+  }
+}

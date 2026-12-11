@@ -491,6 +491,29 @@ it as one of the wave's merges and audits the parts state it read; it posts no s
 --family` makes that identity the trunk's only push-past-checks actor (GitHub: `bypass_mode: always` on the trunk
 ruleset, `pull_request` on integration; Gitea: the break-glass login in the trunk push whitelist).
 
+## Deploying on the trunk's advance
+
+A repo that publishes a built static tree declares it once; the family CI door renders `deploy.yml`, which
+deploys each time the trunk advances (and on `workflow_dispatch`), never on a pull request or another branch:
+
+```toml
+[tool.dev_lab.deploy]
+target = "cloudflare-assets"     # Workers static assets: `wrangler deploy` (pinned major) in the directory
+build = ["<command>", "..."]     # the repo's own build, each run by `uv run --no-sync` in the repo root
+directory = "<built dir>"        # the built tree, holding the target's config
+
+[tool.dev_lab.deploy.checkouts.<path>]   # optional: another repository the build reads
+repository = "https://<host>/<owner>/<repo>.git"
+rev = "<40-hex commit>"          # the pin the site is built from
+token = "<SECRET_NAME>"          # optional: the Actions secret reading a private repository
+bootstrap = true                 # optional: its environment by `dev_lab.dev.dep --bootstrap`
+```
+
+The job sets up with the base's `setup` steps (the ones ci.yml uses), reads `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` from the repository's Actions secrets, and runs in one `deploy` concurrency group, so two
+deploys never overlap. The promote job, whose token push starts no workflow, dispatches it after promoting. A
+malformed declaration is refused naming the key. The mechanism is `dev_lab.dev.sitedeploy`'s docstring.
+
 ## The merge audit
 
 `MERGE-DEVIATIONS-NAMED`: a merge may not lose or rewrite a test in silence.
