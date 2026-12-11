@@ -40,10 +40,12 @@ def test_every_part_this_repo_needs_has_a_producer(monkeypatch: pytest.MonkeyPat
 def test_this_repo_declares_no_scarce_part_and_a_declared_one_waits_only_by_reach() -> None:
     """User ruling 2026-11-05: every dev-lab test runs on a hosted runner, so this repo has no scarce part.
 
+    Its one resource is ``hostsconfig`` (D197, a reachable hosts-config clone), which is not scarce.
+
     SCARCE-PARTS-BY-REACH (:mod:`dev_lab.dev.forgescarce`) stays family mechanism, read here on a planted
     declaration. PLANTED CONTROL: base is never scarce.
     """
     own = read_vocabulary((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
-    assert (own.resources, own.scarce) == ((), ())
+    assert (own.resources, own.scarce) == (('hostsconfig',), ())
     planted = read_vocabulary('[tool.lab_commons.tests]\nresources = ["workstation"]\nscarce = ["workstation"]\n')
     assert scarce_parts(['base', 'workstation'], planted.scarce) == {'workstation'}
