@@ -34,6 +34,9 @@ Seven checks, each generic (the repository's own facts arrive as the files it ho
 - CONFIG-IS-ACCESS-TASK-IS-ALLOCATION (:mod:`dev_lab.dev.allocation`): a host or family file holds no
   allocation-shaped key (``use``, ``for``, ``allocation``, ``scenario``, ``assigned``, ``task`` ...) and no value
   naming an open task (``--tasks``, default the machine's ledger); each refusal names ``task allocate``;
+- FAMILY-KEY-DECLARED (:mod:`dev_lab.dev.famtests.familykeys`, the reverse side): the family file keeps every key
+  the locked lab-commons reads with no fallback (:func:`lab_commons.storage.required_family_keys`), so retiring
+  one is refused until lab-commons no longer requires it (:func:`required_key_defects`);
 - a change NEEDS CONSENT when it touches a boundary key (:func:`dev_lab.ops.configdoor.boundary`): merging it
   grants nothing, applying it still needs the user's ``ops.config`` consent, so the PR is labeled :data:`LABEL`.
 
@@ -50,6 +53,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 from urllib.parse import urlsplit
 
+from lab_commons import storage
 from lab_commons.box.machine import seat_count
 from lab_commons.log import emit
 
@@ -85,6 +89,7 @@ __all__ = [
     'main',
     'needs_consent',
     'open_tasks',
+    'required_key_defects',
     'vendor_seat_defects',
     'write_gaps',
 ]
@@ -332,6 +337,19 @@ def check_family(path: Path) -> list[str]:
     return found
 
 
+def required_key_defects(path: Path) -> list[str]:
+    """Each required key the family file at *path* lacks (FAMILY-KEY-DECLARED, the retiring side)."""
+    try:
+        parsed = tomllib.loads(path.read_text(encoding='utf-8'))
+    except tomllib.TOMLDecodeError:
+        return []  # check_family names the file as not TOML
+    return [
+        f'{path.name}: {key} is required by the locked lab-commons (lab_commons.storage.FAMILY_KEYS): keep it '
+        'declared until a lab-commons change that no longer reads it has landed (FAMILY-KEY-DECLARED)'
+        for key in storage.undeclared_family_keys(parsed)
+    ]
+
+
 def _listed(name: str, card: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:
     """Each (role, url, where) host card *name* lists a repo for: its judge's and relocker's repos, its promoter's."""
     ops = card.get('ops', {})
@@ -415,6 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     defects += check_routes(args.hosts)
     if args.family is not None:
         defects += check_family(args.family) + check_roles(args.family, args.hosts)
+        defects += required_key_defects(args.family)
     for line in defects:
         emit(f'refused: {line}', err=True)
     if args.against is not None:
