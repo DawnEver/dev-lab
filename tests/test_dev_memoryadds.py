@@ -537,6 +537,30 @@ def test_planted_an_amendment_needs_its_note_its_approval_and_one_for_one_lines(
     assert len(found) == 1, found
 
 
+_ZH = ENTRY.removesuffix('.md') + '.zh.md'
+
+
+@pytest.mark.parametrize(
+    ('zh', 'accepted'), [('The user said: D31 decide it NOT yourself.\n', True), ('Other.\n', False)]
+)
+def test_planted_lines_moved_verbatim_into_the_zh_translation_are_an_amendment(
+    repo: Path, *, zh: str, accepted: bool
+) -> None:
+    """D26: a line removed from <stem>.md is admitted only when the same change's <stem>.zh.md holds it verbatim."""
+    _write(repo, ENTRY, _WRONG)
+    _commit(repo, 'wrong', ENTRY)
+    _git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    base = _lane(repo)
+    _write(repo, ENTRY, f'---\nname: an-entry\ndescription: d\n---\n\n{_amend_note()}\n\nBody.\n')
+    _write(repo, _ZH, zh)
+    _commit(repo, 'move to zh', ENTRY, _ZH)
+    found = [p for p in memoryadds.problems_between(repo, base, 'HEAD') if p.startswith(ENTRY)]
+    assert (found == []) is accepted, found
+    if not accepted:
+        assert 'one-for-one' in found[0]
+        assert '.zh.md' in found[0]
+
+
 _HEAD = '---\nname: an-entry\ndescription: d\n---\n\n'
 _NOTED = _HEAD + '> Amended 2026-11-13: a typo -- approved: "\u540c\u610f\u8865\u5168"\n\nBody.\n'
 _TRANSLATED = '> Amended 2026-11-13: a typo -- approved: "agreed, complete it" (user, translated)'
