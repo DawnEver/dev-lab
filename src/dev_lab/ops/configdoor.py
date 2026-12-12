@@ -177,16 +177,30 @@ def boundary(changed: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def git_with_env(argv: list[str], env: Mapping[str, str]) -> tuple[int, str]:
-    """Run one network git through the retry door with *env* added; git's output may echo a header: never returned."""
+    """Run one network git through the retry door with *env* added; ``(exit, its last attempt's output)``.
+
+    The output is returned raw: the caller, which holds the token, redacts it before any refusal repeats it.
+    """
     report = run_network_verb(argv, env=child_env(env), timeout=300)
-    return report.returncode, ''
+    return report.returncode, report.attempts[-1].output if report.attempts else ''
+
+
+def _fetch_refusal(source: ConfigSource, status: int, said: str, token: str) -> str:
+    """Why the clone of *source* failed: git's last lines (the token redacted) and the door."""
+    lines = [line for line in (said.replace(token, '<token>') if token else said).splitlines() if line.strip()]
+    told = '; '.join(lines[-3:]) or 'git said nothing'
+    return (
+        f'fetching {source.source}@{source.ref} failed (git exit {status}: {told}). Door: the account running this '
+        f'verb must read a live forge token for {source.source} in {source.token_file} and reach that forge over '
+        f'HTTPS; an authentication refusal is a stale token there (renew it), a connection one is the host route'
+    )
 
 
 def fetch(source: ConfigSource, *, run: EnvRunner) -> Fetched:
     """``source.path`` (and ``source.family``'s file) at the tip of ``source.ref``, cloned over HTTPS, read token.
 
     One clone serves both files. The token goes into the git process's environment as an ``http.extraHeader``
-    (``GIT_CONFIG_*``), never on argv, and no refusal repeats git's output (it could echo the header).
+    (``GIT_CONFIG_*``), never on argv; a refusal repeats git's last lines with the token redacted, and names its door.
 
     Raises:
         ConfigRefused: the clone failed or the declared file is not in it.
@@ -202,10 +216,9 @@ def fetch(source: ConfigSource, *, run: EnvRunner) -> Fetched:
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         target = Path(scratch) / 'config-source'
         argv = ['git', 'clone', '--quiet', '--depth', '1', '--branch', source.ref, source.source, str(target)]
-        status, _said = run(argv, env)
+        status, said = run(argv, env)
         if status != 0:
-            msg = f'fetching {source.source}@{source.ref} failed (git exit {status})'
-            raise ConfigRefused(msg)
+            raise ConfigRefused(_fetch_refusal(source, status, said, token))
         texts = [_read(target, source, name) for name in (source.path, source.family.get('file'))]
         if where := _clients_declared(texts[0]):  # the REVIEWED file's own declaration, never the live one's
             files = {found.name: found.read_text(encoding='utf-8') for found in (target / where).glob('*.toml')}
