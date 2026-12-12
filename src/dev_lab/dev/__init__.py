@@ -243,6 +243,11 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.jobparts` -- the same parts produced by workflow jobs: the matrix of parts and runners,
   one producer per part, and ``absent`` (pending, since when) for every part no job settled.
 * :mod:`dev_lab.dev.hostedjobs` -- a declared hosted part's own workflow job: setup, key bundles, produce, forget.
+* :mod:`dev_lab.dev.ostiers` -- the OS tiers of a run: the platform paths that widen a pull request past Linux
+  (D178) and each OS's shard count (D179), declared data a repo overrides in ``[tool.dev_lab.parts]``.
+* :mod:`dev_lab.dev.partshards` -- a part split across runners: each shard's slice and record, and the one part
+  their union composes to (a missing or uncovered shard is never a PASS).
+* :mod:`dev_lab.dev.nightlyred` -- a full run's red row opened as one ``kind:defect`` FIX issue and an alarm.
 * :mod:`dev_lab.dev.hostedparts` -- ``[tool.dev_lab.parts] hosted``: the parts run in a hosted job of their own,
   read and refused by shape.
 * :mod:`dev_lab.dev.hostedsetup` -- a hosted part's setup, run by its job; a failure posts the part ``error`` under
@@ -256,6 +261,7 @@ are too unqualified to survive being flattened into a namespace this wide.
   workstation posts its full part; a producer dedupes by content key and spot-checks workstation records.
 * :mod:`dev_lab.dev.verdictstore` -- the run-records store read by content key (tree, env key, part): a PASS
   of no revoked box, cited on a sha through the status door.
+* :mod:`dev_lab.dev.nativespec` -- NATIVE SPEC: the cluster's derived native (inputs, build, stamp, check), D196 A.
 * :mod:`dev_lab.dev.buildidentity` -- NATIVE BUILD IDENTITY: an editable path dependency keyed by a hash of its
   build inputs, stamped at build; ``verify`` refuses a native built from other inputs than the tree's.
 * :mod:`dev_lab.dev.verdictenv` -- the env key a verdict cites: every installed distribution but the project
@@ -273,15 +279,18 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.lockcheck` -- the PIN reading (half of PIN + FRESHNESS): a commit commits ``uv.lock`` and
   every hold below the newest declares its reason; judged on the forge by ``famtests.lockpin``, relocked by ``relock``.
 * :mod:`dev_lab.dev.relock` -- the bound executor relocks a stale integration lock through ONE pull request.
-* :mod:`dev_lab.dev.relocktrigger` -- a lock past ``lock/lag`` triggers that executor from the tick itself (D79).
 * :mod:`dev_lab.dev.locklag` -- how far a lock's floated siblings lag their line, in TIME: one window for every door
 * :mod:`dev_lab.dev.drift` -- the serve tick alarms a lock pin left behind its dependency, or a host off its lock.
 * :mod:`dev_lab.dev.forgeheadgate` -- ``session-branch``, ``pr-current``, ``lock/lag`` and ``hooks-wired``
   statuses on every open PR head, each naming its fix; the merge requires ``session-branch``, the rest alarm.
 * :mod:`dev_lab.dev.lanepolicy` -- the branch names a repo declares in
   ``[tool.dev_lab.integrator]``, read by the queue, admission, the tick and the record attacher.
+* :mod:`dev_lab.dev.prheads` -- ``[tool.dev_lab.integrator] pr_heads``: a repo declaring ``integration`` opens and
+  readies a PR only from an open task's ``pr/<task>/integration`` (one PR per task); the default opens any head.
 * :mod:`dev_lab.dev.platformparts` -- a result COMPOSED of one part per need-set the suite derives
   (``base``, ``jmag``, ``femm+windows``...), each a ``tests/<part>`` status on the forge.
+* :mod:`dev_lab.dev.partenvironment` -- a record whose reds are the host's missing native build is no verdict:
+  released ``class=environment`` and requeued, never posted FAIL against the tree.
 * :mod:`dev_lab.dev.partfacts` -- one ``tests/<part>`` status read as a (part, env, policy) fact; a later post
   replaces only its own fact.
 * :mod:`dev_lab.dev.partrows` -- the name of an OS-qualified part row (``base@windows``): its part, its
@@ -442,6 +451,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgerecords` -- run records as cleanable forge attachments; ``records prune``.
 * :mod:`dev_lab.dev.forgerecordkeep` -- what a records prune keeps: record names, live shas, the selection.
 * :mod:`dev_lab.dev.forgerecordpurge` -- generation-less unit results deleted once: ``--dry-run`` or ``--apply``.
+* :mod:`dev_lab.dev.forgerecordfailures` -- a failed part's red ids read from its run record: ``records failures``.
 * :mod:`dev_lab.dev.forgeunit` -- compute units on the forge: shared results (first wins), a unit offered as a Job.
 * :mod:`dev_lab.dev.toolrelease` -- a pinned tool release (rclone): sha256-checked, installed user-space.
 * :mod:`dev_lab.dev.familyroot` -- the MAIN checkout and the family root, from git alone (no lab-commons subpackage).
@@ -451,7 +461,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgeorigin` -- the commit-msg ``Forge-Host:`` stamp a ``[priority] hosts`` entry matches.
 * :mod:`dev_lab.dev.forgetake` -- the claim pass of a tick: each ranked candidate claimed while it admits.
 * :mod:`dev_lab.dev.forgerequest` -- a request: a head's status-declared job ranked, admitted and run on the part path.
-* :mod:`dev_lab.dev.forgerequestfull` -- ``forge request full --sha``: re-queue an integration head's stalled full tier.
+* :mod:`dev_lab.dev.forgerequestfull` -- ``forge request full --sha|--pr``: re-queue a served head's stalled parts.
 * :mod:`dev_lab.dev.forgeseatrequest` -- a verification cluster seat runs a claimed request as a bounded Slurm job.
 * :mod:`dev_lab.dev.forgerequesthost` -- how a serve host treats a request: trust, the unadmitted reminder, its verdict.
 * :mod:`dev_lab.dev.forgerequestreap` -- a request carried to a moved head, expired at its deadline; issues drained.
@@ -528,6 +538,10 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgeroute` -- a run record's reds grouped by ``[tool.dev_lab.areas]``, one issue per area.
 * :mod:`dev_lab.dev.integrator` -- the merge queue DERIVED from origin refs and the tests/<part> parts.
 * :mod:`dev_lab.dev.trialmerge` -- what a merge WOULD do (behind, conflicts) from objects alone, no checkout.
+* :mod:`dev_lab.dev.ratchetmerge` -- the ``ratchet-min`` git merge driver: a TYPES-RATCHET record conflict resolves
+  to the per-owner minimum; any other hunk stays a conflict.
+* :mod:`dev_lab.dev.toolcensus` -- the tool census: what third-party tools this seat really has, measured, beside
+  what its machine file declares (``--post`` publishes the host card).
 * :mod:`dev_lab.dev.forgepulls` -- PR list/retarget, ONE marker-found comment per subject, the incremental issue
   read, both forges.
 * :mod:`dev_lab.dev.integrate` -- ``promote <sha>``: ORIGIN's trunk fast-forwards, by a non-forced push, to a
@@ -631,9 +645,10 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.taskmodules` -- new work lands on a module task named explicitly; the umbrella marks itself.
 * :mod:`dev_lab.dev.taskremind` -- the Stop row reminding a task branch with unpushed work to push.
 * :mod:`dev_lab.dev.machinehooks` -- the session checks run from the machine's dev-lab environment, not a checkout's.
+* :mod:`dev_lab.dev.ephemeralbox` -- an ephemeral box ([dev] persist) rebuilds what a reboot lost at session start.
 * :mod:`dev_lab.dev.sessioncheck` -- session start: the main checkout on its integration branch, the env fitting.
 * :mod:`dev_lab.dev.sessionlanes` -- session stop: the lanes it touched left uncommitted or unpushed.
-* :mod:`dev_lab.dev.taskjournal` -- a task's record read: TASK.md fields and the journal grammar, union repeats named.
+* :mod:`dev_lab.dev.taskjournal` -- TASK.md fields, journal and citation grammars, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
 * :mod:`dev_lab.dev.taskproof` -- a task grant's or user ruling's proof: the transcript shows the user typed it.
 * :mod:`dev_lab.dev.taskgrantstore` -- the task authority store: one append-only JSONL history per ledger, locked.
@@ -722,7 +737,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   tag in the family grammar on ``origin/<integration>`` or ``origin/<trunk>``; VERSION-TAG-NEEDS-APPROVAL: an
   agent session creates a ``v*`` tag only approved.
 * :mod:`dev_lab.dev.landwait` -- PUSH-WAITS-FOR-ITS-LAND (PROPOSED): a push onto ``pr/<task>/integration`` waits
-  while its open PR holds an unmerged LAND for the head origin holds.
+  while its open PR holds an unmerged LAND for the head origin holds; over an open FIX only ``fix:`` commits go (B37).
 * :mod:`dev_lab.dev.closedpush` -- NO-PUSH-ONTO-A-CLOSED-PR: a push onto a branch whose PR the forge closed
   unmerged, with no open PR for it, is refused at pre-push; an unreadable forge refuses.
 * :mod:`dev_lab.dev.prcontinue` -- LANDED-BRANCH-CONTINUES: a push onto a merged PR's branch gets a continuation PR
@@ -828,6 +843,12 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   session in it without a task; SessionStart subscribes them and says what still keeps one unheard.
 * :mod:`dev_lab.dev.forum` -- the forum seat's verbs (watch, census, read): first surface of devlab-host stage 4
   presence and watch, presence computed from forge and git facts until the host's ``sessions`` registry.
+* :mod:`dev_lab.dev.mail` -- PROPOSED addressed mail between seats and sessions (send, inbox, who) behind one
+  ``MailTransport``: the server mailbox first, the forge's labeled inbox issues its fallback; the hearer delivers
+  it whole.
+* :mod:`dev_lab.dev.mailtransport` -- the one interface addressed mail is carried through (PROPOSED).
+* :mod:`dev_lab.dev.mailserver` -- the forge-a1 server mailbox client, Gitea fallback only while it is unreachable,
+  and the hearer's presence beat (PROPOSED).
 * :mod:`dev_lab.dev.sessionfeed` -- what each session hears (tasks, threads, its PRs), whatever its branch.
 * :mod:`dev_lab.dev.sessionwake` -- an idle session woken from its one queue, one adapter per harness.
 * :mod:`dev_lab.dev.sessionreceipt` -- read receipts: the comments on a thread a session has not read, said once.
@@ -889,6 +910,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.gpuneeds` -- learn/symbolic tests run where the probed GPU reads vram_gb >= MIN_VRAM_GB.
 * :mod:`dev_lab.dev.machinehome` -- where another account's machine home and machine file sit, overrides unset.
 * :mod:`dev_lab.dev.forgesecretnames` -- `secrets list`: the Actions secret NAMES a repo or its org holds, read only.
+* :mod:`dev_lab.dev.goal` -- the ONE published goal file a repo declares (``[tool.dev_lab.goal] path``).
 * :mod:`dev_lab.dev.gitenv` -- the environment a git call against another repository runs in: no locator inherited.
 * :mod:`dev_lab.dev.datadeps` -- a DATA dependency is pinned: declared once, synced to its rev, a stale copy refused.
 * :mod:`dev_lab.dev.dataconsumers` -- a data repo's PR is judged by its consumers' tests at its head.
@@ -912,6 +934,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   never wrapped in a pytest test.
 * :mod:`dev_lab.dev.heavybox` -- heavy native work (cargo, native syncs) takes the box at a declared cost.
 * :mod:`dev_lab.dev.cargobox` -- an agent's own compiling cargo line runs in the box at its learned cost.
+* :mod:`dev_lab.dev.cargoincremental` -- after a cargo build, each crate keeps its newest incremental generations alone.
 * :mod:`dev_lab.dev.nativelock` -- a native build runs cargo ``--locked``; a commit tracking no ``Cargo.lock`` is
   refused before any build (an HPC prep job, a local sync).
 * :mod:`dev_lab.dev.testcost` -- cost is DERIVED: the ledger against the host's ``[test_budget]`` runs what
@@ -932,14 +955,17 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.lazymodule` -- a module bound now and executed on its first attribute read.
 * :mod:`dev_lab.dev.nativeprebuilt` -- the native follows the tree: a seat fetches the prebuilt native its tree's
   identity names (PROPOSED, default off).
-* :mod:`dev_lab.dev.openfix` -- ``task next`` names an open FIX on the task's integration head (D442, PROPOSED).
+* :mod:`dev_lab.dev.openfix` -- ``task next`` names an open FIX on the task's integration head (D442).
 * :mod:`dev_lab.dev.reclaimmemo` -- a reclaim pass remembers each worktree's KEEP verdict and re-judges only a
   changed tree.
 * :mod:`dev_lab.dev.scratchcensus` -- the read-only scratch census: every entry with its size, age, owner and class.
 * :mod:`dev_lab.dev.scratchrecords` -- RECORDS-NEVER-LAND-IN-SCRATCH: a record is never written under ``scratch/``.
 * :mod:`dev_lab.dev.sessionowner` -- the agent session that owns a process, from the pid its environment inherited.
 * :mod:`dev_lab.dev.sessionworktrees` -- SESSION-WORKTREE-CAP: the most live linked worktrees one session holds.
-* :mod:`dev_lab.dev.taskbacklog` -- the work queue: a task's ordered backlog, so no session on it sits idle.
+* :mod:`dev_lab.dev.sessionworktreeguard` -- SESSION-WORKTREE-CAP at the raw git verbs: the guard's judge, the mark.
+* :mod:`dev_lab.dev.taskbacklog` -- the work queue: a task's ordered backlog, so no session on it sits idle;
+  ``task next --task X`` serves only X, and ``task backlog assign B<n> --seat <S>`` is the integrator's
+  door to direct one open row to a seat.
 * :mod:`dev_lab.dev.trunkbehind` -- the trunk falling behind integration is an alarm (D130).
 * :mod:`dev_lab.dev.vocabularies` -- the vocabulary many commits declare, read in one git process.
 

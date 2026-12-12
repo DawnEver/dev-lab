@@ -456,10 +456,13 @@ def test_a_reclaim_the_census_cannot_see_a_holder_for_keeps_the_held_environment
     image = old / 'Lib' / 'mod.pyd'
     image.parent.mkdir(parents=True, exist_ok=True)
     image.touch()
-    monkeypatch.setattr(venvcurrent, 'held_file', lambda t: diskusage.held_file(t, probe=lambda p: p == image))
+    # The same FILE, not the same spelling: on a case-insensitive disk (macOS) ``Lib`` is the venv's own ``lib``,
+    # which the walk spells in lowercase.
+    monkeypatch.setattr(venvcurrent, 'held_file', lambda t: diskusage.held_file(t, probe=image.samefile))
     (line,) = venvcurrent.reclaim(root, census=list)  # the census sees no holder
     assert line.startswith(f'kept     {old}'), line
-    assert str(image) in line, 'the held file is named'
+    named = line.split('(a process holds ', 1)[1].split('; reclaimed once it exits)', 1)[0]
+    assert Path(named).samefile(image), f'the held file is named: {line}'
     assert image.is_file(), 'the held image stays'
     assert (old / 'pyvenv.cfg').is_file(), 'nothing of the held environment is removed'
     assert not old.with_name(old.name + venvcurrent.RECLAIMING).exists(), 'nor moved aside'

@@ -5,17 +5,21 @@ new linked worktree unable to run ANY git command: git reads the shared flag and
 The fix is git's own per-worktree configuration: ``extensions.worktreeConfig = true`` in the shared config, then
 ``core.bare = false`` in ``<gitdir>/worktrees/<name>/config.worktree``. :func:`unbare` writes both, from the files
 alone -- no git command can run inside the tree before it -- and says so on stderr. Called by every worktree
-creation dev-lab owns: ``worktrees --add``, ``--scratch`` and the target check of ``dep`` (``--bootstrap``).
+creation dev-lab owns: ``worktrees --add``, ``--scratch`` and the target check of ``dep`` (``--bootstrap``) -- and,
+for a raw ``git worktree add`` that reaches none of them (B44), the ``unbare`` post-checkout row (:func:`main`), the
+one event a new worktree fires; git runs it with the tree's ``GIT_DIR`` and ``GIT_WORK_TREE`` set, so it runs.
 """
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-__all__ = ['unbare']
+__all__ = ['main', 'unbare']
 
 
 def _config(file: Path, *args: str) -> str | None:
@@ -56,6 +60,18 @@ def unbare(tree: Path) -> None:
     _config(own, 'core.bare', 'false')
     emit(
         f'[worktree] {shared} sets core.bare = true, which leaves a linked worktree unable to run git: wrote '
-        f'core.bare = false into {own} (extensions.worktreeConfig enabled)',
+        f'core.bare = false into {own} (extensions.worktreeConfig enabled)\n'
+        f'Door: a tree this did not reach is repaired by python -m dev_lab.dev.dep --bootstrap {tree}',
         err=True,
     )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """The post-checkout row: :func:`unbare` the checkout git runs the hook in; never refuses the checkout."""
+    del argv  # git passes the old and new heads and the branch flag; the tree is the cwd
+    unbare(Path.cwd())
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv[1:]))

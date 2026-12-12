@@ -24,9 +24,11 @@ def hosts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         'profiledhost': 'cores = 4\nlogical_cores = 8',
     }.items():
         (clone / 'hosts' / f'{host}.toml').write_text(f'[dev.resources]\n{resources}\n', encoding='utf-8')
-    profile = '[dev]\nnative_build_env = { CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_BUILD_JOBS = "1" }\n'
-    hostfile = clone / 'hosts' / 'profiledhost.toml'
-    hostfile.write_text(profile + hostfile.read_text(encoding='utf-8'), encoding='utf-8')
+    profiled = clone / 'hosts' / 'profiledhost.toml'
+    profiled.write_text(
+        '[dev]\nnative_build_env = { CARGO_BUILD_JOBS = "1" }\n\n' + profiled.read_text(encoding='utf-8'),
+        encoding='utf-8',
+    )
     monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: clone)
     return clone
 
@@ -84,9 +86,12 @@ def test_heavy_work_names_native_builds_long_solves_and_vendor_runs_case_insensi
 
 
 @pytest.mark.usefixtures('hosts')
-def test_a_weak_host_declaring_a_build_profile_builds_and_one_without_is_refused_naming_the_row() -> None:
-    assert hoststrength.is_weak('profiledhost-1')
-    assert hoststrength.weak_here('profiledhost') == ''
-    said = hoststrength.weak_here('weakhost')
-    assert 'native_build_env' in said
-    assert 'hosts/weakhost.toml' in said
+def test_a_weak_host_declaring_its_native_build_profile_builds_native_but_still_takes_no_heavy_item() -> None:
+    # Amended (D2 2026-12-08; user 2026-12-09): a weak host MAY build native under its declared low-memory profile
+    # (hosts-config [dev] native_build_env); it is only not assigned heavy items.
+    assert hoststrength.native_build_held('profiledhost') == ''
+    assert 'weak host: weakhost' in hoststrength.native_build_held('weakhost')
+    assert 'native_build_env' in hoststrength.native_build_held('weakhost')
+    assert 'hosts/weakhost.toml' in hoststrength.native_build_held('weakhost')
+    assert hoststrength.native_build_held('stronghost') == ''
+    assert hoststrength.weak_here('profiledhost') != ''  # task next still skips heavy items there

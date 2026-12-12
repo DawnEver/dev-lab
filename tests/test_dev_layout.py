@@ -656,6 +656,15 @@ def test_a_copy_deep_in_scratch_is_still_named_with_the_discard_door_of_its_entr
     assert refusal is not None
     assert 'scratch/hbprobe1/a/b/: NO-BACKUP-COPIES' in refusal
     assert 'python -m dev_lab.dev.scratch discard scratch/hbprobe1' in refusal
+    assert '--as repro-repo' not in refusal  # PLANTED CONTROL: a repo deep in an entry is not the entry's own repo
+
+
+def test_a_scratch_entry_that_is_its_own_repo_names_the_repro_repo_reason(tmp_path) -> None:
+    root = _checkout(tmp_path, _NO_DEEP_SCRATCH)
+    _plant(root, 'scratch/zhrepro/.git/HEAD')
+    refusal = scan_refusal(root)
+    assert refusal is not None
+    assert 'python -m dev_lab.dev.scratch discard scratch/zhrepro --as repro-repo' in refusal
 
 
 def test_the_kit_installed_hook_files_pass_whatever_suffix_the_consumer_row_still_spells(tmp_path) -> None:

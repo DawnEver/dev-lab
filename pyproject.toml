@@ -68,7 +68,9 @@ test = [
 ]
 # A FORGE HOST'S extra (dev_lab.ops): `access enroll` / `consent enroll` draw the otpauth QR on the enrolling
 # terminal with segno (pure Python, no dependencies of its own). The test extra carries it so the QR is tested.
-ops = ["segno"]
+# psutil: supervision's process monitor, workstation pressure and the task lock read it (supervise.reading
+# psutil_module); without it a host's supervise reports `no_psutil` and stays DEGRADED.
+ops = ["segno", "psutil"]
 
 [dependency-groups]
 # THE REVIEW METHOD the CI review jobs run (ci_base.toml `method` steps): dev-lab is the code that calls it, so this
@@ -123,6 +125,16 @@ lab-commons = { git = "https://github.com/DawnEver/lab-commons.git" }
 
 # THE FAMILY PLACEMENT MAP (`dev_lab.dev.codeplace.FAMILY_HOMES`) plus this repo's delta: none.
 # D78: extras install on demand; this repo's own suite needs both.
+# One xdist worker's measured peak (verifybox.declared_worker_gb): a hosted runner holds no learned table, so
+# without it each worker was priced at the 1 GB floor and the Windows job's commit limit failed an allocation --
+# pytest exited 0xC0000017 (STATUS_NO_MEMORY) at ~48% serial (`--mem-gb 1`) and ~86-93% on 2 workers
+# (`--mem-gb 2`), every integrate/main run since 2026-12-09. The tree (controller + worker + the git/python
+# children a test spawns) crossed 1 GiB ~8000 tests into one worker; a whole serial run needs ~1.5 GiB.
+# Raised to 2 GiB: promote run 48543095824 died 3221225495 (STATUS_NO_MEMORY) again after #1864 added tests;
+# sharding (D179) is the structural fix in flight.
+[tool.dev_lab.verify]
+worker_mem = "2 GiB"
+
 [tool.dev_lab.dep]
 extras = ["test", "ops"]
 
@@ -137,9 +149,11 @@ extras = ["test", "ops"]
 output = "output/logs"
 
 # One need vocabulary (lab_commons.hpc.needsets): user ruling 2026-11-05, every test completes on a hosted
-# runner, so this repo declares no resource and its one part is tests/base. `produce` is the ONE local
+# runner, except one that reads a reachable hosts-config clone (D197): `hostsconfig`, its part
+# tests/hostsconfig; a host without it reports the resource not present. `produce` is the ONE local
 # producer of every part ({part} filled); a cluster part runs from [tool.lab_commons.hpc].
 [tool.lab_commons.tests]
+resources = ["hostsconfig"]
 produce = ["-m", "dev_lab.dev.verify", "--part", "{part}"]
 
 # The tool FLOORS this repo's parts need (D21): `<tool> = {floor = "<version>", reason = "<why>"}`. A
@@ -254,6 +268,12 @@ cache_dir = "output/cache/pytest"
 # The per-test ceiling, below the verify wall: a wedge dies as its own named red (Windows: a `node down`
 # xdist names and restarts) instead of the wall killing the session unnamed (tests/test_a_hang_names_its_test.py).
 timeout = 600
+# An unclosed sqlite connection is a red, not a warning: `with sqlite3.connect(...)` commits but never closes, and
+# the leaked handle surfaces at a later test's GC. The finalizer's warning becomes an unraisable exception there.
+filterwarnings = [
+    "error:unclosed database:ResourceWarning",
+    "error:(?s).*unclosed database:pytest.PytestUnraisableExceptionWarning",
+]
 markers = [
     "not_applicable: a skip of this test is NOT_APPLICABLE (lab_commons.hpc.pytest_item.judged); any other skip is refused",
 ]
@@ -369,6 +389,8 @@ typeCheckingMode = "basic"
 [tool.dev_lab.typecheck.errors]
 windows = {dev = 2789, dev_lab = 2, ops = 378, supervise = 171, tests = 992}
 linux = {dev = 2845, dev_lab = 2, ops = 378, supervise = 171, tests = 1027}
+# darwin: first record via `--platform darwin --record-platform`; its 4373 total matches promote run 48543095824 (macOS).
+darwin = {dev = 2835, dev_lab = 2, ops = 378, supervise = 171, tests = 987}
 
 [tool.coverage.html]
 # Every tool cache and report under output/ (user ruling 2026-11-24): never htmlcov/ at the root.

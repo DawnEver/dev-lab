@@ -25,7 +25,6 @@ caches off the volume -- ``[storage.roots] venvs`` (:func:`dev_lab.dev.venvpoint
 from __future__ import annotations
 
 import errno
-import shutil
 import sys
 from pathlib import Path
 from typing import Final, cast
@@ -33,7 +32,7 @@ from typing import Final, cast
 from lab_commons.census import processes
 from lab_commons.config import config_path
 
-from dev_lab.dev import venvprune
+from dev_lab.dev import diskusage, venvprune
 from dev_lab.dev._netverb_rows import REMEDIES, ROWS
 from dev_lab.dev.liverun import Census
 from dev_lab.dev.netverb import sanitized_tail
@@ -90,17 +89,6 @@ def _gib(size: int) -> str:
     return f'{size / 2**30:.2f} GiB'
 
 
-def _volume(root: Path) -> str:
-    """The volume *root* sits on, with its free space; measured, or why it could not be."""
-    here = next((p for p in (root, *root.parents) if p.exists()), root)
-    name = here.resolve().anchor or str(here)
-    try:
-        usage = shutil.disk_usage(here)
-    except OSError as exc:
-        return f'{name} (free space unmeasured: {exc})'
-    return f'{name} has {_gib(usage.free)} free of {_gib(usage.total)}'
-
-
 def _holders(family: Path, census: Census) -> list[str]:
     """The largest environments venvprune would reclaim under *family*: abandoned builds and superseded ones."""
     table = tuple(census())
@@ -122,7 +110,7 @@ def refusal(exc: BaseException, root: Path, *, census: Census = processes) -> st
         holders = [f'unlisted ({unread})']
     held = '; '.join(holders) or f'none under the .venvs/ of {family}'
     return (
-        f'{RULE}: a write failed for want of space ({exc}). {_volume(root)}. '
+        f'{RULE}: a write failed for want of space ({exc}). {diskusage.volume_text(root)}. '
         f'Largest reclaimable environments (venvprune): {held}. '
         f'Door: {sys.executable} -m dev_lab.dev.venvprune --apply {family} (its dry run without --apply lists every '
         f'environment it keeps and why), then rerun. Space held elsewhere: {REMEDIES["disk-full"]} '

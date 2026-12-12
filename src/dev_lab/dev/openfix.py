@@ -1,12 +1,14 @@
-"""OPEN FIX AT TASK NEXT (D442, PROPOSED): ``task next`` names an open FIX on the task's integration head.
+"""OPEN FIX AT TASK NEXT (D442): ``task next`` names an open FIX on the task's integration head.
 
-D442: a head judged FIX fixes its regressions before new work. A push already hears it
-(:data:`dev_lab.dev.landwait.FIX_WARNING`, PUSH-WAITS-FOR-ITS-LAND); this is the same word said where a seat TAKES
+D442: a head judged FIX fixes its regressions before new work. A push onto it that is not the fix is REFUSED (user
+ruling B37, 2026-12-10: :mod:`dev_lab.dev.landwait`, PUSH-WAITS-FOR-ITS-LAND, door "land #N first"; the fix is told
+by its conventional ``fix`` commit subjects); this is the same word said where a seat TAKES
 new work: when the task's ``pr/<task>/integration`` PR is open and its latest verdict at its head
 (:func:`dev_lab.dev.landwait.latest_at`, the one reader) is ``fix``, ``task next`` prints one line naming the PR, the
 head and the warning.
 
-A WARNING, never a refusal (PROPOSED: the user rules later). The forge read is bounded by :data:`DEADLINE_S`; a
+Here it stays a line, not a refusal: taking work is not stacking it -- the push is where the wall stands.
+The forge read is bounded by :data:`DEADLINE_S`; a
 failure or the deadline says :data:`UNREAD` with its cause and ``task next`` goes on.
 """
 

@@ -174,7 +174,7 @@ def assert_scratch_never_committed(root: Path) -> None:
     )
     msg = (
         f'SCRATCH-IS-NEVER-COMMITTED: the tracked files under {scratch} must be {sorted(want)}, '
-        f'and are {sorted(tracked)}. {door}'
+        f'and are {sorted(tracked)}.\nDoor: {door}'
     )
     raise ScratchCommitted(msg)
 
@@ -301,7 +301,10 @@ def _verb(mode: str, rest: list[str], root: Path) -> int:
     if mode == 'check':
         found = staged_scratch(rest, scratch=placement.scratch, anchor=placement.scratch_anchor)
         if found:
-            emit(f'SCRATCH-IS-NEVER-COMMITTED: {", ".join(found)} staged; unstage (git restore --staged). {_EXITS}')
+            emit(
+                f'SCRATCH-IS-NEVER-COMMITTED: {", ".join(found)} staged.\n'
+                f'Door: unstage (git restore --staged), then {_EXITS}'
+            )
         return 1 if found else 0
     if mode == 'list':
         records, session, now = owners(root), session_of(), time.time()

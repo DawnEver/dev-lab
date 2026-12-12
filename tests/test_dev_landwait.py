@@ -1,7 +1,8 @@
 """PUSH-WAITS-FOR-ITS-LAND: a push to ``pr/<task>/integration`` waits while its open PR holds a LAND at that head.
 
 A LAND is matched by the head sha it names (#1696); a push moves the head, so the LAND stops matching and the landing
-restarts (v1 #3356, #3366, #3386, #3392). A FIX never blocks: a push is how a FIX is resolved.
+restarts (v1 #3356, #3366, #3386, #3392).
+An open FIX takes only the fix (D442, B37): a non-fix slice is refused naming the PR and the door.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from typing import NoReturn
 from _forge_state import StateForge
 
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.landwait import FIX_WARNING, RULE, judge
+from dev_lab.dev.landwait import RULE, judge
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 _BASE = 'integrate/main'
@@ -34,8 +35,16 @@ def _forge_with(*bodies: str, branch: str = _BRANCH) -> tuple[StateForge, int]:
     return forge, number
 
 
-def _judged(forge: StateForge, line: str | None = None) -> tuple[list[str], list[str]]:
-    found = judge(Path(), _line() if line is None else line, integration=_BASE, client=lambda: forge)
+def _judged(
+    forge: StateForge, line: str | None = None, subjects: tuple[str, ...] = ('fix(x): answer the review',)
+) -> tuple[list[str], list[str]]:
+    found = judge(
+        Path(),
+        _line() if line is None else line,
+        integration=_BASE,
+        client=lambda: forge,
+        subjects=lambda _old, _new: list(subjects),
+    )
     return found.refusals, found.warnings
 
 
@@ -68,19 +77,28 @@ def test_a_land_on_an_older_head_passes() -> None:
 
 def test_an_open_fix_does_not_block_the_push_that_resolves_it() -> None:
     forge, _ = _forge_with(f'FIRST-REVIEW: fix at {_HEAD[:12]}')
-    refused, warned = _judged(forge)
-    assert refused == []
-    assert warned == [FIX_WARNING]
+    assert _judged(forge, subjects=('fix: the regression', 'fix(task)!: the other')) == ([], [])
+
+
+def test_a_non_fix_slice_over_an_open_fix_is_refused_naming_the_pr_and_door() -> None:
+    forge, number = _forge_with(f'FIRST-REVIEW: fix at {_HEAD[:12]}')
+    refused, warned = _judged(forge, subjects=('fix: the regression', 'feat(x): a new slice'))
+    assert warned == []
+    assert len(refused) == 1
+    assert refused[0].startswith(f'{RULE}:')
+    assert f'land #{number} first' in refused[0]
+    assert 'feat(x): a new slice' in refused[0]
+    assert 'fix: the regression' not in refused[0]
 
 
 def test_a_fix_after_the_land_at_the_same_head_lets_the_fix_be_pushed() -> None:
     forge, _ = _forge_with(f'LAND {_HEAD[:12]}', f'FIRST-REVIEW: fix {_HEAD[:12]}')
-    assert _judged(forge) == ([], [FIX_WARNING])
-
-
-def test_no_fix_gives_no_warning() -> None:
-    forge, _ = _forge_with(f'FIRST-REVIEW: fix {"d" * 12}', f'FIRST-REVIEW: land-ok {_HEAD[:12]}')
     assert _judged(forge) == ([], [])
+
+
+def test_no_open_fix_passes_any_slice() -> None:
+    forge, _ = _forge_with(f'FIRST-REVIEW: fix {"d" * 12}', f'FIRST-REVIEW: land-ok {_HEAD[:12]}')
+    assert _judged(forge, subjects=('feat: new work',)) == ([], [])
 
 
 def test_a_merged_pr_passes() -> None:

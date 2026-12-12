@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from _ops_fixtures import unstaged
 from test_ops_upgrade_installs_the_locked_family import LOCK, OLD, TIP, _config
 
 from dev_lab.ops import upgrade, upgraderebuild
@@ -105,7 +106,7 @@ def test_a_failed_venv_build_restores_the_old_venv_and_never_installs(tmp_path: 
 def _upgrade(tmp: Path, host: Host) -> tuple[int, str]:
     return upgrade.run(
         _config(tmp), install=host.run, probe=host.probe, fetch=lambda _source, _ref: (TIP, FAMILY_LOCK),
-        follow=lambda _config, _probe: '', candidate=lambda _config: None,
+        follow=lambda _config, _probe: '', candidate=lambda _config: None, stage=unstaged,
     )  # fmt: skip
 
 

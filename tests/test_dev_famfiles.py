@@ -437,3 +437,16 @@ def test_a_failing_renderer_is_named_with_what_it_said(tmp_path: Path) -> None:
         render_repo(tmp_path, 'py', lambda _argv, _root: (1, said))
     assert str(refused.value).endswith('dev_lab.dev.roles.Unbound: unknown roles'), 'the last line, the cause'
     assert '\n' not in str(refused.value)
+
+
+def test_a_failing_renderers_cause_precedes_its_argv(tmp_path: Path) -> None:
+    """forge-a1 2026-12-11: the alert cut the line inside the argv (``-m dev_lab.dev.ciworkflows r...``).
+
+    The renderer's last line -- its error -- comes right after its name and exit, before the long argv and root.
+    """
+    (tmp_path / '.gitignore').write_text('x\n', encoding='utf-8')
+    said = 'Traceback (most recent call last):\n  frame\nValueError: MACOS-INTERPRETER -- the cause\n'
+    with pytest.raises(ValueError, match='the renderer famfiles exited 1') as refused:
+        render_repo(tmp_path, 'py', lambda _argv, _root: (1, said))
+    text = str(refused.value)
+    assert text.index('MACOS-INTERPRETER') < text.index('-m dev_lab.dev.famfiles'), text

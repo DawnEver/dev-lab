@@ -175,12 +175,29 @@ def test_a_pass_runs_below_normal_priority() -> None:
         '    k = ctypes.windll.kernel32; k.GetCurrentProcess.restype = ctypes.c_void_p\n'
         '    print(k.GetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess())))\n'
         'else:\n'
-        '    print(os.nice(0))\n'
+        '    print(os.getpriority(os.PRIO_PROCESS, 0))\n'
     )
     out = subprocess.run(
         [sys.executable, '-c', probe], check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
     ).stdout
     assert int(out) == (0x4000 if sys.platform == 'win32' else 10), out
+
+
+def test_a_posix_pass_lowers_its_niceness_by_setpriority(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Measured on macOS (promote run 48543095824): after ``os.nice`` the child still reported niceness 0.
+
+    ``setpriority(PRIO_PROCESS, 0, current + 10)`` is the portable call; faked here so every OS runs the POSIX arm.
+    """
+    set_to: list[tuple[int, int, int]] = []
+    monkeypatch.setattr(machinereclaim.sys, 'platform', 'darwin')
+    monkeypatch.setattr(machinereclaim.os, 'PRIO_PROCESS', 0, raising=False)
+    monkeypatch.setattr(machinereclaim.os, 'getpriority', lambda *_a: 3, raising=False)
+    monkeypatch.setattr(machinereclaim.os, 'setpriority', lambda *a: set_to.append(a), raising=False)
+    monkeypatch.setattr(
+        machinereclaim.os, 'nice', lambda _n: pytest.fail('os.nice is not the lowering call'), raising=False
+    )
+    machinereclaim.lower_priority()
+    assert set_to == [(0, 0, 13)], set_to
 
 
 def test_an_unchanged_unlanded_tree_is_not_judged_landed_again(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

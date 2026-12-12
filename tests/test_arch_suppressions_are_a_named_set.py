@@ -235,6 +235,12 @@ ALLOWED: Final[dict[Site, str]] = {
     ): 'the deadline names the phase a blocked main thread is in, and the interpreter offers that stack to '
     'another thread only as sys._current_frames (documented in the sys module; no public spelling exists)',
     (
+        'src/dev_lab/dev/_frozen_resolve.py',
+        'PLC0415',
+        'from dev_lab.dev.mergeresolution import conflicted',
+    ): 'frozen imports this module on every frozen-files hook (HOOK-UNDER-FIVE-SECONDS), and mergeresolution pulls '
+    'mergeaudit and the forge stack; only a mid-merge `frozen resolve` asks for the conflicted set',
+    (
         'src/dev_lab/dev/indexlock.py',
         'PLC0415',
         'from dev_lab.dev import liverun',
@@ -872,6 +878,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'from dev_lab.dev.lanepolicy import policy_at',
     ): 'only a pushing repo reads its lane policy, in the pre-push row',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'PLC0415',
+        'from dev_lab.dev.forgework import Client',
+    ): 'starts light: ops.config imports mailserve, so only the Gitea fallback reads the forge client',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'PLC0415',
+        'from dev_lab.dev.mail import GiteaMailbox',
+    ): 'starts light: ops.config imports mailserve, so only the Gitea fallback reads the mail verb',
     (
         'src/dev_lab/dev/famfiles.py',
         'PLC0415',
@@ -1511,7 +1527,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/forgecli.py',
         'PLC0415',
-        'from dev_lab.dev import forgetaskplan, prcurrent',
+        'from dev_lab.dev import forgetaskplan, prcurrent, prheads',
     ): 'a door, imported when its verb runs',
     (
         'src/dev_lab/dev/forgecli.py',
@@ -1648,6 +1664,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'src/dev_lab/dev/githooks/_rowdoor.py',
         'PLC0415',
         'from dev_lab.dev.commitmsg import EXPECTED',
+    ): 'read only when that row failed',
+    (
+        'src/dev_lab/dev/githooks/_rowdoor.py',
+        'PLC0415',
+        'from dev_lab.dev.mergeaudit import TRAILER',
     ): 'read only when that row failed',
     (
         'src/dev_lab/dev/githooks/kitlag.py',
@@ -1921,6 +1942,16 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/sessionlanes.py',
         'PLC0415',
+        'from dev_lab.dev.lanepolicy import load_policy',
+    ): 'the lane policy is read only for an unpushed feature lane, off the Stop hook light start',
+    (
+        'tests/test_dev_toolcensus.py',
+        'E731',
+        "ok = lambda _p: (True, 'install complete')",
+    ): 'a one-line fake probe handed to the code under test',
+    (
+        'src/dev_lab/dev/sessionlanes.py',
+        'PLC0415',
         'from dev_lab.dev.forgeclient import client_for',
     ): 'the forge only when a seat is named',
     (
@@ -1958,11 +1989,6 @@ ALLOWED: Final[dict[Site, str]] = {
     ): 'read only on that refusal',
     (
         'src/dev_lab/dev/task.py',
-        'PLR2004',
-        "if words[:1] in (['done'], ['reopen'], ['claim']) and len(words) == 2:",
-    ): 'done/reopen/claim take exactly one argument; the count is the verb syntax',
-    (
-        'src/dev_lab/dev/task.py',
         'arg-type',
         'super().__init__(*args, **kwargs)',
     ): 'the argparse subclass forwards its constructor arguments unchanged to ArgumentParser',
@@ -1984,6 +2010,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'from dev_lab.dev.mainsync import tracking',
     ): 'mainsync pulls the forge and box stacks onto the hook path; only map_rows reads it (test_dev_hook_budget)',
+    (
+        'src/dev_lab/dev/livesession.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.session import role_checkout',
+    ): 'the role check pulls the consent stack; the light merge door imports livesession without it',
     (
         'src/dev_lab/dev/hpcaccount/session.py',
         'PLC0415',
@@ -2246,11 +2277,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'the test imports sys inside test_cjk_approval_words_round_trip_byte_exact_through_a_cp1252_pipe, after '
         'its environment and monkeypatches are in place'
     ),
-    (
-        'tests/test_dev_ciworkflows_relock_job.py',
-        'S105',
-        "assert relock['env']['GITHUB_TOKEN'] == '${{ steps.app.outputs.token || github.token }}'",
-    ): 'a GitHub Actions expression string, not a secret',
     (
         'tests/test_dev_closedpush.py',
         'PLC0415',
@@ -3173,6 +3199,41 @@ ALLOWED: Final[dict[Site, str]] = {
         'attr-defined',
         "assert 'lab_commons.box migrate' in notice.action",
     ): 'the attribute exists on the generated or runtime object; the static type does not declare it',
+    (
+        'src/dev_lab/dev/mail.py',
+        'PLC0415',
+        'from dev_lab.dev._forgefeed_hear import ledger_seats',
+    ): 'the hearer imports this module at its top: a top-level import back is a cycle',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'A002',
+        'def log_message(self, format: str, *args: object) -> None:',
+    ): "BaseHTTPRequestHandler.log_message's own signature: the override keeps the base's parameter name",
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'ARG002',
+        'def log_message(self, format: str, *args: object) -> None:',
+    ): 'the override silences the journal (no bodies, no tokens): it reads none of what the base passes',
+    (
+        'src/dev_lab/ops/mailserve.py',
+        'BLE001',
+        'except Exception as failed:',
+    ): 'the server boundary: a down forge is logged and retried next period, never a dead mail server',
+    (
+        'tests/test_ops_mailserve.py',
+        'A002',
+        'def log_message(self, format: str, *args: object) -> None:',
+    ): "BaseHTTPRequestHandler.log_message's own signature: the fake keeps the base's parameter name",
+    (
+        'tests/test_ops_mailserve.py',
+        'S105',
+        "token = 'tok-a'",
+    ): "a fake client's token, one of the fake Gitea's TOKENS: no secret",
+    (
+        'tests/test_ops_mail_install.py',
+        'S105',
+        "self.token = 'tok'",
+    ): "a fake client's token: no secret",
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

@@ -4,13 +4,17 @@
 :func:`facts_of` the one reading of it. A forge keeps only the latest status per context, so a commit's
 HISTORY is read: a later post replaces only the fact of its own (part, env, policy). Re-exported by
 :mod:`dev_lab.dev.platformparts`, whose docstring holds the description's grammar.
+
+A FAILED PART NAMES ITS TESTS (every-wall-teaches). A FAIL ends `` failing=<n>: <id>, <id>, +K more`` -- the first
+:data:`NAMED_FAILING` red ids of its record, sorted -- and its door is :func:`failures_door`, the verb that prints
+every red id from the run record the status's ``target_url`` names.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from lab_commons.outcomes import Conclusion
 
@@ -21,11 +25,27 @@ from dev_lab.dev.statuscontinuation import incomplete
 from dev_lab.dev.verdictenv import POLICY_CHARS
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
+
+    from lab_commons.hpc.testcells import TestCell
 
     from dev_lab.dev.forgestatus import CommitStatus
 
-__all__ = ['RESULT', 'Part', 'facts_of', 'latest', 'parsed', 'quoted']
+__all__ = [
+    'NAMED_FAILING',
+    'RESULT',
+    'Part',
+    'facts_of',
+    'failing_of',
+    'failures_door',
+    'latest',
+    'parsed',
+    'quoted',
+    'red_ids',
+]
+
+#: How many red ids a failed part's description names before ``+K more``.
+NAMED_FAILING: Final = 5
 
 #: The forge state a settled part reads back as; ``error`` (INCONCLUSIVE) is never a settled part.
 RESULT: Final = {state_for(result): result for result in (Conclusion.PASS, Conclusion.FAIL)}
@@ -37,7 +57,8 @@ _DESCRIPTION: Final = re.compile(
     r'(?: kept=(?P<kept>[0-9a-f]{12}:\d+(?:,[0-9a-f]{12}:\d+)*))?'
     r'(?: base=(?P<base>[0-9a-f]{12}))?'
     r'(?: carried from (?P<carried>[0-9a-f]{12}): (?:docs-only|every outcome carried by footprint))?'
-    r'(?: cited from (?P<cited>[0-9a-f]{12}): same tree)?$'
+    r'(?: cited from (?P<cited>[0-9a-f]{12}): same tree)?'
+    r'(?: failing=(?P<failed>\d+): (?P<failing>.+?)(?:, \+\d+ more)?)?$'
 )
 
 
@@ -56,6 +77,8 @@ class Part:
     env: str = ''  # the env key (POLICY_CHARS hex) of the run that judged it -- the SOURCE run's when carried or cited
     policy: str = ''  # the policy version (dev_lab.dev.verdictenv.verdict_policy) it was judged by
     base: str = ''  # an INCREMENTAL integration verdict's base: the sha12 whose PASS it extends (dev_lab.dev.increment)
+    failing: tuple[str, ...] = ()  # the first NAMED_FAILING red ids of a FAIL, sorted (module docstring)
+    failed: int = 0  # how many ids of a FAIL are red; failing names at most NAMED_FAILING of them
 
     @property
     def fact(self) -> tuple[str, str, str]:
@@ -76,7 +99,25 @@ class Part:
         env = f' env={self.env[:POLICY_CHARS]}' if self.env else ''
         policy = f' policy={self.policy[:POLICY_CHARS]}' if self.policy else ''
         base = f' base={self.base[:12]}' if self.base else ''
-        return f'scope={self.scope} ran={self.ran} hands={hands}{env}{policy}{kept}{base}{carried}{cited}'
+        more = f', +{self.failed - len(self.failing)} more' if self.failed > len(self.failing) else ''
+        failing = f' failing={self.failed}: {", ".join(self.failing)}{more}' if self.failed else ''
+        return f'scope={self.scope} ran={self.ran} hands={hands}{env}{policy}{kept}{base}{carried}{cited}{failing}'
+
+
+def red_ids(cells: Mapping[str, TestCell]) -> list[str]:
+    """Every id of *cells* that is a decided miss, sorted -- what a FAIL names."""
+    return sorted(node for node, one in cells.items() if one.red)
+
+
+def failing_of(cells: Mapping[str, TestCell]) -> dict[str, Any]:
+    """The :class:`Part` fields that name *cells*' red ids: ``failing`` (the first few) and ``failed`` (all)."""
+    red = red_ids(cells)
+    return {'failing': tuple(red[:NAMED_FAILING]), 'failed': len(red)}
+
+
+def failures_door(sha: str, part: str) -> str:
+    """The verb that prints every red id of *part*'s run record at *sha* (:mod:`dev_lab.dev.forgerecordfailures`)."""
+    return f'python -m dev_lab.dev.forge records failures {sha[:12]} --part {part}'
 
 
 def latest(statuses: Sequence[CommitStatus]) -> list[CommitStatus]:
@@ -116,6 +157,8 @@ def parsed(status: CommitStatus) -> Part | None:
         env=found['env'] or '',
         policy=found['policy'] or '',
         base=found['base'] or '',
+        failing=tuple(found['failing'].split(', ')) if found['failing'] else (),
+        failed=int(found['failed'] or 0),
     )
 
 

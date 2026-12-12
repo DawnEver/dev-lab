@@ -306,6 +306,7 @@ ASKING_ROWS = {
     'WRITES-STAY-IN-THE-TREE': 'dev_lab.dev.writeroots',
     'RECORDS-NEVER-LAND-IN-SCRATCH': 'dev_lab.dev.scratchrecords',
     'HOOKS-ARE-WIRED': 'dev_lab.dev.hook_install',
+    'SESSION-WORKTREE-CAP': 'dev_lab.dev.sessionworktreeguard',
 }
 
 

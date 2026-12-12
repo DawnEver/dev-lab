@@ -9,8 +9,9 @@ THE TOTP CHECK IS :func:`dev_lab.ops.totp.accept` (a code is accepted once: its 
 :func:`dev_lab.ops.lockout.guarded` (consecutive wrong codes lock every code out). A request is validated BEFORE the
 code is checked, so a refused request spends no step.
 
-THE LEDGER (``<state>/ledger.jsonl``) is append-only and records ``event``, ``id``, ``action``, ``subject`` and, for
-a use, its ``amount`` -- never a code, a param, a signature or a key.
+THE LEDGER (``<state>/ledger.jsonl``) is append-only and records ``event``, ``id``, ``action``, ``subject``, for a
+grant its ``issued`` and ``expires`` (epoch seconds, read by :func:`expiring` for the expiry alarm), and for a use its
+``amount`` -- never a code, a param, a signature or a key.
 
 A PLAN's credentials are also kept as issued, one private file each under ``<state>/issued/``, so
 :meth:`Issuer.unspent` can deliver one AGAIN when the client lost it before its use (see there for the boundary).
@@ -28,7 +29,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, load_pem_private_key
@@ -42,7 +43,48 @@ from dev_lab.ops.sshca import CertRefused, sign_certificate
 from dev_lab.ops.statelock import exclusive
 from dev_lab.ops.totp import TotpRefused, accept, write_private
 
-__all__ = ['Issuer', 'keygen', 'requested']
+__all__ = ['EXPIRY_LEAD', 'LEDGER', 'Grant', 'Issuer', 'expiring', 'keygen', 'requested']
+
+#: The ledger's file name under the issuer's state directory.
+LEDGER: Final = 'ledger.jsonl'
+#: How long before a grant expires its alarm is raised (:func:`expiring`).
+EXPIRY_LEAD: Final = 24 * 3600.0
+
+
+@dataclass(frozen=True)
+class Grant:
+    """One recorded grant: its credential id, action, subject, and when it was issued and expires (epoch seconds)."""
+
+    id: str
+    action: str
+    subject: str
+    issued: float
+    expires: float
+
+
+def expiring(state: Path, *, now: float, lead: float = EXPIRY_LEAD) -> list[Grant]:
+    """Every live, unused grant the ledger under *state* records that enters its alarm window at *now*.
+
+    A grant's window is the last quarter of its life, at most *lead*: a role held for days (``task.integrator``) is
+    said 24 h ahead, a 24 h one 6 h ahead. A grant the ledger records as ``used`` has done its work and is not said.
+    A ledger not yet written records none; an unreadable one raises ``OSError``.
+    """
+    ledger = state / LEDGER
+    if not ledger.exists():
+        return []
+    events = [json.loads(line) for line in filter(None, ledger.read_text(encoding='utf-8').splitlines())]
+    used = {event.get('id') for event in events if event.get('event') == 'used'}
+    found: list[Grant] = []
+    for event in events:
+        if event.get('event') != 'granted' or event.get('id') in used or not {'issued', 'expires'} <= set(event):
+            continue
+        grant = Grant(str(event['id']), str(event['action']), str(event['subject']), float(event['issued']),
+                      float(event['expires']))  # fmt: skip
+        window = min(lead, (grant.expires - grant.issued) / 4)
+        if now < grant.expires <= now + window:
+            found.append(grant)
+    return found
+
 
 #: One checked request: ``(row, subject, params, cap, ttl)``.
 type _Row = tuple[Action, str, dict[str, Any], int | None, float]
@@ -141,7 +183,7 @@ class Issuer:
     @property
     def ledger(self) -> Path:
         """The append-only ledger."""
-        return self.state / 'ledger.jsonl'
+        return self.state / LEDGER
 
     def _private(self) -> Ed25519PrivateKey:
         return _private_at(self.key, 'consent', 'consent keygen')
@@ -152,9 +194,11 @@ class Issuer:
 
     def _record(
         self, event: str, credential: Credential, amount: int | None = None, plan: str | None = None,
-        extra: Mapping[str, str] | None = None,
+        extra: Mapping[str, str] | None = None, *, life: tuple[float, float] | None = None,
     ) -> None:  # fmt: skip
-        line = {'event': event, 'id': credential.id, 'action': credential.action, 'subject': credential.subject}
+        line: dict[str, Any] = {'event': event, 'id': credential.id, 'action': credential.action,
+                                'subject': credential.subject}  # fmt: skip
+        line |= {} if life is None else {'issued': life[0], 'expires': life[1]}
         line |= ({} if amount is None else {'amount': amount}) | ({} if plan is None else {'plan': plan})
         self._append(line | dict(extra or {}))
 
@@ -226,7 +270,8 @@ class Issuer:
                           'params_hash': params_hash(params), 'scope': row.scope, 'cap': cap, 'plan': plan,
                           'issued': now, 'expires': now + ttl, 'issuer': self.name}  # fmt: skip
                 credential = sign(fields, key)
-                self._record('granted', verify(credential, key.public_key(), now=now), plan=plan, extra=audit)
+                self._record('granted', verify(credential, key.public_key(), now=now), plan=plan, extra=audit,
+                             life=(now, now + ttl))  # fmt: skip
                 if plan is not None:
                     write_private(self._kept(credential['id']), json.dumps(credential, sort_keys=True) + '\n')
                 issued.append(credential)

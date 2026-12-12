@@ -10,6 +10,7 @@ import time
 import pytest
 from lab_commons import launch
 
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.codeplace import PlacementNotDeclared, declared_placement
 from dev_lab.dev.scratch import (
     SCRATCH_README,
@@ -104,6 +105,7 @@ def test_the_pre_commit_row_refuses_a_staged_one_off_naming_both_exits(tmp_path,
     assert out.startswith('SCRATCH-IS-NEVER-COMMITTED: scratch/probe.py')
     assert 'src/' in out
     assert 'discard' in out
+    assert names_its_door(out), 'B39: the door stands on a line of its own, so the wall records remedy_present'
 
 
 def _commit_all(root) -> None:
@@ -123,8 +125,9 @@ def test_the_forge_body_holds_tracked_scratch_to_exactly_its_readme(tmp_path) ->
     assert_scratch_never_committed(tmp_path)
     _plant(tmp_path, 'scratch/probe.py')  # the planted control: one committed one-off
     _commit_all(tmp_path)
-    with pytest.raises(ScratchCommitted, match=r'scratch/probe.py'):
+    with pytest.raises(ScratchCommitted, match=r'scratch/probe.py') as caught:
         assert_scratch_never_committed(tmp_path)
+    assert names_its_door(str(caught.value)), 'B39: the forge body names its door on a line of its own'
 
 
 def test_an_untracked_scratch_file_is_visible_to_git_and_no_stray(tmp_path) -> None:
@@ -229,7 +232,7 @@ def test_an_unanchored_scratch_REFUSES_a_tracked_readme_naming_the_declaration(t
     _unanchored(tmp_path)
     _plant(tmp_path, f'scratch/{SCRATCH_README}')
     _commit_all(tmp_path)
-    with pytest.raises(ScratchCommitted, match=r'scratch/README.md.*scratch_anchor = false'):
+    with pytest.raises(ScratchCommitted, match=r'(?s)scratch/README.md.*scratch_anchor = false'):
         assert_scratch_never_committed(tmp_path)  # (b)
 
 

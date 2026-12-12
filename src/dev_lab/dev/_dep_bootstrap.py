@@ -107,7 +107,9 @@ def borrow(
     emit(f'[dep] borrowing {env} (built in {donor_root} at this env key): an overlay, no resolution built')
     if code := publish_built(root, prefix, Path(root) / POINTER, ok=True, census=census):
         return code
-    venvfollow.stamp(root, key)
+    if refused := venvfollow.stamp(root, key):
+        emit(refused)
+        return 1
     return after_sync(root, str(venvfollow.venv_python(root)), run=run)
 
 
@@ -119,6 +121,7 @@ def in_phases(
     *,
     census: Census,
     first: bool,
+    no: bool = False,
 ) -> int:
     """Run *sync* (``sync(natives, flags, census=...)``) once, or -- a bootstrap whose natives build -- twice.
 
@@ -126,7 +129,10 @@ def in_phases(
     back on; otherwise the second builds them boxed, from the env just published, and republishes when it lands.
     With the prebuilt switch on (:mod:`dev_lab.dev.nativeprebuilt`), a wheel for every native is fetched and installed
     beside ONE Python-only sync instead; a source-only lane without one hears :func:`nativeprebuilt.absent`.
+    *no* (``--no-native``) runs only the Python-only sync: a hook kit needs no native, verify still does.
     """
+    if no:  # `dep --no-native`, the hook kit's door (ENV-BEHIND-LOCK): the lock's Python packages, no build, no claim
+        return sync({}, nativelane.python_only(root, natives), census=census)
     rebuilt = buildidentity.reinstall(live, natives)  # natives whose inputs the live env's build does not carry
     prebuilt = nativeprebuilt.enabled(root) and (bool(rebuilt) or nativeprebuilt.fetched(live))
     if prebuilt and (wheels := nativeprebuilt.resolved(root, natives)) is not None:
@@ -136,7 +142,7 @@ def in_phases(
     # A source-only lane never asks the box, first bootstrap or not: measured on a consumer 2026-12-03, a lane
     # whose env already existed took the one-sync path, rebuilt its natives and waited on the 8 GB claim.
     # A weak host (hoststrength) likewise never asks the box: a 4-core seat met the 8 GB claim mid-way (2026-12-06).
-    if not ((first or nativelane.opted_out(root) or hoststrength.weak_here()) and rebuilt):
+    if not ((first or nativelane.opted_out(root) or hoststrength.native_build_held()) and rebuilt):
         return sync(natives, rebuilt, census=census)
     if code := sync({}, nativelane.python_only(root, natives), census=census):
         return code
@@ -165,8 +171,9 @@ def settle(
 ) -> int:
     """After one sync into *prefix*: publish it (or drop a failed one), stamp it, name what failed, follow up."""
     stale = publish_built(root, prefix, live, ok=not returncode, census=census)
-    if not dry_run and not returncode:  # venvfollow: this env IS current for its inputs (v1 #1 67672)
-        venvfollow.stamp(root, venvfollow.env_key(root))
+    if not dry_run and not returncode and (refused := venvfollow.stamp(root, venvfollow.env_key(root))):
+        emit(refused)  # venvfollow: stamped only when it holds its lock's pins (v1 #1 67672, 2026-12-11)
+        returncode = 1
     _dep_project.name_a_stale_lock(command, root, failed=bool(returncode), run=run, environment=environment)
     _dep_python.name_an_unfit_python(command, root, failed=bool(returncode))
     synced = not dry_run and not returncode

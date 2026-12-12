@@ -26,14 +26,12 @@ from dev_lab.ops.probe import run
 HUB = 'https://github.com/owner/alpha.git'
 TEA = 'https://gitea.example/owner/alpha.git'
 
-#: The family file the host's ``[ops.config] family`` places: every role of either forge bound to its CI, but a Gitea
-#: repo's relock, which binds an ops host (user ruling D139).
-FAMILY = (
-    '[roles.github]\n'
-    + ''.join(f'{role} = "ci"\n' for role in ROLES)
-    + '[roles.gitea]\n'
-    + ''.join(f'{role} = "ci"\n' for role in ROLES if role != RELOCK)
-    + f'{RELOCK} = {{ host = "ops" }}\n'
+#: The family file the host's ``[ops.config] family`` places: every role of either forge bound to its CI, but the
+#: relock, which an ops host performs alone (user ruling 2026-12-09).
+FAMILY = ''.join(
+    f'[roles.{forge}]\n'
+    + ''.join(f'{role} = "ci"\n' if role != RELOCK else f'{role} = {{ host = "relockhost" }}\n' for role in ROLES)
+    for forge in ('github', 'gitea')
 )
 
 

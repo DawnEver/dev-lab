@@ -231,7 +231,8 @@ always_run = true
 
 # PUSH-WAITS-FOR-ITS-LAND (dev_lab.dev.landwait, PROPOSED): an update of pr/<task>/integration is refused while its
 # open PR's latest verdict naming the head origin holds is LAND -- the push would move the head and restart the
-# landing (a LAND matches by sha, #1696). A FIX never holds the push that answers it. The forge read is bounded and
+# landing (a LAND matches by sha, #1696). An open FIX takes only the fix (D442, B37): a push adding a non-`fix:`
+# commit over it is refused with the door "land #N first". The forge read is bounded and
 # fails OPEN with a warning: a network hiccup never strands a push.
 [[pre-push]]
 id = "land-wait"
@@ -318,6 +319,14 @@ id = "reclaim"
 run = ["python", "-m", "dev_lab.dev.reclaimrun", "--background"]
 always_run = true
 
+# A NEW WORKTREE OF A SHARED core.bare = true REPO RUNS GIT (dev_lab.dev.worktreeunbare, toolchain B44): a raw
+# `git worktree add` reaches no dev-lab door, and under extensions.worktreeConfig the tree then refuses every git
+# command; the row writes its config.worktree core.bare = false and names the door. FIRST: before any row runs git.
+[[post-checkout]]
+id = "unbare"
+run = ["python", "-m", "dev_lab.dev.worktreeunbare"]
+always_run = true
+
 # KEEP WHAT GIT STOPPED TRACKING BUT THE REPO NOW IGNORES (dev_lab.dev.keepignored): a commit that untracks a path
 # beside a .gitignore line (local state moved out of git) would have git DELETE it from every checkout that takes the
 # commit in; the row writes the previous head's bytes back, never over a file, never for a path still tracked or not
@@ -326,6 +335,16 @@ always_run = true
 id = "keep-ignored"
 run = ["python", "-m", "dev_lab.dev.keepignored", "--since", "ORIG_HEAD"]
 always_run = true
+
+# SESSION-WORKTREE-CAP (user ruling 2026-12-10): a NEW worktree is marked with the session that added it, whatever
+# door added it, and from half the cap the session is told how many it holds (dev_lab.dev.sessionworktreeguard).
+# kit_only: it reads git and the session's environment, so it runs on the borrowed interpreter of a tree with no venv.
+[[post-checkout]]
+id = "session-worktree"
+run = ["python", "-m", "dev_lab.dev.sessionworktreeguard", "--checkout"]
+always_run = true
+advisory = true
+kit_only = true
 
 [[post-checkout]]
 id = "keep-ignored"

@@ -57,7 +57,10 @@ def refuse_foreign_python(workflow: dict[str, Any], origin: str) -> None:
     for job_name, job in workflow.get('jobs', {}).items():
         runs = [str(step.get('run', '')) for step in job.get('steps', [])]
         syncs = [at for at, run in enumerate(runs) if 'uv sync' in run]
-        door = f"use `{PYTHON_PLACEHOLDER}` and `{MACOS_PLACEHOLDER}` (the base's `setup` steps)"
+        door = (
+            f"use `{PYTHON_PLACEHOLDER}` and `{MACOS_PLACEHOLDER}` (the base's `setup` steps); a repo's "
+            '[tool.dev_lab.ci._steps] list replaces the base one whole, so it keeps both steps'
+        )
         if syncs and not any(MACOS_PROVISION in run for run in runs[: syncs[0]]):
             msg = f'{origin} job {job_name}: MACOS-INTERPRETER -- no step installs it before it syncs; {door}'
             raise ValueError(msg)

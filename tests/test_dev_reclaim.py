@@ -385,3 +385,18 @@ def test_a_tree_whose_earlier_aside_still_stands_finishes_it_first(tmp_path: Pat
     assert delete_whole(tree) == ''
     assert not tree.exists()
     assert not stale.exists()
+
+
+def test_a_role_checkout_is_never_reclaimed_and_its_line_says_so(tmp_path: Path, monkeypatch) -> None:
+    """Issue 2026-12-11: the integrator's landed, quiet checkout was reclaimed twice and its session lost the role."""
+    work = _planted(tmp_path)
+
+    def bound(tree: Path) -> str:
+        return 'task integrator@a1' if tree.name == 'landed' else ''
+
+    monkeypatch.setattr('dev_lab.dev.hpcaccount.session.role_checkout', bound)
+    leases = {lease.path.name: lease for lease in reclaimable(work, _HOLDERS, occupied=_free) or ()}
+    assert leases['landed'].reason.startswith('role checkout -- task integrator@a1'), leases['landed']
+    assert leases['squashed'].reclaimable, 'planted control: an unbound landed tree still goes'
+    reclaim(work, _HOLDERS, occupied=_free)
+    assert (work / '.claude' / 'worktrees' / 'landed').is_dir()

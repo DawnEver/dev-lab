@@ -17,6 +17,11 @@ one id twice. :func:`scan` reads TOLERANTLY -- every repeat recorded with its 1-
 its kind, the FIRST ``O<n> open`` staying the item -- and is what current-task resolution and the renumbering amend
 read, so the remedy can run. :func:`parse` is STRICT: a repeat is refused by :class:`RepeatedId`, naming the id, the
 line and its door (:func:`amend_door`).
+
+A decision is CITED by its id and the clauses its text holds (``D171 (2) G1-G22``, ``D114 (2, 3)``): :data:`CITATION`,
+:data:`CLAUSE` and :func:`clause_parts` are THE citation grammar -- a parenthetical comma list is split, an ascending
+range of one prefix (``G1-G22``) is every item between its ends, a decision id is never a clause -- and
+:func:`clauses` reads a whole decision text by it (the ledger index, ``python -m dev_lab.dev.task index``).
 """
 
 from __future__ import annotations
@@ -29,7 +34,9 @@ from pathlib import Path
 from typing import Final
 
 __all__ = [
+    'CITATION',
     'CITED',
+    'CLAUSE',
     'LINE',
     'QUESTION',
     'USER_RULING',
@@ -39,6 +46,8 @@ __all__ = [
     'Record',
     'RepeatedId',
     'amend_door',
+    'clause_parts',
+    'clauses',
     'digest',
     'frontmatter',
     'parse',
@@ -74,6 +83,40 @@ USER_RULING: Final = re.compile(
 )
 #: Where a user ruling keeps the words that ruled it: the row's end.
 _WORDS: Final = re.compile(r' -- user words: "(.*)"$')
+
+
+#: A named item: ``G4``, ``B2-08``, ``W-b``, or a range ``G1-G22``; never a decision id.
+_NAMED: Final = r'(?!D\d)(?:[A-Z]{1,2}\d+-[A-Z]{1,2}\d+|[A-Z]{1,2}\d+(?:-\d+)?|[A-Z]-[a-z])'
+#: A range of one prefix, ``G1-G22``.
+_RANGE: Final = re.compile(r'([A-Z]{1,2})(\d+)-\1(\d+)')
+#: THE clause grammar of a citation: an innermost parenthetical (its comma list split) or a named item.
+CLAUSE: Final = re.compile(rf'\(([^()]*)\)|({_NAMED})')
+#: The same grammar over a whole decision text: a named item glued to no word or hyphen.
+_TEXT_CLAUSE: Final = re.compile(rf'\(([^()]*)\)|\b({_NAMED})(?![\w-])')
+#: A citation: a decision id, then its clauses (``D104 Q8``, ``D171 (2) G1-G22``, ``D114 (2, 3)``).
+CITATION: Final = re.compile(rf'\b(D\d+)((?:\s*(?:\([^()]*\)|(?:{_NAMED})(?![\w-])))*)')
+
+
+def clause_parts(inner: str, named: str) -> list[str]:
+    """The clauses one :data:`CLAUSE` match holds: each non-empty part of a parenthetical comma list, or the item.
+
+    An ascending range of one prefix (``G1-G22``) is every item between its ends; a mixed-prefix or descending one
+    stays one item, as written.
+    """
+    if inner:
+        return [part for part in (p.strip() for p in inner.split(',')) if part]
+    m = _RANGE.fullmatch(named)
+    if m is None or int(m[2]) >= int(m[3]):
+        return [named]
+    return [f'{m[1]}{k}' for k in range(int(m[2]), int(m[3]) + 1)]
+
+
+def clauses(text: str) -> list[str]:
+    """The clauses decision *text* holds as a citation names them, sorted and unique: ``(<part>)`` or a bare item."""
+    return sorted(
+        {f'({part})' if inner else part for inner, named in _TEXT_CLAUSE.findall(text)
+         for part in clause_parts(inner, named)}
+    )  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,12 +10,14 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from lab_commons.liveness import creation_stamp
 from lab_commons.proc import pid_alive
 
+from dev_lab.dev import proctable
 from dev_lab.dev import stoprun as door
 from dev_lab.dev.proctable import process_table, subtree
 from dev_lab.dev.servelock import was_stopped
@@ -371,7 +373,35 @@ def test_a_pid_whose_creation_stamp_moved_is_not_killed() -> None:
     code, lines = stop(10, _TABLE, dry_run=False, kill=killed.append, born=born)
     assert code == 0
     assert killed == [12, 10]
-    assert any('skipped 11' in line for line in lines)
+    assert any(line.startswith('skipped 11: a stale record') for line in lines), lines
+
+
+def test_an_unreadable_snapshot_stamp_cannot_disprove_the_run_and_a_gone_member_is_said_exited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stamp unreadable at the snapshot and readable now is no recycled pid; a member gone since is an exit.
+
+    It was skipped as "another process": the run lived on and TREE-HAS-A-LIVE-RUN kept naming it. Cannot-disprove is
+    held (:func:`still_the_same_process`); a member gone since the snapshot exited with its run.
+    """
+    monkeypatch.setattr(proctable, 'pid_alive', lambda pid: pid != 12)
+    killed: list[int] = []
+    reads: dict[int, int] = {}
+
+    def born(pid: int) -> int | None:
+        reads[pid] = reads.get(pid, 0) + 1
+        if pid == 11:
+            return None if reads[pid] == 1 else 1011  # unreadable at the snapshot, readable at the kill
+        if pid == 12:
+            return 1012 if reads[pid] == 1 else None  # exited with its run before its turn
+        return 1000 + pid
+
+    table = {pid: (row[0], row[1]) for pid, row in _TABLE.items()}
+    code, lines = stop(10, table, dry_run=False, kill=killed.append, born=born)
+    assert code == 0
+    assert killed == [11, 10], lines
+    assert any(line.startswith('12 already exited') for line in lines), lines
+    assert not any('another process' in line for line in lines), lines
 
 
 def test_an_orphaned_multiprocessing_worker_is_an_orphan_by_liverun_s_rule() -> None:
@@ -438,7 +468,7 @@ class _ApprovedScene:
         }
         self.created = {30: 100, 31: 101, 32: 102, 40: 90}
         self.killed = []
-        self.after_kill = lambda _pid: None
+        self.after_kill: Callable[[int], None] = lambda _pid: None
 
     def born(self, pid) -> int | None:
         return self.created.get(pid) if pid in self.table else None
@@ -592,6 +622,39 @@ def test_a_member_that_exits_with_its_stopped_controller_is_recorded_and_never_k
     assert scene.killed == [30]
     assert sum('exited with its stopped parent' in line for line in lines) == 2
     assert 40 in scene.table
+
+
+def test_a_member_listed_but_already_exited_when_reached_is_stopped_not_partial() -> None:
+    """The census still lists the child, but its stamp is unreadable: it exited with its stopped controller."""
+    scene = _ApprovedScene()
+
+    def cascade(pid) -> None:
+        if pid == 30:
+            scene.created.pop(31)
+            scene.created.pop(32)
+
+    scene.after_kill = cascade
+    code, lines = scene.stop()
+    assert code == 0, lines
+    assert scene.killed == [30]
+    assert sum('exited with its stopped parent' in line for line in lines) == 2
+
+
+def test_a_member_pid_reused_by_a_stranger_reports_partial_and_leaves_the_stranger_untouched() -> None:
+    scene = _ApprovedScene()
+
+    def reuse(pid) -> None:
+        if pid == 30:
+            scene.table.pop(31)
+            scene.table[32] = (1, 'python a_stranger.py')
+            scene.created[32] = 500
+
+    scene.after_kill = reuse
+    code, lines = scene.stop()
+    assert code == 3, lines
+    assert scene.killed == [30]
+    assert 'a reused pid stays' in lines[-1]
+    assert scene.table[32] == (1, 'python a_stranger.py')
 
 
 def test_planted_a_member_gone_before_any_stop_still_refuses() -> None:

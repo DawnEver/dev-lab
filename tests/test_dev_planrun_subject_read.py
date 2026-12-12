@@ -22,6 +22,7 @@ from lab_commons.hostenv import HOME_ENV
 
 from dev_lab.dev import planrunoffer, planrunpreflight, planrunsteps, sshholdplan, sshholdwire
 from dev_lab.ops import __main__ as ops_main
+from dev_lab.ops import secretsubject
 from dev_lab.ops.consent import serve
 from dev_lab.ops.consent.actions import ACTIONS
 from dev_lab.ops.consent.credential import ConsentRefused
@@ -194,7 +195,7 @@ def test_every_declared_read_is_a_verb_with_a_subject_flag() -> None:
         assert parsed_ok.value.code == 0, (row.name, shlex.join(words))
     assert set(seen) == {
         'ops.config', 'ops.forge.account', 'ops.forge.token', 'ops.forge.tokens', 'ops.forge.revoke', 'ops.upgrade',
-        'ops.forge.protect',
+        'ops.forge.protect', 'ops.service.restart',
     }  # fmt: skip
 
 
@@ -257,3 +258,44 @@ def test_a_read_subject_after_a_rederiving_step_on_its_host_waits_for_that_step(
     )
     assert green, lines
     assert any(line.startswith('step 2') and 'after step 1' in line for line in lines), lines
+
+
+PLACED_AT = '/etc/dev-lab/forge.token'
+
+
+def _secret(tmp_path: Path, subject: str | None = None) -> tuple[Plan, planrunsteps.Steps, Path]:
+    """A plan placing a local file's bytes at :data:`PLACED_AT` on an unreached host; *subject* defaults derived."""
+    local = tmp_path / 'secret.bin'
+    local.write_bytes(b'planted-secret-bytes')
+    granted = subject or secretsubject.subject(PLACED_AT, local.read_bytes())
+    plan = parsed({'hosts': [HOST], 'grants': [{'host': HOST, 'action': secretsubject.ACTION, 'subject': granted}]})
+    step = planrunsteps.Step(('secret', 'place', '--path', PLACED_AT), HOST, CONF, PY, str(local))
+    return plan, planrunsteps.Steps((step,)), local
+
+
+def test_a_secret_placed_on_an_unreached_host_derives_its_subject_here(issuer: Issuer, tmp_path: Path) -> None:
+    """A fresh host admits no login without a code, so its secret subject is derived HERE, never read remotely."""
+    wire = Wire(issuer)
+    plan, steps, _ = _secret(tmp_path)
+    green, lines = planrunpreflight.preflight(plan, steps, lambda _d: Unreached(), readers=_readers(wire))
+    assert green, lines
+    assert any('green (subject derived here)' in line for line in lines), lines
+    assert not any('planted-secret-bytes' in line for line in lines), lines
+    assert wire.sent == []
+
+
+def test_a_secret_whose_granted_subject_differs_still_blocks(issuer: Issuer, tmp_path: Path) -> None:
+    """PLANTED: the plan grants another subject than the local bytes hash to; the step blocks naming both."""
+    plan, steps, _ = _secret(tmp_path, 'f' * 64)
+    green, lines = planrunpreflight.preflight(plan, steps, lambda _d: Unreached(), readers=_readers(Wire(issuer)))
+    assert not green
+    assert any('the plan grants ' + 'f' * 64 in line for line in lines), lines
+
+
+def test_a_secret_whose_stdin_local_is_missing_still_blocks(issuer: Issuer, tmp_path: Path) -> None:
+    """PLANTED: the stdin_local file is gone; nothing to hash, so the step blocks naming the file."""
+    plan, steps, local = _secret(tmp_path)
+    local.unlink()
+    green, lines = planrunpreflight.preflight(plan, steps, lambda _d: Unreached(), readers=_readers(Wire(issuer)))
+    assert not green
+    assert any(f'no stdin_local file here: {local}' in line for line in lines), lines

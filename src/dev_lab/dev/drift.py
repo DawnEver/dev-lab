@@ -19,10 +19,10 @@ A pin is a FINDING when it has been behind longer than the declared bound (:func
 host mismatch is always a finding. Each finding is ONE alarm of kind :data:`dev_lab.dev.forgealarm.DRIFT`,
 ``about`` the dependency, so it repeats on its own and no oftener than the alarm path's repeat window.
 
-A SILENT RELOCK IS ITS OWN FINDING (user ruling D129, 2026-12-05): the relock runs scheduled -- a GitHub repo's in
-``relock.yml``, a Gitea repo's as its ops host's ``[ops.relock]`` duty (D139) -- and a run that never happens says
-nothing. :func:`relock_finding` -- keyed ``relock`` -- is raised when the newest relock commit on
-``origin/<integration>`` or ``origin/pr/relock`` is older than the bound while an in-house sibling has been ahead of
+A SILENT RELOCK IS ITS OWN FINDING (user ruling D129, 2026-12-05): the relock runs scheduled -- every repo's as its
+ops host's ``[ops.relock]`` duty (D139, 2026-12-09) -- and a run that never happens says nothing. :func:`relock_finding`
+-- keyed ``relock`` -- is raised when the newest relock commit on ``origin/<integration>`` or ``origin/pr/relock`` is
+older than the bound while an in-house sibling has been ahead of
 its pin for longer than it; it names the door, a run of the relock.
 
 The rendered files are not read separately: each repo's suite already refuses a render that differs from its
@@ -79,8 +79,7 @@ _TABLE: Final = 'drift'
 _KEYS: Final = frozenset({'max_behind'})
 _SHORT: Final = 12
 _RELOCK_REMEDY: Final = (
-    'Merge the open `pr/relock` pull request; if none is open, run the relock: dispatch `relock.yml` (GitHub), '
-    f"or the ops host's duty (`{RELOCK_NOW}`, Gitea)."
+    f"Merge the open `pr/relock` pull request; if none is open, run the relock: the ops host's duty (`{RELOCK_NOW}`)."
 )
 
 
@@ -261,19 +260,22 @@ def bound_of(data: Mapping[str, Any]) -> timedelta:
     return DEFAULT_BOUND if text is None else duration('max_behind', str(text))
 
 
-#: How the silent-relock finding names its door: a run of the bound relock -- the CI job (D129) on GitHub, the ops
-#: host's duty (D139) on Gitea -- on integration.
+#: How the silent-relock finding names its door: a run of the bound relock, the ops host's duty (D139, 2026-12-09).
 RELOCK_DOOR: Final = (
-    'Run the relock and read its log: on GitHub dispatch `relock.yml` (workflow_dispatch on {integration}); on '
-    f"Gitea the ops host's duty (`{RELOCK_NOW}`, its journal). "
+    "Run the relock of {integration} and read its log: the ops host's duty "
+    f'(`{RELOCK_NOW}`, its journal). '
     'A failing run names its cause.'
 )
 
 
-def _relocked_at(root: Path, ref: str) -> datetime | None:
-    """When the newest relock commit reachable from *ref* was made; ``None`` when there is none (or no *ref*)."""
+def _relocked_at(root: Path, ref: str, *only: str) -> datetime | None:
+    """When the newest relock commit reachable from *ref* was made; ``None`` when there is none (or no *ref*).
+
+    *only* narrows the log instead (``'--', 'uv.lock'``: the lock's last move, whatever its title).
+    """
+    which = [ref, *only] if only else ['--fixed-strings', f'--grep={RELOCK_TITLE}', ref]
     try:
-        stamp = _git(root, 'log', '-1', '--format=%ct', '--fixed-strings', f'--grep={RELOCK_TITLE}', ref)
+        stamp = _git(root, 'log', '-1', '--format=%ct', *which)
     except OSError, ValueError:
         return None
     return datetime.fromtimestamp(int(stamp), UTC) if stamp.isdigit() else None
@@ -309,7 +311,11 @@ def relock_finding(
     newest = max((stamp for stamp in stamps if stamp is not None), default=None)
     if newest is not None and now - newest <= bound:
         return None
-    since = f'since {newest:%Y-%m-%d %H:%M} UTC' if newest else 'ever'
+    if newest is not None:
+        since = f'since {newest:%Y-%m-%d %H:%M} UTC'
+    else:  # no relock commit (an older one carried a retired title): the lock's last move set its pins
+        moved_at = _relocked_at(root, f'origin/{integration}', '--', 'uv.lock')
+        since = f'since its lock last moved {moved_at:%Y-%m-%d %H:%M} UTC' if moved_at else 'since its lock was made'
     moved = ', '.join(f'{one.dist} ({one.behind} behind)' for one in late)
     return Finding(
         'relock',

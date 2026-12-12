@@ -99,7 +99,6 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         depneeds,
         devdeclared,
         diskfull,
-        hoststrength,
         nativelane,
         nativeprebuilt,
         venvcurrent,
@@ -403,8 +402,8 @@ def _run(
                 run=run,
                 census=census,
                 natives=_native_build(root, natives, environment=environment, run=run, census=census)
-                if natives and not (nativelane.opted_out(root) or hoststrength.weak_here())
-                else None,  # a source-only lane or a weak host never asks the box for the native price
+                if nativelane.asks_native(root, natives) and not args.no_native
+                else None,  # a source-only lane or a held native build never asks the box for the native price
             )
         )
         is not None
@@ -419,13 +418,14 @@ def _run(
             environment=environment,
             packages=args.upgrade_package,
             lock_only=args.lock_only,
+            pins=dict(pin.split('=', 1) for pin in args.pin),
         )
         if code or args.lock_only:
             return code
     sync = functools.partial(
         _sync, args, root, base=base, selected=selected, paths=paths, environment=environment, locking=locking, run=run
     )
-    return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping)
+    return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping, no=args.no_native)
 
 
 def _native_build(

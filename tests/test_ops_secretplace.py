@@ -17,7 +17,7 @@ from lab_commons.storage import declared as storage_declared
 
 from dev_lab.dev.toolrelease import ToolAbsent
 from dev_lab.ops import __main__ as ops_main
-from dev_lab.ops import redeemverbs, secretplace
+from dev_lab.ops import redeemverbs, secretplace, secretsubject
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.secretplace import SecretRefused
@@ -53,7 +53,7 @@ def _chown(seen: list[tuple[str, str | None]]) -> Callable[[Path, str | None, st
 
 def test_a_declared_path_is_written_0600_for_its_declared_reader(tmp_path: Path) -> None:
     host, root, owned = _host(tmp_path), tmp_path / 'root', []
-    consent = _Consent(secretplace.subject(JUDGE_FILE, SECRET))
+    consent = _Consent(secretsubject.subject(JUDGE_FILE, SECRET))
     said = secretplace.place(
         secretplace.declared(host),
         str(host.path),
@@ -75,7 +75,7 @@ def test_a_declared_path_is_written_0600_for_its_declared_reader(tmp_path: Path)
 
 def test_an_undeclared_path_is_refused_before_the_consent_is_spent(tmp_path: Path) -> None:
     host = _host(tmp_path)
-    consent = _Consent(secretplace.subject('/etc/shadow', SECRET))
+    consent = _Consent(secretsubject.subject('/etc/shadow', SECRET))
     with pytest.raises(SecretRefused, match=r'not a secret file .* declares; declared: \[.*gitea-token'):
         secretplace.place(secretplace.declared(host), str(host.path), '/etc/shadow', SECRET, redeem=consent,
                           credential={}, chown=_chown([]), root=tmp_path / 'root')  # fmt: skip
@@ -85,7 +85,7 @@ def test_an_undeclared_path_is_refused_before_the_consent_is_spent(tmp_path: Pat
 def test_a_credential_for_other_bytes_does_not_write_these(tmp_path: Path) -> None:
     """Planted control: the user consented to one value; a different value at the same path is refused."""
     host, root = _host(tmp_path), tmp_path / 'root'
-    consent = _Consent(secretplace.subject(JUDGE_FILE, b'the-value-the-user-was-shown\n'))
+    consent = _Consent(secretsubject.subject(JUDGE_FILE, b'the-value-the-user-was-shown\n'))
     with pytest.raises(SecretRefused) as refused:
         secretplace.place(
             secretplace.declared(host),
@@ -106,7 +106,7 @@ def test_a_credential_for_other_bytes_does_not_write_these(tmp_path: Path) -> No
 
 def test_a_spent_credential_places_once(tmp_path: Path) -> None:
     host, root = _host(tmp_path), tmp_path / 'root'
-    consent = _Consent(secretplace.subject(JUDGE_FILE, SECRET))
+    consent = _Consent(secretsubject.subject(JUDGE_FILE, SECRET))
     secretplace.place(
         secretplace.declared(host),
         str(host.path),
@@ -138,9 +138,9 @@ def test_empty_content_is_refused(tmp_path: Path) -> None:
 
 
 def test_the_subject_binds_both_the_path_and_the_content() -> None:
-    one = secretplace.subject(JUDGE_FILE, SECRET)
-    assert one != secretplace.subject('/etc/other', SECRET)
-    assert one != secretplace.subject(JUDGE_FILE, SECRET + b'x')
+    one = secretsubject.subject(JUDGE_FILE, SECRET)
+    assert one != secretsubject.subject('/etc/other', SECRET)
+    assert one != secretsubject.subject(JUDGE_FILE, SECRET + b'x')
     assert SECRET.decode().strip() not in json.dumps(secretplace.request(JUDGE_FILE, SECRET))
 
 
@@ -148,6 +148,23 @@ def test_the_declared_set_names_each_role_reader(tmp_path: Path) -> None:
     owners = secretplace.declared(_host(tmp_path))
     assert owners[JUDGE_FILE] == 'judge'
     assert owners[(tmp_path / 'creds').as_posix()] == 'promote'
+
+
+def test_the_relock_app_key_is_declared_for_the_promote_user(tmp_path: Path) -> None:
+    """``[ops.relock] app_key`` is placeable, promote-owned 600 (D169/D170); a key it does not declare is refused."""
+    key = '/etc/relock/app.pem'
+    host = config(tmp_path, [], extra=f'[ops.relock]\nrepos = []\napp_key = "{key}"\n')
+    owners, root, owned = secretplace.declared(host), tmp_path / 'root', []
+    assert owners[key] == 'promote'
+    said = secretplace.place(owners, str(host.path), key, SECRET, redeem=_Consent(secretsubject.subject(key, SECRET)),
+                             credential={}, chown=_chown(owned), root=root)  # fmt: skip
+    placed = root / key.lstrip('/')
+    assert placed.read_bytes() == SECRET
+    assert owned == [('.app.pem.placing', 'promote')]
+    assert SECRET.decode().strip() not in said
+    with pytest.raises(SecretRefused):
+        secretplace.place(owners, str(host.path), '/etc/relock/other.pem', SECRET, redeem=_Consent(''),
+                          credential={}, chown=_chown([]), root=root)  # fmt: skip
 
 
 def test_the_ops_cli_routes_secret_place_and_reads_stdin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -182,7 +199,7 @@ def test_a_workstation_places_the_credentials_file_its_machine_declares(tmp_path
     owners = secretplace.workstation_declared(_reaching(tmp_path), user='me')
     wanted = str(tmp_path / 'secrets' / 'results')
     assert owners == {wanted: 'me'}
-    consent = _Consent(secretplace.subject(wanted, SECRET))
+    consent = _Consent(secretsubject.subject(wanted, SECRET))
     said = secretplace.place(owners, 'the machine file', wanted, SECRET, redeem=consent, credential={},
                              chown=_chown([]))  # fmt: skip
     assert (tmp_path / 'secrets' / 'results').read_bytes() == SECRET
@@ -193,7 +210,7 @@ def test_a_workstation_refuses_a_path_its_machine_does_not_declare(tmp_path: Pat
     """PLANTED CONTROL: a file beside the declared one is never written, and the consent is never spent."""
     owners = secretplace.workstation_declared(_reaching(tmp_path), user='me')
     stray = str(tmp_path / 'secrets' / 'other')
-    consent = _Consent(secretplace.subject(stray, SECRET))
+    consent = _Consent(secretsubject.subject(stray, SECRET))
     with pytest.raises(SecretRefused, match=r'not a secret file the machine file declares'):
         secretplace.place(owners, 'the machine file', stray, SECRET, redeem=consent, credential={}, chown=_chown([]))
     assert not consent.spent

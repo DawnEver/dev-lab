@@ -234,3 +234,14 @@ def test_pr_comment_is_refused_naming_issue_comment_as_its_door(capsys: pytest.C
     assert '[forge] pr comment is not a verb' in said
     assert 'Door: python -m dev_lab.dev.forge issue comment N --body B' in said
     assert 'Door:' not in (_forgecli_args.unknown_pr_verb(['undraft']) or ''), 'PLANTED CONTROL: no door invented'
+
+
+def test_a_stdlib_frame_is_never_named_whichever_spelling_of_the_stdlib_it_carries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """dev-lab CI tests/base@macos: a venv's sysconfig stdlib and the loaded ``socket.py`` differ by a symlink."""
+    link, real = '/venv/lib/python3', '/uv/python/lib/python3'
+    monkeypatch.setattr(forgedeadline.os.path, 'realpath', lambda path: path.replace(link, real))
+    monkeypatch.setattr(forgedeadline, '_STDLIB', forgedeadline.stdlib_roots(link))
+    assert not forgedeadline._ours(f'{real}/socket.py'), 'the resolved spelling of the stdlib is the stdlib too'
+    assert forgedeadline._ours('/work/verb/planted.py'), 'PLANTED CONTROL: the verb is still ours'

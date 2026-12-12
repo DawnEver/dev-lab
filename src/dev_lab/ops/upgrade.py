@@ -49,7 +49,7 @@ from dev_lab.dev import boxmigrate
 from dev_lab.dev._dep_project import follow_pin
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.netverb import run_network_verb
-from dev_lab.ops import configdoor, upgraderebuild
+from dev_lab.ops import configdoor, upgradegate, upgraderebuild
 from dev_lab.ops.config import OpsConfig, Upgrade
 
 __all__ = [
@@ -60,6 +60,7 @@ __all__ = [
     'commit',
     'failed_check',
     'fetch_lock',
+    'gate',
     'install_locked',
     'locked_family',
     'planned',
@@ -290,11 +291,14 @@ def run(
     fetch: Fetcher = fetch_lock,
     follow: Callable[[OpsConfig, Runner], str] | None = None,
     candidate: Callable[[OpsConfig], str | None] | None = None,
+    stage: upgradegate.Stager = upgradegate.staged,
+    gated: str | None = None,
 ) -> tuple[int, str]:
     """Install the tip, self-check it, roll back to the recorded commit on failure; the exit code and what happened.
 
-    When ``[ops] python`` cannot satisfy the tip's ``requires-python``, its venv is rebuilt in place first and a
-    failure restores the old venv (:func:`dev_lab.ops.upgraderebuild.rebuild`).
+    The release gate goes first (:func:`gate`) unless the caller ran it (*gated*, its unchecked note). When ``[ops]
+    python`` cannot satisfy the tip's ``requires-python``, its venv is rebuilt in place first and a failure restores
+    the old venv (:func:`dev_lab.ops.upgraderebuild.rebuild`).
     """
     role = upgrade_role(config)
     old = commit(config, probe)
@@ -305,11 +309,29 @@ def run(
     def pinned(source: str, ref: str) -> tuple[str, str]:  # the tip read IS the tip installed
         return (tip, lock) if ref == role.ref else fetch(source, ref)
 
+    reviewed = candidate or reviewed_candidate
+    if gated is None:
+        refusal, gated = gate(config, tip, probe=probe, candidate=reviewed, stage=stage)
+        if refusal:
+            return 2, refusal
     install = install or _install
-    attempt = _Attempt(config, old, install, probe, pinned, follow or follow_uv, candidate or reviewed_candidate)
+    attempt = _Attempt(config, old, install, probe, pinned, follow or follow_uv, reviewed, gated)
     if spec := upgraderebuild.unmet(config, lock, probe):
         return upgraderebuild.rebuild(config, spec, run=install, onto=lambda: attempt.onto(rollback=False))
     return attempt.onto(rollback=True)
+
+
+def gate(
+    config: OpsConfig,
+    tip: str,
+    *,
+    probe: Runner,
+    candidate: Callable[[OpsConfig], str | None],
+    stage: upgradegate.Stager,
+) -> tuple[str, str]:
+    """``(refusal, unchecked)``: whether *tip* may be carried to this host (:func:`dev_lab.ops.upgradegate.weigh`)."""
+    tree = stage(upgrade_role(config).source, tip)
+    return upgradegate.weigh(config.python, config.path, lambda: candidate(config), target=tip, tree=tree, probe=probe)
 
 
 @dataclass(frozen=True)
@@ -323,8 +345,15 @@ class _Attempt:
     fetch: Fetcher
     follow: Callable[[OpsConfig, Runner], str]
     candidate: Callable[[OpsConfig], str | None]
+    #: What the release gate could not check, said once in the line (``''``: it checked).
+    note: str = ''
 
     def onto(self, *, rollback: bool) -> tuple[int, str]:
+        """:meth:`landed`, with the release gate's note when it could not check."""
+        code, said = self.landed(rollback=rollback)
+        return code, f'{said}; {self.note}' if self.note else said
+
+    def landed(self, *, rollback: bool) -> tuple[int, str]:
         """Install and self-check the tip; on a failed check reinstall *old* when *rollback*, else only report it."""
         config, probe = self.config, self.probe
         code, out = install_locked(config, upgrade_role(config).ref, self.install, self.fetch)
@@ -374,8 +403,12 @@ def planned(
     install: Runner = _install,
     probe: Runner = run_check,
     fetch: Fetcher = fetch_lock,
+    candidate: Callable[[OpsConfig], str | None] = reviewed_candidate,
+    stage: upgradegate.Stager = upgradegate.staged,
 ) -> tuple[int, str]:
     """Install *sha* as one consented plan step (see the module docstring); the exit code and what happened.
+
+    The release gate (:func:`gate`) runs before the credential is redeemed: a refused tip spends nothing.
 
     Raises:
         ConsentRefused: the credential does not consent to *sha* (nothing is installed).
@@ -387,9 +420,12 @@ def planned(
     tip, lock = fetch(role.source, role.ref)
     if sha != tip:
         return 2, f'refused: {sha} is not the tip of [ops.upgrade] ref {role.ref} ({tip}); nothing spent'
+    refusal, unchecked = gate(config, sha, probe=probe, candidate=candidate, stage=stage)
+    if refusal:
+        return 2, f'{refusal}; credential not spent'
     redeem(credential, sha)
 
     def pinned(source: str, ref: str) -> tuple[str, str]:  # the tip checked IS the tip installed
         return (tip, lock) if ref == role.ref else fetch(source, ref)
 
-    return run(config, install=install, probe=probe, fetch=pinned)
+    return run(config, install=install, probe=probe, fetch=pinned, candidate=candidate, gated=unchecked)

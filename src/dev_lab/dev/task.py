@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import io
 import re
 import shutil
 import sys
@@ -47,7 +46,6 @@ from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
     hoststrength,
-    native_session,
     openfix,
     taskauthority,
     taskbatch,
@@ -56,6 +54,7 @@ from dev_lab.dev import (
     taskpublish,
 )
 from dev_lab.dev._task_distill import undistilled, undistilled_door
+from dev_lab.dev._task_index import index
 from dev_lab.dev._task_io import (
     Branches,
     Forge,
@@ -89,6 +88,8 @@ from dev_lab.dev.taskmigrate import migrate
 _task_broadcast = lazy('dev_lab.dev._task_broadcast')
 taskasks = lazy('dev_lab.dev.taskasks')
 taskbacklog = lazy('dev_lab.dev.taskbacklog')
+_task_ready = lazy('dev_lab.dev._task_ready')
+_task_assign = lazy('dev_lab.dev._task_assign')
 taskclaim = lazy('dev_lab.dev.taskclaim')
 
 __all__ = [
@@ -214,11 +215,13 @@ VERBS: Final = (
         'agent',
         (
             '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
-            '| claim B<n> --seat <seat> '
+            '| claim B<n> --seat <seat> | assign B<n> --seat <seat> | move B<n> --to <task> '
             '| --check | --migrate-claims [--dry-run]] [--module <path>]'
         ),
         (
             "the task's work queue; claim: the integrator re-keys one claimed row to a known seat (D164); "
+            'assign (PROPOSED): the integrator directs one open row to a seat, served first by its next; '
+            'move (PROPOSED): the integrator carries one open or claimed row to another open task; '
             '--check names every open task under a week; --migrate-claims moves pre-D164 '
             "session-keyed claims to their seat; --module: the task carrying a row's owner"
         ),
@@ -229,6 +232,7 @@ VERBS: Final = (
         '[--module <path>] [--seat <seat>] [--defer B<n>]... [--reason "<why>"]',
         (
             "this seat's claimed item (any of its sessions'), else the first open one it may take, claimed; "
+            '--task X serves only X, in its own order (PROPOSED); '
             '--defer skips items '
             'this session cannot take, journaled with --reason, while the item is unchanged (PROPOSED)'
         ),
@@ -236,6 +240,7 @@ VERBS: Final = (
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
     ('list', 'agent', '', 'every open task: slug, open items, decisions, goal'),
     ('show', 'agent', '[<slug>]', 'TASK.md and the whole journal (an archived task too)'),
+    ('index', 'agent', '[<slug>] [--out <toml>]', 'every decision and the clauses its citations name, as TOML'),
     ('migrate', 'owner', '<checkout>... [--dry-run]', 'the one-time move of retired stores; open tasks get issues'),
 )
 
@@ -407,6 +412,8 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         return _backlog(args, cwd)
     if verb == 'list':
         return listing()
+    if verb == 'index':
+        return index(slug_of(words[0]) if words else bound(cwd, args.task), out=Path(args.out) if args.out else None)
     if verb in {'status', 'show'}:
         return shown(verb, slug_of(words[0]) if words else bound(cwd, args.task))
     if verb == 'migrate':
@@ -492,31 +499,17 @@ def _seat_shown(seat: str) -> str:
     return f'{seat} [{hoststrength.strength(seat)}]' if seat else '(none)'
 
 
-def _weak_skip(root: Path, fields: dict[str, str]) -> tuple[Callable[[taskbacklog.Item], bool] | None, str]:
-    """On a weak host, ``task next``'s skip of native-heavy items (goal or title, :mod:`hoststrength`) and its door."""
-    if not hoststrength.weak_here(machine := native_session.machine_name()):
-        return None, ''
-    goal = hoststrength.heavy_work(fields.get('description', ''))
-    skipped = (
-        f'weak host: {machine} ({hoststrength.strength(machine)}) takes no native-heavy item (a goal or title naming '
-        f'{hoststrength.HEAVY_WORK.pattern}).\nDoor: reassign to a strong host -- strong seats: '
-        f'{hoststrength.strong_seats(taskmodules.seats(root))}'
-    )
-    return (lambda item: goal or hoststrength.heavy_work(item.title)), skipped
-
-
 def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
     words, dry = args.words, args.dry_run
     if args.verb == 'next':
         fields = taskmodules.fields_of(root, slug)
-        skip, skipped = _weak_skip(root, fields)
-        served = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd), seat=args.seat or '',
-                                   defer=tuple(args.defer or ()), reason=args.reason or '', dry_run=dry, skip=skip,
-                                   skipped=skipped)  # fmt: skip
+        served, waits = _task_ready.claim(root, slug, cwd, _task_ready.weak_skip(root, fields), seat=args.seat or '',
+                                          defer=tuple(args.defer or ()), reason=args.reason or '',
+                                          dry_run=dry, scoped=bool(args.task))  # fmt: skip
         item = served.item
         seat = _seat_shown(args.seat or fields.get('seat', '').strip())
-        passed = ''.join(f'[task] skipped {ref}: assigned to {owner}\n' for ref, owner in served.skipped)
+        passed = _task_ready.passed(waits, served.skipped)
         if dry:
             return _dry(f'{passed}[task] next for {slug} (seat {seat}) would claim (from {served.task} {item.source}): '
                         f'{item.line}', dry=dry)  # fmt: skip
@@ -524,31 +517,18 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
             f'{passed}[task] next for {slug} (seat {seat}) (from {served.task} {item.source}): {item.line}\n'
             f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served.task}'
         )
-        fix = openfix.task_line(cwd, slug)
-        return f'{said}\n{fix}' if fix else said
+        return _task_ready.joined(said, _task_ready.alarm(root, slug, args.seat or ''), openfix.task_line(cwd, slug))
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
                                dry_run=dry)  # fmt: skip
         return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
-    if words[:1] in (['done'], ['reopen'], ['claim']) and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
-        return _row(args, root, slug)
+    if said := _task_assign.row(
+        root, slug, words, seat=args.seat or '', reason=args.reason or '', dry_run=dry, to=args.to or ''
+    ):
+        return _dry(said, dry=dry)
     if not words:
         return taskbacklog.listed(root, slug)
     raise _usage(args.verb)
-
-
-def _row(args: argparse.Namespace, root: Path, slug: str) -> str:
-    """One backlog row's verb: ``done``, ``reopen`` or the integrator's ``claim`` (D164)."""
-    (verb, ref), dry = args.words, args.dry_run
-    if verb == 'done':
-        return _dry(f'[task] {slug} backlog: {taskbacklog.done(root, slug, ref, dry_run=dry).line}', dry=dry)
-    if verb == 'reopen':
-        item = taskbacklog.reopen(root, slug, ref, reason=args.reason or '', dry_run=dry)
-        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
-    if not args.seat:
-        raise _usage(args.verb)
-    old, item = taskbacklog.rekey(root, slug, ref, args.seat, dry_run=dry)
-    return _dry(f'{slug} {item.id} {old} -> {item.state}', dry=dry)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -579,10 +559,12 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     reasons.add_argument('--reason')
     reasons.add_argument('--reason-file', help="the reason read as UTF-8 from a file ('-': stdin); argv can lose it")
     parser.add_argument('--journal-only')
+    parser.add_argument('--out')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
     parser.add_argument('--source-only', action='store_true')
     parser.add_argument('--seat')
+    parser.add_argument('--to')
     parser.add_argument('--session')
     parser.add_argument('--supersedes', action='append')
     parser.add_argument('--standing', action='store_true')
@@ -603,10 +585,8 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--module')
     parser.add_argument('--defer', action='append')
     args = parser.parse_args(argv)
-    if args.source_only and args.verb != 'start':
-        parser.error('--source-only applies only to task start; omit it for an existing task or worktree')
-    if args.reason_file:
-        args.reason = _read_reason(args.reason_file)
+    if (refused := _task_ready.precheck(parser, args, cwd)) is not None:
+        return refused
     try:
         with dry_run(on=args.dry_run):
             said = _run(args, cwd or Path.cwd())
@@ -624,13 +604,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         emit(said)
     _warn_ahead()
     return 0
-
-
-def _read_reason(path: str) -> str:
-    """The reason in file *path* ('-': stdin), read as UTF-8 so no code page crosses it (argv on Windows can)."""
-    if path == '-':
-        return sys.stdin.buffer.read().decode('utf-8') if isinstance(sys.stdin, io.TextIOWrapper) else sys.stdin.read()
-    return Path(path).read_text(encoding='utf-8')
 
 
 def _warn_ahead() -> None:

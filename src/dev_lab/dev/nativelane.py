@@ -49,6 +49,7 @@ __all__ = [
     'KEY',
     'SCRATCH_KEY',
     'adopt',
+    'asks_native',
     'bootstrap_line',
     'door_line',
     'held_back',
@@ -92,6 +93,15 @@ def opted_out(root: Path) -> bool:
     except OSError:
         return False
     return code == 0 and value == 'false'
+
+
+def asks_native(root: Path, natives: object) -> bool:
+    """Whether bootstrapping *root* asks the box for its native build.
+
+    It does when *root* has natives, its lane builds them, and the host's native build is not held
+    (:func:`hoststrength.native_build_held`: a weak host builds once it declares its low-memory build profile).
+    """
+    return bool(natives) and not (opted_out(root) or hoststrength.native_build_held())
 
 
 def _declared_here(root: Path) -> bool:
@@ -156,10 +166,11 @@ def python_only(root: Path, natives: dict[str, str]) -> list[str]:
 def held_back(root: Path) -> str:
     """The line saying *root*'s bootstrap stops after the Python env, else ``''``.
 
-    It stops on a WEAK HOST (:func:`dev_lab.dev.hoststrength.weak_here`, user ruling 2026-12-06: below 8 declared
-    cores), before the native build's box claim, and in a declared source-only lane.
+    It stops on a WEAK HOST declaring no build profile (:func:`dev_lab.dev.hoststrength.native_build_held`, user
+    ruling 2026-12-06 amended by D2 2026-12-08), before the native build's box claim, and in a declared source-only
+    lane.
     """
-    if weak := hoststrength.weak_here():
+    if weak := hoststrength.native_build_held():
         return f'[dep] REFUSED native build of {root}: {weak}'
     if not opted_out(root):
         return ''

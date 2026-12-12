@@ -56,7 +56,9 @@ def declared_env(root: Path, base: Mapping[str, str]) -> dict[str, str]:
     if (release := pinned_release(ambient)) is not None and not release_fits(release, spec):
         emit(
             f'{DECLARED_RULE}: the inherited UV_PYTHON={ambient} contradicts {root} requires-python {spec}; this '
-            f'child uv runs UV_PYTHON={spec} (the declaration) instead, and the user environment is unchanged.',
+            f'child uv runs UV_PYTHON={spec} (the declaration) instead, and the user environment is unchanged.\n'
+            'Door: remove UV_PYTHON from the user environment, or, if this seat intends it, declare [dev] '
+            f'uv_python = "{ambient}" in the hosts-config file of this host and re-render the machine file',
             err=True,
         )
     return {**base, _UV_PYTHON: spec}

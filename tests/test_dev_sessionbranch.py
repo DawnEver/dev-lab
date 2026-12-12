@@ -18,6 +18,7 @@ from _task_ledger import open_task, plant_ledger
 
 from dev_lab.dev import sessionbranch
 from dev_lab.dev._rename_door import rename_remedy
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.branchset import branchset_from
 from dev_lab.dev.breakglass import notices
 from dev_lab.dev.lanepolicy import load_policy
@@ -223,6 +224,24 @@ def test_deleting_a_session_branch_is_refused(repo: Path) -> None:
     assert done.returncode != 0
     assert 'SESSION-HISTORY-ONLY-GROWS' in done.stderr
     assert _remote(repo, 'feat/s')
+
+
+def test_every_p3_refusal_names_its_door_on_a_line_the_wall_ledger_reads(repo: Path) -> None:
+    """B38: a P3 wall reached the Stop hook recorded as naming no door -- its door was folded onto the cause line.
+
+    Both refusals, the rewrite and the deletion, name their door on a ``Door:`` line of its own.
+    """
+    _git(repo, 'checkout', 'feat/s')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: one')
+    assert _push(repo, 'feat/s').returncode == 0
+    _git(repo, 'commit', '--amend', '--allow-empty', '-m', 'feat: one, rewritten')
+    forced = _push(repo, '--force', 'feat/s').stderr
+    deleted = _push(repo, ':feat/s').stderr
+    for stderr in (forced, deleted):
+        assert P3 in stderr
+        assert names_its_door(stderr), stderr
+    assert 'never force' in forced
+    assert 'sessions' in deleted, 'the door of a declared branch is its retirement from the branch set'
 
 
 def test_a_deletion_reads_the_branch_set_from_head_never_the_deleted_tip(repo: Path) -> None:

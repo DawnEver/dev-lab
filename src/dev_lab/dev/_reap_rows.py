@@ -66,10 +66,13 @@ ORPHANS: Final = (
     ),
     # Any family module run by a family venv's interpreter, a RETIRED ``.venvs/<name>`` included (2026-12-01: one
     # hung hook from an old checkout's retired venv was read as a live run and blocked every git change). A forge
-    # watch is detached on purpose and holds its venv open: its orphan is live work, never a leak.
+    # watch is detached on purpose and holds its venv open: its orphan is live work, never a leak. The machine
+    # hearer (``forgefeed run``) is spared by its lock's mark, not here (reap.long_lived; v1 #705 c170248): a stray
+    # second hearer no lock names is reaped as this row's orphan.
     _row(
         'family-module',
-        r'[\\/]\.venvs?[\\/]\S*python[\w.]*"?\s+-m (?:dev_lab|lab_commons|ai_lab)\.(?!dev\.forge watch\b)',
+        r'[\\/]\.venvs?[\\/]\S*python[\w.]*"?\s+-m (?:dev_lab|lab_commons|ai_lab)\.'
+        r'(?!dev\.forge watch\b)',
         10 * _HOOK_S,
     ),
     _row('scratch-monitor', r'[\\/]scratch[\\/]\S*\.(?:sh|py)\b', _HOOK_S),

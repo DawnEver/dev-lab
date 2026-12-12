@@ -153,8 +153,9 @@ def test_a_borrowed_kit_behind_the_targets_lock_launches_no_bootstrap(
     assert bool(seen.ran) is bool(launched), said
     assert ('ENV-BEHIND-LOCK' in said) is not bool(launched)
     if not launched:
-        assert 'dev_lab.dev.venvfollow --root' in said
+        assert 'dev_lab.dev.venvfollow --root' not in said, 'the main checkout need not move first (2026-12-11)'
         assert 'dev_lab.dev.dep --bootstrap' in said
+        assert '--no-native' in said
 
 
 def test_the_no_venv_refusal_names_its_bootstrap_door_on_a_line_the_walls_read_as_a_door(

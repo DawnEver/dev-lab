@@ -1,25 +1,25 @@
-"""RELOCK-IS-CURRENT (PROPOSED): the break-glass tick relocks and alarms a served repo whose lock lags.
+"""RELOCK-IS-CURRENT (PROPOSED): the break-glass tick alarms a served repo whose lock lags.
 
 THE INCIDENT (2026-12-06). GitHub skipped every scheduled run of dev-lab's ``relock.yml`` after 12:12; its
 ``uv.lock`` fell 51.9 h behind lab-commons' integration line, every PR went red on ``lock/lag`` (window 8 h) and
 nothing alerted: the drift census's silent-relock finding waits out the 2-day drift bound, and a red ``lock/lag``
-is a status on a PR, never a channel.
+is a status on a PR, never a channel. Since then every repo relocks on its ops host's hourly ``[ops.relock]`` duty
+(user rulings D139, 2026-12-09: the ONE relock producer, :mod:`dev_lab.ops.relock`); ``relock.yml`` is retired.
 
 ONE READING PER TICK, ON THE TICK THAT ALREADY SWEEPS EVERY SERVED REPO. :meth:`dev_lab.ops.breakglass.Server.tick`
-calls :func:`watch` over ``[ops.breakglass] repos``. For each repo whose ``relock`` role is bound to ``ci`` (GitHub
-Actions, D129) or ``host`` (an ops host's ``[ops.relock]`` duty, D139):
+calls :func:`watch` over ``[ops.breakglass] repos``. For each repo whose ``relock`` role is bound to a ``host``:
 
 * its ``origin/<integration>:uv.lock`` is judged by THE ``lock/lag`` reading,
   :func:`dev_lab.dev.locklag.floating_lag` at :data:`~dev_lab.dev.locklag.LAG_WINDOW` -- never restated here;
-* past the window it is ONE condition, alerted ONCE through the server's ``[alerts]`` path, naming what the tick did
-  about it (below) and the door; recovery alerts once that it cleared.
+* past the window it is ONE condition, alerted ONCE through the server's ``[alerts]`` path, naming the duty that
+  relocks it and its door -- the open relock PR first, when it pins a sibling anew
+  (:func:`dev_lab.dev.locklag.relock_door`): a relock PR unlanded past the window is the one fix; recovery alerts
+  once that it cleared. The alert goes through the break-glass ``alert`` kind, which waits for the daily digest
+  (:func:`dev_lab.ops.hostverbs.alert`, user ruling 2026-12-10: only a consent lockout pages).
   The condition is kept in ``<breakglass state>/relockwatch.json`` so an hourly tick never repeats it.
 
-THE LAG TRIGGERS THE RELOCK (user ruling D79). For a GitHub repo, every tick the lock stands past the window
-runs :func:`dev_lab.dev.relocktrigger.trigger` -- ``relock.yml`` dispatched on the integration branch through the
-identity the host already holds (the GitHub App needs ``actions: write``), unless a run is in flight or just ran --
-and says what it did in the tick's line and the condition's one alert. A Gitea repo relocks on its ops host (#1650):
-its door is that host's duty and journal.
+The tick triggers nothing: the duty is hourly, and its own failure is already its alert
+(:func:`dev_lab.ops.hostverbs.relock_verb`); this watch is the alarm for a duty that did not run at all.
 """
 
 from __future__ import annotations
@@ -31,22 +31,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final, Protocol
 
-from dev_lab.dev.locklag import LAG_WINDOW, floating_lag, hours
-from dev_lab.dev.relocktrigger import WORKFLOW, Run, late, trigger
-from dev_lab.dev.roles import CI, HOST
+from dev_lab.dev.lockcheck import UNRESOLVED
+from dev_lab.dev.locklag import LAG_WINDOW, floating_lag, hours, relock_door
+from dev_lab.dev.roles import HOST
 from dev_lab.ops.installunits import RELOCK_NOW
 
-__all__ = ['STATE_FILE', 'WORKFLOW', 'RelockForge', 'watch']
+__all__ = ['STATE_FILE', 'RelockForge', 'Repo', 'late', 'watch']
 
 #: The condition record, under the break-glass role's state directory.
 STATE_FILE: Final = 'relockwatch.json'
-#: The relock kinds this watch reads: GitHub Actions and an ops host's duty.
-WATCHED: Final = frozenset({CI, HOST})
-
-_CI_DOOR: Final = (
-    'Door: the tick dispatches `relock.yml` on {integration} while the lock lags; read its newest run (Actions '
-    'tab) and land the `pr/relock` PR it rolls.'
-)
+#: What relocks a watched repo: its ops host's hourly duty.
+_CAUSE: Final = "relock runs as its ops host's hourly duty ([ops.relock], D139, 2026-12-09)"
 _HOST_DOOR: Final = (
     "Door: the ops host's `[ops.relock]` duty relocks this repo -- read its journal "
     f'(`{RELOCK_NOW}` runs it once by hand), then merge the `pr/relock` PR.'
@@ -54,7 +49,7 @@ _HOST_DOOR: Final = (
 
 
 class RelockForge(Protocol):
-    """The reads and the one write the watch makes on a repository, as the break-glass identity."""
+    """The reads the watch makes on a repository, as the break-glass identity."""
 
     def declaration(self, ref: str) -> str:
         """The ``pyproject.toml`` at *ref*."""
@@ -64,12 +59,8 @@ class RelockForge(Protocol):
         """The text of *path* at *ref*; raises ``ValueError`` when it cannot be read."""
         ...
 
-    def workflow_runs(self, workflow: str) -> Sequence[Run]:
-        """The newest runs of *workflow*, newest first; empty when none is listed."""
-        ...
-
-    def dispatch(self, workflow: str, ref: str) -> None:
-        """Start *workflow* on *ref* (``workflow_dispatch``); raises ``OSError`` when the forge refuses."""
+    def relock_pull(self) -> tuple[int, str] | None:
+        """The open relock PR's number and head sha (:data:`dev_lab.dev.relock.BRANCH`), else ``None``."""
         ...
 
 
@@ -96,11 +87,18 @@ class Repo:
     forge: RelockForge
 
 
-def _cause(repo: Repo, integration: str, now: float) -> str:
-    """What the tick did about *repo*'s lag: the relock triggered or why not (:func:`~.relocktrigger.trigger`)."""
-    if repo.kind != CI:
-        return 'relock runs as an ops host duty ([ops.relock], D139)'
-    return trigger(repo.forge, integration, now)[1]
+def late(found: Sequence[str]) -> list[str]:
+    """The ``lock/lag`` sentences that are a lag; an :data:`UNRESOLVED` line is no lag to relock."""
+    return [one for one in found if not one.startswith(UNRESOLVED)]
+
+
+def _relock_door(forge: RelockForge, lock: str) -> list[str]:
+    """The open relock PR as the alert's first door when it pins a sibling *lock* lags; none otherwise."""
+    pull = forge.relock_pull()
+    if pull is None:
+        return []
+    said = relock_door(pull[0], lock, forge.file_at('uv.lock', pull[1]))
+    return [f'Door: {said.removeprefix("door: ")}; it stays unlanded past the lock/lag window.'] if said else []
 
 
 def watch(
@@ -112,7 +110,7 @@ def watch(
     integration_of: Callable[[RelockForge], str],
     lag: Callable[[str, timedelta], tuple[str, ...]] | None = None,
 ) -> list[str]:
-    """Judge each repo's integration lock by ``lock/lag``; trigger its relock; alert a condition and its recovery once.
+    """Judge each repo's integration lock by ``lock/lag``; alert a condition and its recovery once.
 
     One line each. A repo that cannot be read is said and keeps its recorded condition (an unreadable forge is no
     recovery).
@@ -121,11 +119,12 @@ def watch(
     held = _load(state)
     lines: list[str] = []
     for repo in repos:
-        if repo.kind not in WATCHED:
+        if repo.kind != HOST:
             continue
         try:
             integration = integration_of(repo.forge)
-            found = late(lag(repo.forge.file_at('uv.lock', integration), LAG_WINDOW))
+            lock = repo.forge.file_at('uv.lock', integration)
+            found = late(lag(lock, LAG_WINDOW))
         except (OSError, ValueError) as unread:
             lines.append(f'[relockwatch] {repo.name}: unread: {unread}')
             continue
@@ -138,13 +137,17 @@ def watch(
                 )
                 lines.append(f'[relockwatch] {repo.name}: cleared')
             continue
-        cause = _cause(repo, integration, now)
+        cause = _CAUSE
         if (kept := held.get(repo.name)) is not None:
             lines.append(f'[relockwatch] {repo.name}: still stale (alerted at {_stamp(kept["since"])}); {cause}')
             continue
+        try:
+            door = _relock_door(repo.forge, lock)
+        except (OSError, ValueError) as unread:
+            door = [f'the relock PR could not be read: {unread}']
         held[repo.name] = {'since': now}
-        door = _CI_DOOR.format(integration=integration) if repo.kind == CI else _HOST_DOOR
-        alert(f'RELOCK STALLED: {repo.name} uv.lock past lock/lag on {integration}', '\n'.join([*found, cause, door]))
+        title = f'RELOCK STALLED: {repo.name} uv.lock past lock/lag on {integration}'
+        alert(title, '\n'.join([*found, cause, *door, _HOST_DOOR]))
         lines.append(f'[relockwatch] {repo.name}: alerted; {cause}')
     _save(state, held)
     return lines

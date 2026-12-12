@@ -40,8 +40,9 @@ from dev_lab.dev.ciworkflows import (
 )
 from dev_lab.dev.ciworkflowshape import BASE_PATH, PR_EVENTS, USE_STEPS, _bare, base_names, expand, merge, ready_only
 from dev_lab.dev.gitenv import unlocated
-from dev_lab.dev.jobparts import PULL_REQUEST_SYSTEMS, systems_for
+from dev_lab.dev.jobparts import systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
+from dev_lab.dev.ostiers import SHARD_JOB
 from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, ambient_venvs, family_venv
 from dev_lab.dev.taskkeys import REVIEW_TASK, secret_name
 
@@ -56,7 +57,7 @@ _NO_MEASURE = "inputs.measurement_paths == '' && inputs.measurement_sha == ''"
 #: A judge repo's identity; its review is bound to a host by the kinds the test carries (CI_REPO).
 _JUDGE_REVIEW = '[tool.dev_lab.review]\njudge_login = "judge"\n'
 
-_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review-again.yml'}
+_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review-again.yml'}
 _GITEA_BASE = {'review.yml', 'merge.yml', 'gates.yml'}
 
 
@@ -114,10 +115,13 @@ def test_every_job_holds_least_permissions_and_the_workflow_only_reads(tmp_path:
     granted = {name: job.get('permissions', {}) for name, job in ci['jobs'].items()}
     assert granted == {
         'measurement': {'contents': 'read'},
-        'parts': {},
+        # statuses: write -- the parts job posts its own collection error as the head's status
+        'parts': {'contents': 'read', 'statuses': 'write'},
         'part': {'contents': 'write', 'statuses': 'write'},
         # actions: read -- jobparts.run_jobs lists the run's concluded jobs so a failed part reads error, not absent
-        'absent-parts': {'contents': 'read', 'statuses': 'write', 'actions': 'read'},
+        # contents: write -- partshards gather attaches a composed part's record to the records prerelease
+        'absent-parts': {'contents': 'write', 'statuses': 'write', 'actions': 'read'},
+        'nightly-red': {'contents': 'read', 'statuses': 'read', 'issues': 'write'},
         'security': {'contents': 'read', 'statuses': 'write', 'pull-requests': 'read'},
         'head-gates': {'contents': 'read', 'statuses': 'write', 'pull-requests': 'read'},
         'review': {'contents': 'read', 'statuses': 'write', 'pull-requests': 'write', 'issues': 'write'},
@@ -137,10 +141,11 @@ def test_the_matrix_is_the_command_s_output_and_merge_ready_decides_before_the_r
         'pending': '${{ steps.pending.outputs.pending }}',
     }
     (computed,) = [step for step in jobs['parts']['steps'] if step.get('id') == 'matrix']
-    event = '--event "$PARTS_EVENT"'
+    event = '--event "$PARTS_EVENT" --changed-from "$CHANGE_BASE"'
     assert f'dev_lab.dev.jobparts matrix --runners hosted {event}' in computed['run'], 'the rows follow the event'
     assert 'dev_lab.dev.jobparts produce ${{ matrix.part }}' in _produce_step(jobs['part'])['run']
-    assert f'dev_lab.dev.jobparts absent "$HEAD_SHA" {event}' in jobs['absent-parts']['steps'][-1]['run']
+    absent = 'dev_lab.dev.jobparts absent "$HEAD_SHA" --matrix "$MATRIX"'
+    assert absent in jobs['absent-parts']['steps'][-1]['run'], "the run's own matrix: the rows it fanned out"
     assert jobs['absent-parts']['if'].startswith(_ci_prefix() + 'always()')
     assert set(jobs['merge-ready']['needs']) == {'security', 'head-gates', 'part', 'absent-parts'}, (
         'a merge waits on its parts; the review runs after the decision'
@@ -254,7 +259,7 @@ def test_a_merge_runs_only_the_pr_part_set_as_its_smoke_and_never_promotes(tmp_p
     assert _parts_event(ci, 'workflow_dispatch', smoke=True) == 'pull_request'
     steps = {step.get('id'): step for step in ci['jobs']['parts']['steps']}
     assert '--event "$PARTS_EVENT"' in steps['matrix']['run']
-    assert '--event "$PARTS_EVENT"' in ci['jobs']['absent-parts']['steps'][-1]['run'], 'the SAME event absent reads'
+    assert '--matrix "$MATRIX"' in ci['jobs']['absent-parts']['steps'][-1]['run'], 'absent reads the SAME matrix'
     assert steps['pending']['if'] == (
         "${{ env.PARTS_EVENT != 'pull_request' && github.ref == 'refs/heads/integrate/main' }}"
     ), 'a smoke run never asks pending, so its pending output is empty'
@@ -328,6 +333,36 @@ def test_a_dispatch_naming_a_pr_is_that_pr_s_run(tmp_path: Path) -> None:
     assert names.index('Name the integration tip') < names.index('Install the review door'), 'the door reads it'
 
 
+def test_a_shard_job_is_named_for_its_row_keeps_its_record_and_absent_parts_composes_before_absent(
+    tmp_path: Path,
+) -> None:
+    """D179: a shard posts nothing; absent-parts fetches every shard's record and posts each row's union first."""
+    jobs = _base_ci(tmp_path)['jobs']
+    name = jobs['part']['name']
+    assert name == "tests/${{ matrix.part }}${{ matrix.shard && format('" + SHARD_JOB + "{0}', matrix.shard) || '' }}"
+    produce = _produce_step(jobs['part'])
+    assert '--shard "${{ matrix.shard }}" --records "${{ runner.temp }}/shard-records"' in produce['run']
+    assert produce['shell'] == 'bash', 'an empty --shard "" must reach python on a Windows runner too'
+    (kept,) = [step for step in jobs['part']['steps'] if step.get('name') == "Keep the shard's record"]
+    assert kept['if'] == '${{ always() && matrix.shard }}'
+    runs = [step.get('run', '') + step.get('uses', '') for step in jobs['absent-parts']['steps']]
+    fetch = next(i for i, run in enumerate(runs) if 'download-artifact' in run)
+    gather = next(i for i, run in enumerate(runs) if 'dev_lab.dev.partshards gather' in run)
+    absent = next(i for i, run in enumerate(runs) if 'dev_lab.dev.jobparts absent' in run)
+    assert fetch < gather < absent, 'a sharded row is composed before anything is called absent'
+
+
+def test_a_full_run_raises_every_red_row_as_a_fix_and_a_pull_request_run_raises_none(tmp_path: Path) -> None:
+    """D178: the Windows/macOS legs a PR skips run nightly; their red opens a FIX instead of failing silently."""
+    jobs = _base_ci(tmp_path)['jobs']
+    red = jobs['nightly-red']
+    assert red['needs'] == ['parts', 'absent-parts']
+    guard = red['if'].removeprefix(_ci_prefix()).removesuffix(')) }}')
+    assert "needs.parts.outputs.event != 'pull_request'" in guard, 'a PR (or its smoke) has a merge gate instead'
+    assert 'always()' in guard, 'a red part job must not skip the job that raises it'
+    assert 'python -m dev_lab.dev.nightlyred "$HEAD_SHA" --matrix "$MATRIX"' in red['steps'][-1]['run']
+
+
 def test_the_nightly_schedule_runs_the_full_matrix_then_promotes_by_the_one_decision(tmp_path: Path) -> None:
     """D48-1A: once nightly, and on demand, integrate/main's tip runs every part on every OS, then promotes.
 
@@ -339,7 +374,9 @@ def test_the_nightly_schedule_runs_the_full_matrix_then_promotes_by_the_one_deci
     assert _parts_event(ci, 'schedule') == 'schedule'
     assert _parts_event(ci, 'workflow_dispatch', smoke=False) == 'workflow_dispatch'
     assert systems_for('schedule') == ('linux', 'macos', 'windows')
-    assert systems_for(_parts_event(ci, 'push')) == PULL_REQUEST_SYSTEMS, 'PLANTED CONTROL: the smoke has no macos'
+    assert systems_for(_parts_event(ci, 'push'), platform=False) == ('linux',), (
+        "PLANTED CONTROL: a merge's smoke takes its PR's tier -- linux unless a platform path moved (D178)"
+    )
     promote = ci['jobs']['promote']
     assert promote['needs'] == ['parts', 'absent-parts']
     (step,) = [one for one in promote['steps'] if 'integrate promote' in one.get('run', '')]
@@ -913,20 +950,19 @@ def _locked_ref(run: str, lock: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_the_door_reads_the_locked_git_revision_and_refuses_any_other_source(tmp_path: Path) -> None:
-    """A consumer's lock names a git revision; dev-lab's own (editable) is its base; anything else refuses."""
+    """A consumer's lock names a git revision; dev-lab's own (editable) is its base; no dev-lab, the family line."""
     run = _door_steps(tmp_path)[0]['run']
     lock = '[[package]]\nname = "{name}"\nsource = {source}\n'
     git = lock.format(name='dev-lab', source='{ git = "https://github.com/DawnEver/dev-lab.git#' + 'a' * 40 + '" }')
     assert _locked_ref(run, git).stdout.strip() == 'a' * 40
     own = lock.format(name='dev-lab', source='{ editable = "." }')
     assert _locked_ref(run, own).stdout.strip() == 'b' * 40, 'dev-lab reviews itself with its base'
-    for refused in (
-        lock.format(name='dev-lab', source='{ registry = "https://pypi.org/simple" }'),
-        lock.format(name='other', source='{ editable = "." }'),
-    ):
-        done = _locked_ref(run, refused)
-        assert done.returncode != 0, refused
-        assert not done.stdout.strip(), refused
+    none = lock.format(name='other', source='{ editable = "." }')
+    assert _locked_ref(run, none).stdout.strip() == 'integrate/main', 'a lock pinning no dev-lab: the family line'
+    refused = lock.format(name='dev-lab', source='{ registry = "https://pypi.org/simple" }')
+    done = _locked_ref(run, refused)
+    assert done.returncode != 0, refused
+    assert not done.stdout.strip(), refused
 
 
 def test_every_workflow_names_the_branches_the_repo_declares(tmp_path: Path) -> None:
@@ -1097,7 +1133,7 @@ def test_every_workflow_that_installs_from_the_family_source_declares_it_once(tm
     )
     rendered = workflows(tmp_path)
     readers = {name for name, workflow in rendered.items() if '${FAMILY_SOURCE}' in render(workflow)}
-    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review.yml', 'review-again.yml'}
+    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review.yml', 'review-again.yml'}
     for name in readers:
         assert rendered[name]['env'].get('FAMILY_SOURCE'), f'{name} reads FAMILY_SOURCE but declares none'
         assert 'FAMILY_SOURCE:-' not in render(rendered[name]), f'{name}: a second source'
@@ -1647,6 +1683,27 @@ def test_a_repo_that_locks_no_python_runs_the_family_line_s_door(tmp_path: Path)
     assert locked.stdout.strip() == pin, locked.stderr
 
 
+def test_a_manifest_repo_whose_lock_pins_no_dev_lab_runs_the_family_line_s_door(tmp_path: Path) -> None:
+    """hosts-config 2026-12-11: a pyproject with no dependencies locks no dev-lab; every PR's gates failed on it.
+
+    Its lock is the data repo's absent one in effect -- it names no door -- so the door is the family line too.
+    """
+    run = _door_steps(tmp_path)[0]['run']
+    workspace = tmp_path / 'ws'
+    workspace.mkdir()
+    env = unlocated()
+    git = ['git', '-C', str(workspace), '-c', 'user.name=t', '-c', 'user.email=t@t']
+    subprocess.run([*git, 'init', '-q'], check=True, env=env)
+    (workspace / 'uv.lock').write_text(
+        'version = 1\n[[package]]\nname = "hosts-config"\nsource = { virtual = "." }\n', encoding='utf-8'
+    )
+    subprocess.run([*git, 'add', '.'], check=True, env=env)
+    subprocess.run([*git, 'commit', '-q', '-m', 'manifest'], check=True, env=env)
+    done = _door_ref(run, workspace, tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == 'integrate/main'
+
+
 def test_a_part_job_keeps_its_verify_log_whatever_ends_it(tmp_path: Path) -> None:
     """A part that failed or hung uploaded no verify log, so its red was unreadable (document-lab tests/windows, 11-18).
 
@@ -1783,8 +1840,10 @@ def test_a_job_whose_macos_interpreter_is_not_the_provisioned_one_is_refused_at_
     (tmp_path / 'pyproject.toml').write_text(
         ACTIONS_REPO + f'[tool.dev_lab.ci."ci.yml"]\n[tool.dev_lab.ci._steps]\nsetup = {setup}\n', encoding='utf-8'
     )
-    with pytest.raises(ValueError, match=f'MACOS-INTERPRETER.*{said}'):
+    with pytest.raises(ValueError, match=f'MACOS-INTERPRETER.*{said}') as refused:
         workflows(tmp_path)
+    # claude-code-config 2026-12-11: its node-adding `setup` replaced the base's whole; the door names that layer
+    assert '[tool.dev_lab.ci._steps]' in str(refused.value)
 
 
 #: A data repo's check job as it was declared (2026-11-29): a venv on the light runner's own python3.

@@ -12,7 +12,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
 from lab_commons.hpc.grants import Grant
 
 from dev_lab.dev.hpcaccount._fleet_kit import DEPLOY_ID, in_job, reaped
@@ -29,12 +28,11 @@ def _bash() -> str:
     return bash
 
 
-def _no_process_groups() -> None:
-    """Skip as not applicable where this bash cannot name its process group (MSYS has none); login hosts are Linux."""
+def _has_process_groups() -> bool:
+    """Whether this bash names its process group (``ps -o pgid``); MSYS has none, login hosts (Linux) do."""
     probe = subprocess.run([_bash(), '-c', 'ps -o pgid= -p $$ 2>/dev/null'], capture_output=True, text=True,
                            encoding='utf-8', check=False)  # fmt: skip
-    if not probe.stdout.strip().isdigit():
-        pytest.skip('this bash has no POSIX process group (`ps -o pgid`); the watchdog is a login-host fact')
+    return probe.stdout.strip().isdigit()
 
 
 def _unix(path: Path) -> str:
@@ -149,18 +147,26 @@ def test_a_new_deploy_reaps_an_older_deploys_processes_and_pending_kit_jobs_each
     assert 'scancel 88' in calls
 
 
-@pytest.mark.not_applicable
 def test_a_deploy_dies_with_its_ssh_session(tmp_path: Path) -> None:
-    """Once the session's process is gone, the watchdog ends the deploy's process group: no orphan stays behind."""
-    _no_process_groups()
+    """Once the session's process is gone, the watchdog ends the deploy's process group: no orphan stays behind.
+
+    Where bash names no process group (MSYS), the leader check ``[ "$g" = "$$" ]`` is false, so the watchdog never
+    arms and the line runs to its end: that is the platform's behavior, asserted rather than skipped.
+    """
+    groups = _has_process_groups()
     stubs = _stubs(tmp_path, squeue='', scancel='')
     proc = tmp_path / 'proc'
     proc.mkdir()
     session = 'sleep 2 & s=$!; '
     line = reaped(_GRANT, proc=_unix(proc), session='SESSION').replace('w=SESSION', 'w=$s')
-    done = _run(tmp_path, stubs, f'{session}{line}; sleep 40; echo SURVIVED', timeout=30)
-    assert 'SURVIVED' not in done.stdout
-    assert done.returncode != 0
+    tail = 40 if groups else 3
+    done = _run(tmp_path, stubs, f'{session}{line}; sleep {tail}; echo SURVIVED', timeout=30)
+    if groups:
+        assert 'SURVIVED' not in done.stdout
+        assert done.returncode != 0
+    else:
+        assert 'SURVIVED' in done.stdout, done.stdout + done.stderr
+        assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_the_session_watchdog_is_armed_only_in_a_shell_that_leads_its_group() -> None:
@@ -170,19 +176,21 @@ def test_the_session_watchdog_is_armed_only_in_a_shell_that_leads_its_group() ->
     assert line.index('[ "$g" = "$$" ]') < line.index('kill -TERM 0'), line
 
 
-@pytest.mark.not_applicable
 def test_a_shell_inside_another_group_never_signals_that_group(tmp_path: Path) -> None:
     """2026-12-10: the Linux CI pytest run died with SIGTERM (exit 241) -- the watchdog signaled the runner's group.
 
     PLANTED CONTROL: the leader case above ends its group; here the same line in a non-leader shell signals nothing.
+    Where bash names no process group (MSYS) the watchdog never arms at all, so the line survives there too.
     """
-    _no_process_groups()
+    groups = _has_process_groups()
     stubs = _stubs(tmp_path, squeue='', scancel='')
     proc = tmp_path / 'proc'
     proc.mkdir()
     line = reaped(_GRANT, proc=_unix(proc), session='SESSION').replace('w=SESSION', 'w=$s')
     done = _run(tmp_path, stubs, f'sleep 2 & s=$!; {line}; sleep 10; echo SURVIVED', timeout=30, nested=True)
     assert 'SURVIVED' in done.stdout, done.stdout + done.stderr
+    if not groups:
+        assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_a_deploys_progress_lines_are_said_as_they_land(tmp_path: Path) -> None:

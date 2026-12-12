@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from _ops_fixtures import unstaged
 from test_ops_promote import Outcome
 from test_ops_upgrade_follows_a_declared_branch import FOLLOW, Host, _line
 from test_ops_upgrade_installs_the_locked_family import LOCK, OLD, TIP, _config
@@ -47,7 +48,7 @@ class Refusing(Host):
 def _tick(tmp: Path, host: Host, line: upgradefollow.LineReader | None = None) -> tuple[int, str]:
     return upgradefollow.follow(
         _config(tmp, FOLLOW), line=line or _line(), install=host.install, probe=host.probe, alert=host.alert,
-        fetch=lambda _source, ref: (ref, LOCK), candidate=lambda _config: None,
+        fetch=lambda _source, ref: (ref, LOCK), candidate=lambda _config: None, stage=unstaged,
     )  # fmt: skip
 
 
@@ -114,7 +115,7 @@ def test_a_promote_pass_that_raises_alerts_naming_the_journal(tmp_path: Path, mo
         raise RuntimeError(msg)
 
     monkeypatch.setattr(hostverbs.promote, 'run', broken)
-    monkeypatch.setattr(hostverbs, 'alert', lambda _config, title, detail: alerted.append((title, detail)))
+    monkeypatch.setattr(hostverbs, 'alert', lambda _config, _kind, title, detail: alerted.append((title, detail)))
     assert hostverbs.promote_verb(_config(tmp_path)) == 1
     said = f'RuntimeError: integrate: no such option --newest -- the full output: {hostverbs.PROMOTE_LOG}'
     assert alerted == [('promote FAILED', said)]

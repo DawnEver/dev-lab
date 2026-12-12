@@ -17,8 +17,8 @@ forge's directory (:data:`WORKFLOW_DIRS`) and is never rendered: Gitea Actions r
 that exists, ignores ``.github/workflows``. Both forges' workflows draw on the same ``_steps``, so a step the two
 share -- the review itself -- has one source. A workflow either forge may run keeps what differs in its
 ``by-forge`` table (:data:`BY_FORGE`, never rendered): the part named by the merged ``forge`` is merged over the rest.
-A base ``forge`` LIST places the workflow on every forge it names, each repo rendering it on its own forge (the
-relock, user ruling D129: every forge's CI relocks its repos); its ``by-forge`` keeps what each forge needs.
+A base ``forge`` LIST places the workflow on every forge it names, each repo rendering it on its own forge; its
+``by-forge`` keeps what each forge needs.
 
 THE NIGHTLY TIME DEFAULTS ONCE (:data:`~dev_lab.dev.nightlycron.NIGHTLY_CRON`). A table's ``nightly = true`` (never
 rendered) schedules that workflow at it; ``nightly = "<5-field cron>"`` in a repo's layer schedules it at that time
@@ -51,8 +51,8 @@ it works for; neither is rendered. A job renders only where the repo's roles bin
 (:func:`role_jobs`); a step may name its own ``role`` (the sweep inside the promote job) and renders only where that
 role is on ``ci``. A kept job that ``needs`` a job whose role is elsewhere is refused by name: that mix of executors
 has no workflow. A workflow left with no job is not rendered, so a repo with no role on ``ci`` renders only the
-jobs of no role. The relock is a role like any other (D131): ``relock.yml``, placed on GitHub alone, renders where
-the family binds ``relock`` to ``ci`` -- GitHub's default (D129); a Gitea repo relocks on its ops host (D139).
+jobs of no role. The relock renders nothing on any forge: every repo relocks on its ops host's ``[ops.relock]``
+(user rulings D139, 2026-12-09; ``relock.yml`` is retired, :data:`RETIRED_WORKFLOWS`).
 Every role-bound rendered workflow carries the repo's kinds as :data:`~dev_lab.dev.roles.ROLES_ENV`, so a job -- which
 holds no family layer -- reads the same binding the render did. The wheels workflows (:mod:`dev_lab.dev.nativewheels`)
 are bound to no role -- built on Actions everywhere -- and carry none.
@@ -187,6 +187,8 @@ RENDER_COMMAND: Final = 'python -m dev_lab.dev.ciworkflows render'
 #: A workflow the base no longer renders, each with why; a repo still declaring one is refused by name (migrate once).
 RETIRED_WORKFLOWS: Final = {
     'review-prepare.yml': 'the judge fetches each head and prepares its bundle itself (D77)',
+    'relock.yml': "every repo relocks on its ops host's [ops.relock] duty, the one relock producer (user ruling "
+    '2026-12-09, dev_lab.ops.relock)',
 }
 
 

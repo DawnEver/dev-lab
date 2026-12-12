@@ -51,7 +51,7 @@ Each tick it:
 6. ON THE ONE POLLER of the repo ([one poller per repo](#one-poller-per-repo)): closes landed PRs, prunes
    merged branches and old records, tidies the issues, raises starved parts, keeps one forge issue per
    integration row (prompting the session whose row it is when it writes one, [integration alarm](#alarms));
-   it never relocks -- the bound relock executor does (`relock.yml` on GitHub, the ops host on Gitea);
+   it never relocks -- the bound ops host's `[ops.relock]` duty does, on every forge (D139, 2026-12-09);
 7. ON EVERY HOST, poller or not, runs the PR review where its declared command can run (a host whose
    `[runtimes]` cannot fill or start it says so once and reads no PR; the head's claim keeps one review
    per head across hosts; a head held over its cap is the integrator's takeover,
@@ -139,13 +139,13 @@ What every host still reads, kept small:
   checked-out sha; no pre-push row reads the lock) a commit
   that commits no lock, or that holds a requirement below the newest (an upper bound, an exact
   pin, a git rev) with no reason on its line or the comment line above. A reasoned range is the only way to
-  stay below latest. Every commit is judged on its pin alone: freshness is ONE party's job, the
-  family-bound `relock` executor -- for a GitHub repo its own CI by default (the rendered
-  `relock.yml`, hourly and on `workflow_dispatch`), for a Gitea repo, which carries no relock workflow, the hourly
-  `[ops.relock]` duty of the ops host `[roles.gitea] relock = { host = "<name>" }` names (`dev_lab.ops.relock`), never a serve tick, HPC account or workstation -- relocks `origin/<integration>` LOCK-ONLY
+  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the
+  family-bound `relock` executor -- for every repo, GitHub and Gitea alike, the hourly `[ops.relock]` duty of the
+  ops host `[roles.<forge>] relock = { host = "<name>" }` names (user rulings D139, 2026-12-09: the ONE relock
+  producer, `dev_lab.ops.relock`; GitHub's `relock.yml` is retired), never a serve tick, HPC account or workstation -- relocks `origin/<integration>` LOCK-ONLY
   (`dep --lock-upgrade --lock-only`: no environment of the repo is built; a due render runs under a dev-lab-only kit
-  of the new pin) through THE one rolling `pr/relock` pull request (`dev_lab.dev.relock`),
-  pushed with the job token or the ops host's forge identity. A relock that did not happen
+  of the new pin) through THE one rolling `pr/relock` pull request (`dev_lab.dev.relock`; user ruling 2026-11-05),
+  pushed with the ops host's forge identity (on GitHub its App's installation token, minted per pass). A relock that did not happen
   -- an in-house sibling ahead past `[tool.dev_lab.drift] max_behind` and no relock commit inside it -- is the drift
   census's `relock` finding (`dev_lab.dev.drift.relock_finding`), naming a run of the relock as its door: a run that finds the lock stale again rebuilds it on the current
   integration tip and force-pushes it with a lease, so at most one relock PR exists and it carries the newest

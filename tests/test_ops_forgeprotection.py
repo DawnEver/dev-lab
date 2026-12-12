@@ -228,10 +228,10 @@ def test_the_local_subject_is_the_one_the_host_prints(tmp_path: Path, capsys: py
 
 # -- the roles a host renders under: the family file its own config places --------------------------------------------
 
-#: A family file binding every role of a Gitea repo to the forge's CI, but relock, which binds an ops host (D139).
-FAMILY = (
-    '[roles.gitea]\n' + ''.join(f'{role} = "ci"\n' for role in ROLES if role != RELOCK) + 'relock = { host = "ops" }\n'
-)
+#: A family file binding every role of a Gitea repo to the forge's CI: the kinds every test here carries.
+FAMILY = '[roles.gitea]\n' + ''.join(
+    f'{role} = "ci"\n' if role != RELOCK else f'{role} = {{ host = "relockhost" }}\n' for role in ROLES
+)  # the relock is an ops host's alone (user ruling 2026-12-09)
 
 
 def _source(tmp_path: Path, *, family: bool = True) -> ConfigSource:

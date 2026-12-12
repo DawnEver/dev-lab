@@ -29,7 +29,10 @@ a directory below it iff its twin under the mirrored root is declared (a mirror 
 ``extra`` names directories with no twin; ``depth = N`` binds the twin requirement to the first N levels below the
 row only, deeper ones being judged by the ordinary rows -- recursive by default). Among the rows matching one
 directory, a row with no glob character beats a globbed one, then the row with fewer wildcards wins, and rows still
-tied are refused by name as ambiguous.
+tied are refused by name as ambiguous. RECURSIVE GLOB (user ruling D172 (B)): a whole ``**`` segment matches ONE OR
+MORE path segments, never zero (``'data/projects/**'`` declares a project at any depth, ``data/projects`` keeps its
+own row); when a ``**`` row is among the matches, more literal segments win first, so ``'data/projects/**/cases/*'``
+judges ``data/projects/a/b/cases/x`` -- a literal segment beats ``**`` absorbing it.
 Nothing is allowed by default: a new directory or format is refused until it is declared on purpose.
 
 THE FAMILY HOLDS FOUR THINGS, NOT THE TREE (a repo's formats are its own): every family home
@@ -175,12 +178,19 @@ def _in_scratch(rel_dir: str, layout: Layout) -> bool:
     return _within(rel_dir, (layout.scratch,))
 
 
-def _scratch_door(rel_dir: str, layout: Layout) -> str:
-    """The door out of a copy at *rel_dir* inside scratch: discard its top-level entry; empty elsewhere."""
+def _scratch_door(rel_dir: str, layout: Layout, *, repo: bool = False) -> str:
+    """The door out of a copy at *rel_dir* inside scratch: discard its top-level entry; empty elsewhere.
+
+    A top-level entry that is its own git repo (*repo*) is named with ``--as repro-repo``, which the discard itself
+    admits only when the repo has no remote and no stash.
+    """
     if not _in_scratch(rel_dir, layout) or rel_dir == layout.scratch:
         return ''
     entry = '/'.join(rel_dir.split('/')[: layout.scratch.count('/') + 2])
-    return f' An experiment of this session leaves by: python -m dev_lab.dev.scratch discard {entry}'
+    door = f' An experiment of this session leaves by: python -m dev_lab.dev.scratch discard {entry}'
+    if repo and entry == rel_dir:
+        door += ' --as repro-repo (a throwaway repo built to reproduce a test; refused if it has a remote or a stash)'
+    return door
 
 
 def copy_marker(rel_dir: str, files: set[str], dirs: set[str]) -> str | None:
@@ -313,7 +323,8 @@ def _scan_dir(rel_dir: str, folder: Path, layout: Layout) -> tuple[list[str], li
     """``(subdirectories to descend, violations)`` of one directory: a copy is named whole and not descended."""
     files, dirs = _listing(folder)
     if (why := copy_marker(rel_dir, set(files), set(dirs))) is not None:
-        return [], [f'{rel_dir}/: {COPY_RULE_ID}: {why}. {COPY_DOOR}{_scratch_door(rel_dir, layout)}']
+        door = _scratch_door(rel_dir, layout, repo='.git' in dirs)
+        return [], [f'{rel_dir}/: {COPY_RULE_ID}: {why}. {COPY_DOOR}{door}']
     lines = _dir_verdicts(rel_dir, files, layout)
     if rel_dir != '.' and _SCOPED in dirs:
         lines.append(f'{rel_dir}/{_SCOPED}/: {_SCOPED_CAUSE}')

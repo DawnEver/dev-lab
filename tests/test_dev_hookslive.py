@@ -218,9 +218,19 @@ def test_the_canary_is_refused_by_the_shipped_engine_and_rules(tmp_path: Path, m
     assert 'let the planted' in hookslive._canary(root)
 
 
-def test_an_engine_past_the_bound_is_unproven(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hookslive, 'CANARY_BOUND_S', 1e-6)
-    assert hookslive._canary(_shipped(tmp_path)).startswith('unproven: the deny engine took over')
+def test_an_engine_past_the_bound_is_unproven(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The production bound reaches the engine run as its timeout, and a timeout says unproven, never a cause."""
+    asked: list[float] = []
+
+    def slow(*_args: object, timeout: float, **_kwargs: object) -> None:
+        asked.append(timeout)
+        raise subprocess.TimeoutExpired(cmd=['node'], timeout=timeout)
+
+    monkeypatch.setattr(hookslive.shutil, 'which', lambda _name: 'node')
+    monkeypatch.setattr(hookslive._door, 'run', slow)
+    said = hookslive._canary(tmp_path)
+    assert asked == [hookslive.CANARY_BOUND_S] == [2.5]
+    assert said.startswith('unproven: the deny engine took over 2.5 s')
 
 
 def test_a_slow_canary_is_unproven_never_a_cause(monkeypatch: pytest.MonkeyPatch, repo: Path) -> None:

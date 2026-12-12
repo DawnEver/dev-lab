@@ -77,6 +77,6 @@ def test_no_refusal_is_quiet(monkeypatch) -> None:
         Outcome('d', 'current', '456'),
     ]
     monkeypatch.setattr(hostverbs.promote, 'run', lambda _config: nights)
-    monkeypatch.setattr(hostverbs, 'alert', lambda _config, title, detail: alerted.append((title, detail)))
+    monkeypatch.setattr(hostverbs, 'alert', lambda _config, _kind, title, detail: alerted.append((title, detail)))
     assert hostverbs.promote_verb(None) == 0
     assert alerted == [('promote REFUSED a', 'abc red'), ('promote PROMOTED b', 'main -> def; ALARM')]

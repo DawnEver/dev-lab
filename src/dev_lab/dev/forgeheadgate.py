@@ -18,7 +18,8 @@ by :func:`dev_lab.dev.forgemerge.decide`); the hook stays as early feedback only
   (:func:`dev_lab.dev.locklag.floating_lag`). An ALARM, never a gate, and no condition of ``pr-current``
   or of ``forge pr ready``. A lock behind its siblings' heads but within the window is not a defect: A PR NEVER
   CHASES THE LOCK (user ruling 2026-10-28); the forge's relock pull request carries it (:mod:`dev_lab.dev.relock`).
-  A check that cannot run is ``error`` with its diagnosis, never a pass.
+  A check that cannot run is ``error`` with its diagnosis, never a pass. A lag the open relock PR fixes names that
+  PR as its door (:func:`relock_door`, :func:`dev_lab.dev.locklag.relock_door`).
 * :data:`HOOKS_WIRED_CONTEXT` -- HOOKS-ARE-WIRED's server-side backstop (v1 FAM-14): each commit the head adds over
   ``origin/<integration>`` carries the ``Forge-Host`` trailer the ``forge-host`` commit-msg stage stamps
   (:data:`dev_lab.dev.labsession.ORIGIN_HOST`), so one without it was made where no family stage ran -- an unwired
@@ -55,12 +56,16 @@ from dev_lab.dev import prcurrent, sessionbranch
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgepulls import open_pr_on
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_list, status_post
 from dev_lab.dev.labsession import ORIGIN_HOST
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.lockcheck import LOCK, NOT_RENDERED, RESOLVE_TIMEOUT_S, UNRESOLVED, unrendered
 from dev_lab.dev.locklag import LAG_WINDOW, floating_lag, hours
+from dev_lab.dev.locklag import relock_door as named_door
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.relock import detached_worktree
+from dev_lab.dev.reviewgate import DeclarationUnread, file_at
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -87,6 +92,7 @@ __all__ = [
     'lag_verdict',
     'main',
     'refused_verdict',
+    'relock_door',
     'render_verdict',
     'run_pull',
     'stamped_verdict',
@@ -180,6 +186,27 @@ def _lock_lag(root: Path, head: str, held: CommitStatus | None, render: Callable
     return lag_verdict(root, head)
 
 
+def relock_door(root: Path, client: Client, head: str) -> str:
+    """The open relock PR as the door of *head*'s lag when it pins a floated sibling anew; ``''`` when none does."""
+    pull = open_pr_on(client, RELOCK_BRANCH)
+    shown = _git(root, 'show', f'{head}:{LOCK}')
+    if pull is None or shown.returncode != 0:
+        return ''
+    try:
+        relocked = file_at(client, LOCK, pull.head_sha)
+    except DeclarationUnread:
+        return ''
+    return named_door(pull.number, shown.stdout, relocked)
+
+
+def _doored(verdict: Verdict, door: Callable[[], str]) -> Verdict:
+    """A lag ``failure`` with its :func:`relock_door` said; any other verdict as it stands."""
+    state, text = verdict
+    if state != 'failure' or text.startswith(NOT_RENDERED) or not (said := door()):
+        return verdict
+    return state, f'{text} -- {said}'
+
+
 def judge(
     root: Path,
     client: Client,
@@ -188,6 +215,7 @@ def judge(
     *,
     integration: str,
     render: Callable[..., Verdict | None] = render_verdict,
+    door: Callable[[Path, Client, str], str] = relock_door,
 ) -> list[str]:
     """Post each context *head* needs judged (:data:`VOLATILE`: whenever its verdict changed); one line per post."""
     latest = {status.context: status for status in status_list(client, head)}
@@ -205,7 +233,10 @@ def judge(
                 else f'{branch} is not a judged pr/ head',
             ),
         ),
-        (LAG_CONTEXT, lambda: _lock_lag(root, head, latest.get(LAG_CONTEXT), render)),
+        (
+            LAG_CONTEXT,
+            lambda: _doored(_lock_lag(root, head, latest.get(LAG_CONTEXT), render), lambda: door(root, client, head)),
+        ),
         (HOOKS_WIRED_CONTEXT, lambda: stamped_verdict(root, head, integration)),
     )
     lines = []

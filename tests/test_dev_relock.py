@@ -511,20 +511,9 @@ def test_the_render_kit_is_a_venv_holding_only_dev_lab(monkeypatch, tmp_path: Pa
     assert 'sync' not in {word for argv in ran for word in argv}
 
 
-def test_the_ci_verb_names_the_pushed_pull_request_for_its_dispatch() -> None:
-    """A push the job token makes starts no workflow: the verb hands the PR number to the dispatch step."""
-    assert relock._said_pr('rebuilt #12 on abc (full, 1 move(s)): https://x/pull/12') == '12'
-    assert (
-        relock._said_pr('relocked integrate/main at abc onto pr/relock (full, 1 move(s)): https://x/o/r/pull/7') == '7'
-    )
-    assert relock._said_pr('#3 already carries the 1 move(s) integrate/main needs') == ''
-    assert relock._said_pr('closed #3: integrate/main at abc needs no relock') == ''
-
-
-def test_a_failed_ci_relock_is_a_drift_alarm_keyed_relock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failed_relock_is_a_drift_alarm_keyed_relock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A carry that raises is alarmed (DRIFT, about relock -- a failure, never a prompt) and fails the job."""
     raised: list[Alarm] = []
-    out = tmp_path / 'out'
 
     def failing(*_a: object, **_k: object) -> str:
         msg = 'there is no origin/integrate/main here to relock'
@@ -537,26 +526,21 @@ def test_a_failed_ci_relock_is_a_drift_alarm_keyed_relock(tmp_path: Path, monkey
     monkeypatch.setattr('dev_lab.dev.forgepulls.pr_list', lambda _client: ())
     monkeypatch.setattr('dev_lab.dev.forgealarm.sound', lambda alarm, **_k: raised.append(alarm))
     monkeypatch.setattr('dev_lab.dev.drift.relock_finding', lambda _root: None)
-    assert relock.main(['--root', str(tmp_path), '--github-output', str(out)]) == 1
+    assert relock.main(['--root', str(tmp_path)]) == 1
     (alarm,) = raised
     assert alarm.subject == 'the integrate/main lock could not be relocked'
     assert (alarm.kind, alarm.about) == (DRIFT, 'relock')
     assert alarm.kind not in PROMPTS
-    assert not out.exists(), 'nothing pushed, nothing dispatched'
 
 
-def test_planted_control_a_carried_relock_hands_its_pr_and_passes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    out = tmp_path / 'out'
+def test_planted_control_a_carried_relock_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     manifest = '[project]\nname = "x"\nversion = "0"\n[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
     (tmp_path / 'pyproject.toml').write_text(manifest, encoding='utf-8')
     monkeypatch.setattr(relock, 'carry', lambda *_a, **_k: 'rebuilt #9 on abc (full, 1 move(s)): https://x/pull/9')
     monkeypatch.setattr('dev_lab.dev.forgeclient.client_for', lambda _root: _CLIENT)
     monkeypatch.setattr('dev_lab.dev.forgepulls.pr_list', lambda _client: ())
     monkeypatch.setattr('dev_lab.dev.drift.relock_finding', lambda _root: None)
-    assert relock.main(['--root', str(tmp_path), '--github-output', str(out)]) == 0
-    assert out.read_text(encoding='utf-8') == 'pr=9\n'
+    assert relock.main(['--root', str(tmp_path)]) == 0
 
 
 _CLIENT = cast(

@@ -47,7 +47,7 @@ import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 
 from lab_commons import config as machineconfig
 from lab_commons.log import emit
@@ -65,10 +65,10 @@ from dev_lab.ops import secretdistribute
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consent.client import grant, interactive_stdin, verify_held
 from dev_lab.ops.consent.credential import ConsentRefused
+from dev_lab.ops.secretsubject import ACTION, subject
 from dev_lab.ops.served import credential_files
 
 __all__ = [
-    'ACTION',
     'SecretRefused',
     'add_parser',
     'declared',
@@ -77,12 +77,9 @@ __all__ = [
     'path_of',
     'place',
     'request',
-    'subject',
     'unreached',
     'workstation_declared',
 ]
-
-ACTION: Final = 'ops.secret.place'
 
 #: Redeem a consent credential for a subject; raises ``ConsentRefused`` when it does not consent.
 type Redeem = Callable[[Mapping[str, Any], str], object]
@@ -100,12 +97,6 @@ class SecretRefused(RuntimeError):
     """A placement that cannot proceed; the message says why and what to do."""
 
 
-def subject(path: str, content: bytes) -> str:
-    """The consent subject of writing *content* at *path*: both bound, the value itself never carried."""
-    text = f'{ACTION}\npath={path}\nsha256={hashlib.sha256(content).hexdigest()}'
-    return hashlib.sha256(text.encode('utf-8')).hexdigest()
-
-
 def request(path: str, content: bytes) -> dict[str, str]:
     """The consent request the user grants for this one placement."""
     return {'action': ACTION, 'subject': subject(path, content)}
@@ -116,6 +107,8 @@ def declared(config: OpsConfig) -> dict[str, str]:
     owners: dict[str, str] = {}
     if (promote := config.promote) is not None:
         owners[promote.credentials] = promote.user
+        if (relock := config.relock) is not None and relock.app_key:
+            owners[relock.app_key] = promote.user  # the relock runs as the promote user
     if (judge := config.judge) is not None:
         owners |= dict.fromkeys(judge.secrets, judge.user)
         owners |= dict.fromkeys(filter(None, (judge.keys_file, judge.environment_file)), 'root')

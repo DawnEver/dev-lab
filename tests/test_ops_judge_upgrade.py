@@ -8,10 +8,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from _ops_fixtures import unstaged
 
 from dev_lab.dev.machinehome import default_layout
 from dev_lab.ops import __main__ as door
-from dev_lab.ops import hostverbs, installpaths, judge, upgrade
+from dev_lab.ops import hostverbs, installpaths, judge, upgrade, upgradegate
 from dev_lab.ops.config import OpsConfig, load
 from dev_lab.ops.install import install
 from dev_lab.ops.installpaths import under
@@ -93,7 +94,7 @@ def test_the_judge_runs_one_pass_and_a_failing_repo_does_not_stop_the_next(tmp_p
 def test_the_judge_verb_alerts_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     host = _config(tmp_path, _judge_table(tmp_path))
     alerts: list[str] = []
-    monkeypatch.setattr(hostverbs, 'alert', lambda _c, title, _d: alerts.append(title))
+    monkeypatch.setattr(hostverbs, 'alert', lambda _c, _kind, title, _d: alerts.append(title))
     monkeypatch.setattr(judge, '_subprocess', lambda argv: 1 if BETA in argv else 0)
     assert door.main(['--config', str(host.path), 'judge']) == 1
     assert alerts == [f'judge FAILED {BETA}']
@@ -148,6 +149,8 @@ def _upgrade_fakes(
     def probe(argv: Sequence[str]) -> tuple[int, str]:
         if 'direct_url.json' in argv[-1]:
             return 0, state['sha']
+        if argv[2:3] == [upgradegate.LOADS]:  # the release gate: the target loads this file
+            return 0, ''
         checked.append(list(argv))
         return (0 if passes or state['sha'] != NEW else 1), ''
 
@@ -158,7 +161,7 @@ def test_a_passing_self_check_keeps_the_tip(tmp_path: Path) -> None:
     """PLANTED CONTROL for the rollback: a passing check installs once and restores nothing."""
     host = _config(tmp_path, UPGRADE)
     installed, checked, install, probe = _upgrade_fakes([NEW], passes=True)
-    assert upgrade.run(host, install=install, probe=probe, fetch=_fetch, follow=lambda _c, _p: '') == (
+    assert upgrade.run(host, install=install, probe=probe, fetch=_fetch, follow=lambda _c, _p: '', stage=unstaged) == (
         0,
         f'dev-lab {OLD} -> {NEW}',
     )
@@ -167,14 +170,16 @@ def test_a_passing_self_check_keeps_the_tip(tmp_path: Path) -> None:
     ]
     assert checked == list(upgrade.checks(host).values())
     _i, _c, install, probe = _upgrade_fakes([NEW], passes=True)
-    lagging = upgrade.run(host, install=install, probe=probe, fetch=_fetch, follow=lambda _c, _p: 'uv did not follow')
+    lagging = upgrade.run(
+        host, install=install, probe=probe, fetch=_fetch, follow=lambda _c, _p: 'uv did not follow', stage=unstaged
+    )
     assert lagging == (0, f'dev-lab {OLD} -> {NEW}; uv did not follow'), 'the upgrade stands; the line says so'
 
 
 def test_a_failing_self_check_restores_the_recorded_commit(tmp_path: Path) -> None:
     host = _config(tmp_path, UPGRADE)
     installed, _checked, install, probe = _upgrade_fakes([NEW, OLD], passes=False)
-    code, said = upgrade.run(host, install=install, probe=probe, fetch=_fetch)
+    code, said = upgrade.run(host, install=install, probe=probe, fetch=_fetch, stage=unstaged)
     assert code != 0
     assert said == f'self-check loads FAILED on tip {NEW}; restored {OLD}'
     assert [_dev_lab_at(line).rsplit('@', 1)[1] for line in installed] == [NEW, OLD]

@@ -192,7 +192,7 @@ def test_the_ledger_records_id_action_and_subject_only(host: Host) -> None:
     host.issuer.register(credential)
     text = host.issuer.ledger.read_text(encoding='utf-8')
     lines = [json.loads(line) for line in text.splitlines()]
-    assert [set(line) for line in lines] == [{'event', 'id', 'action', 'subject'},
+    assert [set(line) for line in lines] == [{'event', 'id', 'action', 'subject', 'issued', 'expires'},
                                              {'event', 'id', 'action', 'subject', 'amount'}]  # fmt: skip
     assert credential['sig'] not in text
     assert RFC_KEY not in text

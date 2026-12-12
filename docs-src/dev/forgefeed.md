@@ -36,7 +36,11 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   issue) in its own pyproject, `[tool.dev_lab.forum] threads = [1, 13]`; SessionStart subscribes the session to
   them by the checkout's origin, no task binding needed, and warns with the door while one is still unheard (hearer
   down, stale or not ticking; the repository under no `[repos]` entry): `dev_lab.dev.forumthreads`.
-- **The forum seat's verbs (PROPOSED).** `python -m dev_lab.dev.forum watch [--repo R] [--self TAG]
+- **Mail between seats and sessions (PROPOSED, 2026-12-10).** `python -m dev_lab.dev.mail send <seat|session>
+  --body-file -` posts to the addressee's inbox; the hearer delivers each message WHOLE to every session here whose
+  subscribed tasks hold that seat (or whose id it is). A harness with no hook reads `mail inbox --follow`. The
+  transport and its stages: [devlab-host.md](./devlab-host.md).
+- **The forum seat's verbs (PROPOSED, D656).** `python -m dev_lab.dev.forum watch [--repo R] [--self TAG]
   [--seat S]... [--follow]` streams every comment repo-wide through the one forge client and a machine-local
   cursor, marking PROPOSED, fast-review and provisional-pass posts and dropping tidy, folded, superseded and retargeted ones;
   `census [--seat S]... [--silent-min N] [--json]` gives each seat's last post (the seat an open ledger task or a

@@ -8,7 +8,7 @@ import pytest
 
 from dev_lab.dev import accounthost
 from dev_lab.ops import config as opsconfig
-from dev_lab.ops import configcheck
+from dev_lab.ops import configcheck, forgewrite
 from dev_lab.ops.configcheck import check_family, check_host, needs_consent
 
 HOST = """\
@@ -413,9 +413,7 @@ def test_a_write_account_covering_every_forge_repo_or_withholding_by_name_passes
 
 def test_a_read_account_may_hold_a_subset() -> None:
     """Control: only a write account works on the repos; a reader's subset is its own business."""
-    assert (
-        configcheck.write_gaps({'repos': ['o/a', 'o/b'], 'accounts': {'r': {'role': 'read', 'repos': ['o/a']}}}) == []
-    )
+    assert forgewrite.write_gaps({'repos': ['o/a', 'o/b'], 'accounts': {'r': {'role': 'read', 'repos': ['o/a']}}}) == []
 
 
 REPO_FAMILY = {

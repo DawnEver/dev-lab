@@ -57,7 +57,8 @@
     "FAMILY_SOURCE": "${{ github.server_url }}/${{ github.repository_owner }}/",
     "PARTS_EVENT": "${{ (github.event_name == 'push' || inputs.smoke || inputs.pr != '') && 'pull_request' || github.event_name }}",
     "PR_NUMBER": "${{ github.event.pull_request.number || inputs.pr }}",
-    "DEV_LAB_ROLES": "{\"merge\": \"ci\", \"promote\": \"ci\", \"prune\": \"ci\", \"relock\": \"ci\", \"review\": \"ci\", \"tests\": \"ci\"}"
+    "CHANGE_BASE": "${{ github.event.pull_request.base.sha || (inputs.pr != '' && 'origin/integrate/main') || github.event.before || 'HEAD~1' }}",
+    "DEV_LAB_ROLES": "{\"merge\": \"ci\", \"promote\": \"ci\", \"prune\": \"ci\", \"relock\": \"host\", \"review\": \"ci\", \"tests\": \"ci\"}"
   },
   "jobs": {
     "measurement": {
@@ -162,9 +163,13 @@
           "id": "matrix",
           "name": "The parts and their runners",
           "if": "${{ steps.pending.outputs.pending != 'false' }}",
-          "run": "matrix=\"$(uv run --no-sync python -m dev_lab.dev.jobparts matrix --runners hosted --event \"$PARTS_EVENT\")\"; echo \"matrix=$matrix\" >> \"$GITHUB_OUTPUT\""
+          "run": "matrix=\"$(uv run --no-sync python -m dev_lab.dev.jobparts matrix --runners hosted --event \"$PARTS_EVENT\" --changed-from \"$CHANGE_BASE\")\"; echo \"matrix=$matrix\" >> \"$GITHUB_OUTPUT\""
         }
       ],
+      "permissions": {
+        "contents": "read",
+        "statuses": "write"
+      },
       "outputs": {
         "matrix": "${{ steps.matrix.outputs.matrix }}",
         "event": "${{ env.PARTS_EVENT }}",
@@ -175,11 +180,11 @@
     "part": {
       "env": {
         "GITHUB_TOKEN": "${{ github.token }}",
-        "LAB_COMMONS_BOX": "${{ github.workspace }}/../lab-commons/box.sqlite"
+        "LAB_COMMONS_BOX": "${{ github.workspace }}/../box/box.sqlite"
       },
       "needs": "parts",
       "if": "${{ (!(github.event.pull_request.draft || startsWith(github.event.pull_request.title, 'WIP:') || startsWith(github.event.pull_request.title, '[WIP]'))) && ((inputs.measurement_paths == '' && inputs.measurement_sha == '') && (needs.parts.outputs.matrix != '')) }}",
-      "name": "tests/${{ matrix.part }}",
+      "name": "tests/${{ matrix.part }}${{ matrix.shard && format(' shard {0}', matrix.shard) || '' }}",
       "runs-on": "${{ matrix.runs-on }}",
       "timeout-minutes": 90,
       "steps": [
@@ -207,13 +212,29 @@
           "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
         },
         {
+          "name": "Install the GNU userland on macOS",
+          "if": "${{ runner.os == 'macOS' }}",
+          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils findutils"
+        },
+        {
           "name": "Sync the part's extras",
           "shell": "bash",
           "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
         },
         {
           "name": "Produce and post the part",
-          "run": "uv run --no-sync python -m dev_lab.dev.jobparts produce ${{ matrix.part }}"
+          "shell": "bash",
+          "run": "uv run --no-sync python -m dev_lab.dev.jobparts produce ${{ matrix.part }} --shard \"${{ matrix.shard }}\" --records \"${{ runner.temp }}/shard-records\""
+        },
+        {
+          "name": "Keep the shard's record",
+          "if": "${{ always() && matrix.shard }}",
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "shard-${{ matrix.part }}-${{ strategy.job-index }}",
+            "path": "${{ runner.temp }}/shard-records/",
+            "if-no-files-found": "ignore"
+          }
         },
         {
           "name": "Keep the part's verify log",
@@ -237,7 +258,8 @@
     },
     "absent-parts": {
       "env": {
-        "GITHUB_TOKEN": "${{ github.token }}"
+        "GITHUB_TOKEN": "${{ github.token }}",
+        "MATRIX": "${{ needs.parts.outputs.matrix }}"
       },
       "needs": [
         "parts",
@@ -270,14 +292,73 @@
           "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
         },
         {
+          "name": "Fetch the shard records",
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "pattern": "shard-*",
+            "path": "${{ runner.temp }}/shard-records",
+            "merge-multiple": true
+          }
+        },
+        {
+          "name": "Compose each sharded part",
+          "run": "uv run --no-sync python -m dev_lab.dev.partshards gather \"$HEAD_SHA\" --matrix \"$MATRIX\" --records \"${{ runner.temp }}/shard-records\""
+        },
+        {
           "name": "Post every part no job settled",
-          "run": "uv run --no-sync python -m dev_lab.dev.jobparts absent \"$HEAD_SHA\" --event \"$PARTS_EVENT\""
+          "run": "uv run --no-sync python -m dev_lab.dev.jobparts absent \"$HEAD_SHA\" --matrix \"$MATRIX\""
+        }
+      ],
+      "permissions": {
+        "contents": "write",
+        "actions": "read",
+        "statuses": "write"
+      }
+    },
+    "nightly-red": {
+      "env": {
+        "GITHUB_TOKEN": "${{ github.token }}",
+        "MATRIX": "${{ needs.parts.outputs.matrix }}"
+      },
+      "needs": [
+        "parts",
+        "absent-parts"
+      ],
+      "if": "${{ (!(github.event.pull_request.draft || startsWith(github.event.pull_request.title, 'WIP:') || startsWith(github.event.pull_request.title, '[WIP]'))) && ((inputs.measurement_paths == '' && inputs.measurement_sha == '') && (always() && needs.parts.outputs.matrix != '' && needs.parts.outputs.event != 'pull_request')) }}",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v4",
+          "with": {
+            "ref": "${{ env.HEAD_SHA }}",
+            "fetch-depth": 0
+          }
+        },
+        {
+          "name": "Install uv",
+          "uses": "astral-sh/setup-uv@v5",
+          "with": {
+            "enable-cache": true
+          }
+        },
+        {
+          "name": "Install the macOS interpreter and its Tk",
+          "if": "${{ runner.os == 'macOS' }}",
+          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+        },
+        {
+          "name": "Sync the environment",
+          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+        },
+        {
+          "name": "Raise every red row as a FIX",
+          "run": "uv run --no-sync python -m dev_lab.dev.nightlyred \"$HEAD_SHA\" --matrix \"$MATRIX\""
         }
       ],
       "permissions": {
         "contents": "read",
-        "actions": "read",
-        "statuses": "write"
+        "statuses": "read",
+        "issues": "write"
       }
     },
     "security": {
@@ -390,7 +471,7 @@
         },
         {
           "name": "Install the review door",
-          "run": "cd \"$RUNNER_TEMP\"\nexport GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\"http.${FORGE_URL:-$GITHUB_SERVER_URL}/.extraHeader\" GIT_CONFIG_VALUE_0=\"Authorization: basic $(printf 'x-access-token:%s' \"${FAMILY_READ_TOKEN:-$GITHUB_TOKEN}\" | base64 -w0)\"\n[ -n \"$DOOR_SHA\" ] || { echo \"no commit names the door: no pull request base and no INTEGRATION_SHA\"; exit 1; }\n# A repo that locks no Python (a data repo) pins no door: the family's integration line is the door it runs.\nif ! git -C \"$GITHUB_WORKSPACE\" cat-file -e \"$DOOR_SHA:uv.lock\" 2>/dev/null; then DEV_LAB_REF=integrate/main; else\nDEV_LAB_REF=$(git -C \"$GITHUB_WORKSPACE\" show \"$DOOR_SHA:uv.lock\" | python3 -I -c 'import sys, tomllib\nlock = tomllib.loads(sys.stdin.read())\n(source,) = [p[\"source\"] for p in lock.get(\"package\", []) if p[\"name\"] == \"dev-lab\"] or sys.exit(\"the base lock pins no dev-lab\")\nif \"git\" in source:\n    print(source[\"git\"].rpartition(\"#\")[2])\nelif source.get(\"editable\") == \".\":\n    print(sys.argv[1])\nelse:\n    sys.exit(f\"dev-lab is locked from {source}, not a git revision\")' \"$DOOR_SHA\") || exit 1\nfi\ngit clone -q --no-tags --filter=blob:none --no-checkout \"${FAMILY_SOURCE}dev-lab.git\" \"$RUNNER_TEMP/dev-lab\"\ngit -C \"$RUNNER_TEMP/dev-lab\" fetch -q --no-tags origin \"$DEV_LAB_REF\"\ngit -C \"$RUNNER_TEMP/dev-lab\" checkout -q --detach FETCH_HEAD\npython3 -I -m venv \"$RUNNER_TEMP/uv-boot\" && \"$RUNNER_TEMP/uv-boot/bin/python\" -I -m pip install -q uv && UV_PYTHON_DOWNLOADS=automatic \"$RUNNER_TEMP/uv-boot/bin/uv\" python install -q --no-config 3.14 && \"$RUNNER_TEMP/uv-boot/bin/uv\" venv -q --no-config --clear --managed-python --python 3.14 \"$RUNNER_TEMP/review\"\n\"$RUNNER_TEMP/uv-boot/bin/uv\" export --no-config --project \"$RUNNER_TEMP/dev-lab\" --frozen --no-hashes --no-header --no-annotate --no-emit-project > \"$RUNNER_TEMP/review.txt\"\nif [ -n \"$DOOR_ONLY\" ]; then\ngrep -E \"^($DOOR_ONLY)( @ |==)\" \"$RUNNER_TEMP/review.txt\" > \"$RUNNER_TEMP/only.txt\" && [ \"$(wc -l < \"$RUNNER_TEMP/only.txt\")\" -eq \"$(echo \"$DOOR_ONLY\" | awk -F'|' '{print NF}')\" ] || { echo \"DOOR_ONLY=$DOOR_ONLY names a package the door's lock does not pin\"; exit 1; }\n\"$RUNNER_TEMP/uv-boot/bin/uv\" pip install --no-config --no-deps --python \"$RUNNER_TEMP/review/bin/python\" -r \"$RUNNER_TEMP/only.txt\"\nelse\n\"$RUNNER_TEMP/uv-boot/bin/uv\" pip install --no-config --python \"$RUNNER_TEMP/review/bin/python\" -r \"$RUNNER_TEMP/review.txt\"\nfi\n\"$RUNNER_TEMP/uv-boot/bin/uv\" pip install --no-config --python \"$RUNNER_TEMP/review/bin/python\" --no-deps \"$RUNNER_TEMP/dev-lab\"\ncp \"$RUNNER_TEMP/dev-lab/uv.lock\" \"$RUNNER_TEMP/review/installed-from.uv.lock\"\necho \"REVIEW_PYTHON=$RUNNER_TEMP/review/bin/python\" >> \"$GITHUB_ENV\"\n",
+          "run": "cd \"$RUNNER_TEMP\"\nexport GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\"http.${FORGE_URL:-$GITHUB_SERVER_URL}/.extraHeader\" GIT_CONFIG_VALUE_0=\"Authorization: basic $(printf 'x-access-token:%s' \"${FAMILY_READ_TOKEN:-$GITHUB_TOKEN}\" | base64 -w0)\"\n[ -n \"$DOOR_SHA\" ] || { echo \"no commit names the door: no pull request base and no INTEGRATION_SHA\"; exit 1; }\n# A repo whose base pins no door -- no uv.lock (a data repo), or a lock without dev-lab (a manifest repo, its\n# pyproject depending on nothing) -- runs the family's integration line as its door.\nif ! git -C \"$GITHUB_WORKSPACE\" cat-file -e \"$DOOR_SHA:uv.lock\" 2>/dev/null; then DEV_LAB_REF=integrate/main; else\nDEV_LAB_REF=$(git -C \"$GITHUB_WORKSPACE\" show \"$DOOR_SHA:uv.lock\" | python3 -I -c 'import sys, tomllib\nlock = tomllib.loads(sys.stdin.read())\n(source,) = [p[\"source\"] for p in lock.get(\"package\", []) if p[\"name\"] == \"dev-lab\"] or [{\"git\": \"#integrate/main\"}]\nif \"git\" in source:\n    print(source[\"git\"].rpartition(\"#\")[2])\nelif source.get(\"editable\") == \".\":\n    print(sys.argv[1])\nelse:\n    sys.exit(f\"dev-lab is locked from {source}, not a git revision\")' \"$DOOR_SHA\") || exit 1\nfi\ngit clone -q --no-tags --filter=blob:none --no-checkout \"${FAMILY_SOURCE}dev-lab.git\" \"$RUNNER_TEMP/dev-lab\"\ngit -C \"$RUNNER_TEMP/dev-lab\" fetch -q --no-tags origin \"$DEV_LAB_REF\"\ngit -C \"$RUNNER_TEMP/dev-lab\" checkout -q --detach FETCH_HEAD\npython3 -I -m venv \"$RUNNER_TEMP/uv-boot\" && \"$RUNNER_TEMP/uv-boot/bin/python\" -I -m pip install -q uv && UV_PYTHON_DOWNLOADS=automatic \"$RUNNER_TEMP/uv-boot/bin/uv\" python install -q --no-config 3.14 && \"$RUNNER_TEMP/uv-boot/bin/uv\" venv -q --no-config --clear --managed-python --python 3.14 \"$RUNNER_TEMP/review\"\n\"$RUNNER_TEMP/uv-boot/bin/uv\" export --no-config --project \"$RUNNER_TEMP/dev-lab\" --frozen --no-hashes --no-header --no-annotate --no-emit-project > \"$RUNNER_TEMP/review.txt\"\nif [ -n \"$DOOR_ONLY\" ]; then\ngrep -E \"^($DOOR_ONLY)( @ |==)\" \"$RUNNER_TEMP/review.txt\" > \"$RUNNER_TEMP/only.txt\" && [ \"$(wc -l < \"$RUNNER_TEMP/only.txt\")\" -eq \"$(echo \"$DOOR_ONLY\" | awk -F'|' '{print NF}')\" ] || { echo \"DOOR_ONLY=$DOOR_ONLY names a package the door's lock does not pin\"; exit 1; }\n\"$RUNNER_TEMP/uv-boot/bin/uv\" pip install --no-config --no-deps --python \"$RUNNER_TEMP/review/bin/python\" -r \"$RUNNER_TEMP/only.txt\"\nelse\n\"$RUNNER_TEMP/uv-boot/bin/uv\" pip install --no-config --python \"$RUNNER_TEMP/review/bin/python\" -r \"$RUNNER_TEMP/review.txt\"\nfi\n\"$RUNNER_TEMP/uv-boot/bin/uv\" pip install --no-config --python \"$RUNNER_TEMP/review/bin/python\" --no-deps \"$RUNNER_TEMP/dev-lab\"\ncp \"$RUNNER_TEMP/dev-lab/uv.lock\" \"$RUNNER_TEMP/review/installed-from.uv.lock\"\necho \"REVIEW_PYTHON=$RUNNER_TEMP/review/bin/python\" >> \"$GITHUB_ENV\"\n",
           "env": {
             "DOOR_SHA": "${{ github.event.pull_request.base.sha || env.INTEGRATION_SHA }}",
             "FAMILY_READ_TOKEN": "${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && secrets.FAMILY_READ_TOKEN || '' }}",

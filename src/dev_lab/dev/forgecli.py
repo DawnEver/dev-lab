@@ -41,7 +41,7 @@ from lab_commons.hpc.declared import RetiredTable
 from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedeadline, forgegittimeout
+from dev_lab.dev import ephemeralbox, forgedeadline, forgegittimeout
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -99,6 +99,11 @@ def _landing(argv: list[str]) -> int:
     return (forgepause.main if argv and argv[0] in forgepause.VERBS else forgelandingboard.main)(argv)
 
 
+def _records(argv: list[str]) -> int:
+    """``forge records failures`` is :mod:`~dev_lab.dev.forgerecordfailures`'s; every other verb the records'."""
+    return Door('forgerecordfailures' if argv[:1] == ['failures'] else 'forgerecords')(argv)
+
+
 NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'admission': Door('forgeadmission'),
     'asks': Door('forgeasks'),
@@ -108,7 +113,7 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'status': Door('forgestatus'),
     'protect': Door('forgeprotect'),
     'publish': Door('forgeoutbox'),
-    'records': Door('forgerecords'),
+    'records': _records,
     'run': Door('forgerunshow'),
     'route': Door('forgeroute'),
     'serve': _serve,
@@ -137,10 +142,11 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
 
 
 def _ready_refusals(root: Path, client: Client, pull: PullRequest) -> list[str]:
-    """The ready door's judgment: a current head (:mod:`prcurrent`) inside its task's scope (TASK-SCOPE)."""
-    from dev_lab.dev import forgetaskplan, prcurrent  # noqa: PLC0415 -- a door, imported when its verb runs
+    """The ready door's judgment: a declared head (:mod:`prheads`), current, in scope (TASK-SCOPE)."""
+    from dev_lab.dev import forgetaskplan, prcurrent, prheads  # noqa: PLC0415 -- a door, imported when its verb runs
 
-    return [*prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
+    heads = [said] if (said := prheads.head_refusal(root, pull.head)) else []
+    return [*heads, *prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
 
 
 def _drafted(verb: str, argv: list[str]) -> int:
@@ -174,6 +180,9 @@ def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -
 
     The verb ends within *deadline_s* (:mod:`dev_lab.dev.forgedeadline`), naming the phase it was stopped in.
     """
+    if rebuilding := ephemeralbox.refusal(Path.cwd()):  # an ephemeral box mid-rebuild: the ETA, not a half-built env
+        emit(rebuilding, err=True)
+        return 2
     if behind := env_behind_lock(argv, Path.cwd()):  # local and quick: said before the deadline clock starts
         emit(behind, err=True)
     code = forgedeadline.bounded(

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import worktreeunbare
+from dev_lab.dev import githooks, worktreeunbare
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -49,3 +50,20 @@ def test_a_non_bare_repo_is_left_alone(tmp_path: Path, capsys: pytest.CaptureFix
     worktreeunbare.unbare(repo)  # a main checkout: no gitdir file, nothing to do
     assert capsys.readouterr().err == ''
     assert _git(repo, 'config', '--get', 'extensions.worktreeConfig').returncode != 0
+
+
+def test_a_raw_git_worktree_add_is_unbared_by_the_post_checkout_row(
+    bare_shared: tuple[Path, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B44: a raw ``git worktree add`` reaches no dev-lab door, only post-checkout: its row writes the override.
+
+    The row's notice names the door that repairs a tree the row did not reach.
+    """
+    rows = tomllib.loads((Path(githooks.__file__).parent / 'base.toml').read_text(encoding='utf-8'))
+    assert ['python', '-m', 'dev_lab.dev.worktreeunbare'] in [row['run'] for row in rows['post-checkout']]
+    _repo, tree = bare_shared
+    monkeypatch.chdir(tree)
+    assert worktreeunbare.main([]) == 0
+    said = capsys.readouterr().err
+    assert 'dev_lab.dev.dep --bootstrap' in said
+    assert _git(tree, 'status').returncode == 0

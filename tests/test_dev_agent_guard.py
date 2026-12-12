@@ -871,6 +871,22 @@ def test_a_quarantined_base_python_executable_names_the_reinstall_door(tmp_path:
     assert 'uv python install 3.12.7 --reinstall' in done.stderr
 
 
+def test_a_base_naming_only_its_versioned_interpreter_is_not_quarantined(tmp_path: Path) -> None:
+    """dev-lab macOS CI: Homebrew's framework bin holds ``python3.14`` and no ``python3``; it is a live base."""
+    env = _venv_with_dev_lab_at(tmp_path, 'a' * 40, 'a' * 40)
+    (tmp_path / 'base').mkdir()
+    (tmp_path / 'base' / 'python3.14').write_bytes(b'')
+    cfg = tmp_path / '.venv' / 'pyvenv.cfg'
+    lines = [
+        f'home = {tmp_path / "base"}' if line.startswith('home') else line
+        for line in cfg.read_text(encoding='utf-8').splitlines()
+        if not line.startswith('version')
+    ]
+    cfg.write_text('\n'.join([*lines, 'version_info = 3.14.10']) + '\n', encoding='utf-8')
+    done = _launch(tmp_path, env)
+    assert 'BASE-PYTHON-QUARANTINED' not in done.stderr
+
+
 def test_a_quarantined_venv_python_names_the_rebuild_door(tmp_path: Path) -> None:
     """Sophos deletes the venv's Scripts/python.exe and leaves the venv (pythonw.exe, pyvenv.cfg): it is rebuilt."""
     env = _venv_with_dev_lab_at(tmp_path, 'a' * 40, 'a' * 40)

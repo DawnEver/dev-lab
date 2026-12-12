@@ -99,6 +99,13 @@ if (!python) {
     recordWall(root, process.argv.slice(2), 'VENV-INTERPRETER-QUARANTINED');
     process.exit(0);
   }
+  // ENV-REBUILDING (2026-12-11): an ephemeral box rebuilding after a reboot (dev_lab.dev.ephemeralbox) says its ETA.
+  const rebuilding = roots.map(rebuildEta).find(Boolean);
+  if (rebuilding) {
+    process.stderr.write(`[hook] ENV-REBUILDING: this ephemeral box is rebuilding its environment after a reboot -- ` +
+      `ETA ${rebuilding}; ${process.argv.slice(2).join(' ')} did not run; not a refusal, so it passed\n`);
+    process.exit(0);
+  }
   const lost = roots[roots.length - 1];
   process.stderr.write(
     `[hook] VENV-HAS-ITS-INTERPRETER: no interpreter in ${roots.map((root) => path.join(root, '.venv')).join(' or ')}, ` +
@@ -258,8 +265,21 @@ function baseMissing(python) {
     cfg.split(/\r?\n/).map((line) => line.match(/^\s*([\w-]+)\s*=\s*(.*?)\s*$/)).filter(Boolean)
       .map((m) => [m[1], m[2]]),
   );
-  // Sophos deletes the executable alone, so its directory standing proves nothing.
-  const exe = path.join(keys.home || '', process.platform === 'win32' ? 'python.exe' : 'python3');
-  if (!keys.home || fs.existsSync(exe)) return null;
-  return { home: keys.home, version: keys.version_info || keys.version || '<version>' };
+  // Sophos deletes the executable alone, so its directory standing proves nothing. A legitimate base names its
+  // interpreter any of these ways: Homebrew's framework bin carries `python3.14` and no `python3` (dev-lab macOS CI).
+  const version = keys.version_info || keys.version || '<version>';
+  const minor = version.split('.').slice(0, 2).join('.');
+  const names = ['python.exe', 'python3', 'python', `python${minor}`];
+  if (!keys.home || names.some((name) => fs.existsSync(path.join(keys.home, name)))) return null;
+  return { home: keys.home, version };
+}
+
+// The ETA of a live rebuild marker (.venvs/REBUILDING.json, dev_lab.dev.ephemeralbox) under `root`, else ''.
+function rebuildEta(root) {
+  try {
+    const eta = JSON.parse(fs.readFileSync(path.join(root, '.venvs', 'REBUILDING.json'), 'utf8')).eta;
+    return typeof eta === 'number' && eta * 1000 > Date.now() ? new Date(eta * 1000).toISOString().slice(11, 16) + ' UTC' : '';
+  } catch {
+    return '';
+  }
 }

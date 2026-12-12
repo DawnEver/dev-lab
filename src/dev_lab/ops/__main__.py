@@ -7,7 +7,8 @@ Verbs: ``install``, ``promote``, ``relock`` (:mod:`.relock`), ``judge``,
 ``access enroll|adopt``, ``disk``, ``clean`` (:mod:`dev_lab.ops.disk`), ``config apply|tick``
 (:mod:`dev_lab.ops.configdoor`), ``forge account ensure`` and ``forge token mint`` (:mod:`dev_lab.ops.forgeaccounts`),
 ``forge protect plan|apply`` (:mod:`dev_lab.ops.forgeprotection`), ``gitea show [--root <dir>]`` (the declared
-``[ops.gitea]`` app.ini keys, live against declared, secrets masked: :func:`dev_lab.ops.giteaini.show`).
+``[ops.gitea]`` app.ini keys, live against declared, secrets masked: :func:`dev_lab.ops.giteaini.show`),
+``service show|restart --unit U`` (one declared unit read, or restarted under one consent: :mod:`.servicerestart`).
 
 Exit codes: 0 done, 1 a failure (alerted), 2 refused. ``install --root <dir>`` renders into a test root.
 """
@@ -23,6 +24,7 @@ from lab_commons.log import emit
 
 from dev_lab.ops import (
     alertless,
+    configretired,
     configverbs,
     consentverbs,
     disk,
@@ -30,13 +32,15 @@ from dev_lab.ops import (
     giteaini,
     githubwho,
     secretplace,
+    servicerestart,
 )
 from dev_lab.ops.config import load
 from dev_lab.ops.hostverbs import (
     access_verb,
-    alert,
+    alerting,
     backup_verb,
     breakglass_verb,
+    consent_alerting,
     gitea_show_verb,
     install_verb,
     judge_verb,
@@ -57,9 +61,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.set_defaults(action=None, subject=False)  # every verb form reads both (alertless.sends_no_alert)
     verbs = parser.add_subparsers(dest='verb', required=True)
     verbs.add_parser('install').add_argument('--root', type=Path, default=Path('/'))
-    verbs.add_parser('promote')
-    verbs.add_parser('relock', help='one relock pass over [ops.relock] repos')
-    verbs.add_parser('judge', help='one judging pass over [ops.judge] repos')
+    for name, said in (('promote', None), ('relock', 'one relock pass over [ops.relock] repos'),
+                       ('judge', 'one judging pass over [ops.judge] repos')):  # fmt: skip
+        verbs.add_parser(name, help=said)
     upgrading = verbs.add_parser('upgrade', help='install dev-lab at the tip of [ops.upgrade] ref')
     upgrading.add_argument('--sha', default='', help='a plan step: the tip sha its ops.upgrade grant names')
     upgrading.add_argument('--credential', default='', help='a plan step: a single-use ops.upgrade credential')
@@ -88,6 +92,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     forgeaccounts.add_parser(verbs)
     secretplace.add_parser(verbs)
     githubwho.add_parser(verbs)
+    servicerestart.add_parser(verbs.add_parser)
     giteaini.add_parser(verbs.add_parser)
     for name in ('disk', 'clean'):
         sized = verbs.add_parser(name)
@@ -98,7 +103,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sized = disk.measure(args.gitea_data) if args.verb == 'disk' else None
         return sized if sized is not None else disk.clean(args.gitea_data, args.journal_max_mb)
     try:
-        config = load(args.config, alerts=not alertless.sends_no_alert(args))
+        config = load(
+            args.config,
+            alerts=not alertless.sends_no_alert(args),
+            retired_keys=configretired.live_retired(args, lambda said: emit(said, err=True)),
+        )
     except (ValueError, TypeError) as bad:
         emit(f'[ops] {bad}', err=True)
         return 2
@@ -121,20 +130,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             config,
             args.action,
             force=args.force,
-            alert=lambda title, detail: alert(config, title, detail),
+            alert=consent_alerting(config),
             show=lambda link: show(link, uri_only=args.uri),
         ),
         'judge': lambda: judge_verb(config),
         'relock': lambda: relock_verb(config),
         'upgrade': lambda: upgrade_verb(config, args),
         'config': lambda: (
-            configverbs.tick(config, alert=lambda title, detail: alert(config, title, detail), render=rendered)
+            configverbs.tick(config, alert=alerting(config, 'config'), render=rendered)
             if args.action == 'tick'
             else configverbs.apply(
                 config,
                 args.candidate,
                 args.credential,
-                alert=lambda title, detail: alert(config, title, detail),
+                alert=alerting(config, 'config'),
                 redeemer=lambda: redeemer(config),
                 render=rendered,
                 subject=args.subject,
@@ -144,6 +153,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         'secret': lambda: secret_place(config, args),
         'github': lambda: githubwho.run(config, args),
         'gitea': lambda: gitea_show_verb(config, args.root),
+        'service': lambda: servicerestart.verb(config, args, lambda: redeemer(config)(servicerestart.ACTION)),
     }
     return verbs_of[args.verb]()
 

@@ -31,6 +31,7 @@ from dev_lab.dev.breakglass import reason
 from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR
+from dev_lab.dev.forgelandverdict import Resolved
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import RESUME_DOOR as PAUSE_RESUME_DOOR
@@ -38,7 +39,6 @@ from dev_lab.dev.forgepause import Pause
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.netverb import Report
-from dev_lab.dev.relocktrigger import Run
 from dev_lab.dev.reviewgate import DeclarationUnread
 from dev_lab.dev.servelock import held
 from dev_lab.ops import breakglass as breakglass_module
@@ -87,9 +87,6 @@ class FakeForge:
     pause: Pause | None = None
     #: The integration ``uv.lock`` the relock watch reads; empty plants one the forge cannot serve.
     lock: str = ''
-    #: ``relock.yml`` runs (epoch seconds) and the dispatches the watch made.
-    runs: list[Run] = field(default_factory=list)
-    dispatched: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Not fields, so a subclass built from ``**kwargs`` keeps its signature: what the merge-at tests plant."""
@@ -104,6 +101,10 @@ class FakeForge:
     def paused(self) -> Pause | None:
         return self.pause
 
+    def review(self, number: int) -> Resolved:
+        del number
+        return Resolved((), ())
+
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:
             raise ForgeCallFailed(Report(f'GET /pulls/{number}', (), 1))
@@ -115,13 +116,8 @@ class FakeForge:
             raise DeclarationUnread(unread)
         return self.lock
 
-    def workflow_runs(self, workflow: str) -> list[Run]:
-        del workflow
-        return self.runs
-
-    def dispatch(self, workflow: str, ref: str) -> None:
-        self.dispatched.append(f'{workflow}@{ref}')
-        self.runs.insert(0, Run(0.0, active=True))  # queued: the next tick sees it in flight
+    def relock_pull(self) -> tuple[int, str] | None:
+        return None
 
     def declaration(self, ref: str) -> str:
         if ref not in self.manifests:
@@ -1337,7 +1333,7 @@ def test_merge_at_pushes_a_merge_of_the_ancestor_and_refuses_one_off_the_head(tm
 
 
 def test_the_tick_alarms_a_served_repo_whose_relock_stalled(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RELOCK-IS-CURRENT (PROPOSED): the tick triggers a lagging lock's relock and alerts once (D79)."""
+    """RELOCK-IS-CURRENT (PROPOSED): the tick alerts a lagging lock once, naming the host duty that relocks it."""
     from dev_lab.ops import relockwatch  # noqa: PLC0415 -- the watch the tick runs
 
     late = ('uv.lock pins lab-commons 3 landings (51.9 h) behind its integrate/main (window 8.0 h)',)
@@ -1347,7 +1343,6 @@ def test_the_tick_alarms_a_served_repo_whose_relock_stalled(host: Host, monkeypa
     host.server.tick()
     stalled = [title for title, _ in host.alerts if title.startswith('RELOCK STALLED')]
     assert len(stalled) == 1, host.alerts
-    assert host.forge.dispatched == ['relock.yml@integrate/main'], 'the lag triggered it once; then in flight'
 
 
 def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never_undoes_it(host: Host) -> None:
@@ -1364,3 +1359,28 @@ def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never
     assert host.config.breakglass is not None
     audit = Path(host.config.breakglass.log).read_text(encoding='utf-8')
     assert 'folds NOT cleaned' in audit, 'the landing log carries the failed cleanup'
+
+
+def test_a_grant_about_to_expire_alerts_once(host: Host) -> None:
+    """D586 M2: the issuer records each grant's expiry; the tick alerts ONCE in its last quarter, at most 24 h ahead."""
+    request = {'action': 'task.integrator', 'subject': 'toolchain@forge', 'params': {}, 'ttl': 3 * 24 * HOUR}
+    granted = host.issuer.issue(request, host.code())
+    host.later(STEP)
+    host.server.tick()
+    assert not [title for title, _ in host.alerts if 'expiring' in title], 'two days left: not yet'
+    host.clock[0] = granted['expires'] - 17 * HOUR  # its window: a quarter of 72 h
+    said = host.server.tick()
+    host.server.tick()
+    expiring = [body for title, body in host.alerts if 'expiring' in title]
+    assert len(expiring) == 1, expiring
+    assert granted['id'] in expiring[0]
+    assert 'door:' in expiring[0]
+    assert '[expiry]' in said
+
+
+def test_a_used_grant_is_not_alarmed(host: Host) -> None:  # PLANTED CONTROL
+    credential = host.grant()
+    host.issuer.register(credential)
+    host.clock[0] = credential['expires'] - 60
+    host.server.tick()
+    assert not [title for title, _ in host.alerts if 'expiring' in title]

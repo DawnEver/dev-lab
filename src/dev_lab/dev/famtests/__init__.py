@@ -76,6 +76,8 @@ WHAT IS HERE, one module per shared body:
   relative ``.venv`` one or a bare ``python -m``.
 * :mod:`dev_lab.dev.famtests.rulespages` -- the always-loaded pages, pinned per page AND
   in total, because a named set and a budget are each blind to what the other sees.
+* :mod:`dev_lab.dev.famtests.familykeys` -- FAMILY-KEY-DECLARED: every family key lab-commons reads with no
+  fallback is declared on hosts-config main (unreachable: skipped with one warning).
 * :mod:`dev_lab.dev.famtests.moduleowners` -- a locked document's row ``owner`` names its module path, never a task
   or seat (D506).
 * :mod:`dev_lab.dev.famtests.siblingprivates` -- a sibling family package is reached through its public

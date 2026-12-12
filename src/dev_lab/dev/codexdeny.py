@@ -92,6 +92,7 @@ GAPS: Final[dict[str, str]] = {
     'RECURSIVE-DELETE': _TARGET,
     'WORKTREES-STAY-INSIDE': _TARGET,
     'WORKTREE-NAMES-ITS-TASK': 'judged on the name of the directory it makes, not on the command word',
+    'SESSION-WORKTREE-CAP': 'binds only past the live session cap or on a tree another live session marked',
     'FORGE-WRITE-VIA-GH-API': 'a write is a method flag anywhere in the argv; reads share every prefix',
     'FORGE-WRITE-VIA-HTTP': 'a write is a method and a forge URL anywhere in the argv',
     'STATUS-VIA-DOORS': 'the forbidden status contexts are an argument value, not a prefix',

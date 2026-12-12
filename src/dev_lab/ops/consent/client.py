@@ -53,6 +53,7 @@ from dev_lab.ops.consent.door import (
 from dev_lab.ops.consent.issuer import requested
 from dev_lab.ops.consent.plan import load as load_plan
 from dev_lab.ops.consent.plan import request as plan_request
+from dev_lab.ops.consent.relay import announce, held_code, withdraw
 from dev_lab.ops.totp import write_private
 
 __all__ = [
@@ -301,8 +302,11 @@ def await_code(
     *,
     who: str,
     wait_s: float = CODE_WAIT_S,
+    relay: Path | None = None,
+    about: str = '',
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    wall: Callable[[], float] = time.time,
 ) -> str:
     """The code written to *path* AFTER the client *who* is warm, read the moment it appears; the file is removed.
 
@@ -311,6 +315,9 @@ def await_code(
     READY, and only then is the code asked of the user and written to *path*; it is sent within the poll interval.
     The one intake of an agent-relayed code (``--code-from``, default :func:`code_file`): ``consent grant``,
     ``breakglass open`` and ``sshhold open`` (its six digits checked by the caller).
+    With a *relay* (:mod:`.relay`), READY is also announced to the session bridge with *about*, and a code the
+    bridge took from the declared user -- even one that came up to :data:`.relay.EARLY_HOLD_S` before READY -- is
+    used the same way.
 
     Raises:
         ConsentRefused: nothing was written within *wait_s* -- no code was spent, so the door is to run again.
@@ -321,11 +328,19 @@ def await_code(
     emit(f'[{who}] READY: warm and waiting {wait_s:.0f} s -- ask the user for a code NOW and write its six digits '
          f'to {path} (one line); it is sent the moment it lands', err=True)  # fmt: skip
     deadline = clock() + wait_s
-    while clock() < deadline:
-        if path.is_file() and (text := path.read_text(encoding='utf-8').strip()):
-            path.unlink(missing_ok=True)
-            return text
-        sleep(CODE_POLL_S)
+    if relay is not None:
+        announce(relay, who=who, about=about, path=path, deadline=wall() + wait_s)
+    try:
+        while clock() < deadline:
+            if relay is not None and (held := held_code(relay, now=wall())):
+                return held
+            if path.is_file() and (text := path.read_text(encoding='utf-8').strip()):
+                path.unlink(missing_ok=True)
+                return text
+            sleep(CODE_POLL_S)
+    finally:
+        if relay is not None:
+            withdraw(relay)
     msg = (f'no code reached {path} within {wait_s:.0f} s, so none was spent; door: run the same {who} command '
            'again, then ask the user once it says READY')  # fmt: skip
     raise ConsentRefused(msg)
