@@ -86,6 +86,14 @@ def test_check_refuses_a_generated_dir_the_root_gitignore_does_not_ignore(repo: 
     assert "IR-GENERATED-NOT-IGNORED: src/sample_pkg/_ir_*.py is not git-ignored -- add '/src/sample_pkg/'" in refused
 
 
+def test_check_refuses_a_failing_check_ignore_inside_a_repository(repo: Path) -> None:
+    assert main(['--root', str(repo), 'generate']) == 0
+    (repo / '.git' / 'HEAD').write_text('garbage\n', encoding='utf-8')
+    refused = stale_refusal(repo)
+    assert refused is not None
+    assert 'IR-GENERATED-NOT-IGNORED: git check-ignore failed in' in refused
+
+
 def test_generate_refuses_a_bump_below_the_change_class(repo: Path) -> None:
     _edit(repo, 'ir/widgets.toml', '[record.Widget.field.mass]\ntype = "float"\nquantity = "mass"\n', '')
     _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "1.1.0"')

@@ -36,6 +36,8 @@ __all__ = ['changed_reach', 'consumers', 'main', 'not_ignored', 'stale', 'stale_
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 60.0
+#: ``git check-ignore``'s exit for a failure (as opposed to 1: not ignored).
+_GIT_FAILED: Final = 128
 _GENERATE: Final = 'python -m dev_lab.dev.irschema generate'
 #: The path every test's footprint reaches (pytest's configuration): a MAJOR change selects through it.
 _EVERYTHING: Final = 'pyproject.toml'
@@ -56,7 +58,8 @@ def stale(ir: IR) -> list[str]:
 def not_ignored(ir: IR) -> list[str]:
     """``IR-GENERATED-NOT-IGNORED`` when the root ``.gitignore`` leaves the generated modules tracked.
 
-    Silent without git or outside a repository (``check-ignore`` exits 1 only for a path it does not ignore).
+    Silent without git or outside a repository (``check-ignore`` exits 1 only for a path it does not ignore); a
+    ``check-ignore`` that fails inside a repository (a ``.git`` beside the root) is refused rather than read as ignored.
     """
     package_dir = ir.declaration.package_dir.replace('\\', '/').strip('/')
     try:
@@ -70,6 +73,10 @@ def not_ignored(ir: IR) -> list[str]:
         )
     except OSError:
         return []
+    if done.returncode == _GIT_FAILED and (ir.declaration.root / '.git').exists():
+        why = (done.stderr or '').strip() or f'exit {_GIT_FAILED}'
+        failed = f'git check-ignore failed in {ir.declaration.root} ({why}) -- repair the repository'
+        return [f'IR-GENERATED-NOT-IGNORED: {failed}']
     if done.returncode != 1:
         return []
     door = f"add '/{package_dir}/' (or '_ir_*.py') to the repository's root .gitignore"

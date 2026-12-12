@@ -37,7 +37,6 @@ __all__ = [
 FINGERPRINT_PREFIX: Final = '# ir-schema-fingerprint: '
 _HERE: Final = Path(__file__).parent
 _TEMPLATES: Final = {name: _HERE / name for name in ('_ir_runtime.py', '_ir_tree.py', '_ir_surface.py', '_ir_codec.py')}
-#: The first line of the ``.gitignore`` an earlier generator wrote into the package directory; ``write`` removes it.
 _NEWLINE: Final = chr(10)
 #: The template's placeholder import, replaced by the declared ``boundary`` module: the codec's one unit door.
 _BOUNDARY_PLACEHOLDER: Final = 'import _ir_unit_boundary as _boundary'
