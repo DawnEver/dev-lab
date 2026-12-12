@@ -140,7 +140,7 @@ def add_arguments(minting: argparse.ArgumentParser, roles: tuple[str, ...]) -> N
     into.add_argument('--into-role', default='', choices=roles, help="write it into the role's declared token file")
     minting.add_argument('--forge', default=None, help='with --into-role: the forge host (the role holds several)')
     minting.add_argument('--owner', default='', metavar='USER:GROUP', help='the placed file owner (default root)')
-    minting.add_argument('--mode', default='0600', help='the placed file mode, octal')
+    minting.add_argument('--file-mode', default='0600', help='the placed file mode, octal')
     minting.add_argument('--form', default='token', choices=FORMS, help='with --into: bare token or a store line')
     minting.add_argument('--host', default='', help='with --form store: the forge host the line names')
 
@@ -155,9 +155,9 @@ def from_args(args: argparse.Namespace, role_file: Callable[[str, str | None], s
     if not args.into and not args.into_role:
         return None
     try:
-        mode = int(args.mode, 8)
+        mode = int(args.file_mode, 8)
     except ValueError:
-        msg = f'--mode {args.mode!r} is not octal'
+        msg = f'--file-mode {args.file_mode!r} is not octal'
         raise ForgeRefused(msg) from None
     if args.into:
         if args.form == 'store' and not args.host:

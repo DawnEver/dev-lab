@@ -97,7 +97,7 @@ def test_a_credential_for_another_file_places_nothing(tmp_path: Path, capsys: py
 
 def test_a_store_form_writes_one_credential_line(tmp_path: Path) -> None:
     into = forgeplace.from_args(_mint_args('--into', str(tmp_path / 's'), '--form', 'store', '--host', 'g.test',
-                                           '--owner', 'root:judge', '--mode', '0640'), lambda *_: '')  # fmt: skip
+                                           '--owner', 'root:judge', '--file-mode', '0640'), lambda *_: '')  # fmt: skip
     assert into == forgeplace.Placement(str(tmp_path / 's'), 'root:judge', 0o640, 'store', 'g.test')
     owned: list[tuple[str, str]] = []
     assert into is not None
