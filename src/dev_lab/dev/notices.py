@@ -321,7 +321,7 @@ def notices_markdown(root: Path, data: NoticeData) -> str:
         if r['name'].replace('_', '-') in git
     ]
     third_party = [r for r in py_rows if r['name'].replace('_', '-') not in git]
-    npm, skipped = npm_closure(root, data.npm_roots, overrides=data.overrides)
+    npm, skipped = npm_closure(root, data.npm_roots, normalize_license, data.overrides)
     npm_rows = [pkg.row() for pkg in npm]
     for line in skipped:
         emit(f'notices: npm skipped -- {line}', err=True)

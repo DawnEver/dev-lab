@@ -33,7 +33,7 @@ languages = ["zh"]        # every tag its twins use: "zh", "ja", "fr", ...
 ```
 
 A repo with `<root>/<tag>/<rel>` trees also adds `roots = ["<root>"]`; a repo still on the retired
-`[tool.dev_lab.cjk]` table is refused by name and moves its keys here (`declared` stays, its directory list becomes
+CJK table (its row in `src/dev_lab/dev/retired.toml`) is refused naming it and moves its keys here (`declared` stays, its directory list becomes
 `roots`). A repo with no translation adds nothing.
 
 ## The rule

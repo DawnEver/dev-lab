@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
 __all__ = ['NpmPackage', 'npm_closure', 'npm_packages', 'texts_section']
@@ -66,13 +66,11 @@ def _resolve(dep: str, start: Path, top: Path) -> Path | None:
     return None
 
 
-def npm_packages(root: Path, *, overrides: Mapping[str, str]) -> tuple[list[NpmPackage], list[str]]:
+def npm_packages(root: Path, *, normalize: Callable[[str, str], str]) -> tuple[list[NpmPackage], list[str]]:
     """The production npm closure of the package at *root*, and what was skipped, named.
 
     A dependency resolving outside any ``node_modules`` is a workspace member: walked, never listed.
     """
-    from dev_lab.dev import notices  # noqa: PLC0415 -- the notice module imports this one
-
     if not (root / 'node_modules').is_dir():
         return [], [f'{root}: no node_modules -- install its production dependencies to list them']
     top = root.resolve()
@@ -91,7 +89,7 @@ def npm_packages(root: Path, *, overrides: Mapping[str, str]) -> tuple[list[NpmP
             found[pkg_dir] = NpmPackage(
                 name=name,
                 version=str(manifest.get('version', '?')),
-                license=notices.normalize_license(name, _npm_license(manifest), overrides=overrides),
+                license=normalize(name, _npm_license(manifest)),
                 texts={
                     f.name: f.read_text(encoding='utf-8', errors='replace').strip()
                     for f in sorted(pkg_dir.iterdir())
@@ -111,13 +109,18 @@ def npm_packages(root: Path, *, overrides: Mapping[str, str]) -> tuple[list[NpmP
 
 
 def npm_closure(
-    root: Path, roots: Sequence[str], *, overrides: Mapping[str, str]
+    root: Path, roots: Sequence[str], normalize: Callable[..., str], overrides: Mapping[str, str]
 ) -> tuple[list[NpmPackage], list[str]]:
-    """Every declared npm root's production closure under *root*, one package per (name, version), and every skip."""
+    """Every declared npm root's production closure under *root*, one package per (name, version), and every skip.
+
+    *normalize* is :func:`dev_lab.dev.notices.normalize_license`, called with *overrides*.
+    """
     found: dict[tuple[str, str], NpmPackage] = {}
     skipped: list[str] = []
     for npm_root in roots:
-        packages, missed = npm_packages(root / npm_root, overrides=overrides)
+        packages, missed = npm_packages(
+            root / npm_root, normalize=lambda n, raw: normalize(n, raw, overrides=overrides)
+        )
         found.update({(pkg.name, pkg.version): pkg for pkg in packages})
         skipped += missed
     return list(found.values()), skipped

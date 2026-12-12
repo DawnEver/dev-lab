@@ -1026,7 +1026,7 @@ def test_withdraw_is_all_or_nothing_when_a_repin_fails(repo: Path, monkeypatch: 
         msg = 'planted: a remaining file cannot be re-pinned'
         raise ValueError(msg)
 
-    monkeypatch.setattr(frozen, '_pin', broken)
+    monkeypatch.setattr(frozen, '_DRAFTING', frozen._DRAFTING._replace(pin=broken))
     out = io.BytesIO()
     assert frozen.main(['withdraw', _SETTINGS], stdout=out) == 1
     assert 'planted' in out.getvalue().decode('utf-8')

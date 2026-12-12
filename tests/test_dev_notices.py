@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
@@ -110,9 +111,12 @@ def _link(target: Path, link: Path) -> None:
         _winapi.CreateJunction(str(target), str(link))
 
 
+_NORMALIZE = partial(normalize_license, overrides={})
+
+
 def test_npm_production_closure_carries_texts_and_excludes_dev(tmp_path: Path) -> None:
     _pnpm_tree(tmp_path / 'gui')
-    rows, skipped = _notices_npm.npm_packages(tmp_path / 'gui', overrides={})
+    rows, skipped = _notices_npm.npm_packages(tmp_path / 'gui', normalize=_NORMALIZE)
     assert skipped == []
     by_name = {pkg.name: pkg for pkg in rows}
     assert set(by_name) == {'apache', 'mit'}
@@ -126,7 +130,7 @@ def test_npm_production_closure_carries_texts_and_excludes_dev(tmp_path: Path) -
 
 def test_a_root_without_node_modules_is_skipped_and_named(tmp_path: Path) -> None:
     _package(tmp_path / 'gui', {'name': 'gui', 'dependencies': {'x': '1'}})
-    rows, skipped = _notices_npm.npm_packages(tmp_path / 'gui', overrides={})
+    rows, skipped = _notices_npm.npm_packages(tmp_path / 'gui', normalize=_NORMALIZE)
     assert rows == []
     assert len(skipped) == 1
     assert 'no node_modules' in skipped[0]

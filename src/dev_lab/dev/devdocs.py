@@ -173,7 +173,12 @@ PAGES: Final[tuple[Page, ...]] = (
     Page(
         'translations',
         'Translations',
-        'How a `<stem>.zh.md` beside its `<stem>.md` passes the CJK guard, and the non-ASCII goal',
+        'A declared language`s `<stem>.<tag>.md` beside its `<stem>.md` carries its own script, and the non-ASCII goal',
+    ),
+    Page(
+        'notices',
+        'Third-party notices',
+        'The license notice built from the installed environment (Python, Cargo, npm); an unknown license refuses',
     ),
     Page('worktrees', 'Worktrees stay inside', 'Every checkout lives under `<repo>/.claude/worktrees/<name>`'),
     Page('branch-set', 'One branch per session', 'The declared branch set, merge-or-delete, and the push-time check'),

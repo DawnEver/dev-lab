@@ -79,7 +79,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 import lab_commons.launch as _launch
 from lab_commons.log import emit
 
-from dev_lab.dev import _frozen_forum, _frozen_receipts, _frozen_resolve, _frozen_rows, _frozen_withdraw
+from dev_lab.dev import _frozen_forum, _frozen_receipts, _frozen_resolve, _frozen_rows
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
 from dev_lab.dev._frozen_manifest import RULE_ID, TABLE, UnnamedRepoError, declared, repo_name
 from dev_lab.dev._frozen_shell import shell_targets
@@ -94,6 +94,7 @@ from dev_lab.dev._frozen_since import (
     row_problems,
     rows_parse,
 )
+from dev_lab.dev._frozen_withdraw import Drafting, withdraw
 from dev_lab.dev.datedlog import CONSENT_BASE, CONSENT_KIND, dated_found, dated_log
 
 if TYPE_CHECKING:
@@ -519,8 +520,8 @@ def _draft_freeze(root: Path) -> str:
     return draft['freeze'] if draft else (_root_freeze(root) or FIRST_FREEZE)
 
 
-def _drop(root: Path, name: str) -> None:
-    """Remove the consent record *name* on every day."""
+def _drop(root: Path, name: str = DRAFT_NAME) -> None:
+    """Remove the consent record *name* (the draft record by default) on every day."""
     for found in _records(root, name):
         found.unlink(missing_ok=True)
 
@@ -726,18 +727,20 @@ def _receipt(root: Path, credential: Path) -> list[str]:
 
 
 _FREEZING: Final = _frozen_resolve.Freezing(FREEZE_FILE, RECEIPT_FILE, SELF, parse)
+_DRAFTING: Final = Drafting(drafted, lambda r: _root_freeze(r) or FIRST_FREEZE, _pin, _store, _drop)
 
 
 def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str | None, mode: str) -> str | None:
-    """``draft`` *file* from *source* (both given), else ``apply`` or ``resolve`` here; the refusal, else none."""
+    """``draft`` *file* from *source*, ``withdraw`` *file*, else ``apply``/``resolve`` here; the refusal or none."""
     root = Path.cwd()
-    if file is None or source is None:
+    if file is None:
         problems = _frozen_resolve.resolve(_FREEZING, root) if mode == 'resolve' else _apply(root, forum_pass)
         return _refusal('; '.join(problems)) if problems else None
     try:
-        out.write(_draft(root, file.as_posix(), source).encode('utf-8') + b'\n')
+        said = _draft(root, file.as_posix(), source) if source else withdraw(_DRAFTING, root, str(file))
+        out.write(said.encode('utf-8') + b'\n')
     except (ValueError, RuntimeError, OSError) as exc:
-        return _refusal(f'cannot draft {file.as_posix()}: {exc}')
+        return _refusal(f'cannot {mode} {file.as_posix()}: {exc}')
     return None
 
 
@@ -852,10 +855,7 @@ def _judged(
     elif args.mode in {'apply', 'resolve'} or (args.mode == 'draft' and args.file is not None and args.source):
         reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.forum_pass, args.mode)
     elif args.mode == 'withdraw' and args.file is not None:
-        try:
-            out.write(_frozen_withdraw.withdraw(Path.cwd(), args.file.as_posix()).encode('utf-8') + b'\n')
-        except (ValueError, RuntimeError, OSError) as exc:
-            reason = _refusal(f'cannot withdraw {args.file.as_posix()}: {exc}')
+        reason = _door(args.file, None, out, None, args.mode)
     elif args.mode == 'receipt' and args.file is not None:
         problems = _receipt(Path.cwd(), args.file)
         reason = _refusal('; '.join(problems)) if problems else None

@@ -2,17 +2,18 @@
 
 The head names its task as ``<task>/<feature>`` under the branch set's task namespace, the task OPEN in the
 machine's ledger; a new head on the umbrella task names the module tasks; a task with a public alias is pushed under
-the alias on a public remote and under its slug on a private one. The hook module owns the rule's id and the
-machine branches it never judges.
+the alias on a public remote and under its slug on a private one. It owns the rule's id and the machine
+branches it never judges; :mod:`dev_lab.dev.sessionbranch` re-exports both.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import taskmodules
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.privatemarkers import repo_is_private
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.taskledger import DOOR, LedgerUnresolvedError, alias_of, ledger, slug_named, task_in
 
 if TYPE_CHECKING:
@@ -21,7 +22,12 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.branchset import BranchSet
 
-__all__ = ['off_task']
+__all__ = ['MACHINE_BRANCHES', 'P7', 'off_task']
+
+P7: Final = 'PUSHED-HEAD-CARRIES-ITS-TASK'
+#: The branches the forge's own pushers publish from a detached tip or a sha (relock): the ONLY
+#: targets a source naming no branch may land on.
+MACHINE_BRANCHES: Final = frozenset({RELOCK_BRANCH})
 
 
 def off_task(root: Path, declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
@@ -31,8 +37,6 @@ def off_task(root: Path, declared: BranchSet, branch: str, env: Mapping[str, str
     (:func:`dev_lab.dev.taskmodules.umbrella_refusal`); a head already on origin is exempt. A machine branch
     (:data:`MACHINE_BRANCHES`, the rolling relock) is no task head: the lock refusals send a relock there.
     """
-    from dev_lab.dev.sessionbranch import MACHINE_BRANCHES, P7  # noqa: PLC0415 -- the hook module imports this one
-
     namespace = declared.task_namespace
     try:
         judged = (

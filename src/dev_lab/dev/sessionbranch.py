@@ -79,12 +79,11 @@ from lab_commons.log import emit
 
 from dev_lab.dev import metrics
 from dev_lab.dev._rename_door import holder, rename_remedy, rename_to
-from dev_lab.dev._sessionbranch_task import off_task
+from dev_lab.dev._sessionbranch_task import MACHINE_BRANCHES, P7, off_task
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
-from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.taskledger import slug_of, task_of
 
 __all__ = [
@@ -108,12 +107,8 @@ P3: Final = 'SESSION-HISTORY-ONLY-GROWS'
 P4: Final = 'INTEGRATION-IS-MERGES-ONLY'
 P5: Final = 'INTEGRATION-TAKES-ONLY-FORGE-MERGES'
 P6: Final = 'ORIGIN-HOLDS-ONLY-DECLARED-BRANCHES'
-P7: Final = 'PUSHED-HEAD-CARRIES-ITS-TASK'
 #: The id this guard runs under in ``githooks/base.toml``: its refusals are logged under it, so a bypass is too.
 HOOK_ID: Final = 'session-branch'
-#: The branches the forge's own pushers publish from a detached tip or a sha (relock): the ONLY
-#: targets a source naming no branch may land on.
-MACHINE_BRANCHES: Final = frozenset({RELOCK_BRANCH})
 #: The trailer an integration merge names its merged branch under.
 MERGED_BRANCH: Final = 'Merged-Branch'
 #: The ``merges_only_since`` value starting P4 after the first first-parent commit that declares it.
