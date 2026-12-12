@@ -194,6 +194,11 @@ PAGES: Final[tuple[Page, ...]] = (
         'Project files',
         'Every project file is rendered from a family base plus a delta, or owned by the repo; hooks and CI are TOML',
     ),
+    Page(
+        'notices',
+        'Third-party notices',
+        'The notice build: its declaration keys and the Python, Cargo and npm sources',
+    ),
 )
 
 

@@ -1246,6 +1246,41 @@ ALLOWED: Final[dict[Site, str]] = {
         'build = lambda: sync(natives, buildidentity.reinstall(live, natives), census=census)',
     ): 'the deferred build is a thunk handed to the attempt loop; a def for one call adds a name and no meaning',
     (
+        'src/dev_lab/dev/_frozen_withdraw.py',
+        'PLC0415',
+        'from dev_lab.dev import frozen',
+    ): 'the freeze module imports this one, so the back edge is read at call time',
+    (
+        'src/dev_lab/dev/_frozen_withdraw.py',
+        'SLF001',
+        'text = frozen._root_freeze(root) or frozen.FIRST_FREEZE',
+    ): "the withdraw half split out of frozen; the draft internals stay its owner's, not a public surface",
+    (
+        'src/dev_lab/dev/_frozen_withdraw.py',
+        'SLF001',
+        'text = frozen._pin(root, text, name, base64.b64decode(data))[0]',
+    ): "the withdraw half split out of frozen; the draft internals stay its owner's, not a public surface",
+    (
+        'src/dev_lab/dev/_frozen_withdraw.py',
+        'SLF001',
+        "frozen._store(root, {'files': kept, 'freeze': text})",
+    ): "the withdraw half split out of frozen; the draft internals stay its owner's, not a public surface",
+    (
+        'src/dev_lab/dev/_frozen_withdraw.py',
+        'SLF001',
+        'frozen._drop(root, frozen.DRAFT_NAME)',
+    ): "the withdraw half split out of frozen; the draft internals stay its owner's, not a public surface",
+    (
+        'src/dev_lab/dev/_notices_npm.py',
+        'PLC0415',
+        'from dev_lab.dev import notices',
+    ): 'the notice module imports this one, so the back edge is read at call time',
+    (
+        'src/dev_lab/dev/_sessionbranch_task.py',
+        'PLC0415',
+        'from dev_lab.dev.sessionbranch import MACHINE_BRANCHES, P7',
+    ): 'the hook module imports this one, so the back edge is read at call time',
+    (
         'src/dev_lab/dev/_frozen_forum.py',
         'PLC0415',
         'from dev_lab.dev import _frozen_receipts, frozen',
