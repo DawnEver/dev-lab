@@ -262,7 +262,8 @@ One byte sequence per value; `content_hash = sha256(canonical bytes)`, hex.
 ## Python output
 
 `python -m dev_lab.dev.irschema generate` refuses a bump below the change's class, then writes `<package_dir>/_ir_<module>.py` for each module. The
-files are git-ignored. No Pydantic; the runtime and codec need `numpy` only,
+files are git-ignored by the repository's root `.gitignore` (`IR-GENERATED-NOT-IGNORED` otherwise); no other file is
+generated inside the package directory. No Pydantic; the runtime and codec need `numpy` only,
 and the codec imports the declared `boundary` module.
 
 - Records are `@dataclass(frozen=True, slots=True, kw_only=True)`; `__post_init__` validates and
@@ -295,7 +296,8 @@ build-backend = "hatchling.build"
 - The first line of a generated module is `# ir-schema-fingerprint: <sources>:<generator>`. The first
   half is the sha256 of this module's schema file, the catalogue and the declared version. The second is
   the generator's version.
-- `python -m dev_lab.dev.irschema check` refuses a missing or stale module by name (`IR-STALE-GENERATED`).
+- `python -m dev_lab.dev.irschema check` refuses a missing or stale module by name (`IR-STALE-GENERATED`)
+  and a package directory the root `.gitignore` does not ignore (`IR-GENERATED-NOT-IGNORED`).
   `verify` runs the same check on every run of a repo that declares an IR.
 - At import, the module re-hashes its sources when they are present (an editable checkout) and raises
   `IR-STALE-GENERATED` on a mismatch. A wheel ships no sources: its module was generated in the same
@@ -355,6 +357,7 @@ The consuming crate's `build.rs` runs the generator into `OUT_DIR`; nothing is c
 | `IR-UNKNOWN-FIELD` | a stored record carries a field this reader does not know | regenerate; if MAJOR-older, migrate |
 | `IR-NO-MIGRATION` | the migrate door finds no function for a MAJOR step | register it in `MIGRATIONS` |
 | `IR-STALE-GENERATED` | a generated module is missing or its fingerprint differs | `python -m dev_lab.dev.irschema generate` |
+| `IR-GENERATED-NOT-IGNORED` | the root `.gitignore` does not ignore `<package_dir>/_ir_*.py` (nothing but the modules is generated inside the package directory) | add `/<package_dir>/` or `_ir_*.py` to the root `.gitignore` |
 | `IR-NON-FINITE` | NaN or infinity in a float, complex or array | fix the producer |
 | `IR-BOUNDARY-UNIT` | a boundary unit unparsable, of the wrong dimension, or dB without a reference | give a unit of the field's quantity |
 

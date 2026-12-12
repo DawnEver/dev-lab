@@ -48,6 +48,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (package / 'ir_migrations.py').write_text(MIGRATIONS, encoding='utf-8')
     (package / 'uses_sample.py').write_text(CONSUMER, encoding='utf-8')
     (package / 'uses_nothing.py').write_text('VALUE = 1\n', encoding='utf-8')
+    (root / '.gitignore').write_text('/src/sample_pkg/_ir_*.py\n', encoding='utf-8')
     _git(root, 'init', '-q')
     _git(root, 'add', '.')
     _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base')
@@ -74,6 +75,15 @@ def test_check_refuses_a_missing_generated_file_by_name_until_generate_runs(repo
     _edit(repo, 'ir/widgets.toml', 'doc = "One manufactured widget."', 'doc = "x"')
     _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "1.0.1"')
     assert 'predates its schema' in stale_refusal(repo)
+
+
+def test_check_refuses_a_generated_dir_the_root_gitignore_does_not_ignore(repo: Path) -> None:
+    assert main(['--root', str(repo), 'generate']) == 0
+    assert stale_refusal(repo) is None, 'silent with the root ignore row'
+    (repo / '.gitignore').write_text('', encoding='utf-8')
+    refused = stale_refusal(repo)
+    assert refused is not None
+    assert "IR-GENERATED-NOT-IGNORED: src/sample_pkg/_ir_*.py is not git-ignored -- add '/src/sample_pkg/'" in refused
 
 
 def test_generate_refuses_a_bump_below_the_change_class(repo: Path) -> None:
