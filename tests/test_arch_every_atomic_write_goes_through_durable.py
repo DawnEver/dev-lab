@@ -24,6 +24,7 @@ DOOR: Final = 'lab_commons.compute.durable.durable_write (durable_text for text)
 #: BEFORE the rename, so no reader ever sees the file without it; durable_write sets neither.
 EXEMPT: Final[dict[str, str]] = {
     'src/dev_lab/ops/secretplace.py': 'a secret is created 0600 (O_EXCL) and chowned before the rename',
+    'src/dev_lab/ops/forgeplace.py': 'a minted token is created at its mode (O_EXCL) and chowned before the rename',
     'src/dev_lab/dev/toolrelease.py': 'a tool binary gets its executable bit before the rename',
     'src/dev_lab/dev/hook_install.py': 'a hook shim gets its executable bit before the rename',
     'src/dev_lab/ops/configdoor.py': "a config file gets its predecessor's mode before the rename",
