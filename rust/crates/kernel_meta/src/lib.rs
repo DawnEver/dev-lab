@@ -11,6 +11,7 @@
 //! are refused as UNSUPPORTED until their checkers land (P3).
 
 use std::fmt;
+use std::fmt::Write as _;
 
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::ToTokens;
@@ -28,6 +29,7 @@ pub enum Proof {
 }
 
 impl Proof {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Proof::Required => "required",
@@ -119,12 +121,17 @@ impl KernelError {
     }
 
     /// The refusal as a spanned `syn::Error` (the macro turns it into `compile_error!`).
+    #[must_use]
     pub fn to_syn(&self) -> syn::Error {
         syn::Error::new(self.span, self.to_string())
     }
 }
 
 /// Parses the tokens inside `#[kernel(...)]`.
+///
+/// # Errors
+/// A [`KernelError`] naming the refusal (syntax, a missing or unknown key, a derived or unsupported field, a bad
+/// leaf or value) and its span.
 pub fn parse_attr(tokens: TokenStream) -> Result<KernelAttr, KernelError> {
     let whole = tokens.span();
     let fields = Punctuated::<MetaNameValue, Token![,]>::parse_terminated
@@ -215,6 +222,7 @@ fn proof_value(value: &Expr) -> Result<Proof, KernelError> {
 }
 
 /// `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`
+#[must_use]
 pub fn valid_leaf(leaf: &str) -> bool {
     leaf.split('.').all(|seg| {
         let mut chars = seg.chars();
@@ -224,12 +232,14 @@ pub fn valid_leaf(leaf: &str) -> bool {
 }
 
 /// Collapses every whitespace run to one space and trims.
+#[must_use]
 pub fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A token stream rendered as its tokens joined by single spaces: independent of source spacing and of whether the
 /// tokens came from the compiler (macro) or from a file parse (scanner), so both compute one hash.
+#[must_use]
 pub fn canonical_tokens(tokens: TokenStream) -> String {
     let mut out = Vec::new();
     push_tokens(tokens, &mut out);
@@ -263,6 +273,7 @@ const SEPARATOR: &str = "\u{1f}";
 
 /// The s5 hash: SHA-256 over normalized statement, the signature's canonical tokens and `pre`, joined by U+001F;
 /// the first 16 hex chars. The body is deliberately outside it (a body-only change keeps a proof valid).
+#[must_use]
 pub fn hash(attr: &KernelAttr, signature: &syn::Signature) -> String {
     let mut parts = vec![
         normalize(&attr.statement),
@@ -270,10 +281,17 @@ pub fn hash(attr: &KernelAttr, signature: &syn::Signature) -> String {
     ];
     parts.extend(attr.pre.iter().cloned());
     let digest = Sha256::digest(parts.join(SEPARATOR).as_bytes());
-    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+    digest
+        .iter()
+        .take(8)
+        .fold(String::with_capacity(16), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 /// The kernel id: the crate's path under `rust/crates/` with `/` as `.`, then the module path, then the leaf.
+#[must_use]
 pub fn derive_id(crate_rel_path: &str, module_path: &[&str], leaf: &str) -> String {
     let mut segments: Vec<&str> = crate_rel_path
         .split('/')
@@ -298,9 +316,9 @@ fn upper_camel(snake: &str) -> String {
         .split('_')
         .map(|w| {
             let mut c = w.chars();
-            c.next()
-                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
-                .unwrap_or_default()
+            c.next().map_or_else(String::new, |f| {
+                f.to_ascii_uppercase().to_string() + c.as_str()
+            })
         })
         .collect()
 }
