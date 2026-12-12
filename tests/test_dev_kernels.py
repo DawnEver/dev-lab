@@ -45,6 +45,22 @@ def test_a_malformed_declaration_is_refused_by_name(tmp_path: Path, table: str) 
         kernels.declared(_repo(tmp_path, table))
 
 
+@pytest.mark.parametrize('out', ['../elsewhere.toml', 'output/../../x.toml'])
+def test_an_out_outside_the_repo_is_refused(tmp_path: Path, out: str) -> None:
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    with pytest.raises(kernels.KernelsUndeclared, match='outside the repo'):
+        kernels.declared(_repo(repo, f'[tool.dev_lab.kernels]\nlean_root = "Lab"\nout = "{out}"\n'))
+
+
+def test_an_absolute_out_is_refused(tmp_path: Path) -> None:
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    target = (tmp_path / 'abs.toml').as_posix()
+    with pytest.raises(kernels.KernelsUndeclared, match='outside the repo'):
+        kernels.declared(_repo(repo, f'[tool.dev_lab.kernels]\nlean_root = "Lab"\nout = "{target}"\n'))
+
+
 def test_a_usage_error_exits_2(tmp_path: Path) -> None:
     assert kernels.main([], cwd=tmp_path) == 2
     assert kernels.main(['scan', '--bogus', 'x'], cwd=tmp_path) == 2
@@ -56,7 +72,10 @@ def test_the_scan_runs_kernel_scan_through_the_cargo_box(tmp_path: Path) -> None
     assert argv[-6:] == ['--repo', str(tmp_path), '--lean-root', 'Lab', '--out', str(tmp_path / 'r.toml')]
 
 
-@pytest.mark.skipif(shutil.which('cargo') is None, reason='no cargo on this host: kernel-scan cannot be built')
+@pytest.mark.skipif(
+    shutil.which('cargo') is None or not (kernels.DEV_LAB / 'rust' / 'Cargo.toml').is_file(),
+    reason='kernel-scan cannot be built here: cargobox runs the PATH cargo, and this install needs the rust/ workspace',
+)
 def test_a_scan_of_the_fixture_repo_writes_its_registry(tmp_path: Path) -> None:
     repo = tmp_path / 'repo'
     shutil.copytree(_FIXTURE, repo)

@@ -38,7 +38,7 @@ __all__ = ['DEFAULT_OUT', 'Declaration', 'KernelsUndeclared', 'declared', 'main'
 DEFAULT_OUT: Final = 'output/kernels/registry.toml'
 _USAGE: Final = 'usage: python -m dev_lab.dev.kernels scan [--repo <path>]'
 #: dev-lab's own checkout: the ``rust/`` workspace holding the ``kernel_scan`` crate sits at its root.
-_DEV_LAB: Final = Path(__file__).resolve().parents[3]
+DEV_LAB: Final = Path(__file__).resolve().parents[3]
 _DOOR_LINES: Final = f'[tool.dev_lab.kernels]\nlean_root = "<Root>"\nout = "{DEFAULT_OUT}"  # optional'
 
 
@@ -78,12 +78,19 @@ def declared(repo: Path) -> Declaration:
             f'given, a non-empty repo-relative path. Door: declare it as\n{_DOOR_LINES}'
         )
         raise KernelsUndeclared(msg)
-    return Declaration(repo=repo, lean_root=root.strip(), out=(repo / out).resolve())
+    target = (repo / out).resolve()
+    if Path(out).is_absolute() or not target.is_relative_to(repo.resolve()):
+        msg = (
+            f'{manifest} [tool.dev_lab.kernels] out = "{out}" writes outside the repo ({target}). Door: give a '
+            f'repo-relative path under {repo}, e.g. out = "{DEFAULT_OUT}"'
+        )
+        raise KernelsUndeclared(msg)
+    return Declaration(repo=repo, lean_root=root.strip(), out=target)
 
 
 def scan_argv(declaration: Declaration) -> list[str]:
     """The cargobox argv running ``kernel-scan`` on *declaration* (cargo builds it first when stale)."""
-    manifest = _DEV_LAB / 'rust' / 'Cargo.toml'
+    manifest = DEV_LAB / 'rust' / 'Cargo.toml'
     return [
         sys.executable, '-m', 'dev_lab.dev.cargobox', '--',
         'cargo', 'run', '--quiet', '--manifest-path', str(manifest), '-p', 'kernel_scan', '--bin', 'kernel-scan',
@@ -109,14 +116,14 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     except KernelsUndeclared as missing:
         emit(f'[kernels] {missing}', err=True)
         return 1
-    if not (_DEV_LAB / 'rust' / 'Cargo.toml').is_file():
+    if not (DEV_LAB / 'rust' / 'Cargo.toml').is_file():
         emit(
-            f'[kernels] UNSUPPORTED: this dev-lab install carries no rust/ workspace at {_DEV_LAB} (kernel-scan is '
+            f'[kernels] UNSUPPORTED: this dev-lab install carries no rust/ workspace at {DEV_LAB} (kernel-scan is '
             f'built from source). Door: run it from a dev-lab checkout',
             err=True,
         )
         return 1
-    return _door.run(scan_argv(declaration), cwd=_DEV_LAB, check=False).returncode
+    return _door.run(scan_argv(declaration), cwd=DEV_LAB, check=False).returncode
 
 
 if __name__ == '__main__':
