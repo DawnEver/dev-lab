@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import io
 import json
 import shutil
 import sys
@@ -153,3 +154,31 @@ def test_a_patch_change_reaches_nothing_of_its_own(repo: Path) -> None:
     _edit(repo, 'ir/samples.toml', 'doc = "A measured trace taken from one widget."', 'doc = "A trace."')
     _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "1.0.1"')
     assert changed_reach(repo, ['ir/samples.toml', 'pyproject.toml']) == ['ir/samples.toml']
+
+
+def test_pushed_refuses_a_head_whose_committed_schema_change_lacks_its_bump(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The ``ir-version`` pre-push row: judged since the merge base with ``origin/<integration>``."""
+    manifest = repo / 'pyproject.toml'
+    manifest.write_text(
+        manifest.read_text(encoding='utf-8') + '\n[tool.dev_lab.integrator]\nintegration = "integrate/main"\n',
+        encoding='utf-8',
+    )
+    _git(repo, 'add', '.')
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'declare')
+    _git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    _edit(repo, 'ir/widgets.toml', 'doc = "One manufactured widget."', 'doc = "One widget, as made."')
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'schema')
+    head = _door.run([GIT, '-C', str(repo), 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True,
+                     timeout=60).stdout.strip()  # fmt: skip
+    line = f'refs/heads/pr/x {head} refs/heads/pr/x {"0" * 40}\n'
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(line))
+    assert main(['--root', str(repo), 'pushed']) == 1
+    assert 'IR-VERSION-NOT-BUMPED' in capsys.readouterr().err
+    _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "1.0.1"')
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'bump')
+    head = _door.run([GIT, '-C', str(repo), 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True,
+                     timeout=60).stdout.strip()  # fmt: skip
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(line.replace(line.split()[1], head)))
+    assert main(['--root', str(repo), 'pushed']) == 0

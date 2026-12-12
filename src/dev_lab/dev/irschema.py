@@ -3,7 +3,10 @@
 The format is ``docs-src/dev/ir-schema.md``. ``generate`` writes the Python (git-ignored) after refusing a version
 bump below the change's class; ``check`` refuses a missing or stale generated file by name, and
 :func:`stale_refusal` is the same check as ``verify`` runs it; ``rust --out DIR`` is what a ``build.rs`` calls;
-``migrate`` is the one migrate door; ``affected`` names the modules consuming the records a change touched.
+``migrate`` is the one migrate door; ``affected`` names the modules consuming the records a change touched;
+``pushed`` is the ``ir-version`` pre-push row: each pushed head's IR against its merge base with
+``origin/<integration>`` (push lines on stdin). Every bump is judged against the released schema, never only HEAD
+(:mod:`dev_lab.dev.irversion`).
 :func:`changed_reach` is how ``verify --changed`` widens or narrows a selection by the change's class.
 
 EXIT CODES: 0 done or nothing to do; 1 refused (each refusal printed with its door).
@@ -14,6 +17,7 @@ from __future__ import annotations
 import argparse
 import ast
 import shutil
+import sys
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -24,8 +28,10 @@ from lab_commons.log import emit
 from dev_lab.dev import irmigrate, irpython, irrust
 from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev._irrust_buildrs import build_rs
+from dev_lab.dev.githooks._gitread import parse_push_lines
 from dev_lab.dev.ircheck import load
-from dev_lab.dev.irversion import Level, at_revision, bump_refusal, classify
+from dev_lab.dev.irversion import Level, at_revision, classify, range_refusal, version_refusal
+from dev_lab.dev.lanepolicy import policy_at
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -93,7 +99,7 @@ def stale_refusal(root: Path) -> str | None:
         return str(error)
     if ir is None:
         return None
-    lines = [line for line in (bump_refusal(at_revision(root, 'HEAD'), ir),) if line] + stale(ir) + not_ignored(ir)
+    lines = [line for line in (version_refusal(root, ir),) if line] + stale(ir) + not_ignored(ir)
     return '\n'.join(lines) or None
 
 
@@ -203,10 +209,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     migrate.add_argument('paths', nargs='+', type=Path)
     affected = verbs.add_parser('affected', help='the change class and the modules consuming the touched records')
     affected.add_argument('--revision', default='HEAD')
+    verbs.add_parser(
+        'pushed', help='the pre-push row: refuse a pushed head whose bump is below its change since integration'
+    )
     parsed = parser.parse_args(argv)
     root = parsed.root.resolve()
     if parsed.verb == 'check':
         return _report([stale_refusal(root)])
+    if parsed.verb == 'pushed':
+        return _pushed(root, '' if sys.stdin.isatty() else sys.stdin.read())
     if parsed.verb == 'build-rs':
         emit(build_rs().rstrip())
         return 0
@@ -224,12 +235,28 @@ def _report(refusals: list[str | None]) -> int:
 
 
 def _generate(root: Path, ir: IR, _parsed: argparse.Namespace) -> int:
-    refused = bump_refusal(at_revision(root, 'HEAD'), ir)
+    refused = version_refusal(root, ir)
     if refused:
         return _report([refused])
     for path in irpython.write(ir):
         emit(f'irschema: wrote {path}')
     return 0
+
+
+def _pushed(root: Path, lines: str) -> int:
+    """Each pushed head judged since its merge base with ``origin/<integration>``; a deletion is not judged."""
+    try:
+        integration = policy_at(root, 'HEAD').integration
+    except (OSError, ValueError, RuntimeError) as exc:
+        emit(f'irschema: NOTICE -- no integration branch declared at HEAD ({exc}); the pushed IR is not judged')
+        return 0
+    return _report(
+        [
+            range_refusal(root, f'origin/{integration}', line.local_sha)
+            for line in parse_push_lines(lines)
+            if not line.deleted
+        ]
+    )
 
 
 def _rust(_root: Path, ir: IR, parsed: argparse.Namespace) -> int:

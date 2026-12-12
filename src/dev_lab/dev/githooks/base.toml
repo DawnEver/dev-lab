@@ -188,6 +188,15 @@ run = ["python", "-m", "dev_lab.dev.corechange"]
 kit_only = true
 always_run = true
 
+# IR-VERSION-NOT-BUMPED at publication (dev_lab.dev.irversion): each pushed head's IR schema is judged since its
+# merge-base with origin/<integration>, so a schema change committed before `irschema generate` ran is still asked
+# for its bump. A repo declaring no [tool.dev_lab.ir_schema] passes untouched.
+[[pre-push]]
+id = "ir-version"
+run = ["python", "-m", "dev_lab.dev.irschema", "pushed"]
+kit_only = true
+always_run = true
+
 # ENV-IS-READ-ONCE, the ledger half (dev_lab.dev.envreads, family policy 2026-11-25): a pushed head adding a path to
 # [tool.dev_lab.env] pending since its merge-base with origin/<integration> is refused -- the census lands once, at
 # adoption (a base with no table), and from there the list only shrinks. The always-on family check is the tree half.

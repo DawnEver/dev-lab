@@ -204,8 +204,12 @@ reason = "the exact pre-2019 value, not CODATA's measured one: pointwise FEMM/JM
 
 ## Versioning
 
-`version` in the declaration is `MAJOR.MINOR.PATCH`, one per repo. The generator classifies a change by
-diffing every schema file and the catalogue against the last commit.
+`version` in the declaration is `MAJOR.MINOR.PATCH`, one per repo. A change is classified by diffing every schema
+file and the catalogue against the RELEASED schema: the merge base of HEAD with `origin/<integration>`, so a schema
+change committed before `generate` ran is still asked for its bump. With no `origin/<integration>` to read,
+`generate`, `check` and the build hook fall back to HEAD and print a NOTICE (the frozen judgment's fallback); the
+`ir-version` pre-push row (`irschema pushed`) judges each pushed head since that merge base, and `integrate promote`
+judges the promoted commit against the trunk.
 
 | class | what changed | migration | what is retested |
 |---|---|---|---|
