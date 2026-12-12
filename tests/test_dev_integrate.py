@@ -372,3 +372,26 @@ def test_a_promote_over_an_unreceipted_provisional_grant_is_refused_naming_it_an
     assert grant in found.reasons
     assert any('frozen request' in reason and reason.startswith('Door:') for reason in found.reasons)
     assert git_out(bare, 'rev-parse', 'main') == before
+
+
+def test_a_promote_whose_ir_change_since_the_trunk_lacks_its_bump_is_refused_naming_the_door(
+    server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The trunk holds the released schema: a promotion is judged against it (dev_lab.dev.irversion)."""
+    bare, repo = clone_pair(tmp_path)
+    tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
+    before = git_out(bare, 'rev-parse', 'main')
+    answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip)]))
+    refused = 'IR-VERSION-NOT-BUMPED: ... -- bump [tool.dev_lab.ir_schema] version to at least the next MINOR'
+    seen: list[tuple[str, str]] = []
+
+    def judged(_root: Path, old: str, new: str) -> str:
+        seen.append((old, new))
+        return refused
+
+    monkeypatch.setattr(integrate, 'revision_refusal', judged)
+    found = promote(repo, client(GITEA, Loopback(server)), tip)
+    assert found.action == 'refused'
+    assert refused in found.reasons
+    assert seen == [(before, tip)]
+    assert git_out(bare, 'rev-parse', 'main') == before

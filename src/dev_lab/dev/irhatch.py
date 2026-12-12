@@ -8,7 +8,8 @@ dev-lab ships it (the ``hatch`` entry point ``ir-schema``); a consumer declares 
     [tool.hatch.build.hooks.ir-schema]
 
 The generated files are git-ignored, so the hook also names them as build ARTIFACTS, which hatchling includes despite
-the ignore. A version bump below the change's class refuses the build exactly as ``generate`` refuses it.
+the ignore. A version bump below the change's class since the released schema refuses the build exactly as
+``generate`` refuses it.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from hatchling.plugin import hookimpl
 
 from dev_lab.dev import irpython
 from dev_lab.dev.ircheck import load
-from dev_lab.dev.irversion import at_revision, bump_refusal
+from dev_lab.dev.irversion import version_refusal
 
 __all__ = ['IrSchemaBuildHook', 'hatch_register_build_hook']
 
@@ -36,7 +37,7 @@ class IrSchemaBuildHook(BuildHookInterface):
         ir = load(root)
         if ir is None:
             return
-        refused = bump_refusal(at_revision(root, 'HEAD'), ir)
+        refused = version_refusal(root, ir)
         if refused:
             raise ValueError(refused)
         irpython.write(ir)

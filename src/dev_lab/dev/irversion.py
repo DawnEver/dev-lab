@@ -4,6 +4,16 @@
 "Versioning"). PATCH is docs only; MINOR is additive (a new optional field, record, enum, enum value, quantity,
 constant, port domain, dim or module); MAJOR is everything else, and its tracked records migrate once in the same
 change. The generator refuses a declared bump below the class it computes here (``IR-VERSION-NOT-BUMPED``).
+
+THE BASELINE IS THE RELEASED SCHEMA, NOT THE LAST COMMIT. A version describes the change since the schema the
+integration branch already holds, so the working tree is judged against ``merge-base(HEAD, origin/<integration>)``
+(:func:`released`): a schema change committed before ``generate`` ran is still asked for its bump, and a bump
+declared in any commit of the branch is judged against that same base. With no ``origin/<integration>`` to read the
+baseline falls back to ``HEAD`` and SAYS so -- the same fallback as the frozen judgment's
+(:func:`dev_lab.dev._frozen_since.change_base`): a checkout with no remote still gets the local half of the gate,
+and the push and the promotion (which always see origin) judge the whole branch. A pushed head is judged by
+:func:`range_refusal` (``irschema pushed``, the ``ir-version`` pre-push row) and a promotion by
+:func:`revision_refusal` against the trunk.
 """
 
 from __future__ import annotations
@@ -15,9 +25,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
 from dev_lab.dev.ircheck import records_reached
 from dev_lab.dev.irmodel import parse
+from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.rangebase import NoMergeBaseError, range_base
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -26,7 +39,18 @@ if TYPE_CHECKING:
     from dev_lab.dev._ir_catalogue import Constant
     from dev_lab.dev.irmodel import IR, Record
 
-__all__ = ['Change', 'Level', 'at_revision', 'bump_refusal', 'classify', 'declared_level']
+__all__ = [
+    'Change',
+    'Level',
+    'at_revision',
+    'bump_refusal',
+    'classify',
+    'declared_level',
+    'range_refusal',
+    'released',
+    'revision_refusal',
+    'version_refusal',
+]
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 60.0
@@ -203,3 +227,66 @@ def at_revision(root: Path, revision: str) -> IR | None:
         return parse(root, read)
     except FileNotFoundError:
         return None
+
+
+def _integration(root: Path) -> str | None:
+    try:
+        return load_policy(root).integration
+    except OSError, ValueError, RuntimeError:
+        return None
+
+
+def _resolves(root: Path, revision: str) -> bool:
+    done = _door.run(
+        [_GIT, '-C', str(root), 'rev-parse', '--verify', '-q', f'{revision}^{{commit}}'],
+        capture_output=True,
+        check=False,
+        timeout=_GIT_TIMEOUT_S,
+    )
+    return done.returncode == 0
+
+
+def released(root: Path) -> tuple[str, str | None]:
+    """``(baseline revision, notice)``: the merge base with ``origin/<integration>``, else ``HEAD`` and why.
+
+    Raises:
+        NoMergeBaseError: HEAD shares no ancestor with an integration branch that holds content.
+
+    """
+    name = _integration(root)
+    upstream = f'refs/remotes/origin/{name}' if name else None
+    if upstream is None or not _resolves(root, upstream) or not _resolves(root, 'HEAD'):
+        where = upstream or 'origin/<integration> (no [tool.dev_lab.integrator] integration declared)'
+        notice = (
+            f'irschema: NOTICE -- {where} cannot be read, so the version is judged against HEAD only; '
+            f'the pre-push row and `integrate promote` judge the whole branch. Door: git fetch origin'
+        )
+        return 'HEAD', notice
+    return range_base(root, upstream, 'HEAD'), None
+
+
+def version_refusal(root: Path, ir: IR) -> str | None:
+    """``IR-VERSION-NOT-BUMPED`` for the working tree's *ir* against :func:`released`; a fallback notice is emitted."""
+    try:
+        baseline, notice = released(root)
+    except NoMergeBaseError as error:
+        return str(error)
+    if notice:
+        emit(notice, err=True)
+    return bump_refusal(at_revision(root, baseline), ir)
+
+
+def revision_refusal(root: Path, old: str, new: str) -> str | None:
+    """``IR-VERSION-NOT-BUMPED`` for the IR committed at *new* against *old*'s; ``None`` when *new* has none."""
+    ir = at_revision(root, new)
+    return None if ir is None else bump_refusal(at_revision(root, old), ir)
+
+
+def range_refusal(root: Path, base: str, head: str) -> str | None:
+    """:func:`revision_refusal` for *head* since its merge base with *base* (a pushed head against integration)."""
+    try:
+        since = range_base(root, base, head)
+    except NoMergeBaseError as error:
+        return str(error)
+    refused = revision_refusal(root, since, head)
+    return None if refused is None else f'{head[:12]} since {since[:12]}: {refused}'

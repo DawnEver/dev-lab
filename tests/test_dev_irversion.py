@@ -1,4 +1,4 @@
-"""The IR version class (docs-src/dev/ir-schema.md, "Versioning"), computed against the last commit."""
+"""The IR version class (docs-src/dev/ir-schema.md, "Versioning"), and the released schema it is judged against."""
 
 from __future__ import annotations
 
@@ -10,7 +10,18 @@ import lab_commons.launch as _door
 import pytest
 
 from dev_lab.dev.ircheck import load
-from dev_lab.dev.irversion import Level, at_revision, bump_refusal, classify, declared_level
+from dev_lab.dev.irmodel import IR
+from dev_lab.dev.irversion import (
+    Level,
+    at_revision,
+    bump_refusal,
+    classify,
+    declared_level,
+    range_refusal,
+    released,
+    revision_refusal,
+    version_refusal,
+)
 
 SPARE = '[quantity.spare]\nunit = "m"\ndimension = "0 1 0 0 0 0 0"\n'
 SPARE_CONSTANT = '[constant.spare]\nvalue = 1.5\nunit = "m"\ncitation = "c"\nreason = "r"\n'
@@ -144,3 +155,93 @@ def test_declared_level_reads_the_highest_moved_part() -> None:
     assert declared_level((1, 2, 3), (1, 3, 0)) == Level.MINOR
     assert declared_level((1, 2, 3), (2, 0, 0)) == Level.MAJOR
     assert declared_level((1, 2, 3), (1, 2, 2)) is None
+
+
+# The baseline is the released schema: merge-base(HEAD, origin/<integration>), never only HEAD.
+_INTEGRATOR = '\n[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
+_ORIGIN = 'refs/remotes/origin/integrate/main'
+
+
+def _commit(root: Path, message: str) -> str:
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', message)
+    return _rev(root)
+
+
+@pytest.fixture
+def released_repo(repo: Path) -> Path:
+    """*repo* declaring its integration branch, with ``origin/integrate/main`` at that commit (the released schema)."""
+    (repo / 'pyproject.toml').write_text((repo / 'pyproject.toml').read_text(encoding='utf-8') + _INTEGRATOR, 'utf-8')
+    _git(repo, 'update-ref', _ORIGIN, _commit(repo, 'declare integration'))
+    return repo
+
+
+def _doc_edit(root: Path) -> None:
+    _edit(root, 'ir/widgets.toml', 'doc = "One manufactured widget."', 'doc = "One widget, as made."')
+
+
+def test_a_schema_change_committed_without_a_bump_is_refused_against_the_merge_base(released_repo: Path) -> None:
+    _doc_edit(released_repo)
+    head = _commit(released_repo, 'schema change, no generate')
+    refused = version_refusal(released_repo, _loaded(released_repo))
+    assert refused is not None
+    assert refused.startswith('IR-VERSION-NOT-BUMPED')
+    assert 'the change is PATCH' in refused
+    assert 'bump [tool.dev_lab.ir_schema] version to at least the next PATCH' in refused
+    pushed = range_refusal(released_repo, _ORIGIN, head)
+    assert pushed is not None
+    assert 'IR-VERSION-NOT-BUMPED' in pushed
+
+
+def test_a_bump_committed_in_another_commit_of_the_branch_covers_the_change(released_repo: Path) -> None:
+    _doc_edit(released_repo)
+    _commit(released_repo, 'schema change')
+    _bump(released_repo, '1.0.1')
+    head = _commit(released_repo, 'the bump')
+    assert version_refusal(released_repo, _loaded(released_repo)) is None
+    assert range_refusal(released_repo, _ORIGIN, head) is None
+
+
+def test_no_schema_change_since_the_merge_base_passes(released_repo: Path) -> None:
+    (released_repo / 'notes.txt').write_text('unrelated\n', encoding='utf-8')
+    head = _commit(released_repo, 'unrelated')
+    assert released(released_repo)[1] is None
+    assert version_refusal(released_repo, _loaded(released_repo)) is None
+    assert range_refusal(released_repo, _ORIGIN, head) is None
+
+
+def test_with_no_origin_ref_the_baseline_falls_back_to_head_and_says_so(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Same fallback as the frozen judgment (``_frozen_since.change_base``); the push and promote see origin."""
+    _doc_edit(released_repo)
+    _commit(released_repo, 'schema change')
+    _git(released_repo, 'update-ref', '-d', _ORIGIN)
+    baseline, notice = released(released_repo)
+    assert baseline == 'HEAD'
+    assert notice is not None
+    assert 'judged against HEAD only' in notice
+    assert 'Door:' in notice
+    assert version_refusal(released_repo, _loaded(released_repo)) is None
+    assert 'NOTICE' in capsys.readouterr().err
+
+
+def test_revision_refusal_judges_one_commit_against_another(released_repo: Path) -> None:
+    base = _rev(released_repo)
+    _doc_edit(released_repo)
+    head = _commit(released_repo, 'schema change')
+    assert revision_refusal(released_repo, base, head) is not None
+    assert revision_refusal(released_repo, head, head) is None
+
+
+def _rev(root: Path) -> str:
+    done = _door.run(
+        [GIT, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True, timeout=60
+    )
+    return done.stdout.strip()
+
+
+def _loaded(root: Path) -> IR:
+    ir = load(root)
+    assert ir is not None
+    return ir
