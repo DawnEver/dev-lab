@@ -32,9 +32,9 @@ Each adopter adds one line per language it carries, in the same commit that take
 languages = ["zh"]        # every tag its twins use: "zh", "ja", "fr", ...
 ```
 
-A repo with `<root>/<tag>/<rel>` trees also adds `roots = ["<root>"]`; a repo still on the retired
-CJK table (its row in `src/dev_lab/dev/retired.toml`) is refused naming it and moves its keys here (`declared` stays, its directory list becomes
-`roots`). A repo with no translation adds nothing.
+A repo with `<root>/<tag>/<rel>` trees also adds `roots = ["<root>"]`; a repo still on the retired table is refused
+by name and moves its keys here (`declared` stays, its directory list becomes `roots`). A repo with no translation
+adds nothing.
 
 ## The rule
 
