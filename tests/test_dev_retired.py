@@ -133,3 +133,270 @@ def test_a_renamed_row_whose_successor_is_said_nowhere_is_refused(base: Path) ->
     assert_rows_sound(row, 'call newname()')
     with pytest.raises(RetiredSpelling, match='said nowhere'):
         assert_rows_sound(row, 'nothing here')
+
+
+# ---- the widened schema: several kinds and successors, proposed rows, match modes, lab kinds, meta (D625) ----
+
+_WIDE = """
+[kinds]
+case_key = "a key of a case file"
+case_value = "a key = value of a case file"
+cli = "a typed command line"
+term = "a vocabulary word"
+
+[[retired]]
+kind = ["term", "case_value"]
+old = "dynamic"
+class = "renamed"
+new = ["small_strain", "finite_strain"]
+door = "pick the strain model"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "case_key"
+match = "suffix"
+old = "models.regime"
+class = "renamed"
+new = "models.<name>.formulation"
+door = "declare the formulation"
+since = "2026-12-01"
+scope = "family"
+meta = {origin = "old"}
+
+[[retired]]
+kind = "case_key"
+match = "suffix"
+old = "[[leg]].disc"
+class = "baggage"
+door = "delete it"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "case_key"
+match = "suffix"
+old = "<node>.n_tooth"
+class = "renamed"
+new = "design.strata.<node>.count"
+door = "write design.strata.<node>.count"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "case_key"
+match = "suffix"
+old = "call_timeout"
+class = "renamed"
+new = "--set run_policy.vendor.call_timeout"
+door = "set it per run"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "case_key"
+match = "glob"
+old = "*_mm"
+class = "baggage"
+door = "the unit lives in the value"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "case_key"
+match = "glob"
+old = "*_min"
+class = "baggage"
+spares = "extremes"
+door = "minimum_<term>"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "case_value"
+match = "key-value"
+old = "solver.mode = \\"direct\\""
+class = "renamed"
+new = "solver.mode = \\"lu\\""
+door = "write lu"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "case_value"
+match = "key-value"
+old = "operations.axis = \\"<frame>.radial\\""
+class = "renamed"
+new = "<frame>.radius"
+door = "write <frame>.radius"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "cli"
+match = "cli"
+old = "app deck"
+class = "renamed"
+new = "app case"
+door = "use case"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "cli"
+match = "cli"
+old = "app material list --view material_sources"
+class = "renamed"
+new = "app material list --view sources"
+door = "use sources"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "cli"
+match = "cli"
+old = "--leg"
+class = "renamed"
+new = "--select"
+door = "use --select"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "cli"
+match = "cli"
+old = "app model"
+class = "baggage"
+status = "proposed"
+door = "the case actions"
+since = "2026-12-01"
+scope = "family"
+"""
+
+
+@pytest.fixture
+def wide(tmp_path: Path) -> retired.Registry:
+    base = tmp_path / 'base.toml'
+    base.write_text(_WIDE, encoding='utf-8')
+    return retired.load(None, base=base, spares={'extremes': {'radius_min'}})
+
+
+def test_a_row_retires_several_kinds_and_names_several_successors(wide: retired.Registry) -> None:
+    said = '`dynamic` is retired (renamed, now `small_strain` / `finite_strain`): pick the strain model'
+    assert wide.refusal('term', 'dynamic') == said
+    assert wide.refusal('case_value', 'dynamic') == said
+    assert wide.rows_in('term', 'family')[0].new == ('small_strain', 'finite_strain')
+
+
+def test_a_lab_declared_kind_loads_and_an_undeclared_one_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(retired.RegistryError, match="kind 'case_key' is none of"):
+        retired.load(None, base=_toml(tmp_path / 'k.toml', {'old': 'x', 'kind': 'case_key'}))
+    (tmp_path / 'f.toml').write_text('[kinds]\nfield = "again"\n', encoding='utf-8')
+    with pytest.raises(retired.RegistryError, match='already a family kind'):
+        retired.load(None, base=tmp_path / 'f.toml')
+
+
+def test_a_proposed_row_loads_and_refuses_nothing(wide: retired.Registry) -> None:
+    assert wide.hit('cli', 'app model admit') is None
+    assert all(row.status == 'ruled' for row in wide.rows_in('cli', 'family'))
+    assert any(row.status == 'proposed' for row in wide.rows)
+
+
+def test_a_suffix_row_matches_the_end_of_a_key_path(wide: retired.Registry) -> None:
+    found = wide.hit('case_key', 'models.planar.models.regime')
+    assert found is not None
+    assert found.row.old == 'models.regime'
+    assert '`models.<name>.formulation`' in found.refusal
+    assert wide.hit('case_key', 'models.regime_count') is None, 'whole segments, never a word of one'
+    assert wide.hit('case_key', 'leg.disc') is not None
+    assert wide.hit('case_key', 'design.leg.disc') is None, '[[x]] anchors at the root'
+
+
+def test_a_placeholder_binds_into_the_successor_and_a_door_path_is_live(wide: retired.Registry) -> None:
+    found = wide.hit('case_key', 'design.rotor.n_tooth')
+    assert found is not None
+    assert found.bindings == {'<node>': 'rotor'}
+    assert '`design.strata.rotor.count`' in found.refusal
+    assert 'write design.strata.rotor.count' in found.refusal
+    assert wide.hit('case_key', 'run_policy.vendor.call_timeout') is None, 'the --set door stays writable'
+    assert wide.hit('case_key', 'vendor.call_timeout') is not None
+
+
+def test_a_glob_row_matches_a_segment_and_spares_its_named_set(wide: retired.Registry) -> None:
+    assert wide.hit('case_key', 'design.slot_width_mm') is not None
+    assert wide.hit('case_key', 'design.width') is None
+    assert wide.hit('case_key', 'axis.angle_min') is not None
+    assert wide.hit('case_key', 'axis.radius_min') is None, 'spared: an extreme'
+
+
+def test_an_unbound_spares_set_is_refused_at_load(tmp_path: Path) -> None:
+    (tmp_path / 'b.toml').write_text(_WIDE, encoding='utf-8')
+    with pytest.raises(retired.RegistryError, match="spares 'extremes' is not bound"):
+        retired.load(None, base=tmp_path / 'b.toml')
+
+
+def test_a_key_value_row_matches_the_value_at_its_key(wide: retired.Registry) -> None:
+    assert wide.hit('case_value', 'case.solver.mode', value='direct') is not None
+    assert wide.hit('case_value', 'case.solver.mode', value='lu') is None
+    assert wide.hit('case_value', 'case.solver.kind', value='direct') is None
+    found = wide.hit('case_value', 'operations.axis', value=['cyl.z', 'cyl.radial'])
+    assert found is not None, 'a list is judged element by element'
+    assert '`cyl.radius`' in found.refusal
+    assert wide.hit('case_value', 'operations.axis', value='cyl.radius') is None
+
+
+def test_a_cli_row_matches_the_longest_prefix_then_a_flag_value_then_a_flag(wide: retired.Registry) -> None:
+    deck = wide.hit('cli', 'app deck solve cases/x')
+    assert deck is not None
+    assert deck.row.old == 'app deck'
+    view = wide.hit('cli', 'app material list --view=material_sources')
+    assert view is not None
+    assert view.row.new == ('app material list --view sources',)
+    leg = wide.hit('cli', 'app case run cases/x --leg 2')
+    assert leg is not None
+    assert leg.row.old == '--leg'
+    assert wide.hit('cli', 'app case run --select 2') is None
+
+
+def test_meta_is_carried_opaque_and_a_non_string_meta_is_refused(wide: retired.Registry, tmp_path: Path) -> None:
+    assert dict(wide.rows_in('case_key', 'family')[0].meta) == {'origin': 'old'}
+    with pytest.raises(retired.RegistryError, match='meta'):
+        retired.load(None, base=_toml(tmp_path / 'm.toml', {'old': 'x', 'extra': 'meta = {n = 1}\n'}))
+
+
+@pytest.mark.parametrize(
+    ('extra', 'cause'),
+    [
+        ('status = "maybe"\n', "status 'maybe' is none of"),
+        ('match = "regex"\n', "match 'regex' is none of"),
+        ('match = "key-value"\n', 'a key-value row spells `<key> = <value>`'),
+        ('spares = "extremes"\n', 'only a glob row spares'),
+    ],
+)
+def test_a_malformed_wide_row_is_refused(tmp_path: Path, extra: str, cause: str) -> None:
+    with pytest.raises(retired.RegistryError, match=re.escape(cause)):
+        retired.load(None, base=_toml(tmp_path / 'bad.toml', {'old': 'x', 'extra': extra}))
+
+
+def test_a_placeholder_written_twice_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(retired.RegistryError, match='written twice'):
+        retired.load(None, base=_toml(tmp_path / 'p.toml', {'old': '<a>.<a>', 'extra': 'match = "suffix"\n'}))
+
+
+def test_the_scan_skips_proposed_glob_and_placeholder_rows(wide: retired.Registry) -> None:
+    said = {row.old for row in hits(wide, 'app model; x_mm; <node>.n_tooth; models.regime')}
+    assert said == {'models.regime'}
+
+
+def test_a_proposed_rows_successor_need_not_live_yet(wide: retired.Registry) -> None:
+    proposed = next(row for row in wide.rows if row.status == 'proposed')
+    assert_rows_sound(proposed, '')
+    templated = next(row for row in wide.rows if row.old == '<node>.n_tooth')
+    assert_rows_sound(templated, 'design.strata.stator.count')
+
+
+def test_the_rust_table_carries_match_and_status(wide: retired.Registry) -> None:
+    text = retired.rust_table(wide)
+    assert 'matching: "suffix"' in text
+    assert 'status: "proposed"' in text
+    assert 'r.matching == "exact" && r.status == "ruled"' in text
