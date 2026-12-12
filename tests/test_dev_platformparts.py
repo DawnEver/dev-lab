@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
@@ -17,6 +18,7 @@ from lab_commons.hpc.tree import NotSubmitted
 from lab_commons.outcomes import Cell, Conclusion, Expectation, Reason, Status
 
 from dev_lab.dev import forgerunpost, localpart, platformparts, producer
+from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgeoutbox import PostFailed
 from dev_lab.dev.forgerunstate import Run
 from dev_lab.dev.forgestatus import CommitStatus, state_for
@@ -528,3 +530,14 @@ def test_a_minority_of_native_reds_beside_real_ones_stays_the_authors_fail() -> 
 def forgerunpost_reason(why: Exception) -> str:
     run = Run(repo_url='u', sha=SHA, ref='r', collect='tests', output='o', owner='o', platform=BASE)
     return forgerunpost.release_reason_for(run, why, lambda _alarm: None)
+
+
+def test_a_release_naming_an_env_build_log_names_the_look_door_whole() -> None:
+    """The released status names the read of its env log, never cut off by the forge's 140 characters."""
+    key = 'a' * 24
+    claim = Claim('G', 'seat', datetime(2026, 12, 12, tzinfo=UTC), hpc='ada/ezztz')
+    run = Run(repo_url='u', sha=SHA, ref='r', collect='tests', output='o', owner=claim.description(), platform=BASE)
+    why = RuntimeError(f'env build failed log=/gpfs01/home/ezztz/lab/envs/{key}.log')
+    said = forgerunpost.release_reason_for(run, why, lambda _alarm: None)
+    assert f'look --account ezztz envlog {key}' in said
+    assert said.endswith('class=environment')

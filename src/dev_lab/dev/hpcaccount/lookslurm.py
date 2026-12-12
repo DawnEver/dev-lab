@@ -6,15 +6,53 @@ and run files, the environment preps it submitted.
 
 from __future__ import annotations
 
+import re
 import shlex
 from typing import Final
 
 from dev_lab.dev.hpcaccount.lookwords import REPO_NAME
 
-__all__ = ['LOG_LINES', 'job_command', 'pending_command', 'preps_command', 'runs_command']
+__all__ = [
+    'BUILD_LOGS',
+    'LOG_LINES',
+    'build_log_command',
+    'build_log_door',
+    'job_command',
+    'pending_command',
+    'preps_command',
+    'runs_command',
+]
 
 #: How many lines of a tick log ``log`` reads.
 LOG_LINES: Final = 200
+#: The build-log reads: each read's directory under the root, whose ``<key>.log`` an env or native build writes.
+BUILD_LOGS: Final = {'envlog': 'envs', 'nativelog': 'native'}
+_BUILD_LOG: Final = re.compile(r'/(envs|native)/([A-Za-z0-9][A-Za-z0-9._-]*)\.log\b')
+
+
+def build_log_command(read: str, key: str, root: str) -> str:
+    """The tail of ``<root>/<envs|native>/<key>.log`` (:data:`BUILD_LOGS`), bounded to :data:`LOG_LINES` lines.
+
+    Raises:
+        ValueError: *key* not a plain name -- named, nothing run.
+
+    """
+    if not REPO_NAME.fullmatch(key) or key == '..':
+        msg = f'look: {read} takes one build key ({read} <key>, {REPO_NAME.pattern})'
+        raise ValueError(msg)
+    path = shlex.quote(f'{root}/{BUILD_LOGS[read]}/{key}.log')
+    return f'tail -n {LOG_LINES} {path} 2>&1'
+
+
+def build_log_door(text: str, account: str = '<account>') -> str:
+    """The ``look`` door reading the env/native build log *text* names, else ``''``.
+
+    Short (``hpcaccount look``, the root implied): it stands in a forge status cut at 140 characters.
+    """
+    if not (named := _BUILD_LOG.search(text)):
+        return ''
+    read = next(r for r, d in BUILD_LOGS.items() if d == named[1])
+    return f'hpcaccount look --account {account} {read} {named[2]}'
 
 
 def preps_command(root: str) -> str:
