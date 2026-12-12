@@ -68,6 +68,9 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   install roots (``find -maxdepth 6``, bounded; ``ansysedt`` also ``*edt*``, case-insensitive), then
   every ``AnsysEM/*/Linux64`` executable. Measured 2026-12-03: the vendor seats must be measured, and after
   ``module load ansys-uon/2026R1`` neither ``ansysedt`` nor ``lmutil`` was on PATH, so no read could find them;
+* ``envlog <key>`` / ``nativelog <key>`` -- the last :data:`~.lookslurm.LOG_LINES` lines of an env (native) build's
+  log, ``<root>/envs/<key>.log`` (``<root>/native/<key>.log``), the log a part released ``no part log=...
+  class=environment`` names (:func:`~.lookslurm.build_log_door`);
 * ``code`` -- which dev_lab the kit's current venv imports (``dev_lab.__file__``), whether that code's
   ``dev_lab.dev.forgehosts`` defines ``staleness``, the kit checkout's HEAD (``<root>/repos/dev-lab``) and its
   ``.venv`` link target, whose name is the build's lock digest and UTC stamp (:mod:`dev_lab.dev.venvcurrent`);
@@ -128,7 +131,9 @@ from dev_lab.dev.hpcaccount.lookproc import (
     stack_command,
 )
 from dev_lab.dev.hpcaccount.lookslurm import (
+    BUILD_LOGS,
     LOG_LINES,
+    build_log_command,
     job_command,
     pending_command,
     preps_command,
@@ -168,6 +173,8 @@ READS: Final = {
     'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
     'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
+    'envlog': "the tail of an env build's log, <root>/envs/<key>.log (envlog <key>)",
+    'nativelog': "the tail of a native build's log, <root>/native/<key>.log (nativelog <key>)",
     'code': "which dev_lab the kit's venv imports, staleness in it, the kit HEAD and its .venv build",
     'proc': "one tick process's state, wait channel and open files (proc <pid>)",
     'stack': "one tick process's Python stack via py-spy, else proc (stack <pid>)",
@@ -196,6 +203,8 @@ EMPTY: Final = {
     'tutorials': 'module load and the walk printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
+    'envlog': 'tail printed nothing: the env build wrote an empty log',
+    'nativelog': 'tail printed nothing: the native build wrote an empty log',
     'code': 'the kit printed nothing: <root>/repos/dev-lab is absent (hpcaccount deploy installs it)',
     'proc': 'ps knows no such process: it ended (look ... ticks)',
     'stack': 'py-spy and ps printed nothing: the process ended (look ... ticks)',
@@ -218,6 +227,7 @@ _ROOTED_READS: Final[dict[str, Callable[[str, str], str]]] = {
     'proc': lambda arg, root: in_tick(pid := pid_of(arg), root) + proc_command(pid),
     'stack': lambda arg, root: in_tick(pid := pid_of(arg), root) + stack_command(pid),
     'pending': lambda arg, _root: pending_command(arg),
+    **{read: functools.partial(build_log_command, read) for read in BUILD_LOGS},
 }
 
 

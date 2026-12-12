@@ -25,6 +25,7 @@ from dev_lab.dev.forgerequesthost import verdict
 from dev_lab.dev.forgerunstate import Killed, Run, save
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_post
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.hpcaccount.lookslurm import build_log_door
 from dev_lab.dev.partenvironment import CAUSE, DOOR
 from dev_lab.dev.platformparts import PartRefusal, part_of, run_tag
 from dev_lab.dev.producer import RETRYABLE, Owner, ProducerExit, owned, release_reason
@@ -101,7 +102,9 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
     if isinstance(why, NoRoom):  # a fact about this HOST: the part stays open to every host (forgeclaim.assess)
         return owned(Owner.SCHEDULING, f'{RETRYABLE} -- this host had no room: {why}')
     log = next((word for word in str(why).split() if word.startswith('log=')), '')  # the build log, named
-    return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=f' {log}' if log else '')
+    door = build_log_door(log)  # the log's key is in its path: the door names only the read (a status is cut at 139)
+    detail = f' {log}' + (f' ({door})' if door else '') if log else ''
+    return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=detail)
 
 
 def step(run: Run, **changes: object) -> Run:

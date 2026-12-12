@@ -906,3 +906,23 @@ def test_pending_narrows_to_one_job_id() -> None:
 def test_pending_refuses_anything_but_a_job_id(job: str) -> None:
     with pytest.raises(ValueError, match=r'^look: pending takes one Slurm job id'):
         look.command_of('pending', job, ROOT)
+
+
+@pytest.mark.parametrize(('what', 'tree'), [('envlog', 'envs'), ('nativelog', 'native')])
+def test_a_build_log_read_tails_its_keyed_log_bounded(what: str, tree: str) -> None:
+    line = look.command_of(what, '0123abcd', ROOT)
+    assert line.startswith(f'tail -n {lookslurm.LOG_LINES} {ROOT}/{tree}/0123abcd.log')
+    assert not _WRITES.search(line)
+
+
+@pytest.mark.parametrize('key', ['', '../x', 'a;rm -rf ~', '$(id)', 'a b', '..'])
+@pytest.mark.parametrize('what', ['envlog', 'nativelog'])
+def test_a_shell_shaped_build_key_is_refused(what: str, key: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of(what, key, ROOT)
+
+
+def test_a_build_log_door_names_the_read() -> None:
+    assert lookslurm.build_log_door('log=/r/envs/0123abcd.log') == 'look envlog'
+    assert lookslurm.build_log_door('log=/r/native/k1.log') == 'look nativelog'
+    assert lookslurm.build_log_door('log=/r/runs/x.log') == ''

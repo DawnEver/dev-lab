@@ -528,3 +528,12 @@ def test_a_minority_of_native_reds_beside_real_ones_stays_the_authors_fail() -> 
 def forgerunpost_reason(why: Exception) -> str:
     run = Run(repo_url='u', sha=SHA, ref='r', collect='tests', output='o', owner='o', platform=BASE)
     return forgerunpost.release_reason_for(run, why, lambda _alarm: None)
+
+
+def test_a_release_naming_an_env_build_log_names_the_look_door_whole() -> None:
+    """The released status names the read of its env log, never cut off by the forge's 140 characters."""
+    key = 'a' * 24
+    log = f'log=/gpfs01/home/ezztz/lab/envs/{key}.log'
+    said = forgerunpost_reason(RuntimeError(f'env build failed {log}'))
+    assert f'{log} (look envlog) class=environment' in said
+    assert said.endswith('class=environment')
