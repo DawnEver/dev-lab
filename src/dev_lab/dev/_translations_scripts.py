@@ -105,6 +105,11 @@ def _union(scripts: Iterable[str]) -> tuple[tuple[int, int], ...]:
 #: ruled 2026-11-13), DERIVED from :data:`SCRIPT_RANGES` so the two can never disagree.
 CJK_RANGES: Final[tuple[tuple[int, int], ...]] = _union(('Han', 'Kana', 'Hangul'))
 
+#: The scripts English source carries as symbols and loanwords (Greek letters as math symbols, accented
+#: Latin) -- the ONE source both rules read: English source admits them, and every translation admits
+#: them beside its own script, so a twin is refused only for a script that is neither.
+ENGLISH_SYMBOL_SCRIPTS: Final[tuple[str, ...]] = ('Greek', 'Latin')
+
 
 class UnknownLanguage(ValueError):
     """A declared language tag is malformed or has no row in :data:`LANGUAGE_SCRIPTS`."""
@@ -247,11 +252,14 @@ def native_ranges(language: str) -> tuple[tuple[int, int], ...]:
 
 
 def forbidden_ranges(language: str) -> tuple[tuple[int, int], ...]:
-    """What a *language* file may NOT carry: CJK for English source, every other known script for a translation."""
+    """What a *language* file may NOT carry: CJK for English source, else every script it does not admit.
+
+    A translation admits its own script and every script English source carries (:data:`ENGLISH_SYMBOL_SCRIPTS`).
+    """
     if not language:
         return CJK_RANGES
-    own = language_scripts(language)
-    return _union(script for script in SCRIPT_RANGES if script not in own)
+    admitted = (*language_scripts(language), *ENGLISH_SYMBOL_SCRIPTS)
+    return _union(script for script in SCRIPT_RANGES if script not in admitted)
 
 
 def script_of(char: str) -> str:

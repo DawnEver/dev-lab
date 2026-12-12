@@ -24,6 +24,7 @@ the rule's own message.
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -31,7 +32,8 @@ from typing import Any, Final
 from lab_commons import config
 from lab_commons.hpc.grants import AccessRefused, Grant, Machine, load_grants
 
-from dev_lab.dev import devprofile
+from dev_lab.dev import devprofile, hoststrength
+from dev_lab.dev.devschema import hpc_reach
 
 __all__ = [
     'DEFAULT_ROLES',
@@ -42,6 +44,7 @@ __all__ = [
     'division_of',
     'granted',
     'reached_machine',
+    'reaching_hosts',
 ]
 
 #: The role table when the workstation declares none: verification serves and is reported; research is refused
@@ -166,8 +169,31 @@ def granted(machine: Machine, user: str) -> Grant:
         from dev_lab.dev.hpcaccount.session import looked_for  # noqa: PLC0415 -- the consent stack only on refusal
 
         # Name which identity the session role was looked for as, whether a parent passed its checkout, and the doors.
-        why = f'{refused} -- {looked_for()}. {ROLE_DOORS}'
+        role = next((g.role for g in machine.refused if g.user == user), '')
+        why = f'{refused} -- {looked_for()}. {ROLE_DOORS}. {reaching_hosts(role)}'
         raise AccessRefused(why) from refused
+
+
+def reaching_hosts(role: str) -> str:
+    """Which machines' hosts-config files declare ``[dev] hpc`` reach to *role*: where a look at its account runs.
+
+    Measured 2026-12-12: ``look --account`` refused an account whose role this machine does not reach and named no
+    machine that does, so the session could not tell where to run it.
+    """
+    clone = hoststrength.hosts_clone()
+    if clone is None or not (clone / 'hosts').is_dir():
+        return f'Which machines reach role {role!r} is unread: this machine file names no hosts-config clone'
+    found = []
+    for path in sorted((clone / 'hosts').glob('*.toml')):
+        try:
+            dev = tomllib.loads(path.read_text(encoding='utf-8')).get('dev', {})
+        except OSError, tomllib.TOMLDecodeError:
+            continue
+        if role in hpc_reach(dev):
+            found.append(path.stem)
+    if not found:
+        return f'No machine in {clone / "hosts"} declares [dev] hpc reach to role {role!r}'
+    return f'Machines declaring [dev] hpc reach to role {role!r} (run the read there): {", ".join(found)}'
 
 
 def session_reach_refusal(

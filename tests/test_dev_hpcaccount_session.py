@@ -20,7 +20,7 @@ from _task_ledger import on_branch, open_task, plant_ledger
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from lab_commons.hpc.grants import ACCESS_RULE, AccessRefused, load_grants
 
-from dev_lab.dev import taskledger
+from dev_lab.dev import hoststrength, taskledger
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.hpcaccount import session as hpcsession
 from dev_lab.dev.hpcaccount.division import granted
@@ -283,3 +283,37 @@ def test_a_checkout_on_a_granted_tasks_branch_is_a_role_checkout(tmp_path: Path)
     _task_credential(tmp_path, task)
     assert bound() == f'task {task}'
     assert hpcsession.role_checkout(tmp_path / 'absent', home=tmp_path, now=_NOW, table=_TABLE) == ''
+
+
+def test_an_unreached_account_refusal_names_the_machines_reaching_its_role(
+    verifier: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal says WHERE the account's role is reached: each hosts-config host declaring it in [dev] hpc."""
+    hosts = tmp_path / 'hosts-config' / 'hosts'
+    hosts.mkdir(parents=True)
+    (hosts / 'G.toml').write_text('[dev]\nhpc = ["research"]\n', encoding='utf-8')
+    (hosts / 'V1.toml').write_text('[dev]\nhpc = ["verification", "research"]\n', encoding='utf-8')
+    monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: hosts.parent)
+    with pytest.raises(AccessRefused) as refused:
+        granted(load_grants(_declared(['research'])), 'ver')
+    assert "to role 'verification' (run the read there): V1" in str(refused.value)
+    monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: None)
+    with pytest.raises(AccessRefused) as unread:
+        granted(load_grants(_declared(['research'])), 'ver')
+    assert 'names no hosts-config clone' in str(unread.value)
+    assert verifier.exists()
+
+
+def test_a_session_on_the_declared_integration_branch_works_on_the_integrator_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The integrator task maintains the integration branch, so a checkout on it inherits that task's grant (D207)."""
+    task = _task_checkout(tmp_path / 'repo')
+    _task_credential(tmp_path, task)
+    repo = on_branch(tmp_path / 'repo', 'integrate/main')
+    monkeypatch.chdir(repo)
+    assert _held(tmp_path) == frozenset(), 'planted control: a repo declaring no integration branch names no task'
+    (repo / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', 'utf-8')
+    assert _holder(tmp_path) == f'task {task}'
+    on_branch(repo, 'main')
+    assert _held(tmp_path) == frozenset(), 'planted control: another branch is not the integration branch'

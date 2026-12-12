@@ -512,3 +512,11 @@ def test_a_kana_line_and_a_hangul_line_are_refused_and_ordinary_non_ascii_passes
     assert len(scan.occurrences) == 9
     refused = [problem.split(':')[0] for problem in ratchet(scan.occurrences, ())]
     assert refused == ['UNDECLARED CJK -- hangul.md', 'UNDECLARED CJK -- kana.md']
+
+
+def test_a_twin_admits_the_symbols_english_source_admits() -> None:
+    """Greek math symbols legal in English stay legal in a zh twin; a foreign script (kana, Cyrillic) does not."""
+    forbidden = forbidden_ranges('zh')
+    assert find_cjk('k-\u03b5 \u6a21\u578b', forbidden) == ()
+    assert find_cjk('\u03b8e', forbidden) == ()
+    assert [c for _, _, c in find_cjk('\u304b \u0416', forbidden)] == ['\u304b', '\u0416']

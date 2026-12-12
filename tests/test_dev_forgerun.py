@@ -402,7 +402,7 @@ def test_a_failed_build_is_released_inconclusive_naming_its_log(home: Path) -> N
     assert _tick(store, _Unbuilt(home / 'r')) is None, 'released and dropped'
     assert (store.posts[-1]['status'], store.posts[-1]['description']) == (
         'error',
-        release_reason(ProducerExit.INCONCLUSIVE, outage=None).replace(' class=', f' {log} class='),
+        release_reason(ProducerExit.INCONCLUSIVE, outage=None).replace(' class=', f' {log} (look nativelog) class='),
     )
     assert forgerunstate.live('https://f/o/r.git') == ()
     _start(home, store)
