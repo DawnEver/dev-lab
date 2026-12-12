@@ -186,6 +186,25 @@ scope = "family"
 [[retired]]
 kind = "case_key"
 match = "suffix"
+old = "<node>.count"
+class = "renamed"
+new = "design.strata.<node>.count"
+door = "write design.strata.<node>.count"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "case_value"
+match = "suffix"
+old = "solver.legacy"
+class = "baggage"
+door = "delete it"
+since = "2026-12-01"
+scope = "family"
+
+[[retired]]
+kind = "case_key"
+match = "suffix"
 old = "call_timeout"
 class = "renamed"
 new = "--set run_policy.vendor.call_timeout"
@@ -320,6 +339,23 @@ def test_a_placeholder_binds_into_the_successor_and_a_door_path_is_live(wide: re
     assert 'write design.strata.rotor.count' in found.refusal
     assert wide.hit('case_key', 'run_policy.vendor.call_timeout') is None, 'the --set door stays writable'
     assert wide.hit('case_key', 'vendor.call_timeout') is not None
+
+
+def test_a_placeholder_successor_is_a_live_door(wide: retired.Registry) -> None:
+    assert wide.hit('case_key', 'design.strata.rotor.count') is None, 'the door, <node> one segment'
+    found = wide.hit('case_key', 'design.rotor.count')
+    assert found is not None
+    assert found.bindings == {'<node>': 'rotor'}
+
+
+def test_a_value_boundary_also_judges_its_key_in_one_call(wide: retired.Registry) -> None:
+    found = wide.hit('case_value', 'case.solver.legacy', value='anything')
+    assert found is not None
+    assert found.row.old == 'solver.legacy'
+    direct = wide.hit('case_value', 'case.solver.mode', value='direct')
+    assert direct is not None
+    assert direct.row.match == 'key-value', 'a key-value row answers first'
+    assert wide.hit('case_value', 'case.solver.mode', value='lu') is None
 
 
 def test_a_glob_row_matches_a_segment_and_spares_its_named_set(wide: retired.Registry) -> None:

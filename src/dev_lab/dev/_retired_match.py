@@ -5,17 +5,20 @@
 - ``suffix``: ``old`` is dot-separated key segments matching the END of a written key path, whole segments only
   (``models.regime`` is found in ``models.planar.models.regime``, never in ``models.regime_count``). A ``<name>``
   segment matches any one segment and binds it; an ``old`` opening with ``[[x]]`` (TOML's root array table) must be
-  ALL of the path. A path that is one of the row's own successors never matches, so the door stays writable: a
-  successor's last word, its ``<name>`` segments dropped (``--set run_policy.vendor.call_timeout`` keeps that path
-  live while ``call_timeout`` is refused).
+  ALL of the path. A path that meets one of the row's own successors never matches, so the door stays writable: a
+  successor's last word is matched against the path's end as ``old`` is, each ``<name>`` one segment
+  (``--set run_policy.vendor.call_timeout`` keeps that path live while ``call_timeout`` is refused;
+  ``design.strata.<node>.count`` keeps ``design.strata.rotor.count`` live while ``<node>.count`` is refused).
 - ``key-value``: ``old`` is ``<key> = <value>``; the key part matches as ``suffix``, the value (quotes stripped)
-  equals the written value, a list judged element by element. A ``<name>`` inside the value matches one name and
+  equals the written value, a list judged element by element. When no key-value row answers, the key itself is
+  judged by the other modes, so a boundary passing a value asks once. A ``<name>`` inside the value matches one name and
   binds it (``operations.axis = "<frame>.radial"`` refuses ``cyl.radial`` with the successor ``cyl.radius``).
 - ``glob``: ``old`` is a glob per segment (:func:`fnmatch.fnmatchcase`) against the end of the path; the last
   segment is spared when it is in the row's bound ``spares`` set.
 - ``cli``: the written spelling is a typed command line; its LONGEST retired prefix of command words answers first,
   then a retired flag value (``--view x`` or ``--view=x``) after any prefix, then a flag after any prefix, then the
-  bare flag. A positional argument never hides a retired flag.
+  bare flag. A positional argument never hides a retired flag. A flag is a long flag (``--x``) only: a short flag
+  (``-v``) cannot be a cli row, as no lab retires one.
 """
 
 from __future__ import annotations
@@ -70,14 +73,12 @@ def _segments(spelling: str) -> tuple[str, ...]:
     return tuple(segment for segment in _ARRAY.sub('', spelling).split('.') if segment)
 
 
-def _bind_tail(row: Row, path: tuple[str, ...]) -> dict[str, str] | None:
-    key = row.old.split(_KEY_VALUE, 1)[0]
-    want = _segments(key)
-    if not want or len(want) > len(path) or (key.startswith('[[') and len(want) != len(path)):
+def _bind(want: tuple[str, ...], path: tuple[str, ...], *, anchored: bool = False) -> dict[str, str] | None:
+    """What each ``<name>`` of *want* binds to when *want* meets the end (all, when *anchored*) of *path*."""
+    if not want or len(want) > len(path) or (anchored and len(want) != len(path)):
         return None
-    tail = path[len(path) - len(want) :]
     bound: dict[str, str] = {}
-    for spelled, got in zip(want, tail, strict=True):
+    for spelled, got in zip(want, path[len(path) - len(want) :], strict=True):
         if PLACEHOLDER.fullmatch(spelled):
             bound[spelled] = got
         elif spelled != got:
@@ -85,20 +86,22 @@ def _bind_tail(row: Row, path: tuple[str, ...]) -> dict[str, str] | None:
     return bound
 
 
-def _door_paths(row: Row) -> frozenset[str]:
-    """Each successor's last word as a key path, its ``<name>`` segments dropped."""
-    return frozenset(
-        '.'.join(part for part in new.split()[-1].split('.') if not PLACEHOLDER.fullmatch(part))
-        for new in row.new
-        if new.split()
-    )
+def _bind_tail(row: Row, path: tuple[str, ...]) -> dict[str, str] | None:
+    key = row.old.split(_KEY_VALUE, 1)[0]
+    return _bind(_segments(key), path, anchored=key.startswith('[['))
+
+
+def _is_door(row: Row, path: tuple[str, ...]) -> bool:
+    """Whether *path* meets a successor's last word, each ``<name>`` one segment, bound as ``old`` binds."""
+    return any(_bind(_segments(new.split()[-1]), path) is not None for new in row.new if new.split())
 
 
 def suffix(row: Row, path: str) -> Hit | None:
     """The hit of a ``suffix`` *row* on the key *path*."""
-    if path in _door_paths(row):
+    segments = tuple(path.split('.'))
+    if _is_door(row, segments):
         return None
-    bound = _bind_tail(row, tuple(path.split('.')))
+    bound = _bind_tail(row, segments)
     return None if bound is None else Hit(row, bound)
 
 
@@ -156,12 +159,17 @@ def _flag_values(tokens: list[str]) -> Iterator[tuple[str, str]]:
 
 
 def first(rows: Iterable[Row], written: str, spares: Mapping[str, AbstractSet[str]], value: object) -> Hit | None:
-    """The first ruled row of *rows* that *written* (and *value*, for ``key-value``) meets, mode by mode."""
+    """The first ruled row of *rows* that *written* (and *value*, for ``key-value``) meets, mode by mode.
+
+    With *value*, a key-value row answers first; else *written* itself is judged by every other mode.
+    """
     by_mode: dict[str, list[Row]] = {}
     for row in rows:
         by_mode.setdefault(row.match, []).append(row)
     if value is not None:
-        return next(filter(None, (key_value(row, written, value) for row in by_mode.get('key-value', ()))), None)
+        found_value = next(filter(None, (key_value(row, written, value) for row in by_mode.get('key-value', ()))), None)
+        if found_value is not None:
+            return found_value
     exact = {row.old: row for row in by_mode.get('exact', ())}
     cli = {row.old: row for row in by_mode.get('cli', ())}
     found = (
