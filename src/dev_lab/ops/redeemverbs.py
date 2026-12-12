@@ -18,6 +18,8 @@ from lab_commons.log import emit
 from dev_lab.ops import (
     consentverbs,
     forgeaccounts,
+    forgeaudit,
+    forgeplace,
     forgeprotection,
     forgewho,
     secretplace,
@@ -50,8 +52,8 @@ def redeemer(config: OpsConfig) -> Callable[[str], forgeaccounts.Redeem]:
 
 def forge_verb(config: OpsConfig, args: argparse.Namespace) -> int:
     """``forge account ensure`` / ``forge token mint`` (:mod:`dev_lab.ops.forgeaccounts`), consented here."""
-    if args.kind == 'token' and args.action == 'whoami':
-        return forgewho.run(config, args)
+    if args.kind == 'accounts' or (args.kind == 'token' and args.action == 'whoami'):  # read-only, no consent
+        return (forgeaudit.run if args.kind == 'accounts' else forgewho.run)(config, args)
     if config.forge is None:
         emit(f'[ops] {config.path} enables no [ops.forge]', err=True)
         return 2
@@ -64,10 +66,24 @@ def forge_verb(config: OpsConfig, args: argparse.Namespace) -> int:
         return forgeprotection.run(config.forge, args, lambda: redeemer(config), layer=layer)
     try:
         redeem_for = redeemer(config)
-    except ConsentRefused as refused:
+        into = _into(config, args)
+    except (ConsentRefused, ForgeRefused, forgewho.WhoRefused) as refused:
         emit(f'refused: {refused}', err=True)
         return 2
-    return forgeaccounts.run_verb(config.forge, args, redeem_for)
+    return forgeaccounts.run_verb(config.forge, args, redeem_for, into=into)
+
+
+def _into(config: OpsConfig, args: argparse.Namespace) -> forgeplace.Placement | None:
+    """A ``token mint``'s destination on this host (:mod:`dev_lab.ops.forgeplace`), ``None`` when it prints.
+
+    Raises:
+        ForgeRefused: the placement options are malformed.
+        WhoRefused: ``--into-role`` names a role or forge this host does not configure.
+
+    """
+    if args.kind != 'token' or args.action != 'mint':
+        return None
+    return forgeplace.from_args(args, lambda role, forge: forgewho.role_file(config, role, forge))
 
 
 def secret_place(config: OpsConfig, args: argparse.Namespace) -> int:

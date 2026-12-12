@@ -11,7 +11,9 @@ absent -- restricted, random password, no password change -- and grants EXACTLY 
 (:data:`~dev_lab.ops.giteaadmin.ROLE_GRANTS`) on each, reporting a different permission as drift and setting it. An
 undeclared login is refused before any consent is spent; the consent names (login, role, repos), so a role widened
 after it was granted is refused.
-``token mint`` prints the token ONCE to stdout for the caller to place; it is never logged. ``token mint-batch``
+``token mint`` prints the token ONCE to stdout for the caller to place, or with ``--into PATH`` /
+``--into-role R`` writes it into that file on this host and prints only where (:mod:`dev_lab.ops.forgeplace`); it is
+never logged. ``token mint-batch``
 mints a closed, ordered batch of one login's tokens (at most :data:`BATCH_CAP`) under ONE :data:`BATCH_ACTION`
 credential whose subject is the whole batch's digest (:meth:`TokenBatch.subject`); each item is validated as a single
 mint is, all of them before the consent is spent, and each token is printed as one JSON line ``{"name", "token"}``.
@@ -37,7 +39,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from lab_commons.log import emit
 
 from dev_lab.dev import harness
-from dev_lab.ops import forgeprotection
+from dev_lab.ops import forgeaudit, forgeplace, forgeprotection
 from dev_lab.ops.consent.actions import STANDING
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.forgerequests import (
@@ -158,6 +160,8 @@ def mint(
 
     """
     (scopes,), held = standing(role, gitea, request)  # every refusal BEFORE the consent is spent
+    if request.into is not None:
+        request.into.admits(rotate=request.rotate)
     redeem(credential, request.subject())
     if request.name in held:
         gitea.delete_token(request.login, request.name)
@@ -320,11 +324,12 @@ def token_line(name: str, token: str) -> str:
     return json.dumps({'name': name, 'token': token})
 
 
-def add_parser(verbs: argparse._SubParsersAction) -> None:
+def add_parser(verbs: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """``forge account ensure``, ``forge token mint`` and ``forge protect`` on the ops parser."""
     forged = verbs.add_parser('forge', help="the forge's machine accounts and their tokens, each use consented")
     kinds = forged.add_subparsers(dest='kind', required=True)
     forgeprotection.add_parser(kinds)
+    forgeaudit.add_arguments(kinds.add_parser('accounts', help="which login each role's token file here is"))
     account = kinds.add_parser('account')
     account.add_argument('action', choices=('ensure',))
     account.add_argument('--login', required=True)
@@ -334,6 +339,7 @@ def add_parser(verbs: argparse._SubParsersAction) -> None:
     minting.add_argument('--name', required=True)
     minting.add_argument('--scope', required=True, help='Gitea scopes, comma-separated (a read login: read:*)')
     minting.add_argument('--rotate', action='store_true', help='delete an existing token of this name first')
+    forgeplace.add_arguments(minting, ROLES)
     batch = tokens.add_parser('mint-batch', help=f'one login, up to {BATCH_CAP} tokens, one consent')
     batch.add_argument('--login', required=True)
     batch.add_argument('--item', action='append', required=True, metavar='NAME:SCOPE', help='in order; scope as mint')
@@ -354,7 +360,7 @@ def add_parser(verbs: argparse._SubParsersAction) -> None:
 type _Request = AccountRequest | TokenRequest | TokenBatch | RevokeRequest
 
 
-def _parsed_request(role: Forge, args: argparse.Namespace) -> tuple[_Request, str]:
+def _parsed_request(role: Forge, args: argparse.Namespace, into: forgeplace.Placement | None) -> tuple[_Request, str]:
     """The parsed verb's request and its consent action.
 
     Raises:
@@ -366,7 +372,7 @@ def _parsed_request(role: Forge, args: argparse.Namespace) -> tuple[_Request, st
     if args.action == 'revoke':
         return RevokeRequest(args.login, args.name), REVOKE_ACTION
     if args.action == 'mint':
-        return TokenRequest(args.login, args.name, args.scope, rotate=args.rotate), MINT_ACTION
+        return TokenRequest(args.login, args.name, args.scope, rotate=args.rotate, into=into), MINT_ACTION
     return _batch_request(args), BATCH_ACTION
 
 
@@ -394,7 +400,8 @@ def _redeemed(role: Forge, gitea: GiteaAdmin, request: _Request, redeem: Redeem,
     elif isinstance(request, RevokeRequest):
         emit(f'[ops forge] {revoke(role, gitea, request, redeem=redeem, credential=granted, by=by)}')
     elif isinstance(request, TokenRequest):
-        emit(mint(role, gitea, request, redeem=redeem, credential=granted, by=by))
+        token = mint(role, gitea, request, redeem=redeem, credential=granted, by=by)
+        emit(token if request.into is None else forgeplace.place(request.into, request.login, token))
     else:
         mint_batch(role, gitea, request, redeem=redeem, credential=granted, by=by,
                    place=lambda name, token: emit(token_line(name, token)))  # fmt: skip
@@ -406,6 +413,7 @@ def run_verb(
     redeem_for: Callable[[str], Redeem],
     *,
     admin: Callable[[Forge], GiteaCli] = _host_admin,
+    into: forgeplace.Placement | None = None,
 ) -> int:
     """Run the parsed verb; exit 0 done, 2 refused. A minted token goes to stdout ONCE, never to a log.
 
@@ -413,7 +421,7 @@ def run_verb(
     """
     listing = args.kind == 'token' and args.action == 'list'
     try:
-        request, action = (None, '') if listing else _parsed_request(role, args)
+        request, action = (None, '') if listing else _parsed_request(role, args, into)
     except ForgeRefused as refused:
         emit(f'refused: {refused}', err=True)
         return 2
@@ -428,7 +436,7 @@ def run_verb(
             _read(role, gitea, request)
         else:
             _redeemed(role, gitea, request, redeem_for(action), args.credential)
-    except (ForgeRefused, ConsentRefused) as refused:
+    except (ForgeRefused, ConsentRefused, OSError) as refused:
         emit(f'refused: {refused}', err=True)
         return 2
     finally:
