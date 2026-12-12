@@ -1,10 +1,12 @@
 """``forge accounts audit [--retiring LOGIN]``: which login each declared role's token file on this host is (#1922).
 
 A bot account was retired without anyone checking which account each host's token files authenticate as, so a
-service kept presenting a token of the retired login. This reads every ``[ops.<role>.tokens]`` file of every role
-in :data:`~dev_lab.ops.forgewho.ROLES` enabled on this host and asks the forge which login it is
-(:func:`~dev_lab.ops.forgewho.token_login`): one line per file, ``<host> <role> <file>: login <L>``, never a token.
-With ``--retiring L`` it is the guard run before L is disabled or removed: it refuses (exit 2) naming host, file and
+service kept presenting a token of the retired login. This reads every token file of every role in
+:data:`~dev_lab.ops.forgewho.FILE_ROLES` enabled on this host -- ``[ops.<role>.tokens]``, ``[ops.config] token_file``
+(the file that broke three hosts) and the ``[ops.promote] credentials`` store -- asking the forge which login a bare
+token is (:func:`~dev_lab.ops.forgewho.token_login`) and reading a store line's login: one line per file (a store:
+per line), ``<host> <role> <file>: login <L>``, never a token. With ``--retiring L`` it is the guard run before L is
+disabled or removed: it refuses (exit 2) naming host, file and
 role of every file still authenticating as L, and of every file whose login it could not read -- an unread file
 cannot be shown not to use L. Read-only, so no consent.
 """
@@ -18,11 +20,11 @@ from typing import TYPE_CHECKING
 from lab_commons.log import emit
 
 from dev_lab.dev.forge import forge_transport
-from dev_lab.ops.forgewho import ROLES, WhoRefused, placement_of, token_login
+from dev_lab.ops.forgeplace import store_logins
+from dev_lab.ops.forgewho import TokenFile, WhoRefused, token_files, token_login
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Mapping
 
     from dev_lab.dev.forge import Transport
     from dev_lab.ops.config import OpsConfig
@@ -46,17 +48,27 @@ class Holding:
         return f'{self.host} {self.role} {self.path}: {said}'
 
 
+def _logins(one: TokenFile, transport: Transport) -> list[Holding]:
+    """What *one* file authenticates as: a bare token asked of its forge, a store line read for its login.
+
+    Raises:
+        WhoRefused: the forge refused the token.
+        OSError: the file cannot be read.
+
+    """
+    if one.form == 'store':
+        return [Holding(one.role, host, one.path, login) for host, login in store_logins(one.path)]
+    return [Holding(one.role, one.host, one.path, token_login(one.host, one.path, role=one.role, transport=transport))]
+
+
 def holdings(config: OpsConfig, *, transport: Transport = forge_transport) -> list[Holding]:
     """Every enabled role's token file on this host, each with the login it authenticates as."""
     found: list[Holding] = []
-    for role in ROLES:
-        placement = placement_of(config, role)
-        tokens: Mapping[str, str] = placement.tokens if placement else {}
-        for host, path in sorted(tokens.items()):
-            try:
-                found.append(Holding(role, host, path, token_login(host, path, role=role, transport=transport)))
-            except (WhoRefused, OSError) as refused:
-                found.append(Holding(role, host, path, '', str(refused)))
+    for one in token_files(config):
+        try:
+            found.extend(_logins(one, transport))
+        except (WhoRefused, OSError) as refused:
+            found.append(Holding(one.role, one.host, one.path, '', str(refused)))
     return found
 
 

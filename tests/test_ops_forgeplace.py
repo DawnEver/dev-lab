@@ -132,3 +132,26 @@ def test_a_failed_write_leaves_no_temporary(tmp_path: Path) -> None:
     with pytest.raises(PermissionError):
         forgeplace.place(forgeplace.Placement(str(tmp_path / 't'), 'root:nobody'), 'x', 'tok', chown=refuse)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_into_role_promote_replaces_only_its_forges_store_line(tmp_path: Path) -> None:
+    store = tmp_path / 'promote.credentials'
+    store.write_text('https://old-bot:old@g.test\nhttps://gh-bot:keep@github.test\n', encoding='utf-8')
+    into = forgeplace.from_args(_mint_args('--into-role', 'promote', '--host', 'g.test'), lambda *_: str(store))
+    assert into is not None
+    assert into == forgeplace.Placement(str(store), '', 0o600, 'store', 'g.test')
+    with pytest.raises(ForgeRefused, match='holds a line for g'):
+        into.admits(rotate=False)
+    into.admits(rotate=True)
+    forgeplace.place(into, 'promote-bot', 'new', chown=lambda *_: None)
+    assert store.read_text(encoding='utf-8') == 'https://gh-bot:keep@github.test\nhttps://promote-bot:new@g.test\n'
+    assert forgeplace.store_logins(str(store)) == [('github.test', 'gh-bot'), ('g.test', 'promote-bot')]
+    with pytest.raises(ForgeRefused, match='--host'):  # PLANTED CONTROL: a store line needs its forge
+        forgeplace.from_args(_mint_args('--into-role', 'promote'), lambda *_: str(store))
+    fresh = forgeplace.Placement(str(store), form='store', host='other.test')
+    fresh.admits(rotate=False)  # a forge the store holds no line for needs no --rotate
+
+
+def test_into_role_config_is_a_bare_token(tmp_path: Path) -> None:
+    into = forgeplace.from_args(_mint_args('--into-role', 'config'), lambda *_: str(tmp_path / 'token'))
+    assert into == forgeplace.Placement(str(tmp_path / 'token'))

@@ -55,7 +55,7 @@ from dev_lab.ops.forgerequests import (
     TokenRequest,
     declared_request,
 )
-from dev_lab.ops.forgewho import ROLES
+from dev_lab.ops.forgewho import FILE_ROLES, ROLES
 from dev_lab.ops.giteaadmin import (
     BREAKGLASS_SCOPES,
     ROLE_GRANTS,
@@ -339,7 +339,7 @@ def add_parser(verbs: argparse._SubParsersAction[argparse.ArgumentParser]) -> No
     minting.add_argument('--name', required=True)
     minting.add_argument('--scope', required=True, help='Gitea scopes, comma-separated (a read login: read:*)')
     minting.add_argument('--rotate', action='store_true', help='delete an existing token of this name first')
-    forgeplace.add_arguments(minting, ROLES)
+    forgeplace.add_arguments(minting, FILE_ROLES)
     batch = tokens.add_parser('mint-batch', help=f'one login, up to {BATCH_CAP} tokens, one consent')
     batch.add_argument('--login', required=True)
     batch.add_argument('--item', action='append', required=True, metavar='NAME:SCOPE', help='in order; scope as mint')

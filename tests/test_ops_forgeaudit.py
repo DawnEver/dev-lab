@@ -22,10 +22,13 @@ def _transport(login: str | None, readable: set[str], seen: list[dict[str, str]]
     return cast('Transport', _fake(login, readable, seen))
 
 
-def _config(tmp_path: Path, **tokens: dict[str, str]) -> OpsConfig:
+def _config(tmp_path: Path, *, source: str = '', store: str = '', **tokens: dict[str, str]) -> OpsConfig:
     tables = {role: SimpleNamespace(tokens=tokens.get(role, {}), repos=()) if role in tokens else None
               for role in ('breakglass', 'probe', 'judge')}  # fmt: skip
-    return cast('OpsConfig', SimpleNamespace(path=str(tmp_path / 'ops.toml'), **tables))
+    config_source = SimpleNamespace(source='https://g.test/owner/hosts.git', token_file=source) if source else None
+    promote = SimpleNamespace(credentials=store) if store else None
+    return cast('OpsConfig', SimpleNamespace(path=str(tmp_path / 'ops.toml'), config_source=config_source,
+                                             promote=promote, **tables))  # fmt: skip
 
 
 def _file(tmp_path: Path, name: str) -> str:
@@ -65,3 +68,18 @@ def test_an_unreadable_file_blocks_a_retirement(tmp_path: Path, capsys: pytest.C
     config = _config(tmp_path, breakglass={'g.test': str(tmp_path / 'absent')})
     assert forgeaudit.run(config, _args('--retiring', 'old-bot'), transport=_transport('x', set(), [])) == 2
     assert 'unread' in capsys.readouterr().err
+
+
+def test_the_config_token_and_the_promote_store_are_audited(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    store = tmp_path / 'promote.credentials'
+    store.write_text(f'https://promote-bot:{PLANTED_VALUE}@g.test\nhttps://gh-bot:x@github.test\n', encoding='utf-8')
+    config = _config(tmp_path, source=_file(tmp_path, 'forge-hosts-token'), store=str(store))
+    assert forgeaudit.run(config, _args('--retiring', 'old-bot'), transport=_transport('old-bot', set(), [])) == 2
+    said = capsys.readouterr()
+    assert f'g.test config {tmp_path / "forge-hosts-token"}: login old-bot' in said.err  # the file that broke hosts
+    assert f'g.test promote {store}: login promote-bot' in said.out
+    assert f'github.test promote {store}: login gh-bot' in said.out
+    assert PLANTED_VALUE not in said.out + said.err
+    # PLANTED CONTROL: a store line's login blocks its own retirement
+    assert forgeaudit.run(config, _args('--retiring', 'promote-bot'), transport=_transport('x', set(), [])) == 2
+    assert 'login promote-bot' in capsys.readouterr().err
