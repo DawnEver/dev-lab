@@ -77,7 +77,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics
+from dev_lab.dev import forgerepo, metrics
 from dev_lab.dev._rename_door import holder, rename_remedy, rename_to
 from dev_lab.dev._sessionbranch_task import MACHINE_BRANCHES, P7, off_task
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
@@ -259,6 +259,8 @@ def _judge_ref(root: Path, policy: Policy, fields: Sequence[str]) -> list[str]:
         found += _forge_merges_only(root, policy, old, sha)
     elif branch == policy.integration:
         found += _merges_only(root, policy, old, sha)
+    if found and (door := forgerepo.door_line(_zero(old) and branch in {policy.trunk, policy.integration})):
+        found[-1] = f'{found[-1]}\n{door}'
     return found
 
 
