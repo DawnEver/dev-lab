@@ -403,7 +403,7 @@ def migrate(*, apply: bool) -> tuple[str, ...]:
     """
     lines = []
     paths = sorted(directory().glob('*.json')) if directory().is_dir() else ()
-    renamed = {row.old: row.new for row in family().rows_in('field', RECORD)}
+    renamed = {row.old: row.new[0] for row in family().rows_in('field', RECORD) if len(row.new) == 1}
     for path in paths:
         raw = json.loads(path.read_text(encoding='utf-8'))
         retired = sorted(set(raw) & set(renamed))

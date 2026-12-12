@@ -6,13 +6,21 @@ not restate a family row (one fact, one place). Python reads the rows here; Rust
 table :func:`rust_table` renders (``python -m dev_lab.dev.retired rust --root <checkout>`` from a crate's
 ``build.rs``), never a hand copy.
 
-A ROW (``[[retired]]``): ``kind`` (:data:`KINDS`), ``old`` (the retired spelling), ``class`` (:data:`CLASSES`,
-keep-valuable-options), ``new`` (the successor spelling; required when renamed), ``ruling`` (the decision; for
-capability-dropped it must cite the user ruling), ``since`` (YYYY-MM-DD), ``scope`` (``family`` for a name retired
-everywhere, else the table, command or record it was retired in) and ``door`` (what to do instead).
+A ROW (``[[retired]]``): ``kind`` (one of :data:`KINDS` or a layer's ``[kinds]``, or a list of them: one row
+retiring the spelling as each), ``old`` (the retired spelling), ``class`` (:data:`CLASSES`, keep-valuable-options),
+``new`` (the successor, or a list of them when the concept split; required when renamed), ``ruling`` (the decision;
+for capability-dropped it must cite the user ruling), ``since`` (YYYY-MM-DD), ``scope`` (``family`` for a name
+retired everywhere, else the table, command or record it was retired in), ``door`` (what to do instead), and
+optionally ``status`` (:data:`STATUSES`; a ``proposed`` row awaits its ruling, loads and is checked, and refuses
+nothing), ``match`` (:data:`MATCHES`, how ``old`` meets a written spelling: :mod:`dev_lab.dev._retired_match`),
+``spares`` (a glob row's exception set, bound by name at :func:`load`) and ``meta`` (strings the registry carries
+opaque for the lab that wrote them: provenance, a census exemption, the check that refuses it).
+
+A LAB'S KINDS. A layer may declare ``[kinds]`` (``<kind> = "<what it names>"``) beyond the family :data:`KINDS`.
 
 ONE REFUSAL POINT. An input boundary asks :meth:`Registry.refusal` (or :meth:`Registry.refusals` over many
-spellings) and raises or prints what it returns; no module keeps its own table and no fallback reads the old name.
+spellings) for an exact name, or :meth:`Registry.hit` for a key path, a value or a command line, and raises or
+prints what it returns; no module keeps its own table and no fallback reads the old name.
 The architecture check :mod:`dev_lab.dev.famtests.retirednames` holds the tree to it: a row's :attr:`Row.spelled`
 form appears nowhere outside the registry and its tests.
 
@@ -24,19 +32,26 @@ from __future__ import annotations
 import argparse
 import re
 import tomllib
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
 from functools import cache, cached_property
 from pathlib import Path
 from typing import Final, NoReturn, cast
 
 from lab_commons.log import emit
 
+from dev_lab.dev import _retired_match
+from dev_lab.dev._retired_match import Hit
+
 __all__ = [
     'CLASSES',
     'FAMILY',
     'KINDS',
     'LAB_FILE',
+    'MATCHES',
+    'STATUSES',
+    'Hit',
     'Registry',
     'RegistryError',
     'Row',
@@ -49,12 +64,18 @@ __all__ = [
 
 KINDS: Final = ('field', 'enum', 'verb', 'option', 'public-name')
 CLASSES: Final = ('renamed', 'baggage', 'capability-dropped')
+#: ``ruled`` refuses; ``proposed`` awaits the user's ruling (D267) and refuses nothing.
+STATUSES: Final = ('ruled', 'proposed')
+#: How ``old`` meets a written spelling (:mod:`dev_lab.dev._retired_match`); ``exact`` when unsaid.
+MATCHES: Final = ('exact', 'suffix', 'key-value', 'glob', 'cli')
 #: The scope of a name retired everywhere: its bare spelling is refused and scanned.
 FAMILY: Final = 'family'
 #: The lab layer's file, at a checkout root.
 LAB_FILE: Final = 'retired.toml'
 _BASE: Final = Path(__file__).with_name(LAB_FILE)
-_FIELDS: Final = frozenset({'kind', 'old', 'class', 'new', 'ruling', 'since', 'scope', 'door'})
+_FIELDS: Final = frozenset(
+    {'kind', 'old', 'class', 'new', 'ruling', 'since', 'scope', 'door', 'status', 'match', 'spares', 'meta'}
+)
 _REQUIRED: Final = ('kind', 'old', 'class', 'since', 'scope', 'door')
 _DATE: Final = re.compile(r'\d{4}-\d{2}-\d{2}')
 #: A decision that may drop a capability cites the user's ruling or a numbered user decision.
@@ -84,8 +105,12 @@ class Row:
     since: str
     scope: str
     door: str
-    new: str = ''
+    new: tuple[str, ...] = ()
     ruling: str = ''
+    status: str = 'ruled'
+    match: str = 'exact'
+    spares: str = ''
+    meta: tuple[tuple[str, str], ...] = ()
     origin: str = ''
 
     @property
@@ -98,7 +123,7 @@ class Row:
         """The one message every boundary prints: the spelling, its class, its successor or ruling, its door."""
         said = f'`{self.spelled}` is retired ({self.cls}'
         if self.new:
-            said += f', now `{self.new}`'
+            said += ', now ' + ' / '.join(f'`{new}`' for new in self.new)
         if self.cls == 'capability-dropped':
             said += f', {self.ruling}'
         return f'{said}): {self.door}'
@@ -109,59 +134,100 @@ class Registry:
     """Every row of the family base and one lab layer, keyed by ``(kind, scope, old)``."""
 
     rows: tuple[Row, ...]
+    #: The named exception sets glob rows spare, bound at :func:`load`.
+    spares: Mapping[str, AbstractSet[str]] = field(default_factory=dict)
 
     def refusal(self, kind: str, old: str, scope: str = FAMILY) -> str | None:
-        """The refusal of *old* as a retired *kind* in *scope*; ``None`` when it is live."""
+        """The refusal of the exact name *old* as a retired *kind* in *scope*; ``None`` when it is live."""
         row = self._index.get((kind, scope, old))
-        return row.refusal if row else None
+        return row.refusal if row and row.status == 'ruled' and row.match == 'exact' else None
+
+    def hit(self, kind: str, written: str, scope: str = FAMILY, *, value: object = None) -> Hit | None:
+        """The ruled *kind* row in *scope* that *written* meets by its row's match mode; ``None`` when live.
+
+        *written* is a name, a dotted key path or a command line; with *value*, the value written at that key path.
+        """
+        return _retired_match.first(self.rows_in(kind, scope), written, self.spares, value)
 
     def refusals(self, kind: str, spellings: Iterable[str], scope: str = FAMILY) -> list[str]:
         """The refusal of every retired one of *spellings*, in order."""
         return [said for old in spellings if (said := self.refusal(kind, old, scope)) is not None]
 
     def rows_in(self, kind: str, scope: str) -> tuple[Row, ...]:
-        """Every row retiring a *kind* in *scope*: what a boundary that rewrites or filters reads."""
-        return tuple(row for row in self.rows if row.kind == kind and row.scope == scope)
+        """Every RULED row retiring a *kind* in *scope*: what a boundary that rewrites or filters reads."""
+        return tuple(row for row in self.rows if row.kind == kind and row.scope == scope and row.status == 'ruled')
 
     @cached_property
     def _index(self) -> dict[tuple[str, str, str], Row]:
         return {(row.kind, row.scope, row.old): row for row in self.rows}
 
 
-def _row(raw: object, origin: str, at: int) -> Row:
+def _strings(value: object) -> tuple[str, ...] | None:
+    """*value* as one or more strings: a string, or a non-empty list of them; ``None`` otherwise."""
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, list) and value and all(isinstance(one, str) for one in cast('list[object]', value)):
+        return tuple(cast('list[str]', value))
+    return None
+
+
+def _meta(value: object) -> tuple[tuple[str, str], ...] | None:
+    if not isinstance(value, dict):
+        return None
+    table = cast('dict[str, object]', value)
+    pairs = tuple((key, one) for key, one in table.items() if isinstance(one, str))
+    return pairs if len(pairs) == len(table) else None
+
+
+def _rows(raw: object, origin: str, at: int, kinds: AbstractSet[str]) -> tuple[Row, ...]:
+    """The rows one ``[[retired]]`` table declares: one per kind it names."""
     where = f'{origin} row {at}'
     door = _DOOR.format(origin=origin)
     if not isinstance(raw, dict):
         _refuse(f'{where} is not a table: {door}')
-    table = cast('dict[object, object]', raw)
+    table = cast('dict[str, object]', raw)
     if unknown := sorted(str(key) for key in set(table) - _FIELDS):
         _refuse(f'{where}: unknown key(s) {unknown}: {door}')
     if missing := [key for key in _REQUIRED if not table.get(key)]:
         _refuse(f'{where}: missing {missing}: {door}')
-    fields = {str(key): value for key, value in table.items() if isinstance(value, str)}
-    if len(fields) != len(table):
-        _refuse(f'{where}: every value is a string: {door}')
-    row = Row(
-        kind=fields['kind'],
-        old=fields['old'],
-        cls=fields['class'],
-        since=fields['since'],
-        scope=fields['scope'],
-        door=fields['door'],
-        new=fields.get('new', ''),
-        ruling=fields.get('ruling', ''),
-        origin=origin,
+    listed = {key: _strings(table[key]) for key in ('kind', 'new') if key in table}
+    meta = _meta(table['meta']) if 'meta' in table else ()
+    if meta is None:
+        _refuse(f'{where}: meta is a table of strings: {door}')
+    fields = {key: value for key, value in table.items() if isinstance(value, str) and key not in listed}
+    if None in listed.values() or len(fields) + len(listed) + ('meta' in table) != len(table):
+        _refuse(f'{where}: every value is a string (`kind` and `new` may be a list of them, `meta` a table): {door}')
+    rows = tuple(
+        Row(
+            kind=kind,
+            old=fields['old'],
+            cls=fields['class'],
+            since=fields['since'],
+            scope=fields['scope'],
+            door=fields['door'],
+            new=listed.get('new') or (),
+            ruling=fields.get('ruling', ''),
+            status=fields.get('status', 'ruled'),
+            match=fields.get('match', 'exact'),
+            spares=fields.get('spares', ''),
+            meta=meta,
+            origin=origin,
+        )
+        for kind in listed['kind'] or ()
     )
-    if defects := row_defects(row):
-        _refuse(f'{where} ({row.old!r}): {"; ".join(defects)}: {door}')
-    return row
+    for row in rows:
+        defects = [] if row.kind in kinds else [f'kind {row.kind!r} is none of {", ".join(sorted(kinds))}']
+        if defects := defects + row_defects(row):
+            _refuse(f'{where} ({row.old!r}): {"; ".join(defects)}: {door}')
+    return rows
 
 
 def row_defects(row: Row) -> list[str]:
-    """What breaks the schema in *row*: its kind, its class and what that class requires, its date."""
+    """What breaks the schema in *row*: its class and what that class requires, its date, status, match and spares.
+
+    Its kind is judged where the layers' ``[kinds]`` are known, at :func:`load`.
+    """
     found: list[str] = []
-    if row.kind not in KINDS:
-        found.append(f'kind {row.kind!r} is none of {", ".join(KINDS)}')
     if row.cls not in CLASSES:
         found.append(f'class {row.cls!r} is none of {", ".join(CLASSES)} (keep-valuable-options)')
     if row.cls == 'renamed' and not row.new:
@@ -172,37 +238,61 @@ def row_defects(row: Row) -> list[str]:
         found.append('a capability-dropped row cites the user ruling in `ruling` -- only the user drops one')
     if not _DATE.fullmatch(row.since):
         found.append(f'since {row.since!r} is not YYYY-MM-DD')
+    if row.status not in STATUSES:
+        found.append(f'status {row.status!r} is none of {", ".join(STATUSES)}')
+    if row.match not in MATCHES:
+        found.append(f'match {row.match!r} is none of {", ".join(MATCHES)}')
+    if (row.match == 'key-value') != _retired_match.is_key_value(row.old) and row.match != 'exact':
+        found.append('a key-value row spells `<key> = <value>`, and only a key-value row does')
+    if row.spares and row.match != 'glob':
+        found.append('only a glob row spares a named set')
+    found += [
+        f'placeholder {name!r} is written twice in `old`' for name in _retired_match.repeated_placeholders(row.old)
+    ]
     return found
 
 
-def _read(path: Path) -> tuple[Row, ...]:
+def _read(path: Path, inherited: AbstractSet[str]) -> tuple[tuple[Row, ...], frozenset[str]]:
+    """*path*'s rows and the kinds they may use: *inherited* and the file's own ``[kinds]``."""
     try:
         data = tomllib.loads(path.read_text(encoding='utf-8'))
     except tomllib.TOMLDecodeError as exc:
         _refuse(f'{path}: {exc}: {_DOOR.format(origin=path)}')
-    if unknown := sorted(set(data) - {'retired'}):
-        _refuse(f'{path}: unknown table(s) {unknown}; rows are [[retired]]: {_DOOR.format(origin=path)}')
-    rows = tuple(_row(raw, str(path), at) for at, raw in enumerate(data.get('retired', []), 1))
-    seen: dict[tuple[str, str, str], int] = {}
-    for at, row in enumerate(rows, 1):
+    if unknown := sorted(set(data) - {'retired', 'kinds'}):
+        _refuse(f'{path}: unknown table(s) {unknown}; rows are [[retired]], kinds [kinds]: {_DOOR.format(origin=path)}')
+    declared = cast('dict[str, object]', data.get('kinds', {}))
+    if again := sorted(set(declared) & set(inherited)):
+        _refuse(f'{path} [kinds] {again} is already a family kind: delete it from [kinds]')
+    if not all(isinstance(about, str) and about for about in declared.values()):
+        _refuse(f'{path} [kinds]: each kind says what it names, `<kind> = "<what>"`: {_DOOR.format(origin=path)}')
+    kinds = frozenset(inherited) | frozenset(declared)
+    rows = tuple(row for at, raw in enumerate(data.get('retired', []), 1) for row in _rows(raw, str(path), at, kinds))
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
         key = (row.kind, row.scope, row.old)
         if key in seen:
-            _refuse(f'{path} rows {seen[key]} and {at} both retire {key}: keep one')
-        seen[key] = at
-    return rows
+            _refuse(f'{path}: two rows retire {key}: keep one')
+        seen.add(key)
+    return rows, kinds
 
 
-def load(root: Path | None, *, base: Path = _BASE) -> Registry:
-    """The family base layered with *root*'s ``retired.toml`` (absent: no lab rows); a restated family row refused."""
-    rows = _read(base)
+def load(root: Path | None, *, base: Path = _BASE, spares: Mapping[str, AbstractSet[str]] | None = None) -> Registry:
+    """The family base layered with *root*'s ``retired.toml`` (absent: no lab rows); a restated family row refused.
+
+    *spares* binds each named exception set a glob row's ``spares`` names; an unbound name is refused.
+    """
+    rows, kinds = _read(base, frozenset(KINDS))
     lab_file = root / LAB_FILE if root is not None else None
-    if lab_file is None or not lab_file.is_file() or lab_file.resolve() == base.resolve():
-        return Registry(rows)
-    lab = _read(lab_file)
-    family_keys = {(row.kind, row.scope, row.old) for row in rows}
-    if restated := sorted(str((r.kind, r.scope, r.old)) for r in lab if (r.kind, r.scope, r.old) in family_keys):
-        _refuse(f'{lab_file} restates family row(s) {restated} of {base}: delete them from the lab layer')
-    return Registry(rows + lab)
+    if lab_file is not None and lab_file.is_file() and lab_file.resolve() != base.resolve():
+        lab, _ = _read(lab_file, kinds)
+        family_keys = {(row.kind, row.scope, row.old) for row in rows}
+        if restated := sorted(str((r.kind, r.scope, r.old)) for r in lab if (r.kind, r.scope, r.old) in family_keys):
+            _refuse(f'{lab_file} restates family row(s) {restated} of {base}: delete them from the lab layer')
+        rows += lab
+    bound = dict(spares or {})
+    if unbound := sorted({row.spares for row in rows if row.spares and row.spares not in bound}):
+        _refuse(f'spares {", ".join(map(repr, unbound))} is not bound: pass load(root, spares={{name: set}}) (D625)')
+    return Registry(rows, bound)
 
 
 @cache
@@ -219,18 +309,20 @@ def rust_table(registry: Registry) -> str:
     """``retired.rs``: every row as a Rust static and the one refusal lookup, generated, never hand-edited."""
     rows = '\n'.join(
         f'    Retired {{ kind: {_rs(r.kind)}, scope: {_rs(r.scope)}, old: {_rs(r.old)}, class: {_rs(r.cls)}, '
-        f'refusal: {_rs(r.refusal)} }},'
+        f'matching: {_rs(r.match)}, status: {_rs(r.status)}, refusal: {_rs(r.refusal)} }},'
         for r in registry.rows
     )
     return f"""// retired.rs -- generated by `python -m dev_lab.dev.retired rust`; edit retired.toml, never this (D625).
 
-/// One retired name: its kind, scope, spelling, class and the message its refusal prints.
+/// One retired name: its kind, scope, spelling, class, match mode, status and the message its refusal prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Retired {{
     pub kind: &'static str,
     pub scope: &'static str,
     pub old: &'static str,
     pub class: &'static str,
+    pub matching: &'static str,
+    pub status: &'static str,
     pub refusal: &'static str,
 }}
 
@@ -239,9 +331,13 @@ pub static RETIRED: [Retired; {len(registry.rows)}] = [
 {rows}
 ];
 
-/// The refusal of `old` as a retired `kind` in `scope` (`"{FAMILY}"`: retired everywhere); `None` when live.
+/// The refusal of the exact name `old` as a retired `kind` in `scope` (`"{FAMILY}"`: retired everywhere);
+/// `None` when live. A proposed row refuses nothing; a pattern row (`matching` other than exact) is the reader's.
 pub fn refusal(kind: &str, scope: &str, old: &str) -> Option<&'static str> {{
-    RETIRED.iter().find(|r| r.kind == kind && r.scope == scope && r.old == old).map(|r| r.refusal)
+    RETIRED
+        .iter()
+        .find(|r| r.matching == "exact" && r.status == "ruled" && r.kind == kind && r.scope == scope && r.old == old)
+        .map(|r| r.refusal)
 }}
 """
 
