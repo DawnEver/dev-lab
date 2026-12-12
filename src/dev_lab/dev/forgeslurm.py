@@ -45,6 +45,7 @@ from lab_commons.compute.measured import Measured
 from lab_commons.compute.presence import cached
 from lab_commons.config import config_path, section
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.accountcores import measured_grants
 from lab_commons.hpc.allocation import resolve
 from lab_commons.hpc.cluster import Runner, Unreachable, probe, scancel, submitter
 from lab_commons.hpc.config import Config
@@ -367,12 +368,9 @@ class SlurmCluster:
         The supply also lists AND counts the needs this checkout's prep job proved on a compute node (:func:`proven`):
         a part's demand asks one of each need, and a proven tool is no seat -- every task may run it (``math.inf``).
         """
-        read: list[tuple[Snapshot, str, int | None]] = []
-        probed: list[tuple[Grant, Snapshot]] = []
-        for grant in self.machine.grants:
-            snapshot = probe(self.connect(grant), grant.slurm_account)
-            read.append((snapshot, snapshot.quota.default_qos, grant.concurrent_cores))
-            probed.append((grant, snapshot))
+        grants = self.machine.grants
+        probed = measured_grants([(grant, probe(self.connect(grant), grant.slurm_account)) for grant in grants])
+        read = [(snapshot, snapshot.quota.default_qos, grant.concurrent_cores) for grant, snapshot in probed]
         usage = self.quota()
         left = quotawatch.admitted_files(usage, policy := quotawatch.declared_lines())
         account = SlurmAccount(read, files=math.inf if left is None else left)
@@ -392,8 +390,9 @@ class SlurmCluster:
         }
         day = hpcusage.parse(shell(hpcusage.COMMAND, None))  # the ONE sacct read: the budget's and the card's
         return Standing(
-            supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed), cores_held(probed)
-        )
+            supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed), cores_held(probed),
+            request_cap=(grants[0].request_cores, grants[0].request_cores_source),
+        )  # fmt: skip
 
     @property
     def scope(self) -> str:
@@ -409,7 +408,7 @@ def cores_held(probed: Sequence[tuple[Grant, Snapshot]]) -> str:
     """
     said = [
         f'{grant.user}/{grant.slurm_account} holds {sum(one.cpus for one in snapshot.usage.values()):g} '
-        f'of {grant.concurrent_cores}'
+        f'of {grant.concurrent_cores} from {grant.concurrent_cores_source}'
         for grant, snapshot in probed
         if grant.concurrent_cores is not None
     ]

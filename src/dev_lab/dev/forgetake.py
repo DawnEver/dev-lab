@@ -24,10 +24,13 @@ starves a large one.
 
 ON A CLUSTER SEAT ``cpu`` IS THE CONCURRENT-CORE CEILING (U-HPC-CONCURRENT, user rulings 2026-12-03: "not a 24 h
 total -- at most 16 cores at once", and 2026-12-04: 16 because verification's main job is testing, no cap on a
-research account): the supply's ``cpu`` is each ceilinged grant's ``concurrent_cores`` (16 by default on a
-``verification`` grant, none on research unless declared) less what its pending and running tasks hold
+research account): the supply's ``cpu`` is each ceilinged grant's ``concurrent_cores`` -- a grant override, else
+its Slurm account's MEASURED ``GrpTRES`` cpu (user 2026-12-10), else its declared ``cores``, else 16 on
+``verification`` -- less what its pending and running tasks hold
 (:func:`lab_commons.hpc.plan.headroom`), and a ``cpu`` refusal names the ceiling, the use
-(:attr:`ClaimPass.cores_held`) and the door (:data:`CORES_DOOR`).
+(:attr:`ClaimPass.cores_held`) and the door (:data:`CORES_DOOR`). A test REQUEST (outside CI) is held to its own
+field, the seat grant's ``request_cores`` (:attr:`ClaimPass.request_cap`,
+:func:`dev_lab.dev.forgeseatrequest.seat_refusal`).
 """
 
 from __future__ import annotations
@@ -98,9 +101,8 @@ __all__ = ['CORES_DOOR', 'ClaimPass', 'seat_runs', 'skips']
 
 #: What a part refused ``cpu`` under a grant's concurrent-core ceiling may do: wait, or raise the declared ceiling.
 CORES_DOOR: Final = (
-    "it starts as held cores end; to run more at once, raise concurrent_cores on that account's [[hpc.grant]] "
-    'in the family declaration (hosts-config family.toml; a verification grant defaults to 16, U-HPC-CONCURRENT '
-    '2026-12-04)'
+    "it starts as held cores end; the ceiling is the account's MEASURED GrpTRES cpu (sacctmgr, user 2026-12-10) -- "
+    'only the cluster raises it; a lower one is a [[hpc.grant]] concurrent_cores override in hosts-config family.toml'
 )
 
 
@@ -177,6 +179,9 @@ class ClaimPass:
     seat_role: str = ''
     #: A cluster seat's ``[serve.requests]`` bound (:mod:`dev_lab.dev.forgeseatrequest`); None: it runs no request.
     request_bound: RequestBound | None = None
+    #: The seat grant's request cap and its source (:attr:`lab_commons.hpc.grants.Grant.request_cores`): what every
+    #: running request may hold together (user 2026-12-10: 16 outside CI); ``None``: no cap (a box).
+    request_cap: tuple[float, str] | None = None
     #: Every run this cluster seat holds, sha -> its status context, kept current as the pass claims.
     seat_runs: dict[str, str] = dataclasses.field(default_factory=dict[str, str])
     #: The key of a part this pass left waiting for room on the cluster seat ('': none): requests then wait.
@@ -363,7 +368,7 @@ class ClaimPass:
             return why
         return seat_refusal(
             self.request_bound, declared or self._declared(wanted), sha=wanted.sha, runs=self.seat_runs,
-            parts_waiting=self.parts_waiting, held_cores=self.request_cores,
+            parts_waiting=self.parts_waiting, held_cores=self.request_cores, cap=self.request_cap,
         )  # fmt: skip
 
     def _blocked(self, wanted: Candidate) -> tuple[str, frozenset[str]]:

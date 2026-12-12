@@ -107,7 +107,8 @@ class Standing:
     *ceiling_gb* is the most memory one task may ask of any grant (:func:`lab_commons.hpc.plan.grantable_gb`;
     ``None``: no ceiling), the bound a cluster part's demand is held to. *cores_held* names each grant's
     concurrent-core ceiling against what its pending and running tasks hold (:func:`dev_lab.dev.forgeslurm.cores_held`;
-    ``''``: no ceiling), what a ``cpu`` refusal says.
+    ``''``: no ceiling), what a ``cpu`` refusal says. *request_cap* is the seat grant's request cap and its source
+    (:attr:`lab_commons.hpc.grants.Grant.request_cores`), what its running test requests may hold together.
     """
 
     supply: Supply
@@ -115,6 +116,7 @@ class Standing:
     facts: dict[str, object] = dataclasses.field(default_factory=dict)
     ceiling_gb: float | None = None
     cores_held: str = ''
+    request_cap: tuple[float, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -254,7 +256,7 @@ class Run:
     #: The ``request/<n>`` context of a request a verification seat runs (:mod:`dev_lab.dev.forgeseatrequest`); ''
     #: for a part. A request is pinned to its sha: never superseded, settled on its own context.
     request: str = ''
-    #: The cores a request run holds (its claimed demand), counted against ``[serve.requests] max_cores``.
+    #: The cores a request run holds (its claimed demand), counted against the seat grant's ``request_cores``.
     cpu: float = 0.0
     #: An integration run's BASE (:mod:`dev_lab.dev.increment`, D141): the nearest first parent standing PASS, whose
     #: diff to the run's sha selects what it runs; ``''`` runs everything.
