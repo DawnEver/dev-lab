@@ -4,7 +4,7 @@ code_roots = []
 # A worktree is a real second tree with its own src/, judged by the run inside it.
 pruned_paths = ['.claude/worktrees']
 # Every tool cache lives under output/cache/<tool>/, each tool NAMED (user ruling 2026-11-24): its files go unjudged.
-tool_caches = ['pytest', 'ruff', 'coverage', 'hypothesis', 'pyright']
+tool_caches = ['pytest', 'ruff', 'coverage', 'hypothesis', 'pyright', 'cargo']
 # SCRATCH-IS-NEVER-COMMITTED: the one-off sink, and when the SessionStart notice starts naming a one-off.
 scratch = 'scratch/'
 max_age = "3 d"
@@ -43,6 +43,24 @@ src = []
 tests = ['.py', '.json', '.jsonl', '.toml', '.txt', '.golden', '.gitattributes']
 'tests/_*' = ['.py', '.json', '.jsonl', '.toml', '.txt', '.golden', '.gitattributes']
 'tests/_*/*' = ['.py', '.json', '.jsonl', '.toml', '.txt', '.golden', '.gitattributes']
+# The Rust toolchain workspace (D35, PROPOSED): the #[kernel(...)] attribute, its grammar crate and the registry
+# scanner (B66, D569); its build dir is output/cache/cargo/ (rust/.cargo/config.toml).
+rust = ['.toml', '.lock']
+'rust/.cargo' = ['config.toml']
+'rust/crates' = []
+'rust/crates/*' = ['.toml']
+'rust/crates/*/src' = ['.rs']
+'rust/crates/*/tests' = ['.rs']
+'rust/crates/kernel_macro/tests/ui' = ['.rs', '.stderr']
+# The scanner's fixture repos: each one a rust/crates/<owner>/<child> tree (B66).
+'rust/crates/kernel_scan/tests/fixtures' = []
+'rust/crates/kernel_scan/tests/fixtures/*' = []
+'rust/crates/kernel_scan/tests/fixtures/*/rust' = []
+'rust/crates/kernel_scan/tests/fixtures/*/rust/crates' = []
+'rust/crates/kernel_scan/tests/fixtures/*/rust/crates/*' = []
+'rust/crates/kernel_scan/tests/fixtures/*/rust/crates/*/*' = ['.toml']
+'rust/crates/kernel_scan/tests/fixtures/*/rust/crates/*/*/src' = ['.rs']
+'rust/crates/kernel_scan/tests/fixtures/*/rust/crates/*/*/src/*' = ['.rs']
 # The IR schema fixture repo (docs-src/dev/ir-schema.md): a consumer's declaration, schema and catalogue.
 scratch = ['*']
 output = []

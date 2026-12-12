@@ -1,0 +1,5 @@
+error: kernel: `statement` is required; door: add `statement = "..."`
+ --> tests/ui/fail_missing_statement.rs:3:10
+  |
+3 | #[kernel(leaf = "f")]
+  |          ^^^^
