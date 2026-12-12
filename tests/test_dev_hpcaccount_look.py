@@ -922,8 +922,7 @@ def test_a_shell_shaped_build_key_is_refused(what: str, key: str) -> None:
         look.command_of(what, key, ROOT)
 
 
-def test_a_build_log_door_names_the_read_and_key() -> None:
-    door = lookslurm.build_log_door('log=/r/envs/0123abcd.log', 'ezztz')
-    assert door == 'hpcaccount look --account ezztz envlog 0123abcd'
-    assert lookslurm.build_log_door('log=/r/native/k1.log').endswith('nativelog k1')
+def test_a_build_log_door_names_the_read() -> None:
+    assert lookslurm.build_log_door('log=/r/envs/0123abcd.log') == 'look envlog'
+    assert lookslurm.build_log_door('log=/r/native/k1.log') == 'look nativelog'
     assert lookslurm.build_log_door('log=/r/runs/x.log') == ''

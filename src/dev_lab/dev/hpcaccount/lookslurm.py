@@ -44,15 +44,14 @@ def build_log_command(read: str, key: str, root: str) -> str:
     return f'tail -n {LOG_LINES} {path} 2>&1'
 
 
-def build_log_door(text: str, account: str = '<account>') -> str:
-    """The ``look`` door reading the env/native build log *text* names, else ``''``.
+def build_log_door(text: str) -> str:
+    """The read (``look envlog`` of ``python -m dev_lab.dev.hpcaccount``) of the log *text* names, else ``''``.
 
-    Short (``hpcaccount look``, the root implied): it stands in a forge status cut at 140 characters.
+    Short -- the key and the account are the log path's, beside it -- for a forge status cut at 139 characters.
     """
     if not (named := _BUILD_LOG.search(text)):
         return ''
-    read = next(r for r, d in BUILD_LOGS.items() if d == named[1])
-    return f'hpcaccount look --account {account} {read} {named[2]}'
+    return f'look {next(r for r, d in BUILD_LOGS.items() if d == named[1])}'
 
 
 def preps_command(root: str) -> str:
