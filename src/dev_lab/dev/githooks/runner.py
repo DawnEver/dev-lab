@@ -384,7 +384,7 @@ def run_stage(
         )
         return 0
     try:
-        if stage == 'pre-push' and _bootstrap(root, git_args, parse_push_lines(stdin)):
+        if stage == 'pre-push' and forgerepo.admit_push(root, git_args, stdin):
             return 0
         if lagging := (None if borrowed else kitlag.kit_behind_lock(stage, root)) or kitlag.kit_behind_integration(
             stage, root
@@ -417,19 +417,6 @@ def _past_clean_merge(stage: str, root: Path, hooks: Sequence[Hook]) -> list[Hoo
         else:
             kept.append(hook)
     return kept
-
-
-def _bootstrap(root: Path, git_args: Sequence[str], push: Sequence[PushLine]) -> bool:
-    """Whether *push* is the EMPTY-REPO-BOOTSTRAP push (:func:`dev_lab.dev.forgerepo.admitted`), said and logged.
-
-    It is the one push no row judges: every row's refusal on an empty origin names this door, and
-    :mod:`~dev_lab.dev.forgerepo` re-checks every fact of it (empty origin, declaring sha, exactly the three refs).
-    """
-    said = forgerepo.admitted(root, push, git_args[1] if len(git_args) > 1 else 'origin') if push else None
-    if said:
-        emit(said)
-        _log(root, 'pre-push', {}, push)
-    return bool(said)
 
 
 def _run_stage(

@@ -243,7 +243,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             statuses=lambda h=head: status_list(unprompted_client(args.root), h),
             chain=lambda h=head: stands(args.root, unprompted_client(args.root), h),
         )
-        door = forgerepo.door_line(trunk and not decided.allowed and set(old) == {'0'})
+        door = forgerepo.door_line(created=trunk and not decided.allowed and set(old) == {'0'})
         emit(f'{decided.message}\n{door}' if door else decided.message)
         allowed = allowed and decided.allowed
     return 0 if allowed else 1

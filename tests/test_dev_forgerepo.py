@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from dev_lab.dev import forgerepo, rangebase
-from dev_lab.dev.forgerepo import ENV, MARKER, RULE_ID, admitted, bootstrap, door_line
+from dev_lab.dev.forgerepo import MARKER, RULE_ID, admitted, bootstrap, door_line
 from dev_lab.dev.githooks._gitread import ZERO_SHA, PushLine
 from dev_lab.dev.githooks.runner import run_stage
 from dev_lab.dev.githooks.table import Hook
@@ -31,10 +31,8 @@ _DECL = (
 
 
 def _git(cwd: Path, *args: str) -> str:
-    done = subprocess.run(
-        [_GIT, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=', *args],
-        cwd=cwd, capture_output=True, text=True, encoding='utf-8', check=True, timeout=60,
-    )  # fmt: skip
+    argv = [_GIT, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=', *args]
+    done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding='utf-8', check=True, timeout=60)
     return done.stdout.strip()
 
 
@@ -97,13 +95,11 @@ def test_a_sha_declaring_no_integrator_is_refused(work: Path, capsys: pytest.Cap
 
 def test_admitted_only_for_the_exact_bootstrap_push(work: Path) -> None:
     sha = _git(work, 'rev-parse', 'HEAD')
-    env = {ENV: sha}
-    assert admitted(work, _lines(sha), 'origin', env) is not None
-    assert admitted(work, _lines(sha), 'origin', {}) is None  # no intent
-    assert admitted(work, _lines(sha)[:2], 'origin', env) is None  # the marker missing
+    assert admitted(work, _lines(sha), 'origin') is not None
+    assert admitted(work, _lines(sha)[:2], 'origin') is None  # the marker -- the intent -- missing
     old = _git(work, 'rev-parse', 'HEAD~1')
-    assert admitted(work, _lines(old), 'origin', {ENV: old}) is None  # not a declaring sha
-    assert admitted(work, _lines(sha), 'origin', env, read=lambda _r, _o: ['refs/heads/x']) is None
+    assert admitted(work, _lines(old), 'origin') is None  # not a declaring sha
+    assert admitted(work, _lines(sha), 'origin', read=lambda _r, _o: ['refs/heads/x']) is None
 
 
 def test_the_runner_admits_the_bootstrap_push_without_running_a_row(work: Path) -> None:
@@ -114,12 +110,9 @@ def test_the_runner_admits_the_bootstrap_push_without_running_a_row(work: Path) 
     def refuse(*_args: object, **_kw: object) -> tuple[int, str]:
         return 1, 'refused'
 
-    monkey = pytest.MonkeyPatch()
-    with monkey.context() as patch:
-        patch.setenv(ENV, sha)
-        assert run_stage('pre-push', ['origin', 'origin'], root=work, stdin=stdin, hooks=(wall,), runner=refuse) == 0
-        patch.delenv(ENV)
-        assert run_stage('pre-push', ['origin', 'origin'], root=work, stdin=stdin, hooks=(wall,), runner=refuse) == 1
+    assert run_stage('pre-push', ['origin', 'origin'], root=work, stdin=stdin, hooks=(wall,), runner=refuse) == 0
+    partial = ''.join(f'{line.line}\n' for line in _lines(sha)[:2])
+    assert run_stage('pre-push', ['origin', 'origin'], root=work, stdin=partial, hooks=(wall,), runner=refuse) == 1
 
 
 def test_the_walls_on_an_empty_origin_name_the_door(work: Path) -> None:

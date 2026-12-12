@@ -259,7 +259,7 @@ def _judge_ref(root: Path, policy: Policy, fields: Sequence[str]) -> list[str]:
         found += _forge_merges_only(root, policy, old, sha)
     elif branch == policy.integration:
         found += _merges_only(root, policy, old, sha)
-    if found and (door := forgerepo.door_line(_zero(old) and branch in {policy.trunk, policy.integration})):
+    if found and (door := forgerepo.door_line(created=_zero(old) and branch in {policy.trunk, policy.integration})):
         found[-1] = f'{found[-1]}\n{door}'
     return found
 
