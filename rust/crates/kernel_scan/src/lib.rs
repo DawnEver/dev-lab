@@ -40,6 +40,9 @@ impl fmt::Display for Refusal {
 const OUT_OF_SIGHT: &str = "door: annotate the expanded fn";
 
 /// Scans `<repo>/rust/crates`; returns the kernels sorted by id, or every refusal found.
+///
+/// # Errors
+/// Every [`Refusal`] found (unreadable source, bad attribute, duplicate id, colliding prefix, out-of-sight kernel).
 pub fn scan(repo: &Path) -> Result<Vec<Entry>, Vec<Refusal>> {
     let crates_root = repo.join("rust").join("crates");
     let mut refusals = Vec::new();
@@ -112,6 +115,7 @@ fn rel_slash(base: &Path, path: &Path) -> String {
 }
 
 /// Two crates collide when one's derived id prefix equals or extends the other's (`a.b` vs `a.b.c`).
+#[must_use]
 pub fn prefix_collisions(crates: &[(String, PathBuf)]) -> Vec<Refusal> {
     let mut out = Vec::new();
     for (i, (a, _)) in crates.iter().enumerate() {
@@ -278,8 +282,7 @@ impl<'ast> Visit<'ast> for FileVisitor<'_> {
             .path
             .segments
             .last()
-            .map(|s| s.ident.to_string())
-            .unwrap_or_default();
+            .map_or_else(String::new, |s| s.ident.to_string());
         if name == "include" {
             let target = syn::parse2::<syn::LitStr>(mac.tokens.clone())
                 .ok()
@@ -305,6 +308,10 @@ impl<'ast> Visit<'ast> for FileVisitor<'_> {
 }
 
 /// The registry TOML: one `[kernel."<id>"]` table per kernel; `lean_root` roots each derived theorem name.
+///
+/// # Panics
+/// Never in practice: a table of strings and string arrays always serializes to TOML.
+#[must_use]
 pub fn render(lean_root: &str, entries: &[Entry]) -> String {
     let mut kernels = toml::Table::new();
     for e in entries {
@@ -332,8 +339,14 @@ mod tests {
     #[test]
     fn module_paths() {
         let src = Path::new("c/src");
-        assert!(module_path(src, Path::new("c/src/lib.rs")).is_empty());
-        assert!(module_path(src, Path::new("c/src/main.rs")).is_empty());
+        assert_eq!(
+            module_path(src, Path::new("c/src/lib.rs")),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            module_path(src, Path::new("c/src/main.rs")),
+            Vec::<String>::new()
+        );
         assert_eq!(module_path(src, Path::new("c/src/a/mod.rs")), vec!["a"]);
         assert_eq!(module_path(src, Path::new("c/src/a/b.rs")), vec!["a", "b"]);
         assert_eq!(
@@ -346,7 +359,10 @@ mod tests {
     fn prefixes_collide_when_one_extends_another() {
         let c = |s: &str| (s.to_owned(), PathBuf::new());
         assert_eq!(prefix_collisions(&[c("a/b"), c("a/b/c")]).len(), 1);
-        assert!(prefix_collisions(&[c("a/b"), c("a/bc"), c("a_b/c")]).is_empty());
+        assert_eq!(
+            prefix_collisions(&[c("a/b"), c("a/bc"), c("a_b/c")]),
+            Vec::<Refusal>::new()
+        );
     }
 
     #[test]
