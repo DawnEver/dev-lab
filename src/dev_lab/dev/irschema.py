@@ -32,10 +32,12 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.irmodel import IR
 
-__all__ = ['changed_reach', 'consumers', 'main', 'stale', 'stale_refusal']
+__all__ = ['changed_reach', 'consumers', 'main', 'not_ignored', 'stale', 'stale_refusal']
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 60.0
+#: ``git check-ignore``'s exit for a failure (as opposed to 1: not ignored).
+_GIT_FAILED: Final = 128
 _GENERATE: Final = 'python -m dev_lab.dev.irschema generate'
 #: The path every test's footprint reaches (pytest's configuration): a MAJOR change selects through it.
 _EVERYTHING: Final = 'pyproject.toml'
@@ -53,8 +55,36 @@ def stale(ir: IR) -> list[str]:
     return out
 
 
+def not_ignored(ir: IR) -> list[str]:
+    """``IR-GENERATED-NOT-IGNORED`` when the root ``.gitignore`` leaves the generated modules tracked.
+
+    Silent without git or outside a repository (``check-ignore`` exits 1 only for a path it does not ignore); a
+    ``check-ignore`` that fails inside a repository (a ``.git`` beside the root) is refused rather than read as ignored.
+    """
+    package_dir = ir.declaration.package_dir.replace('\\', '/').strip('/')
+    try:
+        done = _door.run(
+            [_GIT, '-C', str(ir.declaration.root), 'check-ignore', '-q', f'{package_dir}/_ir_probe.py'],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            check=False,
+            timeout=_GIT_TIMEOUT_S,
+        )
+    except OSError:
+        return []
+    if done.returncode == _GIT_FAILED and (ir.declaration.root / '.git').exists():
+        why = (done.stderr or '').strip() or f'exit {_GIT_FAILED}'
+        failed = f'git check-ignore failed in {ir.declaration.root} ({why}) -- repair the repository'
+        return [f'IR-GENERATED-NOT-IGNORED: {failed}']
+    if done.returncode != 1:
+        return []
+    door = f"add '/{package_dir}/' (or '_ir_*.py') to the repository's root .gitignore"
+    return [f'IR-GENERATED-NOT-IGNORED: {package_dir}/_ir_*.py is not git-ignored -- {door}']
+
+
 def stale_refusal(root: Path) -> str | None:
-    """What ``verify`` refuses on: a malformed IR, a missing bump, or a stale generated file; ``None`` otherwise."""
+    """What ``verify`` refuses on: a malformed IR, a missing bump, a stale or un-ignored generated file, or ``None``."""
     if not (root / 'pyproject.toml').is_file():
         return None
     try:
@@ -63,7 +93,7 @@ def stale_refusal(root: Path) -> str | None:
         return str(error)
     if ir is None:
         return None
-    lines = [line for line in (bump_refusal(at_revision(root, 'HEAD'), ir),) if line] + stale(ir)
+    lines = [line for line in (bump_refusal(at_revision(root, 'HEAD'), ir),) if line] + stale(ir) + not_ignored(ir)
     return '\n'.join(lines) or None
 
 
