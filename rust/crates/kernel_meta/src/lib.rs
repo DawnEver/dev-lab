@@ -90,7 +90,7 @@ impl fmt::Display for KernelError {
             ErrorKind::Missing(k) => write!(f, "kernel: `{k}` is required; door: add `{k} = \"...\"`"),
             ErrorKind::BadLeaf(l) => write!(
                 f,
-                "kernel: leaf `{l}` does not match ^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$; door: write lower snake_case segments joined by `.` (the owner, child and module prefix are derived, never written)"
+                "kernel: leaf `{l}` does not match {SEGMENT}(\\.{SEGMENT})*; door: write lower snake_case segments joined by `.`, no `__` and no trailing `_` (two names must not map to one Lean theorem; the owner, child and module prefix are derived, never written)"
             ),
             ErrorKind::EmptyStatement => write!(f, "kernel: `statement` is empty after whitespace normalization; door: state the claim the kernel computes"),
             ErrorKind::Derived(k) => write!(
@@ -221,14 +221,23 @@ fn proof_value(value: &Expr) -> Result<Proof, KernelError> {
     }
 }
 
-/// `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`
+/// One id segment (crate directory, module or leaf part): lower snake case with no `__` and no trailing `_`, so
+/// two segments never map to one `UpperCamel` Lean name.
+pub const SEGMENT: &str = "[a-z][a-z0-9]*(_[a-z0-9]+)*";
+
+/// Whether `seg` matches [`SEGMENT`].
+#[must_use]
+pub fn valid_segment(seg: &str) -> bool {
+    let mut chars = seg.chars();
+    matches!(chars.next(), Some('a'..='z'))
+        && seg.split('_').all(|w| !w.is_empty())
+        && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
+}
+
+/// `SEGMENT(\.SEGMENT)*`
 #[must_use]
 pub fn valid_leaf(leaf: &str) -> bool {
-    leaf.split('.').all(|seg| {
-        let mut chars = seg.chars();
-        matches!(chars.next(), Some('a'..='z'))
-            && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
-    })
+    leaf.split('.').all(valid_segment)
 }
 
 /// Collapses every whitespace run to one space and trims.
@@ -412,7 +421,9 @@ mod tests {
         for ok in ["a", "iso_p2.stiffness", "a1_b"] {
             assert!(valid_leaf(ok), "{ok}");
         }
-        for bad in ["", "1a", "_a", "a..b", "a.", "a-b", "aB"] {
+        for bad in [
+            "", "1a", "_a", "a..b", "a.", "a-b", "aB", "a__b", "a_", "a.b_",
+        ] {
             assert!(!valid_leaf(bad), "{bad}");
         }
     }
