@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from dev_lab.dev import notices
+from dev_lab.dev import _notices_npm, notices
 from dev_lab.dev.notices import UNKNOWN, NoticeData, UnknownLicense, normalize_license, notice_data, refuse_unknown
 
 if TYPE_CHECKING:
@@ -112,7 +112,7 @@ def _link(target: Path, link: Path) -> None:
 
 def test_npm_production_closure_carries_texts_and_excludes_dev(tmp_path: Path) -> None:
     _pnpm_tree(tmp_path / 'gui')
-    rows, skipped = notices.npm_packages(tmp_path / 'gui', overrides={})
+    rows, skipped = _notices_npm.npm_packages(tmp_path / 'gui', overrides={})
     assert skipped == []
     by_name = {pkg.name: pkg for pkg in rows}
     assert set(by_name) == {'apache', 'mit'}
@@ -126,7 +126,7 @@ def test_npm_production_closure_carries_texts_and_excludes_dev(tmp_path: Path) -
 
 def test_a_root_without_node_modules_is_skipped_and_named(tmp_path: Path) -> None:
     _package(tmp_path / 'gui', {'name': 'gui', 'dependencies': {'x': '1'}})
-    rows, skipped = notices.npm_packages(tmp_path / 'gui', overrides={})
+    rows, skipped = _notices_npm.npm_packages(tmp_path / 'gui', overrides={})
     assert rows == []
     assert len(skipped) == 1
     assert 'no node_modules' in skipped[0]

@@ -30,6 +30,7 @@ __all__ = [
     'CLIPPY_LINTS',
     'DENIED_PEDANTIC',
     'RUST_LINTS',
+    'clippy_flags',
     'denied_lints',
 ]
 
@@ -75,3 +76,13 @@ def denied_lints() -> tuple[str, ...]:
         _, exact, _ = CARGO_SECTION_ROWS[table]
         found += [f'{prefix}{lint}' for lint, value in exact.items() if _level(value) == 'deny']
     return tuple(found)
+
+
+def clippy_flags() -> list[str]:
+    """Clippy's lint flags: every warning denied, pedantic allowed, then every lint the family's rows deny.
+
+    rustc applies lint flags in order and the last one naming a lint wins, so ``-A clippy::pedantic`` after
+    ``-D warnings`` lifts only pedantic (which stays ``warn`` in the rendered manifest, seen locally), and the rows'
+    denies after it put the named pedantic lints back: every rustc and default-group warning still fails CI.
+    """
+    return ['-D', 'warnings', '-A', 'clippy::pedantic', *(f for lint in denied_lints() for f in ('-D', lint))]

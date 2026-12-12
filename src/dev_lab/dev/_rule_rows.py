@@ -358,15 +358,11 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'SCRIPT-MATCHES-LANGUAGE',
         (
-            'English is the source: no tracked CJK except under `attic/` and root `archived/`, and a translation in '
-            'a language declared in `[tool.dev_lab.translations] languages` -- `<stem>.<tag>.md|toml|json` beside '
-            'its English `<stem>.md|toml|json`, or `<root>/<tag>/<rel>` beside `<root>/<rel>` for a declared '
-            '`roots` entry -- carries ASCII and its own script only (an orphan is refused by name, an unmapped tag '
-            'names `translations.LANGUAGE_SCRIPTS`); memory and tasks are English only, quotes marked '
-            '`(user, translated)` '
-            '(D26). A population too large for one commit is a RATCHET: a repo declares files still carrying '
-            'forbidden text in `[tool.dev_lab.translations] declared`, a NAMED SET that may only shrink; a '
-            'declared file with none left is an ORPHANED waiver, refused like an undeclared one.'
+            'No tracked CJK except under `attic/`, root `archived/`, and a twin in a `[tool.dev_lab.translations] '
+            'languages` tag (`<stem>.<tag>.md|toml|json` beside its source, or `<root>/<tag>/<rel>` under `roots`), '
+            'which carries ASCII and its own script only (orphans refused); memory and tasks are English (D26). A '
+            'RATCHET: files still carrying forbidden text are a `declared` NAMED SET that may only shrink; a declared '
+            'file with none left is an ORPHANED waiver, refused like an undeclared one.'
         ),
         ('tests/test_dev_translations.py', 'tests/test_famtests_alwayson.py'),
     ),

@@ -322,7 +322,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'backedup',  # a file replaced whole, its previous content kept: the machine-file doors' one write (2026-11-20)
     'nightlycron',  # ORIGINAL: split from ciworkflows: a workflow's nightly declaration as a cron (D63, 2026-11-19)
     'nativewheels',  # ORIGINAL: no consumer built a wheel per OS before this opt-in (#981, 2026-11-27)
-    'sitedeploy',  # ORIGINAL: no consumer deployed a site from CI before this opt-in (2026-12-11)
     'rendergoldens',  # ORIGINAL: no consumer pinned another repo's renders (contract 5, 2026-11-12)
     # ORIGINAL: new mechanisms no consumer held a file for.
     'automode',

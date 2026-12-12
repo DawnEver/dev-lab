@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import open_task, plant_ledger
 
-from dev_lab.dev import sessionbranch
+from dev_lab.dev import _sessionbranch_task
 from dev_lab.dev._rename_door import rename_remedy
 from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.branchset import branchset_from
@@ -853,7 +853,7 @@ def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(repo: Path) 
 
 
 def _visibility(monkeypatch: pytest.MonkeyPatch, *, private: bool) -> None:
-    monkeypatch.setattr(sessionbranch, 'repo_is_private', lambda _root: (private, ''))
+    monkeypatch.setattr(_sessionbranch_task, 'repo_is_private', lambda _root: (private, ''))
 
 
 def test_a_public_alias_is_accepted_on_a_public_remote(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -883,7 +883,7 @@ def test_a_private_remote_keeps_the_slug_and_refuses_the_alias(repo: Path, monke
 
 def test_a_task_without_an_alias_never_asks_the_visibility(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _tasks()
-    monkeypatch.setattr(sessionbranch, 'repo_is_private', lambda _root: pytest.fail('asked'))
+    monkeypatch.setattr(_sessionbranch_task, 'repo_is_private', lambda _root: pytest.fail('asked'))
     assert _p7(repo, 'pr/toolchain/x', _AGENT) == []
 
 

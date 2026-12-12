@@ -981,3 +981,60 @@ def test_every_frozen_wall_and_the_conflict_refusal_name_resolve(sync_merge: Pat
     msg = sync_merge / 'msg.txt'
     msg.write_text('Merge main\n', encoding='utf-8')
     assert mergeresolution.main([str(msg)]) == 1
+
+
+# ---- withdraw: one file leaves the draft record, all or nothing ----------------------------------------------------
+
+
+def _drafts(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Draft the settings file and a file inside the frozen docs directory; the drafted record's path."""
+    monkeypatch.chdir(repo)
+    for path, data in ((_SETTINGS, b'{"a": 1}\n'), (f'{_DOCS}/a.md', b'# B\n')):
+        source = repo / 'proposed.bin'
+        source.write_bytes(data)
+        assert frozen.main(['draft', path, '--from', str(source)], stdout=io.BytesIO()) == 0
+    return next((repo / 'output').rglob(frozen.DRAFT_NAME))
+
+
+def test_withdraw_drops_one_draft_and_repins_only_the_rest(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _drafts(repo, monkeypatch)
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', _SETTINGS], stdout=out) == 0
+    assert f'still drafted: {_DOCS}/a.md' in out.getvalue().decode('utf-8')
+    record = frozen.drafted(repo)
+    assert record is not None
+    assert set(record['files']) == {f'{_DOCS}/a.md'}
+    pins = frozen.parse(record['freeze']).frozen
+    assert pins[_SETTINGS] == _oid(repo, _SETTINGS)  # back to the root's
+    assert pins[_DOCS] != _oid(repo, _DOCS)  # still the drafted tree
+
+
+def test_withdraw_of_an_undrafted_file_refuses_naming_the_drafted(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _drafts(repo, monkeypatch)
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', 'nope.txt'], stdout=out) == 1
+    said = out.getvalue().decode('utf-8')
+    assert 'nope.txt has no draft entry' in said
+    assert _SETTINGS in said
+
+
+def test_withdraw_is_all_or_nothing_when_a_repin_fails(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    where = _drafts(repo, monkeypatch)
+    before = where.read_bytes()
+
+    def broken(*_args: object) -> tuple[str, str, str]:
+        msg = 'planted: a remaining file cannot be re-pinned'
+        raise ValueError(msg)
+
+    monkeypatch.setattr(frozen, '_pin', broken)
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', _SETTINGS], stdout=out) == 1
+    assert 'planted' in out.getvalue().decode('utf-8')
+    assert next((repo / 'output').rglob(frozen.DRAFT_NAME)).read_bytes() == before  # the old record, untouched
+
+
+def test_withdrawing_the_last_draft_removes_the_record(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _drafts(repo, monkeypatch)
+    assert frozen.main(['withdraw', _SETTINGS], stdout=io.BytesIO()) == 0
+    assert frozen.main(['withdraw', f'{_DOCS}/a.md'], stdout=io.BytesIO()) == 0
+    assert frozen.drafted(repo) is None
