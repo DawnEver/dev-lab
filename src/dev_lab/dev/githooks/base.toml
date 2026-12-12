@@ -197,6 +197,15 @@ run = ["python", "-m", "dev_lab.dev.envreads"]
 kit_only = true
 always_run = true
 
+# IR-VERSION-NOT-BUMPED at push (dev_lab.dev.irversion): each pushed head's IR schema is judged against its merge base
+# with origin/<integration> (HEAD, named, when none is declared), so a schema change committed before regenerating is
+# still asked for its bump; the refusal names the commits and the version to set. Silent in a repo with no IR.
+[[pre-push]]
+id = "ir-version-bumped"
+run = ["python", "-m", "dev_lab.dev.irversion"]
+kit_only = true
+always_run = true
+
 # The session-branch invariants at push, local reads only (dev_lab.dev.sessionbranch): a declared session branch
 # or the trunk is published from that very local branch (PUBLISH-IS-THE-LOCAL-REF), by fast-forward
 # (SESSION-HISTORY-ONLY-GROWS), and the integration branch by audited merges (INTEGRATION-IS-MERGES-ONLY);
