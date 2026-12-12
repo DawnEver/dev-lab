@@ -1,0 +1,12 @@
+[package]
+name = "kernel_meta"
+description = "The one #[kernel(...)] grammar, id rule and statement hash (B66)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+syn.workspace = true
+quote.workspace = true
+proc-macro2.workspace = true
+sha2.workspace = true

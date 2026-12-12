@@ -1,0 +1,19 @@
+# dev-lab's Rust toolchain workspace (D35): the #[kernel(...)] attribute (B66, D569), shared by every lab.
+[workspace]
+resolver = "2"
+members = ["crates/kernel_meta", "crates/kernel_macro", "crates/kernel_scan"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+kernel_meta = { path = "crates/kernel_meta" }
+syn = { version = "2", features = ["full", "extra-traits", "visit"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+sha2 = "0.10"
+walkdir = "2"
+toml = "0.8"
+trybuild = "1"

@@ -1,0 +1,18 @@
+[package]
+name = "kernel_macro"
+description = "The #[kernel(...)] attribute: checks the claim, re-emits the fn with one doc line (B66)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+kernel_meta.workspace = true
+syn.workspace = true
+quote.workspace = true
+proc-macro2.workspace = true
+
+[dev-dependencies]
+trybuild.workspace = true
