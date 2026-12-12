@@ -16,7 +16,12 @@ content has an owner, so it is promoted), ``repro-repo``
 (PROPOSED 2026-12-11: a throwaway git repo an agent built to reproduce a test -- admitted only for a top-level entry
 that is its own repo with no remote, no remote-tracking ref, no alternates and no stash, so nothing it holds exists or
 was meant to exist anywhere else; that its tracked content is a fixture is the caller's honesty, as for
-``spent-helper``), ``regenerable`` (a finished analysis's output re-derivable from tracked commits by a named
+``spent-helper``), ``dependency-clone`` (PROPOSED 2026-12-12: a git clone of a third-party upstream an aborted
+build-tool fetch left behind -- admitted only for a top-level entry that is its own repo whose ``origin`` is not a
+remote of the enclosing checkout and shares no commit with it, with no local commit absent from its remote-tracking
+refs, no untracked or modified file and no stash: a pristine clone of someone else's repository holding no work of
+ours),
+``regenerable`` (a finished analysis's output re-derivable from tracked commits by a named
 command, such as a checker's report at named SHAs -- refused on code and owned-shaped files, which are work, not
 output). ``promoted`` removes what is left once the content lives at its owner.
 
@@ -47,6 +52,7 @@ REASONS: Final = {
     'spent-helper': 'an agent-written script or note whose step is finished and whose content has no owner',
     'regenerable': 'a finished analysis output re-derivable from tracked commits by a named command',
     'repro-repo': 'a throwaway git repo built to reproduce a test: its own repo, no remote, no stash, a fixture',
+    'dependency-clone': 'PROPOSED: a pristine clone of a third-party upstream: origin not this repo, nothing unpushed',
     'promoted': 'its content now lives at its owner (src/ with tests, memory, output/logs)',
 }
 #: Each promote class and the owner it names.
@@ -115,10 +121,52 @@ def repro_repo_misfit(entry: Path) -> str | None:
     return None
 
 
+def _own_repo_misfit(entry: Path) -> str | None:
+    dot = entry / '.git'
+    if not dot.is_dir() or Path(_git(entry, 'rev-parse', '--absolute-git-dir') or '.').resolve() != dot.resolve():
+        return 'not its own git repo (no .git directory of its own)'
+    return None
+
+
+def dependency_clone_misfit(entry: Path) -> str | None:
+    """Why *entry* is not a pristine clone of a third-party upstream holding no work of ours, or None.
+
+    PROPOSED (2026-12-12). A clone of this repository is refused by its origin URL (a remote of the enclosing checkout,
+    or the checkout's own path) or by its HEAD commit being present in the enclosing checkout.
+    """
+    if why := _own_repo_misfit(entry):
+        return why
+    origin = _git(entry, 'remote', 'get-url', 'origin')
+    if not origin:
+        return 'it has no origin remote: not a clone (a throwaway repo leaves as repro-repo)'
+    keep = 'commit and push that work, or keep the entry'
+    top = _git(entry.parent, 'rev-parse', '--show-toplevel')
+    ours = {_git(entry.parent, 'remote', 'get-url', name) for name in _git(entry.parent, 'remote').split()}
+    head = _git(entry, 'rev-parse', 'HEAD')
+    local = bool(top) and Path(origin).exists() and Path(origin).resolve() == Path(top).resolve()
+    shared = bool(top and head) and _git(entry.parent, 'cat-file', '-t', head) == 'commit'
+    failed = (
+        (origin in ours or local or shared, f'it is a clone of this repository ({origin}): {keep}'),
+        ((entry / '.git/objects/info/alternates').is_file(), 'it borrows objects through alternates: keep the entry'),
+        (
+            bool(_git(entry, 'rev-list', '--branches', '--not', '--remotes')),
+            f'it holds local commits not on its remote: {keep}',
+        ),
+        (
+            bool(_git(entry, '--no-optional-locks', 'status', '--porcelain')),
+            f'it holds untracked or modified files: {keep}',
+        ),
+        (bool(_git(entry, 'stash', 'list')), f'it holds a stash: {keep}'),
+    )
+    return next((why for bad, why in failed if bad), None)
+
+
 def misfits(entry: Path, reason: str) -> list[str]:
     """The files of *entry* that contradict *reason* (``[]`` when it fits)."""
     if reason == 'repro-repo':
         return [f'{entry.name}/ ({why})'] if (why := repro_repo_misfit(entry)) else []
+    if reason == 'dependency-clone':
+        return [f'{entry.name}/ ({why})'] if (why := dependency_clone_misfit(entry)) else []
     return sorted(p.relative_to(entry.parent).as_posix() for p in _files(entry) if not _fits(reason, p, entry))
 
 

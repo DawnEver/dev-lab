@@ -182,14 +182,19 @@ def _scratch_door(rel_dir: str, layout: Layout, *, repo: bool = False) -> str:
     """The door out of a copy at *rel_dir* inside scratch: discard its top-level entry; empty elsewhere.
 
     A top-level entry that is its own git repo (*repo*) is named with ``--as repro-repo``, which the discard itself
-    admits only when the repo has no remote and no stash.
+    admits only when the repo has no remote and no stash, or ``--as dependency-clone`` (PROPOSED), admitted only for a
+    pristine clone of a third-party upstream.
     """
     if not _in_scratch(rel_dir, layout) or rel_dir == layout.scratch:
         return ''
     entry = '/'.join(rel_dir.split('/')[: layout.scratch.count('/') + 2])
     door = f' An experiment of this session leaves by: python -m dev_lab.dev.scratch discard {entry}'
     if repo and entry == rel_dir:
-        door += ' --as repro-repo (a throwaway repo built to reproduce a test; refused if it has a remote or a stash)'
+        door += (
+            ' --as repro-repo (a throwaway repo built to reproduce a test; refused if it has a remote or a stash)'
+            ' or --as dependency-clone (a pristine clone of a third-party upstream; refused on a clone of this repo'
+            ' or one holding unpushed, untracked or stashed work)'
+        )
     return door
 
 

@@ -102,6 +102,7 @@ def test_discard_names_one_entry_and_its_reason_and_judges_derived_classes(tmp_p
         'spent-helper',
         'regenerable',
         'repro-repo',
+        'dependency-clone',
         'promoted',
     }
 
@@ -247,3 +248,51 @@ def test_a_spent_repro_repo_is_discarded_and_one_with_a_remote_or_stash_is_refus
     assert not (tmp_path / 'scratch/tracking').exists()
     assert not (tmp_path / 'scratch/halfbuilt').exists()
     assert (tmp_path / 'scratch/stashed').exists()
+
+
+def _upstream(tmp_path, name: str) -> object:
+    """A local bare repo standing in for a third-party upstream (no network)."""
+    work = tmp_path / 'up' / name
+    _git('init', '-q', str(work))
+    (work / 'lib.lean').write_text('x\n', encoding='utf-8')
+    _git('-C', str(work), 'add', 'lib.lean')
+    _git('-C', str(work), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'upstream')
+    bare = tmp_path / 'up' / f'{name}.git'
+    _git('clone', '-q', '--bare', str(work), str(bare))
+    return bare
+
+
+def test_a_pristine_dependency_clone_is_discarded_and_one_holding_work_or_this_repo_is_refused(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """2026-12-12: an aborted build-tool fetch left upstream clones in scratch that no discard reason admitted."""
+    _repo(tmp_path)
+    _git('-C', str(tmp_path), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base')
+    upstream = _upstream(tmp_path, 'mathlib')
+    for name in ('pristine', 'unpushed', 'untracked'):
+        _git('clone', '-q', str(upstream), str(tmp_path / 'scratch' / name))
+    _git('clone', '-q', str(tmp_path), str(tmp_path / 'scratch' / 'ours'))
+    _plant(tmp_path, 'scratch/unpushed/work.lean')
+    _git('-C', str(tmp_path / 'scratch/unpushed'), 'add', 'work.lean')
+    _git('-C', str(tmp_path / 'scratch/unpushed'), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'w')
+    _plant(tmp_path, 'scratch/untracked/new.lean')
+    _plant(tmp_path, 'scratch/plain/probe.py')
+    old = time.time() - 7200
+    for path in (tmp_path / 'scratch').rglob('*'):
+        os.utime(path, (old, old))
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/ours', '--as', 'dependency-clone']) == 2  # PLANTED CONTROL: a clone of this repo
+    assert 'clone of this repository' in capsys.readouterr().out
+    assert main(['discard', 'scratch/unpushed', '--as', 'dependency-clone']) == 2  # PLANTED CONTROL: unpushed commit
+    assert 'not on its remote' in capsys.readouterr().out
+    assert main(['discard', 'scratch/untracked', '--as', 'dependency-clone']) == 2  # PLANTED CONTROL: untracked file
+    assert 'untracked or modified' in capsys.readouterr().out
+    assert main(['discard', 'scratch/plain', '--as', 'dependency-clone']) == 2  # PLANTED CONTROL: not a git repo
+    assert 'not its own git repo' in capsys.readouterr().out
+    assert main(['discard', 'scratch/pristine', '--as', 'repro-repo']) == 2  # its origin still refuses repro-repo
+    capsys.readouterr()
+    assert main(['discard', 'scratch/pristine', '--as', 'dependency-clone']) == 0
+    assert 'discarded scratch/pristine (dependency-clone)' in capsys.readouterr().out
+    assert not (tmp_path / 'scratch/pristine').exists()
+    for kept in ('ours', 'unpushed', 'untracked', 'plain'):
+        assert (tmp_path / 'scratch' / kept).exists()
