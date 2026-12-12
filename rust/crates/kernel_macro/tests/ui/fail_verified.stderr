@@ -1,0 +1,5 @@
+error: kernel: `verified` is derived from evidence (verified: the Lean/Kani/test evidence at the hash; heavy: the duration ledger, D44), never written; door: remove `verified`
+ --> tests/ui/fail_verified.rs:3:46
+  |
+3 | #[kernel(leaf = "f", statement = "identity", verified = true)]
+  |                                              ^^^^^^^^
