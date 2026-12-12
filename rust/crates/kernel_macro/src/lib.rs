@@ -7,20 +7,23 @@ use quote::quote;
 
 #[proc_macro_attribute]
 pub fn kernel(args: TokenStream, item: TokenStream) -> TokenStream {
+    let item: proc_macro2::TokenStream = item.into();
+    // A refusal keeps the item beside its compile_error!, so callers see only the kernel cause.
+    let refuse = |e: syn::Error| {
+        let error = e.to_compile_error();
+        quote!(#error #item).into()
+    };
     let attr = match kernel_meta::parse_attr(args.into()) {
         Ok(attr) => attr,
-        Err(e) => return e.to_syn().to_compile_error().into(),
+        Err(e) => return refuse(e.to_syn()),
     };
-    let item: proc_macro2::TokenStream = item.into();
     let func: syn::ItemFn = match syn::parse2(item.clone()) {
         Ok(f) => f,
         Err(e) => {
-            return syn::Error::new(
+            return refuse(syn::Error::new(
                 e.span(),
                 "kernel: the attribute applies to a fn; door: put it on the kernel fn",
-            )
-            .to_compile_error()
-            .into()
+            ))
         }
     };
     let doc = format!(

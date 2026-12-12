@@ -2,15 +2,20 @@
 //! `#[kernel(...)]` fn with a full `syn` parse, derives each id from the crate path and the module path, and renders
 //! the registry TOML (`[kernel."<id>"]`). One grammar: every claim is parsed by `kernel_meta`.
 //!
-//! Refused, never dropped: a claim `kernel_meta` refuses, a duplicate id, two crates whose id prefixes collide, and a
-//! `kernel(` the scanner cannot see as a fn (inside a macro, an `include!`d file or a `#[path]` module).
+//! Refused, never dropped: a claim `kernel_meta` refuses, a duplicate id or derived theorem, two crates whose id
+//! prefixes collide, a crate directory or module outside the segment grammar, a kernel in a binary crate root
+//! (`src/bin/**`, or `main.rs` beside a `lib.rs`), an unwalkable directory, and a `#[kernel` the scanner cannot see
+//! as a fn (inside a macro, an `include!`d file or a `#[path]`/`#[cfg_attr(.., path = ..)]` module).
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use kernel_meta::{derive_id, derive_theorem, hash, parse_attr, KernelAttr};
+use kernel_meta::{
+    derive_id, derive_theorem, hash, parse_attr, valid_segment, KernelAttr, SEGMENT,
+};
 use proc_macro2::{TokenStream, TokenTree};
+use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use walkdir::WalkDir;
@@ -42,29 +47,39 @@ const OUT_OF_SIGHT: &str = "door: annotate the expanded fn";
 /// Scans `<repo>/rust/crates`; returns the kernels sorted by id, or every refusal found.
 ///
 /// # Errors
-/// Every [`Refusal`] found (unreadable source, bad attribute, duplicate id, colliding prefix, out-of-sight kernel).
+/// Every [`Refusal`] found (unreadable source or directory, bad attribute, duplicate id or theorem, colliding
+/// prefix, bad segment, binary-root kernel, out-of-sight kernel).
 pub fn scan(repo: &Path) -> Result<Vec<Entry>, Vec<Refusal>> {
     let crates_root = repo.join("rust").join("crates");
     let mut refusals = Vec::new();
-    let crates = find_crates(&crates_root);
+    let crates = find_crates(repo, &crates_root, &mut refusals);
     refusals.extend(prefix_collisions(&crates));
     let mut entries: Vec<Entry> = Vec::new();
     for (rel, dir) in &crates {
-        for file in WalkDir::new(dir.join("src"))
-            .sort_by_file_name()
-            .into_iter()
-            .filter_map(Result::ok)
-        {
+        let src = dir.join("src");
+        if !src.is_dir() {
+            continue;
+        }
+        let has_lib = src.join("lib.rs").is_file();
+        for file in WalkDir::new(&src).sort_by_file_name() {
+            let file = match file {
+                Ok(f) => f,
+                Err(e) => {
+                    refusals.push(walk_refusal(repo, &e));
+                    continue;
+                }
+            };
             let path = file.path();
             if path.extension().is_some_and(|e| e == "rs") {
-                scan_file(
+                let rel_src = rel_slash(&src, path);
+                let binary = rel_src.starts_with("bin/") || (has_lib && rel_src == "main.rs");
+                let ctx = FileCtx {
                     repo,
-                    rel,
-                    &dir.join("src"),
-                    path,
-                    &mut entries,
-                    &mut refusals,
-                );
+                    crate_rel: rel,
+                    src: &src,
+                    binary,
+                };
+                scan_file(&ctx, path, &mut entries, &mut refusals);
             }
         }
     }
@@ -82,6 +97,21 @@ pub fn scan(repo: &Path) -> Result<Vec<Entry>, Vec<Refusal>> {
             by_id.insert(entry.id.clone(), entry);
         }
     }
+    let mut by_theorem: BTreeMap<String, &Entry> = BTreeMap::new();
+    for entry in by_id.values() {
+        let theorem = derive_theorem("<lean_root>", &entry.id);
+        if let Some(first) = by_theorem.get(&theorem) {
+            refusals.push(Refusal {
+                source: entry.source.clone(),
+                message: format!(
+                    "kernel ids `{}` and `{}` derive one theorem `{theorem}` (also at {}); door: give one of them another leaf",
+                    first.id, entry.id, first.source
+                ),
+            });
+        } else {
+            by_theorem.insert(theorem, entry);
+        }
+    }
     if refusals.is_empty() {
         Ok(by_id.into_values().collect())
     } else {
@@ -89,21 +119,45 @@ pub fn scan(repo: &Path) -> Result<Vec<Entry>, Vec<Refusal>> {
     }
 }
 
-/// Every directory under `crates_root` holding a `Cargo.toml`, as (`owner/child` path, dir).
-fn find_crates(crates_root: &Path) -> Vec<(String, PathBuf)> {
-    let mut out: Vec<(String, PathBuf)> = WalkDir::new(crates_root)
+/// Every directory under `crates_root` holding a `Cargo.toml`, as (`owner/child` path, dir); a repo without
+/// `rust/crates` has none, and a directory the walk cannot read is refused.
+fn find_crates(
+    repo: &Path,
+    crates_root: &Path,
+    refusals: &mut Vec<Refusal>,
+) -> Vec<(String, PathBuf)> {
+    if !crates_root.is_dir() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let walk = WalkDir::new(crates_root)
         .sort_by_file_name()
         .into_iter()
-        .filter_entry(|e| e.file_name() != "target" && e.file_name() != "src")
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name() == "Cargo.toml")
-        .filter_map(|e| {
-            let dir = e.path().parent()?.to_path_buf();
-            Some((rel_slash(crates_root, &dir), dir))
-        })
-        .collect();
+        .filter_entry(|e| e.file_name() != "target" && e.file_name() != "src");
+    for entry in walk {
+        match entry {
+            Ok(e) if e.file_name() == "Cargo.toml" => {
+                if let Some(dir) = e.path().parent() {
+                    out.push((rel_slash(crates_root, dir), dir.to_path_buf()));
+                }
+            }
+            Ok(_) => {}
+            Err(e) => refusals.push(walk_refusal(repo, &e)),
+        }
+    }
     out.sort();
     out
+}
+
+fn walk_refusal(repo: &Path, e: &walkdir::Error) -> Refusal {
+    Refusal {
+        source: e
+            .path()
+            .map_or_else(|| "rust/crates".to_owned(), |p| rel_slash(repo, p)),
+        message: format!(
+            "unwalkable ({e}); door: make the directory readable so no kernel hides behind it"
+        ),
+    }
 }
 
 fn rel_slash(base: &Path, path: &Path) -> String {
@@ -147,15 +201,22 @@ pub fn module_path(src: &Path, file: &Path) -> Vec<String> {
     segs
 }
 
+/// What a scanned file shares with its crate.
+struct FileCtx<'a> {
+    repo: &'a Path,
+    crate_rel: &'a str,
+    src: &'a Path,
+    /// A binary crate root (`src/bin/**`, or `main.rs` beside a `lib.rs`): no kernel lives here.
+    binary: bool,
+}
+
 fn scan_file(
-    repo: &Path,
-    crate_rel: &str,
-    src: &Path,
+    ctx: &FileCtx<'_>,
     file: &Path,
     entries: &mut Vec<Entry>,
     refusals: &mut Vec<Refusal>,
 ) {
-    let shown = rel_slash(repo, file);
+    let shown = rel_slash(ctx.repo, file);
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) => {
@@ -179,10 +240,11 @@ fn scan_file(
         }
     };
     let mut visitor = FileVisitor {
-        crate_rel,
-        dir: file.parent().unwrap_or(src).to_path_buf(),
+        crate_rel: ctx.crate_rel,
+        binary: ctx.binary,
+        dir: file.parent().unwrap_or(ctx.src).to_path_buf(),
         shown: &shown,
-        modules: module_path(src, file),
+        modules: module_path(ctx.src, file),
         entries,
         refusals,
     };
@@ -191,6 +253,7 @@ fn scan_file(
 
 struct FileVisitor<'a> {
     crate_rel: &'a str,
+    binary: bool,
     dir: PathBuf,
     shown: &'a str,
     modules: Vec<String>,
@@ -207,14 +270,50 @@ fn kernel_attr(attrs: &[syn::Attribute]) -> Option<&syn::Attribute> {
     })
 }
 
-fn has_kernel_call(tokens: TokenStream) -> bool {
+/// Whether `tokens` hold an attribute-position kernel: `#` then a bracket group whose path ends in `kernel`.
+/// A plain call `kernel(..)` is no claim and passes.
+fn has_kernel_attr(tokens: TokenStream) -> bool {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
     trees.iter().enumerate().any(|(i, t)| match t {
-        TokenTree::Ident(id) if id == "kernel" => {
-            matches!(trees.get(i + 1), Some(TokenTree::Group(g)) if g.delimiter() == proc_macro2::Delimiter::Parenthesis)
+        TokenTree::Punct(p) if p.as_char() == '#' => {
+            matches!(trees.get(i + 1), Some(TokenTree::Group(g))
+                if g.delimiter() == proc_macro2::Delimiter::Bracket && attr_path_is_kernel(g.stream()))
         }
-        TokenTree::Group(g) => has_kernel_call(g.stream()),
+        TokenTree::Group(g) => has_kernel_attr(g.stream()),
         _ => false,
+    })
+}
+
+fn attr_path_is_kernel(tokens: TokenStream) -> bool {
+    let last = tokens
+        .into_iter()
+        .take_while(|t| {
+            !matches!(t, TokenTree::Group(_))
+                && !matches!(t, TokenTree::Punct(p) if p.as_char() == '=')
+        })
+        .filter_map(|t| match t {
+            TokenTree::Ident(id) => Some(id.to_string()),
+            _ => None,
+        })
+        .last();
+    last.as_deref() == Some("kernel")
+}
+
+/// `#[path = ..]` or `#[cfg_attr(.., path = ..)]`: a module whose file the scanner cannot derive.
+fn moves_module(attr: &syn::Attribute) -> bool {
+    if attr.path().is_ident("path") {
+        return true;
+    }
+    let syn::Meta::List(list) = &attr.meta else {
+        return false;
+    };
+    if !attr.path().is_ident("cfg_attr") {
+        return false;
+    }
+    let trees: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
+    trees.windows(2).any(|w| {
+        matches!(&w[0], TokenTree::Ident(id) if id == "path")
+            && matches!(&w[1], TokenTree::Punct(p) if p.as_char() == '=')
     })
 }
 
@@ -236,6 +335,26 @@ impl FileVisitor<'_> {
             syn::Meta::List(list) => list.tokens.clone(),
             _ => TokenStream::new(),
         };
+        if self.binary {
+            let message = "a kernel in a binary crate root (`src/bin/**`, or `main.rs` beside a `lib.rs`) is its own crate, outside the library's id namespace; door: put the kernel in the library crate".to_owned();
+            self.refuse(attr.span(), message);
+            return;
+        }
+        let bad: Vec<String> = self
+            .crate_rel
+            .split('/')
+            .chain(self.modules.iter().map(String::as_str))
+            .filter(|seg| !valid_segment(seg))
+            .map(|seg| format!("`{seg}`"))
+            .collect();
+        if !bad.is_empty() {
+            let message = format!(
+                "crate directory or module {} does not match {SEGMENT}, so no kernel id derives from it; door: rename it to lower snake_case with no `__` and no trailing `_`",
+                bad.join(", ")
+            );
+            self.refuse(attr.span(), message);
+            return;
+        }
         match parse_attr(tokens) {
             Ok(parsed) => {
                 let modules: Vec<&str> = self.modules.iter().map(String::as_str).collect();
@@ -263,7 +382,7 @@ impl<'ast> Visit<'ast> for FileVisitor<'_> {
     }
 
     fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
-        if m.attrs.iter().any(|a| a.path().is_ident("path")) {
+        if m.attrs.iter().any(moves_module) {
             self.refuse(
                 m.span(),
                 format!("`#[path]` module `{}` is out of the scanner's sight; {OUT_OF_SIGHT} in a module at its path-derived file", m.ident),
@@ -271,7 +390,7 @@ impl<'ast> Visit<'ast> for FileVisitor<'_> {
             return;
         }
         if m.content.is_some() {
-            self.modules.push(m.ident.to_string());
+            self.modules.push(m.ident.unraw().to_string());
             syn::visit::visit_item_mod(self, m);
             self.modules.pop();
         }
@@ -289,18 +408,18 @@ impl<'ast> Visit<'ast> for FileVisitor<'_> {
                 .map(|l| self.dir.join(l.value()));
             let sees_kernel = target
                 .and_then(|p| std::fs::read_to_string(p).ok())
-                .is_none_or(|t| t.contains("kernel("));
+                .is_none_or(|t| t.parse::<TokenStream>().map_or(true, has_kernel_attr));
             if sees_kernel {
-                self.refuse(mac.span(), format!("an `include!`d file holds (or may hold) a `kernel(` claim out of the scanner's sight; {OUT_OF_SIGHT}"));
+                self.refuse(mac.span(), format!("an `include!`d file holds (or may hold) a `#[kernel` claim out of the scanner's sight; {OUT_OF_SIGHT}"));
             }
-        } else if has_kernel_call(mac.tokens.clone()) {
-            self.refuse(mac.span(), format!("a `kernel(` inside the macro `{name}!` is out of the scanner's sight; {OUT_OF_SIGHT}"));
+        } else if has_kernel_attr(mac.tokens.clone()) {
+            self.refuse(mac.span(), format!("a `#[kernel` inside the macro `{name}!` is out of the scanner's sight; {OUT_OF_SIGHT}"));
         }
     }
 
     fn visit_item_macro(&mut self, m: &'ast syn::ItemMacro) {
-        if m.mac.path.is_ident("macro_rules") && has_kernel_call(m.mac.tokens.clone()) {
-            self.refuse(m.span(), format!("a `kernel(` inside `macro_rules!` is out of the scanner's sight; {OUT_OF_SIGHT}"));
+        if m.mac.path.is_ident("macro_rules") && has_kernel_attr(m.mac.tokens.clone()) {
+            self.refuse(m.span(), format!("a `#[kernel` inside `macro_rules!` is out of the scanner's sight; {OUT_OF_SIGHT}"));
             return;
         }
         syn::visit::visit_item_macro(self, m);
@@ -366,10 +485,18 @@ mod tests {
     }
 
     #[test]
-    fn kernel_calls_are_found_in_nested_groups() {
-        assert!(has_kernel_call(
+    fn kernel_attrs_are_found_in_nested_groups() {
+        assert!(has_kernel_attr(
             "{ #[kernel(leaf = \"a\")] fn f() {} }".parse().unwrap()
         ));
-        assert!(!has_kernel_call("kernel + kernel_x(1)".parse().unwrap()));
+        assert!(has_kernel_attr(
+            "#[kernel_macro::kernel(leaf = \"a\")] fn f() {}"
+                .parse()
+                .unwrap()
+        ));
+        assert!(!has_kernel_attr("kernel(1) + kernel_x(1)".parse().unwrap()));
+        assert!(!has_kernel_attr(
+            "#[kernel_x(1)] fn f() {}".parse().unwrap()
+        ));
     }
 }
