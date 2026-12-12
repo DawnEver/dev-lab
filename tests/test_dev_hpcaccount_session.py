@@ -302,3 +302,18 @@ def test_an_unreached_account_refusal_names_the_machines_reaching_its_role(
         granted(load_grants(_declared(['research'])), 'ver')
     assert 'names no hosts-config clone' in str(unread.value)
     assert verifier.exists()
+
+
+def test_a_session_on_the_declared_integration_branch_works_on_the_integrator_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The integrator task maintains the integration branch, so a checkout on it inherits that task's grant (D207)."""
+    task = _task_checkout(tmp_path / 'repo')
+    _task_credential(tmp_path, task)
+    repo = on_branch(tmp_path / 'repo', 'integrate/main')
+    monkeypatch.chdir(repo)
+    assert _held(tmp_path) == frozenset(), 'planted control: a repo declaring no integration branch names no task'
+    (repo / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', 'utf-8')
+    assert _holder(tmp_path) == f'task {task}'
+    on_branch(repo, 'main')
+    assert _held(tmp_path) == frozenset(), 'planted control: another branch is not the integration branch'
