@@ -14,6 +14,7 @@ from lab_commons.box import Refused
 from lab_commons.hpc.builds import INCREMENTAL
 
 from dev_lab.dev import cargostep, heavybox, localpart, verify
+from dev_lab.dev._famconfig_cargo_rows import CARGO_SECTION_ROWS, CLIPPY_LINTS, DENIED_PEDANTIC, denied_lints
 from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, ProducerExit, producing
@@ -111,10 +112,35 @@ def test_rustfmt_and_clippy_are_steps_of_their_own_beside_cargo_test() -> None:
     assert cargostep.argv('cargo', 'Cargo.toml', 'fmt') == [
         'cargo', 'fmt', '--manifest-path', 'Cargo.toml', '--all', '--', '--check'
     ]  # fmt: skip
-    assert cargostep.argv('cargo', 'Cargo.toml', 'clippy') == [
-        'cargo', 'clippy', '--manifest-path', 'Cargo.toml', '--workspace', '--all-targets', '--locked',
-        '--', '-D', 'warnings',
+    clippy = cargostep.argv('cargo', 'Cargo.toml', 'clippy')
+    assert clippy[:8] == [
+        'cargo', 'clippy', '--manifest-path', 'Cargo.toml', '--workspace', '--all-targets', '--locked', '--',
     ]  # fmt: skip
+    assert clippy[8:12] == ['-D', 'warnings', '-A', 'clippy::pedantic']
+    assert clippy[12::2] == ['-D'] * len(denied_lints())
+    assert tuple(clippy[13::2]) == denied_lints()
+
+
+def test_clippy_denies_exactly_the_rows_default_groups_and_named_pedantic_lints() -> None:
+    """The family's rule: the named pedantic set is declared once in the lint rows and the step derives from it."""
+    _, exact, _ = CARGO_SECTION_ROWS[CLIPPY_LINTS]
+    assert exact['pedantic'] == {'level': 'warn', 'priority': -1}
+    assert all(exact[lint] == 'deny' for lint in DENIED_PEDANTIC)
+    denied = denied_lints()
+    assert 'clippy::all' in denied
+    assert {f'clippy::{lint}' for lint in DENIED_PEDANTIC} <= set(denied)
+    assert set(DENIED_PEDANTIC) == {'cast_possible_truncation', 'cast_sign_loss', 'cast_precision_loss'}
+
+
+def test_a_pedantic_warning_outside_the_named_set_never_fails_the_step() -> None:
+    """``-A clippy::pedantic`` after ``-D warnings`` (last flag wins), then the named denies: the rest never fails."""
+    flags = cargostep.argv('cargo', 'Cargo.toml', 'clippy')
+    pairs = list(zip(flags[flags.index('--') + 1 :][::2], flags[flags.index('--') + 1 :][1::2], strict=True))
+    assert pairs.index(('-D', 'warnings')) < pairs.index(('-A', 'clippy::pedantic')), 'last flag wins: allow after'
+    after = pairs[pairs.index(('-A', 'clippy::pedantic')) + 1 :]
+    assert {f'clippy::{lint}' for lint in DENIED_PEDANTIC} <= {lint for level, lint in after if level == '-D'}
+    assert ('-D', 'clippy::doc_markdown') not in pairs, 'a pedantic lint outside the named set'
+    assert ('-D', 'clippy::pedantic') not in pairs
 
 
 def test_rustdoc_is_a_step_of_its_own_denying_warnings() -> None:

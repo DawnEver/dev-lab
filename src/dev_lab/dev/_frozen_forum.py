@@ -37,6 +37,7 @@ __all__ = [
     'grant_problems',
     'grants',
     'integration_task',
+    'pass_problems',
     'trunk_of',
     'unreceipted',
     'window_grants',
@@ -314,3 +315,14 @@ def _unratified(
                 f'{rest}'
             )
     return problems
+
+
+def pass_problems(root: Path, forum_pass: str) -> list[str]:
+    """Why *forum_pass* does not grant a provisional apply in *root*; empty when it does."""
+    cites = grants([f'Forum-Pass: {forum_pass}'])
+    if not cites:
+        return [f'--forum-pass {forum_pass!r} is not `<task>/D<n>`']
+    task = integration_task(root)
+    if task is None or task != cites[0].task:
+        return [f'--forum-pass {forum_pass} grants only on pr/{cites[0].task}/integration, not this branch']
+    return grant_problems(cites)

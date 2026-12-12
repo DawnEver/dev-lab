@@ -58,21 +58,24 @@ ROWS_VALUE: Final = 'rows'
 
 @dataclass(frozen=True, slots=True)
 class Row:
-    """One frozen fact as it stands after a change: its path, rows-mode row key (``None``: a [frozen] entry), value."""
+    """One frozen fact as it stands after a change: its path, rows-mode row key (``None``: a [frozen] entry), value.
+
+    Ordered totally by (path, row, value), ``None`` first: one request may hold a whole-file row beside a
+    row-frozen one.
+    """
 
     path: str
     row: str | None
     value: str | None
 
-    def as_json(self) -> dict[str, str | None]:
-        return {'path': self.path, 'value': self.value} | ({'row': self.row} if self.row is not None else {})
+    def _key(self) -> tuple[str, bool, str, bool, str]:
+        return (self.path, self.row is not None, self.row or '', self.value is not None, self.value or '')
 
     def __lt__(self, other: Row) -> bool:
-        """Ordered by path, then row key, then value -- ``None`` first, so a pinned file and its rows sort together."""
         return self._key() < other._key()
 
-    def _key(self) -> tuple[str, bool, str, bool, str]:
-        return self.path, self.row is not None, self.row or '', self.value is not None, self.value or ''
+    def as_json(self) -> dict[str, str | None]:
+        return {'path': self.path, 'value': self.value} | ({'row': self.row} if self.row is not None else {})
 
     def __str__(self) -> str:
         where = self.path if self.row is None else f'{self.path} {self.row}'

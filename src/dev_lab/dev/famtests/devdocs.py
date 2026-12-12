@@ -8,7 +8,7 @@ none of it. Two drifts re-open the fork the sharing removed, and both had happen
 * **A re-copy.** A local page that restates the family page is a second version of one document.
   It agrees for a while, and then the two are two documents.
 * **A family subject written locally under a NEW name.** ConsumerA' ``translations.md`` documented
-  :mod:`dev_lab.dev.cjk` and :mod:`dev_lab.dev.famtests.trackedcjk` -- family modules -- as a
+  :mod:`dev_lab.dev.translations` and :mod:`dev_lab.dev.famtests.trackedscripts` -- family modules -- as a
   local page with no family twin. A residue check keyed on the family's stems cannot see that, so the
   second arm asks what the page is ABOUT: a local page whose LEAD names a ``dev_lab.dev`` module
   is taking it as its subject, and is refused unless the consumer's own allowlist says why.

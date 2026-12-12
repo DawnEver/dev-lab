@@ -24,7 +24,10 @@ The invariants refused here by name, with NO network call beyond the push itself
 * ``INTEGRATION-IS-MERGES-ONLY`` (P4) -- every new first-parent commit of the integration branch is a
   two-parent merge naming its branch in a ``Merged-Branch:`` trailer, and the merge audit
   (:func:`dev_lab.dev.mergeaudit.judge`, the SAME judgment the commit-msg hook makes) passes on it.
-  Judged from ``[tool.dev_lab.integrator] merges_only_since`` forward: no retroactive check.
+  Judged from ``[tool.dev_lab.integrator] merges_only_since`` forward: no retroactive check. ``"declaration"``
+  (:data:`DECLARATION`) starts it after the first first-parent commit declaring that value -- a start no commit
+  must name its own sha for: a new repo declares it in its root commit, a scaffolded one in its last scaffold
+  commit before the first push.
 * ``INTEGRATION-TAKES-ONLY-FORGE-MERGES`` (P5) -- once ``[tool.dev_lab.integrator] pr_merges_since`` is
   declared, the integration branch moves ONLY by the forge's server-side merge of a pull request
   (:mod:`dev_lab.dev.forgemerge`). Such a merge is on origin before any client holds it, so a client push
@@ -43,8 +46,11 @@ The invariants refused here by name, with NO network call beyond the push itself
   (``[tool.dev_lab.branchset] task_heads``, default ``pr/<task>/<feature>``) only as ``<task>/<feature>`` of a task
   OPEN in the machine's task ledger (:func:`dev_lab.dev.taskledger.ledger`; user ruling 2026-11-23: the branch IS
   the task, no binding store), one feature per PR. A flat ``pr/<feature>``, the bare ``pr/<task>`` and a head naming
-  a task the ledger does not hold open are refused naming the door. A human push and the forge (which holds no
-  session) are not judged; local fan-out never reaches origin.
+  a task the ledger does not hold open are refused naming the door. A task declaring a public alias
+  (:func:`dev_lab.dev.taskledger.alias_of`) is pushed as ``<alias>/<feature>`` where the forge says the repo is
+  public (:func:`dev_lab.dev.privatemarkers.repo_is_private`, the one visibility read; unreadable is public) and as
+  ``<task>/<feature>`` elsewhere; the other spelling is refused naming the one to use. A human push and the forge
+  (which holds no session) are not judged; local fan-out never reaches origin.
 
 THE FORGE DECIDES; this hook is EARLY FEEDBACK (user ruling 2026-11-07: a family check never depends on a consumer's
 local hook being current). The same :func:`refusals` runs on every open PR head as the forge's ``session-branch``
@@ -71,15 +77,14 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics, taskmodules
+from dev_lab.dev import metrics
 from dev_lab.dev._rename_door import holder, rename_remedy, rename_to
+from dev_lab.dev._sessionbranch_task import MACHINE_BRANCHES, P7, off_task
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
-from dev_lab.dev.native_session import session_of
-from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
-from dev_lab.dev.taskledger import DOOR, LedgerUnresolvedError, ledger, slug_of, task_in, task_of
+from dev_lab.dev.taskledger import slug_of, task_of
 
 __all__ = [
     'HOOK_ID',
@@ -102,14 +107,12 @@ P3: Final = 'SESSION-HISTORY-ONLY-GROWS'
 P4: Final = 'INTEGRATION-IS-MERGES-ONLY'
 P5: Final = 'INTEGRATION-TAKES-ONLY-FORGE-MERGES'
 P6: Final = 'ORIGIN-HOLDS-ONLY-DECLARED-BRANCHES'
-P7: Final = 'PUSHED-HEAD-CARRIES-ITS-TASK'
 #: The id this guard runs under in ``githooks/base.toml``: its refusals are logged under it, so a bypass is too.
 HOOK_ID: Final = 'session-branch'
-#: The branches the forge's own pushers publish from a detached tip or a sha (relock): the ONLY
-#: targets a source naming no branch may land on.
-MACHINE_BRANCHES: Final = frozenset({RELOCK_BRANCH})
 #: The trailer an integration merge names its merged branch under.
 MERGED_BRANCH: Final = 'Merged-Branch'
+#: The ``merges_only_since`` value starting P4 after the first first-parent commit that declares it.
+DECLARATION: Final = 'declaration'
 
 _GIT: Final = shutil.which('git') or 'git'
 _HEADS: Final = 'refs/heads/'
@@ -140,6 +143,17 @@ def merged_branch(message: str) -> str | None:
     return found[-1] if found else None
 
 
+def _declaring(root: Path, new: str) -> str:
+    """The first first-parent commit of *new* whose integrator table declares ``merges_only_since = "declaration"``."""
+    for sha in _git(root, 'rev-list', '--first-parent', '--reverse', new).stdout.split():
+        try:
+            if policy_at(root, sha).merges_only_since == DECLARATION:
+                return sha
+        except ValueError:
+            continue
+    return ''
+
+
 def _merges_only(root: Path, policy: Policy, old: str, new: str) -> list[str]:
     """P4 over the first-parent commits *new* adds to the integration branch past *old* and the declared start."""
     since = policy.merges_only_since
@@ -147,9 +161,12 @@ def _merges_only(root: Path, policy: Policy, old: str, new: str) -> list[str]:
         return [
             (
                 f'{P4}: this push CREATES {policy.integration}, so its whole history would be judged; declare '
-                f'[tool.dev_lab.integrator] merges_only_since = "<sha>" to start the rule there'
+                f'[tool.dev_lab.integrator] merges_only_since = "<sha>" to start the rule there (a new repo: '
+                f'"{DECLARATION}" starts it after the first commit declaring it -- its root or last scaffold commit)'
             )
         ]
+    if since == DECLARATION:
+        since = _declaring(root, new)
     excluded = [f'^{sha}' for sha in (old, since) if sha and not _zero(sha)]
     listed = _git(root, 'rev-list', '--first-parent', '--reverse', new, *excluded)
     if listed.returncode != 0:
@@ -268,43 +285,6 @@ def _undeclared(root: Path, declared: BranchSet, branch: str) -> list[str]:
     ]
 
 
-def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
-    """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task.
-
-    A *new* head (none on origin) on the umbrella task is refused naming the module tasks
-    (:func:`dev_lab.dev.taskmodules.umbrella_refusal`); a head already on origin is exempt. A machine branch
-    (:data:`MACHINE_BRANCHES`, the rolling relock) is no task head: the lock refusals send a relock there.
-    """
-    namespace = declared.task_namespace
-    try:
-        judged = (
-            bool(namespace)
-            and branch.startswith(namespace)
-            and branch not in MACHINE_BRANCHES
-            and bool(session_of(env))
-        )
-    except ValueError as unread:
-        return [f'{P7}: {branch} is a task head and this agent session cannot be read: {unread}']
-    if not judged:
-        return []
-    slug, _, feature = branch[len(namespace) :].partition('/')
-    if not feature:
-        return [
-            (
-                f'{P7}: a pushed head carries its task ({declared.task_heads}), one feature per PR, and {branch} '
-                f'names none.\nDoor: {DOOR}; then push it as {declared.task_head("<task>", slug or "<feature>")}.'
-            )
-        ]
-    try:
-        task_in(ledger(), slug)
-    except LedgerUnresolvedError as unresolved:
-        return [f'{P7}: {branch} names task {slug}, and the task ledger cannot be read: {unresolved}']
-    except ValueError as closed:
-        return [f'{P7}: {branch} names task {slug}, which the task ledger does not hold open: {closed}.\nDoor: {DOOR}.']
-    umbrella = taskmodules.umbrella_refusal(ledger(), slug, feature) if new else None
-    return [] if umbrella is None else [f'{P7}: {umbrella}']
-
-
 def _misnamed(root: Path, local: str, target: str, sha: str) -> list[str]:
     """P2 for a branch no session declares: a local branch lands only as itself, a detached tip only on a machine's."""
     named = _local(root, local)
@@ -393,7 +373,7 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
             policy = None
         if not _zero(fields[1]):
             found += _undeclared(root, declared, fields[2][len(_HEADS) :])
-            found += _off_task(declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
+            found += off_task(root, declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
         if fields[2] in {f'{_HEADS}{name}' for name in declared.sessions | {declared.trunk}}:
             if (judged := _trusted(root, policy, fields[3])) is not None:
                 found += _judge_ref(root, judged, fields)

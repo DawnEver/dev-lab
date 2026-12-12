@@ -91,7 +91,7 @@ forge = "dev_lab.dev.forgeaffinity:research_affinity"
 dev_lab = "dev_lab.ops.consent.client:verify_held"
 
 # THE FAMILY ROWS NO REPO CAN DROP (user ruling 2026-11-07): pytest autoloads this wherever dev-lab is
-# installed, so NO-CJK-IN-TRACKED-SOURCE runs in every family repo with no consumer file (famtests.alwayson).
+# installed, so SCRIPT-MATCHES-LANGUAGE runs in every family repo with no consumer file (famtests.alwayson).
 [project.entry-points.pytest11]
 dev_lab_family = "dev_lab.pytest_family"
 
@@ -373,8 +373,10 @@ ignore = [
 [tool.dev_lab.review]
 judge_app = 5619495
 
-# NO-CJK-IN-TRACKED-SOURCE (D26): files still carrying CJK, a set that may only shrink.
-[tool.dev_lab.cjk]
+# SCRIPT-MATCHES-LANGUAGE (D26): translation languages + roots (docs-src/dev/translations.md) and the files
+# still carrying text outside their language's script, a set that may only shrink.
+[tool.dev_lab.translations]
+languages = []
 declared = []
 
 [tool.pyright]

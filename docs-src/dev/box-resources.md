@@ -8,7 +8,7 @@ take; it is admitted only when the MEASURED room holds it, and it runs inside a 
 
 1. **A run declares its demand.** Cores, memory, a wall and named tool seats (`box.Demand`); no field has a
    default, because a default is a number nobody chose.
-2. **Supply is measured (D3).** A run fits when the one rule (`compute.admission.admit`) admits its demand on
+2. **Supply is measured.** A run fits when the one rule (`compute.admission.admit`) admits its demand on
    the box's room (`box.supply.room`): cores idle and memory available NOW, less what every held claim has not
    taken yet (declared minus in use), less the machine file's `[reserve]` margins (`cpu_margin`, default 1
    core; `mem_margin`, default 0.10 of its memory) -- never more than the box's size less every declaration.
@@ -21,13 +21,12 @@ take; it is admitted only when the MEASURED room holds it, and it runs inside a 
    person or session DECLARES its use as an ordinary claim with no process under it --
    `python -m lab_commons.box claim --cpu N --mem-gb G --seat jmag=K --wall 4h --why "<text>"`, listed by
    `box claims`, dropped by `box release <id>`, reaped at its wall -- and every admission gets only the room
-   outside it (user ruling 2026-10-25).
+   outside it.
 3. **The claim is the limit.** `box.run` runs the process tree inside a Windows Job Object or a Linux
    systemd scope (on Slurm, the allocation or an RSS watchdog): killed past its memory or wall, so a claim is
    never exceeded and never idle-but-held. Where nothing can enforce, the run is refused.
 4. **A waiter holds nothing.** It waits at most its own queue ceiling, then is refused naming the dimension
-   short and every holder with its deadline. No room is held for a waiter, lent or preempted (user ruling
-   2026-10-14); priority is ordering only (`compute.priority`).
+   short and every holder with its deadline. No room is held for a waiter, lent or preempted; priority is ordering only (`compute.priority`).
 5. **Backfill by reservation is the one ordering rule** (`box.order`). A contending ticket's earliest start is
    the first moment -- now, or a held claim's deadline -- at which the room, every claim ending by then
    released, admits it. A later ticket that fits now is admitted iff, held to its own deadline, it delays no

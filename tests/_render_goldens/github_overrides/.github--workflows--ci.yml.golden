@@ -666,6 +666,13 @@
           "run": "uv run --no-sync python -m dev_lab.dev.integrate promote --newest \"$HEAD_SHA\""
         },
         {
+          "name": "Deploy the promoted main",
+          "run": "gh workflow run deploy.yml --repo \"$GITHUB_REPOSITORY\" --ref main",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}"
+          }
+        },
+        {
           "name": "Build the native wheels of the promoted main",
           "run": "gh workflow run wheels.yml --repo \"$GITHUB_REPOSITORY\" --ref main",
           "env": {

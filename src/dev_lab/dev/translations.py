@@ -1,10 +1,15 @@
-"""The family's ONE "no CJK in tracked source" guard -- the scan, the exemptions, the floor.
+"""The family's ONE script guard (SCRIPT-MATCHES-LANGUAGE) -- the scan, the exemptions, the floor.
 
 THE USER DIRECTIVE, 2026-09-16, translated rather than quoted: across every repo in this family,
 no content that git tracks may contain CJK (Chinese/Japanese/Korean) characters -- only English
 letters, digits and symbols. Exempt: ``attic/`` and ``archived/`` (the last at the repo root only,
-since 2026-09-23), and a ``<stem>.zh.md`` / ``.zh.toml`` / ``.zh.json`` translation beside its English
-``<stem>.md`` / ``.toml`` / ``.json`` (:data:`TRANSLATION_SUFFIXES`). ``.claude/memory/`` is NOT
+since 2026-09-23). A TRANSLATION is not exempt but judged by its own language: English is the source of
+every fact and each further language is a twin over it, declared once per repo in
+``[tool.dev_lab.translations] languages`` (:class:`Translations`, :func:`declared_translations`). A twin
+``<stem>.<tag>.<ext>`` beside its English ``<stem>.<ext>`` (:data:`TRANSLATION_EXTENSIONS`), or
+``<root>/<tag>/<rel>`` beside ``<root>/<rel>`` under a declared root, may carry its language's script
+(:data:`LANGUAGE_SCRIPTS` -> :data:`SCRIPT_RANGES`) and no other script; adding a language is a
+declaration, never a tool change. ``.claude/memory/`` is NOT
 exempt (D26, user, 2026-11-17): it is English only, as is the global task ledger. D26 STANDS, and the
 user ruling 2026-12-06 (option A) records beside it: a dated memory entry before the cutoff
 (:data:`dev_lab.dev.memoryentry.MEMORY_CUTOFF`, :func:`~dev_lab.dev.memoryentry.memory_history`) is
@@ -82,90 +87,73 @@ f-string built from the offending path, line and code point, never from a repeat
 from __future__ import annotations
 
 import re
-import unicodedata
-from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import NamedTuple
 
+from dev_lab.dev._translations_census import NonAsciiScan, char_class, non_ascii_distance, scan_non_ascii
+from dev_lab.dev._translations_scripts import (
+    CJK_RANGES,
+    EXEMPT_PREFIXES,
+    LANGUAGE_SCRIPTS,
+    NO_TRANSLATIONS,
+    SCRIPT_RANGES,
+    TABLE,
+    TRANSLATION_EXTENSIONS,
+    Translations,
+    Twin,
+    UnknownLanguage,
+    _named,
+    declared_translations,
+    exempted,
+    file_language,
+    forbidden_ranges,
+    is_cjk,
+    language_scripts,
+    native_ranges,
+    orphaned_translations,
+    script_of,
+    translation_twin,
+    twin_shaped_tag,
+)
+from dev_lab.dev.family import NAMESPACE
 from dev_lab.dev.memoryentry import memory_history
 
 __all__ = [
     'CJK_RANGES',
     'EXEMPT_PREFIXES',
-    'TRANSLATION_SUFFIXES',
+    'LANGUAGE_SCRIPTS',
+    'SCRIPT_RANGES',
+    'TABLE',
+    'TRANSLATION_EXTENSIONS',
     'NonAsciiScan',
     'Occurrence',
     'Scan',
+    'Translations',
+    'Twin',
+    'UnknownLanguage',
     'VacuousScan',
     'assert_floor',
     'char_class',
+    'declared_translations',
     'exempted',
+    'file_language',
     'find_cjk',
+    'forbidden_ranges',
     'is_cjk',
+    'language_scripts',
+    'native_ranges',
     'non_ascii_distance',
     'orphaned_translations',
     'ratchet',
     'remedy',
     'scan_files',
     'scan_non_ascii',
-    'translation_exempted',
-    'translation_source',
+    'script_of',
+    'translation_twin',
 ]
-
-#: The CJK blocks the directive refuses -- Han, kana and hangul (kana and hangul ruled 2026-11-13).
-#: See the module docstring for what each one is and why
-#: the set stops here rather than widening to "any non-ASCII" -- that is a measured, not a guessed,
-#: boundary.
-CJK_RANGES: Final[tuple[tuple[int, int], ...]] = (
-    (0x1100, 0x11FF),
-    (0x3000, 0x303F),
-    (0x3040, 0x30FF),
-    (0x3130, 0x318F),
-    (0x31F0, 0x31FF),
-    (0x3400, 0x4DBF),
-    (0x4E00, 0x9FFF),
-    (0xA960, 0xA97F),
-    (0xAC00, 0xD7AF),
-    (0xD7B0, 0xD7FF),
-    (0xF900, 0xFAFF),
-    (0xFF00, 0xFFEF),
-)
-
-#: Where CJK is permitted without a declaration. DATA, not a literal scattered through the scan, so
-#: an adopting repo can read what it inherited rather than re-deriving it from behavior.
-#:
-#: TWO SHAPES, AND THE LEADING ``/`` IS WHAT TELLS THEM APART. A bare prefix matches as a path
-#: SEGMENT ANYWHERE in the path; a prefix spelled with a leading ``/`` is ANCHORED AT THE REPO ROOT
-#: and matches nowhere else. See :func:`exempted` for the match itself.
-#:
-#: ``attic/`` MATCHES AT ANY DEPTH, and this is measured rather than a stylistic choice: consumer-a's
-#: ``attic/`` holds one subtree per migrated repo, and its trees are SCOPED per module, where a
-#: root-prefix-only match once reported 47,521 phantom CJK characters under ``src/consumer_a/**``.
-#:
-#: ``.claude/memory/`` IS NOT HERE (D26, user, 2026-11-17). It was exempt
-#: until then; now it is English only, and a user's words quoted in them are translated and marked
-#: ``(user, translated)``. Dated memory before the cutoff is history and is skipped by the scans, not by
-#: a prefix here (user ruling 2026-12-06, option A; :func:`dev_lab.dev.memoryentry.memory_history`).
-#: A repo migrates its remaining files through its declared named set
-#: (``[tool.dev_lab.cjk] declared``, read by :mod:`dev_lab.dev.famtests.alwayson`), which may only shrink.
-#:
-#: ``archived/`` IS ROOT-ONLY (user directive, 2026-09-23). It names ONE repo-root directory in every
-#: family repo that has it, and a segment match made ``x/archived/f.py`` exempt too -- a directory of
-#: that name created anywhere in a source tree would have opened a CJK island nobody declared.
-EXEMPT_PREFIXES: Final[tuple[str, ...]] = ('attic/', '/archived/')
-
-#: THE TRANSLATION MECHANISM (``TRANSLATION-HAS-ITS-SOURCE``, user directive 2026-09-23; locale data
-#: added by D26, 2026-11-17). A tracked file named ``<stem>.zh.<ext>`` for an ``<ext>`` here is a
-#: TRANSLATION, exempt from this guard ONLY while its English SOURCE ``<stem>.<ext>`` -- the suffix
-#: minus ``.zh`` -- sits beside it in the same corpus: the English file is the source of truth and the
-#: translation renders it. An ORPHANED translation is not exempt -- it is read like any other file,
-#: and :func:`orphaned_translations` refuses it by name.
-TRANSLATION_SUFFIXES: Final[tuple[str, ...]] = ('.zh.md', '.zh.toml', '.zh.json')
-
-_LOCALE_MARK: Final = '.zh'
 
 
 class VacuousScan(RuntimeError):
@@ -178,19 +166,22 @@ class Occurrence(NamedTuple):
     *path* is as the caller named it, or relative to *root* when :func:`scan_files` was given one --
     an absolute path is a fact about one box, and a reader elsewhere cannot check it. *line* and
     *col* are both 1-based, matching how an editor and a ``file:line`` citation both count.
+    *language* is the tag of the translation the character was found in, or ``''`` for English source.
     """
 
     path: str
     line: int
     col: int
     char: str
+    language: str = ''
 
 
 @dataclass(frozen=True, slots=True)
 class Scan:
     """What a scan found, together with what it could not read -- the three facts are one answer.
 
-    *occurrences* is every CJK character in a non-exempt, decodable, tracked file. *exempted* names
+    *occurrences* is every character its file's language forbids (:func:`forbidden_ranges`) in a non-exempt,
+    decodable, tracked file. *exempted* names
     every file the exemption list excused, and *undecodable* names every file that could not be read
     as UTF-8 text -- both NAMED rather than folded into a count, for the same reason
     :class:`~dev_lab.dev.units.Scan` names its own carve-outs: a count cannot say which file, and
@@ -205,12 +196,6 @@ class Scan:
     def __iter__(self) -> Iterator[Occurrence]:
         """Iterate the occurrences, so the report can be read as its own rows."""
         return iter(self.occurrences)
-
-
-def is_cjk(char: str, ranges: Collection[tuple[int, int]] = CJK_RANGES) -> bool:
-    """Whether *char* falls in one of *ranges* -- the one place a code point is checked."""
-    point = ord(char)
-    return any(lo <= point <= hi for lo, hi in ranges)
 
 
 @cache
@@ -250,89 +235,21 @@ def find_cjk(text: str, ranges: Collection[tuple[int, int]] = CJK_RANGES) -> tup
     return tuple(found)
 
 
-def exempted(name: str, prefixes: Collection[str] = EXEMPT_PREFIXES) -> bool:
-    """Whether *name* (a repo-relative POSIX path) sits under one of *prefixes*.
-
-    A prefix with a leading ``/`` is ANCHORED: it matches only at the repo root, so ``/archived/``
-    exempts ``archived/f.py`` and not ``x/archived/f.py``. Any other prefix is checked both at the
-    ROOT (``name.startswith(prefix)``) and as a SEGMENT nested deeper (``f'/{prefix}'`` appearing in
-    *name*) -- see :data:`EXEMPT_PREFIXES` for the measured tree that made a root-only match wrong for
-    those. The leading ``/`` in the nested check is what keeps ``notattic/x`` from matching
-    ``attic/``: the prefix must start a path SEGMENT, not merely appear as a substring.
-    """
-    for prefix in prefixes:
-        if prefix.startswith('/'):
-            if name.startswith(prefix[1:]):
-                return True
-        elif name.startswith(prefix) or f'/{prefix}' in name:
-            return True
-    return False
-
-
-def translation_source(name: str) -> str | None:
-    """The English source a translation *name* renders (``a/b.zh.md`` -> ``a/b.md``), or ``None``.
-
-    ``None`` means *name* is not a translation at all, so the translation mechanism has nothing to
-    say about it. The answer is a NAME, not a verdict: whether that source exists is a fact about the
-    corpus, which :func:`translation_exempted` and :func:`orphaned_translations` are handed.
-    """
-    for suffix in TRANSLATION_SUFFIXES:
-        stem = name[: -len(suffix)]
-        if name.endswith(suffix) and stem and not stem.endswith('/'):
-            return stem + suffix.removeprefix(_LOCALE_MARK)
-    return None
-
-
-def translation_exempted(name: str, corpus: Collection[str]) -> bool:
-    """Whether *name* is a translation whose English source is also in *corpus* -- nothing else is."""
-    source = translation_source(name)
-    return source is not None and source in corpus
-
-
-def orphaned_translations(corpus: Iterable[str]) -> tuple[str, ...]:
-    """One refusal per translation in *corpus* with no English source in *corpus*, naming the remedy.
-
-    *corpus* is repo-relative POSIX names -- a repo's tracked files. A translation whose source is
-    absent is not exempt from anything, and saying so by name is the point: without this refusal an
-    orphan would surface only as an anonymous CJK hit, and the cheapest-looking repair would be to
-    declare it rather than to restore the page it was translated from.
-    """
-    names = frozenset(corpus)
-    problems: list[str] = []
-    for name in sorted(names):
-        source = translation_source(name)
-        if source is not None and source not in names:
-            problems.append(
-                f'ORPHANED TRANSLATION {name!r} -- its English source {source!r} is not tracked. The '
-                f'English file is the source of truth and a translation is exempt only beside it: add '
-                f'(or restore) {source!r} with the English text, or delete the translation.'
-            )
-    return tuple(problems)
-
-
-def _named(path: Path, base: Path | None) -> str:
-    """*path* as the record names it: as given, or relative to *base* when one was declared."""
-    if base is None:
-        return path.as_posix()
-    resolved = path.resolve()
-    if resolved != base and base not in resolved.parents:
-        msg = f'{path} is not under {base}, so it cannot be named relative to it.'
-        raise ValueError(msg)
-    return resolved.relative_to(base).as_posix()
-
-
 def scan_files(
     paths: Iterable[Path | str],
     *,
     exempt_prefixes: Collection[str] = EXEMPT_PREFIXES,
     root: Path | None = None,
+    translations: Translations = NO_TRANSLATIONS,
+    corpus: Collection[str] | None = None,
 ) -> Scan:
-    """Every CJK character in *paths*, skipping exempt and undecodable files. Never raises a verdict.
+    """Every forbidden character in *paths*, skipping exempt and undecodable files. Never raises a verdict.
 
-    *paths* is the caller's own list and is never walked: this function reads exactly the files it
-    is handed, which is what lets a control drive it against a planted tree instead of a real
-    checkout. The paths handed over ARE the corpus the translation mechanism consults: a
-    ``<stem>.zh.<ext>`` is exempted only when ``<stem>.<ext>`` is among them.
+    Forbidden is per file (:func:`file_language`, :func:`forbidden_ranges`): CJK in English source, and
+    any script but its own in a translation beside its source. *paths* is the caller's own list and is
+    never walked: this function reads exactly the files it is handed, which is what lets a control drive
+    it against a planted tree instead of a real checkout. *corpus* (repo-relative names) is what a twin's
+    source is looked up in, defaulting to the paths handed over.
     Pair it with :func:`dev_lab.dev.rules.tracked_files` to scan a repo's real corpus.
 
     Raises:
@@ -345,12 +262,12 @@ def scan_files(
     undecodable: list[str] = []
     base = Path(root).resolve() if root is not None else None
     named_paths = [(Path(item), _named(Path(item), base)) for item in paths]
-    corpus = frozenset(named for _, named in named_paths)
+    names = frozenset(named for _, named in named_paths) if corpus is None else frozenset(corpus)
     read = 0
     for path, named in named_paths:
         if not path.is_file():
             continue  # not a regular file: a submodule's tracked path is a directory, never read
-        if exempted(named, exempt_prefixes) or translation_exempted(named, corpus) or memory_history(named):
+        if exempted(named, exempt_prefixes) or memory_history(named):
             skipped.append(named)
             continue
         try:
@@ -359,7 +276,11 @@ def scan_files(
             undecodable.append(named)
             continue
         read += 1
-        occurrences.extend(Occurrence(named, line, col, char) for line, col, char in find_cjk(text))
+        language = file_language(named, names, translations)
+        occurrences.extend(
+            Occurrence(named, line, col, char, language)
+            for line, col, char in find_cjk(text, forbidden_ranges(language))
+        )
     return Scan(
         occurrences=tuple(sorted(occurrences)),
         files_read=read,
@@ -386,6 +307,24 @@ def assert_floor(reached: int, floor: int, what: str = 'CJK') -> None:
 def remedy(occurrence: Occurrence) -> str:
     """One refusal line for *occurrence* -- the exact file:line and the remedy, no CJK in the text."""
     point = ord(occurrence.char)
+    tag = '' if occurrence.language else twin_shaped_tag(occurrence.path)
+    if tag:
+        return (
+            f'{occurrence.path}:{occurrence.line}: a {script_of(occurrence.char)} character (U+{point:04X}) in a '
+            f'file named as a {tag!r} translation, but {tag!r} is not a declared language, so the file is judged '
+            f'as English source. Declare it in pyproject.toml: [tool.{NAMESPACE}.{TABLE}] languages = ["{tag}"] '
+            f'(add "{tag}" to the list if the table exists; docs-src/dev/translations.md#adopting).'
+        )
+    if occurrence.language:
+        allowed = ' + '.join(language_scripts(occurrence.language))
+        return (
+            f'{occurrence.path}:{occurrence.line}: a {script_of(occurrence.char)} character (U+{point:04X}) at '
+            f'column {occurrence.col} is outside the script of this {occurrence.language!r} translation, which '
+            f'carries ASCII and {allowed} only. Render the fragment in {occurrence.language!r}, or move text of '
+            f"another language to that language's own twin; a value that must survive verbatim is written as a "
+            f'\\uXXXX escape. While a file is still being migrated, declare it in [tool.dev_lab.translations] '
+            f'declared = ["<path>", ...] -- a named set that may only shrink.'
+        )
     return (
         f'{occurrence.path}:{occurrence.line}: a CJK character (U+{point:04X}) at column {occurrence.col} is not '
         f'permitted in tracked source. Translate it to English letters, digits and symbols, faithfully rather '
@@ -393,9 +332,10 @@ def remedy(occurrence: Occurrence) -> str:
         f'asserting that a guard REJECTS non-ASCII input -- write it as a \\uXXXX escape sequence instead: the '
         f'source becomes plain ASCII while the runtime value stays byte-identical, so the test still tests '
         f"what it tested. Memory and task files are English only (D26): a user's words quoted there are "
-        f'translated and marked (user, translated). A translation is named <stem>.zh.md / .zh.toml / .zh.json '
-        f'beside its English <stem>.md / .toml / .json. While a file is still being migrated, declare it in '
-        f'the repo\'s pyproject.toml under [tool.dev_lab.cjk] declared = ["<path>", ...] -- a named set that '
+        f'translated and marked (user, translated). A translation is named <stem>.<tag>.md / .toml / .json '
+        f"beside its English <stem>.md / .toml / .json, for a <tag> declared in the repo's pyproject.toml as "
+        f'[tool.dev_lab.translations] languages = ["zh", ...]. While a file is still being migrated, declare it '
+        f'under [tool.dev_lab.translations] declared = ["<path>", ...] -- a named set that '
         f'may only shrink.'
     )
 
@@ -419,122 +359,3 @@ def ratchet(occurrences: Sequence[Occurrence], declared: Collection[str]) -> tup
         for path in sorted(pinned - found)
     )
     return tuple(problems)
-
-
-# -- THE FINAL GOAL: no non-ASCII at all, measured as a DISTANCE rather than refused one site at a time.
-#
-# THE CJK RULE ABOVE IS THE RULE AS RULED ON 2026-09-16; THE USER'S FINAL GOAL (2026-09-23) IS WIDER:
-# no non-ASCII character in any tracked file, under the SAME exemptions and the same translation
-# mechanism. The population is far too large for one commit, so this half publishes a READING -- how
-# far a corpus is from that goal, by file and by character class -- and a consumer asserts on it so
-# the distance is shown as a real test failure until it reaches zero.
-
-#: Unicode general categories, spelled for a reader. A character class is its category's name, so a
-#: report groups an em dash with the other dashes and a multiplication sign with the math symbols.
-_CATEGORY_NAMES: Final[dict[str, str]] = {
-    'Lu': 'letter (upper)',
-    'Ll': 'letter (lower)',
-    'Lt': 'letter (title)',
-    'Lm': 'letter (modifier)',
-    'Lo': 'letter (other)',
-    'Mn': 'mark',
-    'Mc': 'mark',
-    'Me': 'mark',
-    'And': 'digit',
-    'Nl': 'number',
-    'No': 'number (other)',
-    'Pc': 'punctuation (connector)',
-    'Pd': 'dash',
-    'Ps': 'bracket',
-    'Pe': 'bracket',
-    'Pi': 'quote',
-    'Pf': 'quote',
-    'Po': 'punctuation (other)',
-    'Sm': 'math symbol',
-    'Sc': 'currency symbol',
-    'Sk': 'modifier symbol',
-    'So': 'symbol (other)',
-    'Zs': 'space',
-    'Zl': 'line separator',
-    'Zp': 'paragraph separator',
-    'Cc': 'control',
-    'Cf': 'format',
-    'Co': 'private use',
-    'Cn': 'unassigned',
-}
-
-
-def char_class(char: str) -> str:
-    """The class a non-ASCII *char* is reported under: ``CJK`` for :data:`CJK_RANGES`, else its category."""
-    if is_cjk(char):
-        return 'CJK'
-    return _CATEGORY_NAMES.get(unicodedata.category(char), unicodedata.category(char))
-
-
-@dataclass(frozen=True, slots=True)
-class NonAsciiScan:
-    """Every non-ASCII character in a corpus, counted per FILE and per CLASS. Names, not just totals."""
-
-    by_file: dict[str, Counter[str]]
-    files_read: int
-
-    @property
-    def total(self) -> int:
-        """How many non-ASCII characters remain across the corpus -- the headline distance."""
-        return sum(sum(counts.values()) for counts in self.by_file.values())
-
-
-def scan_non_ascii(
-    paths: Iterable[Path | str],
-    *,
-    exempt_prefixes: Collection[str] = EXEMPT_PREFIXES,
-    root: Path | None = None,
-) -> NonAsciiScan:
-    """Every non-ASCII character in *paths*, under exactly the exemptions :func:`scan_files` grants.
-
-    Undecodable files are skipped exactly as there; a translation beside its source is exempt exactly
-    as there, so the two readings can never disagree about which files are in scope.
-    """
-    base = Path(root).resolve() if root is not None else None
-    named_paths = [(Path(item), _named(Path(item), base)) for item in paths]
-    corpus = frozenset(named for _, named in named_paths)
-    by_file: dict[str, Counter[str]] = {}
-    read = 0
-    for path, named in named_paths:
-        if (
-            not path.is_file()
-            or exempted(named, exempt_prefixes)
-            or translation_exempted(named, corpus)
-            or memory_history(named)
-        ):
-            continue  # a submodule's tracked path is a directory: not a regular file, never read
-        try:
-            text = path.read_bytes().decode('utf-8')
-        except UnicodeDecodeError:
-            continue
-        read += 1
-        if not text.isascii():
-            by_file[named] = Counter(char_class(char) for char in text if not char.isascii())
-    return NonAsciiScan(by_file=by_file, files_read=read)
-
-
-def non_ascii_distance(scan: NonAsciiScan, *, top: int = 15) -> str:
-    """The distance to an all-ASCII corpus, as a report a failing test can print verbatim.
-
-    Totals first (characters, files), then the per-class breakdown across the corpus, then the *top*
-    offending files with their own per-class counts -- the order a reader needs to price the work.
-    """
-    classes: Counter[str] = Counter()
-    for counts in scan.by_file.values():
-        classes.update(counts)
-    ranked = sorted(scan.by_file.items(), key=lambda item: (-sum(item[1].values()), item[0]))
-    lines = [
-        f'{scan.total} non-ASCII character(s) remain in {len(scan.by_file)} of {scan.files_read} file(s) read.',
-        'by character class: ' + ', '.join(f'{name} {count}' for name, count in classes.most_common()),
-        f'top {min(top, len(ranked))} file(s):',
-    ]
-    lines.extend(
-        f'  {sum(counts.values()):>6}  {name}  (' + ', '.join(f'{cls} {n}' for cls, n in counts.most_common()) + ')'
-        for name, counts in ranked[:top]
-    )
-    return '\n'.join(lines)

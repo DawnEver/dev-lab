@@ -100,6 +100,7 @@ def test_discard_names_one_entry_and_its_reason_and_judges_derived_classes(tmp_p
         'run-output',
         'empty',
         'spent-helper',
+        'regenerable',
         'repro-repo',
         'promoted',
     }
@@ -128,6 +129,28 @@ def test_a_spent_helper_is_discarded_and_owned_shaped_work_is_refused(tmp_path, 
     assert main(['discard', 'scratch/notes', '--as', 'spent-helper']) == 0
     assert not (tmp_path / 'scratch/probe.py').exists()
     assert not (tmp_path / 'scratch/notes').exists()
+
+
+def test_regenerable_output_is_discarded_and_code_is_refused_naming_the_promote_door(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """2026-12-10: a checker's report at named SHAs had no discard reason; code under it still refuses."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/rat_main.txt')
+    _plant(tmp_path, 'scratch/probe/diff.py')
+    old = time.time() - 7200
+    for path in (tmp_path / 'scratch').rglob('*'):
+        os.utime(path, (old, old))
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/probe', '--as', 'regenerable']) == 2  # PLANTED CONTROL: code is work
+    said = capsys.readouterr().out
+    assert 'diff.py' in said
+    assert 'regenerable' in said
+    assert '--as promoted' in said
+    assert main(['discard', 'scratch/probe', '--as', 'nonsense']) == 2
+    assert '--as promoted' in capsys.readouterr().out
+    assert main(['discard', 'rat_main.txt', '--as', 'regenerable']) == 0
+    assert not (tmp_path / 'scratch/rat_main.txt').exists()
 
 
 def test_the_refusal_and_the_stop_name_the_spent_helper_reason(tmp_path, monkeypatch, capsys) -> None:

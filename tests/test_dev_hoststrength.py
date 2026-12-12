@@ -92,5 +92,6 @@ def test_a_weak_host_declaring_its_native_build_profile_builds_native_but_still_
     assert hoststrength.native_build_held('profiledhost') == ''
     assert 'weak host: weakhost' in hoststrength.native_build_held('weakhost')
     assert 'native_build_env' in hoststrength.native_build_held('weakhost')
+    assert 'hosts/weakhost.toml' in hoststrength.native_build_held('weakhost')
     assert hoststrength.native_build_held('stronghost') == ''
     assert hoststrength.weak_here('profiledhost') != ''  # task next still skips heavy items there

@@ -225,6 +225,30 @@ def test_a_whole_file_request_approves_the_freeze_file_as_drafted(repo: Path) ->
     assert _said(['apply']) == ''
 
 
+def test_one_request_holds_a_whole_file_row_beside_a_row_frozen_one(repo: Path) -> None:
+    _draft(repo, _SETTINGS, b'{"a": 8}\n')
+    (repo / _SCHEMA / 'case.toml').write_text(_RULED.replace('"b"]', '"b", "c"]'), encoding='utf-8')
+    request = _request(repo)  # no --row: every changed row, of both kinds
+    digest = str(request['subject']).rsplit(' ', 1)[1]
+    approves = next((repo / 'output' / 'logs').rglob(f'frozen-approves-{digest}.json'))
+    rows = json.loads(approves.read_text(encoding='utf-8'))['rows']
+    assert [(r['path'], 'row' in r) for r in rows] == [(_SETTINGS, False), (f'{_SCHEMA}/case.toml', True)]
+
+
+def test_the_whole_file_row_orders_before_a_row_of_the_same_path() -> None:
+    whole, keyed = Row('s.toml', None, 'x'), Row('s.toml', '[t]', None)
+    assert sorted({keyed, whole}) == [whole, keyed]
+    assert _frozen_receipts.canonical([keyed, whole]) == _frozen_receipts.canonical([whole, keyed])
+
+
+def test_draft_of_a_row_frozen_file_is_refused_naming_the_row_door(repo: Path) -> None:
+    source = repo / '.git' / 'proposed'
+    source.write_bytes(_RULED.encode())
+    said = _said(['draft', f'{_SCHEMA}/case.toml', '--from', str(source)])
+    assert 'frozen per row' in said
+    assert f'request --row {_SCHEMA}/case.toml' in said
+
+
 def test_a_receipt_for_no_request_is_refused(repo: Path) -> None:
     _draft(repo, _SETTINGS, b'{"a": 7}\n')
     assert 'no request' in _grant(repo, {'subject': f'{_REPO} {"0" * 64}'})
@@ -279,7 +303,7 @@ def test_what_the_door_writes_passes_declared_layout(repo: Path) -> None:
     """A draft and a request sidecar land in the family's dated consent kind, so DECLARED-LAYOUT admits them."""
     from dev_lab.dev.layout import judge  # noqa: PLC0415
 
-    _draft(repo, f'{_SCHEMA}/case.toml', _RULED.replace('"b"', '"y"').encode())
+    _draft(repo, _SETTINGS, b'{"a": 9}\n')
     _request(repo)
     written = [p.relative_to(repo).as_posix() for p in (repo / 'output').rglob('*') if p.is_file()]
     assert any('frozen-draft' in w for w in written), written
@@ -343,6 +367,48 @@ def test_a_legacy_receipt_at_pre_commit_is_refused_naming_the_conversion_door(re
     assert 'no receipt covers' not in said
     assert said.count('FORMATS-MIGRATE-ONCE') == 1
     assert '\n' not in said
+
+
+_PIN = f'{_SCHEMA}/pin.toml'
+
+
+@pytest.fixture
+def pinned(repo: Path) -> Path:
+    """*repo* with one file pinned whole-file inside the row-frozen schema directory, on ``main``."""
+    (repo / _PIN).write_text('[enum.Pin]  # RULED D91\nwords = ["p"]\n', encoding='utf-8')
+    pin = _git(repo, 'hash-object', _PIN)
+    text = _freeze_text(repo).replace(f'"{_SCHEMA}" =', f'"{_PIN}" = "{pin}"\n"{_SCHEMA}" =')
+    (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    whole = {'freeze': text, 'credential': _credential(frozen.subject(_REPO, text.encode()))}
+    (repo / frozen.RECEIPT_FILE).write_bytes(_frozen_receipts.add(None, whole))
+    _git(repo, 'add', '.')
+    _git(repo, 'commit', '-qm', 'chore: pin')
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    return repo
+
+
+def test_a_whole_file_pin_inside_a_row_frozen_directory_requests_receipts_and_applies(pinned: Path) -> None:
+    new = b'[enum.Pin]  # RULED D91\nwords = ["p", "q"]\n'
+    _draft(pinned, _PIN, new)
+    request = _request(pinned, '--row', _PIN)
+    assert _grant(pinned, request) == ''
+    assert _said(['apply']) == ''
+    assert (pinned / _PIN).read_bytes() == new
+
+
+def test_canonical_bytes_of_rows_of_one_kind_are_unchanged() -> None:
+    whole = [Row('a', None, 'x'), Row('b', None, None)]
+    keyed = [Row('s.toml', '[t]', 'y'), Row('s.toml', '[u]', None)]
+    assert _frozen_receipts.canonical(whole) == '[{"path":"a","value":"x"},{"path":"b","value":null}]'
+    assert _frozen_receipts.canonical(keyed) == (
+        '[{"path":"s.toml","row":"[t]","value":"y"},{"path":"s.toml","row":"[u]","value":null}]'
+    )
+
+
+def test_a_whole_file_row_and_a_keyed_row_of_one_path_order_totally() -> None:
+    rows = [Row('s/p.toml', '[t]', 'y'), Row('s/p.toml', None, 'x'), Row('s/p.toml', None, None)]
+    assert _frozen_receipts.canonical(rows) == _frozen_receipts.canonical(reversed(rows))
+    assert [r.row for r in sorted(rows)] == [None, None, '[t]']
 
 
 def test_a_row_request_over_only_added_rows_says_they_need_none_and_names_what_commit_requires(repo: Path) -> None:

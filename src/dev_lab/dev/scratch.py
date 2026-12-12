@@ -54,7 +54,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from lab_commons import launch
 from lab_commons.log import emit
@@ -207,6 +207,11 @@ def scratch_reminder(root: Path) -> str | None:
     return '\n'.join(said) or None
 
 
+_PROMOTE_DOOR: Final = (
+    f'move its content to its owner (src/ with tests, memory, output/logs), then {DISCARD_DOOR} <entry> --as promoted'
+)
+
+
 def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> str:
     """Delete ONE entry or file under *root*'s declared scratch for the named *reason*; return it repo-relative.
 
@@ -214,30 +219,37 @@ def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> 
     always goes and another live session's, or a freshly touched one, is refused (:func:`in_use`). The *reason* must
     fit the content (:func:`~dev_lab.dev._scratch_verdict.misfits`).
 
+    *raw* is the entry's repo-relative path, its absolute path, or its bare name under scratch.
+
     Raises:
         ValueError: the reason is unknown or contradicted by the content; the path is outside scratch, its README, a
             directory below a top-level entry, or absent; or :func:`clear_scratch` refuses it.
 
     """
     if reason not in REASONS:
-        msg = f'--as {reason!r}: not a discard reason; the reasons are ' + '; '.join(
-            f'{name} ({what})' for name, what in REASONS.items()
+        msg = (
+            f'--as {reason!r}: not a discard reason; the reasons are '
+            + '; '.join(f'{name} ({what})' for name, what in REASONS.items())
+            + f'. Content no reason fits has an owner: {_PROMOTE_DOOR}'
         )
         raise ValueError(msg)
     scratch = (root / scratch_placement(root).scratch).resolve()
     path = (Path(raw) if Path(raw).is_absolute() else root / raw).resolve()
+    if not path.exists() and not Path(raw).is_absolute() and (scratch / raw).exists():
+        path = (scratch / raw).resolve()  # a bare entry name: the scratch entry it names
     entry = path.parent == scratch and path.is_dir()
+    rel = scratch.relative_to(root.resolve()).as_posix() if scratch.is_relative_to(root.resolve()) else scratch
     if not entry and not (path.is_relative_to(scratch) and path != scratch / SCRATCH_README and path.is_file()):
         msg = (
             f'{raw}: discard deletes only a one-off file or a top-level entry directory under {scratch}, never '
-            f'its {SCRATCH_README}'
+            f'its {SCRATCH_README}; name the entry bare, as {rel}/<entry>, or by its absolute path, e.g. '
+            f'{DISCARD_DOOR} <entry> --as <reason>'
         )
         raise ValueError(msg)
     if wrong := misfits(path, reason):
         msg = (
             f'{raw}: --as {reason} does not fit: it holds {", ".join(wrong[:_SHOWN])}; nothing deleted. '
-            f'Move its content to its owner (src/ with tests, memory, output/logs), then {DISCARD_DOOR} {raw} '
-            '--as promoted'
+            f'The reasons: {", ".join(REASONS)}. {_PROMOTE_DOOR.replace("<entry>", raw)}'
         )
         raise ValueError(msg)
     if entry:

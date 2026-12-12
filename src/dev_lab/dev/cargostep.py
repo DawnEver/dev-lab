@@ -1,4 +1,8 @@
-"""THE CARGO PART -- ``cargo fmt``, ``clippy``/``doc`` (``-D warnings``) and ``cargo test``, run natively beside pytest.
+"""THE CARGO PART -- ``cargo fmt``, ``clippy`` (the family's denied lints), ``doc -D warnings`` and ``cargo test``.
+
+Run natively beside pytest. Clippy denies every warning, allows ``pedantic``, then denies the lints the family's
+lint rows deny (:func:`dev_lab.dev._famconfig_cargo_rows.clippy_flags`, a named set of pedantic ones among them):
+the rest of ``pedantic`` never fails the step.
 
 User ruling 2026-11-24 (T8). A repo's Rust suite runs one step per workspace and :data:`COMMANDS` entry, each with
 its own :class:`~dev_lab.dev.reports.StepReport` and so its own result in the verdict: a red names
@@ -44,6 +48,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, heavybox
+from dev_lab.dev._famconfig_cargo_rows import clippy_flags
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url, part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
@@ -77,7 +82,7 @@ __all__ = [
 BANNER: Final = '--- cargo test ---\n'
 #: The forge part the Rust suite posts as, ``tests/cargo``: its own result, never inside a pytest part.
 PART: Final = 'cargo'
-#: Each workspace's commands, cheapest first: formatting, lints and rustdoc (``-D warnings``), then the tests.
+#: Each workspace's commands, cheapest first: formatting, lints (the denied rows), rustdoc (``-D warnings``), tests.
 COMMANDS: Final = ('fmt', 'clippy', 'doc', 'test')
 #: The lab-commons array entry (``module:function``) that runs one :func:`items` entry on a compute node.
 ITEM_ENTRY: Final = 'dev_lab.dev.cargostep:run_item'
@@ -231,7 +236,7 @@ def argv(cargo: str, manifest: str, command: str) -> list[str]:
     tail = {
         'check': ['--workspace', '--all-targets', '--locked'],
         'fmt': ['--all', '--', '--check'],
-        'clippy': ['--workspace', '--all-targets', '--locked', '--', '-D', 'warnings'],
+        'clippy': ['--workspace', '--all-targets', '--locked', '--', *clippy_flags()],
         # rustdoc's own flags as a --config, so the deny rides the argv on every host, not an env to forget.
         'doc': ['--workspace', '--no-deps', '--locked', '--config', 'build.rustdocflags=["-D", "warnings"]'],
         'test': ['--workspace', '--locked'],
@@ -413,9 +418,9 @@ def _conclude_production(root: Path, git: str, codes: dict[str, tuple[int, str]]
     from dev_lab.dev.localpart import local_record, post_local  # noqa: PLC0415 -- localpart imports this module
 
     cuts = [f'{name}: {cut}' for name, (_, cut) in codes.items() if cut]
-    sha = _door.run(
+    head = _door.run(
         [git, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, encoding='utf-8', check=True
-    )
+    ).stdout.strip()
     cells: dict[str, TestCell] = {}
     for name, (code, cut) in codes.items():
         if cut:
@@ -426,7 +431,6 @@ def _conclude_production(root: Path, git: str, codes: dict[str, tuple[int, str]]
             cell = upgraded('passed')
         if cell is not None:
             cells[name] = cell
-    head = sha.stdout.strip()
     record = local_record(
         root,
         sha=head,

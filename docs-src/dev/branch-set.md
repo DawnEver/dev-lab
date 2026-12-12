@@ -1,8 +1,7 @@
 # One branch per session
 
 The integration branch is the only long-lived branch declared in `pyproject.toml`; each open task keeps ONE
-branch, `pr/<task>/integration`, that every seat on the task commits to and that lands as one PR (D558,
-`ONE-BRANCH-PER-SESSION`, `PUSHED-HEAD-CARRIES-ITS-TASK`). Every other branch is merged and then deleted (`MERGE-OR-DELETE`): there is no
+branch, `pr/<task>/integration`, that every seat on the task commits to and that lands as one PR (`ONE-BRANCH-PER-SESSION`, `PUSHED-HEAD-CARRIES-ITS-TASK`). Every other branch is merged and then deleted (`MERGE-OR-DELETE`): there is no
 third state, and a parked tag or renamed branch is the same debt. Run `python -m dev_lab.dev.branchset` to see
 what to merge and what to delete, and `--apply` to delete the merged local ones.
 
@@ -18,8 +17,7 @@ max_idle = "24 h"              # default "24 h": idle time before a branch is pr
 max_ahead = 10                 # default unjudged: unlanded commits a branch may hold
 ```
 
-`grace_hours` is retired: renamed `max_idle` (D46), refused by name; so is `max_idle_hours` (user ruling
-2026-11-25: a value carries its unit), refused with its replacement line.
+`grace_hours` is retired: renamed `max_idle`, refused by name; so is `max_idle_hours` (a value carries its unit), refused with its replacement line.
 
 Read by `dev_lab.dev.branchset.declared_branchset(root)`; a missing or malformed table, or an unknown key,
 raises `BranchSetNotDeclared`. Adding a long-lived branch is a reviewed edit of `sessions`.
@@ -27,11 +25,11 @@ raises `BranchSetNotDeclared`. Adding a long-lived branch is a reviewed edit of 
 A branch in an `ephemeral` namespace is the head of ONE pull request: the push hook and the census accept it
 without a row, and the forge deletes it once it is MERGED, no open PR has it as head and it has sat idle
 `max_idle` (`branchprune`'s `ephemeral-done` rule, no `prune_merged` needed). A forge merge deletes it at once.
-An UNMERGED one is never deleted by the survey (D30): it is listed and alarmed with its two doors -- MERGE it
-through a PR, or show the user what dropping it discards and, only on their words, `branchprune discard <branch> --approved "<their words>"`; else leave it -- never `git merge -s ours`, which keeps the commits as ancestors and loses their content (#611).
+An UNMERGED one is never deleted by the survey: it is listed and alarmed with its two doors -- MERGE it
+through a PR, or show the user what dropping it discards and, only on their words, `branchprune discard <branch> --approved "<their words>"`; else leave it -- never `git merge -s ours`, which keeps the commits as ancestors and loses their content.
 Registering a branch in `sessions` to get it pushed is never the remedy; push it under `pr/` instead.
 
-## The branch policy (D46)
+## The branch policy
 
 The `prune` role's executor (`dev_lab.dev.roles`: an hpc tick, or the forge feed of the host it is bound to,
 `[roles.<forge>] prune = { host = "<name>" }`) observes every unlanded origin branch (`dev_lab.dev.branchpolicy`):
@@ -41,10 +39,9 @@ The `prune` role's executor (`dev_lab.dev.roles`: an hpc tick, or the forge feed
 | `over-ahead` | the branch holds more than `max_ahead` commits integration lacks | land it now, and record why it ran past the limit (no test producer, nobody integrating, lane withheld finished work) -- never split it |
 | `stale` | idle `max_idle` since its last push or PR activity (`branchactivity`; UNKNOWN when the forge records neither, and then no row) | land it through a PR, or retire it |
 
-Each row is an `integration` ALARM on the host card and the session feed, never an issue (user ruling 2026-11-19:
-issues neither record events nor fan out), keyed `<kind> <branch>` -- no sha, so a moved branch repeats as the same
+Each row is an `integration` ALARM on the host card and the session feed, never an issue (issues neither record events nor fan out), keyed `<kind> <branch>` -- no sha, so a moved branch repeats as the same
 alarm; a cleared row simply stops being raised, since nothing is stored. Retiring is the user's call: the row lists what
-dropping the branch discards; show the user what dropping it discards and, only on their words, `branchprune discard <branch> --approved "<their words>"`; else leave it -- never `git merge -s ours`, which keeps the commits as ancestors and loses their content (#611). A LANDED branch -- an ancestor whose landing merge kept its content
+dropping the branch discards; show the user what dropping it discards and, only on their words, `branchprune discard <branch> --approved "<their words>"`; else leave it -- never `git merge -s ours`, which keeps the commits as ancestors and loses their content. A LANDED branch -- an ancestor whose landing merge kept its content
 (`deletejudge.landed`) -- is never a row; the prune owns it, and
 re-checks at DELETE time, after a fresh fetch, that integration or the trunk still holds the judged sha.
 
@@ -71,7 +68,7 @@ Every read is of local refs, so `git fetch --prune` first: the remote is the aut
 `dev_lab.dev.famtests.branchset.assert_the_pr_flow_is_declared(root=)` judges the DECLARATION only: the repo
 declares `pr_merges_since`, the `pr/*` ephemeral namespace and its integration branch in `sessions`. No test
 reads origin's refs or a host's local branches: such a test judges the environment, not the code under test,
-and reds every unrelated PR (ruling 2026-10-24).
+and reds every unrelated PR.
 
 ## Judged at push, and again on the forge
 
@@ -81,7 +78,7 @@ branch, or a branch in an `ephemeral` namespace -- by the set the PUSHED tip dec
 the declared branches, the ephemeral globs and the remedy: publish the work on its task's `pr/<task>/integration`, or keep
 the branch local. PUSHED-HEAD-CARRIES-ITS-TASK, in the same row: an agent session's head in the task namespace
 (`[tool.dev_lab.branchset] task_heads`, default `pr/<task>/<feature>`; `''` judges none) names a task open in the
-machine's one task ledger (`dev_lab.dev.taskledger`; the branch IS the task, user ruling 2026-11-23) -- a flat
+machine's one task ledger (`dev_lab.dev.taskledger`; the branch IS the task) -- a flat
 `pr/<feature>`, a bare `pr/<task>` and a head naming a task the ledger does not hold open are refused naming the
 door. A human push and the forge's own status are not judged; `pr/*` admits the head (fnmatch's `*` crosses `/`), and a task never publishes a bare
 `pr/<task>`, which git cannot hold beside `pr/<task>/integration`. Agent fan-out (`lane/` `feat/` `fix/`) is local by construction. Deletions are judged by
@@ -136,6 +133,5 @@ which refuses a named PR whose head is not contained (`dev_lab.dev.prlanded`).
 ### Mirrors
 
 There are none. Each repository has ONE home: the toolchain (dev-lab, ai-lab, numerics-lab) on GitHub, the
-product repositories on gitea. The gitea copies of the toolchain repositories are archived and frozen by design
-(2026-10-29): a push mirror between two homes would overwrite one with the other, so a deletion on one forge
+product repositories on gitea. The gitea copies of the toolchain repositories are archived and frozen by design: a push mirror between two homes would overwrite one with the other, so a deletion on one forge
 is final there and carried nowhere. Never read a toolchain head from a gitea remote; it is a frozen copy.

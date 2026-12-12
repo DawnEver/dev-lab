@@ -1,4 +1,4 @@
-"""The controls for :mod:`dev_lab.dev.cjk` -- the scanner, the ranges, the exemptions and the ratchet.
+"""The controls for :mod:`dev_lab.dev.translations` -- the scanner, the ranges, the exemptions and the ratchet.
 
 Planted violations through the REAL scanner, in both directions (a clean file, an exempt file, a
 binary file). The scan of a repo's OWN tracked files is not here: it is the always-on family row
@@ -12,23 +12,32 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev.cjk import (
+from dev_lab.dev.translations import (
     CJK_RANGES,
     EXEMPT_PREFIXES,
+    LANGUAGE_SCRIPTS,
+    SCRIPT_RANGES,
     Occurrence,
+    Translations,
+    Twin,
+    UnknownLanguage,
     VacuousScan,
     assert_floor,
     char_class,
+    declared_translations,
     exempted,
     find_cjk,
+    forbidden_ranges,
     is_cjk,
+    language_scripts,
     non_ascii_distance,
     orphaned_translations,
     ratchet,
     remedy,
     scan_files,
     scan_non_ascii,
-    translation_source,
+    translation_twin,
+    twin_shaped_tag,
 )
 
 
@@ -66,7 +75,7 @@ def test_an_escape_sequence_is_ascii_source_and_passes(tmp_path: Path) -> None:
 def test_exempted_matches_the_declared_prefixes_and_nothing_wider() -> None:
     assert exempted('attic/motor_solver/old.py')
     assert exempted('archived/thing.py')
-    assert not exempted('src/dev_lab/dev/cjk.py')
+    assert not exempted('src/dev_lab/dev/translations.py')
     assert EXEMPT_PREFIXES == ('attic/', '/archived/')
 
 
@@ -85,7 +94,7 @@ def test_memory_and_tasks_are_english_only_d26(tmp_path: Path) -> None:
     assert scan.exempted == ('attic/old.md',)
     refusal = ratchet(scan.occurrences, ())[0]
     assert '(user, translated)' in refusal, 'the refusal must name how to translate a quoted ruling'
-    assert '[tool.dev_lab.cjk]' in refusal, 'the refusal must name the declaration door'
+    assert '[tool.dev_lab.translations]' in refusal, 'the refusal must name the declaration door'
     assert 'move the content under .claude/memory' not in refusal
 
 
@@ -197,6 +206,24 @@ def test_remedy_names_the_file_line_and_code_point_and_is_itself_cjk_free() -> N
     assert 'U+4E2D' in line
     for lo, hi in CJK_RANGES:
         assert not any(lo <= ord(char) <= hi for char in line)
+
+
+def test_an_undeclared_twin_names_the_language_line_to_add() -> None:
+    """A repo adopting the table has `.zh.md` twins and no `languages`: the door is the exact config line."""
+    line = remedy(Occurrence('docs/guide.zh.md', 2, 1, chr(0x4E2D)))
+    assert 'docs/guide.zh.md:2' in line
+    assert '[tool.dev_lab.translations] languages = ["zh"]' in line
+    plain = remedy(Occurrence('docs/guide.md', 2, 1, chr(0x4E2D)))
+    assert 'languages = ["' not in plain.split('declared in the repo', maxsplit=1)[0]
+
+
+@pytest.mark.parametrize(
+    ('name', 'tag'),
+    [('a/b.zh.md', 'zh'), ('b.zh-Hant.json', 'zh-Hant'), ('b.fr.toml', 'fr'), ('b.md', ''), ('b.py.md', ''),
+     ('a/.zh.md', ''), ('b.zh.py', '')],
+)  # fmt: skip
+def test_twin_shaped_tag_reads_the_shape_only(name: str, tag: str) -> None:
+    assert twin_shaped_tag(name) == tag
 
 
 def test_assert_floor_refuses_a_scan_that_read_too_little() -> None:
@@ -311,49 +338,122 @@ def test_archived_is_exempt_only_at_the_repo_root(tmp_path: Path) -> None:
     assert [o.path for o in scan.occurrences] == ['x/archived/f.py']
 
 
-def test_a_translation_is_exempt_only_beside_its_english_source(tmp_path: Path) -> None:
-    """TRANSLATION-HAS-ITS-SOURCE, both directions: a `.zh.md` beside its `.md` is exempt, an orphan is read."""
-    han = chr(0x4E2D)
-    paired = tmp_path / 'docs' / 'page.zh.md'
-    paired.parent.mkdir(parents=True)
-    paired.write_text(f'{han}\n', encoding='utf-8')
-    (tmp_path / 'docs' / 'page.md').write_text('the English source of truth\n', encoding='utf-8')
-    orphan = tmp_path / 'docs' / 'lonely.zh.md'
-    orphan.write_text(f'{han}\n', encoding='utf-8')
-    scan = scan_files(sorted(p for p in tmp_path.rglob('*') if p.is_file()), root=tmp_path)
-    assert scan.exempted == ('docs/page.zh.md',)
-    assert [o.path for o in scan.occurrences] == ['docs/lonely.zh.md']
-    problems = orphaned_translations(('docs/page.md', 'docs/page.zh.md', 'docs/lonely.zh.md'))
+_ZH = Translations(languages=('zh',))
+_MANY = Translations(languages=('zh', 'zh-Hant', 'fr', 'ja'), roots=('docs-src',))
+_HAN, _KANA, _HANGUL, _CYRILLIC, _E_ACUTE = chr(0x4E2D), chr(0x3072), chr(0xD55C), chr(0x0416), chr(0x00E9)
+
+
+def _tree(root: Path, files: dict[str, str]) -> list[Path]:
+    for name, body in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding='utf-8')
+    return sorted(p for p in root.rglob('*') if p.is_file())
+
+
+def test_a_translation_is_judged_in_its_language_only_beside_its_english_source(tmp_path: Path) -> None:
+    """TRANSLATION-HAS-ITS-SOURCE, both directions: a `.zh.md` beside its `.md` passes, an orphan is English."""
+    files = {'docs/page.md': 'the English source of truth\n', 'docs/page.zh.md': f'{_HAN}\n'}
+    scan = scan_files(_tree(tmp_path, {**files, 'docs/lonely.zh.md': f'{_HAN}\n'}), root=tmp_path, translations=_ZH)
+    assert [(o.path, o.language) for o in scan.occurrences] == [('docs/lonely.zh.md', '')]
+    problems = orphaned_translations(('docs/page.md', 'docs/page.zh.md', 'docs/lonely.zh.md'), _ZH)
     assert len(problems) == 1
     assert "'docs/lonely.zh.md'" in problems[0]
     assert "'docs/lonely.md'" in problems[0], 'the refusal must name the source to add -- the remedy'
-    assert orphaned_translations(('docs/page.md', 'docs/page.zh.md')) == ()
+    assert orphaned_translations(('docs/page.md', 'docs/page.zh.md'), _ZH) == ()
 
 
 def test_locale_data_is_a_translation_only_beside_its_source_d26(tmp_path: Path) -> None:
-    """D26: `.zh.json` / `.zh.toml` are translations too -- exempt beside their source, refused orphaned."""
-    han = chr(0x4E2D)
-    for name in ('ui.json', 'ui.zh.json', 'lone.zh.json', 'lone.zh.toml'):
-        (tmp_path / name).write_text(f'{han}\n' if '.zh.' in name else '{}\n', encoding='utf-8')
-    scan = scan_files(sorted(tmp_path.iterdir()), root=tmp_path)
-    assert scan.exempted == ('ui.zh.json',)
+    """D26: `.zh.json` / `.zh.toml` are translations too -- judged in zh beside their source, refused orphaned."""
+    files = {'ui.json': '{}\n', 'ui.zh.json': f'{_HAN}\n', 'lone.zh.json': f'{_HAN}\n', 'lone.zh.toml': f'{_HAN}\n'}
+    scan = scan_files(_tree(tmp_path, files), root=tmp_path, translations=_ZH)
     assert [o.path for o in scan.occurrences] == ['lone.zh.json', 'lone.zh.toml']
-    problems = orphaned_translations(('ui.json', 'ui.zh.json', 'lone.zh.json', 'lone.zh.toml'))
+    problems = orphaned_translations(files, _ZH)
     assert len(problems) == 2
     assert "'lone.json'" in problems[0]
     assert "'lone.toml'" in problems[1]
-    assert orphaned_translations(('ui.json', 'ui.zh.json', 'c.toml', 'c.zh.toml')) == ()
-    assert translation_source('ui.zh.json') == 'ui.json'
-    assert translation_source('c.zh.toml') == 'c.toml'
-    assert translation_source('c.zh.yaml') is None
 
 
-def test_translation_source_names_the_sibling_and_ignores_everything_else() -> None:
-    assert translation_source('a/b.zh.md') == 'a/b.md'
-    assert translation_source('b.zh.md') == 'b.md'
-    assert translation_source('a/b.md') is None
-    assert translation_source('a/.zh.md') is None
-    assert translation_source('a/b.zh.txt') is None
+def test_the_twin_names_the_source_and_language_for_every_declared_tag() -> None:
+    assert translation_twin('a/b.zh.md', _MANY) == Twin('a/b.md', 'zh')
+    assert translation_twin('a/b.zh-Hant.md', _MANY) == Twin('a/b.md', 'zh-Hant')
+    assert translation_twin('c.fr.toml', _MANY) == Twin('c.toml', 'fr')
+    assert translation_twin('ui.ja.json', _MANY) == Twin('ui.json', 'ja')
+    assert translation_twin('docs-src/fr/guide/a.md', _MANY) == Twin('docs-src/guide/a.md', 'fr')
+    assert translation_twin('docs-src/zh-Hant/a.md', _MANY) == Twin('docs-src/a.md', 'zh-Hant')
+    assert translation_twin('a/b.de.md', _MANY) is None, 'an undeclared tag is no translation'
+    assert translation_twin('a/b.zh.yaml', _MANY) is None
+    assert translation_twin('a/.zh.md', _MANY) is None
+    assert translation_twin('a/b.md', _MANY) is None
+    assert translation_twin('a/b.zh.md', Translations()) is None, 'nothing declared, nothing translated'
+
+
+@pytest.mark.parametrize(
+    ('tag', 'native', 'foreign'),
+    [
+        ('zh', _HAN, _KANA),
+        ('zh-Hant', _HAN, _HANGUL),
+        ('fr', _E_ACUTE, _HAN),
+        ('ja', _HAN + _KANA, _CYRILLIC),
+    ],
+)
+def test_a_translation_carries_its_own_script_and_is_refused_another(
+    tmp_path: Path, tag: str, native: str, foreign: str
+) -> None:
+    good, bad = f'good.{tag}.md', f'bad.{tag}.md'
+    files = {'good.md': 'x\n', good: f'ok {native} \u2014\n', 'bad.md': 'x\n', bad: f'{native}\n{foreign}\n'}
+    scan = scan_files(_tree(tmp_path, files), root=tmp_path, translations=_MANY)
+    assert [(o.path, o.line, o.language) for o in scan.occurrences] == [(bad, 2, tag)]
+    refusal = remedy(scan.occurrences[0])
+    assert f'outside the script of this {tag!r} translation' in refusal
+    assert refusal.isascii()
+
+
+def test_a_page_under_a_declared_root_is_judged_in_its_tag(tmp_path: Path) -> None:
+    files = {'docs-src/a.md': 'x\n', 'docs-src/fr/a.md': f'{_E_ACUTE}\n', 'docs-src/zh/a.md': f'{_HAN}{_CYRILLIC}\n'}
+    scan = scan_files(_tree(tmp_path, files), root=tmp_path, translations=_MANY)
+    assert [(o.path, o.char) for o in scan.occurrences] == [('docs-src/zh/a.md', _CYRILLIC)]
+
+
+def test_an_undeclared_tag_is_english_source(tmp_path: Path) -> None:
+    files = {'a.md': 'x\n', 'a.de.md': f'{_E_ACUTE}\n', 'b.md': 'x\n', 'b.zh.md': f'{_HAN}\n'}
+    scan = scan_files(_tree(tmp_path, files), root=tmp_path, translations=Translations(languages=('fr',)))
+    assert [(o.path, o.language) for o in scan.occurrences] == [('b.zh.md', '')]
+    assert orphaned_translations(files, Translations(languages=('fr',))) == ()
+
+
+def test_a_tag_with_no_script_mapping_is_refused_naming_the_table() -> None:
+    with pytest.raises(UnknownLanguage, match=r'LANGUAGE_SCRIPTS'):
+        Translations(languages=('tlh',))
+    with pytest.raises(UnknownLanguage, match=r'LANGUAGE_SCRIPTS'):
+        Translations(languages=('zh/x',))
+    assert language_scripts('fr-CA') == ('Latin',)
+    assert forbidden_ranges('') == CJK_RANGES
+
+
+def test_the_cjk_ranges_are_the_union_of_han_kana_and_hangul() -> None:
+    assert set(CJK_RANGES) == {span for s in ('Han', 'Kana', 'Hangul') for span in SCRIPT_RANGES[s]}
+    assert set(LANGUAGE_SCRIPTS['ja']) == {'Han', 'Kana'}
+
+
+def test_the_table_is_read_and_its_retired_spelling_refused(tmp_path: Path) -> None:
+    manifest = '[tool.dev_lab.translations]\nlanguages = ["zh", "fr"]\nroots = ["docs-src"]\ndeclared = ["a.md"]\n'
+    (tmp_path / 'pyproject.toml').write_text(manifest, encoding='utf-8')
+    assert declared_translations(tmp_path) == (Translations(('zh', 'fr'), ('docs-src',)), ('a.md',))
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.' + 'cjk]\ndeclared = []\n', encoding='utf-8')
+    with pytest.raises(UnknownLanguage, match=r'move its keys to \[tool\.dev_lab\.translations\]'):
+        declared_translations(tmp_path)
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.translations]\nlanguages = "zh"\n', encoding='utf-8')
+    with pytest.raises(UnknownLanguage, match=r'languages must be a list'):
+        declared_translations(tmp_path)
+
+
+def test_the_non_ascii_census_does_not_count_a_translations_own_script(tmp_path: Path) -> None:
+    files = {'a.md': 'x\n', 'a.zh.md': f'{_HAN}{_HAN} \u2014 {_KANA}\n', 'b.md': f'{_E_ACUTE}\n'}
+    scan = scan_non_ascii(_tree(tmp_path, files), root=tmp_path, translations=_ZH)
+    assert dict(scan.by_file['a.zh.md']) == {'dash': 1, 'CJK': 1}
+    assert dict(scan.by_file['b.md']) == {'letter (lower)': 1}
+    assert 'a.md' not in scan.by_file
 
 
 def test_the_non_ascii_census_counts_per_file_and_per_class_and_reports_the_distance(tmp_path: Path) -> None:

@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import open_task, plant_ledger
 
+from dev_lab.dev import _sessionbranch_task
 from dev_lab.dev._rename_door import rename_remedy
 from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.branchset import branchset_from
@@ -25,7 +26,7 @@ from dev_lab.dev.metrics import BYPASS, HAND_ACTION, read
 from dev_lab.dev.native_session import harness_keys
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.sessionbranch import MACHINE_BRANCHES, P2, P3, P5, P6, P7, head_refusals, refusals
-from dev_lab.dev.taskledger import DOOR
+from dev_lab.dev.taskledger import DOOR, slug_named
 
 _GIT = shutil.which('git') or 'git'
 _BASE = 'integrate/main'  # the integration branch whose declaration names the forge
@@ -368,6 +369,68 @@ def test_creating_the_integration_branch_judges_only_commits_after_the_declared_
     _git(repo, 'checkout', 'stable')
     done = _push(repo, 'int/line')
     assert done.returncode == 0, done.stderr
+
+
+def _fresh(tmp_path: Path) -> Path:
+    """A clone of an EMPTY origin on ``int/line``, the pre-push hook installed: a new repo before its first push."""
+    origin = tmp_path / 'fresh.git'
+    _git(tmp_path, 'init', '--bare', '-b', 'stable', str(origin))
+    work = tmp_path / 'fresh'
+    _git(tmp_path, 'clone', str(origin), str(work))
+    _git(work, 'checkout', '-b', 'int/line')
+    hooks = tmp_path / 'hooks'
+    hooks.mkdir()
+    (hooks / 'pre-push').write_text(
+        f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" -m dev_lab.dev.sessionbranch "$@"\n',
+        encoding='utf-8',
+        newline='\n',
+    )
+    (hooks / 'pre-push').chmod(0o755)
+    _git(work, 'config', 'core.hooksPath', hooks.as_posix())
+    return work
+
+
+def _scaffold(work: Path, message: str, *, declares: bool) -> None:
+    """A non-merge commit; *declares* writes ``merges_only_since = 'declaration'`` into its pyproject."""
+    (work / 'pyproject.toml').write_text(_DECL + ("merges_only_since = 'declaration'\n" if declares else ''), 'utf-8')
+    (work / f'{len(list(work.glob("*.txt")))}.txt').write_text(message, encoding='utf-8')
+    _git(work, 'add', '.')
+    _git(work, 'commit', '-m', message)
+
+
+def test_a_lone_root_commit_declaring_declaration_creates_the_integration_branch(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=True)
+    done = _push(work, 'int/line')
+    assert done.returncode == 0, done.stderr
+    assert _remote(work, 'int/line') == _git(work, 'rev-parse', 'int/line')
+
+
+def test_scaffold_commits_whose_last_declares_declaration_create_the_integration_branch(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=False)
+    _scaffold(work, 'feat: scaffold', declares=False)
+    _scaffold(work, 'chore: start INTEGRATION-IS-MERGES-ONLY', declares=True)
+    done = _push(work, 'int/line')
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_non_merge_after_the_declaring_commit_is_refused(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=True)
+    _scaffold(work, 'feat: not a merge', declares=True)
+    refused = _push(work, 'int/line')
+    assert refused.returncode != 0
+    assert 'INTEGRATION-IS-MERGES-ONLY' in refused.stderr
+    assert 'is not a merge' in refused.stderr
+
+
+def test_creating_the_integration_branch_with_no_start_declared_names_declaration(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=False)
+    refused = _push(work, 'int/line')
+    assert refused.returncode != 0
+    assert '"declaration"' in refused.stderr
 
 
 def test_a_push_that_drops_the_integrator_table_is_judged_by_the_table_origin_held(repo: Path) -> None:
@@ -784,3 +847,50 @@ def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(repo: Path) 
     tip = _git(repo, 'rev-parse', 'stable')
     updated = f'refs/heads/pr/toolchain/x {tip} refs/heads/pr/toolchain/x {tip}'
     assert not [line for line in refusals(repo, updated, env=_AGENT) if line.startswith(P7)], 'on origin: exempt'
+
+
+# --- P7 a task's public alias: its heads on a public remote --------------------------------------------------------
+
+
+def _visibility(monkeypatch: pytest.MonkeyPatch, *, private: bool) -> None:
+    monkeypatch.setattr(_sessionbranch_task, 'repo_is_private', lambda _root: (private, ''))
+
+
+def test_a_public_alias_is_accepted_on_a_public_remote(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    _visibility(monkeypatch, private=False)
+    assert _p7(repo, 'pr/neutral/integration', _AGENT) == []
+
+
+def test_the_slug_is_refused_on_a_public_remote_naming_the_alias(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    _visibility(monkeypatch, private=False)
+    [said] = _p7(repo, 'pr/toolchain/integration', _AGENT)
+    assert 'public alias neutral' in said
+    assert said.split('\n')[1].startswith('Door: push it as pr/neutral/integration')
+
+
+def test_a_private_remote_keeps_the_slug_and_refuses_the_alias(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    _visibility(monkeypatch, private=True)
+    assert _p7(repo, 'pr/toolchain/integration', _AGENT) == []
+    [said] = _p7(repo, 'pr/neutral/integration', _AGENT)
+    assert 'Door: push it as pr/toolchain/integration' in said
+
+
+def test_a_task_without_an_alias_never_asks_the_visibility(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _tasks()
+    monkeypatch.setattr(_sessionbranch_task, 'repo_is_private', lambda _root: pytest.fail('asked'))
+    assert _p7(repo, 'pr/toolchain/x', _AGENT) == []
+
+
+def test_a_head_name_resolves_to_its_task_by_slug_or_open_alias() -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    assert slug_named(ledger, 'neutral') == 'toolchain'
+    assert slug_named(ledger, 'toolchain') == 'toolchain'
+    open_task(ledger, 'toolchain', status='closed', extra='public_alias: neutral\n')
+    assert slug_named(ledger, 'neutral') == 'neutral', 'a closed task lends no alias'

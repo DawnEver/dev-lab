@@ -77,6 +77,9 @@ its ``[tool.dev_lab.native.vendor]`` rows :data:`~dev_lab.dev.nativewheels.VENDO
 (:mod:`dev_lab.dev.nativewheels`), and its promote job dispatches the wheels on the trunk it promoted; a repo
 without them renders none.
 
+A SITE DEPLOY IS OPT-IN: a repo's ``[tool.dev_lab.deploy]`` adds :data:`~dev_lab.dev.sitedeploy.WORKFLOW` on its
+forge (:mod:`dev_lab.dev.sitedeploy`), its setup the base's ``setup`` steps, and its promote job dispatches it.
+
 THE REVIEW TOOLING IS PINNED ONCE, BY LOCKS: the ``door`` steps install the dev-lab commit the BASE's ``uv.lock`` pins
 (dev-lab #18), and the ``method`` steps the ai-lab commit THAT dev-lab's lock pins (its ``review`` group) --
 never a floating branch, and never the PR head's own lock (F-76c85dbc4b77).
@@ -96,7 +99,7 @@ from typing import Any, Final, cast
 from lab_commons import extras
 from lab_commons.log import emit
 
-from dev_lab.dev import hostedjobs, hostedparts, nativewheels
+from dev_lab.dev import hostedjobs, hostedparts, nativewheels, sitedeploy
 from dev_lab.dev._forgebackends import BACKENDS, JUDGE_HOST, backend_for, require_producer
 from dev_lab.dev.ciworkflowrefusals import (
     MACOS_PLACEHOLDER,
@@ -264,6 +267,8 @@ def declared_paths(root: Path) -> frozenset[str]:
         names.add(nativewheels.WORKFLOW)
     if nativewheels.vendor_workflow(text, origin) is not None:
         names.add(nativewheels.VENDOR_WORKFLOW)
+    if sitedeploy.deploy_workflow(text, origin) is not None:
+        names.add(sitedeploy.WORKFLOW)
     return frozenset((WORKFLOW_DIRS[forge] / name).as_posix() for name in names)
 
 
@@ -330,17 +335,33 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
             )
             raise ValueError(msg)
         out[name] = (WORKFLOW_DIRS['github'], wheels)
+    deploy = sitedeploy.deploy_workflow(text, origin)
+    rendered = {} if deploy is None else _named(expand(deploy, shared), integration, timeout, extras_words)
+    out.update(_deploy_placed(rendered, origin, WORKFLOW_DIRS[hosted_on]))
     return follow_checks(_dispatching(out, text, origin))
+
+
+def _deploy_placed(rendered: object, origin: str, directory: Path) -> dict[str, tuple[Path, dict[str, Any]]]:
+    """The rendered deploy workflow (:mod:`dev_lab.dev.sitedeploy`) placed in *directory*; none when empty.
+
+    Its sync is refused unless it runs on the family Python, as every base workflow's.
+    """
+    workflow = cast('dict[str, Any]', rendered)
+    if not workflow:
+        return {}
+    refuse_foreign_python(workflow, f'{origin} [tool.dev_lab.deploy]')
+    return {sitedeploy.WORKFLOW: (directory, workflow)}
 
 
 def _dispatching(
     rendered: dict[str, tuple[Path, dict[str, Any]]], text: str, origin: str
 ) -> dict[str, tuple[Path, dict[str, Any]]]:
-    """*rendered* with ci.yml's promote job dispatching the wheels: its token push of the trunk starts none."""
+    """*rendered* with ci.yml's promote job dispatching the wheels and the deploy: its token push starts none."""
     if 'ci.yml' not in rendered:
         return rendered
     where, ci = rendered['ci.yml']
-    return {**rendered, 'ci.yml': (where, nativewheels.dispatched(ci, text, origin))}
+    ci = sitedeploy.dispatched(nativewheels.dispatched(ci, text, origin), text, origin)
+    return {**rendered, 'ci.yml': (where, ci)}
 
 
 def follow_checks(rendered: dict[str, tuple[Path, dict[str, Any]]]) -> dict[str, tuple[Path, dict[str, Any]]]:

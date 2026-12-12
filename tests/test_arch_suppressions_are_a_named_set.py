@@ -326,12 +326,12 @@ ALLOWED: Final[dict[Site, str]] = {
         'scan = real(paths, **kwargs)',
     ): 'a monkeypatch stand-in takes the shipped call untyped and forwards it verbatim to the real one',
     (
-        'tests/test_famtests_trackedcjk.py',
+        'tests/test_famtests_trackedscripts.py',
         'ANN003',
         'def _forgetful(paths, **kwargs):',
     ): 'the same stand-in shape: annotating it would assert a signature the patch is not claiming',
     (
-        'tests/test_famtests_trackedcjk.py',
+        'tests/test_famtests_trackedscripts.py',
         'ANN202',
         'def _forgetful(paths, **kwargs):',
     ): 'its return is whatever the shipped scanner returns, so a written return type would be a second claim',
@@ -1166,6 +1166,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'ANN401',
         'def _plan(**over: Any) -> TaskPlan:',
     ): 'a TaskPlan field override: each keyword is replace()d onto a field of its own type (str or tuple[str, ...])',
+    (
+        'tests/test_dev_notices.py',
+        'PLC0415',
+        'import _winapi',
+    ): '_winapi exists only on Windows; imported on the branch where an unprivileged symlink fails',
     (
         'tests/test_dev_hpcaccount_fleet.py',
         'PLC0415',
