@@ -214,6 +214,31 @@ def test_a_closed_pr_whose_head_is_an_ancestor_of_the_push_still_refuses() -> No
     assert 'Door:' in found[0]
 
 
+def test_a_closed_pr_whose_head_the_integration_branch_holds_passes_as_landed(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A break-glass merge lands the head but closes the PR unmerged: the branch LANDED, it is not refused work.
+
+    The head is in the integration branch, so its continuation is the forge's (LANDED-BRANCH-CONTINUES).
+    """
+    forge = StateForge()
+    number = forge.add_pull('pr/t/integration', _BASE, sha=_PRIOR)
+    _close(forge, number)
+    landed = _incarnation({(_PRIOR, _SHA), (_PRIOR, f'origin/{_BASE}')})
+    found = refusals(Path(), _line('pr/t/integration'), integration=_BASE, client=lambda: forge, is_ancestor=landed)
+    assert found == []
+    assert f'#{number}' in capsys.readouterr().err, 'the pass names the landed PR it continues'
+
+
+def test_a_closed_pr_whose_head_the_integration_branch_lacks_still_refuses() -> None:
+    """PLANTED CONTROL: the same close, its head NOT in the integration branch, is refused work."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/t/integration', _BASE, sha=_PRIOR))
+    held = _incarnation({(_PRIOR, _SHA)})
+    found = refusals(Path(), _line('pr/t/integration'), integration=_BASE, client=lambda: forge, is_ancestor=held)
+    assert len(found) == 1
+
+
 def test_an_unknown_ancestry_still_refuses() -> None:
     forge = StateForge()
     _close(forge, forge.add_pull('pr/x', _BASE, sha=_PRIOR))

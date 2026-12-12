@@ -293,6 +293,14 @@ def refusals(
                 err=True,
             )
             continue
+        if pull.head_sha and ancestry(pull.head_sha, f'origin/{integration}') is True:
+            emit(
+                f'  {RULE}: PR #{pull.number} of {branch} was closed unmerged, but its head {pull.head_sha[:12]} is '
+                f'in origin/{integration}: it LANDED (a break-glass merge closes the PR it lands), so {branch} '
+                'continues like a merged PR (LANDED-BRANCH-CONTINUES: the forge opens its continuation PR)',
+                err=True,
+            )
+            continue
         found.append(_refusal(pull, branch, integration))
     return found
 
