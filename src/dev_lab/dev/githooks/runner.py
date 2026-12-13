@@ -49,7 +49,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import lockpins, metrics, venvpointer, walls
+from dev_lab.dev import forgerepo, lockpins, metrics, venvpointer, walls
 from dev_lab.dev.githooks import fitting, inprocess, kitlag, novenv
 from dev_lab.dev.githooks._gitread import (
     PushLine,
@@ -384,6 +384,8 @@ def run_stage(
         )
         return 0
     try:
+        if stage == 'pre-push' and forgerepo.admit_push(root, git_args, stdin):
+            return 0
         if lagging := (None if borrowed else kitlag.kit_behind_lock(stage, root)) or kitlag.kit_behind_integration(
             stage, root
         ):
