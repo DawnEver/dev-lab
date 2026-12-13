@@ -41,7 +41,7 @@ from lab_commons.config import section
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.log import emit
 
-from dev_lab.dev import issueclaim
+from dev_lab.dev import issueclaim, taskhead
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_matching, forge_transport
@@ -60,7 +60,6 @@ from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import (
     NO_HOST,
     NOT_ADMITTED,
-    TASK_INTEGRATION,
     candidates,
     host_weights,
     load_schedule,
@@ -115,7 +114,7 @@ def _row(item: Ranked, favored: Sequence[str] = ()) -> dict[str, Any]:
 def served_patterns(root: Path) -> list[str]:
     """The branch globs whose tips the queue ranks (:func:`dev_lab.dev.forgeschedule.landing`, plus the trunk)."""
     policy = load_policy(root)
-    globs = [policy.integration, policy.trunk, TASK_INTEGRATION, *train_refs(root), *load_schedule(root).classes_by_ref]
+    globs = [policy.integration, policy.trunk, *taskhead.GLOBS, *train_refs(root), *load_schedule(root).classes_by_ref]
     return list(dict.fromkeys(globs))
 
 

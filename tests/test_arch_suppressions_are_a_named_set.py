@@ -1253,6 +1253,14 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_forum.py',
         'PLC0415',
+        'from dev_lab.dev.prheads import task_head',
+    ): (
+        'the forge read behind a pr/<task>/integration-<n> forum pass is paid only on such a branch, never by the '
+        'commit hooks on any other (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
         'from dev_lab.dev import _frozen_rows',
     ): 'the freeze judgment',
     (
@@ -1804,7 +1812,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/openfix.py',
         'PLC0415',
-        'from dev_lab.dev.forgepulls import pr_by_head',
+        'from dev_lab.dev.forgepulls import pr_list',
     ): (
         'dev_lab.dev.forgepulls is deferred: only task_line() needs it, so importing this module stays light '
         '(HOOK-UNDER-FIVE-SECONDS)'

@@ -39,6 +39,7 @@ from lab_commons.log import emit
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import feed_dir, read_json
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy, load_policy
+from dev_lab.dev.taskhead import GLOBS, task_of
 
 __all__ = ['census', 'main', 'marks', 'noise', 'watch_once']
 
@@ -271,7 +272,7 @@ def ledger_seat_names() -> list[str]:
 
 
 def integration_pushes(root: Path) -> dict[str, str]:
-    """``origin/pr/*/integration`` -> its tip's committer time (UTC), after a fetch through netverb."""
+    """Each task integration branch (:mod:`dev_lab.dev.taskhead`) -> its tip's committer time (UTC), after a fetch."""
     from dev_lab.dev.checkout import git_out  # noqa: PLC0415 -- census only
     from dev_lab.dev.netverb import run_network_verb  # noqa: PLC0415 -- census only
 
@@ -285,14 +286,11 @@ def integration_pushes(root: Path) -> dict[str, str]:
         root,
         'for-each-ref',
         '--format=%(refname:short) %(committerdate:iso-strict)',
-        'refs/remotes/origin/pr/*/integration',
+        *(f'refs/remotes/origin/{glob}' for glob in GLOBS),
     )
-    pushes: dict[str, str] = {}
-    for row in (shown or '').splitlines():
-        ref, _, when = row.partition(' ')
-        if when:
-            pushes[ref] = _stamp(_parse(when).astimezone(UTC))
-    return pushes
+    rows = (row.partition(' ') for row in (shown or '').splitlines())
+    # ref[7:] drops 'origin/': the branch taskhead names
+    return {ref: _stamp(_parse(when).astimezone(UTC)) for ref, _, when in rows if when and task_of(ref[7:])}
 
 
 def census(
