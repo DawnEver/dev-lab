@@ -7,7 +7,8 @@ environment, and verify then:
 
 * COLLECTS the part's whole population and runs only its SLICE (:func:`assigned`): the population's test FILES,
   sorted, dealt round-robin -- deterministic on every runner of one tree, a file never split (its fixtures stay
-  together), and disjoint slices whose union is the population;
+  together; a file-less session row, which every session runs, is dealt to none), and disjoint slices whose union
+  is the population;
 * POSTS NOTHING: a slice is no part. It writes a run record carrying :data:`SHARD_KEY` -- its index and count, the
   population's digest and size, and the ids it was assigned -- into
   :data:`~dev_lab.dev.jobparts.RECORDS_VAR`, which the job keeps as an artifact.
@@ -99,24 +100,35 @@ def _file(node: str) -> str:
     return node.split('::', 1)[0]
 
 
+def _dealt(ids: Sequence[str]) -> set[str]:
+    """The file-backed ids of *ids*, the population a shard set deals.
+
+    A session row (``::family::<RULE>``) has no file, and its plugin appends it to EVERY session whatever files a
+    slice names, so no slice can own it -- each shard runs or hands it as any run does.
+    """
+    return {node for node in ids if _file(node)}
+
+
 def assigned(ids: Sequence[str], shard: Shard) -> tuple[str, ...]:
-    """The ids of *ids* in *shard*'s slice, sorted: whole files, dealt round-robin over the sorted file list."""
-    files = tuple(sorted({_file(node) for node in ids}))
+    """The file-backed ids of *ids* in *shard*'s slice, sorted: whole files, dealt round-robin over the sorted files."""
+    population = _dealt(ids)
+    files = tuple(sorted({_file(node) for node in population}))
     mine = set(partition(files, shard.index - 1, shard.count))
-    return tuple(sorted(node for node in set(ids) if _file(node) in mine))
+    return tuple(sorted(node for node in population if _file(node) in mine))
 
 
-def _digest(ids: Sequence[str]) -> str:
-    return hashlib.sha256('\n'.join(sorted(set(ids))).encode('utf-8')).hexdigest()
+def _digest(ids: set[str]) -> str:
+    return hashlib.sha256('\n'.join(sorted(ids)).encode('utf-8')).hexdigest()
 
 
 def shard_fields(ids: Sequence[str], shard: Shard) -> dict[str, Any]:
-    """What a shard's record says of its place: index, count, the population's digest and size, its assigned ids."""
+    """What a shard's record says of its place: index, count, the dealt population's digest and size, its ids."""
+    population = _dealt(ids)
     return {
         'index': shard.index,
         'count': shard.count,
-        'population': _digest(ids),
-        'size': len(set(ids)),
+        'population': _digest(population),
+        'size': len(population),
         'assigned': list(assigned(ids, shard)),
     }
 
