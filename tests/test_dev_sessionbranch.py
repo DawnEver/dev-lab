@@ -937,7 +937,7 @@ def test_any_other_head_is_refused_naming_the_integration_head_and_the_merge_doo
     _integration_heads(repo)
     [said] = _narrowed(repo, branch)
     cause, door = said.split('\n')
-    assert branch in cause
+    assert 'ONE-BRANCH-PER-SESSION' in cause
     assert door.strip() == (
         f'Door: in the worktree of {target} (git switch {target}), git merge {branch}; '
         f'then python -m dev_lab.dev.netverb -- git push origin {target}'
