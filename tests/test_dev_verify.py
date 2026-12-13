@@ -49,6 +49,7 @@ from lab_commons.outcomes import Cell, Conclusion, Expectation, Reason, Record, 
 from dev_lab.dev import (
     _verify_coverage,
     forgerequest,
+    heavybox,
     inflight,
     localpart,
     platformparts,
@@ -2412,3 +2413,12 @@ def test_a_worker_dead_at_its_memory_claim_is_named_and_the_next_run_asks_the_ne
     assert verifybox.learn_ended(tmp_path, ['tests'], record, claim_gb=1.453) == (), 'PLANTED: a failure far below'
     write_ended(record, box.ProcessEnd(0, 'exit', int(1.40 * GB), 1.0, 10.0, 'fake', 'k', None))
     assert verifybox.learn_ended(tmp_path, ['tests'], record, claim_gb=1.453) == (), 'PLANTED: a pass at the claim'
+
+
+def test_a_local_box_refusal_names_the_forge_as_its_door(monkeypatch: pytest.MonkeyPatch) -> None:
+    """c161233 (D632): a refused LOCAL verify names the forge; a producer's line is unchanged."""
+    monkeypatch.setattr(verify, 'holdings', list)
+    _code, local = verify._refused(Refused('full'), wait_s=1.0, offer='', local=True)
+    _code, producer = verify._refused(Refused('full'), wait_s=1.0, offer='', local=False)
+    assert local[-1].endswith(heavybox.forge_door())
+    assert heavybox.forge_door() not in producer[-1]

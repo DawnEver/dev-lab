@@ -291,3 +291,19 @@ def test_a_kill_at_a_lowered_jobs_raises_the_next_claim_and_names_the_cap(
     assert (
         cargobox.scaled(after, 1)['mem_gb'] > 3.0 * heavybox.learned.BOX_HEADROOM > cargobox.scaled(before, 1)['mem_gb']
     )
+
+
+def test_a_refused_cargo_test_teaches_that_tests_belong_to_the_forge() -> None:
+    """c161233: four seats posted BLOCKED on a local memory/disk refusal of ``cargo test``; it is not a block (D632)."""
+    taught = cargobox.taught(['test', '-p', 'mesh-core', '--lib'], ('NOT RUN -- the box did not admit it',))
+    assert taught[-1] == heavybox.forge_door('mesh-core')
+    assert 'tests run on the forge' in taught[-1]
+    assert '`cargo check -p mesh-core --tests`' in taught[-1]
+    assert '(D632)' in taught[-1]
+    assert '`cargo check -p <crate> --tests`' in heavybox.forge_door(None)
+    assert cargobox.taught(['nextest', 'run', '--package=mesh-core'], ('cut',))[-1] == heavybox.forge_door('mesh-core')
+
+
+def test_a_refused_build_keeps_its_cut_unchanged() -> None:
+    """PLANTED CONTROL: a refused ``cargo build`` is no test run -- no forge door is appended."""
+    assert cargobox.taught(['build', '-p', 'mesh-core'], ('cut',)) == ('cut',)

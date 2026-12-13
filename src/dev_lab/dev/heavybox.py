@@ -399,6 +399,15 @@ NO_NATIVE_HERE_DOOR: Final = (
 NEVER_FITS: Final = 'larger than this box'
 
 
+def forge_door(crate: str | None = None) -> str:
+    """The line a local refusal of a TEST run appends (D632): a refused test run is not a block -- the forge runs it."""
+    return (
+        'this box does not need to run tests: tests run on the forge -- push, post READY, and read the '
+        f'tests/<part> verdict; the only local check worth running is `cargo check -p {crate or "<crate>"} --tests` '
+        'for the crates you touched (D632)'
+    )
+
+
 def never_fits(text: str) -> bool:
     """Whether *text* (a refusal, or a cut quoting one) names a claim the box can never admit: waiting cannot help."""
     return NEVER_FITS in text

@@ -35,6 +35,7 @@ __all__ = [
     'scaled',
     'spelled',
     'targeted',
+    'taught',
     'unjobbed',
 ]
 
@@ -170,6 +171,27 @@ def _command(args: Sequence[str]) -> str | None:
     return next((one for one in args if not one.startswith(('-', '+'))), None)
 
 
+#: The cargo subcommands that run tests: a local refusal of one is not a block (D632).
+_TESTS = frozenset({'test', 'nextest', 'bench'})
+
+
+def _package(args: Sequence[str]) -> str | None:
+    """The crate named by ``-p``/``--package`` before cargo's own ``--``; ``None`` when none is named."""
+    for at, one in enumerate(args):
+        if one == '--':
+            break
+        if one in {'-p', '--package'} and at + 1 < len(args):
+            return args[at + 1]
+        if one.startswith('--package='):
+            return one.partition('=')[2]
+    return None
+
+
+def taught(args: Sequence[str], cut: tuple[str, ...]) -> tuple[str, ...]:
+    """*cut*, with the forge door appended when the refused command runs tests (:func:`heavybox.forge_door`)."""
+    return (*cut, heavybox.forge_door(_package(args))) if _command(args) in _TESTS else cut
+
+
 def _capped(cost: dict[str, float], usable_gb: float) -> str:
     """Why a kill of a claim lowered to fit the box is the box's cap, not the need, and the doors past it."""
     return (
@@ -222,7 +244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cut := heavybox.refused(record):
             if said and heavybox.memory_killed(record):
                 cut = (*cut, _capped(cost, usable))
-            emit(f'cargobox: {"; ".join(cut)}', err=True)
+            emit(f'cargobox: {"; ".join(taught(args, cut))}', err=True)
             return code or 1  # a refusal or a missing record never passes as the box's 0
     return code
 
