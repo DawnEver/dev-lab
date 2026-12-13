@@ -63,6 +63,25 @@ def test_the_split_is_deterministic_by_file_disjoint_and_covers_the_whole_popula
     assert partshards.assigned(IDS, Shard(1, 1)) == IDS
 
 
+def test_a_session_row_of_no_file_is_dealt_to_no_shard_and_the_part_still_settles() -> None:
+    family = ('::family::ENV-IS-READ-ONCE', '::family::REM-RETIRED')
+    population = (*family, *IDS)
+    pieces = [partshards.assigned(population, Shard(index, 2)) for index in (1, 2)]
+    assert sorted(node for piece in pieces for node in piece) == sorted(IDS), (
+        'a session row runs in every shard (its plugin appends it to every session): no slice owns it'
+    )
+    assert partshards.shard_fields(population, Shard(1, 2))['size'] == len(IDS)
+    records = {}
+    for index in (1, 2):
+        record = _shard_record(Shard(index, 2))
+        record['handed'] = {**record['handed'], **dict.fromkeys(family, 'femm')}
+        record[partshards.SHARD_KEY] = partshards.shard_fields(population, Shard(index, 2))
+        records[index] = record
+    composed, merged = partshards.compose_shards(records, 2)
+    assert composed.result is Conclusion.PASS, composed.reason
+    assert merged is not None
+
+
 def test_every_shard_passing_composes_one_full_record_of_the_whole_part() -> None:
     records = {index: _shard_record(Shard(index, 3)) for index in (1, 2, 3)}
     composed, merged = partshards.compose_shards(records, 3)
