@@ -51,6 +51,7 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
+from dev_lab.dev import forgerepo
 from dev_lab.dev.forge import _GIT, NoCredential, UnreadableRemote
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeoutbox import unprompted_client
@@ -222,18 +223,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(refused)
     args = parser.parse_args(argv)
     if args.remote_ref:
-        pushes = [(args.remote_ref, _head(args.root))]
+        pushes = [(args.remote_ref, _head(args.root), '')]
     else:
         stdin = '' if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
         lines = parse_push_lines(stdin)
         if lines and all(line.deleted for line in lines):
             return 0  # a deletion publishes no commit: nothing to admit
-        pushes = [(line.remote_ref, line.local_sha) for line in lines if not line.deleted]
+        pushes = [(line.remote_ref, line.local_sha, line.remote_sha) for line in lines if not line.deleted]
     if not pushes:
         parser.error("no ref to judge: pass --remote-ref, or run as a pre-push hook (git's ref lines on stdin)")
     policy = load_policy(args.root)
     allowed = True
-    for remote_ref, head in pushes:
+    for remote_ref, head, old in pushes:
         trunk = args.trunk_ref != 'none' and remote_ref == args.trunk_ref
         destination = TRUNK if trunk else destination_of(remote_ref, policy)
         decided = decide(
@@ -242,7 +243,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             statuses=lambda h=head: status_list(unprompted_client(args.root), h),
             chain=lambda h=head: stands(args.root, unprompted_client(args.root), h),
         )
-        emit(decided.message)
+        door = forgerepo.door_line(created=trunk and not decided.allowed and set(old) == {'0'})
+        emit(f'{decided.message}\n{door}' if door else decided.message)
         allowed = allowed and decided.allowed
     return 0 if allowed else 1
 

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev.forgerepo import DOOR as BOOTSTRAP_DOOR
 from dev_lab.dev.reviewgitauth import git_env
 
 if TYPE_CHECKING:
@@ -27,7 +28,8 @@ EMPTY_TREE: Final = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 RULE_ID: Final = 'NO-MERGE-BASE'
 DOOR: Final = (
     'merge the integration branch into the lane with `git merge --allow-unrelated-histories origin/<integration>` '
-    'and land that merge through a PR, or start the lane from the integration branch'
+    'and land that merge through a PR, or start the lane from the integration branch; when origin holds no branch '
+    f'yet, its first trunk and integration come only through {BOOTSTRAP_DOOR}'
 )
 _NO_COMMON_ANCESTOR: Final = 1
 
