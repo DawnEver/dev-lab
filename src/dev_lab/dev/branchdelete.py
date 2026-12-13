@@ -49,7 +49,16 @@ import lab_commons.launch as _door
 from dev_lab.dev.branchlocal import main, reclaim_gone
 from dev_lab.dev.branchset import checked_out, declared_branchset
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.deletejudge import NOTHING_LANDED, ORIGIN, Verdict, grant, judge, unlanded, wrote_nothing
+from dev_lab.dev.deletejudge import (
+    NOTHING_LANDED,
+    ORIGIN,
+    Verdict,
+    grant,
+    judge,
+    patch_landed,
+    unlanded,
+    wrote_nothing,
+)
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgealarm import PRUNED, Alarm, sound
 from dev_lab.dev.forgepulls import pr_list
@@ -74,6 +83,7 @@ __all__ = [
     'discard',
     'landed',
     'ls_remote_heads',
+    'push_verdict',
     'second_root',
 ]
 
@@ -122,6 +132,14 @@ def push_delete(root: Path, branch: str, sha: str) -> str:
         timeout=300,
     )
     return '' if report.ok else report.remedy
+
+
+def push_verdict(root: Path, found: Verdict, push: Callable[[Path, str, str], str]) -> str:
+    """*push* the delete of judged *found*; a branch superseded by a merged re-land (D217) under a one-shot grant."""
+    if not found.superseded:
+        return push(root, found.branch, found.sha)
+    with grant(root, found.branch, found.sha):
+        return push(root, found.branch, found.sha)
 
 
 def delete(
@@ -355,6 +373,8 @@ def landed(root: Path, policy: Policy, ref: str) -> Verdict:
     files = unlanded(root, sha, holders, policy.integration, exempt=frozenset())
     if not files:
         return Verdict(branch, sha, container=f'{policy.integration} (by content: no content it lacks)')
+    if patches := patch_landed(root, sha, holders):
+        return Verdict(branch, sha, container=patches)
     lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in holders)) or '').split()
     refused = NOT_LANDED.format(branch=branch, count=len(lost), integration=policy.integration, files=', '.join(files))
     return Verdict(branch, sha, lost=tuple(lost), refused=refused)

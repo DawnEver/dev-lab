@@ -22,10 +22,18 @@ private pre-GitHub history -- a second root -- that no merge may publish). ``bra
 the clone's git dir, pushes, and spends it; the pre-push row passes a lossy delete only when a grant names exactly its
 branch and sha (:func:`granted`). A verdict names the roots the branch's own commits carry (:attr:`Verdict.roots`), so
 a refusal of a second root can name that door.
+
+A RE-LANDED BRANCH IS LANDED (user ruling D217, 2026-12-13: a branch superseded by a landed re-land is pruned
+WITHOUT the user's words). Two facts make it so, each named in the prune record. Every commit on it that a holder
+lacks has a patch-id equivalent already there (:func:`patch_landed`, ``git cherry``; merges excluded) -- the record
+says :data:`EVERY_PATCH` -- or a MERGED PR's body carries ``Supersedes: <branch>`` (:func:`supersedes_list`), judged
+by the sweep and the landing cleanup, which read the PR listing, and passed at pre-push by a :func:`grant`; the
+record says ``superseded by #N``. Anything else still needs the user's words: MERGE-OR-DELETE is not widened.
 """
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -39,6 +47,7 @@ from dev_lab.dev.lanepolicy import Policy
 
 __all__ = [
     'DISCARDED',
+    'EVERY_PATCH',
     'LOSSY',
     'ORIGIN',
     'PROTECTED',
@@ -49,6 +58,8 @@ __all__ = [
     'granted',
     'judge',
     'landed',
+    'patch_landed',
+    'supersedes_list',
     'unlanded',
     'would_discard',
 ]
@@ -65,6 +76,32 @@ DISCARDED: Final = (
 )
 _UNFETCHED: Final = '{branch}: refused -- {sha} is not a commit this clone holds, so what it carries is unknown'
 _FIRST: Final = 5
+#: The container of a branch whose every own patch a holder already carries (D217); ``{holder}`` names it.
+EVERY_PATCH: Final = 'every patch already on the trunk ({holder})'
+#: A merged PR body's ``Supersedes: <branch>`` line: that re-land replaced the branch (D217), one branch a line.
+_SUPERSEDES: Final = re.compile(
+    r'^[^\S\n]*supersedes[^\S\n]*:[^\S\n]*(?P<branch>\S+)[^\S\n]*$', re.IGNORECASE | re.MULTILINE
+)
+
+
+def supersedes_list(body: str) -> frozenset[str]:
+    """The branches a PR *body* names on its ``Supersedes: <branch>`` lines (exact names; none: the empty set)."""
+    return frozenset(found['branch'] for found in _SUPERSEDES.finditer(body or ''))
+
+
+def patch_landed(root: Path, sha: str, holders: Sequence[str]) -> str:
+    """The first of *holders* whose patches cover *sha*'s own, as :data:`EVERY_PATCH`; ``''`` when none does.
+
+    A holder (an origin branch name) covers *sha* when it carries a patch-id equivalent of EVERY non-merge commit
+    *sha* has that it lacks (``git cherry`` shows only ``-``); never when *sha* has no such commit (nothing to be
+    equivalent: never vacuously landed). Fails closed: git failing answers ``''``.
+    """
+    for holder in holders:
+        marks = git_out(root, 'log', '--no-merges', '--cherry-mark', '--right-only', '--format=%m',
+                        f'{ORIGIN}{holder}...{sha}')  # fmt: skip
+        if marks is not None and (seen := set(marks.split())) and seen == {'='}:
+            return EVERY_PATCH.format(holder=holder)
+    return ''
 
 
 @dataclass(frozen=True)
@@ -77,6 +114,7 @@ class Verdict:
     lost: tuple[str, ...] = ()
     refused: str = ''
     roots: tuple[str, ...] = ()
+    superseded: int = 0
 
 
 def judge(
@@ -106,9 +144,12 @@ def judge(
     lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in others)) or '').split()
     nothing = bool(lost) and wrote_nothing(root, sha, others)
     files = unlanded(root, sha, others, policy.integration, exempt=GENERATED) if lost else ()
-    if not files and not nothing:
+    holders = [name for name in (policy.integration, policy.trunk) if name not in skipped]
+    patches = patch_landed(root, sha, holders) if files and not nothing else ''
+    if (not files and not nothing) or patches:
         by_content = f'{policy.integration} (by content: no content {policy.integration} lacks)'
-        return Verdict(branch, sha, container=by_content if lost else 'the union of the other origin branches')
+        held = by_content if lost else 'the union of the other origin branches'
+        return Verdict(branch, sha, container=patches or held)
     shown = ', '.join(one[:12] for one in lost[:_FIRST]) + (' ...' if len(lost) > _FIRST else '')
     lossy = LOSSY.format(branch=branch, count=len(lost), commits=shown, files=', '.join(files))
     refused = NOTHING_LANDED.format(branch=branch) if nothing else lossy
