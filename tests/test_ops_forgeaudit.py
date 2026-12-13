@@ -22,13 +22,15 @@ def _transport(login: str | None, readable: set[str], seen: list[dict[str, str]]
     return cast('Transport', _fake(login, readable, seen))
 
 
-def _config(tmp_path: Path, *, source: str = '', store: str = '', **tokens: dict[str, str]) -> OpsConfig:
+def _config(
+    tmp_path: Path, *, source: str = '', store: str = '', forge: object = None, **tokens: dict[str, str]
+) -> OpsConfig:
     tables = {role: SimpleNamespace(tokens=tokens.get(role, {}), repos=()) if role in tokens else None
               for role in ('breakglass', 'probe', 'judge')}  # fmt: skip
     config_source = SimpleNamespace(source='https://g.test/owner/hosts.git', token_file=source) if source else None
     promote = SimpleNamespace(credentials=store) if store else None
     return cast('OpsConfig', SimpleNamespace(path=str(tmp_path / 'ops.toml'), config_source=config_source,
-                                             promote=promote, **tables))  # fmt: skip
+                                             promote=promote, forge=forge, **tables))  # fmt: skip
 
 
 def _file(tmp_path: Path, name: str) -> str:
@@ -85,15 +87,14 @@ def test_the_config_token_and_the_promote_store_are_audited(tmp_path: Path, caps
     assert 'login promote-bot' in capsys.readouterr().err
 
 
-def _declared(config: OpsConfig, **accounts: str) -> OpsConfig:
-    """*config* on the forge host: ``[ops.forge.accounts]`` declaring each login with its role."""
-    forge = SimpleNamespace(accounts={login: {'role': role} for login, role in accounts.items()})
-    return cast('OpsConfig', SimpleNamespace(**vars(config), forge=forge))
+def _accounts(**accounts: str) -> SimpleNamespace:
+    """The forge host's ``[ops.forge]``: ``accounts`` declaring each login with its role."""
+    return SimpleNamespace(accounts={login: {'role': role} for login, role in accounts.items()})
 
 
 def test_the_standing_audit_finds_an_undeclared_login_with_the_door_and_never_an_unread_file(tmp_path: Path) -> None:
-    config = _declared(_config(tmp_path, breakglass={'g.test': _file(tmp_path, 'glass')},
-                               judge={'g.test': str(tmp_path / 'absent')}), **{'glass-bot': 'breakglass'})  # fmt: skip
+    glass, absent = {'g.test': _file(tmp_path, 'glass')}, {'g.test': str(tmp_path / 'absent')}
+    config = _config(tmp_path, breakglass=glass, judge=absent, forge=_accounts(**{'glass-bot': 'breakglass'}))
     found = forgeaudit.findings(config, transport=_transport('old-bot', set(), []))
     by_role = {one.key.split('|')[2]: one for one in found}
     assert set(by_role) == {'breakglass'}  # PLANTED: the unread judge file is no standing alert (#1936)
@@ -101,7 +102,7 @@ def test_the_standing_audit_finds_an_undeclared_login_with_the_door_and_never_an
     assert '--into-role breakglass --rotate' in by_role['breakglass'].detail
     assert PLANTED_VALUE not in ''.join(one.detail + one.title for one in found)
     # PLANTED CONTROL: the declared login stands clean
-    clean = _declared(_config(tmp_path, breakglass={'g.test': _file(tmp_path, 'glass')}), **{'old-bot': 'breakglass'})
+    clean = _config(tmp_path, breakglass=glass, forge=_accounts(**{'old-bot': 'breakglass'}))
     assert forgeaudit.findings(clean, transport=_transport('old-bot', set(), [])) == []
 
 
@@ -116,8 +117,7 @@ def test_a_login_the_forge_holds_disabled_is_a_finding_even_where_nothing_is_dec
         def close(self) -> None:
             pass
 
-    config = cast('OpsConfig', SimpleNamespace(**vars(_config(tmp_path, probe={'g.test': _file(tmp_path, 'p')})),
-                                               forge=None))  # fmt: skip
+    config = _config(tmp_path, probe={'g.test': _file(tmp_path, 'p')})
     (found,) = forgeaudit.findings(config, transport=cast('Transport', lambda _host, _timeout: _Disabled()))
     assert found.mark == 'login old-bot is DISABLED on the forge'
     assert '(DISABLED on the forge)' in found.detail
