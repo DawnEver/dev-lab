@@ -247,6 +247,12 @@ ALLOWED: Final[dict[Site, str]] = {
     ): 'indexlock.remedy is on the hook path (HOOK-UNDER-FIVE-SECONDS: it imports nothing heavy); only the rare '
     '`reap --lane` door needs the liverun census, so it is imported there',
     (
+        'src/dev_lab/dev/_walls_doors.py',
+        'PLC0415',
+        'from dev_lab.dev.diskfull import tree_refusal',
+    ): 'the walls post-tool hook runs on every tool call; diskfull pulls the census and venvprune (0.45 s), so it is '
+    'imported only when a worktree add, checkout or switch may have hit a full volume',
+    (
         'src/dev_lab/dev/netverb.py',
         'PLC0415',
         'from dev_lab.dev.hook_install import unwired',
