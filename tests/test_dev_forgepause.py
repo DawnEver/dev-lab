@@ -7,15 +7,21 @@ the real trunk promotion (:func:`dev_lab.dev.integrate.promote`).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from _forge_state import StateForge
 from test_dev_forgemerge_ready import _hub_pr, _merge_ready
 
 from dev_lab.dev import forgepause
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgemergeready import ready
 from dev_lab.dev.forgepause import PAUSE_LABEL, RESUME_DOOR, pause, paused, refusal, resume
 from dev_lab.dev.integrate import IntegrateRefused, promote
+from dev_lab.dev.netverb import Attempt, Diagnosis, Report
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 REASON = 'the merge job double-merged #12; inspecting'
 
@@ -87,18 +93,13 @@ class _IssuesHidden:
     """A forge whose token cannot read the repository's issues: Gitea answers the issue list 404 (hosts-config #201)."""
 
     def issue_list(self, **_: object) -> tuple[()]:
-        from dev_lab.dev.forgefailure import ForgeCallFailed  # noqa: PLC0415
-        from dev_lab.dev.netverb import Attempt, Diagnosis, Report  # noqa: PLC0415
-
         hidden = Attempt(1, 404, '{"message":"not found"}', Diagnosis.FORGE_REFUSED)
         raise ForgeCallFailed(Report(('GET', 'issues'), (hidden,), 1))
 
 
 def test_an_issue_list_the_token_cannot_read_names_the_issues_scope_and_still_refuses() -> None:
-    from dev_lab.dev.forgefailure import ForgeCallFailed  # noqa: PLC0415
-
     with pytest.raises(ForgeCallFailed) as refused:  # fail closed: an unreadable pause is never "not paused"
-        paused(_IssuesHidden())  # type: ignore[arg-type]
+        paused(cast('Client', _IssuesHidden()))
     said = str(refused.value)
     assert forgepause.ISSUES_UNREADABLE in said
     assert '404' in said  # the forge's own answer stays
