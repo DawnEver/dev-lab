@@ -11,22 +11,27 @@ the declared queue issue (:func:`serve_render`); an unchanged index is not rewri
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
+from lab_commons.log import emit
+
 from dev_lab.dev import forumthreads, issueclaim, issuecomments, taskissue, taskjournal, taskledger
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm
+from dev_lab.dev.forgeclaim import forge_now
+from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, Marker, comment_upsert
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from dev_lab.dev.forge import Transport
     from dev_lab.dev.forgework import Client, Issue
     from dev_lab.dev.issuecomments import IssueComment
 
-__all__ = ['pending_decisions', 'render_index', 'row', 'serve_render', 'waiting_on']
+__all__ = ['pending_decisions', 'render_index', 'render_main', 'row', 'serve_render', 'waiting_on']
 
 _LIMIT: Final = 500
 _DOOR: Final = 'Discussion, questions, rulings and verdicts go on the task issue.'
@@ -130,3 +135,15 @@ def serve_render(
         return
     if said != 'unchanged':
         say(f'queue index #{number} {said}')
+
+
+def render_main(root: Path, number: int, *, env: Mapping[str, str] | None, transport: Transport) -> int:
+    """``forge queue --render N``: regenerate issue *number*'s index comment (:func:`render_index`); 1 on failure."""
+    try:
+        client = client_for(root, env=env, transport=transport)
+        said = render_index(client, number, pending=pending_decisions(), now=forge_now(client))
+    except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:  # no credential/remote: OSError
+        emit(f'[queue] {failed}', err=True)
+        return 1
+    emit(f'#{number} index {said}')
+    return 0

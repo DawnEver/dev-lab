@@ -53,7 +53,6 @@ from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
 from dev_lab.dev.forgehosts import HostCard, read_cards, serving_cards
 from dev_lab.dev.forgephases import FETCH, Phases
 from dev_lab.dev.forgeprovides import supplied, unserved
-from dev_lab.dev.forgepulls import ListingIncomplete
 from dev_lab.dev.forgequeueshow import render
 from dev_lab.dev.forgerequest import Declared, UndeclaredRequest, declared_request
 from dev_lab.dev.forgescarce import prefetch as prefetch_scarce
@@ -439,7 +438,7 @@ def main(
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     if args.render is not None:
-        return _rendered(root, args.render, env, transport)
+        return taskindex.render_main(root, args.render, env=env, transport=transport)
     phases = Phases(clock)
     try:
         deadline = clock() + budget_s
@@ -455,17 +454,6 @@ def main(
         return 1
     emit(json.dumps(seen, indent=2) if args.json else '\n'.join(render(seen)))
     emit(f'[queue] {phases.line()}', err=bool(args.json))
-    return 0
-
-
-def _rendered(root: Path, number: int, env: Mapping[str, str] | None, transport: Transport) -> int:
-    try:
-        client = client_for(root, env=env, transport=transport)
-        said = taskindex.render_index(client, number, pending=taskindex.pending_decisions(), now=forge_now(client))
-    except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:  # no credential/remote: OSError
-        emit(f'[queue] {failed}', err=True)
-        return 1
-    emit(f'#{number} index {said}')
     return 0
 
 
