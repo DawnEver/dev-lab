@@ -230,3 +230,34 @@ def test_an_unreadable_gates_render_keeps_the_gates_on_the_tick(monkeypatch: pyt
     said: list[str] = []
     assert forgeservesteps.gates_on_light(Path(), say=said.append) is False
     assert 'no family layer' in said[0]
+
+
+def test_a_repo_gated_by_its_merge_checks_renders_no_gates_workflow(tmp_path: Path) -> None:
+    """PLANTED CONTROL, both sides: a repo declaring ``merge_checks`` renders no gates.yml.
+
+    They replace the head gates and security as the merge's wait (user ruling 2026-11-12), so the gates job posts
+    nothing the merge reads -- and a lockless manifest cannot install its door; the merger follows only the PR's
+    own checks.
+    """
+    assert ciworkflows.GATES in ciworkflows.workflows(_gitea_repo(tmp_path))
+    manifest = tmp_path / 'manifest'
+    manifest.mkdir()
+    layer = '[tool.dev_lab.integrator]\ntrunk = "main"\nintegration = "main"\nmerge_checks = ["check / check"]\n'
+    rendered = ciworkflows.workflows(_gitea_repo(manifest, layer))
+    assert ciworkflows.GATES not in rendered
+    assert 'Gates' not in json.dumps(rendered.get('merge.yml', {}))
+
+
+def test_a_stale_rendered_gates_file_is_drift_whose_door_is_the_render(tmp_path: Path) -> None:
+    """PLANTED CONTROL: the gates.yml an earlier render left is named stale (not hand-written); a render removes it."""
+    layer = '[tool.dev_lab.integrator]\ntrunk = "main"\nintegration = "main"\nmerge_checks = ["check / check"]\n'
+    root = _gitea_repo(tmp_path, layer)
+    ciworkflows.write(root)
+    stale = root / ciworkflows.WORKFLOW_DIRS['gitea'] / ciworkflows.GATES
+    stale.write_text(f'{ciworkflows.STAMP}\n{{}}\n', encoding='utf-8')
+    (said,) = ciworkflows.drift(root)
+    assert said.startswith(str(stale))
+    assert 're-render' in said
+    ciworkflows.write(root)
+    assert not stale.exists()
+    assert ciworkflows.drift(root) == []
