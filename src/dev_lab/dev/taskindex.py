@@ -147,3 +147,7 @@ def render_main(root: Path, number: int, *, env: Mapping[str, str] | None, trans
         return 1
     emit(f'#{number} index {said}')
     return 0
+
+
+# ORIGINAL: 2026-11-30, the queue issue's one generated index comment
+__provenance__ = ('original',)

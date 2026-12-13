@@ -134,3 +134,7 @@ def land_named(
         client.issue_close(number)
         closed.append(number)
     return tuple(closed)
+
+
+# ORIGINAL: 2026-11-30, one task one issue: state and owner labels, the landing that marks them
+__provenance__ = ('original',)

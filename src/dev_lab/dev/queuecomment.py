@@ -36,3 +36,7 @@ def comment_refusal(root: Path, number: int) -> str | None:
         'forge task state <task issue> <state> [--blocked "<what>"]\n'
         f'details: docs-src/dev/refusals.md#{QUEUE_IS_GENERATED.lower()} (dev-lab)'
     )
+
+
+# ORIGINAL: 2026-11-30, QUEUE-IS-GENERATED: a hand comment on the queue issue refused
+__provenance__ = ('original',)
