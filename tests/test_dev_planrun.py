@@ -942,6 +942,27 @@ def test_a_single_mint_lands_its_token_by_login_and_name(tmp_path: Path) -> None
     assert BATCH[0] not in '\n'.join(lines)
 
 
+_MINT = ('forge', 'token', 'mint', '--login', LOGIN, '--name', 'cfg', '--scope', 'read:repository')
+
+
+@pytest.mark.parametrize('into', [('--into-role', 'config'), ('--into', 'C:/host/token')])
+def test_a_placement_mint_reads_its_placed_line_as_success_and_keeps_nothing(
+    tmp_path: Path, into: tuple[str, str]
+) -> None:
+    finished, lines = _token_run(tmp_path, (*_MINT, *into, '--rotate'), f'placed C:/host/token for {LOGIN}\n')
+    assert finished, lines
+    assert f'placed C:/host/token for {LOGIN}' in '\n'.join(lines)
+    outputs = tmp_path / 'state' / 'consent' / 'outputs'
+    assert not [*outputs.glob('*.raw'), *outputs.glob('*.token')]
+
+
+@pytest.mark.parametrize('said', ['placed C:/host/token for someone-else\n', f'{BATCH[0]}\n'])
+def test_a_placement_mint_whose_output_is_not_its_placed_line_still_stops(tmp_path: Path, said: str) -> None:
+    finished, lines = _token_run(tmp_path, (*_MINT, '--into-role', 'config'), said)
+    assert not finished
+    assert BATCH[0] not in '\n'.join(lines)
+
+
 def test_a_token_output_that_does_not_parse_stops_naming_its_raw_file(tmp_path: Path) -> None:
     said = _batch_line(0) + f'garbled {BATCH[1]}\n' + _batch_line(2)
     finished, lines = _token_run(tmp_path, _batch_argv(), said)
