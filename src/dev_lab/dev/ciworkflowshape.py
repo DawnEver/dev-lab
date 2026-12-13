@@ -116,16 +116,32 @@ def expand(workflow: dict[str, Any], shared: dict[str, list[dict[str, Any]]]) ->
 PR_EVENTS: Final = frozenset({'pull_request', 'pull_request_target'})
 
 
+#: pull_request's default activity types plus ``ready_for_review``: the guard skips a draft, so readying must re-run.
+READY_TYPES: Final = ('opened', 'synchronize', 'reopened', 'ready_for_review')
+
+
 def ready_only(workflow: dict[str, Any]) -> dict[str, Any]:
-    """*workflow* with every job AND-guarded by :data:`~dev_lab.dev._forge_records.READY_ONLY` on a PR. PURE."""
+    """*workflow* with every job AND-guarded by :data:`~dev_lab.dev._forge_records.READY_ONLY` on a PR. PURE.
+
+    A guarded draft is SKIPPED, so its PR events start on ``ready_for_review`` too: no ``types`` renders
+    :data:`READY_TYPES`; a declared list gains it, except a ``labeled`` trigger (a draft never earns the label).
+    """
     if not PR_EVENTS & set(workflow.get('on', {})) or 'jobs' not in workflow:
         return workflow
+
+    def started(trigger: dict[str, Any] | None) -> dict[str, Any]:
+        trigger = trigger or {}
+        types = list(trigger.get('types', READY_TYPES))
+        if 'ready_for_review' not in types and 'labeled' not in types:
+            types.append('ready_for_review')
+        return {'types': types, **{k: v for k, v in trigger.items() if k != 'types'}}
 
     def guarded(job: dict[str, Any]) -> dict[str, Any]:
         own = f' && ({_bare(job["if"])})' if 'if' in job else ''
         return {**job, 'if': f'${{{{ ({READY_ONLY}){own} }}}}'}
 
-    return {**workflow, 'jobs': {name: guarded(job) for name, job in workflow['jobs'].items()}}
+    on = {event: started(trigger) if event in PR_EVENTS else trigger for event, trigger in workflow['on'].items()}
+    return {**workflow, 'on': on, 'jobs': {name: guarded(job) for name, job in workflow['jobs'].items()}}
 
 
 def measurement_isolated(workflow: dict[str, Any]) -> dict[str, Any]:
