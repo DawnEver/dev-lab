@@ -54,3 +54,11 @@ def test_next_head_counts_past_every_taken_suffix() -> None:
     assert taskhead.next_head('t', ['pr/t/integration', 'pr/t/integration-4', 'pr/u/integration-9']) == (
         'pr/t/integration-5'
     )
+
+
+def test_every_closed_task_head_is_skipped_the_door_names_the_first_unspent_n() -> None:
+    spent = {'pr/t/integration', 'pr/t/integration-2'}
+    with pytest.raises(taskhead.HeadUnsettled) as said:
+        taskhead.integration_head('t', [], _BASE, spent.__contains__)
+    assert 'forge pr create --head pr/t/integration-3' in str(said.value)
+    assert 'git branch pr/t/integration-3 pr/t/integration-2' in str(said.value)

@@ -6,8 +6,8 @@ settles which of those is the task's head, and every reader asks it here (frozen
 closed-PR guard, the open-FIX warning, the forge schedule, the forum):
 
 * the head of the task's ONE open PR into the integration branch whose head is a task integration branch;
-* with none open, ``pr/<task>/integration`` -- unless its PR was closed unmerged: then the door opens the next
-  ``pr/<task>/integration-<n>``;
+* with none open, ``pr/<task>/integration`` -- unless its PR was closed unmerged: then the door opens the first
+  ``pr/<task>/integration-<n>`` whose branch has no closed-unmerged PR;
 * two open ones are refused, naming both: the task has one PR.
 
 The alternative (not taken): reopen the closed PR. The forge allows a reopen only while its head branch exists, and
@@ -44,11 +44,12 @@ class HeadUnsettled(LookupError):
         )
 
     @classmethod
-    def closed(cls, task: str, base: str) -> HeadUnsettled:
-        """No open integration PR and the default head's PR closed unmerged: the door opens the next -<n>."""
-        first, fresh = default_head(task), next_head(task, [default_head(task)])
+    def closed(cls, task: str, base: str, spent: list[str]) -> HeadUnsettled:
+        """No open integration PR and every head in *spent* closed unmerged: the door opens the next -<n>."""
+        first, fresh = spent[-1], next_head(task, spent)
         return cls(
-            f'task {task} has no open integration PR into {base} and the PR of {first} was closed unmerged. Door: '
+            f'task {task} has no open integration PR into {base} and the PRs of {", ".join(spent)} were closed '
+            'unmerged. Door: '
             f'continue on a new head -- git branch {fresh} {first}; push it; then '
             f'python -m dev_lab.dev.forge pr create --head {fresh} --base {base}'
         )
@@ -83,17 +84,19 @@ def open_heads(pulls: Iterable[PullRequest], base: str, task: str | None = None)
 def integration_head(task: str, pulls: Iterable[PullRequest], base: str, closed: Callable[[str], bool]) -> str:
     """*task*'s integration head among the open *pulls* into *base*; *closed* says a head's PR closed unmerged.
 
-    Raises :class:`HeadUnsettled` naming both heads when two are open, or the next ``-<n>`` when the default is closed.
+    Raises :class:`HeadUnsettled` naming both heads when two are open, or the first ``-<n>`` no closed PR spent.
     """
     heads = open_heads(pulls, base, task)
     if len(heads) > 1:
         raise HeadUnsettled.many(task, base, heads)
     if heads:
         return heads[0]
-    first = default_head(task)
-    if closed(first):
-        raise HeadUnsettled.closed(task, base)
-    return first
+    spent: list[str] = []
+    while closed(head := next_head(task, spent) if spent else default_head(task)):
+        spent.append(head)
+    if spent:
+        raise HeadUnsettled.closed(task, base, spent)
+    return head
 
 
 __provenance__ = ('original',)
