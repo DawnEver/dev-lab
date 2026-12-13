@@ -364,7 +364,7 @@ def probe_verb(config: OpsConfig) -> int:
                 *servicehealth.findings(
                     config, run=servicehealth.run, read=servicehealth.read_text, fetch=servicehealth.fetch_latency
                 ),
-                *forgeaudit.findings(config),  # every role's token file here: disabled, unread or undeclared
+                *forgeaudit.findings(config),  # every role's token file here: disabled or undeclared (#1936)
             ],
         )
     except ForgeRefused as refused:  # its roles are the placed family file's: none placed, nothing renders

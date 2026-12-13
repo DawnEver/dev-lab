@@ -10,11 +10,12 @@ disabled or removed: it refuses (exit 2) naming host, file and
 role of every file still authenticating as L, and of every file whose login it could not read -- an unread file
 cannot be shown not to use L. Read-only, so no consent.
 
-THE STANDING AUDIT (PROPOSED 2026-12-12, after a break-glass push refused by a retired account's token was
+THE STANDING AUDIT (user receipt #1936, after a break-glass push refused by a retired account's token was
 misdiagnosed): each probe tick (:func:`dev_lab.ops.hostverbs.probe_verb`) alerts, once per new finding, every file
-:func:`wrong` names -- one whose login Gitea reports disabled, one it cannot read, one that is not the account
-``[ops.forge.accounts]`` declares for its role (:func:`~dev_lab.ops.forgewho.declared_logins`; on the forge host,
-which carries that declaration) -- each naming the re-place door.
+:func:`wrong` names -- one whose login Gitea reports disabled, or one that is not the account ``[ops.forge.accounts]``
+declares for its role (:func:`~dev_lab.ops.forgewho.declared_logins`; on the forge host, which carries that
+declaration) -- each naming the re-place door. A file it cannot read is NOT a standing alert (user ruling #1936):
+it stays in this manual audit, which still refuses ``--retiring`` on it.
 """
 
 from __future__ import annotations
@@ -96,13 +97,13 @@ DOOR = 'door: re-place it with a token of its declared login: forge token mint -
 
 
 def wrong(found: list[Holding], config: OpsConfig) -> list[tuple[Holding, str]]:
-    """Each file that must not stand, and why: unread, its account disabled, or not its role's declared login."""
+    """Each file that must not stand, and why: its account disabled, or not its role's declared login (unread: none)."""
     out: list[tuple[Holding, str]] = []
     for one in found:
         declared = declared_logins(config.forge, one.role)
-        if one.error:
-            out.append((one, f'unread: {one.error}'))
-        elif one.disabled:
+        if one.error:  # an unread file is the manual audit's (it refuses --retiring), never a standing alert
+            continue
+        if one.disabled:
             out.append((one, f'login {one.login} is DISABLED on the forge'))
         elif declared is not None and one.login not in declared:
             out.append((one, f'login {one.login} is not a declared {one.role} account ({", ".join(declared)})'))

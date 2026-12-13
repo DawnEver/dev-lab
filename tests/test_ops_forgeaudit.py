@@ -91,15 +91,14 @@ def _declared(config: OpsConfig, **accounts: str) -> OpsConfig:
     return cast('OpsConfig', SimpleNamespace(**vars(config), forge=forge))
 
 
-def test_the_standing_audit_finds_an_undeclared_unread_or_disabled_login_with_the_door(tmp_path: Path) -> None:
+def test_the_standing_audit_finds_an_undeclared_login_with_the_door_and_never_an_unread_file(tmp_path: Path) -> None:
     config = _declared(_config(tmp_path, breakglass={'g.test': _file(tmp_path, 'glass')},
                                judge={'g.test': str(tmp_path / 'absent')}), **{'glass-bot': 'breakglass'})  # fmt: skip
     found = forgeaudit.findings(config, transport=_transport('old-bot', set(), []))
     by_role = {one.key.split('|')[2]: one for one in found}
-    assert set(by_role) == {'breakglass', 'judge'}
+    assert set(by_role) == {'breakglass'}  # PLANTED: the unread judge file is no standing alert (#1936)
     assert 'old-bot is not a declared breakglass account (glass-bot)' in by_role['breakglass'].mark
     assert '--into-role breakglass --rotate' in by_role['breakglass'].detail
-    assert by_role['judge'].mark.startswith('unread')
     assert PLANTED_VALUE not in ''.join(one.detail + one.title for one in found)
     # PLANTED CONTROL: the declared login stands clean
     clean = _declared(_config(tmp_path, breakglass={'g.test': _file(tmp_path, 'glass')}), **{'old-bot': 'breakglass'})
