@@ -522,3 +522,12 @@ When a refused command targets a repo other than the session's (its cwd, `cd X &
 
 - **Why it is refused.** Git Bash (MSYS) rewrites every POSIX-absolute argument into its own install root before any program sees it: `/opt/x/bin/python` arrives as `<git-install-root>/opt/x/bin/python`. A remote command carrying such a word cannot match the host's sudo rows or find its files (measured 2026-11-23: `sshhold run ops@<host> sudo -n /opt/... install` asked for a password). `dev_lab.dev.msyspath` names the rewritten words, Windows inside an MSYS shell only (`MSYSTEM` set), before `sshhold run` sends anything.
 - **The exit.** Prefix the line with `MSYS_NO_PATHCONV=1`, or run the command as a planrun step: `python -m dev_lab.dev.planrun run --plan <plan.json> --digest <D> --steps <steps.json>` carries its argv as JSON data, which no shell rewrites.
+
+## HOTFIX-SCOPE
+
+- **Why it is refused.** `forge pr breakglass N --at <sha> --hotfix` (PROPOSED, user ruling D218 (3)) lands a
+  commit past the task PR's review, so it is admitted only for what cannot change behavior: the PR's head is
+  `pr/<task>/integration` (never a side head, D558), and everything the commit brings over integration
+  (`merge-base..sha`) is under `tests/` or is exactly what `ruff format` / `rustfmt` writes from the merge-base text.
+- **The exit.** Land it by the normal door, the task PR (`forge pr ready <n>`; the integrator lands it), or split the
+  test-only / format-only part into its own commit on `pr/<task>/integration` and name that.

@@ -770,3 +770,30 @@ def test_open_waits_on_the_bridge_relay_naming_the_wave(monkeypatch: pytest.Monk
                      grant_=_Grant()) == 0  # fmt: skip
     assert seen[0]['relay'] == relay_dir(tmp_path)
     assert seen[0]['about'].startswith('breakglass.wave ')
+
+
+class _SideHead(_Moving):
+    def pr_view(self, number: int) -> PullRequest:
+        return PullRequest(number, 'fix', 'open', '', 'u', 'a', 'pr/toolchain/small-fix', 'integrate/main',
+                           head_sha=self.head)  # fmt: skip
+
+
+def test_a_hotfix_from_a_side_branch_is_refused_naming_it_and_sends_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D218 (3): a hotfix lands from pr/<task>/integration alone; --at's landing is then the one merge path."""
+    _reviewed, head, _stray = _moved_branch(tmp_path)
+    send = _Recorder()
+    code = merge_main(['7', '--reason', 'r', '--at', head, '--hotfix'], cwd=tmp_path,
+                      client=cast('Client', _SideHead(head)), table=_TABLE, send=send, gates=lambda *_: (),
+                      sleep=_no_sleep)  # fmt: skip
+    assert code == 2
+    assert send.sent == []
+    err = capsys.readouterr().err
+    assert 'HOTFIX-SCOPE' in err
+    assert 'pr/toolchain/small-fix' in err
+
+
+def test_a_hotfix_names_its_commit() -> None:
+    with pytest.raises(SystemExit):
+        merge_main(['7', '--reason', 'r', '--hotfix'], table=_TABLE, send=_Recorder())
