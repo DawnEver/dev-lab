@@ -24,7 +24,16 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import PullRequest
 
-__all__ = ['GLOBS', 'HeadUnsettled', 'default_head', 'integration_head', 'next_head', 'open_heads', 'task_of']
+__all__ = [
+    'GLOBS',
+    'HeadUnsettled',
+    'admitted_heads',
+    'default_head',
+    'integration_head',
+    'next_head',
+    'open_heads',
+    'task_of',
+]
 
 _SLUG: Final = r'[a-z0-9]+(?:-[a-z0-9]+)*'
 _HEAD: Final = re.compile(rf'^pr/({_SLUG})/integration(?:-([1-9][0-9]*))?$')
@@ -53,6 +62,16 @@ class HeadUnsettled(LookupError):
             f'continue on a new head -- git branch {fresh} {first}; push it; then '
             f'python -m dev_lab.dev.forge pr create --head {fresh} --base {base}'
         )
+
+
+def admitted_heads(declared: Iterable[str], machine: Iterable[str]) -> tuple[str, ...]:
+    """Every head (a name or a :data:`GLOBS` glob) a ``pr_heads = "integration"`` repo creates or updates on origin.
+
+    Its *declared* long-lived branches (trunk, integration, any other session), each task's integration head and
+    its *machine* branches (``pr/relock``, ``derived``): the ONE list the pre-push hook
+    (:mod:`dev_lab.dev.sessionbranch`, P6) and the forge's receive-side rule (:mod:`dev_lab.dev.forgeprotect`) read.
+    """
+    return (*sorted(set(declared)), *GLOBS, *sorted(set(machine)))
 
 
 def task_of(branch: str) -> str | None:
