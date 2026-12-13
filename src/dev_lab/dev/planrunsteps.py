@@ -206,6 +206,21 @@ def token_step(argv: Sequence[str]) -> bool:
     return tuple(argv[:3]) in _TOKEN_VERBS
 
 
+def placement_step(argv: Sequence[str]) -> bool:
+    """*argv* mints one token written straight into its host file (``--into`` / ``--into-role``): it prints no token."""
+    return tuple(argv[:3]) == ('forge', 'token', 'mint') and bool({'--into', '--into-role'} & set(argv))
+
+
+def _placed(argv: Sequence[str], said: str) -> str:
+    """The one ``placed <path> for <login>`` line a placement mint prints for its own ``--login``; else ``''``."""
+    lines = [line.strip() for line in said.splitlines() if line.strip()]
+    login = _flag(argv, '--login')
+    if len(lines) != 1 or not _NAME.fullmatch(login):
+        return ''
+    head, sep, tail = lines[0].rpartition(' for ')
+    return lines[0] if sep and tail == login and head.startswith('placed ') and len(head) > len('placed ') else ''
+
+
 def _flag(argv: Sequence[str], flag: str) -> str:
     return argv[argv.index(flag) + 1] if flag in argv[:-1] else ''
 
@@ -243,10 +258,14 @@ def _token_output(step: Step, said: str, status: int, home: Path | None) -> tupl
     A failed batch may still have printed the tokens it minted before failing: they are kept the same way. The ops
     verb's own ``refused: ...`` lines carry no secret and are shown.
     """
+    if placement_step(step.argv):
+        placed = _placed(step.argv, said)
+        if placed:
+            return placed, not status
     refusal = [line.strip() for line in said.splitlines() if line.strip().startswith('refused: ')]
     whole, said = said, '\n'.join(line for line in said.splitlines() if not line.strip().startswith('refused: '))
     login, why = _flag(step.argv, '--login'), ' '.join(refusal) or 'no output'
-    tokens = _tokens(step.argv, said) if _NAME.fullmatch(login) else None
+    tokens = _tokens(step.argv, said) if _NAME.fullmatch(login) and not placement_step(step.argv) else None
     if tokens is None:
         if not said.strip():
             return why, not status
