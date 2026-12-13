@@ -11,10 +11,11 @@ import time
 from pathlib import Path
 from typing import NoReturn
 
+import lab_commons.launch as _door
 from _forge_state import StateForge
 
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.landwait import RULE, judge
+from dev_lab.dev.landwait import RULE, _git_subjects, judge
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 _BASE = 'integrate/main'
@@ -138,3 +139,15 @@ def test_a_slow_forge_is_bounded_and_passes_with_a_warning() -> None:
     assert time.monotonic() - began < 2
     assert found.refusals == []
     assert 'within 0.2s' in found.warnings[0]
+
+
+def test_git_subjects_over_an_unfetched_old_sha_read_what_no_remote_holds(tmp_path: Path) -> None:
+    """The forge's head is newer than the last fetch: ``old`` is unknown here, so the remote-tracking refs bound it."""
+
+    def git(*args: str) -> str:
+        return _door.run(['git', *args], cwd=tmp_path, check=True, capture_output=True).stdout.decode().strip()
+
+    git('init', '-q')
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'feat: a slice')
+    head = git('rev-parse', 'HEAD')
+    assert _git_subjects(tmp_path)('e' * 40, head) == ['feat: a slice']

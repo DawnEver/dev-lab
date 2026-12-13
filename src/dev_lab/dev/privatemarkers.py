@@ -40,6 +40,7 @@ from lab_commons.log import emit
 from dev_lab.dev.forge import NoCredential, Transport, forge_from_remote, forge_of_url, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgehosts import is_private, public_siblings
+from dev_lab.dev.githooks._gitread import has_commit
 from dev_lab.dev.githooks.runner import PUSH_URL_ENV
 
 __all__ = [
@@ -205,13 +206,15 @@ def pushed_messages(root: Path, ref_lines: str) -> list[tuple[str, str]]:
     The local sha minus the ref's remote sha (an existing ref) and minus every remote-tracking ref -- what no
     remote holds yet. A commit another remote ref already published (integration's, merged by a sync) is public
     already: refusing this push cannot un-publish it, and judging it refused every sync of an older branch.
-    A deletion publishes nothing.
+    A remote sha this store lacks (the remote moved past the last fetch) cannot bound the range, so the
+    remote-tracking refs alone bound it. A deletion publishes nothing.
     """
     found: dict[str, str] = {}
     for line in ref_lines.splitlines():
         match line.split():
             case [_, local, _, remote] if not _ZERO.match(local):
-                span = [local, '--not', '--remotes', *(() if _ZERO.match(remote) else (remote,))]
+                known = not _ZERO.match(remote) and has_commit(root, remote)
+                span = [local, '--not', '--remotes', *((remote,) if known else ())]
             case _:
                 continue
         argv = ['git', 'log', '--format=%H%x00%B%x1e', *span]
