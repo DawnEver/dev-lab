@@ -397,7 +397,8 @@ def ticked(spec: Deployment, *, serves: bool | None = None) -> tuple[Repo, ...]:
 
     ONE-LOGIN-POLLER (user ruling 2026-11-27): an account keeps only the Gitea repos it serves, so its one poller
     refreshes nothing it does not serve; a repo on github.com is tested by GitHub Actions alone
-    (GITHUB-TESTS-ON-ACTIONS) and is never ticked, whatever its binding says.
+    (GITHUB-TESTS-ON-ACTIONS) and is never ticked, whatever its binding says. The KIT is
+    refreshed by every tick apart from this list (D213, :func:`dev_lab.dev.hpcaccount.tick.refresh_kit`), served or not.
 
     Only an account whose role SERVES ticks -- *serves* as the workstation's role table says, else the shipped
     default for its role (:data:`dev_lab.dev.hpcaccount.division.DEFAULT_ROLES`); undeclared ticks nothing.

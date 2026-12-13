@@ -45,6 +45,7 @@ from dev_lab.dev.hpcaccount import prep, tickload, tickquota
 from dev_lab.dev.hpcaccount.checks import ALWAYS, PINNED_RUST, broken_toolchain, follow_uv, runs, said, tool_plan
 from dev_lab.dev.hpcaccount.grantslice import RERENDER
 from dev_lab.dev.hpcaccount.spec import (
+    KIT,
     RESEARCH,
     VERIFICATION,
     Deployment,
@@ -62,7 +63,7 @@ from dev_lab.dev.lockcheck import TOOLCHAIN
 from dev_lab.dev.roles import Unbound
 from dev_lab.dev.tickholder import Holder
 
-__all__ = ['account', 'announce_held', 'prep_build', 'prep_retry', 'skipped', 'tick']
+__all__ = ['account', 'announce_held', 'prep_build', 'prep_retry', 'refresh_kit', 'skipped', 'tick']
 
 
 def account() -> str:
@@ -293,6 +294,35 @@ def skipped(
     if why := slow(home, Path(spec.root), spec.slow):
         emit(f'[tick] skipped, nothing refreshed or served this tick: {why} (tickload; the next tick reads again)')
     return why
+
+
+def refresh_kit(
+    names: list[str],
+    *,
+    home: Path,
+    config: Path | None = None,
+    tools: Tools | None = None,
+    submit: prep.Submit = prep.submit,
+) -> int:
+    """Refresh the KIT checkout at its declared ref when the tick of *names* does not already name it; 2 when not.
+
+    D213 (option A): an account's tick ALWAYS refreshes the dev-lab kit, whatever forge hosts dev-lab and whether
+    or not it is served here -- for refresh only, never to serve it. It is the same refresh a ticked repo gets
+    (:func:`_refresh`: the checkout moved, an environment whose key moved asked of the prep job), under the tick's
+    one lock, so the kit keeps one writer. A failure is named in the tick log and never stops serving the others;
+    ``forge serve`` names the kit drift it leaves on the next status (:mod:`dev_lab.dev.forgeserveunread`).
+    """
+    if KIT in names:
+        return 0  # its own tick refreshes it
+    found = _declared(KIT, config or config_path())
+    if isinstance(found, str):
+        emit(f'[tick] kit {KIT} not refreshed this tick: {found}', err=True)
+        return 2
+    spec, repo = found
+    if why := _refresh(Step(tools or Tools(), dry=False), spec, home, repo, submit):
+        emit(f'[tick] kit {KIT} not refreshed this tick: {why}', err=True)
+        return 2
+    return 0
 
 
 def tick(
