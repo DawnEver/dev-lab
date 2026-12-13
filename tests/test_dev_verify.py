@@ -2143,7 +2143,8 @@ def test_the_pytest_step_writes_a_coverage_report_to_the_output_tree_and_never_g
         (report,) = [one.split(':', 1)[1] for one in argv if one.startswith('--cov-report=markdown:')]
         assert report.startswith(f'{dated}/verify-'), report
         assert report.endswith('.coverage.md'), report
-        assert Path(env['COVERAGE_FILE']).relative_to(tmp_path).as_posix().startswith(f'{dated}/verify-'), env
+        # the data (and every worker's parallel file beside it) lives OUTSIDE the dated log while the run goes
+        assert not Path(env['COVERAGE_FILE']).is_relative_to(tmp_path / 'out'), env
         assert env['COVERAGE_FILE'].endswith('.coverage'), env
     assert '--cov-append' not in steps[0][0]
     assert '--cov-append' in steps[1][0]
@@ -2220,6 +2221,8 @@ def test_pytest_cov_REALLY_writes_the_report_the_door_names(tmp_path: Path) -> N
     (tmp_path / 'test_m.py').write_text('from m import f\n\n\ndef test_f():\n    assert f(1) == 1\n', encoding='utf-8')
     (tmp_path / 'pyproject.toml').write_text(_OUTPUT, encoding='utf-8')
     log = tmp_path / 'verify-x.log'
+    scratch = tmp_path / 'scratch'
+    scratch.mkdir()
     # `-p no:dev_lab_family`: this checkout installs dev-lab EDITABLE, so the always-on pytest11 plugin's
     # lines sit outside site-packages and an unscoped `--cov` measures them into this foreign project's
     # TOTAL (46% or 18% instead of m.py + test_m.py's 86%). A consumer installs dev-lab into site-packages.
@@ -2236,7 +2239,7 @@ def test_pytest_cov_REALLY_writes_the_report_the_door_names(tmp_path: Path) -> N
             *_verify_coverage.coverage_args(tmp_path, log),
         ],
         cwd=tmp_path,
-        env={**os.environ, **_verify_coverage.coverage_env(tmp_path, log)},
+        env={**os.environ, **_verify_coverage.coverage_env(scratch, log)},
         capture_output=True,
         text=True,
         encoding='utf-8',
@@ -2245,6 +2248,13 @@ def test_pytest_cov_REALLY_writes_the_report_the_door_names(tmp_path: Path) -> N
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert _verify_coverage.coverage_total(_verify_coverage.coverage_report(tmp_path, log)) == '86%'
+    data = _verify_coverage.coverage_data(tmp_path, log)
+    assert not data.exists()  # PLANTED: nothing lands in the dated log while the run measures
+    (scratch / f'{data.name}.box.pid7.X1x').write_text('', encoding='utf-8')  # a worker's leftover parallel file
+    assert _verify_coverage.land_coverage(scratch, tmp_path, log) == data
+    assert data.is_file()
+    assert sorted(p.name for p in data.parent.iterdir()) == [data.name, f'{log.stem}.coverage.md']
+    assert _verify_coverage.land_coverage(scratch, tmp_path, log) is None  # no combined record: nothing to land
 
 
 def test_planted_an_UNDECLARED_output_root_is_refused_naming_the_key(tmp_path: Path) -> None:

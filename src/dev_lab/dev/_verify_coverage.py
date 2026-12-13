@@ -6,21 +6,22 @@ the steps and reads their verdict; this one only names where a step's coverage a
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+import shutil
+from pathlib import Path
+from typing import Final
 
 from dev_lab.dev.datedlog import output_dir
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 __all__ = [
     'CACHE_VARS',
     'COVERAGE_KIND',
     'cache_env',
     'coverage_args',
+    'coverage_data',
     'coverage_env',
     'coverage_report',
     'coverage_total',
+    'land_coverage',
 ]
 
 #: THE COVERAGE REPORT (user ruling 2026-11-05): every pytest step measures coverage with pytest-cov and writes it
@@ -39,9 +40,30 @@ def coverage_report(root: Path, log: Path) -> Path:
     return output_dir(root, COVERAGE_KIND) / f'{log.stem}.coverage.md'
 
 
-def coverage_env(root: Path, log: Path) -> dict[str, str]:
-    """The coverage DATA file of the run logged at *log*, beside its report, so no run writes ``.coverage`` here."""
-    return {'COVERAGE_FILE': str(output_dir(root, COVERAGE_KIND) / f'{log.stem}.coverage')}
+def coverage_data(root: Path, log: Path) -> Path:
+    """The ONE coverage data record of the run logged at *log*: ``<log stem>.coverage`` beside its report."""
+    return output_dir(root, COVERAGE_KIND) / f'{log.stem}.coverage'
+
+
+def coverage_env(scratch: Path, log: Path) -> dict[str, str]:
+    """Point the run's coverage data into the per-run *scratch* dir, OUTSIDE the dated log.
+
+    An xdist worker or a measured subprocess saves a parallel data file (``<file>.<host>.pid<N>.X<rand>x``) beside
+    ``COVERAGE_FILE`` mid-run; written into the dated coverage dir, a live layout scan (or one after a cut run) met a
+    name the layout does not admit. Here they stay in *scratch*, and :func:`land_coverage` moves only the combined
+    file to :func:`coverage_data`.
+    """
+    return {'COVERAGE_FILE': str(scratch / f'{log.stem}.coverage')}
+
+
+def land_coverage(scratch: Path, root: Path, log: Path) -> Path | None:
+    """Move the combined data file of *scratch* to :func:`coverage_data`; ``None`` when the run combined none."""
+    combined = scratch / f'{log.stem}.coverage'
+    if not combined.is_file():
+        return None
+    dest = coverage_data(root, log)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    return Path(shutil.move(combined, dest))
 
 
 #: THE TOOL CACHES (user ruling 2026-11-24): every cache lives under ``output/cache/<tool>/``, never at the root,
