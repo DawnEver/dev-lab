@@ -570,6 +570,7 @@
         "contents": "write",
         "statuses": "write",
         "pull-requests": "write",
+        "issues": "read",
         "actions": "write"
       }
     },
@@ -624,6 +625,7 @@
         "contents": "write",
         "statuses": "write",
         "pull-requests": "write",
+        "issues": "read",
         "actions": "write"
       }
     },
@@ -674,7 +676,8 @@
       "permissions": {
         "contents": "write",
         "statuses": "write",
-        "pull-requests": "write"
+        "pull-requests": "write",
+        "issues": "read"
       }
     }
   }

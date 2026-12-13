@@ -79,6 +79,7 @@
         "contents": "write",
         "statuses": "write",
         "pull-requests": "write",
+        "issues": "read",
         "actions": "write"
       }
     }
