@@ -63,6 +63,7 @@ from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete,
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, ancestry, landed, would_discard
+from dev_lab.dev.detachedtree import PRUNE_LOG_KIND, write_prune_log
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgealarm import PRUNED, STALE_BRANCH, Alarm
 from dev_lab.dev.forgeclient import client_for
@@ -70,7 +71,6 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.native_session import current
-from dev_lab.dev.reclaim import PRUNE_LOG_KIND, write_prune_log
 from dev_lab.dev.retired import family
 
 if TYPE_CHECKING:

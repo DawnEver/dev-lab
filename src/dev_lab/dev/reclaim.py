@@ -20,13 +20,11 @@ first so the freed branch is deleted in the same run; hooks never run either inl
 from __future__ import annotations
 
 import fnmatch
-import os
 import subprocess
 import time
 import tomllib
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -60,7 +58,6 @@ __all__ = [
     'ASIDE',
     'DEFERRED',
     'LIVE_REASON',
-    'PRUNE_LOG_KIND',
     'QUIET_S',
     'UNLANDED_DOORS',
     'Lease',
@@ -77,7 +74,6 @@ __all__ = [
     'runtime_of',
     'unlanded_work',
     'untracked_work',
-    'write_prune_log',
 ]
 
 #: The suffix :func:`delete_whole` moves a tree aside under before deleting it. A directory carrying it is a
@@ -588,16 +584,3 @@ def reclaim(
     if say:
         say(summary)
     return (*out, summary)
-
-
-#: The dated record kind of every cleanup that drops work: ``output/logs/<yy>/<mm>/<dd>/prune/``.
-PRUNE_LOG_KIND: Final = 'prune'
-
-
-def write_prune_log(root: Path, lines: Sequence[str]) -> Path:
-    """Write *lines* as one dated :data:`PRUNE_LOG_KIND` record under *root*; its path."""
-    now = datetime.now().astimezone()
-    log = root / 'output' / 'logs' / now.strftime('%y/%m/%d') / PRUNE_LOG_KIND / f'{now:%H%M%S}-{os.getpid()}.log'
-    log.parent.mkdir(parents=True, exist_ok=True)
-    log.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    return log
