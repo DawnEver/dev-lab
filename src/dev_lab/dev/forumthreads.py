@@ -5,6 +5,9 @@ reach every session in the repo whatever it is bound to. The repo declares those
 
     [tool.dev_lab.forum]
     threads = [1, 10, 13]
+    queue = 13
+
+``queue`` names the queue issue whose one comment is the generated task index (:mod:`dev_lab.dev.taskindex`).
 
 :func:`declared` keys each by the checkout's origin (``<host>/<owner>/<repo>#<n>``); the SessionStart hook
 (:mod:`dev_lab.dev.forgefeed`) subscribes the session to them, and :func:`unheard` says, each with its door, what
@@ -27,7 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-__all__ = ['TABLE', 'declared', 'unheard']
+__all__ = ['TABLE', 'declared', 'queue_of', 'unheard']
 
 #: The ``[tool.dev_lab.<TABLE>]`` a repo declares its forum in.
 TABLE: Final = 'forum'
@@ -41,10 +44,11 @@ def declared(path: Path) -> tuple[str, ...]:
         ValueError: ``threads`` is not a list of positive issue numbers (named, with its shape).
 
     """
+    table = _table(path)
     root = checkout_of(path)
-    if root is None or not (manifest := root / 'pyproject.toml').is_file():
+    if table is None or root is None:
         return ()
-    numbers = declared_table(tomllib.loads(manifest.read_text(encoding='utf-8')), TABLE, {}).get('threads', [])
+    numbers = table.get('threads', [])
     if not isinstance(numbers, list) or not all(isinstance(n, int) and n > 0 for n in cast('list[object]', numbers)):
         msg = f'{_WHERE} must be a list of issue numbers, e.g. threads = [1, 13]; got {numbers!r}'
         raise ValueError(msg)
@@ -52,6 +56,29 @@ def declared(path: Path) -> tuple[str, ...]:
         return ()
     identity = forge_from_remote(root).identity
     return tuple(f'{identity}#{n}' for n in cast('list[int]', numbers))
+
+
+def _table(path: Path) -> dict[str, object] | None:
+    root = checkout_of(path)
+    if root is None or not (manifest := root / 'pyproject.toml').is_file():
+        return None
+    return declared_table(tomllib.loads(manifest.read_text(encoding='utf-8')), TABLE, {})
+
+
+def queue_of(path: Path) -> int | None:
+    """The queue issue the checkout holding *path* declares (``[tool.dev_lab.forum] queue``); ``None`` when none.
+
+    Raises:
+        ValueError: ``queue`` is not a positive issue number (named, with its shape).
+
+    """
+    number = (_table(path) or {}).get('queue')
+    if number is None:
+        return None
+    if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
+        msg = f'[tool.dev_lab.{TABLE}] queue must be one issue number, e.g. queue = 13; got {number!r}'
+        raise ValueError(msg)
+    return number
 
 
 def unheard(session: str, keys: Sequence[str], *, now: float) -> list[tuple[str, str]]:

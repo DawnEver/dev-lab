@@ -20,7 +20,7 @@ from typing import Final, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev import issuekind, issuetracked
+from dev_lab.dev import issuekind, issuetracked, taskissue
 from dev_lab.dev.forge import Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -273,6 +273,10 @@ def _task_parser() -> argparse.ArgumentParser:
     verifying = verbs.add_parser('verify', help='derive closure from origin; --close closes only when verified')
     verifying.add_argument('number', type=int)
     verifying.add_argument('--close', action='store_true')
+    stating = verbs.add_parser('state', help='set a task issue state (dev_lab.dev.taskissue)')
+    stating.add_argument('number', type=int)
+    stating.add_argument('state', help='queued, active, blocked or review; landed is set by the landing')
+    stating.add_argument('--blocked', default='', help='what a blocked task waits on (required with blocked)')
     return parser
 
 
@@ -283,11 +287,14 @@ def task_main(
     env: Mapping[str, str] | None = None,
     transport: Transport = forge_transport,
 ) -> int:
-    """``forge task plan <file> [--issue N]`` | ``forge task verify N [--close]``: exit 1 forge failure, 2 refusal."""
+    """``forge task plan <file> [--issue N]`` | ``verify N [--close]`` | ``state N <state>``: 1 forge, 2 refused."""
     args = _task_parser().parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     client = client_for(root, env=env, transport=transport)
     try:
+        if args.verb == 'state':
+            emit(f'#{args.number} {taskissue.set_state(client, args.number, args.state, blocked=args.blocked)}')
+            return 0
         if args.verb == 'plan':
             issue = plan_task(client, TaskPlan.load(args.file), number=args.issue)
             emit(f'#{issue.number} planned: {issue.url}')
@@ -304,7 +311,7 @@ def task_main(
     except ForgeCallFailed as failed:
         emit(f'[forge] {failed}', err=True)
         return 1
-    except (ValueError, TypeError, OSError) as exc:
+    except (ValueError, TypeError, LookupError, OSError) as exc:
         emit(f'[forge] {exc}', err=True)
         return 2
     return 0
