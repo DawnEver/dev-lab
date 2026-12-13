@@ -10,7 +10,16 @@ import lab_commons.launch as _door
 import pytest
 
 from dev_lab.dev.ircheck import load
-from dev_lab.dev.irversion import Level, at_revision, bump_refusal, classify, declared_level
+from dev_lab.dev.irversion import (
+    Level,
+    at_revision,
+    bump_refusal,
+    classify,
+    declared_level,
+    judged_base,
+    pushed,
+    range_refusal,
+)
 
 SPARE = '[quantity.spare]\nunit = "m"\ndimension = "0 1 0 0 0 0 0"\n'
 SPARE_CONSTANT = '[constant.spare]\nvalue = 1.5\nunit = "m"\ncitation = "c"\nreason = "r"\n'
@@ -144,3 +153,63 @@ def test_declared_level_reads_the_highest_moved_part() -> None:
     assert declared_level((1, 2, 3), (1, 3, 0)) == Level.MINOR
     assert declared_level((1, 2, 3), (2, 0, 0)) == Level.MAJOR
     assert declared_level((1, 2, 3), (1, 2, 2)) is None
+
+
+def _commit(root: Path, message: str) -> str:
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', message)
+    done = _door.run([GIT, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, encoding='utf-8')
+    return done.stdout.strip()
+
+
+@pytest.fixture
+def lane(repo: Path) -> Path:
+    """*repo* with its base commit on ``integrate/main`` (declared) and a lane checked out from it."""
+    _edit(
+        repo,
+        'pyproject.toml',
+        '[tool.dev_lab.ir_schema]',
+        '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n\n[tool.dev_lab.ir_schema]',
+    )
+    _commit(repo, 'declare integration')
+    _git(repo, 'branch', 'integrate/main')
+    _git(repo, 'checkout', '-q', '-b', 'pr/t/integration')
+    return repo
+
+
+def test_a_schema_change_committed_without_a_bump_is_refused_against_the_branch_base(lane: Path) -> None:
+    """THE GAP: committed before regenerating, HEAD equals the tree, so the HEAD diff sees nothing to bump."""
+    _edit(lane, 'ir/widgets.toml', 'doc = "One manufactured widget."', 'doc = "One widget, as made."')
+    sha = _commit(lane, 'widget doc')
+    tree = load(lane)
+    assert tree is not None
+    assert bump_refusal(at_revision(lane, 'HEAD'), tree) is None  # the HEAD diff is blind to it
+    assert judged_base(lane) == ('integrate/main', '')
+    refused = range_refusal(lane, 'integrate/main', load(lane))
+    assert refused is not None
+    assert refused.startswith('IR-VERSION-NOT-BUMPED')
+    assert f'{sha[:12]} widget doc' in refused
+    assert 'version = "1.0.1"' in refused
+    assert 'python -m dev_lab.dev.irschema generate' in refused
+    _bump(lane, '1.0.1')
+    head = _commit(lane, 'bump')
+    assert range_refusal(lane, 'integrate/main', load(lane)) is None
+    assert range_refusal(lane, 'integrate/main', at_revision(lane, head), head) is None
+    assert range_refusal(lane, 'integrate/main', at_revision(lane, sha), sha) is not None
+
+
+def test_the_pushed_range_is_judged_from_the_ref_lines(lane: Path) -> None:
+    _edit(lane, 'ir/widgets.toml', '"anodized"]', '"anodized", "polished"]')
+    sha = _commit(lane, 'polished')
+    line = f'refs/heads/pr/t/integration {sha} refs/heads/pr/t/integration {"0" * 40}\n'
+    found = pushed(lane, line, 'integrate/main')
+    assert len(found) == 1
+    assert 'version = "1.1.0"' in found[0]
+    assert pushed(lane, f'refs/heads/x {"0" * 40} refs/heads/x {sha}\n', 'integrate/main') == []
+
+
+def test_an_undeclared_integration_branch_is_judged_against_head_by_name(repo: Path) -> None:
+    rev, why = judged_base(repo)
+    assert rev == 'HEAD'
+    assert 'integration' in why
+    assert 'HEAD' in why
