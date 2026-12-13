@@ -329,6 +329,13 @@
     "bypass": "true"
   },
   {
+    "name": "MAIN-CHECKOUT-STAYS-ON-INTEGRATION",
+    "pattern": "(?:\"?\\S*python[\\w.]*(?:\\.exe)?\"?\\s+-m\\s+dev_lab\\.dev\\.netverb(?:\\s+--)?\\s+)?(?:(?:\"[^\"]*[/\\\\])?\"?\\S*?\\bgit(?:\\.exe)?\"?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*)\\s+(?:switch|checkout|merge|pull|reset|commit|cherry-pick|revert|am|rebase)(?=\\s|$|[;&|)])",
+    "matches": "command",
+    "reason": "MAIN-CHECKOUT-STAYS-ON-INTEGRATION: leaving or committing on the main checkout moves the integration tree under every session and forks it from origin.\nWork in a task worktree: git worktree add -b pr/<task>/<feature> .claude/worktrees/<feature> origin/<integration>; the main checkout moves only by git pull --ff-only.\ndetails: docs-src/dev/refusals.md#main-checkout-stays-on-integration (dev-lab)",
+    "asks": "dev_lab.dev.mainstays"
+  },
+  {
     "name": "HOOKS-ARE-WIRED",
     "pattern": "(?:\"?\\S*python[\\w.]*(?:\\.exe)?\"?\\s+-m\\s+dev_lab\\.dev\\.netverb(?:\\s+--)?\\s+)?(?:(?:\"[^\"]*[/\\\\])?\"?\\S*?\\bgit(?:\\.exe)?\"?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*)\\s+(?:commit|merge|push|cherry-pick|rebase)(?=\\s|$|[;&|)])",
     "matches": "command",
