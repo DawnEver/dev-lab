@@ -48,7 +48,7 @@ from typing import Final
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import harness
+from dev_lab.dev import harness, taskhead
 from dev_lab.dev.checkout import git_answer
 from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.gitdirs import common_dir, git_dir
@@ -171,7 +171,8 @@ def _left(
 def _task_branch(branch: str) -> str:
     """``pr/<task>/integration`` for a feature lane ``pr/<task>/<feature>``; ``''`` for any other branch."""
     prefix, task, feature = [*branch.split('/', 2), '', ''][:3]
-    return f'pr/{task}/integration' if prefix == 'pr' and task and feature and feature != 'integration' else ''
+    lane = prefix == 'pr' and task and feature and taskhead.task_of(branch) is None
+    return taskhead.default_head(task) if lane else ''
 
 
 def _trunk(tree: Path) -> str:

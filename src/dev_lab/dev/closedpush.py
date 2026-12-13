@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Final, Protocol, TypeGuard, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev import taskhead
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
@@ -175,17 +176,27 @@ def _from_record(
 
 
 def _refusal(pull: _Close, branch: str, base: str) -> str:
-    """The CONFIRMED close: the head stays as the closed PR left it, the new work goes to its task's branch (D558)."""
-    prefix, task, feature = ([*branch.split('/', 2), '', ''])[:3]
-    task_branch = f'pr/{task}/integration' if prefix == 'pr' and task and feature else 'pr/<task>/integration'
+    """The CONFIRMED close: the head stays as the closed PR left it, the new work goes to its task's head (D558)."""
+    head = f'{RULE}: {branch} is the head of PR #{pull.number} into {base}, which the forge closed unmerged, '
+    keep = f'and no open PR has it; this push would reach no integration branch. Keep {branch} as the closed PR left '
+    keep += 'it'
+    if (task := taskhead.task_of(branch)) is not None:
+        fresh = taskhead.next_head(task, [branch])
+        return (
+            f'{head}{keep} (PROPOSED: a closed task head is not reopened).\n'
+            f'  Door: continue the task on a NEW integration head -- `git branch {fresh} {branch}`, '
+            f'`python -m dev_lab.dev.netverb -- git push origin {fresh}`, then '
+            f'`python -m dev_lab.dev.forge pr create --head {fresh} --base {base}`: that open PR makes {fresh} the '
+            f"task's integration head (dev_lab.dev.taskhead), where a forum pass and pr_heads follow it"
+        )
+    prefix, named, feature = ([*branch.split('/', 2), '', ''])[:3]
+    task_branch = taskhead.default_head(named if prefix == 'pr' and named and feature else '<task>')
     return (
-        f'{RULE}: {branch} is the head of PR #{pull.number} into {base}, which the forge closed unmerged, and no open '
-        f'PR has it; this push would reach no integration branch. Keep {branch} as the closed PR left it -- never '
-        f'reopen #{pull.number} or push onto its head.\n'
+        f'{head}{keep} -- never reopen #{pull.number} or push onto its head.\n'
         f'  Door: rescue the work under a NEW name -- '
         f'`git branch {branch}-2 {branch}` then `git push origin {branch}-2` -- and fold it into {task_branch} '
-        f'(D558: the task has ONE branch; `git merge {branch}-2` from where {task_branch} is checked out, then push '
-        f'{task_branch} normally; its one PR carries it). When the integrator FOLDED it '
+        f"(or the task's open integration-<n> head; D558: the task has ONE branch; `git merge {branch}-2` from where "
+        f'{task_branch} is checked out, then push it normally; its one PR carries it). When the integrator FOLDED it '
         f'(`git merge-base --is-ancestor {branch} origin/{base}` succeeds), {branch} is spent: continue on '
         f'{task_branch} and `git branch -d {branch}` '
         f'(docs-src/dev/integration.md#a-folded-pr-continues-on-its-task-branch)'

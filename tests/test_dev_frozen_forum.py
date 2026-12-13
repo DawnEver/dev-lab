@@ -269,3 +269,18 @@ def test_a_rows_grant_is_settled_only_by_the_users_ratification(repo: Path) -> N
 
 def test_a_tree_with_no_grants_and_a_good_receipt_is_not_gated(repo: Path) -> None:
     assert _frozen_forum.unreceipted(repo, 'origin/main', _git(repo, 'rev-parse', 'HEAD')) == []
+
+
+def test_apply_grants_on_the_integration_n_head_of_the_tasks_one_open_pr(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pr/<task>/integration's PR closed unmerged; integration-2 heads the task's one open PR (taskhead)."""
+    _git(repo, 'switch', '-qc', f'pr/{_TASK}/integration-2')
+    source = repo / '.git' / 'new-settings'
+    source.write_bytes(b'{"a": 9}\n')
+    assert frozen.main(['draft', _SETTINGS, '--from', str(source)], stdout=io.BytesIO()) == 0
+    monkeypatch.setattr(_frozen_forum, 'forge_head', lambda _root, task: f'pr/{task}/integration-3')
+    assert 'grants only on task' in _said(['apply', '--forum-pass', f'{_TASK}/D700'])  # PLANTED: not its open head
+    monkeypatch.setattr(_frozen_forum, 'forge_head', lambda _root, task: f'pr/{task}/integration-2')
+    assert _said(['apply', '--forum-pass', f'{_TASK}/D700']) == ''
+    assert (repo / _SETTINGS).read_bytes() == b'{"a": 9}\n'

@@ -26,7 +26,7 @@ def _pull(state: str = 'open') -> PullRequest:
 
 def _forge(monkeypatch: pytest.MonkeyPatch, *bodies: str, pull: PullRequest | None = None) -> None:
     found = _pull() if pull is None else pull
-    monkeypatch.setattr(forgepulls, 'pr_by_head', lambda _c, head, _base: found if head == found.head else None)
+    monkeypatch.setattr(forgepulls, 'pr_list', lambda _c: [found])
     comments = [Comment(id=i, body=b, url=f'https://forge/pr/7#c{i}') for i, b in enumerate(bodies, 1)]
     monkeypatch.setattr(landwait, 'comment_list', lambda _c, _n: comments)
 
@@ -59,10 +59,10 @@ def test_a_failing_or_hanging_forge_fails_open_named_and_bounded(monkeypatch: py
         msg = 'down'
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(forgepulls, 'pr_by_head', boom)
+    monkeypatch.setattr(forgepulls, 'pr_list', boom)
     assert _line().startswith('[open-fix] pr/t/integration: could not read the review (RuntimeError: down)')
     gate = threading.Event()
-    monkeypatch.setattr(forgepulls, 'pr_by_head', lambda *_a: gate.wait(30))
+    monkeypatch.setattr(forgepulls, 'pr_list', lambda *_a: gate.wait(30))
     start = time.monotonic()
     said = _line(deadline_s=0.2)
     gate.set()

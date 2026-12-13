@@ -429,3 +429,13 @@ def test_another_unreadable_forge_still_refuses_and_records_nothing(tmp_path) ->
         raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 503, 'down', Diagnosis.FORGE_REFUSED),), 1))
 
     assert refusals(tmp_path, _line('pr/x'), integration=_BASE, record=tmp_path / 'closed.json', client=down)
+
+
+def test_a_closed_task_integration_head_names_the_door_to_a_new_integration_n() -> None:
+    """The task's own head closed unmerged: the door continues the task on pr/<task>/integration-<n> (taskhead)."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/t/integration', _BASE))
+    found = _judged(forge, 'pr/t/integration')
+    assert len(found) == 1
+    assert 'git branch pr/t/integration-2 pr/t/integration' in found[0], found[0]
+    assert f'forge pr create --head pr/t/integration-2 --base {_BASE}' in found[0], found[0]
