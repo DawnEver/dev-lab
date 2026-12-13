@@ -199,3 +199,7 @@ def claim(
     if won is not None and won.url != f'#{posted.id}' and (other := _held_by_other(won, me, clock)):
         raise _unique(number, other)
     return posted
+
+
+# leased issue claims, split from forgeissue (2026-11-30)
+__provenance__ = ('original',)
