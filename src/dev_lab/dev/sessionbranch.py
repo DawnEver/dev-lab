@@ -40,7 +40,11 @@ The invariants refused here by name, with NO network call beyond the push itself
   ``ephemeral`` namespace, default ``pr/*``). Fan-out ``lane/`` ``feat/`` ``fix/`` branches stay local; a
   feature is published as its one ``pr/<feature>``. A deletion is P3's business, so origin's existing
   undeclared branches may still be deleted -- never automatically here -- and take no new push. Tags are not
-  branches and are not judged.
+  branches and are not judged. A repo declaring ``[tool.dev_lab.integrator] pr_heads = "integration"`` (D558,
+  ONE-BRANCH-PER-SESSION, user ruling D218) narrows the set for EVERY pusher, human or agent, to
+  :func:`dev_lab.dev.taskhead.admitted_heads`: its declared branches, each task's ``pr/<task>/integration[-<n>]``,
+  ``pr/relock`` and its ``derived`` branches; a ``pr/<task>/<feature>``, ``train/*`` or ``pr/<number>`` is refused
+  naming the integration head to merge it into.
 * ``PUSHED-HEAD-CARRIES-ITS-TASK`` (P7, user ruling D25 2026-11-17) -- branch names follow the task: an AGENT
   session (:func:`~dev_lab.dev.native_session.session_of`) creates or updates a head in the task namespace
   (``[tool.dev_lab.branchset] task_heads``, default ``pr/<task>/<feature>``) only as ``<task>/<feature>`` of a task
@@ -77,7 +81,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import forgerepo, metrics
+from dev_lab.dev import forgerepo, metrics, taskhead
 from dev_lab.dev._rename_door import holder, rename_remedy, rename_to
 from dev_lab.dev._sessionbranch_task import MACHINE_BRANCHES, P7, off_task
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
@@ -273,8 +277,10 @@ def _bound_slug() -> str | None:
     return None if task is None else slug_of(task)
 
 
-def _undeclared(root: Path, declared: BranchSet, branch: str) -> list[str]:
-    """P6 for a create or update of *branch*: refused unless the branch set admits it."""
+def _undeclared(root: Path, declared: BranchSet, policy: Policy | None, branch: str) -> list[str]:
+    """P6 for a create or update of *branch*: refused unless the branch set (narrowed by ``pr_heads``) admits it."""
+    if declared.admits(branch) and policy is not None and policy.pr_heads == 'integration':
+        return _not_integration_head(declared, policy, branch)
     if declared.admits(branch):
         return []
     names = ', '.join(sorted(declared.declared))
@@ -283,6 +289,25 @@ def _undeclared(root: Path, declared: BranchSet, branch: str) -> list[str]:
         (
             f'{P6}: origin holds only the declared branches ({names}) and the ephemeral namespaces ({globs}), '
             f'not {branch}; {rename_remedy(root, branch, _bound_slug())}'
+        )
+    ]
+
+
+def _not_integration_head(declared: BranchSet, policy: Policy, branch: str) -> list[str]:
+    """P6 under ``pr_heads = "integration"``: only :func:`taskhead.admitted_heads` lands; the door folds the rest."""
+    machine = MACHINE_BRANCHES | {row.branch for row in policy.derived}
+    if taskhead.task_of(branch) is not None or branch in taskhead.admitted_heads(declared.declared, machine):
+        return []
+    task, _, feature = branch.removeprefix('pr/').partition('/')
+    named = task if branch.startswith('pr/') and feature else ''  # pr/<task>/<feature> names its task
+    target = taskhead.default_head(named or '<task>')
+    return [
+        (
+            f'{P6}: this repo publishes ONE branch per task (pr_heads = "integration", ONE-BRANCH-PER-SESSION, D558) '
+            f'-- its declared branches, {target} and its machine branches -- not {branch}; a side branch is '
+            'folded, never pushed\n'
+            f'    Door: in the worktree of {target} (git switch {target}), git merge {branch}; then '
+            f'python -m dev_lab.dev.netverb -- git push origin {target}'
         )
     ]
 
@@ -374,7 +399,7 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
             found.append(f'{P2}: {label} declares no readable integrator, so {fields[2]} cannot be judged: {exc}')
             policy = None
         if not _zero(fields[1]):
-            found += _undeclared(root, declared, fields[2][len(_HEADS) :])
+            found += _undeclared(root, declared, policy, fields[2][len(_HEADS) :])
             found += off_task(root, declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
         if fields[2] in {f'{_HEADS}{name}' for name in declared.sessions | {declared.trunk}}:
             if (judged := _trusted(root, policy, fields[3])) is not None:
