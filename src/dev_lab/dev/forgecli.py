@@ -9,7 +9,9 @@ failing ids), ``run supersede|withdraw --ref <ref>`` to settle or withdraw a ref
 ``tick`` for requests and claims, ``queue`` for the read-only status view, ``route <record>``
 for failure routing and ``serve`` for the whole harness sequence, ``sync`` / ``integration``
 for the branch flow, ``land N...`` (PROPOSED) to land PRs one at a time -- gated, checked, merged, re-checked,
-``tidy`` for declared issue hygiene, ``hosts retire HOST`` to drop a host card,
+``tidy`` for declared issue hygiene,
+``repo bootstrap --at <sha>`` (PROPOSED) for an empty origin's first branches,
+``hosts retire HOST`` to drop a host card,
 ``request <producer> --sha <sha>`` to publish a request,
 ``pr close-landed [N...]`` to close landed PRs, ``pr close-superseded N... --by <M|sha>``
 to close salvaged ones (neither deletes a branch),
@@ -133,6 +135,7 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'security': Door('forgesecurity'),
     'tidy': Door('forgetidy'),
     'hosts': Door('forgehosts'),
+    'repo': Door('forgerepo'),
     'request': Door('forgepublish'),
     'cancel-stuck': Door('forgestuck'),
     'train': Door('forgetrain'),
