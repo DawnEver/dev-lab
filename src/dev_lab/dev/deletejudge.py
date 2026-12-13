@@ -26,14 +26,13 @@ a refusal of a second root can name that door.
 A RE-LANDED BRANCH IS LANDED (user ruling D217, 2026-12-13: a branch superseded by a landed re-land is pruned
 WITHOUT the user's words). Two facts make it so, each named in the prune record. Every commit on it that a holder
 lacks has a patch-id equivalent already there (:func:`patch_landed`, ``git cherry``; merges excluded) -- the record
-says :data:`EVERY_PATCH` -- or a MERGED PR's body carries ``Supersedes: <branch>`` (:func:`supersedes_list`), judged
-by the sweep and the landing cleanup, which read the PR listing, and passed at pre-push by a :func:`grant`; the
-record says ``superseded by #N``. Anything else still needs the user's words: MERGE-OR-DELETE is not widened.
+says :data:`EVERY_PATCH` -- or a MERGED PR's body carries ``Supersedes: <branch>``, judged by the sweep and
+the landing cleanup (:mod:`dev_lab.dev._branch_supersede`) and passed at pre-push by a :func:`grant`; the record
+says ``superseded by #N``. Anything else still needs the user's words: MERGE-OR-DELETE is not widened.
 """
 
 from __future__ import annotations
 
-import re
 import urllib.parse
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -58,8 +57,8 @@ __all__ = [
     'granted',
     'judge',
     'landed',
+    'landed_by',
     'patch_landed',
-    'supersedes_list',
     'unlanded',
     'would_discard',
 ]
@@ -78,15 +77,15 @@ _UNFETCHED: Final = '{branch}: refused -- {sha} is not a commit this clone holds
 _FIRST: Final = 5
 #: The container of a branch whose every own patch a holder already carries (D217); ``{holder}`` names it.
 EVERY_PATCH: Final = 'every patch already on the trunk ({holder})'
-#: A merged PR body's ``Supersedes: <branch>`` line: that re-land replaced the branch (D217), one branch a line.
-_SUPERSEDES: Final = re.compile(
-    r'^[^\S\n]*supersedes[^\S\n]*:[^\S\n]*(?P<branch>\S+)[^\S\n]*$', re.IGNORECASE | re.MULTILINE
-)
 
 
-def supersedes_list(body: str) -> frozenset[str]:
-    """The branches a PR *body* names on its ``Supersedes: <branch>`` lines (exact names; none: the empty set)."""
-    return frozenset(found['branch'] for found in _SUPERSEDES.finditer(body or ''))
+def landed_by(root: Path, sha: str, holders: Sequence[str], files: Sequence[str], integration: str) -> str:
+    """Why *sha* is landed though no holder is its ancestor; ``''``: it is not.
+
+    By content when its own commits left no file *files* names unlanded, else when every patch is on a holder
+    (:func:`patch_landed`).
+    """
+    return patch_landed(root, sha, holders) if files else f'{integration} (by content: no content it lacks)'
 
 
 def patch_landed(root: Path, sha: str, holders: Sequence[str]) -> str:

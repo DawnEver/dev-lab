@@ -164,6 +164,7 @@ def test_a_branch_whose_every_patch_is_on_the_trunk_is_landed(tmp_path: Path) ->
     picked = advance(work, 'pr/o/picked', 'pick.txt', 'one\n')
     advance(work, 'pr/o/partial', 'pick.txt', 'one\n')
     advance(work, 'pr/o/partial', 'extra.txt', 'only here\n')
+    advance(work, 'integrate/main', 'other.txt', 'the trunk moved first\n')  # else the pick may be the same commit
     run_git(work, 'checkout', '-q', '-B', 'tmp-reland', 'origin/integrate/main')
     run_git(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'cherry-pick', picked)
     (work / 'pick.txt').write_text('one\ntwo\n', encoding='utf-8')

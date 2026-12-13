@@ -23,10 +23,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev._branch_supersede import push_verdict, superseded, supersedes_list
 from dev_lab.dev._branch_sweep import RESCUE, Judge, closed_listing, fold_list, pr_holds
-from dev_lab.dev.branchdelete import DELETED_EVENT, origin_branches, push_delete, push_verdict
+from dev_lab.dev.branchdelete import DELETED_EVENT, origin_branches, push_delete
 from dev_lab.dev.checkout import ancestry
-from dev_lab.dev.deletejudge import ORIGIN, supersedes_list
+from dev_lab.dev.deletejudge import ORIGIN
 from dev_lab.dev.forgepulls import Marker, comment_upsert, pr_list
 from dev_lab.dev.taskledger import PREFIX, slug_on
 
@@ -82,7 +83,6 @@ def clean_folds(
         folds,
         listed.merges,
         listed.noted,
-        superseded=listed.superseded,
     )
     unnamed = sorted(n for n in named if n not in numbered)
     failed: list[str] = [f'#{n}: named on the Folds line but no open or refused PR has that number' for n in unnamed]
@@ -90,7 +90,7 @@ def clean_folds(
     deleted: list[str] = []
     text = f'folded into #{task.number} (landed as {landed_as[:12]})'
     for name in sorted(candidates & on_origin):
-        _kind, line, found = judge.verdict(name)
+        _kind, line, found = superseded(root, name, listed.superseded, opened) or judge.verdict(name)
         if found is None:
             if RESCUE in name.lower():
                 say(line)

@@ -10,11 +10,11 @@ tip is an ANCESTOR of integration or the trunk goes losslessly, whatever its PR'
 first). A head whose PR CLOSED UNMERGED with unlanded commits stays (a refusal is a decision, never cleaned away)
 unless it was FOLDED: its task's ``pr/<slug>/integration`` PR merged with its content all on integration, or its PR's
 body or a comment says ``folded into #N`` (D558) of a MERGED #N whose merge commit already holds its changes (a
-``merge-tree`` of the tip into it changes nothing); a fold note whose merge lacks them keeps it, said so. A
-branch a MERGED PR's body names on a ``Supersedes: <branch>`` line is landed (D217: a re-land replaced it), said
-``superseded by #N``. The PR comments are read ONCE per sweep, in one repo-wide listing, and only when a fold note
-is needed. Never deleted: a rescue branch (:data:`RESCUE`). A run begins where the last one's budget stopped (a
-cursor in the git common dir), so a repository larger than one budget is still covered in turn.
+``merge-tree`` of the tip into it changes nothing); a fold note whose merge lacks them keeps it, said so. A branch a
+MERGED PR's body names on a ``Supersedes: <branch>`` line is landed (D217: a re-land replaced it), said ``superseded by
+#N`` (:mod:`dev_lab.dev._branch_supersede`). The PR comments are read ONCE per sweep, in one repo-wide listing, and only
+when a fold note is needed. Never deleted: a rescue branch (:data:`RESCUE`). A run begins where the last one's budget
+stopped (a cursor in the git common dir), so a repository larger than one budget is still covered in turn.
 An unmerged branch idle past :data:`STALE_AFTER_S` with no open PR is LISTED ``stale`` with its owning task and seat
 -- never deleted: only the user's discard door drops unlanded work. The last line counts every class.
 """
@@ -30,11 +30,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev._branch_supersede import push_verdict, superseded, superseded_by
 from dev_lab.dev.backgroundrun import held
-from dev_lab.dev.branchdelete import DELETED_EVENT, landed, origin_branches, push_delete, push_verdict
+from dev_lab.dev.branchdelete import DELETED_EVENT, landed, origin_branches, push_delete
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, checked_out, declared_branchset
 from dev_lab.dev.checkout import Ancestry, ancestry, git_out
-from dev_lab.dev.deletejudge import ORIGIN, Verdict, supersedes_list
+from dev_lab.dev.deletejudge import ORIGIN, Verdict
 from dev_lab.dev.forgealarm import PRUNED, Alarm, sound
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
@@ -140,7 +141,7 @@ def sweep(
     deadline = None if budget_s is None else time.monotonic() + budget_s
     judge = Judge(
         root, policy, opened, closed.refused, closed.merged_heads, tips, _push_times(root), clock, deadline,
-        closed.folds, closed.merges, closed.noted, functools.cache(lambda: comment_notes(client)), closed.superseded,
+        closed.folds, closed.merges, closed.noted, functools.cache(lambda: comment_notes(client)),
     )  # fmt: skip
     deleted: list[Verdict] = []
     counts: dict[str, int] = {}
@@ -152,7 +153,7 @@ def sweep(
     for name in _from_cursor(root, origin_branches(root)):
         if name in keep:
             continue
-        kind, line, found = judge.verdict(name)
+        kind, line, found = superseded(root, name, closed.superseded, opened) or judge.verdict(name)
         if found is None:
             deferred += [name] if kind == 'deferred' else []
             say(line)
@@ -215,8 +216,7 @@ class Judge:
 
     *folds* maps a head to the merged task PR whose fold list (:func:`fold_list`) names it; *merges* a merged PR to
     its merge commit; *noted* a refused head to the PR its body says it was folded into; *comments* reads, once and
-    only when asked, every refused PR's comment fold note (:func:`comment_notes`); *superseded* a branch to the
-    merged PR whose ``Supersedes:`` line names it (D217).
+    only when asked, every refused PR's comment fold note (:func:`comment_notes`).
     """
 
     root: Path
@@ -232,7 +232,6 @@ class Judge:
     merges: Mapping[int, str] = field(default_factory=dict[int, str])
     noted: Mapping[str, int] = field(default_factory=dict[str, int])
     comments: Callable[[], Mapping[int, int]] = dict
-    superseded: Mapping[str, int] = field(default_factory=dict[str, int])
 
     def _held(self, name: str) -> str:
         """The tip of origin's *name* when integration or the trunk holds it (an ancestor), else ``''``."""
@@ -272,29 +271,15 @@ class Judge:
             return Verdict(name, sha, container=self.policy.integration)
         return landed(self.root, self.policy, ref)
 
-    def _ancestor_or_superseded(self, name: str) -> tuple[str, str, Verdict] | None:
-        """Landed as an ancestor of a holder, else as a branch a merged PR's ``Supersedes:`` line names (D217)."""
-        if sha := self._held(name):
-            return 'landed (ancestor)', '', Verdict(name, sha, container=self.policy.integration)
-        by = self.superseded.get(name)
-        ref = f'{ORIGIN}{name}^{{commit}}'
-        sha = (git_out(self.root, 'rev-parse', '--verify', '--quiet', ref) or '').strip() if by else ''
-        if not sha or name in self.opened:
-            return None
-        return 'landed (superseded)', '', Verdict(name, sha, container=f'superseded by #{by}', superseded=by or 0)
-
     def _before_content(self, name: str) -> tuple[str, str, Verdict | None] | None:
         """The verdict read before any content judge: deferred, rescue, ancestor, a fold note or a refusal."""
         if self.deadline is not None and time.monotonic() > self.deadline:
             return 'deferred', f'deferred origin  {name}  (time budget reached; the next run takes it)', None
         if RESCUE in name.lower():
-            return (
-                'kept (rescue)',
-                f'kept     origin  {name}  (a rescue branch (D533): dropped only by the user discard door)',
-                None,
-            )
-        if (early := self._ancestor_or_superseded(name)) is not None:
-            return early
+            why = 'a rescue branch (D533): dropped only by the user discard door'
+            return 'kept (rescue)', f'kept     origin  {name}  ({why})', None
+        if sha := self._held(name):
+            return 'landed (ancestor)', '', Verdict(name, sha, container=self.policy.integration)
         refused = self.refused_prs.get(name) if name not in self.opened else None
         folded = self.folds.get(name) or (
             self.merged_heads.get(f'{PREFIX}{slug}/{INTEGRATION_FEATURE}') if (slug := slug_on(name)) else None
@@ -372,9 +357,7 @@ def closed_listing(client: Client, opened: Mapping[str, PullRequest]) -> Closed:
     refused = {head: pr.number for head, pr in latest.items() if not pr.merged and head not in opened}
     merges = {pr.number: pr.merge_sha for pr in closed if pr.merged}
     noted = {head: n for head in refused if (n := fold_note(latest[head].body)) is not None}
-    superseded = {name: pr.number for pr in sorted(closed, key=lambda pr: pr.number) if pr.merged
-                  for name in supersedes_list(pr.body)}  # fmt: skip
-    return Closed(refused, merged_heads, folds, merges, noted, superseded)
+    return Closed(refused, merged_heads, folds, merges, noted, superseded_by(closed))
 
 
 def comment_notes(client: Client) -> dict[int, int]:
