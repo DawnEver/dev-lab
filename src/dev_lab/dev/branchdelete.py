@@ -49,7 +49,7 @@ import lab_commons.launch as _door
 from dev_lab.dev.branchlocal import main, reclaim_gone
 from dev_lab.dev.branchset import checked_out, declared_branchset
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.deletejudge import NOTHING_LANDED, ORIGIN, Verdict, grant, judge, unlanded, wrote_nothing
+from dev_lab.dev.deletejudge import NOTHING_LANDED, ORIGIN, Verdict, grant, judge, landed_by, unlanded, wrote_nothing
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgealarm import PRUNED, Alarm, sound
 from dev_lab.dev.forgepulls import pr_list
@@ -353,8 +353,8 @@ def landed(root: Path, policy: Policy, ref: str) -> Verdict:
         lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in holders)) or '').split()
         return Verdict(branch, sha, lost=tuple(lost), refused=NOTHING_LANDED.format(branch=branch))
     files = unlanded(root, sha, holders, policy.integration, exempt=frozenset())
-    if not files:
-        return Verdict(branch, sha, container=f'{policy.integration} (by content: no content it lacks)')
+    if held := landed_by(root, sha, holders, files, policy.integration):
+        return Verdict(branch, sha, container=held)
     lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in holders)) or '').split()
     refused = NOT_LANDED.format(branch=branch, count=len(lost), integration=policy.integration, files=', '.join(files))
     return Verdict(branch, sha, lost=tuple(lost), refused=refused)

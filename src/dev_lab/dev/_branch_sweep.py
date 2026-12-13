@@ -10,10 +10,11 @@ tip is an ANCESTOR of integration or the trunk goes losslessly, whatever its PR'
 first). A head whose PR CLOSED UNMERGED with unlanded commits stays (a refusal is a decision, never cleaned away)
 unless it was FOLDED: its task's ``pr/<slug>/integration`` PR merged with its content all on integration, or its PR's
 body or a comment says ``folded into #N`` (D558) of a MERGED #N whose merge commit already holds its changes (a
-``merge-tree`` of the tip into it changes nothing); a fold note whose merge lacks them keeps it, said so. The PR
-comments are read ONCE per sweep, in one repo-wide listing, and only when a fold note is needed. Never deleted: a
-rescue branch (:data:`RESCUE`). A run begins where the last one's
-budget stopped (a cursor in the git common dir), so a repository larger than one budget is still covered in turn.
+``merge-tree`` of the tip into it changes nothing); a fold note whose merge lacks them keeps it, said so. A branch a
+MERGED PR's body names on a ``Supersedes: <branch>`` line is landed (D217: a re-land replaced it), said ``superseded by
+#N`` (:mod:`dev_lab.dev._branch_supersede`). The PR comments are read ONCE per sweep, in one repo-wide listing, and only
+when a fold note is needed. Never deleted: a rescue branch (:data:`RESCUE`). A run begins where the last one's budget
+stopped (a cursor in the git common dir), so a repository larger than one budget is still covered in turn.
 An unmerged branch idle past :data:`STALE_AFTER_S` with no open PR is LISTED ``stale`` with its owning task and seat
 -- never deleted: only the user's discard door drops unlanded work. The last line counts every class.
 """
@@ -29,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev._branch_supersede import push_verdict, superseded, superseded_by
 from dev_lab.dev.backgroundrun import held
 from dev_lab.dev.branchdelete import DELETED_EVENT, landed, origin_branches, push_delete
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, checked_out, declared_branchset
@@ -151,7 +153,7 @@ def sweep(
     for name in _from_cursor(root, origin_branches(root)):
         if name in keep:
             continue
-        kind, line, found = judge.verdict(name)
+        kind, line, found = superseded(root, name, closed.superseded, opened) or judge.verdict(name)
         if found is None:
             deferred += [name] if kind == 'deferred' else []
             say(line)
@@ -165,7 +167,7 @@ def sweep(
         if why := pr_holds(root, client, opened, found, tip=tip, session=session, say=say):
             say(f'{name}: kept -- {why}')
             continue
-        why = push(root, name, found.sha)
+        why = push_verdict(root, found, push)
         if why:
             say(f'{name}: the delete failed: {why}')
             count('failed')
@@ -274,11 +276,8 @@ class Judge:
         if self.deadline is not None and time.monotonic() > self.deadline:
             return 'deferred', f'deferred origin  {name}  (time budget reached; the next run takes it)', None
         if RESCUE in name.lower():
-            return (
-                'kept (rescue)',
-                f'kept     origin  {name}  (a rescue branch (D533): dropped only by the user discard door)',
-                None,
-            )
+            why = 'a rescue branch (D533): dropped only by the user discard door'
+            return 'kept (rescue)', f'kept     origin  {name}  ({why})', None
         if sha := self._held(name):
             return 'landed (ancestor)', '', Verdict(name, sha, container=self.policy.integration)
         refused = self.refused_prs.get(name) if name not in self.opened else None
@@ -331,7 +330,8 @@ class Closed:
 
     Refused: whose latest PR closed UNMERGED (no open PR); merged: of MERGED PRs; folds: every PR a MERGED PR's fold
     list names (:func:`fold_list`), mapped to that merged PR; merges: ``{merged PR: its merge commit}``; noted:
-    ``{refused head: the PR its body says it was folded into}`` (:func:`fold_note`).
+    ``{refused head: the PR its body says it was folded into}`` (:func:`fold_note`); superseded: ``{branch: the
+    MERGED PR whose body's Supersedes: line names it}`` (D217).
     """
 
     refused: dict[str, int]
@@ -339,6 +339,7 @@ class Closed:
     folds: dict[str, int]
     merges: dict[int, str]
     noted: dict[str, int]
+    superseded: dict[str, int]
 
 
 def closed_listing(client: Client, opened: Mapping[str, PullRequest]) -> Closed:
@@ -356,7 +357,7 @@ def closed_listing(client: Client, opened: Mapping[str, PullRequest]) -> Closed:
     refused = {head: pr.number for head, pr in latest.items() if not pr.merged and head not in opened}
     merges = {pr.number: pr.merge_sha for pr in closed if pr.merged}
     noted = {head: n for head in refused if (n := fold_note(latest[head].body)) is not None}
-    return Closed(refused, merged_heads, folds, merges, noted)
+    return Closed(refused, merged_heads, folds, merges, noted, superseded_by(closed))
 
 
 def comment_notes(client: Client) -> dict[int, int]:

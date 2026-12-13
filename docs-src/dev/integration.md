@@ -158,6 +158,12 @@ Each tick, and nothing else:
    names on a `Folds: #12, #34` body line, or whose head is `pr/<task>/*`, is closed `folded into #<N> (landed as
    <sha>)` and its head deleted once its content is on integration; one that is not is reported on the task PR as
    `named but not folded`, and a failed cleanup never undoes the merge (the serve sweep retries it).
+   A RE-LAND (content re-done on today's code in a new PR) names each branch it replaces on a body line
+   `Supersedes: <branch>` (exact branch name, one a line; D217): once that PR merges, the landing and the serve
+   sweep prune the branch WITHOUT the user's words, recorded `superseded by #<N>`. A branch whose every own commit
+   (merges excluded) has a patch-id equivalent on the trunk (`git cherry` shows only `-`) is landed the same way,
+   recorded `every patch already on the trunk`. Anything else not on the trunk still needs
+   `branchprune discard <branch> --approved "<user words>"` (MERGE-OR-DELETE).
 4. `integrate promote <sha>` when an integration commit's every part stands PASS at scope `full`, or `incremental`
    on a base that stands.
 5. Break-glass notices: read the `integration` issue each break-glass commit opened, and close it with the PR
