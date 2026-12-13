@@ -3,6 +3,11 @@
 :class:`Forge` is the narrow surface the server makes on one repository as the break-glass identity;
 :class:`ClientForge` serves it over the family's forge client of the repo URL's backend (Gitea or GitHub), and
 :func:`credential` is the token that client presents.
+
+A git call the forge refuses carries its EVIDENCE (PROPOSED 2026-12-12: a refused push said only "failed to push
+some refs", and the gap was filled by a guess): git's whole stderr -- the forge's own ``remote:`` lines -- flattened
+to one line, then :func:`token_evidence`: the login the presented token is, whether the forge holds it disabled,
+whether ``[ops.forge.accounts]`` declares it for break-glass, and the door that follows. Never the token.
 """
 
 from __future__ import annotations
@@ -35,11 +40,13 @@ from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.reviewgate import file_at, manifest_at
 from dev_lab.ops.config import Breakglass
+from dev_lab.ops.forgewho import identity
 from dev_lab.ops.served import app_of_forge
 from dev_lab.ops.wavesweep import Pull
 
 __all__ = [
     'ClientForge',
+    'Evidence',
     'Forge',
     'NotAncestor',
     'NotFastForward',
@@ -48,6 +55,7 @@ __all__ = [
     'credential',
     'fast_forward',
     'merge_at',
+    'token_evidence',
 ]
 
 _GIT: Final = shutil.which('git') or 'git'
@@ -59,6 +67,59 @@ class NotFastForward(ValueError):
 
 class NotAncestor(ValueError):
     """The sha a ``merge --at`` names is not an ancestor of (nor equal to) the PR's head: it is not the PR's to land."""
+
+
+#: What a refused git call says of the identity it presented (:func:`token_evidence`); ``''`` when unknown.
+type Evidence = Callable[[], str]
+
+
+def _none() -> str:
+    return ''
+
+
+def _refused(what: str, done: subprocess.CompletedProcess[str], evidence: Evidence) -> str:
+    """*what* failed: git's whole stderr (the forge's ``remote:`` lines) on one line, then *evidence*."""
+    said = ' / '.join(line.strip() for line in done.stderr.splitlines() if line.strip()) or f'exit {done.returncode}'
+    told = evidence()
+    return f'{what}: git said: {said}' + (f'; {told}' if told else '')
+
+
+#: The door when the presented token is not the right live account: put the declared login's token in its place.
+_REPLACE: Final = (
+    'door: re-place the break-glass token with one of the declared login: forge token mint --login '
+    '{login} --name NAME --scope SCOPES --into-role breakglass --rotate (consented), then retry'
+)
+#: The door when the login is right: the forge's protection refused it, as ``[tool.dev_lab.protection]`` renders.
+_PROTECTION: Final = (
+    'door: the refusal is the branch protection the forge holds: compare it with '
+    '`forge protect check` and apply the declared one ([tool.dev_lab.protection], per username) '
+    'with `forge protect apply`'
+)
+
+
+def token_evidence(
+    url: str, token: str, *, declared: tuple[str, ...] | None, transport: Transport = forge_transport
+) -> str:
+    """Who *token* is on *url*'s Gitea, judged against the *declared* break-glass logins, and the door; never it.
+
+    *declared* is ``None`` on a host without ``[ops.forge.accounts]``: the login is said, not judged.
+    """
+    host = forge_of_url(url).host
+    named = ' or '.join(declared or ()) or 'LOGIN'
+    try:
+        who = identity(host, token, transport=transport)
+    except OSError as unreached:
+        return f'who the token is could not be read ({unreached}); door: forge token whoami --role breakglass'
+    if who.refused:
+        return (f'the presented break-glass token is REFUSED by the forge ({who.refused}): its account is disabled '
+                f'or deleted, or the token revoked; {_REPLACE.format(login=named)}')  # fmt: skip
+    said = f'the presented token authenticates as {who.login}'
+    if who.disabled:
+        return f'{said}, which the forge holds DISABLED; {_REPLACE.format(login=named)}'
+    if declared is not None and who.login not in declared:
+        return f'{said}, NOT a declared break-glass login ({named}); {_REPLACE.format(login=named)}'
+    judged = 'enabled and declared for break-glass' if declared is not None else 'enabled (no declaration here)'
+    return f'{said}, {judged}; {_PROTECTION}'
 
 
 #: The committer of a ``merge --at`` merge commit.
@@ -78,7 +139,7 @@ def _env(header: str) -> dict[str, str]:
     return env
 
 
-def contains(url: str, header: str, branch: str, sha: str) -> tuple[str, bool]:
+def contains(url: str, header: str, branch: str, sha: str, *, evidence: Evidence = _none) -> tuple[str, bool]:
     """``(tip, held)``: *url*'s *branch* RE-READ now, and whether ``merge-base --is-ancestor <sha> <tip>`` holds.
 
     A commits-only fetch (``--filter=tree:0``: ancestry needs no tree) into a throwaway directory, nothing kept; a
@@ -91,18 +152,18 @@ def contains(url: str, header: str, branch: str, sha: str) -> tuple[str, bool]:
         _git(where, env, 'init', '-q', '--bare')
         got = _git(where, env, 'fetch', '-q', '--filter=tree:0', url, f'+refs/heads/{branch}:refs/b')
         if got.returncode != 0:
-            msg = f'fetching {branch} failed: {got.stderr.strip()[-300:]}'
-            raise OSError(msg)
+            raise OSError(_refused(f'fetching {branch} failed', got, evidence))
         tip = _git(where, env, 'rev-parse', 'refs/b').stdout.strip()
         return tip, _git(where, env, 'merge-base', '--is-ancestor', sha, 'refs/b').returncode == 0
 
 
-def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str) -> str:
+def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str, *, evidence: Evidence = _none) -> str:
     """Move *url*'s *trunk* to *sha* by a NON-FORCED push; returns the trunk's sha before the move.
 
     *sha* must be on *integration* and contain the trunk (TRUNK-MOVES-BY-FAST-FORWARD), else :class:`NotFastForward`
     and nothing is pushed. *header* (``Authorization: ...``, may be ``''``) reaches git through the environment,
     never argv, so no process listing shows the token. A blobless fetch into a throwaway directory: nothing is kept.
+    A refused fetch or push is an ``OSError`` carrying git's whole stderr and *evidence* (:func:`_refused`).
     """
     env = _env(header)
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-promote-') as held:
@@ -110,8 +171,7 @@ def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str) 
         _git(where, env, 'init', '-q', '--bare')
         wanted = (f'+refs/heads/{integration}:refs/i', f'+refs/heads/{trunk}:refs/t')
         if (got := _git(where, env, 'fetch', '-q', '--filter=blob:none', url, *wanted)).returncode != 0:
-            msg = f'fetching {integration} and {trunk} failed: {got.stderr.strip()[-300:]}'
-            raise OSError(msg)
+            raise OSError(_refused(f'fetching {integration} and {trunk} failed', got, evidence))
         old = _git(where, env, 'rev-parse', 'refs/t').stdout.strip()
         if _git(where, env, 'merge-base', '--is-ancestor', sha, 'refs/i').returncode != 0:
             msg = f'{sha[:12]} is not a commit of {integration}'
@@ -120,12 +180,13 @@ def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str) 
             msg = f'{trunk} ({old[:12]}) is not an ancestor of {sha[:12]}: it cannot fast-forward'
             raise NotFastForward(msg)
         if (pushed := _git(where, env, 'push', '-q', url, f'{sha}:refs/heads/{trunk}')).returncode != 0:
-            msg = f'{trunk} did not take {sha[:12]}: {pushed.stderr.strip()[-300:]}'
-            raise OSError(msg)
+            raise OSError(_refused(f'{trunk} did not take {sha[:12]}', pushed, evidence))
         return old
 
 
-def merge_at(url: str, header: str, pr: int, *, sha: str, integration: str, message: str) -> str:
+def merge_at(
+    url: str, header: str, pr: int, *, sha: str, integration: str, message: str, evidence: Evidence = _none
+) -> str:
     """Push to *url*'s *integration* a merge commit of *sha* saying *message*, NON-FORCED; returns the new tip.
 
     *sha* must be an ancestor of (or equal to) PR *pr*'s head (``refs/pull/<pr>/head``), else :class:`NotAncestor`
@@ -140,8 +201,7 @@ def merge_at(url: str, header: str, pr: int, *, sha: str, integration: str, mess
         _git(where, env, 'remote', 'add', 'origin', url)
         wanted = (f'+refs/heads/{integration}:refs/i', f'+refs/pull/{pr}/head:refs/h')
         if (got := _git(where, env, 'fetch', '-q', '--filter=blob:none', 'origin', *wanted)).returncode != 0:
-            msg = f'fetching {integration} and #{pr} head failed: {got.stderr.strip()[-300:]}'
-            raise OSError(msg)
+            raise OSError(_refused(f'fetching {integration} and #{pr} head failed', got, evidence))
         head = _git(where, env, 'rev-parse', 'refs/h').stdout.strip()
         if _git(where, env, 'merge-base', '--is-ancestor', sha, 'refs/h').returncode != 0:
             msg = (f'{sha[:12]} is not an ancestor of #{pr} head {head[:12]}: --at lands only a commit '
@@ -161,14 +221,13 @@ def merge_at(url: str, header: str, pr: int, *, sha: str, integration: str, mess
             raise OSError(msg)
         merged = made.stdout.strip()
         if (pushed := _git(where, env, 'push', '-q', url, f'{merged}:refs/heads/{integration}')).returncode != 0:
-            msg = f'{integration} did not take the merge of {sha[:12]}: {pushed.stderr.strip()[-300:]}'
-            raise OSError(msg)
+            raise OSError(_refused(f'{integration} did not take the merge of {sha[:12]}', pushed, evidence))
         return merged
 
 
 def clean_folds_at(
     url: str, header: str, client: Client, number: int, *, landed_as: str, policy: Policy,
-    ephemeral: Callable[[str], bool],
+    ephemeral: Callable[[str], bool], evidence: Evidence = _none,
 ) -> str:  # fmt: skip
     """PR *number*'s landing fold cleanup (:func:`dev_lab.dev.landingfolds.clean_after_landing`) on *url*; its line.
 
@@ -182,12 +241,12 @@ def clean_folds_at(
         _git(where, env, 'init', '-q')
         got = _git(where, env, 'fetch', '-q', '--no-tags', url, '+refs/heads/*:refs/remotes/origin/*')
         if got.returncode != 0:
-            return f'folds NOT cleaned -- fetching {url} failed: {got.stderr.strip()[-300:]}; the serve sweep retries'
+            return f'folds NOT cleaned -- {_refused(f"fetching {url} failed", got, evidence)}; the serve sweep retries'
 
         def push(root: Path, branch: str, sha: str) -> str:
             lease = f'--force-with-lease=refs/heads/{branch}:{sha}'
             done = _git(root, env, 'push', '-q', lease, url, '--delete', f'refs/heads/{branch}')
-            return '' if done.returncode == 0 else done.stderr.strip()[-300:]
+            return '' if done.returncode == 0 else _refused(f'deleting {branch}', done, evidence)
 
         return clean_after_landing(
             where, client, number, policy=policy, landed_as=landed_as, ephemeral=ephemeral, session='break-glass',
@@ -267,12 +326,17 @@ class Forge(Protocol):
 
 
 class ClientForge:
-    """:class:`Forge` over the family's forge client of *url*'s backend, presenting *token*."""
+    """:class:`Forge` over the family's forge client of *url*'s backend, presenting *token*.
 
-    def __init__(self, url: str, token: str, *, transport: Transport = forge_transport) -> None:
+    *evidence* is what a refused git call says of that token (:func:`token_evidence` on a token forge).
+    """
+
+    def __init__(
+        self, url: str, token: str, *, transport: Transport = forge_transport, evidence: Evidence = _none
+    ) -> None:
         """Reach *url*'s repository through *transport* (the network by default)."""
         self._client = Client(forge_of_url(url), token, transport=transport)
-        self._url, self._token = url, token
+        self._url, self._token, self._evidence = url, token, evidence
         self.fingerprints = partial(fingerprints_at, self._client)  # :func:`~dev_lab.dev.forgestatus.fingerprints_at`
 
     def declaration(self, ref: str) -> str:
@@ -314,11 +378,12 @@ class ClientForge:
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha* as the break-glass identity (:func:`fast_forward`); returns the trunk before."""
-        return fast_forward(self._url, self._header, trunk, integration, sha)
+        return fast_forward(self._url, self._header, trunk, integration, sha, evidence=self._evidence)
 
     def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
         """A merge of *sha* pushed as the break-glass identity (:func:`merge_at`); the PR stays open."""
-        return merge_at(self._url, self._header, number, sha=sha, integration=integration, message=message)
+        return merge_at(self._url, self._header, number, sha=sha, integration=integration, message=message,
+                        evidence=self._evidence)  # fmt: skip
 
     def file_at(self, path: str, ref: str) -> str:
         """The text of *path* at *ref*, as the forge holds it (:func:`dev_lab.dev.reviewgate.file_at`)."""
@@ -335,7 +400,7 @@ class ClientForge:
 
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """Whether *branch* holds *sha*, re-read as the break-glass identity (:func:`contains`)."""
-        return contains(self._url, self._header, branch, sha)
+        return contains(self._url, self._header, branch, sha, evidence=self._evidence)
 
     def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
         """What landed PR *number* folds, closed and deleted (:func:`clean_folds_at`) under the merge's branch set."""
@@ -349,7 +414,7 @@ class ClientForge:
             return f'folds NOT cleaned -- the branch set was not read: {unread}; the serve sweep retries'
         return clean_folds_at(
             self._url, self._header, self._client, number, landed_as=landed_as, policy=policy,
-            ephemeral=declared.is_ephemeral,
+            ephemeral=declared.is_ephemeral, evidence=self._evidence,
         )  # fmt: skip
 
     def merge(self, number: int, *, head: str, message: str) -> str:
@@ -389,3 +454,16 @@ def credential(
     if (app := app_of_forge(role.apps, url)) is not None:
         return mint(url, *app)
     return secret(role.token_file(url))
+
+
+def client_forge(
+    role: Breakglass, url: str, *, secret: Callable[[str], str], declared: tuple[str, ...] | None
+) -> ClientForge:
+    """The :class:`ClientForge` break-glass serves *url* with, presenting its :func:`credential`.
+
+    On a token forge its refused git calls carry :func:`token_evidence`, judged against the *declared* logins.
+    """
+    token = credential(role, url, secret=secret)
+    if app_of_forge(role.apps, url) is not None:  # an App's installation token: GitHub's, not a Gitea login
+        return ClientForge(url, token)
+    return ClientForge(url, token, evidence=partial(token_evidence, url, token, declared=declared))

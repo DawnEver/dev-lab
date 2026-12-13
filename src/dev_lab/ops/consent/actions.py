@@ -94,6 +94,10 @@ ACTIONS: Final[Mapping[str, Action]] = MappingProxyType({
         # One `ops forge token revoke` (one named token of one login, deleted); subject = the request's digest.
         Action('ops.forge.revoke', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=True,
                reads=('forge', 'token', 'revoke')),
+        # One `ops forge account retire` (one login prohibited, guarded by the host's token files; PROPOSED
+        # 2026-12-12); subject = the login's digest.
+        Action('ops.forge.retire', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=True,
+               reads=('forge', 'account', 'retire')),
         # One `ops upgrade --sha S` (dev-lab installed at S, the declared upgrade ref's tip); subject = S.
         Action('ops.upgrade', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=True,
                reads=('upgrade',), rederives=True),

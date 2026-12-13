@@ -331,7 +331,7 @@ def add_parser(verbs: argparse._SubParsersAction[argparse.ArgumentParser]) -> No
     forgeprotection.add_parser(kinds)
     forgeaudit.add_arguments(kinds.add_parser('accounts', help="which login each role's token file here is"))
     account = kinds.add_parser('account')
-    account.add_argument('action', choices=('ensure',))
+    account.add_argument('action', choices=('ensure', 'retire'))  # retire: PROPOSED, :mod:`.forgeretire`
     account.add_argument('--login', required=True)
     tokens = kinds.add_parser('token').add_subparsers(dest='action', required=True)
     minting = tokens.add_parser('mint')
