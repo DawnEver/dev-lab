@@ -203,6 +203,7 @@ class Marker(StrEnum):
     LANDED = 'landed'  #: a landed PR's one closing comment, keyed by the head sha (:mod:`dev_lab.dev.prlanded`)
     FOLDS = 'folds'  #: a landed task PR's one fold-cleanup report, keyed by the landing sha (landingfolds)
     POLLER = 'poller'  #: the hosts issue's one poller lease (:mod:`dev_lab.dev.forgepoller`)
+    QUEUE = 'queue-index'  #: the queue issue's one generated index comment (:mod:`dev_lab.dev.taskindex`)
     BRANCH_REVIEW = 'branch-review'  #: a branch's one review record issue, keyed by the branch (branchreview)
     FIRST_REVIEW = 'first-review'  #: a seat's first-review verdict, keyed by seat and head (forgefirstreview)
     FIRST_REVIEW_OVERRIDE = 'first-review-override'  #: the integrator's override of a standing changes verdict

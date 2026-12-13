@@ -499,6 +499,15 @@ HINT: the hazard is minutes, not harm.
 
 - **Why it is refused.** `dev_lab.dev.verify` asks `lab_commons.box` to admit its pytest within the `--lock-wait` queue bound; when the box (or the environment seat) has no room before that bound, nothing runs and nothing will. Measured 2026-12-06: the box printed `STUCK AT THE HEAD` and then `refused -- ... not admitted`, verify exited INCONCLUSIVE beside every other cannot-say, and subagents waited on a run that never started. verify now ends with ONE terminal line, `VERIFY REFUSED, will not run: <cause>. Door: ...`, and exits `6` (`ProducerExit.REFUSED`), distinct from `3` (INCONCLUSIVE: a run that ran and cannot say). While it queues it prints `verify: QUEUED for the box -- <run> waits for <holder> (pid N) until <time>; it gives up at <time>` at least once a minute, so no wait is silent. A producer's refusal stays UNREACHABLE (`4`): its claim goes back to claimable.
 - **The exit.** Wait for the first holder the line names until its deadline, then re-run; or shrink the ask -- fewer targets, or fewer workers with `-n <k>` after `--` (`python -m dev_lab.dev.verify -- <paths> -n 1`); `--lock-wait "<duration>"` raises the queue bound.
+## QUEUE-IS-GENERATED
+
+- **Why it is refused.** The repo's queue issue (`[tool.dev_lab.forum] queue`, v1's #13) is an index: ONE comment the serve regenerates from the task issues (seat, task, state, blocker, whom it waits on, and the user decisions pending; `dev_lab.dev.taskindex`). An assignment, question, ruling or verdict posted there by hand belongs to no task issue, so the owner seat never hears it and the next reader cannot find it. `forge issue comment` refuses it before posting (`dev_lab.dev.queuecomment`).
+- **The exit.** Comment on the task issue (`forge issue comment <task issue> --body ...`); move its state with `forge task state <task issue> <queued|active|blocked|review> [--blocked "<what>"]`. Landing sets `landed` and closes it.
+
+## TASK-STATE
+
+- **Why it is refused.** A task issue stands in exactly one `state:` label (`dev_lab.dev.taskissue`). `landed` is the one state the refs decide, so only the landing sets it (`pr close-landed` closes every task issue a PR names by `Task: #N` or a closing reference); `blocked` must say what it waits on, and no other state carries a blocker.
+- **The exit.** `forge task state N <queued|active|blocked|review> [--blocked "<what>"]`; for `landed`, land the PR that names the issue.
 
 ## Cross-repo refusals
 

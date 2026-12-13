@@ -41,7 +41,7 @@ from lab_commons.config import section
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.log import emit
 
-from dev_lab.dev import issueclaim, taskhead
+from dev_lab.dev import taskhead, taskindex
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_matching, forge_transport
@@ -417,8 +417,8 @@ def main(
 ) -> int:
     """``queue [--json]``; exit 1 when the forge cannot be read, or not within *budget_s* -- naming the call.
 
-    ``queue --render N`` instead regenerates issue N's body from the leased task claims
-    (:func:`~dev_lab.dev.issueclaim.render_queue`).
+    ``queue --render N`` instead regenerates issue N's one index comment from the task issues
+    (:func:`~dev_lab.dev.taskindex.render_index`).
 
     ONE deadline, *budget_s* from the start, bounds the whole read: the fetch (every attempt and backoff,
     :func:`served_fetch`'s *deadline*) and then each forge call, cut to what the fetch
@@ -429,7 +429,7 @@ def main(
     parser.add_argument('--json', action='store_true', help='print the whole view as JSON')
     parser.add_argument(
         '--render', type=int, default=None, metavar='N',
-        help="regenerate issue N's body from the leased claims on every tracked task issue",
+        help="regenerate issue N's one index comment from the task issues and pending user decisions",
     )  # fmt: skip
     parser.add_argument(
         '--judge-s', type=float, default=JUDGE_BUDGET_S, metavar='N',
@@ -438,7 +438,7 @@ def main(
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     if args.render is not None:
-        return issueclaim.render_main(root, args.render, env=env, transport=transport)
+        return taskindex.render_main(root, args.render, env=env, transport=transport)
     phases = Phases(clock)
     try:
         deadline = clock() + budget_s
