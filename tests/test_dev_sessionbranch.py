@@ -909,8 +909,9 @@ def _integration_heads(repo: Path) -> None:
     _git(repo, 'commit', '-am', 'chore: one PR per task')
 
 
-def _p8(repo: Path, branch: str) -> list[str]:
-    _git(repo, 'branch', '-f', branch, 'stable')
+def _narrowed(repo: Path, branch: str) -> list[str]:
+    if branch != 'stable':  # stable is checked out: it already names the tip
+        _git(repo, 'branch', '-f', branch, 'stable')
     return [line for line in refusals(repo, _created(repo, branch), env={}) if line.startswith(P6)]
 
 
@@ -919,7 +920,7 @@ def _p8(repo: Path, branch: str) -> list[str]:
 )
 def test_an_integration_head_a_declared_branch_and_relock_are_admitted(repo: Path, branch: str) -> None:
     _integration_heads(repo)
-    assert _p8(repo, branch) == []
+    assert _narrowed(repo, branch) == []
 
 
 @pytest.mark.parametrize(
@@ -934,7 +935,7 @@ def test_any_other_head_is_refused_naming_the_integration_head_and_the_merge_doo
     repo: Path, branch: str, target: str
 ) -> None:
     _integration_heads(repo)
-    [said] = _p8(repo, branch)
+    [said] = _narrowed(repo, branch)
     cause, door = said.split('\n')
     assert branch in cause
     assert door.strip() == (
@@ -960,4 +961,4 @@ def test_a_real_push_of_a_feature_head_is_refused_and_its_deletion_lands(repo: P
 
 def test_a_repo_declaring_no_pr_heads_is_untouched(repo: Path) -> None:
     for branch in ('pr/toolchain/feature', 'pr/3823'):
-        assert _p8(repo, branch) == []
+        assert _narrowed(repo, branch) == []
