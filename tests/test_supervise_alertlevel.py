@@ -25,12 +25,14 @@ from dev_lab.ops.config import OpsConfig
 from dev_lab.supervise import daemon
 from dev_lab.supervise.alert import Delivery, Notifier
 from dev_lab.supervise.alertlevel import (
+    CONDITIONS,
     CONSENT_LOCKOUT,
     CONSENT_LOCKOUT_SOLICITED,
     DIGEST,
     FLEET_DARK,
     HEALTH,
     PAGE,
+    RELOCK_STUCK,
     SERVER_PRESSURE,
     SUPERVISE_REFUSED,
     Router,
@@ -325,3 +327,9 @@ def test_the_digest_goes_out_at_the_declared_time(tmp_path: Path) -> None:
     router.alert('relock', Notice('relock FAILED'), now=T0)
     assert router.flush(now=T0 + timedelta(minutes=29)) == []
     assert router.flush(now=T0 + timedelta(minutes=30)), 'at 09:30 UTC the day flushes'
+
+
+def test_a_stuck_relock_pages_as_an_event_not_a_condition() -> None:
+    """forge-a1: ~10 h of one repo's failed relock reached only the digest."""
+    assert level(RELOCK_STUCK, {}) == PAGE
+    assert RELOCK_STUCK not in CONDITIONS, 'its reader suppresses the repeat per (repo, cause)'

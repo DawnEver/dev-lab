@@ -25,6 +25,10 @@ from dev_lab.ops.relock import Outcome, credential_overlay, credentials_for, run
 APP_KEY = '/etc/relock/app.pem'
 
 
+def _quiet(_title: str, _detail: str) -> None:
+    """A page nobody reads."""
+
+
 def _host(tmp_path: Path, repos: list[str], *, app_key: str = APP_KEY) -> OpsConfig:
     listed = ', '.join(f'"{url}"' for url in repos)
     key = f'app_key = "{app_key}"\n' if app_key else ''
@@ -40,7 +44,7 @@ def test_the_relock_verb_runs_in_a_checkout_of_the_integration_tip(tmp_path: Pat
         seen.append((argv, tree, git(tree, 'rev-parse', 'HEAD'), (tree / 'x').read_text(encoding='utf-8')))
         return 0, '[relock] relocked integrate/main'
 
-    [outcome] = run(host, relock=verb)
+    [outcome] = run(host, relock=verb, page=_quiet)
     [(argv, tree, head, text)] = seen
     assert argv == ['-I', '-m', 'dev_lab.dev.relock', '--root', str(tree)], 'the CI job runs the same verb'
     assert (head, text) == (tip, 'x'), 'a working checkout of origin/<integration>'
@@ -54,27 +58,31 @@ def test_the_checkout_pushes_with_the_promote_credential(tmp_path: Path) -> None
     url, _ = origin(tmp_path)
     host = _host(tmp_path, [url])
     helpers: list[str] = []
-    run(host, relock=lambda _argv, tree: (helpers.append(git(tree, 'config', 'credential.helper')), (0, ''))[1])
+    run(
+        host,
+        relock=lambda _argv, tree: (helpers.append(git(tree, 'config', 'credential.helper')), (0, ''))[1],
+        page=_quiet,
+    )
     assert host.promote is not None
     assert helpers == [read_only_helper(host.promote.credentials)]
 
 
 def test_a_failing_relock_is_a_failure_naming_what_it_said(tmp_path: Path) -> None:
     url, _ = origin(tmp_path)
-    [outcome] = run(_host(tmp_path, [url]), relock=lambda _argv, _tree: (1, 'the push lost its lease'))
+    [outcome] = run(_host(tmp_path, [url]), relock=lambda _argv, _tree: (1, 'the push lost its lease'), page=_quiet)
     assert (outcome.state, outcome.detail) == ('failed', 'relock exit 1: the push lost its lease')
 
 
 def test_one_failing_repo_does_not_stop_the_next(tmp_path: Path) -> None:
     url, _ = origin(tmp_path)
     missing = (tmp_path / 'forge' / 'owner' / 'gone.git').as_uri()
-    outcomes = run(_host(tmp_path, [missing, url]), relock=lambda _argv, _tree: (0, ''))
+    outcomes = run(_host(tmp_path, [missing, url]), relock=lambda _argv, _tree: (0, ''), page=_quiet)
     assert [outcome.state for outcome in outcomes] == ['failed', 'relocked']
 
 
 def test_a_host_without_the_duty_is_refused_naming_it(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r'enables no \[ops\.relock\]'):
-        run(config(tmp_path, []))
+        run(config(tmp_path, []), page=_quiet)
 
 
 def test_the_duty_needs_the_promote_identity(tmp_path: Path) -> None:
@@ -90,7 +98,7 @@ def test_every_failure_is_alerted(monkeypatch: pytest.MonkeyPatch) -> None:
     """PLANTED CONTROL: a relocked repo alerts nothing."""
     alerted: list[tuple[str, str]] = []
     passes = [Outcome('a', 'failed', 'relock exit 1: red'), Outcome('b', 'relocked', 'ok')]
-    monkeypatch.setattr(hostverbs.relock, 'run', lambda _config: passes)
+    monkeypatch.setattr(hostverbs.relock, 'run', lambda _config, **_kw: passes)
     monkeypatch.setattr(hostverbs, 'alert', lambda _config, _kind, title, detail: alerted.append((title, detail)))
     assert hostverbs.relock_verb(cast('OpsConfig', None)) == 1
     assert alerted == [('relock FAILED a', 'relock exit 1: red')]
@@ -106,19 +114,45 @@ def test_install_renders_the_hourly_relock_unit_as_the_promote_user(tmp_path: Pa
     assert 'OnCalendar=hourly' in timer
 
 
-def test_a_failure_leads_with_its_cause_before_the_tail(tmp_path: Path) -> None:
-    """forge-a1 2026-12-07: the alert showed only the tail -- the drift alarm -- and cut off the RelockFailed cause."""
+def test_a_failure_carries_its_key_error_line_and_door_not_a_cut_tail(tmp_path: Path) -> None:
+    """forge-a1 2026-12-13: the alert's detail began mid-word (``-build-isolation`)``, a 600-char tail."""
     url, _ = origin(tmp_path)
+    uv = (
+        'Resolved 120 packages | x Failed to build `pyfoo==1.0` | |-> The build backend returned an error | '
+        + 'noise ' * 200
+        + '| help: `pyfoo` was included because `v1` depends on it; pass `--no-build-isolation`'
+    )
     said = (
-        '::error title=relock failed::the integrate/main lock could not be relocked: uv pip install exited 1\n'
+        f'::error title=relock failed::the integrate/main lock could not be relocked: uv lock refused: {uv}\n'
         + 'noise\n' * 200
         + 'Moved past the bound (2 days): ai-lab (29 behind)'
     )
-    [outcome] = run(_host(tmp_path, [url]), relock=lambda _argv, _tree: (1, said))
-    assert outcome.detail.startswith(
-        'relock exit 1: the integrate/main lock could not be relocked: uv pip install exited 1 -- tail: '
+    host = _host(tmp_path, [url])
+    [outcome] = run(host, relock=lambda _argv, _tree: (1, said), page=_quiet)
+    assert outcome.cause == (
+        'the integrate/main lock could not be relocked: uv lock refused: Resolved 120 packages '
+        '-- x Failed to build `pyfoo==1.0`'
     )
-    assert outcome.detail.endswith('Moved past the bound (2 days): ai-lab (29 behind)')
+    assert outcome.door == 'help: `pyfoo` was included because `v1` depends on it; pass `--no-build-isolation`'
+    assert outcome.detail == f'relock exit 1: {outcome.cause}\nDoor: {outcome.door}'
+    assert 'noise' not in outcome.detail
+
+
+def test_consecutive_failures_page_and_note_the_relock_pr(tmp_path: Path) -> None:
+    url, _ = origin(tmp_path)
+    host = _host(tmp_path, [url])
+    pages: list[str] = []
+    notes: list[tuple[str, str]] = []
+
+    def note(_config: OpsConfig, at: str, text: str) -> None:
+        notes.append((at, text))
+
+    for _ in range(2):
+        run(host, relock=lambda _argv, _tree: (1, 'error: boom'), page=lambda t, _b: pages.append(t), note=note)
+    assert len(pages) == 1
+    [(at, text)] = notes
+    assert at == url
+    assert 'error: boom' in text
 
 
 def test_every_git_the_verb_starts_reads_the_promote_credential(tmp_path: Path) -> None:

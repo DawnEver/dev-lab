@@ -210,6 +210,7 @@ class Marker(StrEnum):
     LANDING_BOARD = 'landing-board'  #: the integration thread's one D452 overdue list (forgelandingboard)
     REQUEST_FORM = 'request-form'  #: the one reply naming the request form to a malformed ask (forgerequesthost)
     BREAKGLASS_REFUSAL = 'breakglass-refusal'  #: a break-glass NOT MERGED, keyed by head and cause (ops.breakglass)
+    RELOCK_FAILURE = 'relock-failure'  #: a repo's one relock-failure note, on pr/relock or an issue (ops.relock)
 
 
 def marker(kind: Marker, key: str = '') -> str:
