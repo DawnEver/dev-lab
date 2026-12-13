@@ -44,6 +44,7 @@ from lab_commons.log import emit
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgelandverdict import LAND_WORD, verdicts
 from dev_lab.dev.forgepulls import comment_list, pr_by_head
+from dev_lab.dev.githooks._gitread import has_commit
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.refspec import pushed_refs
 
@@ -122,8 +123,11 @@ def _slices_refusal(pull: PullRequest, branch: str, head: str, slices: Sequence[
 
 def _git_subjects(root: Path) -> Callable[[str, str], list[str]]:
     def read(old: str, new: str) -> list[str]:
+        # An old sha this store lacks (the forge's head is past the last fetch) cannot bound the range:
+        # the remote-tracking refs bound it instead, never a git traceback.
+        span = [f'{old}..{new}'] if has_commit(root, old) else [new, '--not', '--remotes']
         out = _door.run(
-            [_GIT, '-C', str(root), 'rev-list', '--first-parent', '--no-merges', '--format=%s', f'{old}..{new}'],
+            [_GIT, '-C', str(root), 'rev-list', '--first-parent', '--no-merges', '--format=%s', *span],
             capture_output=True,
             text=True,
             encoding='utf-8',

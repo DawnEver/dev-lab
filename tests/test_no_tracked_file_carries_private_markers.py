@@ -382,3 +382,13 @@ def test_every_forge_text_write_refuses_a_marker_for_a_public_target_before_any_
     assert ('PRIVATE-MARKERS' in err) is refused
     assert ('refusals.md#private-markers' in err) is refused
     assert ("'secrethost'" in err) is refused, 'a refusal names the token'
+
+
+def test_a_push_over_a_remote_sha_not_fetched_judges_against_the_remote_tracking_refs(tmp_path: Path) -> None:
+    """The remote moved past what was fetched: its old sha is unknown here, so ``old`` cannot bound the range.
+
+    The range falls back to what no remote-tracking ref holds -- never a git traceback.
+    """
+    _, head = _committed_repo(tmp_path, 'fix: reached secrethost today')
+    line = f'refs/heads/x {head} refs/heads/x {"e" * 40}\n'
+    assert head in dict(privatemarkers.pushed_messages(tmp_path, line))
