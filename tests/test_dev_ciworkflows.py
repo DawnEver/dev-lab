@@ -125,9 +125,21 @@ def test_every_job_holds_least_permissions_and_the_workflow_only_reads(tmp_path:
         'security': {'contents': 'read', 'statuses': 'write', 'pull-requests': 'read'},
         'head-gates': {'contents': 'read', 'statuses': 'write', 'pull-requests': 'read'},
         'review': {'contents': 'read', 'statuses': 'write', 'pull-requests': 'write', 'issues': 'write'},
-        'merge-ready': {'contents': 'write', 'statuses': 'write', 'pull-requests': 'write', 'actions': 'write'},
-        'merge-rejudge': {'contents': 'write', 'statuses': 'write', 'pull-requests': 'write', 'actions': 'write'},
-        'promote': {'contents': 'write', 'statuses': 'write', 'pull-requests': 'write'},
+        'merge-ready': {
+            'contents': 'write',
+            'statuses': 'write',
+            'pull-requests': 'write',
+            'issues': 'read',
+            'actions': 'write',
+        },
+        'merge-rejudge': {
+            'contents': 'write',
+            'statuses': 'write',
+            'pull-requests': 'write',
+            'issues': 'read',
+            'actions': 'write',
+        },
+        'promote': {'contents': 'write', 'statuses': 'write', 'pull-requests': 'write', 'issues': 'read'},
     }
 
 
@@ -1465,6 +1477,7 @@ def test_a_part_posted_after_merge_ready_ran_re_judges_every_open_pr(tmp_path: P
         'statuses': 'write',
         'pull-requests': 'write',
         'actions': 'write',
+        'issues': 'read',
     }
 
 

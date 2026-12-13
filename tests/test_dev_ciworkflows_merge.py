@@ -70,7 +70,7 @@ def test_the_merge_job_runs_the_one_decision_then_closes_landed_prs_then_sweeps(
     assert merged < closed < swept
     for index in (closed, swept):
         assert job['steps'][index]['if'] == '${{ !cancelled() }}', 'a merge refused still closes and sweeps'
-    assert job['permissions'] == {'contents': 'write', 'pull-requests': 'write'}
+    assert job['permissions'] == {'contents': 'write', 'pull-requests': 'write', 'issues': 'write'}
     text = json.dumps(job)
     for door in ('forge serve', 'forgeserve', 'slurm', 'jobparts', 'AI_LAB_KEYS_'):
         assert door not in text, door
@@ -203,3 +203,43 @@ def test_github_s_merge_tick_lands_on_the_status_that_completes_a_pr() -> None:
     assert "github.event.context == 'admission'" in guard, guard
     assert "github.event.state != 'pending'" in guard, guard
     assert "github.event.context != 'tests/merge-ready'" in guard, guard
+
+
+#: The step words reaching :func:`dev_lab.dev.forgepause.paused` (it lists the landing-paused issues), and those
+#: writing issues (prlanded marks, comments on and closes the task issues a landed PR names).
+_READS_PAUSE = ('dev_lab.dev.forge merge ready', 'dev_lab.dev.integrate promote', 'breakglass')
+_WRITES_ISSUES = ('dev_lab.dev.prlanded',)
+
+
+def _job_text(job: dict[str, Any], shared: dict[str, list[dict[str, Any]]]) -> str:
+    steps = [s for step in job.get('steps', []) for s in shared.get(step.get('use-steps', ''), [step])]
+    return json.dumps(steps)
+
+
+def test_every_job_reaching_the_landing_pause_may_read_issues() -> None:
+    """A job reading the landing pause lists ``issues``: a permissions block leaves every unlisted scope at none.
+
+    Gitea honors a job's block (GitHub alike), so merge.yml without ``issues`` 404'd in ``forge merge ready``
+    reading the landing-paused issues (hosts-config #191/#196/#201); prlanded writes issues, so it needs write.
+    """
+    base = tomllib.loads(BASE_PATH.read_text(encoding='utf-8'))
+    shared = base['_steps']
+    seen: dict[str, str] = {}
+    for name, workflow in base.items():
+        for job_name, job in (workflow.get('jobs') or {}).items() if isinstance(workflow, dict) else ():
+            if 'permissions' not in job:
+                continue
+            text = _job_text(job, shared)
+            if any(word in text for word in _WRITES_ISSUES):
+                seen[f'{name}:{job_name}'] = 'write'
+            elif any(word in text for word in _READS_PAUSE):
+                seen[f'{name}:{job_name}'] = 'read'
+    assert f'{MERGER}:merge' in seen, seen
+    assert 'ci.yml:promote' in seen, seen
+    wrong = {
+        key: need
+        for key, need in seen.items()
+        if base[key.split(':')[0]]['jobs'][key.split(':')[1]]['permissions'].get('issues')
+        not in ({'read', 'write'} if need == 'read' else {'write'})
+    }
+    assert not wrong, f'these jobs reach the landing pause or write issues without the issues scope: {wrong}'

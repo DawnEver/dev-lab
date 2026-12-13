@@ -323,6 +323,7 @@ steps = [{ use-steps = "setup" }, { use-steps = "merge-ready" }]
 contents = "write"
 statuses = "write"
 pull-requests = "write"
+issues = "read"  # the landing pause (forgepause) is an issue search
 actions = "write"
 
 # THE MERGE JUDGED AGAIN once the review posted (numerics-lab #19, 2026-11-10): the review runs last, so
@@ -343,6 +344,7 @@ steps = [{ use-steps = "setup" }, { use-steps = "merge-ready" }]
 contents = "write"
 statuses = "write"
 pull-requests = "write"
+issues = "read"  # the landing pause (forgepause) is an issue search
 actions = "write"
 
 # GITHUB'S MERGE TICK (user ruling 2026-11-04): the parts gate the merge, and a part can settle AFTER ci.yml's
@@ -393,6 +395,7 @@ steps = [
 contents = "write"
 statuses = "write"
 pull-requests = "write"
+issues = "read"  # the landing pause (forgepause) is an issue search
 actions = "write"
 
 # THE REVIEW THE TICK ASKS FOR (user ruling 2026-11-05: review runs last; advisory since 2026-11-11/12), on the merge tick's ONE cadence:
@@ -442,6 +445,7 @@ steps = [
 contents = "write"
 statuses = "write"
 pull-requests = "write"
+issues = "read"  # the landing pause (forgepause) is an issue search
 
 # THE SETUP EVERY JOB SHARES, once: the commit statuses are about (HEAD_SHA) with every origin branch fetched
 # -- the outbox posts only on a commit an origin ref holds, and the merge decision trial-merges against one.
@@ -918,9 +922,12 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$FORGE_URL/.extraHeader" GIT_CO
 ''' },
 ]
 
+# Gitea 1.28 leaves an unlisted scope at none: `forge merge ready` reads the landing pause (forgepause, an issue
+# search) and prlanded labels, comments on and closes the task issues a landed PR names, so issues: write.
 ["merge.yml".jobs.merge.permissions]
 contents = "write"
 pull-requests = "write"
+issues = "write"
 
 # GITEA'S FAST GATES RUN ON THE LIGHT RUNNER (user ruling 2026-11-27, architecture v2 (b)): forge-a1's light runner
 # runs ONLY environment-free gates of a Gitea repo's PR head -- ruff check and format --check, typos, the structural
