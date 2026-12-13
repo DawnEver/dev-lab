@@ -38,7 +38,8 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
 __all__ = [
-    'PAUSE_DOOR', 'PAUSE_LABEL', 'RESUME_DOOR', 'VERBS', 'Pause', 'main', 'pause', 'paused', 'refusal', 'resume',
+    'ISSUES_UNREADABLE', 'PAUSE_DOOR', 'PAUSE_LABEL', 'RESUME_DOOR', 'VERBS', 'Pause', 'main', 'pause', 'paused',
+    'refusal', 'resume',
 ]  # fmt: skip
 
 #: The label whose open issue pauses every landing of the repository.
@@ -48,6 +49,15 @@ PAUSE_DOOR: Final = 'python -m dev_lab.dev.forge landing pause --reason "<why>"'
 RESUME_DOOR: Final = 'python -m dev_lab.dev.forge landing resume'
 #: The ``forge landing`` verbs this module answers (``board`` is :mod:`dev_lab.dev.forgelandingboard`'s).
 VERBS: Final = ('pause', 'resume', 'status')
+#: Why a 404 on the pause read is a token scope, not an absent pause, and the door. Gitea answers an issue list 404
+#: when the token lacks read on the repository's Issues unit (an unknown label filter is answered 200, every issue:
+#: :func:`dev_lab.dev.forgepages.issues` filters it again). Fail closed: an unreadable pause is never "not paused".
+ISSUES_UNREADABLE: Final = (
+    "LANDING-PAUSE-UNREADABLE: the token cannot read this repository's issues, where the landing pause lives "
+    '(Gitea answers 404 when the token lacks read on the Issues unit) -- grant the token Issues: read (a Gitea '
+    "Actions token: the repository's or owner's Actions token permissions; a personal token: its issue scope)"
+)
+_NOT_FOUND: Final = 404
 _TITLE: Final = 'Landing paused'
 _FIELD: Final = re.compile(r'^(by|since|reason): (.*)$', re.MULTILINE)
 
@@ -63,8 +73,19 @@ class Pause:
 
 
 def paused(client: Client) -> Pause | None:
-    """The standing pause of *client*'s repository (the oldest open labeled issue), else ``None``."""
-    found = client.issue_list(state='open', labels=(PAUSE_LABEL,))
+    """The standing pause of *client*'s repository (the oldest open labeled issue), else ``None``.
+
+    Raises:
+        ForgeCallFailed: the pause could not be read; a 404 adds :data:`ISSUES_UNREADABLE`.
+
+    """
+    try:
+        found = client.issue_list(state='open', labels=(PAUSE_LABEL,))
+    except ForgeCallFailed as failed:
+        attempts = failed.report.attempts
+        if attempts and attempts[-1].returncode == _NOT_FOUND:
+            failed.args = (f'{ISSUES_UNREADABLE}; {failed}',)
+        raise
     if not found:
         return None
     issue = min(found, key=lambda one: one.number)
