@@ -131,7 +131,9 @@ SOURCE = Path(__file__).resolve().parent.parent / 'src'
 #: the 40 margin).
 #: RE-TAKEN 2026-12-11 AT 1066 (CI's walk on #1906 after the 12-11 landings): floor 1041 (1066 - 1025 = 41
 #: outgrew the 40 margin).
-FILE_FLOOR = 1041
+#: RE-TAKEN 2026-12-13 AT 1082 (the walk on origin/integrate/main e4259a1e merged, #1934 and #1935 red): floor 1057
+#: (1082 - 1041 = 41 outgrew the 40 margin).
+FILE_FLOOR = 1057
 
 
 def _tree() -> dict[str, str]:
