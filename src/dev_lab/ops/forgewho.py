@@ -31,19 +31,22 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forge import Transport
     from dev_lab.ops.config import OpsConfig
+    from dev_lab.ops.giteaadmin import Forge as GiteaForge
     from dev_lab.ops.judgerole import Judge
     from dev_lab.ops.proberole import Probe
 
 __all__ = [
     'FILE_ROLES',
     'ROLES',
+    'Identity',
     'TokenFile',
     'WhoRefused',
+    'declared_logins',
+    'identity',
     'placement_of',
     'role_file',
     'run',
     'token_files',
-    'token_login',
     'whoami',
 ]
 
@@ -83,6 +86,44 @@ def _get(host: str, path: str, token: str, transport: Transport) -> tuple[int, o
         return status, None
 
 
+@dataclass(frozen=True)
+class Identity:
+    """Who a token is on its forge: its *login* and whether the account is *disabled*, or why it was *refused*."""
+
+    login: str = ''
+    disabled: bool = False
+    refused: str = ''
+
+
+def identity(host: str, token: str, *, transport: Transport = forge_transport) -> Identity:
+    """Gitea's answer to ``GET /api/v1/user`` for *token* on *host*; the token is presented, never said.
+
+    A disabled account is one Gitea reports ``active: false`` or ``prohibit_login: true``; a token Gitea refuses
+    (a deleted or prohibited account, a revoked token) is ``refused`` with the status.
+
+    Raises:
+        OSError: *host* could not be reached.
+
+    """
+    status, body = _get(host, '/api/v1/user', token, transport)
+    if status != HTTPStatus.OK or not isinstance(body, dict):
+        return Identity(refused=f'{host} answered GET /api/v1/user with {status}')
+    disabled = body.get('active') is False or body.get('prohibit_login') is True
+    return Identity(str(body.get('login', '')), disabled=disabled)
+
+
+def declared_logins(forge: GiteaForge | None, role: str) -> tuple[str, ...] | None:
+    """The logins ``[ops.forge.accounts]`` declares that a *role* token file may be; ``None`` when undeclared here.
+
+    A ``breakglass`` file must be a login declared with role ``breakglass``; every other file a declared login.
+    ``None`` on a host that carries no ``[ops.forge]``: the declaration is the forge host's, so nothing compares.
+    """
+    if forge is None:
+        return None
+    rows = forge.accounts.items()
+    return tuple(sorted(login for login, row in rows if role != 'breakglass' or row.get('role') == 'breakglass'))
+
+
 def _host(tokens: Mapping[str, str], forge: str | None, role: str) -> str:
     """*forge* when *role* holds a token for it, else the one host it holds; refused otherwise."""
     if forge is None and len(tokens) == 1:
@@ -100,22 +141,11 @@ def _login(host: str, path: str, token: str, role: str, transport: Transport) ->
         WhoRefused: Gitea refused ``/user``.
 
     """
-    status, body = _get(host, '/api/v1/user', token, transport)
-    if status != HTTPStatus.OK or not isinstance(body, dict):
-        msg = f'{host} refused the {role} token in {path}: {status}'
+    found = identity(host, token, transport=transport)
+    if found.refused:
+        msg = f'{host} refused the {role} token in {path}: {found.refused}'
         raise WhoRefused(msg)
-    return str(body.get('login'))
-
-
-def token_login(host: str, path: str, *, role: str, transport: Transport = forge_transport) -> str:
-    """The login the token file *path* authenticates as on *host*; the token is presented, never said.
-
-    Raises:
-        WhoRefused: Gitea refused the token.
-        OSError: the file cannot be read.
-
-    """
-    return _login(host, path, Path(path).read_text(encoding='utf-8').strip(), role, transport)
+    return found.login
 
 
 def whoami(

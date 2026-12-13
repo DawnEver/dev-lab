@@ -21,6 +21,7 @@ from dev_lab.ops import (
     forgeaudit,
     forgeplace,
     forgeprotection,
+    forgeretire,
     forgewho,
     secretplace,
     secretsubject,
@@ -50,10 +51,23 @@ def redeemer(config: OpsConfig) -> Callable[[str], forgeaccounts.Redeem]:
     )  # fmt: skip
 
 
+def _retire(config: OpsConfig, args: argparse.Namespace) -> int:
+    return forgeretire.run(config, args, lambda: redeemer(config)(forgeretire.ACTION))
+
+
+def _own_door(args: argparse.Namespace) -> Callable[[OpsConfig, argparse.Namespace], int] | None:
+    """The verb that runs by its own module: the read-only audit and whoami, and the guarded retire (PROPOSED)."""
+    if args.kind == 'accounts':
+        return forgeaudit.run
+    if args.kind == 'token' and args.action == 'whoami':
+        return forgewho.run
+    return _retire if args.kind == 'account' and args.action == 'retire' else None
+
+
 def forge_verb(config: OpsConfig, args: argparse.Namespace) -> int:
     """``forge account ensure`` / ``forge token mint`` (:mod:`dev_lab.ops.forgeaccounts`), consented here."""
-    if args.kind == 'accounts' or (args.kind == 'token' and args.action == 'whoami'):  # read-only, no consent
-        return (forgeaudit.run if args.kind == 'accounts' else forgewho.run)(config, args)
+    if (own := _own_door(args)) is not None:
+        return own(config, args)
     if config.forge is None:
         emit(f'[ops] {config.path} enables no [ops.forge]', err=True)
         return 2

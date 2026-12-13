@@ -643,6 +643,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.taskledger` -- the ONE reader of the global task ledger and of the task a branch pr/<task>/ names.
 * :mod:`dev_lab.dev.task` -- the task door: ``python -m dev_lab.dev.task``, the one writer of the task ledger.
 * :mod:`dev_lab.dev.taskclaim` -- ``task start``: the claim IS the pushed branch; and its takeover.
+* :mod:`dev_lab.dev.taskhead` -- a task's integration head: the head of its ONE open integration PR (PROPOSED).
 * :mod:`dev_lab.dev.taskmodules` -- new work lands on a module task named explicitly; the umbrella marks itself.
 * :mod:`dev_lab.dev.taskremind` -- the Stop row reminding a task branch with unpushed work to push.
 * :mod:`dev_lab.dev.machinehooks` -- the session checks run from the machine's dev-lab environment, not a checkout's.

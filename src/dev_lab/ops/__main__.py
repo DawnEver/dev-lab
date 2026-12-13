@@ -6,6 +6,7 @@ Verbs: ``install``, ``promote``, ``relock`` (:mod:`.relock`), ``judge``,
 ``consent serve|enroll|keygen|ready`` (:mod:`dev_lab.ops.consentverbs`), ``backup export|pull``,
 ``access enroll|adopt``, ``disk``, ``clean`` (:mod:`dev_lab.ops.disk`), ``config apply|tick``
 (:mod:`dev_lab.ops.configdoor`), ``forge account ensure`` and ``forge token mint`` (:mod:`dev_lab.ops.forgeaccounts`),
+``forge account retire`` (:mod:`dev_lab.ops.forgeretire`),
 ``forge protect plan|apply`` (:mod:`dev_lab.ops.forgeprotection`), ``gitea show [--root <dir>]`` (the declared
 ``[ops.gitea]`` app.ini keys, live against declared, secrets masked: :func:`dev_lab.ops.giteaini.show`),
 ``service show|restart --unit U`` (one declared unit read, or restarted under one consent: :mod:`.servicerestart`).
