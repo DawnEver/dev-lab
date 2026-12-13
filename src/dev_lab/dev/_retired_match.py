@@ -91,9 +91,23 @@ def _bind_tail(row: Row, path: tuple[str, ...]) -> dict[str, str] | None:
     return _bind(_segments(key), path, anchored=key.startswith('[['))
 
 
+def _door_spellings(new: str) -> tuple[tuple[str, ...], ...]:
+    """The paths a successor's last word spells: each ``<name>`` one segment, and each one under a named parent dropped.
+
+    One segment is a path that keeps a keyed table's name (``design.strata.rotor.count``); dropped is a path from a
+    key walker that drops it (``design.strata.count``). A leading ``<name>`` is never dropped: a keyed table sits under
+    a named parent, and dropping it would make every last word a door.
+    """
+    door = _segments(new.rsplit(maxsplit=1)[-1])
+    if not door or PLACEHOLDER.fullmatch(door[0]):
+        return (door,)
+    named = tuple(part for part in door if not PLACEHOLDER.fullmatch(part))
+    return (door,) if named == door else (door, named)
+
+
 def _is_door(row: Row, path: tuple[str, ...]) -> bool:
-    """Whether *path* meets a successor's last word, each ``<name>`` one segment, bound as ``old`` binds."""
-    return any(_bind(_segments(new.split()[-1]), path) is not None for new in row.new if new.split())
+    """Whether *path* meets a successor's last word in one of its spellings (:func:`_door_spellings`)."""
+    return any(_bind(spelling, path) is not None for new in row.new if new.split() for spelling in _door_spellings(new))
 
 
 def suffix(row: Row, path: str) -> Hit | None:

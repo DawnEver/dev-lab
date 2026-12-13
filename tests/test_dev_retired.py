@@ -348,6 +348,27 @@ def test_a_placeholder_successor_is_a_live_door(wide: retired.Registry) -> None:
     assert found.bindings == {'<node>': 'rotor'}
 
 
+def test_a_placeholder_successor_is_live_on_a_path_that_drops_keyed_names(wide: retired.Registry) -> None:
+    # A lab whose key walker drops a keyed table's name writes `design.strata.rotor.count` as `design.strata.count`.
+    assert wide.hit('case_key', 'design.strata.count') is None, 'the door, <node> dropped as the walker drops it'
+    assert wide.hit('case_key', 'plan.count') is not None, 'the old spelling stays refused'
+
+
+def test_a_leading_placeholder_successor_is_not_dropped(tmp_path: Path) -> None:
+    # A keyed table always sits under a named parent: dropping a leading `<node>` would make the old spelling its
+    # own door (`total.count` moved under a node would never refuse).
+    base = tmp_path / 'lead.toml'
+    base.write_text(
+        '[kinds]\ncase_key = "a key of a case file"\n\n'
+        '[[retired]]\nkind = "case_key"\nmatch = "suffix"\nold = "total.count"\nclass = "renamed"\n'
+        'new = "<node>.total.count"\ndoor = "write <node>.total.count"\nsince = "2026-12-01"\nscope = "family"\n',
+        encoding='utf-8',
+    )
+    registry = retired.load(None, base=base)
+    assert registry.hit('case_key', 'rotor.total.count') is None, 'the door, <node> one segment'
+    assert registry.hit('case_key', 'total.count') is not None, 'the old spelling stays refused'
+
+
 def test_a_value_boundary_also_judges_its_key_in_one_call(wide: retired.Registry) -> None:
     found = wide.hit('case_value', 'case.solver.legacy', value='anything')
     assert found is not None
