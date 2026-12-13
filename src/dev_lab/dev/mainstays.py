@@ -22,8 +22,11 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
+from dev_lab.dev._deny_mainstays_row import JUDGED_VERBS, RULE_ID
 from dev_lab.dev._hook_admit import ASSUME_WIRED, git_calls
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.checkoutfollow import primary
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.worktreeplace import WORKTREES_REL
 
 if TYPE_CHECKING:
@@ -31,11 +34,6 @@ if TYPE_CHECKING:
 
 __all__ = ['JUDGED_VERBS', 'RULE_ID', 'judge', 'main', 'payload_refusal']
 
-RULE_ID: Final = 'MAIN-CHECKOUT-STAYS-ON-INTEGRATION'
-#: Verbs that commit on the current branch whenever they run on it.
-_COMMITTING: Final = ('commit', 'cherry-pick', 'revert', 'am', 'rebase')
-#: Every verb the judge reads; the row's prefilter names exactly these.
-JUDGED_VERBS: Final = ('switch', 'checkout', 'merge', 'pull', 'reset', *_COMMITTING)
 #: Options of ``switch``/``checkout`` that make or detach a branch: leaving, whatever else is named.
 _LEAVING_OPTIONS: Final = frozenset({'-c', '-C', '-b', '-B', '--create', '--force-create', '--detach', '--orphan'})
 #: Options that end an in-progress operation rather than write a new commit.
@@ -82,10 +80,6 @@ def _moves(verb: str, args: list[str], tree: Path, integration: str, *, on_it: b
 
 def judge(verb_and_args: list[str], tree: Path) -> str | None:
     """The refusal of one git call (*verb_and_args*) run in *tree*; ``None`` admits."""
-    # The checkout and policy readers reach the hook registry (liverun) this module's row sits in: read at call.
-    from dev_lab.dev.checkoutfollow import primary  # noqa: PLC0415
-    from dev_lab.dev.lanepolicy import load_policy  # noqa: PLC0415
-
     verb, args = verb_and_args[0], verb_and_args[1:]
     if verb not in JUDGED_VERBS or not tree.is_dir():
         return None
@@ -151,3 +145,7 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))
+
+
+# ORIGINAL: 2026-11-30, MAIN-CHECKOUT-STAYS-ON-INTEGRATION (user ruling D344), re-landed under D213
+__provenance__ = ('original',)
