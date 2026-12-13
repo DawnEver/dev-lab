@@ -176,3 +176,6 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+# ORIGINAL: written for this family (user rulings D218, D219).
+__provenance__ = ('original',)

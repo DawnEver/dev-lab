@@ -54,3 +54,7 @@ def uncovered(table: dict[str, tuple[Hook, ...]]) -> dict[str, str]:
         elif missing := [f'{stage} {id_}' for stage, id_ in rows if (stage, id_) not in present]:
             gaps[check] = f'missing hook row(s): {", ".join(missing)}'
     return gaps
+
+
+# ORIGINAL: written for this family (user ruling D218).
+__provenance__ = ('original',)
