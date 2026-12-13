@@ -22,7 +22,7 @@ import pytest
 from _box_fake import TEST_MACHINE
 from _roles_fixtures import EVERY_CI, carry
 from lab_commons.box import BOX_ENV, CPU_ENV, INSIDE_ENV
-from lab_commons.config import CONFIG_ENV
+from lab_commons.config import CONFIG_ENV, config_path
 from lab_commons.hostenv import HOME_ENV
 
 from dev_lab.dev import (
@@ -41,6 +41,17 @@ from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 from dev_lab.dev.producer import OUTCOME_VAR
 from dev_lab.dev.reviewgitauth import FORGE_TOKEN_ENVS
 from dev_lab.dev.storage import ROOTS_ENV
+
+#: The machine file this session would read before any test isolates it: a test that reads the LIVE family (a
+#: ``hostsconfig`` test, through ``[devhost] source``) asks for :func:`live_machine_file`, never the test box's.
+_LIVE_MACHINE_FILE: Final = config_path()
+
+
+@pytest.fixture
+def live_machine_file(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the machine file back at the one this session started with (the test box keeps its HOME and ledger)."""
+    monkeypatch.setenv(CONFIG_ENV, str(_LIVE_MACHINE_FILE))
+    return _LIVE_MACHINE_FILE
 
 
 @pytest.fixture(autouse=True)

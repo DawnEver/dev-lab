@@ -59,3 +59,9 @@ def test_a_child_process_reads_the_same_floor() -> None:
     declared = Path(os.environ[CONFIG_ENV])
     assert declared.is_file(), f'{CONFIG_ENV} names no file: a child process would fall back to the machine default'
     assert free_floor().bytes < _GIB
+
+
+def test_a_live_family_reader_gets_the_machine_file_the_session_started_with(live_machine_file: Path) -> None:
+    """FAMILY-KEY-DECLARED reads ``[devhost] source``: the test box's file names none, the session's live one may."""
+    assert Path(os.environ[CONFIG_ENV]) == live_machine_file
+    assert 'lab-commons-machine' not in live_machine_file.parent.name
