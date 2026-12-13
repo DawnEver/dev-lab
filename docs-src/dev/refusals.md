@@ -522,3 +522,20 @@ When a refused command targets a repo other than the session's (its cwd, `cd X &
 
 - **Why it is refused.** Git Bash (MSYS) rewrites every POSIX-absolute argument into its own install root before any program sees it: `/opt/x/bin/python` arrives as `<git-install-root>/opt/x/bin/python`. A remote command carrying such a word cannot match the host's sudo rows or find its files (measured 2026-11-23: `sshhold run ops@<host> sudo -n /opt/... install` asked for a password). `dev_lab.dev.msyspath` names the rewritten words, Windows inside an MSYS shell only (`MSYSTEM` set), before `sshhold run` sends anything.
 - **The exit.** Prefix the line with `MSYS_NO_PATHCONV=1`, or run the command as a planrun step: `python -m dev_lab.dev.planrun run --plan <plan.json> --digest <D> --steps <steps.json>` carries its argv as JSON data, which no shell rewrites.
+
+## REVIEW-WAIVED-FOR-TEST-OR-FORMAT
+
+- **What it waives.** Break-glass asks a contracts-tier head for a non-author forge review at that head
+  (`BREAK-GLASS-NEEDS-EVIDENCE`). User ruling D219 waives that review for a landing that cannot change behavior:
+  everything the landed sha brings over its base (`merge-base..sha`) is under `tests/`, or is exactly what
+  `ruff format` / `rustfmt` (the Cargo edition, the pinned toolchain) write from the merge-base text.
+- **When it does not apply.** Any other change -- a source edit, a new or deleted file outside `tests/`, a commit
+  below a test-only tip -- keeps the review: have the reviewer approve the PR at its head, or land it by the task PR.
+
+## ONE-BRANCH-PER-SESSION
+
+- **Why it is refused.** In a repo declaring `[tool.dev_lab.integrator] pr_heads = "integration"` (D558) a task lands
+  as one PR from `pr/<task>/integration`; `forge pr breakglass` refuses any other head (user ruling D219), so a side
+  head pushed to carry a small fix never lands. The relock branch and the repo's derived branches are exempt.
+- **The exit.** Merge the branch into its task's `pr/<task>/integration` and land that PR; a tests-only or
+  format-only commit there needs no non-author review (`REVIEW-WAIVED-FOR-TEST-OR-FORMAT`).
