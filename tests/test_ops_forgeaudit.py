@@ -83,3 +83,42 @@ def test_the_config_token_and_the_promote_store_are_audited(tmp_path: Path, caps
     # PLANTED CONTROL: a store line's login blocks its own retirement
     assert forgeaudit.run(config, _args('--retiring', 'promote-bot'), transport=_transport('x', set(), [])) == 2
     assert 'login promote-bot' in capsys.readouterr().err
+
+
+def _declared(config: OpsConfig, **accounts: str) -> OpsConfig:
+    """*config* on the forge host: ``[ops.forge.accounts]`` declaring each login with its role."""
+    forge = SimpleNamespace(accounts={login: {'role': role} for login, role in accounts.items()})
+    return cast('OpsConfig', SimpleNamespace(**vars(config), forge=forge))
+
+
+def test_the_standing_audit_finds_an_undeclared_unread_or_disabled_login_with_the_door(tmp_path: Path) -> None:
+    config = _declared(_config(tmp_path, breakglass={'g.test': _file(tmp_path, 'glass')},
+                               judge={'g.test': str(tmp_path / 'absent')}), **{'glass-bot': 'breakglass'})  # fmt: skip
+    found = forgeaudit.findings(config, transport=_transport('old-bot', set(), []))
+    by_role = {one.key.split('|')[2]: one for one in found}
+    assert set(by_role) == {'breakglass', 'judge'}
+    assert 'old-bot is not a declared breakglass account (glass-bot)' in by_role['breakglass'].mark
+    assert '--into-role breakglass --rotate' in by_role['breakglass'].detail
+    assert by_role['judge'].mark.startswith('unread')
+    assert PLANTED_VALUE not in ''.join(one.detail + one.title for one in found)
+    # PLANTED CONTROL: the declared login stands clean
+    clean = _declared(_config(tmp_path, breakglass={'g.test': _file(tmp_path, 'glass')}), **{'old-bot': 'breakglass'})
+    assert forgeaudit.findings(clean, transport=_transport('old-bot', set(), [])) == []
+
+
+def test_a_login_the_forge_holds_disabled_is_a_finding_even_where_nothing_is_declared(tmp_path: Path) -> None:
+    class _Disabled:
+        def request(self, *_args: object, **_kw: object) -> None:
+            pass
+
+        def getresponse(self) -> object:
+            return SimpleNamespace(status=200, read=lambda: b'{"login": "old-bot", "prohibit_login": true}')
+
+        def close(self) -> None:
+            pass
+
+    config = cast('OpsConfig', SimpleNamespace(**vars(_config(tmp_path, probe={'g.test': _file(tmp_path, 'p')})),
+                                               forge=None))  # fmt: skip
+    (found,) = forgeaudit.findings(config, transport=cast('Transport', lambda _host, _timeout: _Disabled()))
+    assert found.mark == 'login old-bot is DISABLED on the forge'
+    assert '(DISABLED on the forge)' in found.detail
