@@ -35,7 +35,14 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev import durations
 from dev_lab.dev._logdistil import distil_log
 from dev_lab.dev._verify_address import tree_address
-from dev_lab.dev._verify_coverage import cache_env, coverage_args, coverage_env, coverage_report, coverage_total
+from dev_lab.dev._verify_coverage import (
+    cache_env,
+    coverage_args,
+    coverage_env,
+    coverage_report,
+    coverage_total,
+    land_coverage,
+)
 from dev_lab.dev._verify_native import native_selection, native_steps
 from dev_lab.dev.codeplace import scratch_placement
 from dev_lab.dev.datedlog import output_dir
@@ -334,10 +341,15 @@ def _recorded_pytest_report(
     )
 
 
-def _land(live: Path, dest: Path) -> None:
-    """Move the cells *live* to *dest*; a cross-drive move copies then deletes, so what it left is reclaimed."""
-    shutil.move(live, dest)
+def _land(live: Path, measured: Path, root: Path, log: Path) -> None:
+    """Move the cells *live* beside *log* and the combined coverage of *measured* to the dated log; reclaim both.
+
+    A cross-drive move copies then deletes, so what it left is reclaimed; so is every parallel coverage file.
+    """
+    shutil.move(live, outcomes_dir(log))
     reclaim(live)
+    land_coverage(measured, root, log)
+    reclaim(measured)
 
 
 def run_verify(
@@ -402,7 +414,10 @@ def run_verify(
     # THE CELLS ARE WRITTEN OUTSIDE THE CHECKOUT WHILE THE SESSION RUNS and land beside the log once it ends: a
     # consumer's session may guard its live output tree against every write it makes, and verify's own evidence
     # is not that session's litter. Moved in a `finally`, so a cut run's cells still land.
-    live = Path(tempfile.mkdtemp(prefix=f'{TEMP_PREFIX}{path.stem}-cells-'))
+    # Coverage data likewise: each worker's parallel file stays outside; only the combined record lands in the log.
+    live, measured = (
+        Path(tempfile.mkdtemp(prefix=f'{TEMP_PREFIX}{path.stem}-{kind}-')) for kind in ('cells', 'coverage')
+    )
     try:
         with seat.held(), path.open('w', encoding='utf-8') as handle:
             if hooks:
@@ -419,7 +434,7 @@ def run_verify(
                 stamp = {
                     durations.LEDGER_TREE_VAR: tree_address(root),
                     durations.LEDGER_ENV_VAR: verdict_env(root),
-                    **coverage_env(root, path),
+                    **coverage_env(measured, path),
                     **cache_env(root),
                 }
                 head = [sys.executable, '-m', 'pytest', *PYTEST_ARGS, *LEDGER_PLUGIN, *OUTCOME_PLUGIN, *PLUGIN]
@@ -466,7 +481,7 @@ def run_verify(
                     )
                     cut += ended_in_the_box(record)
     finally:
-        _land(live, outcomes_dir(path))
+        _land(live, measured, root, path)
     if no_pytest:
         return build_verdict(
             tuple(reports),

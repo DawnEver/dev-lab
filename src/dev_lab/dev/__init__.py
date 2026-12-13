@@ -120,6 +120,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   :mod:`dev_lab.dev.famtests.agentsection`), and handed to the review method as ``--principles <json>``.
 * :mod:`dev_lab.dev.reviewpolicy` — the family REVIEW POLICY resolved for one repo (``--json [--repo]``),
   read from the values the forge review runs on and exported for both triggers (user ruling D83).
+* :mod:`dev_lab.dev.mainstays` — MAIN-CHECKOUT-STAYS-ON-INTEGRATION (D344): a main checkout never leaves, nor
+  commits on, its declared integration branch; the agent guard's judge (``--admit``).
 * :mod:`dev_lab.dev.hook_install` — HOOKS-ARE-WIRED, and the half a hook table cannot answer
   for itself: the TOML DECLARES hooks, installing their shims is a separate act on a separate
   machine, and nothing links the two. Measured 2026-09-16: ``consumer-b`` and
@@ -491,6 +493,10 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   having a part's need-set is named.
 * :mod:`dev_lab.dev.issuekind` -- an issue is a need, defect or decision; routine notices live on the host card.
 * :mod:`dev_lab.dev.issuetracked` -- an integrator-tracked issue opens on a plan and closes on a sha on origin.
+* :mod:`dev_lab.dev.taskissue` -- one task, one issue: ``state:`` and ``owner:`` labels, ``forge task state``, and
+  the landing that closes the issues a PR names.
+* :mod:`dev_lab.dev.taskindex` -- the declared queue issue's one generated index comment (``forge queue --render``).
+* :mod:`dev_lab.dev.queuecomment` -- QUEUE-IS-GENERATED: a hand comment on the queue issue names the task-issue door.
 * :mod:`dev_lab.dev.forgetidy` -- ``forge tidy``: issues never rot: finished, idle and retired-marker leftovers go.
 * :mod:`dev_lab.dev.forgerun` -- a cluster part as a resumable tick: on-disk run state advanced per serve call.
 * :mod:`dev_lab.dev.forgesupersede` -- NEWEST-HEAD-ONLY: a superseded or landed run drained, settled ``superseded by``.

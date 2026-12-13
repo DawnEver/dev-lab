@@ -101,6 +101,7 @@ from dev_lab.dev.doorrows import literal_rows
 from dev_lab.dev.floors import assert_floor, assert_floor_still_binds
 from dev_lab.dev.hook_adoption import HookAdoption
 from dev_lab.dev.hooks import DENY_RULES, DenyRule, denies
+from dev_lab.dev.mainstays import RULE_ID as MAIN_CHECKOUT_STAYS
 from dev_lab.dev.venvpath import portable, unportable_row
 
 __all__ = [
@@ -338,11 +339,12 @@ def self_refused(allow: AllowAdoption, rules: Sequence[DenyRule] = DENY_RULES) -
     and is fully reachable, which is the shape this module's own control is planted on. Deciding
     what a shell line executes belongs to ``deny-commands.cjs``, and the guard drives the real one.
 
-    A SHAPE IS JUDGED IN A WIRED TREE. HOOKS-ARE-WIRED refuses by the box's state (the target tree's hook
-    shims), never by the command's shape, so its pattern alone would read every sanctioned ``git merge
-    --ff-only`` door as refused; it is left to the live judge, as the famtest shape probes leave it.
+    A SHAPE IS JUDGED IN A WIRED TREE OFF ANY MAIN CHECKOUT. HOOKS-ARE-WIRED and MAIN-CHECKOUT-STAYS-ON-INTEGRATION
+    refuse by the box's state (the target tree's hook shims; whether it is a main checkout on its integration
+    branch), never by the command's shape, so their patterns alone would read every sanctioned ``git merge
+    --ff-only`` door as refused; they are left to the live judge, as the famtest shape probes leave them.
     """
-    shaped = [rule for rule in rules if rule.id != HOOKS_ARE_WIRED]
+    shaped = [rule for rule in rules if rule.id not in {HOOKS_ARE_WIRED, MAIN_CHECKOUT_STAYS}]
     out: list[str] = []
     for entry in allow_entries(allow, rules):
         command = _promised(entry)
