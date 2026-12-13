@@ -84,7 +84,7 @@ files = '\.py$'
 pass_files = true
 
 # CARGO-FMT (dev_lab.dev.rustfmtcheck, user ruling D218): the forge cargo part's `cargo fmt --check`, on the staged
-# .rs files, under the Cargo tree's PINNED style (RUSTFMT-STYLE-PINNED: its rustfmt.toml carries `style_edition`).
+# .rs files, styled by the Cargo edition and the exact rust-toolchain.toml channel (D219).
 # A repo with no Cargo tree selects nothing. Its pre-push twin below judges the pushed range (D218 names both stages).
 [[pre-commit]]
 id = "cargo-fmt"

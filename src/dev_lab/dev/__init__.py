@@ -942,7 +942,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   ``doc -D warnings``, ``test``: each its own verify step and result, produced as ``tests/cargo`` by a hosted job --
   never wrapped in a pytest test.
 * :mod:`dev_lab.dev.rustfmtcheck` -- that part's ``cargo fmt --check`` as a pre-commit and pre-push row (D218), under
-  the Cargo tree's pinned ``style_edition``; :mod:`dev_lab.dev.githooks.forgecover` maps every forge check to its hook.
+  its edition and pinned ``rust-toolchain.toml`` (D219); :mod:`dev_lab.dev.githooks.forgecover` maps every forge
+  check to its hook.
 * :mod:`dev_lab.dev.heavybox` -- heavy native work (cargo, native syncs) takes the box at a declared cost.
 * :mod:`dev_lab.dev.cargobox` -- an agent's own compiling cargo line runs in the box at its learned cost.
 * :mod:`dev_lab.dev.cargoincremental` -- after a cargo build, each crate keeps its newest incremental generations alone.
