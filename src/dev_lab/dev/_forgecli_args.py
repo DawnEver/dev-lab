@@ -199,7 +199,10 @@ def parser() -> argparse.ArgumentParser:
     moving.add_argument('--reason', required=True, help='why; posted as a comment before the move')
     opened = _verb(pr, 'create', PR_MEANINGS['create'])
     opened.add_argument('--title', required=True)
-    opened.add_argument('--body', default='')
+    opened.add_argument(
+        '--body', default='',
+        help='a re-land names each branch it replaces on a line `Supersedes: <branch>`: pruned once it merges (D217)',
+    )  # fmt: skip
     opened.add_argument('--body-file', help=_BODY_FILE)
     opened.add_argument('--head', required=True)
     opened.add_argument('--base', required=True)

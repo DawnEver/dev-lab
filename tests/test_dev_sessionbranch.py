@@ -894,3 +894,71 @@ def test_a_head_name_resolves_to_its_task_by_slug_or_open_alias() -> None:
     assert slug_named(ledger, 'toolchain') == 'toolchain'
     open_task(ledger, 'toolchain', status='closed', extra='public_alias: neutral\n')
     assert slug_named(ledger, 'neutral') == 'neutral', 'a closed task lends no alias'
+
+
+# --- P6 narrowed by ONE-BRANCH-PER-SESSION (D558, D218) -----------------------------------------------------
+
+
+def _integration_heads(repo: Path) -> None:
+    """Declare ``pr_heads = "integration"`` and ``train/*`` as an ephemeral namespace on stable (pushed)."""
+    decl = _DECL.replace(
+        "sessions = ['int/line', 'feat/s']\n", "sessions = ['int/line', 'feat/s']\nephemeral = ['pr/*', 'train/*']\n"
+    )
+    (repo / 'pyproject.toml').write_text(decl + 'pr_heads = "integration"\n', encoding='utf-8')
+    _git(repo, 'checkout', 'stable')
+    _git(repo, 'commit', '-am', 'chore: one PR per task')
+
+
+def _narrowed(repo: Path, branch: str) -> list[str]:
+    if branch != 'stable':  # stable is checked out: it already names the tip
+        _git(repo, 'branch', '-f', branch, 'stable')
+    return [line for line in refusals(repo, _created(repo, branch), env={}) if line.startswith(P6)]
+
+
+@pytest.mark.parametrize(
+    'branch', ['pr/toolchain/integration', 'pr/toolchain/integration-2', 'int/line', 'feat/s', 'stable', RELOCK_BRANCH]
+)
+def test_an_integration_head_a_declared_branch_and_relock_are_admitted(repo: Path, branch: str) -> None:
+    _integration_heads(repo)
+    assert _narrowed(repo, branch) == []
+
+
+@pytest.mark.parametrize(
+    ('branch', 'target'),
+    [
+        ('pr/toolchain/feature', 'pr/toolchain/integration'),
+        ('train/x', 'pr/<task>/integration'),
+        ('pr/3823', 'pr/<task>/integration'),
+    ],
+)
+def test_any_other_head_is_refused_naming_the_integration_head_and_the_merge_door(
+    repo: Path, branch: str, target: str
+) -> None:
+    _integration_heads(repo)
+    [said] = _narrowed(repo, branch)
+    cause, door = said.split('\n')
+    assert 'ONE-BRANCH-PER-SESSION' in cause
+    assert door.strip() == (
+        f'Door: in the worktree of {target} (git switch {target}), git merge {branch}; '
+        f'then python -m dev_lab.dev.netverb -- git push origin {target}'
+    )
+
+
+def test_a_real_push_of_a_feature_head_is_refused_and_its_deletion_lands(repo: Path) -> None:
+    _integration_heads(repo)
+    _git(repo, 'push', 'origin', 'stable')
+    _git(repo.parent / 'origin.git', 'fetch', str(repo), 'stable:refs/heads/pr/toolchain/feature')
+    _git(repo, 'checkout', '-b', 'pr/toolchain/feature')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: x')
+    done = _push(repo, 'pr/toolchain/feature')
+    assert done.returncode != 0
+    assert P6 in done.stderr
+    assert 'ONE-BRANCH-PER-SESSION' in done.stderr
+    done = _push(repo, '--delete', 'pr/toolchain/feature')
+    assert done.returncode == 0, done.stderr
+    assert _remote(repo, 'pr/toolchain/feature') == ''
+
+
+def test_a_repo_declaring_no_pr_heads_is_untouched(repo: Path) -> None:
+    for branch in ('pr/toolchain/feature', 'pr/3823'):
+        assert _narrowed(repo, branch) == []

@@ -53,9 +53,10 @@ from lab_commons import config as machineconfig
 from lab_commons.hpc.needsets import BASE
 from lab_commons.log import emit
 
-from dev_lab.dev import _protect_gitea, _protect_github
+from dev_lab.dev import _protect_gitea, _protect_github, taskhead
 from dev_lab.dev._forgebackends import GITHUB, backend_for
 from dev_lab.dev._protect_steps import Step
+from dev_lab.dev.branchset import branchset_from
 from dev_lab.dev.ciworkflows import placed
 from dev_lab.dev.ciworkflowshape import WORKFLOW_DIRS
 from dev_lab.dev.family import declared_table
@@ -68,6 +69,7 @@ from dev_lab.dev.forgereview_declared import review_from
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.jobparts import rows
 from dev_lab.dev.lanepolicy import policy_from
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.reviewgate import manifest_at
 from dev_lab.dev.roles import retired_keys, roles_of
 
@@ -243,6 +245,22 @@ def targets(text: str, origin: str, forge: Forge, *, layer: Mapping[str, Any] | 
     if policy.trunk == policy.integration:
         return (integration,)
     return (integration, Target(TRUNK, policy.trunk, contexts[TRUNK], ours.breakglass, ours.promote))
+
+
+def creation_heads(text: str, origin: str) -> tuple[str, ...]:
+    """The heads (names and globs) a receive-side catch-all rule would let *text*'s repo create or update.
+
+    Empty for a repo not declaring ``pr_heads = "integration"`` (any head stays creatable). Otherwise
+    :func:`dev_lab.dev.taskhead.admitted_heads` -- the SAME list pre-push P6 (:mod:`dev_lab.dev.sessionbranch`)
+    judges -- so a forge rule rendered from it (GitHub: a ruleset restricting creation and update on ``~ALL`` excluding
+    these; Gitea: a ``*`` protection rule beside per-head rules) never disagrees with the local hook. PROPOSED (D218):
+    rendered only, not yet planned or applied by :func:`plan`/:func:`apply`.
+    """
+    policy = policy_from(text, origin)
+    if policy.pr_heads != 'integration':
+        return ()
+    machine = {RELOCK_BRANCH, *(row.branch for row in policy.derived)}
+    return taskhead.admitted_heads(branchset_from(text, origin).declared, machine)
 
 
 def plan(api: Api, forge: Forge, wanted: Sequence[Target]) -> list[Step]:
