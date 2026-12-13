@@ -50,7 +50,8 @@ from typing import Any, Final, TextIO
 from lab_commons import launch
 from lab_commons.log import emit
 
-from dev_lab.dev import indexlock, metrics
+from dev_lab.dev import metrics
+from dev_lab.dev._walls_doors import answer
 from dev_lab.dev._walls_outcome import Outcome, outcome
 from dev_lab.dev._walls_text import (
     CAUSE_CHARS,
@@ -329,8 +330,7 @@ def _quoted(rule: str, line: dict[str, object]) -> str:
 def _post_tool(payload: dict[str, Any]) -> None:
     """Record a door-less refusal in the call's outcome: every pattern on FAILED, the structured ones on UNKNOWN."""
     ended, texts = outcome(payload)
-    if door := next((said for text in texts if (said := indexlock.remedy(text))), ''):
-        emit(door)
+    answer(payload, texts)
     judge = is_refusal if ended is Outcome.FAILED else is_family_refusal
     for text in map(family_lines, texts):
         if harness_exclusion(text) or not judge(text) or names_its_door(text):
