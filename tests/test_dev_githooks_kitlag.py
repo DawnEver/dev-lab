@@ -118,6 +118,7 @@ def test_taking_integrations_lock_into_a_dirty_lane_clears_the_wall(lane: Path) 
     (lane / 'work.txt').write_text('in progress\n', encoding='utf-8')
     said = kitlag.kit_behind_integration('pre-push', lane, installed=_kit(OLD)) or ''
     assert 'checkout origin/integrate/main -- uv.lock' in said
+    assert f'{Path(sys.executable).as_posix()} -m dev_lab.dev.dep --bootstrap {lane.as_posix()}' in said
     _git(lane, 'checkout', 'origin/integrate/main', '--', 'uv.lock')
     _git(lane, 'commit', '-q', '-m', 'take integration lock')
     synced = kitlag.KIT, kitlag.lockpins.pinned_git((lane / 'uv.lock').read_text(encoding='utf-8'))[kitlag.KIT]

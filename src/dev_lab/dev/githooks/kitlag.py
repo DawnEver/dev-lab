@@ -105,7 +105,8 @@ def kit_behind_integration(
         f'{upstream[:12]}: the lane was cut before integration moved its kit, so its walls are stale. Doors, in order: '
         f'{_commit_door(root)}(1) merge origin/{name} into the lane (DOWNSTREAM-SYNCS-INTEGRATION); '
         f'(2) else take its lock into the lane: git -C {root.as_posix()} checkout origin/{name} -- uv.lock, then '
-        f'python -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv to that lock), then commit uv.lock; '
+        f'{fitting.bootstrap_interpreter(root)} -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv '
+        'to that lock), then commit uv.lock; '
         f'(3) retry.'
     )
 
