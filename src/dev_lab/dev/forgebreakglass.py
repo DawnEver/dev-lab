@@ -19,9 +19,7 @@ taps Approve on the message the consent issuer posts (PROPOSED, :mod:`dev_lab.op
 (:mod:`dev_lab.dev.prcatchup`), stopping at the first PR that does not merge. ``pr breakglass N --at <sha>`` lands
 that ancestor of the head instead (v1 #3315: integration moves every few minutes, so the commit a review judged is
 rarely the head at wave time): the gates judge *sha*, the server pushes a merge of it recording ``Landed: <sha>``, and
-the PR stays OPEN with the later commits on its branch (:func:`_landed_at`). ``--hotfix``
-(PROPOSED, user ruling D218 (3)) makes ``--at`` land only a test-only or format-only commit of a task's
-``pr/<task>/integration`` head, walled first (:func:`dev_lab.dev._hotfix.gated`). ``close`` ends the wave early;
+the PR stays OPEN with the later commits on its branch (:func:`_landed_at`). ``close`` ends the wave early;
 ``ack [ID]`` records who acknowledged an audit report (no code; it never blocks a wave). ``audit`` asks no server:
 read-only, it lists every ``merged`` comment whose head its target branch does not hold
 (:mod:`dev_lab.dev.breakglassaudit`).
@@ -65,7 +63,7 @@ import lab_commons.launch as _door
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import _hotfix, prcatchup, sessionprs, walls
+from dev_lab.dev import prcatchup, sessionprs, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgecarry import DocsOnly, equivalent
@@ -456,14 +454,15 @@ def merge_main(
     )  # fmt: skip
     parser.add_argument('--at', default='', metavar='SHA',
                         help="land this ancestor of the PR head (the reviewed commit); the PR stays open")  # fmt: skip
-    parser.add_argument('--hotfix', action='store_true', help='PROPOSED (D218): --at lands a tests/format-only commit')
     args = parser.parse_args(argv)
     if len(args.numbers) > 1 and not args.queue:
         parser.error('several PRs merge only as a queue: add --queue')
-    if (args.at and (args.queue or len(args.numbers) > 1)) or (args.hotfix and not args.at):
-        parser.error('--at names one commit of one PR (--hotfix needs it): drop --queue and merge that PR alone')
-    if not _integrator_or_refuse('pr breakglass') or (config := _endpoint(table)) is None:
+    if args.at and (args.queue or len(args.numbers) > 1):
+        parser.error('--at names one commit of one PR: drop --queue and merge that PR alone')
+    if not _integrator_or_refuse('pr breakglass'):
         return _REFUSED
+    if (config := _endpoint(table)) is None:
+        return 2
     root = Path.cwd() if cwd is None else cwd
     client = client or client_for(root)
     if (stop := paused(client)) is not None:  # D132: the landing pause, refused before anything is sent
@@ -473,7 +472,6 @@ def merge_main(
         from dev_lab.dev import forgelanding  # noqa: PLC0415 -- 4 s of imports, read only when a merge is gated
 
         gates = forgelanding.breakglass_landing
-    gates = _hotfix.gated(gates) if args.hotfix else gates
     door = _Door(root, client, config, send, gates, args.reason, sleep, args.at)
     for number in args.numbers:
         sources = (*prcatchup.ONE_SOURCE, *args.one_source)

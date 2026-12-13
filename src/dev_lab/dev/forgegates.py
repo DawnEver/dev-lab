@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Final, cast
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import breakglassstatic
+from dev_lab.dev._review_waiver import waived
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
@@ -393,8 +394,7 @@ def reviewed_at(client: Client, pull: PullRequest) -> bool:
 
 
 def _one_pr(client: Client, pull: PullRequest) -> list[Wall]:
-    mine = _tasks(pull.body)
-    if not mine:
+    if not (mine := _tasks(pull.body)):
         return []
     walls: list[Wall] = []
     for other in pr_list(client):
@@ -500,12 +500,14 @@ def static_walls(root: Path, pull: PullRequest) -> list[Wall]:
 def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
     """Why *pull* may not merge by break-glass, when *root* opts in: no verdict, or no contracts review.
 
-    Admission is the landing gate's, asked of break-glass too
+    The review is waived for a landing of tests and formatter output alone
+    (:data:`~dev_lab.dev._review_waiver.RULE`, user ruling D219). Admission is the landing gate's, asked of
+    break-glass too
     (:func:`dev_lab.dev.forgelanding.landing_walls`).
     """
     if not declares(root, BREAKGLASS):
         return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
-    return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+    return [*_verdict(client, pull), *[w for w in _reviewer(root, client, pull, BREAKGLASS) if not waived(root, pull)]]
 
 
 # ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
