@@ -11,6 +11,7 @@ detached commit no ref holds, a live tree, the main checkout, and the raw git re
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ from lab_commons.census import Process
 from dev_lab.dev import agenthooks
 from dev_lab.dev.famtests.visibility import plant_checkout
 from dev_lab.dev.hook_adoption import HookAdoption, render
-from dev_lab.dev.worktrees import main, remove, worktrees_door
+from dev_lab.dev.worktrees import discard_detached, main, remove, worktrees_door
 
 _GIT = shutil.which('git') or 'git'
 
@@ -329,7 +330,7 @@ def test_an_approved_detached_commit_no_ref_holds_is_refused_naming_salvage(work
     _run(tree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'detached work')
     ok, line = remove(work, 'loose', approved='drop it', census=_idle, quiet_s=0)
     assert not ok
-    assert 'worktrees --salvage loose' in line, line
+    assert '--salvage loose' in line, line
     assert tree.is_dir()
 
 
@@ -339,3 +340,76 @@ def test_the_approved_door_runs_through_the_cli(work: Path, capsys: pytest.Captu
     assert main(['--root', str(work), '--remove', 'loose', '--approved', 'the user: drop it']) == 0
     assert 'discarded' in capsys.readouterr().out
     assert not _tree(work, 'loose').exists()
+
+
+def _commit_detached(work: Path) -> tuple[Path, str]:
+    """A commit only ``loose``'s detached HEAD holds: an old relock superseded by later ones."""
+    tree = _tree(work, 'loose')
+    (tree / 'uv.lock').write_text('relocked', encoding='utf-8')
+    _run(tree, 'add', 'uv.lock')
+    _run(tree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'chore: relock')
+    head = subprocess.run([_GIT, 'rev-parse', 'HEAD'], cwd=tree, check=True, capture_output=True, text=True).stdout
+    return tree, head.strip()
+
+
+def test_remove_names_the_approved_discard_door_beside_keeping(work: Path) -> None:
+    """every-wall-teaches: the unreachable-commit refusal names how to keep it AND the user-words drop."""
+    _commit_detached(work)
+    ok, line = remove(work, 'loose', census=_idle, quiet_s=0)
+    assert not ok
+    assert '--salvage loose' in line, line
+    assert '--discard loose --approved "<the user words>"' in line, line
+
+
+def test_a_pr_heads_integration_repo_names_the_fold_not_salvage(work: Path) -> None:
+    """``--salvage`` would publish a side head pr_heads forbids: the fold onto pr/<task>/integration is named."""
+    (work / 'pyproject.toml').write_text(
+        '[tool.dev_lab.integrator]\nintegration = "integrate/main"\npr_heads = "integration"\n', encoding='utf-8'
+    )
+    _commit_detached(work)
+    ok, line = remove(work, 'loose', census=_idle, quiet_s=0)
+    assert not ok
+    assert '--salvage' not in line, line
+    assert 'cherry-pick it onto pr/<task>/integration' in line, line
+    assert '--discard loose --approved' in line, line
+
+
+def test_an_approved_detached_unreachable_tree_is_discarded_and_recorded(work: Path) -> None:
+    tree, head = _commit_detached(work)
+    ok, line = discard_detached(work, 'loose', 'the user: drop the old relock', census=_idle)
+    assert ok, line
+    assert not tree.exists()
+    assert head[:12] in line, line
+    assert 'approved: "the user: drop the old relock"' in line, line
+    (log,) = (work / 'output' / 'logs').rglob('prune/*.log')
+    record = json.loads(log.read_text(encoding='utf-8'))
+    assert (record['sha'], record['subject'], record['files']) == (head, 'chore: relock', ['uv.lock'])
+    assert record['approved'] == 'the user: drop the old relock'
+    assert 'git gc' in record['recover']
+    assert subprocess.run([_GIT, 'cat-file', '-e', head], cwd=work, check=False).returncode == 0
+
+
+def test_a_detached_unreachable_tree_without_words_is_refused(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tree, _ = _commit_detached(work)
+    ok, line = discard_detached(work, 'loose', '  ', census=_idle)
+    assert not ok, line
+    assert 'no user words' in line, line
+    assert main(['--root', str(work), '--discard', 'loose']) == 1
+    assert 'only a tree made by --scratch' in capsys.readouterr().out
+    assert tree.is_dir()
+
+
+def test_a_dirty_detached_unreachable_tree_is_refused_naming_commit(work: Path) -> None:
+    tree, _ = _commit_detached(work)
+    (tree / 'unsaved.txt').write_text('only here', encoding='utf-8')
+    ok, line = discard_detached(work, 'loose', 'drop it', census=_idle)
+    assert not ok
+    assert 'not unsaved work; commit it in the tree' in line, line
+    assert tree.is_dir()
+
+
+def test_the_approved_discard_runs_through_the_cli(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tree, _ = _commit_detached(work)
+    assert main(['--root', str(work), '--discard', 'loose', '--approved', 'the user: drop it']) == 0
+    assert capsys.readouterr().out.startswith('discarded')
+    assert not tree.exists()
