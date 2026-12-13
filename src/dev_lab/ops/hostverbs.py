@@ -58,7 +58,7 @@ from dev_lab.ops.installunits import UNIT
 from dev_lab.ops.request import version_line
 from dev_lab.ops.statelock import StateBusy
 from dev_lab.supervise.alert import Notifier
-from dev_lab.supervise.alertlevel import Router
+from dev_lab.supervise.alertlevel import RELOCK_STUCK, Router
 from dev_lab.supervise.notice import Context, Notice, host_label
 
 __all__ = [
@@ -239,7 +239,7 @@ def relock_verb(config: OpsConfig) -> int:
     A pass that RAISES is alerted too, naming the unit's journal.
     """
     try:
-        outcomes = relock.run(config)
+        outcomes = relock.run(config, page=alerting(config, RELOCK_STUCK))
     except (OSError, ValueError, LookupError, RuntimeError, ImportError) as broke:
         alert(config, 'relock', 'relock FAILED', f'{type(broke).__name__}: {broke} -- the full output: {RELOCK_LOG}')
         return 1

@@ -325,3 +325,11 @@ def test_the_digest_goes_out_at_the_declared_time(tmp_path: Path) -> None:
     router.alert('relock', Notice('relock FAILED'), now=T0)
     assert router.flush(now=T0 + timedelta(minutes=29)) == []
     assert router.flush(now=T0 + timedelta(minutes=30)), 'at 09:30 UTC the day flushes'
+
+
+def test_a_stuck_relock_pages_as_an_event_not_a_condition() -> None:
+    """forge-a1: ~10 h of one repo's failed relock reached only the digest."""
+    from dev_lab.supervise.alertlevel import CONDITIONS, PAGE, RELOCK_STUCK, level  # noqa: PLC0415
+
+    assert level(RELOCK_STUCK, {}) == PAGE
+    assert RELOCK_STUCK not in CONDITIONS, 'its reader suppresses the repeat per (repo, cause)'
