@@ -135,11 +135,11 @@ def is_retired_format(receipt: bytes | None) -> bool:
 
 def retired_format_refusal() -> str:
     """The one line naming the retired receipt format and its one-time conversion door (FORMATS-MIGRATE-ONCE)."""
-    from dev_lab.dev.frozen import RECEIPT_FILE, _python  # noqa: PLC0415
+    from dev_lab.dev.frozen import RECEIPT_FILE, python_of  # noqa: PLC0415
 
     return (
         f'FORMATS-MIGRATE-ONCE: {RECEIPT_FILE} is the retired whole-file credential, not {{"receipts": [...]}} -- '
-        f'convert it once, in the commit that bumps dev-lab: `{_python()} -m dev_lab.dev.frozen receipt '
+        f'convert it once, in the commit that bumps dev-lab: `{python_of()} -m dev_lab.dev.frozen receipt '
         f'{RECEIPT_FILE}` (it becomes a whole-file approval of the freeze file it signed; a relock does it itself)'
     )
 

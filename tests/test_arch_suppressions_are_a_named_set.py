@@ -1345,7 +1345,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_receipts.py',
         'PLC0415',
-        'from dev_lab.dev.frozen import RECEIPT_FILE, _python',
+        'from dev_lab.dev.frozen import RECEIPT_FILE, python_of',
     ): (
         'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in '
         'retired_format_refusal'
