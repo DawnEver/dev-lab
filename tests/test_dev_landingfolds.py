@@ -162,7 +162,7 @@ def test_a_branch_whose_every_patch_is_on_the_trunk_is_landed(tmp_path: Path) ->
     _, work = clone_pair(tmp_path)
     (work / 'pyproject.toml').write_text(_MANIFEST, encoding='utf-8')
     picked = advance(work, 'pr/o/picked', 'pick.txt', 'one\n')
-    advance(work, 'pr/o/partial', 'pick.txt', 'one\n')
+    advance(work, 'pr/o/partial', 'pick.txt', 'one\n', 'its own pick')  # else, in 1 s, the very commit picked
     advance(work, 'pr/o/partial', 'extra.txt', 'only here\n')
     advance(work, 'integrate/main', 'other.txt', 'the trunk moved first\n')  # else the pick may be the same commit
     run_git(work, 'checkout', '-q', '-B', 'tmp-reland', 'origin/integrate/main')

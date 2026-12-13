@@ -23,10 +23,10 @@ from dev_lab.dev.deletejudge import ORIGIN, Verdict, grant
 if TYPE_CHECKING:
     from dev_lab.dev._forge_records import PullRequest
 
-__all__ = ['KIND', 'push_verdict', 'superseded', 'superseded_by', 'supersedes_list']
+__all__ = ['LANDED', 'push_verdict', 'superseded', 'superseded_by', 'supersedes_list']
 
-#: The sweep's kind for a branch landed so.
-KIND: Final = 'landed (superseded)'
+#: The verdict class a superseded branch is counted under in the sweep's summary (not a record kind).
+LANDED: Final = 'landed (superseded)'
 #: A ``Supersedes: <branch>`` body line, one branch a line; horizontal space only, so an empty line names nothing.
 _SUPERSEDES: Final = re.compile(
     r'^[^\S\n]*supersedes[^\S\n]*:[^\S\n]*(?P<branch>\S+)[^\S\n]*$', re.IGNORECASE | re.MULTILINE
@@ -47,7 +47,7 @@ def superseded_by(closed: Iterable[PullRequest]) -> dict[str, int]:
 def superseded(
     root: Path, name: str, by: Mapping[str, int], opened: Collection[str]
 ) -> tuple[str, str, Verdict] | None:
-    """``(KIND, '', verdict)`` when a merged PR of *by* supersedes origin's *name*; ``None`` otherwise.
+    """``(LANDED, '', verdict)`` when a merged PR of *by* supersedes origin's *name*; ``None`` otherwise.
 
     Never an open PR head (*opened*), a rescue branch (D533) or a branch this clone does not hold.
     """
@@ -55,7 +55,7 @@ def superseded(
     if number is None or name in opened or 'rescue' in name.lower():
         return None
     sha = (git_out(root, 'rev-parse', '--verify', '--quiet', f'{ORIGIN}{name}^{{commit}}') or '').strip()
-    return (KIND, '', Verdict(name, sha, container=f'superseded by #{number}', superseded=number)) if sha else None
+    return (LANDED, '', Verdict(name, sha, container=f'superseded by #{number}', superseded=number)) if sha else None
 
 
 def push_verdict(root: Path, found: Verdict, push: Callable[[Path, str, str], str]) -> str:
