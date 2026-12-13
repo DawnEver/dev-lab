@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from dev_lab.dev._frozen_apply import base_of
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
@@ -43,11 +45,12 @@ def withdraw(drafting: Drafting, root: Path, path: str) -> str:
         msg = f'{path} has no draft entry; drafted: {", ".join(sorted(files)) or "nothing"}'
         raise ValueError(msg)
     kept = {p: d for p, d in sorted(files.items()) if p != path}
-    text = drafting.base(root)
+    text = base = drafting.base(root)
     for name, data in kept.items():
         text = drafting.pin(root, text, name, base64.b64decode(data))[0]
-    if kept:
-        drafting.store(root, {'files': kept, 'freeze': text})
+    if kept:  # each kept row is re-pinned from the root's pin: that pin is its new base
+        bases = dict(base_of(base, name) for name in kept)
+        drafting.store(root, {'files': kept, 'freeze': text, 'bases': bases})
     else:
         drafting.drop(root)
     left = ', '.join(kept) or 'nothing (the draft record is removed)'
