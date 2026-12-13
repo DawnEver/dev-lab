@@ -83,6 +83,16 @@ kit_only = true
 files = '\.py$'
 pass_files = true
 
+# CARGO-FMT (dev_lab.dev.rustfmtcheck, user ruling D218): the forge cargo part's `cargo fmt --check`, on the staged
+# .rs files, under the Cargo tree's PINNED style (RUSTFMT-STYLE-PINNED: its rustfmt.toml carries `style_edition`).
+# A repo with no Cargo tree selects nothing. Its pre-push twin below judges the pushed range (D218 names both stages).
+[[pre-commit]]
+id = "cargo-fmt"
+run = ["python", "-m", "dev_lab.dev.rustfmtcheck"]
+kit_only = true
+files = '\.rs$'
+pass_files = true
+
 # The conventional-commit shape, owned once in dev_lab.dev.commitmsg (an empty message is refused: the trailer stamps below would make it a trailers-only commit).
 [[commit-msg]]
 id = "conventional-commit"
@@ -168,6 +178,15 @@ id = "task-bound"
 run = ["python", "-m", "dev_lab.dev.taskgate"]
 kit_only = true
 always_run = true
+
+# CARGO-FMT on the pushed range (D218): the same check as the pre-commit row, over every .rs file the push changes,
+# so a commit made past the pre-commit stage (a merge resolution, a hook-less box) is still judged before it is public.
+[[pre-push]]
+id = "cargo-fmt"
+run = ["python", "-m", "dev_lab.dev.rustfmtcheck"]
+kit_only = true
+files = '\.rs$'
+pass_files = true
 
 # MEMORY-SHAPE, the change half (dev_lab.dev.memoryadds): a push may only ADD under **/.claude/memory/**, judged net
 # over each pushed range since origin/<integration>. ONE stage, the one that PUBLISHES: immutability starts at
