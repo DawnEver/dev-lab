@@ -1880,3 +1880,21 @@ def test_a_venv_on_the_runner_s_python3_is_refused_at_render_and_the_placeholder
     monkeypatch.setattr(ciworkflows, 'FAMILY_VENV', family_venv('3.99'))
     (moved,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert '--python 3.99' in moved['run']
+
+
+def test_a_pr_workflow_that_skips_drafts_reruns_when_the_draft_is_readied() -> None:
+    """A draft-guarded PR workflow starts on ``ready_for_review``, or a PR opened as a draft keeps a skipped check.
+
+    pull_request's DEFAULT types are opened/synchronize/reopened (hosts-config #201: opened as a draft, skipped,
+    readied -- never re-run). PLANTED CONTROL: a declared ``labeled`` trigger is kept as declared (a draft never earns
+    the label), and a workflow no PR starts is untouched.
+    """
+    for event in sorted(PR_EVENTS):
+        bare = ready_only({'on': {event: {'branches': ['main']}}, 'jobs': {'check': {}}})['on'][event]
+        assert bare == {'types': ['opened', 'synchronize', 'reopened', 'ready_for_review'], 'branches': ['main']}
+        declared = ready_only({'on': {event: {'types': ['opened']}}, 'jobs': {'check': {}}})['on'][event]
+        assert declared['types'] == ['opened', 'ready_for_review']
+        labeled = ready_only({'on': {event: {'types': ['labeled']}}, 'jobs': {'check': {}}})['on'][event]
+        assert labeled['types'] == ['labeled']
+    push = {'on': {'push': {'branches': ['main']}}, 'jobs': {'check': {}}}
+    assert ready_only(push) == push
