@@ -25,7 +25,7 @@ from dev_lab.dev import irmigrate, irpython, irrust
 from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev._irrust_buildrs import build_rs
 from dev_lab.dev.ircheck import load
-from dev_lab.dev.irversion import Level, at_revision, bump_refusal, classify
+from dev_lab.dev.irversion import Level, at_revision, classify, judged_base, range_refusal
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -93,8 +93,15 @@ def stale_refusal(root: Path) -> str | None:
         return str(error)
     if ir is None:
         return None
-    lines = [line for line in (bump_refusal(at_revision(root, 'HEAD'), ir),) if line] + stale(ir) + not_ignored(ir)
+    lines = [line for line in (_bump_refusal(root, ir),) if line] + stale(ir) + not_ignored(ir)
     return '\n'.join(lines) or None
+
+
+def _bump_refusal(root: Path, ir: IR) -> str | None:
+    """The working tree's IR against its merge base with the declared integration branch (``irversion``)."""
+    base, why = judged_base(root)
+    refused = range_refusal(root, base, ir)
+    return f'{refused}\n({why})' if refused and why else refused
 
 
 def _tracked_python(root: Path) -> list[str]:
@@ -224,7 +231,7 @@ def _report(refusals: list[str | None]) -> int:
 
 
 def _generate(root: Path, ir: IR, _parsed: argparse.Namespace) -> int:
-    refused = bump_refusal(at_revision(root, 'HEAD'), ir)
+    refused = _bump_refusal(root, ir)
     if refused:
         return _report([refused])
     for path in irpython.write(ir):

@@ -294,6 +294,9 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
     hosted_on = forge
     for name in base_names(forge):
         declared.setdefault(name, {})
+    # The merge waits on declared merge_checks IN PLACE of the head gates and security (user ruling 2026-11-12):
+    # GATES would post statuses no merge reads, from a door a lockless manifest cannot install.
+    declared.pop(GATES, None) if _merge_checks(text, origin) else None
     shared = merge(base.get(SHARED, {}), declared.pop(SHARED, {}))
     if roles.kind(REVIEW) == HOST:
         require_producer(BACKENDS[forge], JUDGE_HOST, f'{origin}: review bound to a host (a judge)')
@@ -388,6 +391,13 @@ def follow_checks(rendered: dict[str, tuple[Path, dict[str, Any]]]) -> dict[str,
     return out
 
 
+def _merge_checks(text: str, origin: str) -> tuple[str, ...]:
+    """The ``[tool.dev_lab.integrator] merge_checks`` pyproject *text* declares; none without the table."""
+    if not declared_table(tomllib.loads(text), 'integrator', {}):
+        return ()
+    return policy_from(text, origin).merge_checks
+
+
 def _integration(text: str, origin: str) -> str:
     """The integration branch pyproject *text* declares; :data:`FAMILY_INTEGRATION` when it declares no table."""
     if not declared_table(tomllib.loads(text), 'integrator', {}):
@@ -429,7 +439,7 @@ def light_gates(root: Path) -> bool:
 
     Then the security scan and the head gates are that workflow's, never the HPC serve tick's
     (:func:`dev_lab.dev.forgeservesteps.prompt`). A GitHub repo, or a Gitea one whose ``merge`` role is not on ``ci``,
-    renders no :data:`GATES`.
+    renders no :data:`GATES`, nor does one declaring ``merge_checks`` (its merge waits on those instead).
     """
     return repo_forge(root) == 'gitea' and GATES in _placed(root)
 
@@ -458,11 +468,18 @@ def drift(root: Path) -> list[str]:
     for directory in WORKFLOW_DIRS.values():
         if (root / directory).is_dir():
             out += [
-                f'{path}: a workflow no [tool.dev_lab.ci] table declares -- hand-written; declare it in TOML'
+                f'{path}: {_undeclared_why(path)}'
                 for path in sorted((root / directory).iterdir())
                 if path.suffix in {'.yml', '.yaml'} and declared.get(path.name, (None,))[0] != directory
             ]
     return out
+
+
+def _undeclared_why(path: Path) -> str:
+    """Why *path*, a workflow file no render places, is drift -- and its door."""
+    if _rendered_here(path):
+        return f'an earlier render wrote it and nothing renders it now -- re-render (`{RENDER_COMMAND}`) removes it'
+    return 'a workflow no [tool.dev_lab.ci] table declares -- hand-written; declare it in TOML'
 
 
 def _rendered_here(path: Path) -> bool:

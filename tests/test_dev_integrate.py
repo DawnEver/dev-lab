@@ -372,3 +372,26 @@ def test_a_promote_over_an_unreceipted_provisional_grant_is_refused_naming_it_an
     assert grant in found.reasons
     assert any('frozen request' in reason and reason.startswith('Door:') for reason in found.reasons)
     assert git_out(bare, 'rev-parse', 'main') == before
+
+
+def test_a_promote_of_an_unbumped_ir_schema_change_is_refused_over_the_promoted_range(
+    server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """IR-VERSION-NOT-BUMPED: the range judged is trunk..sha, and the refusal carries the bump's door verbatim."""
+    bare, repo = clone_pair(tmp_path)
+    tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
+    before = git_out(bare, 'rev-parse', 'main')
+    answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip)]))
+    judged: list[tuple[str, str]] = []
+    unbumped = 'IR-VERSION-NOT-BUMPED: ... -- set [tool.dev_lab.ir_schema] version = "1.1.0" (at least) ...'
+
+    def refuse(_root: Path, base: str, _new: object, head: str) -> str:
+        judged.append((base, head))
+        return unbumped
+
+    monkeypatch.setattr(integrate, 'range_refusal', refuse)
+    found = promote(repo, client(GITEA, Loopback(server)), tip)
+    assert found.action == 'refused'
+    assert unbumped in found.reasons
+    assert judged == [(before, tip)]
+    assert git_out(bare, 'rev-parse', 'main') == before

@@ -24,6 +24,7 @@ __all__ = [
     'PushLine',
     'clean_merge',
     'git',
+    'has_commit',
     'merging',
     'parse_push_lines',
     'push_range',
@@ -157,7 +158,7 @@ def _line_paths(root: Path, line: PushLine) -> tuple[str, ...]:
     """The paths one pushed ref line changes (:func:`pushed_paths`)."""
     if line.deleted:
         return ()
-    out = git(root, 'log', *push_range(line, known=_has_commit(root, line.remote_sha)))
+    out = git(root, 'log', *push_range(line, known=has_commit(root, line.remote_sha)))
     return tuple(dict.fromkeys(path.strip() for path in out.split('\0') if path.strip()))
 
 
@@ -169,7 +170,8 @@ def push_range(line: PushLine, *, known: bool) -> tuple[str, ...]:
     return ('--cc', *head, line.local_sha, '--not', '--remotes')
 
 
-def _has_commit(root: Path, sha: str) -> bool:
+def has_commit(root: Path, sha: str) -> bool:
+    """*sha* names a commit this object store holds; a remote sha pushed past the last fetch does not."""
     done = _door.run(
         [_GIT, '-C', str(root), 'cat-file', '-e', f'{sha}^{{commit}}'],
         capture_output=True,
