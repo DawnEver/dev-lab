@@ -16,7 +16,7 @@ Notifier, the same set):
   exhausted (:mod:`dev_lab.supervise.components.pressure`, :mod:`dev_lab.dev.hostalarm` for an integrator host);
 * :data:`CONSENT_LOCKOUT` -- the consent issuer locked out while NO grant of the user is in flight on it
   (unsolicited); a lockout during the user's own request is :data:`CONSENT_LOCKOUT_SOLICITED`, a digest kind;
-* :data:`RELOCK_STUCK` (PROPOSED) -- one repo's ops relock failing on :data:`dev_lab.ops.relockwatch.ESCALATE_AFTER`
+* :data:`RELOCK_STUCK` (D216) -- one repo's ops relock failing on :data:`dev_lab.ops.relockwatch.ESCALATE_AFTER`
   consecutive runs, paged once per (repo, cause) (:func:`dev_lab.ops.relockwatch.failures`): forge-a1 failed one
   repo's relock for ~10 h with only a digest line, and its ``pr/relock`` just stopped moving.
 
@@ -92,7 +92,7 @@ SERVER_PRESSURE: Final = 'server-pressure'
 CONSENT_LOCKOUT: Final = 'consent-lockout'
 #: A lockout while the user's own grant is in flight: the user is typing; told in the digest.
 CONSENT_LOCKOUT_SOLICITED: Final = 'consent-lockout-solicited'
-#: One repo's ops relock failing run after run (PROPOSED): an event its reader pages once per (repo, cause).
+#: One repo's ops relock failing run after run (D216): an event its reader pages once per (repo, cause).
 RELOCK_STUCK: Final = 'relock-stuck'
 
 #: The kinds that are a state with an entry and a recovery (paged by :meth:`Router.state`).

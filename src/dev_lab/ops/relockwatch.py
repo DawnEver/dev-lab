@@ -21,7 +21,7 @@ calls :func:`watch` over ``[ops.breakglass] repos``. For each repo whose ``reloc
 The tick triggers nothing: the duty is hourly, and its own failure is already its alert
 (:func:`dev_lab.ops.hostverbs.relock_verb`); this watch is the alarm for a duty that did not run at all.
 
-A DUTY THAT RUNS AND FAILS RUN AFTER RUN ESCALATES (:func:`failures`, PROPOSED). Forge-a1 2026-12-13: one repo's relock
+A DUTY THAT RUNS AND FAILS RUN AFTER RUN ESCALATES (:func:`failures`, D216). Forge-a1 2026-12-13: one repo's relock
 failed every hourly run for ~10 h (``uv lock --upgrade --dry-run`` refused: build-failed); each failure was one
 digest line, no seat saw it, and its ``pr/relock`` just stopped moving. The duty's pass hands its outcomes here: a
 repo failing :data:`ESCALATE_AFTER` consecutive runs pages through the immediate channel
@@ -207,11 +207,13 @@ class Pass(Protocol):
 
 def _escalation(one: Pass, runs: int) -> str:
     door = one.door or _HOST_DOOR.removeprefix('Door: ')
-    return '\n'.join([
-        f'The ops relock of {one.repo} failed {runs} consecutive runs; it is not moving `pr/relock`.',
-        f'Cause: {one.cause}',
-        f'Door: {door}',
-    ])  # fmt: skip
+    return '\n'.join(
+        [
+            f'The ops relock of {one.repo} failed {runs} consecutive runs; it is not moving `pr/relock`.',
+            f'Cause: {one.cause}',
+            f'Door: {door}',
+        ]
+    )
 
 
 def failures(
