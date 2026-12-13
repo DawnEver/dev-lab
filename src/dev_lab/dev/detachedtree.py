@@ -106,3 +106,7 @@ def discard_detached(
     }  # fmt: skip
     log = write_prune_log(main, [json.dumps(record, ensure_ascii=False)])
     return True, f'discarded {tree} at {head[:12]} ({subject}) -- approved: "{words}"; recorded in {log}'
+
+
+# ORIGINAL: 2026-12-13, the detached-tree discard door (user wall 2026-12-13)
+__provenance__ = ('original',)
