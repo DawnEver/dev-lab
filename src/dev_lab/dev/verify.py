@@ -56,7 +56,7 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, diskfull, nativescope, ownerdag, passthrough, verifiedby
+from dev_lab.dev import cargostep, depneeds, diskfull, heavybox, nativescope, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev._verify_native import native_selection
@@ -298,7 +298,7 @@ def _lead(
     try:
         answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
     except Refused as exc:  # the Box refused before any leader (a free-space floor): its own cause and door, unchanged
-        code, _lines = _refused(exc, wait_s=wait_s, offer='')
+        code, _lines = _refused(exc, wait_s=wait_s, offer='', local=post is None)
         return unreachable(f'the box refused: {exc}', Owner.SCHEDULING) if post is not None else code
     shared = json.loads(answer)
     if attached:
@@ -436,15 +436,18 @@ def refused_line(exc: Refused, held: list[Holding], wait_s: float) -> str:
     )
 
 
-def _refused(exc: Refused, *, wait_s: float, offer: str) -> tuple[int, list[str]]:
-    """A run the box refused: its offer (if any), then :func:`refused_line` LAST, and the REFUSED exit code."""
+def _refused(exc: Refused, *, wait_s: float, offer: str, local: bool) -> tuple[int, list[str]]:
+    """A run the box refused: its offer (if any), then :func:`refused_line` LAST, and the REFUSED exit code.
+
+    A *local* (non-producer) refusal is not a block: its line ends with the forge door (D632).
+    """
     try:
         held = holdings()
     except OSError, sqlite3.Error:  # an unreadable ledger still refuses, with the door unnamed
         held = []
     if offer:
         emit(offer, err=True)
-    line = refused_line(exc, held, wait_s)
+    line = refused_line(exc, held, wait_s) + (f' {heavybox.forge_door()}' if local else '')
     emit(line, err=True)
     return ProducerExit.REFUSED, [*([offer] if offer else []), line]
 
@@ -486,7 +489,7 @@ def _judge(
     except MalformedAllowance as exc:
         return _inconclusive(f'verify refuses to run: {exc}')
     except Refused as exc:  # CAPACITY, never a verdict: a producer's claim goes back to claimable (UNREACHABLE)
-        code, lines = _refused(exc, wait_s=wait_s, offer=offer_line(root, head, arguments))
+        code, lines = _refused(exc, wait_s=wait_s, offer=offer_line(root, head, arguments), local=post is None)
         return (unreachable(f'the box is held: {exc}', Owner.SCHEDULING) if post is not None else code), lines
     except UnverifiableLog as exc:
         return _inconclusive(
