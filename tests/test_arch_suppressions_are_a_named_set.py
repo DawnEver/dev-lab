@@ -1351,6 +1351,24 @@ ALLOWED: Final[dict[Site, str]] = {
         'retired_format_refusal'
     ),
     (
+        'src/dev_lab/dev/_frozen_apply.py',
+        'PLC0415',
+        'from dev_lab.dev import _frozen_forum, frozen',
+    ): 'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in apply',
+    (
+        'src/dev_lab/dev/_frozen_apply.py',
+        'PLC0415',
+        'from dev_lab.dev import frozen',
+    ): (
+        'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in '
+        'base_of, passed and repair'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_apply.py',
+        'PLC0415',
+        'from dev_lab.dev._frozen_since import git_or_none',
+    ): 'only a repair reads git history, so only it pays for the frozen git reads',
+    (
         'src/dev_lab/dev/_frozen_receipts.py',
         'PLC0415',
         'from dev_lab.dev.frozen import SELF',
