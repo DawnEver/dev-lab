@@ -84,13 +84,16 @@ def test_the_cli_tick_runs_under_the_lock_and_wall_its_cron_line_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     walls: list[tickwall.Wall | None] = []
+    kits: list[list[str]] = []
     monkeypatch.setattr(tick, 'tick', lambda _name, **kw: walls.append(kw['wall']) or 0)
+    monkeypatch.setattr(tick, 'refresh_kit', lambda names, **_kw: kits.append(names) or 0)  # D213: every tick
     lock = tmp_path / 'alpha.lock'
     assert hpcaccount.main(['tick', 'alpha', '--lock', str(lock), '--wall-minutes', '7']) == 0
     [wall] = walls
     assert wall is not None
     assert wall.wall_s == 420.0
     assert wall.record == tickholder.record_of(lock)
+    assert kits == [['alpha']], 'the kit is refreshed inside the same locked body'
     walls.clear()
     assert hpcaccount.main(['tick', 'alpha']) == 0
     assert walls == [None], 'PLANTED CONTROL: no --lock, no wall'
