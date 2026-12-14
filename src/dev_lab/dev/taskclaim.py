@@ -46,7 +46,7 @@ import lab_commons.launch as _door
 from lab_commons import config as machineconfig
 from lab_commons.quantity import parse
 
-from dev_lab.dev import nativelane
+from dev_lab.dev import _git_config, nativelane
 from dev_lab.dev._task_io import TaskRefused, refuse_if_dry
 from dev_lab.dev._task_record import slug_of
 from dev_lab.dev.checkoutfollow import integration
@@ -381,7 +381,7 @@ def _wire_claim(place: Path, branch: str) -> None:
     try:
         if declared_stages(place):
             install(place)
-    except (HookInstallError, OSError, ValueError, subprocess.SubprocessError) as failed:
+    except (HookInstallError, _git_config.ConfigWriteError, OSError, ValueError, subprocess.SubprocessError) as failed:
         retry = branch.removeprefix(PREFIX)
         msg = (
             f'{branch} is claimed and its worktree is {place.as_posix()}, but Git hooks are not wired: {failed}.\n'
