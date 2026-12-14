@@ -92,10 +92,9 @@ UNAPPROVED: Final = (
 )
 #: A LOSSY refusal's doors (D22 no tags, D217); never ``git merge -s ours`` (#611): ancestors whose content is lost.
 MERGE_OR_DISCARD: Final = (
-    'MERGE-OR-DELETE (D22, no tags): MERGE what is still wanted through a PR; or show the user what dropping it '
-    'discards and, only on their words, ' + DISCARD_DOOR + '; or, integration REIMPLEMENTED it (D217): python -m '
-    'dev_lab.dev.branchprune delete {branch} --superseded-by <integration commit> --evidence "<file>:<line> '
-    '<tests/x.py::test_y>; ..."; else leave it. Never `git merge -s ours`: it loses their content'
+    'MERGE-OR-DELETE (D22): MERGE what is still wanted through a PR; or, on their words, ' + DISCARD_DOOR + '; '
+    'or, reimplemented on integration (D217), branchprune delete {branch} --superseded-by <commit> --evidence '
+    '"<file>:<line> <tests/x.py::test_y>; ..."; else leave it. Never `git merge -s ours`: it loses the content'
 )
 
 
