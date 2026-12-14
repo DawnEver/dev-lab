@@ -56,7 +56,7 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, diskfull, heavybox, nativescope, ownerdag, passthrough, verifiedby
+from dev_lab.dev import cargostep, depneeds, diskfull, heavybox, judges, nativescope, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev._verify_native import native_selection
@@ -88,14 +88,7 @@ from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S, holders_line, serial_w
 from dev_lab.dev.verifysteps import run_verify
 from dev_lab.dev.workstationverdict import after_run, before_run, head_tree, workstation_fields, workstation_refusal
 
-__all__ = [
-    'EXIT_CODES',
-    'is_targeted',
-    'main',
-    'missing_refusal',
-    'project_root',
-    'run_key',
-]
+__all__ = ['EXIT_CODES', 'is_targeted', 'main', 'missing_refusal', 'project_root', 'run_key']
 
 #: The process exit code each outcome maps to. FAIL and INCONCLUSIVE are distinct because their
 #: remedies are distinct: one is "fix the code", the other is "nobody knows yet".
@@ -196,42 +189,7 @@ def _main(argv: list[str] | None) -> int:
     A refused or failed post is one line; it changes neither the verdict nor
     the exit code.
     """
-    parser = argparse.ArgumentParser(
-        prog='python -m dev_lab.dev.verify',
-        description='Run ruff check, ruff format --check, typos and pytest, and print a citable verdict.',
-        epilog='Exit codes: 0 pass, 1 fail (failures named), 2 refused argv, 3 inconclusive (the run cannot say), '
-        '6 refused by the box (nothing will run; the last line names the door).',
-    )
-    parser.add_argument(
-        '--lock-wait',
-        type=lock_wait_arg,
-        default=None,
-        metavar='DURATION',
-        help=(
-            f'ceiling on the wait for this box, a duration such as "30 s" (default {MEASURE_WAIT_S:.0f} s for a '
-            f'selection, {WAIT_S:.0f} s for the producer); "0 s" checks once and refuses'
-        ),
-    )
-    parser.add_argument('--part', default='', help='produce this part (tests/<part>): exactly its need-set')
-    parser.add_argument(
-        '--changed',
-        nargs='?',
-        const='',
-        default=None,
-        metavar='RANGE',
-        help='select only the tests a change reaches (dev_lab.dev.changeselect): the working tree, or a git RANGE',
-    )
-    parser.add_argument(
-        '--serial', action='store_true', help='run with no workers (-n 0): a lost worker cannot hide which test hung'
-    )
-    parser.add_argument(
-        '--price',
-        action='store_true',
-        help='price every test: serial, no per-test timeout (--timeout=0) and every duration (--durations=0)',
-    )
-    parser.add_argument('--rerun', action='store_true', help='run even when the run cache already judged this key')
-    parser.add_argument(nativescope.NATIVE_FREE, action='store_true', help='only the tests no pending native reaches')
-    parser.add_argument('pytest_args', nargs='*', help='extra arguments forwarded to pytest, after a bare --')
+    parser = _parser()
     if retired := _retired(sys.argv[1:] if argv is None else argv):
         emit(retired, err=True)
         return ProducerExit.USAGE
@@ -241,6 +199,7 @@ def _main(argv: list[str] | None) -> int:
     arguments = (*(() if isinstance(chosen, int) else chosen), *parsed.pytest_args, *_mode_args(parsed))
     arguments = nativescope.native_free(root, arguments) if parsed.native_free else arguments  # PROPOSED
     targeted = is_targeted(root, arguments)
+    arguments = judges.widened(root, arguments) if targeted and not (parsed.only or parsed.part) else arguments
     outside, workstation = _outside(root, parsed.part, arguments, targeted=targeted)
     missing = missing_paths(root, arguments)
     refused = missing_refusal(root, missing) if missing else None
@@ -284,6 +243,48 @@ def _main(argv: list[str] | None) -> int:
     if stored is not None and check is not None:
         emit(after_run(check, stored, _CONCLUSION_OF.get(code, Conclusion.INCONCLUSIVE)))
     return code
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The argv grammar of verify."""
+    parser = argparse.ArgumentParser(
+        prog='python -m dev_lab.dev.verify',
+        description='Run ruff check, ruff format --check, typos and pytest, and print a citable verdict.',
+        epilog='Exit codes: 0 pass, 1 fail (failures named), 2 refused argv, 3 inconclusive (the run cannot say), '
+        '6 refused by the box (nothing will run; the last line names the door).',
+    )
+    parser.add_argument(
+        '--lock-wait',
+        type=lock_wait_arg,
+        default=None,
+        metavar='DURATION',
+        help=(
+            f'ceiling on the wait for this box, a duration such as "30 s" (default {MEASURE_WAIT_S:.0f} s for a '
+            f'selection, {WAIT_S:.0f} s for the producer); "0 s" checks once and refuses'
+        ),
+    )
+    parser.add_argument('--part', default='', help='produce this part (tests/<part>): exactly its need-set')
+    parser.add_argument(
+        '--changed',
+        nargs='?',
+        const='',
+        default=None,
+        metavar='RANGE',
+        help='select only the tests a change reaches (dev_lab.dev.changeselect): the working tree, or a git RANGE',
+    )
+    parser.add_argument(
+        '--serial', action='store_true', help='run with no workers (-n 0): a lost worker cannot hide which test hung'
+    )
+    parser.add_argument(
+        '--price',
+        action='store_true',
+        help='price every test: serial, no per-test timeout (--timeout=0) and every duration (--durations=0)',
+    )
+    parser.add_argument('--only', action='store_true', help='run only what is named: add no test judging the change')
+    parser.add_argument('--rerun', action='store_true', help='run even when the run cache already judged this key')
+    parser.add_argument(nativescope.NATIVE_FREE, action='store_true', help='only the tests no pending native reaches')
+    parser.add_argument('pytest_args', nargs='*', help='extra arguments forwarded to pytest, after a bare --')
+    return parser
 
 
 def _lead(
