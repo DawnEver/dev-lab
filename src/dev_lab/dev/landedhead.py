@@ -43,4 +43,5 @@ def note(rule: str, number: int, branch: str, into: str, base: str) -> str:
     )
 
 
+# ORIGINAL: 2026-12-14, a task head whose PR a break-glass landing closed continues (D103/D104/D558)
 __provenance__ = ('original',)
