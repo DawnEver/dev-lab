@@ -18,6 +18,12 @@ THE RECEIPT is the one the ruling door already writes: a user-ruling row of the 
 (:data:`dev_lab.dev.taskjournal.USER_RULING`, written by ``task decide ... --reason "<their words>"``) naming the
 name as a whole word. A declared name no such row names is refused, pending, naming it and that door. An unreadable
 journal is no receipt.
+
+THE SCOPE (user ruling D227): a receipt covers only user-visible vocabulary -- verbs, flags, rule IDs, trailers,
+config keys, terms. A private implementation name needs none, so a ``Proposed:`` trailer naming one is refused as
+over-marking (:func:`private`): a name with a leading-underscore segment (``_cargo_failures.Tap``), a dotted path
+whose leading segments are a module of the head's ``src/`` (``pkg.mod.Tap``), or a bare identifier the head's
+``src/`` defines as a Python name and holds as no verb (``reach_mem_gb``). Its door: drop the trailer.
 """
 
 from __future__ import annotations
@@ -40,11 +46,13 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import PullRequest
 
-__all__ = ['PROPOSED', 'declared', 'new_names', 'proposed_walls']
+__all__ = ['PROPOSED', 'declared', 'new_names', 'private', 'proposed_walls']
 
 PROPOSED: Final = 'PROPOSED-BEFORE-COMMIT'
 _GIT: Final = shutil.which('git') or 'git'
 _TRAILER: Final = re.compile(r'^Proposed:[ \t]*(\S+)[ \t]*$', re.MULTILINE)
+_DOTTED: Final = re.compile(r'[A-Za-z_]\w*(\.[A-Za-z_]\w*)+')
+_IDENT: Final = re.compile(r'[a-z_][a-z0-9]*(_[a-z0-9]+)+')
 _ID: Final = '[A-Z][A-Z0-9]*(-[A-Z0-9]+)+'
 #: Where a name is declared: (the POSIX ERE ``git grep`` reads its line with, the pathspec holding it); the name is
 #: the line's first group.
@@ -88,6 +96,34 @@ def declared(root: Path, since: str, head: str) -> set[str]:
     return set(_TRAILER.findall(_git(root, 'log', '--format=%B', f'{since}..{head}')[1]))
 
 
+def _is_module(root: Path, head: str, parts: list[str]) -> bool:
+    """Whether some leading run of *parts* names a module or package of *head*'s ``src/``."""
+    for n in range(len(parts) - 1, 0, -1):
+        stem = '/'.join(parts[:n])
+        for spec in (f'src/{stem}.py', f'src/{stem}/__init__.py', f'src/*/{stem}.py', f'src/*/{stem}/__init__.py'):
+            if _git(root, 'ls-files', '--with-tree', head, '--error-unmatch', '--', spec)[0] == 0:
+                return True
+    return False
+
+
+def _defines(root: Path, head: str, name: str) -> bool:
+    """Whether *head*'s ``src/`` defines *name* as a Python name (a def, a class, an assignment)."""
+    pattern = (
+        f'^[[:space:]]*((async[[:space:]]+)?def|class)[[:space:]]+{name}([^A-Za-z0-9_]|$)'
+        f'|^[[:space:]]*{name}[[:space:]]*(:|=[^=])'
+    )
+    return _git(root, 'grep', '-q', '-E', pattern, head, '--', 'src/*.py')[0] == 0
+
+
+def private(root: Path, head: str, name: str) -> bool:
+    """Whether *name* is a private implementation name of *head*'s tree, which no receipt covers (D227)."""
+    if any(part.startswith('_') for part in name.split('.')):
+        return True
+    if _DOTTED.fullmatch(name):
+        return _is_module(root, head, name.split('.'))
+    return bool(_IDENT.fullmatch(name)) and name not in _names(root, head) and _defines(root, head, name)
+
+
 def _ledger_journal(slug: str) -> str:
     return ledger_journal(taskledger.ledger(), slug)
 
@@ -109,10 +145,24 @@ def proposed_walls(
     """:data:`PROPOSED` for *pull*'s new names undeclared, and for its declared names no user receipt covers."""
     head = head or pull.head_sha
     code, since = _git(root, 'merge-base', f'origin/{pull.base}', head)
-    if code != 0 or not (added := new_names(root, since.strip(), head)):
+    if code != 0:
         return []
     trailers, slug = declared(root, since.strip(), head), slug_on(pull.head)
     walls: list[Wall] = []
+    if over := sorted(name for name in trailers if private(root, head, name)):
+        walls.append(
+            Wall(
+                PROPOSED,
+                f'#{pull.number} head {head[:12]} marks {", ".join(over)} PROPOSED with a `Proposed:` trailer, but a '
+                'private implementation name (a leading-underscore segment, a module internal, an internal Python '
+                'name) is no vocabulary: a receipt covers only verbs, flags, rule IDs, trailers, config keys and '
+                'terms (D227)',
+                'drop the trailer (git commit --amend on the unpushed commit; a pushed one is reworded on the lane '
+                'before it reaches the integration branch); a private name needs no receipt and carries no PROPOSED '
+                'mark',
+            )
+        )
+    added = new_names(root, since.strip(), head)
     if undeclared := [name for name in added if name not in trailers]:
         walls.append(
             Wall(

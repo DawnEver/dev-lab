@@ -89,3 +89,43 @@ def test_a_new_verb_waits_like_a_rule_id(tmp_path: Path) -> None:
     pull = _repo(tmp_path, verb='launch', message='feat: x\n\nProposed: launch')
     assert _walls(tmp_path, pull, '') != []
     assert _walls(tmp_path, pull, RECEIPT) == []
+
+
+def _private_repo(root: Path, trailer: str) -> _Pull:
+    """A head adding only private code (a module ``pkg/mod.py`` and a name ``reach_mem_gb``) under *trailer*."""
+    pull = _repo(root, message=f'feat: x\n\nProposed: {trailer}' if trailer else 'feat: x')
+    (root / 'src' / 'pkg').mkdir()
+    (root / 'src' / 'pkg' / 'mod.py').write_text('class Tap: ...\n', encoding='utf-8')
+    (root / 'src' / 'other.py').write_text('reach_mem_gb = 1\n', encoding='utf-8')
+    _git(root, 'add', '-A')
+    _git(root, 'commit', '-q', '--amend', '--no-edit')
+    return _Pull(pull.number, pull.head, pull.base, _git(root, 'rev-parse', 'HEAD'))
+
+
+def test_a_proposed_trailer_naming_a_private_name_is_refused_naming_d227_and_the_door(tmp_path: Path) -> None:
+    for i, name in enumerate(('_cargo_failures.Tap', 'pkg.mod.Tap', 'reach_mem_gb')):
+        root = tmp_path / str(i)
+        root.mkdir()
+        (said,) = _walls(root, _private_repo(root, name), RECEIPT)
+        assert said.startswith(f'{PROPOSED}: ')
+        assert name in said
+        assert 'D227' in said
+        assert 'drop the trailer' in said
+
+
+def test_a_private_name_with_no_trailer_is_admitted(tmp_path: Path) -> None:
+    assert _walls(tmp_path, _private_repo(tmp_path, ''), '') == []
+
+
+def test_a_public_verb_without_a_receipt_is_refused_and_with_one_admitted(tmp_path: Path) -> None:
+    pull = _repo(tmp_path, verb='launch', message='feat: x\n\nProposed: launch')
+    (said,) = _walls(tmp_path, pull, '')
+    assert 'declares PROPOSED launch' in said
+    assert _walls(tmp_path, pull, RECEIPT) == []
+
+
+def test_public_shaped_trailers_without_new_code_are_not_called_private(tmp_path: Path) -> None:
+    for i, name in enumerate(('--dry-run', 'IR-Schema-Major', 'tool.dev_lab.freeze.repo', 'standing-orders')):
+        root = tmp_path / str(i)
+        root.mkdir()
+        assert _walls(root, _private_repo(root, name), '') == []
