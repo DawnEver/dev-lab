@@ -56,7 +56,17 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, diskfull, heavybox, nativescope, ownerdag, passthrough, verifiedby
+from dev_lab.dev import (
+    cargostep,
+    depneeds,
+    diskfull,
+    evidencestatus,
+    heavybox,
+    nativescope,
+    ownerdag,
+    passthrough,
+    verifiedby,
+)
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev._verify_native import native_selection
@@ -82,6 +92,7 @@ from dev_lab.dev.runcache import cache_path, cached, remember
 from dev_lab.dev.selection import is_targeted, missing_paths
 from dev_lab.dev.skipallowance import MalformedAllowance
 from dev_lab.dev.treedirt import status_paths
+from dev_lab.dev.verdict import Verdict
 from dev_lab.dev.verdictenv import verdict_env
 from dev_lab.dev.verdictstore import ContentKey, Found
 from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S, holders_line, serial_width
@@ -230,6 +241,9 @@ def _main(argv: list[str] | None) -> int:
         help='price every test: serial, no per-test timeout (--timeout=0) and every duration (--durations=0)',
     )
     parser.add_argument('--rerun', action='store_true', help='run even when the run cache already judged this key')
+    parser.add_argument(  # PROPOSED: the author's evidence/verify on the commit a clean run measured (D320)
+        '--post', action='store_true', help='run afresh and post evidence/verify on HEAD (EVIDENCE-AT-HEAD)'
+    )
     parser.add_argument(nativescope.NATIVE_FREE, action='store_true', help='only the tests no pending native reaches')
     parser.add_argument('pytest_args', nargs='*', help='extra arguments forwarded to pytest, after a bare --')
     if retired := _retired(sys.argv[1:] if argv is None else argv):
@@ -263,9 +277,8 @@ def _main(argv: list[str] | None) -> int:
     if stale:
         emit(f'verify: inconclusive -- nothing ran: {stale}', err=True)
         return EXIT_CODES[Conclusion.INCONCLUSIVE]
-    key = run_key(root, arguments)
-    cache = cache_path(root)
-    cited = None if parsed.rerun else cached(cache, tree=key.tree, env=key.env, selector=key.selector)
+    key, cache = run_key(root, arguments), cache_path(root)
+    cited = None if parsed.rerun or parsed.post else cached(cache, tree=key.tree, env=key.env, selector=key.selector)
     if cited is not None:
         emit(
             f'verify: CITED {cited.result} -- the run cache ({cache}) already judged this tree, env and selection; '
@@ -280,19 +293,34 @@ def _main(argv: list[str] | None) -> int:
     stored, check = _stored(root, parsed.part, key, producer=post is not None and not posted and not parsed.rerun)
     if stored is not None and check is None:
         return EXIT_CODES[stored.result]
-    code = _lead(root, arguments, key, cache, wait_s=wait_s, post=shard.post if shard and post else post)
+    code = _lead(
+        root,
+        arguments,
+        key,
+        cache,
+        wait_s=wait_s,
+        post=shard.post if shard and post else post,
+        evidence=functools.partial(evidencestatus.post_verify, root) if parsed.post else None,
+    )
     if stored is not None and check is not None:
         emit(after_run(check, stored, _CONCLUSION_OF.get(code, Conclusion.INCONCLUSIVE)))
     return code
 
 
 def _lead(
-    root: Path, arguments: tuple[str, ...], key: RunKey, cache: Path, *, wait_s: float, post: Callable[..., str] | None
+    root: Path,
+    arguments: tuple[str, ...],
+    key: RunKey,
+    cache: Path,
+    *,
+    wait_s: float,
+    post: Callable[..., str] | None,
+    evidence: Evidence | None = None,
 ) -> int:
     """Run *key* once across the box -- leading it, or attaching to the run in flight; the exit code."""
 
     def lead() -> str:
-        code, lines = _judge(root, arguments, key, cache, wait_s=wait_s, post=post)
+        code, lines = _judge(root, arguments, key, cache, wait_s=wait_s, post=post, evidence=evidence)
         return json.dumps({'code': code, 'lines': lines})
 
     try:
@@ -303,6 +331,8 @@ def _lead(
     shared = json.loads(answer)
     if attached:
         emit('verify: ATTACHED to the run already in flight for this tree, env and selection; its answer:')
+        if evidence is not None:
+            emit('verify --post: nothing posted by an attached run -- re-run with --post once it ends')
         for line in shared['lines']:
             emit(line)
     return int(shared['code'])
@@ -321,6 +351,9 @@ def _outside(root: Path, part: str, arguments: tuple[str, ...], *, targeted: boo
     why = workstation_refusal(root, part, full=not arguments)
     return (None, workstation_fields(root)) if why is None else (f'{outside} Or: {why}.', {})
 
+
+#: The ``verify --post`` poster: the verdict and the commit it is about (``None``: none) -> the line to print.
+type Evidence = Callable[[Verdict, str | None], str]
 
 #: The conclusion an exit code says (the inverse of :data:`EXIT_CODES`).
 _CONCLUSION_OF: Final = {code: conclusion for conclusion, code in EXIT_CODES.items()}
@@ -477,11 +510,19 @@ def failure_lines(failures: tuple[str, ...], log: Path) -> list[str]:
 
 
 def _judge(
-    root: Path, arguments: tuple[str, ...], key: RunKey, cache: Path, *, wait_s: float, post: Callable[..., str] | None
+    root: Path,
+    arguments: tuple[str, ...],
+    key: RunKey,
+    cache: Path,
+    *,
+    wait_s: float,
+    post: Callable[..., str] | None,
+    evidence: Evidence | None = None,
 ) -> tuple[int, list[str]]:
     """The leader's run: judge, stamp, cache, post the parts, and return the exit code with the lines it printed.
 
-    *arguments* is what pytest ran; *post* posts the parts (``None``: not the producer).
+    *arguments* is what pytest ran; *post* posts the parts (``None``: not the producer); *evidence* posts the
+    author's ``evidence/verify`` on the commit the run is about (``verify --post``, :mod:`evidencestatus`).
     """
     head, start = head_sha(root), status_paths(root)
     try:
@@ -506,6 +547,8 @@ def _judge(
         remember(cache, verdict, tree=key.tree, env=key.env, selector=key.selector, commit=commit or '')
     if post is not None:
         emit(post(verdict.log.path, commit, settled=verdict.result.outcome.settled))
+    if evidence is not None:
+        emit(evidence(verdict, commit))
     return EXIT_CODES[verdict.result.outcome], lines
 
 

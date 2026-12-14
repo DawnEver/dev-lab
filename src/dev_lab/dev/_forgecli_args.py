@@ -15,7 +15,7 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, issuetracked, prheads, privatemarkers, queuecomment
+from dev_lab.dev import forgedraft, forgepr, prheads, privatemarkers, queuecomment
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.forgepublish import issue_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
@@ -96,14 +96,9 @@ def _edit_args(editing: argparse.ArgumentParser) -> None:
     )
 
 
-def _issue_number(sub: argparse.ArgumentParser, verb: str) -> None:
-    """``issue view|close N``; a close also takes the verification line CLOSE-ON-VERIFIED-ORIGIN reads."""
+def _issue_number(sub: argparse.ArgumentParser) -> None:
+    """``issue view|close N``; a tracked issue's close is ``forge task verify N --close`` (CLOSE-ON-VERIFIED-ORIGIN)."""
     sub.add_argument('number', type=int)
-    if verb == 'close':
-        sub.add_argument(
-            '--verified', default=None,
-            help=f'a {issuetracked.TRACKED} issue closes only with `{issuetracked.LINE_FORMAT}`',
-        )  # fmt: skip
 
 
 def pr_verbs(names: Iterable[str]) -> str:
@@ -146,7 +141,7 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument('--limit', type=int, default=30)
     listing.add_argument('--label', action='append', default=[], help='only issues carrying it (repeatable)')
     for name in ('view', 'close'):
-        _issue_number(_verb(issue, name), name)
+        _issue_number(_verb(issue, name))
     _reopen_args(_verb(issue, 'reopen'))
     create = _verb(issue, 'create')
     create.add_argument('--title', required=True)
