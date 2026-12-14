@@ -352,7 +352,7 @@ def test_the_tick_merges_a_green_pr_once_declared_and_never_without(tmp_path: Pa
     assert forge.deleted_refs == ['pr/x'], 'a pr/* head is ephemeral: deleted losslessly after the merge'
     (comment,) = forge.comments[number]
     assert marker(Marker.INTEGRATION) in comment['body']
-    assert 'merged by the forge' in comment['body']
+    assert 'landed into `integrate/main`; merged' in comment['body'], 'the one landing (D220), not the merge API alone'
 
 
 def test_the_tick_leaves_the_merge_to_a_repo_s_merge_job_and_still_says_the_decision(

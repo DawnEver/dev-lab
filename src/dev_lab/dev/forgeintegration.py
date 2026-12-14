@@ -263,7 +263,10 @@ def settle(root: Path, child: Child, policy: Policy, said: Feedback) -> Feedback
         # stamp lands with it; never the forge's merge API alone, which writes a tree no stamp can enter
         pull = dataclasses.replace(child.client.pr_view(child.pr), head_sha=child.head)
         try:
-            line, summary = land(root, child.client, pull, found.message, f'into `{policy.integration}`'), _MERGED
+            line, summary = (
+                land(root, child.client, pull, found.message, f'landed into `{policy.integration}`'),
+                _MERGED,
+            )
         except NotMerged as refused:
             line, summary = str(refused), f'{said.summary}; NOT merged'
         if found.unreviewed:

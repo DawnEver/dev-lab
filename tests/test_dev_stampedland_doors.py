@@ -97,7 +97,7 @@ def test_the_integration_tick_lands_through_the_one_stamped_landing(monkeypatch:
     monkeypatch.setattr(forgeintegration, 'land', lambda _r, _c, p, m, s: landed.append((p.head_sha, m, s)) or STAMPED)
     policy = cast('forgeintegration.Policy', SimpleNamespace(pr_merges_since='2026-01-01', integration=BRANCH))
     said = forgeintegration.settle(Path(), child, policy, forgeintegration.Feedback('t', 'pending', 's'))
-    assert landed == [('b' * 40, 'Merge', f'into `{BRANCH}`')]  # the judged head, never the re-read one
+    assert landed == [('b' * 40, 'Merge', f'landed into `{BRANCH}`')]  # the judged head, never the re-read one
     assert STAMPED in said.text
 
 
