@@ -6,13 +6,13 @@ import argparse
 
 import pytest
 
-from dev_lab.dev import verify
+from dev_lab.dev import _verify_args
 from dev_lab.dev.selection import census_scope
 
 
 @pytest.fixture(autouse=True)
 def _xdist(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(verify, 'serial_width', lambda: ['-n', '0'])
+    monkeypatch.setattr(_verify_args, 'serial_width', lambda: ['-n', '0'])
 
 
 @pytest.mark.parametrize(
@@ -24,7 +24,7 @@ def _xdist(monkeypatch: pytest.MonkeyPatch) -> None:
     ],
 )
 def test_each_mode_names_exactly_its_arguments(*, serial: bool, price: bool, expected: tuple[str, ...]) -> None:
-    assert verify._mode_args(argparse.Namespace(serial=serial, price=price)) == expected
+    assert _verify_args.mode_args(argparse.Namespace(serial=serial, price=price)) == expected
 
 
 @pytest.mark.parametrize(('serial', 'price'), [(True, False), (False, True)])
@@ -35,7 +35,7 @@ def test_no_mode_makes_its_own_run_unjudgeable(*, serial: bool, price: bool, nod
     Measured 2026-11-30 (a consumer): ``verify --serial -- <one node>`` passed in pytest and was answered
     INCONCLUSIVE, "cannot establish skip census scope for pytest option(s) -n" -- the door's own ``-n 0``.
     """
-    mode = verify._mode_args(argparse.Namespace(serial=serial, price=price))
+    mode = _verify_args.mode_args(argparse.Namespace(serial=serial, price=price))
     assert census_scope((node, *mode)) == (False, ()), 'a selected node: a scoped census, and no refusal'
     assert census_scope(mode) == (True, ()), 'the whole suite, serially: still the full census'
 

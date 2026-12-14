@@ -1,10 +1,12 @@
-"""THE IR SCHEMA DOOR: ``python -m dev_lab.dev.irschema {generate,check,rust,migrate,affected} [--root ROOT]``.
+"""THE IR SCHEMA DOOR: ``python -m dev_lab.dev.irschema {generate,check,rust,migrate,affected,settle} [--root ROOT]``.
 
 The format is ``docs-src/dev/ir-schema.md``. ``generate`` writes the Python (git-ignored; the IR version is read
 from the declared ``version_file``, which only a landing stamps, D220); ``check`` refuses a missing or stale
 generated file by name, and :func:`stale_refusal` is the same check as ``verify`` runs it; ``rust --out DIR`` is
 what a ``build.rs`` calls; ``migrate`` is the one migrate door; ``affected`` names the modules consuming the
-records a change touched.
+records a change touched; ``settle SHA`` (PROPOSED) is the catch-up door for a landing that skipped its stamp: it
+writes the version that landing was due and prints the trailers the catch-up commit carries
+(:func:`dev_lab.dev.irstamp.catch_up`).
 :func:`changed_reach` is how ``verify --changed`` widens or narrows a selection by the change's class.
 
 EXIT CODES: 0 done or nothing to do; 1 refused (each refusal printed with its door).
@@ -25,6 +27,7 @@ from dev_lab.dev import irmigrate, irpython, irrust
 from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev._irrust_buildrs import build_rs
 from dev_lab.dev.ircheck import load
+from dev_lab.dev.irstamp import catch_up
 from dev_lab.dev.irversion import Level, at_revision, classify
 
 if TYPE_CHECKING:
@@ -187,6 +190,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )  # fmt: skip
     affected = verbs.add_parser('affected', help='the change class and the modules consuming the touched records')
     affected.add_argument('--revision', default='HEAD')
+    settle = verbs.add_parser('settle', help='PROPOSED: write the version an unstamped landing was due, print trailers')
+    settle.add_argument('sha', help='the first-parent landing integrate promote names IR-VERSION-UNSTAMPED')
     parsed = parser.parse_args(argv)
     root = parsed.root.resolve()
     if parsed.verb == 'check':
@@ -230,7 +235,20 @@ def _affected(root: Path, ir: IR, parsed: argparse.Namespace) -> int:
     return 0
 
 
-_VERBS: Final = {'generate': _generate, 'rust': _rust, 'migrate': _migrate, 'affected': _affected}
+def _settle(root: Path, ir: IR, parsed: argparse.Namespace) -> int:
+    try:
+        due, trailers = catch_up(root, parsed.sha)
+    except ValueError as refused:
+        return _report([f'{refused}. Door: run integrate promote to name the unstamped landing, then settle it'])
+    path = ir.declaration.root / due.path
+    path.write_text(f'{due.version}\n', encoding='utf-8', newline='\n')
+    emit(f'irschema: wrote {due.path} = {due.version}; commit it alone, the message ending with:\n\n{trailers}')
+    return 0
+
+
+_VERBS: Final = {
+    'generate': _generate, 'rust': _rust, 'migrate': _migrate, 'affected': _affected, 'settle': _settle,
+}  # fmt: skip
 
 if __name__ == '__main__':
     raise SystemExit(main())
