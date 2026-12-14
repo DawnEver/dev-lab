@@ -86,9 +86,8 @@ HOOK_MODES: Final = ('enforce', 'warn')
 #: (:mod:`dev_lab.dev.devprofile`); ``servers`` -- the servers every workstation operates, by address
 #: (:mod:`dev_lab.dev.devservers`).
 FAMILY_ONLY: Final = ('default', 'apps', 'servers')
-#: ``[dev]`` keys that are one machine's facts and never the family's: ``channels`` -- session channel source ->
-#: the user whose messages through it ARE the machine's user (an undeclared channel or user carries no authority);
-#: ``client_keys`` -- the machine's ssh client public keys, from which a server derives who may reach its approval
+#: ``[dev]`` keys that are one machine's facts and never the family's: ``client_keys`` -- the machine's ssh client
+#: public keys, from which a server derives who may reach its approval
 #: accounts (:mod:`dev_lab.ops.clientkeys`); ``hostname`` -- the machine's own host name, one of the labels
 #: it is known by (:func:`dev_lab.dev.machineroutes.identities`); ``forge_reach`` -- the transports its own network lets
 #: it reach the forge by (:data:`FORGE_REACH`); ``hpc_reach`` -- how its network reaches each cluster
@@ -102,7 +101,6 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: a reboot, rendered as ``[devhost] persist``: every tool home derives under it and session start rebuilds the rest
 #: (:func:`dev_lab.dev.devdeclared.persisted`, :mod:`dev_lab.dev.ephemeralbox`).
 HOST_ONLY: Final = (
-    'channels',
     'client_keys',
     'hostname',
     'forge_reach',
@@ -114,9 +112,11 @@ HOST_ONLY: Final = (
     'persist',
 )
 #: ``[dev]`` keys the family declares for every machine and a host may OVERRIDE with a different value: ``forges`` --
-#: the workstation login is one person's, so another person's machine names its own. A host restating the family's
-#: value is still refused: one fact, one place.
-OVERRIDABLE: Final = ('forges',)
+#: the workstation login is one person's, so another person's machine names its own; ``channels`` -- session channel
+#: source -> the user whose messages through it ARE the machine's user (an undeclared channel or user carries no
+#: authority): the user's own Telegram is declared ONCE for every dev machine (user ruling 2026-12-14), and another
+#: person's machine names its own user. A host restating the family's value is still refused: one fact, one place.
+OVERRIDABLE: Final = ('forges', 'channels')
 #: The machine-file table ``[dev] channels`` renders into, as ``[agent] channels``: its consumer is the agent session
 #: (the harness and its channel plugins), not the dev tooling, so the table is named for who reads it.
 CHANNELS_TABLE: Final = 'agent'
@@ -390,8 +390,8 @@ def usable(dev: Mapping[str, Any]) -> tuple[int | None, int | None]:
 def declared_channels(live: Mapping[str, Any] | None = None) -> dict[str, str]:
     """Return this machine's session channels: source -> the user whose messages through it ARE the machine's user.
 
-    Read from the machine file's ``[agent] channels`` (the render of the host file's ``[dev] channels``). Empty when
-    none is declared: an undeclared channel or user carries no authority.
+    Read from the machine file's ``[agent] channels`` (the render of the effective ``[dev] channels``: the family's
+    under the host's). Empty when none is declared: an undeclared channel or user carries no authority.
 
     Raises:
         ValueError: the table is not non-empty source strings to non-empty user strings -- never read past.
