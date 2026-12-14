@@ -681,9 +681,9 @@ def test_the_continue_workflows_pr_of_a_trusted_landed_pr_is_not_external(
     Measured 2026-12-14: cc-config #118 (continuing a trusted, merged PR) waited on EXTERNAL forever. PLANTED
     CONTROLS: the same bot PR without the marker, continuing a stranger's PR, or from a fork.
     """
-    work, forge, number, head = _hub_pr(tmp_path)
-    landed = forge.add_pull('pr/x', 'integrate/main', title='feat', sha='d' * 40)
-    forge.pulls[landed].update(state='closed', merged=True, user={'login': landed_by})
+    work, forge, landed, head = _hub_pr(tmp_path)
+    forge.pulls[landed].update(title='feat', state='closed', merged=True, user={'login': landed_by})
+    number = forge.add_pull('pr/x', 'integrate/main', sha=head)  # opened after #landed, as continue.yml does
     pull = forge.pulls[number]
     pull['user'] = {'login': 'github-actions[bot]'}
     if marked:
