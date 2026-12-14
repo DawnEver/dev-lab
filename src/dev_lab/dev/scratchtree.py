@@ -20,6 +20,7 @@ import lab_commons.launch as _door
 from lab_commons.proc import kill_process_tree
 
 from dev_lab.dev import heavybox, nativelane, sessionworktrees, venvcurrent, venvfollow
+from dev_lab.dev._git_config import ConfigWriteError
 from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
 from dev_lab.dev.hook_install import HookInstallError, install
@@ -97,7 +98,7 @@ def _wire(tree: Path) -> str:
     """Install *tree*'s hook shims; ``''`` when it is protected, else the ``FAILED`` line naming why."""
     try:
         install(tree)
-    except (HookInstallError, subprocess.SubprocessError, OSError) as why:
+    except (HookInstallError, ConfigWriteError, subprocess.SubprocessError, OSError) as why:
         return f'FAILED   {tree} was made but its hooks are not wired: {why}'
     return ''
 
