@@ -97,8 +97,9 @@ def test_a_landing_closes_and_deletes_every_fold_on_integration_and_nothing_else
     assert forge.pulls[numbers['pr/t/part']]['state'] == 'closed', said
     [closing] = [c['body'] for c in forge.comments[numbers['pr/t/part']]]
     assert f'folded into #{numbers["task"]} (landed as {landed_as[:12]})' in closing
-    for gone in ('pr/t/part', 'pr/o/named', 'pr/t/integration'):
+    for gone in ('pr/t/part', 'pr/o/named'):
         assert not _on_origin(work, gone), (gone, said)
+    assert _on_origin(work, 'pr/t/integration'), 'the task head outlives its landing (D103/D558)'
     assert _on_origin(work, 'pr/o/unlanded'), 'PLANTED CONTROL: named, but its content is not on integration'
     assert forge.pulls[numbers['pr/o/unlanded']]['state'] == 'open'
     assert _on_origin(work, 'pr/t/rescue-x'), 'PLANTED CONTROL: a rescue branch (D533) is never cleaned away'
@@ -107,7 +108,7 @@ def test_a_landing_closes_and_deletes_every_fold_on_integration_and_nothing_else
     assert 'pr/o/unlanded: named but not folded' in report, report
     assert 'Door:' in report, report
     [record] = [json.loads(one) for one in said if EVENT in one]
-    assert sorted(record['deleted']) == ['pr/o/named', 'pr/t/integration', 'pr/t/part']
+    assert sorted(record['deleted']) == ['pr/o/named', 'pr/t/part']
     assert 'not cleaned' in line, line
 
 

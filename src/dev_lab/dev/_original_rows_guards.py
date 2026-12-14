@@ -25,4 +25,5 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'reap',  # ORIGINAL: 2026-12-01, the reap door for leaked family processes
     'repomaint',  # ORIGINAL: 2026-12-02, a big checkout's object store measured and maintained (v1 #1246)
     'indexlock',  # ORIGINAL: 2026-12-01, a git index lock a killed hook left behind is cleared
+    'landedhead',  # ORIGINAL: 2026-12-14, a task head whose PR a break-glass landing closed continues (D103/D558)
 )

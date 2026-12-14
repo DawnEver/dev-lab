@@ -969,6 +969,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.increment` -- an integration tip is verified incrementally: its nearest PASS ancestor plus what
   changed since.
 * :mod:`dev_lab.dev.indextree` -- the tree a checkout's index records, read without taking ``index.lock``.
+* :mod:`dev_lab.dev.landedhead` -- a task head whose closed PR LANDED (head on integration/trunk) continues.
 * :mod:`dev_lab.dev.landingfolds` -- FOLDS-CLEANED-AT-LANDING: a landing task PR closes and deletes what it folds.
 * :mod:`dev_lab.dev.lazymodule` -- a module bound now and executed on its first attribute read.
 * :mod:`dev_lab.dev.nativeprebuilt` -- the native follows the tree: a seat fetches the prebuilt native its tree's

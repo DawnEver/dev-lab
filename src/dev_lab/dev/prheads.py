@@ -14,8 +14,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dev_lab.dev import taskhead, taskmodules
-from dev_lab.dev.closedpush import closed_unmerged
+from dev_lab.dev import landedhead, taskhead, taskmodules
+from dev_lab.dev.closedpush import closed_unmerged, git_ancestry
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgepulls import pr_by_head, pr_list
 from dev_lab.dev.lanepolicy import IntegrationNotDeclared, load_policy
@@ -86,10 +86,13 @@ def _other_open(root: Path, head: str, task: str, pulls: Callable[[], Sequence[P
 
 def task_head(root: Path, task: str) -> str:
     """*task*'s integration head as the forge reads it now (raises :class:`dev_lab.dev.taskhead.HeadUnsettled`)."""
-    client, base = client_for(root), load_policy(root).integration
+    client, policy = client_for(root), load_policy(root)
+    base, ancestry = policy.integration, git_ancestry(root)
 
     def closed(head: str) -> bool:
-        return closed_unmerged(pr_by_head(client, head, base)) is not None
+        """Closed unmerged and NOT landed: a landed head continues (:mod:`dev_lab.dev.landedhead`, D103/D558)."""
+        pull = closed_unmerged(pr_by_head(client, head, base))
+        return pull is not None and not landedhead.landed_into(head, pull.head_sha, (base, policy.trunk), ancestry)
 
     return taskhead.integration_head(task, pr_list(client), base, closed)
 

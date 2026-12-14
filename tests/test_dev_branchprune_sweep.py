@@ -78,6 +78,7 @@ def test_landed_branches_are_deleted_and_every_other_branch_survives(tmp_path: P
     tip = advance(work, 'integrate/main', 'i.txt', 'i\n')
     run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/feat/done')
     run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/session/keep')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/pr/t/integration')  # landed task head
     squashed = _squash_landed(work, 'pr/squashed')
     advance(work, 'lane/mine', 'm.txt', 'm\n')
     opened = advance(work, 'pr/open', 'o.txt', 'o\n')
@@ -88,7 +89,7 @@ def test_landed_branches_are_deleted_and_every_other_branch_survives(tmp_path: P
     assert not _on_origin(work, 'feat/done')
     assert not _on_origin(work, 'pr/squashed'), 'content-landed under a different sha'
     assert squashed != git_out(work, 'rev-parse', 'origin/integrate/main')
-    for kept in ('lane/mine', 'pr/open', 'session/keep', 'integrate/main', 'main'):
+    for kept in ('lane/mine', 'pr/open', 'session/keep', 'pr/t/integration', 'integrate/main', 'main'):  # D558
         assert _on_origin(work, kept), kept
     assert forge.pulls[number]['state'] == 'open'
     assert any('lane/mine' in line and 'm.txt' in line for line in said), said

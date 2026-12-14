@@ -439,3 +439,43 @@ def test_a_closed_task_integration_head_names_the_door_to_a_new_integration_n() 
     assert len(found) == 1
     assert 'git branch pr/t/integration-2 pr/t/integration' in found[0], found[0]
     assert f'forge pr create --head pr/t/integration-2 --base {_BASE}' in found[0], found[0]
+
+
+_LANDED = 'origin/integrate/main'
+
+
+def _landing(branch: str, *, landed: bool) -> tuple[list[str], int]:
+    """A break-glass landing closed *branch*'s PR outside the PR button; its head on integration when *landed*."""
+    forge = StateForge()
+    number = forge.add_pull(branch, _BASE, sha=_PRIOR)
+    _close(forge, number)
+    ancestors = {(_PRIOR, _SHA)} | ({(_PRIOR, _LANDED)} if landed else set())
+    found = refusals(
+        Path(), _line(branch), integration=_BASE, client=lambda: forge, is_ancestor=_incarnation(ancestors)
+    )
+    return found, number
+
+
+def test_a_landed_task_head_whose_pr_closed_continues_on_the_same_branch(capsys: pytest.CaptureFixture[str]) -> None:
+    """D103/D104/D558: break-glass closed the PR, its head is on integration: the push passes, never integration-2."""
+    found, number = _landing('pr/t/integration', landed=True)
+    assert found == []
+    said = capsys.readouterr().err
+    assert f'#{number}' in said
+    assert 'LANDED' in said
+    assert f'forge pr create --head pr/t/integration --base {_BASE}' in said, said
+    assert 'integration-2' not in said
+
+
+def test_an_unlanded_closed_task_head_keeps_its_refusal() -> None:
+    """PLANTED CONTROL: the same close, its head on no integration or trunk: that work never landed."""
+    found, _ = _landing('pr/t/integration', landed=False)
+    assert len(found) == 1
+    assert 'Door:' in found[0]
+
+
+def test_a_landed_feature_head_is_not_a_task_head_and_keeps_its_folded_door() -> None:
+    """Only a task integration head continues; a folded feature head is spent (its door names the task branch)."""
+    found, _ = _landing('pr/t/feature', landed=True)
+    assert len(found) == 1
+    assert 'git branch -d pr/t/feature' in found[0]
