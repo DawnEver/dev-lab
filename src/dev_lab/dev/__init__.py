@@ -784,6 +784,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.cloneremove` -- CLONE-REMOVE: ``cloneremove <path> --approved "<words>"`` removes a whole
   redundant clone, refused while a commit is on no remote, work is uncommitted or stashed, a process or a
   ``[repos]`` row holds it.
+* :mod:`dev_lab.dev.doorverbs` -- DOORS-NAME-LIVE-VERBS: a door spelling ``dev_lab.dev.<module> <verb>`` names a verb
+  that module's source declares (``add_parser`` or ``_VERBS``); famtests arm ``assert_doors_name_live_verbs``.
 * :mod:`dev_lab.dev.prlanded` -- LANDED-PRS-CLOSE: an open PR whose head is on its base is commented and closed,
   its branch left to the prune; every serve tick, and ``forge pr close-landed``.
 * :mod:`dev_lab.dev.prsuperseded` -- SUPERSEDED-PRS-CLOSE: ``forge pr close-superseded <n>... --by <pr|sha>``
