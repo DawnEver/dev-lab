@@ -1956,7 +1956,9 @@ def test_every_merge_step_dispatches_ci_on_a_merge_line(said: str) -> None:
     assert len(steps) >= 2
     for run in steps:
         script = _outputs_of(run)
-        out = subprocess.run([sh, '-c', script], env={'said': said}, capture_output=True, text=True, check=True)
+        out = subprocess.run(
+            [sh, '-c', script], env={'said': said}, capture_output=True, text=True, encoding='utf-8', check=True
+        )
         assert 'merged=true' in out.stdout, run
 
 
@@ -1966,5 +1968,7 @@ def test_a_merge_step_dispatches_nothing_on_an_unmerged_line() -> None:
     for run in _ready_steps():
         script = _outputs_of(run)
         said = 'admitted; NOT merged -- held while judged: x'
-        out = subprocess.run([sh, '-c', script], env={'said': said}, capture_output=True, text=True, check=True)
+        out = subprocess.run(
+            [sh, '-c', script], env={'said': said}, capture_output=True, text=True, encoding='utf-8', check=True
+        )
         assert 'merged=true' not in out.stdout, run
