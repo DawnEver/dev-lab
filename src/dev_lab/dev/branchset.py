@@ -298,13 +298,16 @@ def holders(root: Path, branchset: BranchSet) -> tuple[str, ...]:
     """The refs whose history makes a tip safe to delete: the trunk's authority, the integration branch, every session.
 
     The same law as origin's sweep (:mod:`dev_lab.dev._branch_sweep`): a tip integration or the trunk holds is landed,
-    whether or not a session names the integration branch.
+    whether or not a session names the integration branch. Only a ref that EXISTS holds: one absent ``--merged``
+    ref fails git's whole read, so a repository with no origin, or no local trunk, is judged on what it has.
     """
     named = sorted(branchset.sessions | _integration(root))
+    trunk = authority_for(root, branchset.trunk)
     wanted = [r for s in named for r in (f'refs/remotes/origin/{s}', f'refs/heads/{s}')]
     listed = git_out(root, 'for-each-ref', '--format=%(refname)', *wanted) if wanted else ''
     present = frozenset((listed or '').split())
-    return (authority_for(root, branchset.trunk), *(r for r in wanted if r in present))
+    held = (git_out(root, 'rev-parse', '--verify', '--quiet', f'{trunk}^{{commit}}') or '').strip()
+    return (*((trunk,) if held else ()), *(r for r in wanted if r in present))
 
 
 #: The door that continues a run its time budget stopped.
@@ -422,6 +425,11 @@ def apply_local(
     return (*out, *fates, *tail)
 
 
+def _has_origin(root: Path) -> bool:
+    """Whether *root* has an ``origin``: without one, no commit is "unpushed" and a local holder is the only proof."""
+    return 'origin' in (git_out(root, 'remote') or '').split()
+
+
 def _local_line(
     root: Path, row: Candidate, declared: frozenset[str], held_by: tuple[str, ...], busy: frozenset[str]
 ) -> str:
@@ -430,7 +438,7 @@ def _local_line(
     sha = (git_out(root, 'rev-parse', '--verify', '--quiet', ref) or '').strip()
     if not row.deletable or row.name in declared or not sha:
         return f'kept     local   {row.name}  (not held by a declared branch)'
-    if row.name in busy or unpushed_count(root, row.name) != 0:
+    if row.name in busy or (_has_origin(root) and unpushed_count(root, row.name) != 0):
         return f'kept     local   {row.name}  (checked out in a worktree, or holds commits origin lacks)'
     if not any(git_out(root, 'merge-base', '--is-ancestor', sha, h) is not None for h in held_by):
         return f'kept     local   {row.name}  (ancestry re-check failed)'
