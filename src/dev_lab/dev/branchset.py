@@ -25,7 +25,9 @@ Three questions are asked of it, all through local refs (fetch first; the remote
   first. ``python -m dev_lab.dev.branchset [--root R]`` prints this list; it deletes nothing.
 * :func:`dev_lab.dev.branchfate.discard` -- ``--discard <branch> --approved "<the user's words>"``: the door for
   ONE UNLANDED lane the user approved dropping (user ruling 2026-11-13): its worktree and local branch, pinned to
-  the sha it saw. Origin is never touched.
+  the sha it saw. A MERGED lane -- a holder or its task's integration branch holds every commit, its tree clean or
+  holding only leftovers the tool proves spent -- goes without words (user ruling 2026-12-14). Origin is never
+  touched.
 
 The live set is judged by the forge alone (:mod:`dev_lab.dev.forgeheadgate`), never a test. ``prune_merged`` (default
 ``false``) lets the forge prune merged origin branches (:mod:`dev_lab.dev.branchprune`); an agent never deletes a remote
@@ -454,7 +456,8 @@ def _discard_door(root: Path, args: argparse.Namespace) -> int:
     except ValueError as lost:
         emit(str(lost), err=True)
         return 2
-    code, line = discard(root, declared_branchset(root), args.discard, words)
+    branchset = declared_branchset(root)
+    code, line = discard(root, branchset, args.discard, words, holders=holders(root, branchset))
     emit(line)
     return code
 

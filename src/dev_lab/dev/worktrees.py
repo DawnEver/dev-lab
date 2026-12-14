@@ -61,13 +61,14 @@ from lab_commons.log import emit
 
 from dev_lab.dev import reclaimrun
 from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
-from dev_lab.dev._worktree_spent import scratch_proof, superseded_proof
+from dev_lab.dev._worktree_spent import promote, spent
 from dev_lab.dev.backgroundrun import repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset, holders
 from dev_lab.dev.checkout import authority_for, git_out, linked, worktrees, worktrees_or_why
 from dev_lab.dev.liverun import Census, removal_holders
+from dev_lab.dev.livesession import live_session
 from dev_lab.dev.processkinds import describe
-from dev_lab.dev.reclaim import QUIET_S, blockers, reclaim, removed_approved, unlanded_work, untracked_work
+from dev_lab.dev.reclaim import QUIET_S, blockers, reclaim, removed_approved, unlanded_work
 from dev_lab.dev.salvage import reap_orphans, salvage, salvaged
 from dev_lab.dev.scratchtree import discard, lane, scratch
 from dev_lab.dev.venvpath import running_interpreter
@@ -214,29 +215,19 @@ def _holder_refs(main: Path) -> tuple[str, ...]:
         return (authority_for(main, trees[0][1]),) if trees else ()
 
 
-def _proven_spent(main: Path, tree: Path) -> tuple[str, str]:
-    """``(what the tool proved, '')`` when every unlanded thing in *tree* is a spent leftover; else ``('', why)``.
+def _settled(main: Path, tree: Path, work: str, quiet_s: float) -> tuple[str, str]:
+    """``(what the tool proved spent, '')`` with its run records promoted home; else ``('', the refusal)``.
 
-    The proofs are :mod:`dev_lab.dev._worktree_spent`'s: untracked scratch every entry of which fits a provable
-    discard reason, and a DETACHED tree's tracked edits that are each an older state of landed work. *why* names the
-    first leftover no proof clears (``''`` when no proof applies).
+    Nothing moves until every leftover is proven and the tree is judged free of a live session.
     """
-    changed, loose = blockers(tree), untracked_work(tree)
-    if changed is None or loose is None:
-        return '', ''
-    said: list[str] = []
-    if loose:
-        proven, why = scratch_proof(tree, loose)
-        if not proven:
-            return '', why
-        said.append(f'its untracked scratch proven spent: {why}')
-    if changed:
-        if (git_out(tree, 'branch', '--show-current') or '').strip():
-            return '', ''
-        if why := superseded_proof(tree, changed, _holder_refs(main)):
-            return '', f'its tracked edits are not proven an older state of landed work: {why}'
-        said.append(f'its tracked edits proven an older state of landed work: {", ".join(changed[:5])}')
-    return '; '.join(said), ''
+    left = spent(main, tree, _holder_refs(main), quiet_s=quiet_s)
+    if not left.said:
+        return '', f'{work}{f"; {left.why}" if left.why else ""}; nothing was removed'
+    if live := live_session(tree, quiet_s):
+        return '', live
+    if lost := promote(left.records):
+        return '', lost
+    return left.said, ''
 
 
 def remove(
@@ -249,7 +240,12 @@ def remove(
     it first: ``--salvage NAME``); a PROBE tree (:data:`PROBE_NAME`) detached at a commit a ref holds goes with
     its uncommitted scratch (:func:`probe_holder`); unlanded work in it -- a tracked change or an untracked,
     not-ignored file (:func:`dev_lab.dev.reclaim.unlanded_work`), named with its doors (D31:
-    merged or cleaned, never parked) -- unless *approved* carries the user's words (issue dev-lab#1123: a
+    merged or cleaned, never parked) -- unless the tool PROVES it spent (:func:`dev_lab.dev._worktree_spent.spent`,
+    user ruling 2026-12-14: a landed tree's cleanup needs no words): every untracked scratch entry settles -- a
+    provable discard reason, run records promoted to this checkout's ``output/logs/`` (moved there before the
+    delete, after the tree is judged free of a live session), small inputs quiet for *quiet_s* that no tracked file
+    names discarded as ``spent-helper`` -- and a detached tree's edits are an older landed state; a refusal names the
+    entry and the reason that failed -- or unless *approved* carries the user's words (issue dev-lab#1123: a
     DETACHED tree has no branch for ``branchset --discard``), echoed into the line as that door's record is.
     Then the same all-or-nothing delete ``branchset --discard`` uses (:func:`dev_lab.dev.reclaim.removed_approved`),
     whose own refusals stand: a live session, outputs that cannot move home. A branch stays for ``branchset --apply``.
@@ -262,17 +258,14 @@ def remove(
         return answer
     recorded = salvaged(tree, name)
     words = approved.strip()
-    spent = ''
+    proven = ''
     if not recorded and not words and (work := unlanded_work(tree)):
-        spent, why = _proven_spent(main, tree)
-        if not spent:
-            return (
-                False,
-                f'refused  {name}: {work.replace("<name>", name)}{f"; {why}" if why else ""}; nothing was removed',
-            )
+        proven, refused = _settled(main, tree, work.replace('<name>', name), quiet_s)
+        if refused:
+            return False, f'refused  {name}: {refused}'
     if why := removed_approved(main, tree, quiet_s=0 if recorded else quiet_s):
         return False, f'refused  {name}: {why}'
-    kept = f'{spent or "it held nothing unlanded"}; a branch it held stays for branchset --apply'
+    kept = f'{proven or "it held nothing unlanded"}; a branch it held stays for branchset --apply'
     return True, f'discarded {tree} -- approved: "{words}"' if words else f'removed  {tree}  ({kept})'
 
 

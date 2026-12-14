@@ -75,13 +75,13 @@ def test_a_tree_holding_only_proven_spent_scratch_is_removed(repo: Path) -> None
 
 
 def test_unlanded_scratch_is_refused_naming_the_entry_and_its_door(repo: Path) -> None:
-    """PLANTED CONTROL: a note no commit holds is work; the refusal names it and the scratch door to judge it."""
+    """PLANTED CONTROL: a note written within the quiet window may be in use; the refusal names it, why and its door."""
     tree = _tree(repo, 'notes')
     _plant(tree, 'scratch/notes/plan.md', 'a thought nobody committed\n')
-    ok, line = remove(repo, 'notes', census=_idle, quiet_s=0)
+    ok, line = remove(repo, 'notes', census=_idle, quiet_s=3600)
     assert not ok
     assert 'scratch/notes' in line
-    assert 'plan.md' in line
+    assert 'plan.md: written 0 min ago, within the 60 min quiet window' in line
     assert 'dev_lab.dev.scratch discard scratch/notes --as <reason>' in line
     assert tree.is_dir()
 

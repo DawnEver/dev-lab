@@ -1,11 +1,22 @@
 """SPENT LEFTOVERS a seat removes with its tree on the TOOL'S OWN PROOF, never on its say-so (every-wall-teaches).
 
-``worktrees --remove`` refuses a tree holding unlanded work and sends it to the user. Two kinds of leftover are not
-work, and the door proves it itself:
+A tree holding unlanded work is refused and sent to the user. Some leftovers are not work, and the doors prove it
+themselves -- ``worktrees --remove``, and for a MERGED lane ``branchset --apply`` / ``--discard`` alike, through ONE
+judgment, :func:`spent`:
 
 * :func:`scratch_proof` -- the tree's only untracked content sits in its scratch directory and every top-level entry
-  there passes a PROVABLE discard reason of the scratch door (:data:`PROVABLE`: ``empty``, ``pycache``, ``landed``);
-  an entry that passes none is named with its own scratch door, run in that tree.
+  there settles on a reason the tool proves (user ruling 2026-12-14: cleaning a landed tree is the mechanism's, not
+  the user's):
+
+  - a PROVABLE discard reason of the scratch door (:data:`PROVABLE`: ``empty``, ``pycache``, ``landed``);
+  - every file of it is either a RUN RECORD -- under an ``output/logs/<yy>/<mm>/<dd>/<kind>/`` shaped path -- which is
+    PROMOTED to the owning checkout's ``output/logs/`` at the same place (its one owner: moved there, a ``.jsonl``
+    ledger already there taking the lines it lacks, an identical file already there taking nothing) -- or a
+    ``spent-helper`` input: not owned-shaped (a test, a package, a manifest, a ``.git``), at most
+    :data:`HELPER_BYTES`, untouched for the quiet window, and named by no tracked file (``git grep -F`` of its name).
+
+  An entry nothing settles is named with the file and the reason that failed, and its own scratch door. Nothing
+  moves until every entry settles and the tree is judged free: :func:`promote` runs the moves after that.
 * :func:`superseded_proof` -- a DETACHED tree's uncommitted tracked edits are an OLDER state of landed work: every
   changed path's working-tree content and index content (as git would store them, its filters applied) is a blob
   that path held at some commit of a holder (the trunk, the integration branch, a session, a task integration
@@ -15,23 +26,43 @@ work, and the door proves it itself:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+import re
+import shutil
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
 
 from lab_commons import launch
 
 from dev_lab.dev._scratch_verdict import DISCARD_DOOR, misfits
 from dev_lab.dev.codeplace import PlacementNotDeclared, scratch_placement
+from dev_lab.dev.reclaim import blockers, untracked_work
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
-__all__ = ['PROVABLE', 'scratch_proof', 'superseded_proof']
+__all__ = ['HELPER_BYTES', 'PROVABLE', 'Spent', 'promote', 'scratch_proof', 'spent', 'superseded_proof']
 
 #: The scratch discard reasons whose fit the tool proves from content alone: no file, only caches, only landed copies.
 PROVABLE: Final = ('empty', 'pycache', 'landed')
+#: The largest file the tool settles as a spent agent-written input: a test input or note, never a data set.
+HELPER_BYTES: Final = 1 << 20
+#: A run record's place under any prefix: ``output/logs/<yy>/<mm>/<dd>/<kind>/<rest>``, captured from ``<yy>``.
+_RECORD: Final = re.compile(r'(?:^|/)output/logs/(\d{2}/\d{2}/\d{2}/[^/]+/.+)$')
 #: The field of a ``--raw`` row naming the path's blob after the commit (``:mode mode old new status``).
 _NEW_BLOB: Final = 3
 _TASK_HEADS: Final = ('refs/heads/pr/*/integration*', 'refs/remotes/origin/pr/*/integration*')
+
+
+@dataclass(frozen=True)
+class Spent:
+    """One tree's leftovers judged: *said* what the tool proved (``''``: not proven), *why* the first that failed.
+
+    *records* are the run records to promote, ``(source, owner's path)``, run by :func:`promote` once the tree is
+    judged free.
+    """
+
+    said: str = ''
+    why: str = ''
+    records: tuple[tuple[Path, Path], ...] = ()
 
 
 def _git(tree: Path, *args: str, stdin: str | None = None) -> str | None:
@@ -41,29 +72,127 @@ def _git(tree: Path, *args: str, stdin: str | None = None) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def scratch_proof(tree: Path, untracked: tuple[str, ...]) -> tuple[bool, str]:
-    """Whether *untracked* (tree-relative POSIX paths) is all scratch the tool proves spent; ``(proven, why)``.
+def _files(entry: Path) -> list[Path]:
+    return sorted(p for p in entry.rglob('*') if p.is_file()) if entry.is_dir() else [entry]
 
-    ``(False, '')``: something lies outside scratch, so this proof has nothing to say. ``(False, why)``: an entry
-    fits no provable reason, *why* naming each such entry with the scratch door to judge it. ``(True, what)``: every
-    entry fits one, *what* naming each with its reason.
+
+def _record_misfit(path: Path, dest: Path) -> str:
+    """Why *path* cannot be promoted onto *dest*; ``''`` when it can (absent, identical, or a ledger to extend)."""
+    if not dest.exists() or path.suffix.casefold() == '.jsonl' or dest.read_bytes() == path.read_bytes():
+        return ''
+    return f'the owner already holds a different {dest.as_posix()}'
+
+
+def _helper_misfit(tree: Path, path: Path, owned: frozenset[Path], quiet_s: float) -> str:
+    """Why *path* is not a spent agent-written input; ``''`` when it is."""
+    if path in owned:
+        return 'owned-shaped (a test, a package, a manifest or a .git): promote it'
+    if (size := path.stat().st_size) > HELPER_BYTES:
+        return f'{size} bytes, over the {HELPER_BYTES} a spent input may hold'
+    if (age := time.time() - path.stat().st_mtime) < quiet_s:
+        return f'written {age / 60:.0f} min ago, within the {quiet_s / 60:g} min quiet window'
+    named = _git(tree, 'grep', '-l', '-F', '-e', path.name) or ''
+    if first := next(iter(named.split()), ''):
+        return f'named by tracked {first}: it has an owner'
+    return ''
+
+
+def _entry(tree: Path, owner: Path, rel: str, quiet_s: float) -> tuple[str, list[tuple[Path, Path]], str]:
+    """One scratch entry settled: ``(its reason, its records, '')``, or ``('', [], why it does not settle)``."""
+    entry = tree / rel
+    if reason := next((r for r in PROVABLE if not misfits(entry, r)), ''):
+        return reason, [], ''
+    owned = frozenset(entry.parent / p for p in misfits(entry, 'spent-helper'))
+    records: list[tuple[Path, Path]] = []
+    for path in _files(entry):
+        local = path.relative_to(tree).as_posix()
+        if found := _RECORD.search(local):
+            dest = owner / 'output' / 'logs' / found[1]
+            if why := _record_misfit(path, dest):
+                return '', [], f'{local}: {why}'
+            records.append((path, dest))
+        elif why := _helper_misfit(tree, path, owned, quiet_s):
+            return '', [], f'{local}: {why}'
+    reason = f'promoted to {owner.as_posix()}/output/logs' if records else 'spent-helper'
+    return reason, records, ''
+
+
+def scratch_proof(
+    tree: Path, untracked: tuple[str, ...], *, owner: Path, quiet_s: float
+) -> tuple[bool, str, tuple[tuple[Path, Path], ...]]:
+    """Whether *untracked* (tree-relative POSIX paths) is all scratch the tool settles; ``(proven, why, records)``.
+
+    ``(False, '', ())``: something lies outside scratch, so this proof has nothing to say. ``(False, why, ())``:
+    an entry settles on no reason, *why* naming each such entry, its failing file and reason, and the scratch door.
+    ``(True, what, records)``: every entry settles, *what* naming each with its reason; *records* go to *owner*.
     """
     try:
         prefix = scratch_placement(tree).scratch.strip('/') + '/'
     except PlacementNotDeclared:
-        return False, ''
+        return False, '', ()
     if not untracked or any(not path.startswith(prefix) for path in untracked):
-        return False, ''
+        return False, '', ()
     entries = sorted({prefix + path.removeprefix(prefix).split('/', 1)[0] for path in untracked})
-    fits = {entry: next((r for r in PROVABLE if not misfits(tree / entry, r)), '') for entry in entries}
-    if unproven := [entry for entry, reason in fits.items() if not reason]:
-        doors = '; '.join(
-            f'{entry} (no provable reason fits: {", ".join(misfits(tree / entry, "landed")[:3])}; judge it in the '
-            f'tree: {DISCARD_DOOR} {entry} --as <reason>)'
-            for entry in unproven
-        )
-        return False, f'untracked scratch no proof clears -- {doors}'
-    return True, ', '.join(f'{entry} ({reason})' for entry, reason in fits.items())
+    said: list[str] = []
+    unproven: list[str] = []
+    records: list[tuple[Path, Path]] = []
+    for rel in entries:
+        reason, moves, why = _entry(tree, owner, rel, quiet_s)
+        if why:
+            unproven.append(f'{rel} ({why}; judge it in the tree: {DISCARD_DOOR} {rel} --as <reason>)')
+        said.append(f'{rel} ({reason})')
+        records += moves
+    if unproven:
+        return False, f'untracked scratch no proof settles -- {"; ".join(unproven)}', ()
+    return True, ', '.join(said), tuple(records)
+
+
+def promote(records: tuple[tuple[Path, Path], ...]) -> str:
+    """Move each run record to its owner's path; ``''`` when all are there, else why one is not.
+
+    An absent owner file takes the record whole; an existing ``.jsonl`` ledger takes the lines it lacks; an
+    identical one takes nothing (the source goes with the tree).
+    """
+    for source, dest in records:
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if not dest.exists():
+                shutil.move(source, dest)
+            elif dest.read_bytes() != source.read_bytes():
+                held = set(dest.read_text(encoding='utf-8').splitlines())
+                lacking = [line for line in source.read_text(encoding='utf-8').splitlines() if line not in held]
+                text = dest.read_text(encoding='utf-8')
+                joint = '' if not text or text.endswith('\n') else '\n'
+                with dest.open('a', encoding='utf-8', newline='') as out:
+                    out.write(joint + ''.join(f'{line}\n' for line in lacking))
+        except OSError as lost:
+            return f'the run record {source} could not reach its owner {dest}: {lost}'
+    return ''
+
+
+def spent(owner: Path, tree: Path, holders: tuple[str, ...], *, quiet_s: float) -> Spent:
+    """THE ONE JUDGMENT of *tree*'s unlanded leftovers: proven spent (``said``), or why not, or nothing to say.
+
+    Untracked: :func:`scratch_proof` against *owner*, the main checkout its run records belong to. Tracked: only a
+    DETACHED tree's edits, by :func:`superseded_proof` on *holders*; a branch tree's edits are committed or landed.
+    """
+    changed, loose = blockers(tree), untracked_work(tree)
+    if changed is None or loose is None:
+        return Spent()
+    said: list[str] = []
+    records: tuple[tuple[Path, Path], ...] = ()
+    if loose:
+        proven, why, records = scratch_proof(tree, loose, owner=owner, quiet_s=quiet_s)
+        if not proven:
+            return Spent(why=why)
+        said.append(f'its untracked scratch proven spent: {why}')
+    if changed:
+        if (_git(tree, 'branch', '--show-current') or '').strip():
+            return Spent()
+        if why := superseded_proof(tree, changed, holders):
+            return Spent(why=f'its tracked edits are not proven an older state of landed work: {why}')
+        said.append(f'its tracked edits proven an older state of landed work: {", ".join(changed[:5])}')
+    return Spent('; '.join(said), '', records)
 
 
 def _holder_refs(tree: Path, holders: tuple[str, ...]) -> tuple[str, ...]:
