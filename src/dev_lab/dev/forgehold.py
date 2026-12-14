@@ -26,6 +26,7 @@ from lab_commons.log import emit
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgelabels import add_label, ensure_labels, remove_label
+from dev_lab.dev.mergetick import rejudge
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
@@ -62,7 +63,7 @@ def release(client: Client, number: int) -> PullRequest:
 
 
 def main(argv: Sequence[str], *, cwd: Path | None = None, client: Client | None = None) -> int:
-    """``forge pr hold <N>`` / ``forge pr release <N>``: exit 0 moved, 1 refused by the forge."""
+    """``forge pr hold <N>`` / ``forge pr release <N>``: exit 0 moved (a release: and the tick asked), 1 refused."""
     parser = argparse.ArgumentParser(prog='dev_lab.dev.forge pr', description=__doc__.splitlines()[0])
     parser.add_argument('verb', choices=('hold', 'release'))
     parser.add_argument('number', type=int)
@@ -75,9 +76,13 @@ def main(argv: Sequence[str], *, cwd: Path | None = None, client: Client | None 
         return 1
     if is_held(pull.labels):
         emit(f'#{pull.number} is HELD: nothing merges it until `{RELEASE_DOOR.format(n=pull.number)}`')
-    else:
-        emit(f'#{pull.number} is released: the merge tick judges it again')
-    return 0
+        return 0
+    try:  # a release posts no status, so nothing re-judges it unless asked (user ruling 2026-12-14)
+        asked, said = rejudge(client)
+    except (ForgeCallFailed, LookupError, OSError) as refused:
+        asked, said = False, f'the merge tick was not asked: {" ".join(str(refused).split())} -- rerun the release'
+    emit(f'#{pull.number} is released: {said}')
+    return 0 if asked else 1
 
 
 # a PR held from the merge tick by a label where its draft is refused, new here

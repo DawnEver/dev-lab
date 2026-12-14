@@ -33,6 +33,7 @@ from lab_commons.log import emit
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgelabels import add_label, ensure_labels
+from dev_lab.dev.mergetick import rejudge
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -139,6 +140,10 @@ def main(argv: Sequence[str], *, cwd: Path | None = None, client: Client | None 
             closed = resume(client)
             numbers = ', '.join(f'#{n}' for n in closed)
             emit(f'landing resumed (closed {numbers})' if closed else 'landing was not paused')
+            asked, said = rejudge(client)  # a closed issue posts no status: the tick is asked (ruling 2026-12-14)
+            emit(f'landing resume: {said}')
+            if not asked:
+                return 1
         else:
             held = paused(client)
             emit(refusal(held) if held else f'landing is not paused; pause it with `{PAUSE_DOOR}`')
