@@ -16,6 +16,7 @@ from typing import Any, Final, cast
 __all__ = [
     'ACTIONS',
     'BOUNDS_JUDGED',
+    'FOLLOW_DOOR',
     'FOLLOW_LINE',
     'Ack',
     'Malformed',
@@ -44,6 +45,18 @@ def version_line(version: str, params: object = None) -> str:
     return f'{said}; {BOUNDS_JUDGED}: {json.dumps(params, sort_keys=True)}' if params is not None else said
 
 
+#: A seat's door to a host whose follow lags (break-glass server, consent issuer): its follow installs only the tip of
+#: ``[ops.upgrade] follow`` (the trunk), so the door moves that ref -- a plain ``ci.yml`` dispatch on integration (a
+#: smoke or ``pr`` dispatch skips promote), whose promote job runs ``integrate promote`` when every part passes -- and
+#: the follow timer installs it. A seat's step, never a host command handed to the user (D231); the ruleset refuses a
+#: seat's own push of the trunk.
+FOLLOW_DOOR: Final = (
+    'run ci.yml on the integration branch with no inputs: `python -m dev_lab.dev.netverb -- gh workflow run ci.yml '
+    '--ref <integration branch>`; its promote job (`integrate promote --newest`) moves the trunk the follow tracks '
+    'once every part passes, and the follow timer installs it within one schedule'
+)
+
+
 #: The marker of the ``status`` line carrying the upgrade-follow report (:mod:`dev_lab.ops.breakglassfollow`).
 FOLLOW_LINE: Final = 'follow: '
 
@@ -60,10 +73,8 @@ def follow_unreported(said: str, action: str) -> str:
         return ''
     return (f'\n[breakglass] FOLLOW-UNREPORTED: the server (dev-lab {server_version(said)}) predates the follow '
             'report, so its upgrade lag is unknown here; its follow installs only the tip of [ops.upgrade] follow, '
-            'so re-running the follow changes nothing while that ref predates the report. Door: `integrate promote` '
-            'the integration commit carrying dev_lab.ops.breakglassfollow to the trunk; the follow timer installs it '
-            'within one schedule, and from then on `breakglass status` reports the follow and `breakglass follow` '
-            're-runs it')  # fmt: skip
+            f'so re-running the follow changes nothing while that ref predates the report. Door: {FOLLOW_DOOR}; '
+            'from then on `breakglass status` reports the follow and `breakglass follow` re-runs it')  # fmt: skip
 
 
 _RUNS: Final = re.compile(r'break-glass server runs dev-lab ([0-9a-f]{7,64}|unknown)')

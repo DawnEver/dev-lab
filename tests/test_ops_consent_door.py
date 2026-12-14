@@ -34,6 +34,7 @@ from dev_lab.ops.consent.door import (
 )
 from dev_lab.ops.consent.issuer import Issuer, keygen
 from dev_lab.ops.consent.plan import parsed
+from dev_lab.ops.request import FOLLOW_DOOR
 
 HOST = 'ops@forge.example.org'
 PLAN = parsed({'hosts': [HOST], 'grants': [{'host': HOST, 'action': 'ops.config', 'subject': 'a' * 64}]})
@@ -227,6 +228,12 @@ def test_a_255_is_ssh_named_with_its_last_line_never_an_old_issuer(
     with pytest.raises(ConsentRefused, match='no version handshake') as old:
         handshake({'endpoint': 'consent@forge'}, send=Wire(issuer, old=True))
     assert ISSUER_UPGRADE in str(old.value)
+
+
+def test_an_old_issuer_names_the_seats_door_never_a_host_command() -> None:
+    # D231: the issuer's follow installs the tip of [ops.upgrade] follow, so the door moves that ref.
+    assert 'sudo' not in ISSUER_UPGRADE
+    assert FOLLOW_DOOR in ISSUER_UPGRADE
 
 
 def offer_recorded(send: Send, home: Path) -> None:

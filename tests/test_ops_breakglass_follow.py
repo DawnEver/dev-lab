@@ -20,7 +20,7 @@ from test_ops_upgrade_installs_the_locked_family import _config
 
 from dev_lab.ops import breakglassfollow
 from dev_lab.ops.breakglassfollow import RERUN_EVERY_S, SERVICE, interval_seconds, report, rerun, run_argv
-from dev_lab.ops.request import FOLLOW_LINE, follow_unreported
+from dev_lab.ops.request import FOLLOW_DOOR, FOLLOW_LINE, follow_unreported
 
 FOLLOW = 'follow = "main"\n'
 
@@ -118,6 +118,7 @@ def test_an_old_server_names_the_promote_never_a_host_restart() -> None:
     said = follow_unreported('break-glass server runs dev-lab 9faca4c932\nno wave\n', 'status')
     assert 'sudo' not in said
     assert 'integrate promote' in said
+    assert FOLLOW_DOOR in said
     assert '[ops.upgrade] follow' in said
 
 
