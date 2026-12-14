@@ -48,13 +48,22 @@ def version_line(version: str, params: object = None) -> str:
 FOLLOW_LINE: Final = 'follow: '
 
 
-def follow_unreported(said: str, action: str, door: str) -> str:
-    """The line naming a ``status`` answer that carries no follow report (an older server), *door* its upgrade."""
+def follow_unreported(said: str, action: str) -> str:
+    """The line naming a ``status`` answer that carries no follow report (an older server) and the seat's door to it.
+
+    The follow installs only the tip of ``[ops.upgrade] follow``, so re-running it on a server already at that tip
+    installs nothing (2026-12-14: a host restart of the follow left forge-a1 on the same sha, its ref ``main`` not yet
+    carrying the report). The door is the promote that moves the ref; the follow timer then installs it -- a seat's
+    step, never the user's (D231).
+    """
     if action != 'status' or any(row.startswith(FOLLOW_LINE) for row in said.splitlines()):
         return ''
     return (f'\n[breakglass] FOLLOW-UNREPORTED: the server (dev-lab {server_version(said)}) predates the follow '
-            f'report, so its upgrade lag is unknown here. Door: upgrade it once on the host (`{door}`); from then '
-            'on `breakglass status` reports the follow and `breakglass follow` re-runs it with no ssh')  # fmt: skip
+            'report, so its upgrade lag is unknown here; its follow installs only the tip of [ops.upgrade] follow, '
+            'so re-running the follow changes nothing while that ref predates the report. Door: `integrate promote` '
+            'the integration commit carrying dev_lab.ops.breakglassfollow to the trunk; the follow timer installs it '
+            'within one schedule, and from then on `breakglass status` reports the follow and `breakglass follow` '
+            're-runs it')  # fmt: skip
 
 
 _RUNS: Final = re.compile(r'break-glass server runs dev-lab ([0-9a-f]{7,64}|unknown)')

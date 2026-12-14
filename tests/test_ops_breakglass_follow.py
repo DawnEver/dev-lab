@@ -18,7 +18,6 @@ import pytest
 from _forge_fake import git_out, run_git
 from test_ops_upgrade_installs_the_locked_family import _config
 
-from dev_lab.dev.forgebreakglass import UPGRADE_NOW
 from dev_lab.ops import breakglassfollow
 from dev_lab.ops.breakglassfollow import RERUN_EVERY_S, SERVICE, interval_seconds, report, rerun, run_argv
 from dev_lab.ops.request import FOLLOW_LINE, follow_unreported
@@ -106,11 +105,20 @@ def test_a_cache_never_fetched_is_a_wall(tmp_path: Path) -> None:
 
 def test_the_client_names_an_old_server_and_not_a_new_one() -> None:
     old = 'break-glass server runs dev-lab 9faca4c932\nno wave\n'
-    said = follow_unreported(old, 'status', UPGRADE_NOW)
+    said = follow_unreported(old, 'status')
     assert 'FOLLOW-UNREPORTED' in said
     assert '9faca4c932' in said
-    assert follow_unreported(old + FOLLOW_LINE + '{}', 'status', UPGRADE_NOW) == ''
-    assert follow_unreported(old, 'close', UPGRADE_NOW) == ''
+    assert follow_unreported(old + FOLLOW_LINE + '{}', 'status') == ''
+    assert follow_unreported(old, 'close') == ''
+
+
+def test_an_old_server_names_the_promote_never_a_host_restart() -> None:
+    # D231: a follow that needs the user is a defect; restarting the follow of a server already at its follow ref's
+    # tip installs nothing, so the door is the seat's promote of the trunk the follow tracks.
+    said = follow_unreported('break-glass server runs dev-lab 9faca4c932\nno wave\n', 'status')
+    assert 'sudo' not in said
+    assert 'integrate promote' in said
+    assert '[ops.upgrade] follow' in said
 
 
 def test_the_rerun_starts_only_the_declared_unit_once_per_window(tmp_path: Path) -> None:

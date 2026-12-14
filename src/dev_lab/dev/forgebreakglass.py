@@ -329,7 +329,7 @@ def _answer(send: Send, table: Mapping[str, Any], request: dict[str, Any]) -> in
     """
     status, said = send(table, request)
     if status in {0, _REFUSED}:
-        emit(said + follow_unreported(said, request['action'], UPGRADE_NOW), err=status != 0)
+        emit(said + follow_unreported(said, request['action']), err=status != 0)
     if status == _REFUSED:
         lines = said.strip().splitlines()
         cause = next((line for line in reversed(lines) if line.startswith('refused:')), lines[-1] if lines else '')
