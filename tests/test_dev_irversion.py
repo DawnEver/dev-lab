@@ -1,7 +1,8 @@
-"""The IR version class (docs-src/dev/ir-schema.md, "Versioning"), computed against the last commit."""
+"""The IR change class (docs-src/dev/ir-schema.md, "Versioning"), computed against a git revision (D220)."""
 
 from __future__ import annotations
 
+import io
 import shutil
 from pathlib import Path
 
@@ -10,16 +11,7 @@ import lab_commons.launch as _door
 import pytest
 
 from dev_lab.dev.ircheck import load
-from dev_lab.dev.irversion import (
-    Level,
-    at_revision,
-    bump_refusal,
-    classify,
-    declared_level,
-    judged_base,
-    pushed,
-    range_refusal,
-)
+from dev_lab.dev.irversion import Level, at_revision, change_since, classify, judged_base, main, pushed
 
 SPARE = '[quantity.spare]\nunit = "m"\ndimension = "0 1 0 0 0 0 0"\n'
 SPARE_CONSTANT = '[constant.spare]\nvalue = 1.5\nunit = "m"\ncitation = "c"\nreason = "r"\n'
@@ -46,29 +38,20 @@ def _edit(root: Path, relative: str, old: str, new: str) -> None:
     path.write_text(text.replace(old, new, 1), encoding='utf-8')
 
 
-def _bump(root: Path, version: str) -> None:
-    _edit(root, 'pyproject.toml', 'version = "1.0.0"', f'version = "{version}"')
-
-
-def _change(root: Path) -> tuple[Level, frozenset[str], str | None]:
-    old, new = at_revision(root, 'HEAD'), load(root)
-    change = classify(old, new)
-    return change.level, change.records, bump_refusal(old, new)
+def _change(root: Path) -> tuple[Level, frozenset[str]]:
+    new = load(root)
+    assert new is not None
+    change = classify(at_revision(root, 'HEAD'), new)
+    return change.level, change.records
 
 
 def test_an_untouched_ir_is_no_change(repo: Path) -> None:
-    assert _change(repo) == (Level.NONE, frozenset(), None)
+    assert _change(repo) == (Level.NONE, frozenset())
 
 
-def test_a_doc_edit_is_a_patch_and_needs_a_patch_bump(repo: Path) -> None:
+def test_a_doc_edit_is_a_patch(repo: Path) -> None:
     _edit(repo, 'ir/widgets.toml', 'doc = "One manufactured widget."', 'doc = "One widget, as made."')
-    level, _, refused = _change(repo)
-    assert level == Level.PATCH
-    assert refused is not None
-    assert refused.startswith('IR-VERSION-NOT-BUMPED')
-    assert ' -- ' in refused
-    _bump(repo, '1.0.1')
-    assert _change(repo)[2] is None
+    assert _change(repo)[0] == Level.PATCH
 
 
 def test_an_optional_field_is_minor_and_reaches_every_container(repo: Path) -> None:
@@ -78,13 +61,9 @@ def test_an_optional_field_is_minor_and_reaches_every_container(repo: Path) -> N
         '[record.Widget.field.finish]',
         '[record.Widget.field.note]\ntype = "str"\noptional = true\n[record.Widget.field.finish]',
     )
-    level, records, _ = _change(repo)
+    level, records = _change(repo)
     assert level == Level.MINOR
     assert records == {'widgets.Widget', 'samples.Sample', 'samples.Batch'}
-    _bump(repo, '1.0.1')
-    assert 'the change is MINOR' in _change(repo)[2]
-    _edit(repo, 'pyproject.toml', 'version = "1.0.1"', 'version = "1.1.0"')
-    assert _change(repo)[2] is None
 
 
 @pytest.mark.parametrize(
@@ -120,13 +99,7 @@ def test_an_optional_field_is_minor_and_reaches_every_container(repo: Path) -> N
 )
 def test_each_change_gets_its_class(repo: Path, relative: str, old: str, new: str) -> None:
     _edit(repo, relative, old, new)
-    level, _, refused = _change(repo)
-    assert level == (Level.MINOR if 'spare' in new else Level.MAJOR)
-    _bump(repo, '1.1.0')
-    assert (_change(repo)[2] is None) == (level == Level.MINOR)
-    _edit(repo, 'pyproject.toml', 'version = "1.1.0"', 'version = "2.0.0"')
-    assert _change(repo)[2] is None
-    assert refused is not None
+    assert _change(repo)[0] == (Level.MINOR if 'spare' in new else Level.MAJOR)
 
 
 def test_a_constant_citation_edit_is_a_patch(repo: Path) -> None:
@@ -136,23 +109,9 @@ def test_a_constant_citation_edit_is_a_patch(repo: Path) -> None:
 
 def test_a_new_enum_value_is_minor_and_touches_its_users(repo: Path) -> None:
     _edit(repo, 'ir/widgets.toml', '"anodized"]', '"anodized", "polished"]')
-    level, records, _ = _change(repo)
+    level, records = _change(repo)
     assert level == Level.MINOR
     assert 'widgets.Widget' in records
-
-
-def test_a_version_that_goes_backwards_is_refused(repo: Path) -> None:
-    _edit(repo, 'ir/widgets.toml', 'doc = "One manufactured widget."', 'doc = "x"')
-    _bump(repo, '0.9.0')
-    assert 'a decrease' in _change(repo)[2]
-
-
-def test_declared_level_reads_the_highest_moved_part() -> None:
-    assert declared_level((1, 2, 3), (1, 2, 3)) == Level.NONE
-    assert declared_level((1, 2, 3), (1, 2, 4)) == Level.PATCH
-    assert declared_level((1, 2, 3), (1, 3, 0)) == Level.MINOR
-    assert declared_level((1, 2, 3), (2, 0, 0)) == Level.MAJOR
-    assert declared_level((1, 2, 3), (1, 2, 2)) is None
 
 
 def _commit(root: Path, message: str) -> str:
@@ -177,35 +136,35 @@ def lane(repo: Path) -> Path:
     return repo
 
 
-def test_a_schema_change_committed_without_a_bump_is_refused_against_the_branch_base(lane: Path) -> None:
-    """THE GAP: committed before regenerating, HEAD equals the tree, so the HEAD diff sees nothing to bump."""
+def test_the_branch_is_classed_against_its_merge_base_not_the_last_commit(lane: Path) -> None:
+    """Committed before regenerating, HEAD equals the tree: the class still reads the branch since its base."""
     _edit(lane, 'ir/widgets.toml', 'doc = "One manufactured widget."', 'doc = "One widget, as made."')
-    sha = _commit(lane, 'widget doc')
-    tree = load(lane)
-    assert tree is not None
-    assert bump_refusal(at_revision(lane, 'HEAD'), tree) is None  # the HEAD diff is blind to it
+    _commit(lane, 'widget doc')
+    new = load(lane)
+    assert new is not None
+    assert classify(at_revision(lane, 'HEAD'), new).level == Level.NONE  # the HEAD diff is blind to it
     assert judged_base(lane) == ('integrate/main', '')
-    refused = range_refusal(lane, 'integrate/main', load(lane))
-    assert refused is not None
-    assert refused.startswith('IR-VERSION-NOT-BUMPED')
-    assert f'{sha[:12]} widget doc' in refused
-    assert 'version = "1.0.1"' in refused
-    assert 'python -m dev_lab.dev.irschema generate' in refused
-    _bump(lane, '1.0.1')
-    head = _commit(lane, 'bump')
-    assert range_refusal(lane, 'integrate/main', load(lane)) is None
-    assert range_refusal(lane, 'integrate/main', at_revision(lane, head), head) is None
-    assert range_refusal(lane, 'integrate/main', at_revision(lane, sha), sha) is not None
+    got = change_since(lane, 'integrate/main', 'HEAD')
+    assert not isinstance(got, str)
+    assert got[1].level == Level.PATCH
 
 
-def test_the_pushed_range_is_judged_from_the_ref_lines(lane: Path) -> None:
+def test_the_pre_push_row_reports_the_class_and_never_refuses(
+    lane: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``ir-change-class`` (D220): the class is printed, the push is never refused, nothing asks for a version edit."""
     _edit(lane, 'ir/widgets.toml', '"anodized"]', '"anodized", "polished"]')
     sha = _commit(lane, 'polished')
     line = f'refs/heads/pr/t/integration {sha} refs/heads/pr/t/integration {"0" * 40}\n'
     found = pushed(lane, line, 'integrate/main')
     assert len(found) == 1
-    assert 'version = "1.1.0"' in found[0]
+    assert 'class MINOR' in found[0]
+    assert 'version =' not in found[0]
     assert pushed(lane, f'refs/heads/x {"0" * 40} refs/heads/x {sha}\n', 'integrate/main') == []
+    monkeypatch.chdir(lane)
+    monkeypatch.setattr('sys.stdin', io.StringIO(line))
+    assert main([]) == 0
+    assert 'class MINOR' in capsys.readouterr().err
 
 
 def test_an_undeclared_integration_branch_is_judged_against_head_by_name(repo: Path) -> None:
