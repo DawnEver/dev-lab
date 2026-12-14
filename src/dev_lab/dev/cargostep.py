@@ -52,8 +52,8 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, heavybox
+from dev_lab.dev._cargo_failures import Tap, item_result, spawn_captured, step_report
 from dev_lab.dev._cargo_failures import cells as ran_cells
-from dev_lab.dev._cargo_failures import spawn_captured
 from dev_lab.dev._famconfig_cargo_rows import clippy_flags
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url, part_context, record_directory
@@ -305,18 +305,18 @@ def items(root: Path, sha: str) -> list[dict[str, str]]:
 
 
 def run_item(item: dict[str, str]) -> dict[str, object]:
-    """:data:`ITEM_ENTRY`: run one :func:`items` entry in the task's tree (its cwd); ``{'exit': code, 'node': id}``.
+    """:data:`ITEM_ENTRY`: run one :func:`items` entry in the task's tree (its cwd); ``{'exit': 0, 'node': id}``.
 
-    The array reads a non-zero ``exit`` as the item's ERROR (:mod:`lab_commons.hpc.worker`); no cargo on the node
-    raises, so the item is an ERROR naming the toolchain, never a pass.
+    A red raises the array's ``Failed`` naming each failing test (:func:`~dev_lab.dev._cargo_failures.item_result`),
+    so the item is an ERROR whose record names the test; no cargo on the node raises, an ERROR naming the toolchain.
     """
     cargo = shutil.which('cargo')
     if cargo is None:
         msg = 'no cargo on this compute node -- install the toolchain rust-toolchain.toml pins (rustup)'
         raise FileNotFoundError(msg)
     manifest, command = item['manifest'], item['command']
-    code = _door.run(argv(cargo, manifest, command), check=False).returncode
-    return {'exit': code, 'node': node(manifest, command)}
+    code, output = spawn_captured(argv(cargo, manifest, command), cwd=Path.cwd())
+    return item_result(node(manifest, command), command, code, output)
 
 
 def step(
@@ -367,7 +367,8 @@ def _boxed_tee(
             run, record = heavybox.boxed(
                 child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=outcome, cost=cost
             )
-            code, cut = tee(run, cwd=root, handle=handle), ()
+            tap = Tap(handle)
+            code, cut = tee(run, cwd=root, handle=tap), ()
             if record is None:
                 break
             heavybox.learn_cargo(repo, record, crate, source)
@@ -378,7 +379,7 @@ def _boxed_tee(
         handle.write(f'{name}: killed at its {cost["mem_gb"]:g} GB claim; retrying once at the learned higher claim\n')
     if cut:
         return StepReport(name=name, truncated=tuple(f'{name}: {why}' for why in cut))
-    return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
+    return step_report(name, label, code, tap.text)
 
 
 def produce(root: Path, *, run: Callable[[list[str]], tuple[int, str]] | None = None, cargo: str | None = None) -> int:
