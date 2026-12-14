@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.lockcheck import UNRESOLVED
 from dev_lab.ops.relockwatch import STATE_FILE, Repo, failures, watch
 
@@ -33,6 +34,10 @@ class Fake:
             return self.relock[2]
         assert ref == 'integrate/main'
         return self.lock
+
+    def statuses(self, head: str) -> list[CommitStatus]:
+        del head
+        return []
 
     def relock_pull(self) -> tuple[int, str] | None:
         return None if self.relock is None else self.relock[:2]

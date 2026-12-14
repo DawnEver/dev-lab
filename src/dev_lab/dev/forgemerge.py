@@ -116,6 +116,7 @@ from dev_lab.dev.lockcheck import LOCK
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.mergeresolution import unresolved
 from dev_lab.dev.portmeasure import unmeasured
+from dev_lab.dev.prcontinue import continued
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.relock import WRITES as RELOCK_WRITES
 from dev_lab.dev.reviewcap import unreviewed_waiver
@@ -308,8 +309,9 @@ def external(client: Client, pull: PullRequest) -> bool:
     fork's head, or an author it does not trust (:meth:`~dev_lab.dev.forgework.Client.trusts`). Gitea is private,
     so nothing on it is external (user ruling 2026-11-06). It is still tested and reviewed; a human merges it.
     The machine relock is never external (:func:`_machine_relock`): "it merges like every other once its parts pass".
+    Nor is the continue workflow's continuation of a PR that was not external (:func:`_trusted_continuation`).
     """
-    if not client.backend.vets_authors or _machine_relock(client, pull):
+    if not client.backend.vets_authors or _machine_relock(client, pull) or _trusted_continuation(client, pull):
         return False
     return pull.fork or not client.trusts(pull.author)
 
@@ -326,6 +328,26 @@ def _machine_relock(client: Client, pull: PullRequest) -> bool:
         return set(changed_paths(client, pull.number)) <= RELOCK_WRITES
     except ForgeCallFailed:
         return False
+
+
+def _trusted_continuation(client: Client, pull: PullRequest) -> bool:
+    """Whether *pull* is LANDED-BRANCH-CONTINUES' continuation of a merged PR that was itself not external.
+
+    The continue workflow's job token opens it (author the backend's Actions login), from this repo's head, titled
+    and bodied as continuing #N (:func:`~dev_lab.dev.prcontinue.continued`); #N must be merged from the SAME head
+    into the same base and not :func:`external` itself (a chain recurses to its first, human-opened PR). Any other
+    bot PR, a fork's, or one the forge cannot answer for is no admission.
+    """
+    if pull.fork or pull.author != client.backend.actions_login or (number := continued(pull)) is None:
+        return False
+    if number >= pull.number:
+        return False
+    try:
+        landed = client.pr_view(number)
+    except ForgeCallFailed:
+        return False
+    same = landed.merged and landed.head == pull.head and landed.base == pull.base
+    return same and not external(client, landed)
 
 
 def hidden_reds(
