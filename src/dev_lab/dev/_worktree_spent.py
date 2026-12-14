@@ -13,7 +13,8 @@ judgment, :func:`spent`:
     PROMOTED to the owning checkout's ``output/logs/`` at the same place (its one owner: moved there, a ``.jsonl``
     ledger already there taking the lines it lacks, an identical file already there taking nothing) -- or a
     ``spent-helper`` input: not owned-shaped (a test, a package, a manifest, a ``.git``), at most
-    :data:`HELPER_BYTES`, untouched for the quiet window, and named by no tracked file (``git grep -F`` of its name).
+    :data:`HELPER_BYTES`, untouched for the quiet window, and named by no tracked file (``git grep -F`` of its path
+    under scratch).
 
   An entry nothing settles is named with the file and the reason that failed, and its own scratch door. Nothing
   moves until every entry settles and the tree is judged free: :func:`promote` runs the moves after that.
@@ -83,15 +84,20 @@ def _record_misfit(path: Path, dest: Path) -> str:
     return f'the owner already holds a different {dest.as_posix()}'
 
 
-def _helper_misfit(tree: Path, path: Path, owned: frozenset[Path], quiet_s: float) -> str:
-    """Why *path* is not a spent agent-written input; ``''`` when it is."""
+def _helper_misfit(tree: Path, path: Path, scratch: Path, owned: frozenset[Path], quiet_s: float) -> str:
+    """Why *path* is not a spent agent-written input; ``''`` when it is.
+
+    A tracked file OWNS it when it names its path under *scratch* (``dxf/bare.dxf``; the bare name for a file at the
+    scratch root). A bare-name match deeper down is no owner: a tracked test writing its own ``tmp_path / 'bare.dxf'``
+    never reads the scratch copy (a consumer's landed lane, 2026-12-14, refused on exactly that collision).
+    """
     if path in owned:
         return 'owned-shaped (a test, a package, a manifest or a .git): promote it'
     if (size := path.stat().st_size) > HELPER_BYTES:
         return f'{size} bytes, over the {HELPER_BYTES} a spent input may hold'
     if (age := time.time() - path.stat().st_mtime) < quiet_s:
         return f'written {age / 60:.0f} min ago, within the {quiet_s / 60:g} min quiet window'
-    named = _git(tree, 'grep', '-l', '-F', '-e', path.name) or ''
+    named = _git(tree, 'grep', '-l', '-F', '-e', path.relative_to(scratch).as_posix()) or ''
     if first := next(iter(named.split()), ''):
         return f'named by tracked {first}: it has an owner'
     return ''
@@ -111,7 +117,7 @@ def _entry(tree: Path, owner: Path, rel: str, quiet_s: float) -> tuple[str, list
             if why := _record_misfit(path, dest):
                 return '', [], f'{local}: {why}'
             records.append((path, dest))
-        elif why := _helper_misfit(tree, path, owned, quiet_s):
+        elif why := _helper_misfit(tree, path, entry.parent, owned, quiet_s):
             return '', [], f'{local}: {why}'
     reason = f'promoted to {owner.as_posix()}/output/logs' if records else 'spent-helper'
     return reason, records, ''

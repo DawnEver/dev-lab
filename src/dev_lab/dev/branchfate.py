@@ -320,8 +320,10 @@ def discard(
     landed, records, left = '', {}, ''
     if sha and not free and not approved.strip() and trees:
         landed, records, left = _landed_lane(trees[0][0], branch, sha, held, holders, quiet_s=quiet_s)
-    if why := _discard_refusal(root, branchset, branch, approved, sha=sha, trees=trees, free=free or bool(landed)):
-        return 1, f'refused  {branch}  ({why}{f"; {left}" if left else ""})'
+    free = free or bool(landed)
+    if why := f'landed: {left}' if left else _discard_refusal(root, branchset, branch, approved, sha=sha, trees=trees,
+                                                               free=free):  # fmt: skip
+        return 1, f'refused  {branch}  ({why})'
     for tree in held:
         if why := _promoted(tree, records.get(tree, ()), quiet_s) or removed_approved(root, tree, quiet_s=quiet_s):
             return 1, f'refused  {branch}  ({tree}: {why})'
@@ -346,12 +348,12 @@ def _landed_lane(
     task = '' if holder else task_holder(owner, branch, sha)
     if not holder and not task:
         return '', {}, ''
+    said = f'its task integration holds every commit ({task})' if task else f'{holder} holds every commit'
     records: dict[Path, Records] = {}
     for tree in held:
         kept, records[tree] = _tree_left(owner, tree, holders, quiet_s)
         if kept:
-            return '', {}, f'{tree}: {kept}'
-    said = f'its task integration holds every commit ({task})' if task else f'{holder} holds every commit'
+            return '', {}, f'{said}, but {tree} is not proven spent: {kept}'
     return said, records, ''
 
 

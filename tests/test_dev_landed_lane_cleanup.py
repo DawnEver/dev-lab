@@ -157,3 +157,43 @@ def test_a_live_tree_is_refused_and_nothing_moves(repo: Path) -> None:
     assert 'live' in line
     assert tree.is_dir()
     assert (tree / _RECORD).is_file()
+
+
+def test_a_lane_cut_at_integration_with_nested_scratch_goes_without_words(repo: Path) -> None:
+    """The consumer's exact shape: a lane with NO commits of its own, cut at its task integration head.
+
+    Untracked only in nested scratch dirs; a tracked test writing its own ``tmp_path / 'bare.dxf'`` is a name, not an
+    owner.
+    """
+    _run(repo, 'checkout', '-q', 'pr/t/integration')
+    _commit(repo, 'test_drawing.py', "path = tmp_path / 'bare.dxf'\n")
+    _run(repo, 'checkout', '-q', 'main')
+    tree = repo / '.claude' / 'worktrees' / 'verify'
+    _run(repo, 'worktree', 'add', '-q', '-b', 'pr/t/verify', str(tree), 'pr/t/integration')
+    _plant(tree, 'scratch/dxf/bare.dxf', '0\nSECTION\n')
+    _plant(tree, 'scratch/dxf/s.dxf', '0\nEOF\n')
+    _plant(tree, _RECORD, '{"call": 1}\n')
+    branchset = BranchSet(trunk='main', sessions=frozenset())
+    code, line = discard(repo, branchset, 'pr/t/verify', '', quiet_s=0, holders=('main',))
+    assert code == 0, line
+    assert not tree.exists()
+    assert (repo / 'output' / 'logs' / '26' / '12' / '14' / 'call' / 'ledger.jsonl').is_file()
+
+
+def test_a_landed_lane_whose_scratch_path_a_tracked_file_names_is_refused_naming_it(repo: Path) -> None:
+    """PLANTED CONTROL: a tracked file naming ``dxf/bare.dxf`` owns it.
+
+    The refusal says the lane is landed and names the entry, never 'origin lacks'.
+    """
+    _run(repo, 'checkout', '-q', 'pr/t/integration')
+    _commit(repo, 'test_drawing.py', "path = root / 'scratch' / 'dxf/bare.dxf'\n")
+    _run(repo, 'checkout', '-q', 'main')
+    tree = repo / '.claude' / 'worktrees' / 'verify'
+    _run(repo, 'worktree', 'add', '-q', '-b', 'pr/t/verify', str(tree), 'pr/t/integration')
+    _plant(tree, 'scratch/dxf/bare.dxf', '0\nSECTION\n')
+    branchset = BranchSet(trunk='main', sessions=frozenset())
+    code, line = discard(repo, branchset, 'pr/t/verify', '', quiet_s=0, holders=('main',))
+    assert code == 1
+    assert 'landed: its task integration holds every commit' in line
+    assert 'scratch/dxf/bare.dxf: named by tracked test_drawing.py' in line
+    assert tree.is_dir()
