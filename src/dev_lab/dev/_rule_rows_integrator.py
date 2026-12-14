@@ -84,8 +84,8 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'rows-mode path, changes only under a '
             '`User-Ruling: D<n>` trailer citing a journal row in the user`s own words (`frozen`, `_frozen_rows`); '
             'a new rule ID or verb lands only under a `Proposed: <NAME>` trailer and a journaled user receipt, and '
-            'a `Proposed:` trailer naming a private name is refused (`proposedwall`); a new term, flag or config '
-            'key is NOT ENFORCED (D267, D384, D505, D227).'
+            'a `Proposed:` trailer naming a private name is refused at commit-msg and ignored at the landing '
+            '(`proposedwall`); a new term, flag or config key is NOT ENFORCED (D267, D384, D505, D227).'
         ),
         ('tests/test_dev_frozen.py', 'tests/test_dev_frozen_rows.py', 'tests/test_dev_proposedwall.py'),
     ),

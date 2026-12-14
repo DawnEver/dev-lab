@@ -106,6 +106,13 @@ id = "private-markers-message"
 run = ["python", "-m", "dev_lab.dev.privatemarkers", "--commit-msg-file"]
 kit_only = true
 
+# PROPOSED-BEFORE-COMMIT scope (user ruling D227): a `Proposed:` trailer naming a private implementation name is
+# refused while the message is still free to edit; the landing ignores a pushed one (dev_lab.dev.proposedwall).
+[[commit-msg]]
+id = "proposed-private-trailer"
+run = ["python", "-m", "dev_lab.dev.proposedwall", "--commit-msg-file"]
+kit_only = true
+
 # Warns on a malformed `Refs #N` / `Closes #N` / `Fixes #N` and never blocks (dev_lab.dev.issueref): `advisory`, so
 # the warning is shown although the row passes.
 # BASELINE-REWRITE-QUOTED (user ruling 2026-11-24, H2): a staged rewrite of a `tests/baselines.lock` row must quote

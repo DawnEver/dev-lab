@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
+import pytest
 from _forge_fake import git_out
 
-from dev_lab.dev.proposedwall import PROPOSED, new_names, proposed_walls
+from dev_lab.dev.proposedwall import PROPOSED, main, new_names, proposed_walls
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -102,15 +103,43 @@ def _private_repo(root: Path, trailer: str) -> _Pull:
     return _Pull(pull.number, pull.head, pull.base, _git(root, 'rev-parse', 'HEAD'))
 
 
-def test_a_proposed_trailer_naming_a_private_name_is_refused_naming_d227_and_the_door(tmp_path: Path) -> None:
-    for i, name in enumerate(('_cargo_failures.Tap', 'pkg.mod.Tap', 'reach_mem_gb')):
+PR_2003: Final = 'dev_lab.dev._cargo_failures.item_result/step_report/Tap'
+
+
+def test_a_pushed_private_trailer_does_not_block_the_landing(tmp_path: Path) -> None:
+    for i, name in enumerate((PR_2003, '_cargo_failures.Tap', 'pkg.mod.Tap', 'reach_mem_gb')):
         root = tmp_path / str(i)
         root.mkdir()
-        (said,) = _walls(root, _private_repo(root, name), RECEIPT)
-        assert said.startswith(f'{PROPOSED}: ')
+        assert _walls(root, _private_repo(root, name), '') == []
+
+
+def test_a_pushed_private_trailer_beside_a_receipted_verb_lands(tmp_path: Path) -> None:
+    pull = _repo(tmp_path, verb='launch', message=f'feat: x\n\nProposed: launch\nProposed: {PR_2003}')
+    assert _walls(tmp_path, pull, RECEIPT) == []
+
+
+def test_the_commit_msg_row_refuses_a_private_trailer_naming_d227_and_the_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _private_repo(tmp_path, '')
+    monkeypatch.chdir(tmp_path)
+    for name in (PR_2003, '_cargo_failures.Tap', 'pkg.mod.Tap', 'reach_mem_gb'):
+        message = tmp_path / 'MSG'
+        message.write_text(f'feat: x\n\nProposed: {name}\n', encoding='utf-8')
+        assert main(['--commit-msg-file', str(message)]) == 1
+        said = capsys.readouterr()
+        said = said.out + said.err
         assert name in said
         assert 'D227' in said
-        assert 'drop the trailer' in said
+        assert 'drop that `Proposed:` trailer line and commit again' in said
+
+
+def test_the_commit_msg_row_admits_public_trailers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _private_repo(tmp_path, '')
+    monkeypatch.chdir(tmp_path)
+    message = tmp_path / 'MSG'
+    message.write_text('feat: x\n\nProposed: launch\nProposed: NEW-RULE\nProposed: --dry-run\n', encoding='utf-8')
+    assert main(['--commit-msg-file', str(message)]) == 0
 
 
 def test_a_private_name_with_no_trailer_is_admitted(tmp_path: Path) -> None:
