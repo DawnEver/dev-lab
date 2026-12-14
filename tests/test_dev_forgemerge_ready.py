@@ -530,6 +530,34 @@ def test_an_external_green_pr_is_never_merged_and_waits_on_a_maintainer(tmp_path
     assert said.endswith(f'pending: {EXTERNAL}')
 
 
+@pytest.mark.parametrize(
+    ('branch', 'files', 'fork', 'external'),
+    [
+        ('pr/relock', ['uv.lock'], False, False),
+        ('pr/relock', ['uv.lock', 'Cargo.lock', 'rust-toolchain.toml'], False, False),
+        ('pr/relock', ['uv.lock', 'src/x.py'], False, True),  # a relock head carrying code is a stranger's PR
+        ('pr/relock', ['uv.lock'], True, True),  # a fork's pr/relock is not the machine's
+        ('pr/x', ['uv.lock'], False, True),  # a lock-only PR on any other head is a stranger's PR
+    ],
+)
+def test_the_machine_relock_pr_merges_by_merge_ready_and_nothing_else_by_a_non_writer_does(
+    tmp_path: Path, branch: str, files: list[str], *, fork: bool, external: bool
+) -> None:
+    """The relock app is no collaborator, yet its green lock-only ``pr/relock`` is the forge's to merge.
+
+    Measured 2026-12-14: dev-lab #1955 (author ``app/ops-relock``) waited on EXTERNAL while every other PR went
+    red on lock/lag naming it. PLANTED CONTROLS: the same author on another head, with code, or from a fork.
+    """
+    work, forge, number, head = _hub_pr(tmp_path)
+    forge.pulls[number]['user'] = {'login': 'app/ops-relock'}
+    forge.pulls[number]['head']['ref'] = branch
+    if fork:
+        forge.pulls[number]['head']['repo'] = {'full_name': 'stranger/r'}
+    forge.files[number] = files
+    found = judged(work, forge, load_policy(work), branch=branch, number=number, head=head)
+    assert (EXTERNAL in found.missing) is external
+
+
 @pytest.mark.parametrize('how', ['non-writer', 'fork'])
 def test_gitea_vets_no_author_so_the_serve_tick_has_no_external_pr(tmp_path: Path, how: str) -> None:
     """Gitea is the private forge (user ruling 2026-11-06): nothing on it is external.
