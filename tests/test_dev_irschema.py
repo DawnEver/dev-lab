@@ -73,7 +73,6 @@ def test_check_refuses_a_missing_generated_file_by_name_until_generate_runs(repo
     assert main(['--root', str(repo), 'generate']) == 0
     assert stale_refusal(repo) is None
     _edit(repo, 'ir/widgets.toml', 'doc = "One manufactured widget."', 'doc = "x"')
-    _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "1.0.1"')
     assert 'predates its schema' in stale_refusal(repo)
 
 
@@ -94,11 +93,11 @@ def test_check_refuses_a_failing_check_ignore_inside_a_repository(repo: Path) ->
     assert 'IR-GENERATED-NOT-IGNORED: git check-ignore failed in' in refused
 
 
-def test_generate_refuses_a_bump_below_the_change_class(repo: Path) -> None:
+def test_generate_and_check_never_ask_for_a_version_edit(repo: Path) -> None:
+    """D220: the landing derives the version, so an unbumped MAJOR change generates and checks clean."""
     _edit(repo, 'ir/widgets.toml', '[record.Widget.field.mass]\ntype = "float"\nquantity = "mass"\n', '')
-    _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "1.1.0"')
-    assert main(['--root', str(repo), 'generate']) == 1
-    assert 'the change is MAJOR' in stale_refusal(repo)
+    assert main(['--root', str(repo), 'generate']) == 0
+    assert stale_refusal(repo) is None
 
 
 def test_a_repo_without_an_ir_is_silent(tmp_path: Path) -> None:
@@ -122,7 +121,7 @@ def test_migrate_chains_the_registered_steps_and_rewrites_at_the_current_version
 
 def test_migrate_refuses_a_missing_step_by_name(repo: Path) -> None:
     assert main(['--root', str(repo), 'generate']) == 0
-    _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "2.0.0"')
+    (repo / 'ir' / 'VERSION').write_text('2.0.0', encoding='utf-8')
     assert main(['--root', str(repo), 'generate']) == 0
     stored = repo / 'w.json'
     stored.write_text(json.dumps({'record': 'widgets.Widget', 'schema_version': '1.0.0', 'value': {}}), 'utf-8')
@@ -138,18 +137,15 @@ def test_a_minor_change_reaches_only_the_consumers_of_its_records(repo: Path) ->
         '[record.Batch]',
         '[record.Sample.field.note]\ntype = "str"\noptional = true\n\n[record.Batch]',
     )
-    _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "1.1.0"')
-    reach = changed_reach(repo, ['ir/samples.toml', 'pyproject.toml'])
+    reach = changed_reach(repo, ['ir/samples.toml', 'ir/VERSION'])
     assert reach == ['ir/samples.toml', 'src/sample_pkg/uses_sample.py']
 
 
 def test_a_major_change_reaches_everything(repo: Path) -> None:
     _edit(repo, 'ir/samples.toml', 'shape = ["n", 3]', 'shape = ["n", 2]')
-    _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "2.0.0"')
-    assert 'pyproject.toml' in changed_reach(repo, ['ir/samples.toml', 'pyproject.toml'])
+    assert 'pyproject.toml' in changed_reach(repo, ['ir/samples.toml'])
 
 
 def test_a_patch_change_reaches_nothing_of_its_own(repo: Path) -> None:
     _edit(repo, 'ir/samples.toml', 'doc = "A measured trace taken from one widget."', 'doc = "A trace."')
-    _edit(repo, 'pyproject.toml', 'version = "1.0.0"', 'version = "1.0.1"')
-    assert changed_reach(repo, ['ir/samples.toml', 'pyproject.toml']) == ['ir/samples.toml']
+    assert changed_reach(repo, ['ir/samples.toml', 'ir/VERSION']) == ['ir/samples.toml']

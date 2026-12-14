@@ -250,7 +250,7 @@ def _main(argv: list[str] | None) -> int:
     posted, arguments, shard, why = _selection(root, parsed.part, arguments)
     parsed.rerun = parsed.rerun or shard is not None  # a slice never cites, nor is cited as, the whole part
     refused = refused or why or scan_refusal(root)  # DECLARED-LAYOUT / NO-BACKUP-COPIES, every run
-    # IR-STALE-GENERATED / IR-VERSION-NOT-BUMPED (dev.irschema); OWNER-DAG / NO-DETOUR, when declared
+    # IR-STALE-GENERATED / IR-GENERATED-NOT-IGNORED (dev.irschema); OWNER-DAG / NO-DETOUR, when declared
     refused = refused or stale_refusal(root) or ownerdag.refusal(root) or passthrough.refusal(root)
     if parsed.part == cargostep.PART:  # T8: the Rust suite is its own part, produced natively beside pytest
         early: int | None = cargostep.produce(root)
