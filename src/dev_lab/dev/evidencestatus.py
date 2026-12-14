@@ -26,6 +26,9 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
     from dev_lab.dev.verdict import Verdict
 
+# ORIGINAL: 2026-12-14, the EVIDENCE-AT-HEAD producer (D320), re-implemented from pr/toolchain/evidence-producers
+__provenance__ = ('original',)
+
 __all__ = ['VERIFY_CONTEXT', 'post_verify']
 
 VERIFY_CONTEXT: Final = f'{EVIDENCE_PREFIX}verify'

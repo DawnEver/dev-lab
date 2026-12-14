@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from dev_lab.dev import forgeissuepr
 from dev_lab.dev.forgework import Issue
 from dev_lab.dev.issuetracked import TRACKED, TrackedRefused, close, plan_refusal, tracking
 
@@ -98,8 +99,6 @@ def test_the_forge_issue_close_door_takes_no_typed_claim_and_names_the_derived_c
     clone: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """`forge issue close` takes no `--verified`: a tracked issue is refused there, its door `forge task verify`."""
-    from dev_lab.dev import forgeissuepr  # noqa: PLC0415
-
     root, landed, _ = clone
     declared = f'[tool.dev_lab.integrator]\nintegration = "{_INTEGRATION}"\n'
     (root / 'pyproject.toml').write_text(declared, encoding='utf-8')
