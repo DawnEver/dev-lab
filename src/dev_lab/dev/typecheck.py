@@ -35,10 +35,12 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import io
 import json
 import sys
 import tomllib
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Final, cast
 
@@ -61,6 +63,7 @@ __all__ = [
     'RULE_ID',
     'PyrightCrashedError',
     'check',
+    'check_every_platform',
     'command',
     'counts',
     'crash_diagnosis',
@@ -327,6 +330,26 @@ def check(
     return FOUND if found else CLEAN
 
 
+def check_every_platform(root: Path, *, handle: IO[str]) -> int:
+    """Judge *root* against EVERY platform's record from this one host: the worst of the three verdicts.
+
+    A pull request's run measures its own runner's platform alone, so a regression only another platform sees went
+    red first on the nightly full run (dev-lab: darwin 987 -> 992 across PRs whose runs were all green). ``ci.yml``'s
+    ``head-gates`` job runs this on every PR, so such a regression is red on the PR. The three pyright runs are
+    concurrent subprocesses; each platform's verdict is printed whole, in a fixed order.
+    """
+
+    def judged(key: str) -> tuple[int, str]:
+        out = io.StringIO()
+        return check(root, handle=out, platform=key), out.getvalue()
+
+    with ThreadPoolExecutor(max_workers=len(_KEYS)) as pool:
+        verdicts = list(pool.map(judged, sorted(_KEYS)))
+    for _, text in verdicts:
+        handle.write(text)
+    return max(code for code, _ in verdicts)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Judge the tree at the working directory; ``--write`` records the measured counts instead."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.typecheck', description=__doc__.splitlines()[0])
@@ -338,7 +361,16 @@ def main(argv: list[str] | None = None) -> int:
         help="lower the platform's record in pyproject.toml (integration's door, at landing)",
     )
     mode.add_argument('--record-platform', action='store_true', help="write a platform's FIRST record")
+    mode.add_argument(
+        '--every-platform',
+        action='store_true',
+        help="judge every platform's record from this host (ci.yml's head-gates job, on every PR)",
+    )
     parsed = parser.parse_args(argv)
+    if parsed.every_platform:
+        if parsed.platform is not None:
+            parser.error('--every-platform judges linux, windows and darwin: drop --platform')
+        return check_every_platform(Path.cwd(), handle=sys.stdout)
     return check(
         Path.cwd(),
         handle=sys.stdout,
