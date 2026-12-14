@@ -12,7 +12,16 @@ from _forge_state import StateForge
 from dev_lab.dev import forgebreakglass, forgelanding, forgemergecall
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecontexts import REVIEW_CONTEXT
-from dev_lab.dev.forgelanding import ADMISSION, CLAIM_ONLY, PRODUCER, REVIEW, breakglass_landing, landing_walls
+from dev_lab.dev.forgegates import Wall
+from dev_lab.dev.forgelanding import (
+    ADMISSION,
+    CLAIM_ONLY,
+    HAND_EDITED,
+    PRODUCER,
+    REVIEW,
+    breakglass_landing,
+    landing_walls,
+)
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.roles import CI, HPC, Roles
 
@@ -225,3 +234,23 @@ def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkey
     (wall,) = breakglass_landing(work, forge, forge.pr_view(number))
     assert wall.rule == ADMISSION
     assert 'base.txt' in wall.cause
+
+
+@pytest.mark.parametrize('breakglass', [False, True])
+def test_a_hand_edited_ir_version_is_refused_and_break_glass_does_not_waive_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, breakglass: bool
+) -> None:
+    """IR-VERSION-HAND-EDITED (D220): the landing gate asks the wall at both doors, judged at the landed head."""
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    asked: list[str] = []
+
+    def wall(_root: Path, _pull: object, head: str) -> list[Wall]:
+        asked.append(head)
+        return [Wall(HAND_EDITED, 'edits ir/VERSION', 'restore it')]
+
+    monkeypatch.setattr(forgelanding, 'hand_edit_walls', wall)
+    forge = StateForge()
+    rules = _rules(tmp_path, forge, _pull(forge), breakglass=breakglass)
+    assert HAND_EDITED in rules
+    assert asked == [HEAD]
