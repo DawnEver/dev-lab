@@ -78,7 +78,7 @@ def test_ask_files_one_numbered_record_that_reads_back(ledger: Path) -> None:
         ({'kind': ''}, 'no --kind: a question names its kind'),
         (
             {'kind': 'opinion'},
-            r'--kind opinion: .*proposed-row, method-option -> forum; .*-> user\. Door: .*--kind <kind>',
+            r'--kind opinion: .*proposed-row, method-option -> forum; .*-> user\)\. Door: .*--kind <kind>',
         ),
     ],
 )
@@ -265,8 +265,9 @@ def test_a_user_question_cannot_be_escalated() -> None:
 
 
 def test_a_forum_decision_settles_a_forum_question_and_never_a_user_one(ledger: Path) -> None:
-    _ask(kind='proposed-row')
-    _ask(kind='account')
+    now = datetime.now(UTC)  # decide judges the route at the wall clock
+    _ask(kind='proposed-row', at=now)
+    _ask(kind='account', at=now)
     journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
     with pytest.raises(TaskRefused, match=r'toolchain:Q2 routes to the user \(kind account\): only a user ruling'):
         task.decide('toolchain', '(forum) pass: keep it', answers=('toolchain:Q1', 'toolchain:Q2'))
