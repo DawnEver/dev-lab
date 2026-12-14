@@ -902,6 +902,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.devdeclared` -- the effective ``[dev]`` of a host: the family's table under the host file's.
 * :mod:`dev_lab.dev.devcredential` -- a minted forge token placed in this machine's store for a declared login.
 * :mod:`dev_lab.dev.forgecredential` -- this machine's forge helper and stored logins against its declaration.
+* :mod:`dev_lab.dev.devchannels` -- ``devhost channels``: the declared session channels as JSON; empty is refused.
 * :mod:`dev_lab.dev.devhostadmit` -- ``devhost admit``: one code admits a declared key, from any admitted machine.
 * :mod:`dev_lab.dev.msyspath` -- MSYS-PATH-REWRITE: a remote argv Git Bash rewrote is refused before it is sent.
 * :mod:`dev_lab.dev.forgetoken` -- a forge token's declared shape per kind (Gitea, GitHub), judged at every intake.

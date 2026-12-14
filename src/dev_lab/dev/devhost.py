@@ -58,7 +58,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import platform
 import re
 import tomllib
@@ -72,9 +71,9 @@ from lab_commons.log import emit
 from dev_lab.dev import (
     accounthost,
     bringup,
+    devchannels,
     devhostadmit,
     devprofile,
-    devschema,
     devservers,
     familyrepos,
     forgecredential,
@@ -421,24 +420,6 @@ def _drift(path: Path, live: Mapping[str, Any], clone: Path | None) -> int:
     return 1 if found else 0
 
 
-def _channels(live: Mapping[str, Any]) -> int:
-    try:
-        channels = devschema.declared_channels(live)
-    except ValueError as malformed:
-        emit(f'refused: {malformed}', err=True)
-        return 2
-    if not channels:  # never a silent {}: a channel reading it would tag the user's own messages undeclared
-        emit(
-            'refused: this machine declares no session channel (its machine file holds no [agent] channels). Door: '
-            'declare it in hosts-config family.toml [dev] channels (every dev machine) or hosts/<machine>.toml, then '
-            f're-render: {running_interpreter()} -m dev_lab.dev.devhost render --write',
-            err=True,
-        )
-        return 2
-    emit(json.dumps(channels, sort_keys=True))
-    return 0
-
-
 def _render_verb(args: argparse.Namespace, path: Path, live: Mapping[str, Any]) -> int:
     own = live.get(OWN_TABLE, {})
     host, clone = args.host or own.get('host') or platform.node(), _source(args.clone, own)
@@ -561,7 +542,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.verb == 'session-start':
         return _session_start(path, live)
     plain = {
-        'channels': lambda: _channels(live),
+        'channels': lambda: devchannels.run(live),
         'drift': lambda: _drift(path, live, args.clone),
         'use-store': lambda: forgecredential.use_declared(declared_by(live.get(OWN_TABLE, {})), args.host),
         'bringup': lambda: bringup.main(live),

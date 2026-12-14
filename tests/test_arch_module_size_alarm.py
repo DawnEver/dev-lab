@@ -89,7 +89,7 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/branchset.py': 334,  # D170 (1): to be split
     'src/dev_lab/dev/cargostep.py': 310,  # D170 (1): to be split
     'src/dev_lab/dev/dep.py': 381,  # D170 (1): to be split
-    'src/dev_lab/dev/devhost.py': 392,  # D170 (1): to be split
+    'src/dev_lab/dev/devhost.py': 382,  # D170 (1): to be split
     'src/dev_lab/dev/footprint.py': 370,  # D170 (1): to be split
     'src/dev_lab/dev/forgebreakglass.py': 454,  # D170 (1): to be split
     'src/dev_lab/dev/forgecarry.py': 313,  # D170 (1): to be split
@@ -150,7 +150,8 @@ DEBT: dict[str, int] = {
 #: 2026-12-10: UP, 17651 -> 17689, D170 (1): the held toolchain train grew four pinned modules
 #: (forgebreakglass +1, ops/breakglass +24, ops/config +1, ops/consent/client +12), re-pinned at their measurement.
 #: 2026-12-11: down, 17689 -> 17379, paid back by the configcheck split (familykeys, forgewrite).
-DEBT_CEILING = 17379
+#: 2026-12-14: down, 17379 -> 17369, paid back by the devchannels split (devhost 392 -> 382).
+DEBT_CEILING = 17369
 
 
 def oversized(paths: tuple[Path, ...], band: int) -> dict[str, int]:
