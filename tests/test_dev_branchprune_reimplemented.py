@@ -16,7 +16,7 @@ from _forge_fake import run_git
 from _forge_state import StateForge
 from test_dev_pushdelete import _hooked, _on_origin
 
-from dev_lab.dev._branch_supersede import REIMPLEMENTED_EVENT, delete_reimplemented
+from dev_lab.dev._branch_reimplemented import REIMPLEMENTED_EVENT, delete_reimplemented
 from dev_lab.dev.forge import fetch_origin
 
 SESSION = 'session_aaaabbbbcccc'
