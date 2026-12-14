@@ -203,7 +203,7 @@ def test_an_actions_job_runs_the_cargo_part_s_own_producer_never_the_repo_s_pyte
 
     def run(argv: list[str], **kwargs: object) -> object:
         if Path(argv[0]).stem == 'git':
-            return real(argv, **kwargs)
+            return real(argv, **cast('dict[str, Any]', kwargs))
         ran.append(argv[1:])
         return SimpleNamespace(returncode=0)
 
