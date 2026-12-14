@@ -363,6 +363,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   against OSV. Not re-exported below.
 * :mod:`dev_lab.dev.ephemeralrefs` -- TRACKED-CITES-NO-EPHEMERAL: no tracked file cites what git
   ignores, nothing untracked under a stray root (``scratch/``), and no machine-local path. Not re-exported below.
+* :mod:`dev_lab.dev.evidencestatus` -- the evidence record's producer: ``verify --post`` (PROPOSED) posts
+  ``evidence/verify`` on the head a clean run measured (D320). Not re-exported below.
 * :mod:`dev_lab.dev.evidencerefs` -- EVIDENCE-OUTLIVES-OUTPUT: no tracked Python literal or TOML/YAML/JSON
   value records output-tree content as its evidence. Not re-exported below.
 * :mod:`dev_lab.dev.guardcollection` -- the zero-collection control: a rule's test mechanism that collects

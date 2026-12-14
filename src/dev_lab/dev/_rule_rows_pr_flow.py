@@ -75,9 +75,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'A PR is marked ready only with its evidence at its head: on a repo declaring `[tool.dev_lab.ready] '
             'evidence_at_head = true`, `forge pr ready <N>` is refused unless the head sha carries a `success` '
             "commit status under `evidence/` or its body carries the author's passing `VERDICT` line, plus a cargo "
-            'test or clippy summary line when the diff touches Rust (D394) (`forgegates`).'
+            'test or clippy summary line when the diff touches Rust (D394) (`forgegates`). Its producer: '
+            '`verify --post` posts `evidence/verify` on the commit a clean run measured (`evidencestatus`).'
         ),
-        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py'),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py', 'tests/test_dev_evidencestatus.py'),
     ),
     (
         'D323-REVIEWER',

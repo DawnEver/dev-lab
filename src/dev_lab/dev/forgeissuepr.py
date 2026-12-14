@@ -62,9 +62,7 @@ def _dispatch(
         ('issue', 'view'): lambda: client.issue_view(args.number),
         ('issue', 'create'): lambda: _created(client, args, root),
         ('issue', 'comment'): lambda: _commented(client, args),
-        ('issue', 'close'): lambda: issuetracked.close(
-            client, root, args.number, args.verified, load_policy(root).integration
-        ),
+        ('issue', 'close'): lambda: issuetracked.close(client, root, args.number, None, load_policy(root).integration),
         ('issue', 'label'): lambda: _relabeled(client, args),
         ('pr', 'create'): lambda: client.pr_create(
             args.title, _forgecli_args.declared_body(args), head=args.head, base=args.base, draft=not args.ready
