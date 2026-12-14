@@ -51,9 +51,6 @@ _OUTCOME_WORDS: Final[tuple[str, ...]] = ('passed', 'failed', 'error', 'xfailed'
 #: A node id named as a failure or an error in pytest's short summary.
 _FAILED_NODE = re.compile(r'^(?:FAILED|ERROR)\s+(\S+)')
 
-#: A test that RAN to a red: ``FAILED <file>::<test>``. A cut run keeps only these as failures.
-_DECIDED_RED = re.compile(r'^FAILED\s+(\S+::\S+)')
-
 #: The banner pytest prints when it stops early. The word alone is enough -- it appears in
 #: ``!!!! Interrupted: 3 errors during collection !!!!`` and in the KeyboardInterrupt banner, and
 #: both mean the same thing to a proof.
@@ -280,7 +277,8 @@ def _read_stage(
 
 def _decided_reds(text: str) -> tuple[str, ...]:
     """The test ids a pytest *text* says FAILED -- a test that ran to a red, unlike an ERROR, which is no outcome."""
-    return tuple(dict.fromkeys(m.group(1) for line in text.splitlines() if (m := _DECIDED_RED.match(line))))
+    found = (m.group(1) for line in text.splitlines() if line.startswith('FAILED') and (m := _FAILED_NODE.match(line)))
+    return tuple(dict.fromkeys(found))
 
 
 def read_stages(
