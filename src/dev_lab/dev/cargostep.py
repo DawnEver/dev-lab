@@ -14,7 +14,10 @@ there, so the candidate source does (:func:`dev_lab.dev.forgeschedule.candidates
 commit tracking a workspace needs ``tests/cargo``. Its cluster producer is an ITEM KIND of the lab-commons array --
 :data:`ITEM_ENTRY` run once per item :data:`ITEMS_ENTRY` lists in the prep job (``RunSpec.entry`` and
 ``RunSpec.items``, :func:`dev_lab.dev.forgeslurm.entry_of`): exit 0 is a pass, any other exit a reject, a raise
-(no cargo on the node) an environment error.
+(no cargo on the node) an environment error. A box seat and an Actions job run ``verify --part cargo``
+(:func:`produce`), whatever door the repo declares for its pytest parts
+(:func:`dev_lab.dev.partproducer.part_producer`): that door selects need-sets, collects nothing for this part,
+and was released inconclusive in a loop (live 2026-11-28).
 A pytest test that shells out to cargo hides the Rust suite inside one Python node id, prices a cargo build as
 one test, and is retired.
 
