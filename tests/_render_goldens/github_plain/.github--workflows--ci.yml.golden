@@ -475,6 +475,10 @@
         {
           "name": "head gates",
           "run": "uv run --no-sync python -m dev_lab.dev.forge headgate run --pr \"$PR_NUMBER\""
+        },
+        {
+          "name": "types ratchet, every platform",
+          "run": "uv run --no-sync python -m dev_lab.dev.typecheck --every-platform"
         }
       ],
       "permissions": {
