@@ -43,7 +43,6 @@ from __future__ import annotations
 import argparse
 import functools
 import json
-import os
 import sys
 import time
 import urllib.parse
@@ -64,6 +63,7 @@ from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete,
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, ancestry, landed, would_discard
+from dev_lab.dev.detachedtree import PRUNE_LOG_KIND, write_prune_log
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgealarm import PRUNED, STALE_BRANCH, Alarm
 from dev_lab.dev.forgeclient import client_for
@@ -345,17 +345,6 @@ def serve_prune(
         return ()
 
 
-#: Where ``sweep --log`` writes its lines (``output/logs/<yy>/<mm>/<dd>/<kind>/``).
-_LOG_KIND: Final = 'prune'
-
-
-def _write_log(root: Path, lines: Sequence[str]) -> None:
-    now = datetime.now().astimezone()
-    log = root / 'output' / 'logs' / now.strftime('%y/%m/%d') / _LOG_KIND / f'{now:%H%M%S}-{os.getpid()}.log'
-    log.parent.mkdir(parents=True, exist_ok=True)
-    log.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-
-
 def retired(argv: Sequence[str]) -> str:
     """The refusal naming the first retired spelling in *argv* and its door; ``''`` when none."""
     if list(argv[:1]) in (['discard'], ['tag']):
@@ -426,7 +415,9 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     tasked.add_argument('slug')
     swept = verbs.add_parser('sweep')
     swept.add_argument('--local', action='store_true', help='also local branches and clean landed worktrees')
-    swept.add_argument('--log', action='store_true', help=f'write to output/logs/.../{_LOG_KIND}/, not the console')
+    swept.add_argument(
+        '--log', action='store_true', help=f'write to output/logs/.../{PRUNE_LOG_KIND}/, not the console'
+    )
     swept.add_argument('--dry-run', action='store_true', help='judge and say would delete; close and delete nothing')
     swept.add_argument('--budget', default='10 min', help='how long origin is judged before the rest is deferred')
     args = parser.parse_args(words)
@@ -458,7 +449,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         return 2
     finally:
         if lines:
-            _write_log(root, lines)
+            write_prune_log(root, lines)
 
 
 if __name__ == '__main__':
