@@ -17,6 +17,8 @@ from lab_commons.log import emit
 from dev_lab.dev import devschema
 from dev_lab.dev.venvpath import running_interpreter
 
+__all__ = ['run']
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
