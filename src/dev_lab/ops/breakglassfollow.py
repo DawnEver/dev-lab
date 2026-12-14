@@ -6,7 +6,7 @@ audit, its unit) needed an ssh session the user's TOTP gates. So the break-glass
 workstation through its authenticated ssh ForceCommand and HTTPS door (:mod:`dev_lab.ops.httpsdoor`), and serving
 as root through its one sudoers line (:mod:`dev_lab.ops.forcecommand`) -- reports and re-runs the follow itself:
 
-* :func:`report` (every ``status`` answer carries it as ONE ``follow: <json>`` line, :data:`PREFIX`): the
+* :func:`report` (:func:`status_answer` carries it as ONE ``follow: <json>`` line, then its wall): the
   ``[ops.upgrade] follow`` ref, its tip as the follow's own cache last fetched it, how many first-parent commits the
   installed sha is behind it, the follow's last audit line (:data:`dev_lab.ops.upgradefollow.AUDIT`) and its units'
   state. It names a WALL -- cause and door -- when the host lags past :data:`GRACE` follow intervals (the interval
@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -33,11 +33,12 @@ import lab_commons.launch as _door
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.installunits import UNIT, UPGRADE_NOW
+from dev_lab.ops.request import FOLLOW_LINE, version_line
 from dev_lab.ops.upgradefollow import AUDIT, LOG, PROVEN, TIMER
+from dev_lab.ops.wave import Wave
 
 __all__ = [
     'GRACE',
-    'PREFIX',
     'RERUN_EVERY_S',
     'SERVICE',
     'Runner',
@@ -46,10 +47,9 @@ __all__ = [
     'report',
     'rerun',
     'run_argv',
+    'status_answer',
 ]
 
-#: The marker of the ``status`` line carrying :func:`report` as JSON.
-PREFIX: Final = 'follow: '
 #: The follow's service and timer units.
 SERVICE: Final = f'{UNIT}-{TIMER}.service'
 _TIMER_UNIT: Final = f'{UNIT}-{TIMER}.timer'
@@ -128,7 +128,9 @@ def _lag(cache: Path, branch: str, installed: str, run: Runner) -> tuple[str, in
     return tip, len(times), (float(min(times)) if times else None), ''
 
 
-def report(config: OpsConfig, installed: str, *, now: datetime | None = None, run: Runner = run_argv) -> dict[str, Any]:
+def report(
+    config: OpsConfig, installed: str, *, now: datetime | None = None, run: Runner | None = None
+) -> dict[str, Any]:
     """The follow as this host sees it (the module docstring); ``wall`` is ``''`` when nothing stands in the way."""
     role = config.upgrade
     if role is None or not role.follow:
@@ -137,7 +139,7 @@ def report(config: OpsConfig, installed: str, *, now: datetime | None = None, ru
             'wall': '',
             'said': f'{config.path} declares no [ops.upgrade] follow: upgrades are consented',
         }
-    at = now or datetime.now(UTC)
+    at, run = now or datetime.now(UTC), run or run_argv
     tip, behind, oldest, unknown = _lag(config.home / _CACHE, role.follow, installed, run)
     last, unread = _last_audit(config.home / AUDIT)
     every = interval_seconds(role.schedule)
@@ -162,19 +164,27 @@ def report(config: OpsConfig, installed: str, *, now: datetime | None = None, ru
     return found
 
 
+def status_answer(config: OpsConfig, version: str, params: object, held: Iterable[Wave], now: float) -> str:
+    """The ``status`` answer: the version line, every wave's state, the follow :func:`report` and its wall."""
+    listed = [f'wave {w.id}: {w.state(now)}, {len(w.merges)} merge(s)' for w in held]
+    follow = report(config, version, now=datetime.fromtimestamp(now, UTC))
+    rows = [version_line(version, params), *(listed or ['no wave']), FOLLOW_LINE + json.dumps(follow, sort_keys=True)]
+    return '\n'.join([*rows, *([follow['wall']] if follow['wall'] else [])])
+
+
 def parse(said: str) -> dict[str, Any] | None:
     """The :func:`report` a ``status`` answer carries; None when the server predates it."""
-    line = next((row for row in said.splitlines() if row.startswith(PREFIX)), None)
-    return None if line is None else json.loads(line.removeprefix(PREFIX))
+    line = next((row for row in said.splitlines() if row.startswith(FOLLOW_LINE)), None)
+    return None if line is None else json.loads(line.removeprefix(FOLLOW_LINE))
 
 
-def rerun(config: OpsConfig, state: Path, *, now: float, run: Runner = run_argv) -> str:
+def rerun(config: OpsConfig, state: Path, *, now: float, run: Runner | None = None) -> str:
     """Start the declared follow unit at most once per :data:`RERUN_EVERY_S`; what was done (the module docstring)."""
     role = config.upgrade
     if role is None or not role.follow:
         msg = f'{config.path} declares no [ops.upgrade] follow: there is no follow to re-run (upgrades are consented)'
         raise ValueError(msg)
-    stamp = state / _STAMP
+    run, stamp = run or run_argv, state / _STAMP
     try:
         last: Mapping[str, Any] = json.loads(stamp.read_text(encoding='utf-8'))
     except OSError, ValueError:

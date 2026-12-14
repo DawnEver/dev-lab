@@ -78,7 +78,6 @@ from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
 from dev_lab.dev.netverb import Attempt, run_network_verb
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
-from dev_lab.ops.breakglassfollow import parse as follow_report
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
 from dev_lab.ops.consent.client import await_code, code_file, grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
@@ -86,7 +85,7 @@ from dev_lab.ops.consent.door import RECEIPT_FRESH_S, SSH_FAILED, Send, endpoint
 from dev_lab.ops.consent.relay import relay_dir
 from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
 from dev_lab.ops.installunits import UPGRADE_NOW
-from dev_lab.ops.request import BOUNDS_JUDGED, server_version
+from dev_lab.ops.request import BOUNDS_JUDGED, follow_unreported, server_version
 from dev_lab.ops.totp import STEP, write_private
 
 __all__ = ['TABLE', 'carry_catch_up', 'failure', 'merge_main', 'promote_trunk', 'retrying', 'wave_main']
@@ -330,27 +329,14 @@ def _answer(send: Send, table: Mapping[str, Any], request: dict[str, Any]) -> in
     """
     status, said = send(table, request)
     if status in {0, _REFUSED}:
-        emit(said, err=status != 0)
+        emit(said + follow_unreported(said, request['action'], UPGRADE_NOW), err=status != 0)
     if status == _REFUSED:
         lines = said.strip().splitlines()
         cause = next((line for line in reversed(lines) if line.startswith('refused:')), lines[-1] if lines else '')
         emit(f'[breakglass] {request["action"]} REFUSED: {cause or "the server gave no cause"}', err=True)
     elif status != 0:
         emit(f'[breakglass] {request["action"]} NOT DONE: {failure(status, said)}', err=True)
-    if status == 0 and request['action'] == 'status':
-        _follow_wall(said)
     return {0: 0, 2: 2}.get(status, 1)
-
-
-def _follow_wall(said: str) -> None:
-    """Name the server's follow wall (:mod:`dev_lab.ops.breakglassfollow`), or that the server predates the report."""
-    found = follow_report(said)
-    if found is None:
-        emit(f'[breakglass] FOLLOW-UNREPORTED: the server (dev-lab {server_version(said)}) predates the follow report, '
-             f'so its lag is unknown here. Door: upgrade it once on the host (`{UPGRADE_NOW}`); every later follow '
-             'is then readable and re-runnable here (`breakglass status|follow`)', err=True)  # fmt: skip
-    elif found.get('wall'):
-        emit(f'[breakglass] {found["wall"]}', err=True)
 
 
 def wave_main(
@@ -366,9 +352,8 @@ def wave_main(
 ) -> int:
     """``breakglass open|close|ack|status|follow``: exit 0 done, 2 refused, 1 the server failed or could not be reached.
 
-    ``status`` also names the server's upgrade-follow wall; ``follow`` starts the server's declared follow unit.
-    ``status`` (and the preflight's), ``close`` and ``follow`` are retried once (:func:`retrying`); ``open`` and
-    ``ack`` never.
+    ``follow`` starts the server's declared upgrade-follow unit. ``status`` (and the preflight's), ``close`` and
+    ``follow`` are retried once (:func:`retrying`); ``open`` and ``ack`` never.
     ``audit`` asks no server: it is :mod:`dev_lab.dev.breakglassaudit`, read-only.
     """
     if (asked := list(sys.argv[1:] if argv is None else argv))[:1] == ['audit']:

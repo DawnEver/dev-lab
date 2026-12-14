@@ -44,6 +44,7 @@ from dev_lab.dev.servelock import held
 from dev_lab.ops import breakglass as breakglass_module
 from dev_lab.ops import hostverbs
 from dev_lab.ops.breakglass import BreakglassRefused, Server, merge_message
+from dev_lab.ops.breakglassfollow import parse
 from dev_lab.ops.breakglassforge import ClientForge, NotAncestor, NotFastForward, fast_forward, merge_at
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES, Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
@@ -1156,7 +1157,9 @@ def test_a_preflight_status_refuses_a_bound_open_would_refuse(
 ) -> None:
     with pytest.raises(BreakglassRefused, match=ceiling):
         roomy.ask('status', params=params)
-    assert roomy.ask('status', params={'hours': 24, 'max_merges': 10}).endswith('no wave')  # control: the ceilings
+    assert (
+        roomy.ask('status', params={'hours': 24, 'max_merges': 10}).splitlines()[1] == 'no wave'
+    )  # control: the ceilings
     assert 'open for 24 h' in roomy.open(hours=24, max_merges=10)
 
 
@@ -1384,3 +1387,10 @@ def test_a_used_grant_is_not_alarmed(host: Host) -> None:  # PLANTED CONTROL
     host.clock[0] = credential['expires'] - 60
     host.server.tick()
     assert not [title for title, _ in host.alerts if 'expiring' in title]
+
+
+def test_status_carries_the_follow_report_and_follow_without_one_declared_names_why(host: Host) -> None:
+    said = host.ask('status')
+    assert parse(said) is not None
+    with pytest.raises(ValueError, match='declares no'):
+        host.ask('follow')

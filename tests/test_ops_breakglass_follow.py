@@ -18,9 +18,10 @@ import pytest
 from _forge_fake import git_out, run_git
 from test_ops_upgrade_installs_the_locked_family import _config
 
-from dev_lab.dev.forgebreakglass import _follow_wall
+from dev_lab.dev.forgebreakglass import UPGRADE_NOW
 from dev_lab.ops import breakglassfollow
-from dev_lab.ops.breakglassfollow import PREFIX, RERUN_EVERY_S, SERVICE, interval_seconds, report, rerun, run_argv
+from dev_lab.ops.breakglassfollow import RERUN_EVERY_S, SERVICE, interval_seconds, report, rerun, run_argv
+from dev_lab.ops.request import FOLLOW_LINE, follow_unreported
 
 FOLLOW = 'follow = "main"\n'
 
@@ -103,15 +104,13 @@ def test_a_cache_never_fetched_is_a_wall(tmp_path: Path) -> None:
     assert 'the follow never fetched' in found['wall']
 
 
-def test_the_client_prints_the_wall_and_names_an_old_server(capsys: pytest.CaptureFixture[str]) -> None:
-    _follow_wall(
-        'break-glass server runs dev-lab 9faca4c932\nno wave\n' + PREFIX + json.dumps({'wall': 'FOLLOW-LAG: x'})
-    )
-    _follow_wall('break-glass server runs dev-lab 9faca4c932\nno wave\n')
-    err = capsys.readouterr().err
-    assert '[breakglass] FOLLOW-LAG: x' in err
-    assert 'FOLLOW-UNREPORTED' in err
-    assert '9faca4c932' in err
+def test_the_client_names_an_old_server_and_not_a_new_one() -> None:
+    old = 'break-glass server runs dev-lab 9faca4c932\nno wave\n'
+    said = follow_unreported(old, 'status', UPGRADE_NOW)
+    assert 'FOLLOW-UNREPORTED' in said
+    assert '9faca4c932' in said
+    assert follow_unreported(old + FOLLOW_LINE + '{}', 'status', UPGRADE_NOW) == ''
+    assert follow_unreported(old, 'close', UPGRADE_NOW) == ''
 
 
 def test_the_rerun_starts_only_the_declared_unit_once_per_window(tmp_path: Path) -> None:
