@@ -13,7 +13,8 @@ body or a comment says ``folded into #N`` (D558) of a MERGED #N whose merge comm
 ``merge-tree`` of the tip into it changes nothing); a fold note whose merge lacks them keeps it, said so. A branch a
 MERGED PR's body names on a ``Supersedes: <branch>`` line is landed (D217: a re-land replaced it), said ``superseded by
 #N`` (:mod:`dev_lab.dev._branch_supersede`). The PR comments are read ONCE per sweep, in one repo-wide listing, and only
-when a fold note is needed. Never deleted: a rescue branch (:data:`RESCUE`). A run begins where the last one's budget
+when a fold note is needed. Never deleted: a rescue branch (:data:`RESCUE`) and a task integration head (it outlives
+its landing, D103/D558; the task's close deletes it). A run begins where the last one's budget
 stopped (a cursor in the git common dir), so a repository larger than one budget is still covered in turn.
 An unmerged branch idle past :data:`STALE_AFTER_S` with no open PR is LISTED ``stale`` with its owning task and seat
 -- never deleted: only the user's discard door drops unlanded work. The last line counts every class.
@@ -42,6 +43,7 @@ from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.issuecomments import comments_since
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.prlanded import close_pr
+from dev_lab.dev.taskhead import task_of
 from dev_lab.dev.taskledger import INTEGRATION_FEATURE, PREFIX, slug_on
 
 if TYPE_CHECKING:
@@ -151,7 +153,7 @@ def sweep(
 
     deferred: list[str] = []
     for name in _from_cursor(root, origin_branches(root)):
-        if name in keep:
+        if name in keep or task_of(name) is not None:  # a task head outlives its landing (D103/D558)
             continue
         kind, line, found = superseded(root, name, closed.superseded, opened) or judge.verdict(name)
         if found is None:
