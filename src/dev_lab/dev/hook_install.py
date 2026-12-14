@@ -51,6 +51,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import ratchetmerge
+from dev_lab.dev._git_config import ConfigWriteError, set_config
 from dev_lab.dev._hook_admit import payload_refusal
 from dev_lab.dev._hook_shim import INSTALL_COMMAND, SHIM_MARKER, same_shim, shim
 from dev_lab.dev.githooks.table import hook_table
@@ -196,8 +197,9 @@ def _scope_linked_worktree(repo: Path) -> None:
     common = Path(_git(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
     if git_dir.resolve() == common.resolve():
         return
-    _git(repo, 'config', 'extensions.worktreeConfig', 'true')
-    _git(repo, 'config', '--worktree', 'core.hooksPath', (git_dir / 'hooks').as_posix())
+    own = (git_dir / 'hooks').as_posix()
+    set_config(repo, 'extensions.worktreeConfig', 'true')
+    set_config(repo, '--worktree', 'core.hooksPath', own)
 
 
 #: git config every install sets in the repository: no branch tracks another; a push publishes it as itself.
@@ -210,7 +212,7 @@ BRANCH_DEFAULTS: Final = {
 
 def _publish_under_own_name(repo: Path) -> None:
     for key, value in BRANCH_DEFAULTS.items():
-        _git(repo, 'config', '--local', key, value)
+        set_config(repo, '--local', key, value)
 
 
 #: The merge driver's shim, in the COMMON git dir's hooks (one per repository, shared by its worktrees; git never
@@ -227,8 +229,8 @@ def _register_ratchet_driver(repo: Path) -> None:
     if not script.is_file() or script.read_text(encoding='utf-8') != text:
         script.write_text(text, encoding='utf-8', newline='\n')
         script.chmod(0o755)
-    _git(repo, 'config', '--local', f'merge.{ratchetmerge.DRIVER}.name', 'TYPES-RATCHET record: per-owner minimum')
-    _git(repo, 'config', '--local', f'merge.{ratchetmerge.DRIVER}.driver', ratchetmerge.driver_command(script))
+    set_config(repo, '--local', f'merge.{ratchetmerge.DRIVER}.name', 'TYPES-RATCHET record: per-owner minimum')
+    set_config(repo, '--local', f'merge.{ratchetmerge.DRIVER}.driver', ratchetmerge.driver_command(script))
 
 
 def declared_stages(repo: Path) -> dict[str, tuple[str, ...]]:
@@ -288,6 +290,7 @@ def install(repo: Path) -> InstallReport:
 
     Raises:
         HookInstallError: a foreign hook occupies a declared slot, or the checkout is still unprotected.
+        ConfigWriteError: a git config write did not land (a held ``config.lock``), named with its door.
 
     """
     _scope_linked_worktree(repo)
@@ -335,7 +338,7 @@ def rewire(repo: Path) -> str:
         return ''
     try:
         done = install(repo)
-    except (HookInstallError, subprocess.SubprocessError, OSError, ValueError) as exc:
+    except (HookInstallError, ConfigWriteError, subprocess.SubprocessError, OSError, ValueError) as exc:
         return f'hooks {repo}: not reinstalled -- {exc}'
     return f'hooks {repo}: reinstalled ({done.verdict})'
 
@@ -411,7 +414,7 @@ def report_installation(
     if args.install:
         try:
             done = install(root)
-        except HookInstallError as exc:
+        except (HookInstallError, ConfigWriteError) as exc:
             emit(f'[hooks-installed] NOT INSTALLED -- {exc}')
             return 1
         emit(f'[hooks-installed] {done.verdict} -- {done.hooks_dir}')

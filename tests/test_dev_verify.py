@@ -2432,3 +2432,36 @@ def test_a_local_box_refusal_names_the_forge_as_its_door(monkeypatch: pytest.Mon
     _code, producer = verify._refused(Refused('full'), wait_s=1.0, offer='', local=False)
     assert local[-1].endswith(heavybox.forge_door())
     assert heavybox.forge_door() not in producer[-1]
+
+
+class TestARedTestIsNeverHiddenAsInconclusive:
+    """lab-commons run 48806471347: a FAILED test beside an undeclared skip was posted ``class=environment``.
+
+    An observed failure is a fact whatever else cut the run short: the verdict is FAIL naming it, and the cut
+    stays its reason. Only a run that produced no failure for a cause outside the tests stays INCONCLUSIVE.
+    """
+
+    FAILED = 'tests/test_arch.py::test_no_staying_module_reaches_dev'
+    SKIPPED = 'tests/test_launch.py::test_the_repro_plain_timeout'
+
+    def _planted(self) -> StepReport:
+        cells = {f'tests/test_a.py::test_pass[{i}]': TestCell(Cell(Status.OK)) for i in range(10)}
+        cells[self.FAILED] = TestCell(Cell(Status.REJECTED, reason=Reason('assertion', 'reaches dev')))
+        cells[self.SKIPPED] = TestCell(Cell(Status.REJECTED, reason=Reason('xfail_not_skip', 'undeclared skip')))
+        text = f'FAILED {self.FAILED} - AssertionError\nSKIPPED {self.SKIPPED} - Skipped\n'
+        text += '1 failed, 10 passed, 1 skipped in 1s\n'
+        return read_pytest(text, returncode=1, cells=cells)
+
+    def test_a_failure_with_a_truncating_skip_is_a_fail_naming_both(self, log: Path) -> None:
+        report = self._planted()
+        assert report.truncated, 'the undeclared skip still cuts the proof'
+        verdict = _verdict((report,), log)
+        assert verdict.result.outcome is Conclusion.FAIL
+        assert verdict.result.failures == tuple(sorted((self.FAILED, self.SKIPPED)))
+        assert 'not declared' in verdict.result.render(), verdict.result.render()
+
+    def test_a_genuine_environment_cut_with_no_failure_stays_inconclusive_with_its_cause(self, log: Path) -> None:
+        report = read_pytest('', returncode=-9)
+        verdict = _verdict((report,), log)
+        assert verdict.result.outcome is Conclusion.INCONCLUSIVE
+        assert 'no parsable summary line' in verdict.result.reason

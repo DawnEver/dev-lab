@@ -6,8 +6,8 @@ integration tip and the landed commit merge by ``git merge-tree --write-tree``, 
 that tree (:func:`~dev_lab.dev.irstamp.stamped_tree`), ``git commit-tree`` makes the merge commit with the
 ``IR-Schema-Version`` trailer, and it is pushed to the integration branch WITHOUT force. Both landing doors use it:
 break-glass's ``--at`` landing always (:func:`dev_lab.ops.breakglassforge.merge_at`), and a whole-head landing --
-the merge decision's (:func:`dev_lab.dev.forgemergeready.ready`) and break-glass's -- when a stamp is due
-(:func:`land_pull`; with none due the forge's merge API lands it as before).
+the merge decision's (:func:`dev_lab.dev.forgemergeready.land`, the one landing the integration tick uses too) and
+break-glass's -- when a stamp is due (:func:`land_pull`; with none due the forge's merge API lands it as before).
 
 A MOVED TRUNK IS RECOMPUTED, NEVER CARRIED: a rejected push re-reads the integration tip; when it moved, the merge
 and its stamp are rebuilt from the new tip (at most :data:`ATTEMPTS` times). A push refused with the tip unmoved is

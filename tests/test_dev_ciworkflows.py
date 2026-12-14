@@ -140,6 +140,7 @@ def test_every_job_holds_least_permissions_and_the_workflow_only_reads(tmp_path:
             'actions': 'write',
         },
         'promote': {'contents': 'write', 'statuses': 'write', 'pull-requests': 'write', 'issues': 'read'},
+        'merge-tick': {'contents': 'read', 'actions': 'write'},  # dispatches the tick (user ruling 2026-12-14)
     }
 
 
@@ -1429,14 +1430,15 @@ def test_the_mirror_follows_the_forge_when_it_moves_hosts(tmp_path: Path) -> Non
     assert set_url < run.index('git -C "$MIRROR" -c gc.auto=0 fetch')
 
 
-def test_the_scheduled_tick_prunes_the_records_home_nothing_else_does_on_github(tmp_path: Path) -> None:
+def test_the_dispatched_tick_prunes_the_records_home_nothing_else_does_on_github(tmp_path: Path) -> None:
     """GitHub has no ``forge serve``, whose tick is the only other records prune.
 
     LIVE 2026-11-13 (dev-lab 6cc2d023..cdb5439b): the records release reached its 1000-asset cap and every part's
     post was refused.
 
-    The tick prunes on its schedule (and by hand), even when merge-ready failed; a ``status`` event, one per
-    posted part, never prunes. PLANTED CONTROL: merge-ready itself carries no such guard.
+    The tick prunes on every dispatch -- the nightly ci.yml run asks it (user ruling 2026-12-14: no cron of its own)
+    -- even when merge-ready failed; a ``status`` event, one per posted part, never prunes. PLANTED CONTROL:
+    merge-ready itself carries no such guard.
     """
     (tmp_path / 'pyproject.toml').write_text(ACTIONS_REPO + '[tool.dev_lab.ci."merge-tick.yml"]\n', encoding='utf-8')
     job = workflows(tmp_path)['merge-tick.yml']['jobs']['merge-tick']
@@ -1451,14 +1453,14 @@ def test_the_scheduled_tick_prunes_the_records_home_nothing_else_does_on_github(
 def test_a_part_posted_after_merge_ready_ran_re_judges_every_open_pr(tmp_path: Path) -> None:
     """A part settling after ci.yml's merge-ready ran (a workstation or HPC part) re-judges the PR, no human.
 
-    GitHub runs ``status`` and ``schedule`` from the DEFAULT branch's file, never a PR head's. PLANTED CONTROL:
-    merge-ready's own decision, and a pending part, start nothing (no loop, no judging a claim).
+    GitHub runs ``status`` and ``workflow_dispatch`` from the DEFAULT branch's file, never a PR head's; no cron
+    (user ruling 2026-12-14). PLANTED CONTROL: merge-ready's own decision, and a pending part, start nothing.
     """
     (tmp_path / 'pyproject.toml').write_text(
         ACTIONS_REPO + '[tool.dev_lab.ci."ci.yml"]\n[tool.dev_lab.ci."merge-tick.yml"]\n', encoding='utf-8'
     )
     tick = workflows(tmp_path)['merge-tick.yml']
-    assert {'status', 'schedule', 'workflow_dispatch'} <= set(tick['on'])
+    assert set(tick['on']) == {'status', 'workflow_dispatch'}, 'event-driven: no cron'
     assert not {'pull_request', 'pull_request_target'} & set(tick['on']), 'a merging token never runs a PR head'
     job = tick['jobs']['merge-tick']
     gate = job['if']

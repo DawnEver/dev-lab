@@ -15,7 +15,7 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, prheads, privatemarkers, queuecomment
+from dev_lab.dev import forgedraft, forgepr, prheads, privatemarkers, queuecomment, rulingcomment
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.forgepublish import issue_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
@@ -231,6 +231,17 @@ def _target_refusal(args: argparse.Namespace, root: Path) -> str:
     return ''
 
 
+def _issue_text_refusal(
+    args: argparse.Namespace, root: Path, env: Mapping[str, str] | None, transport: Transport
+) -> str | None:
+    """An issue's kind label on create; on comment, BROADCAST-FROM-JOURNAL and RELAY-IS-NOT-DONE."""
+    if (args.noun, args.verb) == ('issue', 'create'):
+        return issue_refusal(root, args.label)
+    if (args.noun, args.verb) == ('issue', 'comment'):
+        return rulingcomment.door_refusal(root, args.number, args.body, repo=args.repo, env=env, transport=transport)
+    return None
+
+
 def refused(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
@@ -258,7 +269,7 @@ def refused(
     what, texts = published
     if said := _body_read(args) or _lost(what, texts(args)):
         return said
-    if (args.noun, args.verb) == ('issue', 'create') and (said := issue_refusal(root, args.label)):
+    if said := _issue_text_refusal(args, root, env, transport):
         return said
     private, why = privatemarkers.repo_is_private(root, env=env, transport=transport)
     if private:

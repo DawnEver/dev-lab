@@ -112,10 +112,17 @@ class TestPromotionIsRefusedWithoutProof:
         with pytest.raises(IncompleteRun, match='silent'):
             Result.settled(proof=partial)
 
-    def test_a_fail_needs_a_proof_as_much_as_a_pass_does(self) -> None:
-        """A crash at 30 % does not know a FAIL either -- it knows nothing, which is the point."""
+    def test_a_fail_needs_a_proof_its_failure_reported_in(self) -> None:
+        """No proof at all is no evidence the named test ever ran."""
         with pytest.raises(IncompleteRun, match='requires PROOF of completeness'):
             Result(outcome=Conclusion.FAIL, failures=('t/a.py::test_one',))
+
+    def test_an_observed_failure_is_a_fail_over_a_cut_proof_naming_the_cut(self, selector) -> None:
+        """A red test is a fact the cut beside it cannot undo (lab-commons run 48806471347)."""
+        partial = Proof.of(selector, ('t/a.py::test_one',), truncated=('an undeclared skip',))
+        settled = Result.settled(proof=partial, failures=('t/a.py::test_one',))
+        assert settled.outcome is Conclusion.FAIL
+        assert 'an undeclared skip' in settled.render()
 
     def test_a_fail_that_names_no_failure_is_refused(self, proof) -> None:
         """A red verdict that cannot say which test was red is the refusal a count pin is."""

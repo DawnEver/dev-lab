@@ -61,6 +61,7 @@ from dev_lab.dev import (
     diskfull,
     evidencestatus,
     heavybox,
+    judges,
     nativescope,
     ownerdag,
     passthrough,
@@ -97,14 +98,7 @@ from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S, holders_line
 from dev_lab.dev.verifysteps import run_verify
 from dev_lab.dev.workstationverdict import after_run, before_run, head_tree, workstation_fields, workstation_refusal
 
-__all__ = [
-    'EXIT_CODES',
-    'is_targeted',
-    'main',
-    'missing_refusal',
-    'project_root',
-    'run_key',
-]
+__all__ = ['EXIT_CODES', 'is_targeted', 'main', 'missing_refusal', 'project_root', 'run_key']
 
 #: The process exit code each outcome maps to. FAIL and INCONCLUSIVE are distinct because their
 #: remedies are distinct: one is "fix the code", the other is "nobody knows yet".
@@ -214,6 +208,7 @@ def _main(argv: list[str] | None) -> int:
     arguments = (*(() if isinstance(chosen, int) else chosen), *parsed.pytest_args, *_verify_args.mode_args(parsed))
     arguments = nativescope.native_free(root, arguments) if parsed.native_free else arguments  # PROPOSED
     targeted = is_targeted(root, arguments)
+    arguments = judges.widened(root, arguments) if targeted and not (parsed.only or parsed.part) else arguments
     outside, workstation = _outside(root, parsed.part, arguments, targeted=targeted)
     missing = missing_paths(root, arguments)
     refused = missing_refusal(root, missing) if missing else None

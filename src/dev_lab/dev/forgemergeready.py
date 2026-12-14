@@ -51,7 +51,7 @@ from dev_lab.dev.trialmerge import present
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['READY', 'NotMerged', 'main', 'ready']
+__all__ = ['READY', 'NotMerged', 'land', 'main', 'ready']
 
 #: What a ``success`` :data:`~dev_lab.dev.forgecontexts.MERGE_READY_CONTEXT` says.
 READY: Final = 'ready: every merge condition holds'
@@ -109,7 +109,7 @@ def ready(root: Path, client: Client, number: int) -> str:
     said = f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} {state}: {why}{turn}'
     if missing or roles_at(root).kind(MERGE) != CI:
         return said
-    said = _merged(root, client, pull, decision.message, said)
+    said = land(root, client, pull, decision.message, said)
     if unpassed := decision.unreviewed or decision.review:
         client.issue_comment(number, f'Merged WITHOUT a passing review (advisory) -- {unpassed}')
     return said
@@ -141,8 +141,10 @@ def _decide(client: Client, head: str, state: str, why: str) -> None:
         status_post(client, head, context=MERGE_READY_CONTEXT, state=state, description=why)
 
 
-def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: str) -> str:
-    """Merge *pull* at its judged head; *said* naming the outcome. NOT merged only when the forge's PR state says so.
+def land(root: Path, client: Client, pull: PullRequest, message: str, said: str) -> str:
+    """THE one landing of a decided PR: merge *pull* at its judged head; *said* naming the outcome.
+
+    NOT merged only when the forge's PR state says so.
 
     The PR is read first: one the forge already merged (GitHub's native auto-merge fires on the ready just posted)
     is said merged and never asked again (dev-lab #1148). Its HOLD is re-read from that same view, never taken from

@@ -55,11 +55,12 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.log import emit
 from lab_commons.quantity import parse
 
+from dev_lab.dev._branch_reimplemented import delete_door
 from dev_lab.dev._branch_sweep import sweep
 from dev_lab.dev._branch_tags import delete_contained_tags
 from dev_lab.dev._userwords import approval, record_in_utf8
 from dev_lab.dev.branchactivity import UNKNOWN, Activity, activity_of, idle_hours
-from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_landed, delete_task, discard
+from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete_landed, delete_task, discard
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, ancestry, landed, would_discard
@@ -385,7 +386,7 @@ def _delete_verb(
     if not args.branches:
         emit('[branchprune] delete: name the branches, or --all-landed for every landed one', err=True)
         return 2
-    door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete
+    door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete_door(args)
     return door(root, args.branches, client=client, session=session, fetch=fetch_origin, say=say)
 
 
@@ -399,10 +400,9 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     verbs = parser.add_subparsers(dest='verb', required=True)
     deleted = verbs.add_parser('delete', help='a branch whose content is held elsewhere')
     deleted.add_argument('branches', nargs='*')
-    deleted.add_argument(
-        '--all-landed', action='store_true',
-        help='every landed undeclared origin branch: one ls-remote, local ancestry, chunked atomic pushes',
-    )  # fmt: skip
+    deleted.add_argument('--all-landed', action='store_true', help='every landed undeclared origin branch, batched')
+    deleted.add_argument('--superseded-by', default='', help='the integration commit that reimplemented it (D217)')
+    deleted.add_argument('--evidence', default='', help='"<file>:<line> <tests/x.py::test_y>; ..." per behavior')
     discarded = verbs.add_parser('discard', help='a branch the user ordered dropped unlanded (their words required)')
     discarded.add_argument('branches', nargs='+')
     discarded.add_argument('--approved', default='', help="the user's own words ordering the drop (required)")

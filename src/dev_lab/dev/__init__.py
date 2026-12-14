@@ -43,6 +43,7 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.verifysteps` — the steps verify runs under one root into one log, and the verdict they fold into.
 * :mod:`dev_lab.dev.changeselect` — which test files a change reaches, read off the working tree's footprints
   (:mod:`dev_lab.dev.footprint`); ``verify --changed [RANGE]`` runs them.
+* :mod:`dev_lab.dev.judges` — the structural tests that judge a change by path, added to a targeted verify.
 * :mod:`dev_lab.dev.stallwatch` — ends a pytest step silent AND idle for twice its declared per-test timeout.
 * :mod:`dev_lab.dev.worktreeseeds` — ``[tool.dev_lab.worktree] seeds``: gitignored inputs ``dep --bootstrap``
   copies from the main checkout into a worktree that lacks them.
@@ -63,13 +64,14 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.irversion` — the class of an IR change (PATCH/MINOR/MAJOR) against a git revision; the
   ``ir-change-class`` pre-push row reports it (D220).
 * :mod:`dev_lab.dev.irstamp` — the IR version derived at landing: the 0.x step rule, the merge commit's stamp and
-  trailer, and the promote replay (``IR-VERSION-UNSTAMPED``; D220, D221).
+  trailer, the promote replay (``IR-VERSION-UNSTAMPED``; D220, D221) and the catch-up settling an unstamped landing.
 * :mod:`dev_lab.dev.stampedland` — a landing built by git plumbing with its IR version stamped, pushed non-forced
   and rebuilt on a moved tip (both landing doors).
+* :mod:`dev_lab.dev.proposedwall` -- ``PROPOSED-BEFORE-COMMIT`` at landing: a new rule ID or verb waits for a receipt.
 * :mod:`dev_lab.dev.irlandingwall` — ``IR-VERSION-HAND-EDITED``: a head editing the version file does not land.
 * :mod:`dev_lab.dev.irmigrate` — the one migrate door: stored records rewritten once through the repo's steps.
-* :mod:`dev_lab.dev.irschema` — the IR door (``generate``, ``check``, ``rust``, ``migrate``, ``affected``) and what
-  ``verify`` runs of it.
+* :mod:`dev_lab.dev.irschema` — the IR door (``generate``, ``check``, ``rust``, ``migrate``, ``affected``, ``settle``)
+  and what ``verify`` runs of it.
 * :mod:`dev_lab.dev.cratefresh` — the Rust side of dependency freshness: a crate whose declared spec cannot reach
   crates.io's newest release.
 * :mod:`dev_lab.dev.toolchain` — what a checkout needs on this host before its environment builds (git, uv, a
@@ -473,6 +475,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.fetchedrefs` -- origin's refs as last fetched: tips, commit times, a ref's recent core-hours.
 * :mod:`dev_lab.dev.forgeorigin` -- the commit-msg ``Forge-Host:`` stamp a ``[priority] hosts`` entry matches.
 * :mod:`dev_lab.dev.forgetake` -- the claim pass of a tick: each ranked candidate claimed while it admits.
+* :mod:`dev_lab.dev.partproducer` -- what produces a part off a cluster: cargo its own, every other the declared.
 * :mod:`dev_lab.dev.forgerequest` -- a request: a head's status-declared job ranked, admitted and run on the part path.
 * :mod:`dev_lab.dev.forgerequestfull` -- ``forge request full --sha|--pr``: re-queue a served head's stalled parts.
 * :mod:`dev_lab.dev.forgeseatrequest` -- a verification cluster seat runs a claimed request as a bounded Slurm job.
@@ -506,6 +509,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   the landing that closes the issues a PR names.
 * :mod:`dev_lab.dev.taskindex` -- the declared queue issue's one generated index comment (``forge queue --render``).
 * :mod:`dev_lab.dev.queuecomment` -- QUEUE-IS-GENERATED: a hand comment on the queue issue names the task-issue door.
+* :mod:`dev_lab.dev.rulingcomment` -- BROADCAST-FROM-JOURNAL and RELAY-IS-NOT-DONE (PROPOSED): a hand comment on
+  the standing-orders issue, or one stating an unjournaled ruling, names ``task decide --broadcast``.
 * :mod:`dev_lab.dev.forgetidy` -- ``forge tidy``: issues never rot: finished, idle and retired-marker leftovers go.
 * :mod:`dev_lab.dev.forgerun` -- a cluster part as a resumable tick: on-disk run state advanced per serve call.
 * :mod:`dev_lab.dev.forgesupersede` -- NEWEST-HEAD-ONLY: a superseded or landed run drained, settled ``superseded by``.
@@ -632,6 +637,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.walls` -- the wall ledger: every refusal is a session's wall; one naming no door holds the stop.
 * :mod:`dev_lab.dev.standby` -- the family standby marker; a fresh posted standby is a resting state (D218).
 * :mod:`dev_lab.dev.blobfetch` -- fetch what a partial clone lacks in one request per chunk, before git reads it.
+* :mod:`dev_lab.dev.mergetick` -- GitHub's merge tick asked by event (no cron); a disabled declared workflow a wall.
 * :mod:`dev_lab.dev.mergeaudit` -- a merge may not lose or rewrite a test in silence: the three-way audit at commit.
 * :mod:`dev_lab.dev.rangebase` -- the family's one answer to where *head*'s range starts, for every range-reading check.
 * :mod:`dev_lab.dev.mergeresolution` -- a conflicted merge names, per conflicted file, how it was resolved and why.
@@ -904,6 +910,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.devdeclared` -- the effective ``[dev]`` of a host: the family's table under the host file's.
 * :mod:`dev_lab.dev.devcredential` -- a minted forge token placed in this machine's store for a declared login.
 * :mod:`dev_lab.dev.forgecredential` -- this machine's forge helper and stored logins against its declaration.
+* :mod:`dev_lab.dev.devchannels` -- ``devhost channels``: the declared session channels as JSON; empty is refused.
 * :mod:`dev_lab.dev.devhostadmit` -- ``devhost admit``: one code admits a declared key, from any admitted machine.
 * :mod:`dev_lab.dev.msyspath` -- MSYS-PATH-REWRITE: a remote argv Git Bash rewrote is refused before it is sent.
 * :mod:`dev_lab.dev.forgetoken` -- a forge token's declared shape per kind (Gitea, GitHub), judged at every intake.

@@ -52,6 +52,7 @@ def parser() -> argparse.ArgumentParser:
         action='store_true',
         help='price every test: serial, no per-test timeout (--timeout=0) and every duration (--durations=0)',
     )
+    built.add_argument('--only', action='store_true', help='run only what is named: add no test judging the change')
     built.add_argument('--rerun', action='store_true', help='run even when the run cache already judged this key')
     built.add_argument(  # PROPOSED: the author's evidence/verify on the commit a clean run measured (D320)
         '--post', action='store_true', help='run afresh and post evidence/verify on HEAD (EVIDENCE-AT-HEAD)'

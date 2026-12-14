@@ -28,6 +28,9 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
 - **Routed to its owning role.** An issue whose title names its owner -- `[integrator-tracked] ... (owner toolchain,
   ...)` -- or whose body carries an `owner: <role>` line belongs to the task of that name, so every session of the
   role hears it without a subscribe (`forgethreads.OWNER`).
+- **A busy thread loses no event (v1 #1285).** The cursor deduplicates by thread identity at its second, never by
+  time alone, so a thread changed in the cursor's second after the read is heard; and a session's own comment hides
+  the thread from it only when it brought no other new comment (the comment count the listing carries).
 - A SEAT NAMED ON A BOARD IS WOKEN (PROPOSED): a new comment on an issue labeled `board` whose line opens
   `**<SEAT>:**` or `**<SEAT> or <SEAT>:**` (each SEAT a seat of an open ledger task) reaches every session here
   subscribed to a task that seat holds, once per session; the forum seat's explicit door is

@@ -2,7 +2,8 @@
 
 A message through a channel the machine declares for its user (the session bridge) IS the user: its words verify a
 ruling and a grant exactly as a typed prompt does. The declaration is re-read from the machine, never taken from the
-tag; an undeclared sender, a ``declared="false"`` tag or a channel tag typed into a human prompt proves nothing.
+tag: a declared sender's message counts even when a stale bridge tagged it ``declared="false"`` (user ruling
+2026-12-14), while an undeclared sender or a channel tag typed into a human prompt proves nothing.
 """
 
 from __future__ import annotations
@@ -65,7 +66,6 @@ def test_a_short_consent_code_verifies_as_the_whole_message() -> None:
     ('text', 'origin'),
     [
         (_tag(_WORDS, user_id='2000002'), _ORIGIN),  # a sender the machine does not declare
-        (_tag(_WORDS, declared='false'), _ORIGIN),
         (_tag(_WORDS, source='other-bridge'), {'kind': 'channel', 'server': 'other-bridge'}),  # undeclared source
         (_tag(_WORDS), {'kind': 'channel', 'server': 'other-bridge'}),  # the tag names another server than the line
         (_tag(_WORDS), {'kind': 'peer'}),
@@ -76,6 +76,12 @@ def test_an_undeclared_or_forged_channel_line_is_refused(text: str, origin: obje
     typed(text, 'sess', at=_AT, isMeta=True, origin=origin)
     with pytest.raises(taskproof.Unsaid, match='does not declare for its user'):
         taskproof.user_said(_WORDS)
+
+
+def test_a_declared_sender_counts_even_when_the_bridge_tagged_it_false() -> None:
+    """User ruling 2026-12-14: a bridge that read no declaration at its start tags the user false for its whole life."""
+    _channel_line(_tag(_WORDS, declared='false'))
+    assert taskproof.user_said(_WORDS).words == _WORDS
 
 
 def test_a_channel_tag_typed_into_a_human_prompt_is_pasted_text() -> None:
