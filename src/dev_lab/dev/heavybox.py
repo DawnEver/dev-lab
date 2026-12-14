@@ -74,7 +74,6 @@ __all__ = [
     'build_boxed',
     'build_cost',
     'build_env',
-    'build_reach_gb',
     'cargo_cost',
     'fit_build',
     'jobs',
@@ -83,7 +82,9 @@ __all__ = [
     'memory_killed',
     'never_fits',
     'profile_id',
+    'reach_mem_gb',
     'refused',
+    'reserve_mem_gb',
     'usable_cpus',
     'usable_mem_gb',
 ]
@@ -124,8 +125,16 @@ def usable_mem_gb() -> float:
     memory = system_memory()
     if memory is None:
         return float('inf')
+    return memory.total_bytes / GB - reserve_mem_gb()
+
+
+def reserve_mem_gb() -> float:
+    """The ``[reserve]`` memory margin the box keeps free here, in GB (``0`` when the machine cannot be read)."""
+    memory = system_memory()
+    if memory is None:
+        return 0.0
     total = memory.total_bytes / GB
-    return total - own_reserve({'mem_gb': total}, reserve_table(section('reserve')))['mem_gb']
+    return own_reserve({'mem_gb': total}, reserve_table(section('reserve')))['mem_gb']
 
 
 def jobs() -> int:
@@ -262,12 +271,17 @@ LEAN_ENV: Final[dict[str, str]] = {'CARGO_PROFILE_RELEASE_LTO': 'off', 'CARGO_PR
 LEAN_PROFILE: Final = 'lean'
 
 
-def build_reach_gb() -> float:
-    """The most memory a build could ever be admitted at here: free now plus every claim's own use, at most usable."""
+def reach_mem_gb() -> float:
+    """The most memory a claim could ever be admitted at here, in GB: what is free once every box claim ends.
+
+    Free now plus every claim's own use, less the ``[reserve]`` margin, at most :func:`usable_mem_gb`. Memory held
+    OUTSIDE the box ledger (editors, browsers, the OS) is never released by a drain, so a claim past the reach would
+    wait forever (a consumer box 2026-12-11: 36.1 GB asked on a 63.7 GB box with ~22.7 GB held outside the ledger).
+    """
     held = holdings()
     reading = Reading.now([one.pid for one in held])
     released = sum(use.resident_bytes for pid, use in reading.usage.items() if pid in {one.pid for one in held})
-    return min(usable_mem_gb(), (reading.available_bytes + released) / GB)
+    return min(usable_mem_gb(), (reading.available_bytes + released) / GB - reserve_mem_gb())
 
 
 def fit_build(

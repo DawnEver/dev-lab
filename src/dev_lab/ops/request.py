@@ -16,6 +16,7 @@ from typing import Any, Final, cast
 __all__ = [
     'ACTIONS',
     'BOUNDS_JUDGED',
+    'FOLLOW_DOOR',
     'FOLLOW_LINE',
     'Ack',
     'Malformed',
@@ -44,17 +45,36 @@ def version_line(version: str, params: object = None) -> str:
     return f'{said}; {BOUNDS_JUDGED}: {json.dumps(params, sort_keys=True)}' if params is not None else said
 
 
+#: A seat's door to a host whose follow lags (break-glass server, consent issuer): its follow installs only the tip of
+#: ``[ops.upgrade] follow`` (the trunk), so the door moves that ref -- a plain ``ci.yml`` dispatch on integration (a
+#: smoke or ``pr`` dispatch skips promote), whose promote job runs ``integrate promote`` when every part passes -- and
+#: the follow timer installs it. A seat's step, never a host command handed to the user (D231); the ruleset refuses a
+#: seat's own push of the trunk.
+FOLLOW_DOOR: Final = (
+    'run ci.yml on the integration branch with no inputs: `python -m dev_lab.dev.netverb -- gh workflow run ci.yml '
+    '--ref <integration branch>`; its promote job (`integrate promote --newest`) moves the trunk the follow tracks '
+    'once every part passes, and the follow timer installs it within one schedule'
+)
+
+
 #: The marker of the ``status`` line carrying the upgrade-follow report (:mod:`dev_lab.ops.breakglassfollow`).
 FOLLOW_LINE: Final = 'follow: '
 
 
-def follow_unreported(said: str, action: str, door: str) -> str:
-    """The line naming a ``status`` answer that carries no follow report (an older server), *door* its upgrade."""
+def follow_unreported(said: str, action: str) -> str:
+    """The line naming a ``status`` answer that carries no follow report (an older server) and the seat's door to it.
+
+    The follow installs only the tip of ``[ops.upgrade] follow``, so re-running it on a server already at that tip
+    installs nothing (2026-12-14: a host restart of the follow left forge-a1 on the same sha, its ref ``main`` not yet
+    carrying the report). The door is the promote that moves the ref; the follow timer then installs it -- a seat's
+    step, never the user's (D231).
+    """
     if action != 'status' or any(row.startswith(FOLLOW_LINE) for row in said.splitlines()):
         return ''
     return (f'\n[breakglass] FOLLOW-UNREPORTED: the server (dev-lab {server_version(said)}) predates the follow '
-            f'report, so its upgrade lag is unknown here. Door: upgrade it once on the host (`{door}`); from then '
-            'on `breakglass status` reports the follow and `breakglass follow` re-runs it with no ssh')  # fmt: skip
+            'report, so its upgrade lag is unknown here; its follow installs only the tip of [ops.upgrade] follow, '
+            f'so re-running the follow changes nothing while that ref predates the report. Door: {FOLLOW_DOOR}; '
+            'from then on `breakglass status` reports the follow and `breakglass follow` re-runs it')  # fmt: skip
 
 
 _RUNS: Final = re.compile(r'break-glass server runs dev-lab ([0-9a-f]{7,64}|unknown)')

@@ -1080,10 +1080,25 @@ function logRefusal(name, where, reason) {
       '--command-sha256', digest, '--cause', String(reason).split('\n')[0],
       hasRemedy(reason) ? '--remedy' : '--no-remedy'];
     if (typeof input.session_id === 'string' && input.session_id) argv.push('--session', input.session_id);
-    spawn(python, argv, { cwd: where, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    spawnDetached(python, argv, { cwd: where, stdio: 'ignore' });
   } catch {
     // a ledger line never blocks the refusal it describes
   }
+}
+
+/* A DETACHED child opens no window (D232). On Windows `detached` is DETACHED_PROCESS: the child has no console,
+ * CREATE_NO_WINDOW is ignored beside it, and the real interpreter a venv's python.exe starts opens a visible one
+ * (MEASURED 2026-12-14: one window per wall). So the child starts through a detached node trampoline that starts it
+ * with windowsHide and inherited stdio -- a hidden console its descendants inherit -- and exits with its code. */
+const TRAMPOLINE = "const cp=require('child_process');const [f,a]=JSON.parse(process.argv[1]);"
+  + "const c=cp.spawn(f,a,{stdio:'inherit',windowsHide:true});"
+  + "c.on('error',()=>process.exit(127));c.on('exit',(x,s)=>process.exit(x??(s?1:0)));";
+
+function spawnDetached(file, args, options) {
+  const [command, argv] = process.platform === 'win32'
+    ? [process.execPath, ['-e', TRAMPOLINE, JSON.stringify([file, args])]]
+    : [file, args];
+  spawn(command, argv, { ...options, detached: true, windowsHide: true }).unref();
 }
 
 /** Does `rule` fire on any executed text? */

@@ -40,6 +40,7 @@ __all__ = [
     'ActionsRun',
     'Harness',
     'actions_run',
+    'cargo_jobs',
     'child_env',
     'context',
 ]
@@ -95,6 +96,12 @@ def actions_run(env: Mapping[str, str] | None = None) -> ActionsRun:
     """The :class:`ActionsRun` record of *env* (default: this process's environment, read now)."""
     env = os.environ if env is None else env
     return ActionsRun(*(env.get(name, '') for name in ACTIONS_RUN_ENVS))
+
+
+def cargo_jobs(env: Mapping[str, str] | None = None) -> int | None:
+    """The job count ``CARGO_BUILD_JOBS`` names in *env* (default: this process's), or ``None`` when no positive one."""
+    named = (os.environ if env is None else env).get('CARGO_BUILD_JOBS', '')
+    return int(named) if named.isdigit() and int(named) > 0 else None
 
 
 @dataclass(frozen=True, slots=True)

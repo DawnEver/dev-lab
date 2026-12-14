@@ -90,8 +90,9 @@ from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgewait import RESEARCH_SEAT_DOOR, Box, Outlook
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.hpcaccount.spec import RESEARCH
+from dev_lab.dev.partproducer import work_producer
 from dev_lab.dev.partrows import needs_of_row
-from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context, producer_argv
+from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
 
 __all__ = ['CORES_DOOR', 'ClaimPass', 'seat_runs', 'skips']
@@ -295,10 +296,10 @@ class ClaimPass:
         if self.declarations[one.sha]:
             return one, f'{REFUSED_AT_COMMIT} {self.declarations[one.sha]}'
         try:
-            return _part_producer(self.root, one, hpc=bool(self.serve.hpc)), ''
+            return work_producer(self.root, one, hpc=bool(self.serve.hpc)), ''
         except (UndeclaredPart, FileNotFoundError) as here:
             try:
-                _part_producer(self.root, one, hpc=not self.serve.hpc)
+                work_producer(self.root, one, hpc=not self.serve.hpc)
             except (UndeclaredPart, FileNotFoundError) as there:
                 return one, f'{REFUSED_AT_COMMIT} {NO_HOST} can produce {one.context}: {here}; {there}'
             self.unservable.add(wanted.key)
@@ -485,13 +486,6 @@ def seat_runs(declared: Declared, *, runs_tests: bool) -> bool:
 def _linux(needs: frozenset[str]) -> bool:
     """Whether *needs* names no OS but linux: what a cluster seat can satisfy."""
     return not (needs & (set(OS_NAMES.values()) - {OS_NAMES['linux']}))
-
-
-def _part_producer(root: Path, work: Work, *, hpc: bool) -> Work:
-    """*work* carrying what produces its part: a cluster part on a cluster seat, else the sha's producer argv."""
-    if hpc:
-        return dataclasses.replace(work, cluster=cluster_part(root, work.sha))
-    return dataclasses.replace(work, argv=tuple(producer_argv(root, work.platform, sha=work.sha)))
 
 
 # ORIGINAL: split out of forgetick/forgeserve inside the kit; no consumer held them.

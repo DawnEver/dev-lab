@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 import pytest
 from _forge_fake import git_out
 
+from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.proposedwall import PROPOSED, main, new_names, proposed_walls
 
 if TYPE_CHECKING:
@@ -17,19 +17,11 @@ RECEIPT = '- 2026-12-14 D1: (user, 2026-12-14, session s) adopt NEW-RULE and lau
 NOT_USER = '- 2026-12-14 D1: the seat thinks NEW-RULE is fine\n'
 
 
-@dataclass(frozen=True)
-class _Pull:
-    number: int
-    head: str
-    base: str
-    head_sha: str
-
-
 def _git(root: Path, *args: str) -> str:
     return git_out(root, *args)
 
 
-def _repo(root: Path, *, rule: str = '', verb: str = '', message: str = 'feat: x') -> _Pull:
+def _repo(root: Path, *, rule: str = '', verb: str = '', message: str = 'feat: x') -> PullRequest:
     """A base declaring OLD-RULE and verb ``old``; a head adding *rule* / *verb* in a commit saying *message*."""
     _git(root, 'init', '-q', '-b', 'main')
     _git(root, 'config', 'user.email', 't@t')
@@ -50,10 +42,11 @@ def _repo(root: Path, *, rule: str = '', verb: str = '', message: str = 'feat: x
     (root / 'src' / 'other.py').write_text('x = 1\n', encoding='utf-8')
     _git(root, 'add', '-A')
     _git(root, 'commit', '-q', '-m', message)
-    return _Pull(7, 'pr/toolchain/integration', 'integrate/main', _git(root, 'rev-parse', 'HEAD'))
+    head = _git(root, 'rev-parse', 'HEAD')
+    return PullRequest(7, 'x', 'open', '', 'u', 'a', 'pr/toolchain/integration', 'integrate/main', head_sha=head)
 
 
-def _walls(root: Path, pull: _Pull, journal: str = '') -> list[str]:
+def _walls(root: Path, pull: PullRequest, journal: str = '') -> list[str]:
     return [f'{w.rule}: {w.cause} || {w.door}' for w in proposed_walls(root, pull, journal=lambda _slug: journal)]
 
 
@@ -92,15 +85,16 @@ def test_a_new_verb_waits_like_a_rule_id(tmp_path: Path) -> None:
     assert _walls(tmp_path, pull, RECEIPT) == []
 
 
-def _private_repo(root: Path, trailer: str) -> _Pull:
+def _private_repo(root: Path, trailer: str) -> PullRequest:
     """A head adding only private code (a module ``pkg/mod.py`` and a name ``reach_mem_gb``) under *trailer*."""
-    pull = _repo(root, message=f'feat: x\n\nProposed: {trailer}' if trailer else 'feat: x')
+    _repo(root, message=f'feat: x\n\nProposed: {trailer}' if trailer else 'feat: x')
     (root / 'src' / 'pkg').mkdir()
     (root / 'src' / 'pkg' / 'mod.py').write_text('class Tap: ...\n', encoding='utf-8')
     (root / 'src' / 'other.py').write_text('reach_mem_gb = 1\n', encoding='utf-8')
     _git(root, 'add', '-A')
     _git(root, 'commit', '-q', '--amend', '--no-edit')
-    return _Pull(pull.number, pull.head, pull.base, _git(root, 'rev-parse', 'HEAD'))
+    head = _git(root, 'rev-parse', 'HEAD')
+    return PullRequest(7, 'x', 'open', '', 'u', 'a', 'pr/toolchain/integration', 'integrate/main', head_sha=head)
 
 
 PR_2003: Final = 'dev_lab.dev._cargo_failures.item_result/step_report/Tap'

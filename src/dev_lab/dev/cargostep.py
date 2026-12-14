@@ -14,7 +14,10 @@ there, so the candidate source does (:func:`dev_lab.dev.forgeschedule.candidates
 commit tracking a workspace needs ``tests/cargo``. Its cluster producer is an ITEM KIND of the lab-commons array --
 :data:`ITEM_ENTRY` run once per item :data:`ITEMS_ENTRY` lists in the prep job (``RunSpec.entry`` and
 ``RunSpec.items``, :func:`dev_lab.dev.forgeslurm.entry_of`): exit 0 is a pass, any other exit a reject, a raise
-(no cargo on the node) an environment error.
+(no cargo on the node) an environment error. A box seat and an Actions job run ``verify --part cargo``
+(:func:`produce`), whatever door the repo declares for its pytest parts
+(:func:`dev_lab.dev.partproducer.part_producer`): that door selects need-sets, collects nothing for this part,
+and was released inconclusive in a loop (live 2026-11-28).
 A pytest test that shells out to cargo hides the Rust suite inside one Python node id, prices a cargo build as
 one test, and is retired.
 
@@ -37,6 +40,7 @@ import subprocess
 import tempfile
 import tomllib
 from collections.abc import Callable, Iterable
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Final
 
@@ -48,6 +52,8 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, heavybox
+from dev_lab.dev._cargo_failures import Tap, item_result, spawn_captured, step_report
+from dev_lab.dev._cargo_failures import cells as ran_cells
 from dev_lab.dev._famconfig_cargo_rows import clippy_flags
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url, part_context, record_directory
@@ -299,18 +305,18 @@ def items(root: Path, sha: str) -> list[dict[str, str]]:
 
 
 def run_item(item: dict[str, str]) -> dict[str, object]:
-    """:data:`ITEM_ENTRY`: run one :func:`items` entry in the task's tree (its cwd); ``{'exit': code, 'node': id}``.
+    """:data:`ITEM_ENTRY`: run one :func:`items` entry in the task's tree (its cwd); ``{'exit': 0, 'node': id}``.
 
-    The array reads a non-zero ``exit`` as the item's ERROR (:mod:`lab_commons.hpc.worker`); no cargo on the node
-    raises, so the item is an ERROR naming the toolchain, never a pass.
+    A red raises the array's ``Failed`` naming each failing test (:func:`~dev_lab.dev._cargo_failures.item_result`),
+    so the item is an ERROR whose record names the test; no cargo on the node raises, an ERROR naming the toolchain.
     """
     cargo = shutil.which('cargo')
     if cargo is None:
         msg = 'no cargo on this compute node -- install the toolchain rust-toolchain.toml pins (rustup)'
         raise FileNotFoundError(msg)
     manifest, command = item['manifest'], item['command']
-    code = _door.run(argv(cargo, manifest, command), check=False).returncode
-    return {'exit': code, 'node': node(manifest, command)}
+    code, output = spawn_captured(argv(cargo, manifest, command), cwd=Path.cwd())
+    return item_result(node(manifest, command), command, code, output)
 
 
 def step(
@@ -361,7 +367,8 @@ def _boxed_tee(
             run, record = heavybox.boxed(
                 child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=outcome, cost=cost
             )
-            code, cut = tee(run, cwd=root, handle=handle), ()
+            tap = Tap(handle)
+            code, cut = tee(run, cwd=root, handle=tap), ()
             if record is None:
                 break
             heavybox.learn_cargo(repo, record, crate, source)
@@ -372,13 +379,15 @@ def _boxed_tee(
         handle.write(f'{name}: killed at its {cost["mem_gb"]:g} GB claim; retrying once at the learned higher claim\n')
     if cut:
         return StepReport(name=name, truncated=tuple(f'{name}: {why}' for why in cut))
-    return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
+    return step_report(name, label, code, tap.text)
 
 
-def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | None = None) -> int:
+def produce(root: Path, *, run: Callable[[list[str]], tuple[int, str]] | None = None, cargo: str | None = None) -> int:
     """``verify --part cargo``: run every workspace and post ``tests/cargo`` at HEAD; the producer contract's exit.
 
-    One cell per workspace and command (:func:`node`), passed or failed only on a completed Cargo exit.
+    One cell per workspace and command (:func:`node`), passed or failed only on a completed Cargo exit; *run*
+    answers ``(exit code, output)`` and a red ``cargo test`` adds a cell per failing test it names
+    (:func:`dev_lab.dev._cargo_failures.cells`).
     A Box interruption leaves a diagnostic record and releases the part without a full verdict. A repo with no workspace
     has no cargo part (USAGE); no cargo on the host is UNREACHABLE -- it says nothing about the code. Outside the
     producer ``forge serve`` spawned for the part it is refused, as verify's full suite is.
@@ -395,42 +404,33 @@ def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | N
     if cargo is None:
         return unreachable('no cargo on this host -- install the toolchain rust-toolchain.toml pins', Owner.ENVIRONMENT)
 
-    def spawn(command: list[str]) -> int:
-        return _door.run(command, cwd=root, check=False).returncode
+    launch, toolchain = run or partial(spawn_captured, cwd=root), cargo
 
-    launch, toolchain = run or spawn, cargo
-
-    def boxed(manifest: str, command: str) -> tuple[int, str]:
+    def boxed(manifest: str, command: str) -> tuple[str, int, str, str]:
         with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
             spelled, record = heavybox.boxed(
                 argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
                 outcome=Path(scratch) / 'outcome.json',
             )  # fmt: skip
-            code = launch(spelled)
-            return code, '; '.join(heavybox.refused(record))
+            code, output = launch(spelled)
+            return command, code, output, '; '.join(heavybox.refused(record))
 
     codes = {node(one, command): boxed(one, command) for one in found for command in COMMANDS}
     return _conclude_production(root, git, codes)
 
 
-def _conclude_production(root: Path, git: str, codes: dict[str, tuple[int, str]]) -> int:
+def _conclude_production(root: Path, git: str, codes: dict[str, tuple[str, int, str, str]]) -> int:
     """Keep Box interruptions out of the full verdict, while retaining every outcome locally."""
     from dev_lab.dev.localpart import local_record, post_local  # noqa: PLC0415 -- localpart imports this module
 
-    cuts = [f'{name}: {cut}' for name, (_, cut) in codes.items() if cut]
+    cuts = [f'{name}: {cut}' for name, (*_, cut) in codes.items() if cut]
     head = _door.run(
         [git, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, encoding='utf-8', check=True
     ).stdout.strip()
     cells: dict[str, TestCell] = {}
-    for name, (code, cut) in codes.items():
-        if cut:
-            cell = upgraded('lost', cut)
-        elif code:
-            cell = upgraded('failed', f'{name} exited {code}')
-        else:
-            cell = upgraded('passed')
-        if cell is not None:
-            cells[name] = cell
+    for name, (command, code, output, cut) in codes.items():
+        lost = upgraded('lost', cut) if cut else None
+        cells.update({name: lost} if lost is not None else ran_cells(name, command, code, output))
     record = local_record(
         root,
         sha=head,
@@ -451,4 +451,4 @@ def _conclude_production(root: Path, git: str, codes: dict[str, tuple[int, str]]
             return unreachable(oversized[0], Owner.ENVIRONMENT)
         return unreachable(cuts[0], Owner.SCHEDULING)
     emit(post_local(root, record, directory))
-    return ProducerExit.FAIL if any(code for code, _ in codes.values()) else ProducerExit.PASS
+    return ProducerExit.FAIL if any(code for _, code, *_ in codes.values()) else ProducerExit.PASS

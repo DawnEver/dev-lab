@@ -11,7 +11,17 @@ import pytest
 from _forge_fake import make_repo, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgemergewaits, hostedjobs, hostedparts, jobparts, localpart, ostiers, partrows, platformparts
+from dev_lab.dev import (
+    forgemergewaits,
+    hostedjobs,
+    hostedparts,
+    jobparts,
+    localpart,
+    ostiers,
+    partproducer,
+    partrows,
+    platformparts,
+)
 from dev_lab.dev.forge import NoCredential
 from dev_lab.dev.forgeci import FAILED_JOB
 from dev_lab.dev.forgeclient import client_for
@@ -451,7 +461,7 @@ def test_produce_hands_the_row_the_producing_marker_of_its_own_context_at_sha(
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(jobparts._door, 'run', run)
-    monkeypatch.setattr(jobparts, 'producer_argv', lambda _root, part, *, sha: ['-m', 'x', part, sha])
+    monkeypatch.setattr(partproducer, 'producer_argv', lambda _root, part, *, sha: ['-m', 'x', part, sha])
     forge = StateForge()
     status_post(forge, sha, context=platformparts.part_context(row), state='success', description='scope=full')
     assert jobparts.produce(tmp_path, row, forge) == 0
@@ -627,7 +637,7 @@ def _producing(monkeypatch, child: object, forge: StateForge | None = None) -> S
         return SimpleNamespace(returncode=child(kwargs['env'], forge))
 
     monkeypatch.setattr(jobparts._door, 'run', run)
-    monkeypatch.setattr(jobparts, 'producer_argv', lambda _root, part, *, sha: ['-m', 'x', part, sha])
+    monkeypatch.setattr(partproducer, 'producer_argv', lambda _root, part, *, sha: ['-m', 'x', part, sha])
     return forge
 
 

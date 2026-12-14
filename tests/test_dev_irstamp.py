@@ -17,9 +17,12 @@ from dev_lab.dev.irlandingwall import HAND_EDITED, hand_edit_walls
 from dev_lab.dev.irmodel import parse
 from dev_lab.dev.irstamp import (
     MAJOR_TRAILER,
+    SETTLE_REFUSED,
+    SETTLES_TRAILER,
     UNSTAMPED,
     MajorUndeclared,
     Stamp,
+    catch_up,
     declared_major,
     next_version,
     replay,
@@ -235,6 +238,71 @@ def test_promote_replay_refuses_an_unstamped_landing_naming_it_and_its_door(tmp_
     assert 'ir/VERSION = 1.0.0, the stamp from' in refused
     assert 'is 1.1.0' in refused
     assert '--breakglass' in refused
+
+
+def _unstamped_landing(tmp_path: Path) -> tuple[Path, str, str]:
+    root, base = _repo(tmp_path, '0.1.0')
+    _git(root, 'checkout', '-q', BRANCH)
+    _edit(root, MINOR)
+    return root, base, _commit(root, 'an additive IR change landed by an old break-glass')
+
+
+def _catch_up(root: Path, version: str, settles: str) -> str:
+    (root / 'ir' / 'VERSION').write_text(f'{version}\n', encoding='utf-8', newline='\n')
+    return _commit(
+        root, f'fix: stamp the IR version\n\nIR-Schema-Version: {version} (MINOR)\n{SETTLES_TRAILER}: {settles}'
+    )
+
+
+def test_a_catch_up_writing_the_due_version_settles_the_unstamped_landing(tmp_path: Path) -> None:
+    root, base, bad = _unstamped_landing(tmp_path)
+    due, trailers = catch_up(root, bad[:12])
+    assert (due.version, due.level) == ('0.1.1', Level.MINOR)
+    assert trailers == f'IR-Schema-Version: 0.1.1 (MINOR)\n{SETTLES_TRAILER}: {bad}'
+    _catch_up(root, due.version, bad)
+    assert replay(root, base, BRANCH) == []
+
+
+def test_a_catch_up_with_the_wrong_version_is_refused_by_name(tmp_path: Path) -> None:
+    root, base, bad = _unstamped_landing(tmp_path)
+    wrong = _catch_up(root, '0.2.0', bad)
+    refusals = replay(root, base, BRANCH)
+    assert any(line.startswith(f'{UNSTAMPED}: {bad[:12]}') for line in refusals)
+    (refused,) = (line for line in refusals if line.startswith(SETTLE_REFUSED))
+    assert refused.startswith(f'{SETTLE_REFUSED}: {wrong[:12]} declares {SETTLES_TRAILER}: {bad}')
+    assert 'ir/VERSION = 0.2.0' in refused
+    assert 'due exactly 0.1.1' in refused
+    assert 'irschema settle' in refused
+
+
+def test_an_unstamped_landing_with_no_catch_up_names_the_settle_door(tmp_path: Path) -> None:
+    root, base, bad = _unstamped_landing(tmp_path)
+    (refused,) = replay(root, base, BRANCH)
+    assert refused.startswith(f'{UNSTAMPED}: {bad[:12]}')
+    assert f'python -m dev_lab.dev.irschema settle {bad[:12]}' in refused
+
+
+def test_a_catch_up_naming_a_stamped_landing_is_refused(tmp_path: Path) -> None:
+    root, base = _repo(tmp_path, '0.1.0')
+    _git(root, 'checkout', '-q', BRANCH)
+    _edit(root, MINOR)
+    (root / 'ir' / 'VERSION').write_text('0.1.1\n', encoding='utf-8', newline='\n')
+    good = _commit(root, 'stamped\n\nIR-Schema-Version: 0.1.1 (MINOR)')
+    wrong = _catch_up(root, '0.1.2', good)
+    (refused,) = replay(root, base, BRANCH)
+    assert refused.startswith(f'{SETTLE_REFUSED}: {wrong[:12]}')
+    assert 'nothing to settle' in refused
+    with pytest.raises(ValueError, match=SETTLE_REFUSED):
+        catch_up(root, good)
+
+
+def test_a_head_declaring_a_catch_up_is_no_hand_edit(tmp_path: Path) -> None:
+    root, _, bad = _unstamped_landing(tmp_path)
+    _origin(tmp_path, root, BRANCH)
+    _git(root, 'fetch', '-q', 'origin')
+    _git(root, 'checkout', '-q', '-B', 'pr/settle', bad)
+    head = _catch_up(root, '0.1.1', bad)
+    assert hand_edit_walls(root, _pull(BRANCH, head)) == []
 
 
 def _pull(base: str, head: str) -> PullRequest:
