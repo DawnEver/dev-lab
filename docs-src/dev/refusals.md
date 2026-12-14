@@ -559,3 +559,8 @@ When a refused command targets a repo other than the session's (its cwd, `cd X &
   head pushed to carry a small fix never lands. The relock branch and the repo's derived branches are exempt.
 - **The exit.** Merge the branch into its task's `pr/<task>/integration` and land that PR; a tests-only or
   format-only commit there needs no non-author review (`REVIEW-WAIVED-FOR-TEST-OR-FORMAT`).
+
+## PROPOSED-BEFORE-COMMIT
+
+- **Why it is refused.** A new rule ID (a `## <ID>` heading of a `refusals.md`, a row of a `_rule_rows*.py`) or CLI verb (an `add_parser('<verb>'` under `src/`) is new vocabulary that waits as PROPOSED for the user's receipt (D267, D384). The landing gate (`dev_lab.dev.proposedwall`, asked by the merge decision and by break-glass, which never waives it) refuses a head adding one that no `Proposed: <NAME>` commit trailer declares (PROPOSED), and a declared one no user-ruling row of the head task's journal names.
+- **The exit.** Undeclared: commit a `Proposed: <NAME>` trailer line per name and push. Pending: present it to the user; their ruling naming it is the receipt, `python -m dev_lab.dev.task --task <task> decide "<ruling naming NAME>" --reason "<their words>"`; the merge decision re-reads it on its next tick.
