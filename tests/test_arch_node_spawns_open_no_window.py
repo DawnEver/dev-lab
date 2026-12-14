@@ -83,7 +83,7 @@ def violations(text: str) -> list[str]:
 
 def _starts_trampoline(text: str, at: int) -> bool:
     """Whether the function holding the call at *at* starts the trampoline on Windows."""
-    start = text.rfind('\nfunction ', 0, at)
+    start = text.rfind('function ', 0, at)
     return start != -1 and bool(TRAMPOLINE.search(text, start, at))
 
 

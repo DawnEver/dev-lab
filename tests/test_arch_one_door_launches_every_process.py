@@ -78,13 +78,15 @@ def raw_spawns(tree: ast.Module) -> list[str]:
     return found
 
 
+def _flag_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else ''
+
+
 def console_flags(tree: ast.Module) -> list[str]:
     """Each use in *tree* of a creation flag that starts a child with no console or a visible one."""
-    return [
-        f'{node.lineno}:{name}'
-        for node in ast.walk(tree)
-        if (name := getattr(node, 'attr', None) or getattr(node, 'id', None)) in CONSOLE_FLAGS
-    ]
+    return [f'{node.lineno}:{name}' for node in ast.walk(tree) if (name := _flag_name(node)) in CONSOLE_FLAGS]
 
 
 def test_no_child_starts_without_a_console_or_with_a_visible_one() -> None:
