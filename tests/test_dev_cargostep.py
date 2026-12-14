@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from lab_commons.box import Refused
 from lab_commons.hpc.builds import INCREMENTAL
+from lab_commons.hpc.worker import Failed
 
 from dev_lab.dev import _cargo_failures, cargostep, heavybox, localpart, verify
 from dev_lab.dev._famconfig_cargo_rows import CARGO_SECTION_ROWS, CLIPPY_LINTS, DENIED_PEDANTIC, denied_lints
@@ -403,3 +404,59 @@ def test_a_failing_tests_reason_is_bounded() -> None:
     assert (name, compile_error) == ('expm_is_scipy::t', '')
     assert len(why) == _cargo_failures.REASON_CHARS
     assert why.endswith('...')
+
+
+def _spawned(code: int, output: str) -> Callable[..., tuple[int, str]]:
+    """A planted :func:`spawn_captured`: ``(code, output)`` whatever it runs."""
+
+    def spawn(argv: list[str], *, cwd: Path) -> tuple[int, str]:
+        del argv, cwd
+        return code, output
+
+    return spawn
+
+
+def test_a_red_cluster_item_carries_its_failing_tests_back_in_its_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cluster path said only ``exited 101``: the item's Failed reason and value now name the test."""
+    planted = _cargo_output([('a', ''), ('every_fixture', 'tests/expm_is_scipy.rs:98:5')])
+    monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: 'cargo')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, planted))
+    item = {'manifest': 'rust/Cargo.toml', 'command': 'test', 'node': _PARENT}
+    with pytest.raises(Failed) as failed:
+        cargostep.run_item(item)
+    assert failed.value.reason.text.endswith('exited 101: 1 failing test(s): expm_is_scipy::every_fixture')
+    assert failed.value.value == {
+        'exit': 101,
+        'node': _PARENT,
+        'failures': {
+            f'{_PARENT}::expm_is_scipy::every_fixture': 'panicked at tests/expm_is_scipy.rs:98:5: '
+            'every_fixture diverged from scipy'
+        },
+    }
+    monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, _COMPILE_ERROR))
+    with pytest.raises(Failed) as broken:
+        cargostep.run_item(item)
+    assert broken.value.reason.kind == _cargo_failures.COMPILE
+    monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(0, planted))
+    assert cargostep.run_item(item) == {'exit': 0, 'node': _PARENT}
+
+
+def test_a_red_targeted_crate_step_names_each_failing_test(tmp_path: Path) -> None:
+    """Verify's targeted crate run named only ``cargo test <manifest>``; it now names the failing test too."""
+    crate = 'rust/crates/a/Cargo.toml'
+    planted = _cargo_output([('a', ''), ('every_fixture', 'tests/expm_is_scipy.rs:98:5')])
+
+    def tee(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+        del cwd
+        handle.write(planted)
+        return _boxed(lambda _child: 101)(argv)
+
+    log = io.StringIO()
+    red = cargostep.crate_step(tmp_path, crate, handle=log, tee=tee, cargo='cargo')
+    parent = f'cargo test {crate}'
+    assert red.failures == (parent, f'{parent}::expm_is_scipy::every_fixture')
+    assert red.reported == red.failures
+    assert planted in log.getvalue(), 'the tap writes through to the log'
