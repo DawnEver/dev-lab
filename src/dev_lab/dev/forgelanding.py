@@ -17,6 +17,8 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
   (:func:`dev_lab.dev.forgegates.static_walls`, user ruling 2026-12-02); a normal landing meets them in the tests.
 * :data:`HAND_EDITED` -- the head edits no IR version file (:mod:`dev_lab.dev.irlandingwall`, D220): only a landing
   writes it. Never waived by break-glass.
+* :data:`PROPOSED` -- every new rule ID or CLI verb the head adds is declared by a ``Proposed: <NAME>`` trailer and
+  named by a user ruling in its task's journal (:mod:`dev_lab.dev.proposedwall`). Never waived by break-glass.
 * :data:`PRODUCER` -- the repo's ``tests`` role is bound to THE producer its forge accepts (:data:`ACCEPTED`, user
   ruling 2026-12-02, a standing principle): a gitea repo lands only on the HPC verification accounts' ``tests/<part>``
   verdicts, a GitHub repo only on GitHub CI's. Every required part standing PASS at the head is the merge decision's
@@ -30,7 +32,7 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
 BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW`,
 :data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
 :func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause,
-:data:`HAND_EDITED`, or the owner-DAG and layout checks.
+:data:`HAND_EDITED`, :data:`PROPOSED`, or the owner-DAG and layout checks.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ from dev_lab.dev.forgegates import Wall, breakglass_walls, static_walls
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.irlandingwall import HAND_EDITED, hand_edit_walls
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.proposedwall import PROPOSED, proposed_walls
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
 from dev_lab.dev.taskhead import task_of
@@ -60,6 +63,7 @@ __all__ = [
     'FIRST_REVIEW',
     'HAND_EDITED',
     'PRODUCER',
+    'PROPOSED',
     'REVIEW',
     'SIDE_HEAD',
     'breakglass_landing',
@@ -103,6 +107,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'dev_lab.dev.forge admission {pull.number} says the record',
         ))  # fmt: skip
     walls += hand_edit_walls(root, pull, head)  # D220: never waived -- the version is the landing's to write
+    walls += proposed_walls(root, pull, head)  # never waived: a new name waits for the user's receipt
     if breakglass:
         return [*walls, *static_walls(root, pull), *breakglass_walls(root, client, pull)]
     accepted = ACCEPTED.get(client.backend.name, HPC)
