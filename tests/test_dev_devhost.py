@@ -522,7 +522,7 @@ def test_the_family_declares_the_users_channel_for_every_dev_machine(tmp_path: P
     assert devschema.declared_channels(rendered) == {'bridge-x': '123456'}
 
 
-def test_a_host_may_name_another_user_but_never_restate_the_familys(tmp_path: Path) -> None:
+def test_a_host_may_name_another_user_but_never_restate_the_family_value(tmp_path: Path) -> None:
     other = _clone(tmp_path / 'other', _host_channel('999'))
     _write(other, 'family.toml', FAMILY_CHANNELS)
     assert check_host(other / 'hosts/ws.toml', other / 'family.toml') == []
