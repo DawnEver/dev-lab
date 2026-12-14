@@ -319,4 +319,43 @@ def test_a_profile_holds_only_the_tables_a_host_class_shares(tmp_path: Path) -> 
     clone = _clone(tmp_path, PROFILED + '\n[profiles.strong.dev]\nhpc = ["research"]\n')
     (line,) = check_family(clone / 'family.toml')
     assert '[profiles.strong] dev.hpc is not a profile table' in line, line
-    assert 'a profile holds dev.vendors, capabilities, writeroots' in line, line
+    assert 'a profile holds dev.vendors, dev.channels, capabilities, writeroots' in line, line
+
+
+#: D234: the user's channel on the workstations only -- the workstation profile carries it, a server names none.
+CHANNELED = PROFILED + '\n[profiles.strong.dev.channels]\n"bridge-x" = "123456"\n'
+
+
+def test_a_profile_carries_the_channel_to_its_hosts_and_to_no_other(tmp_path: Path) -> None:
+    """PLANTED CONTROL (D234): the profile's host resolves the channel; a host without the profile resolves none."""
+    clone = _clone(tmp_path, CHANNELED)
+    (clone / 'hosts' / 'ws.toml').write_text('profile = "strong"\n' + HOST, encoding='utf-8')
+    (clone / 'hosts' / 'server.toml').write_text(HOST, encoding='utf-8')
+    assert check_family(clone / 'family.toml') == []
+    assert check_host(clone / 'hosts' / 'ws.toml', clone / 'family.toml') == []
+    ws = tomllib.loads(devhost.render(clone, 'ws', LIVE))
+    assert devschema.declared_channels(ws) == {'bridge-x': '123456'}
+    dev = devdeclared.declared(clone / 'hosts' / 'ws.toml', clone / 'family.toml')
+    assert dev['channels'] == {'bridge-x': '123456'}
+    server = tomllib.loads(devhost.render(clone, 'server', LIVE))
+    assert devschema.declared_channels(server) == {}
+    assert 'channels' not in devdeclared.declared(clone / 'hosts' / 'server.toml', clone / 'family.toml')
+
+
+def test_a_host_restating_the_profile_channel_is_refused(tmp_path: Path) -> None:
+    """PLANTED CONTROL: one fact, one place -- the profile's channel restated in the host file is refused by name."""
+    clone = _clone(tmp_path, CHANNELED)
+    host = clone / 'hosts' / 'ws.toml'
+    host.write_text('profile = "strong"\n' + HOST + 'channels = { "bridge-x" = "123456" }\n', encoding='utf-8')
+    (line,) = check_host(host, clone / 'family.toml')
+    assert 'dev.channels.bridge-x restates profile "strong"' in line, line
+    with pytest.raises(ValueError, match='restates profile'):
+        devhost.render(clone, 'ws', LIVE)
+
+
+@pytest.mark.parametrize('channels', ['"bridge-x"', '{ "bridge-x" = 123456 }', '{ "bridge-x" = "" }'])
+def test_a_profile_channel_of_a_bad_shape_is_refused(tmp_path: Path, channels: str) -> None:
+    """PLANTED CONTROL: a profile's channel must map source strings to user strings, judged in the family file."""
+    clone = _clone(tmp_path, PROFILED + f'\n[profiles.strong.dev]\nchannels = {channels}\n')
+    found = check_family(clone / 'family.toml')
+    assert any('[profiles.strong] dev.channels' in line for line in found), found

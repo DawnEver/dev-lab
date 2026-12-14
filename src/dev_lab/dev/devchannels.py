@@ -3,8 +3,9 @@
 The session bridge reads this door to tag each Telegram message ``declared``. An empty declaration is REFUSED,
 never printed as ``{}``: a bridge adopting ``{}`` as a successful read tagged the user's own messages
 ``declared="false"`` for its whole life (user ruling 2026-12-14: the user's Telegram IS the user on every dev
-machine). The declaration itself is :func:`.devschema.declared_channels`; the family declares the user's id once
-in ``family.toml [dev] channels``, a host overriding it only for another person's machine.
+machine). The declaration itself is :func:`.devschema.declared_channels`; it is written once, in the workstation
+profile's ``family.toml [profiles.<name>.dev.channels]`` (D234: the workstations only, never a server) or, for every
+dev machine, ``family.toml [dev] channels``; a host file declares its own only for another person's machine.
 """
 
 from __future__ import annotations
@@ -33,7 +34,8 @@ def run(live: Mapping[str, Any]) -> int:
     if not channels:
         emit(
             'refused: this machine declares no session channel (its machine file holds no [agent] channels). Door: '
-            'declare it in hosts-config family.toml [dev] channels (every dev machine) or hosts/<machine>.toml, then '
+            'declare it in hosts-config family.toml [profiles.<name>.dev.channels] (the profile this host names), '
+            '[dev] channels (every dev machine) or hosts/<machine>.toml, then '
             f're-render: {running_interpreter()} -m dev_lab.dev.devhost render --write',
             err=True,
         )

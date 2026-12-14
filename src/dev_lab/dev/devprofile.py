@@ -31,7 +31,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final, cast
 
-from dev_lab.dev.devschema import CADENCE_DEFAULT
+from dev_lab.dev.devschema import CADENCE_DEFAULT, channel_defects
 from dev_lab.dev.venvpath import current_os_name, running_interpreter, venv_interpreter
 
 __all__ = [
@@ -45,7 +45,7 @@ PROFILES: Final = 'profiles'
 #: The host file's top-level key naming its profile.
 PROFILE_KEY: Final = 'profile'
 #: The dotted tables a profile may hold: what every host of a class repeats, never a machine's own fact.
-PROFILE_TABLES: Final = ('dev.vendors', 'capabilities', 'writeroots')
+PROFILE_TABLES: Final = ('dev.vendors', 'dev.channels', 'capabilities', 'writeroots')
 #: The family ``[dev]`` sub-table that IS the default profile.
 DEFAULT_TABLE: Final = 'default'
 #: The ``[devhost]`` key stamping a render of the default: the hostname it was rendered for.
@@ -118,7 +118,10 @@ def with_profile(host: Mapping[str, Any], family: Mapping[str, Any]) -> dict[str
 
 
 def family_profile_defects(family: Mapping[str, Any]) -> list[str]:
-    """Each family profile leaf outside :data:`PROFILE_TABLES`: a profile shares a host class's tables, nothing else."""
+    """Each family profile leaf outside :data:`PROFILE_TABLES`, and each malformed ``dev.channels`` of a profile.
+
+    A profile shares a host class's tables, nothing else.
+    """
     found: list[str] = []
     for name, profile in family.get(PROFILES, {}).items():
         if not isinstance(profile, Mapping):
@@ -131,6 +134,9 @@ def family_profile_defects(family: Mapping[str, Any]) -> list[str]:
             for leaf in _leaves(tables)
             if not any(leaf == table or leaf.startswith(f'{table}.') for table in PROFILE_TABLES)
         ]
+        dev = tables.get('dev')
+        if isinstance(dev, Mapping) and 'channels' in dev:
+            found += channel_defects(cast('Mapping[str, Any]', dev)['channels'], f'[{PROFILES}.{name}] dev.channels')
     return found
 
 
