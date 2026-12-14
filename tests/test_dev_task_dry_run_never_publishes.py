@@ -69,7 +69,7 @@ def _state(root: Path) -> tuple[str, str, bool]:
         ['decide', 'use A'],
         ['amend', '--line', '1', '- 2026-12-07 O1 open: ported', '--reason', 'typo'],
         ['request', 'open', 'other', 'a goal'],
-        ['ask', 'which way?', '--option', 'this', '--recommend', 'a'],
+        ['ask', 'which way?', '--kind', 'capability-drop', '--option', 'this', '--recommend', 'a'],
     ],
     ids=lambda argv: ' '.join(argv[:2]),
 )
