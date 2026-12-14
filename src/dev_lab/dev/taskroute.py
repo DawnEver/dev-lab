@@ -3,8 +3,9 @@
 :data:`KINDS` is the one routing table: a PROPOSED row or a method option goes FORUM-FIRST -- the seats settle it, and
 it reaches the user only when a seat escalates it with a reason or the forum leaves it unsettled past ``[asks] forum``
 (default 48 h); a capability drop, a frozen receipt, an account or a budget goes to the USER. :func:`route_of` reads a
-question's route from its journal facts, so nothing is stored twice; a question filed before kinds reads as
-``frozen-receipt`` when it names frozen paths, else ``proposed-row``, its forum bound counted from :data:`COLLECTED`
+question's route from its journal facts, so nothing is stored twice; a question filed before kinds is read
+conservatively by :func:`kind_of` -- only a record proving a PROPOSED row or a method option goes to the forum,
+everything else to the user -- its forum bound counted from :data:`COLLECTED`
 (the day the forum collected them, D106 (2)). :func:`forum_rows` is the forum's batch, a section of the queue
 index every seat reads (:func:`dev_lab.dev.taskindex.render_index`). The register that files and presents questions is
 :mod:`dev_lab.dev.taskasks`.
@@ -12,6 +13,7 @@ index every seat reads (:func:`dev_lab.dev.taskindex.render_index`). The registe
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
@@ -37,6 +39,7 @@ __all__ = [
     'ROUTES',
     'SETTLE',
     'TABLE',
+    'UNCLASSIFIED',
     'USER',
     'age',
     'forum_bound',
@@ -62,6 +65,17 @@ KINDS: Final = {
     'account': USER,
     'budget': USER,
 }
+#: The kind read for a question filed before kinds that its record does not prove a forum kind: it goes to the user.
+UNCLASSIFIED: Final = 'unclassified'
+#: What marks a kindless question as the user's: an account, a push or publication, a budget, a grant or a drop.
+_USER_WORDS: Final = re.compile(
+    r'\b(?:push(?:es|ed|ing)?|accounts?|credentials?|tokens?|secrets?|budgets?|costs?|quotas?|core-hours?|grants?|'
+    r'authori[sz]e|approve|consent|receipt|writeroots|hosts-config|drop(?:s|ped|ping)?|delet(?:e|es|ed|ing)|'
+    r'discard(?:s|ed)?|retir(?:e|es|ed|ing)|remov(?:e|es|ed|ing))\b',
+    re.IGNORECASE,
+)
+#: What marks a kindless question as a PROPOSED row: the word, a D267 citation, or a new verb, rule or term.
+_PROPOSED_WORDS: Final = re.compile(r'\bPROPOSED\b|\bD267\b|\bnew (?:verb|rule|term|word|row|field|kind)s?\b')
 #: The table as one line, said by every wall about a kind.
 ROUTES: Final = '; '.join(
     f'{", ".join(k for k, r in KINDS.items() if r == route)} -> {route}' for route in (FORUM, USER)
@@ -102,8 +116,25 @@ def age(span: timedelta) -> str:
 
 
 def kind_of(one: Ask) -> str:
-    """*one*'s kind as filed; filed before kinds, ``frozen-receipt`` if it names frozen paths, else ``proposed-row``."""
-    return one.kind or ('frozen-receipt' if one.frozen else 'proposed-row')
+    """*one*'s kind as filed, else as its record reads (:func:`_read_kind`)."""
+    return one.kind or _read_kind(one)
+
+
+def _read_kind(one: Ask) -> str:
+    """The kind of a question filed before kinds, read CONSERVATIVELY: only a proven forum kind leaves the user.
+
+    Frozen paths read ``frozen-receipt``; words of an account, a push, a budget or a drop (:data:`_USER_WORDS`) read
+    :data:`UNCLASSIFIED`; then ``PROPOSED`` or a new verb, rule or term reads ``proposed-row``, several options
+    ``method-option``; anything else :data:`UNCLASSIFIED`, which routes to the user.
+    """
+    text = ' -- '.join([one.question, one.why, *one.options])
+    if one.frozen:
+        return 'frozen-receipt'
+    if _USER_WORDS.search(text):
+        return UNCLASSIFIED
+    if _PROPOSED_WORDS.search(text):
+        return 'proposed-row'
+    return 'method-option' if len(one.options) > 1 else UNCLASSIFIED
 
 
 def forum_bound(table: Mapping[str, object] | None) -> timedelta:

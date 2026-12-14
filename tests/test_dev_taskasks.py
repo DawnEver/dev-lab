@@ -281,15 +281,31 @@ def test_a_forum_decision_settles_a_forum_question_and_never_a_user_one(ledger: 
     assert second.open
 
 
-def test_questions_filed_before_kinds_go_to_the_forum_unless_they_need_a_receipt(ledger: Path) -> None:
-    """The migration (integrator D106 (2)): the forum collects the kindless PROPOSED and method-option asks."""
-    for n, bracket in ((1, 'recommend a'), (2, 'recommend a; frozen layout.toml')):
-        (ledger / 'toolchain' / 'JOURNAL.md').open('a', encoding='utf-8').write(
-            f'- 2026-12-01 Q{n} asked [at 2026-12-01T00:00:00Z; {bracket}]: PROPOSED row? -- (a) yes\n'
-        )
-    old, receipt = _asks(ledger, 'toolchain')
-    assert (taskroute.kind_of(old), taskroute.kind_of(receipt)) == ('proposed-row', 'frozen-receipt')
-    collected = taskroute.COLLECTED + timedelta(hours=1)
-    assert taskroute.route_of(old, collected)[0] == taskroute.FORUM, 'its bound counts from the collection, not its age'
-    assert taskroute.route_of(receipt, collected)[0] == taskroute.USER
+@pytest.mark.parametrize(
+    ('bracket', 'text', 'kind', 'route'),
+    [
+        ('recommend a', 'BDF2 or backward Euler? -- (a) BDF2 -- (b) backward Euler', 'method-option', 'forum'),
+        ('recommend a', 'PROPOSED B7: admit the velocity term? -- (a) yes', 'proposed-row', 'forum'),
+        ('recommend a; frozen layout.toml', 'PROPOSED row? -- (a) yes -- (b) no', 'frozen-receipt', 'user'),
+        ('recommend a', 'Authorize a push to the shared branch? -- (a) yes -- (b) no', 'unclassified', 'user'),
+        ('recommend a', 'Which host runs it? -- (a) WS5', 'unclassified', 'user'),
+    ],
+    ids=['options-forum', 'proposed-forum', 'frozen-user', 'account-like-user', 'unclassifiable-user'],
+)
+def test_a_question_filed_before_kinds_reaches_the_forum_only_when_its_record_proves_a_forum_kind(
+    ledger: Path, bracket: str, text: str, kind: str, route: str
+) -> None:
+    """The migration (integrator D106 (2)), conservative: nothing that should reach the user is held back."""
+    with (ledger / 'toolchain' / 'JOURNAL.md').open('a', encoding='utf-8') as journal:
+        journal.write(f'- 2026-12-01 Q1 asked [at 2026-12-01T00:00:00Z; {bracket}]: {text}\n')
+    (one,) = _asks(ledger, 'toolchain')
+    assert taskroute.kind_of(one) == kind
+    assert taskroute.route_of(one, taskroute.COLLECTED + timedelta(hours=1))[0] == route
+
+
+def test_a_forum_question_filed_before_kinds_counts_its_bound_from_the_collection(ledger: Path) -> None:
+    with (ledger / 'toolchain' / 'JOURNAL.md').open('a', encoding='utf-8') as journal:
+        journal.write('- 2026-12-01 Q1 asked [at 2026-12-01T00:00:00Z; recommend a]: PROPOSED row? -- (a) yes\n')
+    (old,) = _asks(ledger, 'toolchain')
+    assert taskroute.route_of(old, taskroute.COLLECTED + timedelta(hours=1))[0] == taskroute.FORUM
     assert taskroute.route_of(old, taskroute.COLLECTED + taskroute.FORUM_DEFAULT)[0] == taskroute.USER
