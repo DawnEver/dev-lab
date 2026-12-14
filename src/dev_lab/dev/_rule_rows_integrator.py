@@ -76,9 +76,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'PROPOSED-BEFORE-COMMIT',
         (
             # Why: user ruling D505 (2026-12-04), restating D267/D384; scope by user ruling D227 (2026-12-14).
-            'A new user-visible name (verb, flag, rule ID, trailer, config key, term), schema row or frozen change '
-            'waits as PROPOSED for a user receipt; a private implementation name (a leading-underscore module, an '
-            'internal function, class or attribute) needs none and carries no PROPOSED mark (D227). It goes to the '
+            'A new user-visible term, verb, schema row or frozen change waits as PROPOSED for a receipt. User-visible '
+            'means a verb, flag, rule ID, trailer, config key or term: a private implementation name (a '
+            'leading-underscore module, an internal function, class or attribute) needs no receipt and carries no '
+            'PROPOSED mark (D227). It goes to the '
             'integrator as PROPOSED and is never committed without one. A frozen path, and a RULED row of a '
             'rows-mode path, changes only under a '
             '`User-Ruling: D<n>` trailer citing a journal row in the user`s own words (`frozen`, `_frozen_rows`); '
