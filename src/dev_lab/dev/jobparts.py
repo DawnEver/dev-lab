@@ -14,7 +14,8 @@ ONE LIFECYCLE ON BOTH FORGES (user ruling 2026-10-29); only who PRODUCES and who
   declaring N > 1 shards (:func:`dev_lab.dev.ostiers.shard_counts`, D179) is N rows, each ``shard = "<i>/<N>"``:
   one job each, composed into the one part by :mod:`dev_lab.dev.partshards`;
 * each job runs ``produce <part> [--shard <i>/<N> --records <dir>]``: the ONE declared producer
-  (:func:`dev_lab.dev.platformparts.producer_argv`),
+  (:func:`dev_lab.dev.platformparts.producer_argv`) --
+  the cargo part its own, ``verify --part cargo`` (:func:`dev_lab.dev.partproducer.part_producer`) --
   which posts its part as any local verify does, the job token being the credential there
   (:func:`dev_lab.dev.forgework.actions_token`);
 * an ``if: always()`` job runs ``absent <sha>`` over the SAME event's matrix: ABSENT IS A STATE, NOT A FAILURE
@@ -94,8 +95,9 @@ from dev_lab.dev.forgeoutbox import deliver_unit
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.harness import actions_run
 from dev_lab.dev.hostedparts import Hosted, hosted_parts
+from dev_lab.dev.partproducer import part_producer
 from dev_lab.dev.partrows import ROW_SEPARATOR, needs_of_row, row_part
-from dev_lab.dev.platformparts import part_context, producer_argv
+from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import OUTCOME_VAR, Owner, delivered_said, outage_said, owned, producing, release_reason
 from dev_lab.dev.unproduced import unproduced, unproduced_parts
 
@@ -397,7 +399,7 @@ def produce(
     """
     given = os.environ if env is None else env
     sha = head_sha(root)
-    argv = producer_argv(root, part, sha=sha)
+    argv = part_producer(root, part, sha=sha)
     context = part_context(part)
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         outcome = Path(scratch) / 'outcome'

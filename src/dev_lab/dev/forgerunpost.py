@@ -83,7 +83,13 @@ def settle_request(client: Client, run: Run, say: Callable[[str], None]) -> str:
 
 
 def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None]) -> str:
-    """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms."""
+    """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms.
+
+    Any other refusal (:class:`~lab_commons.hpc.tree.NotSubmitted`: nothing collected, a failed build, a missing
+    need) is released naming the part, its build log and the door to read it when it has one, then the whole
+    cause -- never a bare ``no part``, which left a requeue loop of ``tests/cargo`` naming neither (live
+    2026-11-28, every-wall-teaches).
+    """
     for kind, subject, owner, prefix in _OUTPUT_REFUSALS:
         if isinstance(why, kind):
             alarm(Alarm(RUN, run.repo_url, subject.format(sha=run.sha[:12]), str(why), context=Context(sha=run.sha)))
@@ -103,7 +109,9 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
         return owned(Owner.SCHEDULING, f'{RETRYABLE} -- this host had no room: {why}')
     log = next((word for word in str(why).split() if word.startswith('log=')), '')  # the build log, named
     door = build_log_door(log)  # the log's key is in its path: the door names only the read (a status is cut at 139)
-    detail = f' {log}' + (f' ({door})' if door else '') if log else ''
+    named = f' {log}' + (f' ({door})' if door else '') if log else ''
+    cause = ' '.join(word for word in str(why).split() if word != log) or type(why).__name__
+    detail = f': part {run.platform} not submitted{named} -- {cause}'
     return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=detail)
 
 
