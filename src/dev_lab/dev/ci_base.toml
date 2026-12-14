@@ -242,6 +242,23 @@ contents = "read"
 statuses = "read"
 issues = "write"
 
+# THE NIGHTLY RUN ASKS THE MERGE TICK (user ruling 2026-12-14): the tick has no cron of its own; its time-driven
+# needs (the records prune, a review batch to resume) ride this schedule. `mergetick rejudge` dispatches it on the
+# default branch and FAILS naming `gh workflow enable` when the forge holds it disabled (drift is a wall).
+["ci.yml".jobs.merge-tick]
+role = "merge"  # ciworkflows renders it only where the family binds this role to ci (roles, D73)
+env = { GITHUB_TOKEN = "${{ github.token }}" }
+if = "${{ github.event_name == 'schedule' }}"
+runs-on = "ubuntu-latest"
+steps = [
+    { use-steps = "setup" },
+    { name = "Ask the merge tick", run = "uv run --no-sync python -m dev_lab.dev.mergetick rejudge" },
+]
+
+["ci.yml".jobs.merge-tick.permissions]
+contents = "read"
+actions = "write"
+
 ["ci.yml".jobs.security]
 role = "merge"  # ciworkflows renders it only where the family binds this role to ci (roles, D73)
 env = { GITHUB_TOKEN = "${{ github.token }}" }
@@ -347,24 +364,28 @@ pull-requests = "write"
 issues = "read"  # the landing pause (forgepause) is an issue search
 actions = "write"
 
-# GITHUB'S MERGE TICK (user ruling 2026-11-04): the parts gate the merge, and a part can settle AFTER ci.yml's
-# merge-ready ran -- a re-run job's part -- so a posted `tests/<part>` re-judges every open PR
-# into integration (`forge merge ready`, no number: the ONE decision) and merges each ready head as the job token, the
-# way Gitea's merge.yml does. TRIGGERS: `status` and `schedule` run the DEFAULT branch's file (integrate/main), never a
-# PR head's, so the merging token runs no head's code; the schedule catches a status the job token posted (it starts
-# no workflow). A part the job token posts starts no workflow either, so the status that completes a PR is `admission`
-# (the user's token): a terminal admission runs the tick at once (learn-lab 2026-12-08: the guard skipped it and a
-# green PR waited ~11 h for the schedule). merge-ready's own decision and a pending claim start nothing. A merge it makes starts no workflow, so
-# it dispatches the merge's smoke run on integrate/main, as merge-ready does. When the decision calls a head's review
-# due (the review runs last, advisory), the `review` job below reviews it, and a later tick merges it. The tick is also
-# GitHub's RECORDS PRUNE (`forge records prune`; Gitea's is serve's tick): on the schedule, never per status event,
-# else the records release fills to its 1000-asset cap and every part's post is refused (live 2026-11-13).
+# GITHUB'S MERGE TICK (user ruling 2026-11-04; EVENT-DRIVEN, no cron: user ruling 2026-12-14, dev_lab.dev.mergetick):
+# `forge merge ready`, no number -- the ONE decision over every open PR into integration -- merging each ready head
+# as the job token, the way Gitea's merge.yml does. It runs the DEFAULT branch's file (integrate/main), never a PR
+# head's, so the merging token runs no head's code. WHAT RE-JUDGES A PR after its own run's merge-ready:
+#   `status`             a status a user or an App posts: a terminal `admission` (learn-lab 2026-12-08: a green PR
+#                        waited ~11 h when the guard skipped it), a `tests/<part>` posted by hand. A status the JOB
+#                        token posts starts no workflow, so each of those producers runs inside the PR's run before its
+#                        merge-ready (parts, security, head gates; a re-run job re-runs the jobs needing it), or
+#                        re-judges itself (merge-rejudge). merge-ready's own decision and a pending claim start nothing.
+#   `workflow_dispatch`  every door that changes a decision with NO status: `forge pr release`, `forge landing resume`
+#                        (mergetick.rejudge); and the nightly ci.yml run (`merge-tick` job there), which carries the
+#                        two needs that are TIME: GitHub's RECORDS PRUNE (`forge records prune`; Gitea's is serve's
+#                        tick; never per status event, else the records release fills to its 1000-asset cap and every
+#                        part's post is refused, live 2026-11-13) and a review batch to resume (the `review` job).
+# A merge it makes starts no workflow, so it dispatches the merge's smoke run on integrate/main, as merge-ready does.
+# ONE tick at a time (group `merge-tick`, never cancelled): a dispatch while one runs waits, and judging twice is
+# idempotent -- an unchanged decision posts nothing, a merge is asked at the judged head only and never of a merged PR.
 ["merge-tick.yml"]
 name = "Merge tick"
 
 ["merge-tick.yml".on]
 status = {}
-schedule = [{ cron = "*/15 * * * *" }]
 workflow_dispatch = {}
 
 ["merge-tick.yml".concurrency]

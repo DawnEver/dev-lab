@@ -45,6 +45,10 @@ class StateForge(Client):
         self.comments: dict[int, list[dict[str, Any]]] = {}
         #: The repository's Actions runs, as Gitea's ``GET .../actions/runs`` lists them.
         self.runs: list[dict[str, Any]] = []
+        #: The repository's Actions workflows by file name and their state (``active``, ``disabled_manually``...).
+        self.workflows: dict[str, str] = {}
+        #: Every ``workflow_dispatch`` asked, as sent: ``(file, body)``.
+        self.dispatched: list[tuple[str, dict[str, Any]]] = []
         #: The repository's default branch, as ``GET /repos/{o}/{r}`` names it.
         self.default_branch = 'main'
         #: Every branch the forge holds, by name: whether it is protected (``GET .../branches/<b>``).
@@ -200,6 +204,7 @@ class StateForge(Client):
             return fixed[route], ''
         for prefix, kind in (
             (f'{api}/actions/runs/', 'run'),
+            (f'{api}/actions/workflows/', 'workflow'),  # the key is ``<file>`` or ``<file>/dispatches``
             (f'{api}/contents/', 'contents'),
             (f'{api}/statuses/', 'statuses'),
             (f'{api}/git/refs/heads/', 'ref'),
@@ -240,6 +245,23 @@ class StateForge(Client):
             if state in ('all', i['state']) and (since is None or datetime.fromisoformat(i['updated_at']) >= since)
         ]
         return self._page(listed, query)
+
+    def _workflow(self, name: str) -> str:
+        """``GET .../actions/workflows/<file>``'s state, else GitHub's 404."""
+        if name not in self.workflows:
+            raise ForgeCallFailed(
+                Report(('GET', 'workflow'), (Attempt(1, 404, 'Not Found', Diagnosis.FORGE_REFUSED),), 1)
+            )
+        return self.workflows[name]
+
+    def _dispatch(self, name: str, sent: dict[str, Any]) -> None:
+        """``POST .../dispatches``: recorded on an active workflow; GitHub's 422 on a disabled one."""
+        if self._workflow(name) != 'active':
+            refused = Attempt(
+                1, 422, "Cannot trigger a 'workflow_dispatch' on a disabled workflow", Diagnosis.FORGE_REFUSED
+            )
+            raise ForgeCallFailed(Report(('POST', 'dispatches'), (refused,), 1))
+        self.dispatched.append((name, sent))
 
     def _viewed(self, number: int) -> dict[str, Any]:
         """One issue as gitea's ``GET issues/{n}`` answers it: its labels inline, as in the listing."""
@@ -411,6 +433,8 @@ class StateForge(Client):
             ('GET', 'runs'): lambda: self._runs(query),
             ('GET', 'contents'): lambda: self._contents(key, query['ref']),
             ('GET', 'run'): lambda: next(r for r in self.runs if r['id'] == number),
+            ('GET', 'workflow'): lambda: {'path': f'.github/workflows/{key}', 'state': self._workflow(key)},
+            ('POST', 'workflow'): lambda: self._dispatch(key.removesuffix('/dispatches'), sent),
             ('GET', 'repo'): lambda: {
                 'open_issues_count': opened,
                 'open_pr_counter': 0,
