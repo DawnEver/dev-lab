@@ -17,6 +17,9 @@ A closed PR governs only the INCARNATION of the branch it was opened on: a head 
 in no history the push carries. So a close whose head commit is not an ancestor of (or equal to) the pushed commit
 passes with a warning naming it; one in the pushed history, or whose ancestry cannot be read, still refuses.
 
+A task head whose closed PR LANDED (its head on origin's integration or trunk: a break-glass landing closes it
+outside the PR button) passes too and continues on the same branch (:mod:`dev_lab.dev.landedhead`, D103/D558).
+
 A forge that cannot be read refuses differently: the close is UNKNOWN, so nothing is pushed anywhere and the door
 is the same push retried through the retry wrapper. A forge that answered but whose listing stayed incomplete
 (``ListingIncomplete``: its listing and its pair route can never be reconciled) fails OPEN with a warning naming
@@ -46,7 +49,7 @@ from typing import TYPE_CHECKING, Final, Protocol, TypeGuard, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import taskhead
+from dev_lab.dev import landedhead, taskhead
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
@@ -141,6 +144,8 @@ def _from_record(
     base: str,
     record: Path | None,
     is_ancestor: Callable[[str, str], bool | None],
+    *,
+    targets: tuple[str, ...] = (),
 ) -> list[str]:
     """The forge answered only a rate limit: judge by the closes it confirmed before, else pass with a warning."""
     reset = (
@@ -159,6 +164,9 @@ def _from_record(
         pull = _Recorded(raw)
         if _previous_incarnation(pull, sha, is_ancestor):
             unjudged.append(branch)
+            continue
+        if into := landedhead.landed_into(branch, pull.head_sha, targets, is_ancestor):
+            emit(landedhead.note(RULE, pull.number, branch, into, base), err=True)
             continue
         found.append(
             _refusal(pull, branch, base)
@@ -274,7 +282,7 @@ def refusals(
     except _UNREADABLE as failed:
         if _rate_limited(failed):
             ancestry = git_ancestry(root) if is_ancestor is None else is_ancestor
-            return _from_record(failed, pushed, integration, record, ancestry)
+            return _from_record(failed, pushed, integration, record, ancestry, targets=(integration, trunk))
         return [
             (
                 f'{RULE}: the forge cannot be read ({type(failed).__name__}: {failed}), so whether '
@@ -303,6 +311,9 @@ def refusals(
                 f'govern it: `python -m dev_lab.dev.forge pr create --head {branch} --base {integration} --title ...`',
                 err=True,
             )
+            continue
+        if into := landedhead.landed_into(branch, pull.head_sha, (integration, trunk), ancestry):
+            emit(landedhead.note(RULE, pull.number, branch, into, integration), err=True)
             continue
         found.append(_refusal(pull, branch, integration))
     return found

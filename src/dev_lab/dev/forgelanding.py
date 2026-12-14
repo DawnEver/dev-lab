@@ -15,6 +15,8 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
   ruling D82, :func:`dev_lab.dev._frozen_forum.unreceipted` read by ``integrate promote``).
 * ``OWNER-DAG`` and ``DECLARED-LAYOUT`` at break-glass -- the trial-merge tree passes both static checks
   (:func:`dev_lab.dev.forgegates.static_walls`, user ruling 2026-12-02); a normal landing meets them in the tests.
+* :data:`HAND_EDITED` -- the head edits no IR version file (:mod:`dev_lab.dev.irlandingwall`, D220): only a landing
+  writes it. Never waived by break-glass.
 * :data:`PRODUCER` -- the repo's ``tests`` role is bound to THE producer its forge accepts (:data:`ACCEPTED`, user
   ruling 2026-12-02, a standing principle): a gitea repo lands only on the HPC verification accounts' ``tests/<part>``
   verdicts, a GitHub repo only on GitHub CI's. Every required part standing PASS at the head is the merge decision's
@@ -27,8 +29,8 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
 
 BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW`,
 :data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
-:func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause or the
-owner-DAG and layout checks.
+:func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause,
+:data:`HAND_EDITED`, or the owner-DAG and layout checks.
 """
 
 from __future__ import annotations
@@ -40,8 +42,11 @@ from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgefirstreview import FIRST_REVIEW, first_review_walls
 from dev_lab.dev.forgegates import Wall, breakglass_walls, static_walls
 from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.irlandingwall import HAND_EDITED, hand_edit_walls
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
+from dev_lab.dev.taskhead import task_of
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -53,16 +58,20 @@ __all__ = [
     'ADMISSION',
     'CLAIM_ONLY',
     'FIRST_REVIEW',
+    'HAND_EDITED',
     'PRODUCER',
     'REVIEW',
+    'SIDE_HEAD',
     'breakglass_landing',
     'landing_walls',
+    'side_head_walls',
 ]
 
 ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
 CLAIM_ONLY: Final = 'CLAIM-ONLY-HEAD'
 PRODUCER: Final = 'LANDING-NEEDS-HPC-VERDICTS'
 REVIEW: Final = 'LANDING-NEEDS-REVIEW'
+SIDE_HEAD: Final = 'ONE-BRANCH-PER-SESSION'
 #: The ONE tests producer each forge's repos land on (user ruling 2026-12-02): gitea -> HPC verification, GitHub -> CI.
 ACCEPTED: Final = {'gitea': HPC, 'github': CI}
 
@@ -93,6 +102,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'supply what it names (sync a conflict; put the VERDICT line in the PR body), push; python -m '
             f'dev_lab.dev.forge admission {pull.number} says the record',
         ))  # fmt: skip
+    walls += hand_edit_walls(root, pull, head)  # D220: never waived -- the version is the landing's to write
     if breakglass:
         return [*walls, *static_walls(root, pull), *breakglass_walls(root, client, pull)]
     accepted = ACCEPTED.get(client.backend.name, HPC)
@@ -120,8 +130,27 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
 
 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
-    """:func:`landing_walls` as break-glass asks it: no conflict, DAG or layout fault; no tests, no review."""
-    return landing_walls(root, client, pull, breakglass=True)
+    """:func:`landing_walls` as break-glass asks it: no conflict, DAG or layout fault; no tests, no review.
+
+    In a repo declaring ``pr_heads = "integration"`` (D558) a head other than its task's integration branch is
+    refused first, always (user ruling D219): a side head is never what break-glass lands.
+    """
+    return [*side_head_walls(root, pull), *landing_walls(root, client, pull, breakglass=True)]
+
+
+def side_head_walls(root: Path, pull: PullRequest) -> list[Wall]:
+    """:data:`SIDE_HEAD` when *root* declares ``pr_heads = "integration"`` and *pull* heads no task integration."""
+    policy = load_policy(root)
+    machine = {RELOCK_BRANCH, *(row.branch for row in policy.derived)}
+    if policy.pr_heads != 'integration' or task_of(pull.head) is not None or pull.head in machine:
+        return []
+    return [Wall(
+        SIDE_HEAD,
+        f'#{pull.number} heads {pull.head}, and this repo lands a task only from pr/<task>/integration (pr_heads = '
+        f'"integration", D558): break-glass lands no side head (D219)',
+        f'merge {pull.head} into pr/<task>/integration of its task and land that PR; a tests-only or format-only '
+        f'commit there lands without the non-author review (REVIEW-WAIVED-FOR-TEST-OR-FORMAT)',
+    )]  # fmt: skip
 
 
 # ORIGINAL: 2026-12-02, the one landing gate of the forge merge and break-glass

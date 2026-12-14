@@ -374,24 +374,24 @@ def test_a_promote_over_an_unreceipted_provisional_grant_is_refused_naming_it_an
     assert git_out(bare, 'rev-parse', 'main') == before
 
 
-def test_a_promote_of_an_unbumped_ir_schema_change_is_refused_over_the_promoted_range(
+def test_a_promote_of_an_unstamped_ir_landing_is_refused_over_the_promoted_range(
     server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """IR-VERSION-NOT-BUMPED: the range judged is trunk..sha, and the refusal carries the bump's door verbatim."""
+    """IR-VERSION-UNSTAMPED (D220): the stamp is replayed over trunk..sha, and its refusal is carried verbatim."""
     bare, repo = clone_pair(tmp_path)
     tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
     before = git_out(bare, 'rev-parse', 'main')
     answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip)]))
     judged: list[tuple[str, str]] = []
-    unbumped = 'IR-VERSION-NOT-BUMPED: ... -- set [tool.dev_lab.ir_schema] version = "1.1.0" (at least) ...'
+    unstamped = 'IR-VERSION-UNSTAMPED: abc (x) holds ir/VERSION = 1.0.0, the stamp from def is 1.1.0: ...'
 
-    def refuse(_root: Path, base: str, _new: object, head: str) -> str:
-        judged.append((base, head))
-        return unbumped
+    def replay(_root: Path, trunk: str, found: str) -> list[str]:
+        judged.append((trunk, found))
+        return [unstamped]
 
-    monkeypatch.setattr(integrate, 'range_refusal', refuse)
+    monkeypatch.setattr(integrate, 'replay', replay)
     found = promote(repo, client(GITEA, Loopback(server)), tip)
     assert found.action == 'refused'
-    assert unbumped in found.reasons
+    assert unstamped in found.reasons
     assert judged == [(before, tip)]
     assert git_out(bare, 'rev-parse', 'main') == before

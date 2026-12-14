@@ -29,16 +29,18 @@ from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgeapp import installation
 from dev_lab.dev.forgecred import authorization
 from dev_lab.dev.forgelandverdict import Resolved, sources
-from dev_lab.dev.forgemergecall import merge
+from dev_lab.dev.forgemergecall import delete_merged_head, merge
 from dev_lab.dev.forgepause import Pause, paused
 from dev_lab.dev.forgepulls import comment_list, open_pr_on, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
+from dev_lab.dev.irstamp import declares_stamp
 from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.reviewgate import file_at, manifest_at
+from dev_lab.dev.stampedland import Conflict, land, land_pull
 from dev_lab.ops.config import Breakglass
 from dev_lab.ops.forgewho import identity
 from dev_lab.ops.served import app_of_forge
@@ -189,6 +191,8 @@ def merge_at(
 ) -> str:
     """Push to *url*'s *integration* a merge commit of *sha* saying *message*, NON-FORCED; returns the new tip.
 
+    The merge is :func:`dev_lab.dev.stampedland.land`'s: its IR version stamped (D220), rebuilt on a moved tip.
+
     *sha* must be an ancestor of (or equal to) PR *pr*'s head (``refs/pull/<pr>/head``), else :class:`NotAncestor`
     naming its door, and nothing is pushed; a textual conflict with *integration* is an ``OSError`` naming its paths.
     The merge is git's own (``merge-tree --write-tree``) in a blobless throwaway clone; *header* reaches git through
@@ -208,21 +212,15 @@ def merge_at(
                    f'the PR holds. Door: name a commit of its branch (git log {head[:12]}), or push the '
                    'reviewed one to it')  # fmt: skip
             raise NotAncestor(msg)
-        tip = _git(where, env, 'rev-parse', 'refs/i').stdout.strip()
-        tree = _git(where, env, 'merge-tree', '--write-tree', '--name-only', tip, sha)
-        if tree.returncode != 0:
-            paths = ', '.join(tree.stdout.split('\n\n')[0].splitlines()[1:]) or tree.stderr.strip()[-300:]
-            msg = f'{sha[:12]} conflicts with {integration} at {tip[:12]} on {paths}: sync it, then rerun'
-            raise OSError(msg)
-        made = _git(where, env, *_IDENTITY, 'commit-tree', tree.stdout.splitlines()[0], '-p', tip, '-p', sha,
-                    '-m', message)  # fmt: skip
-        if made.returncode != 0:
-            msg = f'the merge commit of {sha[:12]} could not be written: {made.stderr.strip()[-300:]}'
-            raise OSError(msg)
-        merged = made.stdout.strip()
-        if (pushed := _git(where, env, 'push', '-q', url, f'{merged}:refs/heads/{integration}')).returncode != 0:
-            raise OSError(_refused(f'{integration} did not take the merge of {sha[:12]}', pushed, evidence))
-        return merged
+        try:  # D220: the merge is built and its IR version stamped here; a moved tip is rebuilt, never carried
+            landed = land(where, env, integration, sha, message, identity=_IDENTITY)
+        except Conflict as off:
+            msg = f'{sha[:12]} conflicts with {integration} at {off.tip[:12]} on {off.paths}: sync it, then rerun'
+            raise OSError(msg) from off
+        except OSError as refused:
+            told = evidence()
+            raise OSError(f'{refused}; {told}' if told else str(refused)) from refused
+        return landed.commit if landed else ''
 
 
 def clean_folds_at(
@@ -430,11 +428,17 @@ class ClientForge:
         asked (:func:`~dev_lab.dev.forgemergecall.merge`).
         """
         found = self._client.pr_view(number)
+        manifest = manifest_at(self._client, found.base)
         declared = merge_branchset(
-            manifest_at(self._client, found.base), f'pyproject.toml at {found.base}',
+            manifest, f'pyproject.toml at {found.base}',
             lambda: manifest_at(self._client, head), f'pyproject.toml at {head}',
         )  # fmt: skip
         ephemeral = declared.is_ephemeral(found.head)
+        stamped = declares_stamp(manifest) and land_pull(self._client, self._url, self._header, number, head=head,
+                                                         base=found.base, message=message)  # fmt: skip
+        if stamped:  # D220: a due IR version stamp is written by the landing, never by the forge's merge API
+            deleted = delete_merged_head(self._client, number, head=head) if ephemeral else ''
+            return '; '.join(filter(None, (stamped, deleted)))
         return merge(self._client, number, head=head, message=message, delete_branch=ephemeral, force=True)
 
 

@@ -60,8 +60,13 @@ are too unqualified to survive being flattened into a namespace this wide.
   ships the IR modules. Imports hatchling; loaded only by a build.
 * :mod:`dev_lab.dev.irrust` — the IR's generated Rust: one ``ir.rs`` a ``build.rs`` writes into ``OUT_DIR``.
 * :mod:`dev_lab.dev.irrustpy` — the generated Rust's pyo3 conversion: field by field, arrays zero-copy on read.
-* :mod:`dev_lab.dev.irversion` — the class of an IR change (PATCH/MINOR/MAJOR) against a git revision, and the
-  refusal of a declared bump below it.
+* :mod:`dev_lab.dev.irversion` — the class of an IR change (PATCH/MINOR/MAJOR) against a git revision; the
+  ``ir-change-class`` pre-push row reports it (D220).
+* :mod:`dev_lab.dev.irstamp` — the IR version derived at landing: the 0.x step rule, the merge commit's stamp and
+  trailer, and the promote replay (``IR-VERSION-UNSTAMPED``; D220, D221).
+* :mod:`dev_lab.dev.stampedland` — a landing built by git plumbing with its IR version stamped, pushed non-forced
+  and rebuilt on a moved tip (both landing doors).
+* :mod:`dev_lab.dev.irlandingwall` — ``IR-VERSION-HAND-EDITED``: a head editing the version file does not land.
 * :mod:`dev_lab.dev.irmigrate` — the one migrate door: stored records rewritten once through the repo's steps.
 * :mod:`dev_lab.dev.irschema` — the IR door (``generate``, ``check``, ``rust``, ``migrate``, ``affected``) and what
   ``verify`` runs of it.
@@ -292,6 +297,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   readies a PR only from an open task's ``pr/<task>/integration`` (one PR per task); the default opens any head.
 * :mod:`dev_lab.dev.platformparts` -- a result COMPOSED of one part per need-set the suite derives
   (``base``, ``jmag``, ``femm+windows``...), each a ``tests/<part>`` status on the forge.
+* :mod:`dev_lab.dev.partdoor` -- who produces a part (forge Actions when ``tests`` is bound to ``ci``, else a
+  serve host) and the door a missing one names.
 * :mod:`dev_lab.dev.partenvironment` -- a record whose reds are the host's missing native build is no verdict:
   released ``class=environment`` and requeued, never posted FAIL against the tree.
 * :mod:`dev_lab.dev.partfacts` -- one ``tests/<part>`` status read as a (part, env, policy) fact; a later post
@@ -777,6 +784,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.cloneremove` -- CLONE-REMOVE: ``cloneremove <path> --approved "<words>"`` removes a whole
   redundant clone, refused while a commit is on no remote, work is uncommitted or stashed, a process or a
   ``[repos]`` row holds it.
+* :mod:`dev_lab.dev.doorverbs` -- DOORS-NAME-LIVE-VERBS: a door spelling ``dev_lab.dev.<module> <verb>`` names a verb
+  that module's source declares (``add_parser`` or ``_VERBS``); famtests arm ``assert_doors_name_live_verbs``.
 * :mod:`dev_lab.dev.prlanded` -- LANDED-PRS-CLOSE: an open PR whose head is on its base is commented and closed,
   its branch left to the prune; every serve tick, and ``forge pr close-landed``.
 * :mod:`dev_lab.dev.prsuperseded` -- SUPERSEDED-PRS-CLOSE: ``forge pr close-superseded <n>... --by <pr|sha>``
@@ -796,7 +805,9 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.autodoors` -- AUTO-MODE-RUNS-THE-DOORS: one door table, rendered for Claude and Codex.
 * :mod:`dev_lab.dev.automode` -- REPO-AUTOMODE: the machine-local, gitignored auto-mode prose, derived per machine.
 * :mod:`dev_lab.dev.worktrees` -- the local worktree door: reclaim clean, landed, unoccupied trees; list the rest.
-* :mod:`dev_lab.dev.salvage` -- ``worktrees --salvage`` and ``--reap-orphans``: a tree's unreachable work is
+* :mod:`dev_lab.dev.detachedtree` -- a detached tree at a commit no ref holds: its keeping door, and
+  ``worktrees --discard NAME --approved`` dropping it on the user's words, recorded under ``prune/``.
+* :mod:`dev_lab.dev.salvage` --``worktrees --salvage`` and ``--reap-orphans``: a tree's unreachable work is
   recorded on a salvage commit before anything is reclaimed.
 * :mod:`dev_lab.dev.disposable` -- the DISPOSABLE declaration of a throwaway worktree, in its git admin directory.
 * :mod:`dev_lab.dev.livesession` -- LIVE SESSION: a tree is live while its HEAD moves; a read never makes it so.
@@ -963,6 +974,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.increment` -- an integration tip is verified incrementally: its nearest PASS ancestor plus what
   changed since.
 * :mod:`dev_lab.dev.indextree` -- the tree a checkout's index records, read without taking ``index.lock``.
+* :mod:`dev_lab.dev.landedhead` -- a task head whose closed PR LANDED (head on integration/trunk) continues.
 * :mod:`dev_lab.dev.landingfolds` -- FOLDS-CLEANED-AT-LANDING: a landing task PR closes and deletes what it folds.
 * :mod:`dev_lab.dev.lazymodule` -- a module bound now and executed on its first attribute read.
 * :mod:`dev_lab.dev.nativeprebuilt` -- the native follows the tree: a seat fetches the prebuilt native its tree's

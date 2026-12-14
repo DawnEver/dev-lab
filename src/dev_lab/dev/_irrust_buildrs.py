@@ -54,12 +54,17 @@ fn main() {
     assert!(status.success(), "IR generation failed; the line above names why");
     println!("cargo:rerun-if-changed={}", root.join("ir").display());
     println!("cargo:rerun-if-changed={}", root.join("pyproject.toml").display());
+    println!("cargo:rerun-if-changed={}", root.join("__VERSION_FILE__").display());
 }
 // lib.rs: include!(concat!(env!("OUT_DIR"), "/ir.rs"));
 """
 
 
-def build_rs() -> str:
-    """The consuming crate's ``build.rs``: the venv interpreter found by layout, the IR written into ``OUT_DIR``."""
+def build_rs(version_file: str) -> str:
+    """The consuming crate's ``build.rs``: the venv interpreter found by layout, the IR written into ``OUT_DIR``.
+
+    It reruns when the declared *version_file* (repo-relative) moves: a landing's stamp changes ``VERSION`` (D220).
+    """
     pythons = ', '.join(f'"{"/".join(parts)}"' for parts in VENV_LAYOUTS.values())
-    return _BUILD_RS.replace('__COUNT__', str(len(VENV_LAYOUTS))).replace('__PYTHONS__', pythons)
+    text = _BUILD_RS.replace('__COUNT__', str(len(VENV_LAYOUTS))).replace('__PYTHONS__', pythons)
+    return text.replace('__VERSION_FILE__', version_file)

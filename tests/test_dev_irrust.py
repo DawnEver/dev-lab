@@ -231,7 +231,8 @@ def test_the_build_script_finds_the_venv_interpreter_and_reads_only_out_dir() ->
 
     PLANTED CONTROL: the same text with a ``PYTHON`` read added is convicted by the env check it otherwise passes.
     """
-    text = build_rs()
+    text = build_rs('ir/VERSION')
+    assert 'cargo:rerun-if-changed={}", root.join("ir/VERSION")' in text, 'D220: a landing stamp reruns it'
     for parts in VENV_LAYOUTS.values():
         assert '"' + '/'.join(parts) + '"' in text
     assert 'dev_lab.dev.irschema' in text
@@ -242,8 +243,9 @@ def test_the_build_script_finds_the_venv_interpreter_and_reads_only_out_dir() ->
 
 
 def test_the_cli_prints_the_build_script(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
-    assert irschema.main(['--root', str(tmp_path), 'build-rs']) == 0
-    assert capsys.readouterr().out.strip() == build_rs().strip()
+    root = _ir_fixture_repo.build(tmp_path / 'repo')
+    assert irschema.main(['--root', str(root), 'build-rs']) == 0
+    assert capsys.readouterr().out.strip() == build_rs('ir/VERSION').strip()
 
 
 _NO_TOOLCHAIN = (

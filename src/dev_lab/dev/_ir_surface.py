@@ -20,8 +20,10 @@ _MIGRATE = 'python -m dev_lab.dev.irschema migrate'
 # -- the stored envelope ------------------------------------------------------------------------------------
 
 
-def _major(version: str) -> int:
-    return int(version.split('.', maxsplit=1)[0])
+def _epoch(version: str) -> tuple[int, int]:
+    """The compatibility epoch: MAJOR from 1.0.0 on, ``(0, MINOR)`` below it (D221: a 0.x break steps MINOR)."""
+    major, minor = (int(part) for part in version.split('.')[:2])
+    return (major, 0) if major else (0, minor)
 
 
 def envelope(record: object) -> bytes:
@@ -39,9 +41,9 @@ def read_envelope(cls: type, data: bytes, where: str) -> object:
     if name != cls._ir_name:
         refuse_read(f'{where}: holds {name}, not {cls._ir_name}')
     ours = cls._ir_version
-    if _major(version) < _major(ours):
+    if _epoch(version) < _epoch(ours):
         refuse_read(f'IR-OLD-RECORD: {where}: schema_version {version}, current {ours} -- {_MIGRATE} {where}')
-    if _major(version) > _major(ours):
+    if _epoch(version) > _epoch(ours):
         refuse_read(f'IR-STALE-GENERATED: {where}: schema_version {version} is newer than {ours} -- {_GENERATE}')
     try:
         return from_tree(cls, value)

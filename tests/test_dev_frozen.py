@@ -1038,3 +1038,25 @@ def test_withdrawing_the_last_draft_removes_the_record(repo: Path, monkeypatch: 
     assert frozen.main(['withdraw', _SETTINGS], stdout=io.BytesIO()) == 0
     assert frozen.main(['withdraw', f'{_DOCS}/a.md'], stdout=io.BytesIO()) == 0
     assert frozen.drafted(repo) is None
+
+
+@pytest.mark.parametrize(
+    'code',
+    [
+        "from pathlib import Path; (Path('scratch/row3') / '{name}').write_text('x')",
+        "from pathlib import Path; root = Path('scratch/row3'); (root / '{name}').write_text('x')",
+        "import os; from pathlib import Path; Path(os.path.join('scratch', 'row3', '{name}')).write_text('x')",
+    ],
+)
+def test_a_same_named_copy_elsewhere_is_not_the_frozen_file(repo: Path, code: str) -> None:
+    """2026-12-14: writing scratch/row3/<frozen name> was refused -- a bare literal was judged at the checkout root.
+
+    The judge reads the REPO-RELATIVE path the code writes: a literal joined onto a base (``/``, ``os.path.join``)
+    is that base's child, never the same-named root file. PLANTED CONTROL: the frozen path itself stays refused.
+    """
+    name = _SETTINGS.rsplit('/', 1)[-1]
+    nested = code.replace("'scratch/row3'", "'scratch/row3/.vscode'").replace("'row3', ", "'row3', '.vscode', ")
+    assert _admit(f'python -c "{nested.format(name=name)}"', repo) == 0
+    assert _admit(f"""python -c "open('{_SETTINGS}', 'w').write('x')\"""", repo) == 1
+    assert _admit(f"""python -c "from pathlib import Path; Path('{_SETTINGS}').write_text('x')\"""", repo) == 1
+    assert _admit(f"""python -c "from pathlib import Path; (Path('.vscode') / '{name}').write_text('x')\"""", repo) == 1

@@ -216,11 +216,11 @@ run = ["python", "-m", "dev_lab.dev.envreads"]
 kit_only = true
 always_run = true
 
-# IR-VERSION-NOT-BUMPED at push (dev_lab.dev.irversion): each pushed head's IR schema is judged against its merge base
-# with origin/<integration> (HEAD, named, when none is declared), so a schema change committed before regenerating is
-# still asked for its bump; the refusal names the commits and the version to set. Silent in a repo with no IR.
+# ir-change-class at push (dev_lab.dev.irversion, D220): each pushed head's IR change class since its merge base with
+# origin/<integration> (HEAD, named, when none is declared) is REPORTED; it always exits 0, since the landing derives
+# and stamps the version (dev_lab.dev.irstamp) and no branch edits it. Silent in a repo with no IR.
 [[pre-push]]
-id = "ir-version-bumped"
+id = "ir-change-class"
 run = ["python", "-m", "dev_lab.dev.irversion"]
 kit_only = true
 always_run = true
