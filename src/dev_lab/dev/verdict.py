@@ -16,8 +16,13 @@ THE THREE OUTCOMES ARE A TOTAL ENUM, never a bool. ``fail_under`` is the caution
 same measurement: 97.93 % coverage measured and never gating, because a number with no outcome
 attached cannot refuse anything.
 
-    PASS / FAIL  settled: the selector was covered, and the failures are NAMED
+    PASS         settled: the selector was covered and nothing failed
+    FAIL         settled: a test that RAN failed, NAMED -- over a cut run too, the cut its reason
     INCONCLUSIVE not settled: the run cannot say, and it carries WHY in its own words
+
+The polarity guards PASS: an observed failure is a fact no missing node can undo, so a red test is never
+hidden behind the cut that came with it (lab-commons run 48806471347: a FAILED test beside an undeclared
+skip read ``inconclusive`` and was posted ``class=environment``).
 
 ``Result.settled`` does not take "passed": it takes the FAILURES OBSERVED and derives the outcome,
 so a caller cannot ask for a pass -- it can only fail to name one. Promotion is refused by
@@ -221,8 +226,8 @@ class Result:
             raise IncompleteRun(msg)
 
     def _check_settled(self) -> None:
-        """A settled result needs a complete proof, and failures consistent with its outcome."""
-        if self.proof is None or not self.proof.complete:
+        """A PASS needs a complete proof; a FAIL a proof its named failures reported in, complete or cut."""
+        if self.proof is None or (not self.proof.complete and self.outcome is Conclusion.PASS):
             why = 'No proof was supplied.' if self.proof is None else self.proof.refusal
             msg = (
                 f'{self.outcome.value} cannot be claimed for this run: {why} Promotion out of '
@@ -261,16 +266,20 @@ class Result:
     def settled(cls, *, proof: Proof, failures: Iterable[str] = ()) -> Result:
         """Promote to PASS or FAIL from the failures OBSERVED -- never from a caller's assertion.
 
+        A FAIL over a cut *proof* carries the cut as its reason, so the red and what else went wrong both travel.
+
         Raises:
-            IncompleteRun: *proof* does not hold, so nothing may be promoted.
+            IncompleteRun: nothing failed and *proof* does not hold, so nothing may be promoted.
 
         """
         named = tuple(sorted(set(failures)))
-        return cls(outcome=Conclusion.FAIL if named else Conclusion.PASS, proof=proof, failures=named)
+        outcome = Conclusion.FAIL if named else Conclusion.PASS
+        return cls(outcome=outcome, proof=proof, failures=named, reason=proof.refusal if named else '')
 
     def render(self) -> str:
         """One line a report prints. Never the only place the fact is available."""
-        tail = self.reason if not self.outcome.settled else (f'({len(self.failures)} failed)' if self.failures else '')
+        failed = f'({len(self.failures)} failed){f" {self.reason}" if self.reason else ""}' if self.failures else ''
+        tail = self.reason if not self.outcome.settled else failed
         return f'{self.outcome.value}{f" {tail}" if tail else ""}'
 
 

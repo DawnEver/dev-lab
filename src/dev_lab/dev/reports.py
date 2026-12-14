@@ -13,7 +13,7 @@ went unnoticed for as long as it did.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.hpc.testcells import conclude, merged
@@ -50,6 +50,9 @@ _OUTCOME_WORDS: Final[tuple[str, ...]] = ('passed', 'failed', 'error', 'xfailed'
 
 #: A node id named as a failure or an error in pytest's short summary.
 _FAILED_NODE = re.compile(r'^(?:FAILED|ERROR)\s+(\S+)')
+
+#: A test that RAN to a red: ``FAILED <file>::<test>``. A cut run keeps only these as failures.
+_DECIDED_RED = re.compile(r'^FAILED\s+(\S+::\S+)')
 
 #: The banner pytest prints when it stops early. The word alone is enough -- it appears in
 #: ``!!!! Interrupted: 3 errors during collection !!!!`` and in the KeyboardInterrupt banner, and
@@ -212,7 +215,7 @@ def read_pytest(
     )
     ceiling = _skip_ceiling((summary_counts(text) or {},))
     if ceiling:
-        return StepReport(name='pytest', truncated=(*report.truncated, *ceiling))
+        return replace(report, reported=report.failures, truncated=(*report.truncated, *ceiling))
     return report
 
 
@@ -269,9 +272,15 @@ def _read_stage(
     elif returncode not in (0, 1):
         truncated.append(f'pytest exited {returncode}, which is not an exit code pytest defines')
 
-    if truncated:
-        return StepReport(name='pytest', truncated=tuple(dict.fromkeys(truncated)))
+    if truncated:  # a cut stage still names the tests it saw FAIL (an ERROR is no outcome): never hidden by the cut
+        decided = failures if cells is not None else _decided_reds(text)
+        return StepReport(name='pytest', reported=decided, failures=decided, truncated=tuple(dict.fromkeys(truncated)))
     return StepReport(name='pytest', reported=('pytest', *failures), failures=failures)
+
+
+def _decided_reds(text: str) -> tuple[str, ...]:
+    """The test ids a pytest *text* says FAILED -- a test that ran to a red, unlike an ERROR, which is no outcome."""
+    return tuple(dict.fromkeys(m.group(1) for line in text.splitlines() if (m := _DECIDED_RED.match(line))))
 
 
 def read_stages(
@@ -341,9 +350,9 @@ def read_stages(
     truncated = tuple(
         dict.fromkeys([*(r for one in reports for r in one.truncated), *stale, *global_shortfall, *ceiling])
     )
-    if truncated:
-        return StepReport(name='pytest', truncated=truncated)
     failures = tuple(dict.fromkeys(f for one in reports for f in one.failures))
+    if truncated:
+        return StepReport(name='pytest', reported=failures, failures=failures, truncated=truncated)
     return StepReport(name='pytest', reported=('pytest', *failures), failures=failures)
 
 

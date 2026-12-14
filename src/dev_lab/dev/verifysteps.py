@@ -293,9 +293,9 @@ def build_verdict(reports: tuple[StepReport, ...], *, tree: str, env: str, spec:
     shortfall instead of quietly reducing the size of the run.
 
     Promotion is not decided here and cannot be: this hands the proof and the observed failures to
-    :meth:`~dev_lab.dev.verdict.Result.settled`, which refuses PASS or FAIL over an incomplete
-    proof. The branch below reads that proof rather than second-guessing it, so the only path to a
-    settled result runs through the algebra's own guard.
+    :meth:`~dev_lab.dev.verdict.Result.settled`, which refuses PASS over an incomplete proof and names
+    an observed failure FAIL over any proof. The branch below reads that proof rather than second-guessing it,
+    so the only path to a settled result runs through the algebra's own guard.
     """
     selected = tuple(dict.fromkeys([report.name for report in reports] + [n for r in reports for n in r.reported]))
     selector = Selector(spec=spec, node_ids=selected)
@@ -304,8 +304,9 @@ def build_verdict(reports: tuple[StepReport, ...], *, tree: str, env: str, spec:
         [name for report in reports for name in report.reported],
         truncated=[reason for report in reports for reason in report.truncated],
     )
-    if proof.complete:
-        result = Result.settled(proof=proof, failures=[name for report in reports for name in report.failures])
+    failures = [name for report in reports for name in report.failures]
+    if proof.complete or failures:
+        result = Result.settled(proof=proof, failures=failures)
     else:
         result = Result.inconclusive(proof.refusal, proof=proof)
     return Verdict(tree=tree, env=env, selector=selector, result=result, log=log)
