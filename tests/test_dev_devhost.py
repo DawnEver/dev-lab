@@ -552,7 +552,8 @@ def test_the_channels_verb_refuses_loud_when_nothing_is_declared(
         captured = capsys.readouterr()
         assert captured.out == ''
         assert 'declares no session channel' in captured.err
-        assert 'family.toml [dev] channels' in captured.err
+        assert 'family.toml [profiles.<name>.dev.channels]' in captured.err, 'D234: the workstation profile'
+        assert '[dev] channels' in captured.err
         assert 'devhost render' in captured.err
 
 
