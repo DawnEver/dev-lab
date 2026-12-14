@@ -258,3 +258,47 @@ def test_a_lane_edit_back_to_content_older_than_its_base_is_refused(repo: Path) 
     assert code == 1, line
     assert 'README.md' in line
     assert tree.is_dir()
+
+
+def _revised_lane(repo: Path, side: str) -> Path:
+    """A lane cut at integration editing ``base.txt``; integration lands the edit, then edits the SAME line further."""
+    _run(repo, 'checkout', '-q', 'pr/t/integration')
+    _commit(repo, 'base.txt', 'one\ntwo\nthree\nfour\nfive\n')
+    _run(repo, 'checkout', '-q', 'main')
+    tree = repo / '.claude' / 'worktrees' / 'revised'
+    _run(repo, 'worktree', 'add', '-q', '-b', 'pr/t/revised', str(tree), 'pr/t/integration')
+    _plant(tree, 'base.txt', side)
+    _run(repo, 'checkout', '-q', 'pr/t/integration')
+    _commit(repo, 'base.txt', 'zero\none\ntwo\nTHREE\nfour\nfive\n')
+    _commit(repo, 'base.txt', 'zero\none\ntwo\nTHREE, moved again\nfour\nfive\n')
+    _run(repo, 'checkout', '-q', 'main')
+    return tree
+
+
+def test_a_lane_edit_landed_then_revised_on_the_same_lines_goes_without_words(repo: Path) -> None:
+    """The landing commit contains the edit plus another line; the tip revised that line: merge-contains proves it."""
+    tree = _revised_lane(repo, 'one\ntwo\nTHREE\nfour\nfive\n')
+    branchset = BranchSet(trunk='main', sessions=frozenset())
+    code, line = discard(repo, branchset, 'pr/t/revised', '', quiet_s=0, holders=('main',))
+    assert code == 0, line
+    assert not tree.exists()
+
+
+def test_a_lane_edit_the_holder_never_took_is_refused_naming_it(repo: Path) -> None:
+    """PLANTED CONTROL: merging the edit into every holder blob would add a line, so nothing contains it."""
+    tree = _revised_lane(repo, 'one\ntwo\nthree\nfour\nFIVE\n')
+    branchset = BranchSet(trunk='main', sessions=frozenset())
+    code, line = discard(repo, branchset, 'pr/t/revised', '', quiet_s=0, holders=('main',))
+    assert code == 1, line
+    assert 'base.txt' in line
+    assert tree.is_dir()
+
+
+def test_a_lane_edit_conflicting_with_the_holder_is_refused_naming_it(repo: Path) -> None:
+    """PLANTED CONTROL: the side edits the line the holder rewrote, differently: a conflict is no proof."""
+    tree = _revised_lane(repo, 'one\ntwo\nthree, mine\nfour\nfive\n')
+    branchset = BranchSet(trunk='main', sessions=frozenset())
+    code, line = discard(repo, branchset, 'pr/t/revised', '', quiet_s=0, holders=('main',))
+    assert code == 1, line
+    assert 'base.txt' in line
+    assert tree.is_dir()

@@ -25,7 +25,9 @@ judgment, :func:`spent`:
   the remove refusal; anything not proven stays the user's call.
 * the same proof for a BRANCH tree's uncommitted tracked edits (a lane whose holder took them by a later commit, then
   moved on in the same files): only commits SINCE the tree's HEAD count -- a blob seen there proves the content reached
-  a holder after the lane's base; a blob held only before it is a revert no holder took. A deletion proves itself
+  a holder after the lane's base, and so does a clean ``git merge-file`` of the tree's content into such a blob over
+  the base that leaves the blob unchanged (landed, then edited further on the same lines); a blob held only before
+  the base is a revert no holder took. A deletion proves itself
   only when a holder commit since the base deleted the path.
 """
 
@@ -33,6 +35,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -239,11 +242,50 @@ def _path_misfit(tree: Path, refs: tuple[str, ...], path: str, staged: str | Non
         staged = None  # unstaged: the index holds the base's own content, no edit of its own
     if not present and since and not any(set(blob) == {'0'} for blob in blobs):
         return f'{path}: deleted here, but no commit of {where} deleted it'
-    if present and (_git(tree, 'hash-object', '--', path) or '').strip() not in blobs:
-        return f'{path}: its working-tree content is in no commit of {where}'
-    if staged is not None and staged not in blobs:
-        return f'{path}: its staged content is in no commit of {where}'
+    if present and not _held(tree, path, (tree / path).read_bytes(), blobs, since):
+        return f'{path}: its working-tree content is in no commit of {where}, nor merged into one'
+    if staged is not None and not _held(tree, path, _blob(tree, staged), blobs, since):
+        return f'{path}: its staged content is in no commit of {where}, nor merged into one'
     return ''
+
+
+def _blob(tree: Path, ref: str) -> bytes:
+    """The bytes of blob *ref* (``<commit>:<path>`` or an id); empty when git holds none."""
+    done = launch.run(['git', '-C', str(tree), 'cat-file', 'blob', ref], capture_output=True, check=False)
+    return done.stdout if done.returncode == 0 else b''
+
+
+def _held(tree: Path, path: str, side: bytes, blobs: frozenset[str], since: str) -> bool:
+    """*side* is a holder blob of *path*, or (with *since*) a holder blob already CONTAINS it.
+
+    Contains: ``git merge-file`` of *side* into the holder blob over the lane's base (``since:path``; empty for an
+    added file) is clean and yields the holder blob unchanged -- everything the side changed the holder already has,
+    even when it edited the same lines further. A conflict or any change is no proof.
+    """
+    held = frozenset(b for b in blobs if set(b) != {'0'})
+    side_id = (
+        launch.run(['git', '-C', str(tree), 'hash-object', '--stdin'], input=side, capture_output=True, check=False)
+        .stdout.decode()
+        .strip()
+    )
+    if side_id in held or not since:
+        return side_id in held
+    base = _blob(tree, f'{since}:{path}')
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        (root / 'base').write_bytes(base)
+        (root / 'side').write_bytes(side)
+        for blob in held:
+            ours = _blob(tree, blob)
+            (root / 'ours').write_bytes(ours)
+            merged = launch.run(
+                ['git', 'merge-file', '-p', str(root / 'ours'), str(root / 'base'), str(root / 'side')],
+                capture_output=True,
+                check=False,
+            )
+            if merged.returncode == 0 and merged.stdout == ours:
+                return True
+    return False
 
 
 def superseded_proof(tree: Path, changed: tuple[str, ...], holders: tuple[str, ...], *, since: str = '') -> str:
