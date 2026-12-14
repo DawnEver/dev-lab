@@ -54,7 +54,8 @@ class _Recorder:
 def _committed(repo: Path) -> str:
     """One commit on main, and the ref line git hands pre-push for publishing it."""
     (repo / 'a.py').write_text('x = 1\n', encoding='utf-8')
-    _git(repo, 'add', 'a.py', 'pyproject.toml')
+    (repo / 'b.rs').write_text('fn b() {}\n', encoding='utf-8')  # selects the .rs rows (cargo-fmt) too
+    _git(repo, 'add', 'a.py', 'b.rs', 'pyproject.toml')
     _git(repo, 'commit', '-qm', 'init', '--no-verify')
     return f'refs/heads/pr/t/x {_git(repo, "rev-parse", "HEAD").strip()} refs/heads/pr/t/x {ZERO_SHA}\n'
 
@@ -68,7 +69,7 @@ def test_a_push_of_committed_work_runs_every_base_row_on_a_borrowed_interpreter(
     assert run_stage('pre-push', ('origin', 'url'), root=repo, stdin=line, runner=seen, borrowed=True) == 0
     pushed = line.split()[0]
     declared = [
-        ' '.join(hook.run[1:])
+        ' '.join((*hook.run[1:], *(('b.rs',) if hook.pass_files else ())))  # a path row is handed its file
         for hook in hook_table(repo)['pre-push']
         if hook.refs is None or re.search(hook.refs, pushed)  # a row filtered to other refs has nothing to judge
     ]
