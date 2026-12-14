@@ -4,7 +4,13 @@ INCIDENT 2026-10-16: the serve Task's ``pythonw`` has no console, and every cons
 directly -- git and uv in the host refresh -- opened a window on the user's desktop every five minutes.
 The door adds ``CREATE_NO_WINDOW`` on Windows; a spawn that bypasses it is the incident again, so a raw
 ``subprocess`` spawner (called, or handed on as a default) and ``os.system``/``os.startfile``/``os.popen``/
-``os.spawn*`` are refused anywhere in ``src`` but the door itself.
+``os.spawn*`` are refused anywhere in ``src`` but the door itself, and so are ``asyncio.create_subprocess_*`` and
+``_winapi.CreateProcess``, which start a process around ``subprocess``.
+
+INCIDENT 2026-12-14 (user ruling D232): a ``DETACHED_PROCESS`` child has no console and Windows ignores
+``CREATE_NO_WINDOW`` beside it, so each console program it starts -- the real interpreter behind a venv's
+``python.exe`` -- opens a visible window (MEASURED: one per agent wall). ``DETACHED_PROCESS`` and
+``CREATE_NEW_CONSOLE`` are refused anywhere in ``src``: a child that must outlive its parent says ``outlive=True``.
 """
 
 from __future__ import annotations
@@ -19,11 +25,12 @@ from _arch_corpus import assert_floor, parse, rel, source_modules
 SUBPROCESS_SPAWNERS = frozenset({'run', 'Popen', 'call', 'check_call', 'check_output', 'getoutput', 'getstatusoutput'})
 #: The ``os`` names that start a process.
 OS_SPAWNERS = frozenset({'system', 'startfile', 'popen'})
-#: The door: the one module allowed to touch the spawners.
-DOOR = 'src/lab_commons/launch.py'
+#: The ``asyncio`` names that start a process.
+ASYNCIO_SPAWNERS = frozenset({'create_subprocess_exec', 'create_subprocess_shell'})
+#: The creation flags that start a child with no console or a visible one.
+CONSOLE_FLAGS = frozenset({'DETACHED_PROCESS', 'CREATE_NEW_CONSOLE'})
 #: Modules that spawn WITHOUT the door, each with the reason: none reaches a console-less Windows parent.
 STANDALONE: dict[str, str] = {
-    'src/lab_commons/hpc/pytest_item.py': 'shipped as TEXT to a cluster node and run there; imports no lab_commons',
     'src/dev_lab/dev/accountsweep.py': 'streamed as TEXT to a cluster account interpreter on stdin; stdlib only',
     'src/dev_lab/dev/hpcaccount/archivestream.py': 'streamed as TEXT to a cluster account interpreter; stdlib only',
     'src/dev_lab/dev/commonsfloor.py': (
@@ -43,8 +50,11 @@ def _spawner(node: ast.expr) -> str:
     if not (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)):
         return ''
     module, name = node.value.id, node.attr
-    if (module == 'subprocess' and name in SUBPROCESS_SPAWNERS) or (
-        module == 'os' and (name in OS_SPAWNERS or name.startswith('spawn'))
+    if (
+        (module == 'subprocess' and name in SUBPROCESS_SPAWNERS)
+        or (module == 'os' and (name in OS_SPAWNERS or name.startswith('spawn')))
+        or (module == 'asyncio' and name in ASYNCIO_SPAWNERS)
+        or (module == '_winapi' and name == 'CreateProcess')
     ):
         return f'{module}.{name}'
     return ''
@@ -68,10 +78,26 @@ def raw_spawns(tree: ast.Module) -> list[str]:
     return found
 
 
+def console_flags(tree: ast.Module) -> list[str]:
+    """Each use in *tree* of a creation flag that starts a child with no console or a visible one."""
+    return [
+        f'{node.lineno}:{name}'
+        for node in ast.walk(tree)
+        if (name := getattr(node, 'attr', None) or getattr(node, 'id', None)) in CONSOLE_FLAGS
+    ]
+
+
+def test_no_child_starts_without_a_console_or_with_a_visible_one() -> None:
+    modules = source_modules()
+    assert_floor(len(modules), SOURCE_FLOOR, 'kit source')
+    found = [f'{rel(path)}:{hit}' for path in modules for hit in console_flags(parse(path))]
+    assert found == [], f'a child that must outlive its parent says launch.popen(..., outlive=True): {found}'
+
+
 def test_every_process_in_the_kit_starts_through_the_door() -> None:
     modules = source_modules()
     assert_floor(len(modules), SOURCE_FLOOR, 'kit source')
-    exempt = {DOOR, *STANDALONE}
+    exempt = set(STANDALONE)
     found = [f'{rel(path)}:{hit}' for path in modules if rel(path) not in exempt for hit in raw_spawns(parse(path))]
     assert found == [], f'start these through lab_commons.launch.run/popen (CREATE_NO_WINDOW): {found}'
 
@@ -90,6 +116,8 @@ def test_every_process_in_the_kit_starts_through_the_door() -> None:
         ("proc.run(['git'])\n", False),
         ('isinstance(p, subprocess.Popen)\n', False),
         ('def f(p: subprocess.Popen[bytes]) -> None: ...\n', False),
+        ("asyncio.create_subprocess_exec('git')\n", True),
+        ("_winapi.CreateProcess(None, 'git', None, None, 0, 0, None, None, None)\n", True),
     ],
 )
 def test_a_planted_raw_spawn_is_refused(tmp_path: Path, body: str, *, flagged: bool) -> None:
@@ -97,3 +125,18 @@ def test_a_planted_raw_spawn_is_refused(tmp_path: Path, body: str, *, flagged: b
     planted = tmp_path / 'planted.py'
     planted.write_text(f'import os, subprocess\n{body}', encoding='utf-8')
     assert bool(raw_spawns(parse(planted))) is flagged
+
+
+@pytest.mark.parametrize(
+    ('body', 'flagged'),
+    [
+        ('flags = subprocess.DETACHED_PROCESS', True),
+        ('flags = CREATE_NEW_CONSOLE', True),
+        ('flags = subprocess.CREATE_NEW_PROCESS_GROUP', False),
+    ],
+)
+def test_a_planted_console_flag_is_refused(tmp_path: Path, body: str, *, flagged: bool) -> None:
+    """THE PLANTED CONTROL: a detached or new-console flag is flagged; a process group is not."""
+    planted = tmp_path / 'planted.py'
+    planted.write_text(f'import subprocess\n{body}\n', encoding='utf-8')
+    assert bool(console_flags(parse(planted))) is flagged
