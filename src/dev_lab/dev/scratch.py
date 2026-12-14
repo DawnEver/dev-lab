@@ -212,6 +212,29 @@ _PROMOTE_DOOR: Final = (
 )
 
 
+def _refusal(raw: str, path: Path, *, scratch: Path, root: Path) -> str:
+    """Why *raw* (resolved to *path*) is no discardable target, with its own door; a relative *raw* names *root*."""
+    where = '' if Path(raw).is_absolute() else f' (relative to the checkout root {root}, or bare under scratch)'
+    rel = scratch.relative_to(root).as_posix() if scratch.is_relative_to(root) else scratch
+    if not path.exists():
+        return (
+            f'{raw}: absent -- resolved to {path}{where}; name the entry bare, as {rel}/<entry>, or by its absolute '
+            f'path; python -m dev_lab.dev.scratch list shows what exists'
+        )
+    if not path.is_relative_to(scratch) or path == scratch:
+        return (
+            f'{raw}: outside scratch -- resolved to {path}{where}, not under {scratch}. discard deletes only '
+            'scratch one-offs; anything else goes through git'
+        )
+    if path == scratch / SCRATCH_README:
+        return f'{raw}: the scratch {SCRATCH_README} anchors the directory and is never discarded'
+    top = path.relative_to(scratch).parts[0]
+    return (
+        f'{raw}: a directory below the top-level entry {top} -- discard takes whole entries or single files: '
+        f'{DISCARD_DOOR} {top} --as <reason>, or each file by its path'
+    )
+
+
 def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> str:
     """Delete ONE entry or file under *root*'s declared scratch for the named *reason*; return it repo-relative.
 
@@ -238,14 +261,8 @@ def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> 
     if not path.exists() and not Path(raw).is_absolute() and (scratch / raw).exists():
         path = (scratch / raw).resolve()  # a bare entry name: the scratch entry it names
     entry = path.parent == scratch and path.is_dir()
-    rel = scratch.relative_to(root.resolve()).as_posix() if scratch.is_relative_to(root.resolve()) else scratch
     if not entry and not (path.is_relative_to(scratch) and path != scratch / SCRATCH_README and path.is_file()):
-        msg = (
-            f'{raw}: discard deletes only a one-off file or a top-level entry directory under {scratch}, never '
-            f'its {SCRATCH_README}; name the entry bare, as {rel}/<entry>, or by its absolute path, e.g. '
-            f'{DISCARD_DOOR} <entry> --as <reason>'
-        )
-        raise ValueError(msg)
+        raise ValueError(_refusal(raw, path, scratch=scratch, root=root.resolve()))
     if wrong := misfits(path, reason):
         msg = (
             f'{raw}: --as {reason} does not fit: it holds {", ".join(wrong[:_SHOWN])}; nothing deleted. '

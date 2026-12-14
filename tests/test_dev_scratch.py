@@ -272,3 +272,26 @@ def test_the_retired_max_age_days_is_refused_with_its_new_line(tmp_path) -> None
     _declare(tmp_path, 'max_age_days = 3.0\n')
     with pytest.raises(PlacementNotDeclared, match=r'max_age_days = 3.0 is retired.*write max_age = "3 d"'):
         declared_placement(tmp_path)
+
+
+def test_each_discard_refusal_names_its_own_cause_and_door(tmp_path, monkeypatch) -> None:
+    """2026-12-06 (#1660): absent, outside scratch, its README and a nested directory shared ONE generic line."""
+    _repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _plant(tmp_path, f'scratch/{SCRATCH_README}')
+    _plant(tmp_path, 'scratch/forum/deep/x.py')
+    _plant(tmp_path, 'src/keep.py')
+    with pytest.raises(ValueError, match=r'absent -- resolved to .*gone\.py \(relative to the checkout root') as absent:
+        discard_scratch('scratch/gone.py', 'run-output', root=tmp_path)
+    assert 'scratch list' in str(absent.value)
+    with pytest.raises(ValueError, match=r'src/keep.py: outside scratch -- .*anything else goes through git'):
+        discard_scratch('src/keep.py', 'run-output', root=tmp_path)
+    with pytest.raises(ValueError, match='anchors the directory and is never discarded'):
+        discard_scratch(f'scratch/{SCRATCH_README}', 'run-output', root=tmp_path)
+    with pytest.raises(ValueError, match=r'below the top-level entry forum .*discard forum --as <reason>'):
+        discard_scratch('scratch/forum/deep', 'run-output', root=tmp_path)
+    with pytest.raises(ValueError, match=r'absent -- resolved to .*abs\.py; name the entry') as absolute:
+        discard_scratch(str(tmp_path / 'scratch' / 'abs.py'), 'run-output', root=tmp_path)
+    assert 'relative to the checkout root' not in str(absolute.value), 'PLANTED CONTROL: an absolute path met no root'
+    assert (tmp_path / 'scratch/forum/deep/x.py').exists()
+    assert (tmp_path / 'src/keep.py').exists()
