@@ -519,6 +519,16 @@ HINT: the hazard is minutes, not harm.
 - **Why it is refused.** The repo's queue issue (`[tool.dev_lab.forum] queue`, v1's #13) is an index: ONE comment the serve regenerates from the task issues (seat, task, state, blocker, whom it waits on, and the user decisions pending; `dev_lab.dev.taskindex`). An assignment, question, ruling or verdict posted there by hand belongs to no task issue, so the owner seat never hears it and the next reader cannot find it. `forge issue comment` refuses it before posting (`dev_lab.dev.queuecomment`).
 - **The exit.** Comment on the task issue (`forge issue comment <task issue> --body ...`); move its state with `forge task state <task issue> <queued|active|blocked|review> [--blocked "<what>"]`. Landing sets `landed` and closes it.
 
+## BROADCAST-FROM-JOURNAL
+
+- **Why it is refused.** (PROPOSED after v1-migration D581 and D583, awaiting the user's receipt.) The standing-orders issue -- the ONE open issue labeled `broadcast`, the role a task names as `broadcast: standing-orders` -- is generated from the task journal: its body is every live standing decision and each ruling arrives as ONE comment posted by `task decide --broadcast` (v1 D581: no seat hand-relays rulings). A hand comment there is a ruling the journal does not hold, and the next reader cannot tell it from a recorded one. `forge issue comment` reads the target's labels and refuses it before posting (`dev_lab.dev.rulingcomment`); labels the forge cannot say admit.
+- **The exit.** Record and broadcast in one step from the task's branch: `python -m dev_lab.dev.task decide "<text>" --broadcast`.
+
+## RELAY-IS-NOT-DONE
+
+- **Why it is refused.** (PROPOSED after v1-migration D581, awaiting the user's receipt.) A comment that states a ruling (`ruling:`, `RULED`) citing no `D<n>`, or citing a `D<n>` no journal holds, relays a ruling nobody recorded -- the "relayed and treated as done" failure. `forge issue comment` refuses it before posting (`dev_lab.dev.rulingcomment`), reading the task of the checkout's branch, else every open task; an unreadable ledger admits.
+- **The exit.** `python -m dev_lab.dev.task decide "<text>" --broadcast` first, then post the comment citing the `D<n>` it mints.
+
 ## TASK-STATE
 
 - **Why it is refused.** A task issue stands in exactly one `state:` label (`dev_lab.dev.taskissue`). `landed` is the one state the refs decide, so only the landing sets it (`pr close-landed` closes every task issue a PR names by `Task: #N` or a closing reference); `blocked` must say what it waits on, and no other state carries a blocker.
