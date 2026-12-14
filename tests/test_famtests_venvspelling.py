@@ -133,7 +133,9 @@ SOURCE = Path(__file__).resolve().parent.parent / 'src'
 #: outgrew the 40 margin).
 #: RE-TAKEN 2026-12-13 AT 1082 (the walk on origin/integrate/main e4259a1e merged, #1934 and #1935 red): floor 1057
 #: (1082 - 1041 = 41 outgrew the 40 margin).
-FILE_FLOOR = 1057
+#: RE-TAKEN 2026-12-14 AT 1099 (the walk on #1974 after D220 added four kit modules): floor 1074 (1099 - 1057 = 42
+#: outgrew the 40 margin).
+FILE_FLOOR = 1074
 
 
 def _tree() -> dict[str, str]:

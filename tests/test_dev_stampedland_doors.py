@@ -85,9 +85,8 @@ def test_a_stamp_the_forge_refuses_leaves_the_pr_open_naming_why(
 
 
 def test_break_glass_whole_head_landing_stamps_when_due(monkeypatch: pytest.MonkeyPatch) -> None:
-    door = ClientForge.__new__(ClientForge)
-    vars(door).update(_client=SimpleNamespace(pr_view=lambda _n: _pull()), _url='https://forge.example/o/r.git')
-    vars(door).update(_token=str(7))
+    door = ClientForge('https://forge.example/o/r.git', str(7))
+    monkeypatch.setattr(breakglassforge.Client, 'pr_view', lambda _self, _n: _pull())
     monkeypatch.setattr(breakglassforge, 'manifest_at', lambda *_a: DECLARED)
     monkeypatch.setattr(breakglassforge, 'merge_branchset', lambda *_a: SimpleNamespace(is_ephemeral=lambda _b: False))
     monkeypatch.setattr(breakglassforge, 'land_pull', lambda *_a, **_k: STAMPED)
