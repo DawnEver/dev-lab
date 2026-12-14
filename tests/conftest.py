@@ -38,6 +38,7 @@ from dev_lab.dev import (
 )
 from dev_lab.dev.lockcheck import uv_version
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
+from dev_lab.dev.ostiers import RECORDS_VAR, SHARD_VAR
 from dev_lab.dev.producer import OUTCOME_VAR
 from dev_lab.dev.reviewgitauth import FORGE_TOKEN_ENVS
 from dev_lab.dev.storage import ROOTS_ENV
@@ -82,8 +83,11 @@ def _a_box_of_its_own(
 #: What a CI job's environment carries that no test may inherit: the run id (every simulated review host would
 #: share one run, and a claim naming the reader's own run reads as a killed re-run's), the forge tokens (the
 #: review door refuses them in its environment) and the workflow's ``GIT_CONFIG_COUNT``/``KEY_n``/``VALUE_n``
-#: auth header. A test that means one plants it with ``monkeypatch.setenv``.
-_CI_JOB_ENV: Final = re.compile(r'GITHUB_RUN_ID|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)|' + '|'.join(FORGE_TOKEN_ENVS))
+#: auth header, and a sharded job's slice (:mod:`dev_lab.dev.partshards`: an in-process ``verify.main`` without
+#: ``--part`` refuses a shard). A test that means one plants it with ``monkeypatch.setenv``.
+_CI_JOB_ENV: Final = re.compile(
+    r'GITHUB_RUN_ID|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)|' + '|'.join((SHARD_VAR, RECORDS_VAR, *FORGE_TOKEN_ENVS))
+)
 
 
 @pytest.fixture(autouse=True)
