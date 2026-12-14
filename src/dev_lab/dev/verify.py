@@ -36,7 +36,6 @@ EXIT CODES, and the two non-zero ones are DIFFERENT ON PURPOSE:
 
 from __future__ import annotations
 
-import argparse
 import functools
 import json
 import os
@@ -52,11 +51,22 @@ from lab_commons.box import POLL_S, Holding, Refused
 from lab_commons.box.demand import not_admitted
 from lab_commons.box.ledger import holdings
 from lab_commons.hpc.needsets import BASE
-from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, diskfull, heavybox, judges, nativescope, ownerdag, passthrough, verifiedby
+from dev_lab.dev import (
+    _verify_args,
+    cargostep,
+    depneeds,
+    diskfull,
+    evidencestatus,
+    heavybox,
+    judges,
+    nativescope,
+    ownerdag,
+    passthrough,
+    verifiedby,
+)
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev._verify_native import native_selection
@@ -73,7 +83,6 @@ from dev_lab.dev.irschema import stale_refusal
 from dev_lab.dev.layout import scan_refusal
 from dev_lab.dev.localpart import part_selection, post_cited, post_part
 from dev_lab.dev.lockpins import lock_freshness
-from dev_lab.dev.lockwait import lock_wait_arg
 from dev_lab.dev.logref import UnverifiableLog
 from dev_lab.dev.partshards import Sharded, narrowed
 from dev_lab.dev.platformparts import part_context
@@ -82,9 +91,10 @@ from dev_lab.dev.runcache import cache_path, cached, remember
 from dev_lab.dev.selection import is_targeted, missing_paths
 from dev_lab.dev.skipallowance import MalformedAllowance
 from dev_lab.dev.treedirt import status_paths
+from dev_lab.dev.verdict import Verdict
 from dev_lab.dev.verdictenv import verdict_env
 from dev_lab.dev.verdictstore import ContentKey, Found
-from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S, holders_line, serial_width
+from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S, holders_line
 from dev_lab.dev.verifysteps import run_verify
 from dev_lab.dev.workstationverdict import after_run, before_run, head_tree, workstation_fields, workstation_refusal
 
@@ -189,14 +199,13 @@ def _main(argv: list[str] | None) -> int:
     A refused or failed post is one line; it changes neither the verdict nor
     the exit code.
     """
-    parser = _parser()
-    if retired := _retired(sys.argv[1:] if argv is None else argv):
+    if retired := _verify_args.retired(sys.argv[1:] if argv is None else argv):
         emit(retired, err=True)
         return ProducerExit.USAGE
-    parsed = parser.parse_args(argv)
+    parsed = _verify_args.parser().parse_args(argv)
     root = project_root()
     chosen = () if parsed.changed is None else changed_selection(root, parsed.changed)
-    arguments = (*(() if isinstance(chosen, int) else chosen), *parsed.pytest_args, *_mode_args(parsed))
+    arguments = (*(() if isinstance(chosen, int) else chosen), *parsed.pytest_args, *_verify_args.mode_args(parsed))
     arguments = nativescope.native_free(root, arguments) if parsed.native_free else arguments  # PROPOSED
     targeted = is_targeted(root, arguments)
     arguments = judges.widened(root, arguments) if targeted and not (parsed.only or parsed.part) else arguments
@@ -222,9 +231,8 @@ def _main(argv: list[str] | None) -> int:
     if stale:
         emit(f'verify: inconclusive -- nothing ran: {stale}', err=True)
         return EXIT_CODES[Conclusion.INCONCLUSIVE]
-    key = run_key(root, arguments)
-    cache = cache_path(root)
-    cited = None if parsed.rerun else cached(cache, tree=key.tree, env=key.env, selector=key.selector)
+    key, cache = run_key(root, arguments), cache_path(root)
+    cited = None if parsed.rerun or parsed.post else cached(cache, tree=key.tree, env=key.env, selector=key.selector)
     if cited is not None:
         emit(
             f'verify: CITED {cited.result} -- the run cache ({cache}) already judged this tree, env and selection; '
@@ -239,61 +247,34 @@ def _main(argv: list[str] | None) -> int:
     stored, check = _stored(root, parsed.part, key, producer=post is not None and not posted and not parsed.rerun)
     if stored is not None and check is None:
         return EXIT_CODES[stored.result]
-    code = _lead(root, arguments, key, cache, wait_s=wait_s, post=shard.post if shard and post else post)
+    code = _lead(
+        root,
+        arguments,
+        key,
+        cache,
+        wait_s=wait_s,
+        post=shard.post if shard and post else post,
+        evidence=functools.partial(evidencestatus.post_verify, root) if parsed.post else None,
+    )
     if stored is not None and check is not None:
         emit(after_run(check, stored, _CONCLUSION_OF.get(code, Conclusion.INCONCLUSIVE)))
     return code
 
 
-def _parser() -> argparse.ArgumentParser:
-    """The argv grammar of verify."""
-    parser = argparse.ArgumentParser(
-        prog='python -m dev_lab.dev.verify',
-        description='Run ruff check, ruff format --check, typos and pytest, and print a citable verdict.',
-        epilog='Exit codes: 0 pass, 1 fail (failures named), 2 refused argv, 3 inconclusive (the run cannot say), '
-        '6 refused by the box (nothing will run; the last line names the door).',
-    )
-    parser.add_argument(
-        '--lock-wait',
-        type=lock_wait_arg,
-        default=None,
-        metavar='DURATION',
-        help=(
-            f'ceiling on the wait for this box, a duration such as "30 s" (default {MEASURE_WAIT_S:.0f} s for a '
-            f'selection, {WAIT_S:.0f} s for the producer); "0 s" checks once and refuses'
-        ),
-    )
-    parser.add_argument('--part', default='', help='produce this part (tests/<part>): exactly its need-set')
-    parser.add_argument(
-        '--changed',
-        nargs='?',
-        const='',
-        default=None,
-        metavar='RANGE',
-        help='select only the tests a change reaches (dev_lab.dev.changeselect): the working tree, or a git RANGE',
-    )
-    parser.add_argument(
-        '--serial', action='store_true', help='run with no workers (-n 0): a lost worker cannot hide which test hung'
-    )
-    parser.add_argument(
-        '--price',
-        action='store_true',
-        help='price every test: serial, no per-test timeout (--timeout=0) and every duration (--durations=0)',
-    )
-    parser.add_argument('--only', action='store_true', help='run only what is named: add no test judging the change')
-    parser.add_argument('--rerun', action='store_true', help='run even when the run cache already judged this key')
-    parser.add_argument(nativescope.NATIVE_FREE, action='store_true', help='only the tests no pending native reaches')
-    parser.add_argument('pytest_args', nargs='*', help='extra arguments forwarded to pytest, after a bare --')
-    return parser
-
-
 def _lead(
-    root: Path, arguments: tuple[str, ...], key: RunKey, cache: Path, *, wait_s: float, post: Callable[..., str] | None
+    root: Path,
+    arguments: tuple[str, ...],
+    key: RunKey,
+    cache: Path,
+    *,
+    wait_s: float,
+    post: Callable[..., str] | None,
+    evidence: Evidence | None = None,
 ) -> int:
     """Run *key* once across the box -- leading it, or attaching to the run in flight; the exit code."""
 
     def lead() -> str:
-        code, lines = _judge(root, arguments, key, cache, wait_s=wait_s, post=post)
+        code, lines = _judge(root, arguments, key, cache, wait_s=wait_s, post=post, evidence=evidence)
         return json.dumps({'code': code, 'lines': lines})
 
     try:
@@ -304,6 +285,8 @@ def _lead(
     shared = json.loads(answer)
     if attached:
         emit('verify: ATTACHED to the run already in flight for this tree, env and selection; its answer:')
+        if evidence is not None:
+            emit('verify --post: nothing posted by an attached run -- re-run with --post once it ends')
         for line in shared['lines']:
             emit(line)
     return int(shared['code'])
@@ -322,6 +305,9 @@ def _outside(root: Path, part: str, arguments: tuple[str, ...], *, targeted: boo
     why = workstation_refusal(root, part, full=not arguments)
     return (None, workstation_fields(root)) if why is None else (f'{outside} Or: {why}.', {})
 
+
+#: The ``verify --post`` poster: the verdict and the commit it is about (``None``: none) -> the line to print.
+type Evidence = Callable[[Verdict, str | None], str]
 
 #: The conclusion an exit code says (the inverse of :data:`EXIT_CODES`).
 _CONCLUSION_OF: Final = {code: conclusion for conclusion, code in EXIT_CODES.items()}
@@ -400,21 +386,6 @@ def _early(root: Path, refused: str | None, *, producer: bool) -> int | None:
     return None if consumers == () else verifiedby.main(root, producer=producer)
 
 
-def _mode_args(parsed: argparse.Namespace) -> tuple[str, ...]:
-    """The pytest arguments ``--serial`` / ``--price`` stand for, appended last so they win.
-
-    PRICING IS ALWAYS SERIAL: a duration measured while siblings compete for the box is a fact about the box,
-    not the test; and any finite ceiling censors the very duration being priced.
-    """
-    price = ('--timeout=0', '--durations=0') if parsed.price else ()
-    return (*price, *(serial_width() if parsed.serial or parsed.price else ()))
-
-
-def _retired(argv: list[str]) -> str | None:
-    """The refusal of the first retired word in *argv* (:mod:`lab_commons.hpc.retired`), else ``None``."""
-    return next(filter(None, (refusal('verify', word) for word in argv)), None)
-
-
 def run_key(root: Path, pytest_args: tuple[str, ...]) -> RunKey:
     """What makes two verify requests ONE run: the tree address, the env key and the selection."""
     return RunKey(tree=tree_address(root), env=verdict_env(root), selector=' '.join(('verify', *pytest_args)))
@@ -478,11 +449,19 @@ def failure_lines(failures: tuple[str, ...], log: Path) -> list[str]:
 
 
 def _judge(
-    root: Path, arguments: tuple[str, ...], key: RunKey, cache: Path, *, wait_s: float, post: Callable[..., str] | None
+    root: Path,
+    arguments: tuple[str, ...],
+    key: RunKey,
+    cache: Path,
+    *,
+    wait_s: float,
+    post: Callable[..., str] | None,
+    evidence: Evidence | None = None,
 ) -> tuple[int, list[str]]:
     """The leader's run: judge, stamp, cache, post the parts, and return the exit code with the lines it printed.
 
-    *arguments* is what pytest ran; *post* posts the parts (``None``: not the producer).
+    *arguments* is what pytest ran; *post* posts the parts (``None``: not the producer); *evidence* posts the
+    author's ``evidence/verify`` on the commit the run is about (``verify --post``, :mod:`evidencestatus`).
     """
     head, start = head_sha(root), status_paths(root)
     try:
@@ -507,6 +486,8 @@ def _judge(
         remember(cache, verdict, tree=key.tree, env=key.env, selector=key.selector, commit=commit or '')
     if post is not None:
         emit(post(verdict.log.path, commit, settled=verdict.result.outcome.settled))
+    if evidence is not None:
+        emit(evidence(verdict, commit))
     return EXIT_CODES[verdict.result.outcome], lines
 
 
