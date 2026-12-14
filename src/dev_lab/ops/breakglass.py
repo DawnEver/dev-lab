@@ -58,6 +58,9 @@ One request is one JSON line with an ``action``:
   ``open``'s own ceilings, so ``forge breakglass open --preflight`` refuses a bound before any code is asked; the
   answer (and every refusal) names the dev-lab sha the server runs, and with params says it judged them
   (:func:`dev_lab.ops.request.version_line`), so a client refuses an old server that ignores them;
+  every answer also carries the upgrade follow's ref, lag, last audit and unit state, with any wall it names
+  (:mod:`dev_lab.ops.breakglassfollow`);
+* ``follow`` -- start the declared ``[ops.upgrade] follow`` unit, rate-limited and idempotent; nothing else;
   :meth:`Server.tick` (a timer) ends an expired wave and resends a summary no channel delivered.
 
 ALERTS (user rulings 2026-11-04, "one final acceptance is enough"): a wave sends ONE alert -- its summary (id, the
@@ -90,7 +93,7 @@ from dev_lab.dev.forgepulls import Marker, marker
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy, policy_from
 from dev_lab.dev.roles import RELOCK, TESTS, roles_of_url
-from dev_lab.ops import relockwatch
+from dev_lab.ops import breakglassfollow, relockwatch
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
 from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
@@ -212,6 +215,8 @@ class Server:
     key: str = ''
     #: The dev-lab sha this server runs (:func:`dev_lab.ops.upgrade.running_commit`), ``''`` unknown.
     version: str = ''
+    #: Runs the follow's reads and its unit start (:mod:`dev_lab.ops.breakglassfollow`): ``argv -> (code, stdout)``.
+    run: breakglassfollow.Runner = breakglassfollow.run_argv
 
     @property
     def role(self) -> Breakglass:
@@ -313,7 +318,7 @@ class Server:
             raise refused from bad
         verbs: dict[str, Callable[[Any], str]] = {
             'open': self._open, 'merge': self._merge, 'promote': self._promote, 'close': self._close_verb,
-            'ack': self._ack, 'status': self._status,
+            'ack': self._ack, 'status': self._status, 'follow': self._follow,
         }  # fmt: skip
         try:
             if parsed.action == 'status':  # a read: never waits on a long tick or merge (#1427)

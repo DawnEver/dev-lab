@@ -29,7 +29,7 @@ __all__ = [
 ]
 
 #: Every action the role answers.
-ACTIONS: Final = ('open', 'merge', 'promote', 'close', 'ack', 'status')
+ACTIONS: Final = ('open', 'merge', 'promote', 'close', 'ack', 'status', 'follow')
 _SHA: Final = re.compile(r'^[0-9a-f]{40}([0-9a-f]{24})?$')
 
 #: The words a ``status`` answer carries when it judged a preflight's bounds; a server that ignores params lacks them.
@@ -107,7 +107,7 @@ class Status:
 
 @dataclass(frozen=True)
 class Request:
-    """One parsed request: its action and that action's fields (``None`` for ``close``)."""
+    """One parsed request: its action and that action's fields (``None`` for ``close`` and ``follow``)."""
 
     action: str
     fields: Open | Merge | Promote | Ack | Status | None
@@ -166,7 +166,7 @@ def _status(data: dict[str, Any]) -> Status:
     return Status(params)
 
 
-#: Each action's field reader; an action absent here (``close``) carries no fields.
+#: Each action's field reader; an action absent here (``close``, ``follow``) carries no fields.
 _READERS: Final[dict[str, Callable[[dict[str, Any]], Open | Merge | Promote | Ack | Status]]] = {
     'open': _open, 'merge': _merge, 'promote': _promote, 'ack': _ack, 'status': _status,
 }  # fmt: skip
