@@ -490,6 +490,16 @@ HINT: the hazard is minutes, not harm.
 - **Why it is refused.** A head the admission classifies substantive (it touches a `[tool.dev_lab.ready] substantive` glob) lands by the forge only with a `success` `tests/review` commit status at that head. Break-glass waives the review as it waives the tests.
 - **The exit.** Have the review run at this head (it posts `tests/review`); the forge merges it on its next tick.
 
+## IR-VERSION-HAND-EDITED
+
+- **Why it is refused.** The head edits the IR `version_file` (`[tool.dev_lab.ir_schema]`) against its merge base with the PR base. The IR version is derived at landing from the classified schema change (D220, D221; `dev_lab.dev.irstamp`), so a branch never writes it. Break-glass does not waive it (`dev_lab.dev.irlandingwall`).
+- **The exit.** Restore the file from the merge base (`git checkout <merge-base> -- <version_file>`), commit, push; the landing stamps the version. A MAJOR step is the one hand-declared opt-in: a commit trailer `IR-Schema-Major: <reason>` (PROPOSED, D221).
+
+## IR-VERSION-UNSTAMPED
+
+- **Why it is refused.** `integrate promote` replays the landing stamp over every first-parent commit it would carry to the trunk (`dev_lab.dev.irstamp.replay`): a commit whose `version_file` is not its first parent's version stepped by the change's class reached the integration branch through no stamping door, or edited the file by hand.
+- **The exit.** Promote a commit below it (`integrate promote --newest` passes over it, naming it), or the user's emergency door `integrate promote <sha> --breakglass --reason "..."`.
+
 ## LANDING-NEEDS-FIRST-REVIEW-ANSWERED
 
 - **Why it is refused.** Any seat may first-review a PR (no roster, no count; never the PR's own author seat) with `forge review verdict <N> --approve | --changes "..." --missed-lens "..."`. With no verdict nothing is asked. A seat's `--changes` verdict stands across pushes, and landing (`dev_lab.dev.forgelanding.landing_walls`, through `dev_lab.dev.forgefirstreview`) refuses while it stands. Break-glass waives it as it waives the review.

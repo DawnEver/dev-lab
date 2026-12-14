@@ -1,9 +1,10 @@
 """THE IR SCHEMA DOOR: ``python -m dev_lab.dev.irschema {generate,check,rust,migrate,affected} [--root ROOT]``.
 
-The format is ``docs-src/dev/ir-schema.md``. ``generate`` writes the Python (git-ignored) after refusing a version
-bump below the change's class; ``check`` refuses a missing or stale generated file by name, and
-:func:`stale_refusal` is the same check as ``verify`` runs it; ``rust --out DIR`` is what a ``build.rs`` calls;
-``migrate`` is the one migrate door; ``affected`` names the modules consuming the records a change touched.
+The format is ``docs-src/dev/ir-schema.md``. ``generate`` writes the Python (git-ignored; the IR version is read
+from the declared ``version_file``, which only a landing stamps, D220); ``check`` refuses a missing or stale
+generated file by name, and :func:`stale_refusal` is the same check as ``verify`` runs it; ``rust --out DIR`` is
+what a ``build.rs`` calls; ``migrate`` is the one migrate door; ``affected`` names the modules consuming the
+records a change touched.
 :func:`changed_reach` is how ``verify --changed`` widens or narrows a selection by the change's class.
 
 EXIT CODES: 0 done or nothing to do; 1 refused (each refusal printed with its door).
@@ -14,7 +15,6 @@ from __future__ import annotations
 import argparse
 import ast
 import shutil
-import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -25,7 +25,7 @@ from dev_lab.dev import irmigrate, irpython, irrust
 from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev._irrust_buildrs import build_rs
 from dev_lab.dev.ircheck import load
-from dev_lab.dev.irversion import Level, at_revision, classify, judged_base, range_refusal
+from dev_lab.dev.irversion import Level, at_revision, classify
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -84,7 +84,7 @@ def not_ignored(ir: IR) -> list[str]:
 
 
 def stale_refusal(root: Path) -> str | None:
-    """What ``verify`` refuses on: a malformed IR, a missing bump, a stale or un-ignored generated file, or ``None``."""
+    """What ``verify`` refuses on: a malformed IR, a stale or un-ignored generated file, or ``None``."""
     if not (root / 'pyproject.toml').is_file():
         return None
     try:
@@ -93,15 +93,7 @@ def stale_refusal(root: Path) -> str | None:
         return str(error)
     if ir is None:
         return None
-    lines = [line for line in (_bump_refusal(root, ir),) if line] + stale(ir) + not_ignored(ir)
-    return '\n'.join(lines) or None
-
-
-def _bump_refusal(root: Path, ir: IR) -> str | None:
-    """The working tree's IR against its merge base with the declared integration branch (``irversion``)."""
-    base, why = judged_base(root)
-    refused = range_refusal(root, base, ir)
-    return f'{refused}\n({why})' if refused and why else refused
+    return '\n'.join(stale(ir) + not_ignored(ir)) or None
 
 
 def _tracked_python(root: Path) -> list[str]:
@@ -141,30 +133,11 @@ def consumers(root: Path, ir: IR, records: frozenset[str]) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
-def _without_version(text: str) -> dict:
-    data = tomllib.loads(text)
-    data.get('tool', {}).get('dev_lab', {}).get('ir_schema', {}).pop('version', None)
-    return data
-
-
-def _pyproject_moved_beyond_the_version(root: Path, revision: str) -> bool:
-    done = _door.run(
-        [_GIT, '-C', str(root), 'show', f'{revision}:pyproject.toml'],
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        check=False,
-        timeout=_GIT_TIMEOUT_S,
-    )
-    now = (root / 'pyproject.toml').read_text(encoding='utf-8')
-    return done.returncode != 0 or _without_version(done.stdout) != _without_version(now)
-
-
 def changed_reach(root: Path, changed: list[str], range_spec: str = '') -> list[str]:
     """*changed*, re-read by the IR change's class.
 
     PATCH reaches nothing of its own, MINOR reaches the consumers of the touched records, MAJOR reaches everything;
-    a version-only ``pyproject.toml`` edit reaches nothing.
+    the version file reaches nothing of its own (a landing writes it, D220).
     """
     try:
         ir = load(root)
@@ -177,7 +150,7 @@ def changed_reach(root: Path, changed: list[str], range_spec: str = '') -> list[
         return changed
     revision = range_spec.split('..', maxsplit=1)[0] or 'HEAD'
     change = classify(at_revision(root, revision), ir)
-    out = [p for p in changed if p != _EVERYTHING or _pyproject_moved_beyond_the_version(root, revision)]
+    out = [p for p in changed if p != ir.declaration.version_file]
     if change.level == Level.MAJOR:
         return sorted({*out, _EVERYTHING})
     if change.level == Level.MINOR:
@@ -202,24 +175,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--root', type=Path, default=Path.cwd(), help='the repo root (default: the current directory)')
     verbs = parser.add_subparsers(dest='verb', required=True)
     verbs.add_parser('generate', help='write the generated Python (git-ignored)')
-    verbs.add_parser('check', help='refuse a malformed IR, a missing bump or a stale generated file')
+    verbs.add_parser('check', help='refuse a malformed IR or a stale or tracked generated file')
     rust = verbs.add_parser('rust', help='write ir.rs into a build directory (a build.rs calls this)')
     rust.add_argument('--out', type=Path, required=True)
     verbs.add_parser('build-rs', help="print the consuming crate's build.rs (it finds the venv interpreter itself)")
     migrate = verbs.add_parser('migrate', help='rewrite stored records at the current version')
     migrate.add_argument('paths', nargs='+', type=Path)
+    migrate.add_argument(
+        '--renumbered-from', default='', metavar='X.Y.Z',
+        help='PROPOSED (D221): re-stamp records holding exactly this version at the current one, once',
+    )  # fmt: skip
     affected = verbs.add_parser('affected', help='the change class and the modules consuming the touched records')
     affected.add_argument('--revision', default='HEAD')
     parsed = parser.parse_args(argv)
     root = parsed.root.resolve()
     if parsed.verb == 'check':
         return _report([stale_refusal(root)])
-    if parsed.verb == 'build-rs':
-        emit(build_rs().rstrip())
-        return 0
     ir = _loaded(root)
     if ir is None:
         return 0 if (root / 'pyproject.toml').is_file() else 1
+    if parsed.verb == 'build-rs':
+        emit(build_rs(ir.declaration.version_file).rstrip())
+        return 0
     return _VERBS[parsed.verb](root, ir, parsed)
 
 
@@ -230,10 +207,7 @@ def _report(refusals: list[str | None]) -> int:
     return 1 if lines else 0
 
 
-def _generate(root: Path, ir: IR, _parsed: argparse.Namespace) -> int:
-    refused = _bump_refusal(root, ir)
-    if refused:
-        return _report([refused])
+def _generate(_root: Path, ir: IR, _parsed: argparse.Namespace) -> int:
     for path in irpython.write(ir):
         emit(f'irschema: wrote {path}')
     return 0
@@ -245,7 +219,7 @@ def _rust(_root: Path, ir: IR, parsed: argparse.Namespace) -> int:
 
 
 def _migrate(_root: Path, ir: IR, parsed: argparse.Namespace) -> int:
-    return _report([irmigrate.migrate(ir, path) for path in parsed.paths])
+    return _report([irmigrate.migrate(ir, path, parsed.renumbered_from) for path in parsed.paths])
 
 
 def _affected(root: Path, ir: IR, parsed: argparse.Namespace) -> int:

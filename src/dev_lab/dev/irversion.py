@@ -1,15 +1,15 @@
-"""THE IR VERSION CLASS: what a schema change IS, computed by diffing against a git revision.
+"""THE IR CHANGE CLASS: what a schema change IS, computed by diffing against a git revision.
 
-``version`` in ``[tool.dev_lab.ir_schema]`` is ``MAJOR.MINOR.PATCH``, one epoch per repo (``docs-src/dev/ir-schema.md``,
-"Versioning"). PATCH is docs only; MINOR is additive (a new optional field, record, enum, enum value, quantity,
-constant, port domain, dim or module); MAJOR is everything else, and its tracked records migrate once in the same
-change. The generator refuses a declared bump below the class it computes here (``IR-VERSION-NOT-BUMPED``).
+The version is ``MAJOR.MINOR.PATCH`` in ``[tool.dev_lab.ir_schema] version_file``, one epoch per repo
+(``docs-src/dev/ir-schema.md``, "Versioning"), and NO BRANCH WRITES IT (D220): the landing derives it from the class
+computed here (:func:`dev_lab.dev.irstamp.stamp`). PATCH is docs only; MINOR is additive (a new optional field,
+record, enum, enum value, quantity, constant, port domain, dim or module); MAJOR is everything else, and its tracked
+records migrate once in the same change.
 
-WHAT IS JUDGED IS THE BRANCH, NOT THE LAST COMMIT: :func:`range_refusal` compares the schema at the merge base with
-the declared integration branch (:func:`judged_base`) against the head (or the working tree), so a schema change
-committed before regenerating is still asked for its bump, naming the commits that made it. ``verify``, ``irschema
-check``/``generate``, the ``ir-version-bumped`` pre-push row (``python -m dev_lab.dev.irversion``, git's ref lines
-on stdin) and ``integrate promote`` (the promoted range, from the trunk) all ask here.
+WHAT IS CLASSED IS THE BRANCH, NOT THE LAST COMMIT: :func:`change_since` compares the schema at the merge base with
+the declared integration branch (:func:`judged_base`) against the head. The ``ir-change-class`` pre-push row
+(``python -m dev_lab.dev.irversion``, git's ref lines on stdin) prints each pushed head's class and always exits 0:
+it reports, it never asks a seat to edit a version.
 """
 
 from __future__ import annotations
@@ -26,13 +26,14 @@ from typing import TYPE_CHECKING, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev.ircheck import records_reached
 from dev_lab.dev.irmodel import parse
 from dev_lab.dev.lanepolicy import policy_at
-from dev_lab.dev.rangebase import EMPTY_TREE, NoMergeBaseError, log_range, range_base
+from dev_lab.dev.rangebase import EMPTY_TREE, NoMergeBaseError, range_base
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
     from dev_lab.dev._ir_catalogue import Constant
     from dev_lab.dev.irmodel import IR, Record
@@ -41,18 +42,15 @@ __all__ = [
     'Change',
     'Level',
     'at_revision',
-    'bump_refusal',
+    'change_since',
     'classify',
-    'declared_level',
     'judged_base',
     'main',
     'pushed',
-    'range_refusal',
 ]
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 60.0
-_GENERATE: Final = 'python -m dev_lab.dev.irschema generate'
 _ZERO: Final = '0' * 40
 _REF_LINE_FIELDS: Final = 4
 
@@ -182,42 +180,11 @@ def classify(old: IR | None, new: IR) -> Change:
     return Change(max((n[0] for n in notes), default=Level.NONE), frozenset(records), tuple(n[1] for n in notes))
 
 
-def declared_level(old: tuple[int, int, int], new: tuple[int, int, int]) -> Level | None:
-    """The bump *old* -> *new* declares; ``None`` for a version that went backwards."""
-    if new < old:
-        return None
-    for level, (a, b) in zip((Level.MAJOR, Level.MINOR, Level.PATCH), zip(old, new, strict=True), strict=True):
-        if b != a:
-            return level
-    return Level.NONE
+def at_revision(root: Path, revision: str, env: Mapping[str, str] | None = None) -> IR | None:
+    """The repo's IR as committed at *revision* (any tree-ish); ``None`` when it declared none there.
 
-
-def bump_refusal(old: IR | None, new: IR) -> str | None:
-    """``IR-VERSION-NOT-BUMPED`` naming the computed class and the reasons, or ``None`` when the bump covers it."""
-    change = classify(old, new)
-    if old is None or change.level == Level.NONE:
-        return None
-    was, now = old.declaration.version, new.declaration.version
-    declared = declared_level(was, now)
-    if declared is not None and declared >= change.level:
-        return None
-    return (
-        f'IR-VERSION-NOT-BUMPED: version {old.declaration.version_text} -> {new.declaration.version_text} declares '
-        f'{"a decrease" if declared is None else declared.name}, the change is {change.level.name} '
-        f'({"; ".join(change.why)}) -- set [tool.dev_lab.ir_schema] version = "{_next(was, change.level)}" '
-        f'(at least) in pyproject.toml, then {_GENERATE}'
-    )
-
-
-def _next(version: tuple[int, int, int], level: Level) -> str:
-    """The smallest version above *version* declaring *level*."""
-    major, minor, patch = version
-    bumped = {Level.MAJOR: (major + 1, 0, 0), Level.MINOR: (major, minor + 1, 0)}.get(level, (major, minor, patch + 1))
-    return '.'.join(map(str, bumped))
-
-
-def at_revision(root: Path, revision: str) -> IR | None:
-    """The repo's IR as committed at *revision*; ``None`` when it declared none there."""
+    *env* is git's environment (a throwaway landing clone passes its credential header for a lazy blob fetch).
+    """
 
     def read(relative: str) -> str:
         done = _door.run(
@@ -227,6 +194,7 @@ def at_revision(root: Path, revision: str) -> IR | None:
             encoding='utf-8',
             check=False,
             timeout=_GIT_TIMEOUT_S,
+            env=None if env is None else dict(env),
         )
         if done.returncode != 0:
             raise FileNotFoundError(relative)
@@ -236,6 +204,10 @@ def at_revision(root: Path, revision: str) -> IR | None:
         return parse(root, read)
     except FileNotFoundError:
         return None
+    except IRSchemaError as error:
+        if error.code == 'IR-NO-VERSION-FILE':  # history before D220 holds no stamp base: classed as new
+            return None
+        raise
 
 
 def _git(root: Path, *args: str) -> tuple[int, str]:
@@ -266,52 +238,49 @@ def judged_base(root: Path) -> tuple[str, str]:
     return 'HEAD', f'neither origin/{integration} nor {integration} exists here, so the change is judged from HEAD'
 
 
-def _schema_paths(*irs: IR | None) -> list[str]:
-    found = {path for ir in irs if ir for path in (*ir.declaration.modules.values(), ir.declaration.quantities)}
-    return sorted(found)
-
-
-def range_refusal(root: Path, base: str, new: IR | None, head: str = 'HEAD') -> str | None:
-    """:func:`bump_refusal` of *new* (*head*'s IR, or the working tree's) against its merge base with *base*.
-
-    The refusal names each commit since the merge base that touched a schema file, or says the change is uncommitted.
-    """
-    if new is None:
-        return None
+def change_since(root: Path, base: str, head: str) -> tuple[str, Change] | str:
+    """``(merge base, class)`` of *head*'s IR against its merge base with *base*; the reason line when unreadable."""
     try:
         since = range_base(root, base, head)
     except NoMergeBaseError as error:
         return str(error)
-    old = None if since == EMPTY_TREE else at_revision(root, since)
-    refused = bump_refusal(old, new)
-    if refused is None:
-        return None
-    code, out = _git(root, 'log', '--format=%H %s', *log_range(since, head), '--', *_schema_paths(old, new))
-    commits = [f'  {line[:12]}{line[40:]}' for line in out.splitlines() if line] if code == 0 else []
-    named = '\n'.join(commits) or '  (uncommitted: the working tree)'
-    return f'{refused}\nthe schema changed since {since[:12]} (merge base with {base}) in:\n{named}'
+    new = at_revision(root, head)
+    if new is None:
+        return since, Change(Level.NONE)
+    return since, classify(None if since == EMPTY_TREE else at_revision(root, since), new)
 
 
 def pushed(root: Path, ref_lines: str, base: str) -> list[str]:
-    """One refusal per pushed head (git's pre-push lines) whose IR changed since *base* without its bump."""
-    found = []
+    """One line per pushed head (git's pre-push lines) naming its IR change class since its merge base with *base*."""
+    found: list[str] = []
     for line in ref_lines.splitlines():
         parts = line.split()
-        if len(parts) == _REF_LINE_FIELDS and parts[1] != _ZERO:
-            refused = range_refusal(root, base, at_revision(root, parts[1]), parts[1])
-            found += [f'{parts[2]}: {refused}'] if refused else []
+        if len(parts) != _REF_LINE_FIELDS or parts[1] == _ZERO:
+            continue
+        try:
+            got = change_since(root, base, parts[1])
+        except IRSchemaError as error:
+            found.append(f'{parts[2]}: the IR could not be read: {error}')
+            continue
+        if isinstance(got, str):
+            found.append(f'{parts[2]}: {got}')
+        elif got[1].level > Level.NONE:
+            since, change = got
+            found.append(
+                f'ir-change-class: {parts[2]} changes the IR, class {change.level.name} since {since[:12]} '
+                f'({"; ".join(change.why)}); the landing stamps the version (D220), nothing to edit'
+            )
     return found
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """The ``ir-version-bumped`` pre-push row: git's ref lines on stdin; exit 1 naming every unbumped head."""
+    """The ``ir-change-class`` pre-push row: git's ref lines on stdin; prints each head's class, exits 0."""
     del argv
     root = Path(_git(Path.cwd(), 'rev-parse', '--show-toplevel')[1].strip() or '.')
     base, why = judged_base(root)
-    found = pushed(root, '' if sys.stdin.isatty() else sys.stdin.read(), base)
-    for problem in found:
-        emit(f'{problem}\n({why})' if why else problem, err=True)
-    return 1 if found else 0
+    for line in pushed(root, '' if sys.stdin.isatty() else sys.stdin.read(), base):
+        emit(f'{line} ({why})' if why else line, err=True)
+    return 0
 
 
 if __name__ == '__main__':
