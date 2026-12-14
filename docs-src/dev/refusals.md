@@ -498,7 +498,12 @@ HINT: the hazard is minutes, not harm.
 ## IR-VERSION-UNSTAMPED
 
 - **Why it is refused.** `integrate promote` replays the landing stamp over every first-parent commit it would carry to the trunk (`dev_lab.dev.irstamp.replay`): a commit whose `version_file` is not its first parent's version stepped by the change's class reached the integration branch through no stamping door, or edited the file by hand.
-- **The exit.** Promote a commit below it (`integrate promote --newest` passes over it, naming it), or the user's emergency door `integrate promote <sha> --breakglass --reason "..."`.
+- **The exit.** Settle it with a catch-up commit: `python -m dev_lab.dev.irschema settle <sha>` (PROPOSED) writes the version it was due and prints the trailers (`IR-Schema-Version: ...` and `IR-Schema-Settles: <sha>`, PROPOSED) the commit carries; or promote a commit below it (`integrate promote --newest` passes over it, naming it), or the user's emergency door `integrate promote <sha> --breakglass --reason "..."`.
+
+## IR-VERSION-SETTLE-REFUSED
+
+- **Why it is refused.** A commit declares `IR-Schema-Settles: <sha>` (PROPOSED), but the replay (`dev_lab.dev.irstamp.replay`) cannot accept it: it writes a version other than exactly the one `<sha>` was due, it changes the schema itself, or `<sha>` is no earlier unstamped landing of the range.
+- **The exit.** Revert the catch-up, then `python -m dev_lab.dev.irschema settle <the unstamped sha>` writes the due version and its trailers.
 
 ## LANDING-NEEDS-FIRST-REVIEW-ANSWERED
 
