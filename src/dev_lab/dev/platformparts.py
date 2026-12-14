@@ -466,7 +466,7 @@ def standing(
     waived: frozenset[str] = frozenset(),
     required: frozenset[str] = frozenset(),
     policy: str | None = None,
-    door: Callable[[str], str] | None = None,
+    door: Callable[[str], str] = lambda _name: _PRODUCE,
 ) -> Standing:
     """The :class:`Standing` of commit *head* from its statuses; *scope* requires every part at it.
 
@@ -481,11 +481,10 @@ def standing(
     unsettled = tuple(one for one in unsettled if not any(one.startswith(part_context(n) + ' ') for n in waived))
     composed = compose(parts, head=head, waived=waived)
     problems = [*unsettled, *composed.problems]
+    of = f' of policy {policy[:POLICY_CHARS]}' if policy is not None else ''
     problems += [
-        f'missing the required {name} part'
-        + (f' of policy {policy[:POLICY_CHARS]}' if policy is not None else '')
-        + f' (declared in [tool.dev_lab.parts] required); {_PRODUCE if door is None else door(name)}'
-        for name in sorted(required - set(parts))
+        f'missing the required {n} part{of} (declared in [tool.dev_lab.parts] required); {door(n)}'
+        for n in sorted(required - set(parts))
     ]
     if policy is not None:
         problems += [
