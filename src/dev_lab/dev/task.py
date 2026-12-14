@@ -88,6 +88,7 @@ from dev_lab.dev.taskmigrate import migrate
 # verb that never touches them never imports the forge or consent clients (VERBS-IN-SECONDS budget).
 _task_broadcast = lazy('dev_lab.dev._task_broadcast')
 taskasks = lazy('dev_lab.dev.taskasks')
+taskroute = lazy('dev_lab.dev.taskroute')
 taskbacklog = lazy('dev_lab.dev.taskbacklog')
 _task_ready = lazy('dev_lab.dev._task_ready')
 _task_assign = lazy('dev_lab.dev._task_assign')
@@ -462,7 +463,7 @@ def _ask_verbs(args: argparse.Namespace, cwd: Path) -> str:
         line = taskasks.ask(bound(cwd, args.task), ' '.join(words), kind=kind, options=args.option or (),
                             recommend=args.recommend or '', blocks=args.blocks or (), frozen=args.frozen or (),
                             why=args.why or '', dry_run=dry)  # fmt: skip
-        return _dry(f'{line}\n{taskasks.routed(kind)}', dry=dry)
+        return _dry(f'{line}\n{taskroute.routed(kind)}', dry=dry)
     if verb == 'asks':
         older = dt.timedelta(seconds=parse('--older', args.older, 'duration', positive=True)) if args.older else None
         slug = slug_of(words[0]) if words else None

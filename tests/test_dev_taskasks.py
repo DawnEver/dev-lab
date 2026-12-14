@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from _task_ledger import on_branch, open_task, plant_ledger, typed
 
-from dev_lab.dev import forgealarm, frozen, task, taskasks, taskjournal
+from dev_lab.dev import forgealarm, frozen, task, taskasks, taskjournal, taskroute
 from dev_lab.dev._task_io import TaskRefused
 
 _NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
@@ -210,20 +210,20 @@ def test_the_frozen_wall_names_the_ask_door() -> None:
     assert '--blocks <pr>' in frozen.LIVE_DOORS
 
 
-@pytest.mark.parametrize(('kind', 'route'), sorted(taskasks.KINDS.items()))
+@pytest.mark.parametrize(('kind', 'route'), sorted(taskroute.KINDS.items()))
 def test_each_kind_takes_its_route(ledger: Path, kind: str, route: str) -> None:
     """The routing table as built (integrator D105 (1)): a planted control per kind."""
     _ask(kind=kind)
     (one,) = _asks(ledger, 'toolchain')
-    assert taskasks.route_of(one, _NOW)[0] == route
-    assert bool(taskasks.forum_rows(ledger, now=_NOW, table={})) is (route == taskasks.FORUM)
+    assert taskroute.route_of(one, _NOW)[0] == route
+    assert bool(taskroute.forum_rows(ledger, now=_NOW, table={})) is (route == taskroute.FORUM)
     batch = taskasks.present(ledger, now=_NOW, dry_run=True)
-    assert ('1. toolchain:Q1' in batch) is (route == taskasks.USER)
+    assert ('1. toolchain:Q1' in batch) is (route == taskroute.USER)
 
 
 def test_the_routing_table_is_the_ruling() -> None:
-    assert {k for k, r in taskasks.KINDS.items() if r == taskasks.FORUM} == {'proposed-row', 'method-option'}
-    assert {k for k, r in taskasks.KINDS.items() if r == taskasks.USER} == {
+    assert {k for k, r in taskroute.KINDS.items() if r == taskroute.FORUM} == {'proposed-row', 'method-option'}
+    assert {k for k, r in taskroute.KINDS.items() if r == taskroute.USER} == {
         'capability-drop',
         'frozen-receipt',
         'account',
@@ -237,10 +237,10 @@ def test_a_forum_question_stays_with_the_seats_until_its_bound(ledger: Path) -> 
     assert 'no asked user-route question' in said
     assert '1 forum-first question(s) stay with the seats' in said, 'the wall names where it went'
     assert 'task escalate' in said
-    (row,) = taskasks.forum_rows(ledger, now=_NOW, table={})
+    (row,) = taskroute.forum_rows(ledger, now=_NOW, table={})
     assert row.startswith('toolchain:Q1 (proposed-row, asked 0 min ago) Keep the old flag?')
-    late = _NOW + taskasks.FORUM_DEFAULT
-    assert not taskasks.forum_rows(ledger, now=late, table={}), 'unsettled past [asks] forum it leaves the forum'
+    late = _NOW + taskroute.FORUM_DEFAULT
+    assert not taskroute.forum_rows(ledger, now=late, table={}), 'unsettled past [asks] forum it leaves the forum'
     assert 'unsettled by the forum' in taskasks.present(ledger, now=late)
     assert _asks(ledger, 'toolchain')[0].state == 'presented'
 
@@ -251,7 +251,10 @@ def test_a_seat_escalates_a_forum_question_with_its_reason(ledger: Path) -> None
     assert ' Q1 escalated [at 2026-12-04T12:00:00Z]: the seats split two to two' in line
     (one,) = _asks(ledger, 'toolchain')
     assert (one.state, one.escalated) == ('asked', 'the seats split two to two')
-    assert taskasks.route_of(one, _NOW) == (taskasks.USER, 'kind method-option, escalated: the seats split two to two')
+    assert taskroute.route_of(one, _NOW) == (
+        taskroute.USER,
+        'kind method-option, escalated: the seats split two to two',
+    )
     assert 'escalated: the seats split' in taskasks.present(ledger, now=_NOW)
     with pytest.raises(TaskRefused, match=r'already routes to the user .*Door: .*task present'):
         taskasks.escalate('toolchain:Q1', 'again', now=_NOW)
@@ -285,8 +288,8 @@ def test_questions_filed_before_kinds_go_to_the_forum_unless_they_need_a_receipt
             f'- 2026-12-01 Q{n} asked [at 2026-12-01T00:00:00Z; {bracket}]: PROPOSED row? -- (a) yes\n'
         )
     old, receipt = _asks(ledger, 'toolchain')
-    assert (taskasks.kind_of(old), taskasks.kind_of(receipt)) == ('proposed-row', 'frozen-receipt')
-    collected = taskasks.COLLECTED + timedelta(hours=1)
-    assert taskasks.route_of(old, collected)[0] == taskasks.FORUM, 'its bound counts from the collection, not its age'
-    assert taskasks.route_of(receipt, collected)[0] == taskasks.USER
-    assert taskasks.route_of(old, taskasks.COLLECTED + taskasks.FORUM_DEFAULT)[0] == taskasks.USER
+    assert (taskroute.kind_of(old), taskroute.kind_of(receipt)) == ('proposed-row', 'frozen-receipt')
+    collected = taskroute.COLLECTED + timedelta(hours=1)
+    assert taskroute.route_of(old, collected)[0] == taskroute.FORUM, 'its bound counts from the collection, not its age'
+    assert taskroute.route_of(receipt, collected)[0] == taskroute.USER
+    assert taskroute.route_of(old, taskroute.COLLECTED + taskroute.FORUM_DEFAULT)[0] == taskroute.USER
