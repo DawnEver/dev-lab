@@ -40,7 +40,11 @@ def _part(repo: Path, sha: str, part: str, scope: str, state: str, *, ident: int
 
 
 def _posted() -> dict[str, str]:
-    return {r['body']['context']: r['body']['state'] for r in Recorder.received if r['method'] == 'POST'}
+    return {
+        r['body']['context']: r['body']['state']
+        for r in Recorder.received
+        if r['method'] == 'POST' and '/statuses/' in r['path']
+    }
 
 
 def test_requeue_opens_every_unsettled_full_part_and_keeps_a_full_pass(server, tmp_path: Path) -> None:
@@ -55,7 +59,7 @@ def test_requeue_opens_every_unsettled_full_part_and_keeps_a_full_pass(server, t
         {'id': 3, 'context': 'tests/security', 'status': 'error', 'description': 'no answer, judged again next tick'},
     ]))  # fmt: skip
     answer('POST', f'{GAPI}/statuses/{tip}', (201, {'id': 9, 'context': 'tests/base', 'status': 'pending'}))
-    lines = requeue_full(repo, built, tip, now=now, served=lambda _sha: 0)
+    lines = requeue_full(repo, built, tip, now=now, served=lambda _sha: 0, tests='hpc')
     assert _posted() == {'tests/base': 'pending', 'tests/security': 'pending'}, lines
     assert any(line.startswith('tests/jmag: PASS at scope full, kept') for line in lines)
 
@@ -71,7 +75,7 @@ def test_requeue_leaves_a_live_claim_to_its_holder(server, tmp_path: Path) -> No
         {'id': 1, 'context': 'tests/base', 'status': 'pending', 'description': claim},
         {'id': 2, 'context': 'tests/security', 'status': 'success', 'description': 'clean'},
     ]))  # fmt: skip
-    lines = requeue_full(repo, built, tip, now=now, served=lambda _sha: 0)
+    lines = requeue_full(repo, built, tip, now=now, served=lambda _sha: 0, tests='hpc')
     assert _posted() == {}, lines
 
 
@@ -106,7 +110,7 @@ def test_requeue_opens_a_served_pr_heads_parts_and_keeps_a_pass_at_its_scope(ser
         {'id': 2, 'context': 'tests/security', 'status': 'success', 'description': 'clean'},
     ]))  # fmt: skip
     answer('POST', f'{GAPI}/statuses/{head}', (201, {'id': 9, 'context': 'tests/base', 'status': 'pending'}))
-    lines = requeue_full(repo, built, head, now=datetime.now(UTC), served=lambda _sha: 3547)
+    lines = requeue_full(repo, built, head, now=datetime.now(UTC), served=lambda _sha: 3547, tests='hpc')
     assert _posted() == {'tests/base': 'pending'}, lines
     assert any(line.startswith('tests/jmag: PASS at scope incremental, kept') for line in lines)
 
@@ -123,3 +127,48 @@ def test_the_request_door_takes_sha_or_pr_never_both(tmp_path: Path, capsys: pyt
     _, repo = clone_pair(tmp_path)
     assert forgepublish.main(['full'], cwd=repo, env={}, fetch=lambda _root: None) == 2
     assert 'name the head: --sha <40-hex> or --pr <N>' in capsys.readouterr().err
+
+
+def _dispatched() -> list[dict[str, object]]:
+    return [r['body'] for r in Recorder.received if r['method'] == 'POST' and r['path'].endswith('/dispatches')]
+
+
+def test_a_ci_produced_part_dispatches_ci_yml_on_its_branch_and_posts_no_pending(server, tmp_path: Path) -> None:
+    _, repo = clone_pair(tmp_path)
+    tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
+    built = client(GITEA, Loopback(server))
+    answer('GET', '/api/v1/user', (200, {'login': 'integrator'}))
+    answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip, 'base', 'incremental', 'success', ident=1)]))
+    answer('POST', f'{GAPI}/actions/workflows/ci.yml/dispatches', (204, None))
+    lines = requeue_full(repo, built, tip, now=datetime.now(UTC), served=lambda _sha: 0, tests='ci')
+    assert _posted() == {}, lines  # no serve host claims a ci-bound repo's part: nothing posted for one
+    assert _dispatched() == [{'ref': 'integrate/main', 'inputs': {}}], lines
+    assert any(
+        line.startswith('tests/base: forge Actions produces it, ci.yml dispatched on integrate/main') for line in lines
+    )
+
+
+def test_a_ci_produced_part_on_a_sha_no_branch_tips_is_refused_naming_the_door(server, tmp_path: Path) -> None:
+    _, repo = clone_pair(tmp_path)
+    old = advance(repo, 'integrate/main', 'f.txt', 'f\n')
+    advance(repo, 'integrate/main', 'g.txt', 'g\n')
+    built = client(GITEA, Loopback(server))
+    answer('GET', '/api/v1/user', (200, {'login': 'integrator'}))
+    answer('GET', f'{GAPI}/statuses/{old}', (200, []))
+    with pytest.raises(RequestRefused, match=r'tips no origin branch.*Re-queue the tip.*gh run rerun'):
+        requeue_full(repo, built, old, now=datetime.now(UTC), served=lambda _sha: 0, tests='ci')
+    assert _posted() == {}
+    assert _dispatched() == []
+
+
+def test_a_served_pr_heads_ci_part_dispatches_with_its_pr_number(server, tmp_path: Path) -> None:
+    _, repo = clone_pair(tmp_path)
+    advance(repo, 'integrate/main', 'f.txt', 'f\n')
+    head = advance(repo, 'pr/t/integration', 'h.txt', 'h\n')
+    built = client(GITEA, Loopback(server))
+    answer('GET', '/api/v1/user', (200, {'login': 'integrator'}))
+    answer('GET', f'{GAPI}/statuses/{head}', (200, []))
+    answer('POST', f'{GAPI}/actions/workflows/ci.yml/dispatches', (204, None))
+    lines = requeue_full(repo, built, head, now=datetime.now(UTC), served=lambda _sha: 7, tests='ci')
+    assert _posted() == {}, lines
+    assert _dispatched() == [{'ref': 'pr/t/integration', 'inputs': {'pr': '7'}}], lines

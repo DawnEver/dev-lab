@@ -39,6 +39,7 @@ from dev_lab.dev.forgestatus import CommitStatus, status_history
 from dev_lab.dev.hostedparts import hosted_parts
 from dev_lab.dev.jobparts import off_gate
 from dev_lab.dev.lockreach import resolve_lock
+from dev_lab.dev.partdoor import door, tests_kind
 from dev_lab.dev.partfacts import Part
 from dev_lab.dev.platformparts import UndeclaredPart, derived, required_at, standing
 from dev_lab.dev.roles import optional_needs_from, optional_parts
@@ -107,7 +108,9 @@ def stands(
         return Verdict(Conclusion.INCONCLUSIVE, (str(why),), off)
     optional = optional_parts(derived(statuses), optional_needs_from(pyproject_at(root, sha)))
     waived = (unproduced_waived(root, sha, statuses) | off | optional) - required
-    parts = standing(statuses, head=sha, waived=waived, required=required, policy=verdict_policy_at(root, sha))
+    policy = verdict_policy_at(root, sha)
+    named = door(root, sha, tests_kind(root))
+    parts = standing(statuses, head=sha, waived=waived, required=required, policy=policy, door=named)
     if parts.result is not Conclusion.PASS:
         seen[sha] = Verdict(parts.result, parts.problems, off)
         return seen[sha]
