@@ -166,7 +166,7 @@ def test_the_matrix_is_the_command_s_output_and_merge_ready_decides_before_the_r
     assert jobs['merge-ready']['if'].startswith(_ci_prefix() + 'always()')
     ready, dispatch = jobs['merge-ready']['steps'][-2:]
     assert 'forge merge ready --pr' in ready['run']
-    assert '"; merged") echo "merged=true" >> "$GITHUB_OUTPUT"' in ready['run']
+    assert '"; merged"*) echo "merged=true" >> "$GITHUB_OUTPUT"' in ready['run']
     assert dispatch['if'] == "${{ steps.ready.outputs.merged == 'true' }}", 'only a merge it made is dispatched'
     assert 'gh workflow run ci.yml' in dispatch['run'], 'a job-token merge starts no workflow (dev-lab#15)'
     assert 'forge review run --pr' in jobs['review']['steps'][-1]['run']
@@ -1911,3 +1911,60 @@ def test_a_pr_workflow_that_skips_drafts_reruns_when_the_draft_is_readied() -> N
         assert labeled['types'] == ['labeled']
     push = {'on': {'push': {'branches': ['main']}}, 'jobs': {'check': {}}}
     assert ready_only(push) == push
+
+
+def _ready_steps() -> list[str]:
+    """Every ``id = "ready"`` step's run, wherever ci_base.toml declares it (a job, or a shared ``_steps`` list)."""
+    found: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            if node.get('id') == 'ready' and 'run' in node:
+                found.append(node['run'])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(tomllib.loads(BASE_PATH.read_text(encoding='utf-8')))
+    return found
+
+
+def _outputs_of(run: str) -> str:
+    """The step's ``case`` clauses alone (no merge is called), each output echoed to stdout."""
+    return run[run.index('case "$said"') :].replace(' >> "$GITHUB_OUTPUT"', '')
+
+
+@pytest.mark.parametrize(
+    'said',
+    [
+        'admitted; merged; head branch pr/t/integration deleted; folds closed none',  # forgemergeready's own shape
+        'admitted; merged (by the forge before this call); folds closed none',
+        'admitted; merged, but after it: refused; folds closed none',
+    ],
+)
+def test_every_merge_step_dispatches_ci_on_a_merge_line(said: str) -> None:
+    """A merge said with its cleanup after it still says merged=true: else the trunk candidate never gets CI.
+
+    Measured 2026-12-14: #1971 merged as af0865dfb7e0, the pattern anchored at '; merged"' missed the trailing
+    cleanup, no CI was dispatched (a GITHUB_TOKEN push triggers no push run) and its tests/base never came.
+    """
+    sh = shutil.which('sh') or shutil.which('bash')
+    assert sh is not None
+    steps = _ready_steps()
+    assert len(steps) >= 2
+    for run in steps:
+        script = _outputs_of(run)
+        out = subprocess.run([sh, '-c', script], env={'said': said}, capture_output=True, text=True, check=True)
+        assert 'merged=true' in out.stdout, run
+
+
+def test_a_merge_step_dispatches_nothing_on_an_unmerged_line() -> None:
+    sh = shutil.which('sh') or shutil.which('bash')
+    assert sh is not None
+    for run in _ready_steps():
+        script = _outputs_of(run)
+        said = 'admitted; NOT merged -- held while judged: x'
+        out = subprocess.run([sh, '-c', script], env={'said': said}, capture_output=True, text=True, check=True)
+        assert 'merged=true' not in out.stdout, run
