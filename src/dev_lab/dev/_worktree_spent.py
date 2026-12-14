@@ -23,6 +23,10 @@ judgment, :func:`spent`:
   that path held at some commit of a holder (the trunk, the integration branch, a session, a task integration
   branch), or the path is deleted (its committed content stays in the HEAD a ref holds). One path that fails names
   the remove refusal; anything not proven stays the user's call.
+* the same proof for a BRANCH tree's uncommitted tracked edits (a lane whose holder took them by a later commit, then
+  moved on in the same files): only commits SINCE the tree's HEAD count -- a blob seen there proves the content reached
+  a holder after the lane's base; a blob held only before it is a revert no holder took. A deletion proves itself
+  only when a holder commit since the base deleted the path.
 """
 
 from __future__ import annotations
@@ -179,8 +183,9 @@ def promote(records: tuple[tuple[Path, Path], ...]) -> str:
 def spent(owner: Path, tree: Path, holders: tuple[str, ...], *, quiet_s: float) -> Spent:
     """THE ONE JUDGMENT of *tree*'s unlanded leftovers: proven spent (``said``), or why not, or nothing to say.
 
-    Untracked: :func:`scratch_proof` against *owner*, the main checkout its run records belong to. Tracked: only a
-    DETACHED tree's edits, by :func:`superseded_proof` on *holders*; a branch tree's edits are committed or landed.
+    Untracked: :func:`scratch_proof` against *owner*, the main checkout its run records belong to. Tracked: by
+    :func:`superseded_proof` on *holders* -- a detached tree's against their whole history, a branch tree's against
+    their commits since its HEAD (the lane's base).
     """
     changed, loose = blockers(tree), untracked_work(tree)
     if changed is None or loose is None:
@@ -193,9 +198,11 @@ def spent(owner: Path, tree: Path, holders: tuple[str, ...], *, quiet_s: float) 
             return Spent(why=why)
         said.append(f'its untracked scratch proven spent: {why}')
     if changed:
-        if (_git(tree, 'branch', '--show-current') or '').strip():
+        branch = (_git(tree, 'branch', '--show-current') or '').strip()
+        since = (_git(tree, 'rev-parse', 'HEAD') or '').strip() if branch else ''
+        if branch and not since:
             return Spent()
-        if why := superseded_proof(tree, changed, holders):
+        if why := superseded_proof(tree, changed, holders, since=since):
             return Spent(why=f'its tracked edits are not proven an older state of landed work: {why}')
         said.append(f'its tracked edits proven an older state of landed work: {", ".join(changed[:5])}')
     return Spent('; '.join(said), '', records)
@@ -206,20 +213,45 @@ def _holder_refs(tree: Path, holders: tuple[str, ...]) -> tuple[str, ...]:
     return (*holders, *listed.split())
 
 
-def _path_blobs(tree: Path, refs: tuple[str, ...], path: str) -> frozenset[str] | None:
-    """Every blob *path* held at a commit reachable from *refs* (merges included); ``None`` when git cannot say."""
-    out = _git(tree, 'log', '-m', '--no-renames', '--raw', '--no-abbrev', '--format=', *refs, '--', path)
+def _path_blobs(tree: Path, refs: tuple[str, ...], path: str, since: str = '') -> frozenset[str] | None:
+    """Every blob *path* held at a commit reachable from *refs* and not from *since* (merges included).
+
+    A deletion shows as the all-zero blob. ``None`` when git cannot say.
+    """
+    exclude = (f'^{since}',) if since else ()
+    out = _git(tree, 'log', '-m', '--no-renames', '--raw', '--no-abbrev', '--format=', *refs, *exclude, '--', path)
     if out is None:
         return None
     rows = (row.split() for row in out.splitlines() if row.startswith(':'))
     return frozenset(fields[_NEW_BLOB] for fields in rows if len(fields) > _NEW_BLOB)
 
 
-def superseded_proof(tree: Path, changed: tuple[str, ...], holders: tuple[str, ...]) -> str:
-    """Why *tree*'s tracked edits *changed* are NOT an older state of work on *holders*; ``''`` when every one is.
+def _path_misfit(tree: Path, refs: tuple[str, ...], path: str, staged: str | None, since: str) -> str:
+    """Why *path*'s working-tree and index content are not held by *refs* (since *since*); ``''`` when they are."""
+    present = (tree / path).is_file()
+    if not present and staged is None and not since:
+        return ''
+    blobs = _path_blobs(tree, refs, path, since)
+    if blobs is None:
+        return f'git could not read the history of {path}'
+    where = ', '.join(refs) + (f' since {since[:10]}' if since else '')
+    if since and staged == (_git(tree, 'rev-parse', f'HEAD:{path}') or '').strip():
+        staged = None  # unstaged: the index holds the base's own content, no edit of its own
+    if not present and since and not any(set(blob) == {'0'} for blob in blobs):
+        return f'{path}: deleted here, but no commit of {where} deleted it'
+    if present and (_git(tree, 'hash-object', '--', path) or '').strip() not in blobs:
+        return f'{path}: its working-tree content is in no commit of {where}'
+    if staged is not None and staged not in blobs:
+        return f'{path}: its staged content is in no commit of {where}'
+    return ''
 
-    Each changed path: absent in the working tree and the index (a deletion loses nothing the held HEAD lacks), or
-    its working-tree blob AND its index blob each one *path* held at a commit of a holder.
+
+def superseded_proof(tree: Path, changed: tuple[str, ...], holders: tuple[str, ...], *, since: str = '') -> str:
+    """Why *tree*'s tracked edits *changed* are NOT work on *holders*; ``''`` when every one is.
+
+    Each changed path: its working-tree blob AND its index blob each one *path* held at a commit of a holder (with
+    *since*, only commits it cannot reach). A deletion: with no *since*, it loses nothing the held HEAD lacks; with
+    *since*, a holder commit it cannot reach deleted the path too.
     """
     refs = _holder_refs(tree, holders)
     if not refs:
@@ -229,15 +261,6 @@ def superseded_proof(tree: Path, changed: tuple[str, ...], holders: tuple[str, .
         return 'git could not read the index'
     index = {row.split('\t', 1)[1]: row.split()[1] for row in staged.split('\0') if '\t' in row}
     for path in changed:
-        present = (tree / path).is_file()
-        if not present and path not in index:
-            continue
-        blobs = _path_blobs(tree, refs, path)
-        if blobs is None:
-            return f'git could not read the history of {path}'
-        work = (_git(tree, 'hash-object', '--', path) or '').strip() if present else ''
-        if present and work not in blobs:
-            return f'{path}: its working-tree content is in no commit of {", ".join(refs)}'
-        if path in index and index[path] not in blobs:
-            return f'{path}: its staged content is in no commit of {", ".join(refs)}'
+        if why := _path_misfit(tree, refs, path, index.get(path), since):
+            return why
     return ''

@@ -197,3 +197,64 @@ def test_a_landed_lane_whose_scratch_path_a_tracked_file_names_is_refused_naming
     assert 'landed: its task integration holds every commit' in line
     assert 'scratch/dxf/bare.dxf: named by tracked test_drawing.py' in line
     assert tree.is_dir()
+
+
+def _edited_lane(repo: Path) -> Path:
+    """A lane with no commits of its own, cut at integration, its tracked edits then landed by integration.
+
+    The consumer's shape: the edits (one modified, one added, one deleted) land through a LATER integration commit,
+    and integration then moves on in the same files, so the tree no longer matches its tip.
+    """
+    _run(repo, 'checkout', '-q', 'pr/t/integration')
+    _commit(repo, 'gone.txt', 'to delete\n')
+    _run(repo, 'checkout', '-q', 'main')
+    tree = repo / '.claude' / 'worktrees' / 'by-call'
+    _run(repo, 'worktree', 'add', '-q', '-b', 'pr/t/by-call', str(tree), 'pr/t/integration')
+    _plant(tree, 'other.txt', 'the edit\n')
+    _plant(tree, 'new.txt', 'added\n')
+    _run(tree, 'add', 'new.txt')
+    (tree / 'gone.txt').unlink()
+    _run(repo, 'checkout', '-q', 'pr/t/integration')
+    _plant(repo, 'other.txt', 'the edit\n')
+    _plant(repo, 'new.txt', 'added\n')
+    _run(repo, 'add', 'other.txt', 'new.txt')
+    _run(repo, 'rm', '-q', 'gone.txt')
+    _run(repo, 'commit', '-q', '-m', 'land the edits')
+    _commit(repo, 'other.txt', 'the edit, moved on\n')
+    _commit(repo, 'new.txt', 'added, moved on\n')
+    _run(repo, 'checkout', '-q', 'main')
+    return tree
+
+
+def test_a_lane_whose_tracked_edits_integration_landed_goes_without_words(repo: Path) -> None:
+    tree = _edited_lane(repo)
+    branchset = BranchSet(trunk='main', sessions=frozenset())
+    code, line = discard(repo, branchset, 'pr/t/by-call', '', quiet_s=0, holders=('main',))
+    assert code == 0, line
+    assert not tree.exists()
+
+
+def test_a_lane_edit_integration_never_held_is_refused_naming_it(repo: Path) -> None:
+    """PLANTED CONTROL: one edit no integration commit since the lane's base holds keeps the refusal, naming it."""
+    tree = _edited_lane(repo)
+    _plant(tree, 'README.md', 'never landed\n')
+    branchset = BranchSet(trunk='main', sessions=frozenset())
+    code, line = discard(repo, branchset, 'pr/t/by-call', '', quiet_s=0, holders=('main',))
+    assert code == 1, line
+    assert 'landed: its task integration holds every commit' in line
+    assert 'README.md' in line
+    assert tree.is_dir()
+
+
+def test_a_lane_edit_back_to_content_older_than_its_base_is_refused(repo: Path) -> None:
+    """PLANTED CONTROL: a blob held only BEFORE the lane's base is a revert integration never took, not landed work."""
+    _run(repo, 'checkout', '-q', 'pr/t/integration')
+    _commit(repo, 'README.md', 'see shapes.txt, rewritten\n')
+    _run(repo, 'checkout', '-q', 'main')
+    tree = _edited_lane(repo)
+    _plant(tree, 'README.md', 'see shapes.txt\n')
+    branchset = BranchSet(trunk='main', sessions=frozenset())
+    code, line = discard(repo, branchset, 'pr/t/by-call', '', quiet_s=0, holders=('main',))
+    assert code == 1, line
+    assert 'README.md' in line
+    assert tree.is_dir()
