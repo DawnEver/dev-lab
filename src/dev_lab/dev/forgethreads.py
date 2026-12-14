@@ -72,7 +72,11 @@ def read_json(path: Path) -> dict[str, Any]:
 
 @dataclasses.dataclass(frozen=True)
 class Thread:
-    """One changed issue or PR: its repository, number, kind, title, when it last changed, labels, and owner role."""
+    """One changed issue or PR: its repository, number, kind, title, when it last changed, labels, owner role.
+
+    *comments* is its comment count now (``-1`` when the forge gave none); *seen* the ``(count, updated)`` the
+    hearer last heard it at (``(-1, '')`` before), so a session's own comment hides only itself (:func:`is_own`).
+    """
 
     forge: Forge
     number: int
@@ -81,6 +85,8 @@ class Thread:
     updated: str
     labels: tuple[str, ...] = ()
     owner: str = ''
+    comments: int = -1
+    seen: tuple[int, str] = (-1, '')
 
     @property
     def key(self) -> str:
@@ -99,7 +105,9 @@ def _thread(forge: Forge, raw: dict) -> Thread | None:
     title = str(row.get('title') or '')
     labeled = next((one[len(OWNER_LABEL) :].lower() for one in labels if one.startswith(OWNER_LABEL)), '')
     owner = labeled or _owner(title) or _owner(str(row.get('body') or ''))
-    return Thread(forge, number, kind, title, str(row.get('updated_at') or ''), labels, owner)
+    count = row.get('comments')
+    comments = count if isinstance(count, int) else -1
+    return Thread(forge, number, kind, title, str(row.get('updated_at') or ''), labels, owner, comments)
 
 
 def _owner(text: str) -> str:
@@ -117,17 +125,21 @@ def cursor(forge: Forge) -> str:
     return str(read_json(_cursor_path(forge)).get('since') or '')
 
 
-def _etag(forge: Forge) -> str:
-    return str(read_json(_cursor_path(forge)).get('etag') or '')
-
-
 def read_feed(client: Client) -> list[Thread]:
     """ONE read (more only while pages are full): *client*'s repository's issues and PRs updated since its cursor.
 
-    The cursor moves to the newest ``updated_at`` seen; a thread exactly at the cursor is not heard twice.
+    The cursor moves to the newest ``updated_at`` seen. The forge's ``since`` is inclusive and its clock has whole
+    seconds, so a thread is deduplicated by its IDENTITY at the cursor second (``at_cursor``), never by the time
+    alone: another thread changed in that same second after the read is still heard (v1 #1285). Each thread's
+    ``(comment count, updated)`` is kept (``seen``) for :func:`is_own`.
     """
     forge = client.forge
-    since, etag = cursor(forge), _etag(forge)
+    held = read_json(_cursor_path(forge))
+    since, etag = str(held.get('since') or ''), str(held.get('etag') or '')
+    kept = held.get('at_cursor')
+    at_cursor = {n for n in cast('list[object]', kept) if isinstance(n, int)} if isinstance(kept, list) else set[int]()
+    prior = held.get('seen')
+    seen: dict[str, object] = dict(cast('dict[str, object]', prior)) if isinstance(prior, dict) else {}
     threads: list[Thread] = []
     page, new_etag = 1, etag
     while True:
@@ -139,16 +151,30 @@ def read_feed(client: Client) -> list[Thread]:
             return []
         if page == 1 and header:
             new_etag = header
-        rows = found if isinstance(found, list) else []
-        threads += [t for raw in rows if (t := _thread(forge, raw)) is not None and t.updated != since]
+        rows = cast('list[dict[str, Any]]', found) if isinstance(found, list) else []
+        listed = [t for raw in rows if (t := _thread(forge, raw)) is not None]
+        threads += [t for t in listed if not (t.updated == since and t.number in at_cursor)]
         if len(rows) < PAGE:
             break
         page += 1
     newest = max([since, *(t.updated for t in threads)])
-    if newest != since or new_etag != etag:
+    at_newest = {t.number for t in threads if t.updated == newest} | (at_cursor if newest == since else set[int]())
+    heard = [dataclasses.replace(t, seen=_seen(seen.get(str(t.number)))) for t in threads]
+    seen |= {str(t.number): [t.comments, t.updated] for t in threads}
+    if threads or new_etag != etag:
+        body = {'since': newest, 'etag': new_etag, 'at_cursor': sorted(at_newest), 'seen': seen}
         _cursor_path(forge).parent.mkdir(parents=True, exist_ok=True)
-        _cursor_path(forge).write_text(json.dumps({'since': newest, 'etag': new_etag}), encoding='utf-8')
-    return threads
+        _cursor_path(forge).write_text(json.dumps(body), encoding='utf-8')
+    return heard
+
+
+def _seen(row: object) -> tuple[int, str]:
+    """A kept ``[count, updated]`` as :attr:`Thread.seen`; ``(-1, '')`` when none or unreadable."""
+    match row:
+        case [int(count), updated]:
+            return count, str(updated)
+        case _:
+            return -1, ''
 
 
 #: A thread changed within this many seconds of a session's own comment on it is that comment: no news to THAT session.
@@ -193,16 +219,30 @@ def own() -> dict[str, list[tuple[float, str]]]:
     return found
 
 
-def is_own(thread: Thread, own: dict[str, list[tuple[float, str]]], session: str) -> bool:
-    """Whether *thread*'s newest change is *session*'s own comment: within :data:`OWN_WINDOW_S` of one it posted."""
-    stamps = own.get(thread.key)
-    if not stamps or not thread.updated:
-        return False
+def _stamp(text: str) -> float | None:
     try:
-        changed = dt.datetime.fromisoformat(thread.updated).timestamp()
+        return dt.datetime.fromisoformat(text).timestamp()
     except ValueError:
+        return None
+
+
+def is_own(thread: Thread, own: dict[str, list[tuple[float, str]]], session: str) -> bool:
+    """Whether *thread*'s change is ONLY *session*'s own comments, so no news to it.
+
+    Its newest change is within :data:`OWN_WINDOW_S` of a comment *session* posted and -- where the hearer heard the
+    thread before -- it gained no more comments than *session* posted since then: a peer's comment earlier in the
+    same tick is still news (v1 #1285).
+    """
+    stamps = [at for at, who in own.get(thread.key, ()) if who == session]
+    changed = _stamp(thread.updated) if thread.updated else None
+    if changed is None or not any(abs(changed - at) <= OWN_WINDOW_S for at in stamps):
         return False
-    return any(who == session and abs(changed - at) <= OWN_WINDOW_S for at, who in stamps)
+    count, updated = thread.seen
+    if count < 0 or thread.comments < 0:
+        return True
+    before = _stamp(updated) if updated else None
+    mine = sum(1 for at in stamps if before is None or at > before + OWN_WINDOW_S)
+    return thread.comments - count <= mine
 
 
 def route(thread: Thread, labels: tuple[str, ...], pr_tasks: dict[str, set[str]]) -> set[str]:
