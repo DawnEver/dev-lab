@@ -52,7 +52,7 @@ from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import forgeautosync, forgeheadgate, forgenotice
 from dev_lab.dev.branchprune import listing
-from dev_lab.dev.branchset import BranchSetNotDeclared, declared_branchset
+from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm
 from dev_lab.dev.forgeclaim import forge_now
@@ -60,7 +60,7 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgelanes import TRACKING, fetch_pull, open_lanes, read_git, tracked
 from dev_lab.dev.forgemerge import EXTERNAL, judged
-from dev_lab.dev.forgemergecall import merge
+from dev_lab.dev.forgemergeready import NotMerged, land
 from dev_lab.dev.forgepulls import (
     ListingIncomplete,
     Marker,
@@ -244,7 +244,7 @@ def _publish(child: Child, said: Feedback) -> str:
 
 
 def settle(root: Path, child: Child, policy: Policy, said: Feedback) -> Feedback:
-    """Merge PR *child* through the forge when nothing is missing; *said* with the outcome added as a line.
+    """Land PR *child* by the merge decision's one landing when nothing is missing; *said* with the outcome as a line.
 
     Only where ``pr_merges_since`` is declared and the forge is gitea; an already-merged child is left alone. A repo
     whose ``merge`` the family binds to ``ci`` (:mod:`dev_lab.dev.roles`) is merged by its forge's job on the same
@@ -259,10 +259,13 @@ def settle(root: Path, child: Child, policy: Policy, said: Feedback) -> Feedback
         if found.unreviewed:
             line = f'{line}, WARNED -- {found.unreviewed}'
     elif found.ready:
-        ephemeral = declared_branchset(root).is_ephemeral(child.branch)
-        deleted = merge(child.client, child.pr, head=child.head, message=found.message, delete_branch=ephemeral)
-        line, summary = f'merged by the forge into `{policy.integration}` (a merge commit)', _MERGED
-        line += f'; {deleted}' if deleted else ''
+        # D220: the merge decision's ONE landing (:func:`~dev_lab.dev.forgemergeready.land`), so a due IR version
+        # stamp lands with it; never the forge's merge API alone, which writes a tree no stamp can enter
+        pull = dataclasses.replace(child.client.pr_view(child.pr), head_sha=child.head)
+        try:
+            line, summary = land(root, child.client, pull, found.message, f'into `{policy.integration}`'), _MERGED
+        except NotMerged as refused:
+            line, summary = str(refused), f'{said.summary}; NOT merged'
         if found.unreviewed:
             line = f'{line} WITHOUT a passing review -- {found.unreviewed}'
     elif EXTERNAL in found.missing:  # never merged by the forge: the rest is a maintainer's to read

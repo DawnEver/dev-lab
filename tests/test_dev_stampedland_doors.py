@@ -1,4 +1,4 @@
-"""EACH LANDING DOOR STAMPS (D220): the merge decision's merge and both break-glass landings write the IR version."""
+"""EACH LANDING DOOR STAMPS (D220): the merge decision, the integration tick and both break-glass landings stamp."""
 
 from __future__ import annotations
 
@@ -11,13 +11,14 @@ import _ir_fixture_repo
 import lab_commons.launch as _door
 import pytest
 
-from dev_lab.dev import forgemergeready
+from dev_lab.dev import forgeintegration, forgemergeready
 from dev_lab.dev.forgemergeready import NotMerged
+from dev_lab.dev.forgework import PullRequest
 from dev_lab.ops import breakglassforge
 from dev_lab.ops.breakglassforge import ClientForge, merge_at
 
 if TYPE_CHECKING:
-    from dev_lab.dev.forgework import Client, PullRequest
+    from dev_lab.dev.forgework import Client
 
 GIT = shutil.which('git') or 'git'
 BRANCH = 'integrate/main'
@@ -57,7 +58,7 @@ def test_the_merge_decision_lands_a_due_stamp_itself_and_never_asks_the_forge_me
         forgemergeready, 'declared_branchset', lambda _r: SimpleNamespace(is_ephemeral=lambda _b: False)
     )
     monkeypatch.setattr(forgemergeready, '_cleaned', lambda *_a: 'folds: none')
-    said = forgemergeready._merged(tmp_path, _client(), _pull(), 'Merge', 'ready')
+    said = forgemergeready.land(tmp_path, _client(), _pull(), 'Merge', 'ready')
     assert said == f'ready; merged, {STAMPED}; folds: none'
     assert asked == [{'head': 'b' * 40, 'base': BRANCH, 'message': 'Merge'}]
 
@@ -84,6 +85,22 @@ def test_a_stamp_the_forge_refuses_leaves_the_pr_open_naming_why(
         forgemergeready._stamped(tmp_path, _client(), _pull(), 'Merge')
 
 
+def test_the_integration_tick_lands_through_the_one_stamped_landing(monkeypatch: pytest.MonkeyPatch) -> None:
+    landed: list[tuple[str, str, str]] = []
+    viewed = PullRequest(7, 't', 'open', '', '', 'a', 'pr/t/integration', BRANCH, head_sha='c' * 40)
+    child = forgeintegration.Child('pr/t/integration', 'b' * 40, cast('Client', SimpleNamespace(
+        backend=forgeintegration.GITEA, pr_view=lambda _n: viewed)), pr=7)  # fmt: skip
+    found = SimpleNamespace(ready=True, unreviewed='', message='Merge', missing=())
+    monkeypatch.setattr(forgeintegration, 'judged', lambda *_a, **_k: found)
+    monkeypatch.setattr(forgeintegration, 'review_turn', lambda *_a: '')
+    monkeypatch.setattr(forgeintegration, 'roles_at', lambda _r: SimpleNamespace(kind=lambda _m: 'forge'))
+    monkeypatch.setattr(forgeintegration, 'land', lambda _r, _c, p, m, s: landed.append((p.head_sha, m, s)) or STAMPED)
+    policy = cast('forgeintegration.Policy', SimpleNamespace(pr_merges_since='2026-01-01', integration=BRANCH))
+    said = forgeintegration.settle(Path(), child, policy, forgeintegration.Feedback('t', 'pending', 's'))
+    assert landed == [('b' * 40, 'Merge', f'into `{BRANCH}`')]  # the judged head, never the re-read one
+    assert STAMPED in said.text
+
+
 def test_break_glass_whole_head_landing_stamps_when_due(monkeypatch: pytest.MonkeyPatch) -> None:
     door = ClientForge('https://forge.example/o/r.git', str(7))
     monkeypatch.setattr(breakglassforge.Client, 'pr_view', lambda _self, _n: _pull())
@@ -94,20 +111,28 @@ def test_break_glass_whole_head_landing_stamps_when_due(monkeypatch: pytest.Monk
     assert door.merge(7, head='b' * 40, message='Merge') == STAMPED
 
 
-def test_break_glass_at_landing_writes_the_stamp_into_its_merge_commit(tmp_path: Path) -> None:
+@pytest.mark.parametrize(('schema', 'version'), [(True, '0.1.1'), (False, '0.1.0')], ids=['schema', 'no-schema'])
+def test_break_glass_at_landing_stamps_a_schema_change_and_only_that(
+    tmp_path: Path, *, schema: bool, version: str
+) -> None:
     root = _ir_fixture_repo.build(tmp_path / 'repo')
     (root / 'ir' / 'VERSION').write_text('0.1.0\n', encoding='utf-8', newline='\n')
     _git(root, 'init', '-q', '-b', BRANCH)
     _git(root, 'add', '-A')
     _git(root, 'commit', '-q', '-m', 'base')
     widgets = root / 'ir' / 'widgets.toml'
-    widgets.write_text(widgets.read_text(encoding='utf-8').replace('"anodized"]', '"anodized", "polished"]'), 'utf-8')
-    _git(root, 'commit', '-qam', 'polished')
+    if schema:
+        polished = widgets.read_text(encoding='utf-8').replace('"anodized"]', '"anodized", "polished"]')
+        widgets.write_text(polished, encoding='utf-8')
+    else:
+        (root / 'notes.txt').write_text('not IR\n', encoding='utf-8')
+        _git(root, 'add', 'notes.txt')
+    _git(root, 'commit', '-qam', 'landed')
     sha = _git(root, 'rev-parse', 'HEAD')
     origin = tmp_path / 'origin.git'
     _door.run([GIT, 'init', '-q', '--bare', str(origin)], check=True, capture_output=True, timeout=60)
     _git(root, 'push', '-q', str(origin), f'{sha}~1:refs/heads/{BRANCH}', f'{sha}:refs/pull/7/head')
     tip = merge_at(str(origin), '', 7, sha=sha, integration=BRANCH, message='Merge #7\n\nLanded: ' + sha)
     assert _git(origin, 'rev-parse', BRANCH) == tip
-    assert _git(origin, 'show', f'{tip}:ir/VERSION') == '0.1.1'
-    assert 'IR-Schema-Version: 0.1.1 (MINOR)' in _git(origin, 'log', '-1', '--format=%B', tip)
+    assert _git(origin, 'show', f'{tip}:ir/VERSION') == version
+    assert ('IR-Schema-Version: 0.1.1 (MINOR)' in _git(origin, 'log', '-1', '--format=%B', tip)) is schema
