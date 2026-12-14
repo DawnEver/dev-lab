@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import _CI_JOB_ENV
 from lab_commons.hpc.testcells import TestCell
 from lab_commons.outcomes import Cell, Conclusion, Reason, Status
 
 from dev_lab.dev import partshards
+from dev_lab.dev.ostiers import RECORDS_VAR, SHARD_VAR
 from dev_lab.dev.partshards import Shard
 
 SHA = 'b' * 40
@@ -158,3 +160,14 @@ def test_a_producer_named_a_shard_runs_its_slice_from_an_argsfile_and_without_on
     assert partshards.narrowed(tmp_path, 'base', ('-m', 'x'), {}) == (('-m', 'x'), None), 'PLANTED CONTROL'
     with pytest.raises(ValueError, match='--part'):
         partshards.narrowed(tmp_path, '', (), env)
+
+
+def test_a_shard_jobs_slice_never_reaches_a_test() -> None:
+    """A sharded producer's ``DEV_LAB_SHARD``/``..._RECORDS`` are its own: a test's ``verify.main`` inherited them.
+
+    Measured at bc9444d283a1 (tests/base@windows and @macos, 4 shards): every in-process ``verify.main([])`` read the
+    job's shard without a ``--part`` and refused (:func:`partshards.narrowed`), so 19 verify tests failed off Linux.
+    """
+    assert _CI_JOB_ENV.fullmatch(SHARD_VAR)
+    assert _CI_JOB_ENV.fullmatch(RECORDS_VAR)
+    assert not _CI_JOB_ENV.fullmatch('DEV_LAB_SHARDS'), 'PLANTED CONTROL: only the two names'

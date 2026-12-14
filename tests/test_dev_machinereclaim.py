@@ -170,6 +170,8 @@ def test_a_pass_runs_below_normal_priority() -> None:
     probe = (
         'import sys, os, ctypes\n'
         'from dev_lab.dev.machinereclaim import lower_priority\n'
+        'if sys.platform != "win32":\n'
+        '    print(os.getpriority(os.PRIO_PROCESS, 0))\n'
         'lower_priority()\n'
         'if sys.platform == "win32":\n'
         '    k = ctypes.windll.kernel32; k.GetCurrentProcess.restype = ctypes.c_void_p\n'
@@ -180,7 +182,13 @@ def test_a_pass_runs_below_normal_priority() -> None:
     out = subprocess.run(
         [sys.executable, '-c', probe], check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
     ).stdout
-    assert int(out) == (0x4000 if sys.platform == 'win32' else 10), out
+    if sys.platform == 'win32':
+        assert int(out) == 0x4000, out
+        return
+    # Relative to what it inherited: the producer running this suite is already below normal (measured at
+    # bc9444d283a1 on macOS, where an absolute 10 failed), and the kernel caps niceness at 19 (Linux) or 20 (macOS).
+    before, after = map(int, out.split())
+    assert after >= min(before + 10, 19), out
 
 
 def test_a_posix_pass_lowers_its_niceness_by_setpriority(monkeypatch: pytest.MonkeyPatch) -> None:
