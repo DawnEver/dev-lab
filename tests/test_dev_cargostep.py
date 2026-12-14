@@ -13,7 +13,7 @@ import pytest
 from lab_commons.box import Refused
 from lab_commons.hpc.builds import INCREMENTAL
 
-from dev_lab.dev import cargostep, heavybox, localpart, verify
+from dev_lab.dev import _cargo_failures, cargostep, heavybox, localpart, verify
 from dev_lab.dev._famconfig_cargo_rows import CARGO_SECTION_ROWS, CLIPPY_LINTS, DENIED_PEDANTIC, denied_lints
 from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
@@ -84,6 +84,11 @@ def _boxed(code_of: Callable[[list[str]], int]) -> Callable[[list[str]], int]:
         return code
 
     return run
+
+
+def _produced(run: Callable[[list[str]], int], output: str = '') -> Callable[[list[str]], tuple[int, str]]:
+    """*run* as :func:`cargostep.produce` launches: ``(exit code, captured output)``."""
+    return lambda argv: (run(argv), output)
 
 
 def test_a_failing_cargo_run_is_its_own_named_red_and_a_passing_one_its_own_green(tmp_path: Path) -> None:
@@ -182,12 +187,12 @@ def test_the_cargo_part_posts_one_cell_per_workspace_as_tests_cargo(
     posted: list[dict[str, Any]] = []
     _producing(monkeypatch, posted)
     doc_only = cargostep.produce(
-        _repo(tmp_path / 'doc'), run=_boxed(lambda argv: code if argv[1] == 'doc' else 0), cargo='cargo'
+        _repo(tmp_path / 'doc'), run=_produced(_boxed(lambda argv: code if argv[1] == 'doc' else 0)), cargo='cargo'
     )
     assert doc_only == exit_code, 'a red rustdoc alone reds the part'
     assert posted.pop()['cells']['cargo doc rust/Cargo.toml']['status'] == status
     fmt_only = cargostep.produce(
-        _repo(tmp_path / 'fmt'), run=_boxed(lambda argv: code if argv[1] == 'fmt' else 0), cargo='cargo'
+        _repo(tmp_path / 'fmt'), run=_produced(_boxed(lambda argv: code if argv[1] == 'fmt' else 0)), cargo='cargo'
     )
     assert fmt_only == exit_code, 'an unformatted file alone reds the part'
     (record,) = posted
@@ -217,7 +222,7 @@ def test_box_refusals_leave_a_diagnostic_record_but_no_full_verdict(
         record(argv, Refused(reason))
         return 1
 
-    assert cargostep.produce(_repo(tmp_path / 'repo'), run=run, cargo='cargo') == ProducerExit.UNREACHABLE
+    assert cargostep.produce(_repo(tmp_path / 'repo'), run=_produced(run), cargo='cargo') == ProducerExit.UNREACHABLE
     assert not posted
     (diagnostic,) = captured
     assert diagnostic['scope'] == INCREMENTAL
@@ -233,7 +238,7 @@ def test_box_refusals_leave_a_diagnostic_record_but_no_full_verdict(
 
 def test_the_cargo_part_is_refused_outside_its_producer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(PRODUCING_VAR, raising=False)
-    assert cargostep.produce(_repo(tmp_path), run=lambda _argv: 0, cargo='cargo') == ProducerExit.USAGE
+    assert cargostep.produce(_repo(tmp_path), run=lambda _argv: (0, ''), cargo='cargo') == ProducerExit.USAGE
 
 
 def test_a_pytest_part_hands_each_workspace_to_the_cargo_part(tmp_path: Path) -> None:
@@ -308,7 +313,93 @@ def test_a_claim_larger_than_the_box_is_an_environment_outage(tmp_path: Path, mo
         record(argv, Refused(reason))
         return 1
 
-    assert cargostep.produce(_repo(tmp_path / 'repo'), run=run, cargo='cargo') == ProducerExit.UNREACHABLE
+    assert cargostep.produce(_repo(tmp_path / 'repo'), run=_produced(run), cargo='cargo') == ProducerExit.UNREACHABLE
     said = outcome.read_text(encoding='utf-8')
     assert 'class=environment' in said
     assert '4 asked, 3 is all this box has' in said
+
+
+_PARENT = 'cargo test rust/Cargo.toml'
+_RUNNING = '     Running tests/expm_is_scipy.rs (target/debug/deps/expm_is_scipy-0a1b2c3d)'
+_COMPILE_ERROR = (
+    '   Compiling numerics v0.1.0\n'
+    'error[E0308]: mismatched types\n --> crates/numerics/src/lib.rs:3:5\n'
+    'error[E0425]: cannot find value `x` in this scope\n'
+    'error: could not compile `numerics` (lib) due to 2 previous errors\n'
+)
+
+
+def _cargo_output(tests: list[tuple[str, str]]) -> str:
+    """One test binary's planted ``cargo test`` output; *tests* are ``(name, panic location)``, ``''`` an ok."""
+    failed = [(name, at) for name, at in tests if at]
+    lines = ['   Compiling numerics v0.1.0', _RUNNING, '', f'running {len(tests)} tests']
+    lines += [f'test {name} ... {"FAILED" if at else "ok"}' for name, at in tests]
+    if failed:
+        lines += ['', 'failures:', '']
+        for name, at in failed:
+            lines += [f'---- {name} stdout ----', '', f"thread '{name}' panicked at {at}:"]
+            lines += [f'{name} diverged from scipy', 'note: run with `RUST_BACKTRACE=1`', '']
+        lines += ['failures:', *(f'    {name}' for name, _ in failed), '']
+    word = 'FAILED' if failed else 'ok'
+    lines += [f'test result: {word}. {len(tests) - len(failed)} passed; {len(failed)} failed']
+    return '\n'.join(lines) + '\n'
+
+
+def _produce_test_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, output: str) -> tuple[int, Any]:
+    """Produce the part with ``cargo test`` exiting *code* after printing *output*; ``(exit, posted cells)``."""
+    posted: list[dict[str, Any]] = []
+    _producing(monkeypatch, posted)
+    run = _boxed(lambda argv: code if argv[1] == 'test' else 0)
+    exited = cargostep.produce(
+        _repo(tmp_path), run=lambda argv: (run(argv), output if 'test' in argv else ''), cargo='cargo'
+    )
+    (record,) = posted
+    return exited, record['cells']
+
+
+@pytest.mark.parametrize(
+    ('tests', 'named'),
+    [
+        ([('a', ''), ('every_fixture', 'crates/numerics/tests/expm_is_scipy.rs:98:5')], ['every_fixture']),
+        ([('m::one', 'tests/x.rs:1:2'), ('two', 'tests/x.rs:3:4'), ('ok', '')], ['m::one', 'two']),
+        ([('a', ''), ('b', '')], []),
+    ],
+    ids=['one-failing', 'two-failing', 'all-green'],
+)
+def test_a_red_cargo_test_cell_names_each_failing_test_with_its_panic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tests: list[tuple[str, str]], named: list[str]
+) -> None:
+    """numerics-lab #206: the record said only ``cargo test Cargo.toml exited 101``; the test lived in the CI log."""
+    exited, cells = _produce_test_output(tmp_path, monkeypatch, 101 if named else 0, _cargo_output(tests))
+    children = {one: cell for one, cell in cells.items() if one.startswith(f'{_PARENT}::')}
+    assert sorted(children) == [f'{_PARENT}::expm_is_scipy::{name}' for name in named]
+    if not named:
+        assert (exited, cells[_PARENT]['status']) == (ProducerExit.PASS, 'ok')
+        return
+    assert (exited, cells[_PARENT]['status']) == (ProducerExit.FAIL, 'rejected')
+    listed = ', '.join(f'expm_is_scipy::{name}' for name in named)
+    assert cells[_PARENT]['reason']['text'].endswith(f'exited 101: {len(named)} failing test(s): {listed}')
+    at = dict(tests)
+    for name in named:
+        reason = children[f'{_PARENT}::expm_is_scipy::{name}']['reason']
+        assert (reason['kind'], reason['text']) == ('assertion', f'panicked at {at[name]}: {name} diverged from scipy')
+
+
+def test_a_compile_error_is_its_own_reason_naming_the_first_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No test ran: the cell says the build broke, naming the first ``error[...]`` line, never a test assertion."""
+    exited, cells = _produce_test_output(tmp_path, monkeypatch, 101, _COMPILE_ERROR)
+    assert exited == ProducerExit.FAIL
+    assert [one for one in cells if '::' in one] == []
+    cell = cells[_PARENT]
+    assert (cell['status'], cell['reason']['kind']) == ('rejected', 'compile')
+    assert cell['reason']['text'].endswith('exited 101 before any test ran: error[E0308]: mismatched types')
+
+
+def test_a_failing_tests_reason_is_bounded() -> None:
+    long = _cargo_output([('t', 'x.rs:1:1')]).replace('t diverged from scipy', 'y' * 1000)
+    ((name, why),), compile_error = _cargo_failures.failures(long)
+    assert (name, compile_error) == ('expm_is_scipy::t', '')
+    assert len(why) == _cargo_failures.REASON_CHARS
+    assert why.endswith('...')
