@@ -505,10 +505,33 @@ def test_a_channel_declaration_that_is_not_source_to_user_strings_is_refused(tmp
         devschema.declared_channels(live)
 
 
-def test_channels_are_one_machine_fact_never_the_family(tmp_path: Path) -> None:
-    family = FAMILY.replace('[dev]\n', '[dev]\nchannels = { "b" = "u" }\n')
-    found = check_family(_write(tmp_path, 'family.toml', family))
-    assert any('channels' in line for line in found), found
+FAMILY_CHANNELS = FAMILY.replace('[dev]\n', '[dev]\nchannels = { "bridge-x" = "123456" }\n')
+
+
+def _host_channel(user: str) -> str:
+    return HOST.replace('os = "windows"\n', f'os = "windows"\nchannels = {{ "bridge-x" = "{user}" }}\n')
+
+
+def test_the_family_declares_the_users_channel_for_every_dev_machine(tmp_path: Path) -> None:
+    """User ruling 2026-12-14: the user's Telegram IS the user on every dev machine, declared once by the family."""
+    clone = _clone(tmp_path)
+    _write(clone, 'family.toml', FAMILY_CHANNELS)
+    assert check_family(clone / 'family.toml') == []
+    assert check_host(clone / 'hosts/ws.toml', clone / 'family.toml') == []
+    rendered = tomllib.loads(devhost.render(clone, 'ws', tomllib.loads(LOCAL)))
+    assert devschema.declared_channels(rendered) == {'bridge-x': '123456'}
+
+
+def test_a_host_may_name_another_user_but_never_restate_the_family_value(tmp_path: Path) -> None:
+    other = _clone(tmp_path / 'other', _host_channel('999'))
+    _write(other, 'family.toml', FAMILY_CHANNELS)
+    assert check_host(other / 'hosts/ws.toml', other / 'family.toml') == []
+    rendered = tomllib.loads(devhost.render(other, 'ws', tomllib.loads(LOCAL)))
+    assert devschema.declared_channels(rendered) == {'bridge-x': '999'}
+    same = _clone(tmp_path / 'same', _host_channel('123456'))
+    _write(same, 'family.toml', FAMILY_CHANNELS)
+    found = check_host(same / 'hosts/ws.toml', same / 'family.toml')
+    assert any('channels' in line and 'restates' in line for line in found), found
 
 
 def test_the_channels_verb_prints_the_declaration_as_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -518,15 +541,19 @@ def test_the_channels_verb_prints_the_declaration_as_json(tmp_path: Path, capsys
     assert json.loads(capsys.readouterr().out) == {'bridge-x': '123456'}
 
 
-def test_the_channels_verb_prints_an_empty_object_when_nothing_is_declared(
+def test_the_channels_verb_refuses_loud_when_nothing_is_declared(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """An unreadable or empty declaration is never a silent ``{}``: a bridge would tag the user undeclared for life."""
     machine = tmp_path / 'machine.toml'
     machine.write_text(LOCAL, encoding='utf-8')
-    assert devhost.main(['--machine', str(machine), 'channels', '--json']) == 0
-    assert json.loads(capsys.readouterr().out) == {}
-    assert devhost.main(['--machine', str(tmp_path / 'absent.toml'), 'channels', '--json']) == 0
-    assert json.loads(capsys.readouterr().out) == {}
+    for path in (machine, tmp_path / 'absent.toml'):
+        assert devhost.main(['--machine', str(path), 'channels', '--json']) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ''
+        assert 'declares no session channel' in captured.err
+        assert 'family.toml [dev] channels' in captured.err
+        assert 'devhost render' in captured.err
 
 
 def test_the_channels_verb_refuses_a_malformed_declaration(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

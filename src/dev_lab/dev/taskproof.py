@@ -24,9 +24,10 @@ task notification's queued line carries another ``origin`` kind and no ``humanTu
 A DECLARED CHANNEL'S MESSAGE IS THE USER'S WORDS (D166, user ruling 2026-12-09; :func:`_channel`). A message through a
 channel the machine declares for its user (the session bridge) IS the user. Read off real transcripts (2026-12-09):
 it is a ``user`` line (``isMeta``) or a queued attachment whose ``origin`` is ``{kind: channel, server: <source>}``
-and whose text is exactly one ``<channel source=.. user=.. user_id=.. declared="true">`` block; its body counts when
-that source and sender id are the machine's own declaration (:func:`.devschema.declared_channels`), re-read here so
-the tag's ``declared`` attribute alone proves nothing. Any other channel line is refused.
+and whose text is exactly one ``<channel source=.. user=.. user_id=.. declared=..>`` block; its body counts when
+that source and sender id are the machine's own declaration (:func:`.devschema.declared_channels`), re-read here, so
+the tag's ``declared`` attribute neither proves nor refuses anything: a bridge that read no declaration at its start
+tags the user ``false`` for its whole life (user ruling 2026-12-14). Any other channel line is refused.
 
 A RESUMED SESSION KEEPS ITS FIRST TRANSCRIPT (read off a real transcript, 2026-12-05): a session resumed after
 compaction under a NEW native id (``1cbf808f``) goes on writing ``<old id>.jsonl`` (``141a77d8``), each new line
@@ -83,7 +84,8 @@ _QUOTED: Final = re.compile(
 
 #: A channel line's whole text as the harness writes it: one tag, attributes in the bridge's fixed order, then a body.
 _CHANNEL: Final = re.compile(
-    r'\s*<channel source="([^"<>]+)" user="[^"<>]*" user_id="([^"<>]+)" declared="true">\n?(.*?)\n?</channel>\s*',
+    r'\s*<channel source="([^"<>]+)" user="[^"<>]*" user_id="([^"<>]+)" declared="(?:true|false)">'
+    r'\n?(.*?)\n?</channel>\s*',
     re.DOTALL,
 )
 
