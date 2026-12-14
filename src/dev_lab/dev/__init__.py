@@ -504,6 +504,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   the landing that closes the issues a PR names.
 * :mod:`dev_lab.dev.taskindex` -- the declared queue issue's one generated index comment (``forge queue --render``).
 * :mod:`dev_lab.dev.queuecomment` -- QUEUE-IS-GENERATED: a hand comment on the queue issue names the task-issue door.
+* :mod:`dev_lab.dev.rulingcomment` -- BROADCAST-FROM-JOURNAL and RELAY-IS-NOT-DONE (PROPOSED): a hand comment on
+  the standing-orders issue, or one stating an unjournaled ruling, names ``task decide --broadcast``.
 * :mod:`dev_lab.dev.forgetidy` -- ``forge tidy``: issues never rot: finished, idle and retired-marker leftovers go.
 * :mod:`dev_lab.dev.forgerun` -- a cluster part as a resumable tick: on-disk run state advanced per serve call.
 * :mod:`dev_lab.dev.forgesupersede` -- NEWEST-HEAD-ONLY: a superseded or landed run drained, settled ``superseded by``.
@@ -903,6 +905,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.devdeclared` -- the effective ``[dev]`` of a host: the family's table under the host file's.
 * :mod:`dev_lab.dev.devcredential` -- a minted forge token placed in this machine's store for a declared login.
 * :mod:`dev_lab.dev.forgecredential` -- this machine's forge helper and stored logins against its declaration.
+* :mod:`dev_lab.dev.devchannels` -- ``devhost channels``: the declared session channels as JSON; empty is refused.
 * :mod:`dev_lab.dev.devhostadmit` -- ``devhost admit``: one code admits a declared key, from any admitted machine.
 * :mod:`dev_lab.dev.msyspath` -- MSYS-PATH-REWRITE: a remote argv Git Bash rewrote is refused before it is sent.
 * :mod:`dev_lab.dev.forgetoken` -- a forge token's declared shape per kind (Gitea, GitHub), judged at every intake.

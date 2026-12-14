@@ -20,7 +20,7 @@ A host file restating a family key is refused (:func:`check`). ``[dev]`` (:data:
 ``forges`` (forge host -> account names), ``os``,
 ``resources`` (:data:`RESOURCES`; :func:`usable` is the part this user holds), ``vendors.<name>`` (:data:`VENDOR`),
 ``detect`` (vendor -> install-home glob patterns, family-wide),
-``channels`` (session channel source -> user, host-only; rendered as ``[agent] channels``, read by
+``channels`` (session channel source -> user, the family's under the host's; rendered as ``[agent] channels``, read by
 :func:`.devschema.declared_channels`). ``[dev]`` is not rendered itself; a vendor's ``seats > 0`` renders as
 ``[capabilities.<vendor>] seats``, its one consumer-facing copy.
 
@@ -58,7 +58,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import platform
 import re
 import tomllib
@@ -72,9 +71,9 @@ from lab_commons.log import emit
 from dev_lab.dev import (
     accounthost,
     bringup,
+    devchannels,
     devhostadmit,
     devprofile,
-    devschema,
     devservers,
     familyrepos,
     forgecredential,
@@ -201,6 +200,7 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
         dev = declared(host_file, family_file)
         layered = merge(layered, devprofile.bridge_tables(dev, live))
         layered = merge(layered, {OWN_TABLE: {'hooks': dev['hooks']}} if 'hooks' in dev else {})
+        layered = merge(layered, {CHANNELS_TABLE: {'channels': dev['channels']}} if dev.get('channels') else {})
         layered = merge(layered, {OWN_TABLE: {'forge_reach': dev['forge_reach']}} if 'forge_reach' in dev else {})
         layered = merge(layered, {OWN_TABLE: {k: dev[k] for k in ('uv_cache', PERSIST) if k in dev}})
         layered = merge(
@@ -211,8 +211,6 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
             not unmanaged and devservers.joins(dev) and (servers := dev.get(devservers.KEY))
         ):  # a registered workstation operates them all
             layered = merge(layered, {devservers.TABLE: devservers.rows(clone, servers)})
-    if channels := parsed.get('dev', {}).get('channels'):
-        layered = merge(layered, {CHANNELS_TABLE: {'channels': channels}})
     shared = {k: v for k, v in family.items() if k != 'dev'}
     layered = family_facts_stay_home(layered, shared, clone, door=RENDER_DOOR)
     # a local table never holds a family table: an older render's copy of one is dropped, not kept as local
@@ -422,16 +420,6 @@ def _drift(path: Path, live: Mapping[str, Any], clone: Path | None) -> int:
     return 1 if found else 0
 
 
-def _channels(live: Mapping[str, Any]) -> int:
-    try:
-        channels = devschema.declared_channels(live)
-    except ValueError as malformed:
-        emit(f'refused: {malformed}', err=True)
-        return 2
-    emit(json.dumps(channels, sort_keys=True))
-    return 0
-
-
 def _render_verb(args: argparse.Namespace, path: Path, live: Mapping[str, Any]) -> int:
     own = live.get(OWN_TABLE, {})
     host, clone = args.host or own.get('host') or platform.node(), _source(args.clone, own)
@@ -554,7 +542,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.verb == 'session-start':
         return _session_start(path, live)
     plain = {
-        'channels': lambda: _channels(live),
+        'channels': lambda: devchannels.run(live),
         'drift': lambda: _drift(path, live, args.clone),
         'use-store': lambda: forgecredential.use_declared(declared_by(live.get(OWN_TABLE, {})), args.host),
         'bringup': lambda: bringup.main(live),
