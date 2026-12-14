@@ -86,9 +86,9 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
     """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms.
 
     Any other refusal (:class:`~lab_commons.hpc.tree.NotSubmitted`: nothing collected, a failed build, a missing
-    need) is released naming the part, its build log and the door to read it when it has one, then the whole
-    cause -- never a bare ``no part``, which left a requeue loop of ``tests/cargo`` naming neither (live
-    2026-11-28, every-wall-teaches).
+    need) is released naming its build log with the door to read it, whole (the forge cuts a status at 140
+    characters; the context names the part), else the part and the whole cause -- never a bare ``no part``, which
+    left a requeue loop of ``tests/cargo`` naming neither (live 2026-11-28, every-wall-teaches).
     """
     for kind, subject, owner, prefix in _OUTPUT_REFUSALS:
         if isinstance(why, kind):
@@ -109,9 +109,9 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
         return owned(Owner.SCHEDULING, f'{RETRYABLE} -- this host had no room: {why}')
     log = next((word for word in str(why).split() if word.startswith('log=')), '')  # the build log, named
     door = build_log_door(log)  # the log's key is in its path: the door names only the read (a status is cut at 139)
-    named = f' {log}' + (f' ({door})' if door else '') if log else ''
-    cause = ' '.join(word for word in str(why).split() if word != log) or type(why).__name__
-    detail = f': part {run.platform} not submitted{named} -- {cause}'
+    cause = ' '.join(str(why).split()) or type(why).__name__
+    # A log holds the whole cause and its path fills the cut alone: its context names the part, the status its read.
+    detail = f' {log}' + (f' ({door})' if door else '') if log else f': part {run.platform} not submitted -- {cause}'
     return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=detail)
 
 
