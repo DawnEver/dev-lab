@@ -662,3 +662,33 @@ def test_a_head_the_checkout_never_fetched_is_fetched_from_its_pull_ref_and_judg
     (stale / 'pyproject.toml').write_text((work / 'pyproject.toml').read_text(encoding='utf-8'), encoding='utf-8')
     ready(stale, forge, number)
     assert _merge_ready(forge, head)[0] == 'success', _merge_ready(forge, head)
+
+
+@pytest.mark.parametrize(
+    ('marked', 'landed_by', 'fork', 'external'),
+    [
+        (True, 'a', False, False),  # the continuation of a trusted, merged PR of the same head
+        (False, 'a', False, True),  # an Actions-bot PR without the continue marker is any bot's
+        (True, 'stranger', False, True),  # continuing an external PR inherits no trust
+        (True, 'a', True, True),  # a fork is external whatever it says
+    ],
+)
+def test_the_continue_workflows_pr_of_a_trusted_landed_pr_is_not_external(
+    tmp_path: Path, *, marked: bool, landed_by: str, fork: bool, external: bool
+) -> None:
+    """LANDED-BRANCH-CONTINUES: the job token opens ``<title> (continues #N)``, author the Actions bot.
+
+    Measured 2026-12-14: cc-config #118 (continuing a trusted, merged PR) waited on EXTERNAL forever. PLANTED
+    CONTROLS: the same bot PR without the marker, continuing a stranger's PR, or from a fork.
+    """
+    work, forge, number, head = _hub_pr(tmp_path)
+    landed = forge.add_pull('pr/x', 'integrate/main', title='feat', sha='d' * 40)
+    forge.pulls[landed].update(state='closed', merged=True, user={'login': landed_by})
+    pull = forge.pulls[number]
+    pull['user'] = {'login': 'github-actions[bot]'}
+    if marked:
+        pull.update(title=f'feat (continues #{landed})', body=f'Continues #{landed}: `pr/x` landed there.')
+    if fork:
+        pull['head']['repo'] = {'full_name': 'stranger/r'}
+    found = judged(work, forge, load_policy(work), branch='pr/x', number=number, head=head)
+    assert (EXTERNAL in found.missing) is external
