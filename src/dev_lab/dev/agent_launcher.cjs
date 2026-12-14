@@ -73,6 +73,7 @@ function withMain() {
       cwd: roots[0],
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     }).trim();
     roots.push(path.dirname(common));
   } catch {}
@@ -132,7 +133,7 @@ if (base) {
   recordWall(roots[0], args, 'BASE-PYTHON-QUARANTINED');
   process.exit(0);
 }
-const run = spawnSync(python, args, { stdio: ['inherit', 'inherit', 'pipe'] });
+const run = spawnSync(python, args, { stdio: ['inherit', 'inherit', 'pipe'], windowsHide: true });
 const stderr = run.stderr ? run.stderr.toString('utf8') : '';
 const fault = wiringFault(run.status, stderr);
 if (!fault) {
@@ -188,7 +189,7 @@ function carriesDevLab(python) {
   const probe = spawnSync(python, [
     '-c',
     'import importlib.metadata as m, sys\ntry: m.distribution("dev-lab")\nexcept m.PackageNotFoundError: sys.exit(3)',
-  ]);
+  ], { windowsHide: true });
   return probe.status !== 3;
 }
 
@@ -229,7 +230,7 @@ function staleness(python) {
       'except Exception: d = None',
       'print(json.loads(d).get("vcs_info", {}).get("commit_id", "") if d else "")',
     ].join('\n'),
-  ]);
+  ], { windowsHide: true });
   const installed = probe.status === 0 ? probe.stdout.toString('utf8').trim() : '';
   return installed && installed !== locked ? { installed, locked } : null;
 }
