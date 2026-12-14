@@ -323,7 +323,8 @@ def test_the_cargo_build_jobs_variable_is_the_callers_jobs() -> None:
 
 
 def test_a_smaller_job_count_lowers_the_live_ask() -> None:
-    assert cargobox.scaled(LITZ, 2)['mem_gb'] < cargobox.scaled(LITZ, 4)['mem_gb'] == pytest.approx(36.132)
+    # GB: float rounding only
+    assert cargobox.scaled(LITZ, 2)['mem_gb'] < cargobox.scaled(LITZ, 4)['mem_gb'] == pytest.approx(36.132, abs=1e-9)
 
 
 def test_an_ask_past_the_reach_is_refused_at_once_as_exceeding_usable_memory() -> None:

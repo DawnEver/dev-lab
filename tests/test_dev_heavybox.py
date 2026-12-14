@@ -532,4 +532,4 @@ def test_the_reach_counts_memory_held_outside_the_ledger(monkeypatch: pytest.Mon
     monkeypatch.setattr(heavybox.Reading, 'now', staticmethod(lambda _pids: reading))
     monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 57.3)
     monkeypatch.setattr(heavybox, 'reserve_mem_gb', lambda: 6.4)
-    assert heavybox.reach_mem_gb() == pytest.approx(30.0 + 11.1 - 6.4)
+    assert heavybox.reach_mem_gb() == pytest.approx(30.0 + 11.1 - 6.4, abs=1e-6)  # GB: byte rounding of int(x * GB)
