@@ -63,14 +63,14 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.irversion` — the class of an IR change (PATCH/MINOR/MAJOR) against a git revision; the
   ``ir-change-class`` pre-push row reports it (D220).
 * :mod:`dev_lab.dev.irstamp` — the IR version derived at landing: the 0.x step rule, the merge commit's stamp and
-  trailer, and the promote replay (``IR-VERSION-UNSTAMPED``; D220, D221).
+  trailer, the promote replay (``IR-VERSION-UNSTAMPED``; D220, D221) and the catch-up settling an unstamped landing.
 * :mod:`dev_lab.dev.stampedland` — a landing built by git plumbing with its IR version stamped, pushed non-forced
   and rebuilt on a moved tip (both landing doors).
 * :mod:`dev_lab.dev.proposedwall` -- ``PROPOSED-BEFORE-COMMIT`` at landing: a new rule ID or verb waits for a receipt.
 * :mod:`dev_lab.dev.irlandingwall` — ``IR-VERSION-HAND-EDITED``: a head editing the version file does not land.
 * :mod:`dev_lab.dev.irmigrate` — the one migrate door: stored records rewritten once through the repo's steps.
-* :mod:`dev_lab.dev.irschema` — the IR door (``generate``, ``check``, ``rust``, ``migrate``, ``affected``) and what
-  ``verify`` runs of it.
+* :mod:`dev_lab.dev.irschema` — the IR door (``generate``, ``check``, ``rust``, ``migrate``, ``affected``, ``settle``)
+  and what ``verify`` runs of it.
 * :mod:`dev_lab.dev.cratefresh` — the Rust side of dependency freshness: a crate whose declared spec cannot reach
   crates.io's newest release.
 * :mod:`dev_lab.dev.toolchain` — what a checkout needs on this host before its environment builds (git, uv, a
