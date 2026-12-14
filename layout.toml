@@ -50,5 +50,6 @@ output = []
 'output/forge/*' = ['.json', '.tmp']
 'output/cache' = []
 'output/cache/runcache' = ['.jsonl']
+'output/cache/machinereclaim' = ['.lock', '.stamp', '.next', '.json', '.tmp']   # the machine reclaim pass's lock, stamp, cursor, memo (+ its atomic-write temp)
 # output/logs/<yy>/<mm>/<dd>/<kind>/: every kind dev-lab writes is a FAMILY kind (dev_lab.dev.datedlog.FAMILY_KINDS),
 # admitted in every repo without a row; this repo has no dated kind of its own.
