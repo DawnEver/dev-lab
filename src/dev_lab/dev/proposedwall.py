@@ -18,15 +18,29 @@ THE RECEIPT is the one the ruling door already writes: a user-ruling row of the 
 (:data:`dev_lab.dev.taskjournal.USER_RULING`, written by ``task decide ... --reason "<their words>"``) naming the
 name as a whole word. A declared name no such row names is refused, pending, naming it and that door. An unreadable
 journal is no receipt.
+
+THE SCOPE (user ruling D227): a receipt covers only user-visible vocabulary -- verbs, flags, rule IDs, trailers,
+config keys, terms. A private implementation name needs none (:func:`private`): a name with a leading-underscore
+segment (``_cargo_failures.Tap``), a dotted path whose leading segments are a module of the tree's ``src/``
+(``pkg.mod.Tap``), or a bare identifier the tree's ``src/`` defines as a Python name and holds as no verb
+(``reach_mem_gb``). The landing IGNORES a ``Proposed:`` trailer naming one -- a pushed commit cannot be reworded
+(amend and reset are refused family-wide), so a refusal there would have no door. The over-marking is refused
+where its door still exists: the ``proposed-private-trailer`` commit-msg row (``python -m
+dev_lab.dev.proposedwall --commit-msg-file F``, judged against ``HEAD``), whose door is to drop that trailer line
+and commit again.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import shutil
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
 from dev_lab.dev import taskledger
 from dev_lab.dev._frozen_since import ledger_journal
@@ -35,16 +49,17 @@ from dev_lab.dev.taskjournal import USER_RULING, scan
 from dev_lab.dev.taskledger import slug_on
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+    from collections.abc import Callable, Sequence
 
     from dev_lab.dev.forgework import PullRequest
 
-__all__ = ['PROPOSED', 'declared', 'new_names', 'proposed_walls']
+__all__ = ['PROPOSED', 'declared', 'main', 'new_names', 'over_marked', 'private', 'proposed_walls']
 
 PROPOSED: Final = 'PROPOSED-BEFORE-COMMIT'
 _GIT: Final = shutil.which('git') or 'git'
 _TRAILER: Final = re.compile(r'^Proposed:[ \t]*(\S+)[ \t]*$', re.MULTILINE)
+_DOTTED: Final = re.compile(r'[A-Za-z_]\w*(\.[A-Za-z_]\w*)+')
+_IDENT: Final = re.compile(r'[a-z_][a-z0-9]*(_[a-z0-9]+)+')
 _ID: Final = '[A-Z][A-Z0-9]*(-[A-Z0-9]+)+'
 #: Where a name is declared: (the POSIX ERE ``git grep`` reads its line with, the pathspec holding it); the name is
 #: the line's first group.
@@ -88,6 +103,41 @@ def declared(root: Path, since: str, head: str) -> set[str]:
     return set(_TRAILER.findall(_git(root, 'log', '--format=%B', f'{since}..{head}')[1]))
 
 
+def _is_module(root: Path, head: str, parts: list[str]) -> bool:
+    """Whether some leading run of *parts* names a module or package of *head*'s ``src/``."""
+    for n in range(len(parts) - 1, 0, -1):
+        stem = '/'.join(parts[:n])
+        for spec in (f'src/{stem}.py', f'src/{stem}/__init__.py', f'src/*/{stem}.py', f'src/*/{stem}/__init__.py'):
+            if _git(root, 'ls-files', '--with-tree', head, '--error-unmatch', '--', spec)[0] == 0:
+                return True
+    return False
+
+
+def _defines(root: Path, head: str, name: str) -> bool:
+    """Whether *head*'s ``src/`` defines *name* as a Python name (a def, a class, an assignment)."""
+    pattern = (
+        f'^[[:space:]]*((async[[:space:]]+)?def|class)[[:space:]]+{name}([^A-Za-z0-9_]|$)'
+        f'|^[[:space:]]*{name}[[:space:]]*(:|=[^=])'
+    )
+    return _git(root, 'grep', '-q', '-E', pattern, head, '--', 'src/*.py')[0] == 0
+
+
+def private(root: Path, head: str, name: str) -> bool:
+    """Whether *name* is a private implementation name of *head*'s tree, which no receipt covers (D227).
+
+    A trailer may name several members of one module at once (``pkg._mod.a/b/Tap``): any private member is private.
+    """
+    if '/' in name:
+        head_path, *rest = name.split('/')
+        stem = head_path.rpartition('.')[0]
+        return any(private(root, head, part) for part in (head_path, *(f'{stem}.{r}' if stem else r for r in rest)))
+    if any(part.startswith('_') for part in name.split('.')):
+        return True
+    if _DOTTED.fullmatch(name):
+        return _is_module(root, head, name.split('.'))
+    return bool(_IDENT.fullmatch(name)) and name not in _names(root, head) and _defines(root, head, name)
+
+
 def _ledger_journal(slug: str) -> str:
     return ledger_journal(taskledger.ledger(), slug)
 
@@ -109,10 +159,13 @@ def proposed_walls(
     """:data:`PROPOSED` for *pull*'s new names undeclared, and for its declared names no user receipt covers."""
     head = head or pull.head_sha
     code, since = _git(root, 'merge-base', f'origin/{pull.base}', head)
-    if code != 0 or not (added := new_names(root, since.strip(), head)):
+    if code != 0:
         return []
-    trailers, slug = declared(root, since.strip(), head), slug_on(pull.head)
+    slug = slug_on(pull.head)
+    trailers = {name for name in declared(root, since.strip(), head) if not private(root, head, name)}
     walls: list[Wall] = []
+    if not (added := new_names(root, since.strip(), head)):
+        return []
     if undeclared := [name for name in added if name not in trailers]:
         walls.append(
             Wall(
@@ -138,6 +191,32 @@ def proposed_walls(
             )
         )
     return walls
+
+
+def over_marked(root: Path, message: str, head: str = 'HEAD') -> list[str]:
+    """The names a ``Proposed:`` trailer of *message* marks that are private in *head*'s tree, sorted (D227)."""
+    return sorted(name for name in set(_TRAILER.findall(message)) if private(root, head, name))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """The commit-msg row: 1 when the message marks a private name PROPOSED, naming D227 and the door; else 0."""
+    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.proposedwall', description=over_marked.__doc__)
+    parser.add_argument('--commit-msg-file', type=Path, required=True, help='the commit-msg hook argument')
+    args = parser.parse_args(argv)
+    message = args.commit_msg_file.read_text(encoding='utf-8', errors='replace')
+    if not (over := over_marked(Path.cwd(), message)):
+        return 0
+    emit(
+        f'[proposed] refused: {PROPOSED}: the message marks {", ".join(over)} PROPOSED, but a private implementation '
+        'name (a leading-underscore segment, a module internal, an internal Python name) is no vocabulary: a receipt '
+        'covers only verbs, flags, rule IDs, trailers, config keys and terms (D227). Door: drop that `Proposed:` '
+        'trailer line and commit again.'
+    )
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
 
 
 # ORIGINAL: 2026-12-14, PROPOSED-BEFORE-COMMIT enforced at the landing gate (dev-lab #1985 landed unreceipted names)

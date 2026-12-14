@@ -104,6 +104,7 @@ def test_the_base_declares_the_family_stages_with_a_floor() -> None:
         'merge-audit',
         'merge-resolution',
         'private-markers-message',
+        'proposed-private-trailer',  # D227: a private-name `Proposed:` trailer
         'task-bound-commit',
     }
     assert {hook.id for hook in table['pre-commit']} == {
