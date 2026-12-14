@@ -95,7 +95,9 @@ UNAPPROVED: Final = (
 #: their content is lost; the user approves what a discard drops, or the branch is left alone.
 MERGE_OR_DISCARD: Final = (
     'MERGE-OR-DELETE (D22, no tags): MERGE what is still wanted through a PR; or show the user what dropping it '
-    'discards and, only on their words, ' + DISCARD_DOOR + '; else leave it. Never `git merge -s ours`: it keeps '
+    'discards and, only on their words, ' + DISCARD_DOOR + '; or, when integration REIMPLEMENTED its capability '
+    '(D217): python -m dev_lab.dev.branchprune delete {branch} --superseded-by <integration commit> --evidence '
+    '"<file>:<line> <tests/x.py::test_y>; ..."; else leave it. Never `git merge -s ours`: it keeps '
     'the commits as ancestors and loses their content'
 )
 
