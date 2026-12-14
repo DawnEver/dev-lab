@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from dev_lab.dev import _forgecli_args, rulingcomment, taskledger
+from dev_lab.dev.forge import Transport
 from dev_lab.dev.taskjournal import Record, scan
 
+#: No forge is reached: the labels reader is replaced in the one test that passes it.
+_NO_FORGE = cast('Transport', None)
 _JOURNAL = '- 2026-11-30 D343: keep the oracle bucket\n- 2026-11-30 D344: main checkout stays on integration\n'
 
 
@@ -73,13 +77,13 @@ def test_tasks_are_the_branch_task_else_every_open_one(tmp_path: Path, monkeypat
 def test_the_forge_comment_door_asks_the_walls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rulingcomment, 'tasks_for', lambda _root: (_task(),))
     labels = {10: ('broadcast',), 11: ()}
-    monkeypatch.setattr(_forgecli_args, '_labels', lambda _root, args, _env, _t: labels[args.number])
+    monkeypatch.setattr(rulingcomment, 'labels_of', lambda _root, number, **_kw: labels[number])
     monkeypatch.setattr(_forgecli_args.queuecomment, 'comment_refusal', lambda _root, _n: None)
     args = argparse.Namespace(noun='issue', verb='comment', number=10, body='hello', body_file=None, repo='')
-    said = _forgecli_args.refused(argparse.ArgumentParser(), args, tmp_path, None, None)  # type: ignore[arg-type]
+    said = _forgecli_args.refused(argparse.ArgumentParser(), args, tmp_path, None, _NO_FORGE)
     assert said is not None
     assert said.startswith(rulingcomment.BROADCAST_FROM_JOURNAL)
     args.number, args.body = 11, 'ruling: D999 holds'
-    said = _forgecli_args.refused(argparse.ArgumentParser(), args, tmp_path, None, None)  # type: ignore[arg-type]
+    said = _forgecli_args.refused(argparse.ArgumentParser(), args, tmp_path, None, _NO_FORGE)
     assert said is not None
     assert said.startswith(rulingcomment.RELAY_IS_NOT_DONE)

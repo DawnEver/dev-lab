@@ -17,8 +17,6 @@ from lab_commons.log import emit
 
 from dev_lab.dev import forgedraft, forgepr, issuetracked, prheads, privatemarkers, queuecomment, rulingcomment
 from dev_lab.dev.forge import Transport
-from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed
 from dev_lab.dev.forgepublish import issue_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
 from dev_lab.dev.issuekind import KIND_HELP, KINDS
@@ -238,16 +236,6 @@ def _target_refusal(args: argparse.Namespace, root: Path) -> str:
     return ''
 
 
-def _labels(
-    root: Path, args: argparse.Namespace, env: Mapping[str, str] | None, transport: Transport
-) -> tuple[str, ...]:
-    """The labels on the issue *args* comments on; ``()`` when the forge cannot say (the comment then says why)."""
-    try:
-        return client_for(root, env=env, transport=transport, repo=args.repo).issue_view(args.number).labels
-    except ForgeCallFailed, BudgetSpent, OSError, KeyError, TypeError, ValueError:
-        return ()
-
-
 def _issue_text_refusal(
     args: argparse.Namespace, root: Path, env: Mapping[str, str] | None, transport: Transport
 ) -> str | None:
@@ -255,8 +243,7 @@ def _issue_text_refusal(
     if (args.noun, args.verb) == ('issue', 'create'):
         return issue_refusal(root, args.label)
     if (args.noun, args.verb) == ('issue', 'comment'):
-        labels = _labels(root, args, env, transport)
-        return rulingcomment.comment_refusal(args.number, args.body, labels, rulingcomment.tasks_for(root))
+        return rulingcomment.door_refusal(root, args.number, args.body, repo=args.repo, env=env, transport=transport)
     return None
 
 

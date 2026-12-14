@@ -22,14 +22,17 @@ from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import taskjournal, taskledger
 from dev_lab.dev._task_broadcast import ROLES
+from dev_lab.dev.forgeclient import client_for
+from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
+    from dev_lab.dev.forge import Transport
     from dev_lab.dev.taskjournal import Record
 
-__all__ = ['BROADCAST_FROM_JOURNAL', 'RELAY_IS_NOT_DONE', 'comment_refusal', 'tasks_for']
+__all__ = ['BROADCAST_FROM_JOURNAL', 'RELAY_IS_NOT_DONE', 'comment_refusal', 'door_refusal', 'labels_of', 'tasks_for']
 
 BROADCAST_FROM_JOURNAL: Final = 'BROADCAST-FROM-JOURNAL'
 RELAY_IS_NOT_DONE: Final = 'RELAY-IS-NOT-DONE'
@@ -75,6 +78,24 @@ def comment_refusal(number: int, body: str, labels: Iterable[str], tasks: tuple[
         f'{RELAY_IS_NOT_DONE}: this comment states a ruling the journal does not hold ({said}). Door: {_DECIDE} '
         f'first, then cite the D<n> it mints.\n{_details(RELAY_IS_NOT_DONE)}'
     )
+
+
+def labels_of(
+    root: Path, number: int, *, repo: str, env: Mapping[str, str] | None, transport: Transport
+) -> tuple[str, ...]:
+    """The labels on issue *number*; ``()`` when the forge cannot say (the comment itself then says why)."""
+    try:
+        return client_for(root, env=env, transport=transport, repo=repo).issue_view(number).labels
+    except ForgeCallFailed, BudgetSpent, OSError, KeyError, TypeError, ValueError:
+        return ()
+
+
+def door_refusal(
+    root: Path, number: int, body: str, *, repo: str, env: Mapping[str, str] | None, transport: Transport
+) -> str | None:
+    """The forge door's question: why ``forge issue comment`` from *root* is refused; ``None`` admits."""
+    labels = labels_of(root, number, repo=repo, env=env, transport=transport)
+    return comment_refusal(number, body, labels, tasks_for(root))
 
 
 # ORIGINAL: 2026-12-14, BROADCAST-FROM-JOURNAL and RELAY-IS-NOT-DONE (from pr/toolchain/broadcast-relay-rows)
