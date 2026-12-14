@@ -15,6 +15,7 @@ import pytest
 
 from dev_lab.dev import reports, verifysteps
 from dev_lab.dev._logdistil import distil
+from dev_lab.dev.producer import PRODUCING_VAR
 from dev_lab.dev.serialpass import SERIAL_MARK
 from dev_lab.dev.verdict import Conclusion
 
@@ -180,6 +181,9 @@ def test_real_whitespace_skip_identity_keeps_the_exact_allowance_and_semantic_ce
         subprocess.run([git, '-C', str(tmp_path), *args], check=True, capture_output=True)
     monkeypatch.setattr(verifysteps, 'boxed', _unboxed)
     monkeypatch.setattr(verifysteps, 'LINT_STEPS', ())
+    # A developer's measure, never the forge part this suite may itself run under: a produced run FAILS a missing
+    # need (dev_lab.dev.needs.judge), and that red is no longer hidden behind the undeclared skip's cut.
+    monkeypatch.delenv(PRODUCING_VAR, raising=False)
     verdict = verifysteps.run_verify(tmp_path, hooks=False)
     expected = Conclusion.PASS if case == 'allowed-not-applicable' else Conclusion.INCONCLUSIVE
     assert verdict.result.outcome is expected, verdict.result
