@@ -69,6 +69,19 @@ def test_every_table_of_the_shape_is_read(tmp_path: Path) -> None:
     assert got.packages['numpy'].load == 'eager'
     assert got.external['serde_json'] == Grant(('*',), 'goldens', kind='dev', features=('float_roundtrip',))
     assert got.std['std::env'].holders == ()
+    toml = _declare(
+        tmp_path,
+        '[rust.external]\ntoml = { crates = [], build_crates = ["contracts"], dev_crates = ["compile_assemble", '
+        '"contracts"], features = ["parse", "preserve_order"], reason = "the build generates the IR" }\n',
+    )
+    assert toml is not None
+    assert toml.external['toml'] == Grant(
+        (),
+        'the build generates the IR',
+        features=('parse', 'preserve_order'),
+        dev_holders=('compile_assemble', 'contracts'),
+        build_holders=('contracts',),
+    )
     assert {'translation', 'policy', 'control'} == ADDS
     assert _declare(tmp_path, '[python.owners]\nalpha = []\n') is not None  # a partial shape is a declaration
 
@@ -102,6 +115,12 @@ def test_every_table_of_the_shape_is_read(tmp_path: Path) -> None:
         ('[python.packages]\nnumpy = { owners = "*", reason = "x" }\n', 'numpy owners must be a list'),
         ('[rust.external]\nrayon = { crates = [], kind = "test", reason = "x" }\n', "kind 'test'"),
         ('[rust.std]\n"std::env" = { crates = [], kind = "dev", reason = "x" }\n', "kind 'dev'"),
+        (
+            '[rust.external]\ncc = { crates = ["a"], kind = "build", build_crates = ["b"], reason = "x" }\n',
+            'cc: build_crates adds build-script-only crates to a normal or dev row; this kind = "build" row already',
+        ),
+        ('[rust.external]\ntoml = { crates = [], build_crates = ["*"], reason = "x" }\n', 'build_crates names "*"'),
+        ('[rust.external]\ntoml = { crates = [], build_crates = "b", reason = "x" }\n', 'build_crates must be a list'),
         ('[rust.std]\n"std::env" = { crates = [], features = [], reason = "x" }\n', "unknown key(s) ['features']"),
         ('[python.stdlib]\nos = { owners = [], kind = "build", reason = "x" }\n', "unknown key(s) ['kind']"),
         ('[python.extras]\nx = 1\n', 'unknown table [python.extras]'),
