@@ -459,11 +459,10 @@ def _ask_verbs(args: argparse.Namespace, cwd: Path) -> str:
     if verb == 'ask':
         if not words:
             raise _usage(verb)
-        kind = args.kind or ''
-        line = taskasks.ask(bound(cwd, args.task), ' '.join(words), kind=kind, options=args.option or (),
+        line = taskasks.ask(bound(cwd, args.task), ' '.join(words), kind=args.kind or '', options=args.option or (),
                             recommend=args.recommend or '', blocks=args.blocks or (), frozen=args.frozen or (),
                             why=args.why or '', dry_run=dry)  # fmt: skip
-        return _dry(f'{line}\n{taskroute.routed(kind)}', dry=dry)
+        return _dry(f'{line}\n{taskroute.routed(args.kind)}', dry=dry)
     if verb == 'asks':
         older = dt.timedelta(seconds=parse('--older', args.older, 'duration', positive=True)) if args.older else None
         slug = slug_of(words[0]) if words else None

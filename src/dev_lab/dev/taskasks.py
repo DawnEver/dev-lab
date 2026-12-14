@@ -169,10 +169,10 @@ def listed(
     at, bound = utc(now), forum_bound(table)
     lines: list[str] = []
     for where, one in open_questions(root, slug):
-        age = at - since(one)
-        if older is not None and age < older:
+        waited = at - since(one)
+        if older is not None and waited < older:
             continue
-        state = f'asked {age(age)} ago' if one.state == 'asked' else f'presented (asked {age(age)} ago)'
+        state = f'asked {age(waited)} ago' if one.state == 'asked' else f'presented (asked {age(waited)} ago)'
         route = f'route {route_of(one, at, bound)[0]} ({kind_of(one)})'
         blocks = f'  blocks {", ".join(one.blocks)}' if one.blocks else ''
         frozen = f'  frozen {", ".join(one.frozen)}' if one.frozen else ''
@@ -361,9 +361,9 @@ def alarms(root: Path, *, now: datetime | None = None, table: Mapping[str, objec
     at, bound, raised = utc(now), forum_bound(table), list[Alarm]()
     users = [(w, one) for w, one in open_questions(root) if route_of(one, at, bound)[0] == USER]
     asked = [(w, one) for w, one in users if one.state == 'asked']
-    if asked and (age := at - since(asked[0][1])) >= alarm_after:
+    if asked and (waited := at - since(asked[0][1])) >= alarm_after:
         where, oldest = asked[0]
-        subject = f'{len(asked)} question(s) await the user, the oldest {where}:Q{oldest.n} asked {age(age)} ago'
+        subject = f'{len(asked)} question(s) await the user, the oldest {where}:Q{oldest.n} asked {age(waited)} ago'
         raised.append(_alarm(asked, f'asked:{where}:Q{oldest.n}', subject))
     shown = sorted(((w, one) for w, one in users if one.state == 'presented'), key=lambda p: p[1].presented_at or at)
     if shown and (periods := int((at - (shown[0][1].presented_at or at)) / stale)) >= 1:
