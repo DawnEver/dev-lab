@@ -16,11 +16,11 @@ from __future__ import annotations
 
 import re
 import subprocess
-import sys
 from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
 from lab_commons.hpc.testcells import TestCell
+from lab_commons.log import emit
 from lab_commons.outcomes import Cell, Reason, Status
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ __all__ = ['COMPILE', 'REASON_CHARS', 'cells', 'failures', 'spawn_captured']
 COMPILE: Final = 'compile'
 #: The longest reason text a cargo cell carries; a longer one is cut with an ellipsis.
 REASON_CHARS: Final = 300
-#: ``Running tests/x.rs (target/debug/deps/x-0123abcd)`` -- the test binary the next results belong to.
+#: ``Running tests/x.rs (<target dir>/deps/<binary>-<hash>)`` -- the test binary the next results belong to.
 _RUNNING: Final = re.compile(r'^\s*Running \S+ \((?:.*[/\\])?(?P<binary>[^/\\]+?)-[0-9a-f]+(?:\.exe)?\)\s*$')
 #: ``Doc-tests numerics`` -- the doctest binary of a crate.
 _DOC_TESTS: Final = re.compile(r'^\s*Doc-tests (?P<crate>\S+)\s*$')
@@ -122,8 +122,7 @@ def spawn_captured(command: list[str], *, cwd: Path) -> tuple[int, str]:
         errors='replace',
     ) as child:
         for line in child.stdout or ():
-            sys.stdout.write(line)
-            sys.stdout.flush()
+            emit(line.rstrip(chr(10)), flush=True)
             seen.append(line)
         code = child.wait()
     return code, ''.join(seen)
