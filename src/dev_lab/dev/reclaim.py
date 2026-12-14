@@ -243,7 +243,9 @@ class _Judge:
 
 #: The doors of a tree holding unlanded work (D31): it is merged, or the user discards it -- never parked.
 UNLANDED_DOORS: Final = (
-    'commit it on its branch and land it through a PR; or the user discards it: '
+    'commit it on its branch and land it through a PR; or fold it into the receiving lane, run from there: '
+    'python -m dev_lab.dev.worktrees --fold <name> (--record when it was already folded by hand); '
+    'or the user discards it: '
     'python -m dev_lab.dev.branchset --discard <branch> --approved "<the user words>" '
     '(a detached tree: python -m dev_lab.dev.worktrees --remove <name> --approved "<the user words>")'
 )

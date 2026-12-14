@@ -9,6 +9,8 @@ move home, verified, before it goes.
 2026-11-17: ``branchset --discard`` takes a branch): it removes a tree holding nothing unlanded, its outputs moved
 home first, and refuses one holding work with that work's doors. D31 (user, 2026-11-17) retired ``--archive``,
 which saved a tree's work aside: a worktree's work is MERGED or the tree CLEANED, never parked.
+``--fold NAME [--record]`` (:mod:`dev_lab.dev._worktree_fold`) folds a side tree's uncommitted tracked work into
+the lane it runs from, recording its provenance in a ``Folds:`` trailer that proves the side tree spent.
 ``--salvage NAME`` (user ruling 2026-11-24, :mod:`dev_lab.dev.salvage`) records a dirty tree's work as a commit on
 ``salvage/<name>`` by plumbing, no hook judging it; ``--remove`` then takes a tree whose content IS that record
 without the quiet wait. ``--reap-orphans`` removes a home directory git lists nowhere whose gitdir vanished, once
@@ -61,6 +63,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import reclaimrun
 from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
+from dev_lab.dev._worktree_fold import fold
 from dev_lab.dev._worktree_spent import promote, spent
 from dev_lab.dev.backgroundrun import repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset, holders
@@ -303,6 +306,11 @@ def _named(args: argparse.Namespace) -> int | None:
         for line in lines:
             emit(line)
         return 1 if any(not line.startswith(('made', 'removed')) for line in lines) else 0
+    if args.fold:
+        tree = _standing(args.root.resolve(), args.fold)
+        ok, line = tree if isinstance(tree, tuple) else fold(args.root.resolve(), tree, record=args.record)
+        emit(line)
+        return 0 if ok else 1
     if not (args.salvage or args.reap_orphans or args.remove):
         return None
     record_in_utf8()  # a --remove line echoes the user's --approved words: the record, byte-exact
@@ -369,6 +377,20 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         default=[],
         metavar='NAME',
         help='remove the disposable worktree NAME now (made by --scratch; refused with tracked work or a process)',
+    )
+    parser.add_argument(
+        '--fold',
+        default='',
+        metavar='NAME',
+        help="run from the RECEIVING lane: apply side tree NAME's tracked diff (3-way) and commit it with the "
+        "trailer 'Folds: <branch> <sha256 of the diff>', which proves the side tree spent; conflicts are left to "
+        'resolve',
+    )
+    parser.add_argument(
+        '--record',
+        action='store_true',
+        help='with --fold: work already folded by hand -- an empty commit carrying the trailer, only when every '
+        'changed path is proven held or touched by a holder commit since the side base',
     )
     parser.add_argument(
         '--salvage',

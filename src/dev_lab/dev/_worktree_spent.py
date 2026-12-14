@@ -33,6 +33,7 @@ judgment, :func:`spent`:
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import tempfile
@@ -47,7 +48,19 @@ from dev_lab.dev._scratch_verdict import DISCARD_DOOR, misfits
 from dev_lab.dev.codeplace import PlacementNotDeclared, scratch_placement
 from dev_lab.dev.reclaim import blockers, untracked_work
 
-__all__ = ['HELPER_BYTES', 'PROVABLE', 'Spent', 'promote', 'scratch_proof', 'spent', 'superseded_proof']
+__all__ = [
+    'FOLDS',
+    'HELPER_BYTES',
+    'PROVABLE',
+    'Spent',
+    'diff_hash',
+    'folded',
+    'holder_refs',
+    'promote',
+    'scratch_proof',
+    'spent',
+    'superseded_proof',
+]
 
 #: The scratch discard reasons whose fit the tool proves from content alone: no file, only caches, only landed copies.
 PROVABLE: Final = ('empty', 'pycache', 'landed')
@@ -57,6 +70,8 @@ HELPER_BYTES: Final = 1 << 20
 _RECORD: Final = re.compile(r'(?:^|/)output/logs/(\d{2}/\d{2}/\d{2}/[^/]+/.+)$')
 #: The field of a ``--raw`` row naming the path's blob after the commit (``:mode mode old new status``).
 _NEW_BLOB: Final = 3
+#: The trailer a fold commit carries: ``Folds: <branch> <sha256 of the side tree's full tracked diff>``.
+FOLDS: Final = 'Folds'
 _TASK_HEADS: Final = ('refs/heads/pr/*/integration*', 'refs/remotes/origin/pr/*/integration*')
 
 
@@ -186,7 +201,8 @@ def promote(records: tuple[tuple[Path, Path], ...]) -> str:
 def spent(owner: Path, tree: Path, holders: tuple[str, ...], *, quiet_s: float) -> Spent:
     """THE ONE JUDGMENT of *tree*'s unlanded leftovers: proven spent (``said``), or why not, or nothing to say.
 
-    Untracked: :func:`scratch_proof` against *owner*, the main checkout its run records belong to. Tracked: by
+    Untracked: :func:`scratch_proof` against *owner*, the main checkout its run records belong to. Tracked: a branch
+    tree whose whole tracked diff a holder commit since its HEAD records as folded (:func:`folded`), else
     :func:`superseded_proof` on *holders* -- a detached tree's against their whole history, a branch tree's against
     their commits since its HEAD (the lane's base).
     """
@@ -205,13 +221,16 @@ def spent(owner: Path, tree: Path, holders: tuple[str, ...], *, quiet_s: float) 
         since = (_git(tree, 'rev-parse', 'HEAD') or '').strip() if branch else ''
         if branch and not since:
             return Spent()
+        if branch and (digest := folded(tree, branch, since, holders)):
+            said.append(f'its tracked edits are folded: {FOLDS}: {branch} {digest}')
+            return Spent('; '.join(said), '', records)
         if why := superseded_proof(tree, changed, holders, since=since):
             return Spent(why=f'its tracked edits are not proven an older state of landed work: {why}')
         said.append(f'its tracked edits proven an older state of landed work: {", ".join(changed[:5])}')
     return Spent('; '.join(said), '', records)
 
 
-def _holder_refs(tree: Path, holders: tuple[str, ...]) -> tuple[str, ...]:
+def holder_refs(tree: Path, holders: tuple[str, ...]) -> tuple[str, ...]:
     listed = _git(tree, 'for-each-ref', '--format=%(refname)', *_TASK_HEADS) or ''
     return (*holders, *listed.split())
 
@@ -295,7 +314,7 @@ def superseded_proof(tree: Path, changed: tuple[str, ...], holders: tuple[str, .
     *since*, only commits it cannot reach). A deletion: with no *since*, it loses nothing the held HEAD lacks; with
     *since*, a holder commit it cannot reach deleted the path too.
     """
-    refs = _holder_refs(tree, holders)
+    refs = holder_refs(tree, holders)
     if not refs:
         return 'no holder ref to prove the edits against'
     staged = _git(tree, 'ls-files', '--stage', '-z', '--', *changed)
@@ -306,3 +325,24 @@ def superseded_proof(tree: Path, changed: tuple[str, ...], holders: tuple[str, .
         if why := _path_misfit(tree, refs, path, index.get(path), since):
             return why
     return ''
+
+
+def diff_hash(tree: Path) -> str:
+    """The sha256 of *tree*'s full tracked diff against its HEAD (staged and unstaged, binary); ``''`` if none."""
+    done = launch.run(
+        ['git', '-C', str(tree), 'diff', 'HEAD', '--binary', '--full-index', '--no-color', '--no-ext-diff'],
+        capture_output=True,
+        check=False,
+    )
+    return hashlib.sha256(done.stdout).hexdigest() if done.returncode == 0 and done.stdout else ''
+
+
+def folded(tree: Path, branch: str, since: str, holders: tuple[str, ...]) -> str:
+    """*tree*'s diff hash when a holder commit not reachable from *since* carries ``Folds: <branch> <it>``; else ``''``.
+
+    The identity is exact: an edit after the fold changes the hash, and the trailer no longer names the tree.
+    """
+    if not (digest := diff_hash(tree)) or not (refs := holder_refs(tree, holders)):
+        return ''
+    trailers = _git(tree, 'log', f'--format=%(trailers:key={FOLDS},valueonly)', *refs, f'^{since}') or ''
+    return digest if f'{branch} {digest}' in {line.strip() for line in trailers.splitlines()} else ''

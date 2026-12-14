@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from lab_commons.census import Process
 
+from dev_lab.dev._worktree_fold import fold
 from dev_lab.dev.branchfate import discard, settle
 from dev_lab.dev.branchset import BranchSet
 from dev_lab.dev.worktrees import remove
@@ -302,3 +303,64 @@ def test_a_lane_edit_conflicting_with_the_holder_is_refused_naming_it(repo: Path
     assert code == 1, line
     assert 'base.txt' in line
     assert tree.is_dir()
+
+
+def _side(repo: Path, edit: str) -> Path:
+    """Side lane ``pr/t/side`` cut at integration, ``base.txt`` edited uncommitted; *repo* on integration."""
+    _run(repo, 'checkout', '-q', 'pr/t/integration')
+    _commit(repo, 'base.txt', 'one\ntwo\nthree\n')
+    tree = repo / '.claude' / 'worktrees' / 'side'
+    _run(repo, 'worktree', 'add', '-q', '-b', 'pr/t/side', str(tree), 'pr/t/integration')
+    _plant(tree, 'base.txt', edit)
+    return tree
+
+
+def _discard_side(repo: Path) -> tuple[int, str]:
+    _run(repo, 'checkout', '-q', 'main')
+    branchset = BranchSet(trunk='main', sessions=frozenset())
+    return discard(repo, branchset, 'pr/t/side', '', quiet_s=0, holders=('main',))
+
+
+def test_a_fold_then_a_revision_of_the_same_line_goes_without_words(repo: Path) -> None:
+    tree = _side(repo, 'one\nTWO\nthree\n')
+    ok, line = fold(repo, tree)
+    assert ok, line
+    assert 'Folds: pr/t/side ' in _run(repo, 'log', '-1', '--format=%B')
+    _commit(repo, 'base.txt', 'one\nTWO, translated\nthree\n')
+    code, line = _discard_side(repo)
+    assert code == 0, line
+    assert not tree.exists()
+
+
+def test_a_tree_edited_after_its_fold_is_refused(repo: Path) -> None:
+    """PLANTED CONTROL: the diff hash no longer matches the trailer; the later edit is landed nowhere."""
+    tree = _side(repo, 'one\nTWO\nthree\n')
+    ok, line = fold(repo, tree)
+    assert ok, line
+    _plant(tree, 'base.txt', 'one\nTWO\nthree\nfour\n')
+    code, line = _discard_side(repo)
+    assert code == 1, line
+    assert tree.is_dir()
+
+
+def test_record_settles_work_folded_by_hand_then_rewritten(repo: Path) -> None:
+    """The consumer's shape: folded by hand, the fold itself rewrote the line -- no content proof, the record does."""
+    tree = _side(repo, 'one\n\u201ctwo\u201d\nthree\n')
+    _commit(repo, 'base.txt', 'one\n"two"\nthree\n')
+    ok, line = fold(repo, tree, record=True)
+    assert ok, line
+    code, line = _discard_side(repo)
+    assert code == 0, line
+    assert not tree.exists()
+
+
+def test_record_on_a_path_no_holder_touched_is_refused_naming_it(repo: Path) -> None:
+    """PLANTED CONTROL: README.md is edited on the side and nothing on the holder touched it since the base."""
+    tree = _side(repo, 'one\nTWO\nthree\n')
+    _commit(repo, 'base.txt', 'one\nTWO, by hand\nthree\n')
+    _plant(tree, 'README.md', 'never folded\n')
+    ok, line = fold(repo, tree, record=True)
+    assert not ok, line
+    assert 'touched README.md --' in line
+    code, line = _discard_side(repo)
+    assert code == 1, line
