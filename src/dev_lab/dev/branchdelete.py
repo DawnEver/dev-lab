@@ -90,13 +90,11 @@ UNAPPROVED: Final = (
     '[branchprune] discard: --approved "<the user words>" is required: it drops commits held nowhere else, '
     'so only the user orders it'
 )
-#: What a LOSSY refusal adds: the two doors MERGE-OR-DELETE leaves (D22, no tags). Never a content-neutral merge
-#: (dev-lab #611): ``git merge -s ours`` makes the commits ancestors, so every ancestry check reads them landed, and
-#: their content is lost; the user approves what a discard drops, or the branch is left alone.
+#: A LOSSY refusal's doors (D22 no tags, D217); never ``git merge -s ours`` (#611): ancestors whose content is lost.
 MERGE_OR_DISCARD: Final = (
-    'MERGE-OR-DELETE (D22, no tags): MERGE what is still wanted through a PR; or show the user what dropping it '
-    'discards and, only on their words, ' + DISCARD_DOOR + '; else leave it. Never `git merge -s ours`: it keeps '
-    'the commits as ancestors and loses their content'
+    'MERGE-OR-DELETE (D22): MERGE what is still wanted through a PR; or, on their words, ' + DISCARD_DOOR + '; '
+    'or, reimplemented on integration (D217), branchprune delete {branch} --superseded-by <commit> --evidence '
+    '"<file>:<line> <tests/x.py::test_y>; ..."; else leave it. Never `git merge -s ours`: it loses the content'
 )
 
 
