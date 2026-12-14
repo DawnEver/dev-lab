@@ -60,6 +60,7 @@ from dev_lab.dev._deny_rows import retired_row
 from dev_lab.dev.agent_guard import GUARDED, guard_installation
 from dev_lab.dev.agent_wiring import ENGINE_REL, RULES_REL
 from dev_lab.dev.agenthooks import run_engine
+from dev_lab.dev.doorverbs import dead_verbs
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.hook_adoption import DENY_RULES, assert_shippable, render
 from dev_lab.dev.rules import tracked_files
@@ -76,6 +77,7 @@ __all__ = [
     'GuardNotLive',
     'assert_committed_rules_are_rendered',
     'assert_doors_name_live_rules',
+    'assert_doors_name_live_verbs',
     'assert_every_rule_is_accounted_for',
     'assert_node_is_available',
     'assert_refused_by',
@@ -234,6 +236,24 @@ def assert_doors_name_live_rules(*, root: Path, rules: Sequence[DenyRule] = DENY
             for key in stale
         )
         _refuse(f'[tool.dev_lab.doors] in {manifest}: {named}. A door under a key no rule reads is never offered.')
+
+
+def assert_doors_name_live_verbs(*, root: Path) -> None:
+    """Every ``[tool.dev_lab.doors]`` door spelling ``dev_lab.dev.<module> <verb>`` names a verb that module accepts.
+
+    A door outlives the verb it names silently: the refusal still prints it and the agent meets a usage error
+    (DOORS-NAME-LIVE-VERBS, :mod:`dev_lab.dev.doorverbs`).
+
+    Raises:
+        GuardNotLive: a door names a verb its module no longer accepts.
+
+    """
+    manifest = root / 'pyproject.toml'
+    with manifest.open('rb') as handle:
+        doors = declared_table(tomllib.load(handle), 'doors', {})
+    dead = [f'{key}: {problem}' for key, door in sorted(doors.items()) for problem in dead_verbs(str(door))]
+    if dead:
+        _refuse(f'[tool.dev_lab.doors] in {manifest}: {"; ".join(dead)}. Name the verb the module accepts now.')
 
 
 def assert_every_rule_is_accounted_for(
