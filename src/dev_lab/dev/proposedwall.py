@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev import taskledger
+from dev_lab.dev._frozen_since import ledger_journal
 from dev_lab.dev.forgegates import Wall
 from dev_lab.dev.taskjournal import USER_RULING, scan
 from dev_lab.dev.taskledger import slug_on
@@ -54,8 +56,15 @@ _SOURCES: Final = (
 
 
 def _git(root: Path, *args: str) -> tuple[int, str]:
-    done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
-                     errors='replace', check=False, timeout=60)  # fmt: skip
+    done = _door.run(
+        [_GIT, '-C', str(root), *args],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        check=False,
+        timeout=60,
+    )
     return done.returncode, done.stdout
 
 
@@ -80,9 +89,6 @@ def declared(root: Path, since: str, head: str) -> set[str]:
 
 
 def _ledger_journal(slug: str) -> str:
-    from dev_lab.dev import taskledger  # noqa: PLC0415 -- only a head adding a name reads the ledger
-    from dev_lab.dev._frozen_since import ledger_journal  # noqa: PLC0415
-
     return ledger_journal(taskledger.ledger(), slug)
 
 
@@ -93,9 +99,8 @@ def _receipted(names: list[str], slug: str | None, journal: Callable[[str], str]
     except OSError:
         return set()
     return {
-        name for name in names
-        if any(re.search(rf'(?<![\w-]){re.escape(name)}(?![\w-])', text) for text in rulings)
-    }  # fmt: skip
+        name for name in names if any(re.search(rf'(?<![\w-]){re.escape(name)}(?![\w-])', text) for text in rulings)
+    }
 
 
 def proposed_walls(
@@ -109,24 +114,29 @@ def proposed_walls(
     trailers, slug = declared(root, since.strip(), head), slug_on(pull.head)
     walls: list[Wall] = []
     if undeclared := [name for name in added if name not in trailers]:
-        walls.append(Wall(
-            PROPOSED,
-            f'#{pull.number} head {head[:12]} adds {", ".join(undeclared)}, which no `Proposed: <NAME>` commit '
-            f'trailer declares: a new rule ID or verb waits as PROPOSED for the user`s receipt',
-            'commit with one `Proposed: <NAME>` trailer line per name (git commit --allow-empty works), push; it then '
-            'waits for the receipt',
-        ))  # fmt: skip
+        walls.append(
+            Wall(
+                PROPOSED,
+                f'#{pull.number} head {head[:12]} adds {", ".join(undeclared)}, which no `Proposed: <NAME>` commit '
+                f'trailer declares: a new rule ID or verb waits as PROPOSED for the user`s receipt',
+                'commit with one `Proposed: <NAME>` trailer line per name (git commit --allow-empty works), push; it '
+                'then waits for the receipt',
+            )
+        )
     pending = [name for name in added if name in trailers]
     if pending := [name for name in pending if name not in _receipted(pending, slug, journal)]:
         task = f' --task {slug}' if slug else ' --task <task>'
-        walls.append(Wall(
-            PROPOSED,
-            f'#{pull.number} head {head[:12]} declares PROPOSED {", ".join(pending)} and no user ruling in the '
-            f'journal of task {slug or "(none: the head names no pr/<task>/...)"} names it: it waits for the receipt',
-            f'present it to the user; their ruling naming each is the receipt: python -m dev_lab.dev.task{task} '
-            f'decide "<ruling naming {pending[0]}>" --reason "<the user`s words>"; the merge decision re-reads it '
-            f'next tick',
-        ))  # fmt: skip
+        walls.append(
+            Wall(
+                PROPOSED,
+                f'#{pull.number} head {head[:12]} declares PROPOSED {", ".join(pending)} and no user ruling in the '
+                f'journal of task {slug or "(none: the head names no pr/<task>/...)"} names it: '
+                'it waits for the receipt',
+                f'present it to the user; their ruling naming each is the receipt: python -m dev_lab.dev.task{task} '
+                f'decide "<ruling naming {pending[0]}>" --reason "<the user`s words>"; the merge decision re-reads it '
+                f'next tick',
+            )
+        )
     return walls
 
 
