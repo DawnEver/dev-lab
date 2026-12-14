@@ -57,7 +57,9 @@ One request is one JSON line with an ``action``:
 * ``status {params?}`` -- every wave's state; with ``params`` (``hours``, ``max_merges``) it first judges them by
   ``open``'s own ceilings, so ``forge breakglass open --preflight`` refuses a bound before any code is asked; the
   answer (and every refusal) names the dev-lab sha the server runs, and with params says it judged them
-  (:func:`dev_lab.ops.request.version_line`), so a client refuses an old server that ignores them;
+  (:func:`dev_lab.ops.request.version_line`), so a client refuses an old server that ignores them; it also
+  carries the upgrade follow's ref, lag, last audit, units and any wall (:mod:`dev_lab.ops.breakglassfollow`);
+* ``follow`` -- start the declared ``[ops.upgrade] follow`` unit, rate-limited and idempotent, and nothing else;
   :meth:`Server.tick` (a timer) ends an expired wave and resends a summary no channel delivered.
 
 ALERTS (user rulings 2026-11-04, "one final acceptance is enough"): a wave sends ONE alert -- its summary (id, the
@@ -90,7 +92,7 @@ from dev_lab.dev.forgepulls import Marker, marker
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy, policy_from
 from dev_lab.dev.roles import RELOCK, TESTS, roles_of_url
-from dev_lab.ops import relockwatch
+from dev_lab.ops import breakglassfollow, relockwatch
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
 from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
@@ -314,6 +316,7 @@ class Server:
         verbs: dict[str, Callable[[Any], str]] = {
             'open': self._open, 'merge': self._merge, 'promote': self._promote, 'close': self._close_verb,
             'ack': self._ack, 'status': self._status,
+            'follow': lambda _asked: breakglassfollow.rerun(self.config, self.state, now=self.now()),
         }  # fmt: skip
         try:
             if parsed.action == 'status':  # a read: never waits on a long tick or merge (#1427)
@@ -520,8 +523,7 @@ class Server:
         params = None if asked is None else asked.params
         if params is not None:
             _bounds(params, self.role)  # a preflight: the ceilings open will judge, judged before any code
-        listed = [f'wave {w.id}: {w.state(self.now())}, {len(w.merges)} merge(s)' for w in waves.held(self.state)]
-        return '\n'.join([requests.version_line(self.version, params), *(listed or ['no wave'])])
+        return breakglassfollow.status_answer(self.config, self.version, params, waves.held(self.state), self.now())
 
     def tick(self) -> str:
         """The timer's step: land what is green or reviewed LAND, alarm expiring grants, end an expired wave, resend.

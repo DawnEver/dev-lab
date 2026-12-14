@@ -16,6 +16,7 @@ from typing import Any, Final, cast
 __all__ = [
     'ACTIONS',
     'BOUNDS_JUDGED',
+    'FOLLOW_LINE',
     'Ack',
     'Malformed',
     'Merge',
@@ -23,13 +24,14 @@ __all__ = [
     'Promote',
     'Request',
     'Status',
+    'follow_unreported',
     'parse',
     'server_version',
     'version_line',
 ]
 
 #: Every action the role answers.
-ACTIONS: Final = ('open', 'merge', 'promote', 'close', 'ack', 'status')
+ACTIONS: Final = ('open', 'merge', 'promote', 'close', 'ack', 'status', 'follow')
 _SHA: Final = re.compile(r'^[0-9a-f]{40}([0-9a-f]{24})?$')
 
 #: The words a ``status`` answer carries when it judged a preflight's bounds; a server that ignores params lacks them.
@@ -40,6 +42,19 @@ def version_line(version: str, params: object = None) -> str:
     """The line naming the dev-lab sha a server runs (``unknown`` when none is recordable) and any bounds judged."""
     said = f'break-glass server runs dev-lab {version or "unknown"}'
     return f'{said}; {BOUNDS_JUDGED}: {json.dumps(params, sort_keys=True)}' if params is not None else said
+
+
+#: The marker of the ``status`` line carrying the upgrade-follow report (:mod:`dev_lab.ops.breakglassfollow`).
+FOLLOW_LINE: Final = 'follow: '
+
+
+def follow_unreported(said: str, action: str, door: str) -> str:
+    """The line naming a ``status`` answer that carries no follow report (an older server), *door* its upgrade."""
+    if action != 'status' or any(row.startswith(FOLLOW_LINE) for row in said.splitlines()):
+        return ''
+    return (f'\n[breakglass] FOLLOW-UNREPORTED: the server (dev-lab {server_version(said)}) predates the follow '
+            f'report, so its upgrade lag is unknown here. Door: upgrade it once on the host (`{door}`); from then '
+            'on `breakglass status` reports the follow and `breakglass follow` re-runs it with no ssh')  # fmt: skip
 
 
 _RUNS: Final = re.compile(r'break-glass server runs dev-lab ([0-9a-f]{7,64}|unknown)')
@@ -107,7 +122,7 @@ class Status:
 
 @dataclass(frozen=True)
 class Request:
-    """One parsed request: its action and that action's fields (``None`` for ``close``)."""
+    """One parsed request: its action and that action's fields (``None`` for ``close`` and ``follow``)."""
 
     action: str
     fields: Open | Merge | Promote | Ack | Status | None
@@ -166,7 +181,7 @@ def _status(data: dict[str, Any]) -> Status:
     return Status(params)
 
 
-#: Each action's field reader; an action absent here (``close``) carries no fields.
+#: Each action's field reader; an action absent here (``close``, ``follow``) carries no fields.
 _READERS: Final[dict[str, Callable[[dict[str, Any]], Open | Merge | Promote | Ack | Status]]] = {
     'open': _open, 'merge': _merge, 'promote': _promote, 'ack': _ack, 'status': _status,
 }  # fmt: skip
