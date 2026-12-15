@@ -18,7 +18,7 @@ import pytest
 from dev_lab.dev import scratchrecords
 from dev_lab.dev._deny_scratchrecord_row import RECORDS_NEVER_LAND_IN_SCRATCH
 from dev_lab.dev.codeplace import main as write_hook
-from dev_lab.dev.scratchrecords import RULE_ID, judge, record_kind, refuse_record_in_scratch
+from dev_lab.dev.scratchrecords import DOOR, RULE_ID, judge, record_kind, refuse_record_in_scratch
 
 
 @pytest.fixture(autouse=True)
@@ -174,3 +174,14 @@ def test_every_write_refusal_a_forge_body_file_meets_names_the_stdin_door() -> N
 
     for row in (RECORDS_NEVER_LAND_IN_SCRATCH, REPORTS_LIVE_IN_MEMORY, WRITES_STAY_IN_THE_TREE):
         assert '--body-file -' in str(row['remedy']), row['remedy']
+
+
+def test_the_scratch_door_sends_a_pr_body_to_stdin_never_to_a_log_kind() -> None:
+    """#1995: the scratch wall's door sent a PR body to output/logs/<kind>/, where DECLARED-LAYOUT then refused it.
+
+    A forge body is text sent, not a record: the door names stdin for every forge verb that takes a body, first.
+    """
+    for verb in ('pr create', 'pr edit <N>', 'issue create', 'issue comment <N>'):
+        assert verb in DOOR, DOOR
+    assert DOOR.index('--body-file -') < DOOR.index('output/logs/'), 'the body door comes before the record homes'
+    assert 'never a file kept' in DOOR

@@ -58,9 +58,8 @@ HAZARD: Final = (
 )
 #: Where each kind goes instead -- the one statement every refusal and report ends on.
 DOOR: Final = (
-    'a log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/; knowledge (a handoff, note, ruling draft) to '
-    '.claude/memory/<yyyy>/<mm>/<dd>/<slug>.md. '
-    f'{FORGE_BODY_DOOR}'
+    f'{FORGE_BODY_DOOR} A log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/ (a declared kind); knowledge (a '
+    'handoff, note, ruling draft) to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md.'
 )
 #: The suffixes that make a file a record, and what each is.
 RECORD_SUFFIXES: Final = {'.log': 'a log', '.jsonl': 'a record stream', '.md': 'a note'}

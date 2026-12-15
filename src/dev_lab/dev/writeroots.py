@@ -89,8 +89,9 @@ HAZARD: Final = 'outside every checkout nothing scans, ignores or cleans a file,
 #: It names its interpreter by :data:`DOOR_SLOT` (a family door; famtests.remedypaths): the deny engine fills it,
 #: and a live refusal passes through :func:`expand_interpreter`.
 FORGE_BODY_DOOR: Final = (
-    f'Pipe a body: `... | {DOOR_SLOT} -m dev_lab.dev.forge issue create --title <title> --body-file -` '
-    '(or comment <N>).'
+    'A PR, issue or comment body is text sent, never a file kept (no record kind holds one, #1995): pipe it, '
+    f'`... | {DOOR_SLOT} -m dev_lab.dev.forge issue create --title <title> --body-file -` (likewise pr create, '
+    'pr edit <N>, issue comment <N>).'
 )
 #: What to do instead, by hand: the deny row's remedy opens it with ``No door:`` (no command door exists), a live
 #: refusal with ``Door:`` and the literal path to use (#1770: a refusal reading "No door" taught nothing).
