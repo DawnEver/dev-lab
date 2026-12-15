@@ -108,6 +108,7 @@ from dev_lab.dev.ciworkflowrefusals import (
     refuse_ambient_venv,
     refuse_everything,
     refuse_foreign_python,
+    toolchains,
 )
 from dev_lab.dev.ciworkflowshape import (
     BASE_PATH,
@@ -125,7 +126,6 @@ from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, policy_from
 from dev_lab.dev.nightlycron import scheduled
-from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS
 from dev_lab.dev.roles import HOST, REVIEW, ROLES_ENV, Roles, roles_at
 from dev_lab.dev.verifybox import wall_of
 
@@ -417,16 +417,15 @@ def _named(value: object, integration: str, timeout: int, extras_words: str = ''
     """*value* with its placeholders rendered (integration branch, part timeout, declared extras, Python). PURE.
 
     :data:`INTEGRATION_PLACEHOLDER` in every string becomes *integration*, :data:`EXTRAS_PLACEHOLDER` the
-    *extras_words*, :data:`PYTHON_PLACEHOLDER` the family :data:`RUNNER_SYNC_FLAGS`, :data:`VENV_PLACEHOLDER`
-    :data:`FAMILY_VENV`, :data:`MACOS_PLACEHOLDER` :data:`MACOS_PROVISION`; a string that IS
+    *extras_words*, the family toolchains' placeholders as :func:`~dev_lab.dev.ciworkflowrefusals.toolchains` renders
+    them; a string that IS
     :data:`PART_TIMEOUT_PLACEHOLDER` becomes the int *timeout*.
     """
     if value == PART_TIMEOUT_PLACEHOLDER:
         return timeout
     if isinstance(value, str):
         named = value.replace(INTEGRATION_PLACEHOLDER, integration).replace(EXTRAS_PLACEHOLDER, extras_words)
-        named = named.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(VENV_PLACEHOLDER, FAMILY_VENV)
-        return named.replace(MACOS_PLACEHOLDER, MACOS_PROVISION)
+        return toolchains(named)
     if isinstance(value, dict):
         return {key: _named(item, integration, timeout, extras_words) for key, item in value.items()}
     if isinstance(value, list):
