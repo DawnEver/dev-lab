@@ -76,6 +76,22 @@ def _verdict(forge: _RecordForge, sha: str, *failing: str) -> None:
     status_post(forge, sha, context='tests/base', state=state, description='scope=incremental', target_url=url)
 
 
+def _cargo(forge: _RecordForge, sha: str, *failing: str) -> None:
+    """Plant a red tests/cargo verdict at *sha* whose record holds exactly the *failing* cells."""
+    url = f'https://forge.example.org/attachments/cargo-{sha[:8]}.json.gz'
+    red = {'status': 'error', 'evidence': 'observed', 'reason': {'kind': 'fail', 'text': ''}}
+    forge.records[url] = gzip.compress(json.dumps({'cells': dict.fromkeys(failing, red)}).encode('utf-8'))
+    status_post(forge, sha, context='tests/cargo', state='failure', description='scope=full', target_url=url)
+
+
+def _cargo_wave(monkeypatch: pytest.MonkeyPatch, forge: _RecordForge, number: int) -> None:
+    monkeypatch.setattr(forgelanding, 'required_at', lambda _root, _sha: frozenset({'cargo'}))
+    forge.pulls[number]['merge_base'] = BASE
+
+
+TEST = 'cargo test rust/Cargo.toml'
+
+
 def _wave(monkeypatch: pytest.MonkeyPatch, forge: _RecordForge, number: int) -> None:
     """A break-glass judgment: tests/base required, the PR's merge base named BASE."""
     monkeypatch.setattr(forgelanding, 'required_at', lambda _root, _sha: frozenset({'base'}))
@@ -325,6 +341,49 @@ def test_break_glass_refuses_a_base_without_a_verdict_naming_it(
     assert wall.rule == NEW_FAILURES
     assert f'tests/base at base {BASE[:12]}: no verdict posted' in wall.cause
     assert 'request full --sha' in wall.door
+
+
+def test_break_glass_refuses_a_command_only_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#3871: a record naming only `cargo test <manifest>`, as main's does, hides any new test inside it."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _cargo_wave(monkeypatch, forge, number)
+    _cargo(forge, HEAD, TEST, 'cargo clippy rust/Cargo.toml')
+    _cargo(forge, BASE, TEST, 'cargo clippy rust/Cargo.toml')
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert wall.rule == NEW_FAILURES
+    assert f'tests/cargo: {TEST}' in wall.cause
+    assert 'tests/cargo: cargo clippy rust/Cargo.toml' in wall.cause
+    assert '#1999/#2003' in wall.door
+    assert 'request full' in wall.door
+
+
+def test_break_glass_admits_child_cells_the_base_carries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _cargo_wave(monkeypatch, forge, number)
+    _cargo(forge, HEAD, TEST, f'{TEST}::mesh::old')
+    _cargo(forge, BASE, TEST, f'{TEST}::mesh::old')
+    assert breakglass_landing(tmp_path, forge, forge.pr_view(number)) == []
+
+
+def test_break_glass_refuses_a_new_child_cell_naming_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _cargo_wave(monkeypatch, forge, number)
+    _cargo(forge, HEAD, TEST, f'{TEST}::mesh::old', f'{TEST}::mesh::new', 'cargo clippy rust/Cargo.toml::src/a.rs:3')
+    _cargo(forge, BASE, TEST, f'{TEST}::mesh::old')
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert wall.rule == NEW_FAILURES
+    assert f'tests/cargo: {TEST}::mesh::new' in wall.cause
+    assert 'cargo clippy rust/Cargo.toml::src/a.rs:3' in wall.cause
+    assert 'mesh::old' not in wall.cause
 
 
 @pytest.mark.parametrize('breakglass', [False, True])

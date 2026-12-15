@@ -34,7 +34,8 @@ BREAK-GLASS (user waves, D395/D396) bypasses the producer binding and the review
 :func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause,
 :data:`HAND_EDITED`, :data:`PROPOSED`, the owner-DAG and layout checks, or :data:`NEW_FAILURES` (user ruling D107):
 the forge's own incremental verdicts, each required part's failing node ids at the head minus those at the merge
-base, must name nothing new; an inherited red never blocks, and a verdict absent at either end refuses by name.
+base, must name nothing new; an inherited red never blocks, and a verdict absent at either end refuses by name, as
+does a failing command (``cargo test <manifest>``) whose record names no test or finding cell beneath it.
 """
 
 from __future__ import annotations
@@ -175,10 +176,19 @@ def new_failure_walls(root: Path, client: Client, pull: PullRequest) -> list[Wal
             'let the tests producer post it, or python -m dev_lab.dev.forge request full --sha <the sha named> '
             '(VERDICTS-FROM-THE-FORGE)',
         )]  # fmt: skip
+    heads = {part: cast('frozenset[str]', at_head[part]) for part in required}
+    if bare := sorted(f'{part}: {node}' for part, nodes in heads.items() for node in _bare_commands(nodes)):
+        return [Wall(
+            NEW_FAILURES,
+            f'#{pull.number} head {head[:12]} fails {", ".join(bare)} and its record names no test or finding inside: '
+            f'a new failure there cannot be told from an inherited one',
+            'the producer must record node ids under each command (relock onto a dev-lab whose cargo producer writes '
+            'per-test cells, #1999/#2003), then python -m dev_lab.dev.forge request full --sha <head>',
+        )]  # fmt: skip
     new = sorted(
         f'{part}: {node}'
-        for part in required
-        for node in cast('frozenset[str]', at_head[part]) - cast('frozenset[str]', at_base[part])
+        for part, nodes in heads.items()
+        for node in _leaves(nodes) - cast('frozenset[str]', at_base[part])
     )
     if not new:
         return []
@@ -188,6 +198,21 @@ def new_failure_walls(root: Path, client: Client, pull: PullRequest) -> list[Wal
         f'fix those tests and push, so the forge posts a verdict naming none; python -m dev_lab.dev.forge status show '
         f'{head} --against {base} lists each NEW and inherited red',
     )]  # fmt: skip
+
+
+def _is_command(node: str) -> bool:
+    """A failing cell recorded under a COMMAND (``cargo test rust/Cargo.toml``), not a test or finding id."""
+    return ' ' in node and '::' not in node
+
+
+def _bare_commands(nodes: frozenset[str]) -> list[str]:
+    """The failing commands in *nodes* whose record names no child cell (``<command>::...``) beneath them."""
+    return [one for one in nodes if _is_command(one) and not any(n.startswith(f'{one}::') for n in nodes)]
+
+
+def _leaves(nodes: frozenset[str]) -> frozenset[str]:
+    """*nodes* without their parent commands: each failing test or finding is judged by its own id."""
+    return frozenset(one for one in nodes if not _is_command(one))
 
 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
