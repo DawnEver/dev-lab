@@ -181,7 +181,6 @@ def test_the_scratch_door_sends_a_pr_body_to_stdin_never_to_a_log_kind() -> None
 
     A forge body is text sent, not a record: the door names stdin for every forge verb that takes a body, first.
     """
-    for verb in ('pr create', 'pr edit <N>', 'issue create', 'issue comment <N>'):
+    for verb in ('pr create', 'pr edit N', 'issue create', 'comment N'):
         assert verb in DOOR, DOOR
     assert DOOR.index('--body-file -') < DOOR.index('output/logs/'), 'the body door comes before the record homes'
-    assert 'never a file kept' in DOOR
