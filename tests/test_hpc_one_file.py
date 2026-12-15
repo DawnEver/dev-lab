@@ -342,7 +342,9 @@ def test_the_task_enters_the_unpacked_artifact() -> None:
     lines = enter_lines(SHA)
     assert lines[0] == 'ART="${TMPDIR:-/tmp}/lab-artifact-${SLURM_JOB_ID}"'
     assert f'tar -xzf "$LAB_ROOT"/artifacts/{SHA}.tar.gz -C "$ART"' in lines[2]
-    assert lines[-2:] == ('. "$ART/activate.sh"', 'cd "$ART/tree"')
+    assert lines[-3] == '. "$ART/activate.sh"'
+    assert lines[-2].startswith('LAB_PYTHON="$(command -v python)" || '), 'absolute env interpreter'
+    assert lines[-1] == 'cd "$ART/tree"'
 
 
 def test_build_artifact_answers_the_path_or_refuses_with_the_log() -> None:
