@@ -18,7 +18,13 @@ forge already holds merged (:func:`dev_lab.dev.forgemergeready._merged`).
 DRIFT IS A WALL (:func:`disabled`): a declared workflow disabled on the forge runs nothing and says nothing -- the
 merge tick sat ``disabled_manually`` from 2026-11-07 while every door still said "the merge tick judges it again".
 ``python -m dev_lab.dev.mergetick check`` names each such workflow and its door (``gh workflow enable``); a dispatch
-refused for it says the same. A workflow absent from the forge (not landed yet) is not drift.
+refused for it says the same. A workflow absent from the forge (not landed yet) is not drift for ``check``.
+
+A MISSING TICK IS A WALL TOO (:func:`rejudge`): where the family binds ``merge`` to ``ci`` the render places the tick
+in every GitHub adopter, so a forge that holds none is an adopter that never landed its render -- a release there
+dispatched nothing and still said "the next PR run judges it", and the released PR sat. The refusal names the repo
+and the door (render and land the tick). Where ``merge`` is bound elsewhere no tick is rendered and its executor
+re-judges; off GitHub, Gitea's rendered ``merge.yml`` re-judges on its own schedule.
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ from dev_lab.dev.ciworkflows import workflows
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgework import GITHUB, Client
+from dev_lab.dev.roles import CI, MERGE, Roles, Unbound, roles_of
 
 __all__ = ['ACTIVE', 'MERGE_TICK', 'disabled', 'main', 'rejudge']
 
@@ -44,6 +51,10 @@ MERGE_TICK: Final = 'merge-tick.yml'
 ACTIVE: Final = 'active'
 
 _ENABLE_DOOR: Final = 'gh workflow enable {name} --repo {owner}/{repo} (a main-session door)'
+_RENDER_DOOR: Final = (
+    'in {owner}/{repo} run `python -m dev_lab.dev.ciworkflows render` and land the rendered '
+    f'.github/workflows/{MERGE_TICK}'
+)
 _NOT_FOUND: Final = 404
 
 
@@ -70,17 +81,31 @@ def disabled(client: Client, names: Iterable[str]) -> list[str]:
     ]
 
 
-def rejudge(client: Client) -> tuple[bool, str]:
-    """Dispatch :data:`MERGE_TICK` on the default branch; whether it is asked (or nothing asks it), and the line said.
+def _missing(client: Client, roles: Roles | None) -> tuple[bool, str]:
+    """No :data:`MERGE_TICK` on the forge: a wall where ``merge`` is on ``ci`` (the render places it), else nothing."""
+    where = f'{client.forge.owner}/{client.forge.repo}'
+    try:
+        executor = (roles or roles_of(client.forge)).of(MERGE)
+    except Unbound as unbound:
+        return False, f'no {MERGE_TICK} on the forge and the merge role unreadable: {" ".join(str(unbound).split())}'
+    if executor.kind != CI:
+        return True, f'merge is bound to {executor} for {where}: no tick to dispatch, its executor judges it again'
+    door = _RENDER_DOOR.format(owner=client.forge.owner, repo=client.forge.repo)
+    return False, f'no {MERGE_TICK} on the forge for {where}: nothing re-judges it until a PR run -- door: {door}'
 
-    Not GitHub: the serve tick re-judges (Gitea's own merge workflow), so nothing is dispatched. A disabled tick is
-    the drift wall, never a silent success.
+
+def rejudge(client: Client, *, roles: Roles | None = None) -> tuple[bool, str]:
+    """Dispatch :data:`MERGE_TICK` on the default branch; whether it is asked (or nothing needs asking), and the line.
+
+    Not GitHub: Gitea's rendered ``merge.yml`` re-judges on its schedule, so nothing is dispatched. A disabled tick is
+    the drift wall, and a tick missing where *roles* (default: the family's) binds ``merge`` to ``ci`` the adoption
+    wall -- never a silent success.
     """
     if client.backend is not GITHUB:
-        return True, 'the serve tick judges it again'
+        return True, "Gitea's merge.yml judges it again on its schedule"
     state = _state(client, MERGE_TICK)
     if state is None:
-        return True, f'no {MERGE_TICK} on the forge: the next PR run judges it again'
+        return _missing(client, roles)
     if state != ACTIVE:
         return False, _wall(client, MERGE_TICK, state)
     branch = str(client.call('GET', client.repo)['default_branch'])
@@ -115,5 +140,5 @@ if __name__ == '__main__':
     raise SystemExit(main())
 
 
-# GitHub's merge tick asked by event, and its disabled state a wall (user ruling 2026-12-14), new here
+# GitHub's merge tick asked by event, its disabled state a wall (user ruling 2026-12-14) and a missing one, new here
 __provenance__ = ('original',)
