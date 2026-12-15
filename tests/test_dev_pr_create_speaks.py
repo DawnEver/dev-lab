@@ -101,9 +101,14 @@ def test_the_deadline_flushes_stdout_before_it_stops(monkeypatch: pytest.MonkeyP
             events.append('flush')
 
     monkeypatch.setattr(sys, 'stdout', Out())
-    done = threading.Event()
-    forgedeadline.bounded(
-        lambda: int(done.wait(0.5)), ['pr', 'create'], deadline_s=0.05, stop=lambda code: events.append(f'stop {code}')
-    )
-    done.set()
+    stopped = threading.Event()
+
+    def stop(code: int) -> None:
+        events.append(f'stop {code}')
+        stopped.set()
+
+    # The verb blocks until the deadline has STOPPED it (os._exit never returns), so no scheduler delay can let the
+    # verb finish first and cancel the timer, nor the assert read the events before stop is recorded.
+    forgedeadline.bounded(lambda: int(stopped.wait(60)), ['pr', 'create'], deadline_s=0.05, stop=stop)
+    assert stopped.is_set(), 'the deadline fired and stopped the verb'
     assert events[-2:] == ['flush', 'stop 1']
