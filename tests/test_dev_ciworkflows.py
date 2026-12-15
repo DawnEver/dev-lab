@@ -664,9 +664,9 @@ def test_a_declared_cache_renders_one_cache_step_keyed_on_its_file_just_before_t
     }
     caches = [step for step in steps if 'actions/cache' in step.get('uses', '') and 'if' not in step]
     assert caches == [steps[setup - 1]], 'one step (the toolchain cache is conditional)'
-    assert not any('actions/cache' in step.get('uses', '') for step in jobs['part-linux']['steps']), (
-        'PLANTED CONTROL: no cache declared, no cache step'
-    )
+    assert not any(
+        'actions/cache' in step.get('uses', '') and 'if' not in step for step in jobs['part-linux']['steps']
+    ), 'PLANTED CONTROL: no cache declared, no cache step'
 
 
 def _forgets_keys(job: dict[str, Any]) -> bool:
@@ -1894,7 +1894,7 @@ def test_a_venv_on_the_runner_s_python3_is_refused_at_render_and_the_placeholder
     manifest.write_text(_AMBIENT_CHECK.format(venv=ciworkflowrefusals.VENV_PLACEHOLDER), encoding='utf-8')
     (step,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert step['run'] == FAMILY_VENV + ' "$RUNNER_TEMP/door"'
-    monkeypatch.setattr(ciworkflows, 'FAMILY_VENV', family_venv('3.99'))
+    monkeypatch.setattr(ciworkflowrefusals, 'FAMILY_VENV', family_venv('3.99'))
     (moved,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert '--python 3.99' in moved['run']
 
