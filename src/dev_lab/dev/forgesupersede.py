@@ -21,7 +21,7 @@ A REQUEST'S RUN IS RELEASED THE SAME WAY (toolchain, 2026-12-14: a seat full of 
 integration branch no room). A request is pinned to its sha, so a NEWER head never inherits its result; but once
 its ref moved on to a head its result does not carry to, its ref is gone (PR closed or merged), or the integration
 tip already contains its sha, it verifies nothing anyone will land: every job is cancelled and the request is
-settled ``refused at this commit: superseded by <tip> -- <why>`` (:func:`request_reason`), DONE, so no host retakes
+settled ``refused at this commit: superseded by <tip> -- <why>`` (:func:`_request_reason`), DONE, so no host retakes
 it, and the line names the door to ask again at the tip.
 """
 
@@ -53,7 +53,6 @@ __all__ = [
     'SUPERSEDED_BY',
     'drain_settled',
     'overdue',
-    'request_reason',
     'settle_superseded',
     'supersede',
     'superseded_reason',
@@ -77,7 +76,7 @@ def superseded_reason(tip: str, why: str) -> str:
     return owned(Owner.SCHEDULING, f'{SUPERSEDED_BY} {tip} -- {why}')
 
 
-def request_reason(tip: str, why: str) -> str:
+def _request_reason(tip: str, why: str) -> str:
     """A released request's settlement: refused at its commit (DONE), superseded by *tip*, *why*, and the door."""
     return owned(Owner.SCHEDULING, f'{REFUSED_AT_COMMIT} {SUPERSEDED_BY} {tip} -- {why}; {_ASK_AGAIN}')
 
@@ -188,7 +187,7 @@ def supersede(
     and its run carries what the drained tasks finished (:mod:`dev_lab.dev.forgecarry`) -- and is returned. A
     task past its deadline is cancelled alone, its tests left for the tip. Once none runs the run is released
     ``superseded by <tip>`` and dropped: one alarm. A REQUEST'S run is never drained: its result carries to no
-    tip, so every job is cancelled and the request settled (:func:`request_reason`).
+    tip, so every job is cancelled and the request settled (:func:`_request_reason`).
     """
     if run.request:
         why = f'{run.ref} is gone' if tip == REF_GONE else f'{run.ref} moved on or landed: its run verifies nothing'
@@ -204,7 +203,7 @@ def supersede(
             )
         )
         say(f'{tag}: {subject} -- jobs {" ".join(ids) or "none"} cancelled')
-        forgerunpost.release(client, run, request_reason(tip, why), say)
+        forgerunpost.release(client, run, _request_reason(tip, why), say)
         drop(run)
         return None
     if tip == REF_GONE:  # no tip to drain for: every job goes, started ones too
@@ -284,7 +283,7 @@ def settle_superseded(root: Path, client: Client, ref: str) -> list[tuple[str, s
     integration tip already contains is superseded by that tip, the ref's own tip too. Only a live or lapsed
     CLAIM (a ``pending`` part) is settled: a verdict stands, a run ``publishing`` its record finishes, and a live
     tip that has not landed is never touched. The owning host's next tick drains the run (:func:`drain_settled`).
-    A REQUEST on an earlier head -- waiting or claimed, never a verdict -- is settled too (:func:`request_reason`):
+    A REQUEST on an earlier head -- waiting or claimed, never a verdict -- is settled too (:func:`_request_reason`):
     an earlier head's request verifies nothing the tip will land.
     """
     integration = _integration(root)
@@ -322,7 +321,7 @@ def _settle_requests(client: Client, sha: str, by: str, history: Sequence[Commit
         if holder is not None and holder.progress.startswith(PUBLISHING):
             continue
         why = f'settled by forge run supersede; was {(holder.progress or "claimed") if holder else "waiting"}'
-        status_post(client, sha, context=context, state='error', description=request_reason(by, why))
+        status_post(client, sha, context=context, state='error', description=_request_reason(by, why))
         settled.append((sha, context, by))
     return settled
 
