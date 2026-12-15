@@ -174,9 +174,7 @@ def _verdict_gap(body: str, inherited: Callable[[], frozenset[str]] | None = Non
 
 
 def merge_base(client: Client, pull: PullRequest) -> str:
-    """PR *pull*'s merge base with its target, as the forge names it; ``''`` when it names none.
-
-    Gitea names it on the pull (``merge_base``), GitHub through its compare.
+    """PR *pull*'s merge base with its target as the forge names it (Gitea on the pull, GitHub by compare), or ``''``.
 
     Raises:
         ForgeCallFailed: the forge did not answer.

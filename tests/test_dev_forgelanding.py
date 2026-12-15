@@ -67,9 +67,11 @@ class _RecordForge(StateForge):
 def _verdict(forge: _RecordForge, sha: str, *failing: str) -> None:
     """Plant the forge's tests/base verdict at *sha*: green, or red with a record naming each *failing* node."""
     url = f'https://forge.example.org/attachments/{sha[:8]}.json.gz'
-    red = {'status': 'fail', 'evidence': 'observed', 'reason': {'kind': 'fail', 'text': ''}}
+    red = {'status': 'error', 'evidence': 'observed', 'reason': {'kind': 'fail', 'text': ''}}
     cells = dict.fromkeys(failing, red)
-    forge.records[url] = gzip.compress(json.dumps({'cells': cells | {'t.py::ok': {'status': 'ok'}}}).encode('utf-8'))
+    forge.records[url] = gzip.compress(
+        json.dumps({'cells': cells | {'t.py::ok': {'status': 'ok', 'evidence': 'observed'}}}).encode('utf-8')
+    )
     state = 'failure' if failing else 'success'
     status_post(forge, sha, context='tests/base', state=state, description='scope=incremental', target_url=url)
 
