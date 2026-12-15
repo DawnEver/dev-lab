@@ -152,8 +152,30 @@ def jobs() -> int:
 CARGO_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': CARGO_MEM_GB}
 #: The least a measured cargo step claims, in GB: a warm run's tiny peak never prices a claim below it.
 CARGO_FLOOR_GB: Final = 1.0
-#: Under what the learned table keeps a cargo step's runs, keyed by its crate manifest (and source identity).
-CARGO_PRODUCER: Final = 'verify:cargo'
+#: Under what the learned table keeps a cargo step's runs, keyed by its crate manifest (and source identity): each
+#: peak normalized to :data:`CARGO_CPUS` jobs on write (:func:`learn_cargo`), whatever ``-j`` the run used.
+CARGO_PRODUCER: Final = f'verify:cargo@j{CARGO_CPUS}'
+#: Where the code before the normalization kept its peaks, each at the box's :func:`jobs` when it learned them: read
+#: once at this box's own :func:`jobs` (a pure function of its cores and reserve) and rewritten (:func:`_normalized`).
+_AT_BOX_JOBS_PRODUCER: Final = 'verify:cargo'
+
+
+def _rescaled(peak_gb: float, learned_at: float, claimed_at: float) -> float:
+    """*peak_gb* measured at *learned_at* jobs, at *claimed_at* jobs: :data:`CARGO_FLOOR_GB` plus a per-job share."""
+    if peak_gb <= CARGO_FLOOR_GB:
+        return peak_gb  # a warm run's peak below the base has no per-job share to scale
+    return CARGO_FLOOR_GB + (peak_gb - CARGO_FLOOR_GB) * claimed_at / max(1.0, learned_at)
+
+
+def _normalized(repo: str, crate: str, source: str) -> None:
+    """Rewrite *crate*'s runs kept by the old code (at this box's :func:`jobs`) at :data:`CARGO_CPUS`, once."""
+    for needs in ((crate,), (crate, source)):
+        old = learned.run_of(repo, _AT_BOX_JOBS_PRODUCER, needs)
+        if old is None or learned.run_of(repo, CARGO_PRODUCER, needs) is not None:
+            continue
+        peak = _rescaled(old.peak_mem_gb, CARGO_COST['cpu'], CARGO_CPUS)
+        run = learned.Run(peak, old.cpu_s, old.wall_s, old.tree_files, old.env_files)
+        learned.record_run(repo, CARGO_PRODUCER, needs, run, ended=learned.EXITED)
 
 
 def cargo_cost(
@@ -167,14 +189,14 @@ def cargo_cost(
     no *repo* to learn under) claims *cold_gb* (:data:`CARGO_MEM_GB`; :data:`CARGO_PACKAGE_MEM_GB` for a package
     selection, :func:`dev_lab.dev.cargobox.priced_as`). Never above *cap_gb* (default :func:`usable_mem_gb`): a
     claim larger than the box could never be admitted, so it would wait forever (WS5, 2026-12-08: 13.15 GB learned on
-    a 12.1 GB box).
+    a 12.1 GB box). A measure (kept at :data:`CARGO_CPUS` jobs) is claimed at :data:`CARGO_COST`'s cores.
     """
     cap = usable_mem_gb() if cap_gb is None else cap_gb
     if not repo:
         return {**CARGO_COST, 'mem_gb': min(cold_gb, cap)}
-    cold = learned.Run(peak_mem_gb=cold_gb / learned.BOX_HEADROOM, cpu_s=1.0, wall_s=1.0)
-    prior = learned.run_of(repo, CARGO_PRODUCER, (crate,)) or cold
-    peak = learned.demand(repo, CARGO_PRODUCER, (crate, source), prior=prior)['mem_gb']
+    _normalized(repo, crate, source)
+    run = learned.run_of(repo, CARGO_PRODUCER, (crate, source)) or learned.run_of(repo, CARGO_PRODUCER, (crate,))
+    peak = cold_gb / learned.BOX_HEADROOM if run is None else _rescaled(run.peak_mem_gb, CARGO_CPUS, CARGO_COST['cpu'])
     return {**CARGO_COST, 'mem_gb': min(cap, max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3)))}
 
 
@@ -182,16 +204,16 @@ def learn_cargo(repo: str, record: Path, crate: str, source: str, *, jobs: float
     """Keep what the box measured of the cargo step on *crate* at *source* recorded at *record*, if it ran.
 
     The crate's cold measure keeps its largest peak; a memory kill is learned at its peak (the claim it died at), so
-    the retry claims the headroom above it, never the same. A run at *jobs* other than :data:`CARGO_COST`'s cores
-    is learned as its peak at those cores (a base plus a per-job share, as the claim was scaled down): a box
+    the retry claims the headroom above it, never the same. The peak of a run at *jobs* (default
+    :data:`CARGO_COST`'s cores, what an unscaled claim runs at) is kept at :data:`CARGO_CPUS` jobs, a constant (a
+    base plus a per-job share, :func:`_rescaled`), so a box of other cores reads it back at its own width: a box
     2026-12-11 died at -j 1 at 3.0 GB three times, its peak read as a full-width one below the known, never rising.
     """
     ended = read_ended(record)
     if not repo or not isinstance(ended, ProcessEnd) or ended.peak_mem_bytes <= 0:
         return
-    peak = ended.peak_mem_bytes / GB
-    if jobs:
-        peak = CARGO_FLOOR_GB + max(0.0, peak - CARGO_FLOOR_GB) * CARGO_COST['cpu'] / jobs
+    _normalized(repo, crate, source)
+    peak = _rescaled(ended.peak_mem_bytes / GB, jobs or CARGO_COST['cpu'], CARGO_CPUS)
     run = learned.Run(peak, ended.cpu_s, max(ended.wall_s, 1e-3))
     cold = learned.run_of(repo, CARGO_PRODUCER, (crate,))
     if ended.reason == 'memory' or cold is None or run.peak_mem_gb > cold.peak_mem_gb:
