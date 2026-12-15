@@ -44,6 +44,7 @@ from dev_lab.dev.jobparts import systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
 from dev_lab.dev.ostiers import SHARD_JOB
 from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, ambient_venvs, family_venv
+from dev_lab.dev.rusttoolchain import CHANNEL
 from dev_lab.dev.taskkeys import REVIEW_TASK, secret_name
 
 #: A repo declares no placement: the roles are the kinds the test carries (_roles_fixtures; EVERY_CI by default).
@@ -661,10 +662,11 @@ def test_a_declared_cache_renders_one_cache_step_keyed_on_its_file_just_before_t
         'uses': 'actions/cache@v4',
         'with': {'path': 'output/cache/corpus', 'key': "corpus-${{ runner.os }}-${{ hashFiles('corpus.lock') }}"},
     }
-    assert [step for step in steps if 'actions/cache' in step.get('uses', '')] == [steps[setup - 1]], 'one step'
-    assert not any('actions/cache' in step.get('uses', '') for step in jobs['part-linux']['steps']), (
-        'PLANTED CONTROL: no cache declared, no cache step'
-    )
+    caches = [step for step in steps if 'actions/cache' in step.get('uses', '') and 'if' not in step]
+    assert caches == [steps[setup - 1]], 'one step (the toolchain cache is conditional)'
+    assert not any(
+        'actions/cache' in step.get('uses', '') and 'if' not in step for step in jobs['part-linux']['steps']
+    ), 'PLANTED CONTROL: no cache declared, no cache step'
 
 
 def _forgets_keys(job: dict[str, Any]) -> bool:
@@ -1892,7 +1894,7 @@ def test_a_venv_on_the_runner_s_python3_is_refused_at_render_and_the_placeholder
     manifest.write_text(_AMBIENT_CHECK.format(venv=ciworkflowrefusals.VENV_PLACEHOLDER), encoding='utf-8')
     (step,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert step['run'] == FAMILY_VENV + ' "$RUNNER_TEMP/door"'
-    monkeypatch.setattr(ciworkflows, 'FAMILY_VENV', family_venv('3.99'))
+    monkeypatch.setattr(ciworkflowrefusals, 'FAMILY_VENV', family_venv('3.99'))
     (moved,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert '--python 3.99' in moved['run']
 
@@ -1974,3 +1976,21 @@ def test_a_merge_step_dispatches_nothing_on_an_unmerged_line() -> None:
             [sh, '-c', script], env={'said': said}, capture_output=True, text=True, encoding='utf-8', check=True
         )
         assert 'merged=true' not in out.stdout, run
+
+
+def test_the_linux_base_part_installs_the_family_toolchain_with_clippy_before_its_tests(tmp_path: Path) -> None:
+    """dev-lab #2024: the runner's rustup holds only stable, so the clippy control xfailed in CI and never ran.
+
+    The Linux tests/base row installs :data:`CHANNEL` with clippy, cached, before it syncs; no other row pays for it.
+    """
+    _hosted(tmp_path)
+    steps = workflows(tmp_path)['ci.yml']['jobs']['part']['steps']
+    rust = [step for step in steps if CHANNEL in json.dumps(step)]
+    assert [step.get('uses', step.get('run', '')).split(' --')[0] for step in rust] == [
+        'actions/cache@v4', f'rustup toolchain install {CHANNEL}'
+    ]  # fmt: skip
+    assert '--component clippy' in rust[1]['run']
+    assert all(step['if'] == "${{ matrix.part == 'base' && runner.os == 'Linux' }}" for step in rust)
+    assert '@rust-channel@' not in json.dumps(steps), 'the placeholder renders'
+    produce = next(at for at, step in enumerate(steps) if 'jobparts produce' in step.get('run', ''))
+    assert steps.index(rust[1]) < produce

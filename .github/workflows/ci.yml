@@ -217,6 +217,20 @@
           "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils findutils"
         },
         {
+          "name": "Cache the family Rust toolchain",
+          "if": "${{ matrix.part == 'base' && runner.os == 'Linux' }}",
+          "uses": "actions/cache@v4",
+          "with": {
+            "path": "~/.rustup/toolchains/1.100.0-*\n~/.rustup/update-hashes/1.100.0-*",
+            "key": "rust-1.100.0-clippy-${{ runner.os }}-${{ runner.arch }}"
+          }
+        },
+        {
+          "name": "Install the family Rust toolchain with clippy",
+          "if": "${{ matrix.part == 'base' && runner.os == 'Linux' }}",
+          "run": "rustup toolchain install 1.100.0 --profile minimal --component clippy --no-self-update"
+        },
+        {
           "name": "Sync the part's extras",
           "shell": "bash",
           "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
