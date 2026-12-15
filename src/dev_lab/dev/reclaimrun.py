@@ -58,7 +58,7 @@ __all__ = ['BATCH', 'BUDGET_S', 'REPORTED', 'detach', 'gates_or_none', 'main', '
 BATCH: Final = 10
 #: Seconds one run judges before deferring the rest: the branch phase must be reached on a repo of hundreds of trees.
 BUDGET_S: Final = 600.0
-#: The stamp, under the main checkout's ``output/logs``, naming the last reclaim log :func:`unreported` has said.
+#: The stamp, beside the main checkout's dated logs, naming the last reclaim log :func:`unreported` has said.
 REPORTED: Final = 'reclaim.reported'
 #: The cause each reclaimed thing is said with: the criteria that held when it went.
 _CAUSES: Final = {
