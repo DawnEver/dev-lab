@@ -123,7 +123,7 @@ class HeadAbsent(subprocess.CalledProcessError):
 
     def __init__(self, sha: str, cause: str) -> None:
         """Commit *sha* is absent from the checkout; *cause* is what its fetch said."""
-        super().__init__(128, ['git', 'fetch', 'origin', sha], stderr=cause)
+        super().__init__(128, ('hold_head', sha), stderr=cause)
         self.sha = sha
 
     def __str__(self) -> str:
@@ -131,8 +131,8 @@ class HeadAbsent(subprocess.CalledProcessError):
         return (
             f'commit {self.sha[:12]} is absent and its fetch failed ({self.stderr or "origin did not serve it"}), '
             f'so its declaration cannot be read and the forge verdict was not judged -- door: the judging box '
+            f'fetching origin (python -m dev_lab.dev.netverb -- git fetch origin {self.sha}) or the remote serving it '
             '(VERDICTS-FROM-THE-FORGE)'
-            f'fetching origin (python -m dev_lab.dev.netverb -- git fetch origin {self.sha}) or the remote serving it'
         )
 
 
