@@ -70,8 +70,8 @@ UNCLASSIFIED: Final = 'unclassified'
 #: What marks a kindless question as the user's: an account, a push or publication, a budget, a grant or a drop.
 _USER_WORDS: Final = re.compile(
     r'\b(?:push(?:es|ed|ing)?|accounts?|credentials?|tokens?|secrets?|budgets?|costs?|quotas?|core-hours?|grants?|'
-    r'authori[sz]e|approve|consent|receipt|writeroots|hosts-config|drop(?:s|ped|ping)?|delet(?:e|es|ed|ing)|'
-    r'discard(?:s|ed)?|retir(?:e|es|ed|ing)|remov(?:e|es|ed|ing))\b',
+    r'authori[sz]e|approve|consent|receipt|writeroots|hosts-config|drop(?:s|ped|ping)?|delete[sd]?|deleting|'
+    r'discard(?:s|ed)?|retire[sd]?|retiring|remove[sd]?|removing)\b',
     re.IGNORECASE,
 )
 #: What marks a kindless question as a PROPOSED row: the word, a D267 citation, or a new verb, rule or term.
