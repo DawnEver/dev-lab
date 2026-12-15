@@ -16,11 +16,18 @@ EVERY SUPERSEDED CLAIM SETTLES ``error`` ``superseded by <sha>`` (:data:`SUPERSE
 --ref <ref>`` (:func:`settle_superseded`) posts the same settlement from any workstation for every claim on the
 ref's earlier heads; the owning host's next tick then withdraws and drains that run, posting nothing
 (:func:`drain_settled`).
+
+A REQUEST'S RUN IS RELEASED THE SAME WAY (toolchain, 2026-12-14: a seat full of hours-old WIP request runs left the
+integration branch no room). A request is pinned to its sha, so a NEWER head never inherits its result; but once
+its ref moved on to a head its result does not carry to, its ref is gone (PR closed or merged), or the integration
+tip already contains its sha, it verifies nothing anyone will land: every job is cancelled and the request is
+settled ``refused at this commit: superseded by <tip> -- <why>`` (:func:`request_reason`), DONE, so no host retakes
+it, and the line names the door to ask again at the tip.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
 from typing import Final
@@ -29,11 +36,12 @@ from dev_lab.dev import forgerunpost
 from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.forgealarm import RUN, Alarm
 from dev_lab.dev.forgecarry import contained, data_only, equivalent
-from dev_lab.dev.forgeclaim import Claim
+from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT, Claim
 from dev_lab.dev.forgecoalesce import DRAINING, PUBLISHING, earlier_tips
+from dev_lab.dev.forgerequest import CONTEXT_PREFIX
 from dev_lab.dev.forgerunstate import Cluster, Draining, Run, drop
 from dev_lab.dev.forgeschedule import coalesced, landing, load_schedule
-from dev_lab.dev.forgestatus import status_history, status_post
+from dev_lab.dev.forgestatus import CommitStatus, status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.producer import Owner, owned
@@ -45,6 +53,7 @@ __all__ = [
     'SUPERSEDED_BY',
     'drain_settled',
     'overdue',
+    'request_reason',
     'settle_superseded',
     'supersede',
     'superseded_reason',
@@ -59,11 +68,18 @@ NOT_LANDING: Final = '(not landing)'
 SUPERSEDED_BY: Final = 'superseded by'
 #: The status contexts a part's claim lives in (:func:`dev_lab.dev.platformparts.part_context`).
 _PART_CONTEXT: Final = 'tests/'
+#: The door a released request's line names: the asker asks again where the work now is.
+_ASK_AGAIN: Final = 'ask again at the tip: forge request tests --sha <tip> --paths ...'
 
 
 def superseded_reason(tip: str, why: str) -> str:
     """``superseded by <tip> -- <why>``, cut to a status description."""
     return owned(Owner.SCHEDULING, f'{SUPERSEDED_BY} {tip} -- {why}')
+
+
+def request_reason(tip: str, why: str) -> str:
+    """A released request's settlement: refused at its commit (DONE), superseded by *tip*, *why*, and the door."""
+    return owned(Owner.SCHEDULING, f'{REFUSED_AT_COMMIT} {SUPERSEDED_BY} {tip} -- {why}; {_ASK_AGAIN}')
 
 
 def superseding_tip(root: Path, run: Run) -> str:
@@ -80,20 +96,27 @@ def superseding_tip(root: Path, run: Run) -> str:
     (the user, 2026-12-07: useless HPC work is cleaned up by the mechanism, never by a hand cancel).
     A STARTED run of the INTEGRATION branch (a job submitted) is never superseded (D111): it is the only verdict
     ``integrate promote`` can read, and the branch moves faster than one run finishes.
+    A REQUEST'S run (module docstring) is superseded when landed, gone, or moved to a tip it does not carry to;
+    never for the landing rule, nor held to its ref being coalesced.
     """
-    if run.request:  # a request is pinned to its sha (dev_lab.dev.forgerequest): nothing supersedes it
-        return ''
     integration = _integration(root)
     if run.ref != integration and (landed := _landed(root, run.sha, integration)):
         return landed
     if _ref_gone(root, run):
         return REF_GONE
+    if run.request:
+        return _moved(root, run)
     if not landing(root, run.ref, load_schedule(root), load_policy(root)):
         return NOT_LANDING
     if run.job_ids and run.ref == integration:
         return ''
+    return _moved(root, run) if coalesced(root, run.ref) else ''
+
+
+def _moved(root: Path, run: Run) -> str:
+    """*run*'s ref's tip when it moved past *run*'s sha and *run*'s result does not carry there; else ``''``."""
     tip = tip_of(root, run.ref)
-    moved = tip and tip != run.sha and coalesced(root, run.ref)
+    moved = tip and tip != run.sha
     return tip if moved and not (equivalent(root, run.sha, tip) or data_only(root, run.sha, tip)) else ''
 
 
@@ -164,8 +187,26 @@ def supersede(
     (:func:`overdue`) the run keeps its claim -- so the tip waits behind it (:mod:`dev_lab.dev.forgecoalesce`)
     and its run carries what the drained tasks finished (:mod:`dev_lab.dev.forgecarry`) -- and is returned. A
     task past its deadline is cancelled alone, its tests left for the tip. Once none runs the run is released
-    ``superseded by <tip>`` and dropped: one alarm.
+    ``superseded by <tip>`` and dropped: one alarm. A REQUEST'S run is never drained: its result carries to no
+    tip, so every job is cancelled and the request settled (:func:`request_reason`).
     """
+    if run.request:
+        why = f'{run.ref} is gone' if tip == REF_GONE else f'{run.ref} moved on or landed: its run verifies nothing'
+        ids = cluster.cancel(run)
+        subject = f'the request run {run.context} of {run.sha[:12]} was superseded by {tip[:12]}'
+        alarm(
+            Alarm(
+                RUN,
+                run.repo_url,
+                subject,
+                f'{why}; jobs {" ".join(ids) or "none"} cancelled',
+                context=Context(sha=run.sha),
+            )
+        )
+        say(f'{tag}: {subject} -- jobs {" ".join(ids) or "none"} cancelled')
+        forgerunpost.release(client, run, request_reason(tip, why), say)
+        drop(run)
+        return None
     if tip == REF_GONE:  # no tip to drain for: every job goes, started ones too
         reason = superseded_reason(REF_GONE, f'{run.ref} is gone and no live head carries its result')
         _cancel_orphan(client, run, cluster=cluster, say=say, alarm=alarm, tag=tag, reason=reason)
@@ -243,6 +284,8 @@ def settle_superseded(root: Path, client: Client, ref: str) -> list[tuple[str, s
     integration tip already contains is superseded by that tip, the ref's own tip too. Only a live or lapsed
     CLAIM (a ``pending`` part) is settled: a verdict stands, a run ``publishing`` its record finishes, and a live
     tip that has not landed is never touched. The owning host's next tick drains the run (:func:`drain_settled`).
+    A REQUEST on an earlier head -- waiting or claimed, never a verdict -- is settled too (:func:`request_reason`):
+    an earlier head's request verifies nothing the tip will land.
     """
     integration = _integration(root)
     tip = tip_of(root, ref)
@@ -264,6 +307,23 @@ def settle_superseded(root: Path, client: Client, ref: str) -> list[tuple[str, s
             why = f'settled by forge run supersede; was {holder.progress or "claimed"}'
             status_post(client, sha, context=context, state='error', description=superseded_reason(by, why))
             settled.append((sha, context, by))
+        settled += _settle_requests(client, sha, by, history)
+    return settled
+
+
+def _settle_requests(client: Client, sha: str, by: str, history: Sequence[CommitStatus]) -> list[tuple[str, str, str]]:
+    """Settle each request on earlier head *sha* still open (pending, or released retryable) for *by*; one row each."""
+    settled = []
+    for context in sorted({one.context for one in history if one.context.startswith(CONTEXT_PREFIX)}):
+        last = [one for one in history if one.context == context][-1]
+        if last.state not in {'pending', 'error'} or REFUSED_AT_COMMIT in last.description:
+            continue
+        holder = Claim.parse(last.description) if last.state == 'pending' else None
+        if holder is not None and holder.progress.startswith(PUBLISHING):
+            continue
+        why = f'settled by forge run supersede; was {(holder.progress or "claimed") if holder else "waiting"}'
+        status_post(client, sha, context=context, state='error', description=request_reason(by, why))
+        settled.append((sha, context, by))
     return settled
 
 

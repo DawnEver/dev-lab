@@ -87,6 +87,31 @@ def test_an_unclaimed_request_past_its_deadline_is_settled_error_once() -> None:
     assert expire(forge, OLD, status_history(forge, OLD), NOW) == [], 'settled once'  # type: ignore[arg-type]
 
 
+def test_an_undated_request_waiting_past_its_classs_starve_bound_is_settled_error_once() -> None:
+    """Toolchain 2026-12-14: an ask with no ``until`` waited forever; ``starve_after`` of ``request`` bounds it.
+
+    PLANTED CONTROLS: the same ask within the bound, a claimed one past it, and no bound at all are left alone.
+    """
+    forge = StateForge()
+    _post(forge, OLD, 'stale', 'pending', request_line('bob'))
+    _post(forge, OLD, 'held', 'pending', request_line('bob'))
+    _post(forge, OLD, 'held', 'pending', CLAIM.description())
+    asked = status_history(forge, OLD)[0].created  # type: ignore[arg-type]
+    assert asked is not None
+    bound = timedelta(hours=6)
+    within = expire(forge, OLD, status_history(forge, OLD), asked + bound, undated=bound)  # type: ignore[arg-type]
+    assert within == [], 'within the bound it waits'
+    later = asked + bound + timedelta(minutes=30)
+    assert expire(forge, OLD, status_history(forge, OLD), later) == [], 'no bound: it waits'  # type: ignore[arg-type]
+    lines = expire(forge, OLD, status_history(forge, OLD), later, undated=bound)  # type: ignore[arg-type]
+    assert lines == [f'expired request/stale at {OLD[:12]}: unclaimed 6.5 h, past the 6 h starve_after bound']
+    latest = {one.context: one for one in status_list(forge, OLD)}  # type: ignore[arg-type]
+    assert latest[request_context('stale')].state == 'error'
+    assert latest[request_context('stale')].description.startswith(f'{REFUSED_AT_COMMIT} no room: unclaimed 6.5 h')
+    assert latest[request_context('held')].description == CLAIM.description()
+    assert expire(forge, OLD, status_history(forge, OLD), later, undated=bound) == [], 'settled once'  # type: ignore[arg-type]
+
+
 def test_the_drain_closes_every_open_request_issue_once_naming_the_migration() -> None:
     """D525: no host reads a request issue any more; each open one is closed ONCE, its comment naming why.
 

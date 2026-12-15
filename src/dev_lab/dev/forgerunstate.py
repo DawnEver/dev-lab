@@ -252,7 +252,7 @@ class Run:
     #: When this integration run was first seen queued with no task started, on the cluster's clock; ``0.0`` else.
     queued_at: float = 0.0
     #: The ``request/<n>`` context of a request a verification seat runs (:mod:`dev_lab.dev.forgeseatrequest`); ''
-    #: for a part. A request is pinned to its sha: never superseded, settled on its own context.
+    #: for a part. A request is pinned to its sha (never carried to a newer head), released once that head is stale.
     request: str = ''
     #: The cores a request run holds (its claimed demand), counted against ``[serve.requests] max_cores``.
     cpu: float = 0.0
