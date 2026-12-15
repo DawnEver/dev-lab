@@ -25,10 +25,13 @@ from dev_lab.dev._famconfig_cargo_rows import (
     RUST_LINTS,
     clippy_flags,
     denied_lints,
+    unknown_lints,
+    warn_by_default,
 )
 from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, ProducerExit, producing
+from dev_lab.dev.rusttoolchain import CHANNEL
 from tests._box_fake import ended, record
 
 
@@ -484,15 +487,23 @@ def test_a_red_targeted_crate_step_names_each_failing_test(tmp_path: Path) -> No
 
 
 _UNUSED = 'pub fn f() -> u8 {\n    let unused = 1;\n    2\n}\n'
+_RECURSION = 'pub fn f(x: u8) -> u8 {\n    f(x)\n}\n'
 _PEDANTIC = '/// One.\n#[must_use]\npub fn f(x: u8) -> u32 {\n    x as u32\n}\n'
 _MANIFEST = '[package]\nname = "planted"\nversion = "0.1.0"\nedition = "2021"\n'
 
 
-@pytest.mark.parametrize(('source', 'fails'), [(_UNUSED, True), (_PEDANTIC, False)])
+@pytest.mark.parametrize(
+    ('source', 'fails', 'lint'),
+    [
+        (_UNUSED, True, 'unused_variables'),
+        (_RECURSION, True, 'unconditional_recursion'),
+        (_PEDANTIC, False, 'cast_lossless'),
+    ],
+)
 def test_a_plain_rustc_warning_fails_the_clippy_step_and_a_pedantic_one_only_warns(
-    tmp_path: Path, source: str, *, fails: bool
+    tmp_path: Path, source: str, lint: str, *, fails: bool
 ) -> None:
-    """Toolchain 2026-12-14: with no ``-D warnings``, the rows' rustc groups keep an unused variable fatal.
+    """Toolchain 2026-12-14: with no ``-D warnings``, the rows' rustc warn-by-default denies keep a warning fatal.
 
     PLANTED CONTROL: a pedantic lint (``cast_lossless``) warns and the step passes (machine-application-cli D46).
     """
@@ -503,12 +514,49 @@ def test_a_plain_rustc_warning_fails_the_clippy_step_and_a_pedantic_one_only_war
     (tmp_path / 'src' / 'lib.rs').write_text(source, encoding='utf-8')
     manifest = tmp_path / 'Cargo.toml'
     manifest.write_text(_MANIFEST, encoding='utf-8')
-    env = {**os.environ, 'CARGO_TARGET_DIR': str(tmp_path / 'target')}
+    # the family toolchain, as a repo's rendered rust-toolchain.toml selects it: its lint names are the rows'
+    env = {**os.environ, 'CARGO_TARGET_DIR': str(tmp_path / 'target'), 'RUSTUP_TOOLCHAIN': CHANNEL}
     lock = [cargo, 'generate-lockfile', '--offline', '--manifest-path', str(manifest)]
     assert _door.run(lock, env=env, check=False).returncode == 0
     argv = cargostep.argv(cargo, str(manifest), 'clippy')
     done = _door.run(argv, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
     assert (done.returncode != 0) is fails, done.stderr[-2000:]
-    assert ('unused variable' in done.stderr) is fails
-    if not fails:
-        assert 'cast_lossless' in done.stderr, 'pedantic still WARNS: the rows keep it visible'
+    named = {lint, lint.replace('_', '-')}
+    assert any(one in done.stderr for one in named), f'{lint} is named: an error, or (pedantic) a visible warning'
+    assert 'unknown lint' not in done.stderr, 'every row is a lint of the family toolchain'
+
+
+_PLANTED_HELP = (
+    '    dead-code  warn  meaning\n    warnings  warn  all\n    box-pointers  allow  x\n'
+    'Lint groups provided by rustc:\n    unused  warn  y\n'
+)
+
+
+def test_the_denied_rustc_lints_are_exactly_the_pinned_toolchains_warn_by_default_set(tmp_path: Path) -> None:
+    """A toolchain bump cannot silently reopen the gap: the committed set is re-read from the pinned rustc.
+
+    PLANTED CONTROL: the parser reads a lint row's level, never a group row nor ``warnings`` itself.
+    """
+    assert warn_by_default(_PLANTED_HELP) == ('dead_code',)
+    assert unknown_lints('warning: unknown lint: `tail_call_track_caller`') == {'tail_call_track_caller'}
+    rustup = shutil.which('rustup')
+    if rustup is None:
+        pytest.xfail('no rustup on this host: the pinned rustc cannot be read here')
+    argv = [rustup, 'run', CHANNEL, 'rustc', '-W', 'help']
+    done = _door.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
+    if done.returncode != 0:
+        pytest.xfail(f'rustc {CHANNEL} cannot run here (rustup toolchain install {CHANNEL}): {done.stderr[-300:]}')
+    listed = warn_by_default(done.stdout)
+    (tmp_path / 'probe.rs').write_text('', encoding='utf-8')
+    deny = [flag for lint in listed for flag in ('-D', lint)]
+    probe = [rustup, 'run', CHANNEL, 'rustc', '--crate-type', 'lib', '--emit', 'metadata', '--out-dir', str(tmp_path)]
+    tried = _door.run([*probe, *deny, str(tmp_path / 'probe.rs')], capture_output=True, text=True, check=False)
+    pinned = set(listed) - unknown_lints(tried.stderr)
+    _, exact, _ = CARGO_SECTION_ROWS[RUST_LINTS]
+    committed = {lint for lint, value in exact.items() if isinstance(value, dict)}
+    paste = ''.join(f"    '{lint}',\n" for lint in sorted(pinned))
+    assert committed == pinned, (
+        f'rustc {CHANNEL} warn-by-default drifted: new {sorted(pinned - committed)}, '
+        f'gone {sorted(committed - pinned)}; regenerate _RUSTC_WARN_BY_DEFAULT in '
+        f'dev_lab.dev._famconfig_cargo_rows with:\n{paste}'
+    )
