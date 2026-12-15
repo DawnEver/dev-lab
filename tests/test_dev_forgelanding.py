@@ -343,21 +343,95 @@ def test_break_glass_refuses_a_base_without_a_verdict_naming_it(
     assert 'request full --sha' in wall.door
 
 
-def test_break_glass_refuses_a_command_only_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#3871: a record naming only `cargo test <manifest>`, as main's does, hides any new test inside it."""
+CLIPPY = 'cargo clippy rust/Cargo.toml'
+
+
+def _described(forge: _RecordForge, sha: str, description: str) -> None:
+    """Plant a red tests/cargo verdict whose target is no record (a Gitea attachment page): only its description."""
+    url = f'https://forge.example.org/attachments/{sha[:8]}'
+    status_post(forge, sha, context='tests/cargo', state='failure', description=description, target_url=url)
+
+
+def test_break_glass_admits_command_only_failures_the_base_shares_naming_them_inherited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D108: until #2032 a command-only failing set equal to the base's is inherited, and said so."""
     _repo(tmp_path)
     _bound(monkeypatch, CI)
     forge = _RecordForge()
     number = _pull(forge)
     _cargo_wave(monkeypatch, forge, number)
-    _cargo(forge, HEAD, TEST, 'cargo clippy rust/Cargo.toml')
-    _cargo(forge, BASE, TEST, 'cargo clippy rust/Cargo.toml')
+    _cargo(forge, HEAD, TEST, CLIPPY)
+    _cargo(forge, BASE, TEST, CLIPPY)
+    assert breakglass_landing(tmp_path, forge, forge.pr_view(number)) == []
+    said = capsys.readouterr().err + capsys.readouterr().out
+    for command in (TEST, CLIPPY):
+        assert f'tests/cargo: {command} inherited (command-only; per-node diff unavailable' in said
+
+
+def test_break_glass_refuses_a_command_only_failure_new_to_the_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _cargo_wave(monkeypatch, forge, number)
+    _cargo(forge, HEAD, TEST, CLIPPY)
+    _cargo(forge, BASE, TEST)
     (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
     assert wall.rule == NEW_FAILURES
-    assert f'tests/cargo: {TEST}' in wall.cause
-    assert 'tests/cargo: cargo clippy rust/Cargo.toml' in wall.cause
-    assert '#1999/#2003' in wall.door
-    assert 'request full' in wall.door
+    assert f'tests/cargo: {CLIPPY}' in wall.cause
+    assert f'tests/cargo: {TEST}' not in wall.cause
+
+
+def test_break_glass_admits_head_cells_under_a_command_the_base_fails_without_a_node_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An upgraded producer: the head names cells, the base only the command it fails."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _cargo_wave(monkeypatch, forge, number)
+    _cargo(forge, HEAD, TEST, f'{TEST}::mesh::a')
+    _cargo(forge, BASE, TEST)
+    assert breakglass_landing(tmp_path, forge, forge.pr_view(number)) == []
+    said = capsys.readouterr()
+    assert f'{TEST}::mesh::a inherited (the base fails {TEST} with no node list)' in said.err + said.out
+
+
+def test_break_glass_reads_a_description_only_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No record attached: the failing commands the description lists are the set."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _cargo_wave(monkeypatch, forge, number)
+    doc = 'cargo doc rust/Cargo.toml'
+    _described(forge, HEAD, f'scope=incremental ran=4 failing=3: {CLIPPY}, {doc}, {TEST}')
+    _described(forge, BASE, f'scope=incremental ran=4 failing=2: {CLIPPY}, {TEST}')
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert wall.rule == NEW_FAILURES
+    assert f'tests/cargo: {doc}' in wall.cause
+    assert CLIPPY not in wall.cause
+
+
+@pytest.mark.parametrize('tail', [f'failing=3: {CLIPPY}, +2 more', f'failing=2: {CLIPPY}, {TEST} >>1:0123abcd'])
+def test_break_glass_refuses_a_truncated_description_naming_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: str
+) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _cargo_wave(monkeypatch, forge, number)
+    _described(forge, HEAD, f'scope=incremental ran=4 {tail}')
+    _described(forge, BASE, f'scope=incremental ran=4 failing=1: {CLIPPY}')
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert wall.rule == NEW_FAILURES
+    assert f'tests/cargo at head {HEAD[:12]}' in wall.cause
+    assert 'failing set is unknown' in wall.cause
 
 
 def test_break_glass_admits_child_cells_the_base_carries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

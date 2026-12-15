@@ -43,6 +43,8 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING, Final, cast
 
+from lab_commons.log import emit
+
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -176,28 +178,52 @@ def new_failure_walls(root: Path, client: Client, pull: PullRequest) -> list[Wal
             'let the tests producer post it, or python -m dev_lab.dev.forge request full --sha <the sha named> '
             '(VERDICTS-FROM-THE-FORGE)',
         )]  # fmt: skip
-    heads = {part: cast('frozenset[str]', at_head[part]) for part in required}
-    if bare := sorted(f'{part}: {node}' for part, nodes in heads.items() for node in _bare_commands(nodes)):
-        return [Wall(
-            NEW_FAILURES,
-            f'#{pull.number} head {head[:12]} fails {", ".join(bare)} and its record names no test or finding inside: '
-            f'a new failure there cannot be told from an inherited one',
-            'the producer must record node ids under each command (relock onto a dev-lab whose cargo producer writes '
-            'per-test cells, #1999/#2003), then python -m dev_lab.dev.forge request full --sha <head>',
-        )]  # fmt: skip
-    new = sorted(
-        f'{part}: {node}'
-        for part, nodes in heads.items()
-        for node in _leaves(nodes) - cast('frozenset[str]', at_base[part])
-    )
+    new: list[str] = []
+    for part in required:
+        found, inherited = _part_delta(
+            part, cast('frozenset[str]', at_head[part]), cast('frozenset[str]', at_base[part])
+        )
+        new += found
+        for line in inherited:
+            emit(f'[landing] #{pull.number} {line}')
     if not new:
         return []
     return [Wall(
         NEW_FAILURES,
-        f'#{pull.number} head {head[:12]} fails {len(new)} test(s) its base {base[:12]} passes: {", ".join(new)}',
+        f'#{pull.number} head {head[:12]} fails {len(new)} test(s) or command(s) its base {base[:12]} passes: '
+        f'{", ".join(sorted(new))}',
         f'fix those tests and push, so the forge posts a verdict naming none; python -m dev_lab.dev.forge status show '
         f'{head} --against {base} lists each NEW and inherited red',
     )]  # fmt: skip
+
+
+def _part_delta(part: str, head: frozenset[str], base: frozenset[str]) -> tuple[list[str], list[str]]:
+    """``(new, inherited)`` lines of one part: what *head* fails that *base* does not, and what it inherits blind.
+
+    A test or finding is judged by its own id. A failing command with no cell beneath it at the head (the producer
+    records no node ids, until #2032) is inherited when the base fails that command too (D108), else new; a head
+    cell whose command the base fails with no cell beneath it (the producer was upgraded) is inherited likewise.
+    """
+    base_bare = set(_bare_commands(base))
+    base_commands = {one for one in base if _is_command(one)} | {
+        one.partition('::')[0] for one in base if _is_command(one.partition('::')[0])
+    }
+    new: list[str] = []
+    inherited: list[str] = []
+    for command in sorted(_bare_commands(head)):
+        if command in base_commands:
+            inherited.append(
+                f'{part}: {command} inherited (command-only; per-node diff unavailable until the producer records '
+                f'node ids)'
+            )
+        else:
+            new.append(f'{part}: {command}')
+    for node in sorted(_leaves(head) - base):
+        if (command := node.partition('::')[0]) in base_bare:
+            inherited.append(f'{part}: {node} inherited (the base fails {command} with no node list)')
+        else:
+            new.append(f'{part}: {node}')
+    return new, inherited
 
 
 def _is_command(node: str) -> bool:

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Final
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, NOT_PARTS
-from dev_lab.dev.forgestatus import CARRIED_FROM, CITED_FROM, DOCS_ONLY, SAME_TREE, state_for
+from dev_lab.dev.forgestatus import CARRIED_FROM, CITED_FROM, DOCS_ONLY, FAILING_TAIL, SAME_TREE, state_for
 from dev_lab.dev.partrows import is_row
 from dev_lab.dev.statuscontinuation import incomplete
 from dev_lab.dev.verdictenv import POLICY_CHARS
@@ -57,8 +57,7 @@ _DESCRIPTION: Final = re.compile(
     r'(?: kept=(?P<kept>[0-9a-f]{12}:\d+(?:,[0-9a-f]{12}:\d+)*))?'
     r'(?: base=(?P<base>[0-9a-f]{12}))?'
     r'(?: carried from (?P<carried>[0-9a-f]{12}): (?:docs-only|every outcome carried by footprint))?'
-    r'(?: cited from (?P<cited>[0-9a-f]{12}): same tree)?'
-    r'(?: failing=(?P<failed>\d+): (?P<failing>.+?)(?:, \+\d+ more)?)?$'
+    r'(?: cited from (?P<cited>[0-9a-f]{12}): same tree)?' + FAILING_TAIL
 )
 
 

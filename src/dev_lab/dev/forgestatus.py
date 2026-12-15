@@ -53,7 +53,7 @@ from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import pages
 from dev_lab.dev.forgework import GITHUB, Client
-from dev_lab.dev.statuscontinuation import CONTINUATION, DESCRIPTION_LIMIT, continued, joined
+from dev_lab.dev.statuscontinuation import CONTINUATION, DESCRIPTION_LIMIT, continued, incomplete, joined
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
@@ -62,6 +62,7 @@ __all__ = [
     'CI_LOGS_DOOR',
     'DESCRIPTION_LIMIT',
     'DOCS_ONLY',
+    'FAILING_TAIL',
     'SAME_TREE',
     'STATES',
     'CommitStatus',
@@ -69,6 +70,7 @@ __all__ = [
     'head_sha',
     'known_fingerprints',
     'known_reds',
+    'listed_failing',
     'main',
     'part_reds',
     'resolve_commit',
@@ -97,6 +99,11 @@ _FULL_SHA: Final = re.compile(r'[0-9a-f]{40}')
 
 #: The door a red part a CI job produced names for its job log (:mod:`dev_lab.dev.forgeci`, which reads this module).
 CI_LOGS_DOOR: Final = f'{running_interpreter()} -m dev_lab.dev.forge ci logs {{sha}} --failed'
+
+#: A failed part's description tail (:mod:`dev_lab.dev.partfacts` composes its grammar from it): `` failing=<n>:
+#: <id>, <id>[, +K more]`` -- the first ids of the record's reds, all of them when no ``+K more`` follows.
+FAILING_TAIL: Final = r'(?: failing=(?P<failed>\d+): (?P<failing>.+?)(?:, \+\d+ more)?)?$'
+_LISTED: Final = re.compile(r' failing=(?P<failed>\d+): (?P<failing>.+?)(?:, \+(?P<more>\d+) more)?$')
 
 #: How many failing node ids ``status show`` prints before it says how many it left out.
 FAILING_LIMIT: Final = 20
@@ -345,8 +352,30 @@ def part_reds(client: Client, sha: str) -> dict[str, frozenset[str] | str]:
             read[status.context] = f'pending ({status.description})'
         else:
             found = _not_ok(status, client)
-            read[status.context] = found.strip() if isinstance(found, str) else frozenset(found[0])
+            if not isinstance(found, str):
+                read[status.context] = frozenset(found[0])
+            elif isinstance(listed := listed_failing(status.description), frozenset):
+                read[status.context] = listed  # no record read: the ids its description lists, every one of them
+            else:
+                read[status.context] = f'{found.strip()}, and its description {listed}'
     return read
+
+
+def listed_failing(description: str) -> frozenset[str] | str:
+    """Every failing id a part's *description* lists (:data:`FAILING_TAIL`), or why the list is not the whole set.
+
+    A list cut by its forge (an unjoined `` >>k:<digest>`` continuation) or shortened (``, +K more``) is an unknown
+    set, never the ids it happens to show.
+    """
+    if cut := incomplete(description):
+        return f'is incomplete ({cut}): its failing set is unknown'
+    found = _LISTED.search(description)
+    if found is None:
+        return 'lists no failing ids'
+    ids = frozenset(found['failing'].split(', '))
+    if found['more'] or len(ids) != int(found['failed']):
+        return f'lists {len(ids)} of failing={found["failed"]}: its failing set is unknown'
+    return ids
 
 
 def known_reds(client: Client, sha: str) -> dict[str, frozenset[str]]:
