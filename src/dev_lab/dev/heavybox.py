@@ -50,6 +50,7 @@ __all__ = [
     'BUILD_PRODUCER',
     'BUILD_WAIT_S',
     'BUILD_WALL_S',
+    'CAP_CRASH',
     'CARGO_COST',
     'CARGO_CPUS',
     'CARGO_FLOOR_CPUS',
@@ -396,6 +397,15 @@ def boxed(
     return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 
 
+#: What a crash cargo printed as the run died at the claim is: the box's memory cap, never the toolchain's fault.
+#: The job object caps COMMIT, so the child's next allocation, stack growth or page-in fails where it stands and
+#: rustc, a linker or a build script dies of it before the box's kill lands (2026-12-15: ``clippy`` on a pyo3 crate
+#: printed a bus error at its 3.0 GB claim).
+CAP_CRASH: Final = (
+    'any crash cargo printed with it (a bus error, an access violation, STATUS_IN_PAGE_ERROR, "memory allocation '
+    'failed", a build script or linker dying) is that cap refusing a commit, not a toolchain fault'
+)
+
 #: The words of the box's refusal of a claim that cannot start even once every claim ends (memory used outside it).
 OUT_OF_REACH: Final = 'OUT OF REACH'
 
@@ -452,6 +462,7 @@ def refused(record: Path | None) -> tuple[str, ...]:
     if ended.reason == 'memory':
         why = (
             f'the box killed cargo at its declared memory claim (peak {ended.peak_mem_bytes / GB:.1f} GB); '
+            f'{CAP_CRASH}; '
             f'memory held now: {_memory_holders()}; `python -m lab_commons.box claims` names the '
             f'room -- re-issue when it drains, the next run claims more (learned)'
         )

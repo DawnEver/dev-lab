@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold
+from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold, write_ended
 from lab_commons.box.ledger import BOX_ENV, INSIDE_ENV
 from lab_commons.compute import learned
 
@@ -533,3 +533,12 @@ def test_the_reach_counts_memory_held_outside_the_ledger(monkeypatch: pytest.Mon
     monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 57.3)
     monkeypatch.setattr(heavybox, 'reserve_mem_gb', lambda: 6.4)
     assert heavybox.reach_mem_gb() == pytest.approx(30.0 + 11.1 - 6.4, abs=1e-6)  # GB: byte rounding of int(x * GB)
+
+
+def test_a_memory_kill_names_the_crash_it_prints_as_the_box_cap(tmp_path: Path) -> None:
+    """2026-12-15: rustc died at the job's commit cap printing a bus error, read as a toolchain crash."""
+    path = tmp_path / 'outcome.json'
+    write_ended(path, ProcessEnd(-1, 'memory', 3 * GB, 1.0, 1.0, 'fake', 'k', None))
+    said = ' '.join(heavybox.refused(path))
+    assert 'bus error' in said
+    assert 'not a toolchain' in said
