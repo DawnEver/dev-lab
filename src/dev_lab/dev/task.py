@@ -25,7 +25,8 @@ THE STABLE PYTHON API (other tools rely on exactly these):
 * :func:`rulings` ``(slug, words) -> str`` -- the decisions on a topic, the live one first, a superseded one marked.
 
 A question awaiting the user's ruling is ONE journal record ``Q<n>`` (PROPOSED): ``ask``, ``asks``, ``present``,
-``withdraw`` and ``decide --answers`` are :mod:`dev_lab.dev.taskasks`.
+``escalate``, ``withdraw`` and ``decide --answers`` are :mod:`dev_lab.dev.taskasks`; its kind routes it forum-first
+or to the user.
 
 Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger resolver) naming its cause and door.
 """
@@ -87,6 +88,7 @@ from dev_lab.dev.taskmigrate import migrate
 # verb that never touches them never imports the forge or consent clients (VERBS-IN-SECONDS budget).
 _task_broadcast = lazy('dev_lab.dev._task_broadcast')
 taskasks = lazy('dev_lab.dev.taskasks')
+taskroute = lazy('dev_lab.dev.taskroute')
 taskbacklog = lazy('dev_lab.dev.taskbacklog')
 _task_ready = lazy('dev_lab.dev._task_ready')
 _task_assign = lazy('dev_lab.dev._task_assign')
@@ -183,10 +185,14 @@ VERBS: Final = (
         'ask',
         'agent',
         (
-            '"<question>" --option "<a>" [--option "<b>"]... --recommend <letter> [--blocks <#pr|#issue|row>]... '
-            '[--frozen <path>]... [--why "<one line>"]'
+            '"<question>" --kind <kind> --option "<a>" [--option "<b>"]... --recommend <letter> '
+            '[--blocks <#pr|#issue|row>]... [--frozen <path>]... [--why "<one line>"]'
         ),
-        "a question awaiting the user's ruling, numbered Q<n> (state asked); one tap answers it (PROPOSED)",
+        (
+            'a question awaiting a ruling, numbered Q<n> (state asked); one tap answers it; its kind routes it: '
+            'proposed-row, method-option forum-first; capability-drop, frozen-receipt, account, budget to the user '
+            '(PROPOSED)'
+        ),
     ),
     (
         'asks',
@@ -198,7 +204,13 @@ VERBS: Final = (
         'present',
         'agent',
         '',
-        'every asked question as ONE numbered batch for the user, each marked presented (PROPOSED)',
+        'every asked user-route question as ONE numbered batch for the user, each marked presented (PROPOSED)',
+    ),
+    (
+        'escalate',
+        'agent',
+        '<slug>:Q<n> "<why>"',
+        'send a forum-first question on to the user, naming why the forum cannot settle it (PROPOSED)',
     ),
     (
         'withdraw',
@@ -368,7 +380,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         return _dry(line, dry=dry)
     if verb in {'ratify', 'rulings'}:
         return _ruling_verbs(args, cwd)
-    if verb in {'ask', 'asks', 'present', 'withdraw'}:
+    if verb in {'ask', 'asks', 'present', 'escalate', 'withdraw'}:
         return _ask_verbs(args, cwd)
     if verb in JOURNAL_VERBS:
         slug = bound(cwd, args.task)
@@ -447,10 +459,10 @@ def _ask_verbs(args: argparse.Namespace, cwd: Path) -> str:
     if verb == 'ask':
         if not words:
             raise _usage(verb)
-        line = taskasks.ask(bound(cwd, args.task), ' '.join(words), options=args.option or (),
+        line = taskasks.ask(bound(cwd, args.task), ' '.join(words), kind=args.kind or '', options=args.option or (),
                             recommend=args.recommend or '', blocks=args.blocks or (), frozen=args.frozen or (),
                             why=args.why or '', dry_run=dry)  # fmt: skip
-        return _dry(line, dry=dry)
+        return _dry(f'{line}\n{taskroute.routed(args.kind)}', dry=dry)
     if verb == 'asks':
         older = dt.timedelta(seconds=parse('--older', args.older, 'duration', positive=True)) if args.older else None
         slug = slug_of(words[0]) if words else None
@@ -460,6 +472,8 @@ def _ask_verbs(args: argparse.Namespace, cwd: Path) -> str:
     if len(words) < _REF_AND_WHY:
         raise _usage(verb)
     here = None if ':' in words[0] else bound(cwd, args.task)
+    if verb == 'escalate':
+        return _dry(taskasks.escalate(words[0], ' '.join(words[1:]), here=here, dry_run=dry), dry=dry)
     return _dry(taskasks.withdraw(words[0], ' '.join(words[1:]), here=here, dry_run=dry), dry=dry)
 
 
@@ -577,6 +591,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--estimate')
     parser.add_argument('--option', action='append')
     parser.add_argument('--recommend')
+    parser.add_argument('--kind')
     parser.add_argument('--blocks', action='append')
     parser.add_argument('--frozen', action='append')
     parser.add_argument('--why')

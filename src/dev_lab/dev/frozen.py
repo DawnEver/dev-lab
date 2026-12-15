@@ -154,8 +154,9 @@ REMEDY: Final = (
 #: The live wall's second door line: the deny row's :data:`REMEDY` fits its one-line budget, and a refusal met at
 #: write or commit time also names how the question reaches the user and the provisional pass's exact spelling.
 LIVE_DOORS: Final = (
-    'No receipt yet: `{python} -m dev_lab.dev.task ask "<question>" --frozen <path> --blocks <pr>`; on '
-    'pr/<task>/integration, `frozen apply --forum-pass <task>/D<n>` and the trailer `Forum-Pass: <task>/D<n>` '
+    'No receipt yet: `{python} -m dev_lab.dev.task ask "<question>" --kind frozen-receipt --frozen <path> '
+    '--blocks <pr>`; on pr/<task>/integration, `frozen apply --forum-pass <task>/D<n>` and the trailer '
+    '`Forum-Pass: <task>/D<n>` '
     f'(D656); a receipt commits as {RECEIPT_FILE}; a sync merge`s conflict: `{{python}} -m dev_lab.dev.frozen resolve`.'
 )
 

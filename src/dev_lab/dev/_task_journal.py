@@ -147,8 +147,9 @@ def decide(
     names why.
 
     *answers* (``<slug>:Q<n>``, PROPOSED) closes each open question as ``ruled`` by the new ``<slug>:D<n>``
-    (:mod:`dev_lab.dev.taskasks`). Only a user ruling closes a question, so *answers* refuses, writing nothing,
-    unless *reason* is proven the user's words.
+    (:mod:`dev_lab.dev.taskasks`). A user ruling closes any question, so *answers* refuses, writing nothing,
+    unless *reason* is proven the user's words -- or *text* is the forum's (it opens ``(forum)``, integrator D105)
+    and every question it answers routes forum-first.
 
     With *broadcast* the ONE step continues: the body of the ONE issue playing the ``TASK.md`` ``broadcast:`` role
     (found by its label, zero or two refused) is read first and a hand edit refuses before anything is written (unless
@@ -164,9 +165,7 @@ def decide(
     found = open_record(ledger(), slug)
     cited = tuple(_cited(found, c) for c in supersedes)
     questions = taskasks.answered(answers, slug) if answers else ()
-    if questions and not reason:
-        msg = 'decide refused: --answers needs --reason "<the user words>": a question is closed only by a user ruling'
-        raise TaskRefused(msg)
+    forum = taskasks.closes_by_forum(questions, text, reason=reason) if questions else False
     mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
     number = _task_broadcast.issue_of(found, broadcast) if broadcast is not None else 0
     if broadcast is not None and not dry_run and not replace_hand_edit:
@@ -179,7 +178,7 @@ def decide(
             msg = f'decide refused, nothing written: {why}'
             raise TaskRefused(msg) from why
         except taskproof.Unsaid as why:
-            if questions:
+            if questions and not forum:
                 msg = (
                     f'decide refused, nothing written: a question is closed only by a user ruling ({why}). '
                     f'Door: {_DOORS}'

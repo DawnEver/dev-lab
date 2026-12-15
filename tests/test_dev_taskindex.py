@@ -56,8 +56,9 @@ def test_the_index_is_one_generated_comment_of_seat_task_state_blocker_waiting_a
     stamp = '[box · agent · pr/t/a]'
     forge.comments[1] = [IssueComment(1, 9, 'me', f'{stamp}\n\nclaim pr/t/a until=2026-12-01T12:00:00Z', '')]
     said = taskindex.render_index(
-        cast('Client', forge), 13, pending=('v1 O3: which litz model',), now=_NOW, read=forge.read, upsert=forge.upsert
-    )
+        cast('Client', forge), 13, pending=('v1 O3: which litz model',), forum=('v1:Q2 (proposed-row) new row?',),
+        now=_NOW, read=forge.read, upsert=forge.upsert,
+    )  # fmt: skip
     assert said == 'created'
     ((number, kind, text),) = forge.upserted
     assert (number, kind) == (13, Marker.QUEUE)
@@ -66,6 +67,9 @@ def test_the_index_is_one_generated_comment_of_seat_task_state_blocker_waiting_a
     assert '| g1 | #2 task 2 | blocked | user decision on litz | user | unclaimed |' in text
     assert '| (none) | #3 task 3 | queued |  | integrator | unclaimed |' in text
     assert '- v1 O3: which litz model' in text
+    assert '**Forum-first questions**' in text, "the forum's batch rides the index every seat reads (D105)"
+    assert '- v1:Q2 (proposed-row) new row?' in text
+    assert 'task escalate' in text, 'the section names how a seat sends one on to the user'
     assert '#4 ' not in text, 'PLANTED CONTROL: an issue with no state label is not a task'
     assert '#13 ' not in text, 'the queue issue is not its own row'
 

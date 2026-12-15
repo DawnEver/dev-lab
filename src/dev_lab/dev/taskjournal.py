@@ -63,10 +63,10 @@ __all__ = [
 #: THE grammar of one journal line.
 LINE: Final = re.compile(
     r'^- (\d{4}-\d{2}-\d{2}) (opened|progress|handoff|closed|D(\d+)(?: \[([^\]]+)\])?|O(\d+) (open|closed)'
-    r'|Q\d+ (?:asked|presented|ruled|withdrawn)(?: \[[^\]]+\])?): (.*)$'
+    r'|Q\d+ (?:asked|presented|escalated|ruled|withdrawn)(?: \[[^\]]+\])?): (.*)$'
 )
 #: A question's tag (a :data:`LINE` tag): its number, its state and its bracket of DATA.
-QUESTION: Final = re.compile(r'^Q(\d+) (asked|presented|ruled|withdrawn)(?: \[([^\]]+)\])?$')
+QUESTION: Final = re.compile(r'^Q(\d+) (asked|presented|escalated|ruled|withdrawn)(?: \[([^\]]+)\])?$')
 #: The separator of a question's parts in its text: the question, ``why: ...`` and each ``(<letter>) <option>``.
 _PART: Final = ' -- '
 _OPTION: Final = re.compile(r'^\(([a-z])\) (.+)$')
@@ -131,11 +131,13 @@ class Item:
 
 @dataclass(frozen=True, slots=True)
 class Ask:
-    """One question ``Q<n>`` awaiting a user ruling, as its lines say: asked, then presented, then ruled or withdrawn.
+    """One question ``Q<n>`` awaiting a ruling, as its lines say: asked, then presented, then ruled or withdrawn.
 
-    The ``asked`` line holds the DATA in its bracket (``at <UTC>; session <id>; recommend <letter>; blocks <ref>, ...;
-    frozen <path>, ...``) and the question, ``why: ...`` and the options ``(a) ...`` in its text, joined by `` -- ``.
-    *closed_by* is the ``<slug>:D<n>`` that ruled it, or the reason it was withdrawn.
+    The ``asked`` line holds the DATA in its bracket (``at <UTC>; session <id>; kind <kind>; recommend <letter>;
+    blocks <ref>, ...; frozen <path>, ...``) and the question, ``why: ...`` and the options ``(a) ...`` in its text,
+    joined by `` -- ``. *kind* is as written (``''`` on a question filed before kinds); its route is
+    :mod:`dev_lab.dev.taskasks`'s. An ``escalated`` line (a forum question a seat sends on to the user) keeps the
+    state and sets *escalated* to its why. *closed_by* is the ``<slug>:D<n>`` that ruled it, or the withdrawal reason.
     """
 
     n: int
@@ -151,6 +153,8 @@ class Ask:
     state: str = 'asked'
     presented_at: datetime | None = None
     closed_by: str = ''
+    kind: str = ''
+    escalated: str = ''
 
     @property
     def open(self) -> bool:
@@ -211,7 +215,8 @@ def _asked(n: int, date: str, bracket: str, text: str) -> Ask:
     why = next((p.removeprefix('why: ') for p in parts if p.startswith('why: ')), '')
     listed = {k: tuple(v.strip() for v in marks.get(k, '').split(',') if v.strip()) for k in ('blocks', 'frozen')}
     return Ask(n, date, question, options, marks.get('recommend', ''), _stamp(marks.get('at', '')),
-               marks.get('session', ''), listed['blocks'], listed['frozen'], why)  # fmt: skip
+               marks.get('session', ''), listed['blocks'], listed['frozen'], why,
+               kind=marks.get('kind', ''))  # fmt: skip
 
 
 def _minted(m: re.Match[str], tag: re.Match[str] | None) -> str | None:
@@ -232,6 +237,8 @@ def _question(asks: dict[int, Ask], tag: re.Match[str], m: re.Match[str]) -> Non
         return
     if state == 'presented':
         asks[n] = replace(found, state=state, presented_at=_stamp(bracket.removeprefix('at ').strip()))
+    elif state == 'escalated':
+        asks[n] = replace(found, escalated=text)
     else:
         asks[n] = replace(found, state=state, closed_by=bracket if state == 'ruled' else text)
 

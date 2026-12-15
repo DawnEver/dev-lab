@@ -4,9 +4,10 @@ The repo declares its queue issue (v1: #13) beside its forum, ``[tool.dev_lab.fo
 (:func:`dev_lab.dev.forumthreads.queue_of`). Its ONE comment of kind :attr:`~dev_lab.dev.forgepulls.Marker.QUEUE`
 is the index: a row per open task issue (:mod:`dev_lab.dev.taskissue`) -- seat, task, state, blocker, whom it waits
 on, its lease (:func:`dev_lab.dev.issueclaim.holder`) -- then every user decision still pending, the open ``O<n>``
-items of the open tasks' journals. ``forge queue --render N`` writes it on demand and every serve tick writes it on
-the declared queue issue (:func:`serve_render`); an unchanged index is not rewritten. A hand comment there is refused
-(:mod:`dev_lab.dev.queuecomment`).
+items of the open tasks' journals, then the FORUM'S BATCH: every open forum-first question of the ledger
+(:func:`dev_lab.dev.taskroute.forum_rows`, integrator D105), which the seats settle or escalate. ``forge queue
+--render N`` writes it on demand and every serve tick writes it on the declared queue issue (:func:`serve_render`);
+an unchanged index is not rewritten. A hand comment there is refused (:mod:`dev_lab.dev.queuecomment`).
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forumthreads, issueclaim, issuecomments, taskissue, taskjournal, taskledger
+from dev_lab.dev import forumthreads, issueclaim, issuecomments, taskissue, taskjournal, taskledger, taskroute
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm
 from dev_lab.dev.forgeclaim import forge_now
 from dev_lab.dev.forgeclient import client_for
@@ -96,6 +97,7 @@ def render_index(
     number: int,
     *,
     pending: Sequence[str] = (),
+    forum: Sequence[str] = (),
     now: datetime,
     read: Read = issuecomments.issue_comments,
     upsert: Upsert = comment_upsert,
@@ -116,6 +118,9 @@ def render_index(
         '',
         '**User decisions pending**',
         *([f'- {one}' for one in pending] or ['- none']),
+        '',
+        f'**Forum-first questions** (settle: `{taskroute.SETTLE}`; send on to the user: `{taskroute.ESCALATE_DOOR}`)',
+        *([f'- {one}' for one in forum] or ['- none']),
     ])  # fmt: skip
     said, _ = upsert(client, number, kind=Marker.QUEUE, text=text)
     return said
@@ -129,7 +134,7 @@ def serve_render(
         number = forumthreads.queue_of(root)
         if number is None:
             return
-        said = render_index(client, number, pending=pending_decisions(), now=now)
+        said = render_index(client, number, pending=pending_decisions(), forum=taskroute.forum_rows(now=now), now=now)
     except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
         alarm(Alarm(INTEGRATION, client.forge.repo, 'the queue index was not rendered', str(failed)))
         return

@@ -39,7 +39,14 @@ def test_next_skips_an_item_waiting_on_a_user_receipt(
     ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _fill(ledger, 2)
-    taskasks.ask('toolchain', 'may B1 change the schema?', options=['yes', 'no'], recommend='a', blocks=['B1'])
+    taskasks.ask(
+        'toolchain',
+        'may B1 change the schema?',
+        kind='frozen-receipt',
+        options=['yes', 'no'],
+        recommend='a',
+        blocks=['B1'],
+    )
     code, said = _next(on_branch(tmp_path / 'w', 'pr/toolchain/x'), capsys)
     assert code == 0, said
     assert 'B2' in said.split('(from toolchain')[1]

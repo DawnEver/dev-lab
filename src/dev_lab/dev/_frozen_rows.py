@@ -43,8 +43,8 @@ DOOR: Final = (
     '"<their words>" --session <id>`) -- every RULED-row edit counts, a moved evidence path included; folding a PR '
     'that already carries its trailer, `git merge` it (a row exactly as a parent holds it needs no second ruling), '
     'a squash or cherry-pick repeats its `User-Ruling` line (no ruling yet: '
-    '`python -m dev_lab.dev.task ask "<question>" --option "<a>" --recommend a --frozen <path> --blocks <pr>`); a '
-    'PROPOSED row needs none'
+    '`python -m dev_lab.dev.task ask "<question>" --kind frozen-receipt --option "<a>" --recommend a '
+    '--frozen <path> --blocks <pr>`); a PROPOSED row needs none'
 )
 _HEADER: Final = re.compile(r'^\s*(\[\[?)\s*([^\]#]+?)\s*\]\]?\s*(#.*)?$')
 _DECIDED: Final = re.compile(r'^\s*decided_by\s*=\s*(.*?)\s*(#.*)?$')
