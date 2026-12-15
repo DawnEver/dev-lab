@@ -131,6 +131,7 @@ class HeadAbsent(subprocess.CalledProcessError):
         return (
             f'commit {self.sha[:12]} is absent and its fetch failed ({self.stderr or "origin did not serve it"}), '
             f'so its declaration cannot be read and the forge verdict was not judged -- door: the judging box '
+            '(VERDICTS-FROM-THE-FORGE)'
             f'fetching origin (python -m dev_lab.dev.netverb -- git fetch origin {self.sha}) or the remote serving it'
         )
 
