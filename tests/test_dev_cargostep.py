@@ -3,22 +3,35 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+import lab_commons.launch as _door
 import pytest
+from _cargo_probe import usable_cargo
 from lab_commons.box import Refused
 from lab_commons.hpc.builds import INCREMENTAL
 from lab_commons.hpc.worker import Failed
 
 from dev_lab.dev import _cargo_failures, cargostep, heavybox, localpart, verify
-from dev_lab.dev._famconfig_cargo_rows import CARGO_SECTION_ROWS, CLIPPY_LINTS, DENIED_PEDANTIC, denied_lints
+from dev_lab.dev._famconfig_cargo_rows import (
+    CARGO_SECTION_ROWS,
+    CLIPPY_LINTS,
+    DENIED_PEDANTIC,
+    RUST_LINTS,
+    clippy_flags,
+    denied_lints,
+    unknown_lints,
+    warn_by_default,
+)
 from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, ProducerExit, producing
+from dev_lab.dev.rusttoolchain import CHANNEL
 from tests._box_fake import ended, record
 
 
@@ -122,9 +135,7 @@ def test_rustfmt_and_clippy_are_steps_of_their_own_beside_cargo_test() -> None:
     assert clippy[:8] == [
         'cargo', 'clippy', '--manifest-path', 'Cargo.toml', '--workspace', '--all-targets', '--locked', '--',
     ]  # fmt: skip
-    assert clippy[8:12] == ['-D', 'warnings', '-A', 'clippy::pedantic']
-    assert clippy[12::2] == ['-D'] * len(denied_lints())
-    assert tuple(clippy[13::2]) == denied_lints()
+    assert clippy[8:] == clippy_flags()
 
 
 def test_clippy_denies_exactly_the_rows_default_groups_and_named_pedantic_lints() -> None:
@@ -139,14 +150,27 @@ def test_clippy_denies_exactly_the_rows_default_groups_and_named_pedantic_lints(
 
 
 def test_a_pedantic_warning_outside_the_named_set_never_fails_the_step() -> None:
-    """``-A clippy::pedantic`` after ``-D warnings`` (last flag wins), then the named denies: the rest never fails."""
-    flags = cargostep.argv('cargo', 'Cargo.toml', 'clippy')
-    pairs = list(zip(flags[flags.index('--') + 1 :][::2], flags[flags.index('--') + 1 :][1::2], strict=True))
-    assert pairs.index(('-D', 'warnings')) < pairs.index(('-A', 'clippy::pedantic')), 'last flag wins: allow after'
-    after = pairs[pairs.index(('-A', 'clippy::pedantic')) + 1 :]
-    assert {f'clippy::{lint}' for lint in DENIED_PEDANTIC} <= {lint for level, lint in after if level == '-D'}
+    """machine-application-cli D46: pedantic WARNS workspace-wide; no flag escalates a warning the rows leave warn."""
+    flags = clippy_flags()
+    pairs = list(zip(flags[::2], flags[1::2], strict=True))
+    assert ('-D', 'warnings') not in pairs, 'escalates pedantic, the rows say warn (D46)'
+    assert ('-A', 'clippy::pedantic') not in pairs, 'silences pedantic, the rows say warn (D46)'
+    named = min(pairs.index(('-D', f'clippy::{lint}')) for lint in DENIED_PEDANTIC)
+    assert pairs.index(('-W', 'clippy::pedantic')) < named, 'last flag wins: the named denies after the group'
     assert ('-D', 'clippy::doc_markdown') not in pairs, 'a pedantic lint outside the named set'
-    assert ('-D', 'clippy::pedantic') not in pairs
+
+
+def test_clippy_flags_restate_every_row_and_nothing_else() -> None:
+    """The rendered ``[workspace.lints]`` is the one source: each flag is one row's level, group rows first."""
+    levels = {'deny': '-D', 'warn': '-W', 'allow': '-A', 'forbid': '-F'}
+    expected = set()
+    for table, prefix in ((CLIPPY_LINTS, 'clippy::'), (RUST_LINTS, '')):
+        for lint, value in CARGO_SECTION_ROWS[table][1].items():
+            level = cast('dict[str, str]', value)['level'] if isinstance(value, dict) else cast('str', value)
+            expected.add((levels[level], f'{prefix}{lint}'))
+    flags = clippy_flags()
+    assert set(zip(flags[::2], flags[1::2], strict=True)) == expected
+    assert flags[:4] == ['-D', 'clippy::all', '-W', 'clippy::pedantic'], 'priority -1 groups before single lints'
 
 
 def test_rustdoc_is_a_step_of_its_own_denying_warnings() -> None:
@@ -460,3 +484,98 @@ def test_a_red_targeted_crate_step_names_each_failing_test(tmp_path: Path) -> No
     assert red.failures == (parent, f'{parent}::expm_is_scipy::every_fixture')
     assert red.reported == red.failures
     assert planted in log.getvalue(), 'the tap writes through to the log'
+
+
+_UNUSED = 'pub fn f() -> u8 {\n    let unused = 1;\n    2\n}\n'
+_RECURSION = 'pub fn f(x: u8) -> u8 {\n    f(x)\n}\n'
+_PEDANTIC = '/// One.\n#[must_use]\npub fn f(x: u8) -> u32 {\n    x as u32\n}\n'
+_MANIFEST = '[package]\nname = "planted"\nversion = "0.1.0"\nedition = "2021"\n'
+
+
+@pytest.mark.parametrize(
+    ('source', 'fails', 'lint'),
+    [
+        (_UNUSED, True, 'unused_variables'),
+        (_RECURSION, True, 'unconditional_recursion'),
+        (_PEDANTIC, False, 'cast_lossless'),
+    ],
+)
+def test_a_plain_rustc_warning_fails_the_clippy_step_and_a_pedantic_one_only_warns(
+    tmp_path: Path, source: str, lint: str, *, fails: bool
+) -> None:
+    """Toolchain 2026-12-14: with no ``-D warnings``, the rows' rustc warn-by-default denies keep a warning fatal.
+
+    PLANTED CONTROL: a pedantic lint (``cast_lossless``) warns and the step passes (machine-application-cli D46).
+    """
+    cargo, unusable = usable_cargo()
+    if cargo is None:
+        pytest.xfail(f'no usable cargo on this host ({unusable}): clippy cannot run here')
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'lib.rs').write_text(source, encoding='utf-8')
+    manifest = tmp_path / 'Cargo.toml'
+    manifest.write_text(_MANIFEST, encoding='utf-8')
+    # the family toolchain, as a repo's rendered rust-toolchain.toml selects it: its lint names are the rows'
+    env = {**os.environ, 'CARGO_TARGET_DIR': str(tmp_path / 'target'), 'RUSTUP_TOOLCHAIN': CHANNEL}
+    # CI tests/base 2026-12-15: a cargo on PATH without the family toolchain (or its clippy) failed all three cases
+    # instead of naming the absence -- rustup's refusal is no lint verdict.
+    clippy = _door.run(
+        [cargo, 'clippy', '--version'], env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
+        check=False,
+    )  # fmt: skip
+    wanted = f'clippy 0.1.{CHANNEL.split(".")[1]}'  # clippy versions as 0.1.<rustc minor>
+    if clippy.returncode != 0 or not clippy.stdout.startswith(wanted):
+        pytest.xfail(
+            f'no clippy of the family toolchain {CHANNEL} here (rustup toolchain install {CHANNEL} '
+            f'--component clippy): {(clippy.stdout + clippy.stderr).strip()[-300:]}'
+        )
+    lock = [cargo, 'generate-lockfile', '--offline', '--manifest-path', str(manifest)]
+    assert _door.run(lock, env=env, check=False).returncode == 0
+    argv = cargostep.argv(cargo, str(manifest), 'clippy')
+    done = _door.run(argv, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
+    assert (done.returncode != 0) is fails, done.stderr[-2000:]
+    named = {lint, lint.replace('_', '-')}
+    assert any(one in done.stderr for one in named), f'{lint} is named: an error, or (pedantic) a visible warning'
+    assert 'unknown lint' not in done.stderr, 'every row is a lint of the family toolchain'
+
+
+_PLANTED_HELP = (
+    '    dead-code  warn  meaning\n    warnings  warn  all\n    box-pointers  allow  x\n'
+    'Lint groups provided by rustc:\n    unused  warn  y\n'
+)
+
+
+def test_the_denied_rustc_lints_are_exactly_the_pinned_toolchains_warn_by_default_set(tmp_path: Path) -> None:
+    """A toolchain bump cannot silently reopen the gap: the committed set is re-read from the pinned rustc.
+
+    PLANTED CONTROL: the parser reads a lint row's level, never a group row nor ``warnings`` itself.
+    """
+    assert warn_by_default(_PLANTED_HELP) == ('dead_code',)
+    assert unknown_lints('warning: unknown lint: `tail_call_track_caller`') == {'tail_call_track_caller'}
+    rustup = shutil.which('rustup')
+    if rustup is None:
+        pytest.xfail('no rustup on this host: the pinned rustc cannot be read here')
+    argv = [rustup, 'run', CHANNEL, 'rustc', '-W', 'help']
+    done = _door.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
+    if done.returncode != 0:
+        pytest.xfail(f'rustc {CHANNEL} cannot run here (rustup toolchain install {CHANNEL}): {done.stderr[-300:]}')
+    listed = warn_by_default(done.stdout)
+    (tmp_path / 'probe.rs').write_text('', encoding='utf-8')
+    deny = [flag for lint in listed for flag in ('-D', lint)]
+    probe = [rustup, 'run', CHANNEL, 'rustc', '--crate-type', 'lib', '--emit', 'metadata', '--out-dir', str(tmp_path)]
+    tried = _door.run(
+        [*probe, *deny, str(tmp_path / 'probe.rs')],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        check=False,
+    )
+    pinned = set(listed) - unknown_lints(tried.stderr)
+    _, exact, _ = CARGO_SECTION_ROWS[RUST_LINTS]
+    committed = {lint for lint, value in exact.items() if isinstance(value, dict)}
+    paste = ''.join(f"    '{lint}',\n" for lint in sorted(pinned))
+    assert committed == pinned, (
+        f'rustc {CHANNEL} warn-by-default drifted: new {sorted(pinned - committed)}, '
+        f'gone {sorted(committed - pinned)}; regenerate _RUSTC_WARN_BY_DEFAULT in '
+        f'dev_lab.dev._famconfig_cargo_rows with:\n{paste}'
+    )

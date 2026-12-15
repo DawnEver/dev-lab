@@ -363,7 +363,10 @@ newest commit lacks, or a request status on a served head.
   waits, named, while a git source of its lock or submodules is unreachable here, and its PR is told once after
   `request_unadmitted`. Its verdict (`success`, `failure`) overwrites the request status, naming the host and
   its record. When a PR head moves on, the poller carries each request still waiting unclaimed or failed onto
-  the new head, and settles an unclaimed one past its deadline `error` (`dev_lab.dev.forgerequestreap`). A
+  the new head, and settles an unclaimed one past its deadline -- or, undated, past its class's `starve_after` --
+  `error` (`dev_lab.dev.forgerequestreap`). A seat's request run whose head moved on, landed or is gone is cancelled
+  and settled refused at its commit, naming the tip; `forge run supersede --ref <ref>` settles the requests on a
+  ref's earlier heads too (`dev_lab.dev.forgesupersede`). A
   ref's tip is one candidate per
   part it needs (`base`, and every part its posted parts hand to). The same rule names those
   children ([the integration branch](integration.md)).

@@ -57,7 +57,7 @@ from dev_lab.dev.artifactfolder import FolderStore
 from dev_lab.dev.artifactindex import MemberFact
 from dev_lab.dev.artifactstores import RECORD_ARCHIVES, RECORD_INDEXES, manifest_of, run_id_of
 from dev_lab.dev.forgealarm import LEASE, RUN, Alarm
-from dev_lab.dev.forgeclaim import DONE, OPEN, Claim, Work, assess
+from dev_lab.dev.forgeclaim import DONE, OPEN, REFUSED_AT_COMMIT, Claim, Work, assess
 from dev_lab.dev.forgecoalesce import DRAINING
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, CommitStatus
@@ -1927,6 +1927,97 @@ def test_forge_run_supersede_settles_a_landed_pr_heads_claim_for_the_integration
     assert forgesupersede.settle_superseded(Path(), cast('Any', None), PR_REF) == [(tip, 'tests/base', integration)]
     [(sha, kw)] = posts
     assert (sha, kw['description'].startswith(f'superseded by {integration}')) == (tip, True)
+
+
+def _request_run(tmp_path: Path) -> forgerunstate.Run:
+    """A request run a verification seat holds on a PR head, submitted (job 4242)."""
+    run = forgerunstate.Run(
+        'https://f/o/r.git', SHA, PR_REF, '', str(tmp_path / 'out'), HERE.description(), request='request/tests'
+    )
+    return dataclasses.replace(run, phase=forgerunstate.SUBMITTED, job_ids=('4242',))
+
+
+@pytest.mark.parametrize(
+    ('case', 'superseded'),
+    [
+        ('moved', True),  # its ref's tip moved past it: the stale WIP the seat kept for hours
+        ('gone', True),  # its PR closed or merged and the ref deleted
+        ('landed', True),  # the integration tip already contains its sha
+        ('tip', False),  # PLANTED CONTROL: still its ref's tip -- it runs on
+        ('carries', False),  # PLANTED CONTROL: moved, but its result carries to the tip (P6)
+    ],
+)
+def test_a_request_run_whose_head_moved_landed_or_is_gone_releases_its_seat_saying_why(
+    home: Path, monkeypatch: pytest.MonkeyPatch, case: str, *, superseded: bool
+) -> None:
+    """Toolchain 2026-12-14: request runs were pinned to their sha and never superseded, so they held the seat.
+
+    A superseded request run cancels every job and settles the request REFUSED AT ITS COMMIT (DONE: no host takes it
+    again), naming its tip and the door to ask again there.
+    """
+    newer, integration = 'd' * 40, 'e' * 40
+    tips = {PR_REF: {'moved': newer, 'gone': '', 'carries': newer}.get(case, SHA), INTEGRATION_REF: integration}
+    monkeypatch.setattr(forgesupersede, 'tip_of', lambda _root, ref: tips[ref])
+    monkeypatch.setattr(
+        forgesupersede, 'contained', lambda _root, a, b: case == 'landed' and (a, b) == (SHA, integration)
+    )
+    monkeypatch.setattr(forgesupersede, 'equivalent', lambda _root, _a, _b: case == 'carries')
+    monkeypatch.setattr(forgesupersede, 'data_only', lambda _root, _a, _b: False)
+    monkeypatch.setattr(forgesupersede, 'coalesced', lambda _root, _ref: False)  # a request never needs coalescing
+    run = _request_run(home)
+    tip = forgesupersede.superseding_tip(home, run)
+    if not superseded:
+        assert tip == ''
+        return
+    assert tip == {'moved': newer, 'gone': forgesupersede.REF_GONE, 'landed': integration}[case]
+    store, slurm, alarms = _Store(), _Slurm(home / 'r'), []
+    forgerunstate.save(run)
+    after = forgesupersede.supersede(
+        cast('Any', _Client(store)),
+        run,
+        tip,
+        cluster=cast('Any', slurm),
+        lease=HOURS6,
+        say=lambda _l: None,
+        alarm=alarms.append,
+        tag='t',
+    )
+    assert after is None
+    assert slurm.cancelled == ['4242'], 'a request result carries to no tip: every job goes, started ones too'
+    assert forgerunstate.live('https://f/o/r.git') == ()
+    post = store.posts[-1]
+    assert post['status'] == 'error'
+    assert post['description'].startswith(f'{REFUSED_AT_COMMIT} {forgesupersede.SUPERSEDED_BY} {tip[:12]}')
+    assert 'ask again at the tip' in post['description']
+    assert [a.kind for a in alarms] == [RUN]
+
+
+def test_forge_run_supersede_settles_the_requests_on_earlier_heads_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The door frees a stale request on an earlier head -- waiting, claimed or released retryable -- saying why.
+
+    PLANTED CONTROLS: the tip's own request, a request with a verdict, one already refused, and one publishing stay.
+    """
+    tip, old = 'a' * 40, 'b' * 40
+    held = HERE.description()
+    last = dataclasses.replace(HERE, progress='publishing').description()
+    history = {
+        tip: [CommitStatus('request/tests', 'pending', 'asked by bob', '')],
+        old: [
+            CommitStatus('request/tests', 'pending', 'asked by bob', ''),
+            CommitStatus('request/claimed', 'pending', held, ''),
+            CommitStatus('request/retry', 'error', 'released: retryable', ''),
+            CommitStatus('request/done', 'success', 'request done: exit 0', ''),
+            CommitStatus('request/refused', 'error', f'{REFUSED_AT_COMMIT} no room', ''),
+            CommitStatus('request/last', 'pending', last, ''),
+        ],
+    }
+    posts = _settle_fixture(monkeypatch, history)
+    monkeypatch.setattr(forgesupersede, 'tip_of', lambda _root, ref: tip if ref == PR_REF else 'e' * 40)
+    monkeypatch.setattr(forgesupersede, 'earlier_tips', lambda *_a, **_k: [old])
+    monkeypatch.setattr(forgesupersede, 'contained', lambda _root, _a, _b: False)
+    settled = forgesupersede.settle_superseded(Path(), cast('Any', None), PR_REF)
+    assert settled == [(old, context, tip) for context in ('request/claimed', 'request/retry', 'request/tests')]
+    assert all(kw['description'].startswith(f'{REFUSED_AT_COMMIT} superseded by {tip[:12]}') for _, kw in posts)
 
 
 def test_forge_run_supersede_is_a_door_verb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
