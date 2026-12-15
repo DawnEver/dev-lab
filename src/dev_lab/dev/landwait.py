@@ -33,7 +33,7 @@ import re
 import shutil
 import sys
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -41,9 +41,10 @@ from typing import TYPE_CHECKING, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev.checkout import git_out
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgelandverdict import LAND_WORD, verdicts
-from dev_lab.dev.forgepulls import comment_list, pr_by_head
+from dev_lab.dev.forgepulls import comment_list, pr_by_head, pr_list
 from dev_lab.dev.githooks._gitread import has_commit
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.refspec import pushed_refs
@@ -51,7 +52,19 @@ from dev_lab.dev.refspec import pushed_refs
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['DEADLINE_S', 'FIX_SUBJECT', 'FIX_WARNING', 'HOOK_ID', 'RULE', 'Judged', 'judge', 'latest_at', 'main']
+__all__ = [
+    'DEADLINE_S',
+    'FIX_SUBJECT',
+    'FIX_WARNING',
+    'HOOK_ID',
+    'RULE',
+    'Judged',
+    'gate_of',
+    'gates',
+    'judge',
+    'latest_at',
+    'main',
+]
 
 RULE: Final = 'PUSH-WAITS-FOR-ITS-LAND'
 #: The id this guard runs under in ``githooks/base.toml``.
@@ -89,6 +102,34 @@ def latest_at(client: Client, pull: PullRequest, head: str) -> str:
         if one.sha and head.startswith(one.sha)
     ]
     return max(named, key=lambda one: one.order).word if named else ''
+
+
+def gates(client: Client) -> dict[str, str]:
+    """Every sha an open PR holds for its landing, mapped to why: its head (under review) and each LAND's sha.
+
+    The same LAND this rule reads (a verdict line naming a sha, :func:`latest_at`'s grammar), plus the head every
+    open PR asks a review for: a worktree sitting at one of these is a named gate, never reclaimed (v1 #705 c188472).
+    """
+    held: dict[str, str] = {}
+    for pull in pr_list(client):
+        if pull.head_sha:
+            held.setdefault(pull.head_sha, f'PR #{pull.number} asks a review at its head {pull.head_sha[:12]}')
+        for comment in comment_list(client, pull.number):
+            for one in verdicts(comment.body, thread=pull.number, order=comment.id):
+                if one.sha and one.word == LAND_WORD:
+                    held[one.sha] = f'PR #{pull.number} holds a LAND at {one.sha[:12]}'
+    return held
+
+
+def gate_of(tree: Path, gates: Mapping[str, str] | None) -> str:
+    """Why *tree* is a named gate, else ``''``: its HEAD is a sha an open PR holds (:func:`gates`).
+
+    A gate's sha may be abbreviated (a verdict line names 7 to 40 hex digits): it matches the HEAD it prefixes.
+    """
+    if not gates or not (head := (git_out(tree, 'rev-parse', 'HEAD') or '').strip()):
+        return ''
+    why = next((why for sha, why in gates.items() if head.startswith(sha)), '')
+    return f'a named gate: {why} (reclaimed once it merges)' if why else ''
 
 
 def _latest(client: Client, branch: str, head: str, integration: str) -> tuple[PullRequest, str] | None:

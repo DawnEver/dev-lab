@@ -21,6 +21,10 @@ being too slow to run inline. So this module decides nothing; it RUNS that owner
 * a detached run then sweeps ORIGIN (:func:`dev_lab.dev._branch_sweep.sweep`, budgeted): each landed branch is
   lease-deleted through the network door, a closed-unmerged PR's head and a rescue branch are kept, and every
   unmerged branch idle past a week is listed ``stale`` with its task and seat -- never deleted;
+* NEVER SILENT (v1 #705 c188472: two seats found their venv or review worktree gone after a restart, with no word
+  why): every ``--session-start`` first says each worktree and environment the runs since the last one reclaimed,
+  with its cause (:func:`unreported`), and a run spares every worktree at a sha an open PR holds -- its head under
+  review or a LAND's sha (:func:`dev_lab.dev.landwait.gates`); a forge that cannot be read removes no tree that run;
 * the same run is the repository's maintenance tick (:func:`dev_lab.dev.repomaint.tick`: over a threshold, once a
   day per common dir), and an origin run is the board's rollover tick (:func:`dev_lab.dev.boardroll.tick`).
 
@@ -44,15 +48,32 @@ from dev_lab.dev import boardroll, repomaint
 from dev_lab.dev.backgroundrun import detach_argv, held, main_checkout, repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset
 from dev_lab.dev.checkout import worktrees
+from dev_lab.dev.landwait import gate_of, gates
 from dev_lab.dev.reclaim import QUIET_S
 from dev_lab.dev.venvcurrent import reclaim as reclaim_envs
 
-__all__ = ['BATCH', 'BUDGET_S', 'detach', 'main', 'run']
+__all__ = ['BATCH', 'BUDGET_S', 'REPORTED', 'detach', 'gates_or_none', 'main', 'run', 'unreported']
 
 #: Trees removed per run at most: a run stays minutes, and the next session start takes the next batch.
 BATCH: Final = 10
 #: Seconds one run judges before deferring the rest: the branch phase must be reached on a repo of hundreds of trees.
 BUDGET_S: Final = 600.0
+#: The stamp, beside the main checkout's dated logs, naming the last reclaim log :func:`unreported` has said.
+REPORTED: Final = 'reclaim.reported'
+#: The cause each reclaimed thing is said with: the criteria that held when it went.
+_CAUSES: Final = {
+    'removed ': (
+        'worktree reclaimed',
+        (
+            'its content is landed on a holder, it held nothing unlanded, its HEAD was quiet, no process used it '
+            'and no open PR holds its sha'
+        ),
+    ),
+    'reclaimed ': (
+        'environment reclaimed',
+        'not its checkout`s current .venv, not being built, and nothing executed from it',
+    ),
+}
 
 
 def run(
@@ -81,10 +102,11 @@ def run(
                 sink.write(line + '\n')
                 sink.flush()
 
+            gates = gates_or_none(root, say) if origin else {}
             try:
                 lines = apply_local(
-                    root, declared_branchset(root), occupied=occupied, limit=batch, quiet_s=quiet_s, say=say,
-                    budget_s=budget_s,
+                    root, declared_branchset(root), occupied=occupied, limit=0 if gates is None else batch,
+                    quiet_s=quiet_s, say=say, budget_s=budget_s, gate=lambda tree: gate_of(tree, gates),
                 )  # fmt: skip
             except BranchSetNotDeclared as exc:
                 lines = ()
@@ -99,6 +121,39 @@ def run(
                 for line in (*_envs(root), *repomaint.tick(root)):
                     say(line)
         return log
+
+
+def gates_or_none(root: Path, say: Callable[[str], None]) -> dict[str, str] | None:
+    """The shas open PRs hold (:func:`dev_lab.dev.landwait.gates`); ``None``, said, when the forge cannot be read."""
+    from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415 -- the forge client is built only for an origin run
+    from dev_lab.dev.forgefailure import ForgeCallFailed  # noqa: PLC0415
+
+    try:
+        return gates(client_for(root))
+    except (ForgeCallFailed, OSError, ValueError) as failed:
+        say(f'no tree removed: the open PRs` gates could not be read ({failed}); a tree at a held sha is never lost')
+        return None
+
+
+def unreported(root: Path) -> tuple[str, ...]:
+    """Each worktree and environment the reclaim logs of *root* removed since the last call said, with its cause.
+
+    Read once: the newest log read is stamped in :data:`REPORTED`, so the next session start says only what is new.
+    """
+    logs = root / 'output' / 'logs'
+    stamp = logs / REPORTED
+    seen = stamp.read_text(encoding='utf-8').strip() if stamp.is_file() else ''
+    named = sorted((path.relative_to(logs).as_posix(), path) for path in logs.glob('*/*/*/reclaim/*.log'))
+    fresh = [(name, path) for name, path in named if name > seen]
+    out: list[str] = []
+    for _name, path in fresh:
+        for line in path.read_text(encoding='utf-8', errors='replace').splitlines():
+            for head, (what, cause) in _CAUSES.items():
+                if line.startswith(head):
+                    out.append(f'[reclaim] {what}: {line[len(head) :].strip()} -- {cause} (log: {path})')
+    if fresh:
+        stamp.write_text(fresh[-1][0] + '\n', encoding='utf-8')
+    return tuple(out)
 
 
 def _origin(root: Path, say: Callable[[str], None], budget_s: float | None) -> None:
@@ -157,6 +212,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         if args.session_start or args.background:
             root = _session_root(stdin or sys.stdin) if args.session_start else repo_main(args.root)
             if root is not None:
+                for line in unreported(root) if args.session_start else ():
+                    emit(line)
                 detach(root, batch=args.batch)
             return 0
         root = main_checkout(args.root)
