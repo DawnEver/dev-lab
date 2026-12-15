@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import _forgecli_args, forgeclient, forgehome
+from dev_lab.dev import _forgecli_args, forgecli, forgeclient, forgehome, forgeissuepr
 from dev_lab.dev.forge import Forge, UnreadableRemote
 
 LIVE = {'family_repos': {'alpha': {'remote': 'https://new.example/o/alpha.git', 'branch': 'integrate/main'}}}
@@ -85,8 +85,6 @@ def test_issue_and_pr_verbs_take_repo(argv: list[str]) -> None:
 def test_an_unreadable_remote_is_one_refusal_line_with_its_door(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from dev_lab.dev import forgecli, forgeissuepr  # noqa: PLC0415 -- the boundary under test
-
     monkeypatch.chdir(tmp_path)
 
     def refuse(_args: list[str]) -> int:
