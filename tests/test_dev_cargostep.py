@@ -516,6 +516,18 @@ def test_a_plain_rustc_warning_fails_the_clippy_step_and_a_pedantic_one_only_war
     manifest.write_text(_MANIFEST, encoding='utf-8')
     # the family toolchain, as a repo's rendered rust-toolchain.toml selects it: its lint names are the rows'
     env = {**os.environ, 'CARGO_TARGET_DIR': str(tmp_path / 'target'), 'RUSTUP_TOOLCHAIN': CHANNEL}
+    # CI tests/base 2026-12-15: a cargo on PATH without the family toolchain (or its clippy) failed all three cases
+    # instead of naming the absence -- rustup's refusal is no lint verdict.
+    clippy = _door.run(
+        [cargo, 'clippy', '--version'], env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
+        check=False,
+    )  # fmt: skip
+    wanted = f'clippy 0.1.{CHANNEL.split(".")[1]}'  # clippy versions as 0.1.<rustc minor>
+    if clippy.returncode != 0 or not clippy.stdout.startswith(wanted):
+        pytest.xfail(
+            f'no clippy of the family toolchain {CHANNEL} here (rustup toolchain install {CHANNEL} '
+            f'--component clippy): {(clippy.stdout + clippy.stderr).strip()[-300:]}'
+        )
     lock = [cargo, 'generate-lockfile', '--offline', '--manifest-path', str(manifest)]
     assert _door.run(lock, env=env, check=False).returncode == 0
     argv = cargostep.argv(cargo, str(manifest), 'clippy')
