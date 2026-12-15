@@ -259,32 +259,47 @@ def verdict_commit(
     return head_before
 
 
-#: A run record's file suffix (``lab_commons.hpc.records``: ``run-<sha>-<part>-<req>.json.gz``); any other target
-#: -- an outage's Actions run page -- is no record, and fetching it as one reads the HTML page's 406.
+#: A run record's file suffix (``lab_commons.hpc.records``: ``run-<sha>-<part>-<req>.json.gz``).
 RECORD_SUFFIX: Final = '.json.gz'
+#: URL path segments of a forge ATTACHMENT: a Gitea attachment (``/attachments/<uuid>``, no suffix) or a release
+#: asset. A target holding one is an attached record and is read as one; any other target -- an outage's Actions run
+#: page -- is no record, and fetching it as one reads the HTML page's 406.
+ATTACHMENT_SEGMENTS: Final = ('/attachments/', '/releases/download/')
+#: The door that reads what a run published on the records home through the forge client (no ssh, no tree).
+RECORD_DOOR: Final = 'python -m dev_lab.dev.forge run show {sha}'
 
 
-def _not_ok(status: CommitStatus, client: Client) -> tuple[dict[str, TestCell], int] | str:
+def _attached(url: str) -> bool:
+    path = urlsplit(url).path
+    return path.endswith(RECORD_SUFFIX) or any(segment in path for segment in ATTACHMENT_SEGMENTS)
+
+
+def _not_ok(status: CommitStatus, client: Client, sha: str) -> tuple[dict[str, TestCell], int] | str:
     """``({node: cell} of every test not ``ok``, how many cells)`` in the record behind *status*, or why not read."""
+    door = RECORD_DOOR.format(sha=sha)
     if not status.url:
-        return '  no record is attached to this part'
-    if not urlsplit(status.url).path.endswith(RECORD_SUFFIX):  # an outage's target is its run page, not a record
-        return f'  no record is attached to this part; its target is {status.url}'
+        return f'  no record is attached to this part; what the run published: {door}'
+    if not _attached(status.url):  # an outage's target is its run page, not a record
+        return f'  no record is attached to this part; its target is {status.url}; what the run published: {door}'
     try:
         record = json.loads(gzip.decompress(client.download(status.url)).decode('utf-8'))
     except (ForgeCallFailed, OSError, ValueError) as failed:
-        return f'  the record at {status.url} could not be read ({failed}); open it by hand'
+        return (
+            f'  the record is attached at {status.url} but could not be read as a run record ({failed}); door: {door}'
+        )
     cells = record.get('cells') or {}
     found = {node: TestCell.from_plain(plain) for node, plain in cells.items() if isinstance(plain, Mapping)}
     return {node: cell for node, cell in sorted(found.items()) if cell.status is not Status.OK}, len(cells)
 
 
-def _red_lines(status: CommitStatus, client: Client, known: Mapping[str, frozenset[str]] | None) -> tuple[str, ...]:
+def _red_lines(
+    status: CommitStatus, client: Client, sha: str, known: Mapping[str, frozenset[str]] | None
+) -> tuple[str, ...]:
     """Every test the record behind *status* does not call ``ok``, with its own word, or why it cannot say.
 
     With *known* (the base's not-ok nodes per part), each is labeled ``inherited`` (red on the base too) or ``NEW``.
     """
-    read = _not_ok(status, client)
+    read = _not_ok(status, client, sha)
     if isinstance(read, str):
         return (read,)
     not_ok, total = read
@@ -313,7 +328,7 @@ def known_fingerprints(client: Client, sha: str) -> Fingerprints:
     """
     prints: dict[str, dict[str, frozenset[str]]] = {}
     for status in status_list(client, sha):
-        read = _not_ok(status, client) if status.state != 'success' else ({}, 0)
+        read = _not_ok(status, client, sha) if status.state != 'success' else ({}, 0)
         cells = read[0] if not isinstance(read, str) else {}
         prints[status.context] = {node: subjects_of(cell.why) for node, cell in cells.items()}
     return prints
@@ -351,7 +366,7 @@ def status_show(client: Client, sha: str, *, part: str = '', against: str = '') 
             continue
         lines.append(f'{status.context}  {status.state}  {status.description}')
         if status.state != 'success':
-            lines += list(_red_lines(status, client, known))
+            lines += list(_red_lines(status, client, sha, known))
         if status.state in {'failure', 'error'} and '/actions/' in urlsplit(status.url).path:
             lines.append(f'  its job log (a CI job produced it): {CI_LOGS_DOOR.format(sha=sha)}')
     return tuple(lines if len(lines) > bool(against) else (f'{sha[:12]} carries no {part or "tests/<part>"} status',))
