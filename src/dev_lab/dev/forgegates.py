@@ -193,8 +193,7 @@ def base_reds(client: Client, pull: PullRequest) -> frozenset[str]:
     Nothing is read when the forge does not answer: every failure then reads NEW, never a false inherited.
     """
     try:
-        base = merge_base(client, pull)
-        reds = known_reds(client, base) if base else {}
+        reds = known_reds(client, base) if (base := merge_base(client, pull)) else {}
     except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
         return frozenset()
     return frozenset(node for nodes in reds.values() for node in nodes)
