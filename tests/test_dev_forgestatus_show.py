@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import gzip
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dev_lab.dev._forgebackends import GITEA
 from dev_lab.dev.forgestatus import known_reds, status_show
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 _SHA = 'a' * 40
 _RECORD_URL = 'https://forge.example.org/attachments/record.json.gz'
@@ -162,7 +165,7 @@ def test_a_gitea_attachment_without_the_record_suffix_is_read_as_the_record() ->
     """
     cells = _cells(**{'tests/test_a.py::test_a': 'error'})
     client = _Client([_status('failure', url=_GITEA_ATTACHMENT)], {'cells': cells})
-    lines = status_show(client, _SHA)
+    lines = status_show(cast('Client', client), _SHA)
     assert client.downloads == [_GITEA_ATTACHMENT]
     assert '  not ok: 1 of 1 test(s)' in lines
     assert not any('no record is attached' in line for line in lines)
@@ -174,7 +177,7 @@ def test_an_attached_record_that_is_not_a_run_record_names_where_it_is_and_the_d
             self.downloads.append(url)
             return b'<html>not a record</html>'
 
-    lines = status_show(NotGzip([_status('failure', url=_GITEA_ATTACHMENT)], None), _SHA)
+    lines = status_show(cast('Client', NotGzip([_status('failure', url=_GITEA_ATTACHMENT)], None)), _SHA)
     said = [line for line in lines if _GITEA_ATTACHMENT in line]
     assert len(said) == 1
     assert said[0].startswith(f'  the record is attached at {_GITEA_ATTACHMENT} but could not be read as a run record')

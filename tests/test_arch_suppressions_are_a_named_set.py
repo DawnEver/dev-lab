@@ -1977,6 +1977,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.lanepolicy import load_policy',
     ): 'the lane policy is read only for an unpushed feature lane, off the Stop hook light start',
     (
+        'src/dev_lab/dev/sessionlanes.py',
+        'PLC0415',
+        'from dev_lab.dev.landwait import STOP_DEADLINE_S, waiting',
+    ): 'the land-wait forge read only for a task branch with unpushed commits, off the Stop hook light start',
+    (
+        'src/dev_lab/dev/taskremind.py',
+        'PLC0415',
+        'from dev_lab.dev.landwait import waiting',
+    ): 'the forge client only for a task branch with unpushed commits: the Stop row imports none otherwise',
+    (
         'tests/test_dev_toolcensus.py',
         'E731',
         "ok = lambda _p: (True, 'install complete')",
