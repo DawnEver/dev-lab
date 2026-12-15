@@ -662,7 +662,8 @@ def test_a_declared_cache_renders_one_cache_step_keyed_on_its_file_just_before_t
         'uses': 'actions/cache@v4',
         'with': {'path': 'output/cache/corpus', 'key': "corpus-${{ runner.os }}-${{ hashFiles('corpus.lock') }}"},
     }
-    assert [step for step in steps if 'actions/cache' in step.get('uses', '')] == [steps[setup - 1]], 'one step'
+    caches = [step for step in steps if 'actions/cache' in step.get('uses', '') and 'if' not in step]
+    assert caches == [steps[setup - 1]], 'one step (the toolchain cache is conditional)'
     assert not any('actions/cache' in step.get('uses', '') for step in jobs['part-linux']['steps']), (
         'PLANTED CONTROL: no cache declared, no cache step'
     )
@@ -1991,5 +1992,5 @@ def test_the_linux_base_part_installs_the_family_toolchain_with_clippy_before_it
     assert '--component clippy' in rust[1]['run']
     assert all(step['if'] == "${{ matrix.part == 'base' && runner.os == 'Linux' }}" for step in rust)
     assert '@rust-channel@' not in json.dumps(steps), 'the placeholder renders'
-    sync = next(at for at, step in enumerate(steps) if 'uv sync' in step.get('run', ''))
-    assert steps.index(rust[1]) < sync
+    produce = next(at for at, step in enumerate(steps) if 'jobparts produce' in step.get('run', ''))
+    assert steps.index(rust[1]) < produce

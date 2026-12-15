@@ -108,6 +108,7 @@ from dev_lab.dev.ciworkflowrefusals import (
     refuse_ambient_venv,
     refuse_everything,
     refuse_foreign_python,
+    toolchains,
 )
 from dev_lab.dev.ciworkflowshape import (
     BASE_PATH,
@@ -125,9 +126,7 @@ from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, policy_from
 from dev_lab.dev.nightlycron import scheduled
-from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS
 from dev_lab.dev.roles import HOST, REVIEW, ROLES_ENV, Roles, roles_at
-from dev_lab.dev.rusttoolchain import CHANNEL
 from dev_lab.dev.verifybox import wall_of
 
 __all__ = [
@@ -144,7 +143,6 @@ __all__ = [
     'RENDER_COMMAND',
     'RETIRED_WORKFLOWS',
     'RUNNERS',
-    'RUST_CHANNEL_PLACEHOLDER',
     'SHARED',
     'STAMP',
     'VENV_PLACEHOLDER',
@@ -178,8 +176,6 @@ GATES: Final = 'gates.yml'
 INTEGRATION_PLACEHOLDER: Final = '@integration@'
 #: In any base or layer string, the repo's declared extras as ` --extra <name>` words (empty when none), at render.
 EXTRAS_PLACEHOLDER: Final = '@extras@'
-#: In any base or layer string, the family Rust toolchain (:data:`dev_lab.dev.rusttoolchain.CHANNEL`), at render.
-RUST_CHANNEL_PLACEHOLDER: Final = '@rust-channel@'
 #: A base value that IS this string renders as :func:`part_timeout_minutes` of the repo's selection wall (an int).
 PART_TIMEOUT_PLACEHOLDER: Final = '@part-timeout-minutes@'
 #: Minutes a part spends outside its selection wall: checkout, sync, posting and the log upload.
@@ -421,17 +417,15 @@ def _named(value: object, integration: str, timeout: int, extras_words: str = ''
     """*value* with its placeholders rendered (integration branch, part timeout, declared extras, Python). PURE.
 
     :data:`INTEGRATION_PLACEHOLDER` in every string becomes *integration*, :data:`EXTRAS_PLACEHOLDER` the
-    *extras_words*, :data:`PYTHON_PLACEHOLDER` the family :data:`RUNNER_SYNC_FLAGS`, :data:`VENV_PLACEHOLDER`
-    :data:`FAMILY_VENV`, :data:`MACOS_PLACEHOLDER` :data:`MACOS_PROVISION`, :data:`RUST_CHANNEL_PLACEHOLDER` the
-    family :data:`~dev_lab.dev.rusttoolchain.CHANNEL`; a string that IS
+    *extras_words*, the family toolchains' placeholders as :func:`~dev_lab.dev.ciworkflowrefusals.toolchains` renders
+    them; a string that IS
     :data:`PART_TIMEOUT_PLACEHOLDER` becomes the int *timeout*.
     """
     if value == PART_TIMEOUT_PLACEHOLDER:
         return timeout
     if isinstance(value, str):
         named = value.replace(INTEGRATION_PLACEHOLDER, integration).replace(EXTRAS_PLACEHOLDER, extras_words)
-        named = named.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(VENV_PLACEHOLDER, FAMILY_VENV)
-        return named.replace(MACOS_PLACEHOLDER, MACOS_PROVISION).replace(RUST_CHANNEL_PLACEHOLDER, CHANNEL)
+        return toolchains(named)
     if isinstance(value, dict):
         return {key: _named(item, integration, timeout, extras_words) for key, item in value.items()}
     if isinstance(value, list):
