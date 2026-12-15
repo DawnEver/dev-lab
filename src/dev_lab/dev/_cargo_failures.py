@@ -31,7 +31,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from typing import IO, TYPE_CHECKING, Final
+from typing import IO, TYPE_CHECKING, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.hpc.testcells import TestCell
@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 __all__ = [
     'COMPILE',
     'ENVIRONMENT',
+    'JSON',
     'LINTED',
     'REASON_CHARS',
     'Tap',
@@ -63,6 +64,8 @@ __all__ = [
 COMPILE: Final = 'compile'
 #: The reason kind of a cargo run that failed with nothing parsable (e.g. a toolchain absent or refused).
 ENVIRONMENT: Final = 'environment'
+#: The flag a linted command runs with: one JSON record per line, each diagnostic read by :func:`findings`.
+JSON: Final = '--message-format=json'
 #: The commands run with ``--message-format=json`` whose lint diagnostics are child cells, and the levels counted.
 LINTED: Final = {'clippy': frozenset({'error'}), 'doc': frozenset({'error', 'warning'})}
 #: The longest reason text a cargo cell carries; a longer one is cut with an ellipsis.
@@ -136,26 +139,36 @@ def _first_error(output: str) -> str:
     return first.strip()
 
 
+def _object(value: object) -> dict[str, object]:
+    """*value* as a JSON object; ``{}`` when it is none."""
+    return cast('dict[str, object]', value) if isinstance(value, dict) else {}
+
+
+def _record(line: str) -> dict[str, object] | None:
+    """The cargo JSON record *line* holds (an object with a ``reason``); ``None`` for any other line."""
+    if not line.startswith('{'):
+        return None
+    try:
+        record = _object(json.loads(line))
+    except ValueError:
+        return None
+    return record if 'reason' in record else None
+
+
 def _messages(output: str) -> list[dict[str, object]]:
     """The ``compiler-message`` diagnostics of one ``--message-format=json`` *output*, in order."""
     found: list[dict[str, object]] = []
     for line in output.splitlines():
-        if not line.startswith('{'):
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict) and record.get('reason') == 'compiler-message':
-            message = record.get('message')
-            if isinstance(message, dict):
-                found.append(message)
+        record = _record(line) or {}
+        if record.get('reason') == 'compiler-message' and (message := _object(record.get('message'))):
+            found.append(message)
     return found
 
 
 def _primary_file(message: dict[str, object]) -> str:
     """The posix file of *message*'s primary span (else its first span); ``<no file>`` when it has none."""
-    spans = [one for one in message.get('spans') or () if isinstance(one, dict)]
+    listed = message.get('spans')
+    spans = [_object(one) for one in cast('list[object]', listed)] if isinstance(listed, list) else []
     primary = next((one for one in spans if one.get('is_primary')), spans[0] if spans else {})
     return str(primary.get('file_name', '')).replace(chr(92), '/') or '<no file>'
 
@@ -169,8 +182,7 @@ def findings(command: str, output: str) -> tuple[list[tuple[str, str]], str]:
     named: list[tuple[str, str]] = []
     seen: dict[str, int] = {}
     for message in _messages(output):
-        coded = message.get('code')
-        code = str(coded.get('code', '')) if isinstance(coded, dict) else ''
+        code = str(_object(message.get('code')).get('code', ''))
         level, text = message.get('level'), str(message.get('message', ''))
         if level == 'error' and _RUSTC_CODE.match(code):
             return [], f'error[{code}]: {text}'
@@ -185,18 +197,10 @@ def findings(command: str, output: str) -> tuple[list[tuple[str, str]], str]:
 
 def shown(line: str) -> str | None:
     """What the console shows for one *line* of a cargo run: a JSON diagnostic rendered, other JSON ``None``."""
-    if not line.startswith('{'):
+    if (record := _record(line)) is None:
         return line
-    try:
-        record = json.loads(line)
-    except ValueError:
-        return line
-    if not isinstance(record, dict) or 'reason' not in record:
-        return line
-    message = record.get('message')
-    if record['reason'] == 'compiler-message' and isinstance(message, dict) and message.get('rendered'):
-        return str(message['rendered']).rstrip(chr(10))
-    return None
+    rendered = _object(record.get('message')).get('rendered')
+    return str(rendered).rstrip(chr(10)) if record['reason'] == 'compiler-message' and rendered else None
 
 
 def _linted(name: str, command: str, exited: str, output: str) -> dict[str, TestCell]:
