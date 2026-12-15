@@ -6,7 +6,7 @@ A repo declares every lock it keeps, once, in its pyproject; undeclared, it keep
     locks = [
         "tests/baselines.lock",                                          # a path
         "data/cases/**/references.lock",                                 # a repo-relative glob
-        { lock = "migration/baselines.lock", namespace = "migration" },  # a path with its declared namespace
+        { lock = "migration/baselines.lock" },                           # a path, as a table
     ]
 
 THE LOCK OF A ROW. An explicit ``--lock`` names it and wins (:mod:`dev_lab.dev.baselines`). Without one it is
@@ -15,14 +15,9 @@ directory (``migration/torque``; a name in :data:`LOCK` is bare) by :func:`resol
 :func:`lock_for_test` -- the deepest declared lock whose directory holds the test's file. A qualifier or a test no
 declared lock answers is refused, naming :data:`DECLARATION`.
 
-THE NAMESPACE IS ACCEPTED AND IS A NO-OP. The declared-locks design (pr/toolchain/baselines-declared-locks) kept
-each lock's objects under its own run-store prefix. The family now keeps ONE store of lock-named objects
-(:func:`dev_lab.dev.storage.lock_objects`): an object's key is its sha256 alone, a put or get is admitted by the
-sha256s its lock names, the cap is measured over the one total, and the GC and archive roots are the union of
-every declared lock's sha256s (:func:`dev_lab.dev.hpcaccount.archive.locked_sha256s`). The lock already scopes its
-objects, so a prefix would only store identical content twice, counted twice against the cap. The declaration
-shape still parses and validates, and :attr:`Lock.namespace` carries it, so a repo declaring it is not broken and
-nothing it says is dropped unread.
+A PER-LOCK NAMESPACE IS DROPPED (user ruling on #2027, 2026-12-15). The family keeps ONE store of lock-named
+objects (:func:`dev_lab.dev.storage.lock_objects`), keyed by sha256 alone and admitted by the sha256s a lock names;
+a ``namespace`` key in a declaration is refused, naming the door.
 """
 
 from __future__ import annotations
@@ -56,7 +51,7 @@ LOCK: Final = PurePosixPath('tests/baselines.lock')
 #: Where a repo declares its locks -- the door every refusal here names.
 DECLARATION: Final = '[tool.dev_lab.baselines] locks'
 _GLOB: Final = frozenset('*?[')
-_ENTRY_KEYS: Final = frozenset({'lock', 'namespace'})
+_ENTRY_KEYS: Final = frozenset({'lock'})
 
 
 class LockRefused(ValueError):
@@ -65,29 +60,25 @@ class LockRefused(ValueError):
 
 @dataclass(frozen=True)
 class Lock:
-    """A declared lock: its repo-relative path or glob, and its declared namespace (accepted; a no-op, above)."""
+    """A declared lock: its repo-relative path or glob."""
 
     path: str
-    namespace: str | None = None
 
 
 def _entry(one: object) -> Lock:
     if isinstance(one, str) and one:
         return Lock(one)
     table = cast('dict[str, object]', one) if isinstance(one, dict) else {}
-    path, namespace = table.get('lock'), table.get('namespace')
-    if (
-        frozenset(table) == _ENTRY_KEYS
-        and isinstance(path, str)
-        and path
-        and isinstance(namespace, str)
-        and all(namespace.split('/'))
-    ):
-        return Lock(path, namespace)
-    msg = (
-        f'{DECLARATION}: {one!r} is neither a repo-relative glob nor '
-        '{ lock = "<path>", namespace = "<prefix>" } (a namespace of non-empty /-separated segments)'
-    )
+    if 'namespace' in table:
+        msg = (
+            f'{DECLARATION}: {one!r} declares a namespace, which is dropped (user ruling on #2027: one store of '
+            'lock-named objects); declare { lock = "<path>" } or a plain path'
+        )
+        raise LockRefused(msg)
+    path = table.get('lock')
+    if frozenset(table) == _ENTRY_KEYS and isinstance(path, str) and path:
+        return Lock(path)
+    msg = f'{DECLARATION}: {one!r} is neither a repo-relative glob nor {{ lock = "<path>" }}'
     raise LockRefused(msg)
 
 

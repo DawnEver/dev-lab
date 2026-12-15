@@ -1,7 +1,7 @@
 """THE LOCK IS NAMED OR INFERRED (D278, D230): ``--lock`` wins; without it a qualified name or the row's test picks it.
 
-Ported from pr/toolchain/baselines-declared-locks onto the one store of lock-named objects: a lock's declared
-namespace still parses, and is a no-op (``dev_lab.dev.baselinelocks``) -- every object lands in the one store.
+Ported from pr/toolchain/baselines-declared-locks onto the one store of lock-named objects: every object lands in
+the one store, and a declared per-lock namespace is refused as dropped (user ruling on #2027).
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def _declare(root: Path, body: str) -> None:
 
 
 def _both(root: Path) -> None:
-    _declare(root, '"tests/baselines.lock", { lock = "migration/baselines.lock", namespace = "migration" }')
+    _declare(root, '"tests/baselines.lock", { lock = "migration/baselines.lock" }')
 
 
 def _file(root: Path, name: str, text: str) -> Path:
@@ -65,19 +65,18 @@ def _put(
     )
 
 
-def test_a_lock_is_declared_as_a_path_or_with_its_own_namespace(tmp_path: Path) -> None:
+def test_a_lock_is_declared_as_a_path_or_a_lock_table(tmp_path: Path) -> None:
     assert declared(tmp_path) == (Lock(str(LOCK)),)
     _both(tmp_path)
-    assert declared(tmp_path) == (Lock('tests/baselines.lock'), Lock(_MIGRATION, 'migration'))
+    assert declared(tmp_path) == (Lock('tests/baselines.lock'), Lock(_MIGRATION))
 
 
 @pytest.mark.parametrize(
     'body',
     [
-        '{ lock = "migration/baselines.lock", namespace = "" }',
-        '{ lock = "migration/baselines.lock", namespace = "a//b" }',
-        '{ namespace = "migration" }',
-        '{ lock = "migration/baselines.lock", namespace = "migration", extra = 1 }',
+        '{ lock = "" }',
+        '{ path = "migration/baselines.lock" }',
+        '{ lock = "migration/baselines.lock", extra = 1 }',
     ],
 )
 def test_a_malformed_lock_declaration_is_refused_naming_the_key(tmp_path: Path, body: str) -> None:
@@ -86,17 +85,23 @@ def test_a_malformed_lock_declaration_is_refused_naming_the_key(tmp_path: Path, 
         declared(tmp_path)
 
 
-def test_put_chooses_the_lock_by_the_test_and_writes_its_namespace(tmp_path: Path) -> None:
-    """Two locks each holding ``torque``: the row's test picks the lock; the namespace is a no-op, one store."""
+@pytest.mark.parametrize('body', ['{ lock = "m/baselines.lock", namespace = "m" }', '{ namespace = "m" }'])
+def test_a_declared_namespace_is_refused_as_dropped_naming_the_door(tmp_path: Path, body: str) -> None:
+    _declare(tmp_path, body)
+    with pytest.raises(LockRefused, match=r'namespace, which is dropped.*\{ lock = "<path>" \} or a plain path'):
+        declared(tmp_path)
+
+
+def test_put_chooses_the_lock_by_the_test_and_writes_the_one_store(tmp_path: Path) -> None:
+    """Two locks each holding ``torque``: the row's test picks the lock; both objects land in the one store."""
     _both(tmp_path)
     store = _Store(tmp_path / 'oracle')
     old = _put(tmp_path, _file(tmp_path, 'old.csv', '1\n'), store, test='migration/equivalence/test_x.py::t')
     new = _put(tmp_path, _file(tmp_path, 'new.csv', '2\n'), store, test='tests/unit/test_x.py::t')
     assert baselines.read_lock(tmp_path / _MIGRATION) == [old]
     assert baselines.read_lock(tmp_path / LOCK) == [new]
-    assert (store.where / old.sha256).is_file()  # the namespace adds no prefix: one store
+    assert (store.where / old.sha256).is_file()
     assert (store.where / new.sha256).is_file()
-    assert not (store.where / 'migration').exists()
 
 
 def test_an_explicit_lock_wins_over_the_inferred_one(tmp_path: Path) -> None:
@@ -111,7 +116,7 @@ def test_an_explicit_lock_wins_over_the_inferred_one(tmp_path: Path) -> None:
     assert baselines.get(tmp_path, 'torque', lock=PurePosixPath(_MIGRATION), store=store).read_text('utf-8') == '1\n'
 
 
-def test_get_reads_a_qualified_name_from_its_declared_lock_and_namespace(tmp_path: Path) -> None:
+def test_get_reads_a_qualified_name_from_its_declared_lock(tmp_path: Path) -> None:
     _both(tmp_path)
     store = _Store(tmp_path / 'oracle')
     for text, test in (('1\n', 'migration/test_x.py::t'), ('2\n', 'tests/test_x.py::t')):
@@ -145,7 +150,7 @@ def test_a_test_under_no_declared_lock_is_refused_naming_the_locks(tmp_path: Pat
 
 def test_get_reads_a_glob_declared_lock_by_its_directory(tmp_path: Path) -> None:
     """A glob-declared references lock is written and read by its directory, a test under it inferring it too."""
-    _declare(tmp_path, '{ lock = "data/cases/**/references.lock", namespace = "vendor" }')
+    _declare(tmp_path, '"data/cases/**/references.lock"')
     store = _Store(tmp_path / 'oracle')
     row = _put(tmp_path, _file(tmp_path, 'export.csv', '7\n'), store, name='data/cases/ipm/torque')
     assert baselines.read_lock(tmp_path / 'data/cases/ipm/references.lock') == [row]
