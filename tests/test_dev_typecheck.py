@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import io
-import json
-import shlex
 from pathlib import Path
 
 import pytest
 
 from dev_lab.dev import typecheck
 from dev_lab.dev._ownerdag_tree import PythonTree
+from dev_lab.dev.verifysteps import LINT_STEPS
 
 TREE = PythonTree('pkg', 'src/pkg', 'pkg_native')
 
@@ -170,30 +169,26 @@ def test_a_crashed_pyright_shows_its_stderr_cause_and_door(
     assert 'Door:' in text
 
 
-def _pr_types_step() -> list[str]:
-    """The module arguments of the rendered ``head-gates`` step that judges types: the PR-level door."""
-    rendered = (Path(__file__).resolve().parents[1] / '.github/workflows/ci.yml').read_text(encoding='utf-8')
-    workflow = json.loads(rendered.split('\n', 1)[1])
-    runs = [step.get('run', '') for step in workflow['jobs']['head-gates']['steps']]
-    [run] = [r for r in runs if 'dev_lab.dev.typecheck' in r]
-    return shlex.split(run.split('-m dev_lab.dev.typecheck', 1)[1])
+def test_a_darwin_only_type_error_is_refused_by_the_verify_lint_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A PR's ``tests/base`` runs on linux alone, so its pyright lint step judges every platform's record.
 
-
-def test_a_darwin_only_type_error_is_refused_by_every_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A PR's parts run on linux alone, so ``head-gates`` judges every platform's record from that one runner.
-
-    PLANTED CONTROL: an error only ``sys.platform == 'darwin'`` reaches passes the linux judgment a PR part runs, and
-    the rendered PR step refuses it, naming darwin.
+    PLANTED CONTROL: an error only ``sys.platform == 'darwin'`` reaches passes the linux judgment, and verify's own
+    pyright step (its declared module arguments, no flag) refuses it, naming darwin.
     """
     _repo(tmp_path, 'linux = { alpha = 1 }\nwindows = { alpha = 1 }\ndarwin = { alpha = 1 }')
     (tmp_path / 'src/pkg/alpha/mac.py').write_text(
         'import sys\n\nif sys.platform == "darwin":\n    WIDTH: int = "wide"\n', encoding='utf-8'
     )
     assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux') == typecheck.CLEAN
+    [(module, *arguments)] = [step for name, step in LINT_STEPS if name == 'pyright']
+    assert module == typecheck.__name__
     monkeypatch.chdir(tmp_path)
     out = io.StringIO()
     monkeypatch.setattr('sys.stdout', out)
-    assert typecheck.main(_pr_types_step()) == typecheck.FOUND
+    assert typecheck.main(arguments) == typecheck.FOUND
     assert 'TYPES-RATCHET: 1 darwin refusal(s)' in out.getvalue()
     assert 'alpha: 2 type error(s), above its recorded 1' in out.getvalue()
     assert 'linux type error(s), no owner above its record' in out.getvalue()
+    assert 'windows type error(s), no owner above its record' in out.getvalue()

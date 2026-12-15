@@ -29,8 +29,7 @@
 #   security      `forge security run --pr N`: tests/security
 #   head-gates    `forge headgate run --pr N`: session-branch, pr-current, lock/lag -- the pre-push rows'
 #                 own judges, posted by the forge (user ruling 2026-11-07: a family check never depends on a
-#                 consumer's hook); merge-ready requires session-branch (pr-current and lock/lag alarm). Gitea's serve tick posts them;
-#                 then `typecheck --every-platform`: the linux, windows and darwin type ratchets, from this one runner
+#                 consumer's hook); merge-ready requires session-branch (pr-current and lock/lag alarm). Gitea's serve tick posts them
 #   merge-ready   after the parts, in THIS workflow (no cross-workflow trigger): `forge merge ready --pr N` posts
 #                 tests/merge-ready and, when it is success, merges that head into integrate/main itself
 #                 (GitHub refuses to enable auto-merge on a PR already mergeable, dev-lab#15); a merge the
@@ -283,10 +282,6 @@ runs-on = "ubuntu-latest"
 steps = [
     { use-steps = "setup" },
     { name = "head gates", run = "uv run --no-sync python -m dev_lab.dev.forge headgate run --pr \"$PR_NUMBER\"" },
-    # EVERY PLATFORM'S TYPES RATCHET ON EVERY PR: a PR's parts run on linux alone (D178), so a type error only darwin
-    # or windows resolves went red first on the nightly full run (dev-lab darwin 987 -> 992, run 49406300613). pyright
-    # measures any platform from this one runner (--pythonplatform); `typecheck --every-platform` judges all three.
-    { name = "types ratchet, every platform", run = "uv run --no-sync python -m dev_lab.dev.typecheck --every-platform" },
 ]
 
 ["ci.yml".jobs.head-gates.permissions]
