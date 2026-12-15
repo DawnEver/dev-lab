@@ -203,7 +203,6 @@ CARGO_SECTION_ROWS: Final[dict[str, tuple[tuple[str, ...], dict[str, object], di
         {
             **{lint: {'level': 'deny', 'priority': -1} for lint in _RUSTC_WARN_BY_DEFAULT},
             'unsafe_op_in_unsafe_fn': 'deny',
-            'unused_must_use': 'deny',
         },
         {},
     ),
