@@ -49,6 +49,7 @@ from dev_lab.dev._forge_journal import Durable, Probe
 from dev_lab.dev.failprint import Fingerprints, subjects_of
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S, Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
+from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import pages
 from dev_lab.dev.forgework import GITHUB, Client
@@ -69,6 +70,7 @@ __all__ = [
     'known_fingerprints',
     'known_reds',
     'main',
+    'part_reds',
     'resolve_commit',
     'state_for',
     'status_history',
@@ -325,6 +327,26 @@ def fingerprints_at(client: Client, ref: str) -> Fingerprints:
         return known_fingerprints(client, ref)
     commit = client.call('GET', f'{client.repo}/branches/{quote(ref, safe="/")}')['commit']
     return known_fingerprints(client, str(commit.get('id') or commit.get('sha') or ''))
+
+
+def part_reds(client: Client, sha: str) -> dict[str, frozenset[str] | str]:
+    """Each ``tests/<part>`` status of *sha*: its not-ok node ids, or why no verdict is read (pending, unreadable).
+
+    Unlike :func:`known_reds`, an unread record is said, never an empty set: a landing judged on it would read a red
+    part as clean.
+    """
+    read: dict[str, frozenset[str] | str] = {}
+    for status in status_list(client, sha):
+        if not status.context.startswith(CONTEXT_PREFIX):
+            continue
+        if status.state == 'success':
+            read[status.context] = frozenset()
+        elif status.state == 'pending':
+            read[status.context] = f'pending ({status.description})'
+        else:
+            found = _not_ok(status, client)
+            read[status.context] = found.strip() if isinstance(found, str) else frozenset(found[0])
+    return read
 
 
 def known_reds(client: Client, sha: str) -> dict[str, frozenset[str]]:

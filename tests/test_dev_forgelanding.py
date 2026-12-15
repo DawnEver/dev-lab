@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,7 @@ from dev_lab.dev.forgelanding import (
     ADMISSION,
     CLAIM_ONLY,
     HAND_EDITED,
+    NEW_FAILURES,
     PRODUCER,
     REVIEW,
     breakglass_landing,
@@ -26,6 +29,7 @@ from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.roles import CI, HPC, Roles
 
 HEAD = 'b' * 40
+BASE = 'c' * 40
 VERDICT = 'VERDICT result=PASS tree=sha256:ab env=k log=sha256:cd@12 selector=tests/unit'
 SCHEMA = 'src/pkg/contracts/schema/mesh.toml'
 
@@ -47,6 +51,33 @@ def _pull(forge: StateForge, *, body: str = VERDICT, paths: tuple[str, ...] = ('
     number = forge.add_pull('pr/t/x', 'integrate/main', sha=HEAD, body=body)
     forge.files[number] = list(paths)
     return number
+
+
+class _RecordForge(StateForge):
+    """A forge whose ``tests/<part>`` statuses carry run records (``.json.gz``), as the producer stored them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: dict[str, bytes] = {}
+
+    def download(self, url: str) -> bytes:
+        return self.records[url]
+
+
+def _verdict(forge: _RecordForge, sha: str, *failing: str) -> None:
+    """Plant the forge's tests/base verdict at *sha*: green, or red with a record naming each *failing* node."""
+    url = f'https://forge.example.org/attachments/{sha[:8]}.json.gz'
+    red = {'status': 'fail', 'evidence': 'observed', 'reason': {'kind': 'fail', 'text': ''}}
+    cells = dict.fromkeys(failing, red)
+    forge.records[url] = gzip.compress(json.dumps({'cells': cells | {'t.py::ok': {'status': 'ok'}}}).encode('utf-8'))
+    state = 'failure' if failing else 'success'
+    status_post(forge, sha, context='tests/base', state=state, description='scope=incremental', target_url=url)
+
+
+def _wave(monkeypatch: pytest.MonkeyPatch, forge: _RecordForge, number: int) -> None:
+    """A break-glass judgment: tests/base required, the PR's merge base named BASE."""
+    monkeypatch.setattr(forgelanding, 'required_at', lambda _root, _sha: frozenset({'base'}))
+    forge.pulls[number]['merge_base'] = BASE
 
 
 def _rules(root: Path, forge: StateForge, number: int, *, breakglass: bool = False) -> list[str]:
@@ -170,16 +201,22 @@ def test_break_glass_waives_tests_evidence_and_review(tmp_path: Path, monkeypatc
     """D395/D396: a wave lands past the tests, the body's VERDICT line and the review."""
     _repo(tmp_path)
     _bound(monkeypatch, CI)
-    forge = StateForge()
+    forge = _RecordForge()
     substantive = _pull(forge, body='', paths=(SCHEMA,))
+    _wave(monkeypatch, forge, substantive)
+    _verdict(forge, HEAD)
+    _verdict(forge, BASE)
     assert breakglass_landing(tmp_path, forge, forge.pr_view(substantive)) == []
 
 
 def test_break_glass_never_waives_a_merge_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _repo(tmp_path)
     _bound(monkeypatch, CI)
-    forge = StateForge()
+    forge = _RecordForge()
     number = _pull(forge, body='')
+    _wave(monkeypatch, forge, number)
+    _verdict(forge, HEAD)
+    _verdict(forge, BASE)
     forge.pulls[number]['mergeable'] = False
     (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
     assert wall.rule == ADMISSION
@@ -191,8 +228,11 @@ def test_a_break_glass_pr_without_a_verdict_line_still_lands(tmp_path: Path, mon
     """The real door, not the gate alone: ``pr breakglass N`` sends the merge for a body with no VERDICT."""
     _repo(tmp_path)
     monkeypatch.setattr(forgelanding, 'breakglass_landing', breakglass_landing)  # undo conftest's stub
-    forge = StateForge()
+    forge = _RecordForge()
     number = _pull(forge, body='forge is down; no verdict here')
+    _wave(monkeypatch, forge, number)
+    _verdict(forge, HEAD)
+    _verdict(forge, BASE)
     sent: list[dict[str, object]] = []
 
     def send(_table: object, request: dict[str, object]) -> tuple[int, str]:
@@ -226,14 +266,63 @@ def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkey
     moved = commit(work, 'base.txt', 'integration\n')
     _repo(work)
     _bound(monkeypatch, CI)
-    forge = StateForge()
+    forge = _RecordForge()
     number = forge.add_pull('pr/t/x', 'integrate/main', sha=head, body='')
+    _wave(monkeypatch, forge, number)
+    _verdict(forge, head)
+    _verdict(forge, BASE)
     forge.files[number] = ['base.txt']
     forge.pulls[number]['mergeable'] = False
     forge.pulls[number]['base']['sha'] = moved
     (wall,) = breakglass_landing(work, forge, forge.pr_view(number))
     assert wall.rule == ADMISSION
     assert 'base.txt' in wall.cause
+
+
+def test_break_glass_refuses_a_failure_new_to_the_head_naming_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D107: the landing delta is the forge's own verdicts, the head's failing ids minus the merge base's."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _wave(monkeypatch, forge, number)
+    _verdict(forge, HEAD, 't.py::old', 't.py::new')
+    _verdict(forge, BASE, 't.py::old')
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert wall.rule == NEW_FAILURES
+    assert 'tests/base: t.py::new' in wall.cause
+    assert 't.py::old' not in wall.cause
+    assert 'fix those tests' in wall.door
+
+
+def test_break_glass_admits_reds_the_base_already_carries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An inherited red never blocks a wave."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _wave(monkeypatch, forge, number)
+    _verdict(forge, HEAD, 't.py::old')
+    _verdict(forge, BASE, 't.py::old', 't.py::fixed')
+    assert breakglass_landing(tmp_path, forge, forge.pr_view(number)) == []
+
+
+def test_break_glass_refuses_a_base_without_a_verdict_naming_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No verdict is never read as no failure: the absent end is named, with the door that produces it."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = _RecordForge()
+    number = _pull(forge)
+    _wave(monkeypatch, forge, number)
+    _verdict(forge, HEAD)
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert wall.rule == NEW_FAILURES
+    assert f'tests/base at base {BASE[:12]}: no verdict posted' in wall.cause
+    assert 'request full --sha' in wall.door
 
 
 @pytest.mark.parametrize('breakglass', [False, True])

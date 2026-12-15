@@ -29,23 +29,28 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
 * :data:`FIRST_REVIEW` -- no seat's first-review changes verdict stands (:mod:`dev_lab.dev.forgefirstreview`):
   with no verdict nothing is asked; a standing one is answered by that seat's approval or the integrator's override.
 
-BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW`,
-:data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
+BREAK-GLASS (user waves, D395/D396) bypasses the producer binding and the reviews -- :data:`PRODUCER`,
+:data:`REVIEW`, :data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
 :func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause,
-:data:`HAND_EDITED`, :data:`PROPOSED`, or the owner-DAG and layout checks.
+:data:`HAND_EDITED`, :data:`PROPOSED`, the owner-DAG and layout checks, or :data:`NEW_FAILURES` (user ruling D107):
+the forge's own incremental verdicts, each required part's failing node ids at the head minus those at the merge
+base, must name nothing new; an inherited red never blocks, and a verdict absent at either end refuses by name.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+import subprocess
+from typing import TYPE_CHECKING, Final, cast
 
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgefirstreview import FIRST_REVIEW, first_review_walls
-from dev_lab.dev.forgegates import Wall, breakglass_walls, static_walls
-from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.forgegates import Wall, breakglass_walls, merge_base, static_walls
+from dev_lab.dev.forgestatus import part_reds, status_list
 from dev_lab.dev.irlandingwall import HAND_EDITED, hand_edit_walls
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.platformparts import UndeclaredPart, required_at
 from dev_lab.dev.proposedwall import PROPOSED, proposed_walls
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
@@ -62,17 +67,20 @@ __all__ = [
     'CLAIM_ONLY',
     'FIRST_REVIEW',
     'HAND_EDITED',
+    'NEW_FAILURES',
     'PRODUCER',
     'PROPOSED',
     'REVIEW',
     'SIDE_HEAD',
     'breakglass_landing',
     'landing_walls',
+    'new_failure_walls',
     'side_head_walls',
 ]
 
 ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
 CLAIM_ONLY: Final = 'CLAIM-ONLY-HEAD'
+NEW_FAILURES: Final = 'BREAKGLASS-NO-NEW-FAILURES'
 PRODUCER: Final = 'LANDING-NEEDS-HPC-VERDICTS'
 REVIEW: Final = 'LANDING-NEEDS-REVIEW'
 SIDE_HEAD: Final = 'ONE-BRANCH-PER-SESSION'
@@ -109,6 +117,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     walls += hand_edit_walls(root, pull, head)  # D220: never waived -- the version is the landing's to write
     walls += proposed_walls(root, pull, head)  # never waived: a new name waits for the user's receipt
     if breakglass:
+        walls += new_failure_walls(root, client, pull)
         return [*walls, *static_walls(root, pull), *breakglass_walls(root, client, pull)]
     accepted = ACCEPTED.get(client.backend.name, HPC)
     # THE ONE DECLARED EXCEPTION (user ruling 2026-12-02): a manifest gated by its own merge_checks (the config repo,
@@ -132,6 +141,53 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'have the review run at this head (it posts {REVIEW_CONTEXT}), then the forge merges it on its next tick',
         ))  # fmt: skip
     return walls + first_review_walls(client, pull)
+
+
+def new_failure_walls(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
+    """:data:`NEW_FAILURES` when a required part at *pull*'s head fails a node its merge base does not (D107).
+
+    Both sets are the forge's own recorded ``tests/<part>`` verdicts (:func:`~dev_lab.dev.forgestatus.part_reds`);
+    the base is the forge's merge base (:func:`~dev_lab.dev.forgegates.merge_base`). A part with no read verdict at
+    either end is refused by name: no verdict is never read as no failure.
+    """
+    head = pull.head_sha
+    try:
+        required = sorted(f'{CONTEXT_PREFIX}{part}' for part in required_at(root, head))
+        base = merge_base(client, pull)
+        at_head = part_reds(client, head)
+        at_base = part_reds(client, base) if base else {}
+    except (UndeclaredPart, ForgeCallFailed, OSError, ValueError, subprocess.SubprocessError) as failed:
+        return [Wall(
+            NEW_FAILURES,
+            f'#{pull.number} head {head[:12]}: its new failures against the base could not be read ({failed})',
+            f'fetch the head (git fetch origin refs/pull/{pull.number}/head) and rerun; the forge must answer',
+        )]  # fmt: skip
+    absent = [
+        f'{part} at {side} {sha[:12] or "(no merge base named)"}: {why}'
+        for side, sha, read in (('head', head, at_head), ('base', base, at_base))
+        for part in required
+        if not isinstance(why := read.get(part, 'no verdict posted'), frozenset)
+    ]
+    if absent:
+        return [Wall(
+            NEW_FAILURES,
+            f'#{pull.number}: no read verdict for {"; ".join(absent)} -- new failures cannot be told from inherited',
+            'let the tests producer post it, or python -m dev_lab.dev.forge request full --sha <the sha named> '
+            '(VERDICTS-FROM-THE-FORGE)',
+        )]  # fmt: skip
+    new = sorted(
+        f'{part}: {node}'
+        for part in required
+        for node in cast('frozenset[str]', at_head[part]) - cast('frozenset[str]', at_base[part])
+    )
+    if not new:
+        return []
+    return [Wall(
+        NEW_FAILURES,
+        f'#{pull.number} head {head[:12]} fails {len(new)} test(s) its base {base[:12]} passes: {", ".join(new)}',
+        f'fix those tests and push, so the forge posts a verdict naming none; python -m dev_lab.dev.forge status show '
+        f'{head} --against {base} lists each NEW and inherited red',
+    )]  # fmt: skip
 
 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
