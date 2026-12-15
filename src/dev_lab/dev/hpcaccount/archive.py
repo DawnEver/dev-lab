@@ -32,7 +32,8 @@ from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant
 from lab_commons.log import emit
 
-from dev_lab.dev.baselines import declared_locks, read_lock
+from dev_lab.dev.baselinelocks import declared_locks
+from dev_lab.dev.baselines import read_lock
 from dev_lab.dev.hpcaccount import archivestream
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import Target, declared_target, in_checkout

@@ -959,6 +959,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   caught. NOT RE-EXPORTED -- ``read`` and ``write`` say nothing once flattened.
 * :mod:`dev_lab.dev.baselines` -- baselines live in the object store; the repo keeps its declared locks; a
   rewrite quotes old and new numbers; tracked data under ``tests/`` is refused (``get|put|verify``).
+* :mod:`dev_lab.dev.baselinelocks` -- the locks a repo declares, and the one a qualified name or a row's test
+  infers when ``--lock`` is absent.
 * :mod:`dev_lab.dev.cargostep` -- each cargo workspace's ``fmt --check``, ``clippy`` (the lint rows' denies),
   ``doc -D warnings``, ``test``: each its own verify step and result, produced as ``tests/cargo`` by a hosted job --
   never wrapped in a pytest test.
