@@ -362,6 +362,7 @@ def apply_local(
     say: Callable[[str], None] | None = None,
     budget_s: float | None = None,
     memo: Memo | None = None,
+    gate: Callable[[Path], str] = lambda _tree: '',
 ) -> tuple[str, ...] | None:
     """THE LOCAL CLEANUP DOOR: delete every deletable LOCAL candidate; one line per branch. ``None``: unread.
 
@@ -383,19 +384,20 @@ def apply_local(
     the branch verdicts (:func:`branch_summary`). *budget_s* bounds the run's time: past it, every tree and branch
     not yet judged is said ``deferred`` and a last line names the door that continues (measured 2026-12-06, v1: an
     unbounded run over 175 trees decided nothing in 40 min). *memo* lets a tree whose HEAD, index and holder tips
-    are unchanged keep its remembered keep verdict unjudged (:mod:`dev_lab.dev.reclaimmemo`).
+    are unchanged keep its remembered keep verdict unjudged (:mod:`dev_lab.dev.reclaimmemo`). *gate* names why a tree
+    is a named gate, kept (:func:`dev_lab.dev.landwait.gate_of`).
     """
     deadline = None if budget_s is None else time.monotonic() + budget_s
     held_by = holders(root, branchset)
     trees = reclaim(
-        root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s, say=say, deadline=deadline, memo=memo
-    )
+        root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s, say=say, deadline=deadline, memo=memo,
+        gate=gate,
+    )  # fmt: skip
     rows = merge_candidates(root, branchset)
     if rows is None or trees is None:
         return None
     busy = checked_out(root)
-    out: list[str] = list(trees)
-    branch_lines = BranchLines(out, say)
+    branch_lines = BranchLines(out := list(trees), say)
     for row in rows:
         if row.where == 'origin':
             hint = f'(agent: {ORIGIN_DOOR} {row.name})' if row.deletable else '(merge first)'
@@ -416,9 +418,8 @@ def apply_local(
     tail = [branch_summary((*branch_lines.said, *fates))]
     if deadline is not None and time.monotonic() > deadline:
         tail.append(f'budget   {budget_s:g} s reached: what is said deferred was not judged; {CONTINUE_DOOR} continues')
-    for line in tail:
-        if say:
-            say(line)
+    for line in tail if say else ():
+        say(line)
     return (*out, *fates, *tail)
 
 

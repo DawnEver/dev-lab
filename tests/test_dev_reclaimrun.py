@@ -221,3 +221,50 @@ def test_a_spent_budget_still_logs_every_tree_as_deferred(planted: Path) -> None
     assert sum(line.startswith('deferred') and 'time budget' in line for line in lines) >= 4, lines
     assert any(line.startswith('budget') for line in lines), 'the log says the run stopped on its budget'
     assert (home / 'crlf').is_dir(), 'a deferred tree is never removed'
+
+
+def _origin_offline(monkeypatch: pytest.MonkeyPatch, gates: dict[str, str] | None) -> None:
+    monkeypatch.setattr(reclaimrun, '_origin', lambda *_a: None)
+    monkeypatch.setattr(reclaimrun.boardroll, 'tick', lambda _root: ())
+    monkeypatch.setattr(reclaimrun, 'gates_or_none', lambda _root, _say: gates)
+
+
+def test_a_tree_at_a_sha_an_open_pr_holds_is_spared(planted: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #705 c188472: a review worktree or a LAND's head is a named gate, kept with its cause."""
+    home = planted / '.claude' / 'worktrees'
+    held = _git(home / 'crlf', 'rev-parse', 'HEAD').strip()
+    _origin_offline(monkeypatch, {held[:10]: 'PR #7 holds a LAND at ' + held[:10]})
+    log = run(planted, occupied=_free, origin=True)
+    assert log is not None
+    text = log.read_text(encoding='utf-8')
+    assert (home / 'crlf').is_dir()
+    assert (home / 'generated').is_dir(), 'both trees sit at the same held sha'
+    assert 'a named gate: PR #7 holds a LAND at' in text, text
+
+
+def test_an_unread_forge_removes_no_tree(planted: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = planted / '.claude' / 'worktrees'
+    _origin_offline(monkeypatch, None)
+    assert run(planted, occupied=_free, origin=True) is not None
+    assert (home / 'crlf').is_dir()
+    assert (home / 'generated').is_dir()
+
+
+def test_session_start_says_each_reclaimed_tree_and_its_cause_once(
+    planted: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 #705 c188472: what a run reclaimed is said at the next session start, never silently, and only once."""
+    monkeypatch.setattr(reclaimrun, 'detach', lambda _root, **_: None)
+    assert run(planted, occupied=_free) is not None
+    said: list[str] = []
+    monkeypatch.setattr(reclaimrun, 'emit', said.append)
+    payload = json.dumps({'cwd': str(planted)})
+    assert main(['--session-start'], stdin=io.StringIO(payload)) == 0
+    for gone in ('crlf', 'generated'):
+        assert any(
+            line.startswith('[reclaim] worktree reclaimed:') and gone in line and 'landed on a holder' in line
+            for line in said
+        ), said
+    said.clear()
+    assert main(['--session-start'], stdin=io.StringIO(payload)) == 0
+    assert said == [], 'each reclaim is said once'

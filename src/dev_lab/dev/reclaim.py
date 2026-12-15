@@ -365,6 +365,7 @@ def reclaimable(
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
     deadline: float | None = None,
     memo: Memo | None = None,
+    gate: Callable[[Path], str] = lambda _tree: '',
 ) -> Iterator[Lease] | None:
     """Every LINKED worktree and orphan directory of *root*, judged ONE AT A TIME; ``None`` when git could not answer.
 
@@ -384,7 +385,9 @@ def reclaimable(
     * NOT A RUNTIME: no ``[runtimes.<name>]`` value of *runtimes* (default this host's machine file,
       :func:`dev_lab.dev.forgereview_runtimes.host_runtimes`) names a path inside it (:func:`runtime_of`);
     * UNOCCUPIED: no process works in, executes from or reads it -- the sweep's own ancestors included
-      (:func:`occupancy` by default).
+      (:func:`occupancy` by default);
+    * NOT A GATE: *gate* names no reason to keep it (:func:`dev_lab.dev.landwait.gate_of`: its HEAD is a sha an
+      open PR holds, its head under review or a LAND's) -- reclaiming it would strand that review or landing.
 
     An orphan directory under *home* is reclaimable iff nothing occupies it and it is not SEVERED (a ``.git``
     file) and holds no runtime. *holders* are the refs whose content counts
@@ -422,7 +425,7 @@ def reclaimable(
             except _OutOfTime:
                 yield Lease(tree, branch, DEFERRED)
                 continue
-            yield Lease(tree, branch, reason or (LIVE_REASON if is_occupied(tree) else ''))
+            yield Lease(tree, branch, reason or gate(tree) or (LIVE_REASON if is_occupied(tree) else ''))
         for orphan in orphans:
             yield Lease(orphan, '', runtime_of(orphan, declared) or orphan_reason(orphan, is_occupied))
 
@@ -543,6 +546,7 @@ def reclaim(
     say: Callable[[str], None] | None = None,
     deadline: float | None = None,
     memo: Memo | None = None,
+    gate: Callable[[Path], str] = lambda _tree: '',
 ) -> tuple[str, ...] | None:
     """Remove every reclaimable lease; one line per lease, then a summary line. ``None``: unreadable.
 
@@ -552,14 +556,14 @@ def reclaim(
     A reclaimable lease is deleted WHOLE, its ``output/`` included -- regenerable logs and cache; nothing moves
     into the main checkout (NO-BACKUP-COPIES, user 2026-11-23: moving outputs home was a backup) -- and git's
     registration is pruned. A removed tree's branch stays for ``dev_lab.dev.branchset.apply_local``, which
-    deletes it pinned to its sha. *runtimes* is :func:`reclaimable`'s. Without *apply* nothing is touched;
+    deletes it pinned to its sha. *runtimes* and *gate* are :func:`reclaimable`'s. Without *apply* nothing is touched;
     past *limit* removals, or past *deadline* (``time.monotonic()``, :func:`reclaimable`), the rest are
     ``deferred`` to a later run. The last line counts the verdicts and every
     kept tree BY REASON, so what stays is visible at a glance.
     """
     leases = reclaimable(
         root, holders, home=home, occupied=occupied, quiet_s=quiet_s, runtimes=runtimes, deadline=deadline,
-        memo=memo,
+        memo=memo, gate=gate,
     )  # fmt: skip
     if leases is None:
         return None
@@ -573,10 +577,8 @@ def reclaim(
         out.append(line)
         if say:
             say(line)
-        if verdict in counts:
-            counts[verdict] += 1
-        else:
-            kept[verdict] = kept.get(verdict, 0) + 1
+        bucket = counts if verdict in counts else kept
+        bucket[verdict] = bucket.get(verdict, 0) + 1
     if apply:
         git_out(root, 'worktree', 'prune')
     shown = {verb: n for verb, n in counts.items() if n or verb in {'removed', 'prunable'}}

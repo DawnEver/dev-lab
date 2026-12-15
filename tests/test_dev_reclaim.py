@@ -25,6 +25,7 @@ from dev_lab.dev import reclaim as reclaim_module
 from dev_lab.dev.branchset import BranchSet, apply_local
 from dev_lab.dev.diskusage import held_file
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
+from dev_lab.dev.landwait import gate_of
 from dev_lab.dev.reclaim import delete_whole, occupancy, reclaim, reclaimable, runtime_of
 
 if sys.platform == 'win32':
@@ -400,3 +401,15 @@ def test_a_role_checkout_is_never_reclaimed_and_its_line_says_so(tmp_path: Path,
     assert leases['squashed'].reclaimable, 'planted control: an unbound landed tree still goes'
     reclaim(work, _HOLDERS, occupied=_free)
     assert (work / '.claude' / 'worktrees' / 'landed').is_dir()
+
+
+def test_gate_of_names_a_head_an_open_pr_holds(tmp_path: Path) -> None:
+    work = plant_checkout(tmp_path, trunk='main').work
+    git = shutil.which('git') or 'git'
+    head = subprocess.run(
+        [git, 'rev-parse', 'HEAD'], cwd=work, check=True, capture_output=True, text=True, encoding='utf-8'
+    ).stdout.strip()
+    why = gate_of(work, {head[:9]: 'PR #3 asks a review'})
+    assert why == 'a named gate: PR #3 asks a review (reclaimed once it merges)'
+    assert gate_of(work, {'0' * 9: 'PR #3 asks a review'}) == ''
+    assert gate_of(work, {}) == ''
