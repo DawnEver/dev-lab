@@ -154,6 +154,32 @@ def test_a_bare_tip_of_a_branch_checked_out_elsewhere_names_that_worktree(repo: 
     assert f'`git -C {other.resolve().as_posix()} push origin pr/t/z`' in done.stderr
 
 
+def test_a_deleted_branch_is_restored_at_an_older_tip_its_local_branch_holds(repo: Path, tmp_path: Path) -> None:
+    """#1991: origin lost a landed branch while the lane held one unpublished commit; no door restored the landed tip.
+
+    PLANTED CONTROLS: the same bare sha onto a branch origin still holds, and a sha the local branch does not hold,
+    stay refused -- and the refusal names the restore door.
+    """
+    _git(repo, 'checkout', '-b', 'pr/t/w', 'stable')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: landed')
+    landed = _git(repo, 'rev-parse', 'HEAD')
+    assert _push(repo, 'pr/t/w').returncode == 0
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: not yet')
+    _git(repo, 'checkout', '--detach', 'stable')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: elsewhere')
+    stray = _git(repo, 'rev-parse', 'HEAD')
+    _git(repo, 'checkout', 'pr/t/w')
+    held = _push(repo, f'{stray}:refs/heads/pr/t/w')
+    assert held.returncode != 0, held.stderr  # origin still holds it: a bare sha is no restore
+    _git(tmp_path / 'origin.git', 'update-ref', '-d', 'refs/heads/pr/t/w')
+    done = _push(repo, f'{stray}:refs/heads/pr/t/w')
+    assert done.returncode != 0, done.stderr
+    assert 'netverb -- git push origin <sha>:refs/heads/pr/t/w' in done.stderr, done.stderr
+    done = _push(repo, f'{landed}:refs/heads/pr/t/w')
+    assert done.returncode == 0, done.stderr
+    assert _remote(repo, 'pr/t/w') == landed
+
+
 def test_a_feature_pushed_under_another_pr_name_is_told_to_rename_to_that_name(repo: Path) -> None:
     """v1 #1646: the remedy renamed the branch to the name it already had (old == new), a door to nowhere."""
     _git(repo, 'checkout', '-b', 'pr/t/x-sync')

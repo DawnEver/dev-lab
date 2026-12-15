@@ -18,7 +18,11 @@ that is its own repo with no remote, no remote-tracking ref, no alternates and n
 was meant to exist anywhere else; that its tracked content is a fixture is the caller's honesty, as for
 ``spent-helper``), ``regenerable`` (a finished analysis's output re-derivable from tracked commits by a named
 command, such as a checker's report at named SHAs -- refused on code and owned-shaped files, which are work, not
-output). ``promoted`` removes what is left once the content lives at its owner.
+output -- a file whose bytes ARE a blob of a known repo (this checkout, or a ``[repos]`` checkout of the machine file)
+fits whatever its shape, so a before-snapshot of tracked files leaves as ``regenerable``, #2001). ``promoted`` removes
+what is left once the content lives at its owner. Each misfit names what its reason requires and why each file fails
+it (:func:`misfits`); a linked worktree is no scratch entry at all: its door is ``worktrees --remove``
+(:func:`worktree_misfit`).
 
 Why per entry: the door was ``scratch clear --yes``, a bulk delete with no named target, and Claude Code's auto-mode
 classifier refused it as destructive even when the user asked. A delete naming its one target and its reason is
@@ -31,11 +35,11 @@ import re
 from pathlib import Path
 from typing import Final
 
-from lab_commons import launch
+from lab_commons import home, launch
 
 from dev_lab.dev.codeplace import CODE_SUFFIXES
 
-__all__ = ['CLASSES', 'DISCARD_DOOR', 'REASONS', 'door', 'misfits', 'suggest']
+__all__ = ['CLASSES', 'DISCARD_DOOR', 'REASONS', 'copy_door', 'door', 'misfits', 'suggest', 'worktree_misfit']
 
 DISCARD_DOOR: Final = 'python -m dev_lab.dev.scratch discard'
 #: Every reason a discard may name, with what it means.
@@ -45,7 +49,10 @@ REASONS: Final = {
     'run-output': "a finished run's captured streams (*.out, *.err)",
     'empty': 'no file at all',
     'spent-helper': 'an agent-written script or note whose step is finished and whose content has no owner',
-    'regenerable': 'a finished analysis output re-derivable from tracked commits by a named command',
+    'regenerable': (
+        'a finished analysis output re-derivable from tracked commits by a named command, or a copy whose every file '
+        'is a git object of a known repo'
+    ),
     'repro-repo': 'a throwaway git repo built to reproduce a test: its own repo, no remote, no stash, a fixture',
     'promoted': 'its content now lives at its owner (src/ with tests, memory, output/logs)',
 }
@@ -75,18 +82,38 @@ def _cache(path: Path, entry: Path) -> bool:
     return path.suffix == '.pyc' or bool(_CACHE_DIRS.intersection(path.relative_to(entry.parent).parts))
 
 
-def _fits(reason: str, path: Path, entry: Path) -> bool:
+#: Why a file fails each content-judged reason (``spent-helper`` and ``regenerable`` say more, :func:`_why`).
+_FAILS: Final = {
+    'pycache': 'not an interpreter or tool cache',
+    'run-output': 'not a captured stream (*.out, *.err)',
+    'regenerable-forge-dump': 'its name is no forge dump (pr-, issue-, verdict-, checks-<n>.json|txt|md|log)',
+    'empty': 'a file',
+}
+_OWNED_WHY: Final = 'a test, package or project manifest: owned-shaped work'
+_UNKNOWN: Final = 'its content matches no git object of a known repo'
+
+
+def _why(reason: str, path: Path, entry: Path, known: frozenset[Path]) -> str | None:
+    """Why *path* (under *entry*) fails *reason*, or ``None`` when it fits; *known* files are git objects."""
     if reason == 'pycache':
-        return _cache(path, entry)
-    if reason == 'run-output':
-        return path.suffix.casefold() in _RUN_SUFFIXES
-    if reason == 'regenerable-forge-dump':
-        return bool(_FORGE.match(path.name))
-    if reason == 'spent-helper':
-        return not _OWNED.match(path.name) and '.git' not in path.relative_to(entry).parts
-    if reason == 'regenerable':
-        return not _OWNED.match(path.name) and path.suffix.casefold() not in CODE_SUFFIXES
-    return reason == 'promoted'
+        fits = _cache(path, entry)
+    elif reason == 'run-output':
+        fits = path.suffix.casefold() in _RUN_SUFFIXES
+    elif reason == 'regenerable-forge-dump':
+        fits = bool(_FORGE.match(path.name))
+    elif reason == 'spent-helper':
+        if '.git' in path.relative_to(entry).parts:
+            return 'inside a git repo: a throwaway repo leaves as repro-repo'
+        return _OWNED_WHY if _OWNED.match(path.name) else None
+    elif reason == 'regenerable':
+        if path in known:
+            return None
+        if _OWNED.match(path.name):
+            return f'{_OWNED_WHY}, and {_UNKNOWN}'
+        return f'code, and {_UNKNOWN}' if path.suffix.casefold() in CODE_SUFFIXES else None
+    else:
+        fits = reason == 'promoted'
+    return None if fits else _FAILS.get(reason, 'not admitted')
 
 
 def _git(entry: Path, *args: str) -> str:
@@ -115,11 +142,71 @@ def repro_repo_misfit(entry: Path) -> str | None:
     return None
 
 
+def _known_repos(entry: Path) -> list[Path]:
+    """The repos whose objects a regenerable copy may match: the checkout holding *entry*, and the machine's [repos]."""
+    own = _git(entry.parent, 'rev-parse', '--show-toplevel')
+    try:
+        declared: list[str] = [str(path) for path in home.repos().values()]
+    except OSError, ValueError:  # an unreadable machine file declares no sibling
+        declared = []
+    named: list[str] = [*([own] if own else []), *declared]
+    return [Path(path) for path in dict.fromkeys(named) if Path(path).is_dir()]
+
+
+def _blobs(files: list[Path], cwd: Path, *flags: str) -> list[str]:
+    paths = '\n'.join(str(path) for path in files) + '\n'
+    done = launch.run(
+        ['git', '-C', str(cwd), 'hash-object', *flags, '--stdin-paths'],
+        input=paths, capture_output=True, text=True, encoding='utf-8', check=False,
+    )  # fmt: skip
+    found = done.stdout.split()
+    return found if done.returncode == 0 and len(found) == len(files) else [''] * len(files)
+
+
+def _known(entry: Path, files: list[Path]) -> frozenset[Path]:
+    """The *files* whose bytes (as git would store them, or raw) are a blob of a known repo."""
+    if not files:
+        return frozenset()
+    shas = list(zip(_blobs(files, entry.parent), _blobs(files, entry.parent, '--no-filters'), strict=True))
+    wanted = sorted({sha for pair in shas for sha in pair if sha})
+    held: set[str] = set()
+    for repo in _known_repos(entry):
+        done = launch.run(
+            ['git', '-C', str(repo), 'cat-file', '--batch-check=%(objectname) %(objecttype)'],
+            input='\n'.join(wanted) + '\n', capture_output=True, text=True, encoding='utf-8', check=False,
+        )  # fmt: skip
+        held |= {line.split()[0] for line in done.stdout.splitlines() if line.endswith(' blob')}
+    return frozenset(path for path, pair in zip(files, shas, strict=True) if held.intersection(pair))
+
+
+def _worktree_door(name: str) -> str:
+    return (
+        f'python -m dev_lab.dev.worktrees --remove {name} (at once for the session that made it; another live '
+        "session's waits for it)"
+    )
+
+
+def worktree_misfit(entry: Path) -> str | None:
+    """The door of *entry* when it is a LINKED worktree (a ``.git`` file): no discard reason removes one; else None."""
+    if not (entry / '.git').is_file():
+        return None
+    return (
+        f'{entry.name}/ is a linked worktree: git holds its record, so no discard reason removes it. '
+        f'Door: {_worktree_door(entry.name)}'
+    )
+
+
 def misfits(entry: Path, reason: str) -> list[str]:
-    """The files of *entry* that contradict *reason* (``[]`` when it fits)."""
+    """Each file of *entry* that contradicts *reason*, as ``<path> (<why>)`` (``[]`` when it fits)."""
     if reason == 'repro-repo':
         return [f'{entry.name}/ ({why})'] if (why := repro_repo_misfit(entry)) else []
-    return sorted(p.relative_to(entry.parent).as_posix() for p in _files(entry) if not _fits(reason, p, entry))
+    files = _files(entry)
+    known = _known(entry, files) if reason == 'regenerable' else frozenset[Path]()
+    return sorted(
+        f'{p.relative_to(entry.parent).as_posix()} ({why})'
+        for p in files
+        if (why := _why(reason, p, entry, known)) is not None
+    )
 
 
 def suggest(entry: Path) -> str:
@@ -147,3 +234,12 @@ def door(rel: str, entry: Path) -> str:
         else ''
     )
     return f'{rel}: {found}: move its content to {CLASSES[found]}, then {DISCARD_DOOR} {rel} --as promoted{spent}'
+
+
+def copy_door(rel: str, entry: Path, *, deep: bool) -> str:
+    """NO-BACKUP-COPIES' door for a copy in scratch entry *rel*: a worktree's removal, a repro repo's, or its class."""
+    if (entry / '.git').is_file():
+        return f'a linked worktree: {_worktree_door(entry.name)}'
+    if not deep and not repro_repo_misfit(entry):
+        return f'{DISCARD_DOOR} {rel} --as repro-repo (a throwaway repo built to reproduce a test)'
+    return door(rel, entry)

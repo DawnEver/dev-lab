@@ -722,3 +722,17 @@ def test_a_stale_consent_tree_names_its_door(tmp_path) -> None:
     assert 'output/consent/' in refusal, refusal
     assert 'delete the directory' in refusal
     assert 'frozen draft' in refusal
+
+
+def test_a_linked_worktree_in_scratch_names_the_worktree_removal_door(tmp_path) -> None:
+    """#2001: a session's detached baseline tree under scratch blocked verify naming no door that removes it."""
+    root = _checkout(tmp_path, _NO_DEEP_SCRATCH)
+    _plant(root, 'scratch/base/.git')  # a linked worktree's .git is a FILE naming its admin directory
+    _plant(root, 'scratch/snap/pyproject.toml')
+    _plant(root, 'scratch/snap/src/x.py')
+    refusal = scan_refusal(root)
+    assert refusal is not None
+    assert 'scratch/base/: NO-BACKUP-COPIES' in refusal
+    assert '-m dev_lab.dev.worktrees --remove base (at once for the session that made it' in refusal, refusal
+    assert 'scratch discard scratch/snap --as promoted' in refusal, refusal  # PLANTED CONTROL: a copy is no worktree
+    assert 'worktrees --remove snap' not in refusal

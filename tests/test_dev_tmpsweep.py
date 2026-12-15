@@ -329,4 +329,4 @@ def test_the_session_report_ends_on_a_door_naming_scratch_and_the_stdin_body(pla
     assert 'No door' not in reason
     door = next(line for line in reason.splitlines() if line.startswith('Door: '))
     assert 'scratch/' in door
-    assert 'forge issue create --title <title> --body-file -' in door
+    assert 'issue create|comment N> --body-file -' in door

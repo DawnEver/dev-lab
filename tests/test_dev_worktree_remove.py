@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from lab_commons.census import Process
 
-from dev_lab.dev import agenthooks
+from dev_lab.dev import agenthooks, sessionworktrees
 from dev_lab.dev.detachedtree import discard_detached
 from dev_lab.dev.famtests.visibility import plant_checkout
 from dev_lab.dev.hook_adoption import HookAdoption, render
@@ -422,3 +422,26 @@ def test_the_approved_discard_runs_through_the_cli(work: Path, capsys: pytest.Ca
     assert main(['--root', str(work), '--discard', 'loose', '--approved', 'the user: drop it']) == 0
     assert capsys.readouterr().out.startswith('discarded')
     assert not tree.exists()
+
+
+def test_the_session_that_made_a_tree_removes_it_at_once_and_no_other_session_does(
+    work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2001: a session's own detached baseline tree waited out the hour's quiet, blocking verify meanwhile.
+
+    PLANTED CONTROLS: the same fresh tree marked by another session, or by none, still waits for its quiet.
+    """
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'this-session')
+    sessionworktrees.mark(_tree(work, 'lane'), 'other-session')
+    ok, line = remove(work, 'lane', census=_idle)
+    assert not ok
+    assert 're-run once it has been quiet 60 min' in line, line
+    assert 'marked by session other-session' in line, line
+    ok, line = remove(work, 'loose', census=_idle)
+    assert not ok
+    assert 'marked by no session' in line, line
+    sessionworktrees.mark(_tree(work, 'loose'), 'this-session')
+    ok, line = remove(work, 'loose', census=_idle)
+    assert ok, line
+    assert not _tree(work, 'loose').exists()
+    assert _tree(work, 'lane').exists()
