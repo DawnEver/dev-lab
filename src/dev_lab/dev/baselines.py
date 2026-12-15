@@ -226,7 +226,11 @@ def put(
 
 def get(root: Path, name: str, *, store: Store, lock: PurePosixPath | None = None) -> Path:
     """The cached path of baseline *name* of *lock* (else :func:`chosen`), fetched on a miss or a mis-hash."""
-    lock, name = chosen(root, name, lock=lock)
+    return _fetch(root, *chosen(root, name, lock=lock), store=store)
+
+
+def _fetch(root: Path, lock: PurePosixPath, name: str, *, store: Store) -> Path:
+    """The cached path of row *name* of the chosen *lock*, fetched when the cache lacks it or no longer hashes."""
     path = root / lock
     rows = {row.name: row for row in read_lock(path)}
     if name not in rows:
