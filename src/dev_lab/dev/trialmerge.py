@@ -15,7 +15,8 @@ asks whether the trunk can fast-forward. Each question is a pure read of the obj
 A caller may bound each read by its own *timeout_s* (``forge pr create``'s advice does, #1923: that local walk
 must not spend the network verb's deadline); the default is the family's git bound.
 
-FETCH-FREE, the caller's half: every ref named here must already be in the local object store.
+FETCH-FREE, the caller's half: every ref named here must already be in the local object store -- but
+:func:`hold_head`, which fetches one absent commit by exact sha through the bounded network verb.
 """
 
 from __future__ import annotations
@@ -27,15 +28,18 @@ from typing import TYPE_CHECKING, Final
 import lab_commons.launch as _door
 
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
+from dev_lab.dev.netverb import run_network_verb
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
 __all__ = [
+    'HeadAbsent',
     'Trial',
     'contains',
     'forks',
+    'hold_head',
     'merged_at',
     'present',
     'reach',
@@ -112,6 +116,44 @@ def present(root: Path, shas: Iterable[str], *, timeout_s: float = _GIT_TIMEOUT_
     done = _git(root, 'cat-file', '--batch-check=%(objectname) %(objecttype)', stdin=lines, timeout_s=timeout_s)
     held = {line.split()[0] for line in done.stdout.splitlines() if line.endswith(' commit')}
     return frozenset(sha for sha in asked if sha in held)
+
+
+class HeadAbsent(subprocess.CalledProcessError):
+    """A commit this checkout lacks and could not fetch: a local git read failed, never a forge verdict."""
+
+    def __init__(self, sha: str, cause: str) -> None:
+        """Commit *sha* is absent from the checkout; *cause* is what its fetch said."""
+        super().__init__(128, ['git', 'fetch', 'origin', sha], stderr=cause)
+        self.sha = sha
+
+    def __str__(self) -> str:
+        """The cause and the real door: the box's fetch of origin, or the remote -- never the verdict's producer."""
+        return (
+            f'commit {self.sha[:12]} is absent and its fetch failed ({self.stderr or "origin did not serve it"}), '
+            f'so its declaration cannot be read and the forge verdict was not judged -- door: the judging box '
+            f'fetching origin (python -m dev_lab.dev.netverb -- git fetch origin {self.sha}) or the remote serving it'
+        )
+
+
+def hold_head(root: Path, sha: str) -> None:
+    """Return once *root*'s object store holds commit *sha*, fetched from ``origin`` by exact sha when absent.
+
+    A verdict is judged by the declaration AT its commit (``pyproject.toml``: parts and policy), read from the local
+    object store; a box whose checkout never fetched the head read nothing and exit 128 (a consumer PR, 2026-12-15).
+    The fetch is the bounded network verb; :class:`HeadAbsent` when the commit is still absent, naming why.
+    """
+    try:
+        if present(root, (sha,)):
+            return
+        report = run_network_verb(
+            ['git', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', sha], cwd=root
+        )
+        if present(root, (sha,)):
+            return
+        cause = report.attempts[-1].output.strip()[-300:] if report.attempts else 'no attempt ran'
+    except (OSError, subprocess.SubprocessError) as failed:
+        cause = str(failed)
+    raise HeadAbsent(sha, cause)
 
 
 def unmerged(
