@@ -550,7 +550,14 @@ def test_the_denied_rustc_lints_are_exactly_the_pinned_toolchains_warn_by_defaul
     (tmp_path / 'probe.rs').write_text('', encoding='utf-8')
     deny = [flag for lint in listed for flag in ('-D', lint)]
     probe = [rustup, 'run', CHANNEL, 'rustc', '--crate-type', 'lib', '--emit', 'metadata', '--out-dir', str(tmp_path)]
-    tried = _door.run([*probe, *deny, str(tmp_path / 'probe.rs')], capture_output=True, text=True, check=False)
+    tried = _door.run(
+        [*probe, *deny, str(tmp_path / 'probe.rs')],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        check=False,
+    )
     pinned = set(listed) - unknown_lints(tried.stderr)
     _, exact, _ = CARGO_SECTION_ROWS[RUST_LINTS]
     committed = {lint for lint, value in exact.items() if isinstance(value, dict)}
