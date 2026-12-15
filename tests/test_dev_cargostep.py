@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
+import lab_commons.launch as _door
 import pytest
+from _cargo_probe import usable_cargo
 from lab_commons.box import Refused
 from lab_commons.hpc.builds import INCREMENTAL
 from lab_commons.hpc.worker import Failed
@@ -478,3 +481,34 @@ def test_a_red_targeted_crate_step_names_each_failing_test(tmp_path: Path) -> No
     assert red.failures == (parent, f'{parent}::expm_is_scipy::every_fixture')
     assert red.reported == red.failures
     assert planted in log.getvalue(), 'the tap writes through to the log'
+
+
+_UNUSED = 'pub fn f() -> u8 {\n    let unused = 1;\n    2\n}\n'
+_PEDANTIC = '/// One.\n#[must_use]\npub fn f(x: u8) -> u32 {\n    x as u32\n}\n'
+_MANIFEST = '[package]\nname = "planted"\nversion = "0.1.0"\nedition = "2021"\n'
+
+
+@pytest.mark.parametrize(('source', 'fails'), [(_UNUSED, True), (_PEDANTIC, False)])
+def test_a_plain_rustc_warning_fails_the_clippy_step_and_a_pedantic_one_only_warns(
+    tmp_path: Path, source: str, *, fails: bool
+) -> None:
+    """Toolchain 2026-12-14: with no ``-D warnings``, the rows' rustc groups keep an unused variable fatal.
+
+    PLANTED CONTROL: a pedantic lint (``cast_lossless``) warns and the step passes (machine-application-cli D46).
+    """
+    cargo, unusable = usable_cargo()
+    if cargo is None:
+        pytest.xfail(f'no usable cargo on this host ({unusable}): clippy cannot run here')
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'lib.rs').write_text(source, encoding='utf-8')
+    manifest = tmp_path / 'Cargo.toml'
+    manifest.write_text(_MANIFEST, encoding='utf-8')
+    env = {**os.environ, 'CARGO_TARGET_DIR': str(tmp_path / 'target')}
+    lock = [cargo, 'generate-lockfile', '--offline', '--manifest-path', str(manifest)]
+    assert _door.run(lock, env=env, check=False).returncode == 0
+    argv = cargostep.argv(cargo, str(manifest), 'clippy')
+    done = _door.run(argv, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
+    assert (done.returncode != 0) is fails, done.stderr[-2000:]
+    assert ('unused variable' in done.stderr) is fails
+    if not fails:
+        assert 'cast_lossless' in done.stderr, 'pedantic still WARNS: the rows keep it visible'

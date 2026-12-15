@@ -9,8 +9,10 @@ inherit them (``[lints] workspace = true``), since a workspace table no member r
 WHY THESE KEYS. ``clippy::all`` denied is the lint set clippy itself calls correct-or-useless; ``pedantic`` warns,
 never denies, because it is opinion. ``dbg_macro`` and ``todo`` are left-in debugging and unfinished code.
 ``unsafe_op_in_unsafe_fn`` makes every unsafe operation its own audited block (Rust 2024's default), and
-``unused_must_use`` turns an ignored ``Result`` into an error. ``unsafe_code`` is NOT forbidden: a workspace's FFI
-crates need it, and which crates may is ``dependencies.toml`` ``[rust.std] unsafe``'s (OWNER-DAG), not a lint's.
+``unused_must_use`` turns an ignored ``Result`` into an error; the rustc default-warn groups and ``deprecated`` keep a
+plain rustc warning fatal without denying ``warnings`` (which would deny pedantic). ``unsafe_code`` is NOT
+forbidden: a workspace's FFI crates need it, and which crates may is ``dependencies.toml`` ``[rust.std] unsafe``'s
+(OWNER-DAG), not a lint's.
 
 THE NAMED PEDANTIC DENIES (:data:`DENIED_PEDANTIC`, the family's rule): three pedantic lints guard numeric casts that
 silently lose a value -- truncation, a lost sign, lost precision -- so they are denied while the rest of ``pedantic``
@@ -43,11 +45,23 @@ CARGO_SECTION_PREFIX: Final[tuple[str, ...]] = ()
 #: The pedantic lints denied by name; the rest of ``pedantic`` warns.
 DENIED_PEDANTIC: Final[tuple[str, ...]] = ('cast_possible_truncation', 'cast_sign_loss', 'cast_precision_loss')
 
+#: rustc's default-warn GROUPS denied whole (toolchain 2026-12-14, replacing ``-D warnings`` in the clippy step): a
+#: plain rustc warning -- an unused variable or import, dead or unreachable code, a non-snake-case name, a
+#: future-incompatibility -- still fails the step, while ``warnings`` itself stays undenied because it would promote
+#: every pedantic warning machine-application-cli D46 keeps ``warn``. ``deprecated`` is the default-warn lint outside
+#: them a change most often trips; any other rustc default-warn lint warns.
+_RUSTC_DENIED_GROUPS: Final[tuple[str, ...]] = ('unused', 'nonstandard_style', 'future_incompatible')
+
 #: ``(dotted path, EXACT scalars, SETS)``, the shape of every section rows table.
 CARGO_SECTION_ROWS: Final[dict[str, tuple[tuple[str, ...], dict[str, object], dict[str, tuple[str, ...]]]]] = {
     RUST_LINTS: (
         ('workspace', 'lints', 'rust'),
-        {'unsafe_op_in_unsafe_fn': 'deny', 'unused_must_use': 'deny'},
+        {
+            **{group: {'level': 'deny', 'priority': -1} for group in _RUSTC_DENIED_GROUPS},
+            'deprecated': 'deny',
+            'unsafe_op_in_unsafe_fn': 'deny',
+            'unused_must_use': 'deny',
+        },
         {},
     ),
     CLIPPY_LINTS: (
