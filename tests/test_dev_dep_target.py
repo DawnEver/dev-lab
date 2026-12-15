@@ -467,7 +467,12 @@ def test_bootstrap_refuses_an_own_venv_alias_to_another_environment(tmp_path) ->
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(dep, 'emit', said.append)
         assert dep.main(['--bootstrap', str(lane)], cwd=tmp_path, run=run) == 1
-    assert any(line.startswith('REFUSED:') and 'own environment' in line and 'door:' in line for line in said)
+    refusal = next(line for line in said if line.startswith('REFUSED:') and 'own environment' in line)
+    door = refusal.split('door:', 1)[1]
+    assert 'LIVE' in refusal
+    assert '--bootstrap' not in door
+    assert _dep_project.unlink_door(alias) in door
+    assert venvpointer.is_link(alias)  # a live alias is never cleared
 
 
 def test_sync_defaults_to_no_extras_and_installs_the_lock_without_moving_a_git_requirement(tmp_path) -> None:
@@ -859,3 +864,49 @@ def test_a_built_environment_is_current_for_venvfollow_so_a_switch_rebuilds_noth
     python.parent.mkdir(parents=True, exist_ok=True)
     python.touch()
     assert venvfollow.stale(tmp_path) is None
+
+
+def test_bootstrap_clears_a_dangling_alias_and_builds_its_own(tmp_path) -> None:
+    """v1 #705 c188472: a reclaimed env leaves its link behind; bootstrap clears it, says so, and never refuses it."""
+    owner = tmp_path / 'reclaimed'
+    lane = tmp_path / 'lane'
+    (owner / '.venv').mkdir(parents=True)  # the reaper took the interpreter; the directory is all that is left
+    lane.mkdir()
+    (lane / 'pyproject.toml').write_text('[project]\nname="lane"\nversion="0"\n', encoding='utf-8')
+    _link(lane / venvpointer.POINTER, owner / '.venv')
+    assert _dep_project.dangling_alias(lane) is not None
+
+    said: list[str] = []
+    ran: list[list[str]] = []
+
+    def run(argv, **_kwargs: object) -> SimpleNamespace:
+        ran.append([str(part) for part in argv])
+        return SimpleNamespace(returncode=1, stdout='', stderr='')
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_dep_project, 'emit', said.append)
+        patch.setattr(dep, 'emit', said.append)
+        dep.main(['--bootstrap', str(lane)], cwd=tmp_path, run=run)
+    assert any('sync' in argv for argv in ran), ran  # the build went on to publish this checkout's own
+    assert any('cleared the dangling alias' in line and 'holds no interpreter' in line for line in said), said
+    assert not any('own environment' in line for line in said), said
+    assert not venvpointer.is_link(lane / venvpointer.POINTER)
+    assert owner.joinpath('.venv').is_dir()  # only the link went
+
+
+def test_a_dangling_alias_is_only_named_on_a_dry_run(tmp_path) -> None:
+    lane = tmp_path / 'lane'
+    (tmp_path / 'gone').mkdir()
+    lane.mkdir()
+    _link(lane / venvpointer.POINTER, tmp_path / 'gone')
+    shutil.rmtree(tmp_path / 'gone')
+    said: list[str] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_dep_project, 'emit', said.append)
+        _dep_project.clear_dangling_alias(lane, dry_run=True)
+        assert venvpointer.is_link(lane / venvpointer.POINTER)
+        _dep_project.clear_dangling_alias(lane)
+    assert not venvpointer.is_link(lane / venvpointer.POINTER)
+    assert 'would clear' in said[0]
+    assert 'target is gone' in said[0]
+    assert said[1].startswith('[dep] cleared')

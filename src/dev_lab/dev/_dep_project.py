@@ -294,7 +294,50 @@ def own_environment(root: Path, prefix: Path) -> bool:
     return owner is not None and owner.resolve() == root.resolve()
 
 
-def read_project(root: Path, requested: Sequence[str] | None) -> tuple[str, tuple[str, ...], tuple[Path, ...]]:
+def _alias_target(link: Path) -> Path | None:
+    """The directory *link* (a ``.venv`` symlink or junction) resolves to, else ``None`` when it dangles."""
+    try:
+        return link.resolve(strict=True)
+    except OSError:
+        return None
+
+
+def dangling_alias(root: Path) -> str | None:
+    """Why *root*'s ``.venv`` alias is dangling -- a link whose target is gone or holds no interpreter -- else ``None``.
+
+    A reclaimed lane venv or review worktree leaves the link behind (v1 #705 c188472): it holds no environment, so
+    clearing it loses nothing.
+    """
+    link = root / POINTER
+    if not venvpointer.is_link(link):
+        return None
+    target = _alias_target(link)
+    if target is None:
+        return 'its target is gone'
+    if not target.joinpath(*VENV_LAYOUTS[os.name][1:]).is_file():
+        return f'its target {target} holds no interpreter'
+    return None
+
+
+def clear_dangling_alias(root: Path, *, dry_run: bool = False) -> None:
+    """Remove *root*'s dangling ``.venv`` alias so the build publishes this checkout's own, saying what and why."""
+    if (why := dangling_alias(root)) is None:
+        return
+    link = root / POINTER
+    if not dry_run:
+        link.unlink() if link.is_symlink() else link.rmdir()
+    verb = 'would clear' if dry_run else 'cleared'
+    emit(f'[dep] {verb} the dangling alias {link} ({why}; it held no environment): this build publishes its own')
+
+
+def unlink_door(link: Path) -> str:
+    """The command that removes the alias *link* alone, leaving whatever it points at untouched."""
+    return f'rmdir "{link}"' if os.name == 'nt' else f'rm "{link}"'
+
+
+def read_project(
+    root: Path, requested: Sequence[str] | None, *, dry_run: bool = False
+) -> tuple[str, tuple[str, ...], tuple[Path, ...]]:
     """Validate target-owned environment, extras and anchors before mutation.
 
     The extras are the repo's declared ones (``[tool.dev_lab.dep] extras``) followed by every *requested* one: a
@@ -312,11 +355,13 @@ def read_project(root: Path, requested: Sequence[str] | None) -> tuple[str, tupl
     if unknown:
         msg = f'unknown dependency extras: {sorted(unknown)}'
         raise ValueError(msg)
+    clear_dangling_alias(root, dry_run=dry_run)  # a reclaimed env's leftover link (v1 #705 c188472)
     prefix = current(root)
     if not own_environment(root, prefix):
         msg = (
-            f'{root} must use its own environment, not the alias {root / POINTER} -> {prefix}; door: remove that '
-            f'link (it holds no environment), then python -m dev_lab.dev.dep --bootstrap {root}'
+            f'{root} must use its own environment, not the alias {root / POINTER} -> {prefix}, a LIVE environment '
+            f'of {env_checkout(prefix) or prefix.parent}; door: {unlink_door(root / POINTER)} (removes the link '
+            f'alone; {prefix} stays untouched), and the next build publishes this checkout`s own'
         )
         raise ForeignEnvironmentRefused(msg)
     python = str(prefix.joinpath(*VENV_LAYOUTS[os.name][1:]))
