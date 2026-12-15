@@ -894,7 +894,7 @@ def _rust_repo(root: Path, *, workspace: bool) -> Path:
 
 @pytest.mark.parametrize('event', ['pull_request', 'push'])
 def test_a_rust_workspace_gets_one_hosted_cargo_row_and_a_repo_without_rust_none(tmp_path: Path, event: str) -> None:
-    """dev-lab#1033: the cargo part (fmt --check, clippy -D warnings, test) is produced by an Actions job.
+    """dev-lab#1033: the cargo part (fmt --check, clippy at the lint rows, test) is produced by an Actions job.
 
     PLANTED CONTROL: the same checkout without a tracked workspace derives no cargo row.
     """

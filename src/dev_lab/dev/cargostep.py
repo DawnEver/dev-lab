@@ -1,8 +1,8 @@
 """THE CARGO PART -- ``cargo fmt``, ``clippy`` (the family's denied lints), ``doc -D warnings`` and ``cargo test``.
 
-Run natively beside pytest. Clippy denies every warning, allows ``pedantic``, then denies the lints the family's
-lint rows deny (:func:`dev_lab.dev._famconfig_cargo_rows.clippy_flags`, a named set of pedantic ones among them):
-the rest of ``pedantic`` never fails the step.
+Run natively beside pytest. Clippy runs at exactly the family's lint rows
+(:func:`dev_lab.dev._famconfig_cargo_rows.clippy_flags`): what they deny fails the step, a named set of pedantic
+lints among them, and the rest of ``pedantic`` warns (machine-application-cli D46), never failing it.
 
 User ruling 2026-11-24 (T8). A repo's Rust suite runs one step per workspace and :data:`COMMANDS` entry, each with
 its own :class:`~dev_lab.dev.reports.StepReport` and so its own result in the verdict: a red names

@@ -15,7 +15,14 @@ from lab_commons.hpc.builds import INCREMENTAL
 from lab_commons.hpc.worker import Failed
 
 from dev_lab.dev import _cargo_failures, cargostep, heavybox, localpart, verify
-from dev_lab.dev._famconfig_cargo_rows import CARGO_SECTION_ROWS, CLIPPY_LINTS, DENIED_PEDANTIC, denied_lints
+from dev_lab.dev._famconfig_cargo_rows import (
+    CARGO_SECTION_ROWS,
+    CLIPPY_LINTS,
+    DENIED_PEDANTIC,
+    RUST_LINTS,
+    clippy_flags,
+    denied_lints,
+)
 from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, ProducerExit, producing
@@ -122,9 +129,7 @@ def test_rustfmt_and_clippy_are_steps_of_their_own_beside_cargo_test() -> None:
     assert clippy[:8] == [
         'cargo', 'clippy', '--manifest-path', 'Cargo.toml', '--workspace', '--all-targets', '--locked', '--',
     ]  # fmt: skip
-    assert clippy[8:12] == ['-D', 'warnings', '-A', 'clippy::pedantic']
-    assert clippy[12::2] == ['-D'] * len(denied_lints())
-    assert tuple(clippy[13::2]) == denied_lints()
+    assert clippy[8:] == clippy_flags()
 
 
 def test_clippy_denies_exactly_the_rows_default_groups_and_named_pedantic_lints() -> None:
@@ -139,14 +144,27 @@ def test_clippy_denies_exactly_the_rows_default_groups_and_named_pedantic_lints(
 
 
 def test_a_pedantic_warning_outside_the_named_set_never_fails_the_step() -> None:
-    """``-A clippy::pedantic`` after ``-D warnings`` (last flag wins), then the named denies: the rest never fails."""
-    flags = cargostep.argv('cargo', 'Cargo.toml', 'clippy')
-    pairs = list(zip(flags[flags.index('--') + 1 :][::2], flags[flags.index('--') + 1 :][1::2], strict=True))
-    assert pairs.index(('-D', 'warnings')) < pairs.index(('-A', 'clippy::pedantic')), 'last flag wins: allow after'
-    after = pairs[pairs.index(('-A', 'clippy::pedantic')) + 1 :]
-    assert {f'clippy::{lint}' for lint in DENIED_PEDANTIC} <= {lint for level, lint in after if level == '-D'}
+    """machine-application-cli D46: pedantic WARNS workspace-wide; no flag escalates a warning the rows leave warn."""
+    flags = clippy_flags()
+    pairs = list(zip(flags[::2], flags[1::2], strict=True))
+    assert ('-D', 'warnings') not in pairs, 'escalates pedantic, the rows say warn (D46)'
+    assert ('-A', 'clippy::pedantic') not in pairs, 'silences pedantic, the rows say warn (D46)'
+    named = min(pairs.index(('-D', f'clippy::{lint}')) for lint in DENIED_PEDANTIC)
+    assert pairs.index(('-W', 'clippy::pedantic')) < named, 'last flag wins: the named denies after the group'
     assert ('-D', 'clippy::doc_markdown') not in pairs, 'a pedantic lint outside the named set'
-    assert ('-D', 'clippy::pedantic') not in pairs
+
+
+def test_clippy_flags_restate_every_row_and_nothing_else() -> None:
+    """The rendered ``[workspace.lints]`` is the one source: each flag is one row's level, group rows first."""
+    levels = {'deny': '-D', 'warn': '-W', 'allow': '-A', 'forbid': '-F'}
+    expected = set()
+    for table, prefix in ((CLIPPY_LINTS, 'clippy::'), (RUST_LINTS, '')):
+        for lint, value in CARGO_SECTION_ROWS[table][1].items():
+            level = value['level'] if isinstance(value, dict) else value
+            expected.add((levels[level], f'{prefix}{lint}'))
+    flags = clippy_flags()
+    assert set(zip(flags[::2], flags[1::2], strict=True)) == expected
+    assert flags[:4] == ['-D', 'clippy::all', '-W', 'clippy::pedantic'], 'priority -1 groups before single lints'
 
 
 def test_rustdoc_is_a_step_of_its_own_denying_warnings() -> None:

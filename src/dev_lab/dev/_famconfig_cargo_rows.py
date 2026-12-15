@@ -15,8 +15,8 @@ crates need it, and which crates may is ``dependencies.toml`` ``[rust.std] unsaf
 THE NAMED PEDANTIC DENIES (:data:`DENIED_PEDANTIC`, the family's rule): three pedantic lints guard numeric casts that
 silently lose a value -- truncation, a lost sign, lost precision -- so they are denied while the rest of ``pedantic``
 stays warn. They are declared HERE once: the rendered ``[workspace.lints.clippy]`` denies them, and the cargo step's
-clippy flags derive from the same rows (:func:`denied_lints`), so CI denies exactly what the manifest denies and a
-pedantic warning outside the set never fails the step.
+clippy flags restate the same rows (:func:`clippy_flags`), so CI denies exactly what the manifest denies and a
+pedantic warning outside the set warns, never fails the step (machine-application-cli D46).
 """
 
 from __future__ import annotations
@@ -78,11 +78,27 @@ def denied_lints() -> tuple[str, ...]:
     return tuple(found)
 
 
-def clippy_flags() -> list[str]:
-    """Clippy's lint flags: every warning denied, pedantic allowed, then every lint the family's rows deny.
+#: A row's level as the rustc flag that sets it.
+_FLAG: Final = {'forbid': '-F', 'deny': '-D', 'warn': '-W', 'allow': '-A'}
 
-    rustc applies lint flags in order and the last one naming a lint wins, so ``-A clippy::pedantic`` after
-    ``-D warnings`` lifts only pedantic (which stays ``warn`` in the rendered manifest, seen locally), and the rows'
-    denies after it put the named pedantic lints back: every rustc and default-group warning still fails CI.
+
+def _priority(value: object) -> int:
+    """A lint row's priority: a table's ``priority``, else cargo's default 0."""
+    return int(cast('dict[str, int]', value).get('priority', 0)) if isinstance(value, dict) else 0
+
+
+def clippy_flags() -> list[str]:
+    """Clippy's lint flags: every row of the rendered ``[workspace.lints]`` as its own level, nothing else.
+
+    The rows are the one source (machine-application-cli D46, 2026-12-14: pedantic WARNS workspace-wide, enforced as
+    a ratchet on the files a change touches, never a one-shot sweep). rustc applies lint flags in order and the last
+    one naming a lint wins, so the rows go lowest priority first, as cargo orders them: the ``clippy::all`` deny and the
+    ``pedantic`` warn, then the named pedantic denies over the group. No ``-D warnings``: it would deny every pedantic
+    warning the rows leave ``warn``; and no ``-A clippy::pedantic``: it would silence the warnings the rows keep.
     """
-    return ['-D', 'warnings', '-A', 'clippy::pedantic', *(f for lint in denied_lints() for f in ('-D', lint))]
+    rows = [
+        (_priority(value), f'{prefix}{lint}', _level(value))
+        for table, prefix in ((CLIPPY_LINTS, 'clippy::'), (RUST_LINTS, ''))
+        for lint, value in CARGO_SECTION_ROWS[table][1].items()
+    ]
+    return [f for _, lint, level in sorted(rows, key=lambda row: row[0]) for f in (_FLAG[cast('str', level)], lint)]
