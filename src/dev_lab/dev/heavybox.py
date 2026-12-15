@@ -153,19 +153,21 @@ CARGO_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': CARGO_MEM_GB}
 #: The least a measured cargo step claims, in GB: a warm run's tiny peak never prices a claim below it.
 CARGO_FLOOR_GB: Final = 1.0
 #: Under what the learned table keeps a cargo step's runs, keyed by its crate manifest (and source identity): each
-#: peak normalised to :data:`CARGO_CPUS` jobs on write (:func:`learn_cargo`), whatever ``-j`` the run used.
+#: peak normalized to :data:`CARGO_CPUS` jobs on write (:func:`learn_cargo`), whatever ``-j`` the run used.
 CARGO_PRODUCER: Final = f'verify:cargo@j{CARGO_CPUS}'
-#: Where the code before the normalisation kept its peaks, each at the box's :func:`jobs` when it learned them: read
-#: once at this box's own :func:`jobs` (a pure function of its cores and reserve) and rewritten (:func:`_normalised`).
+#: Where the code before the normalization kept its peaks, each at the box's :func:`jobs` when it learned them: read
+#: once at this box's own :func:`jobs` (a pure function of its cores and reserve) and rewritten (:func:`_normalized`).
 _AT_BOX_JOBS_PRODUCER: Final = 'verify:cargo'
 
 
 def _rescaled(peak_gb: float, learned_at: float, claimed_at: float) -> float:
     """*peak_gb* measured at *learned_at* jobs, at *claimed_at* jobs: :data:`CARGO_FLOOR_GB` plus a per-job share."""
-    return CARGO_FLOOR_GB + max(0.0, peak_gb - CARGO_FLOOR_GB) * claimed_at / max(1.0, learned_at)
+    if peak_gb <= CARGO_FLOOR_GB:
+        return peak_gb  # a warm run's peak below the base has no per-job share to scale
+    return CARGO_FLOOR_GB + (peak_gb - CARGO_FLOOR_GB) * claimed_at / max(1.0, learned_at)
 
 
-def _normalised(repo: str, crate: str, source: str) -> None:
+def _normalized(repo: str, crate: str, source: str) -> None:
     """Rewrite *crate*'s runs kept by the old code (at this box's :func:`jobs`) at :data:`CARGO_CPUS`, once."""
     for needs in ((crate,), (crate, source)):
         old = learned.run_of(repo, _AT_BOX_JOBS_PRODUCER, needs)
@@ -192,7 +194,7 @@ def cargo_cost(
     cap = usable_mem_gb() if cap_gb is None else cap_gb
     if not repo:
         return {**CARGO_COST, 'mem_gb': min(cold_gb, cap)}
-    _normalised(repo, crate, source)
+    _normalized(repo, crate, source)
     run = learned.run_of(repo, CARGO_PRODUCER, (crate, source)) or learned.run_of(repo, CARGO_PRODUCER, (crate,))
     peak = cold_gb / learned.BOX_HEADROOM if run is None else _rescaled(run.peak_mem_gb, CARGO_CPUS, CARGO_COST['cpu'])
     return {**CARGO_COST, 'mem_gb': min(cap, max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3)))}
@@ -210,7 +212,7 @@ def learn_cargo(repo: str, record: Path, crate: str, source: str, *, jobs: float
     ended = read_ended(record)
     if not repo or not isinstance(ended, ProcessEnd) or ended.peak_mem_bytes <= 0:
         return
-    _normalised(repo, crate, source)
+    _normalized(repo, crate, source)
     peak = _rescaled(ended.peak_mem_bytes / GB, jobs or CARGO_COST['cpu'], CARGO_CPUS)
     run = learned.Run(peak, ended.cpu_s, max(ended.wall_s, 1e-3))
     cold = learned.run_of(repo, CARGO_PRODUCER, (crate,))

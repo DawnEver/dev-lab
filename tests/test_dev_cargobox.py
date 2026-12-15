@@ -202,8 +202,9 @@ def test_the_usable_memory_is_the_total_less_the_reserve() -> None:
 
 def test_a_learned_claim_is_capped_at_the_box(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: BOX_GB)
-    monkeypatch.setattr(heavybox.learned, 'run_of', lambda *_a, **_k: None)
-    monkeypatch.setattr(heavybox.learned, 'demand', lambda *_a, **_k: {'mem_gb': 13.15 / heavybox.learned.BOX_HEADROOM})
+    monkeypatch.setitem(heavybox.CARGO_COST, 'cpu', float(heavybox.CARGO_CPUS))
+    measured = heavybox.learned.Run(13.15 / heavybox.learned.BOX_HEADROOM, 1.0, 1.0)
+    monkeypatch.setattr(heavybox.learned, 'run_of', lambda _r, producer, _n: measured if '@' in producer else None)
     assert heavybox.cargo_cost(repo='r', crate='c', source='s')['mem_gb'] == BOX_GB
     raw = heavybox.cargo_cost(repo='r', crate='c', source='s', cap_gb=float('inf'))
     assert raw['mem_gb'] == pytest.approx(13.15, abs=1e-9)
