@@ -104,7 +104,7 @@ def test_a_queued_integration_run_holds_pr_claims_and_withdraws_their_unstarted_
     assert [one.sha for one in done.runs] == ['a' * 40], 'integration advances; neither PR run does'
     assert cluster.withdrawn == ['b' * 40, 'c' * 40], 'the unstarted tasks of both PR runs are withdrawn'
     (release,) = [post for post in client.posts if post['state'] == 'error']
-    assert RETRYABLE in release['description'], 'released retryable, never judged'
+    assert release['description'].startswith(REQUEUES), 'released retryable, never judged'
     assert 'a' * 12 in release['description']
     assert any('b' * 8 in line and forgeyield.YIELDS_TO in line and 'a' * 12 in line for line in said), said
     held = {one.sha: one for one in forgerunstate.live(REPO)}
@@ -126,7 +126,7 @@ def test_a_drained_yielding_run_is_released_retryable_whatever_integration_does_
     assert left.yielded_to
     assert [one.sha for one in forgerunstate.live(REPO)] == ['a' * 40]
     assert client.posts[-1]['state'] == 'error'
-    assert RETRYABLE in client.posts[-1]['description']
+    assert client.posts[-1]['description'].startswith(REQUEUES)
 
 
 @pytest.mark.parametrize('integration_started', [True, False], ids=['integration-running', 'integration-absent'])
@@ -228,7 +228,9 @@ def test_pr_heads_claimed_after_the_lift_are_not_withdrawn_again_unless_their_ta
     cluster.started['e' * 40] = []
     cluster.now += 60
     done = _preempt([*forgerunstate.live(REPO)], cluster, client, said, alarms)
-    assert done.holds is not None, 'drained: the bound runs again from here, not from the first lift'
+    assert done.holds is not None, 'drained and released this tick: still held'
+    cluster.now += 60
+    assert _preempt([*forgerunstate.live(REPO)], cluster, client, said, alarms).holds is not None, 'the bound runs anew'
     cluster.now += _bound() + 60
     assert _preempt([*forgerunstate.live(REPO)], cluster, client, said, alarms).holds is None
 
