@@ -16,6 +16,18 @@ in one tick (:func:`preempt`):
 3. raises one ``run`` alarm once the integration run has waited past :data:`QUEUED_ALARM_AFTER`, naming it and the
    runs of other refs still holding this seat's jobs -- a wait that was silent before.
 
+THE HOLD LASTS ONLY WHILE IT GAINS SOMETHING (refines #1305 P1, never reverses it; user report 2026-12-15: PR heads
+held 100+ min behind an integration run whose 7 tasks stayed queued with no PR task of this seat left). P1's intent is
+that integration is never starved by the seat's OWN PR heads; once none of them occupies the allocation, the wait is
+someone else's (other accounts, the partition, a reservation, a QOS limit) and holding gains nothing. So the hold
+(1, 2) stands while a run of another ref OCCUPIES -- a started task, or draining (:func:`occupying`) -- and for
+:data:`QUEUED_ALARM_AFTER` after the last one went (:attr:`Run.clear_at`); past that it LIFTS: the seat claims PR
+heads again and the alarm says the wait is outside this seat. A PR run that only pends is never withdrawn while
+lifted -- the same waiting integration run gains nothing from it. One whose task STARTS ahead of it re-arms the hold:
+its pending tasks withdrawn, its started ones drained, and the bound runs again from when none occupies (no flapping:
+each hold-lift cycle lasts at least the bound, and in it integration had the allocation first). A yielded claim is
+released :data:`~dev_lab.dev.producer.REQUEUES`: open again by itself, on any seat whose hold does not stand.
+
 Nothing changes for an integration run already running (a task started) or when none waits, and the integration
 run itself is never withdrawn. A run already yielding keeps draining whatever integration does next.
 """
@@ -37,14 +49,16 @@ from dev_lab.dev.forgesupersede import overdue
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.platformparts import run_tag
-from dev_lab.dev.producer import RETRYABLE, Owner, owned
+from dev_lab.dev.producer import REQUEUES, Owner, owned
 from dev_lab.supervise.notice import Context
 
-__all__ = ['QUEUED_ALARM_AFTER', 'YIELDS_TO', 'Preempted', 'preempt', 'seat_yields', 'waiting']
+__all__ = ['QUEUED_ALARM_AFTER', 'YIELDS_TO', 'Preempted', 'occupying', 'preempt', 'seat_yields', 'waiting']
 
-#: How long an integration run's tasks may stay queued on its seat before the wait alarms. WHY 30 min: once this
-#: seat stops claiming and withdraws its PR runs' pending tasks, only their STARTED tasks still hold the
-#: allocation, and a base shard is cut to well under that; a wait past it means something else holds the seat.
+#: How long an integration run's tasks may stay queued on its seat before the wait alarms, and how long after the
+#: last task of this seat's other refs left the allocation the hold lasts. WHY 30 min: once this seat stops claiming
+#: and withdraws its PR runs' pending tasks, only their STARTED tasks still hold the allocation, and a base shard is
+#: cut to well under that; Slurm schedules freed cores within minutes, so a wait past it with none of this seat's
+#: tasks ahead means something else holds the allocation.
 QUEUED_ALARM_AFTER: Final = timedelta(minutes=30)
 #: The phrase every line, progress and release of a yielding run carries: ``yields to the integration run <sha12>``.
 YIELDS_TO: Final = 'yields to the integration run'
@@ -64,6 +78,15 @@ def waiting(run: Run, cluster: Cluster, integration: str) -> bool:
     return submitted and not cluster.started_tasks(run).tasks
 
 
+def occupying(runs: Sequence[Run], cluster: Cluster, *, integration: str, trunk: str) -> list[Run]:
+    """The seat's runs of other refs whose tasks hold the allocation now: draining a yield, or a task started."""
+    return [
+        run for run in runs
+        if run.ref not in {integration, trunk}
+        and (run.yielded_to or (run.job_ids and cluster.started_tasks(run).tasks))
+    ]  # fmt: skip
+
+
 def preempt(
     runs: Sequence[Run],
     *,
@@ -79,18 +102,22 @@ def preempt(
 
     A yielding run (released, or draining) is never advanced: its withdrawn tasks are no result to gather.
     """
-    queued = next((run for run in runs if waiting(run, cluster, integration)), None)
+    found = next((run for run in runs if waiting(run, cluster, integration)), None)
+    ahead = occupying(runs, cluster, integration=integration, trunk=trunk) if found else []
+    queued = _cleared(found, ahead, cluster) if found else None
+    runs = [queued if run is found and queued else run for run in runs]
+    holding = queued is not None and (bool(ahead) or not _lifted(queued, cluster))
     kept: list[Run] = []
     for run in runs:
         if run.yielded_to:
             _drain(run, cluster=cluster, client=client, lease=lease, say=say)
-        elif queued is not None and run.ref not in {integration, trunk} and _unstarted_held(run):
+        elif holding and queued and run.ref not in {integration, trunk} and _unstarted_held(run):
             _yield(run, queued, cluster=cluster, client=client, lease=lease, say=say)
         elif run.ref == integration:
-            kept.append(_clocked(run, queued, cluster=cluster, others=runs, alarm=alarm))
+            kept.append(_clocked(run, queued, cluster=cluster, ahead=ahead, alarm=alarm))
         else:
             kept.append(run)
-    if queued is None:
+    if queued is None or not holding:
         return Preempted(tuple(kept))
     why = f'{YIELDS_TO} {queued.sha[:12]}: its tasks are queued on this seat'
 
@@ -129,8 +156,24 @@ def _unstarted_held(run: Run) -> bool:
     return bool(run.job_ids) or run.phase == CLAIMED_PHASE
 
 
+def _cleared(run: Run, ahead: Sequence[Run], cluster: Cluster) -> Run:
+    """Waiting *run* with :attr:`Run.clear_at` kept: reset while a run of *ahead* occupies, else since when none did."""
+    clear_at = 0.0 if ahead else run.clear_at or cluster.started_tasks(run).now
+    return run if clear_at == run.clear_at else forgerunpost.step(run, clear_at=clear_at)
+
+
+def _lifted(run: Run, cluster: Cluster) -> bool:
+    """Whether waiting *run*'s hold has lifted: none of this seat's tasks ahead of it for past the bound."""
+    clear = bool(run.clear_at)
+    return clear and timedelta(seconds=cluster.started_tasks(run).now - run.clear_at) > QUEUED_ALARM_AFTER
+
+
 def _reason(sha: str) -> str:
-    return owned(Owner.SCHEDULING, f'{RETRYABLE} -- {YIELDS_TO} {sha[:12]} queued on this seat')
+    minutes = int(QUEUED_ALARM_AFTER.total_seconds() // 60)
+    return owned(
+        Owner.SCHEDULING,
+        f'{REQUEUES} integration {sha[:12]} starts or {minutes} min pass with no task of this seat ahead',
+    )
 
 
 def _yield(
@@ -166,21 +209,27 @@ def _drain(run: Run, *, cluster: Cluster, client: Client, lease: timedelta, say:
 
 
 def _clocked(
-    run: Run, queued: Run | None, *, cluster: Cluster, others: Sequence[Run], alarm: Callable[[Alarm], object]
+    run: Run, queued: Run | None, *, cluster: Cluster, ahead: Sequence[Run], alarm: Callable[[Alarm], object]
 ) -> Run:
     """*run* (an integration run) with when its wait began; one alarm once *queued* waits past the bound."""
     if run is not queued:
-        return forgerunpost.step(run, queued_at=0.0) if run.queued_at else run
+        return forgerunpost.step(run, queued_at=0.0, clear_at=0.0) if run.queued_at or run.clear_at else run
     now = cluster.started_tasks(run).now
     if not run.queued_at:
         return forgerunpost.step(run, queued_at=now)
     waited = timedelta(seconds=now - run.queued_at)
     if waited > QUEUED_ALARM_AFTER:
-        ahead = [f'{one.ref}@{one.sha[:12]}' for one in others if one.ref != run.ref and one.job_ids]
+        named = ' '.join(f'{one.ref}@{one.sha[:12]}' for one in ahead)
+        clear = int((now - run.clear_at) // 60) if run.clear_at else 0
+        outside = (
+            f'none for {clear} min -- it waits on something outside this seat (other accounts, the partition, a '
+            'reservation or a QOS limit; the seat reads no Slurm pending reason), so '
+            + ('this seat claims PR heads again' if _lifted(run, cluster) else 'the hold lifts past the bound')
+        )
         body = (
             f'its tasks ({" ".join(run.job_ids)}) have been queued {int(waited.total_seconds() // 60)} min, past '
             f'{int(QUEUED_ALARM_AFTER.total_seconds() // 60)} min; runs of other refs ahead of it on this seat: '
-            + (' '.join(ahead) if ahead else 'none -- the allocation is held outside this seat')
+            + (named or outside)
         )
         subject = f'the integration run of {run.sha[:12]} is starved on its seat'
         alarm(Alarm(RUN, run.repo_url, subject, body, about=f'queued {run.sha[:12]}', context=Context(sha=run.sha)))
@@ -188,4 +237,5 @@ def _clocked(
 
 
 # ORIGINAL: 2026-12-02, dev-lab #1305 P1, a queued integration run preempts its seat's PR runs
+# REFINED: 2026-12-15, the hold lasts only while this seat's own PR tasks occupy, plus the bound
 __provenance__ = ('original',)
