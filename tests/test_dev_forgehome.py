@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import _forgecli_args, forgecli, forgeclient, forgehome, forgeissuepr
+from dev_lab.dev import _forgecli_args, codeplace, forgecli, forgeclient, forgehome, forgeissuepr, forgeland
 from dev_lab.dev.forge import Forge, UnreadableRemote
 
 LIVE = {'family_repos': {'alpha': {'remote': 'https://new.example/o/alpha.git', 'branch': 'integrate/main'}}}
@@ -102,8 +102,6 @@ def test_an_unreadable_remote_is_one_refusal_line_with_its_door(
 def test_a_retired_placement_table_is_one_refusal_line_through_forge_land(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from dev_lab.dev import codeplace, forgeland  # noqa: PLC0415 -- the planted wall's reader and door
-
     (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.placement]\ncode = ["src"]\n', encoding='utf-8')
     monkeypatch.chdir(tmp_path)
 

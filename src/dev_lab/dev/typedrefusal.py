@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+__all__ = ['TypedRefusal']
+__provenance__ = ('original',)
+
 
 class TypedRefusal(Exception):
     """A declaration refused by name: ``wall`` is its upper-case ID, ``door`` the one way through."""
