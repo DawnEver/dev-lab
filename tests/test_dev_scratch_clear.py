@@ -344,3 +344,40 @@ def test_discard_removes_a_directory_this_session_owns_and_refuses_one_it_does_n
     assert main(['discard', 'scratch/hbprobe1/', '--as', 'promoted']) == 0
     assert not (tmp_path / 'scratch/hbprobe1').exists()
     assert (tmp_path / 'scratch/tracked.txt').exists()
+
+
+def test_an_entry_spelled_by_absolute_path_from_another_checkout_is_claimed_where_it_lives(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """#2001: a lane's entry its own session made met the half-hour wall when spelled from another checkout.
+
+    `git -C <lane> ...` from the main checkout's shell was claimed under the main checkout, never the lane.
+    PLANTED CONTROL: another live session's equally fresh entry is still refused.
+    """
+    lane = tmp_path / 'lane'
+    _repo(lane)
+    elsewhere = tmp_path / 'main'
+    _repo(elsewhere)
+    _plant(lane, 'scratch/repro/f.txt')
+    assert _shell(elsewhere, f'ls {lane.as_posix()}/scratch/repro') == 0
+    assert owners(lane)['repro'].session == 'this-session'
+    assert 'repro' not in owners(elsewhere)
+    _plant(lane, 'scratch/theirs/f.txt')
+    assert _shell(elsewhere, f'ls {lane.as_posix()}/scratch/theirs', session='other-session') == 0
+    monkeypatch.chdir(lane)
+    assert main(['discard', 'scratch/theirs', '--as', 'promoted']) == 2
+    assert 'belongs to live session other-session' in capsys.readouterr().out
+    assert main(['discard', 'scratch/repro', '--as', 'promoted']) == 0
+    assert not (lane / 'scratch/repro').exists()
+    assert (lane / 'scratch/theirs/f.txt').exists()
+
+
+def test_a_fresh_unclaimed_entry_refusal_says_no_session_claimed_it(tmp_path, monkeypatch, capsys) -> None:
+    """EVERY-WALL-TEACHES: the half-hour wall names that no claim records the entry, not only its age."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/unnamed/out.json')
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/unnamed', '--as', 'promoted']) == 2
+    said = capsys.readouterr().out
+    assert 'no session claimed it' in said, said
+    assert 'its own session discards it at once' in said, said

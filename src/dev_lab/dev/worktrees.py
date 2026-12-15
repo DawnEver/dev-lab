@@ -60,7 +60,7 @@ from typing import Final, TextIO
 from lab_commons.census import processes
 from lab_commons.log import emit
 
-from dev_lab.dev import reclaimrun
+from dev_lab.dev import reclaimrun, sessionworktrees
 from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
 from dev_lab.dev.backgroundrun import repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset, holders
@@ -222,6 +222,8 @@ def remove(
     ``branchset --discard``), echoed into the line as that door's record is.
     Then the same all-or-nothing delete ``branchset --discard`` uses (:func:`dev_lab.dev.reclaim.removed_approved`),
     whose own refusals stand: a live session, outputs that cannot move home. A branch stays for ``branchset --apply``.
+    The session that MADE the tree (its :data:`~dev_lab.dev.sessionworktrees.SESSION_MARK`) skips the quiet wait
+    (#2001: its own baseline tree blocked verify for an hour); every other session, and an unmarked tree, waits.
     """
     main = root.resolve()
     tree = _standing(main, name)
@@ -233,8 +235,14 @@ def remove(
     words = approved.strip()
     if not recorded and not words and (work := unlanded_work(tree)):
         return False, f'refused  {name}: {work.replace("<name>", name)}; nothing was removed'
-    if why := removed_approved(main, tree, quiet_s=0 if recorded else quiet_s):
-        return False, f'refused  {name}: {why}'
+    marked = sessionworktrees.owner(tree)
+    own = bool(marked) and marked == sessionworktrees.me()
+    if why := removed_approved(main, tree, quiet_s=0 if recorded or own else quiet_s):
+        whose = f'session {marked}' if marked else 'no session'
+        return False, (
+            f'refused  {name}: {why}; the tree is marked by {whose}, and only the session that made it removes it '
+            'at once (#2001)'
+        )
     kept = 'it held nothing unlanded; a branch it held stays for branchset --apply'
     return True, f'discarded {tree} -- approved: "{words}"' if words else f'removed  {tree}  ({kept})'
 

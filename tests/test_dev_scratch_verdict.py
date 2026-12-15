@@ -13,7 +13,7 @@ import time
 import pytest
 from lab_commons import hostenv, launch
 
-from dev_lab.dev import scratchorphans
+from dev_lab.dev import _scratch_verdict, scratchorphans
 from dev_lab.dev._scratch_verdict import REASONS, suggest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR
 from dev_lab.dev.scratch import SCRATCH_README, main
@@ -247,3 +247,76 @@ def test_a_spent_repro_repo_is_discarded_and_one_with_a_remote_or_stash_is_refus
     assert not (tmp_path / 'scratch/tracking').exists()
     assert not (tmp_path / 'scratch/halfbuilt').exists()
     assert (tmp_path / 'scratch/stashed').exists()
+
+
+def _aged(root) -> None:
+    old = time.time() - 7200
+    for path in (root / 'scratch').rglob('*'):
+        os.utime(path, (old, old))
+
+
+def test_each_misfit_names_what_the_reason_requires_and_why_each_file_fails_it(tmp_path, monkeypatch, capsys) -> None:
+    """#2001: every reason answered only 'does not fit: it holds <path>', naming neither the need nor the cause."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/mixed/pyproject.toml', '[project]\nname = "never-committed"\n')
+    _plant(tmp_path, 'scratch/mixed/resolve.py', 'print(1)\n')
+    _aged(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    for reason in ('spent-helper', 'regenerable', 'pycache', 'run-output', 'empty'):
+        assert main(['discard', 'scratch/mixed', '--as', reason]) == 2
+        said = capsys.readouterr().out
+        assert f'--as {reason} requires {REASONS[reason]}' in said, said
+    assert main(['discard', 'scratch/mixed', '--as', 'regenerable']) == 2
+    said = capsys.readouterr().out
+    assert 'mixed/resolve.py (code, and its content matches no git object of a known repo)' in said, said
+    assert main(['discard', 'scratch/mixed', '--as', 'spent-helper']) == 2
+    assert 'mixed/pyproject.toml (a test, package or project manifest: owned-shaped work)' in capsys.readouterr().out
+    assert (tmp_path / 'scratch/mixed/resolve.py').exists()
+
+
+def test_a_snapshot_of_a_known_repos_tracked_files_is_regenerable_and_an_edited_one_is_not(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """#2001: a before-snapshot of a sibling repo's tracked files fit no reason; git holds every file."""
+    _repo(tmp_path)
+    sibling = tmp_path / 'sibling'
+    _git('init', '-q', str(sibling))
+    files = {'family.toml': 'x = 1\n', 'hosts/a.toml': 'h = 2\n', 'pyproject.toml': '[project]\nname = "s"\n'}
+    for rel, text in files.items():
+        _plant(sibling, rel, text)
+    _git('-C', str(sibling), 'add', '.')
+    _git('-C', str(sibling), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seed')
+    for rel, text in files.items():
+        _plant(tmp_path, f'scratch/before/{rel}', text)
+        _plant(tmp_path, f'scratch/edited/{rel}', text)
+    _plant(tmp_path, 'scratch/before/resolve.py', 'print(1)\n')
+    _plant(tmp_path, 'scratch/edited/pyproject.toml', '[project]\nname = "changed"\n')
+    _aged(tmp_path)
+    monkeypatch.setattr(_scratch_verdict.home, 'repos', lambda: {'sibling': sibling})
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/edited', '--as', 'regenerable']) == 2  # PLANTED CONTROL: an edited copy
+    assert 'edited/pyproject.toml' in capsys.readouterr().out
+    assert main(['discard', 'scratch/before', '--as', 'regenerable']) == 2  # its spent resolver is no git object
+    said = capsys.readouterr().out
+    assert 'before/resolve.py' in said
+    assert 'before/pyproject.toml' not in said
+    assert main(['discard', 'scratch/before/resolve.py', '--as', 'spent-helper']) == 0
+    _aged(tmp_path)  # the file's removal touched the entry; it was made long ago
+    assert main(['discard', 'scratch/before', '--as', 'regenerable']) == 0
+    assert not (tmp_path / 'scratch/before').exists()
+    assert (tmp_path / 'scratch/edited').exists()
+
+
+def test_a_linked_worktree_in_scratch_is_refused_naming_the_worktree_removal_door(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """#2001: a session's detached baseline tree under scratch fit no discard reason and named no door."""
+    _repo(tmp_path)
+    _git('-C', str(tmp_path), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seed')
+    _git('-C', str(tmp_path), 'worktree', 'add', '-q', '--detach', str(tmp_path / 'scratch' / 'base'), 'HEAD')
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/base', '--as', 'promoted']) == 2
+    said = capsys.readouterr().out
+    assert 'a linked worktree' in said, said
+    assert '-m dev_lab.dev.worktrees --remove base' in said, said
+    assert (tmp_path / 'scratch/base/layout.toml').exists()

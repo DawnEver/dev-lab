@@ -29,9 +29,9 @@ from dev_lab.dev._scratch_owners import (
     claim,
     heard,
     live,
-    named,
     owners,
     release,
+    spelled,
     touched,
 )
 from dev_lab.dev._scratch_verdict import DISCARD_DOOR, door
@@ -155,7 +155,13 @@ def in_use(root: Path, rel: str, session: str, records: Mapping[str, Owner], *, 
         )
     quiet = now - touched(root / rel)
     if quiet < RECENT_S:
-        return f'{rel} was touched {minutes(quiet)} ago, so it is in use (quiet {minutes(RECENT_S)} frees it)'
+        whose = 'no session claimed it' if owner is None else f"its claim is gone session {owner.session}'s"
+        return (
+            f"{rel} was touched {minutes(quiet)} ago and {whose}, so it may be anyone's work in progress (quiet "
+            f'{minutes(RECENT_S)} frees it); its own session discards it at once once claimed -- a tool call naming '
+            f'{rel} (a write under it, or a shell command spelling it, by any absolute path) within '
+            f'{minutes(CLAIM_WINDOW_S)} of its birth claims it'
+        )
     return None
 
 
@@ -251,16 +257,26 @@ def root_of(path: Path) -> tuple[Path, str] | None:
         return None
 
 
+def _spelled_roots(command: str, cwd: Path) -> dict[Path, set[str]]:
+    """``{checkout root: entry names}`` *command* spells: a relative spelling is the cwd's, an absolute one its own."""
+    found: dict[Path, set[str]] = {}
+    here = root_of(cwd)
+    for prefix in {pre for pre, _ in spelled(command, here[1] if here else 'scratch')} | {''}:
+        at = here if not prefix else root_of(Path(prefix).resolve())
+        if at is not None:
+            names = {name for pre, name in spelled(command, at[1]) if pre == prefix}
+            found.setdefault(at[0], set()).update(names)
+    return found
+
+
 def _claim(kind: str, payload: dict, session: str) -> None:
     """Claim for *session* the scratch entries its tool call names: a write by path, a shell command by spelling."""
     tool = payload.get('tool_input') or {}
     now = time.time()
     if kind == 'shell':
-        found = root_of(Path(payload.get('cwd') or Path.cwd()).resolve())
-        if found is None:
-            return
-        root, rel = found
-        names = named(str(tool.get('command') or ''), rel)
+        spelled_at: dict[Path, set[str]] = _spelled_roots(
+            str(tool.get('command') or ''), Path(payload.get('cwd') or Path.cwd()).resolve()
+        )
     else:
         raw = tool.get('file_path') or tool.get('notebook_path')
         if not raw:
@@ -272,14 +288,17 @@ def _claim(kind: str, payload: dict, session: str) -> None:
         root, rel = found
         inside = target.resolve().relative_to(root.resolve()).parts
         prefix = tuple(rel.split('/'))
-        names = {inside[len(prefix)]} if len(inside) > len(prefix) and inside[: len(prefix)] == prefix else set()
-    for name in names - {SCRATCH_README}:
-        path = root / rel / name
-        if not (path.exists() or path.is_symlink()):
-            if kind == 'write':  # before the write: it is about to make the entry
-                claim(root, name, session, now=now)
-        elif now - (made := born(path)) <= CLAIM_WINDOW_S:
-            claim(root, name, session, born_at=made, now=now)
+        under = len(inside) > len(prefix) and inside[: len(prefix)] == prefix
+        spelled_at: dict[Path, set[str]] = {root: {inside[len(prefix)]} if under else set()}
+    for root, names in spelled_at.items():
+        rel = scratch_placement(root).scratch.strip('/')
+        for name in names - {SCRATCH_README}:
+            path = root / rel / name
+            if not (path.exists() or path.is_symlink()):
+                if kind == 'write':  # before the write: it is about to make the entry
+                    claim(root, name, session, now=now)
+            elif now - (made := born(path)) <= CLAIM_WINDOW_S:
+                claim(root, name, session, born_at=made, now=now)
 
 
 def hook_payload(stdin: TextIO | None) -> dict | None:

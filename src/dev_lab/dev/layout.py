@@ -94,6 +94,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import floors, gitdirs
 from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
+from dev_lab.dev._scratch_verdict import copy_door
 from dev_lab.dev.agent_wiring import KIT_INSTALLED
 from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
 from dev_lab.dev.disclosure import details_for
@@ -178,19 +179,18 @@ def _in_scratch(rel_dir: str, layout: Layout) -> bool:
     return _within(rel_dir, (layout.scratch,))
 
 
-def _scratch_door(rel_dir: str, layout: Layout, *, repo: bool = False) -> str:
-    """The door out of a copy at *rel_dir* inside scratch: discard its top-level entry; empty elsewhere.
+def _scratch_door(rel_dir: str, folder: Path, layout: Layout) -> str:
+    """The door out of a copy at *rel_dir* (on disk *folder*) inside scratch: its TOP-LEVEL entry's exact door.
 
-    A top-level entry that is its own git repo (*repo*) is named with ``--as repro-repo``, which the discard itself
-    admits only when the repo has no remote and no stash.
+    A linked worktree names ``worktrees --remove``, an entry that is its own repo ``--as repro-repo``, any other
+    entry its suggested class (:func:`dev_lab.dev._scratch_verdict.copy_door`); empty outside scratch (#2001).
     """
     if not _in_scratch(rel_dir, layout) or rel_dir == layout.scratch:
         return ''
-    entry = '/'.join(rel_dir.split('/')[: layout.scratch.count('/') + 2])
-    door = f' An experiment of this session leaves by: python -m dev_lab.dev.scratch discard {entry}'
-    if repo and entry == rel_dir:
-        door += ' --as repro-repo (a throwaway repo built to reproduce a test; refused if it has a remote or a stash)'
-    return door
+    depth = layout.scratch.count('/') + 2
+    entry = '/'.join(rel_dir.split('/')[:depth])
+    root = folder.parents[rel_dir.count('/')]
+    return f' An experiment of this session leaves by: {copy_door(entry, root / entry, deep=entry != rel_dir)}'
 
 
 def copy_marker(rel_dir: str, files: set[str], dirs: set[str]) -> str | None:
@@ -323,7 +323,7 @@ def _scan_dir(rel_dir: str, folder: Path, layout: Layout) -> tuple[list[str], li
     """``(subdirectories to descend, violations)`` of one directory: a copy is named whole and not descended."""
     files, dirs = _listing(folder)
     if (why := copy_marker(rel_dir, set(files), set(dirs))) is not None:
-        door = _scratch_door(rel_dir, layout, repo='.git' in dirs)
+        door = _scratch_door(rel_dir, folder, layout)
         return [], [f'{rel_dir}/: {COPY_RULE_ID}: {why}. {COPY_DOOR}{door}']
     lines = _dir_verdicts(rel_dir, files, layout)
     if rel_dir != '.' and _SCOPED in dirs:
