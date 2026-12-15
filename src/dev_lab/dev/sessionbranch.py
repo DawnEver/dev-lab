@@ -312,8 +312,14 @@ def _not_integration_head(declared: BranchSet, policy: Policy, branch: str) -> l
     ]
 
 
-def _misnamed(root: Path, local: str, target: str, sha: str) -> list[str]:
-    """P2 for a branch no session declares: a local branch lands only as itself, a detached tip only on a machine's."""
+def _misnamed(root: Path, local: str, target: str, sha: str, old: str) -> list[str]:
+    """P2 for a branch no session declares: a local branch lands only as itself, a detached tip only on a machine's.
+
+    A bare tip RESTORES a branch origin lost (#1991): admitted when origin holds no *target* (*old* is zero) and the
+    local branch *target* already contains *sha* -- an older tip of that very branch, its later commits withheld.
+    """
+    if _zero(old) and _git(root, 'merge-base', '--is-ancestor', sha, f'{_HEADS}{target}').returncode == 0:
+        return []
     named = _local(root, local)
     if named == f'{_HEADS}{target}':
         return []
@@ -327,17 +333,24 @@ def _misnamed(root: Path, local: str, target: str, sha: str) -> list[str]:
     return [f'{P2}: {target} is published only from a local branch, not {named}; {_publish_door(root, target, sha)}']
 
 
+#: The restore door every bare-tip refusal names (#1991): a lost branch returns at a tip its local branch holds.
+_RESTORE: Final = (
+    '; or, to RESTORE {target} where origin lost it at an older tip the local branch {target} already contains '
+    '(its later commits withheld): python -m dev_lab.dev.netverb -- git push origin <sha>:refs/heads/{target}'
+)
+
+
 def _publish_door(root: Path, target: str, sha: str) -> str:
     """The door for a tip pushed bare onto *target*: point the local branch at it, or push from its worktree."""
     tree = holder(root, target)
     if tree is not None:
         return (
             f'{target} is checked out in the worktree {tree.as_posix()}; move it there to {sha[:12]} and push from '
-            f'there: `git -C {tree.as_posix()} push origin {target}`'
+            f'there: `git -C {tree.as_posix()} push origin {target}`{_RESTORE.format(target=target)}'
         )
     return (
         f'point the local branch at the tip and push it as itself: `git branch -f {target} {sha}` '
-        f'then `git push origin {target}`'
+        f'then `git push origin {target}`{_RESTORE.format(target=target)}'
     )
 
 
@@ -405,7 +418,7 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
             if (judged := _trusted(root, policy, fields[3])) is not None:
                 found += _judge_ref(root, judged, fields)
         elif not _zero(fields[1]):
-            found += _misnamed(root, fields[0], fields[2][len(_HEADS) :], fields[1])
+            found += _misnamed(root, fields[0], fields[2][len(_HEADS) :], fields[1], fields[3])
     return found
 
 
