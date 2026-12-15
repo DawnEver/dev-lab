@@ -713,6 +713,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   head its target branch does not hold (``merge-base --is-ancestor``).
 * :mod:`dev_lab.dev.prcatchup` -- a queued PR head (``pr breakglass N1 N2 ... --queue``) catches up with
   integration before its merge: merged in when clean, locks taken from integration; a code conflict stops it.
+* :mod:`dev_lab.dev.forgehost` -- ``forgehost reinstall``: a consented ``ops install`` of the forge host, delivered to
+  the consent issuer's inbox and run by the host's ``config tick`` (:mod:`dev_lab.ops.reinstall`); no ssh.
 * :mod:`dev_lab.dev.frozen` -- USER-FROZEN-FILES: the frozen files and closed tracked inventory a repo declares.
 * :mod:`dev_lab.dev.corechange` -- ZERO-CORE-CHANGE: a change set touching an application and the core needs a
   recorded architecture decision; the core never imports an application, and the applications are acyclic.
