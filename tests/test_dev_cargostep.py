@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from lab_commons.box import Refused
@@ -160,7 +160,7 @@ def test_clippy_flags_restate_every_row_and_nothing_else() -> None:
     expected = set()
     for table, prefix in ((CLIPPY_LINTS, 'clippy::'), (RUST_LINTS, '')):
         for lint, value in CARGO_SECTION_ROWS[table][1].items():
-            level = value['level'] if isinstance(value, dict) else value
+            level = cast('dict[str, str]', value)['level'] if isinstance(value, dict) else cast('str', value)
             expected.add((levels[level], f'{prefix}{lint}'))
     flags = clippy_flags()
     assert set(zip(flags[::2], flags[1::2], strict=True)) == expected

@@ -68,7 +68,7 @@ SUPERSEDED_BY: Final = 'superseded by'
 #: The status contexts a part's claim lives in (:func:`dev_lab.dev.platformparts.part_context`).
 _PART_CONTEXT: Final = 'tests/'
 #: The door a released request's line names: the asker asks again where the work now is.
-_ASK_AGAIN: Final = 'ask again at the tip: forge request tests --sha <tip> --paths ...'
+_ASK_AGAIN: Final = 'ask again at the tip (forge request tests --sha <tip>)'
 
 
 def superseded_reason(tip: str, why: str) -> str:
@@ -78,7 +78,7 @@ def superseded_reason(tip: str, why: str) -> str:
 
 def _request_reason(tip: str, why: str) -> str:
     """A released request's settlement: refused at its commit (DONE), superseded by *tip*, *why*, and the door."""
-    return owned(Owner.SCHEDULING, f'{REFUSED_AT_COMMIT} {SUPERSEDED_BY} {tip} -- {why}; {_ASK_AGAIN}')
+    return owned(Owner.SCHEDULING, f'{REFUSED_AT_COMMIT} {SUPERSEDED_BY} {tip[:12]} -- {_ASK_AGAIN}; {why}')
 
 
 def superseding_tip(root: Path, run: Run) -> str:
@@ -190,7 +190,7 @@ def supersede(
     tip, so every job is cancelled and the request settled (:func:`_request_reason`).
     """
     if run.request:
-        why = f'{run.ref} is gone' if tip == REF_GONE else f'{run.ref} moved on or landed: its run verifies nothing'
+        why = f'{run.ref} is gone' if tip == REF_GONE else f'{run.ref} moved on or landed'
         ids = cluster.cancel(run)
         subject = f'the request run {run.context} of {run.sha[:12]} was superseded by {tip[:12]}'
         alarm(

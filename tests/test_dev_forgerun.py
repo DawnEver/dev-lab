@@ -1973,14 +1973,21 @@ def test_a_request_run_whose_head_moved_landed_or_is_gone_releases_its_seat_sayi
     store, slurm, alarms = _Store(), _Slurm(home / 'r'), []
     forgerunstate.save(run)
     after = forgesupersede.supersede(
-        _Client(store), run, tip, cluster=slurm, lease=HOURS6, say=lambda _l: None, alarm=alarms.append, tag='t'
+        cast('Any', _Client(store)),
+        run,
+        tip,
+        cluster=cast('Any', slurm),
+        lease=HOURS6,
+        say=lambda _l: None,
+        alarm=alarms.append,
+        tag='t',
     )
     assert after is None
     assert slurm.cancelled == ['4242'], 'a request result carries to no tip: every job goes, started ones too'
     assert forgerunstate.live('https://f/o/r.git') == ()
     post = store.posts[-1]
     assert post['status'] == 'error'
-    assert post['description'].startswith(f'{REFUSED_AT_COMMIT} {forgesupersede.SUPERSEDED_BY} {tip}')
+    assert post['description'].startswith(f'{REFUSED_AT_COMMIT} {forgesupersede.SUPERSEDED_BY} {tip[:12]}')
     assert 'ask again at the tip' in post['description']
     assert [a.kind for a in alarms] == [RUN]
 
@@ -2010,7 +2017,7 @@ def test_forge_run_supersede_settles_the_requests_on_earlier_heads_too(monkeypat
     monkeypatch.setattr(forgesupersede, 'contained', lambda _root, _a, _b: False)
     settled = forgesupersede.settle_superseded(Path(), cast('Any', None), PR_REF)
     assert settled == [(old, context, tip) for context in ('request/claimed', 'request/retry', 'request/tests')]
-    assert all(kw['description'].startswith(f'{REFUSED_AT_COMMIT} superseded by {tip}') for _, kw in posts)
+    assert all(kw['description'].startswith(f'{REFUSED_AT_COMMIT} superseded by {tip[:12]}') for _, kw in posts)
 
 
 def test_forge_run_supersede_is_a_door_verb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
