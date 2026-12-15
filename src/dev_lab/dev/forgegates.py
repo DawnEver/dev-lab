@@ -89,6 +89,7 @@ __all__ = [
     'changed_paths',
     'counts_as_verdict',
     'declares',
+    'merge_base',
     'merge_walls',
     'ready_walls',
     'reviewed_at',
@@ -172,21 +173,27 @@ def _verdict_gap(body: str, inherited: Callable[[], frozenset[str]] | None = Non
     return [_NEW_AND_INHERITED.format(selector=selector, new=', '.join(new), inherited=said)]
 
 
-def base_reds(client: Client, pull: PullRequest) -> frozenset[str]:
-    """Every id failing on PR *pull*'s base tree -- its merge base with the target -- read from that commit's parts.
+def merge_base(client: Client, pull: PullRequest) -> str:
+    """PR *pull*'s merge base with its target as the forge names it (Gitea on the pull, GitHub by compare), or ``''``.
 
-    Gitea names the merge base on the pull (``merge_base``), GitHub through its compare. Nothing is read when the forge
-    does not answer: every failure then reads NEW, never a false inherited.
+    Raises:
+        ForgeCallFailed: the forge did not answer.
+
+    """
+    raw = cast('dict[str, object]', client.call('GET', f'{client.repo}/pulls/{pull.number}'))
+    if base := str(raw.get('merge_base') or ''):
+        return base
+    compared = cast('dict[str, object]', client.call('GET', f'{client.repo}/compare/{pull.base}...{pull.head_sha}'))
+    return str(cast('dict[str, object]', compared.get('merge_base_commit') or {}).get('sha') or '')
+
+
+def base_reds(client: Client, pull: PullRequest) -> frozenset[str]:
+    """Every id failing on PR *pull*'s base tree -- its :func:`merge_base` -- read from that commit's parts.
+
+    Nothing is read when the forge does not answer: every failure then reads NEW, never a false inherited.
     """
     try:
-        raw = cast('dict[str, object]', client.call('GET', f'{client.repo}/pulls/{pull.number}'))
-        base = str(raw.get('merge_base') or '')
-        if not base:
-            compared = cast(
-                'dict[str, object]', client.call('GET', f'{client.repo}/compare/{pull.base}...{pull.head_sha}')
-            )
-            base = str(cast('dict[str, object]', compared.get('merge_base_commit') or {}).get('sha') or '')
-        reds = known_reds(client, base) if base else {}
+        reds = known_reds(client, base) if (base := merge_base(client, pull)) else {}
     except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
         return frozenset()
     return frozenset(node for nodes in reds.values() for node in nodes)

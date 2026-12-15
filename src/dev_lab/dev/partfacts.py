@@ -39,6 +39,7 @@ __all__ = [
     'failing_of',
     'failures_door',
     'latest',
+    'listed_failing',
     'parsed',
     'quoted',
     'red_ids',
@@ -60,6 +61,8 @@ _DESCRIPTION: Final = re.compile(
     r'(?: cited from (?P<cited>[0-9a-f]{12}): same tree)?'
     r'(?: failing=(?P<failed>\d+): (?P<failing>.+?)(?:, \+\d+ more)?)?$'
 )
+#: The failing tail alone, read off any description (a foreign one too): its ``+K more`` says the list is short.
+_LISTED: Final = re.compile(r' failing=(?P<failed>\d+): (?P<failing>.+?)(?:, \+(?P<more>\d+) more)?$')
 
 
 @dataclass(frozen=True)
@@ -160,6 +163,23 @@ def parsed(status: CommitStatus) -> Part | None:
         failing=tuple(found['failing'].split(', ')) if found['failing'] else (),
         failed=int(found['failed'] or 0),
     )
+
+
+def listed_failing(description: str) -> frozenset[str] | str:
+    """Every failing id *description* lists (`` failing=<n>: <id>, ...``), or why the list is not the whole set.
+
+    Read when a status's record cannot be: a list cut by its forge (:func:`incomplete`, e.g. an unjoined
+    `` >>k:<digest>``) or shortened (``, +K more``) is an unknown set, never the ids it happens to show.
+    """
+    if cut := incomplete(description):
+        return f'its description is incomplete ({cut}): its failing set is unknown'
+    found = _LISTED.search(description)
+    if found is None:
+        return 'its description lists no failing ids'
+    ids = frozenset(found['failing'].split(', '))
+    if found['more'] or len(ids) != int(found['failed']):
+        return f'its description lists {len(ids)} of failing={found["failed"]}: its failing set is unknown'
+    return ids
 
 
 def facts_of(statuses: Sequence[CommitStatus]) -> dict[tuple[str, str, str], Part]:
