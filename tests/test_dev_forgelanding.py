@@ -43,8 +43,10 @@ def _repo(root: Path) -> None:
     )
 
 
-def _pull(forge: StateForge, *, body: str = VERDICT, paths: tuple[str, ...] = ('src/pkg/x.py',)) -> int:
-    number = forge.add_pull('pr/t/x', 'integrate/main', sha=HEAD, body=body)
+def _pull(
+    forge: StateForge, *, body: str = VERDICT, paths: tuple[str, ...] = ('src/pkg/x.py',), sha: str = HEAD
+) -> int:
+    number = forge.add_pull('pr/t/x', 'integrate/main', sha=sha, body=body)
     forge.files[number] = list(paths)
     return number
 
@@ -78,13 +80,17 @@ def test_a_claim_only_head_is_refused_naming_the_door(
 def test_a_head_without_its_evidence_is_refused_naming_admission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The head is a real commit of the judging checkout: its declaration reads, and the missing parts are named."""
     _repo(tmp_path)
+    run_git(tmp_path, 'init', '-q', '-b', 'integrate/main')
+    head = commit(tmp_path, 'pyproject.toml', (tmp_path / 'pyproject.toml').read_text(encoding='utf-8'))
     _bound(monkeypatch, HPC)
     forge = StateForge()
-    number = _pull(forge, body='trust me')
+    number = _pull(forge, body='trust me', sha=head)
     (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
     assert wall.rule == ADMISSION
-    assert 'needs-evidence: the forge tests/<part> verdict' in wall.cause  # VERDICTS-FROM-THE-FORGE
+    assert f'needs-evidence: VERDICTS-FROM-THE-FORGE: the tests/<part> verdict at head {head[:12]}' in wall.cause
+    assert 'unreadable' not in wall.cause
     assert f'forge admission {number}' in wall.door
 
 

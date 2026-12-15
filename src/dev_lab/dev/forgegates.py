@@ -182,9 +182,8 @@ def base_reds(client: Client, pull: PullRequest) -> frozenset[str]:
         raw = cast('dict[str, object]', client.call('GET', f'{client.repo}/pulls/{pull.number}'))
         base = str(raw.get('merge_base') or '')
         if not base:
-            compared = cast(
-                'dict[str, object]', client.call('GET', f'{client.repo}/compare/{pull.base}...{pull.head_sha}')
-            )
+            compare = f'{client.repo}/compare/{pull.base}...{pull.head_sha}'
+            compared = cast('dict[str, object]', client.call('GET', compare))
             base = str(cast('dict[str, object]', compared.get('merge_base_commit') or {}).get('sha') or '')
         reds = known_reds(client, base) if base else {}
     except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
@@ -225,12 +224,13 @@ def parts_gap(
         if verdict.result is Conclusion.FAIL and reds and reds <= (inherited or (lambda: base_reds(client, pull)))():
             return ''
         why = '; '.join(verdict.problems) or verdict.result.name
+    except subprocess.CalledProcessError as failed:  # this checkout's git read (HeadAbsent), never the forge's verdict
+        return f'head {head[:12]} is unreadable in this checkout: {failed}'
     except (ForgeCallFailed, ValueError, OSError, subprocess.SubprocessError) as failed:
-        why = f'unreadable ({failed})'
-    by = (producer or (lambda: _producer(root)))()
+        why = f'the verdict is unreadable ({failed})'
     return (
-        f'the forge tests/<part> verdict at head {head[:12]} does not stand: {why}; produced by {by} -- door: wait '
-        f'for that producer to post it, or python -m dev_lab.dev.forge request full (VERDICTS-FROM-THE-FORGE)'
+        f'VERDICTS-FROM-THE-FORGE: the tests/<part> verdict at head {head[:12]} does not stand: {why}; produced by '
+        f'{(producer or (lambda: _producer(root)))()} -- door: wait for it, or python -m dev_lab.dev.forge request full'
     )
 
 

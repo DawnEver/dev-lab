@@ -43,7 +43,7 @@ from dev_lab.dev.partdoor import door, tests_kind
 from dev_lab.dev.partfacts import Part
 from dev_lab.dev.platformparts import UndeclaredPart, derived, required_at, standing
 from dev_lab.dev.roles import optional_needs_from, optional_parts
-from dev_lab.dev.trialmerge import contains, rev
+from dev_lab.dev.trialmerge import contains, hold_head, rev
 from dev_lab.dev.unproduced import unproduced_waived
 from dev_lab.dev.verdictenv import verdict_policy_at
 
@@ -95,11 +95,14 @@ def stands(
     """The :class:`Verdict` of commit *sha*: each required part full, or incremental on a standing base.
 
     The base must be an ancestor of *sha* and itself stand, at most *depth* links (module docstring); *seen* holds
-    the answers of one walk.
+    the answers of one walk. The walk's first commit is fetched when this checkout lacks it (:func:`hold_head`,
+    raising :class:`~dev_lab.dev.trialmerge.HeadAbsent`): its declaration is read from the local object store.
     """
     seen = {} if seen is None else seen
     if sha in seen:
         return seen[sha]
+    if depth == DEPTH:
+        hold_head(root, sha)
     statuses = status_history(client, sha)  # every fact: another env or policy never overwrote one
     off = _off_gate(root, client, sha, statuses)
     try:
