@@ -12,6 +12,7 @@ import pytest
 from lab_commons.objects import NotLocked, OutOfScope, OverCapacity, RcloneObjects
 
 from dev_lab.dev import _baselines_store, baselines
+from dev_lab.dev.baselinelocks import LOCK, LockRefused, declared_locks, lock_matches
 from dev_lab.dev.baselines import Row
 
 _GIT = shutil.which('git') or 'git'
@@ -77,7 +78,7 @@ def test_a_lock_round_trips_as_one_json_row_per_baseline(tmp_path: Path) -> None
 def test_a_malformed_lock_row_is_refused_by_line(tmp_path: Path, text: str, named: str) -> None:
     lock = tmp_path / 'baselines.lock'
     lock.write_text(text, encoding='utf-8')
-    with pytest.raises(baselines.LockRefused, match=named):
+    with pytest.raises(LockRefused, match=named):
         baselines.read_lock(lock)
 
 
@@ -97,7 +98,7 @@ def _repo(tmp_path: Path) -> tuple[Path, Path]:
     return root, source
 
 
-def _put(root: Path, source: Path, store: baselines.Store, lock: PurePosixPath = baselines.LOCK) -> Row:
+def _put(root: Path, source: Path, store: baselines.Store, lock: PurePosixPath = LOCK) -> Row:
     return baselines.put(
         root, source, lock=lock, name='torque', test='t', command='c', source_sha='s' * 40, kind='reference',
         store=store,
@@ -108,12 +109,12 @@ def test_put_then_get_reads_through_the_local_cache(tmp_path: Path) -> None:
     store = _Store(tmp_path / 'oracle')
     root, source = _repo(tmp_path)
     row = _put(root, source, store)
-    assert baselines.read_lock(root / baselines.LOCK) == [row]
-    got = baselines.get(root, 'torque', lock=baselines.LOCK, store=store)
+    assert baselines.read_lock(root / LOCK) == [row]
+    got = baselines.get(root, 'torque', lock=LOCK, store=store)
     assert got == root / 'output' / 'cache' / 'planted' / 'baselines' / row.sha256
     assert got.read_text(encoding='utf-8') == '1,2\n'
     (store.where / row.sha256).unlink()  # the cache answers without the store now
-    assert baselines.get(root, 'torque', lock=baselines.LOCK, store=store).read_text(encoding='utf-8') == '1,2\n'
+    assert baselines.get(root, 'torque', lock=LOCK, store=store).read_text(encoding='utf-8') == '1,2\n'
 
 
 def test_a_consumer_publishes_under_its_own_references_lock_and_reads_by_it(tmp_path: Path) -> None:
@@ -121,13 +122,13 @@ def test_a_consumer_publishes_under_its_own_references_lock_and_reads_by_it(tmp_
     root, source = _repo(tmp_path)
     row = _put(root, source, store, _CASE_LOCK)
     assert baselines.read_lock(root / _CASE_LOCK) == [row]
-    assert not (root / baselines.LOCK).exists()
+    assert not (root / LOCK).exists()
     assert baselines.get(root, 'torque', lock=_CASE_LOCK, store=store).read_text(encoding='utf-8') == '1,2\n'
 
 
 def test_a_lock_the_repo_does_not_declare_is_refused_naming_the_declaration(tmp_path: Path) -> None:
     root, source = _repo(tmp_path)
-    with pytest.raises(baselines.LockRefused, match=r'elsewhere/references\.lock.*\[tool\.dev_lab\.baselines\] locks'):
+    with pytest.raises(LockRefused, match=r'elsewhere/references\.lock.*\[tool\.dev_lab\.baselines\] locks'):
         _put(root, source, _Store(tmp_path / 'oracle'), PurePosixPath('elsewhere/references.lock'))
 
 
@@ -135,8 +136,8 @@ def test_a_name_another_lock_holds_is_refused_by_the_named_lock(tmp_path: Path) 
     store = _Store(tmp_path / 'oracle')
     root, source = _repo(tmp_path)
     _put(root, source, store, _CASE_LOCK)
-    with pytest.raises(baselines.LockRefused, match=r'torque.*tests/baselines\.lock'):
-        baselines.get(root, 'torque', lock=baselines.LOCK, store=store)
+    with pytest.raises(LockRefused, match=r'torque.*tests/baselines\.lock'):
+        baselines.get(root, 'torque', lock=LOCK, store=store)
 
 
 def test_an_over_cap_publication_is_refused_naming_size_cap_and_door_and_the_lock_is_restored(
@@ -165,15 +166,15 @@ def test_a_cached_file_that_no_longer_hashes_is_refetched_never_served(tmp_path:
     store = _Store(tmp_path / 'oracle')
     root, source = _repo(tmp_path)
     row = _put(root, source, store)
-    cached = baselines.get(root, 'torque', lock=baselines.LOCK, store=store)
+    cached = baselines.get(root, 'torque', lock=LOCK, store=store)
     cached.write_text('9,9\n', encoding='utf-8')
-    assert baselines.get(root, 'torque', lock=baselines.LOCK, store=store).read_text(encoding='utf-8') == '1,2\n'
+    assert baselines.get(root, 'torque', lock=LOCK, store=store).read_text(encoding='utf-8') == '1,2\n'
     assert row.sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
 
 
 def test_an_unknown_baseline_is_refused_naming_the_lock(tmp_path: Path) -> None:
-    with pytest.raises(baselines.LockRefused, match=r'nope.*baselines\.lock'):
-        baselines.get(tmp_path, 'nope', lock=baselines.LOCK, store=_Store(tmp_path / 'o'))
+    with pytest.raises(LockRefused, match=r'nope.*baselines\.lock'):
+        baselines.get(tmp_path, 'nope', lock=LOCK, store=_Store(tmp_path / 'o'))
 
 
 def test_a_rewrite_must_quote_old_and_new_numbers() -> None:
@@ -209,7 +210,7 @@ def _git(root: Path, *args: str) -> None:
 
 
 def _commit(root: Path, rows: list[Row], message: str) -> str:
-    baselines.write_lock(root / baselines.LOCK, rows)
+    baselines.write_lock(root / LOCK, rows)
     _git(root, 'add', '-A')
     _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', message)
     return subprocess.run(
@@ -250,7 +251,7 @@ def test_the_commit_msg_row_judges_the_staged_lock_before_the_commit_exists(
     _git(tmp_path, 'init', '-q')
     monkeypatch.chdir(tmp_path)
     _commit(tmp_path, [_row(sha='a' * 64)], 'add the torque baseline')
-    baselines.write_lock(tmp_path / baselines.LOCK, [_row(sha='b' * 64)])
+    baselines.write_lock(tmp_path / LOCK, [_row(sha='b' * 64)])
     _git(tmp_path, 'add', '-A')
     message = tmp_path / 'MSG'
     message.write_text('refresh torque\n', encoding='utf-8')
@@ -291,9 +292,9 @@ def _ref_lock(root: Path, deviation: float) -> None:
 
 
 def test_the_declared_locks_default_to_the_baselines_lock_and_read_the_declaration(tmp_path: Path) -> None:
-    assert baselines.declared_locks(tmp_path) == (str(baselines.LOCK),)
+    assert declared_locks(tmp_path) == (str(LOCK),)
     _declare(tmp_path, ['tests/baselines.lock', 'data/cases/**/references.lock'])
-    assert baselines.declared_locks(tmp_path) == ('tests/baselines.lock', 'data/cases/**/references.lock')
+    assert declared_locks(tmp_path) == ('tests/baselines.lock', 'data/cases/**/references.lock')
 
 
 @pytest.mark.parametrize(
@@ -307,7 +308,7 @@ def test_the_declared_locks_default_to_the_baselines_lock_and_read_the_declarati
     ],
 )
 def test_a_declared_glob_matches_by_path_segment(path: str, matched: bool) -> None:  # noqa: FBT001
-    assert baselines.lock_matches(path, ('data/cases/**/references.lock',)) is matched
+    assert lock_matches(path, ('data/cases/**/references.lock',)) is matched
 
 
 def test_the_commit_msg_row_judges_every_declared_lock(
