@@ -364,7 +364,8 @@ def test_break_glass_admits_command_only_failures_the_base_shares_naming_them_in
     _cargo(forge, HEAD, TEST, CLIPPY)
     _cargo(forge, BASE, TEST, CLIPPY)
     assert breakglass_landing(tmp_path, forge, forge.pr_view(number)) == []
-    said = capsys.readouterr().err + capsys.readouterr().out
+    said = capsys.readouterr()
+    said = said.err + said.out
     for command in (TEST, CLIPPY):
         assert f'tests/cargo: {command} inherited (command-only; per-node diff unavailable' in said
 

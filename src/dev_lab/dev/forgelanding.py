@@ -53,6 +53,7 @@ from dev_lab.dev.forgegates import Wall, breakglass_walls, merge_base, static_wa
 from dev_lab.dev.forgestatus import part_reds, status_list
 from dev_lab.dev.irlandingwall import HAND_EDITED, hand_edit_walls
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.partfacts import listed_failing
 from dev_lab.dev.platformparts import UndeclaredPart, required_at
 from dev_lab.dev.proposedwall import PROPOSED, proposed_walls
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
@@ -157,8 +158,8 @@ def new_failure_walls(root: Path, client: Client, pull: PullRequest) -> list[Wal
     try:
         required = sorted(f'{CONTEXT_PREFIX}{part}' for part in required_at(root, head))
         base = merge_base(client, pull)
-        at_head = part_reds(client, head)
-        at_base = part_reds(client, base) if base else {}
+        at_head = _reds(client, head)
+        at_base = _reds(client, base) if base else {}
     except (UndeclaredPart, ForgeCallFailed, OSError, ValueError, subprocess.SubprocessError) as failed:
         return [Wall(
             NEW_FAILURES,
@@ -195,6 +196,19 @@ def new_failure_walls(root: Path, client: Client, pull: PullRequest) -> list[Wal
         f'fix those tests and push, so the forge posts a verdict naming none; python -m dev_lab.dev.forge status show '
         f'{head} --against {base} lists each NEW and inherited red',
     )]  # fmt: skip
+
+
+def _reds(client: Client, sha: str) -> dict[str, frozenset[str] | str]:
+    """:func:`~dev_lab.dev.forgestatus.part_reds` of *sha*, an unreadable red record read off its description.
+
+    The ids the description lists (:func:`~dev_lab.dev.partfacts.listed_failing`) stand in, when that list is whole.
+    """
+    reds = part_reds(client, sha)
+    for status in status_list(client, sha):
+        if isinstance(why := reds.get(status.context), str) and status.state in {'failure', 'error'}:
+            listed = listed_failing(status.description)
+            reds[status.context] = listed if isinstance(listed, frozenset) else f'{why}, and {listed}'
+    return reds
 
 
 def _part_delta(part: str, head: frozenset[str], base: frozenset[str]) -> tuple[list[str], list[str]]:
