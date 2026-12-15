@@ -242,9 +242,17 @@ def argv(cargo: str, manifest: str, command: str) -> list[str]:
     tail = {
         'check': ['--workspace', '--all-targets', '--locked'],
         'fmt': ['--all', '--', '--check'],
-        'clippy': ['--workspace', '--all-targets', '--locked', '--', *clippy_flags()],
+        # clippy and doc speak JSON: each lint diagnostic becomes a child cell (dev_lab.dev._cargo_failures.findings).
+        'clippy': ['--workspace', '--all-targets', '--locked', '--message-format=json', '--', *clippy_flags()],
         # rustdoc's own flags as a --config, so the deny rides the argv on every host, not an env to forget.
-        'doc': ['--workspace', '--no-deps', '--locked', '--config', 'build.rustdocflags=["-D", "warnings"]'],
+        'doc': [
+            '--workspace',
+            '--no-deps',
+            '--locked',
+            '--message-format=json',
+            '--config',
+            'build.rustdocflags=["-D", "warnings"]',
+        ],
         'test': ['--workspace', '--locked'],
     }[command]
     return [cargo, command, '--manifest-path', manifest, *tail]
