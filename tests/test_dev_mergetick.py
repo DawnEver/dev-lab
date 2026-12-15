@@ -17,6 +17,7 @@ from dev_lab.dev.ciworkflows import workflows
 from dev_lab.dev.forgehold import hold
 from dev_lab.dev.forgepause import pause
 from dev_lab.dev.mergetick import MERGE_TICK, disabled, rejudge
+from dev_lab.dev.roles import CI, HOST, MERGE, ROLES, Roles
 
 _DISABLED = 'disabled_manually'
 _DOOR = f'gh workflow enable {MERGE_TICK} --repo o/r'
@@ -64,11 +65,29 @@ def test_rejudge_dispatches_the_tick_on_the_default_branch_and_a_disabled_one_is
     assert _DOOR in said
 
 
-def test_off_github_nothing_is_dispatched_the_serve_tick_re_judges() -> None:
+def test_a_tick_missing_where_merge_is_on_ci_is_a_wall_naming_the_repo_and_the_render_door() -> None:
+    """A release where no tick was landed said "the next PR run judges it" and the PR sat.
+
+    PLANTED CONTROL: merge bound to a host renders no tick, so its absence is not a wall.
+    """
+    forge = _hub()
+    forge.workflows = {'ci.yml': 'active'}
+    asked, said = rejudge(forge, roles=Roles.of_kinds(**dict.fromkeys(ROLES, CI)))
+    assert not asked
+    assert forge.dispatched == []
+    assert 'o/r' in said
+    assert 'ciworkflows render' in said
+    assert MERGE_TICK in said
+    asked, said = rejudge(forge, roles=Roles.of_kinds(**{**dict.fromkeys(ROLES, CI), MERGE: HOST}))
+    assert asked
+    assert 'its executor judges' in said
+
+
+def test_off_github_nothing_is_dispatched_gitea_merge_workflow_re_judges() -> None:
     forge = StateForge()  # Gitea
     asked, said = rejudge(forge)
     assert asked
-    assert 'serve tick' in said
+    assert 'merge.yml' in said
     assert not [call for call in forge.asked if 'actions/workflows' in call]
 
 
