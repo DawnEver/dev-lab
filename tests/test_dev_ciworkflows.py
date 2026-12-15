@@ -44,6 +44,7 @@ from dev_lab.dev.jobparts import systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
 from dev_lab.dev.ostiers import SHARD_JOB
 from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, ambient_venvs, family_venv
+from dev_lab.dev.rusttoolchain import CHANNEL
 from dev_lab.dev.taskkeys import REVIEW_TASK, secret_name
 
 #: A repo declares no placement: the roles are the kinds the test carries (_roles_fixtures; EVERY_CI by default).
@@ -1974,3 +1975,21 @@ def test_a_merge_step_dispatches_nothing_on_an_unmerged_line() -> None:
             [sh, '-c', script], env={'said': said}, capture_output=True, text=True, encoding='utf-8', check=True
         )
         assert 'merged=true' not in out.stdout, run
+
+
+def test_the_linux_base_part_installs_the_family_toolchain_with_clippy_before_its_tests(tmp_path: Path) -> None:
+    """dev-lab #2024: the runner's rustup holds only stable, so the clippy control xfailed in CI and never ran.
+
+    The Linux tests/base row installs :data:`CHANNEL` with clippy, cached, before it syncs; no other row pays for it.
+    """
+    _hosted(tmp_path)
+    steps = workflows(tmp_path)['ci.yml']['jobs']['part']['steps']
+    rust = [step for step in steps if CHANNEL in json.dumps(step)]
+    assert [step.get('uses', step.get('run', '')).split(' --')[0] for step in rust] == [
+        'actions/cache@v4', f'rustup toolchain install {CHANNEL}'
+    ]  # fmt: skip
+    assert '--component clippy' in rust[1]['run']
+    assert all(step['if'] == "${{ matrix.part == 'base' && runner.os == 'Linux' }}" for step in rust)
+    assert '@rust-channel@' not in json.dumps(steps), 'the placeholder renders'
+    sync = next(at for at, step in enumerate(steps) if 'uv sync' in step.get('run', ''))
+    assert steps.index(rust[1]) < sync

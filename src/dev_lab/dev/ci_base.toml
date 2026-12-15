@@ -181,6 +181,11 @@ steps = [
     # The GNU userland the fixed HPC login-host lines are written for (find -printf, stat --printf, timeout): macOS
     # carries BSD's, so its tests ran none of them (dev-lab tests/base@macos, 2026-12-10); the tests put gnubin first.
     { name = "Install the GNU userland on macOS", if = "${{ runner.os == 'macOS' }}", run = "HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils findutils" },
+    # THE FAMILY TOOLCHAIN'S CLIPPY ON THE LINUX BASE ROW (dev-lab #2024): the runner's rustup carries only stable,
+    # so the planted clippy control and the warn-by-default drift test xfailed and never ran in CI. Linux alone (one
+    # shard, every event): ~20 s installed, a few s from the cache; the macOS/Windows legs keep the named xfail.
+    { name = "Cache the family Rust toolchain", if = "${{ matrix.part == 'base' && runner.os == 'Linux' }}", uses = "actions/cache@v4", with = { path = "~/.rustup/toolchains/@rust-channel@-*\n~/.rustup/update-hashes/@rust-channel@-*", key = "rust-@rust-channel@-clippy-${{ runner.os }}-${{ runner.arch }}" } },
+    { name = "Install the family Rust toolchain with clippy", if = "${{ matrix.part == 'base' && runner.os == 'Linux' }}", run = "rustup toolchain install @rust-channel@ --profile minimal --component clippy --no-self-update" },
     # THE PART'S OWN EXTRAS (user, 2026-11-20: most parts need no torch): the declared extras plus those its need-set
     # maps to, from the repo's one declaration (dev_lab.dev.depneeds flags -> lab_commons.extras); never all of them.
     # Through buildidentity, dep --sync's native half: each stale declared native rebuilt from the tree and stamped,
