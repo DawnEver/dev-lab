@@ -60,7 +60,8 @@ __all__ = ['QUEUED_ALARM_AFTER', 'YIELDS_TO', 'Preempted', 'occupying', 'preempt
 #: cut to well under that; Slurm schedules freed cores within minutes, so a wait past it with none of this seat's
 #: tasks ahead means something else holds the allocation.
 QUEUED_ALARM_AFTER: Final = timedelta(minutes=30)
-#: The phrase every line, progress and release of a yielding run carries: ``yields to the integration run <sha12>``.
+#: The phrase every line and progress of a yielding run carries: ``yields to the integration run <sha12>``; its
+#: release says :data:`~dev_lab.dev.producer.REQUEUES` instead.
 YIELDS_TO: Final = 'yields to the integration run'
 
 
