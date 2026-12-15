@@ -63,7 +63,9 @@ class Host:
         return {'endpoint': 'consent@forge', 'public_key': public_text(self.issuer.public())}
 
     def client(self, *argv: str) -> int:
-        now = lambda: self.clock[0]  # noqa: E731 -- one clock for issuer, receipt and verify
+        def now() -> float:  # one clock for issuer, receipt and verify
+            return self.clock[0]
+
         return forgehost.main(
             ['reinstall', *argv], table=self.table, send=self.send, home=self.tmp / 'home',
             grant_=functools.partial(grant, now=now), preflight_=functools.partial(preflight, now=now()),
