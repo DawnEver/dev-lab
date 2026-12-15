@@ -25,10 +25,17 @@ FIX and is refused naming the PR and the door: land #N first (push the fix alone
 BOUNDED AND FAIL-OPEN. The forge read runs within :data:`DEADLINE_S` seconds; a forge that cannot be read, or does
 not answer in time, PASSES the push with a warning naming the unjudged branch -- a network hiccup never strands a
 push. The warning is written to the process's own stderr, so the runner shows it although the row passes.
+
+THE TURN END ASKS THE SAME READER (#2030). The Stop rows that demand a push of unpushed commits -- the task reminder
+(:mod:`dev_lab.dev.taskremind`) and the LEFTOVER census (:mod:`dev_lab.dev.sessionlanes`) -- ask :func:`waiting`
+first: when the branch's open PR holds a LAND at the head origin holds (the local remote-tracking ref, the same
+:func:`_latest` this row reads), they say :data:`WAIT_LINE` and demand no push, which this row would refuse. A
+forge unread within the Stop's bound says nothing, and the push demand stands.
 """
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shutil
 import sys
@@ -51,7 +58,10 @@ from dev_lab.dev.refspec import pushed_refs
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['DEADLINE_S', 'FIX_SUBJECT', 'FIX_WARNING', 'HOOK_ID', 'RULE', 'Judged', 'judge', 'latest_at', 'main']
+__all__ = [
+    'DEADLINE_S', 'FIX_SUBJECT', 'FIX_WARNING', 'HOOK_ID', 'RULE', 'STOP_DEADLINE_S', 'WAIT_LINE', 'Judged', 'judge',
+    'land_hold', 'latest_at', 'main', 'waiting',
+]  # fmt: skip
 
 RULE: Final = 'PUSH-WAITS-FOR-ITS-LAND'
 #: The id this guard runs under in ``githooks/base.toml``.
@@ -62,6 +72,10 @@ DEADLINE_S: Final = 20.0
 FIX_WARNING: Final = (
     'D442: an open FIX takes only the fix; stacking new slices on it restarts review -- push the fix alone'
 )
+#: Seconds a turn-end row waits for the forge before it keeps its push demand (a Stop row never stalls the turn).
+STOP_DEADLINE_S: Final = 5.0
+#: What a turn-end row says instead of demanding a push this row would refuse.
+WAIT_LINE: Final = "{count} commit(s) wait for #{number}'s LAND at {head}; push once it merges"
 _FIX_WORD: Final = 'fix'
 #: A commit subject that IS a fix: the conventional ``fix`` type.
 FIX_SUBJECT: Final = re.compile(r'^fix(\([^)]*\))?!?:')
@@ -97,6 +111,47 @@ def _latest(client: Client, branch: str, head: str, integration: str) -> tuple[P
     if pull is None or pull.state != 'open' or pull.merged:
         return None
     return pull, latest_at(client, pull, head)
+
+
+def land_hold(
+    root: Path,
+    branch: str,
+    *,
+    integration: str = '',
+    client: Callable[[], Client] | None = None,
+    deadline_s: float = STOP_DEADLINE_S,
+) -> tuple[int, str] | None:
+    """``(PR number, head)`` when *branch*'s open PR holds a LAND at the head origin holds; else ``None``.
+
+    The head is *root*'s ``refs/remotes/origin/<branch>`` (no fetch). Only a task integration branch is judged; a
+    forge that cannot be read, or does not answer within *deadline_s*, answers ``None``.
+    """
+    if not _TASK_BRANCH.match(branch):
+        return None
+    head = _door.run(
+        [_GIT, '-C', str(root), 'rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{branch}'],
+        capture_output=True, text=True, encoding='utf-8', check=False, timeout=deadline_s,
+    ).stdout.strip()  # fmt: skip
+    if not head:
+        return None
+    answer: list[tuple[PullRequest, str] | None] = []
+
+    def read() -> None:
+        with contextlib.suppress(Exception):  # fail OPEN: an unread forge leaves the push demand standing
+            base = integration or load_policy(root).integration
+            answer.append(_latest(client_for(root) if client is None else client(), branch, head, base))
+
+    worker = threading.Thread(target=read, name=f'{HOOK_ID}-stop', daemon=True)
+    worker.start()
+    worker.join(deadline_s)
+    found = answer[0] if answer else None
+    return (found[0].number, head) if found is not None and found[1] == LAND_WORD else None
+
+
+def waiting(root: Path, branch: str, count: int | str, *, deadline_s: float = STOP_DEADLINE_S) -> str | None:
+    """:data:`WAIT_LINE` for *count* commits of *branch* a LAND holds back (:func:`land_hold`); else ``None``."""
+    held = land_hold(root, branch, deadline_s=deadline_s)
+    return None if held is None else WAIT_LINE.format(count=count, number=held[0], head=held[1][:12])
 
 
 def _refusal(pull: PullRequest, branch: str, head: str) -> str:

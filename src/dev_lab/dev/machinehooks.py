@@ -49,7 +49,11 @@ def run(event: str, payload: Mapping[str, object], *, out: TextIO) -> None:
         from dev_lab.dev import sessionlanes  # noqa: PLC0415
 
         transcript = payload.get('transcript_path')
-        said = sessionlanes.lines(cwd, Path(transcript) if isinstance(transcript, str) and transcript else None)
+        said = sessionlanes.lines(
+            cwd,
+            Path(transcript) if isinstance(transcript, str) and transcript else None,
+            str(payload.get('session_id') or ''),
+        )
         said = [*said, *_reclaim()]
     out.writelines(line + '\n' for line in said)
 
