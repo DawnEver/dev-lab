@@ -51,6 +51,7 @@ from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.platformparts import origin_url
 
 __all__ = [
+    'ARGV_BOUND',
     'AT_CLAIM_SHARE',
     'MEASURE_WAIT_S',
     'QUEUE_NOTICE_S',
@@ -329,7 +330,29 @@ def selection_needs(argv: Sequence[str]) -> frozenset[str]:
     return frozenset(found - {''})
 
 
-def boxed(root: Path, argv: list[str], *, queue_s: float, outcome: Path) -> tuple[list[str], Path | None]:
+#: The longest command line a run is spelled on, in characters; past it the selected arguments go through pytest's
+#: ``@file``. Windows refuses past 32767 (2026-12-16: ``--changed`` over 830 tests, WinError 206).
+ARGV_BOUND: Final = 8000
+
+
+def boxed(
+    root: Path, argv: list[str], *, queue_s: float, outcome: Path, args: tuple[str, ...] = ()
+) -> tuple[list[str], Path | None]:
+    """:func:`_boxed` *argv*, its run of *args* moved into pytest's ``@file`` (one per line) past :data:`ARGV_BOUND`.
+
+    The box sizes the run from the full *argv*; the file lands beside *outcome* (``.args.log``), one run, one verdict.
+    """
+    run, record = _boxed(root, argv, queue_s=queue_s, outcome=outcome)
+    width, n = len(args), len(run)
+    at = next((i for i in range(n - width, -1, -1) if width and run[i : i + width] == list(args)), None)
+    if at is None or len(' '.join(run)) <= ARGV_BOUND:
+        return run, record
+    listed = outcome.with_suffix('.args.log')
+    listed.write_text(''.join(f'{argument}\n' for argument in args), encoding='utf-8')
+    return [*run[:at], f'@{listed}', *run[at + width :]], record
+
+
+def _boxed(root: Path, argv: list[str], *, queue_s: float, outcome: Path) -> tuple[list[str], Path | None]:
     """*argv* run in the box at :func:`selection_demand` of the workers it runs, and its record.
 
     The ``-n`` it appends and the cores it declares are ONE number (:func:`selection_workers`). The record

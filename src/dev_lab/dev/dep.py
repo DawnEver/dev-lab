@@ -353,10 +353,10 @@ def main(
 
 
 def _published(args: argparse.Namespace, root: Path, change: Callable[[], int]) -> int:
-    """*change*'s exit, refused when it is a bootstrap that ended 0 with no environment published."""
+    """*change*'s exit, refused when a bootstrap ended 0 with no environment published; a published one wires hooks."""
     before = venvpointer.current(root)
     code = change()
-    if code or args.bootstrap is None or venvpointer.current(root) != before:
+    if code or args.bootstrap is None or (venvpointer.current(root) != before and _dep_bootstrap.hooks_wired(root)):
         return code
     emit(_dep_bootstrap.unpublished(root, before))
     return 1

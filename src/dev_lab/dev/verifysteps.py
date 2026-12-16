@@ -442,7 +442,9 @@ def run_verify(
                 pytest = [*head, *pytest_args]
                 covered = [*head, *coverage_args(root, path), *pytest_args]
                 seen = path.with_suffix('.serial-seen')
-                argv, record = boxed(root, covered, queue_s=wait_s, outcome=path.with_suffix('.outcome.json'))
+                argv, record = boxed(
+                    root, covered, queue_s=wait_s, outcome=path.with_suffix('.outcome.json'), args=pytest_args
+                )
                 (live / 'parallel').mkdir()
                 codes = [
                     _tee(
@@ -464,18 +466,16 @@ def run_verify(
                 if seen.exists():  # the parallel stage deselected a `serial` test: it runs now, alone
                     handle.write(SERIAL_BANNER)
                     appended = [*covered, '--cov-append', *serial_width()]
-                    argv, record = boxed(root, appended, queue_s=wait_s, outcome=seen.with_suffix('.json'))
+                    argv, record = boxed(
+                        root, appended, queue_s=wait_s, outcome=seen.with_suffix('.json'), args=pytest_args
+                    )
                     (live / 'serial').mkdir()
                     codes.append(
                         _tee(
                             argv,
                             cwd=root,
                             handle=handle,
-                            extra_env={
-                                **stamp,
-                                OUTCOMES_DIR_VAR: str(live / 'serial'),
-                                STAGE_ENV: 'serial',
-                            },
+                            extra_env={**stamp, OUTCOMES_DIR_VAR: str(live / 'serial'), STAGE_ENV: 'serial'},
                             stall_s=stall_window(root, pytest_args),
                             queued=_queued(root, record, wait_s),
                         )
