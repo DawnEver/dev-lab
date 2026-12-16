@@ -29,6 +29,8 @@ from typing import Any, Final
 
 from lab_commons.file_io import read_toml
 
+from dev_lab.supervise.alertlevel import DIGEST_AT
+
 __all__ = ['DEFAULTS', 'ENV_LEVEL', 'ENV_PREFIX', 'load_config']
 
 #: A LIST-VALUED KEY IS SET AS A COMMA-SEPARATED LIST, because that is the only way an
@@ -65,7 +67,7 @@ DEFAULTS: Final[dict[str, Any]] = {
         'suppress_after_identical': 3,
         'cooldown': 600,
         #: When the day's digest goes out: ``"HH:MM <UTC or IANA zone>"`` (D191; read by ``alertlevel.digest_at``).
-        'digest_at': '08:00 UTC',
+        'digest_at': DIGEST_AT,
         'email': {
             'enabled': False,
             'method': 'smtp',
