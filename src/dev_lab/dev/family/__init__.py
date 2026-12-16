@@ -16,9 +16,10 @@ import re
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
-from lab_commons.hpc.declared import RetiredTable, kit_tables
+if TYPE_CHECKING:
+    from lab_commons.hpc.declared import RetiredTable
 
 __all__ = ['NAMESPACE', 'declared_in', 'declared_table', 'declares_membership', 'is_member', 'retired_table_wall']
 
@@ -38,6 +39,8 @@ def declared_table(data: Mapping[str, Any], name: str, default: Any = None) -> A
     """
     tool = data.get('tool', {})
     if name in tool.get('lab_commons', {}):
+        from lab_commons.hpc.declared import RetiredTable  # noqa: PLC0415 -- 0.3 s of imports, only to refuse
+
         msg = f'[tool.lab_commons.{name}] is retired: declare it as [tool.{NAMESPACE}.{name}]'
         raise RetiredTable(msg)
     return tool.get(NAMESPACE, {}).get(name, default)
@@ -51,6 +54,8 @@ def declared_in(text: str, name: str) -> dict[str, Any]:
         OutdatedKit: *text* declares a ``[tool.lab_commons]`` table this kit does not know.
 
     """
+    from lab_commons.hpc.declared import kit_tables  # noqa: PLC0415 -- 0.3 s of imports; declared_table never pays it
+
     kit_tables(text)
     return declared_table(tomllib.loads(text), name, {})
 

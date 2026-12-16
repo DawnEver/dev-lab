@@ -51,8 +51,8 @@ _ROWS_NAME = 'PROVENANCE'
 
 #: The files of bare names declared :data:`ORIGINAL`, beside the claims: a name claims nothing, so it is no row.
 #: Split by responsibility (remote doors, memory and rem, the IR schema, machine declaration, the static checks,
-#: the verify run and its store, the toolchains and the lock apart) at the module-size band. The forge file is
-#: gone: its modules declare themselves (:data:`MODULE_DECLARATION`, O54).
+#: the verify run and its store, the toolchains and the lock, the agent hooks apart) at the module-size band. The
+#: forge file is gone: its modules declare themselves (:data:`MODULE_DECLARATION`, O54).
 ORIGINAL_ROWS = (
     '_original_rows.py',
     '_original_rows_remote.py',
@@ -63,6 +63,7 @@ ORIGINAL_ROWS = (
     '_original_rows_checks.py',
     '_original_rows_verify.py',
     '_original_rows_toolchain.py',
+    '_original_rows_hooks.py',
 )
 _ORIGINALS_NAME = 'ORIGINAL_MODULES'
 

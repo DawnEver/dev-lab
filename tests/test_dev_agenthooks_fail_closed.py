@@ -166,3 +166,30 @@ def test_control_the_valid_engine_through_the_wired_line_allows_git_status(tmp_p
     (hooks / 'deny-rules.json').write_text('[]', encoding='utf-8')
     done = wired(tmp_path, 'git status')
     assert done.returncode == 0, done
+
+
+def test_the_served_engine_answers_a_corrupt_rules_file_with_a_deny_and_keeps_serving(tmp_path: Path) -> None:
+    """The resident transport (``--serve``) judges with this code: an unreadable rules file is a deny, not a pass."""
+    corrupt = rules_file(tmp_path, '[{"name": "X", "pattern": ')
+    good = tmp_path / 'good' / 'deny-rules.json'
+    good.parent.mkdir()
+    good.write_text('[]', encoding='utf-8')
+    requests = [
+        {'rules': str(corrupt), 'input': json.loads(payload('git status'))},
+        {'rules': str(good), 'input': json.loads(payload('git status'))},  # PLANTED CONTROL: a valid file still passes
+    ]
+    done = subprocess.run(
+        [str(node_path()), str(agenthooks.engine_path('deny-commands')), '--serve'],
+        input=''.join(json.dumps(one) + '\n' for one in requests),
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        check=False,
+        timeout=60,
+    )
+    denied, passed = (json.loads(line) for line in done.stdout.splitlines())
+    reason = json.loads(denied['answer'])['hookSpecificOutput']['permissionDecisionReason']
+    assert 'DENY-ENGINE-FAILS-CLOSED' in reason, reason
+    assert 'deny-rules.json' in reason, reason
+    assert DOOR in reason, reason
+    assert passed == {'answer': ''}, passed

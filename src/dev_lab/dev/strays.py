@@ -42,6 +42,7 @@ from dev_lab.dev.codeplace import (
     is_archived,
 )
 from dev_lab.dev.disclosure import details_for
+from dev_lab.dev.gitdirs import common_dir, git_dir
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.retiredfiles import RetiredFile
 
@@ -130,13 +131,49 @@ def _git(root: Path, args: list[str], stdin: str = '') -> str:
     return done.stdout if done.returncode == 0 else ''
 
 
+#: The last :func:`carried` answer per checkout and the stamps it was read under: the resident hook service asks on
+#: every ``Stop``, and three git processes (0.5 s each on a scanned box) answer the same until a file or a ref moves.
+_CARRIED: dict[Path, tuple[tuple[object, ...], set[str]]] = {}
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        said = path.stat()
+    except OSError:
+        return None
+    return said.st_mtime_ns, said.st_size
+
+
+def _carried_stamp(root: Path, rels: list[str]) -> tuple[object, ...] | None:
+    """What :func:`carried` depends on: each file's stamp, ``packed-refs`` and every loose ``pr/*`` ref's."""
+    common = common_dir(root)
+    if common is None:
+        return None
+    loose = common / _PR_HEADS
+    refs = sorted((ref.as_posix(), _stamp(ref)) for ref in loose.rglob('*') if ref.is_file()) if loose.is_dir() else []
+    files = tuple((rel, _stamp(root / rel)) for rel in rels)
+    return files, _stamp(common / 'packed-refs'), tuple(refs)
+
+
 def carried(root: Path, found: Iterable[str]) -> set[str]:
     """The strays among *found* whose exact content an already pushed ``pr/*`` head holds at the same path.
 
     Such a file is not unclaimed: it is the working copy of work already on its way through a PR (O52). Read
-    from the local remote-tracking refs (the last fetch), in two git processes whatever the count.
+    from the local remote-tracking refs (the last fetch), in two git processes whatever the count; the answer is
+    reused while no file of *found*, ``packed-refs`` or loose ``pr/*`` ref has moved.
     """
     rels = list(found)
+    stamp = _carried_stamp(root, rels)
+    cached = _CARRIED.get(root)
+    if stamp is not None and cached is not None and cached[0] == stamp:
+        return set(cached[1])
+    said = _carried(root, rels)
+    if stamp is not None:
+        _CARRIED[root] = (stamp, said)
+    return set(said)
+
+
+def _carried(root: Path, rels: list[str]) -> set[str]:
     heads = _git(root, ['for-each-ref', '--format=%(refname)', _PR_HEADS]).split()
     if not rels or not heads:
         return set()
@@ -149,9 +186,19 @@ def carried(root: Path, found: Iterable[str]) -> set[str]:
     return {rel for (rel, _), line in zip(asked, answers, strict=False) if line.split(' ', 1)[0] == blob_of[rel]}
 
 
+def _branch(root: Path) -> str:
+    """*root*'s checked-out branch read from its ``HEAD`` file (no git process); ``''`` when detached."""
+    own = git_dir(root)
+    try:
+        head = (own / 'HEAD').read_text(encoding='utf-8').strip() if own is not None else ''
+    except OSError:
+        return ''
+    return head.removeprefix('ref: refs/heads/') if head.startswith('ref: refs/heads/') else ''
+
+
 def merges_only(root: Path) -> bool:
     """Does *root* sit on its declared integration or trunk branch, which nothing but a forge merge moves?"""
-    branch = _git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']).strip()
+    branch = _branch(root)
     if not branch:
         return False
     try:
