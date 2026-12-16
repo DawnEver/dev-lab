@@ -3,9 +3,12 @@
 A HOST CLASS is written once (user ruling 2026-12-06): the family file's ``[profiles.<name>]`` holds the tables every
 host of the class would otherwise repeat -- ``[dev.vendors.*]``, ``[capabilities.*]``, ``[writeroots]`` and ``[dev]
 native_build_env`` (D243; :data:`PROFILE_TABLES`) -- and a host file names its class in one top-level line,
-``profile = "<name>"``. Its parsed declaration (:func:`host_declaration`, :func:`with_profile`) is the profile with
-the host file laid over it, so the render and the effective ``[dev]`` read one merge. A host file restating a
-profile leaf, or naming no profile the family holds, is refused (:func:`profile_defects`): one fact, one place.
+``profile = "<name>"``, or an ordered list of them, ``profile = ["workstation", "light"]`` (D249: a later profile
+overlays an earlier, the host file overlays all; two of them setting one leaf is refused unless the leaf is
+:data:`~dev_lab.dev.devschema.OVERRIDABLE`). Its parsed declaration (:func:`host_declaration`,
+:func:`with_profile`) is the profiles with the host file laid over them, so the render and the effective ``[dev]``
+read one merge. A host file restating a profile leaf, or naming no profile the family holds, is refused
+(:func:`profile_defects`): one fact, one place.
 
 A machine the config source does not declare yet renders ONE safe default; its refused doors say how to enroll.
 
@@ -31,13 +34,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final, cast
 
-from dev_lab.dev.devschema import CADENCE_DEFAULT, channel_defects
+from dev_lab.dev.devschema import CADENCE_DEFAULT, OVERRIDABLE, channel_defects
 from dev_lab.dev.venvpath import current_os_name, running_interpreter, venv_interpreter
 
 __all__ = [
     'BRIDGE_CHECKOUT', 'DEFAULT_TABLE', 'HPC_READ_DOOR', 'PROFILES', 'PROFILE_KEY', 'PROFILE_TABLES', 'UNMANAGED',
     'bridge_python', 'bridge_tables', 'enrollment', 'family_dev', 'family_profile_defects', 'host_declaration',
-    'merge', 'profile_defects', 'refusal', 'unmanaged', 'with_profile',
+    'merge', 'profile_defects', 'profile_names', 'refusal', 'unmanaged', 'with_profile',
 ]  # fmt: skip
 
 #: The family table holding one shared profile per host class: ``[profiles.<name>]``.
@@ -87,26 +90,55 @@ def merge(under: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def profile_names(host: Mapping[str, Any]) -> list[object]:
+    """The profiles *host*'s ``profile`` line names, in order: one string is the one-element list (D249)."""
+    named: object = host.get(PROFILE_KEY, [])
+    if isinstance(named, list):
+        return list(cast('list[object]', named))
+    return [named]
+
+
+def _overridable(leaf: str) -> bool:
+    return any(leaf == f'dev.{key}' or leaf.startswith(f'dev.{key}.') for key in OVERRIDABLE)
+
+
 def profile_defects(host: Mapping[str, Any], family: Mapping[str, Any]) -> list[str]:
-    """Why *host*'s ``profile`` line does not merge: it names no family profile, or the host restates a leaf of it."""
+    """Why *host*'s ``profile`` line does not merge.
+
+    A name with no family profile; two of its profiles setting the same leaf (unless it is :data:`OVERRIDABLE`,
+    D249); or the host restating a leaf any of them sets.
+    """
     if PROFILE_KEY not in host:
         return []
-    name, profiles = host[PROFILE_KEY], family.get(PROFILES, {})
-    if not isinstance(name, str) or not isinstance(profiles.get(name), Mapping):
-        declared = ', '.join(sorted(profiles)) or 'none'
-        msg = (f'{PROFILE_KEY} = "{name}" names no family.toml [{PROFILES}.{name}] (declared: {declared}): name one '
-               'of them, or declare the profile in family.toml through its pull request')  # fmt: skip
-        return [msg]
-    shared = set(_leaves(profiles[name]))
-    return [
-        f'{leaf} restates profile "{name}": the value lives once, in family.toml [{PROFILES}.{name}]; drop it here'
+    profiles, names = family.get(PROFILES, {}), profile_names(host)
+    declared = ', '.join(sorted(profiles)) or 'none'
+    found = [
+        f'{PROFILE_KEY} names "{name}", no family.toml [{PROFILES}.{name}] (declared: {declared}): name one of them, '
+        'or declare the profile in family.toml through its pull request'
+        for name in names or ['']
+        if not isinstance(name, str) or not isinstance(profiles.get(name), Mapping)
+    ]
+    if found:
+        return found
+    owner: dict[str, str] = {}
+    for name in cast('list[str]', names):
+        for leaf in _leaves(profiles[name]):
+            if leaf in owner and not _overridable(leaf):
+                found.append(
+                    f'{leaf} is set by both profile "{owner[leaf]}" and profile "{name}": the profiles of a host share '
+                    f'no leaf -- keep it in one of [{PROFILES}.{owner[leaf]}], [{PROFILES}.{name}]'
+                )
+            owner.setdefault(leaf, name)
+    return found + [
+        f'{leaf} restates profile "{owner[leaf]}": the value lives once, in family.toml [{PROFILES}.{owner[leaf]}]; '
+        'drop it here'
         for leaf in _leaves({k: v for k, v in host.items() if k != PROFILE_KEY})
-        if leaf in shared
+        if leaf in owner
     ]
 
 
 def with_profile(host: Mapping[str, Any], family: Mapping[str, Any]) -> dict[str, Any]:
-    """*host* laid over the family profile its ``profile`` line names, the line itself dropped.
+    """*host* laid over the family profiles its ``profile`` line names, in order (a later one over an earlier).
 
     Raises:
         ValueError: :func:`profile_defects` -- each line names the leaf and where it lives.
@@ -114,8 +146,10 @@ def with_profile(host: Mapping[str, Any], family: Mapping[str, Any]) -> dict[str
     """
     if found := profile_defects(host, family):
         raise ValueError('; '.join(found))
-    own = {k: v for k, v in host.items() if k != PROFILE_KEY}
-    return merge(family[PROFILES][host[PROFILE_KEY]], own) if PROFILE_KEY in host else own
+    layered: dict[str, Any] = {}
+    for name in cast('list[str]', profile_names(host)) if PROFILE_KEY in host else []:
+        layered = merge(layered, family[PROFILES][name])
+    return merge(layered, {k: v for k, v in host.items() if k != PROFILE_KEY})
 
 
 def family_profile_defects(family: Mapping[str, Any]) -> list[str]:

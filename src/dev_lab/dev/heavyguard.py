@@ -1,7 +1,9 @@
 """NO-LOCAL-HEAVY, the agent's half: a command launching a repo's DECLARED heavy entry is refused on a workstation.
 
 User ruling 2026-11-26: a repo's core optimization programs never run on a workstation -- one froze the whole box and
-the user had to kill it. They run on the forge, an HPC executor or a declared compute host. The RUNTIME refusal is
+the user had to kill it. They run on the forge, an HPC executor or a declared compute host -- and, by D249, a STRONG
+workstation, whose render declares ``[capabilities.heavy_compute]`` from its class
+(:func:`dev_lab.dev.hostclass.runs_heavy_resources`); a light one stays refused. The RUNTIME refusal is
 the entry's own (:func:`lab_commons.box.heavy.require`, called first in its ``main``); this row names the door
 before the command is ever started, and a heavy test is never run where the capability is absent
 (:func:`mark_heavy_tests`, the family pytest plugin).

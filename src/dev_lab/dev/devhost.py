@@ -24,7 +24,9 @@ A host file restating a family key is refused (:func:`check`). ``[dev]`` (:data:
 :func:`.devschema.declared_channels`). ``[dev]`` is not rendered itself; a vendor's ``seats > 0`` renders as
 ``[capabilities.<vendor>] seats`` (a sub-feature ``[dev.vendors.<vendor>.<name>]`` as ``[capabilities.<name>]``,
 ``in_use`` carried; :func:`.vendorseats.seat_rows`), its one consumer-facing copy: a host file's own
-``[capabilities.<name>] seats`` is refused (D243, :func:`.vendorseats.capability_seat_refusals`).
+``[capabilities.<name>] seats`` is refused (D243, :func:`.vendorseats.capability_seat_refusals`). A host whose class
+derives strong from a declared figure renders ``[capabilities.heavy_compute]`` (D249,
+:func:`.hostclass.runs_heavy_resources`).
 
 Install homes are found ON each machine: ``detect`` globs the family's patterns locally and prints the host-file
 lines to propose through a pull request, and ``vendor-row`` (:mod:`dev_lab.dev.vendorrow`) writes a
@@ -68,6 +70,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from lab_commons import config as machineconfig
+from lab_commons.box.heavy import CAPABILITY
 from lab_commons.log import emit
 
 from dev_lab.dev import (
@@ -80,6 +83,7 @@ from dev_lab.dev import (
     familyrepos,
     forgecredential,
     forgeenroll,
+    hostclass,
     tomlleaves,
     uvpin,
     vendordetect,
@@ -153,7 +157,9 @@ def cluster_reach(clone: Path, own: Mapping[str, str], family: Mapping[str, Any]
     :func:`lab_commons.hpc.reach.require` before every ssh to a login host (user ruling 2026-11-27).
     """
     hosts = {path.stem: _read(path) for path in sorted((clone / 'hosts').glob('*.toml'))}
-    direct = {name: _reach_of(name, parsed, family) for name, parsed in hosts.items() if 'dev' in parsed}
+    direct = {
+        name: _reach_of(name, parsed, family) for name, parsed in hosts.items() if accounthost.is_dev_machine(parsed)
+    }
     return {
         cluster: {'reach': by, 'direct': [name for name, reach in direct.items() if reach.get(cluster) == 'direct']}
         for cluster, by in own.items()
@@ -191,6 +197,7 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     parsed, unmanaged = devprofile.host_declaration(clone, host)
     layered = merge({k: v for k, v in family.items() if k != 'dev'}, {k: v for k, v in parsed.items() if k != 'dev'})
     seats = seat_rows(parsed.get('dev', {}).get('vendors', {}))
+    seats |= {CAPABILITY: {}} if hostclass.runs_heavy_resources(parsed.get('dev', {}).get('resources', {})) else {}
     layered = merge(layered, {'capabilities': seats} if seats else {})
     layered = merge(layered, {'hpc': {'reach': hpc_reach(parsed.get('dev', {}))}} if 'hpc' in layered else {})
     reach = cluster_reach(clone, _reach_of(host, parsed, family), family) if 'hpc' in layered else {}

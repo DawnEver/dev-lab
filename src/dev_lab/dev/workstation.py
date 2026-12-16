@@ -59,6 +59,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
+from lab_commons.box.heavy import CAPABILITY
 from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 
@@ -68,6 +69,7 @@ from dev_lab.dev.hostrefresh import Moved, follow, network, read, sync_venv
 from dev_lab.dev.hpcaccount.spec import KIT
 from dev_lab.dev.hpcaccount.steps import Step, Tools
 from dev_lab.dev.mainsync import registered
+from dev_lab.dev.native_session import machine_name
 from dev_lab.dev.retired import family
 from dev_lab.dev.servelock import forge_home
 from dev_lab.dev.toolrelease import RELEASES, ToolAbsent, resolve, tool_dir
@@ -261,6 +263,8 @@ def deploy(argv: Sequence[str], *, programs: Programs | None = None) -> int:
         parser.error(why)
     if (light := hostclass.light_here()) and (why := role_refusal('light', args.capabilities)):
         parser.error(f'{why}: {light.splitlines()[0]}')  # a light HOST is the light role whatever --role says
+    if not light and hostclass.runs_heavy(machine_name()):  # D249: a strong host runs heavy compute
+        args.capabilities = {**args.capabilities, CAPABILITY: {}}
     tools = programs or Programs()
     # the kit is kept current on every host (ruling 2026-10-29)
     checkouts = {name: checkout(tools.home, name) for name in dict.fromkeys((KIT, *args.repos))}

@@ -130,3 +130,26 @@ def test_a_light_host_builds_native_under_its_build_profile_in_its_profile_or_ho
     assert 'hosts/lighthost.toml' in hostclass.native_build_held('lighthost')
     assert hostclass.native_build_held('stronghost') == ''
     assert hostclass.light_here('profiledhost') != ''  # task next still skips heavy items there
+
+
+@pytest.mark.usefixtures('hosts')
+def test_heavy_compute_follows_the_class_strong_runs_it_light_and_unknown_never() -> None:
+    """D249: the 2026-11-26 no-heavy rule is lifted for a strong host only; an unknown figure is not strong enough.
+
+    PLANTED CONTROL: before the ruling no workstation ran heavy compute, whatever its class.
+    """
+    assert hostclass.runs_heavy('stronghost')
+    assert not hostclass.runs_heavy('lighthost')
+    assert not hostclass.runs_heavy('vmhost'), 'no declared cores or memory: never heavy'
+    assert not hostclass.runs_heavy('nohost')
+    assert hostclass.runs_heavy_resources({'cores': 24, 'memory': '64 GiB'})
+    assert not hostclass.runs_heavy_resources({'cores': 24, 'memory': '64 GiB', 'class': 'light'}), 'demoted'
+    assert not hostclass.runs_heavy_resources({'cores': 4, 'class': 'strong'}), 'a refused promotion runs none'
+
+
+def test_a_host_file_declaring_heavy_compute_is_refused_with_its_door() -> None:
+    """D249: ``[capabilities.heavy_compute]`` is derived from the class; a declared one is refused by name."""
+    (line,) = hostclass.heavy_capability_defects({'capabilities': {'heavy_compute': {}}})
+    assert 'derived from the host class' in line
+    assert 'Door:' in line
+    assert hostclass.heavy_capability_defects({'capabilities': {'workstation': {}}}) == []

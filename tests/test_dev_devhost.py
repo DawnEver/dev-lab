@@ -644,6 +644,22 @@ def test_an_account_file_passes_and_renders_its_grant_role(tmp_path: Path) -> No
     assert rendered['hpc']['grant'][0]['user'] == 'u1', 'the family grants ride along unchanged'
 
 
+def test_an_account_seat_under_dev_vendors_renders_its_capability_row(tmp_path: Path) -> None:
+    """D249 (4): an account declares seats as a development host does; the render writes [capabilities.<v>] seats.
+
+    PLANTED CONTROL: the old ``[capabilities.<v>] seats`` spelling on an account is refused naming the move.
+    """
+    clone = _account(tmp_path, ACCOUNT + '\n[dev.vendors.solvery]\nseats = 2\n')
+    assert check_host(clone / 'hosts/c-u1.toml', clone / 'family.toml') == []
+    rendered = tomllib.loads(devhost.render(clone, 'c-u1', {}))
+    assert rendered['capabilities']['solvery'] == {'seats': 2}
+    assert rendered['deploy']['role'] == 'research', 'still an account: its grant role is derived'
+    assert 'dev' not in rendered
+    old = _account(tmp_path / 'old', ACCOUNT + 'seats = 2\n')
+    found = check_host(old / 'hosts/c-u1.toml', old / 'family.toml')
+    assert any('move it to [dev.vendors.solverx] seats' in line for line in found), found
+
+
 def test_an_account_render_drops_a_stale_local_copy_of_an_account_table(tmp_path: Path) -> None:
     """User ruling 2026-12-02: an account table is its layer's, never local -- a research account renders no [schedule].
 

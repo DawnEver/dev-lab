@@ -282,10 +282,33 @@ def test_a_verification_account_may_declare_any_capability() -> None:
     def family(role: str) -> dict[str, object]:
         return {'hpc': {'grant': [{'cluster': 'c', 'user': 'u', 'role': role, 'slurm_account': 'a'}]}}
 
-    host = {'deploy': {'host': 'login01'}, 'capabilities': {'mapdl': {}, 'openfoam': {'seats': 'unlimited'}}}
+    host = {
+        'deploy': {'host': 'login01'},
+        'capabilities': {'mapdl': {}},
+        'dev': {'vendors': {'openfoam': {'seats': 'unlimited'}}},
+    }
     for role in ('verification', 'research'):
         found = accounthost.check(Path('c-u.toml'), host, family(role))
-        assert not [line for line in found if 'capabilities' in line], found
+        assert not [line for line in found if 'capabilities' in line or 'dev' in line], found
+
+
+def test_an_account_seat_lives_under_dev_vendors_and_a_capabilities_seat_is_refused() -> None:
+    """D249 (4): an account declares its seats as a development host does; the old spelling is refused by name.
+
+    PLANTED CONTROL: ``[capabilities.<v>] seats`` on an account was admitted before the ruling.
+    """
+    family = {'hpc': {'grant': [{'cluster': 'c', 'user': 'u', 'role': 'research', 'slurm_account': 'a'}]}}
+    seated = {'deploy': {'host': 'login01'}, 'dev': {'vendors': {'mapdl': {'seats': 4}}}}
+    assert accounthost.is_account(seated), 'a [dev] holding only vendors is still an account'
+    assert not accounthost.is_dev_machine(seated)
+    assert not accounthost.is_account({'deploy': {'host': 'h'}, 'dev': {'hpc': ['research']}}), 'a machine'
+    assert not [line for line in accounthost.check(Path('c-u.toml'), seated, family) if 'seat' in line]
+    old = {'deploy': {'host': 'login01'}, 'capabilities': {'mapdl': {'seats': 4}}}
+    (line,) = [line for line in accounthost.check(Path('c-u.toml'), old, family) if 'seats' in line]
+    assert '[capabilities.mapdl] seats is a software seat read from [dev.vendors.<vendor>] only' in line, line
+    assert 'move it to [dev.vendors.mapdl] seats' in line, line
+    other = {'deploy': {'host': 'login01'}, 'dev': {'vendors': {}, 'channels': {}}}
+    assert not accounthost.is_account(other), 'any other [dev] table makes a development machine'
 
 
 def test_a_storage_remote_judges_its_keys_by_its_own_secret_keys(tmp_path: Path) -> None:

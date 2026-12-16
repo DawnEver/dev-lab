@@ -160,10 +160,11 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
     parsed = devprofile.with_profile(parsed, shared)  # what the render reads: the profile under the host file
     table = parsed.get('writeroots', {})
     allow = [f'{path.name}: {line}' for line in writeallow.allow_defects(table.get('allow', []))] if table else []
-    if 'dev' not in parsed:  # a dev host's are devschema.check's
+    if not accounthost.is_dev_machine(parsed):  # a dev host's are devschema.check's
         allow += [f'{path.name}: {line}' for line in allocation.key_refusals(parsed)]
     if accounthost.is_account(parsed):
         found = allow + [f'{path.name}: {line}' for line in accounthost.check(path, parsed, shared)]
+        found += [f'{path.name}: {line}' for line in vendor_seat_defects(parsed.get('dev'))]
         return found + [f'{path.name}: {line}' for line in githubtests.account_refusals(path.stem, parsed, shared)]
     found = allow + rolecheck.host_refusals(path.name, parsed)
     found += [f'{path.name}: [{name}] is a family fact ({why}); it lives in family.toml'
@@ -175,6 +176,7 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
         found += [f'{path.name}: {line}' for line in devschema.check(parsed, shared)]
         found += [f'{path.name}: {line}' for line in vendor_seat_defects(parsed['dev'])]
         found += [f'{path.name}: {line}' for line in hostclass.class_defects(parsed['dev'].get('resources', {}))]
+        found += [f'{path.name}: {line}' for line in hostclass.heavy_capability_defects(parsed)]
         found += [f'{path.name}: {line}' for line in gpuneeds.declared_defects(parsed.get('capabilities', {}))]
         found += [f'{path.name}: {line}' for line in testcost.budget_defects(parsed.get(testcost.BUDGET_TABLE, {}))]
         if 'ssh' in parsed:

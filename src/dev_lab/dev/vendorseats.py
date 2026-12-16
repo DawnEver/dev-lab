@@ -1,8 +1,8 @@
 """SOFTWARE SEATS LIVE UNDER ``[dev.vendors.<v>]`` (D243): their render rows, and the refusal of any other spelling.
 
 A vendor's ``seats`` and each sub-feature's (``[dev.vendors.<vendor>.<name>]``, a table under the vendor) render as
-the machine file's ``[capabilities.<name>]`` (:func:`seat_rows`); a development host file's own
-``[capabilities.<name>] seats`` is refused naming the move, with no compatibility path
+the machine file's ``[capabilities.<name>]`` (:func:`seat_rows`); a host file's own ``[capabilities.<name>] seats``
+(a development host's or, D249, an HPC account's) is refused naming the move, with no compatibility path
 (:func:`capability_seat_refusals`).
 """
 
@@ -36,7 +36,7 @@ def seat_rows(vendors: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def capability_seat_refusals(host: Mapping[str, Any]) -> list[str]:
-    """Each ``[capabilities.<name>] seats`` of a development host file, refused with its move (D243, no compatibility).
+    """Each ``[capabilities.<name>] seats`` of a host file, refused with its move (D243, D249, no compatibility).
 
     A software seat lives under ``[dev.vendors.<vendor>]`` (a sub-feature as ``[dev.vendors.<vendor>.<name>]``); the
     render writes its ``[capabilities.<name>]`` row. A capability without seats (a marker) is not a seat.
@@ -44,8 +44,8 @@ def capability_seat_refusals(host: Mapping[str, Any]) -> list[str]:
     held: object = host.get('capabilities')
     table: Mapping[str, object] = cast('Mapping[str, object]', held) if isinstance(held, Mapping) else {}
     return [
-        f'[capabilities.{name}] seats is a software seat read from [dev.vendors.<vendor>] only (D243, no compatibility '
-        f'path).\nDoor: move it to [dev.vendors.{name}] seats, or to its vendor sub-feature '
+        f'[capabilities.{name}] seats is a software seat read from [dev.vendors.<vendor>] only (D243, D249, no '
+        f'compatibility path).\nDoor: move it to [dev.vendors.{name}] seats, or to its vendor sub-feature '
         f'[dev.vendors.<vendor>.{name}] seats (with its in_use), and drop the [capabilities.{name}] table'
         for name, row in table.items()
         if isinstance(row, Mapping) and 'seats' in row

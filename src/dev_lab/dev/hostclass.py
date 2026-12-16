@@ -22,6 +22,13 @@ its declared low-memory ``native_build_env``); the NO-LOCAL-HEAVY door names the
 (:mod:`dev_lab.dev.heavyguard`); a workstation deploy on a light host refuses every heavy tool
 (:mod:`dev_lab.dev.workstation`).
 
+HEAVY COMPUTE FOLLOWS THE CLASS (D249, lifting the 2026-11-26 rule for strong hosts): a strong host DERIVED from a
+declared figure runs heavy compute (:func:`runs_heavy`, :func:`runs_heavy_resources`) -- the render writes its
+``[capabilities.heavy_compute]`` (:data:`lab_commons.box.heavy.CAPABILITY`), the one machine fact the runtime refusal
+(:func:`lab_commons.box.heavy.refusal`) and the NO-LOCAL-HEAVY row read; a light host, or one whose figures are
+unknown, writes none and stays refused. The capability is derived, so a host file declaring it is refused
+(:func:`heavy_capability_defects`).
+
 HEAVY: a module path is heavy (:func:`heavy`) when it is a Rust build (its first component ``rust``) or a vendor run
 (a component ``vendor``/``vendors``/``jmag``); a task goal or backlog item title is heavy (:func:`heavy_work`) when it
 matches :data:`HEAVY_WORK` -- the long solve a Python module path cannot show.
@@ -36,6 +43,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from lab_commons import config as machineconfig
+from lab_commons.box.heavy import CAPABILITY
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import devprofile
@@ -44,8 +52,9 @@ from dev_lab.dev.devdeclared import NATIVE_BUILD_ENV, OWN_TABLE
 
 __all__ = ['CLASS_KEY', 'HEAVY_WORK', 'LIGHT', 'LIGHT_BELOW_CORES', 'LIGHT_BELOW_MEMORY', 'STRONG',
            'PromotionRefused', 'class_defects', 'class_of', 'declares_build_profile', 'derive', 'describe', 'heavy',
-           'heavy_work', 'host_class', 'host_of', 'hosts_clone', 'is_light', 'light_here', 'native_build_held',
-           'refuse_light_heavy', 'strong_hosts', 'strong_seats']  # fmt: skip
+           'heavy_capability_defects', 'heavy_work', 'host_class', 'host_of', 'hosts_clone', 'is_light', 'light_here',
+           'native_build_held', 'refuse_light_heavy', 'runs_heavy', 'runs_heavy_resources',
+           'strong_hosts', 'strong_seats']  # fmt: skip
 
 #: A host declaring fewer physical cores than this is light (D247).
 LIGHT_BELOW_CORES: Final = 10
@@ -112,6 +121,26 @@ def derive(resources: Mapping[str, Any]) -> tuple[str, str]:
     if resources.get(CLASS_KEY) == LIGHT:
         return LIGHT, f'{shown}; declared light'
     return STRONG, shown
+
+
+def runs_heavy_resources(resources: Mapping[str, Any]) -> bool:
+    """Whether a host declaring *resources* runs heavy compute (D249): strong from a declared figure, never unknown."""
+    if class_defects(resources):
+        return False
+    cls, why = derive(resources)
+    return cls == STRONG and why[:1].isdigit()
+
+
+def heavy_capability_defects(host: Mapping[str, Any]) -> list[str]:
+    """A host file's own ``[capabilities.heavy_compute]``, refused: the render derives it from the class (D249)."""
+    caps: object = host.get('capabilities')
+    if not isinstance(caps, Mapping) or CAPABILITY not in caps:
+        return []
+    refused = (
+        f'[capabilities.{CAPABILITY}] is derived from the host class (D249: a strong host runs heavy compute, a light '
+        'one never).\nDoor: drop the table; declare [dev.resources] cores and memory and the render writes it'
+    )
+    return [refused]
 
 
 def hosts_clone() -> Path | None:
@@ -194,6 +223,12 @@ def strong_hosts() -> list[str]:
         if cls == STRONG and why[:1].isdigit():  # a declared figure, never an unknown host
             found.append(path.stem)
     return found
+
+
+def runs_heavy(host: str) -> bool:
+    """Whether *host* runs heavy compute (D249): its declaration derives strong from a declared figure."""
+    cls, why = class_of(host)
+    return cls == STRONG and why[:1].isdigit()
 
 
 def light_here(machine: str | None = None) -> str:
