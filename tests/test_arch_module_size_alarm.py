@@ -117,7 +117,7 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/oraclegc.py': 330,  # D170 (1): to be split
     'src/dev_lab/dev/platformparts.py': 302,  # D170 (1): to be split
     'src/dev_lab/dev/reclaim.py': 367,  # D170 (1): to be split
-    'src/dev_lab/dev/relock.py': 398,  # D170 (1): to be split
+    'src/dev_lab/dev/relock.py': 385,  # D170 (1): to be split
     'src/dev_lab/dev/roles.py': 327,  # D170 (1): to be split
     'src/dev_lab/dev/task.py': 537,  # D170 (1): to be split
     'src/dev_lab/dev/taskauthority.py': 349,  # D170 (1): to be split
@@ -151,7 +151,8 @@ DEBT: dict[str, int] = {
 #: (forgebreakglass +1, ops/breakglass +24, ops/config +1, ops/consent/client +12), re-pinned at their measurement.
 #: 2026-12-11: down, 17689 -> 17379, paid back by the configcheck split (familykeys, forgewrite).
 #: 2026-12-14: down, 17379 -> 17369, paid back by the devchannels split (devhost 392 -> 382).
-DEBT_CEILING = 17369
+#: 2026-12-16: down, 17369 -> 17356, paid back by the commit-msg stage moving to githooks (relock 398 -> 385).
+DEBT_CEILING = 17356
 
 
 def oversized(paths: tuple[Path, ...], band: int) -> dict[str, int]:

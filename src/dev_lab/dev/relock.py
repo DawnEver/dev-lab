@@ -75,6 +75,7 @@ from dev_lab.dev.famfiles import due_renderers, render_repo
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgenotice import duration
+from dev_lab.dev.githooks import stamped_message
 from dev_lab.dev.labsession import machine_env
 from dev_lab.dev.lockcheck import (
     FRESHENED,
@@ -186,16 +187,16 @@ def third_party_due(root: Path, tip: str, every: timedelta, now: float) -> bool:
     return now - int(stamp) >= every.total_seconds()
 
 
-def _git(root: Path, *argv: str) -> tuple[int, str]:
+def _git(root: Path, *argv: str, stdin: str | None = None) -> tuple[int, str]:
     done = _door.run(
-        [_GIT, '-C', str(root), *argv], capture_output=True, text=True, encoding='utf-8', errors='replace',
-        check=False, timeout=_GIT_TIMEOUT_S, env=machine_env(root),  # a relock commit is the forge's, no session's
+        [_GIT, '-C', str(root), *argv], input=stdin, capture_output=True, text=True, encoding='utf-8',
+        errors='replace', check=False, timeout=_GIT_TIMEOUT_S, env=machine_env(root),  # the forge's, no session's
     )  # fmt: skip
     return done.returncode, (done.stdout + done.stderr).strip()
 
 
-def _must(root: Path, *argv: str) -> str:
-    code, out = _git(root, *argv)
+def _must(root: Path, *argv: str, stdin: str | None = None) -> str:
+    code, out = _git(root, *argv, stdin=stdin)
     if code != 0:
         msg = f'git {" ".join(argv[:2])} failed in {root}: {out}'
         raise RelockFailed(msg)
@@ -206,19 +207,11 @@ def _commit(tree: Path, message: str) -> None:
     """Commit *tree*'s index with *message* passed through the family commit-msg stage first.
 
     HOOKS-ARE-WIRED: the relock commits where no family hook is installed (a CI runner, a fresh detached tree), so
-    git runs no stage; the relock runs the same stage itself, as the installed shim would (every commit-msg row is
-    ``kit_only``, so this kit's interpreter runs it), under the forge's env (no session), and its commit carries the
-    ``Forge-Host`` stamp the head gate's ``hooks-wired`` reads
+    git runs no stage; the relock runs the same stage itself (:func:`dev_lab.dev.githooks.stamped_message`, no
+    session), and its commit carries the ``Forge-Host`` stamp the head gate's ``hooks-wired`` reads
     (:func:`dev_lab.dev.forgeheadgate.stamped_verdict`) -- never an exemption keyed on who commits.
     """
-    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}relock-msg-') as held:
-        file = Path(held) / 'COMMIT_EDITMSG'
-        file.write_text(message, encoding='utf-8')
-        stage = [sys.executable, '-m', 'dev_lab.dev.githooks', 'run', 'commit-msg', str(file)]
-        if code := _exit(stage, tree, env=machine_env(tree)):
-            msg = f'the family commit-msg stage exited {code} on the relock commit in {tree} (its rows said why above)'
-            raise RelockFailed(msg)
-        _must(tree, 'commit', '-q', '--cleanup=verbatim', '-F', str(file))
+    _must(tree, 'commit', '-q', '--cleanup=verbatim', '-F', '-', stdin=stamped_message(tree, message, RelockFailed))
 
 
 def _changes(lines: Sequence[str]) -> str:
