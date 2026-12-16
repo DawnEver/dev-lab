@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from _sh_native import native
@@ -554,3 +555,29 @@ def test_an_already_scoped_worktree_writes_no_config(repo: Path, tmp_path: Path)
     install(lane)
     (repo / '.git' / 'config.lock').write_text('', encoding='utf-8')
     assert install(lane).verdict == PROTECTED
+
+
+@pytest.mark.parametrize('hangs', ['config', 'rev-parse'])
+def test_a_git_that_does_not_answer_is_a_named_wall_not_a_traceback(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hangs: str
+) -> None:
+    """Live 2026-11-30: a `git config --worktree core.hooksPath` timed out and `--install` died in a traceback.
+
+    A config call (:mod:`dev_lab.dev._git_config`) or a read of the install's own (``rev-parse``) stops answering:
+    either ends the install as NOT INSTALLED with the cause and the door, exit 1, never an escaping
+    ``TimeoutExpired``.
+    """
+    real = _git_config._door.run
+
+    def stuck(argv: list[str], **kwargs: object) -> object:
+        if hangs in argv:
+            raise subprocess.TimeoutExpired(argv, 60)
+        return cast('Any', real)(argv, **kwargs)  # the real run, untouched
+
+    monkeypatch.setattr(_git_config._door, 'run', stuck)
+    capsys.readouterr()
+    assert hook_install.report_installation(['--repo', str(repo), '--install']) == 1
+    said = capsys.readouterr().out
+    assert 'NOT INSTALLED' in said
+    assert 'did not answer within' in said, 'the cause: git, not the install, stopped answering'
+    assert INSTALL_COMMAND in said, 'the door'

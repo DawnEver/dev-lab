@@ -47,11 +47,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, BinaryIO, Final
 
-import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import ratchetmerge
-from dev_lab.dev._git_config import ConfigWriteError, set_config
+from dev_lab.dev._git_config import ConfigWriteError, GitDidNotAnswer, run_git, set_config
 from dev_lab.dev._hook_admit import payload_refusal
 from dev_lab.dev._hook_shim import INSTALL_COMMAND, SHIM_MARKER, same_shim, shim
 from dev_lab.dev.githooks.table import hook_table
@@ -149,28 +148,12 @@ class HookInstallError(RuntimeError):
 
 def hooks_dir(repo: Path) -> Path:
     """The directory git will ACTUALLY consult for hooks in *repo* -- asked of git, never string-built."""
-    out = _door.run(
-        [_GIT, '-C', str(repo), 'rev-parse', '--git-path', 'hooks'],
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        check=True,
-        timeout=_GIT_TIMEOUT_S,
-    ).stdout.strip()
+    out = run_git(repo, 'rev-parse', '--git-path', 'hooks', check=True).stdout.strip()
     return Path(out) if Path(out).is_absolute() else (repo / out)
 
 
 def _git(repo: Path, *args: str) -> str:
-    return _door.run(
-        [_GIT, '-C', str(repo), *args],
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        check=True,
-        timeout=_GIT_TIMEOUT_S,
-    ).stdout.strip()
+    return run_git(repo, *args, check=True).stdout.strip()
 
 
 def _refuse_work_tree_hooks(repo: Path) -> None:
@@ -414,7 +397,7 @@ def report_installation(
     if args.install:
         try:
             done = install(root)
-        except (HookInstallError, ConfigWriteError) as exc:
+        except (HookInstallError, ConfigWriteError, GitDidNotAnswer) as exc:
             emit(f'[hooks-installed] NOT INSTALLED -- {exc}')
             return 1
         emit(f'[hooks-installed] {done.verdict} -- {done.hooks_dir}')
