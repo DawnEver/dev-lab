@@ -14,11 +14,15 @@ plain rustc warning fatal without denying ``warnings`` (which would deny pedanti
 forbidden: a workspace's FFI crates need it, and which crates may is ``dependencies.toml`` ``[rust.std] unsafe``'s
 (OWNER-DAG), not a lint's.
 
-THE NAMED PEDANTIC DENIES (:data:`DENIED_PEDANTIC`, the family's rule): three pedantic lints guard numeric casts that
-silently lose a value -- truncation, a lost sign, lost precision -- so they are denied while the rest of ``pedantic``
-stays warn. They are declared HERE once: the rendered ``[workspace.lints.clippy]`` denies them, and the cargo step's
-clippy flags restate the same rows (:func:`clippy_flags`), so CI denies exactly what the manifest denies and a
-pedantic warning outside the set warns, never fails the step (machine-application-cli D46).
+THE NAMED PEDANTIC TABLE (toolchain D243, 2026-12-16: the per-lint table measured and proposed in dev-lab #2040, ruled
+as ONE family-wide table). ``pedantic`` stays warn as the base (machine-application-cli D46); over it
+:data:`DENIED_PEDANTIC` (33) denies the machine-fixable idioms (one ``cargo clippy --fix`` pass clears them) and the
+lints that catch real bugs, including the value-losing casts ``cast_possible_truncation`` and ``cast_sign_loss``;
+:data:`WARNED_PEDANTIC` (25) names the signals kept warn, ``cast_precision_loss`` among them (usize->f64, exact below
+2^53); :data:`ALLOWED_PEDANTIC` (11) silences the lints that fight math notation and reference data, or are taste.
+They are declared HERE once: the rendered ``[workspace.lints.clippy]`` carries every row, and the cargo step's clippy
+flags restate the same rows (:func:`clippy_flags`), so CI denies exactly what the manifest denies and a pedantic
+warning outside the deny set warns, never fails the step.
 """
 
 from __future__ import annotations
@@ -27,12 +31,14 @@ import re
 from typing import Final, cast
 
 __all__ = [
+    'ALLOWED_PEDANTIC',
     'CARGO_FILE',
     'CARGO_SECTION_PREFIX',
     'CARGO_SECTION_ROWS',
     'CLIPPY_LINTS',
     'DENIED_PEDANTIC',
     'RUST_LINTS',
+    'WARNED_PEDANTIC',
     'clippy_flags',
     'denied_lints',
     'unknown_lints',
@@ -45,8 +51,86 @@ CLIPPY_LINTS: Final = '[workspace.lints.clippy]'
 #: One home, as the pyproject tables: the tables live in the workspace manifest under their full path.
 CARGO_SECTION_PREFIX: Final[tuple[str, ...]] = ()
 
-#: The pedantic lints denied by name; the rest of ``pedantic`` warns.
-DENIED_PEDANTIC: Final[tuple[str, ...]] = ('cast_possible_truncation', 'cast_sign_loss', 'cast_precision_loss')
+#: The pedantic lints denied by name (toolchain D243, the dev-lab #2040 table): machine-fixable idioms and real bugs.
+DENIED_PEDANTIC: Final[tuple[str, ...]] = (
+    'assert_is_empty',
+    'assigning_clones',
+    'bool_to_int_with_if',
+    'borrow_as_ptr',
+    'case_sensitive_file_extension_comparisons',
+    'cast_lossless',
+    'cast_possible_truncation',
+    'cast_sign_loss',
+    'checked_conversions',
+    'elidable_lifetime_names',
+    'explicit_iter_loop',
+    'ignored_unit_patterns',
+    'implicit_clone',
+    'inconsistent_struct_constructor',
+    'manual_assert',
+    'manual_assert_eq',
+    'manual_bit_width',
+    'manual_ilog2',
+    'map_unwrap_or',
+    'match_wildcard_for_single_variants',
+    'must_use_candidate',
+    'needless_continue',
+    'range_minus_one',
+    'range_plus_one',
+    'redundant_closure_for_method_calls',
+    'semicolon_if_nothing_returned',
+    'single_char_pattern',
+    'stable_sort_primitive',
+    'uninlined_format_args',
+    'unnecessary_trailing_comma',
+    'unnested_or_patterns',
+    'used_underscore_binding',
+    'verbose_bit_mask',
+)
+
+#: The pedantic lints the #2040 table rules ``warn`` by name: a signal worth seeing, not a defect worth failing.
+WARNED_PEDANTIC: Final[tuple[str, ...]] = (
+    'cast_possible_wrap',
+    'cast_precision_loss',
+    'doc_markdown',
+    'fn_params_excessive_bools',
+    'format_collect',
+    'format_push_string',
+    'index_refutable_slice',
+    'large_stack_arrays',
+    'large_types_passed_by_value',
+    'manual_let_else',
+    'manual_midpoint',
+    'match_same_arms',
+    'missing_errors_doc',
+    'missing_panics_doc',
+    'needless_for_each',
+    'needless_pass_by_value',
+    'nonminimal_bool',
+    'option_option',
+    'struct_excessive_bools',
+    'too_many_lines',
+    'trivially_copy_pass_by_ref',
+    'unnecessary_wraps',
+    'unused_self',
+    'wildcard_imports',
+    'zero_sized_map_values',
+)
+
+#: The pedantic lints the #2040 table rules ``allow``: math notation, verbatim reference data, or pure taste.
+ALLOWED_PEDANTIC: Final[tuple[str, ...]] = (
+    'comparison_chain',
+    'default_trait_access',
+    'float_cmp',
+    'if_not_else',
+    'implicit_hasher',
+    'items_after_statements',
+    'many_single_char_names',
+    'similar_names',
+    'single_match_else',
+    'struct_field_names',
+    'unreadable_literal',
+)
 
 #: EVERY rustc lint warn-by-default under the family toolchain (:data:`dev_lab.dev.rusttoolchain.CHANNEL`), GENERATED
 #: from its ``rustc -W help`` (:func:`warn_by_default`), ``warnings`` itself and the unstable lints a stable build
@@ -214,6 +298,8 @@ CARGO_SECTION_ROWS: Final[dict[str, tuple[tuple[str, ...], dict[str, object], di
             'dbg_macro': 'deny',
             'todo': 'deny',
             **dict.fromkeys(DENIED_PEDANTIC, 'deny'),
+            **dict.fromkeys(WARNED_PEDANTIC, 'warn'),
+            **dict.fromkeys(ALLOWED_PEDANTIC, 'allow'),
         },
         {},
     ),

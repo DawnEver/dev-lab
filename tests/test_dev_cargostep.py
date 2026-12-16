@@ -20,10 +20,12 @@ from lab_commons.hpc.worker import Failed
 
 from dev_lab.dev import _cargo_failures, cargostep, heavybox, localpart, verify
 from dev_lab.dev._famconfig_cargo_rows import (
+    ALLOWED_PEDANTIC,
     CARGO_SECTION_ROWS,
     CLIPPY_LINTS,
     DENIED_PEDANTIC,
     RUST_LINTS,
+    WARNED_PEDANTIC,
     clippy_flags,
     denied_lints,
     unknown_lints,
@@ -148,7 +150,44 @@ def test_clippy_denies_exactly_the_rows_default_groups_and_named_pedantic_lints(
     denied = denied_lints()
     assert 'clippy::all' in denied
     assert {f'clippy::{lint}' for lint in DENIED_PEDANTIC} <= set(denied)
-    assert set(DENIED_PEDANTIC) == {'cast_possible_truncation', 'cast_sign_loss', 'cast_precision_loss'}
+
+
+def test_the_pedantic_table_is_the_ruled_2040_table() -> None:
+    """Toolchain D243 (dev-lab #2040): 33 deny, 25 warn, 11 allow over a ``pedantic`` base that stays warn."""
+    _, exact, _ = CARGO_SECTION_ROWS[CLIPPY_LINTS]
+    assert exact['pedantic'] == {'level': 'warn', 'priority': -1}, 'the base stays warn (D46)'
+    sets = {'deny': set(DENIED_PEDANTIC), 'warn': set(WARNED_PEDANTIC), 'allow': set(ALLOWED_PEDANTIC)}
+    assert {level: len(lints) for level, lints in sets.items()} == {'deny': 33, 'warn': 25, 'allow': 11}
+    assert not sets['deny'] & sets['warn']
+    assert not sets['deny'] & sets['allow']
+    assert not sets['warn'] & sets['allow']
+    assert sets['deny'] == {
+        'assert_is_empty', 'assigning_clones', 'bool_to_int_with_if', 'borrow_as_ptr',
+        'case_sensitive_file_extension_comparisons', 'cast_lossless', 'cast_possible_truncation', 'cast_sign_loss',
+        'checked_conversions', 'elidable_lifetime_names', 'explicit_iter_loop', 'ignored_unit_patterns',
+        'implicit_clone', 'inconsistent_struct_constructor', 'manual_assert', 'manual_assert_eq', 'manual_bit_width',
+        'manual_ilog2', 'map_unwrap_or', 'match_wildcard_for_single_variants', 'must_use_candidate',
+        'needless_continue', 'range_minus_one', 'range_plus_one', 'redundant_closure_for_method_calls',
+        'semicolon_if_nothing_returned', 'single_char_pattern', 'stable_sort_primitive', 'uninlined_format_args',
+        'unnecessary_trailing_comma', 'unnested_or_patterns', 'used_underscore_binding', 'verbose_bit_mask',
+    }  # fmt: skip
+    assert sets['warn'] == {
+        'cast_possible_wrap', 'cast_precision_loss', 'doc_markdown', 'fn_params_excessive_bools', 'format_collect',
+        'format_push_string', 'index_refutable_slice', 'large_stack_arrays', 'large_types_passed_by_value',
+        'manual_let_else', 'manual_midpoint', 'match_same_arms', 'missing_errors_doc', 'missing_panics_doc',
+        'needless_for_each', 'needless_pass_by_value', 'nonminimal_bool', 'option_option', 'struct_excessive_bools',
+        'too_many_lines', 'trivially_copy_pass_by_ref', 'unnecessary_wraps', 'unused_self', 'wildcard_imports',
+        'zero_sized_map_values',
+    }  # fmt: skip
+    assert sets['allow'] == {
+        'comparison_chain', 'default_trait_access', 'float_cmp', 'if_not_else', 'implicit_hasher',
+        'items_after_statements', 'many_single_char_names', 'similar_names', 'single_match_else',
+        'struct_field_names', 'unreadable_literal',
+    }  # fmt: skip
+    for level, lints in sets.items():
+        assert all(exact[lint] == level for lint in lints), level
+    assert exact['cast_possible_truncation'] == exact['cast_sign_loss'] == 'deny'
+    assert exact['cast_precision_loss'] == 'warn', 'demoted from deny by D243'
 
 
 def test_a_pedantic_warning_outside_the_named_set_never_fails_the_step() -> None:
@@ -159,7 +198,7 @@ def test_a_pedantic_warning_outside_the_named_set_never_fails_the_step() -> None
     assert ('-A', 'clippy::pedantic') not in pairs, 'silences pedantic, the rows say warn (D46)'
     named = min(pairs.index(('-D', f'clippy::{lint}')) for lint in DENIED_PEDANTIC)
     assert pairs.index(('-W', 'clippy::pedantic')) < named, 'last flag wins: the named denies after the group'
-    assert ('-D', 'clippy::doc_markdown') not in pairs, 'a pedantic lint outside the named set'
+    assert ('-D', 'clippy::doc_markdown') not in pairs, 'a pedantic lint outside the deny set'
 
 
 def test_clippy_flags_restate_every_row_and_nothing_else() -> None:
