@@ -43,6 +43,7 @@ __all__ = [
     'cargo_jobs',
     'child_env',
     'context',
+    'enter_project',
 ]
 
 #: The agent harness's project directory (Claude Code sets it for every hook).
@@ -149,6 +150,15 @@ def agent_of(env: Mapping[str, str]) -> str:
     if any(k.startswith(('ANTIGRAVITY', 'AGY_')) for k in env):
         return 'agy'
     return 'shell'
+
+
+def enter_project(root: str) -> None:
+    """Make *root* this process's session checkout (:attr:`Harness.project_dir`).
+
+    The resident hook service, one process serving every checkout, names each call's checkout here before the
+    dispatcher and its rows read it.
+    """
+    os.environ[PROJECT_DIR_ENV] = root
 
 
 def child_env(*overlays: Mapping[str, str], drop: Iterable[str] = ()) -> dict[str, str]:

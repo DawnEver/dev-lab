@@ -40,7 +40,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from lab_commons.log import emit
 
@@ -50,13 +50,16 @@ from dev_lab.dev.agent_wiring import (
     CATALOG_REL,
     ENGINE_REL,
     HOOK_COMMAND,
+    HOOK_TRANSPORT,
     LAUNCHER_REL,
     RULES_REL,
     SETTINGS_REL,
     SHELL_TOOLS,
+    TRANSPORTS,
     WireRefused,
     declared,
     rows,
+    service_url,
 )
 from dev_lab.dev.agenthooks import STAMP, engine_source
 from dev_lab.dev.hook_adoption import repo_rules
@@ -65,6 +68,9 @@ from dev_lab.dev.kitretired import retire
 from dev_lab.dev.launcherplan import launcher_plan
 from dev_lab.dev.trackedrender import Kit, RenderRefused, check_render
 from dev_lab.dev.venvpath import running_interpreter
+
+#: Every URL a service row posts to starts here (the event and the door's query follow).
+_SERVICE_BASE: Final = service_url('').split('/hook/')[0] + '/hook/'
 
 __all__ = [
     'ABSENT',
@@ -82,6 +88,7 @@ __all__ = [
     'install_guard',
     'launcher_source',
     'report_guard',
+    'transport_of',
     'wire_settings',
 ]
 
@@ -265,6 +272,11 @@ def _inspect_wiring(path: Path, repo: Path) -> tuple[str, str]:
         settings = json.loads(path.read_text(encoding='utf-8'))
     except json.JSONDecodeError as error:
         return STALE, f'unreadable JSON ({error.msg}) -- the tool reads no hooks out of it'
+    return _inspect_served(settings, repo) if transport_of(settings) == 'http' else _inspect_engine_row(settings, repo)
+
+
+def _inspect_engine_row(settings: dict[str, Any], repo: Path) -> tuple[str, str]:
+    """The command transport: the engine row runs :data:`HOOK_COMMAND` on every shell call, and no drift."""
     commands = [str(hook.get('command', '')) for hook in _hook_entries(settings)]
     ours = [command for command in commands if Path(ENGINE_REL).name in command]
     if not ours:
@@ -277,6 +289,20 @@ def _inspect_wiring(path: Path, repo: Path) -> tuple[str, str]:
     return INSTALLED, f'PreToolUse {_MATCHER}: {HOOK_COMMAND}'
 
 
+def _inspect_served(settings: dict[str, Any], repo: Path) -> tuple[str, str]:
+    """The HTTP transport: a fail-closed post of every shell call to the resident service, and no drift."""
+    want = service_url('PreToolUse')
+    served = [hook for hook in _hook_entries(settings) if hook.get('url') == want]
+    if not served:
+        return ABSENT, f'no PreToolUse {_MATCHER} hook posts to the resident hook service ({want})'
+    if served[0].get('onFailure') != 'block':
+        return STALE, 'the PreToolUse service row lacks onFailure: block, so an unreachable service lets every call run'
+    stale = _drift_lines(settings, repo)
+    if stale:
+        return STALE, '; '.join(stale) + ' -- re-install to upgrade'
+    return INSTALLED, f'PreToolUse {_MATCHER}: {want} (fail closed)'
+
+
 def guard_installation(repo: Path) -> GuardReport:
     """Answer, for *repo*, whether its agent guard is LIVE -- engine, rules and wiring, by name."""
     parts = (
@@ -287,16 +313,27 @@ def guard_installation(repo: Path) -> GuardReport:
     return GuardReport(repo=repo, parts=parts)
 
 
-def wire_settings(settings: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
+def transport_of(settings: dict[str, Any]) -> str:
+    """The transport *settings* is wired with: ``'http'`` when an owned row posts to the service, else the default.
+
+    The checkout's tracked settings ARE the record of its choice (``--install --transport``); nothing else holds it.
+    """
+    posts = any(json.loads(hook).get('url') for _event, _matcher, hook in _owned(settings))
+    return 'http' if posts else HOOK_TRANSPORT
+
+
+def wire_settings(settings: dict[str, Any], root: Path | None = None, transport: str | None = None) -> dict[str, Any]:
     """*settings* with the rendered rows wired and NOTHING ELSE MOVED (the whole file: dev_lab.dev.claudesettings).
 
     The rows are :func:`dev_lab.dev.agent_wiring.rows` of *root*: the family's and what the repo declares.
 
     THE RENDERER OWNS EVERY ROW THAT IS OURS -- the engine, and any launcher row running a ``dev_lab.dev`` module --
     so every such row is removed wherever it stands (a retired handler, a hand-wired copy, a partial shell matcher)
-    and the rendered rows are appended, one entry each. A repo's own hooks are kept.
+    and the rendered rows are appended, one entry each. A repo's own hooks are kept. *transport* (default: the one
+    *settings* is wired with, :func:`transport_of`) picks which set of rows; never both.
     Pure over its argument: the input is not mutated.
     """
+    chosen = transport_of(settings) if transport is None else transport
     out = json.loads(json.dumps(settings))  # a deep copy through the same encoder that writes it
     hooks = out.setdefault('hooks', {})
     for event in list(hooks):
@@ -308,18 +345,21 @@ def wire_settings(settings: dict[str, Any], root: Path | None = None) -> dict[st
             hooks[event] = kept
         else:
             del hooks[event]
-    for row in rows(root):
-        hook = {'type': 'command', 'command': row.command, 'timeout': row.timeout}
+    for row in rows(root, chosen):
+        hook = row.hook()
         entry = {'matcher': row.matcher, 'hooks': [hook]} if row.matcher else {'hooks': [hook]}
         hooks.setdefault(row.event, []).append(entry)
     return out
 
 
 def _ours(hook: object) -> bool:
-    """Whether *hook* is a row the renderer owns: the engine, or the launcher running a ``dev_lab.dev`` module."""
-    command = str(hook.get('command', '')) if isinstance(hook, dict) else ''
+    """Whether *hook* is a row the renderer owns: the engine, a launched ``dev_lab.dev`` module, or a service post."""
+    if not isinstance(hook, dict):
+        return False
+    fields = cast('dict[str, object]', hook)
+    command, url = str(fields.get('command', '')), str(fields.get('url', ''))
     launched = Path(LAUNCHER_REL).name in command and '-m dev_lab.dev.' in command
-    return launched or Path(ENGINE_REL).name in command
+    return launched or Path(ENGINE_REL).name in command or url.startswith(_SERVICE_BASE)
 
 
 def _owned(settings: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -349,7 +389,7 @@ def _drift_lines(settings: dict[str, Any], repo: Path) -> list[str]:
     return [f'the hook rows differ from the rendered wiring on {", ".join(drifted)}'] if drifted else []
 
 
-def _planned(repo: Path, *, force: bool) -> tuple[dict[Path, bytes], list[str]]:
+def _planned(repo: Path, *, force: bool, transport: str | None) -> tuple[dict[Path, bytes], list[str]]:
     """Every file the install would write into *repo*, with its bytes, and the action line each one reports."""
     engine = repo / ENGINE_REL
     status, detail = _inspect_engine(engine)
@@ -398,7 +438,7 @@ def _planned(repo: Path, *, force: bool) -> tuple[dict[Path, bytes], list[str]]:
     before: dict[str, Any] = {}
     if settings_path.exists():
         before = json.loads(settings_path.read_text(encoding='utf-8'))
-    after = wire_settings(before, repo)
+    after = wire_settings(before, repo, transport)
     if after == before:
         actions.append(f'wiring already present: {settings_path}')
     else:
@@ -407,7 +447,9 @@ def _planned(repo: Path, *, force: bool) -> tuple[dict[Path, bytes], list[str]]:
     return writes, actions
 
 
-def install_guard(repo: Path, *, force: bool = False, kit: Kit | None = None) -> tuple[str, ...]:
+def install_guard(
+    repo: Path, *, force: bool = False, kit: Kit | None = None, transport: str | None = None
+) -> tuple[str, ...]:
     """Install the engine into *repo* and wire it, returning what was DONE, one line per action.
 
     The files an earlier kit layout wrote go too (:func:`dev_lab.dev.kitretired.retire`): the producer cleans its own.
@@ -417,6 +459,9 @@ def install_guard(repo: Path, *, force: bool = False, kit: Kit | None = None) ->
     :mod:`dev_lab.dev.hook_adoption` can answer. Shipping a default set from here would install
     rules whose exits do not exist in the tree reading them -- the sealed-road failure the registry
     was built to prevent.
+
+    *transport* (``'command'`` or ``'http'``) is THIS checkout's choice, written into its tracked settings as the one
+    set of rows; ``None`` keeps the transport those settings already carry (:func:`transport_of`).
 
     *kit* is the dev-lab rendering (default: the running one); :func:`~dev_lab.dev.trackedrender.check_render`
     decides with it whether a TRACKED file may move.
@@ -430,11 +475,17 @@ def install_guard(repo: Path, *, force: bool = False, kit: Kit | None = None) ->
 
     """
     declared(repo)  # a refused declaration refuses the install before any file is written
-    writes, actions = _planned(repo, force=force)
+    writes, actions = _planned(repo, force=force, transport=transport)
     check_render(repo, writes, kit=kit)
     for path, data in writes.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+    settings_path = repo / SETTINGS_REL
+    wired = json.loads(settings_path.read_text(encoding='utf-8')) if settings_path.is_file() else {}
+    if transport_of(wired) == 'http':  # the rows post with the per-user token; the session reads it from local settings
+        from dev_lab.dev.hookserve import wire_token  # noqa: PLC0415 -- the service only under its transport
+
+        actions.append(wire_token(repo))
     return (*actions, *filter(None, [retire(repo)]))
 
 
@@ -448,12 +499,17 @@ def report_guard(argv: list[str] | None = None) -> int:
     parser.add_argument('--repo', type=Path, default=Path.cwd())
     parser.add_argument('--install', action='store_true', help='install and wire the engine (an EXPLICIT request)')
     parser.add_argument('--force', action='store_true', help='with --install: replace an engine not shipped here')
+    parser.add_argument(
+        '--transport',
+        choices=TRANSPORTS,
+        help="with --install: this checkout's hook transport, written into its tracked settings (default: keep it)",
+    )
     args = parser.parse_args(argv)
     root = args.repo.resolve()
 
     if args.install:
         try:
-            actions = install_guard(root, force=args.force)
+            actions = install_guard(root, force=args.force, transport=args.transport)
         except (WireRefused, RenderRefused) as refused:
             emit(f'[agent-guard] REFUSED -- {refused}')
             return 1
