@@ -6,10 +6,13 @@ account, role) once; ``hosts/<cluster>-<user>.toml`` declares only what is true 
 
 - ``[deploy]`` -- where and what it deploys (:mod:`dev_lab.dev.hpcaccount.spec`), WITHOUT ``role``: the role is the
   grant's, and the render derives it (:func:`derived`);
-- ``[schedule]`` (its tick), ``[hpc.paging]`` (its pages), ``[capabilities.*]`` (what it runs), ``[priority]``
-  (whose jobs it serves first). An HPC account is GENERAL (user ruling 2026-12-06): a verification account holds the
-  same programs and seats as a research one; what D510 forbids -- a vendor program run INSIDE a forge test run on a
-  verification account -- is refused by the serve (:func:`dev_lab.dev.forgeservedeclared.in_house`), not here.
+- ``[schedule]`` (its tick), ``[hpc.paging]`` (its pages), ``[capabilities.*]`` (what it runs, markers only),
+  ``[dev.vendors.<v>]`` (its software seats, D249: as a development host declares them, rendered as
+  ``[capabilities.<v>] seats`` by :func:`dev_lab.dev.vendorseats.seat_rows`; a ``[capabilities.<v>] seats`` is refused
+  with no compatibility path), ``[priority]`` (whose jobs it serves first). An HPC account is GENERAL (user ruling
+  2026-12-06): a verification account holds the same programs and seats as a research one; what D510 forbids -- a
+  vendor program run INSIDE a forge test run on a verification account -- is refused by the serve
+  (:func:`dev_lab.dev.forgeservedeclared.in_house`), not here.
 
 The file's NAME names its grant: an account file whose ``<cluster>-<user>`` is no family grant is refused, and so is
 a key the family file already holds. :func:`dev_lab.ops.configcheck.check_host` calls :func:`check`;
@@ -27,8 +30,9 @@ from dev_lab.dev.devschema import app_tables
 from dev_lab.dev.hpcaccount.grantslice import granted_root
 from dev_lab.dev.hpcaccount.spec import parse, scheduled
 from dev_lab.dev.testcost import BUDGET_TABLE, budget_defects
+from dev_lab.dev.vendorseats import capability_seat_refusals
 
-__all__ = ['TABLES', 'TABLES_DOOR', 'check', 'derived', 'grant_of', 'is_account', 'resolved_repos']
+__all__ = ['TABLES', 'TABLES_DOOR', 'check', 'derived', 'grant_of', 'is_account', 'is_dev_machine', 'resolved_repos']
 
 #: What an account file may declare; an empty table is open (its own module checks its keys).
 TABLES: Final[Mapping[str, Any]] = {
@@ -36,6 +40,7 @@ TABLES: Final[Mapping[str, Any]] = {
     'schedule': {},
     'env': {},
     'capabilities': {},
+    'dev': {'vendors': {}},  # its software seats (D249), the one [dev] table an account declares
     'priority': {},
     'storage': {'reach': {}},  # which storage remotes this account reaches (lab_commons.storage)
     'hpc': {'paging': {}},
@@ -53,8 +58,18 @@ _FAMILY_ROW: Final = {'url': 'remote', 'ref': 'branch'}
 
 
 def is_account(host: Mapping[str, Any]) -> bool:
-    """Whether a parsed host file is an HPC account's: it deploys (``[deploy]``) and is neither server nor machine."""
-    return 'deploy' in host and 'ops' not in host and 'dev' not in host
+    """Whether a parsed host file is an HPC account's: it deploys (``[deploy]``) and is neither server nor machine.
+
+    Its one ``[dev]`` table is ``vendors`` (D249); a ``[dev]`` holding anything else is a development machine's.
+    """
+    dev: object = host.get('dev', {})
+    own = set(cast('Mapping[str, Any]', dev)) if isinstance(dev, Mapping) else {''}
+    return 'deploy' in host and 'ops' not in host and own <= {'vendors'}
+
+
+def is_dev_machine(host: Mapping[str, Any]) -> bool:
+    """Whether a parsed host file is a development machine's: it declares ``[dev]`` and is no account's."""
+    return 'dev' in host and not is_account(host)
 
 
 def grant_of(name: str, family: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -168,6 +183,7 @@ def check(path: Path, host: Mapping[str, Any], family: Mapping[str, Any]) -> lis
     opened = {**TABLES, **{app: {} for app in app_tables(family)}}
     found += list(_undeclared(host, opened))
     found += budget_defects(host.get(BUDGET_TABLE, {}))
+    found += capability_seat_refusals(host)
     whole = {**host, 'deploy': {**host['deploy'], 'repos': resolved_repos(host['deploy'], family)}}
     try:  # an unstated root is the grant's cluster root (dev-lab #878): the family declaration is the source
         parse(whole if 'repos' in host['deploy'] else host, path, root=granted_root(family.get('hpc'), name))

@@ -64,6 +64,7 @@ from dev_lab.dev import (
     devservers,
     githubtests,
     gpuneeds,
+    hostclass,
     oraclegc,
     rolecheck,
     roles,
@@ -126,7 +127,7 @@ def _undeclared(table: Mapping[str, Any], schema: Mapping[str, Any], prefix: str
 
 
 def vendor_seat_defects(dev: object, where: str = '[dev]') -> list[str]:
-    """Defects of every ``[dev.vendors.<name>] seats`` under *dev*: a positive int or "unlimited", by ``seat_count``.
+    """Defects of every ``[dev.vendors.<name>]`` seats and sub-feature seats under *dev*, by ``seat_count``.
 
     Judged here and not in :mod:`dev_lab.dev.devschema`, which the hook path imports and the box may not ride on.
     ``seats = 0`` is a ruled "none here" (ruling 2026-11-12): it renders no capability row; the tool stays withheld.
@@ -135,12 +136,15 @@ def vendor_seat_defects(dev: object, where: str = '[dev]') -> list[str]:
     rows = cast('dict[str, Any]', vendors) if isinstance(vendors, dict) else {}
     found: list[str] = []
     for name, vendor in rows.items():
-        seats: Any = cast('dict[str, Any]', vendor).get('seats', 0) if isinstance(vendor, dict) else 0
-        if seats != 0:
-            try:
-                seat_count(name, seats)
-            except ValueError as bad:
-                found.append(f'{where}.vendors.{name}.seats: {bad}')
+        table = cast('dict[str, Any]', vendor) if isinstance(vendor, dict) else {}
+        features = {f'{name}.{k}': v for k, v in table.items() if isinstance(v, dict) and k != 'in_use'}
+        for label, row in {name: table, **features}.items():
+            seats: Any = row.get('seats', 0)
+            if seats != 0:
+                try:
+                    seat_count(label.rpartition('.')[2], seats)
+                except ValueError as bad:
+                    found.append(f'{where}.vendors.{label}.seats: {bad}')
     return found
 
 
@@ -156,10 +160,11 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
     parsed = devprofile.with_profile(parsed, shared)  # what the render reads: the profile under the host file
     table = parsed.get('writeroots', {})
     allow = [f'{path.name}: {line}' for line in writeallow.allow_defects(table.get('allow', []))] if table else []
-    if 'dev' not in parsed:  # a dev host's are devschema.check's
+    if not accounthost.is_dev_machine(parsed):  # a dev host's are devschema.check's
         allow += [f'{path.name}: {line}' for line in allocation.key_refusals(parsed)]
     if accounthost.is_account(parsed):
         found = allow + [f'{path.name}: {line}' for line in accounthost.check(path, parsed, shared)]
+        found += [f'{path.name}: {line}' for line in vendor_seat_defects(parsed.get('dev'))]
         return found + [f'{path.name}: {line}' for line in githubtests.account_refusals(path.stem, parsed, shared)]
     found = allow + rolecheck.host_refusals(path.name, parsed)
     found += [f'{path.name}: [{name}] is a family fact ({why}); it lives in family.toml'
@@ -170,6 +175,8 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
     if 'dev' in parsed:
         found += [f'{path.name}: {line}' for line in devschema.check(parsed, shared)]
         found += [f'{path.name}: {line}' for line in vendor_seat_defects(parsed['dev'])]
+        found += [f'{path.name}: {line}' for line in hostclass.class_defects(parsed['dev'].get('resources', {}))]
+        found += [f'{path.name}: {line}' for line in hostclass.heavy_capability_defects(parsed)]
         found += [f'{path.name}: {line}' for line in gpuneeds.declared_defects(parsed.get('capabilities', {}))]
         found += [f'{path.name}: {line}' for line in testcost.budget_defects(parsed.get(testcost.BUDGET_TABLE, {}))]
         if 'ssh' in parsed:

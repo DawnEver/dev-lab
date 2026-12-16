@@ -401,7 +401,7 @@ def claim(
     item or row is claimed by entering it into its task's backlog with that source, so ``task backlog done`` retires
     it and no second session takes it. *defer* names *slug* items *session* cannot take, journaled with *reason*: a
     claim on one is released and it is skipped while its deferral lives (:func:`deferrals`). *dry_run* writes nothing.
-    An item *skip* passes over (a weak host's native-heavy item) is never claimed; when nothing is served and *skip*
+    An item *skip* passes over (a light host's native-heavy item) is never claimed; when nothing is served and *skip*
     passed one over, the refusal lists them and ends with *skipped*, the caller's cause and door. *scoped* (``task next
     --task X``) serves only *slug*: its claims, backlog, journal items and rows, in its own order; unscoped, the
     seat's unfinished claim in ANY open task (an integrator's assign included) is served first.

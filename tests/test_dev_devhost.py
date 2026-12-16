@@ -195,7 +195,10 @@ def test_the_render_layers_family_host_and_local_and_drops_dev(tmp_path: Path) -
     assert rendered['hpc']['grant'] == [{'user': 'u1', 'cluster': 'c', 'slurm_account': 'a', 'role': 'research'}]
     assert rendered['hpc']['reach'] == ['research'], "the host's [dev] hpc renders as the machine's reach"
     assert rendered['hpc']['session_reach'] == {'lead': ['verification']}, 'the family keeps the session rule'
-    assert rendered['capabilities'] == {'solverx': {'in_use': {'process': ['solverx.exe']}, 'seats': 4}}
+    assert rendered['capabilities'] == {
+        'solverx': {'in_use': {'process': ['solverx.exe']}, 'seats': 4},
+        'heavy_compute': {},  # D249: the fixture host is strong (16 cores)
+    }
     assert rendered['user'] == {'text_editor_command': 'edit'}
     assert rendered['devhost'] == {'host': 'ws', 'source': clone.as_posix()}
     assert 'dev' not in rendered
@@ -231,6 +234,7 @@ def test_a_hand_edit_is_drift_named_by_key_and_its_owning_layer(tmp_path: Path) 
     live['hpc']['reach'] = ['verification']
     edit = f'change it there through its pull request, then {devhost.RENDER_DOOR}'
     assert devhost.drift(live) == [
+        f'[capabilities].heavy_compute is absent -- host layer (hosts/ws.toml [dev], rendered): {edit}',
         f'[capabilities].solverx.in_use.process is absent -- host layer (hosts/ws.toml): {edit}',
         f'[capabilities].solverx.seats is absent -- host layer (hosts/ws.toml [dev], rendered): {edit}',
         f'[consent].endpoint is not the render -- family layer (family.toml): {edit}',
@@ -642,6 +646,22 @@ def test_an_account_file_passes_and_renders_its_grant_role(tmp_path: Path) -> No
     assert rendered['hpc']['reach'] == ['research'], 'an account reaches its own grant: its role, derived'
     assert rendered['hpc']['paging'] == {'page_cpus': 8, 'page_mem': '20 GiB'}
     assert rendered['hpc']['grant'][0]['user'] == 'u1', 'the family grants ride along unchanged'
+
+
+def test_an_account_seat_under_dev_vendors_renders_its_capability_row(tmp_path: Path) -> None:
+    """D249 (4): an account declares seats as a development host does; the render writes [capabilities.<v>] seats.
+
+    PLANTED CONTROL: the old ``[capabilities.<v>] seats`` spelling on an account is refused naming the move.
+    """
+    clone = _account(tmp_path, ACCOUNT + '\n[dev.vendors.solvery]\nseats = 2\n')
+    assert check_host(clone / 'hosts/c-u1.toml', clone / 'family.toml') == []
+    rendered = tomllib.loads(devhost.render(clone, 'c-u1', {}))
+    assert rendered['capabilities']['solvery'] == {'seats': 2}
+    assert rendered['deploy']['role'] == 'research', 'still an account: its grant role is derived'
+    assert 'dev' not in rendered
+    old = _account(tmp_path / 'old', ACCOUNT + 'seats = 2\n')
+    found = check_host(old / 'hosts/c-u1.toml', old / 'family.toml')
+    assert any('move it to [dev.vendors.solverx] seats' in line for line in found), found
 
 
 def test_an_account_render_drops_a_stale_local_copy_of_an_account_table(tmp_path: Path) -> None:
