@@ -60,6 +60,19 @@ def test_the_subscribe_verb_names_tasks_and_threads_for_the_running_session(
     assert forgefeed.main(['subscribe', '--session', 's9', 'nonsense']) == 2, 'PLANTED CONTROL: not a subscription'
 
 
+def test_a_thread_key_without_its_forge_host_is_refused_at_subscribe(capsys: pytest.CaptureFixture[str]) -> None:
+    """The reader splits ``<forge>/<owner>/<repo>#<n>``; a key missing a part would be held, then fail every read."""
+    capsys.readouterr()
+    for word in ('o/r#7', 'forge.example/o#7', 'forge.example//r#7', 'forge.example/o/r/x#7'):
+        assert forgefeed.main(['subscribe', '--session', 's9', word]) == 2, f'PLANTED CONTROL: {word} refused'
+        err = capsys.readouterr().err
+        assert repr(word) in err, 'the refusal names the word it refused'
+        assert '<forge>/<owner>/<repo>#<n>' in err, 'and the form it wants'
+    assert sessionfeed.subscriptions('s9').threads == frozenset(), 'a refused key is never held'
+    assert forgefeed.main(['subscribe', '--session', 's9', f'{REPO.identity}#7']) == 0
+    assert sessionfeed.subscriptions('s9').threads == frozenset({f'{REPO.identity}#7'})
+
+
 def test_a_branch_task_is_subscribed_at_the_first_prompt_and_heard_once(
     tmp_path: os.PathLike, capsys: pytest.CaptureFixture[str]
 ) -> None:
