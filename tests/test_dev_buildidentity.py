@@ -19,6 +19,7 @@ import pytest
 from dev_lab.dev import buildidentity, nativescope, verdictenv, verify
 
 _GIT = shutil.which('git') or 'git'
+MATURIN = '[build-system]\nrequires = ["maturin"]\nbuild-backend = "maturin"\n'
 
 
 def _git(root: Path, *args: str) -> None:
@@ -33,6 +34,7 @@ def _repo(tmp_path: Path) -> Path:
     (root / 'rust' / 'Cargo.toml').write_text('[workspace]\nmembers = ["pybind/native"]\n', encoding='utf-8')
     (root / 'rust' / 'Cargo.lock').write_text('version = 4\n', encoding='utf-8')
     (crate / 'Cargo.toml').write_text('[package]\nname = "native"\n', encoding='utf-8')
+    (crate / 'pyproject.toml').write_text(MATURIN, encoding='utf-8')
     (crate / 'lib.rs').write_text('fn a() {}\n', encoding='utf-8')
     (root / 'lib').mkdir()
     (root / 'lib' / 'mod.py').write_text('A = 1\n', encoding='utf-8')
@@ -82,6 +84,27 @@ def test_a_crate_inside_a_cargo_workspace_builds_from_the_whole_workspace(tmp_pa
     root = _repo(tmp_path)
     assert buildidentity.inputs_root(root / 'rust' / 'pybind' / 'native') == (root / 'rust', True)
     assert buildidentity.inputs_root(root / 'lib') == (root / 'lib', False)
+
+
+@pytest.mark.parametrize('backend', ['hatchling.build', 'setuptools.build_meta'])
+def test_a_python_build_over_a_cargo_workspace_is_no_native(tmp_path: Path, backend: str) -> None:
+    """A root built by hatchling or setuptools beside a cargo workspace (a standalone binary crate) is pure Python.
+
+    Called native, its identity hashed every tracked file: each ``.py`` edit staled it and refused ``verify`` until a
+    ``dep --sync`` that built nothing, and moved the env key the run cache is keyed by.
+    """
+    root = tmp_path / 'repo'
+    (root / 'rust' / 'gate').mkdir(parents=True)
+    (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["rust/gate"]\n', encoding='utf-8')
+    (root / 'rust' / 'gate' / 'Cargo.toml').write_text('[package]\nname = "gate"\n', encoding='utf-8')
+    (root / 'pyproject.toml').write_text(
+        f'[project]\nname = "app"\n[build-system]\nbuild-backend = "{backend}"\n', encoding='utf-8'
+    )
+    assert buildidentity.inputs_root(root) == (root, False)
+    assert buildidentity.sources(root) == {}, 'no native to stamp or judge'
+    (root / 'pyproject.toml').write_text(MATURIN + '[project]\nname = "app"\n', encoding='utf-8')
+    assert buildidentity.inputs_root(root) == (root, True), 'PLANTED CONTROL: the same tree built by maturin is native'
+    assert set(buildidentity.sources(root)) == {'app'}
 
 
 def test_the_env_key_names_the_installed_build_not_the_version(tmp_path: Path) -> None:
@@ -266,7 +289,9 @@ def test_a_root_project_that_is_itself_native_is_declared_and_stamped(tmp_path: 
     (root / 'src').mkdir(parents=True)
     (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["src"]\n', encoding='utf-8')
     (root / 'src' / 'lib.rs').write_text('fn a() {}\n', encoding='utf-8')
-    (root / 'pyproject.toml').write_text('[project]\nname = "Root_Lab"\nversion = "0.0.0"\n', encoding='utf-8')
+    (root / 'pyproject.toml').write_text(
+        MATURIN + '[project]\nname = "Root_Lab"\nversion = "0.0.0"\n', encoding='utf-8'
+    )
     _git(root, 'init', '-q')
     _git(root, 'add', '.')
     _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one')
@@ -299,7 +324,9 @@ def test_a_hosted_sync_rebuilds_the_root_native_from_the_tree_and_stamps_it(tmp_
     (root / 'src').mkdir(parents=True)
     (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["src"]\n', encoding='utf-8')
     (root / 'src' / 'lib.rs').write_text('fn a() {}\n', encoding='utf-8')
-    (root / 'pyproject.toml').write_text('[project]\nname = "root-lab"\nversion = "0.0.0"\n', encoding='utf-8')
+    (root / 'pyproject.toml').write_text(
+        MATURIN + '[project]\nname = "root-lab"\nversion = "0.0.0"\n', encoding='utf-8'
+    )
     _git(root, 'init', '-q')
     _git(root, 'add', '.')
     _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one')

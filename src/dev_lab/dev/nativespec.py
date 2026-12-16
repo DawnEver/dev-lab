@@ -2,7 +2,7 @@
 
 A cluster run shares one lock-keyed env across shas, so a consumer's native cannot live in it: it is built per
 native key into a flat directory and stamped there (lab-commons ``[tool.lab_commons.hpc] native``). The spec is
-DERIVED, never redeclared: the native is the editable path source (or the root project) whose build is cargo
+DERIVED, never redeclared: the native is the editable path source (or the root project) whose build is maturin
 (:func:`dev_lab.dev.buildidentity.inputs_root`), its inputs are the root :func:`~dev_lab.dev.buildidentity.identity`
 hashes (the whole cargo workspace, its ``Cargo.lock`` included), and its stamp and check are the ``buildidentity``
 ``--stamp-target`` / ``--check-target`` doors. ``python -m dev_lab.dev.nativespec [--at REV]`` prints it as JSON
@@ -23,6 +23,8 @@ from typing import Any, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev.buildidentity import built_by_maturin
+
 __all__ = ['NotDerivable', 'main', 'native_spec']
 
 _Read = Callable[[str], str | None]
@@ -36,15 +38,16 @@ class NotDerivable(ValueError):
 
 def _inputs(read: _Read, source: str) -> tuple[str, bool]:
     """:func:`dev_lab.dev.buildidentity.inputs_root` over *read*: the workspace (or *source*), and whether native."""
+    native = built_by_maturin(read(posixpath.join(source, 'pyproject.toml') if source != '.' else 'pyproject.toml'))
     here = source
     while True:
         manifest = read(posixpath.join(here, 'Cargo.toml') if here != '.' else 'Cargo.toml')
         if manifest is not None and '[workspace]' in manifest:
-            return here, True
+            return here, native
         if here == '.':
             break
         here = posixpath.dirname(here) or '.'
-    return source, read(posixpath.join(source, 'Cargo.toml') if source != '.' else 'Cargo.toml') is not None
+    return source, native
 
 
 def native_spec(read: _Read) -> dict[str, Any]:

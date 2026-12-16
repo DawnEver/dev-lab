@@ -29,6 +29,7 @@ def _native_tree(root: Path, *, prebuilt: bool | None) -> Path:
     )
     (root / 'native').mkdir(exist_ok=True)
     (root / 'native' / 'Cargo.toml').write_text('[package]\nname="n"\n', encoding='utf-8')
+    (root / 'native' / 'pyproject.toml').write_text('[build-system]\nbuild-backend="maturin"\n', encoding='utf-8')
     return root
 
 
