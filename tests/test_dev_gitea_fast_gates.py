@@ -147,21 +147,32 @@ def test_the_cargo_item_runs_one_command_and_a_red_raises_naming_it(monkeypatch:
     """PLANTED CONTROL: a red raises the array's ``Failed`` (its ERROR) naming the run, its exit in the value.
 
     #2003: the item's output is captured (:func:`~dev_lab.dev._cargo_failures.item_result`) so the record names a
-    failing test, not a bare ``exited N``; no cargo raises.
+    failing test, not a bare ``exited N``; no cargo raises. #2032: clippy runs ``--message-format=json``, so the
+    red is one JSON finding and the raise names its ``<lint>@<file>`` cell.
     """
+    finding = {
+        'code': {'code': 'clippy::unwrap_used'},
+        'level': 'error',
+        'message': 'used `unwrap()`',
+        'rendered': 'error: used `unwrap()`',
+        'spans': [{'file_name': 'src/lib.rs', 'is_primary': True}],
+    }
+    output = json.dumps({'reason': 'compiler-message', 'message': finding})
     seen: list[list[str]] = []
     monkeypatch.setattr(cargostep.shutil, 'which', lambda name: f'/bin/{name}')
 
     def spawn(argv: list[str], *, cwd: Path) -> tuple[int, str]:
         del cwd
         seen.append(argv)
-        return 101, 'error: lint denied'
+        return 101, output
 
     monkeypatch.setattr(cargostep, 'spawn_captured', spawn)
     with pytest.raises(Failed) as failed:
         cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'clippy'})
-    assert failed.value.reason.text == 'cargo clippy rust/Cargo.toml exited 101'
-    assert failed.value.value == {'exit': 101, 'node': 'cargo clippy rust/Cargo.toml', 'failures': {}}
+    node = 'cargo clippy rust/Cargo.toml'
+    assert failed.value.reason.text == f'{node} exited 101: 1 finding(s): clippy::unwrap_used@src/lib.rs'
+    failures = {f'{node}::clippy::unwrap_used@src/lib.rs': 'error: used `unwrap()`'}
+    assert failed.value.value == {'exit': 101, 'node': node, 'failures': failures}
     assert seen == [cargostep.argv('/bin/cargo', 'rust/Cargo.toml', 'clippy')]
     monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: None)
     with pytest.raises(FileNotFoundError, match='no cargo'):

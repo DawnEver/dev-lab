@@ -15,13 +15,23 @@ THE SAME CELLS ON EVERY PATH (#1999 follow-up). The cluster item (:func:`item_re
 ``Failed`` with the parent cell's reason and carries every failing test's reason back in its value, so the
 released record names them; verify's targeted and workspace steps read their teed output through :class:`Tap`
 and :func:`step_report`, so a red names ``<node>::<binary>::<test>`` beside the step.
+
+A RED LINT CELL NAMES EACH FINDING (D107 (1): break-glass refuses a failing id new at the head, and a command cell
+with no child hides what changed). ``cargo clippy`` and ``cargo doc`` run with ``--message-format=json``; each
+lint diagnostic (:func:`findings`: clippy's errors, rustdoc's warnings and errors) is a child cell
+``<node>::<lint>@<file>``, the k-th finding of one lint in one file ``<node>::<lint>@<file>#<k>`` (k >= 2), its
+reason the rendered diagnostic. The id carries no line: an edit above a finding shifts its line, never its id, and
+adding a finding adds exactly one id. A diagnostic coded ``E<digits>`` is a build break: the run is kind
+:data:`COMPILE` with no child; a run with nothing parsable is kind :data:`ENVIRONMENT` with no child.
+:func:`shown` renders the JSON stream back to the human diagnostics on the console and in the log.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
-from typing import IO, TYPE_CHECKING, Final
+from typing import IO, TYPE_CHECKING, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.hpc.testcells import TestCell
@@ -34,10 +44,30 @@ from dev_lab.dev.reports import StepReport
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['COMPILE', 'REASON_CHARS', 'Tap', 'cells', 'failures', 'item_result', 'spawn_captured', 'step_report']
+__all__ = [
+    'COMPILE',
+    'ENVIRONMENT',
+    'JSON',
+    'LINTED',
+    'REASON_CHARS',
+    'Tap',
+    'cells',
+    'failures',
+    'findings',
+    'item_result',
+    'shown',
+    'spawn_captured',
+    'step_report',
+]
 
 #: The reason kind of a cargo run that failed before any test ran (a compile error).
 COMPILE: Final = 'compile'
+#: The reason kind of a cargo run that failed with nothing parsable (e.g. a toolchain absent or refused).
+ENVIRONMENT: Final = 'environment'
+#: The flag a linted command runs with: one JSON record per line, each diagnostic read by :func:`findings`.
+JSON: Final = '--message-format=json'
+#: The commands run with ``--message-format=json`` whose lint diagnostics are child cells, and the levels counted.
+LINTED: Final = {'clippy': frozenset({'error'}), 'doc': frozenset({'error', 'warning'})}
 #: The longest reason text a cargo cell carries; a longer one is cut with an ellipsis.
 REASON_CHARS: Final = 300
 #: ``Running tests/x.rs (<target dir>/deps/<binary>-<hash>)`` -- the test binary the next results belong to.
@@ -54,6 +84,8 @@ _PANICKED: Final = re.compile(r"^thread '.*' panicked at (?P<at>\S+?):?\s*$")
 _CODED_ERROR: Final = re.compile(r'^error\[\w+\]: .+')
 #: ``error: could not compile ...`` -- any cargo/rustc error line.
 _ERROR: Final = re.compile(r'^error: .+')
+#: ``E0308`` -- a rustc error code, a build break rather than a lint.
+_RUSTC_CODE: Final = re.compile(r'^E\d+$')
 
 
 def _bounded(text: str) -> str:
@@ -95,17 +127,101 @@ def failures(output: str) -> tuple[list[tuple[str, str]], str]:
     named = [(one, _bounded(_panic(blocks.get(one, [])))) for one in dict.fromkeys(failed)]
     if ran or named:
         return named, ''
+    return [], _first_error(output)
+
+
+def _first_error(output: str) -> str:
+    """The first ``error[...]`` line of *output*, else its first ``error:`` line, else ``''``."""
+    lines = output.splitlines()
     first = next((one for one in lines if _CODED_ERROR.match(one)), '') or next(
         (one for one in lines if _ERROR.match(one)), ''
     )
-    return [], first.strip()
+    return first.strip()
+
+
+def _object(value: object) -> dict[str, object]:
+    """*value* as a JSON object; ``{}`` when it is none."""
+    return cast('dict[str, object]', value) if isinstance(value, dict) else {}
+
+
+def _record(line: str) -> dict[str, object] | None:
+    """The cargo JSON record *line* holds (an object with a ``reason``); ``None`` for any other line."""
+    if not line.startswith('{'):
+        return None
+    try:
+        record = _object(json.loads(line))
+    except ValueError:
+        return None
+    return record if 'reason' in record else None
+
+
+def _messages(output: str) -> list[dict[str, object]]:
+    """The ``compiler-message`` diagnostics of one ``--message-format=json`` *output*, in order."""
+    found: list[dict[str, object]] = []
+    for line in output.splitlines():
+        record = _record(line) or {}
+        if record.get('reason') == 'compiler-message' and (message := _object(record.get('message'))):
+            found.append(message)
+    return found
+
+
+def _primary_file(message: dict[str, object]) -> str:
+    """The posix file of *message*'s primary span (else its first span); ``<no file>`` when it has none."""
+    listed = message.get('spans')
+    spans = [_object(one) for one in cast('list[object]', listed)] if isinstance(listed, list) else []
+    primary = next((one for one in spans if one.get('is_primary')), spans[0] if spans else {})
+    return str(primary.get('file_name', '')).replace(chr(92), '/') or '<no file>'
+
+
+def findings(command: str, output: str) -> tuple[list[tuple[str, str]], str]:
+    """``([(<lint>@<file>[#k], reason), ...], compile error)`` read from one JSON ``cargo clippy|doc`` *output*.
+
+    A diagnostic coded ``E<digits>`` is a build break: no finding, its message the compile error.
+    """
+    levels = LINTED[command]
+    named: list[tuple[str, str]] = []
+    seen: dict[str, int] = {}
+    for message in _messages(output):
+        code = str(_object(message.get('code')).get('code', ''))
+        level, text = message.get('level'), str(message.get('message', ''))
+        if level == 'error' and _RUSTC_CODE.match(code):
+            return [], f'error[{code}]: {text}'
+        if not code or level not in levels:
+            continue
+        key = f'{code}@{_primary_file(message)}'
+        seen[key] = seen.get(key, 0) + 1
+        rendered = str(message.get('rendered') or f'{level}: {text}').strip()
+        named.append((key if seen[key] == 1 else f'{key}#{seen[key]}', _bounded(rendered)))
+    return named, ''
+
+
+def shown(line: str) -> str | None:
+    """What the console shows for one *line* of a cargo run: a JSON diagnostic rendered, other JSON ``None``."""
+    if (record := _record(line)) is None:
+        return line
+    rendered = _object(record.get('message')).get('rendered')
+    return str(rendered).rstrip(chr(10)) if record['reason'] == 'compiler-message' and rendered else None
+
+
+def _linted(name: str, command: str, exited: str, output: str) -> dict[str, TestCell]:
+    """The cells of a red ``cargo clippy|doc``: one per finding, else the parent alone naming why."""
+    named, compile_error = findings(command, output)
+    if not named:
+        broke = compile_error or _first_error(output)
+        kind, why = (COMPILE, f'{exited}: {broke}') if broke else (ENVIRONMENT, f'{exited} with no parsable finding')
+        return {name: TestCell(Cell(Status.REJECTED, reason=Reason(kind, _bounded(why))))}
+    listed = f': {len(named)} finding(s): {", ".join(one for one, _ in named)}'
+    rows = [(name, _bounded(exited + listed))] + [(f'{name}::{one}', why) for one, why in named]
+    return {one: TestCell(Cell(Status.REJECTED, reason=Reason('assertion', why))) for one, why in rows}
 
 
 def cells(name: str, command: str, code: int, output: str) -> dict[str, TestCell]:
-    """The cells of one completed ``cargo <command>`` run named *name*: its own, plus one per failing test."""
+    """The cells of one completed ``cargo <command>`` run named *name*: its own, plus one per failing test/finding."""
     if not code:
         return {name: TestCell(Cell(Status.OK))}
     exited = f'{name} exited {code}'
+    if command in LINTED:
+        return _linted(name, command, exited, output)
     if command != 'test':
         return {name: TestCell(Cell(Status.REJECTED, reason=Reason('assertion', exited)))}
     named, compile_error = failures(output)
@@ -130,7 +246,8 @@ def spawn_captured(command: list[str], *, cwd: Path) -> tuple[int, str]:
         errors='replace',
     ) as child:
         for line in child.stdout or ():
-            emit(line.rstrip(chr(10)), flush=True)
+            if (text := shown(line.rstrip(chr(10)))) is not None:
+                emit(text, flush=True)
             seen.append(line)
         code = child.wait()
     return code, ''.join(seen)
@@ -162,19 +279,26 @@ def step_report(name: str, command: str, code: int, output: str) -> StepReport:
 
 
 class Tap:
-    """A write-through text handle: every write reaches *handle* and is kept, so a teed step's output is read."""
+    """A write-through text handle: every line reaches *handle* as :func:`shown` and is kept raw, so it is read."""
 
     def __init__(self, handle: IO[str]) -> None:
         """Wrap *handle*; :attr:`text` is everything written so far."""
-        self._handle, self._seen = handle, list[str]()
+        self._handle, self._seen, self._partial = handle, list[str](), ''
 
     def write(self, text: str) -> int:
-        """Write *text* through and keep it."""
+        """Keep *text*; write each completed line through as it is shown (a JSON diagnostic rendered)."""
         self._seen.append(text)
-        return self._handle.write(text)
+        *done, self._partial = (self._partial + text).split(chr(10))
+        for line in done:
+            if (one := shown(line)) is not None:
+                self._handle.write(one + chr(10))
+        return len(text)
 
     def flush(self) -> None:
-        """Flush the wrapped handle."""
+        """Write a pending partial line through (never a partial JSON record), then flush the wrapped handle."""
+        if self._partial and not self._partial.startswith('{'):
+            self._handle.write(self._partial)
+            self._partial = ''
         self._handle.flush()
 
     @property
