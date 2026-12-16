@@ -41,7 +41,7 @@ TRANSPORTS: Final = ('command', 'http')
 SERVICE_HOST: Final = '127.0.0.1'
 SERVICE_PORT: Final = 47613
 #: The per-user secret every HTTP row sends (``Authorization: Bearer``), interpolated by the tool from this variable,
-#: which the install writes into the checkout's untracked ``.claude/settings.local.json`` ``env``.
+#: which the install writes into the ``env`` of the checkout's machine-local settings (hookserve.LOCAL_SETTINGS).
 SERVICE_BEARER_ENV: Final = 'DEV_LAB_HOOK_TOKEN'
 
 

@@ -43,6 +43,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.agent_wiring import LAUNCHER_REL
 from dev_lab.dev.backgroundrun import detach_argv
+from dev_lab.dev.claudelayout import CLAUDE_DIR, LOCAL_SETTINGS_ENTRY
 from dev_lab.dev.hooktransport import SERVICE_BEARER_ENV, SERVICE_HOST, SERVICE_PORT
 
 # The client verbs (start, session-start, health, stop) import no HTTP machinery: http.client and http.server cost
@@ -68,7 +69,7 @@ SERVICE_START: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.de
 #: The per-user state: ``{"token": ...}``, under the user's home, never in a checkout.
 _STATE: Final = ('.config', 'dev-lab', 'hookserve.json')
 #: Where the install hands the token to the tool: the checkout's untracked settings.
-LOCAL_SETTINGS: Final = '.claude/settings.local.json'
+LOCAL_SETTINGS: Final = f'{CLAUDE_DIR}/{LOCAL_SETTINGS_ENTRY}'
 #: The token's entropy in bytes (``token_urlsafe`` spells 32 bytes as 43 characters, so a shorter one is not ours).
 _TOKEN_BYTES: Final = 32
 _HEALTH_TIMEOUT_S: Final = 0.5
