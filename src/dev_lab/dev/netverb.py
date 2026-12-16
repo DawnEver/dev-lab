@@ -530,9 +530,7 @@ def _attempt(
         said = f'{printed}\n({killed})' if printed else f'({killed} before it printed anything)'
         return Attempt(index, 124, said, Diagnosis.TIMED_OUT)
     output = (done.stdout or '') + (done.stderr or '')
-    if done.returncode == 0:
-        return Attempt(index, 0, output, Diagnosis.SUCCEEDED)
-    return Attempt(index, done.returncode, output, classify(output))
+    return Attempt(index, done.returncode, output, classify(output) if done.returncode else Diagnosis.SUCCEEDED)
 
 
 def _unwired_push(command: Sequence[str], cwd: Path) -> str | None:
