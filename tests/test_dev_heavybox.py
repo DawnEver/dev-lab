@@ -96,6 +96,15 @@ def test_a_light_cargo_command_is_never_boxed(tmp_path: Path) -> None:
     assert heavybox.boxed(fmt, 'fmt', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json') == (fmt, None)
 
 
+@pytest.mark.usefixtures('outside_a_claim')
+def test_cargo_clean_carries_no_jobs_and_claims_nothing(tmp_path: Path) -> None:
+    """``cargo clean`` rejects ``-j``: boxed, ``cargobox -- cargo clean`` always failed (the disk floor's door)."""
+    clean = cargostep.argv('cargo', 'Cargo.toml', 'clean')
+    argv, record = heavybox.boxed(clean, 'clean', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json')
+    assert (argv, record) == (clean, None)
+    assert '-j' not in argv
+
+
 def test_a_tree_the_box_already_holds_is_not_boxed_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: True)
     assert heavybox.boxed(_CARGO_TEST, 'test', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json') == (

@@ -303,3 +303,18 @@ def test_a_bootstrap_that_published_nothing_exits_nonzero_and_names_the_door(lan
     said = ''.join(capsys.readouterr())
     assert 'published no environment' in said
     assert f'-m dev_lab.dev.dep --bootstrap {lane}' in said
+
+
+def test_a_published_bootstrap_wires_the_lanes_hooks(lane, monkeypatch, capsys) -> None:
+    """2026-12-16: a ``-c lab.venvFollow=false`` lane skips the follow that wires hooks; its first push was refused."""
+    wired: list[Path] = []
+    monkeypatch.setattr(dep.hook_install, 'rewire', lambda root: wired.append(root) or f'hooks {root}: reinstalled')
+    monkeypatch.setattr(dep, '_run', lambda *_a, **_k: 0)
+    seq = iter(range(9))
+    monkeypatch.setattr(dep.venvpointer, 'current', lambda _root: Path(f'env-{next(seq)}'))
+    assert dep.main(['--bootstrap', str(lane)], cwd=lane) == 0
+    assert wired == [lane.resolve()] or wired == [lane]
+    assert 'reinstalled' in ''.join(capsys.readouterr())
+    monkeypatch.setattr(dep.venvpointer, 'current', lambda _root: Path('env'))
+    assert dep.main(['--bootstrap', str(lane)], cwd=lane) == 1
+    assert len(wired) == 1, 'PLANTED CONTROL: a bootstrap that published nothing wires nothing'

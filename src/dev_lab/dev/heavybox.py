@@ -102,8 +102,8 @@ CARGO_MEM_GB: Final = 8.0
 CARGO_PACKAGE_MEM_GB: Final = 4.0
 #: The wall a cargo command declares, in seconds: killed past it.
 CARGO_WALL_S: Final = 3600
-#: The cargo commands that compile nothing, run unboxed.
-LIGHT: Final = frozenset({'fmt'})
+#: The cargo commands that compile nothing, run unboxed: ``clean`` also rejects the ``-j`` a box inserts.
+LIGHT: Final = frozenset({'fmt', 'clean'})
 #: The platforms the box has no enforcer on (it refuses there): the run goes unboxed, as verify's does.
 UNENFORCED_PLATFORMS: Final = frozenset({'darwin'})
 

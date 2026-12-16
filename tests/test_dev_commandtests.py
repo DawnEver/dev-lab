@@ -178,3 +178,24 @@ def test_a_node_runner_script_cut_to_several_files_runs_every_one(
     )
     verdict = verifysteps.run_verify(tmp_path, (first, 't/two.test.mjs'), hooks=False)
     assert verdict.result.outcome is Conclusion.FAIL, verdict.result
+
+
+def test_a_long_selection_reaches_pytest_through_an_args_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-16: ``--changed`` over 830 tests overran Windows' command line (WinError 206); the argv stays bounded."""
+    paths = tuple(f'tests/deep/directory/test_module_number_{index:04d}.py' for index in range(5000))
+    sized: list[list[str]] = []
+
+    def boxed(_root: Path, argv: list[str], **_kw: object) -> tuple[list[str], None]:
+        sized.append(argv)
+        return ['python', '-m', 'lab_commons.box', 'run', '--', *argv, '-n', '4'], None
+
+    monkeypatch.setattr(verifysteps, 'boxed', boxed)
+    head = ['python', '-m', 'pytest']
+    args = tmp_path / 'run.args'
+    argv, _ = verifysteps._boxed_args_file(tmp_path, [*head, *paths], paths, queue_s=1, outcome=tmp_path, args=args)
+    assert sized == [[*head, *paths]], 'the box sizes the run from every path'
+    assert len(' '.join(argv)) < 1000
+    assert argv[-3:] == [f'@{args}', '-n', '4']
+    assert tuple(args.read_text('utf-8').splitlines()) == paths
+    bare, _ = verifysteps._boxed_args_file(tmp_path, head, (), queue_s=1, outcome=tmp_path, args=tmp_path / 'n.args')
+    assert '@' not in ' '.join(bare), 'PLANTED CONTROL: no paths, no args file'
