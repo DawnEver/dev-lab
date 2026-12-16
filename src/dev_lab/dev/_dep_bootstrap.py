@@ -18,6 +18,7 @@ from dev_lab.dev import (
     _dep_python,
     buildidentity,
     heavybox,
+    hook_install,
     hoststrength,
     nativelane,
     nativeprebuilt,
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
 __all__ = [
     'borrow',
     'floor_after',
+    'hooks_wired',
     'in_phases',
     'prerequisites',
     'settle',
@@ -182,6 +184,17 @@ def settle(
     elif not dry_run:
         emit(sync_refusal(root, prefix, returncode, failure_line()))
     return returncode or (after_sync(root, python, run=run, relocked=relocked) if synced else 0) or stale
+
+
+def hooks_wired(root: Path) -> bool:
+    """Wire *root*'s hooks after a published bootstrap (:func:`hook_install.rewire`), saying what it did; ``True``.
+
+    The post-checkout follow that otherwise wires them is off in a lane made with ``-c lab.venvFollow=false``
+    (2026-12-16: two such lanes' first push was refused by HOOKS-ARE-WIRED).
+    """
+    if said := hook_install.rewire(root):
+        emit(f'[dep] {said}')
+    return True
 
 
 def unpublished(root: Path, before: Path) -> str:

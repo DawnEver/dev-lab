@@ -279,23 +279,6 @@ def _tee(
     return process.returncode
 
 
-def _boxed_args_file(
-    root: Path, argv: list[str], arguments: tuple[str, ...], *, queue_s: float, outcome: Path, args: Path
-) -> tuple[list[str], Path | None]:
-    """:func:`boxed` *argv*, then its run of *arguments* moved into pytest's ``@file`` *args* (one per line).
-
-    The box sizes the run from the full *argv*; the command line it returns stays bounded however many paths a run
-    selects (2026-12-16: ``--changed`` over 830 tests overran Windows' 32767-character limit, WinError 206).
-    """
-    run, record = boxed(root, argv, queue_s=queue_s, outcome=outcome)
-    width = len(arguments)
-    at = next((i for i in range(len(run) - width, -1, -1) if width and run[i : i + width] == list(arguments)), None)
-    if at is None:
-        return run, record
-    args.write_text(''.join(f'{argument}\n' for argument in arguments), encoding='utf-8')
-    return [*run[:at], f'@{args}', *run[at + width :]], record
-
-
 def _queued(root: Path, record: Path | None, wait_s: float) -> AbstractContextManager[None]:
     """The box's queue announced while a boxed step waits (:func:`announced_queue`); nothing for an unboxed one."""
     return nullcontext() if record is None else announced_queue(box_what(root), wait_s)
@@ -459,13 +442,8 @@ def run_verify(
                 pytest = [*head, *pytest_args]
                 covered = [*head, *coverage_args(root, path), *pytest_args]
                 seen = path.with_suffix('.serial-seen')
-                argv, record = _boxed_args_file(
-                    root,
-                    covered,
-                    pytest_args,
-                    queue_s=wait_s,
-                    outcome=path.with_suffix('.outcome.json'),
-                    args=path.with_suffix('.parallel.args'),
+                argv, record = boxed(
+                    root, covered, queue_s=wait_s, outcome=path.with_suffix('.outcome.json'), args=pytest_args
                 )
                 (live / 'parallel').mkdir()
                 codes = [
@@ -488,13 +466,8 @@ def run_verify(
                 if seen.exists():  # the parallel stage deselected a `serial` test: it runs now, alone
                     handle.write(SERIAL_BANNER)
                     appended = [*covered, '--cov-append', *serial_width()]
-                    argv, record = _boxed_args_file(
-                        root,
-                        appended,
-                        pytest_args,
-                        queue_s=wait_s,
-                        outcome=seen.with_suffix('.json'),
-                        args=path.with_suffix('.serial.args'),
+                    argv, record = boxed(
+                        root, appended, queue_s=wait_s, outcome=seen.with_suffix('.json'), args=pytest_args
                     )
                     (live / 'serial').mkdir()
                     codes.append(
@@ -502,11 +475,7 @@ def run_verify(
                             argv,
                             cwd=root,
                             handle=handle,
-                            extra_env={
-                                **stamp,
-                                OUTCOMES_DIR_VAR: str(live / 'serial'),
-                                STAGE_ENV: 'serial',
-                            },
+                            extra_env={**stamp, OUTCOMES_DIR_VAR: str(live / 'serial'), STAGE_ENV: 'serial'},
                             stall_s=stall_window(root, pytest_args),
                             queued=_queued(root, record, wait_s),
                         )

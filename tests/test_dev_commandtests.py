@@ -9,7 +9,7 @@ import pytest
 from lab_commons.hpc.testcells import TestCell
 from lab_commons.outcomes import Cell, Conclusion, Status
 
-from dev_lab.dev import verifysteps
+from dev_lab.dev import verifybox, verifysteps
 from dev_lab.dev.commandtests import declared_command, script_paths, selected_command
 from dev_lab.dev.jobparts import command_part
 from dev_lab.dev.test_outcomes import OUTCOMES_DIR_VAR, CellRecorder
@@ -189,13 +189,13 @@ def test_a_long_selection_reaches_pytest_through_an_args_file(tmp_path: Path, mo
         sized.append(argv)
         return ['python', '-m', 'lab_commons.box', 'run', '--', *argv, '-n', '4'], None
 
-    monkeypatch.setattr(verifysteps, 'boxed', boxed)
-    head = ['python', '-m', 'pytest']
-    args = tmp_path / 'run.args'
-    argv, _ = verifysteps._boxed_args_file(tmp_path, [*head, *paths], paths, queue_s=1, outcome=tmp_path, args=args)
+    monkeypatch.setattr(verifybox, '_boxed', boxed)
+    head, outcome = ['python', '-m', 'pytest'], tmp_path / 'v.outcome.json'
+    argv, _ = verifybox.boxed(tmp_path, [*head, *paths], queue_s=1, outcome=outcome, args=paths)
     assert sized == [[*head, *paths]], 'the box sizes the run from every path'
-    assert len(' '.join(argv)) < 1000
-    assert argv[-3:] == [f'@{args}', '-n', '4']
-    assert tuple(args.read_text('utf-8').splitlines()) == paths
-    bare, _ = verifysteps._boxed_args_file(tmp_path, head, (), queue_s=1, outcome=tmp_path, args=tmp_path / 'n.args')
-    assert '@' not in ' '.join(bare), 'PLANTED CONTROL: no paths, no args file'
+    assert len(' '.join(argv)) <= verifybox.ARGV_BOUND
+    listed = outcome.with_suffix('.args.log')
+    assert argv[-3:] == [f'@{listed}', '-n', '4']
+    assert tuple(listed.read_text('utf-8').splitlines()) == paths
+    few, _ = verifybox.boxed(tmp_path, [*head, *paths[:3]], queue_s=1, outcome=outcome, args=paths[:3])
+    assert few[-5:-2] == list(paths[:3]), 'PLANTED CONTROL: a short selection stays on the command line'

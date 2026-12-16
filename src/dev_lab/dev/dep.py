@@ -99,7 +99,6 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         depneeds,
         devdeclared,
         diskfull,
-        hook_install,
         nativelane,
         nativeprebuilt,
         venvcurrent,
@@ -354,18 +353,10 @@ def main(
 
 
 def _published(args: argparse.Namespace, root: Path, change: Callable[[], int]) -> int:
-    """*change*'s exit, refused when it is a bootstrap that ended 0 with no environment published.
-
-    A published bootstrap also wires *root*'s hooks (:func:`hook_install.rewire`): the post-checkout follow that
-    otherwise does is off in a lane made with ``-c lab.venvFollow=false``, whose first push HOOKS-ARE-WIRED refused.
-    """
+    """*change*'s exit, refused when a bootstrap ended 0 with no environment published; a published one wires hooks."""
     before = venvpointer.current(root)
     code = change()
-    if code or args.bootstrap is None:
-        return code
-    if venvpointer.current(root) != before:
-        if said := hook_install.rewire(root):
-            emit(f'[dep] {said}')
+    if code or args.bootstrap is None or (venvpointer.current(root) != before and _dep_bootstrap.hooks_wired(root)):
         return code
     emit(_dep_bootstrap.unpublished(root, before))
     return 1
