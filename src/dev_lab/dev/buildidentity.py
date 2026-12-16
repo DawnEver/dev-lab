@@ -2,6 +2,10 @@
 
 A path dependency built by maturin carries a fixed version (``<product>_native==0.0.0``), so two binaries built
 from two Rust trees shared one env key and the run cache cited a FAIL of a stale native (v1 #1 64287, after F7).
+A NATIVE is exactly that: a source whose ``pyproject.toml`` builds with maturin (:func:`built_by_maturin`). A source
+built by hatchling or setuptools stays pure Python even beside a cargo workspace (dev-lab's own root, whose workspace
+builds a standalone binary): called native, its identity hashed every tracked file, so each ``.py`` edit refused
+``verify`` until a ``dep --sync`` that built nothing, and moved the env key.
 The identity of a build is :func:`identity` of its inputs root (:func:`inputs_root`: the whole cargo workspace
 when the source sits in one, its ``Cargo.lock`` included): the TRACKED files' contents, dirty edits included --
 never an mtime (a touch is no change) and never a commit (the same inputs on another commit are the same build).
@@ -45,7 +49,8 @@ _Editable = tuple[str, metadata.Distribution, Path, bool]
 
 
 __all__ = [
-    'SOURCE', 'STAMP', 'UNSTAMPED', 'declared', 'identity', 'inputs_root', 'installed', 'keyed_lines', 'main',
+    'SOURCE', 'STAMP', 'UNSTAMPED', 'built_by_maturin', 'declared', 'identity', 'inputs_root', 'installed',
+    'keyed_lines', 'main',
     'native_suffix',
     'refusal', 'reinstall', 'sources', 'stamp', 'stamp_target',
     'stamped', 'synced', 'target_refusal',
@@ -68,19 +73,33 @@ def _normalized(name: str) -> str:
     return re.sub(r'[-_.]+', '-', name).lower()
 
 
+def built_by_maturin(pyproject: str | None) -> bool:
+    """Whether a ``pyproject.toml`` text (``None``: absent) builds with maturin: the one mark of a native."""
+    if pyproject is None:
+        return False
+    try:
+        system = tomllib.loads(pyproject).get('build-system', {})
+    except tomllib.TOMLDecodeError:
+        return False
+    backend = system.get('build-backend') if isinstance(system, dict) else None
+    return isinstance(backend, str) and backend.split('.')[0] == 'maturin'
+
+
 def inputs_root(source: Path) -> tuple[Path, bool]:
-    """The directory *source* is built from, and whether that build is native (cargo).
+    """The directory *source* is built from, and whether that build is native (:func:`built_by_maturin`).
 
     The nearest ancestor (or *source* itself) whose ``Cargo.toml`` declares ``[workspace]``, stopping at the git
-    top; else *source* itself, native when it holds a ``Cargo.toml``.
+    top; else *source* itself.
     """
+    manifest = source / 'pyproject.toml'
+    native = built_by_maturin(manifest.read_text(encoding='utf-8') if manifest.is_file() else None)
     for here in (source, *source.parents):
-        manifest = here / 'Cargo.toml'
-        if manifest.is_file() and '[workspace]' in manifest.read_text(encoding='utf-8'):
-            return here, True
+        cargo = here / 'Cargo.toml'
+        if cargo.is_file() and '[workspace]' in cargo.read_text(encoding='utf-8'):
+            return here, native
         if (here / '.git').exists():
             break
-    return source, (source / 'Cargo.toml').is_file()
+    return source, native
 
 
 def _tracked(root: Path) -> list[str] | None:
