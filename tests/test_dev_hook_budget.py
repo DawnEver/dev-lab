@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from lab_commons.liveness import creation_stamp
 
-from dev_lab.dev import agent_guard, agent_wiring, hookdispatch, hookhandoff
+from dev_lab.dev import agent_wiring, guardrows, hookdispatch, hookhandoff
 from dev_lab.dev._hookanswer import Outcome
 from dev_lab.dev.agent_wiring import HOOK_TIMEOUT_S, Wire, WireRefused
 
@@ -54,7 +54,7 @@ def test_every_rendered_hook_row_carries_a_timeout_within_the_ceiling(tmp_path: 
     """
     assert HOOK_TIMEOUT_S == 5
     repo = _declare(tmp_path / 'repo', 'planted_budget_wire_a', 'events = ["PreCompact"]')
-    for settings in (agent_guard.wire_settings({}), agent_guard.wire_settings({}, repo)):
+    for settings in (guardrows.wire_settings({}), guardrows.wire_settings({}, repo)):
         assert settings['hooks'], 'the renderer rendered nothing, so the ratchet read nothing'
         assert _over_ceiling(settings) == []
     planted = {'hooks': {'Stop': [{'hooks': [{'command': 'slow', 'timeout': 30}, {'command': 'unbounded'}]}]}}

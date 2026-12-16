@@ -68,7 +68,7 @@ def merged_permissions(settings: Mapping[str, Any], entries: Sequence[str]) -> d
     """*settings* with its ``permissions.allow`` Bash rows replaced by *entries*. A SECTION MERGE.
 
     Every other top-level key, and every other key inside ``permissions``, is carried through
-    untouched -- ``hooks`` belongs to :func:`dev_lab.dev.agent_guard.wire_settings` and
+    untouched -- ``hooks`` belongs to :func:`dev_lab.dev.guardrows.wire_settings` and
     ``deny``/``ask`` belong to whoever wrote them. That is the whole reason the allow half is not a
     :mod:`dev_lab.dev.famconfig` artifact: a WHOLE-FILE renderer keyed by filename would have to
     own the blocks it is not about, or clobber them, and it would open a JSON file with a comment.

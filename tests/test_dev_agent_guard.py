@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import agent_guard, agent_wiring, agenthooks, hook_adoption, native_session
+from dev_lab.dev import agent_guard, agent_wiring, agenthooks, guardrows, hook_adoption, hooktransport, native_session
 from dev_lab.dev.githooks import bash_executable
 from dev_lab.dev.hook_adoption import HookAdoption, render
 from dev_lab.dev.hooks import DENY_RULES, Remedy, UnremediedRule
@@ -661,7 +661,7 @@ def test_settings_carry_the_engine_and_one_dispatcher_row_per_event() -> None:
 
     PLANTED CONTROL: a module path in a rendered row other than the dispatcher's would be a row naming a handler.
     """
-    after = agent_guard.wire_settings({})
+    after = guardrows.wire_settings({})
     commands = [h['command'] for h in _ours(after)]
     assert len(commands) == 1 + len(agent_wiring.events())
     dispatched = [c for c in commands if c != agent_wiring.HOOK_COMMAND]
@@ -686,7 +686,7 @@ def test_a_shell_call_meets_exactly_one_pre_tool_command_the_engine(tool: str) -
 
     PLANTED CONTROL: the codeplace write hook's row does match a Write call, so the matcher test can say yes.
     """
-    pre = agent_guard.wire_settings({})['hooks']['PreToolUse']
+    pre = guardrows.wire_settings({})['hooks']['PreToolUse']
 
     def commands_for(name: str) -> list[str]:
         return [
@@ -717,8 +717,8 @@ def test_the_renderer_owns_every_launcher_row_and_keeps_foreign_hooks() -> None:
             'Notification': [{'hooks': [retired]}],
         }
     }
-    after = agent_guard.wire_settings(planted)
-    assert agent_guard.wire_settings(after) == after
+    after = guardrows.wire_settings(planted)
+    assert guardrows.wire_settings(after) == after
     assert after['hooks']['PreToolUse'][0] == {'matcher': 'Edit|Write', 'hooks': [own]}
     assert after['hooks']['PostToolUse'][0] == {'matcher': 'Bash|PowerShell', 'hooks': [foreign]}
     assert 'Notification' not in after['hooks'], 'an event left with no hook stays as an empty list'
@@ -916,7 +916,7 @@ def test_a_checkout_chooses_its_transport_and_keeps_exactly_one_set_of_rows(
     assert 'hookserve session-start' in json.dumps(tracked['hooks']['SessionStart'])
     local = json.loads((repo / '.claude' / 'settings.local.json').read_text(encoding='utf-8'))
     assert 'hooks' not in local
-    assert agent_wiring.SERVICE_TOKEN_ENV in local['env']
+    assert hooktransport.SERVICE_BEARER_ENV in local['env']
     assert agent_guard.guard_installation(repo).verdict == agent_guard.GUARDED
     agent_guard.install_guard(repo)  # no choice keeps the checkout's
     assert json.loads((repo / agent_wiring.SETTINGS_REL).read_text(encoding='utf-8')) == tracked

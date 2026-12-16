@@ -204,6 +204,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   each fails differently, and installing is an EXPLICIT request that never clobbers an unrelated
   setting, matcher, or an engine lab-commons did not ship. A TRACKED file moves only as
   :mod:`~dev_lab.dev.trackedrender` decides. Not re-exported below.
+* :mod:`dev_lab.dev.guardrows` -- the guard's settings rows: which hook rows the renderer owns, the wiring it
+  renders (``wire_settings``), the transport a checkout's settings carry, and where a file drifts.
 * :mod:`dev_lab.dev.trackedrender` -- a render moves a TRACKED file only under the checkout's own kit (its
   ``src/dev_lab``, or the dev-lab commit its ``uv.lock`` pins) in a linked worktree, never a main checkout;
   a refusal names the files, the kit and pin, and the door (toolchain O14). Not re-exported below.
@@ -214,6 +216,10 @@ are too unqualified to survive being flattened into a namespace this wide.
   ``may_block``/``once``/``timeout`` and five-second budget enforced, the answers merged into one.
 * :mod:`dev_lab.dev.hookhandoff` -- what a hook cannot finish in its budget: one queue and one runner per repo that
   run it to completion, and the session's deferred answers.
+* :mod:`dev_lab.dev.hookserve` -- the resident per-user hook service (PROPOSED, opt-in ``HOOK_TRANSPORT = 'http'``):
+  one loopback process answering every hook call with the same engine and dispatcher the command rows run.
+* :mod:`dev_lab.dev.hooktransport` -- how a settings row reaches its judge: the ``HOOK_TRANSPORT`` switch, the
+  service's loopback address and bearer variable, and the shape of an HTTP row.
 * :mod:`dev_lab.dev.gitdirs` -- a checkout's git dir and common dir, read off ``.git`` without starting git.
 * :mod:`dev_lab.dev.docsite` -- the documentation-site driver: a TABLE of sub-sites, every
   subprocess checked and bounded, and a missing toolchain that SKIPS and SAYS SO on the portal page

@@ -63,7 +63,7 @@ WHY THIS IS NOT :mod:`dev_lab.dev.famconfig`, which is the mechanism a reader wi
 first. ``famconfig`` is a WHOLE-FILE, LINE-ORIENTED renderer keyed by artifact filename, and it
 opens every file it writes with a comment STAMP. ``.claude/settings.json`` is JSON: it has no
 comment syntax, so the stamp alone is fatal; and its two blocks have two owners --
-:func:`dev_lab.dev.agent_guard.wire_settings` writes ``hooks``, this module writes
+:func:`dev_lab.dev.guardrows.wire_settings` writes ``hooks``, this module writes
 ``permissions`` -- so a whole-file base would have to own both or clobber one. The section-scoped
 ``Base`` that the config plan names as its missing mechanism is a TOML-TABLE mechanism for
 ``[tool.ruff]`` and would not have served a JSON object either. The mechanism a JSON section needs

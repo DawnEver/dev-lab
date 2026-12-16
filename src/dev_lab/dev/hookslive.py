@@ -50,13 +50,13 @@ from dev_lab.dev.agent_wiring import (
     LAUNCHER_REL,
     RULES_REL,
     SETTINGS_REL,
-    TRANSPORTS,
     WIRING,
     WireRefused,
     rows,
 )
 from dev_lab.dev.agenthooks import LIVE_RUN_ABSENT, METRICS_ROOT
 from dev_lab.dev.gitdirs import checkout_of, common_dir
+from dev_lab.dev.hooktransport import TRANSPORTS
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [

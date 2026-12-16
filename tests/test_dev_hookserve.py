@@ -6,17 +6,21 @@ The engine is DRIVEN, never modeled: the service's verdict on a shell call is co
 
 from __future__ import annotations
 
+import http.client
 import json
+import subprocess
+import sys
 import threading
-import urllib.request
+from http.server import HTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from dev_lab.dev import hookserve
-from dev_lab.dev.agent_wiring import ENGINE_REL, RULES_REL, SERVICE_TOKEN_ENV, rows, service_url
+from dev_lab.dev import _hookservice, hookserve
+from dev_lab.dev.agent_wiring import ENGINE_REL, RULES_REL, declared, rows
 from dev_lab.dev.agenthooks import run_engine
+from dev_lab.dev.hooktransport import SERVICE_BEARER_ENV, service_url
 from dev_lab.dev.jsrun import node_path
 
 if TYPE_CHECKING:
@@ -47,41 +51,41 @@ def _reason(body: str) -> str | None:
 
 
 @pytest.fixture
-def service() -> Iterator[hookserve.Service]:
-    one = hookserve.Service(SECRET, str(node_path()))
+def service() -> Iterator[_hookservice.Service]:
+    one = _hookservice.Service(SECRET, str(node_path()))
     yield one
     one.close()
 
 
 class TestTheServiceJudgesAsTheEngine:
-    def test_a_denied_shell_call_is_denied_with_the_engines_words(self, service: hookserve.Service) -> None:
+    def test_a_denied_shell_call_is_denied_with_the_engines_words(self, service: _hookservice.Service) -> None:
         engine = run_engine(REPO / ENGINE_REL, DENIED, REPO / RULES_REL, cwd=REPO, live_run=False)
         assert engine is not None
         assert _reason(service.answer('PreToolUse', _shell(DENIED), f'Bearer {SECRET}')) == engine
 
-    def test_an_allowed_shell_call_answers_nothing(self, service: hookserve.Service) -> None:
+    def test_an_allowed_shell_call_answers_nothing(self, service: _hookservice.Service) -> None:
         assert run_engine(REPO / ENGINE_REL, ALLOWED, REPO / RULES_REL, cwd=REPO, live_run=False) is None
         assert service.answer('PreToolUse', _shell(ALLOWED), f'Bearer {SECRET}') == ''
 
-    def test_one_resident_engine_judges_call_after_call(self, service: hookserve.Service) -> None:
+    def test_one_resident_engine_judges_call_after_call(self, service: _hookservice.Service) -> None:
         for _ in range(3):
             assert _reason(service.answer('PreToolUse', _shell(DENIED), f'Bearer {SECRET}'))
             assert service.answer('PreToolUse', _shell(ALLOWED), f'Bearer {SECRET}') == ''
 
 
 class TestItFailsClosed:
-    def test_a_call_without_the_token_is_denied_naming_the_door(self, service: hookserve.Service) -> None:
+    def test_a_call_without_the_token_is_denied_naming_the_door(self, service: _hookservice.Service) -> None:
         reason = _reason(service.answer('PreToolUse', _shell(ALLOWED), 'Bearer wrong'))
         assert reason is not None
-        assert SERVICE_TOKEN_ENV in reason
+        assert SERVICE_BEARER_ENV in reason
         assert 'dev_lab.dev.hookserve start' in reason
 
-    def test_a_non_guard_event_without_the_token_says_so_without_judging(self, service: hookserve.Service) -> None:
+    def test_a_non_guard_event_without_the_token_says_so_without_judging(self, service: _hookservice.Service) -> None:
         said = json.loads(service.answer('Stop', '{}', ''))
         assert 'hookserve start' in said['systemMessage']
 
     def test_a_checkout_without_an_engine_refuses_all_but_the_repair(
-        self, service: hookserve.Service, tmp_path: Path
+        self, service: _hookservice.Service, tmp_path: Path
     ) -> None:
         (tmp_path / '.git').mkdir()
         reason = _reason(service.answer('PreToolUse', _shell(ALLOWED, tmp_path), f'Bearer {SECRET}'))
@@ -96,15 +100,15 @@ class TestAnswersMerge:
     def test_a_refusal_wins(self) -> None:
         deny = json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny', 'permissionDecisionReason': 'no'}})
         hint = json.dumps({'hookSpecificOutput': {'additionalContext': 'a'}})
-        assert json.loads(hookserve.merged(hint, deny)) == json.loads(deny)
+        assert json.loads(_hookservice.merged(hint, deny)) == json.loads(deny)
 
     def test_contexts_join(self) -> None:
         one = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'additionalContext': 'a'}})
         two = json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'additionalContext': 'b'}})
-        assert json.loads(hookserve.merged(one, two))['hookSpecificOutput']['additionalContext'] == 'a\nb'
+        assert json.loads(_hookservice.merged(one, two))['hookSpecificOutput']['additionalContext'] == 'a\nb'
 
     def test_one_side_empty_is_the_other(self) -> None:
-        assert hookserve.merged('', '{"a": 1}') == '{"a": 1}'
+        assert _hookservice.merged('', '{"a": 1}') == '{"a": 1}'
 
 
 class TestTheRenderedHttpRows:
@@ -116,7 +120,7 @@ class TestTheRenderedHttpRows:
             assert hook['type'] == 'http'
             assert hook['url'] == service_url('PreToolUse')
             assert hook['onFailure'] == 'block'
-            assert hook['allowedEnvVars'] == [SERVICE_TOKEN_ENV]
+            assert hook['allowedEnvVars'] == [SERVICE_BEARER_ENV]
 
     def test_the_session_start_stays_a_command_and_the_rest_post_failing_open(self) -> None:
         for row in rows(transport='http'):
@@ -151,30 +155,33 @@ class TestTheToken:
         local.write_text('{"permissions": {"allow": ["x"]}}', encoding='utf-8')
         assert 'written' in hookserve.wire_token(root, home)
         settings = json.loads(local.read_text(encoding='utf-8'))
-        assert settings['env'][SERVICE_TOKEN_ENV] == hookserve.token(home)
+        assert settings['env'][SERVICE_BEARER_ENV] == hookserve.token(home)
         assert settings['permissions'] == {'allow': ['x']}
         assert 'already present' in hookserve.wire_token(root, home)
 
 
 def test_the_service_answers_over_loopback_http(tmp_path: Path) -> None:
     """End to end: a real server on an ephemeral port, the tool's request shape, the engine's verdict."""
-    from http.server import HTTPServer  # noqa: PLC0415
-
-    service = hookserve.Service(hookserve.token(tmp_path), str(node_path()))
+    service = _hookservice.Service(hookserve.token(tmp_path), str(node_path()))
     stopped = threading.Event()
-    server = HTTPServer(('127.0.0.1', 0), hookserve._handler(service, stopped))
+    server = HTTPServer(('127.0.0.1', 0), _hookservice._handler(service, stopped))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         port = server.server_address[1]
         assert hookserve.health(port, tmp_path)
-        request = urllib.request.Request(
-            f'http://127.0.0.1:{port}/hook/PreToolUse/if-down/run/dev_lab.dev.hookserve/start',
-            data=_shell(DENIED).encode(),
-            headers={'Authorization': f'Bearer {service.secret}', 'Content-Type': 'application/json'},
-        )
-        with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310 -- loopback
-            assert response.status == 200
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+        try:
+            connection.request(
+                'POST',
+                '/hook/PreToolUse/if-down/run/dev_lab.dev.hookserve/start',
+                body=_shell(DENIED).encode(),
+                headers={'Authorization': f'Bearer {service.secret}', 'Content-Type': 'application/json'},
+            )
+            response = connection.getresponse()
+            assert response.status == http.client.OK
             assert _reason(response.read().decode())
+        finally:
+            connection.close()
     finally:
         server.shutdown()
         service.close()
@@ -220,21 +227,16 @@ class TestStarting:
         assert 'another process holds' in hookserve.start(1)[1]
 
     def test_the_client_verbs_import_no_http_machinery(self) -> None:
-        import subprocess  # noqa: PLC0415
-        import sys  # noqa: PLC0415
-
         heavy = '("http.client", "http.server", "email")'
         probe = f'import sys, dev_lab.dev.hookserve; print(sorted(m for m in {heavy} if m in sys.modules))'
-        out = subprocess.run([sys.executable, '-c', probe], capture_output=True, text=True, check=True).stdout
+        out = subprocess.run(
+            [sys.executable, '-c', probe], capture_output=True, text=True, encoding='utf-8', check=True
+        ).stdout
         assert out.strip() == '[]'
 
 
 def test_warm_loads_every_declared_row_module_before_the_first_call() -> None:
-    import sys  # noqa: PLC0415
-
-    from dev_lab.dev.agent_wiring import declared  # noqa: PLC0415
-
-    one = hookserve.Service(SECRET)
+    one = _hookservice.Service(SECRET)
     try:
         one.warm(REPO)
         assert all(wire.module in sys.modules for wire in declared(REPO))
@@ -243,7 +245,7 @@ def test_warm_loads_every_declared_row_module_before_the_first_call() -> None:
 
 
 def test_the_engines_python_questions_are_answered_in_process(
-    service: hookserve.Service, monkeypatch: pytest.MonkeyPatch
+    service: _hookservice.Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A live-run row asks ``dev_lab.dev.liverun``: the resident service answers it, starting no interpreter."""
     asked: list[str] = []

@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from dev_lab.dev._guard_repair import REPAIR_SEQUENCE, repair_check
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.hooktransport import HOOK_TRANSPORT, TRANSPORTS, http_hook, service_url
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -44,20 +45,14 @@ __all__ = [
     'GUARD_BUDGET_S',
     'HOOK_COMMAND',
     'HOOK_TIMEOUT_S',
-    'HOOK_TRANSPORT',
     'KIT_INSTALLED',
     'LAUNCHER_REL',
     'REINSTALL_COMMAND',
     'RESOLVER_REL',
     'RULES_REL',
-    'SERVICE_HOST',
-    'SERVICE_PORT',
-    'SERVICE_START',
-    'SERVICE_TOKEN_ENV',
     'SERVICE_WIRE',
     'SETTINGS_REL',
     'SHELL_TOOLS',
-    'TRANSPORTS',
     'WIRING',
     'WRITE_TOOLS',
     'Row',
@@ -69,7 +64,6 @@ __all__ = [
     'hook_command',
     'import_root',
     'rows',
-    'service_url',
     'wiring',
 ]
 
@@ -147,37 +141,6 @@ def hook_command(front: str) -> str:
 
 
 HOOK_COMMAND: Final = hook_command(DENY_FRONT)
-
-#: THE HOOK TRANSPORT, ONE DECLARED SWITCH (PROPOSED; docs-src/dev/native-speed.md, stage 3). ``'command'`` renders
-#: today's rows: a process per hook call (node for the engine, the launcher and Python for the dispatcher), which an
-#: on-access scanner prices at 1-3 s a call. ``'http'`` renders every event but :data:`SELF_HEAL_EVENT` as an HTTP
-#: hook to the resident per-user service (:mod:`dev_lab.dev.hookserve`), which holds the engine and the dispatcher
-#: loaded and answers with the same rules and the same rows -- no process per call. The session start stays a
-#: command: it starts the service (:data:`SERVICE_WIRE`), once per session. This is the COMMITTED DEFAULT; a checkout
-#: chooses its own with ``agent_guard --install --transport http|command``, which rewrites the tracked settings'
-#: rows for that checkout, so exactly one set of rows exists (settings.local.json never carries a hook row: the
-#: tool merges both files' rows, and every hook would run twice).
-#: FAIL CLOSED WHERE A GUARD STANDS: an unreachable service is a NON-BLOCKING error to the tool, so every PreToolUse
-#: row carries ``onFailure: block`` (Claude Code 2.1.295+): the call is refused and the tool's error names the URL,
-#: whose query names the door (:data:`SERVICE_START`). The other events fail open as their command rows do today;
-#: the tool ignores ``onFailure`` on Stop and SubagentStop.
-HOOK_TRANSPORT: Final[str] = 'command'
-#: Every transport a checkout may choose (``agent_guard --install --transport``).
-TRANSPORTS: Final = ('command', 'http')
-#: Loopback only. ONE DECLARED PORT: the committed settings carry the URL and the tool interpolates no variable into
-#: it, so a random port could not reach the rows; a second user's service on the box is told apart by the token.
-SERVICE_HOST: Final = '127.0.0.1'
-SERVICE_PORT: Final = 47613
-#: The per-user secret every HTTP row sends (``Authorization: Bearer``), interpolated by the tool from this variable,
-#: which the install writes into the checkout's untracked ``.claude/settings.local.json`` ``env``.
-SERVICE_TOKEN_ENV: Final = 'DEV_LAB_HOOK_TOKEN'  # noqa: S105 -- the variable's NAME; the secret is per user
-#: The door that starts the service by hand; the session-start row runs the same verb.
-SERVICE_START: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.hookserve start'
-
-
-def service_url(event: str) -> str:
-    """The URL *event*'s HTTP row posts to; its tail reads as the door, so the tool's failure line teaches it."""
-    return f'http://{SERVICE_HOST}:{SERVICE_PORT}/hook/{event}/if-down/run/dev_lab.dev.hookserve/start'
 
 
 #: The tools that issue a command line. A rule about a COMMAND can only be enforced where a command
@@ -383,7 +346,7 @@ WIRING: Final = (
 class Row:
     """One rendered settings row: its event, its matcher (``None``: every call), its command and its timeout.
 
-    An HTTP row (:data:`HOOK_TRANSPORT`) has a *url* instead of a command, and *blocks* when a failed call must refuse.
+    An HTTP row (:mod:`~dev_lab.dev.hooktransport`) has a *url* instead of a command; *blocks*: a failed call refuses.
     """
 
     event: str
@@ -397,14 +360,7 @@ class Row:
         """The settings ``hooks`` entry this row renders."""
         if not self.url:
             return {'type': 'command', 'command': self.command, 'timeout': self.timeout}
-        return {
-            'type': 'http',
-            'url': self.url,
-            'timeout': self.timeout,
-            'headers': {'Authorization': f'Bearer ${{{SERVICE_TOKEN_ENV}}}'},
-            'allowedEnvVars': [SERVICE_TOKEN_ENV],
-            **({'onFailure': 'block'} if self.blocks else {}),
-        }
+        return http_hook(self.url, self.timeout, blocks=self.blocks)
 
 
 #: The ``pyproject.toml`` table a repo declares its own handlers in: ``[[tool.dev_lab.agent_hooks]]``.
@@ -535,7 +491,7 @@ def _row(event: str, matcher: str | None, command: str, transport: str) -> Row:
         return Row(event, matcher, command, HOOK_TIMEOUT_S)
     if transport == 'http':
         return Row(event, matcher, '', HOOK_TIMEOUT_S, url=service_url(event), blocks=event == 'PreToolUse')
-    msg = f'hook transport {transport!r} is not one of {TRANSPORTS} (agent_wiring.TRANSPORTS)'
+    msg = f'hook transport {transport!r} is not one of {TRANSPORTS} (hooktransport.TRANSPORTS)'
     raise ValueError(msg)
 
 
@@ -544,7 +500,7 @@ def rows(root: Path | None = None, transport: str = HOOK_TRANSPORT) -> tuple[Row
 
     A row's matcher is the union of its handlers' tools -- none when any handler sees every call -- and every row's
     timeout is :data:`HOOK_TIMEOUT_S`: the dispatcher keeps its own budget inside it and hands the rest off. With
-    *transport* ``'http'`` every row but the session start's posts to the resident service (:data:`HOOK_TRANSPORT`).
+    *transport* ``'http'`` all rows but the session start post to the resident service (``hookserve``).
 
     Raises:
         WireRefused: *root*'s declaration is refused (:func:`declared`).
