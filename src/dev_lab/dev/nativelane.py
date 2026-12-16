@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Final, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import buildidentity, hoststrength, venvpointer
+from dev_lab.dev import buildidentity, hostclass, venvpointer
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -99,9 +99,9 @@ def asks_native(root: Path, natives: object) -> bool:
     """Whether bootstrapping *root* asks the box for its native build.
 
     It does when *root* has natives, its lane builds them, and the host's native build is not held
-    (:func:`hoststrength.native_build_held`: a weak host builds once it declares its low-memory build profile).
+    (:func:`hostclass.native_build_held`: a light host builds once it declares its low-memory build profile).
     """
-    return bool(natives) and not (opted_out(root) or hoststrength.native_build_held())
+    return bool(natives) and not (opted_out(root) or hostclass.native_build_held())
 
 
 def _declared_here(root: Path) -> bool:
@@ -166,12 +166,12 @@ def python_only(root: Path, natives: dict[str, str]) -> list[str]:
 def held_back(root: Path) -> str:
     """The line saying *root*'s bootstrap stops after the Python env, else ``''``.
 
-    It stops on a WEAK HOST declaring no build profile (:func:`dev_lab.dev.hoststrength.native_build_held`, user
+    It stops on a LIGHT HOST declaring no build profile (:func:`dev_lab.dev.hostclass.native_build_held`, user
     ruling 2026-12-06 amended by D2 2026-12-08), before the native build's box claim, and in a declared source-only
     lane.
     """
-    if weak := hoststrength.native_build_held():
-        return f'[dep] REFUSED native build of {root}: {weak}'
+    if light := hostclass.native_build_held():
+        return f'[dep] REFUSED native build of {root}: {light}'
     if not opted_out(root):
         return ''
     return (

@@ -22,7 +22,9 @@ A host file restating a family key is refused (:func:`check`). ``[dev]`` (:data:
 ``detect`` (vendor -> install-home glob patterns, family-wide),
 ``channels`` (session channel source -> user, the family's under the host's; rendered as ``[agent] channels``, read by
 :func:`.devschema.declared_channels`). ``[dev]`` is not rendered itself; a vendor's ``seats > 0`` renders as
-``[capabilities.<vendor>] seats``, its one consumer-facing copy.
+``[capabilities.<vendor>] seats`` (a sub-feature ``[dev.vendors.<vendor>.<name>]`` as ``[capabilities.<name>]``,
+``in_use`` carried; :func:`seat_rows`), its one consumer-facing copy: a host file's own ``[capabilities.<name>] seats``
+is refused (D243, :func:`dev_lab.dev.devschema.capability_seat_refusals`).
 
 Install homes are found ON each machine: ``detect`` globs the family's patterns locally and prints the host-file
 lines to propose through a pull request, and ``vendor-row`` (:mod:`dev_lab.dev.vendorrow`) writes a
@@ -109,6 +111,7 @@ __all__ = [
     'notice',
     'preview_note',
     'render',
+    'seat_rows',
     'source_refusal',
     'stale_reach_door',
     'stale_render',
@@ -181,14 +184,29 @@ def stale_reach_door(own: Mapping[str, Any], clusters: list[str]) -> str | None:
     return _host_render_door(host, source)
 
 
+def seat_rows(vendors: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """The ``[capabilities.<name>]`` rows *vendors* render: each vendor and sub-feature with ``seats > 0`` (D243).
+
+    A row carries ``seats`` and, when declared, ``in_use``; a sub-feature (a table under the vendor) is named alone.
+    """
+    rows: dict[str, dict[str, Any]] = {}
+    for name, vendor in vendors.items():
+        if not isinstance(vendor, Mapping):
+            continue
+        tables = {name: vendor} | {k: v for k, v in vendor.items() if isinstance(v, Mapping) and k != 'in_use'}
+        for row_name, row in tables.items():
+            if row.get('seats'):
+                rows[row_name] = {'seats': row['seats']} | ({'in_use': row['in_use']} if 'in_use' in row else {})
+    return rows
+
+
 def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     """The machine file for *host*: family ⊕ host (``[dev]`` aside) ⊕ the *live* file's local-only tables."""
     family_file, host_file = _sources(clone, host)
     family = _read(family_file)
     parsed, unmanaged = devprofile.host_declaration(clone, host)
     layered = merge({k: v for k, v in family.items() if k != 'dev'}, {k: v for k, v in parsed.items() if k != 'dev'})
-    vendors = parsed.get('dev', {}).get('vendors', {})
-    seats = {name: {'seats': vendor['seats']} for name, vendor in vendors.items() if vendor.get('seats')}
+    seats = seat_rows(parsed.get('dev', {}).get('vendors', {}))
     layered = merge(layered, {'capabilities': seats} if seats else {})
     layered = merge(layered, {'hpc': {'reach': hpc_reach(parsed.get('dev', {}))}} if 'hpc' in layered else {})
     reach = cluster_reach(clone, _reach_of(host, parsed, family), family) if 'hpc' in layered else {}

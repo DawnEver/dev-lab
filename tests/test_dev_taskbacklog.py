@@ -337,22 +337,22 @@ def test_migrate_claims_rewrites_session_keyed_rows_to_their_seat_and_names_the_
     assert 'session mixed' in said, 'a session whose seat is ambiguous is left and named'
 
 
-def _weak_here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from dev_lab.dev import hoststrength, native_session  # noqa: PLC0415
+def _light_here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dev_lab.dev import hostclass, native_session  # noqa: PLC0415
 
     clone = tmp_path / 'hosts-config'
     (clone / 'hosts').mkdir(parents=True)
-    (clone / 'hosts' / 'weakhost.toml').write_text('[dev.resources]\ncores = 4\n', encoding='utf-8')
+    (clone / 'hosts' / 'lighthost.toml').write_text('[dev.resources]\ncores = 4\n', encoding='utf-8')
     (clone / 'hosts' / 'stronghost.toml').write_text('[dev.resources]\ncores = 24\n', encoding='utf-8')
-    monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: clone)
-    monkeypatch.setattr(native_session, 'machine_name', lambda: 'weakhost')
+    monkeypatch.setattr(hostclass, 'hosts_clone', lambda: clone)
+    monkeypatch.setattr(native_session, 'machine_name', lambda: 'lighthost')
 
 
-def test_next_on_a_weak_host_skips_heavy_items_and_refuses_when_only_heavy_remain(
+def test_next_on_a_light_host_skips_heavy_items_and_refuses_when_only_heavy_remain(
     ledger: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     open_task(ledger, 'other', extra='seat: stronghost-2\n')
-    _weak_here(tmp_path, monkeypatch)
+    _light_here(tmp_path, monkeypatch)
     work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
     for title in ('cargo build the solver', 'fix a docstring'):
         assert _cli('backlog', 'add', title, '--source', '#1', '--estimate', '1d', cwd=work, capsys=capsys)[0] == 0
@@ -362,22 +362,22 @@ def test_next_on_a_weak_host_skips_heavy_items_and_refuses_when_only_heavy_remai
     assert _cli('backlog', 'done', 'B2', cwd=work, capsys=capsys)[0] == 0
     code, said = _cli('next', cwd=work, capsys=capsys)
     assert code == 1
-    assert 'weak host' in said
+    assert 'light host' in said
     assert 'B1' in said
     assert 'stronghost-2' in said
     assert [i.state for i in taskbacklog.items(ledger, 'toolchain')] == ['open', 'done']
 
 
-def test_next_on_a_weak_host_refuses_every_item_of_a_heavy_goal(
+def test_next_on_a_light_host_refuses_every_item_of_a_heavy_goal(
     ledger: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     open_task(ledger, 'solver', extra='description: "a long solve campaign"\n')
-    _weak_here(tmp_path, monkeypatch)
+    _light_here(tmp_path, monkeypatch)
     work = on_branch(tmp_path / 'w', 'pr/solver/x')
     assert _cli('backlog', 'add', 'tidy', '--source', '#1', '--estimate', '1d', cwd=work, capsys=capsys)[0] == 0
     code, said = _cli('next', cwd=work, capsys=capsys)
     assert code == 1
-    assert 'weak host' in said
+    assert 'light host' in said
 
 
 def _claimed_b1(ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:

@@ -1,11 +1,11 @@
 """The profiles a host renders: the safe default of an undeclared machine, and the shared profile a host names.
 
 A HOST CLASS is written once (user ruling 2026-12-06): the family file's ``[profiles.<name>]`` holds the tables every
-host of the class would otherwise repeat -- ``[dev.vendors.*]``, ``[capabilities.*]`` and ``[writeroots]``
-(:data:`PROFILE_TABLES`) -- and a host file names its class in one top-level line, ``profile = "<name>"``. Its
-parsed declaration (:func:`host_declaration`, :func:`with_profile`) is the profile with the host file laid over it,
-so the render and the effective ``[dev]`` read one merge. A host file restating a profile leaf, or naming no
-profile the family holds, is refused (:func:`profile_defects`): one fact, one place.
+host of the class would otherwise repeat -- ``[dev.vendors.*]``, ``[capabilities.*]``, ``[writeroots]`` and ``[dev]
+native_build_env`` (D243; :data:`PROFILE_TABLES`) -- and a host file names its class in one top-level line,
+``profile = "<name>"``. Its parsed declaration (:func:`host_declaration`, :func:`with_profile`) is the profile with
+the host file laid over it, so the render and the effective ``[dev]`` read one merge. A host file restating a
+profile leaf, or naming no profile the family holds, is refused (:func:`profile_defects`): one fact, one place.
 
 A machine the config source does not declare yet renders ONE safe default; its refused doors say how to enroll.
 
@@ -45,7 +45,8 @@ PROFILES: Final = 'profiles'
 #: The host file's top-level key naming its profile.
 PROFILE_KEY: Final = 'profile'
 #: The dotted tables a profile may hold: what every host of a class repeats, never a machine's own fact.
-PROFILE_TABLES: Final = ('dev.vendors', 'dev.channels', 'capabilities', 'writeroots')
+#: ``dev.native_build_env`` (D243: native_build_env goes in a profile): a light class's build profile, written once.
+PROFILE_TABLES: Final = ('dev.vendors', 'dev.channels', 'dev.native_build_env', 'capabilities', 'writeroots')
 #: The family ``[dev]`` sub-table that IS the default profile.
 DEFAULT_TABLE: Final = 'default'
 #: The ``[devhost]`` key stamping a render of the default: the hostname it was rendered for.
