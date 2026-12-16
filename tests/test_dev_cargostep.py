@@ -530,7 +530,7 @@ def test_a_red_targeted_crate_step_names_each_failing_test(tmp_path: Path) -> No
 
 _UNUSED = 'pub fn f() -> u8 {\n    let unused = 1;\n    2\n}\n'
 _RECURSION = 'pub fn f(x: u8) -> u8 {\n    f(x)\n}\n'
-_PEDANTIC = '/// One.\n#[must_use]\npub fn f(x: u8) -> u32 {\n    x as u32\n}\n'
+_PEDANTIC = '/// One.\n#[must_use]\npub fn f(x: u8) -> i8 {\n    x as i8\n}\n'
 _MANIFEST = '[package]\nname = "planted"\nversion = "0.1.0"\nedition = "2021"\n'
 
 
@@ -539,7 +539,7 @@ _MANIFEST = '[package]\nname = "planted"\nversion = "0.1.0"\nedition = "2021"\n'
     [
         (_UNUSED, True, 'unused_variables'),
         (_RECURSION, True, 'unconditional_recursion'),
-        (_PEDANTIC, False, 'cast_lossless'),
+        (_PEDANTIC, False, 'cast_possible_wrap'),
     ],
 )
 def test_a_plain_rustc_warning_fails_the_clippy_step_and_a_pedantic_one_only_warns(
@@ -547,7 +547,8 @@ def test_a_plain_rustc_warning_fails_the_clippy_step_and_a_pedantic_one_only_war
 ) -> None:
     """Toolchain 2026-12-14: with no ``-D warnings``, the rows' rustc warn-by-default denies keep a warning fatal.
 
-    PLANTED CONTROL: a pedantic lint (``cast_lossless``) warns and the step passes (machine-application-cli D46).
+    PLANTED CONTROL: a pedantic lint the table keeps warn (``cast_possible_wrap``) warns and the step passes
+    (machine-application-cli D46).
     """
     cargo, unusable = usable_cargo()
     if cargo is None:
