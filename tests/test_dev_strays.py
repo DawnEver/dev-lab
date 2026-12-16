@@ -15,6 +15,7 @@ import _arch_corpus
 import pytest
 from lab_commons import launch
 
+from dev_lab.dev import strays
 from dev_lab.dev.codeplace import FAMILY_STRAY_ROOTS
 from dev_lab.dev.disclosure import problems
 from dev_lab.dev.retiredfiles import RetiredFile
@@ -309,8 +310,6 @@ def test_only_the_strays_this_session_wrote_are_judged(tmp_path) -> None:
 
 def test_a_resident_census_reruns_no_git_until_a_file_or_a_ref_moves(tmp_path, monkeypatch) -> None:
     """The resident hook service asks on every Stop: the carried answer is cached on the files' and refs' stamps."""
-    from dev_lab.dev import strays  # noqa: PLC0415
-
     _integrated(tmp_path)
     _plant(tmp_path, 'src/a.py')
     _pushed_pr_head_holding(tmp_path, 'src/a.py')
