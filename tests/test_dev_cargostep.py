@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -132,10 +133,11 @@ def test_rustfmt_and_clippy_are_steps_of_their_own_beside_cargo_test() -> None:
         'cargo', 'fmt', '--manifest-path', 'Cargo.toml', '--all', '--', '--check'
     ]  # fmt: skip
     clippy = cargostep.argv('cargo', 'Cargo.toml', 'clippy')
-    assert clippy[:8] == [
-        'cargo', 'clippy', '--manifest-path', 'Cargo.toml', '--workspace', '--all-targets', '--locked', '--',
+    assert clippy[:9] == [
+        'cargo', 'clippy', '--manifest-path', 'Cargo.toml', '--workspace', '--all-targets', '--locked',
+        '--message-format=json', '--',
     ]  # fmt: skip
-    assert clippy[8:] == clippy_flags()
+    assert clippy[9:] == clippy_flags()
 
 
 def test_clippy_denies_exactly_the_rows_default_groups_and_named_pedantic_lints() -> None:
@@ -178,6 +180,7 @@ def test_rustdoc_is_a_step_of_its_own_denying_warnings() -> None:
     assert cargostep.node('Cargo.toml', 'doc') == 'cargo doc Cargo.toml'
     assert cargostep.argv('cargo', 'Cargo.toml', 'doc') == [
         'cargo', 'doc', '--manifest-path', 'Cargo.toml', '--workspace', '--no-deps', '--locked',
+        '--message-format=json',
         '--config', 'build.rustdocflags=["-D", "warnings"]',
     ]  # fmt: skip
 
@@ -534,7 +537,8 @@ def test_a_plain_rustc_warning_fails_the_clippy_step_and_a_pedantic_one_only_war
     done = _door.run(argv, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
     assert (done.returncode != 0) is fails, done.stderr[-2000:]
     named = {lint, lint.replace('_', '-')}
-    assert any(one in done.stderr for one in named), f'{lint} is named: an error, or (pedantic) a visible warning'
+    shown = done.stdout + done.stderr  # clippy's JSON diagnostics are on stdout
+    assert any(one in shown for one in named), f'{lint} is named: an error, or (pedantic) a visible warning'
     assert 'unknown lint' not in done.stderr, 'every row is a lint of the family toolchain'
 
 
@@ -579,3 +583,126 @@ def test_the_denied_rustc_lints_are_exactly_the_pinned_toolchains_warn_by_defaul
         f'gone {sorted(committed - pinned)}; regenerate _RUSTC_WARN_BY_DEFAULT in '
         f'dev_lab.dev._famconfig_cargo_rows with:\n{paste}'
     )
+
+
+_CLIPPY = 'cargo clippy rust/Cargo.toml'
+
+
+def _diagnostic(code: str, file: str, line: int, *, level: str = 'error', message: str = 'planted finding') -> str:
+    """One planted ``--message-format=json`` compiler message: *code* at *file*:*line*, rendered as rustc does."""
+    rendered = f'{level}: {message}\n --> {file}:{line}:5\n  |\n'
+    span = {'file_name': file, 'line_start': line, 'column_start': 5, 'is_primary': True}
+    body = {'level': level, 'message': message, 'code': {'code': code}, 'spans': [span], 'rendered': rendered}
+    return json.dumps({'reason': 'compiler-message', 'message': body})
+
+
+def _json_run(*diagnostics: str) -> str:
+    """A planted JSON cargo run: a progress line, the *diagnostics*, a non-message record and cargo's error."""
+    finished = json.dumps({'reason': 'build-finished', 'success': False})
+    lines = ['    Checking numerics v0.1.0', *diagnostics, finished, 'error: could not compile `numerics` (lib)']
+    return '\n'.join(lines) + '\n'
+
+
+def _ids(command: str, output: str) -> list[str]:
+    return sorted(_cargo_failures.cells(f'cargo {command} rust/Cargo.toml', command, 101, output))
+
+
+def test_each_clippy_error_is_a_child_cell_whose_id_survives_a_shifted_line() -> None:
+    """D107 (1): a red clippy cell named nothing below the command; each error-level lint is now its own cell.
+
+    The id is ``<lint>@<file>`` (k-th repeat ``#k``), never the line: an edit above a finding keeps its id.
+    """
+    base = _json_run(
+        _diagnostic('clippy::needless_return', 'crates/a/src/lib.rs', 10),
+        _diagnostic('clippy::needless_return', 'crates/a/src/lib.rs', 30),
+        _diagnostic('clippy::cast_lossless', 'crates/a/src/lib.rs', 12, level='warning'),
+        _diagnostic('clippy::unwrap_used', 'crates\\b\\src\\x.rs', 4),
+    )
+    found = _cargo_failures.cells(_CLIPPY, 'clippy', 101, base)
+    assert sorted(found) == [
+        _CLIPPY,
+        f'{_CLIPPY}::clippy::needless_return@crates/a/src/lib.rs',
+        f'{_CLIPPY}::clippy::needless_return@crates/a/src/lib.rs#2',
+        f'{_CLIPPY}::clippy::unwrap_used@crates/b/src/x.rs',
+    ], 'a warning is no finding; a Windows path reads as posix'
+    child = found[f'{_CLIPPY}::clippy::unwrap_used@crates/b/src/x.rs'].cell.reason
+    assert child is not None
+    assert (child.kind, child.text) == ('assertion', 'error: planted finding\n --> crates\\b\\src\\x.rs:4:5\n  |')
+    parent = found[_CLIPPY].cell.reason
+    assert parent is not None
+    assert parent.text.startswith(f'{_CLIPPY} exited 101: 3 finding(s): clippy::needless_return@crates/a/src/lib.rs')
+    shifted = _json_run(
+        _diagnostic('clippy::needless_return', 'crates/a/src/lib.rs', 14),
+        _diagnostic('clippy::needless_return', 'crates/a/src/lib.rs', 34),
+        _diagnostic('clippy::unwrap_used', 'crates/b/src/x.rs', 9),
+    )
+    assert _ids('clippy', shifted) == sorted(found), 'a shifted line keeps every id'
+
+
+def test_each_rustdoc_warning_or_error_is_a_child_cell() -> None:
+    output = _json_run(
+        _diagnostic('rustdoc::broken_intra_doc_links', 'src/lib.rs', 3, level='warning'),
+        _diagnostic('rustdoc::bare_urls', 'src/lib.rs', 8),
+    )
+    assert _ids('doc', output) == [
+        'cargo doc rust/Cargo.toml',
+        'cargo doc rust/Cargo.toml::rustdoc::bare_urls@src/lib.rs',
+        'cargo doc rust/Cargo.toml::rustdoc::broken_intra_doc_links@src/lib.rs',
+    ]
+
+
+@pytest.mark.parametrize(
+    ('output', 'kind', 'tail'),
+    [
+        (_json_run(_diagnostic('E0308', 'src/lib.rs', 3, message='mismatched types')), 'compile', 'mismatched types'),
+        (
+            '    Checking numerics v0.1.0\nerror: could not compile `numerics`\n',
+            'compile',
+            'could not compile `numerics`',
+        ),
+        ('error: toolchain 1.92 is not installed\n', 'compile', 'not installed'),
+        ('', 'environment', 'exited 101 with no parsable finding'),
+    ],
+    ids=['rustc-coded-error', 'no-diagnostic', 'toolchain-refusal', 'nothing-parsable'],
+)
+def test_a_lint_run_with_no_parsable_finding_keeps_one_cell_naming_why(output: str, kind: str, tail: str) -> None:
+    """PLANTED CONTROL: a build break or an empty run makes no child, so the gate's command-only refusal says why."""
+    for command in ('clippy', 'doc'):
+        found = _cargo_failures.cells(f'cargo {command} rust/Cargo.toml', command, 101, output)
+        ((name, cell),) = found.items()
+        assert name == f'cargo {command} rust/Cargo.toml'
+        assert cell.cell.reason is not None
+        assert (cell.cell.reason.kind, cell.cell.reason.text.endswith(tail)) == (kind, True)
+
+
+def test_a_red_clippy_cluster_item_and_verify_step_name_each_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cluster item (run_item) and verify's boxed step (_boxed_tee) read the same findings as the producer."""
+    planted = _json_run(_diagnostic('clippy::unwrap_used', 'src/lib.rs', 4))
+    finding = f'{_CLIPPY}::clippy::unwrap_used@src/lib.rs'
+    monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: 'cargo')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, planted))
+    with pytest.raises(Failed) as failed:
+        cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'clippy', 'node': _CLIPPY})
+    assert list(cast('dict[str, Any]', failed.value.value)['failures']) == [finding]
+
+    def tee(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+        del cwd
+        handle.write(planted[:40])  # a write split mid-record still renders whole lines
+        handle.write(planted[40:])
+        return _boxed(lambda _child: 101)(argv)
+
+    log = io.StringIO()
+    red = cargostep.step(tmp_path, 'rust/Cargo.toml', 'clippy', handle=log, tee=tee, cargo='cargo')
+    assert red.failures == (_CLIPPY, finding)
+    shown = log.getvalue()
+    assert 'error: planted finding\n --> src/lib.rs:4:5' in shown, 'the log shows the rendered diagnostic'
+    assert '"reason"' not in shown, 'no raw JSON record reaches the log'
+    assert '    Checking numerics v0.1.0\n' in shown
+
+
+def test_clippy_and_doc_speak_json_and_test_does_not() -> None:
+    for command, json_format in (('clippy', True), ('doc', True), ('test', False), ('check', False)):
+        assert ('--message-format=json' in cargostep.argv('cargo', 'Cargo.toml', command)) is json_format

@@ -268,3 +268,14 @@ def test_session_start_says_each_reclaimed_tree_and_its_cause_once(
     said.clear()
     assert main(['--session-start'], stdin=io.StringIO(payload)) == 0
     assert said == [], 'each reclaim is said once'
+
+
+def test_the_session_start_report_also_says_what_the_machine_reclaim_took(tmp_path: Path) -> None:
+    """The machine pass writes ``reclaim-machine/``; an environment it took was never reported (2026-12-16)."""
+    logs = tmp_path / 'output' / 'logs' / '26' / '12' / '16' / 'reclaim-machine'
+    logs.mkdir(parents=True)
+    env = tmp_path / '.claude' / 'worktrees' / 'donor' / '.venvs' / 'k-20261216T000000Z'
+    (logs / '004522-1.log').write_text(f'reclaimed {env}  (moved aside; its removal follows)\n', encoding='utf-8')
+    said = reclaimrun.unreported(tmp_path)
+    assert any(str(env) in line and 'environment reclaimed' in line for line in said), said
+    assert reclaimrun.unreported(tmp_path) == ()

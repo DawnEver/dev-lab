@@ -31,7 +31,10 @@ dev-lab, every overlay laid on it imported that kit, and ENV-BEHIND-LOCK refused
 donor with any mismatch is passed over; :func:`dev_lab.dev.venvfollow.stamp` refuses to stamp one.
 
 RECLAIM SPARES A LENT ENVIRONMENT: :func:`borrowers` names every overlay, in any worktree of the repository, that
-reads an environment; :func:`dev_lab.dev.venvcurrent.reclaim` keeps an environment while one does.
+reads an environment; :func:`dev_lab.dev.venvcurrent.reclaim` keeps an environment while one does. A LENDING TREE
+KEEPS ITS ENVIRONMENTS (incident 2026-12-16: the machine pass took a merged, idle donor's env, and two worktrees'
+overlays lost ``lab_commons`` and ``dev_lab`` mid-run): :func:`lends` is the one reason every reclaim of a WHOLE
+tree's environments reads -- :func:`dev_lab.dev.machinereclaim.lane_envs` and :func:`dev_lab.dev.reclaim.leases`.
 """
 
 from __future__ import annotations
@@ -51,7 +54,7 @@ from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import HOME, named
 
-__all__ = ['BORROWED', 'BORROW_PTH', 'borrowers', 'donor', 'lay_overlay', 'site_packages', 'unpinned']
+__all__ = ['BORROWED', 'BORROW_PTH', 'borrowers', 'donor', 'lay_overlay', 'lends', 'site_packages', 'unpinned']
 
 #: The file at an overlay's root naming the environment it borrows (one absolute path).
 BORROWED: Final = 'borrowed-env.txt'
@@ -207,6 +210,20 @@ def borrowers(env: Path, *, checkouts: tuple[Path, ...] | None = None) -> tuple[
             ):
                 found.append(overlay)
     return tuple(found)
+
+
+def lends(tree: Path, *, checkouts: tuple[Path, ...] | None = None) -> str:
+    """Why *tree*'s environments stay: ``lends <env> to N overlay(s), first <overlay>``; ``''`` when none is borrowed.
+
+    *checkouts* are the worktrees of *tree*'s repository when the caller already listed them; an overlay in *tree*
+    itself goes with it and never counts.
+    """
+    home = Path(tree) / HOME
+    others = None if checkouts is None else tuple(c for c in checkouts if Path(c).resolve() != Path(tree).resolve())
+    for env in sorted(home.iterdir()) if home.is_dir() else ():
+        if env.is_dir() and (users := [u for u in borrowers(env, checkouts=others) if not u.is_relative_to(tree)]):
+            return f'lends {env} to {len(users)} overlay(s), first {users[0]}'
+    return ''
 
 
 # ORIGINAL: 2026-12-05, a worktree borrows a built environment of its key

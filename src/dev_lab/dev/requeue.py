@@ -25,7 +25,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev.producer import RETRYABLE, Owner, owner_of
+from dev_lab.dev.producer import REQUEUES, RETRYABLE, Owner, owner_of
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -59,7 +59,8 @@ def newest_head(sha: str, tip: str) -> bool:
 def requeued(history: Sequence[CommitStatus], *, newest: bool, now: datetime) -> bool:
     """Whether the last of *history* (one context's posts, oldest first) is a release the next tick claims again.
 
-    A :data:`RETRYABLE` release always is; otherwise its class decides (:data:`RETRIES`), counting every release of
+    A :data:`RETRYABLE` or :data:`~dev_lab.dev.producer.REQUEUES` release always is; otherwise its class decides
+    (:data:`RETRIES`), counting every release of
     that class in *history*: ``code`` and an unowned ``error`` never are, a bounded class until its limit -- and
     only while its sha is the *newest* head (:func:`newest_head`); a superseded one stays settled. A spaced class
     (:data:`SPACING`) is due only once its spacing times the releases spent has passed since its last one, by the
@@ -68,7 +69,7 @@ def requeued(history: Sequence[CommitStatus], *, newest: bool, now: datetime) ->
     if not history or history[-1].state != 'error':
         return False
     last = history[-1]
-    if last.description.startswith(RETRYABLE):
+    if last.description.startswith((RETRYABLE, REQUEUES)):
         return True
     owner = owner_of(last.state, last.description)
     if owner is None or not newest:

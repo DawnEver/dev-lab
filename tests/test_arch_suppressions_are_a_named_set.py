@@ -3276,6 +3276,74 @@ ALLOWED: Final[dict[Site, str]] = {
         'S105',
         "self.token = 'tok'",
     ): "a fake client's token: no secret",
+    (
+        'src/dev_lab/dev/hookserve.py',
+        'PLC0415',
+        'from dev_lab.dev._hookservice import serve',
+    ): 'the client verbs (start, session-start, health, stop) must not import http.server and the email '
+    'package (0.6 s on a scanned box; test_the_client_verbs_import_no_http_machinery holds it), so only '
+    'the serve verb loads the service',
+    (
+        'src/dev_lab/dev/_hookservice.py',
+        'BLE001',
+        'except Exception as crashed:',
+    ): "the resident service answers every caller: one request's crash becomes a fail-closed deny for "
+    'PreToolUse, never the death of the process every hook call goes through',
+    (
+        'src/dev_lab/dev/family/__init__.py',
+        'PLC0415',
+        'from lab_commons.hpc.declared import RetiredTable',
+    ): 'the hook dispatcher imports family on every hook call; lab_commons.hpc costs 0.3 s and only a '
+    "retired table's refusal needs it",
+    (
+        'src/dev_lab/dev/family/__init__.py',
+        'PLC0415',
+        'from lab_commons.hpc.declared import kit_tables',
+    ): 'the same 0.3 s: declared_table, the per-hook-call reader, never pays it; only declared_in (a '
+    'pyproject read) does',
+    (
+        'src/dev_lab/dev/hookdispatch.py',
+        'PLC0415',
+        'import traceback',
+    ): 'the dispatcher runs per hook call under a five-second budget; traceback costs 0.2 s and is needed '
+    'only when a handler crashed',
+    (
+        'src/dev_lab/dev/hookdispatch.py',
+        'PLC0415',
+        'from dev_lab.dev.disclosure import details_for as said',
+    ): "only a detached hand-off names its details; the dispatcher's common path never loads disclosure",
+    (
+        'src/dev_lab/dev/hookdispatch.py',
+        'PLC0415',
+        'import ctypes',
+    ): "ctypes lowers the background runner's priority on Windows; only the runner process loads it, never a hook call",
+    (
+        'src/dev_lab/dev/hookhandoff.py',
+        'PLC0415',
+        'from lab_commons.liveness import still_the_same_process',
+    ): "the hook's common path (enqueue and read deferred answers) never checks a process; liveness loads "
+    'only where a runner is judged',
+    (
+        'src/dev_lab/dev/hookhandoff.py',
+        'PLC0415',
+        'from dev_lab.dev.backgroundrun import detach_argv',
+    ): 'backgroundrun costs 1 s of imports and is needed only when a job actually starts, not on every hook call',
+    (
+        'src/dev_lab/dev/hookhandoff.py',
+        'PLC0415',
+        'from lab_commons.liveness import creation_stamp',
+    ): "the same: a process stamp is read only where a runner is started or judged, off the hook's common path",
+    (
+        'src/dev_lab/dev/storage.py',
+        'PLC0415',
+        'from lab_commons import objects as _objects',
+    ): 'storage is imported by checkout on every hook call; lab_commons.objects costs 0.4 s and only the '
+    'rclone render and a run store read it',
+    (
+        'src/dev_lab/dev/storage.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.grantslice import read_machine',
+    ): 'only the storage CLI reads the machine grant; the hpcaccount package is never paid by the library callers',
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

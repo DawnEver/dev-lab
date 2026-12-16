@@ -34,7 +34,9 @@ first, re-measuring the repository's volume after each phase:
 1. ``lanes`` -- :func:`lane_envs`: every linked worktree whose HEAD is an ancestor of a holder ref (the trunk's
    authority or a session's integration, :func:`dev_lab.dev.branchset.holders`), with no tracked change nor
    untracked work, not live (:func:`dev_lab.dev.reclaim.occupancy`, :func:`dev_lab.dev.livesession.live_session`),
-   loses its ``.venvs/*`` and ``.venv`` (each whole or not at all, :func:`dev_lab.dev.venvcurrent.reclaimed`);
+   loses its ``.venvs/*`` and ``.venv`` (each whole or not at all, :func:`dev_lab.dev.venvcurrent.reclaimed`) --
+   unless another worktree's overlay borrows one (:func:`dev_lab.dev.venvshare.lends`); its ``.venv`` goes only
+   with every environment;
 2. ``envs`` -- :func:`dev_lab.dev.venvprune.sweep`: superseded and abandoned environments of the checkout's trees;
 3. ``trees`` -- :func:`dev_lab.dev.branchset.apply_local`: landed, clean, unoccupied worktrees removed whole, then
    landed local branches deleted, pinned to the sha a fresh ancestry check saw;
@@ -76,6 +78,7 @@ from dev_lab.dev.reclaimmemo import Memo, branch_tips, key
 from dev_lab.dev.venvcurrent import RECLAIMING, reclaimed
 from dev_lab.dev.venvpointer import HOME, POINTER, is_link
 from dev_lab.dev.venvprune import sweep
+from dev_lab.dev.venvshare import lends
 
 __all__ = [
     'BUDGET_S', 'INTERVAL_S', 'MARGIN_BYTES', 'PHASES', 'Pass', 'Phase', 'detach', 'drain', 'lane_envs',
@@ -166,7 +169,9 @@ def lane_envs(
     held = ancestry(root, holders)
     memo = memo if memo is not None else Memo()
     out: list[str] = []
-    for tree, _branch in (worktrees(root) or ())[1:]:
+    listed = worktrees(root) or ()
+    checkouts = tuple(path for path, _branch in listed)
+    for tree, _branch in listed[1:]:
         envs = [env for env in _env_dirs(tree) if not env.name.endswith(RECLAIMING)]
         if not envs:
             continue
@@ -179,10 +184,12 @@ def lane_envs(
             memo.remember('lanes', tree, stamp if held is not None else '', why)  # a git failure is not remembered
         if not why and (is_occupied(tree) or live_session(tree, quiet_s)):
             why = 'live'
+        why = why or lends(tree, checkouts=checkouts)
         if not why:
-            out.extend(reclaimed(env, remove=remove) for env in envs)
-            if is_link(tree / POINTER):
-                (tree / POINTER).unlink(missing_ok=True)
+            said = [reclaimed(env, remove=remove) for env in envs]
+            out.extend(said)
+            if is_link(tree / POINTER) and all(line.startswith('reclaimed') for line in said):
+                (tree / POINTER).unlink(missing_ok=True)  # a kept environment keeps the pointer naming it
             continue
         out.append(f'kept     {tree}  ({why})')
     return tuple(out)

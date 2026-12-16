@@ -15,6 +15,7 @@ import _arch_corpus
 import pytest
 from lab_commons import launch
 
+from dev_lab.dev import strays
 from dev_lab.dev.codeplace import FAMILY_STRAY_ROOTS
 from dev_lab.dev.disclosure import problems
 from dev_lab.dev.retiredfiles import RetiredFile
@@ -305,3 +306,18 @@ def test_only_the_strays_this_session_wrote_are_judged(tmp_path) -> None:
     assert 'someone-else.log' not in reason
     assert stray_refusal(tmp_path, mentions='nothing of theirs') is None
     assert 'someone-else.log' in (stray_refusal(tmp_path) or '')  # PLANTED: without a transcript, all are judged
+
+
+def test_a_resident_census_reruns_no_git_until_a_file_or_a_ref_moves(tmp_path, monkeypatch) -> None:
+    """The resident hook service asks on every Stop: the carried answer is cached on the files' and refs' stamps."""
+    _integrated(tmp_path)
+    _plant(tmp_path, 'src/a.py')
+    _pushed_pr_head_holding(tmp_path, 'src/a.py')
+    assert strays.carried(tmp_path, ['src/a.py']) == {'src/a.py'}
+    calls: list[list[str]] = []
+    real = strays._git
+    monkeypatch.setattr(strays, '_git', lambda root, args, stdin='': calls.append(args) or real(root, args, stdin))
+    assert strays.carried(tmp_path, ['src/a.py']) == {'src/a.py'}
+    assert calls == []
+    launch.run(['git', '-C', str(tmp_path), 'update-ref', '-d', 'refs/remotes/origin/pr/t/f'], check=True)
+    assert strays.carried(tmp_path, ['src/a.py']) == set()  # PLANTED: the ref is gone, the cache must not answer

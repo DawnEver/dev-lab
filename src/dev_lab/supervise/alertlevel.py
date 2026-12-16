@@ -101,7 +101,9 @@ CONDITIONS: Final = frozenset({HEALTH, FLEET_DARK, SUPERVISE_REFUSED, SERVER_PRE
 PAGES: Final = CONDITIONS | {RELOCK_STUCK}
 #: How long a condition must hold continuously before it pages.
 HOLD: Final[Mapping[str, timedelta]] = {HEALTH: timedelta(minutes=15), FLEET_DARK: timedelta(hours=1)}
-#: When the day's digest goes out, unless ``[alerts] digest_at`` declares another (toolchain ledger D191).
+#: When the day's digest goes out, unless ``[alerts] digest_at`` declares another (toolchain ledger D191); the one
+#: source :data:`dev_lab.supervise.config.DEFAULTS` declares it from (config imports the tomlkit-backed loader, which
+#: the light merge door's verbs reaching this module must not).
 DIGEST_AT: Final = '08:00 UTC'
 #: The key ``digest_at`` replaced (D191: a value carries its unit and zone), refused naming its replacement.
 _RETIRED_DIGEST_HOUR: Final = 'digest_hour'

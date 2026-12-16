@@ -52,7 +52,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, heavybox
-from dev_lab.dev._cargo_failures import Tap, item_result, spawn_captured, step_report
+from dev_lab.dev._cargo_failures import JSON, Tap, item_result, spawn_captured, step_report
 from dev_lab.dev._cargo_failures import cells as ran_cells
 from dev_lab.dev._famconfig_cargo_rows import clippy_flags
 from dev_lab.dev.harness import child_env
@@ -242,9 +242,9 @@ def argv(cargo: str, manifest: str, command: str) -> list[str]:
     tail = {
         'check': ['--workspace', '--all-targets', '--locked'],
         'fmt': ['--all', '--', '--check'],
-        'clippy': ['--workspace', '--all-targets', '--locked', '--', *clippy_flags()],
+        'clippy': ['--workspace', '--all-targets', '--locked', JSON, '--', *clippy_flags()],  # JSON: findings
         # rustdoc's own flags as a --config, so the deny rides the argv on every host, not an env to forget.
-        'doc': ['--workspace', '--no-deps', '--locked', '--config', 'build.rustdocflags=["-D", "warnings"]'],
+        'doc': ['--workspace', '--no-deps', '--locked', JSON, '--config', 'build.rustdocflags=["-D", "warnings"]'],
         'test': ['--workspace', '--locked'],
     }[command]
     return [cargo, command, '--manifest-path', manifest, *tail]

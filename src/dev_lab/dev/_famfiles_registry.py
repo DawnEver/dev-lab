@@ -162,6 +162,8 @@ PROJECT_FILES: Final[dict[str, ProjectFile]] = {
             RUST_TOOLCHAIN,
         ),
         _g('uv.lock', 'famtests.lockpin pins it; forge relock and forge sync freshen it (PIN + FRESHNESS)', None),
+        _o('Cargo.toml', 'the Rust workspace: its members are the repo`s crates (cargolints renders only its lints)'),
+        _o('Cargo.lock', 'the repo`s resolved crate graph, written by cargo from its own workspace'),
         _o('LICENSE', 'the license is the repo`s: MIT, Apache-2.0 and LGPL-3.0 are all in use, one repo has none'),
         _o('README.md', 'its subject is the repo'),
         _o('Makefile', 'its targets and recipes are the repo`s; the family contract retired 2026-11-24'),

@@ -204,6 +204,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   each fails differently, and installing is an EXPLICIT request that never clobbers an unrelated
   setting, matcher, or an engine lab-commons did not ship. A TRACKED file moves only as
   :mod:`~dev_lab.dev.trackedrender` decides. Not re-exported below.
+* :mod:`dev_lab.dev.guardrows` -- the guard's settings rows: which hook rows the renderer owns, the wiring it
+  renders (``wire_settings``), the transport a checkout's settings carry, and where a file drifts.
 * :mod:`dev_lab.dev.trackedrender` -- a render moves a TRACKED file only under the checkout's own kit (its
   ``src/dev_lab``, or the dev-lab commit its ``uv.lock`` pins) in a linked worktree, never a main checkout;
   a refusal names the files, the kit and pin, and the door (toolchain O14). Not re-exported below.
@@ -214,6 +216,10 @@ are too unqualified to survive being flattened into a namespace this wide.
   ``may_block``/``once``/``timeout`` and five-second budget enforced, the answers merged into one.
 * :mod:`dev_lab.dev.hookhandoff` -- what a hook cannot finish in its budget: one queue and one runner per repo that
   run it to completion, and the session's deferred answers.
+* :mod:`dev_lab.dev.hookserve` -- the resident per-user hook service (PROPOSED, opt-in ``HOOK_TRANSPORT = 'http'``):
+  one loopback process answering every hook call with the same engine and dispatcher the command rows run.
+* :mod:`dev_lab.dev.hooktransport` -- how a settings row reaches its judge: the ``HOOK_TRANSPORT`` switch, the
+  service's loopback address and bearer variable, and the shape of an HTTP row.
 * :mod:`dev_lab.dev.gitdirs` -- a checkout's git dir and common dir, read off ``.git`` without starting git.
 * :mod:`dev_lab.dev.docsite` -- the documentation-site driver: a TABLE of sub-sites, every
   subprocess checked and bounded, and a missing toolchain that SKIPS and SAYS SO on the portal page
@@ -584,7 +590,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgenotice` -- ``forge notices``: a red, conflicting or stalled PR head, told to its sessions.
 * :mod:`dev_lab.dev.forgetry` -- ``forge try <paths>``: named tests on a host with room now, or ``no room`` at once.
 * :mod:`dev_lab.dev.forgetrain` -- ``forge train build/show/land``: N member PRs merged into one train, landed as one.
-* :mod:`dev_lab.dev.forgeyield` -- a seat whose integration run waits queued claims no PR run and withdraws theirs.
+* :mod:`dev_lab.dev.forgeyield` -- a seat whose integration run waits queued holds its PR runs while they occupy.
 * :mod:`dev_lab.dev.forgewait` -- a part's wait answered, bounded and seen: why a box does not admit it, until when.
 * :mod:`dev_lab.dev.forgecontexts` -- the status contexts under ``tests/``: the part prefix, and those never a part.
 * :mod:`dev_lab.dev.forgesecurity` -- ``tests/security``, one status per head from a serve step; a merge condition.

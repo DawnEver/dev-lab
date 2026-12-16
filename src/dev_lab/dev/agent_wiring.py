@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from dev_lab.dev._guard_repair import REPAIR_SEQUENCE, repair_check
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.hooktransport import HOOK_TRANSPORT, TRANSPORTS, http_hook, service_url
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -36,9 +37,11 @@ __all__ = [
     'BACKGROUND_BOUND_S',
     'CATALOG_REL',
     'DECLARED_TABLE',
+    'DENY_FRONT',
     'DISPATCH_BUDGET_S',
     'DISPATCH_MODULE',
     'ENGINE_REL',
+    'GATE_REL',
     'GUARD_BUDGET_S',
     'HOOK_COMMAND',
     'HOOK_TIMEOUT_S',
@@ -47,6 +50,7 @@ __all__ = [
     'REINSTALL_COMMAND',
     'RESOLVER_REL',
     'RULES_REL',
+    'SERVICE_WIRE',
     'SETTINGS_REL',
     'SHELL_TOOLS',
     'WIRING',
@@ -57,6 +61,7 @@ __all__ = [
     'declared',
     'dispatch_command',
     'events',
+    'hook_command',
     'import_root',
     'rows',
     'wiring',
@@ -99,14 +104,43 @@ KIT_INSTALLED: Final = frozenset({ENGINE_REL, LAUNCHER_REL, RESOLVER_REL, CATALO
 #: guard that refuses its own repair has no door. A LIVE engine judges every command, repairs included.
 REINSTALL_COMMAND: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.agent_guard --install'
 
-HOOK_COMMAND: Final = (
-    f'e="$CLAUDE_PROJECT_DIR/{ENGINE_REL}"; r="$CLAUDE_PROJECT_DIR/{RULES_REL}"; i=$(cat); '
-    'if [ -f "$e" ] && [ -f "$r" ]; then printf %s "$i" | node "$e" "$r"; x=$?; [ $x = 0 ] && exit 0; '
-    'w="the engine exited $x"; else w="no engine at $e or no rules at $r"; '
-    '[ -f "${e%.cjs}.js" ] && w="$w (a stale .js engine predates the .cjs rename)"; fi; '
-    f'printf %s "$i" | {repair_check()} && exit 0; '
-    'echo "agent-guard: $w -- refused (fail closed); repair: ' + REPAIR_SEQUENCE.replace('"', '\\"') + '" >&2; exit 2'
-)
+#: THE DENY FRONT, ONE DECLARED SWITCH (docs-src/dev/native-speed.md, stage 1): ``'node'`` runs the engine for every
+#: shell call; ``'gate'`` runs ``devlab-gate`` (``rust/crates/dev/gate``), which answers a call no row fires on natively
+#: and hands a call some row fires on to the same engine for its verdict. The engine stays the default until the gate
+#: is proven on every box; flipping this and re-running ``agent_guard --install`` is the whole change -- never both
+#: fronts at once, and an absent gate is the broken guard below (refused, loudly), never a silent fall back to node.
+DENY_FRONT: Final = 'node'
+#: Where ``dep`` places the gate binary (``.exe`` on Windows): one stable path in the checkout's environment.
+GATE_REL: Final = '.venv/bin/devlab-gate'
+
+
+def hook_command(front: str) -> str:
+    """The PreToolUse shell row for deny front *front* (``'node'`` or ``'gate'``): any exit but 0 fails closed."""
+    if front == 'gate':
+        run = (
+            f'g="$CLAUDE_PROJECT_DIR/{GATE_REL}"; [ -f "$g" ] || g="$g.exe"; r="$CLAUDE_PROJECT_DIR/{RULES_REL}"; '
+            'i=$(cat); if [ -f "$g" ] && [ -f "$r" ]; then printf %s "$i" | "$g" pre-tool-use "$r"; x=$?; '
+            '[ $x = 0 ] && exit 0; w="the gate exited $x"; else w="no gate at $g or no rules at $r"; fi; '
+        )
+    elif front == 'node':
+        run = (
+            f'e="$CLAUDE_PROJECT_DIR/{ENGINE_REL}"; r="$CLAUDE_PROJECT_DIR/{RULES_REL}"; i=$(cat); '
+            'if [ -f "$e" ] && [ -f "$r" ]; then printf %s "$i" | node "$e" "$r"; x=$?; [ $x = 0 ] && exit 0; '
+            'w="the engine exited $x"; else w="no engine at $e or no rules at $r"; '
+            '[ -f "${e%.cjs}.js" ] && w="$w (a stale .js engine predates the .cjs rename)"; fi; '
+        )
+    else:
+        msg = f"deny front {front!r} is neither 'node' nor 'gate' (agent_wiring.DENY_FRONT)"
+        raise ValueError(msg)
+    return (
+        run + f'printf %s "$i" | {repair_check()} && exit 0; '
+        'echo "agent-guard: $w -- refused (fail closed); repair: '
+        + REPAIR_SEQUENCE.replace('"', '\\"')
+        + '" >&2; exit 2'
+    )
+
+
+HOOK_COMMAND: Final = hook_command(DENY_FRONT)
 
 
 #: The tools that issue a command line. A rule about a COMMAND can only be enforced where a command
@@ -239,6 +273,10 @@ class Wire:
 
 _STOPS: Final = ('Stop', 'SubagentStop')
 
+#: The service's start at session start, under the http transport only: its OWN command row (:func:`rows`), not a
+#: handler of the dispatcher, so the transport is a fact of the checkout's settings alone and never of the package.
+SERVICE_WIRE: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.hookserve session-start'
+
 #: THE WIRING, ONE TABLE, AND EACH CHECK HAS ONE TRIGGER. Before every shell call: no handler -- a check judging a
 #: command is an engine deny row, so a shell call starts one interpreter (the journal door asks Python only on a
 #: match, ``_deny_journal_row``); before every write: the codeplace write hook (a report under output/, a write-prone
@@ -306,12 +344,23 @@ WIRING: Final = (
 
 @dataclass(frozen=True, slots=True)
 class Row:
-    """One rendered settings row: its event, its matcher (``None``: every call), its command and its timeout."""
+    """One rendered settings row: its event, its matcher (``None``: every call), its command and its timeout.
+
+    An HTTP row (:mod:`~dev_lab.dev.hooktransport`) has a *url* instead of a command; *blocks*: a failed call refuses.
+    """
 
     event: str
     matcher: str | None
     command: str
     timeout: int
+    url: str = ''
+    blocks: bool = False
+
+    def hook(self) -> dict[str, Any]:
+        """The settings ``hooks`` entry this row renders."""
+        if not self.url:
+            return {'type': 'command', 'command': self.command, 'timeout': self.timeout}
+        return http_hook(self.url, self.timeout, blocks=self.blocks)
 
 
 #: The ``pyproject.toml`` table a repo declares its own handlers in: ``[[tool.dev_lab.agent_hooks]]``.
@@ -437,21 +486,34 @@ def events(wires: tuple[Wire, ...] = WIRING) -> tuple[str, ...]:
     return tuple(dict.fromkeys(event for wire in wires for event in wire.events))
 
 
-def rows(root: Path | None = None) -> tuple[Row, ...]:
+def _row(event: str, matcher: str | None, command: str, transport: str) -> Row:
+    if transport == 'command' or event == SELF_HEAL_EVENT:
+        return Row(event, matcher, command, HOOK_TIMEOUT_S)
+    if transport == 'http':
+        return Row(event, matcher, '', HOOK_TIMEOUT_S, url=service_url(event), blocks=event == 'PreToolUse')
+    msg = f'hook transport {transport!r} is not one of {TRANSPORTS} (hooktransport.TRANSPORTS)'
+    raise ValueError(msg)
+
+
+def rows(root: Path | None = None, transport: str = HOOK_TRANSPORT) -> tuple[Row, ...]:
     """THE RENDERED ROWS, derived: the engine, then one dispatcher row per event of :func:`wiring` (*root*).
 
     A row's matcher is the union of its handlers' tools -- none when any handler sees every call -- and every row's
-    timeout is :data:`HOOK_TIMEOUT_S`: the dispatcher keeps its own budget inside it and hands the rest off.
+    timeout is :data:`HOOK_TIMEOUT_S`: the dispatcher keeps its own budget inside it and hands the rest off. With
+    *transport* ``'http'`` all rows but the session start post to the resident service (``hookserve``).
 
     Raises:
         WireRefused: *root*'s declaration is refused (:func:`declared`).
+        ValueError: *transport* is neither ``'command'`` nor ``'http'``.
 
     """
     every = wiring(root)
-    out = [Row('PreToolUse', '|'.join(SHELL_TOOLS), HOOK_COMMAND, HOOK_TIMEOUT_S)]
+    out = [_row('PreToolUse', '|'.join(SHELL_TOOLS), HOOK_COMMAND, transport)]
     for event in events(every):
         wires = [wire for wire in every if event in wire.events]
         tools = tuple(dict.fromkeys(tool for wire in wires for tool in wire.tools))
         matcher = None if any(not wire.tools for wire in wires) else '|'.join(tools)
-        out.append(Row(event, matcher, dispatch_command(event), HOOK_TIMEOUT_S))
+        out.append(_row(event, matcher, dispatch_command(event), transport))
+    if transport == 'http':
+        out.append(Row(SELF_HEAL_EVENT, None, SERVICE_WIRE, HOOK_TIMEOUT_S))
     return tuple(out)
