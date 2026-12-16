@@ -14,6 +14,7 @@ from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
 from dev_lab.dev import allocation, devservers, remote
 from dev_lab.dev.retired import family
+from dev_lab.dev.vendorseats import capability_seat_refusals
 from dev_lab.ops import clientkeys
 
 __all__ = [
@@ -38,7 +39,6 @@ __all__ = [
     'VENDOR',
     'VENDOR_FEATURE',
     'app_tables',
-    'capability_seat_refusals',
     'channel_defects',
     'check',
     'check_family',
@@ -51,12 +51,12 @@ __all__ = [
 #: One vendor install's keys. ``seats`` (a positive int or "unlimited") is parsed by lab-commons ``seat_count`` in
 #: :func:`dev_lab.ops.configcheck.vendor_seat_defects`, not here: this module is on the hook path, the box is not.
 #: ``in_use`` -- the live processes that mean a seat is taken (``{ process = [...] }``); every TABLE-valued key is a
-#: SUB-FEATURE of the vendor's licence (``[dev.vendors.ansys.mapdl]``), its keys :data:`VENDOR_FEATURE` (D243: every
+#: SUB-FEATURE of the vendor's license (``[dev.vendors.ansys.mapdl]``), its keys :data:`VENDOR_FEATURE` (D243: every
 #: software seat lives under ``[dev.vendors.<v>]``).
 VENDOR: Final = {
     'seats': object, 'version': str, 'home': str, 'license_server': str, 'license_feature': str, 'in_use': dict,
 }  # fmt: skip
-#: A vendor sub-feature's keys: its own seats, what marks one taken, and its licence feature name.
+#: A vendor sub-feature's keys: its own seats, what marks one taken, and its license feature name.
 VENDOR_FEATURE: Final = {'seats': object, 'in_use': dict, 'license_feature': str}
 #: Every ``[dev]`` key and its type; ``vendors`` and ``forges`` are tables of named entries.
 SCHEMA: Final = {
@@ -372,21 +372,6 @@ def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> l
     found += [f'[dev].{key} is required (host or family file)' for key in REQUIRED if key not in merged]
     found += capability_seat_refusals(host)
     return found + allocation.key_refusals(host)
-
-
-def capability_seat_refusals(host: Mapping[str, Any]) -> list[str]:
-    """Each ``[capabilities.<name>] seats`` of a development host file, refused with its move (D243, no compatibility).
-
-    A software seat lives under ``[dev.vendors.<vendor>]`` (a sub-feature as ``[dev.vendors.<vendor>.<name>]``); the
-    render writes its ``[capabilities.<name>]`` row. A capability without seats (a marker) is not a seat.
-    """
-    return [
-        f'[capabilities.{name}] seats is a software seat read from [dev.vendors.<vendor>] only (D243, no compatibility '
-        f'path).\nDoor: move it to [dev.vendors.{name}] seats, or to its vendor sub-feature '
-        f'[dev.vendors.<vendor>.{name}] seats (with its in_use), and drop the [capabilities.{name}] table'
-        for name, row in _table(host, 'capabilities').items()
-        if isinstance(row, dict) and 'seats' in row
-    ]
 
 
 def check_family(family: Mapping[str, Any]) -> list[str]:

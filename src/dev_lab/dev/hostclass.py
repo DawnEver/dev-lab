@@ -185,7 +185,7 @@ def strong_hosts() -> list[str]:
     clone = hosts_clone()
     if clone is None or not (clone / 'hosts').is_dir():
         return []
-    found = []
+    found: list[str] = []
     for path in sorted((clone / 'hosts').glob('*.toml')):
         try:
             cls, why = class_of(path.stem)
@@ -262,5 +262,5 @@ def strong_seats(seats: Iterable[str]) -> str:
     return ', '.join(f'{s} [{describe(s)}]' for s in strong) or '(no strong seat in the ledger)'
 
 
-# renamed from dev_lab.dev.hoststrength (D243, D247): no consumer fork behind it (O54, D87)
+# a new capability, superseding nothing (O54, D87)
 __provenance__ = ('original',)
