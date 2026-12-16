@@ -53,6 +53,7 @@ from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.livesession import LIVE_SESSION, live_session
 from dev_lab.dev.reclaimmemo import Memo, branch_tips
 from dev_lab.dev.reclaimmemo import key as memo_key
+from dev_lab.dev.venvshare import lends
 
 __all__ = [
     'ASIDE',
@@ -387,7 +388,9 @@ def reclaimable(
     * UNOCCUPIED: no process works in, executes from or reads it -- the sweep's own ancestors included
       (:func:`occupancy` by default);
     * NOT A GATE: *gate* names no reason to keep it (:func:`dev_lab.dev.landwait.gate_of`: its HEAD is a sha an
-      open PR holds, its head under review or a LAND's) -- reclaiming it would strand that review or landing.
+      open PR holds, its head under review or a LAND's) -- reclaiming it would strand that review or landing;
+    * NOT A LENDER: no other worktree's overlay borrows one of its environments (:func:`dev_lab.dev.venvshare.lends`)
+      -- removing it would take the packages from under every process that overlay runs.
 
     An orphan directory under *home* is reclaimable iff nothing occupies it and it is not SEVERED (a ``.git``
     file) and holds no runtime. *holders* are the refs whose content counts
@@ -405,6 +408,7 @@ def reclaimable(
     judge = _Judge(holders, declared_generated(root), quiet_s, ancestry(root, holders), deadline)
     declared = host_runtimes() if runtimes is None else runtimes
     tips = branch_tips(root, holders) if memo is not None else {}
+    checkouts = tuple(path for path, _branch in trees)
 
     def judged(tree: Path, branch: str) -> str:
         if memo is None or tree in locked or live_session(tree, quiet_s):
@@ -425,7 +429,8 @@ def reclaimable(
             except _OutOfTime:
                 yield Lease(tree, branch, DEFERRED)
                 continue
-            yield Lease(tree, branch, reason or gate(tree) or (LIVE_REASON if is_occupied(tree) else ''))
+            live = LIVE_REASON if is_occupied(tree) else ''
+            yield Lease(tree, branch, reason or gate(tree) or live or lends(tree, checkouts=checkouts))
         for orphan in orphans:
             yield Lease(orphan, '', runtime_of(orphan, declared) or orphan_reason(orphan, is_occupied))
 
