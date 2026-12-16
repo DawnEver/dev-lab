@@ -16,6 +16,7 @@ import pytest
 from dev_lab.dev import nativespec
 
 _GIT = shutil.which('git') or 'git'
+MATURIN = '[build-system]\nbuild-backend = "maturin"\n'
 PYPROJECT = '[project]\nname = "app"\n[tool.uv.sources]\nnative = { path = "rust/pybind/native", editable = true }\n'
 
 
@@ -41,6 +42,7 @@ NATIVE = {
     'rust/Cargo.toml': '[workspace]\nmembers = ["pybind/native"]\n',
     'rust/Cargo.lock': 'version = 4\n',
     'rust/pybind/native/Cargo.toml': '[package]\nname = "native"\n',
+    'rust/pybind/native/pyproject.toml': MATURIN,
 }
 
 
@@ -63,7 +65,11 @@ def test_the_spec_at_a_commit_is_the_workspace_and_the_buildidentity_doors(
 
 
 def test_a_crate_outside_a_workspace_is_its_own_input() -> None:
-    files = {'pyproject.toml': PYPROJECT, 'rust/pybind/native/Cargo.toml': '[package]\nname = "native"\n'}
+    files = {
+        'pyproject.toml': PYPROJECT,
+        'rust/pybind/native/Cargo.toml': '[package]\nname = "native"\n',
+        'rust/pybind/native/pyproject.toml': MATURIN,
+    }
     spec = nativespec.native_spec(files.get)
     assert spec['inputs'] == ['rust/pybind/native']
 
@@ -74,11 +80,27 @@ def test_a_pure_python_repo_has_no_spec() -> None:
     assert nativespec.native_spec(lambda _p: None) == {}
 
 
+def test_a_python_root_over_a_cargo_workspace_has_no_spec() -> None:
+    """A hatchling root whose workspace builds a standalone binary declares no native; maturin's own crate does."""
+    files = {
+        'pyproject.toml': '[project]\nname = "app"\n[build-system]\nbuild-backend = "hatchling.build"\n',
+        'Cargo.toml': '[workspace]\nmembers = ["rust/gate"]\n',
+        'rust/gate/Cargo.toml': '[package]\nname = "gate"\n',
+    }
+    assert nativespec.native_spec(files.get) == {}
+    files['pyproject.toml'] += '[tool.uv.sources]\nnative = { path = "rust/pybind/native", editable = true }\n'
+    files['rust/pybind/native/Cargo.toml'] = '[package]\nname = "native"\n'
+    files['rust/pybind/native/pyproject.toml'] = MATURIN
+    spec = nativespec.native_spec(files.get)
+    assert (spec['package'], spec['inputs']) == ('native', ['.']), 'PLANTED CONTROL: the maturin source is the native'
+
+
 def test_two_natives_refuse_naming_the_door() -> None:
     files = {
         **NATIVE,
         'pyproject.toml': PYPROJECT + 'other = { path = "rust/pybind/other", editable = true }\n',
         'rust/pybind/other/Cargo.toml': '[package]\nname = "other"\n',
+        'rust/pybind/other/pyproject.toml': MATURIN,
     }
     with pytest.raises(nativespec.NotDerivable, match=r'Door: declare \[tool.lab_commons.hpc\] native'):
         nativespec.native_spec(files.get)

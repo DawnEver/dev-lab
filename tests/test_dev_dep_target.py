@@ -161,6 +161,7 @@ def test_a_bootstrap_refuses_before_the_build_when_rustup_can_choose_no_toolchai
     monkeypatch.setenv('RUSTUP_HOME', str(tmp_path / 'rustup-home'))
     monkeypatch.delenv('RUSTUP_TOOLCHAIN', raising=False)
     monkeypatch.setattr(dep, 'current_env_key', lambda: 'stable')
+    monkeypatch.setattr(buildidentity, 'declared', lambda _root: {})  # this judges the toolchain door, not a build
     calls = []
 
     def run(argv, **kwargs: object) -> SimpleNamespace:

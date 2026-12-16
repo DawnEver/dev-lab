@@ -36,8 +36,9 @@ forge's job, not yours.
   ```
 
   `verify --part <part>` refuses a part whose need maps to an extra this environment lacks, naming the exact sync
-  that adds it (the declared extras plus the missing one, `python -m dev_lab.dev.dep --sync <tree> --extra ...`).
-  Add an extra when a task needs it; never bootstrap a lane with every extra.
+  that adds it (the declared extras plus the missing one,
+  `python -m dev_lab.dev.dep --root <tree> --sync --extra ...`). Add an extra when a task needs it; never bootstrap
+  a lane with every extra.
 
 - An environment is the lock. To run against a family sibling's LOCAL checkout instead of its locked version,
   declare it: per machine in the machine file, or for one run with `--local <name>` (repeatable). The sync
