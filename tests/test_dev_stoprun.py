@@ -10,7 +10,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
@@ -19,7 +19,7 @@ from lab_commons.proc import pid_alive
 
 from dev_lab.dev import proctable
 from dev_lab.dev import stoprun as door
-from dev_lab.dev.proctable import process_table, subtree
+from dev_lab.dev.proctable import Proc, ancestors, process_table, subtree
 from dev_lab.dev.servelock import was_stopped
 from dev_lab.dev.stopapproved import ApprovedRun
 from dev_lab.dev.stoprun import stop
@@ -130,6 +130,27 @@ def _await(path: Path, seconds: float = 20) -> None:
     assert path.is_file(), f'{path.name} never announced itself'
 
 
+def _own(table: Mapping[int, Proc], *planted: int) -> dict[int, Proc]:
+    """*table* cut to this test's own processes: the *planted* trees and this process's ancestry (dev-lab #2037).
+
+    The box's other processes are never read: under load a stranger's row (or a pid recycled while the census
+    ran) made the claim depend on whatever else the box was running.
+    """
+    me = os.getpid()
+    keep = {me, *ancestors(table, me)} | {member for root in planted for member in subtree(table, root)}
+    return {pid: row for pid, row in table.items() if pid in keep}
+
+
+def _all_gone(stamps: Mapping[int, int | None], seconds: float = 10) -> bool:
+    """Whether every stamped process exited: gone, or its pid now names a younger process (recycled)."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if all(not pid_alive(pid) or creation_stamp(pid) != was for pid, was in stamps.items()):
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def test_a_declared_signature_stops_a_planted_tree_and_spares_a_bystander(tmp_path: Path) -> None:
     sleeper, announced = _announcing_sleeper(tmp_path)
     parent_src = f'import subprocess, sys, time; subprocess.Popen([sys.executable, {str(sleeper)!r}]); time.sleep(120)'
@@ -137,19 +158,17 @@ def test_a_declared_signature_stops_a_planted_tree_and_spares_a_bystander(tmp_pa
     bystander = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'jcwrap-not'])
     try:
         _await(announced)
-        table = process_table()
+        table = _own(process_table(), planted.pid, bystander.pid)
         children = [p for p in subtree(table, planted.pid) if p != planted.pid]
         assert int(announced.read_text(encoding='utf-8')) in children, 'the census holds the whole planted tree'
-        assert stop(planted.pid, table, dry_run=False)[0] == 3
+        stamps = {child: creation_stamp(child) for child in children}
+        no_claims: Callable[[], set[int]] = set
+        assert stop(planted.pid, table, dry_run=False, claimed=no_claims)[0] == 3
         signatures = declared_signatures(_declare(tmp_path, r'["\\sjcwrap$"]'))
-        assert stop(bystander.pid, table, dry_run=False, signatures=signatures)[0] == 3
-        assert stop(planted.pid, table, dry_run=False, signatures=signatures)[0] == 0
+        assert stop(bystander.pid, table, dry_run=False, signatures=signatures, claimed=no_claims)[0] == 3
+        assert stop(planted.pid, table, dry_run=False, signatures=signatures, claimed=no_claims)[0] == 0
         planted.wait(timeout=30)
-        for _ in range(100):
-            if not set(children) & set(process_table()):
-                break
-            time.sleep(0.1)
-        assert not set(children) & set(process_table())
+        assert _all_gone(stamps), 'the planted tree is stopped'
         assert bystander.poll() is None
     finally:
         for proc in (planted, bystander):

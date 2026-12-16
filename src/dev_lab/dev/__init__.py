@@ -487,6 +487,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgeseatrequest` -- a verification cluster seat runs a claimed request as a bounded Slurm job.
 * :mod:`dev_lab.dev.forgerequesthost` -- how a serve host treats a request: trust, the unadmitted reminder, its verdict.
 * :mod:`dev_lab.dev.forgerequestreap` -- a request carried to a moved head, expired at its deadline; issues drained.
+* :mod:`dev_lab.dev.typedrefusal` -- a reader's declaration refusal as a type: one named line and door at every door.
 * :mod:`dev_lab.dev.forgerequestpaths` -- a tests request's files read at its sha: roots, blobs, refusals, placement.
 * :mod:`dev_lab.dev.forgetick` -- requests derived from origin; the best feasible one claimed each tick.
 * :mod:`dev_lab.dev.forgecred` -- how a stored secret (:mod:`lab_commons.credentials`) meets a forge.

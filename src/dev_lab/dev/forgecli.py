@@ -44,6 +44,7 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 
 from dev_lab.dev import ephemeralbox, forgedeadline, forgegittimeout
+from dev_lab.dev.typedrefusal import TypedRefusal
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -248,6 +249,9 @@ def _walled(args: list[str]) -> int:
 
     RETIRED-TABLE (numerics-lab, 2026-12-06): a pyproject keeping a retired ``[tool.lab_commons.<name>]`` table
     crashed ``forge pr view`` raw; whichever door read it, the line names the file and the rename door.
+    UNREADABLE-REMOTE (2026-12-15): ``--repo numerics-lab`` died on a raw ``UnreadableRemote``; it is one line now.
+    PLACEMENT-NOT-DECLARED (2026-12-15): ``forge land 202`` in hosts-config died on a raw ``PlacementNotDeclared``;
+    every :class:`TypedRefusal` (remote, placement, layout) is now caught once as its own line and door.
     """
     try:
         return _rate_limit_refused(args)
@@ -257,6 +261,9 @@ def _walled(args: list[str]) -> int:
 
         root = Path((git_out(Path.cwd(), 'rev-parse', '--show-toplevel') or '').strip() or Path.cwd()).resolve()
         emit(retired_table_wall(why, root), err=True)
+        return 2
+    except TypedRefusal as why:  # a reader refused a declaration by type: its one line and door, never a traceback
+        emit(why.line(f'forge {" ".join(args[:2])}'), err=True)
         return 2
 
 

@@ -68,6 +68,7 @@ from dev_lab.dev.outputcode import refuse_code_in_output
 from dev_lab.dev.priorart import refuse_new_module
 from dev_lab.dev.reportplace import refuse_report
 from dev_lab.dev.retiredfiles import RetiredFile, declared_retired
+from dev_lab.dev.typedrefusal import TypedRefusal
 from dev_lab.dev.writeroots import refuse_outside_tree
 
 __all__ = [
@@ -191,8 +192,11 @@ def misplaced_code(root: Path, *, code_roots: Iterable[str], pruned_paths: Itera
     return sorted(found)
 
 
-class PlacementNotDeclared(LookupError):
+class PlacementNotDeclared(TypedRefusal, LookupError):
     """A repo's ``layout.toml`` is absent, unreadable or not the declared shape, or the retired table remains."""
+
+    wall = 'PLACEMENT-NOT-DECLARED'
+    door = 'fix layout.toml as the line says, commit it on the branch the verb reads, then rerun'
 
 
 def placement_table(root: Path) -> dict[str, Any] | None:
