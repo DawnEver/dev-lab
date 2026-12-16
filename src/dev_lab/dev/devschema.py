@@ -28,6 +28,7 @@ __all__ = [
     'HOOK_MODES',
     'HOST_ONLY',
     'HPC_REACH',
+    'LOWER_ONLY',
     'MACHINE_TABLES',
     'RENAMED',
     'RESOURCES',
@@ -115,8 +116,11 @@ HOST_ONLY: Final = (
 #: the workstation login is one person's, so another person's machine names its own; ``channels`` -- session channel
 #: source -> the user whose messages through it ARE the machine's user (an undeclared channel or user carries no
 #: authority): the user's own Telegram is declared ONCE for every dev machine (user ruling 2026-12-14), and another
-#: person's machine names its own user. A host restating the family's value is still refused: one fact, one place.
-OVERRIDABLE: Final = ('forges', 'channels')
+#: person's machine names its own user; ``session_worktrees`` -- the family cap, a host may declare fewer (user design
+#: 2026-12-07; :data:`LOWER_ONLY`). A host restating the family's value is still refused: one fact, one place.
+OVERRIDABLE: Final = ('forges', 'channels', 'session_worktrees')
+#: The :data:`OVERRIDABLE` keys that are a family CAP: a host may only lower one; a higher value is refused naming it.
+LOWER_ONLY: Final = ('session_worktrees',)
 #: The machine-file table ``[dev] channels`` renders into, as ``[agent] channels``: its consumer is the agent session
 #: (the harness and its channel plugins), not the dev tooling, so the table is named for who reads it.
 CHANNELS_TABLE: Final = 'agent'
@@ -331,6 +335,13 @@ def _restated(host: Mapping[str, Any], family: Mapping[str, Any]) -> list[str]:
                   if not (key.startswith(overridable) or key in scalars) or ours[key] == theirs[key])  # fmt: skip
 
 
+def _raised(host: Mapping[str, Any], family: Mapping[str, Any]) -> list[str]:
+    """A :data:`LOWER_ONLY` cap the host declares above the family's."""
+    return [f'[dev].{key} = {host[key]} exceeds the family cap {family[key]} (family.toml); a host may only lower it'
+            for key in LOWER_ONLY if isinstance(host.get(key), int) and isinstance(family.get(key), int)
+            and host[key] > family[key]]  # fmt: skip
+
+
 def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> list[str]:
     """Defects of a development host file against the family: ``[dev]`` shape, a restated family key, a gap."""
     shared = family or {}
@@ -339,6 +350,7 @@ def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> l
               if key in host.get('dev', {})]  # fmt: skip
     restated = _restated(host, shared)
     found += [f'{key} restates the family file; it lives there once' for key in restated]
+    found += _raised(host.get('dev', {}), shared.get('dev', {}))
     merged = {**shared.get('dev', {}), **host.get('dev', {})}
     clusters = shared.get('hpc', {}).get('clusters', {})
     found += [f'[dev].hpc_reach.{name} names no family [hpc.clusters] cluster; declared: {sorted(clusters)}'

@@ -116,6 +116,29 @@ def test_a_host_session_worktree_cap_passes_and_is_declared(tmp_path: Path) -> N
     assert devhost.declared(clone / 'hosts/ws.toml', clone / 'family.toml')['session_worktrees'] == 1
 
 
+def _capped(tmp_path: Path, cap: int) -> list[str]:
+    """A host declaring ``session_worktrees = cap`` under a family capping it at 10."""
+    clone = _clone(tmp_path, HOST.replace('[dev]\n', f'[dev]\nsession_worktrees = {cap}\n', 1))
+    family = clone / 'family.toml'
+    text = family.read_text(encoding='utf-8').replace('[dev]\n', '[dev]\nsession_worktrees = 10\n', 1)
+    family.write_text(text, encoding='utf-8')
+    return check_host(clone / 'hosts/ws.toml', family)
+
+
+def test_a_host_session_worktree_cap_equal_to_the_family_one_restates(tmp_path: Path) -> None:
+    found = _capped(tmp_path, 10)
+    assert [line for line in found if 'session_worktrees restates' in line], found
+
+
+def test_a_host_may_lower_the_family_session_worktree_cap(tmp_path: Path) -> None:
+    assert _capped(tmp_path, 1) == []
+
+
+def test_a_host_may_not_raise_the_family_session_worktree_cap(tmp_path: Path) -> None:
+    found = _capped(tmp_path, 11)
+    assert [line for line in found if 'session_worktrees = 11' in line and 'cap 10' in line], found
+
+
 def test_a_host_forge_login_equal_to_the_family_one_is_refused(tmp_path: Path) -> None:
     """The family declares the workstation login once; a host copying it is a second source (planted control)."""
     host = HOST.replace('os = "windows"', 'os = "windows"\nforges = { "forge.example" = ["dev-user"] }')

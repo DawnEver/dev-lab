@@ -64,6 +64,8 @@ DEFAULTS: Final[dict[str, Any]] = {
     'alerts': {
         'suppress_after_identical': 3,
         'cooldown': 600,
+        #: When the day's digest goes out: ``"HH:MM <UTC or IANA zone>"`` (D191; read by ``alertlevel.digest_at``).
+        'digest_at': '08:00 UTC',
         'email': {
             'enabled': False,
             'method': 'smtp',
