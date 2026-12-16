@@ -525,7 +525,9 @@ def _attempt(
     try:
         done = run(list(argv), cwd=cwd, env=dict(env), text=True, encoding='utf-8', errors='replace', timeout=timeout)
     except subprocess.TimeoutExpired as expired:
-        said = str(expired.output or '') or f'(killed at its {timeout or 0:g} s bound before it printed anything)'
+        printed = ''.join(str(part or '') for part in (expired.output, expired.stderr)).rstrip()
+        killed = f'killed at its {timeout or 0:g} s bound'  # named even after partial output (a slow box)
+        said = f'{printed}\n({killed})' if printed else f'({killed} before it printed anything)'
         return Attempt(index, 124, said, Diagnosis.TIMED_OUT)
     output = (done.stdout or '') + (done.stderr or '')
     if done.returncode == 0:

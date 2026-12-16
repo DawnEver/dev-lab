@@ -90,3 +90,19 @@ def test_a_silent_timeout_says_it_was_killed_at_its_bound() -> None:
     assert report.returncode == 124
     assert 'killed at its 7 s bound before it printed anything' in report.attempts[-1].output
     assert 'each attempt ran past its 7 s bound' in report.remedy
+
+
+def test_a_timeout_after_partial_output_still_names_its_bound() -> None:
+    """A slow box lets the command print before the kill: what it printed stays, and the bound is still named."""
+
+    def _wall(argv: list[str], **_: object) -> object:
+        raise subprocess.TimeoutExpired(argv, 1.0, output='Enumerating objects: 3', stderr='hook: waiting')
+
+    output = (
+        netverb.run_network_verb([_GIT, 'push', 'origin', 'main'], attempts=1, timeout=1.0, run=_wall)
+        .attempts[-1]
+        .output
+    )
+    assert 'Enumerating objects: 3' in output
+    assert 'hook: waiting' in output
+    assert 'killed at its 1 s bound' in output
