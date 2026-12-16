@@ -26,6 +26,7 @@ from dev_lab.dev.codeplace import (
     placement_table,
 )
 from dev_lab.dev.datedlog import FAMILY_KINDS
+from dev_lab.dev.typedrefusal import TypedRefusal
 
 __all__ = [
     'ANY',
@@ -110,8 +111,11 @@ def _with_family_rows(manifest: Path, rows: dict[str, frozenset[str]]) -> dict[s
     return {**dict.fromkeys(_DATED_LEVELS, frozenset()), **rows, **FAMILY_ROWS, **RENDERED_ROWS}
 
 
-class LayoutNotDeclared(LookupError):
+class LayoutNotDeclared(TypedRefusal, LookupError):
     """A repo's ``[layout]`` of ``layout.toml`` is absent or not the declared shape."""
+
+    wall = 'LAYOUT-NOT-DECLARED'
+    door = 'declare [layout] in layout.toml as the line says, commit it on the branch the verb reads, then rerun'
 
 
 @dataclasses.dataclass(frozen=True)
