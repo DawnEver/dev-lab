@@ -86,3 +86,12 @@ def test_a_branch_task_is_subscribed_at_the_first_prompt_and_heard_once(
     assert forgefeed.main(['inbox'], stdin=io.StringIO(payload)) == 0
     said = json.loads(capsys.readouterr().out)['hookSpecificOutput']['additionalContext']
     assert said.count('#4 ') == 1, 'heard once, though both the task queue and the inbox carry it'
+
+
+def test_a_held_thread_key_without_its_forge_host_is_never_read() -> None:
+    """A key held before subscribe refused it failed every read and woke every await at once, with no door to drop it.
+
+    Read through the same rule :func:`sessionfeed.parse` admits by, it is not heard; a well-formed key beside it is.
+    """
+    sessionfeed.subscribe('s-held', threads=('DawnEver/dev-lab#705', f'{REPO.identity}#8'))
+    assert sessionfeed.subscriptions('s-held').threads == frozenset({f'{REPO.identity}#8'})
