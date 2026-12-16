@@ -51,7 +51,7 @@ def _free(_: Path) -> bool:
 def _planted(tmp_path: Path) -> Path:
     planted = plant_checkout(tmp_path, trunk='main')
     work = planted.work
-    (work / '.gitignore').write_text('.claude/\n.venv/\noutput/\n', encoding='utf-8')
+    (work / '.gitignore').write_text('.claude/\n.venv/\n.venvs/\noutput/\n', encoding='utf-8')
     _run(work, 'add', '.gitignore')
     _run(work, 'commit', '-q', '-m', 'ignore')
     _run(work, 'push', '-q', 'origin', 'main')

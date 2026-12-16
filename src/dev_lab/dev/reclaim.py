@@ -408,7 +408,6 @@ def reclaimable(
     judge = _Judge(holders, declared_generated(root), quiet_s, ancestry(root, holders), deadline)
     declared = host_runtimes() if runtimes is None else runtimes
     tips = branch_tips(root, holders) if memo is not None else {}
-    checkouts = tuple(path for path, _branch in trees)
 
     def judged(tree: Path, branch: str) -> str:
         if memo is None or tree in locked or live_session(tree, quiet_s):
@@ -425,12 +424,11 @@ def reclaimable(
             tree = path.resolve()
             try:
                 _in_time(deadline)
-                reason = judged(tree, branch)
+                reason = judged(tree, branch) or lends(tree, checkouts=tuple(p for p, _b in trees))
             except _OutOfTime:
                 yield Lease(tree, branch, DEFERRED)
                 continue
-            live = LIVE_REASON if is_occupied(tree) else ''
-            yield Lease(tree, branch, reason or gate(tree) or live or lends(tree, checkouts=checkouts))
+            yield Lease(tree, branch, reason or gate(tree) or (LIVE_REASON if is_occupied(tree) else ''))
         for orphan in orphans:
             yield Lease(orphan, '', runtime_of(orphan, declared) or orphan_reason(orphan, is_occupied))
 
@@ -456,8 +454,7 @@ def delete_whole(tree: Path) -> str:
             return f'FAILED   {{label}}  ({error}; left half-deleted at {tree}, the next run resumes it)'
         return ''
     aside = tree.with_name(f'{tree.name}{ASIDE}')
-    link = tree / '.git'
-    gitfile = link.read_bytes() if link.is_file() else None
+    gitfile = (tree / '.git').read_bytes() if (tree / '.git').is_file() else None
     try:
         if aside.exists():  # an earlier removal of the same name stopped halfway: finish it first
             remove_tree(aside)
