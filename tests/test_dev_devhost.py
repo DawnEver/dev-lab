@@ -195,7 +195,10 @@ def test_the_render_layers_family_host_and_local_and_drops_dev(tmp_path: Path) -
     assert rendered['hpc']['grant'] == [{'user': 'u1', 'cluster': 'c', 'slurm_account': 'a', 'role': 'research'}]
     assert rendered['hpc']['reach'] == ['research'], "the host's [dev] hpc renders as the machine's reach"
     assert rendered['hpc']['session_reach'] == {'lead': ['verification']}, 'the family keeps the session rule'
-    assert rendered['capabilities'] == {'solverx': {'in_use': {'process': ['solverx.exe']}, 'seats': 4}}
+    assert rendered['capabilities'] == {
+        'solverx': {'in_use': {'process': ['solverx.exe']}, 'seats': 4},
+        'heavy_compute': {},  # D249: the fixture host is strong (16 cores)
+    }
     assert rendered['user'] == {'text_editor_command': 'edit'}
     assert rendered['devhost'] == {'host': 'ws', 'source': clone.as_posix()}
     assert 'dev' not in rendered
@@ -231,6 +234,7 @@ def test_a_hand_edit_is_drift_named_by_key_and_its_owning_layer(tmp_path: Path) 
     live['hpc']['reach'] = ['verification']
     edit = f'change it there through its pull request, then {devhost.RENDER_DOOR}'
     assert devhost.drift(live) == [
+        f'[capabilities].heavy_compute is absent -- host layer (hosts/ws.toml [dev], rendered): {edit}',
         f'[capabilities].solverx.in_use.process is absent -- host layer (hosts/ws.toml): {edit}',
         f'[capabilities].solverx.seats is absent -- host layer (hosts/ws.toml [dev], rendered): {edit}',
         f'[consent].endpoint is not the render -- family layer (family.toml): {edit}',

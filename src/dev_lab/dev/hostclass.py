@@ -49,9 +49,11 @@ from lab_commons.quantity import QuantityRefused, parse
 from dev_lab.dev import devprofile
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.devdeclared import NATIVE_BUILD_ENV, OWN_TABLE
+from dev_lab.dev.vendorseats import seat_rows
 
 __all__ = ['CLASS_KEY', 'HEAVY_WORK', 'LIGHT', 'LIGHT_BELOW_CORES', 'LIGHT_BELOW_MEMORY', 'STRONG',
-           'PromotionRefused', 'class_defects', 'class_of', 'declares_build_profile', 'derive', 'describe', 'heavy',
+           'PromotionRefused', 'capability_rows', 'class_defects', 'class_of', 'declares_build_profile', 'derive',
+           'describe', 'heavy',
            'heavy_capability_defects', 'heavy_work', 'host_class', 'host_of', 'hosts_clone', 'is_light', 'light_here',
            'native_build_held', 'refuse_light_heavy', 'runs_heavy', 'runs_heavy_resources',
            'strong_hosts', 'strong_seats']  # fmt: skip
@@ -129,6 +131,12 @@ def runs_heavy_resources(resources: Mapping[str, Any]) -> bool:
         return False
     cls, why = derive(resources)
     return cls == STRONG and why[:1].isdigit()
+
+
+def capability_rows(dev: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """The ``[capabilities]`` rows a host's effective ``[dev]`` renders: its vendor seats, and heavy compute (D249)."""
+    rows = seat_rows(dev.get('vendors', {}))
+    return rows | ({CAPABILITY: {}} if runs_heavy_resources(dev.get('resources', {})) else {})
 
 
 def heavy_capability_defects(host: Mapping[str, Any]) -> list[str]:
