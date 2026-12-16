@@ -53,6 +53,7 @@ from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.livesession import LIVE_SESSION, live_session
 from dev_lab.dev.reclaimmemo import Memo, branch_tips
 from dev_lab.dev.reclaimmemo import key as memo_key
+from dev_lab.dev.venvshare import lends
 
 __all__ = [
     'ASIDE',
@@ -387,7 +388,9 @@ def reclaimable(
     * UNOCCUPIED: no process works in, executes from or reads it -- the sweep's own ancestors included
       (:func:`occupancy` by default);
     * NOT A GATE: *gate* names no reason to keep it (:func:`dev_lab.dev.landwait.gate_of`: its HEAD is a sha an
-      open PR holds, its head under review or a LAND's) -- reclaiming it would strand that review or landing.
+      open PR holds, its head under review or a LAND's) -- reclaiming it would strand that review or landing;
+    * NOT A LENDER: no other worktree's overlay borrows one of its environments (:func:`dev_lab.dev.venvshare.lends`)
+      -- removing it would take the packages from under every process that overlay runs.
 
     An orphan directory under *home* is reclaimable iff nothing occupies it and it is not SEVERED (a ``.git``
     file) and holds no runtime. *holders* are the refs whose content counts
@@ -421,7 +424,7 @@ def reclaimable(
             tree = path.resolve()
             try:
                 _in_time(deadline)
-                reason = judged(tree, branch)
+                reason = judged(tree, branch) or lends(tree, checkouts=tuple(p for p, _b in trees))
             except _OutOfTime:
                 yield Lease(tree, branch, DEFERRED)
                 continue
@@ -451,8 +454,7 @@ def delete_whole(tree: Path) -> str:
             return f'FAILED   {{label}}  ({error}; left half-deleted at {tree}, the next run resumes it)'
         return ''
     aside = tree.with_name(f'{tree.name}{ASIDE}')
-    link = tree / '.git'
-    gitfile = link.read_bytes() if link.is_file() else None
+    gitfile = (tree / '.git').read_bytes() if (tree / '.git').is_file() else None
     try:
         if aside.exists():  # an earlier removal of the same name stopped halfway: finish it first
             remove_tree(aside)

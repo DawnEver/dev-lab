@@ -23,8 +23,10 @@ being too slow to run inline. So this module decides nothing; it RUNS that owner
   unmerged branch idle past a week is listed ``stale`` with its task and seat -- never deleted;
 * NEVER SILENT (v1 #705 c188472: two seats found their venv or review worktree gone after a restart, with no word
   why): every ``--session-start`` first says each worktree and environment the runs since the last one reclaimed,
-  with its cause (:func:`unreported`), and a run spares every worktree at a sha an open PR holds -- its head under
-  review or a LAND's sha (:func:`dev_lab.dev.landwait.gates`); a forge that cannot be read removes no tree that run;
+  with its cause (:func:`unreported`, reading these runs' logs AND the machine pass's ``reclaim-machine/``, which
+  took a donor's environment unsaid on 2026-12-16, :mod:`dev_lab.dev.machinereclaim`), and a run spares every
+  worktree at a sha an open PR holds -- its head under review or a LAND's sha (:func:`dev_lab.dev.landwait.gates`);
+  a forge that cannot be read removes no tree that run;
 * the same run is the repository's maintenance tick (:func:`dev_lab.dev.repomaint.tick`: over a threshold, once a
   day per common dir), and an origin run is the board's rollover tick (:func:`dev_lab.dev.boardroll.tick`).
 
@@ -60,6 +62,8 @@ BATCH: Final = 10
 BUDGET_S: Final = 600.0
 #: The stamp, beside the main checkout's dated logs, naming the last reclaim log :func:`unreported` has said.
 REPORTED: Final = 'reclaim.reported'
+#: The dated log kinds a session start reports: these runs', and the machine pass's (:mod:`dev_lab.dev.machinereclaim`).
+_LOGS: Final = ('reclaim', 'reclaim-machine')
 #: The cause each reclaimed thing is said with: the criteria that held when it went.
 _CAUSES: Final = {
     'removed ': (
@@ -71,7 +75,10 @@ _CAUSES: Final = {
     ),
     'reclaimed ': (
         'environment reclaimed',
-        'not its checkout`s current .venv, not being built, and nothing executed from it',
+        (
+            'superseded in its checkout (or its whole lane merged and idle), not being built, borrowed by no '
+            'overlay, and nothing executed from it'
+        ),
     ),
 }
 
@@ -143,7 +150,11 @@ def unreported(root: Path) -> tuple[str, ...]:
     logs = root / 'output' / 'logs'
     stamp = logs / REPORTED
     seen = stamp.read_text(encoding='utf-8').strip() if stamp.is_file() else ''
-    named = sorted((path.relative_to(logs).as_posix(), path) for path in logs.glob('*/*/*/reclaim/*.log'))
+    named = sorted(  # by day, then time, so the two kinds of log interleave as they were written
+        (f'{path.parent.parent.relative_to(logs).as_posix()}/{path.name}/{path.parent.name}', path)
+        for kind in _LOGS
+        for path in logs.glob(f'*/*/*/{kind}/*.log')
+    )
     fresh = [(name, path) for name, path in named if name > seen]
     out: list[str] = []
     for _name, path in fresh:

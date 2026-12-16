@@ -51,7 +51,7 @@ def _free(_: Path) -> bool:
 def _planted(tmp_path: Path) -> Path:
     planted = plant_checkout(tmp_path, trunk='main')
     work = planted.work
-    (work / '.gitignore').write_text('.claude/\n.venv/\noutput/\n', encoding='utf-8')
+    (work / '.gitignore').write_text('.claude/\n.venv/\n.venvs/\noutput/\n', encoding='utf-8')
     _run(work, 'add', '.gitignore')
     _run(work, 'commit', '-q', '-m', 'ignore')
     _run(work, 'push', '-q', 'origin', 'main')
@@ -413,3 +413,15 @@ def test_gate_of_names_a_head_an_open_pr_holds(tmp_path: Path) -> None:
     assert why == 'a named gate: PR #3 asks a review (reclaimed once it merges)'
     assert gate_of(work, {'0' * 9: 'PR #3 asks a review'}) == ''
     assert gate_of(work, {}) == ''
+
+
+def test_a_landed_tree_whose_environment_an_overlay_borrows_is_kept_with_the_reason(tmp_path: Path) -> None:
+    """Removing a donor tree takes its env from under every overlay that borrows it (incident 2026-12-16)."""
+    work, tree = _runtime_tree(tmp_path)
+    lent = tree / '.venvs' / 'k-20261216T000000Z'
+    _plant(lent / 'Scripts' / 'python.exe', '')
+    overlay = work / '.venvs' / 'k-20261216T010000Z'
+    _plant(overlay / 'borrowed-env.txt', str(lent.resolve()))
+    lines = reclaim(work, _HOLDERS, occupied=_occupied, runtimes={}) or ()
+    assert lent.is_dir(), lines
+    assert any(line.startswith('kept') and 'runtime-2' in line and 'lends' in line for line in lines), lines
