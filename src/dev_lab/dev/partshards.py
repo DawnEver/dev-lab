@@ -47,6 +47,7 @@ from dev_lab.dev.platformparts import PartRefusal, part_context, part_of, post, 
 from dev_lab.dev.producer import Owner, owned
 from dev_lab.dev.shards import Composed, compose, partition
 from dev_lab.dev.test_outcomes import outcomes_dir, read_cells
+from dev_lab.dev.verdictenv import POLICY_CHARS
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -208,10 +209,32 @@ def _refused(reason: str, count: int) -> tuple[Composed, None]:
     return Composed(Conclusion.INCONCLUSIVE, reason, count, count), None
 
 
+def _env_split(records: Mapping[int, Mapping[str, Any]], count: int) -> str:
+    """Which shards of ONE tree ran which env, and the ``resolved`` lines each env alone holds; else ``''``.
+
+    Measured 2026-12-17: one run's shards resolved two interpreters (a runner image's Python moved a patch mid-run).
+    The words lead with the lines, since a status keeps only :data:`~dev_lab.dev.statuscontinuation.DESCRIPTION_LIMIT`
+    characters of them; an env whose record lists none is named by its key.
+    """
+    shards: dict[str, list[int]] = {}
+    for index in range(1, count + 1):
+        shards.setdefault(str(records[index].get('env', '')), []).append(index)
+    if len(shards) == 1 or len({str(records[index]['sha']) for index in range(1, count + 1)}) != 1:
+        return ''
+    lines = {env: list(records[held[0]].get('resolved', ())) for env, held in shards.items()}
+    common = set.intersection(*(set(listed) for listed in lines.values()))
+    only = {env: ' '.join(line for line in listed if line not in common) for env, listed in lines.items()}
+    named = (
+        f'{",".join(map(str, held))}/{count} {only[env] or f"env={env[:POLICY_CHARS]}"}' for env, held in shards.items()
+    )
+    return f'shard envs differ over one tree: {"; ".join(named)}'
+
+
 def compose_shards(records: Mapping[int, Mapping[str, Any]], count: int) -> tuple[Composed, dict[str, Any] | None]:
     """The part *records* (shard index -> its record) of a *count*-shard set compose to, and its merged record.
 
-    The merged record is ``None`` when the set is INCONCLUSIVE: missing, of mixed populations, short of its slices.
+    The merged record is ``None`` when the set is INCONCLUSIVE: missing, of mixed populations, short of its slices,
+    or of one tree in two envs -- whose words name each env's shards and the resolved lines they differ by.
     """
     rows = tuple(
         (str(one['sha']), str(one.get('env', '')), _outcome(one)) if (one := records.get(index)) else None
@@ -220,8 +243,8 @@ def compose_shards(records: Mapping[int, Mapping[str, Any]], count: int) -> tupl
     if any(row is None for row in rows):
         return compose(rows, count), None
     places = [records[index][SHARD_KEY] for index in range(1, count + 1)]
-    if len({(place['population'], place['size'], place['count']) for place in places}) != 1:
-        return _refused(f'the {count} shards name different populations -- slices of different wholes', count)
+    if (split := _env_split(records, count)) or len({(p['population'], p['size'], p['count']) for p in places}) != 1:
+        return _refused(split or f'the {count} shards name different populations -- slices of different wholes', count)
     for index, place in enumerate(places, start=1):
         if uncovered := sorted(set(place['assigned']) - set(records[index]['cells'])):
             said = f'shard {index}/{count} did not cover {len(uncovered)} assigned id(s): {uncovered[:3]}'

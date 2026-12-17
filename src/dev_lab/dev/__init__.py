@@ -306,7 +306,7 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.platformparts` -- a result COMPOSED of one part per need-set the suite derives
   (``base``, ``jmag``, ``femm+windows``...), each a ``tests/<part>`` status on the forge.
 * :mod:`dev_lab.dev.partdoor` -- who produces a part (forge Actions when ``tests`` is bound to ``ci``, else a
-  serve host) and the door a missing one names.
+  serve host), the door a missing one names, and ci.yml's re-run for one Actions ran and left unsettled.
 * :mod:`dev_lab.dev.partenvironment` -- a record whose reds are the host's missing native build is no verdict:
   released ``class=environment`` and requeued, never posted FAIL against the tree.
 * :mod:`dev_lab.dev.partfacts` -- one ``tests/<part>`` status read as a (part, env, policy) fact; a later post
