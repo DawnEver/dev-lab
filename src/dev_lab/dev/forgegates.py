@@ -63,9 +63,9 @@ from dev_lab.dev.increment import Verdict, stands
 from dev_lab.dev.issueref import REF_VERBS
 from dev_lab.dev.lockcheck import FRESHENED
 from dev_lab.dev.logref import MARKER
+from dev_lab.dev.partdoor import WAIT_DOOR, by_ci, tests_kind, tests_producer, verdict_door
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.relock import TITLE as RELOCK_TITLE
-from dev_lab.dev.roles import TESTS, roles_at
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -191,14 +191,6 @@ def base_reds(client: Client, pull: PullRequest) -> frozenset[str]:
     return frozenset(node for nodes in reds.values() for node in nodes)
 
 
-def _producer(root: Path) -> str:
-    """Who produces a ``tests/<part>``: the family's ``tests`` role binding for *root*'s repo."""
-    try:
-        return f'the tests role, {roles_at(root).of(TESTS)}'
-    except (ValueError, OSError) as why:
-        return f'the tests role (its binding unreadable here: {why})'
-
-
 def parts_gap(
     root: Path,
     client: Client,
@@ -207,13 +199,15 @@ def parts_gap(
     judge: Callable[[str], Verdict] | None = None,
     inherited: Callable[[], frozenset[str]] | None = None,
     producer: Callable[[], str] | None = None,
+    ci: Callable[[str], bool] | None = None,
 ) -> str:
     """``''`` when the forge's ``tests/<part>`` statuses at *pull*'s exact head stand as its verdict; else why not.
 
     They stand when :func:`dev_lab.dev.increment.stands` (*judge*) says PASS -- every required part full, or
     incremental on a standing base (D141) -- or when every red id at the head is red on the merge base too
     (*inherited*, :func:`base_reds`). Otherwise the gap names the missing or red parts at the head, who produces
-    them (*producer*: the ``tests`` role binding) and the door.
+    them (*producer*: the ``tests`` role binding) and the door (:func:`dev_lab.dev.partdoor.verdict_door`: a part
+    forge Actions -- *ci*, by context -- ran and left unsettled is re-run by a new head alone).
     """
     head = pull.head_sha
     try:
@@ -223,14 +217,15 @@ def parts_gap(
         reds = frozenset(node for nodes in known_reds(client, head).values() for node in nodes)
         if verdict.result is Conclusion.FAIL and reds and reds <= (inherited or (lambda: base_reds(client, pull)))():
             return ''
-        why = '; '.join(verdict.problems) or verdict.result.name
+        problems, why = verdict.problems, '; '.join(verdict.problems) or verdict.result.name
     except subprocess.CalledProcessError as failed:  # this checkout's git read (HeadAbsent), never the forge's verdict
         return f'head {head[:12]} is unreadable in this checkout: {failed}'
     except (ForgeCallFailed, ValueError, OSError, subprocess.SubprocessError) as failed:
-        why = f'the verdict is unreadable ({failed})'
+        problems, why = (), f'the verdict is unreadable ({failed})'
+    door = verdict_door(problems, ci or by_ci(root, head, tests_kind(root))) if problems else WAIT_DOOR
     return (
         f'VERDICTS-FROM-THE-FORGE: the tests/<part> verdict at head {head[:12]} does not stand: {why}; produced by '
-        f'{(producer or (lambda: _producer(root)))()} -- door: wait for it, or python -m dev_lab.dev.forge request full'
+        f'{(producer or (lambda: tests_producer(root)))()} -- door: {door}'
     )
 
 

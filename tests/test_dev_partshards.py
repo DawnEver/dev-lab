@@ -13,6 +13,7 @@ from lab_commons.outcomes import Cell, Conclusion, Reason, Status
 from dev_lab.dev import partshards
 from dev_lab.dev.ostiers import RECORDS_VAR, SHARD_VAR
 from dev_lab.dev.partshards import Shard
+from dev_lab.dev.producer import Owner, owned
 
 SHA = 'b' * 40
 IDS = (
@@ -131,6 +132,35 @@ def test_shards_of_different_populations_or_envs_are_not_one_part() -> None:
     assert 'population' in composed.reason
     split = {1: _shard_record(Shard(1, 2)), 2: _shard_record(Shard(2, 2), env='f' * 64)}
     assert partshards.compose_shards(split, 2)[0].result is Conclusion.INCONCLUSIVE
+
+
+def test_shards_of_one_tree_in_two_envs_name_which_shard_ran_which_and_the_line_they_differ_by() -> None:
+    """One tree in two envs: the posted evidence names each env's shards and the resolved line they differ by.
+
+    Measured 2026-12-17 (tests/base@macos): Homebrew's python@3.14 moved a patch mid-run, so shard 4 of 4 resolved
+    another interpreter. The evidence must survive a status's cut.
+
+    PLANTED CONTROL: records carrying no ``resolved`` list still name the split, by env key.
+    """
+    common = ['pytest==9.0.1', 'ruff==0.14.0']
+    records = {
+        index: {**_shard_record(Shard(index, 4)), 'resolved': ['cpython-3.14.10-darwin', *common]}
+        for index in (1, 2, 3)
+    }
+    records[4] = {**_shard_record(Shard(4, 4), env='f' * 64), 'resolved': ['cpython-3.14.11-darwin', *common]}
+    composed, merged = partshards.compose_shards(records, 4)
+    assert composed.result is Conclusion.INCONCLUSIVE
+    assert merged is None
+    posted = owned(Owner.ENVIRONMENT, f'shards unsettled: {composed.reason}')
+    assert '1,2,3/4 cpython-3.14.10-darwin' in posted, posted
+    assert '4/4 cpython-3.14.11-darwin' in posted, posted
+    assert 'pytest' not in posted, 'a line every shard resolved is no difference'
+    bare = {index: _shard_record(Shard(index, 4)) for index in (1, 2, 3)} | {
+        4: _shard_record(Shard(4, 4), env='f' * 64)
+    }
+    said = partshards.compose_shards(bare, 4)[0].reason
+    assert f'1,2,3/4 env={"e" * 8}' in said, said
+    assert f'4/4 env={"f" * 8}' in said, said
 
 
 def test_the_sharded_rows_of_a_matrix_are_grouped_with_their_count() -> None:
