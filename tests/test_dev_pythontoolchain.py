@@ -19,10 +19,10 @@ from dev_lab.dev.hpcaccount.spec import DEFAULT_PYTHON
 from dev_lab.dev.lockcheck import unreasoned_holds
 from dev_lab.dev.pythontoolchain import (
     FAMILY_VENV,
-    MACOS_FORMULAE,
     MACOS_PROVISION,
-    MACOS_SYNC_FLAGS,
+    PATCH_ENV,
     REQUIRES_PYTHON,
+    RUNNER_PYTHON,
     RUNNER_SYNC_FLAGS,
     SYNC_FLAGS,
     VERSION,
@@ -62,16 +62,20 @@ def test_every_derived_fact_reads_the_one_version() -> None:
     assert f'=={VERSION}.*' == REQUIRES_PYTHON, 'the pin says what it does: this minor, any patch'
     assert f'--python {VERSION} --managed-python' == SYNC_FLAGS
     assert DEFAULT_PYTHON == VERSION, 'a cluster venv on another minor would install no family repo'
-    assert (f'python@{VERSION}', f'python-tk@{VERSION}') == MACOS_FORMULAE
-    assert all(formula in MACOS_PROVISION for formula in MACOS_FORMULAE)
-    assert f'python@{VERSION})/bin/python{VERSION}' in MACOS_SYNC_FLAGS
-    assert '--no-managed-python' in MACOS_SYNC_FLAGS
 
 
-def test_a_runner_syncs_the_provisioned_interpreter_on_macos_and_the_managed_one_elsewhere() -> None:
-    """dev-lab #1105: ONE interpreter per OS -- the one its setup installed -- chosen by the runner at run time."""
-    assert f"${{{{ runner.os == 'macOS' && '{MACOS_SYNC_FLAGS}' || '{SYNC_FLAGS}' }}}}" == RUNNER_SYNC_FLAGS
-    assert "'" not in MACOS_SYNC_FLAGS + SYNC_FLAGS, 'a quote would end the expression literal'
+def test_a_runner_installs_the_one_exact_interpreter_its_job_names_uv_managed_on_every_os() -> None:
+    """dev-lab tests/base@macos 2026-12-17: Homebrew's python@3.14 resolved 3.14.10 on three shards and 3.14.11 on one.
+
+    A rendered workflow asks for the exact patch its job names in :data:`PATCH_ENV` (ci.yml's ``parts`` job resolves
+    it once for every shard), else the family minor, and takes it uv-managed on every OS: on macOS too, whose
+    Homebrew interpreter moved with the runner image. uv's standalone build carries the Aqua Tk 9.0 a capture needs
+    (measured 2026-12-17 on cpython-3.14.10+20261026-aarch64-apple-darwin), so no OS needs another provider.
+    """
+    assert f"${{{{ env.{PATCH_ENV} || '{VERSION}' }}}}" == RUNNER_PYTHON
+    assert f'--python {RUNNER_PYTHON} --managed-python' == RUNNER_SYNC_FLAGS
+    assert f'uv python install {RUNNER_PYTHON}' == MACOS_PROVISION
+    assert 'brew' not in RUNNER_SYNC_FLAGS + MACOS_PROVISION, 'no runner-image interpreter: its patch drifts'
 
 
 def test_the_ci_base_types_no_python_version() -> None:

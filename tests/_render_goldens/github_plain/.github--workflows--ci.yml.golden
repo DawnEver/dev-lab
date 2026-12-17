@@ -91,17 +91,17 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "name": "Build and stamp the natives",
-          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "name": "Install the normal measurement hooks",
@@ -145,13 +145,18 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+        },
+        {
+          "id": "python",
+          "name": "The interpreter every part runs",
+          "run": "echo \"python=$(uv run --no-sync python -c \"import platform; print(platform.python_version())\")\" >> \"$GITHUB_OUTPUT\""
         },
         {
           "id": "pending",
@@ -173,6 +178,7 @@
       "outputs": {
         "matrix": "${{ steps.matrix.outputs.matrix }}",
         "event": "${{ env.PARTS_EVENT }}",
+        "python": "${{ steps.python.outputs.python }}",
         "pending": "${{ steps.pending.outputs.pending }}"
       },
       "if": "${{ (!(github.event.pull_request.draft || startsWith(github.event.pull_request.title, 'WIP:') || startsWith(github.event.pull_request.title, '[WIP]'))) && ((inputs.measurement_paths == '' && inputs.measurement_sha == '')) }}"
@@ -180,7 +186,8 @@
     "part": {
       "env": {
         "GITHUB_TOKEN": "${{ github.token }}",
-        "LAB_COMMONS_BOX": "${{ github.workspace }}/../box/box.sqlite"
+        "LAB_COMMONS_BOX": "${{ github.workspace }}/../box/box.sqlite",
+        "PARTS_PYTHON": "${{ needs.parts.outputs.python }}"
       },
       "needs": "parts",
       "if": "${{ (!(github.event.pull_request.draft || startsWith(github.event.pull_request.title, 'WIP:') || startsWith(github.event.pull_request.title, '[WIP]'))) && ((inputs.measurement_paths == '' && inputs.measurement_sha == '') && (needs.parts.outputs.matrix != '')) }}",
@@ -203,13 +210,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "name": "Install the GNU userland on macOS",
@@ -233,7 +240,7 @@
         {
           "name": "Sync the part's extras",
           "shell": "bash",
-          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
+          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
         },
         {
           "name": "Produce and post the part",
@@ -297,13 +304,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "name": "Fetch the shard records",
@@ -356,13 +363,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "name": "Raise every red row as a FIX",
@@ -397,13 +404,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "name": "Ask the merge tick",
@@ -437,13 +444,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "name": "tests/security",
@@ -478,13 +485,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "name": "head gates",
@@ -598,13 +605,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "id": "ready",
@@ -653,13 +660,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "id": "ready",
@@ -709,13 +716,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter and its Tk",
+          "name": "Install the macOS interpreter",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
         },
         {
           "name": "Promote main",

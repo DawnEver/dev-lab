@@ -10,9 +10,11 @@
 * every venv ``dep --bootstrap`` builds: it builds under the target's ``requires-python``, which only this
   interpreter fits (:func:`dev_lab.dev._dep_python.bootstrap_python`);
 * every ``uv sync`` a rendered CI workflow runs (``ci_base.toml``'s ``@python@``, :data:`RUNNER_SYNC_FLAGS`): ONE
-  interpreter per OS, the one the job's setup provisions -- Homebrew's on macOS (:data:`MACOS_PROVISION`, with the
-  system Tk a GUI capture needs, dev-lab #1105: uv's standalone build bundles Tk 8.6), uv-managed everywhere else;
-  never the runner's own;
+  exact interpreter, uv-managed on every OS (:data:`RUNNER_PYTHON`) -- the patch its job names in :data:`PATCH_ENV`
+  (ci.yml's ``parts`` job resolves it once, so every shard of a part runs the same one), else this minor; never the
+  runner's own, whose patch moves with the image (dev-lab tests/base@macos 2026-12-17: Homebrew's python@3.14 gave
+  3.14.10 to three shards and 3.14.11 to the fourth). uv's standalone build carries the Aqua Tk 9.0 a GUI capture
+  needs (dev-lab #1105; measured 2026-12-17 on its 3.14.10 aarch64-apple-darwin build);
 * every venv a rendered workflow makes on a bare runner (``ci_base.toml``'s ``@family-venv@``, :data:`FAMILY_VENV`):
   the runner's ``python3`` only bootstraps uv (any minor runs it), which installs this interpreter and makes the venv
   on it -- a data repo's check door on a ``python3`` older than the family failed in seconds installing dev-lab;
@@ -51,14 +53,14 @@ from dev_lab.dev.sectionrender import render_section
 
 __all__ = [
     'FAMILY_VENV',
-    'MACOS_FORMULAE',
     'MACOS_PROVISION',
-    'MACOS_SYNC_FLAGS',
     'MANIFEST',
+    'PATCH_ENV',
     'PIN_REASON',
     'RENDER_COMMAND',
     'REQUIRES_PYTHON',
     'RESTATED_KEY',
+    'RUNNER_PYTHON',
     'RUNNER_SYNC_FLAGS',
     'SECTIONS',
     'SYNC_FLAGS',
@@ -84,15 +86,14 @@ PIN_REASON: Final = 'the one family interpreter (dev_lab.dev.pythontoolchain, us
 RESTATED_KEY: Final = ('tool', 'ruff', 'target-version')
 #: What every rendered ``uv sync`` carries: this interpreter, uv-managed -- never the runner's own.
 SYNC_FLAGS: Final = f'--python {VERSION} --managed-python'
-#: The macOS runner's interpreter and its Tk (dev-lab #1105): Homebrew's, whose ``python-tk`` links the system Tk 9
-#: a window capture assumes; uv's standalone build bundles Tk 8.6.
-MACOS_FORMULAE: Final = (f'python@{VERSION}', f'python-tk@{VERSION}')
-#: The step that installs them, run by every syncing job on macOS before its first sync (ciworkflows refuses less).
-MACOS_PROVISION: Final = 'HOMEBREW_NO_AUTO_UPDATE=1 brew install ' + ' '.join(MACOS_FORMULAE)
-#: What a sync on macOS carries: the interpreter :data:`MACOS_PROVISION` installed, and no uv-managed one.
-MACOS_SYNC_FLAGS: Final = f'--python "$(brew --prefix python@{VERSION})/bin/python{VERSION}" --no-managed-python'
-#: What every rendered workflow ``uv sync`` carries: an Actions expression the runner resolves to its OS's flags.
-RUNNER_SYNC_FLAGS: Final = f"${{{{ runner.os == 'macOS' && '{MACOS_SYNC_FLAGS}' || '{SYNC_FLAGS}' }}}}"
+#: The job env naming the exact patch a rendered workflow runs: ci.yml's ``parts`` job resolves it once for every shard.
+PATCH_ENV: Final = 'PARTS_PYTHON'
+#: The interpreter a rendered workflow asks for: its job's :data:`PATCH_ENV`, else this minor (an Actions expression).
+RUNNER_PYTHON: Final = f"${{{{ env.{PATCH_ENV} || '{VERSION}' }}}}"
+#: What every rendered workflow ``uv sync`` carries: :data:`RUNNER_PYTHON`, uv-managed on every OS.
+RUNNER_SYNC_FLAGS: Final = f'--python {RUNNER_PYTHON} --managed-python'
+#: The step installing the macOS interpreter before its first sync (ciworkflows refuses less): the same uv-managed one.
+MACOS_PROVISION: Final = f'uv python install {RUNNER_PYTHON}'
 
 #: The uv every rendered family venv is made with, bootstrapped by :data:`FAMILY_VENV` from the runner's python3.
 UV_BOOT: Final = '"$RUNNER_TEMP/uv-boot/bin/uv"'

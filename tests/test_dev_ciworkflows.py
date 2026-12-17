@@ -43,7 +43,15 @@ from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.jobparts import systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
 from dev_lab.dev.ostiers import SHARD_JOB
-from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, ambient_venvs, family_venv
+from dev_lab.dev.pythontoolchain import (
+    FAMILY_VENV,
+    MACOS_PROVISION,
+    PATCH_ENV,
+    RUNNER_PYTHON,
+    RUNNER_SYNC_FLAGS,
+    ambient_venvs,
+    family_venv,
+)
 from dev_lab.dev.rusttoolchain import CHANNEL
 from dev_lab.dev.taskkeys import REVIEW_TASK, secret_name
 
@@ -153,6 +161,7 @@ def test_the_matrix_is_the_command_s_output_and_merge_ready_decides_before_the_r
         'matrix': '${{ steps.matrix.outputs.matrix }}',
         'event': '${{ env.PARTS_EVENT }}',
         'pending': '${{ steps.pending.outputs.pending }}',
+        'python': '${{ steps.python.outputs.python }}',
     }
     (computed,) = [step for step in jobs['parts']['steps'] if step.get('id') == 'matrix']
     event = '--event "$PARTS_EVENT" --changed-from "$CHANGE_BASE"'
@@ -1826,9 +1835,9 @@ def test_a_layer_syncing_every_extra_is_refused_by_name() -> None:
 
 
 def test_every_syncing_job_provisions_the_macos_interpreter_before_it_syncs(tmp_path: Path) -> None:
-    """dev-lab #1105: a part on macOS runs on Homebrew's Python and its Tk, installed in the same job, before any sync.
+    """dev-lab #1105: a part on macOS runs on the interpreter installed in the same job, before any sync.
 
-    The rendered sync names that interpreter on macOS and the uv-managed one elsewhere (:data:`RUNNER_SYNC_FLAGS`).
+    The rendered sync names that interpreter, uv-managed on every OS (:data:`RUNNER_SYNC_FLAGS`).
     """
     _hosted(tmp_path)
     for name, flow in workflows(tmp_path).items():
@@ -1838,6 +1847,49 @@ def test_every_syncing_job_provisions_the_macos_interpreter_before_it_syncs(tmp_
             if syncs:
                 assert MACOS_PROVISION in runs[: syncs[0]], (name, job_name)
                 assert all(RUNNER_SYNC_FLAGS in runs[at] for at in syncs), (name, job_name)
+
+
+def test_every_shard_of_a_part_installs_the_one_exact_interpreter_its_parts_job_resolved(tmp_path: Path) -> None:
+    """dev-lab tests/base@macos 2026-12-17: ``shards unsettled: 1,2,3/4 cpython-3.14.10-darwin; 4/4 ...3.14.11``.
+
+    The shards of one run took the runner image's Python, which moved a patch mid-rollout. Now ``parts`` resolves the
+    exact patch ONCE -- the interpreter its own sync installed -- and every row of the matrix names it
+    (:data:`PATCH_ENV`) and installs it uv-managed, on macOS, Windows and Linux alike; no job takes a runner image's.
+    """
+    _hosted(tmp_path)
+    jobs = workflows(tmp_path)['ci.yml']['jobs']
+    parts = jobs['parts']
+    runs = [str(step.get('run', '')) for step in parts['steps']]
+    resolve = next(at for at, step in enumerate(parts['steps']) if step.get('id') == 'python')
+    assert any(RUNNER_SYNC_FLAGS in run for run in runs[:resolve]), 'it reads the interpreter its own sync installed'
+    assert 'platform.python_version()' in runs[resolve]
+    assert runs[resolve].endswith('>> "$GITHUB_OUTPUT"')
+    assert 'if' not in parts['steps'][resolve], 'every run resolves it, whatever its matrix'
+    assert parts['outputs']['python'] == '${{ steps.python.outputs.python }}'
+    part = jobs['part']
+    assert part['env'][PATCH_ENV] == '${{ needs.parts.outputs.python }}', 'every shard: the one resolved patch'
+    steps = part['steps']
+    syncs = [at for at, step in enumerate(steps) if 'uv sync' in str(step.get('run', ''))]
+    assert syncs
+    assert all(f'--python {RUNNER_PYTHON} --managed-python' in str(steps[at]['run']) for at in syncs)
+    install = next(at for at, step in enumerate(steps) if step.get('run') == f'uv python install {RUNNER_PYTHON}')
+    assert install < syncs[0]
+    assert steps[install]['if'] == "${{ runner.os == 'macOS' }}"
+    for name, flow in workflows(tmp_path).items():
+        assert 'brew install python' not in json.dumps(flow), name
+
+
+def test_the_self_hosted_runners_keep_their_host_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONTROL for the arm above: a runner behind the ACL downloads no interpreter; its jobs name no resolved patch."""
+    monkeypatch.setattr(ciworkflows, 'repo_forge', lambda _root: 'gitea')
+    flows = workflows(tmp_path)
+    assert set(flows) == _GITEA_BASE
+    for name, flow in flows.items():
+        assert flow['env']['UV_PYTHON'] == 'python3', name
+        assert flow['env']['UV_PYTHON_DOWNLOADS'] == 'never', name
+        text = json.dumps(flow)
+        assert PATCH_ENV not in text, name
+        assert RUNNER_PYTHON not in text, name
 
 
 @pytest.mark.parametrize(
