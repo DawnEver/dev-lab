@@ -35,8 +35,10 @@ that names none, so the sentence and the width it consults ship together.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -51,6 +53,7 @@ __all__ = [
     'blas_threads',
     'is_narrowed',
     'logical_cores',
+    'physical_memory',
     'reap_tree',
     'run_bounded',
     'terminate_tree',
@@ -71,6 +74,21 @@ NARROWED_FLOOR = 2
 def logical_cores() -> int:
     """Logical processors, or a conservative guess. The seam the width tests substitute."""
     return os.cpu_count() or 4
+
+
+def physical_memory() -> int | None:
+    """The host's physical memory in bytes, or ``None`` when it cannot be read (then one run at a time)."""
+    try:
+        if sys.platform == 'win32':
+            kib = ctypes.c_ulonglong()
+            return (
+                kib.value * 1024
+                if ctypes.windll.kernel32.GetPhysicallyInstalledSystemMemory(ctypes.byref(kib))
+                else None
+            )
+        return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+    except AttributeError, OSError, ValueError:
+        return None
 
 
 def blas_threads(workers: int) -> int:

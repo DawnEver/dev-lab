@@ -192,3 +192,71 @@ def test_a_darwin_only_type_error_is_refused_by_the_verify_lint_step(
     assert 'alpha: 2 type error(s), above its recorded 1' in out.getvalue()
     assert 'linux type error(s), no owner above its record' in out.getvalue()
     assert 'windows type error(s), no owner above its record' in out.getvalue()
+
+
+def _clean_report(argv: list[str], **_: object) -> object:
+    import subprocess  # noqa: PLC0415
+
+    return subprocess.CompletedProcess(argv, 0, stdout='{"generalDiagnostics": []}', stderr='')
+
+
+def test_only_the_first_shard_runs_the_all_platform_judgment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ONCE PER PART: the all-platform judgment is a fact about the tree, not about a shard's slice of the tests.
+
+    MEASURED (dev-lab nightly 2026-12-15..17): each of a sharded part's N jobs ran it, and four macOS shards each
+    timed it out, so no nightly promoted. PLANTED CONTROL: shard 2/4 runs no pyright and names the shard that does;
+    shard 1/4 and an unsharded run judge.
+    """
+    _repo(tmp_path, 'linux = { alpha = 0 }\nwindows = { alpha = 0 }\ndarwin = { alpha = 0 }')
+    monkeypatch.chdir(tmp_path)
+    ran: list[list[str]] = []
+
+    def recorded(argv: list[str], **kwargs: object) -> object:
+        ran.append(argv)
+        return _clean_report(argv, **kwargs)
+
+    monkeypatch.setattr(typecheck._door, 'run', recorded)
+    monkeypatch.setenv('DEV_LAB_SHARD', '2/4')
+    out = io.StringIO()
+    monkeypatch.setattr('sys.stdout', out)
+    assert typecheck.main([]) == typecheck.CLEAN
+    assert ran == []
+    assert 'shard 1/4' in out.getvalue()
+    monkeypatch.setenv('DEV_LAB_SHARD', '1/4')
+    assert typecheck.main([]) == typecheck.CLEAN
+    assert len(ran) == 3
+    monkeypatch.delenv('DEV_LAB_SHARD')
+    assert typecheck.main([]) == typecheck.CLEAN
+    assert len(ran) == 6
+
+
+@pytest.mark.parametrize(
+    ('memory', 'workers'),
+    [(None, 1), (7 * 1024**3, 1), (8 * 1024**3, 2), (16 * 1024**3, 3), (64 * 1024**3, 3)],
+)
+def test_concurrent_platforms_are_bounded_by_the_hosts_memory(memory: int | None, workers: int) -> None:
+    """Concurrency is what the host's memory holds, one run on an unknown host.
+
+    MEASURED: three concurrent pyright runs took ~3 min on a 16 GB runner and each passed 1200 s on a 7 GB macOS one,
+    where one alone took ~4 min.
+    """
+    assert typecheck.platform_workers(memory) == workers
+
+
+def test_a_timed_out_pyright_is_refused_with_its_cause_and_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EVERY-WALL-TEACHES: a pyright past its bound is a named refusal with a door, never a traceback."""
+    import subprocess  # noqa: PLC0415
+
+    _repo(tmp_path, 'linux = { alpha = 1 }')
+
+    def stalled(argv: list[str], **_: object) -> object:
+        raise subprocess.TimeoutExpired(argv, 1200)
+
+    monkeypatch.setattr(typecheck._door, 'run', stalled)
+    out = io.StringIO()
+    assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.ERRORED
+    text = out.getvalue()
+    assert 'TYPES-RATCHET: pyright did not finish within 1200 s' in text
+    assert 'Door:' in text
