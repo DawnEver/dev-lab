@@ -38,6 +38,7 @@ __all__ = [
     'RECORD_DOOR',
     'RECORD_SUFFIX',
     'WHY_TAIL',
+    'attached',
     'not_ok',
     'record',
     'red_lines',
@@ -58,7 +59,8 @@ ATTACHMENT_SEGMENTS: Final = ('/attachments/', '/releases/download/')
 RECORD_DOOR: Final = 'python -m dev_lab.dev.forge run show {sha}'
 
 
-def _attached(url: str) -> bool:
+def attached(url: str) -> bool:
+    """Whether *url* is a forge attachment, read as a record; any other target is no record."""
     path = urlsplit(url).path
     return path.endswith(RECORD_SUFFIX) or any(segment in path for segment in ATTACHMENT_SEGMENTS)
 
@@ -106,7 +108,7 @@ def record(status: CommitStatus, client: Client, sha: str) -> _Read | str:
     carrying ``cells``) wins over the in-flight ledger.
     """
     door = RECORD_DOOR.format(sha=sha)
-    if _attached(status.url):
+    if attached(status.url):
         return _fetch(client, status.url, door)
     target = f'its target {status.url} is no attachment' if status.url else 'the status names none'
     if not status.context.startswith(CONTEXT_PREFIX):  # only a part's records are named on the home

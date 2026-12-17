@@ -291,7 +291,7 @@ def _recorded() -> tuple[list[list[str]], Callable[..., SimpleNamespace]]:
 
     def run(argv: list[str], **_kw: object) -> SimpleNamespace:
         calls.append(list(argv))
-        return SimpleNamespace(returncode=0)
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
 
     return calls, run
 
@@ -330,6 +330,7 @@ def test_a_failed_entry_point_install_drops_the_overlay_and_builds_as_before(
 ) -> None:
     here = _borrowing(tmp_path, monkeypatch)
     _project(here, scripts=True)
-    assert _dep_bootstrap.borrow(here, run=lambda *_a, **_k: SimpleNamespace(returncode=2), census=list) is None
+    failed = SimpleNamespace(returncode=2, stdout='error: Failed to build `proj @ editable`', stderr='')  # no retry
+    assert _dep_bootstrap.borrow(here, run=lambda *_a, **_k: failed, census=list) is None
     assert venvpointer.named(here) is None
     assert 'entry points' in capsys.readouterr().out

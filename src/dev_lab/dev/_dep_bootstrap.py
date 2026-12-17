@@ -33,7 +33,7 @@ from dev_lab.dev import (
     worktreeseeds,
 )
 from dev_lab.dev._dep_aftersync import after_sync
-from dev_lab.dev._dep_network import failure_line
+from dev_lab.dev._dep_network import CHILD_WALL_S, failure_line, run_change
 from dev_lab.dev._dep_publish import publish_built
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import POINTER
@@ -135,6 +135,7 @@ def own_entry_points(
     borrowed ``.venv`` had ``python`` but not ``<project>`` until a second ``dep --sync`` (2026-12-17). ``--no-deps``
     installs nothing but the project: its shims then embed the overlay's own interpreter. A project with no
     ``[project.scripts]``/``[project.gui-scripts]`` runs nothing, and a NATIVE root project is the natives' build.
+    The install may fetch the project's build backend from an index, so it runs through the retry door.
     """
     try:
         manifest = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
@@ -147,7 +148,7 @@ def own_entry_points(
         return 0
     python, uv = str(prefix.joinpath(*VENV_LAYOUTS[os.name][1:])), shutil.which('uv') or 'uv'
     argv = [uv, 'pip', 'install', '--python', python, '--no-deps', '--reinstall', '-e', str(root)]
-    return run(argv, check=False, cwd=root, env=environment).returncode
+    return run_change(argv, run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment)
 
 
 def in_phases(
