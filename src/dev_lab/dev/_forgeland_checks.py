@@ -14,7 +14,9 @@ for a line-oriented linter ``file: message`` WITHOUT the line and column, so an 
 output with no per-finding structure the whole output. Before the merge, :func:`reds_added` compares a red tree with
 the base it merges into, checked within the same deadline: a finding the base carries is said as CARRIED, one line,
 and holds nothing; a finding new to the tree -- in a check the base passes, or new inside one it already fails
-(:func:`dev_lab.dev.failprint.new_subjects`) -- is the red. After the merge the tip is judged whole, as before.
+(:func:`dev_lab.dev.failprint.new_subjects`) -- is the red. After the merge, :func:`landing_reds` judges integration's
+new tip by the same rule against the tip it merged onto (the base the pre-merge check compared against): only a
+finding the landing ADDED means it broke integration; a carried one is said, one line, and the pass goes on.
 
 THE BASE IS MEASURED WITH THE MERGE TREE'S INSTRUMENT: only the code differs. The configuration a check reads from its
 tree -- the scratch sink the ruff steps exclude -- is the merge tree's (:attr:`Checked.scratch`), applied to the
@@ -45,7 +47,17 @@ from dev_lab.dev.relock import detached_worktree
 from dev_lab.dev.typedrefusal import TypedRefusal
 from dev_lab.dev.verifysteps import LINT_STEPS, lint_arguments
 
-__all__ = ['OWNER_DAG', 'Checked', 'DeadlineSpent', 'commands', 'findings', 'reds_added', 'run_checks', 'rust_touched']
+__all__ = [
+    'OWNER_DAG',
+    'Checked',
+    'DeadlineSpent',
+    'commands',
+    'findings',
+    'landing_reds',
+    'reds_added',
+    'run_checks',
+    'rust_touched',
+]
 
 #: The OWNER-DAG check's name, as an outcome names it.
 OWNER_DAG: Final = 'ownerdag'
@@ -169,12 +181,13 @@ def run_checks(
     return Checked(failed, scratch)
 
 
-def reds_added(check: Callable[[str, str | None], Checked], sha: str, base: str) -> Checked:
+def reds_added(check: Callable[[str, str | None], Checked], sha: str, base: str, *, moment: str) -> Checked:
     """*check* of commit *sha*, judged by the findings it ADDS to *base*'s (module docstring); *base* empty: whole.
 
     *check* takes a commit and the configuration to measure it with (``None``: its own). *base* is checked only when
     *sha* is red, by the same *check* (so within the same deadline) with *sha*'s configuration; the findings it
-    carries are said, one line. A base whose check setup refuses is said, one line, and *sha* is judged whole.
+    carries are said, one line, naming the *moment* (``pre-merge``, ``post-merge``). A base whose check setup refuses
+    is said, one line, and *sha* is judged whole.
     """
     checked = check(sha, None)
     if checked.green or not base:
@@ -183,7 +196,7 @@ def reds_added(check: Callable[[str, str | None], Checked], sha: str, base: str)
         known = check(base, checked.scratch).findings
     except TypedRefusal as refused:
         first = next(iter(str(refused).splitlines()), '')
-        emit(f'[land] pre-merge check of {sha[:12]}: base {base[:12]} cannot be checked: {refused.wall}: {first}; '
+        emit(f'[land] {moment} check of {sha[:12]}: base {base[:12]} cannot be checked: {refused.wall}: {first}; '
              'judging the merge tree whole', flush=True)  # fmt: skip
         return checked
     inside = new_subjects({'': checked.findings}, {'': known})
@@ -193,9 +206,20 @@ def reds_added(check: Callable[[str, str | None], Checked], sha: str, base: str)
         {name: kept for name, found in checked.findings.items() if (kept := found & known.get(name, frozenset()))}
     )
     if carried.findings:
-        emit(f'[land] pre-merge check of {sha[:12]}: carried red, already on {base[:12]} and not added: '
+        emit(f'[land] {moment} check of {sha[:12]}: carried red, already on {base[:12]} and not added: '
              f'{"; ".join(carried.failed)}', flush=True)  # fmt: skip
     return Checked({name: found for name, found in new.items() if found})
+
+
+def landing_reds(check: Callable[[str, str | None], Checked], tip: str, before: str) -> Checked:
+    """The post-merge check of integration's new *tip*: the findings it ADDS to *before*, the tip it merged onto.
+
+    One rule for both moments (:func:`reds_added`); a spent deadline is the red, naming where it ran out.
+    """
+    try:
+        return reds_added(check, tip, before, moment='post-merge')
+    except DeadlineSpent as spent:
+        return Checked({f'the post-merge check ran out of time {spent}': frozenset()})
 
 
 # ORIGINAL: 2026-12-04, the integrator's landing script's pre- and post-merge checks as one bounded set

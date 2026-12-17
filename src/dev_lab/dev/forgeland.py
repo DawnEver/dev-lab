@@ -24,8 +24,9 @@ For each PR, in order, the FIRST gate that holds it says its outcome:
 * MERGE -- inside the open break-glass wave with ``--wave`` (:func:`dev_lab.dev.forgebreakglass.merge_main`
   ``--queue``: the stale head caught up first), else the forge's merge decision
   (:func:`dev_lab.dev.forgemergeready.ready`); refused -> ``REFUSED``;
-* POST-MERGE CHECK -- the same judges on integration's new tip. Red stops the pass (exit 3): every later PR is
-  ``SKIPPED`` naming the landing that broke integration.
+* POST-MERGE CHECK -- the same judges on integration's new tip, judged by the same rule against the tip it merged
+  onto (:func:`~dev_lab.dev._forgeland_checks.landing_reds`): a carried red is said and the pass goes on; a red the
+  landing ADDED stops the pass (exit 3): every later PR is ``SKIPPED`` naming the landing that broke integration.
 
 BOUNDED: each PR has ``--deadline-s`` seconds (:data:`DEADLINE_S`); every check runs within what is left, and a PR
 past it is ``REFUSED`` naming the phase. RESUMABLE: every outcome is appended as it is decided to
@@ -41,7 +42,8 @@ check tree). A PR whose fold conflicts with the batch so far is ``SKIPPED`` nami
 without it. The combined tree is checked ONCE (each check of a combined tree has ``--deadline-s``):
 
 * GREEN -- every PR is merged through the merge door, in order, each recorded as it lands, and integration's tip is
-  judged ONCE after the last (red: ``BROKE`` naming the batch, exit 3);
+  judged ONCE after the last, by what the batch adds to the tip it was folded on (an added red: ``BROKE`` naming
+  the batch, exit 3);
 * RED -- the batch is BISECTED: each half is folded on what is already proven green and checked again, a green half
   joins it, a red one is halved again, down to the single PR whose addition turns a green group red. That PR is
   ``SKIPPED`` with the failing check and the group it was checked with -- no PR is blamed without a red check that
@@ -66,7 +68,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import prcatchup
-from dev_lab.dev._forgeland_checks import Checked, DeadlineSpent, reds_added, run_checks, rust_touched
+from dev_lab.dev._forgeland_checks import Checked, DeadlineSpent, landing_reds, reds_added, run_checks, rust_touched
 from dev_lab.dev.datedlog import output_dir
 from dev_lab.dev.family import declared_in
 from dev_lab.dev.forge import fetch_origin
@@ -275,7 +277,7 @@ class _Pass:
             return member
         merge, paths, said = member.merge, member.paths, member.said
         if (pull.head_sha, said['base']) not in self.record.green:
-            checked = reds_added(lambda at, s: self.doors.check(self.root, at, paths, until, s), merge, said['base'])
+            checked = reds_added(self.judge(paths, until), merge, said['base'], moment='pre-merge')
             if not checked.green:
                 return Outcome(pull.number, SKIPPED, cause=f'pre-merge check red: {"; ".join(checked.failed)}',
                                door=f'fix it on {pull.head}, push, then rerun', precheck='red', **said)  # fmt: skip
@@ -315,7 +317,7 @@ class _Pass:
                            door='a wave: `forge breakglass status`; the forge merge: `forge landing board` names its '
                                 'gate', precheck='green', **said)  # fmt: skip
         outcome = Outcome(pull.number, LANDED, sha=landed.merge_sha, precheck='green', **said)
-        self._post_check(outcome, pull, paths, until)
+        self._post_check(outcome, pull, self.judge(paths, until), said['base'])
         return outcome
 
     def _held(self, pull: PullRequest) -> Outcome | None:
@@ -346,14 +348,17 @@ class _Pass:
             return ''
         return 'first review: no verdict'
 
-    def _post_check(self, outcome: Outcome, pull: PullRequest, paths: tuple[str, ...], until: float) -> None:
-        """Judge integration's new tip; red records *outcome*, says the break and RAISES :class:`_Broke`."""
+    def judge(self, paths: tuple[str, ...], until: float) -> Callable[[str, str | None], Checked]:
+        """The checks of a commit, with *paths*, before *until*, in the configuration given (``None``: its own)."""
+        return lambda at, scratch: self.doors.check(self.root, at, paths, until, scratch)
+
+    def _post_check(
+        self, outcome: Outcome, pull: PullRequest, judge: Callable[[str, str | None], Checked], before: str
+    ) -> None:
+        """Judge integration's new tip by what it adds to *before*; added: record *outcome*, RAISE :class:`_Broke`."""
         self.doors.fetch(self.root)
         tip = self.doors.tip(self.root, pull.base)
-        try:
-            checked = self.doors.check(self.root, tip, paths, until, None)
-        except DeadlineSpent as spent:
-            checked = Checked({f'the post-merge check ran out of time {spent}': frozenset()})
+        checked = landing_reds(judge, tip, before)
         if not checked.green:
             self.record.write(outcome)
             emit(outcome.line(), flush=True)
@@ -398,11 +403,10 @@ class _Batch:
             kept.append(member)
         return sha, kept
 
-    def check(self, sha: str, group: list[_Member], *, base: str = '') -> Checked:
-        """*sha*'s checks with *group*'s paths: by the findings it adds to *base* (before the merge), else whole."""
+    def judge(self, group: list[_Member]) -> Callable[[str, str | None], Checked]:
+        """The checks of a commit with *group*'s paths, within one ``--deadline-s`` from now."""
         paths = tuple(dict.fromkeys(path for member in group for path in member.paths))
-        until = self.doors.now() + self.run.deadline_s
-        return reds_added(lambda at, sink: self.doors.check(self.run.root, at, paths, until, sink), sha, base)
+        return self.run.judge(paths, self.doors.now() + self.run.deadline_s)
 
     def grow(self, accepted: list[_Member], group: list[_Member]) -> list[_Member]:
         """*accepted* (proven green) grown by every member of *group* whose addition keeps it green."""
@@ -410,7 +414,7 @@ class _Batch:
         group = [member for member in group if member in kept]
         if not group:
             return accepted
-        checked = self.check(sha, [*accepted, *group], base=self.tip)
+        checked = reds_added(self.judge([*accepted, *group]), sha, self.tip, moment='pre-merge')
         if checked.green:
             self.green = sha
             return [*accepted, *group]
@@ -469,14 +473,11 @@ class _Batch:
         return Outcome(number, LANDED, sha=merged.merge_sha, precheck=BATCH_GREEN, combined=self.green, **said)
 
     def post_check(self, landed: list[_Member]) -> None:
-        """Judge integration's tip ONCE after the batch; red RAISES :class:`_Broke` naming the batch."""
+        """Judge integration's tip ONCE after the batch, by what it adds; added: RAISE :class:`_Broke` naming it."""
         self.doors.fetch(self.run.root)
         base = landed[0].pull.base
         tip = self.doors.tip(self.run.root, base)
-        try:
-            checked = self.check(tip, landed)
-        except DeadlineSpent as spent:
-            checked = Checked({f'the post-merge check ran out of time {spent}': frozenset()})
+        checked = landing_reds(self.judge(landed), tip, self.tip)
         if not checked.green:
             names = ' '.join(f'#{one.pull.number}' for one in landed)
             msg = (f'the batch {names} BROKE {base} at {tip[:12]}: {"; ".join(checked.failed)} -- door: fix '

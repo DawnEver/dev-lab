@@ -260,7 +260,9 @@ def test_a_landing_that_breaks_integration_stops_the_pass(root: Path, capsys: py
     assert f'#{second} SKIPPED the pass stopped: #{first} broke integration' in captured.out
     assert f'#{first} BROKE integrate/main' in captured.err
     assert fake.merged_now == [first]
-    assert fake.checked[-1] == (f'{first:040d}', ('rust/crates/a/src/lib.rs',))  # the paths decide the cargo check
+    after, before = fake.checked[-2:]  # the red tip, then the tip it merged onto: is the red one it added?
+    assert after == (f'{first:040d}', ('rust/crates/a/src/lib.rs',))  # the paths decide the cargo check
+    assert before == (TIP, ('rust/crates/a/src/lib.rs',))
 
 
 def test_a_refused_merge_is_said_with_its_door(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -331,6 +333,59 @@ def test_a_new_finding_inside_a_carried_red_skips_the_pr_naming_only_the_new_one
     assert lines[adds].startswith(f'#{adds} SKIPPED pre-merge check red: typos ({new_typo})')
     assert 'alpha' not in lines[adds]
     assert lines[fails].startswith(f'#{fails} SKIPPED pre-merge check red: {OWNER_DAG} (x)')
+
+
+# THE SAME RULE AFTER THE MERGE. Live (2026-12-17): a config repo's `forge land 207` merged a PR whose pre-merge check
+# carried 18 typos findings, then the post-merge check said `#207 BROKE main` for those same findings and stopped.
+def test_a_landing_that_adds_no_red_to_a_carried_one_does_not_stop_the_pass(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    first, second = fake.pull('first'), fake.pull('second')
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[fake.merge_sha(fake.forge.pr_view(first))] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[f'{first:040d}'] = {'typos': frozenset({OLD_TYPO})}  # integration's tip once the first landed
+    assert land(root, [first, second], fake.doors()) == 0
+    captured = capsys.readouterr()
+    assert 'BROKE' not in captured.err
+    assert fake.merged_now == [first, second]
+    (after,) = [line for line in captured.out.splitlines() if 'post-merge check' in line and 'carried' in line]
+    assert after.startswith(f'[land] post-merge check of {f"{first:040d}"[:12]}: carried red, already on {TIP[:12]}')
+    assert OLD_TYPO in after
+
+
+def test_a_landing_that_adds_a_red_to_a_carried_one_breaks_integration_naming_only_the_new_one(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    first, second = fake.pull('first'), fake.pull('second')
+    new_typo = 'hosts/forge-b2.toml: `gamma` should be `delta`'
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[f'{first:040d}'] = {'typos': frozenset({OLD_TYPO, new_typo})}
+    assert land(root, [first, second], fake.doors()) == 3
+    captured = capsys.readouterr()
+    (broke,) = [line for line in captured.err.splitlines() if 'BROKE' in line]
+    assert broke.startswith(
+        f'#{first} BROKE integrate/main at {f"{first:040d}"[:12]}: typos ({new_typo}) -- door: fix '
+    )
+    assert f'#{second} SKIPPED the pass stopped: #{first} broke integration' in captured.out
+    assert fake.merged_now == [first]
+
+
+def test_a_batch_that_adds_no_red_to_a_carried_one_does_not_break_the_trunk(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    numbers = _batch(fake, 2)
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[f'{numbers[-1]:040d}'] = {'typos': frozenset({OLD_TYPO})}  # the trunk once the batch landed
+    assert land(root, numbers, fake.doors(), batch=True) == 0
+    captured = capsys.readouterr()
+    assert 'BROKE' not in captured.err
+    assert fake.merged_now == numbers
+    assert (
+        f'[land] post-merge check of {f"{numbers[-1]:040d}"[:12]}: carried red, already on {TIP[:12]}' in captured.out
+    )
 
 
 # A BASE MEASURED WITH THE MERGE'S CONFIGURATION. Live (#2068): a config repo's PR migrating [tool.dev_lab.placement]
