@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from dev_lab.dev import oraclegc
+from dev_lab.dev import oraclegc, oraclegcstore
 from dev_lab.dev.oraclegc import RootsUnread, render, report
 
 NOW = datetime(2026, 11, 25, tzinfo=UTC)
@@ -61,13 +63,23 @@ class FakeForge:
 
 
 class FakeStore:
-    def __init__(self, rows: list[dict[str, Any]]) -> None:
-        """The lsjson rows the store answers."""
-        self.rows, self.asked = rows, 0
+    def __init__(self, rows: list[dict[str, Any]], objects: Mapping[str, bytes] | None = None) -> None:
+        """The lsjson rows, and the bytes read back: each listed object a payload, else *objects* (absent refuses)."""
+        payloads = {str(row['Path']).rpartition('/')[2]: b'payload' for row in rows}
+        self.rows, self.asked, self.read_back = rows, 0, list[str]()
+        self.objects = payloads if objects is None else dict(objects)
 
     def files(self) -> list[dict[str, Any]]:
         self.asked += 1
         return self.rows
+
+    def read(self, sha256: str, named: Collection[str]) -> bytes:
+        assert sha256 in named, 'only a named object is read'
+        self.read_back.append(sha256)
+        if sha256 not in self.objects:
+            msg = f'rclone copyto exited 3: {sha256[:12]} refused'
+            raise OSError(msg)
+        return self.objects[sha256]
 
 
 def _row(sha: str, size: int, days: int) -> dict[str, Any]:
@@ -271,3 +283,75 @@ def test_apply_refuses_a_repo_with_no_declared_lock_list(
     _commit(root, {'pyproject.toml': '[tool.dev_lab.oraclegc]\nlocks = ["**/*.lock"]\n'})
     assert oraclegc.undeclared_locks({'gamma': root}) == []
     assert oraclegc.main(['apply']) == 1, 'a declared list still deletes nothing until the D86 ruling'
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+ROW, RECEIPT, ORPHANED = b'{"torque": 1.5}', b'{"captured": "2026-12-16"}', b'not named anywhere'
+MANIFEST = json.dumps(
+    {'characteristic_row.json': _sha(ROW), 'capture_receipt.json': _sha(RECEIPT)}, sort_keys=True, separators=(',', ':')
+).encode()
+BIG = 'f' * 64
+
+
+def _locking(tmp_path: Path, *named: str) -> tuple[Path, dict[str, str]]:
+    root = tmp_path / 'consumer'
+    root.mkdir()
+    _git(root, 'init', '-q')
+    rows = ''.join(f'[[object]]\nsha256 = "{sha}"\n' for sha in named)
+    return root, {'main': _commit(root, {'cases/r/references.lock': rows})}
+
+
+def _held(*objects: bytes) -> tuple[list[dict[str, Any]], dict[str, bytes]]:
+    return [_row(_sha(data), len(data), 5) for data in objects], {_sha(data): data for data in objects}
+
+
+def test_a_reference_manifest_roots_its_members(tmp_path: Path) -> None:
+    """The lock names only the manifest; its two members are kept and only the true orphan is unreferenced."""
+    root, heads = _locking(tmp_path, _sha(MANIFEST))
+    rows, objects = _held(MANIFEST, ROW, RECEIPT, ORPHANED)
+    found = report({'consumer': root}, FakeForge({'consumer': heads}), FakeStore(rows, objects), now=NOW)
+    assert [u.stored.sha256 for u in found.unreferenced] == [_sha(ORPHANED)]
+    assert found.referenced == 3
+    assert (found.unread, found.unknown) == ((), ())
+
+
+def test_a_manifest_names_its_members_transitively_and_a_missing_member_by_its_manifest(tmp_path: Path) -> None:
+    absent = 'c' * 64
+    outer = json.dumps({'inner': _sha(MANIFEST), 'lost.json': absent}).encode()
+    root, heads = _locking(tmp_path, _sha(outer))
+    rows, objects = _held(outer, MANIFEST, ROW, RECEIPT, ORPHANED)
+    found = report({'consumer': root}, FakeForge({'consumer': heads}), FakeStore(rows, objects), now=NOW)
+    assert [u.stored.sha256 for u in found.unreferenced] == [_sha(ORPHANED)]
+    assert [(m.sha256, m.named_by) for m in found.missing] == [(absent, (f'sha256/{_sha(outer)}',))]
+    assert 'consumer:main:cases/r/references.lock' in found.rooted
+
+
+def test_an_unreadable_manifest_keeps_every_unnamed_object_unknown(tmp_path: Path) -> None:
+    """The control: what an unread root names cannot be known, so nothing is called unreferenced."""
+    root, heads = _locking(tmp_path, _sha(MANIFEST))
+    rows, objects = _held(MANIFEST, ROW, RECEIPT, ORPHANED)
+    del objects[_sha(MANIFEST)]
+    found = report({'consumer': root}, FakeForge({'consumer': heads}), FakeStore(rows, objects), now=NOW)
+    assert found.unreferenced == ()
+    assert sorted(u.stored.sha256 for u in found.unknown) == sorted(_sha(d) for d in (ROW, RECEIPT, ORPHANED))
+    assert [(u.sha256, 'refused' in u.cause) for u in found.unread] == [(_sha(MANIFEST), True)]
+    text = render(found, now=NOW)
+    assert '- unreferenced: 0 objects' in text
+    assert '- unknown, kept: 3 objects' in text
+    assert f'| `{_sha(MANIFEST)}` | rclone copyto exited 3' in text
+
+
+def test_a_lock_named_object_that_is_no_manifest_is_a_plain_root(tmp_path: Path) -> None:
+    """A JSON row, or text quoting a sha256, names nothing; an object past the manifest bound is never read."""
+    quoting = f'see {_sha(ORPHANED)}'.encode()
+    root, heads = _locking(tmp_path, _sha(ROW), _sha(quoting), BIG)
+    rows, objects = _held(ROW, quoting, ORPHANED)
+    store = FakeStore([*rows, _row(BIG, oraclegcstore.MANIFEST_BYTES + 1, 5)], objects)
+    found = report({'consumer': root}, FakeForge({'consumer': heads}), store, now=NOW)
+    assert [u.stored.sha256 for u in found.unreferenced] == [_sha(ORPHANED)]
+    assert found.referenced == 3
+    assert BIG not in store.read_back
+    assert found.unread == ()
