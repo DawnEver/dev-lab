@@ -38,6 +38,7 @@ __all__ = [
     'feed_dir',
     'is_own',
     'own',
+    'own_comments',
     'read_feed',
     'read_json',
     'record_own',
@@ -193,30 +194,49 @@ def _posting_session() -> str:
         return ''
 
 
-def record_own(key: str, at: float | None = None, *, session: str | None = None) -> None:
-    """Remember that *session* (the running one by default) commented on thread *key* at *at* (the comment door).
+def record_own(key: str, at: float | None = None, *, session: str | None = None, comment: int = 0) -> None:
+    """Remember that *session* (the running one by default) posted comment *comment* on thread *key* at *at*.
 
-    Per SESSION, not per machine: several sessions on one workstation coordinate through the forge, so one's
-    comment is news to every other session listening to the thread.
+    The comment door calls it. Per SESSION, not per machine: every seat posts as one forge login and several
+    sessions on one workstation coordinate through the forge, so one's comment is news to every other session
+    listening to the thread -- and, by its id, never to the one that posted it (:func:`own_comments`). A post
+    outside a session records nothing.
     """
     who = _posting_session() if session is None else session
+    if not who:
+        return
+    row = {'key': key, 'at': time.time() if at is None else at, 'session': who, 'comment': comment}
     _own_path().parent.mkdir(parents=True, exist_ok=True)
     with _own_path().open('a', encoding='utf-8') as out:
-        out.write(json.dumps({'key': key, 'at': time.time() if at is None else at, 'session': who}) + '\n')
+        out.write(json.dumps(row) + '\n')
+
+
+def _own_rows() -> list[dict[str, Any]]:
+    try:
+        lines = _own_path().read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return []
+    found: list[dict[str, Any]] = []
+    for raw in lines:
+        with contextlib.suppress(ValueError):
+            row = json.loads(raw)
+            found += [row] if isinstance(row, dict) else []
+    return found
 
 
 def own() -> dict[str, list[tuple[float, str]]]:
     """Thread key -> ``(time, posting session)`` of each own comment on it (:func:`record_own`)."""
     found: dict[str, list[tuple[float, str]]] = {}
-    try:
-        lines = _own_path().read_text(encoding='utf-8').splitlines()
-    except OSError:
-        return found
-    for raw in lines:
+    for row in _own_rows():
         with contextlib.suppress(ValueError, KeyError, TypeError):
-            row = json.loads(raw)
             found.setdefault(str(row['key']), []).append((float(row['at']), str(row['session'])))
     return found
+
+
+def own_comments(session: str, key: str) -> frozenset[int]:
+    """The ids of the comments *session* posted on thread *key* through the comment door (:func:`record_own`)."""
+    rows = (row for row in _own_rows() if row.get('session') == session and row.get('key') == key)
+    return frozenset(found for row in rows if isinstance(found := row.get('comment'), int) and found)
 
 
 def _stamp(text: str) -> float | None:

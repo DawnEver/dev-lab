@@ -2,7 +2,9 @@
 
 ``forgefeed await`` wakes a session on a changed thread; the event says only that it changed. :func:`unread` reads
 the thread's comments since the session's receipt for it, says each one and moves the receipt to the newest, so a
-comment is said to a session once. A comment naming one of the session's NAMES (its tasks and their seats, as a whole
+comment is said to a session once, and a comment the session itself posted through the comment door is never said
+to it (:func:`dev_lab.dev.forgethreads.own_comments`: every seat posts as one login, so only the door can tell whose
+words they are). A comment naming one of the session's NAMES (its tasks and their seats, as a whole
 word: ``**G-toolchain:**``, ``-> toolchain``) is said WHOLE; any other says its id, author, first lines and the door
 that reads it whole (v1 #705: asks cut to three lines went unseen for hours). A change with no new comment is said as
 such, with the door to the thread (:func:`nothing_new`), never as a bare "changed at".
@@ -21,7 +23,7 @@ from typing import TYPE_CHECKING, Final, cast
 from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev import sessionfeed
-from dev_lab.dev.forgethreads import feed_dir
+from dev_lab.dev.forgethreads import feed_dir, own_comments
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -96,7 +98,7 @@ def unread(
     """Each comment on thread *key* newer than *session*'s receipt, said; the receipt moves to the newest.
 
     *read* lists the thread's comments created at or after its argument (``None``: all of them); a comment naming
-    one of *names* is said whole.
+    one of *names* is said whole. A comment *session* posted moves the receipt but is never said.
     """
     newest, at = receipt(session, key)
     if not at and (since := sessionfeed.subscriptions(session).since):
@@ -107,7 +109,8 @@ def unread(
         held[key] = {'id': fresh[-1].id, 'at': fresh[-1].created}
         _path(session).parent.mkdir(parents=True, exist_ok=True)
         durable_text(_path(session), json.dumps(held))
-    return [_said(key, one, names) for one in fresh]
+    mine = own_comments(session, key)
+    return [_said(key, one, names) for one in fresh if one.id not in mine]
 
 
 # ORIGINAL: 2026-11-30, read receipts: the newest comment each session read (D314)

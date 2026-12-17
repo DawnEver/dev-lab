@@ -10,12 +10,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from _forge_fake import Loopback, answer, client, serve
 
 from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, _forgefeed_session, forgefeed, sessionfeed, sessionreceipt
+from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeissue import IssueComment
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+    from http.server import ThreadingHTTPServer
 
 KEY = 'forge.example/o/r#705'
 LONG = '\n'.join(f'line {n}' for n in range(2, 12))
@@ -86,3 +89,34 @@ def test_a_comment_that_arrived_while_no_await_ran_is_said_when_the_next_await_s
     assert 'first' not in out
     assert forgefeed.main(['await', '--session', 's4', '--timeout', '1 s']) == 0
     assert 'missed while nobody listened' not in capsys.readouterr().out, 'said once: the receipt moved'
+
+
+@pytest.fixture
+def server() -> Iterator[ThreadingHTTPServer]:
+    yield from serve()
+
+
+def test_a_session_never_hears_the_comments_it_posted_and_another_session_hears_them(
+    server: ThreadingHTTPServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every seat posts as one forge login, so only the door that posted can say which session's words they are."""
+    forge = Forge('forge.example.org', 'o', 'r')
+    key = f'{forge.identity}#705'
+    posted = [{'id': n, 'body': f'body {n}', 'html_url': f'u{n}', 'user': {'login': 'seat'}} for n in (51, 52)]
+    answer('POST', '/api/v1/repos/o/r/issues/705/comments', *((201, one) for one in posted))
+    door = client(forge, Loopback(server))
+    for session, body in (('S-poster', 'from the poster -> toolchain'), ('S-peer', 'from the peer')):
+        monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', session)
+        door.issue_comment(705, body)
+    thread = [
+        IssueComment(705, 51, 'seat', 'from the poster -> toolchain', '2026-12-10T01:00:00Z'),
+        IssueComment(705, 52, 'seat', 'from the peer', '2026-12-10T02:00:00Z'),
+    ]
+    heard = '\n'.join(sessionreceipt.unread('S-poster', key, lambda _since: thread, names=('toolchain',)))
+    assert 'comment 51' not in heard, 'its own words are never news, and never name it'
+    assert 'from the peer' in heard, "another session's comment on the same login is news"
+    assert sessionreceipt.receipt('S-poster', key)[0] == 52, 'the receipt moves past its own comment'
+    both = '\n'.join(sessionreceipt.unread('S-listener', key, lambda _since: thread, names=('toolchain',)))
+    assert 'comment 51' in both, 'PLANTED CONTROL: a session that did not post it hears it'
+    assert '[names you: said whole]' in both
+    assert 'comment 52' in both
