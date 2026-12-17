@@ -281,15 +281,13 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PUSHED-HEAD-CARRIES-ITS-TASK',
         (
-            'Branch names follow the task (user ruling D25, 2026-11-17), and only a task`s ONE branch is pushed (user '
-            'ruling D103, 2026-12-13): an agent session creates or updates a head in the task namespace '
-            '(`[tool.dev_lab.branchset] task_heads`, default `pr/<task>/integration`) only as `<task>/integration` '
-            '(or `-<n>` after a closed PR) of a task open in the machine`s one task ledger (the branch IS the task). '
-            'A `pr/<task>/<feature>`, a flat `pr/<feature>`, the bare `pr/<task>`, a `pr/<number>` and a `train/*` '
-            'head are refused at pre-push in the `session-branch` row citing D103, naming the door that merges it '
-            'into `pr/<task>/integration` and pushes that; a head naming a task the ledger does not hold open is '
-            'refused naming the door. A human push, the forge and a machine branch (`MACHINE_BRANCHES`, the rolling '
-            '`pr/relock`) are not judged (D103 restates D558).'
+            'Branch names follow the task and only its ONE branch is pushed (user rulings D25, D103; D558): an agent '
+            'session creates or updates a head in the task namespace (`[tool.dev_lab.branchset] task_heads`, default '
+            '`pr/<task>/integration`) only as `<task>/integration` (or `-<n>` after a closed PR) of a task open in the '
+            'machine`s ledger. A `pr/<task>/<feature>`, `pr/<feature>`, bare `pr/<task>`, `pr/<number>` or `train/*` '
+            'head is refused at pre-push (`session-branch`) citing D103 with the door: merge it into '
+            '`pr/<task>/integration` and push that; so is, naming the door, a head of a task not open in the ledger. '
+            'Not judged: a human push, the forge, a machine branch (`MACHINE_BRANCHES`, the rolling `pr/relock`).'
         ),
         ('tests/test_dev_sessionbranch.py',),
     ),

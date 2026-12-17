@@ -802,6 +802,21 @@ def _created(repo: Path, branch: str) -> str:
     return f'refs/heads/{branch} {tip} refs/heads/{branch} {"0" * 40}'
 
 
+def _agent_push(cwd: Path, *branches: str) -> subprocess.CompletedProcess[str]:
+    """``git push origin <branches>`` through the installed pre-push hook as the agent session ``_AGENT`` names."""
+    env = {k: v for k, v in os.environ.items() if k not in harness_keys()} | _AGENT
+    return subprocess.run(
+        [_GIT, 'push', 'origin', *branches],
+        check=False,
+        env=env,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        timeout=120,
+    )
+
+
 def _p7(repo: Path, branch: str, env: dict[str, str]) -> list[str]:
     _git(repo, 'branch', '-f', branch, 'stable')
     return [line for line in refusals(repo, _created(repo, branch), env=env) if line.startswith(P7)]
@@ -824,16 +839,27 @@ def test_a_head_naming_an_open_task_is_admitted(repo: Path) -> None:
     ],
 )
 def test_an_agent_side_head_is_refused_citing_d103_with_the_fold_door(repo: Path, branch: str, target: str) -> None:
-    """D103: an agent publishes only its task's integration branch; a feature, flat, numbered or train head folds."""
+    """D103: an agent publishes only its task's integration branch; a feature, flat, numbered or train head folds.
+
+    A REAL agent push carries the side head beside an admitted one, so the hook must SELECT the refused head: one
+    P7 refusal, citing D103, whose door merges that head -- never the admitted sibling, which then lands alone.
+    """
     _tasks()
-    [said] = _p7(repo, branch, _AGENT)
-    cause, door = said.split('\n')
-    assert 'D103' in cause
-    assert branch in cause
-    assert door.strip() == (
+    admitted = 'pr/other/integration'
+    for name in (branch, admitted):
+        _git(repo, 'branch', '-f', name, 'stable')
+    done = _agent_push(repo, branch, admitted)
+    assert done.returncode != 0, done.stderr
+    assert _remote(repo, branch) == '', 'the refused head never reached origin'
+    lines = done.stderr.splitlines()
+    [at] = [i for i, line in enumerate(lines) if line.strip().startswith(f'REFUSED: {P7}')]
+    assert 'D103' in lines[at]
+    assert lines[at + 1].strip() == (
         f'Door: in the worktree of {target} (git switch {target}), git merge {branch}; '
         f'then python -m dev_lab.dev.netverb -- git push origin {target}'
     )
+    alone = _agent_push(repo, admitted)
+    assert alone.returncode == 0, f'planted control: the admitted head lands alone\n{alone.stderr}'
 
 
 def test_a_head_naming_a_task_the_ledger_holds_not_open_is_refused(repo: Path) -> None:
