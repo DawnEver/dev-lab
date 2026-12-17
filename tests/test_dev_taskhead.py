@@ -44,21 +44,9 @@ def test_two_open_task_integration_prs_are_refused_naming_both() -> None:
     assert 'Door:' in str(said.value)
 
 
-def test_closed_only_names_the_door_to_a_new_integration_n() -> None:
+def test_closed_only_names_a_new_pr_on_the_same_head() -> None:
+    """D103: the task keeps pr/<task>/integration; its closed PR is followed by a new PR on it, or a reopen."""
     with pytest.raises(taskhead.HeadUnsettled) as said:
         taskhead.integration_head('t', [_pull('pr/t/integration', 'closed')], _BASE, lambda h: h == 'pr/t/integration')
-    assert 'forge pr create --head pr/t/integration-2' in str(said.value)
-
-
-def test_next_head_counts_past_every_taken_suffix() -> None:
-    assert taskhead.next_head('t', ['pr/t/integration', 'pr/t/integration-4', 'pr/u/integration-9']) == (
-        'pr/t/integration-5'
-    )
-
-
-def test_every_closed_task_head_is_skipped_the_door_names_the_first_unspent_n() -> None:
-    spent = {'pr/t/integration', 'pr/t/integration-2'}
-    with pytest.raises(taskhead.HeadUnsettled) as said:
-        taskhead.integration_head('t', [], _BASE, spent.__contains__)
-    assert 'forge pr create --head pr/t/integration-3' in str(said.value)
-    assert 'git branch pr/t/integration-3 pr/t/integration-2' in str(said.value)
+    assert f'forge pr create --head pr/t/integration --base {_BASE}' in str(said.value)
+    assert 'integration-2' not in str(said.value)

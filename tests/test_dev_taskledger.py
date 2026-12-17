@@ -83,11 +83,12 @@ def test_a_task_slug_is_read_from_a_nested_head_only() -> None:
     assert taskledger.slug_on(f'pr/vendor-programs/{taskledger.INTEGRATION_FEATURE}') == 'vendor-programs', (
         "a task's one integration branch names its task (D558)"
     )
+    assert taskledger.slug_on('lane/x/y') == 'x', 'a local lane names its task too (D103)'
     for other in (
         'pr/toolchain',
         'pr/toolchain/',
         'main',
-        'lane/x/y',
+        'lane/x',
         None,
         'pr/Bad_Slug/a',
         'train/vendor-programs',
