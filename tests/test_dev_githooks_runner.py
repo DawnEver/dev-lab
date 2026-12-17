@@ -80,9 +80,11 @@ def test_the_base_declares_the_family_stages_with_a_floor() -> None:
     # the published ref. The lock pin and freshness, the branch set and PR admission are the forge's.
     assert {hook.id for hook in table['pre-push']} == {
         'task-bound',
+        'cargo-fmt',
         'memory-adds',
         'zero-core-change',
         'env-pending-shrinks',
+        'ir-change-class',
         'session-branch',
         'milestone-base',
         'closed-pr',
@@ -102,12 +104,14 @@ def test_the_base_declares_the_family_stages_with_a_floor() -> None:
         'merge-audit',
         'merge-resolution',
         'private-markers-message',
+        'proposed-private-trailer',  # D227: a private-name `Proposed:` trailer
         'task-bound-commit',
     }
     assert {hook.id for hook in table['pre-commit']} == {
         'filechecks',
         'frozen-files',  # USER-FROZEN-FILES (user ruling 2026-11-24): a frozen file's change is refused before it lands
         'native-first',  # NATIVE-FIRST (user ruling 2026-11-25): a staged numeric loop or Python twin, opt-in
+        'cargo-fmt',  # CARGO-FMT (user ruling D218): the forge cargo part's fmt check, on the staged .rs files
     }, 'the tracked-tree scans (ephemeral refs, scratch) are forge bodies, never a commit-time refusal'
 
 
@@ -172,9 +176,11 @@ def test_a_repo_layer_is_read_from_its_pyproject(tmp_path: Path) -> None:
     pre_push = [hook.id for hook in hook_table(tmp_path)['pre-push']]
     assert pre_push == [
         'task-bound',
+        'cargo-fmt',
         'memory-adds',
         'zero-core-change',
         'env-pending-shrinks',
+        'ir-change-class',
         'session-branch',
         'milestone-base',
         'closed-pr',
@@ -741,7 +747,9 @@ _TWO_STAGES_OWNED_ELSEWHERE = frozenset({'dev_lab.dev.taskgate'})
 #: must hear both, and git offers no one stage for the two. USER-FROZEN-FILES is two checks: a frozen file's bytes are
 #: refused at pre-commit, before the commit exists, while a RULED row's change (D401) is admitted only by the
 #: message's `User-Ruling:` trailer, which no stage before commit-msg can read.
-_TWO_STAGES_BY_NATURE = frozenset({'dev_lab.dev.keepignored', 'dev_lab.dev.frozen'})
+#: CARGO-FMT runs at pre-commit AND pre-push by user ruling D218: a commit made past pre-commit (a merge resolution,
+#: a hook-less box) is still judged on the pushed range before it is public.
+_TWO_STAGES_BY_NATURE = frozenset({'dev_lab.dev.keepignored', 'dev_lab.dev.frozen', 'dev_lab.dev.rustfmtcheck'})
 
 
 def _modules_at_two_stages(table: dict[str, tuple[Hook, ...]]) -> dict[str, list[str]]:
@@ -1014,7 +1022,7 @@ def test_a_row_whose_executable_is_missing_refuses_naming_row_file_and_door(tmp_
     assert code == 1
     assert 'ruff-msg' in said
     assert missing in said
-    assert f'python -m dev_lab.dev.dep --bootstrap {tmp_path.as_posix()}' in said
+    assert f'Door: {Path(sys.executable).as_posix()} -m dev_lab.dev.dep --bootstrap {tmp_path.as_posix()}' in said
     real = runner._run_hook(hook, [[missing, 'msg']], tmp_path, None, None, env={}, tree='')
     assert real[0] == 1, 'the real subprocess runner is caught the same way'
     assert missing in real[1]

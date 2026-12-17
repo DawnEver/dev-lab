@@ -129,7 +129,15 @@ SOURCE = Path(__file__).resolve().parent.parent / 'src'
 #: (1033 - 932 = 101 outgrew the 40 margin).
 #: RE-TAKEN 2026-12-10 AT 1050 (CI's walk on the batch1-unblock PR #1880): floor 1025 (1050 - 1008 = 42 outgrew
 #: the 40 margin).
-FILE_FLOOR = 1025
+#: RE-TAKEN 2026-12-11 AT 1066 (CI's walk on #1906 after the 12-11 landings): floor 1041 (1066 - 1025 = 41
+#: outgrew the 40 margin).
+#: RE-TAKEN 2026-12-13 AT 1082 (the walk on origin/integrate/main e4259a1e merged, #1934 and #1935 red): floor 1057
+#: (1082 - 1041 = 41 outgrew the 40 margin).
+#: RE-TAKEN 2026-12-14 AT 1099 (the walk on #1974 after D220 added four kit modules): floor 1074 (1099 - 1057 = 42
+#: outgrew the 40 margin).
+#: RE-TAKEN 2026-12-14 AT 1118 (red on integrate/main itself, ci.yml run 49389075064, blocking the nightly
+#: promote; measured by CI's walk on #1986 6d951169): floor 1093 (1118 - 1074 = 44 outgrew the 40 margin).
+FILE_FLOOR = 1093
 
 
 def _tree() -> dict[str, str]:

@@ -16,10 +16,18 @@ run uv with ``UV_CACHE_DIR`` set to it, and workstation retention prunes that sa
 ``Failed to hardlink files`` is turned into one named notice (:func:`hardlink_notice`). An HPC account's cache is
 its own (:func:`dev_lab.dev.hpcaccount.spec.uv_cache`): its environment already carries ``UV_CACHE_DIR``, which the
 derived default never overrides.
+
+AN EPHEMERAL BOX KEEPS ONLY ITS PERSISTENT ROOT across a reboot (2026-12-11: a seat box kept only the user
+profile; every restart lost the venvs' base pythons, the uv cache and the rust toolchain). Its host file declares
+``[dev] persist = "<absolute path that survives>"`` (rendered as ``[devhost] persist``) and every tool home is
+derived under it (:data:`PERSISTED_HOMES`): the uv cache, uv's managed pythons, ``RUSTUP_HOME`` and ``CARGO_HOME``
+(whose ``bin`` leads ``PATH``). A declared ``uv_cache`` still wins for the cache. What cannot persist is rebuilt at
+session start (:mod:`dev_lab.dev.ephemeralbox`).
 """
 
 from __future__ import annotations
 
+import os
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -33,6 +41,8 @@ from dev_lab.dev.devprofile import merge
 __all__ = [
     'NATIVE_BUILD_ENV',
     'OWN_TABLE',
+    'PERSIST',
+    'PERSISTED_HOMES',
     'UV_CACHE',
     'UV_CACHE_ENV',
     'UvCacheRefused',
@@ -41,6 +51,8 @@ __all__ = [
     'hardlink_notice',
     'layered',
     'native_build_env',
+    'persisted',
+    'persisted_env',
     'this_machine',
     'uv_cache',
     'uv_env',
@@ -52,6 +64,15 @@ OWN_TABLE: Final = 'devhost'
 UV_CACHE: Final = 'uv_cache'
 #: The variable uv reads its cache location from.
 UV_CACHE_ENV: Final = 'UV_CACHE_DIR'
+#: The host file's ``[dev]`` key naming the root an ephemeral box keeps across a reboot, under :data:`OWN_TABLE`.
+PERSIST: Final = 'persist'
+#: Each tool home derived under a declared :data:`PERSIST` root: variable -> directory name.
+PERSISTED_HOMES: Final = {
+    UV_CACHE_ENV: 'uv-cache',
+    'UV_PYTHON_INSTALL_DIR': 'uv-python',
+    'RUSTUP_HOME': 'rustup',
+    'CARGO_HOME': 'cargo',
+}
 #: The derived cache's name, beside this machine's dev-lab checkout (on the checkouts' volume).
 DERIVED_CACHE: Final = '.uv-cache'
 #: What uv prints when the cache and the venv sit on different filesystems.
@@ -59,7 +80,38 @@ HARDLINK_FAILED: Final = 'Failed to hardlink files'
 
 
 class UvCacheRefused(ValueError):
-    """The declared uv cache is not an absolute path whose parent exists."""
+    """The declared uv cache (or persistent root) is not an absolute path whose parent exists."""
+
+
+def persisted(*, door: str, live: Mapping[str, Any] | None = None) -> Path | None:
+    """The root this box keeps across a reboot (``[devhost] persist``), or ``None``: the box is not ephemeral."""
+    tables = machineconfig.machine() if live is None else live
+    table: Mapping[str, Any] = tables.get(OWN_TABLE) or {}
+    root: object = table.get(PERSIST)
+    if root is None:
+        return None
+    path = Path(str(root))
+    if not path.is_absolute() or not path.parent.is_dir():
+        msg = (
+            f'{door}: [dev] {PERSIST} = {root!r} (machine file [{OWN_TABLE}] {PERSIST}) is not an absolute path whose '
+            'parent exists; declare the absolute path the box keeps across a reboot in the host file and re-render'
+        )
+        raise UvCacheRefused(msg)
+    return path
+
+
+def persisted_env(base: Mapping[str, str], *, door: str, live: Mapping[str, Any] | None = None) -> dict[str, str]:
+    """*base* with every :data:`PERSISTED_HOMES` home under the declared root, ``CARGO_HOME/bin`` first on ``PATH``.
+
+    Not ephemeral: *base* unchanged. The uv cache is left to :func:`uv_cache` (a declared one wins).
+    """
+    root = persisted(door=door, live=live)
+    if root is None:
+        return dict(base)
+    homes = {var: str(root / name) for var, name in PERSISTED_HOMES.items() if var != UV_CACHE_ENV}
+    path_var = next((key for key in base if key.upper() == 'PATH'), 'PATH')
+    cargo_bin = str(Path(homes['CARGO_HOME']) / 'bin')
+    return {**base, **homes, path_var: os.pathsep.join(filter(None, (cargo_bin, base.get(path_var, ''))))}
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -116,6 +168,8 @@ def uv_cache(*, door: str, live: Mapping[str, Any] | None = None) -> tuple[Path,
     tables = machineconfig.machine() if live is None else live
     table: Mapping[str, Any] = tables.get(OWN_TABLE) or {}
     declared_cache: object = table.get(UV_CACHE)
+    if declared_cache is None and (root := persisted(door=door, live=tables)) is not None:
+        return root / PERSISTED_HOMES[UV_CACHE_ENV], True
     if declared_cache is None:
         repos: Mapping[str, Any] = tables.get('repos') or {}
         checkout: object = repos.get('dev-lab')
@@ -132,11 +186,12 @@ def uv_cache(*, door: str, live: Mapping[str, Any] | None = None) -> tuple[Path,
 
 
 def uv_env(base: Mapping[str, str], *, door: str, live: Mapping[str, Any] | None = None) -> dict[str, str]:
-    """*base* with ``UV_CACHE_DIR`` set to :func:`uv_cache`.
+    """*base* with ``UV_CACHE_DIR`` set to :func:`uv_cache`, on an ephemeral box every persisted home too.
 
     A declared cache always wins; the derived one only fills an unset ``UV_CACHE_DIR`` (an HPC account's
     environment exports its own). Neither known: *base* unchanged (uv's default).
     """
+    base = persisted_env(base, door=door, live=live)
     found = uv_cache(door=door, live=live)
     if found is None or (not found[1] and base.get(UV_CACHE_ENV)):
         return dict(base)

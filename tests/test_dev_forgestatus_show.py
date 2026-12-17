@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import gzip
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dev_lab.dev._forgebackends import GITEA
 from dev_lab.dev.forgestatus import known_reds, status_show
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 _SHA = 'a' * 40
 _RECORD_URL = 'https://forge.example.org/attachments/record.json.gz'
@@ -77,7 +80,8 @@ def test_a_red_part_names_the_failing_tests_from_its_record() -> None:
 
 def test_a_part_with_no_record_says_so_rather_than_guessing() -> None:
     client = _Client([_status('error', url='')], None)
-    assert '  no record is attached to this part' in status_show(client, _SHA)
+    door = f'python -m dev_lab.dev.forge run show {_SHA}'
+    assert f'  no record is attached to this part; what the run published: {door}' in status_show(client, _SHA)
 
 
 def test_one_part_can_be_asked_for_by_name() -> None:
@@ -147,4 +151,35 @@ def test_a_part_whose_target_is_a_run_page_fetches_no_record() -> None:
     client = _Client([_status('error', 'unreachable: the box is held class=scheduling', url=page)], None)
     lines = status_show(client, _SHA)
     assert client.downloads == [], 'a run page is not a record'
-    assert f'  no record is attached to this part; its target is {page}' in lines
+    door = f'python -m dev_lab.dev.forge run show {_SHA}'
+    assert f'  no record is attached to this part; its target is {page}; what the run published: {door}' in lines
+
+
+_GITEA_ATTACHMENT = 'https://forge.example.org/attachments/0b6f2d4e-1c2a-4f7e-9d3b-5a6c7e8f9a0b'
+
+
+def test_a_gitea_attachment_without_the_record_suffix_is_read_as_the_record() -> None:
+    """Live 2026-12-15: a Gitea attachment URL ends in its uuid, not ``.json.gz``, and was called no record at all.
+
+    PLANTED CONTROL: the run page above, in the same position, is still fetched as nothing.
+    """
+    cells = _cells(**{'tests/test_a.py::test_a': 'error'})
+    client = _Client([_status('failure', url=_GITEA_ATTACHMENT)], {'cells': cells})
+    lines = status_show(cast('Client', client), _SHA)
+    assert client.downloads == [_GITEA_ATTACHMENT]
+    assert '  not ok: 1 of 1 test(s)' in lines
+    assert not any('no record is attached' in line for line in lines)
+
+
+def test_an_attached_record_that_is_not_a_run_record_names_where_it_is_and_the_door() -> None:
+    class NotGzip(_Client):
+        def download(self, url: str) -> bytes:
+            self.downloads.append(url)
+            return b'<html>not a record</html>'
+
+    lines = status_show(cast('Client', NotGzip([_status('failure', url=_GITEA_ATTACHMENT)], None)), _SHA)
+    said = [line for line in lines if _GITEA_ATTACHMENT in line]
+    assert len(said) == 1
+    assert said[0].startswith(f'  the record is attached at {_GITEA_ATTACHMENT} but could not be read as a run record')
+    assert said[0].endswith(f'door: python -m dev_lab.dev.forge run show {_SHA}')
+    assert not any('no record is attached' in line for line in lines)

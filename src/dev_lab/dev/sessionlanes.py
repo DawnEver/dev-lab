@@ -1,9 +1,16 @@
 """THE SESSION-END LEFTOVER REPORT: a lane this session touched that holds uncommitted or unpushed work, at Stop.
 
-Run by :mod:`dev_lab.dev.machinehooks` at every main-session stop, from the machine's dev-lab environment. A
-session's lanes are the worktrees of its repository whose git state (``index``, ``HEAD`` log) moved since the
-session began -- the transcript's creation -- plus the session's own tree. The checkout is SHARED (``SHARED-CHECKOUT``):
-a concurrent session's lane touched in the same window is reported too, which a report (never a block) may do.
+Run by :mod:`dev_lab.dev.machinehooks` at every main-session stop, from the machine's dev-lab environment.
+
+A LANE IS ATTRIBUTED BY ITS CREATOR MARK, never by when it moved. A session's lanes are its own tree plus every
+worktree whose admin directory carries its id (:data:`dev_lab.dev.sessionworktrees.SESSION_MARK`, written when the
+session added it). The checkout is SHARED (``SHARED-CHECKOUT``): a lane another session marked, or no session marked,
+whose git state (``index``, ``HEAD`` log) moved since this session began is still reported, under its owner and
+marked ``not yours``, with its door prefixed ``lane owner only`` -- no cleanup keys on it. Attributing by the moved
+stamps alone listed five lanes of a concurrent session on another task as this session's (2026-12-15).
+
+A LAND HOLDS THE PUSH (#2030): a task integration branch whose unpushed commits wait for its PR's LAND at origin's
+head says so through the land-wait row's own reader (:func:`dev_lab.dev.landwait.waiting`) and demands no push.
 
 Each line names the lane, what it holds and its door (MERGE-OR-DELETE). A feature lane ``pr/<task>/<feature>``
 with commits no origin ref holds is judged against its task branch and the trunk, from local refs only: when every
@@ -48,10 +55,11 @@ from typing import Final
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import harness
-from dev_lab.dev.checkout import git_answer
+from dev_lab.dev import harness, taskhead
+from dev_lab.dev.checkout import git_answer, worktrees
 from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.gitdirs import common_dir, git_dir
+from dev_lab.dev.sessionworktrees import me, owner
 from dev_lab.dev.taskremind import PUSH_DOOR
 
 __all__ = [
@@ -89,6 +97,8 @@ FOLD_DOOR: Final = (
 #: A feature lane with unlanded work whose PR state the census cannot read: both doors.
 EITHER_DOOR: Final = 'PR state unknown at Stop -- if its PR is open: {push}; if CLOSED or FOLDED: {fold}'
 
+#: What a lane with commits ahead of its own origin branch holds.
+_UNPUSHED: Final = 'unpushed commit(s)'
 #: The per-tree git files whose time says the tree was worked in.
 _STAMPS: Final = ('index', 'logs/HEAD', 'HEAD')
 
@@ -124,13 +134,7 @@ def _main(tree: Path) -> Path | None:
 
 def _trees(main: Path) -> list[tuple[Path, str]]:
     """``(tree, branch or '')`` of every worktree of *main*'s repository, the main checkout included."""
-    found: list[tuple[Path, str]] = []
-    for line in (_git(main, 'worktree', 'list', '--porcelain') or '').splitlines():
-        if line.startswith('worktree '):
-            found.append((Path(line.removeprefix('worktree ')), ''))
-        elif line.startswith('branch refs/heads/') and found:
-            found[-1] = (found[-1][0], line.removeprefix('branch refs/heads/'))
-    return found
+    return [(tree, '' if branch == 'detached' else branch) for tree, branch in worktrees(main) or ()]
 
 
 def _touched(tree: Path, since: float) -> bool:
@@ -164,14 +168,15 @@ def _left(
         held = pushed and not _count(tree, own, until=until, clock=clock)
         ahead = 0 if held else _count(tree, '--remotes=origin', until=until, clock=clock)
         if ahead:
-            found.append(f'{ahead} unpushed commit(s)' if pushed else 'never been pushed')
+            found.append(f'{ahead} {_UNPUSHED}' if pushed else 'never been pushed')
     return found
 
 
 def _task_branch(branch: str) -> str:
     """``pr/<task>/integration`` for a feature lane ``pr/<task>/<feature>``; ``''`` for any other branch."""
     prefix, task, feature = [*branch.split('/', 2), '', ''][:3]
-    return f'pr/{task}/integration' if prefix == 'pr' and task and feature and feature != 'integration' else ''
+    lane = prefix == 'pr' and task and feature and taskhead.task_of(branch) is None
+    return taskhead.default_head(task) if lane else ''
 
 
 def _trunk(tree: Path) -> str:
@@ -210,7 +215,20 @@ def _check(
 ) -> tuple[list[str], str]:
     """``(what *tree* holds, its door)``; raises :class:`_Spent` past *until*."""
     left = _left(tree, branch, until, clock)
+    ahead = next((what.split()[0] for what in left if what.endswith(_UNPUSHED)), '')
+    if ahead and (wait := _land_wait(tree, branch, ahead, until, clock)):
+        return [wait if what.endswith(_UNPUSHED) else what for what in left], ''
     return left, (_door(tree, branch, left, until, clock) if left else '')
+
+
+def _land_wait(tree: Path, branch: str, ahead: str, until: float | None, clock: Callable[[], float]) -> str | None:
+    """The land-wait row's word on *branch*'s *ahead* commits when a LAND holds them; asked only of a task branch."""
+    if taskhead.task_of(branch) is None:
+        return None
+    from dev_lab.dev.landwait import STOP_DEADLINE_S, waiting  # noqa: PLC0415 -- the forge only for a held branch
+
+    bound = STOP_DEADLINE_S if until is None else min(STOP_DEADLINE_S, until - clock())
+    return waiting(tree, branch, ahead, deadline_s=bound) if bound > 0 else None
 
 
 def leftovers(
@@ -218,10 +236,14 @@ def leftovers(
     *,
     since: float,
     own: Path | None = None,
+    session: str = '',
     budget_s: float | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> list[str]:
-    """One line per lane of *tree*'s repository worked in since *since* (or *own*) that holds leftover state.
+    """One line per lane of *tree*'s repository that holds leftover state: *own*, *session*'s, or moved since *since*.
+
+    A lane is *session*'s when it is *own* or carries *session*'s creator mark; any other lane listed is marked
+    ``not yours`` under its owner (the mark's session, or none).
 
     Local refs only. With *budget_s*, the census stops once it is spent -- a deadline every git call is bounded by --
     and closes with one line naming how many lanes went unchecked and :data:`ALL_DOOR`; *own* is checked first, so
@@ -238,11 +260,11 @@ def leftovers(
     for at, (lane, branch) in enumerate(lanes):
         if lane.resolve() == main.resolve() and not branch:
             continue  # a detached main checkout is the session start's MAIN-CHECKOUT-ON-INTEGRATION, not a lane
-        if (own_at is not None and lane.resolve() == own_at) or _touched(lane, since):
+        if _yours(lane, own_at, session) or _touched(lane, since):
             checks[at] = pool.submit(_check, lane, branch, deadline, clock)
     said: list[str] = []
     try:
-        said = _said(lanes, checks, own_at=own_at, budget_s=budget_s, deadline=deadline, clock=clock)
+        said = _said(lanes, checks, own_at=own_at, session=session, budget_s=budget_s, deadline=deadline, clock=clock)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)  # a running check ends by its own git timeout
     return said
@@ -268,6 +290,7 @@ def _said(
     checks: dict[int, Future[tuple[list[str], str]]],
     *,
     own_at: Path | None,
+    session: str,
     budget_s: float | None,
     deadline: float | None,
     clock: Callable[[], float],
@@ -287,22 +310,30 @@ def _said(
         left, door = outcome
         if not left:
             continue
-        mine = own_at is not None and lane.resolve() == own_at
-        if own_at is not None and not mine:
-            door = f'lane owner only: {door}'
-        said.append(f'LEFTOVER: lane {lane.as_posix()} ({branch or "detached"}) has {" and ".join(left)}. Door: {door}')
+        tag = ''
+        if (own_at is not None or session) and not _yours(lane, own_at, session):
+            held_by = owner(lane)
+            tag = f' (not yours: {f"session {held_by}" if held_by else "no session"} made it)'
+            door = f'lane owner only: {door}' if door else door
+        shown = f'. Door: {door}' if door else ''
+        said.append(f'LEFTOVER{tag}: lane {lane.as_posix()} ({branch or "detached"}) has {" and ".join(left)}{shown}')
     return said
 
 
-def lines(cwd: Path, transcript: Path | None) -> list[str]:
-    """The stop's lines for a session at *cwd* whose transcript is *transcript* (its birth: the start).
+def _yours(lane: Path, own_at: Path | None, session: str) -> bool:
+    """Whether *lane* is the session's: its own tree, or a worktree carrying its creator mark."""
+    return (own_at is not None and lane.resolve() == own_at) or (bool(session) and owner(lane) == session)
+
+
+def lines(cwd: Path, transcript: Path | None, session: str = '') -> list[str]:
+    """The stop's lines for *session* (default: the running one) at *cwd* whose transcript is *transcript*.
 
     Its leftover lanes, then the open-PR reminder of its seat (:func:`cap_lines`).
     """
     counted: list[tuple[str, int | None]] = []
     reader = threading.Thread(target=lambda: counted.append(own_open_prs()), daemon=True)
     reader.start()  # the forge read (itself bounded by CENSUS_BOUND_S) runs beside the census, not before it
-    lanes = leftovers(cwd, since=_began(transcript), own=cwd, budget_s=LANE_BUDGET_S)
+    lanes = leftovers(cwd, since=_began(transcript), own=cwd, session=session or me(), budget_s=LANE_BUDGET_S)
     reader.join(CENSUS_BOUND_S)
     seat, count = counted[0] if counted else ('', None)
     return [*lanes, *cap_lines(count, seat=seat)]
@@ -365,7 +396,7 @@ def _began(transcript: Path | None) -> float:
 def main(argv: list[str] | None = None) -> int:
     """:data:`ALL_DOOR`: every lane of the current repository holding leftover state, no budget. Always 0."""
     del argv
-    for line in leftovers(Path.cwd(), since=0.0):
+    for line in leftovers(Path.cwd(), since=0.0, session=me()):
         emit(line)
     return 0
 

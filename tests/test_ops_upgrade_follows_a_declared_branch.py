@@ -11,7 +11,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
-from _ops_fixtures import git
+from _ops_fixtures import git, unstaged
 from test_ops_upgrade_installs_the_locked_family import LOCK, OLD, TIP, _config
 
 from dev_lab.ops import __main__ as ops_main
@@ -56,7 +56,7 @@ def _line(*, fast_forward: bool = True, on_line: bool = True, behind: bool = Fal
 def _follow(tmp: Path, host: Host, line: upgradefollow.LineReader, extra: str = FOLLOW) -> tuple[int, str]:
     return upgradefollow.follow(
         _config(tmp, extra), line=line, install=host.install, probe=host.probe, alert=host.alert,
-        fetch=lambda _source, ref: (ref, LOCK), candidate=lambda _config: None,
+        fetch=lambda _source, ref: (ref, LOCK), candidate=lambda _config: None, stage=unstaged,
     )  # fmt: skip
 
 

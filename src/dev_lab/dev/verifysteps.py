@@ -35,7 +35,14 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev import durations
 from dev_lab.dev._logdistil import distil_log
 from dev_lab.dev._verify_address import tree_address
-from dev_lab.dev._verify_coverage import cache_env, coverage_args, coverage_env, coverage_report, coverage_total
+from dev_lab.dev._verify_coverage import (
+    cache_env,
+    coverage_args,
+    coverage_env,
+    coverage_report,
+    coverage_total,
+    land_coverage,
+)
 from dev_lab.dev._verify_native import native_selection, native_steps
 from dev_lab.dev.codeplace import scratch_placement
 from dev_lab.dev.datedlog import output_dir
@@ -286,9 +293,9 @@ def build_verdict(reports: tuple[StepReport, ...], *, tree: str, env: str, spec:
     shortfall instead of quietly reducing the size of the run.
 
     Promotion is not decided here and cannot be: this hands the proof and the observed failures to
-    :meth:`~dev_lab.dev.verdict.Result.settled`, which refuses PASS or FAIL over an incomplete
-    proof. The branch below reads that proof rather than second-guessing it, so the only path to a
-    settled result runs through the algebra's own guard.
+    :meth:`~dev_lab.dev.verdict.Result.settled`, which refuses PASS over an incomplete proof and names
+    an observed failure FAIL over any proof. The branch below reads that proof rather than second-guessing it,
+    so the only path to a settled result runs through the algebra's own guard.
     """
     selected = tuple(dict.fromkeys([report.name for report in reports] + [n for r in reports for n in r.reported]))
     selector = Selector(spec=spec, node_ids=selected)
@@ -297,8 +304,9 @@ def build_verdict(reports: tuple[StepReport, ...], *, tree: str, env: str, spec:
         [name for report in reports for name in report.reported],
         truncated=[reason for report in reports for reason in report.truncated],
     )
-    if proof.complete:
-        result = Result.settled(proof=proof, failures=[name for report in reports for name in report.failures])
+    failures = [name for report in reports for name in report.failures]
+    if proof.complete or failures:
+        result = Result.settled(proof=proof, failures=failures)
     else:
         result = Result.inconclusive(proof.refusal, proof=proof)
     return Verdict(tree=tree, env=env, selector=selector, result=result, log=log)
@@ -334,10 +342,15 @@ def _recorded_pytest_report(
     )
 
 
-def _land(live: Path, dest: Path) -> None:
-    """Move the cells *live* to *dest*; a cross-drive move copies then deletes, so what it left is reclaimed."""
-    shutil.move(live, dest)
+def _land(live: Path, measured: Path, root: Path, log: Path) -> None:
+    """Move the cells *live* beside *log* and the combined coverage of *measured* to the dated log; reclaim both.
+
+    A cross-drive move copies then deletes, so what it left is reclaimed; so is every parallel coverage file.
+    """
+    shutil.move(live, outcomes_dir(log))
     reclaim(live)
+    land_coverage(measured, root, log)
+    reclaim(measured)
 
 
 def run_verify(
@@ -402,7 +415,10 @@ def run_verify(
     # THE CELLS ARE WRITTEN OUTSIDE THE CHECKOUT WHILE THE SESSION RUNS and land beside the log once it ends: a
     # consumer's session may guard its live output tree against every write it makes, and verify's own evidence
     # is not that session's litter. Moved in a `finally`, so a cut run's cells still land.
-    live = Path(tempfile.mkdtemp(prefix=f'{TEMP_PREFIX}{path.stem}-cells-'))
+    # Coverage data likewise: each worker's parallel file stays outside; only the combined record lands in the log.
+    live, measured = (
+        Path(tempfile.mkdtemp(prefix=f'{TEMP_PREFIX}{path.stem}-{kind}-')) for kind in ('cells', 'coverage')
+    )
     try:
         with seat.held(), path.open('w', encoding='utf-8') as handle:
             if hooks:
@@ -419,14 +435,16 @@ def run_verify(
                 stamp = {
                     durations.LEDGER_TREE_VAR: tree_address(root),
                     durations.LEDGER_ENV_VAR: verdict_env(root),
-                    **coverage_env(root, path),
+                    **coverage_env(measured, path),
                     **cache_env(root),
                 }
                 head = [sys.executable, '-m', 'pytest', *PYTEST_ARGS, *LEDGER_PLUGIN, *OUTCOME_PLUGIN, *PLUGIN]
                 pytest = [*head, *pytest_args]
                 covered = [*head, *coverage_args(root, path), *pytest_args]
                 seen = path.with_suffix('.serial-seen')
-                argv, record = boxed(root, covered, queue_s=wait_s, outcome=path.with_suffix('.outcome.json'))
+                argv, record = boxed(
+                    root, covered, queue_s=wait_s, outcome=path.with_suffix('.outcome.json'), args=pytest_args
+                )
                 (live / 'parallel').mkdir()
                 codes = [
                     _tee(
@@ -448,25 +466,23 @@ def run_verify(
                 if seen.exists():  # the parallel stage deselected a `serial` test: it runs now, alone
                     handle.write(SERIAL_BANNER)
                     appended = [*covered, '--cov-append', *serial_width()]
-                    argv, record = boxed(root, appended, queue_s=wait_s, outcome=seen.with_suffix('.json'))
+                    argv, record = boxed(
+                        root, appended, queue_s=wait_s, outcome=seen.with_suffix('.json'), args=pytest_args
+                    )
                     (live / 'serial').mkdir()
                     codes.append(
                         _tee(
                             argv,
                             cwd=root,
                             handle=handle,
-                            extra_env={
-                                **stamp,
-                                OUTCOMES_DIR_VAR: str(live / 'serial'),
-                                STAGE_ENV: 'serial',
-                            },
+                            extra_env={**stamp, OUTCOMES_DIR_VAR: str(live / 'serial'), STAGE_ENV: 'serial'},
                             stall_s=stall_window(root, pytest_args),
                             queued=_queued(root, record, wait_s),
                         )
                     )
                     cut += ended_in_the_box(record)
     finally:
-        _land(live, outcomes_dir(path))
+        _land(live, measured, root, path)
     if no_pytest:
         return build_verdict(
             tuple(reports),

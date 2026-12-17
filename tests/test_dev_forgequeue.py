@@ -213,6 +213,33 @@ def test_the_queue_shows_progress_hosts_and_why_work_waits(server, tmp_path: Pat
     assert any(line.strip().startswith('pr') and 'box-g lacking cpu' in line for line in lines)
 
 
+def test_a_card_kept_live_only_by_its_held_tick_says_it_is_not_serving_this_repo(
+    server, tmp_path: Path, monkeypatch
+) -> None:
+    """Live 2026-12: a card unticked for 18 days read LIVE with full supply. PLANTED CONTROL: one ticked 1 min ago."""
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'home' / 'config.toml'))
+    repo, tips = _origin(tmp_path)
+    ticked, since, seen = NOW - timedelta(days=18), NOW - timedelta(hours=2), NOW - timedelta(minutes=1)
+    held = {'pid': 4242, 'since': since.isoformat(), 'phase': 'serving other', 'seen': seen.isoformat()}
+    busy = _card('ada/alice', 'linux', ticked, supply={'cpu': 64}, held=held)
+    fresh = _card('box-g', 'windows', NOW - timedelta(minutes=1), supply={'cpu': 8})
+    _forge_of(tips, [busy, fresh])
+    seen_view = forgequeue.view(repo, client(FORGE, Loopback(server)), fetch=lambda _root: None)
+    assert [(h['host'], h['stale'], h['held_only']) for h in seen_view['hosts']] == [
+        ('ada/alice', False, True),
+        ('box-g', False, False),
+    ]
+    lines = forgequeueshow.render(seen_view)
+    alice, g = (next(line for line in lines if line.startswith(f'  {h}')) for h in ('ada/alice', 'box-g'))
+    assert (
+        f'ticked {ticked.isoformat()}  held since {since.isoformat()} in serving other (seen {seen.isoformat()})'
+        in alice
+    )
+    assert 'own tick 432 h 00 min ago: alive, not serving this repo' in alice
+    assert 'STALE' not in alice
+    assert g == f'  {"box-g":<20} {"windows":<8} ticked {fresh.ticked}  supply cpu=8  holds nothing', 'as today'
+
+
 def test_a_candidate_no_host_admits_names_each_host_and_what_it_lacks(server, tmp_path: Path, monkeypatch) -> None:
     """PLANTED CONTROL: one of the two hosts would admit it (it waits for another reason there) -- not starved."""
     monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'home' / 'config.toml'))

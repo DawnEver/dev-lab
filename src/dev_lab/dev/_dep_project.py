@@ -4,7 +4,7 @@ import os
 import shutil
 import sys
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -14,6 +14,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import uvrelease, venvpointer
 from dev_lab.dev._dep_network import CHILD_WALL_S, run_change
+from dev_lab.dev._dep_pin import frozen_manifest_note, git_locked, pending_frozen_manifests, pin_git
 from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python, env_fits, env_version, requires_python
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.lockcheck import (
@@ -225,11 +226,20 @@ def stale_lock_note(root: Path) -> str:
 
 
 def lock_upgrade_command(
-    root: Path, python: str, required: str, packages: Sequence[str] = (), *, lock_only: bool = False
+    root: Path,
+    python: str,
+    required: str,
+    packages: Sequence[str] = (),
+    *,
+    lock_only: bool = False,
+    pins: Mapping[str, str] = {},
 ) -> list[str]:
     """``uv lock --upgrade`` for *root* by uv *required*: every requirement re-resolved to the newest it admits.
 
-    Named *packages* move alone (``--upgrade-package``); everything else stays where the lock holds it.
+    Named *packages* move alone (``--upgrade-package``); everything else stays where the lock holds it. *pins*
+    (``--pin NAME=REV``, PROPOSED) hold each NAME at REV: a registry package through uv's own
+    ``--upgrade-package NAME==REV``, a git-sourced one by its locked commit (:func:`pin_git`); with pins and no
+    *packages* the run is a PLAIN relock (no ``--upgrade``), so nothing else moves.
     """
     uv = shutil.which('uv')
     if uv is None:
@@ -242,7 +252,14 @@ def lock_upgrade_command(
     )
     uv = lock_writer(uv, required, pin_file(root))
     moves = [part for package in sorted(with_family_floor(set(packages))) for part in ('--upgrade-package', package)]
-    moves = moves or ['--upgrade']
+    git = git_locked(root)
+    moves += [
+        part
+        for name, rev in sorted(pins.items())
+        if name not in git
+        for part in ('--upgrade-package', f'{name}=={rev}')
+    ]
+    moves = moves or ([] if pins else ['--upgrade'])
     return [uv, 'lock', *moves, '--project', str(root), '--python', interpreter]
 
 
@@ -277,7 +294,50 @@ def own_environment(root: Path, prefix: Path) -> bool:
     return owner is not None and owner.resolve() == root.resolve()
 
 
-def read_project(root: Path, requested: Sequence[str] | None) -> tuple[str, tuple[str, ...], tuple[Path, ...]]:
+def _alias_target(link: Path) -> Path | None:
+    """The directory *link* (a ``.venv`` symlink or junction) resolves to, else ``None`` when it dangles."""
+    try:
+        return link.resolve(strict=True)
+    except OSError:
+        return None
+
+
+def dangling_alias(root: Path) -> str | None:
+    """Why *root*'s ``.venv`` alias is dangling -- a link whose target is gone or holds no interpreter -- else ``None``.
+
+    A reclaimed lane venv or review worktree leaves the link behind (v1 #705 c188472): it holds no environment, so
+    clearing it loses nothing.
+    """
+    link = root / POINTER
+    if not venvpointer.is_link(link):
+        return None
+    target = _alias_target(link)
+    if target is None:
+        return 'its target is gone'
+    if not target.joinpath(*VENV_LAYOUTS[os.name][1:]).is_file():
+        return f'its target {target} holds no interpreter'
+    return None
+
+
+def clear_dangling_alias(root: Path, *, dry_run: bool = False) -> None:
+    """Remove *root*'s dangling ``.venv`` alias so the build publishes this checkout's own, saying what and why."""
+    if (why := dangling_alias(root)) is None:
+        return
+    link = root / POINTER
+    if not dry_run:
+        link.unlink() if link.is_symlink() else link.rmdir()
+    verb = 'would clear' if dry_run else 'cleared'
+    emit(f'[dep] {verb} the dangling alias {link} ({why}; it held no environment): this build publishes its own')
+
+
+def unlink_door(link: Path) -> str:
+    """The command that removes the alias *link* alone, leaving whatever it points at untouched."""
+    return f'rmdir "{link}"' if os.name == 'nt' else f'rm "{link}"'
+
+
+def read_project(
+    root: Path, requested: Sequence[str] | None, *, dry_run: bool = False
+) -> tuple[str, tuple[str, ...], tuple[Path, ...]]:
     """Validate target-owned environment, extras and anchors before mutation.
 
     The extras are the repo's declared ones (``[tool.dev_lab.dep] extras``) followed by every *requested* one: a
@@ -295,11 +355,13 @@ def read_project(root: Path, requested: Sequence[str] | None) -> tuple[str, tupl
     if unknown:
         msg = f'unknown dependency extras: {sorted(unknown)}'
         raise ValueError(msg)
+    clear_dangling_alias(root, dry_run=dry_run)  # a reclaimed env's leftover link (v1 #705 c188472)
     prefix = current(root)
     if not own_environment(root, prefix):
         msg = (
-            f'{root} must use its own environment, not the alias {root / POINTER} -> {prefix}; door: remove that '
-            f'link (it holds no environment), then python -m dev_lab.dev.dep --bootstrap {root}'
+            f'{root} must use its own environment, not the alias {root / POINTER} -> {prefix}, a LIVE environment '
+            f'of {env_checkout(prefix) or prefix.parent}; door: {unlink_door(root / POINTER)} (removes the link '
+            f'alone; {prefix} stays untouched), and the next build publishes this checkout`s own'
         )
         raise ForeignEnvironmentRefused(msg)
     python = str(prefix.joinpath(*VENV_LAYOUTS[os.name][1:]))
@@ -317,6 +379,7 @@ def lock_upgrade(
     newest: Callable[[], str] = newest_uv,
     packages: Sequence[str] = (),
     lock_only: bool = False,
+    pins: Mapping[str, str] = {},
 ) -> int:
     """Rewrite *root*'s lock at the newest resolution -- the remedy :mod:`dev_lab.dev.lockcheck` names.
 
@@ -334,20 +397,27 @@ def lock_upgrade(
         emit('REFUSED: ' + '; '.join(f'{hold} {UNREASONED_HOLD}' for hold in holds))
         return 1
     try:
-        required = uv_due(root, newest()) if (root / UV_PIN).is_file() and not packages else uv_version(root)
+        whole = not packages and not pins  # a named or pinned move leaves the third-party pins where they are
+        required = uv_due(root, newest()) if (root / UV_PIN).is_file() and whole else uv_version(root)
         # Read BEFORE anything is written (#996): a toolchain that cannot be resolved refuses a run that moved nothing.
-        toolchain = stable() if not packages and (root / TOOLCHAIN).is_file() else None
-        command = lock_upgrade_command(root, python, required, packages, lock_only=lock_only)
+        toolchain = stable() if whole and (root / TOOLCHAIN).is_file() else None
+        command = lock_upgrade_command(root, python, required, packages, lock_only=lock_only, pins=pins)
+        problems = pin_git(root, pins, write=not dry_run)
     except (*REFUSALS, OSError) as exc:
         emit(f'REFUSED: {exc}')
+        return 1
+    if problems:
+        emit(f'REFUSED: {"; ".join(problems)}')
         return 1
     if dry_run:
         emit('would run: ' + ' '.join(command))
         return 0
     code = run_change(command, run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment)
+    if code and (pending := pending_frozen_manifests(root)):
+        emit(frozen_manifest_note(root, pending))
     if code == 0 and toolchain is not None:
         pin_stable(root, toolchain)
-    if code == 0 and not packages and (root / UV_PIN).is_file():
+    if code == 0 and whole and (root / UV_PIN).is_file():
         moved = uvrelease.release(pin_file(root), required)
         pin_uv(root, required, {key: digest for key, (_asset, digest) in moved.assets.items()})
     return code

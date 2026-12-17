@@ -28,6 +28,7 @@ import subprocess
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import lockpins
+from dev_lab.dev.githooks import fitting
 from dev_lab.dev.githooks._gitread import git
 
 if TYPE_CHECKING:
@@ -104,7 +105,8 @@ def kit_behind_integration(
         f'{upstream[:12]}: the lane was cut before integration moved its kit, so its walls are stale. Doors, in order: '
         f'{_commit_door(root)}(1) merge origin/{name} into the lane (DOWNSTREAM-SYNCS-INTEGRATION); '
         f'(2) else take its lock into the lane: git -C {root.as_posix()} checkout origin/{name} -- uv.lock, then '
-        f'python -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv to that lock), then commit uv.lock; '
+        f'{fitting.bootstrap_interpreter(root)} -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv '
+        'to that lock), then commit uv.lock; '
         f'(3) retry.'
     )
 
@@ -128,11 +130,12 @@ def kit_behind_lock(stage: str, root: Path, *, installed: Sequence[lockpins.Inst
         return None
     if not any(_pin(root, rev) == kit for rev in revisions):
         return None
+    python = fitting.bootstrap_interpreter(root)  # the lane's own venv runs this hook: a bare `python` is ambiguous
     return (
         f"[githooks] {stage}: ENV-BEHIND-LOCK -- the hook kit {kit[:12]} is older than this lane's lock "
         f'{pin[:12]}: its rules are stale, so none was applied.\n'
-        f'[githooks] {stage}: Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()} (syncs the venv to the '
-        'lock), then retry.'
+        f'[githooks] {stage}: Door: {python} -m dev_lab.dev.dep --bootstrap {root.as_posix()} --no-native (syncs the '
+        "venv's Python packages to the lock, no native: a hook needs none, verify still does), then retry."
     )
 
 

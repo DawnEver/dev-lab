@@ -43,7 +43,6 @@ from __future__ import annotations
 import argparse
 import functools
 import json
-import os
 import sys
 import time
 import urllib.parse
@@ -56,14 +55,16 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.log import emit
 from lab_commons.quantity import parse
 
+from dev_lab.dev._branch_reimplemented import delete_door
 from dev_lab.dev._branch_sweep import sweep
 from dev_lab.dev._branch_tags import delete_contained_tags
 from dev_lab.dev._userwords import approval, record_in_utf8
 from dev_lab.dev.branchactivity import UNKNOWN, Activity, activity_of, idle_hours
-from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_landed, delete_task, discard
+from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete_landed, delete_task, discard
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, ancestry, landed, would_discard
+from dev_lab.dev.detachedtree import PRUNE_LOG_KIND, write_prune_log
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgealarm import PRUNED, STALE_BRANCH, Alarm
 from dev_lab.dev.forgeclient import client_for
@@ -345,17 +346,6 @@ def serve_prune(
         return ()
 
 
-#: Where ``sweep --log`` writes its lines (``output/logs/<yy>/<mm>/<dd>/<kind>/``).
-_LOG_KIND: Final = 'prune'
-
-
-def _write_log(root: Path, lines: Sequence[str]) -> None:
-    now = datetime.now().astimezone()
-    log = root / 'output' / 'logs' / now.strftime('%y/%m/%d') / _LOG_KIND / f'{now:%H%M%S}-{os.getpid()}.log'
-    log.parent.mkdir(parents=True, exist_ok=True)
-    log.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-
-
 def retired(argv: Sequence[str]) -> str:
     """The refusal naming the first retired spelling in *argv* and its door; ``''`` when none."""
     if list(argv[:1]) in (['discard'], ['tag']):
@@ -396,7 +386,7 @@ def _delete_verb(
     if not args.branches:
         emit('[branchprune] delete: name the branches, or --all-landed for every landed one', err=True)
         return 2
-    door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete
+    door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete_door(args)
     return door(root, args.branches, client=client, session=session, fetch=fetch_origin, say=say)
 
 
@@ -410,10 +400,9 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     verbs = parser.add_subparsers(dest='verb', required=True)
     deleted = verbs.add_parser('delete', help='a branch whose content is held elsewhere')
     deleted.add_argument('branches', nargs='*')
-    deleted.add_argument(
-        '--all-landed', action='store_true',
-        help='every landed undeclared origin branch: one ls-remote, local ancestry, chunked atomic pushes',
-    )  # fmt: skip
+    deleted.add_argument('--all-landed', action='store_true', help='every landed undeclared origin branch, batched')
+    deleted.add_argument('--superseded-by', default='', help='the integration commit that reimplemented it (D217)')
+    deleted.add_argument('--evidence', default='', help='"<file>:<line> <tests/x.py::test_y>; ..." per behavior')
     discarded = verbs.add_parser('discard', help='a branch the user ordered dropped unlanded (their words required)')
     discarded.add_argument('branches', nargs='+')
     discarded.add_argument('--approved', default='', help="the user's own words ordering the drop (required)")
@@ -426,7 +415,9 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     tasked.add_argument('slug')
     swept = verbs.add_parser('sweep')
     swept.add_argument('--local', action='store_true', help='also local branches and clean landed worktrees')
-    swept.add_argument('--log', action='store_true', help=f'write to output/logs/.../{_LOG_KIND}/, not the console')
+    swept.add_argument(
+        '--log', action='store_true', help=f'write to output/logs/.../{PRUNE_LOG_KIND}/, not the console'
+    )
     swept.add_argument('--dry-run', action='store_true', help='judge and say would delete; close and delete nothing')
     swept.add_argument('--budget', default='10 min', help='how long origin is judged before the rest is deferred')
     args = parser.parse_args(words)
@@ -458,7 +449,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         return 2
     finally:
         if lines:
-            _write_log(root, lines)
+            write_prune_log(root, lines)
 
 
 if __name__ == '__main__':

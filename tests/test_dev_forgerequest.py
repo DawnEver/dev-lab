@@ -10,6 +10,7 @@ import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 import test_dev_forgetick
@@ -54,6 +55,9 @@ from dev_lab.dev.forgestatus import CommitStatus, _status, status_post
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.producer import Owner, owned
 from dev_lab.dev.statuscontinuation import joined
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 server = test_dev_forgetick.server  # the loopback forge fixture, shared
 
@@ -745,3 +749,14 @@ def test_an_undeclared_producer_is_refused_with_the_table_to_add(tmp_path: Path)
     assert 'declares no [tool.dev_lab.requests.goldens]' in said
     for line in ('[tool.dev_lab.requests.goldens]', 'argv = [', 'needs = [', 'cpu = ', 'mem = "', 'wall = "3 h"'):
         assert line in said, f'the door names {line!r}: {said}'
+
+
+def test_a_part_asked_as_a_producer_names_the_requeue_door(tmp_path: Path) -> None:
+    """EVERY-WALL-TEACHES: ``forge request tests/base`` is a part, not a producer -- the refusal names its door."""
+    repo, tips = _origin(tmp_path)
+    sha = _declare(repo, tips, GOLDENS)
+    with pytest.raises(RequestRefused) as refused:
+        publish(repo, cast('Client', SimpleNamespace()), 'tests/base', sha)
+    said = str(refused.value)
+    assert 'tests/base is a part, not a producer' in said
+    assert 'forge request full --pr <N>' in said

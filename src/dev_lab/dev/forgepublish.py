@@ -8,8 +8,9 @@ cannot serve, a sha without a lock, or a sha no served ref heads (discovery read
 producer at the sha (:func:`~dev_lab.dev.forgerequest.declared_request`, its size included), checks origin serves
 the sha, the sha commits its lock and a served ref heads it, and only then posts the status.
 
-``forge request full --sha <sha>`` is the one built-in word (:data:`FULL_WORD`): it re-queues an integration
-head's full-tier parts (:mod:`dev_lab.dev.forgerequestfull`), so no repository may declare a producer named ``full``.
+``forge request full --sha <sha> | --pr <N>`` is the one built-in word (:data:`FULL_WORD`): it re-queues a served
+head's parts -- an integration commit, or an open PR's head (:mod:`dev_lab.dev.forgerequestfull`) -- so no repository
+may declare a producer named ``full``.
 
 A hand-written request issue (``forge issue create --label forge:request``) is refused (:func:`issue_refusal`,
 REQUEST-IS-A-STATUS): a request is no issue any more, and no host reads one.
@@ -58,12 +59,17 @@ from dev_lab.dev.taskledger import task_of
 
 __all__ = ['FULL_WORD', 'RequestRefused', 'issue_refusal', 'main', 'publish', 'served_number']
 
-#: The built-in word of ``forge request full``: re-queue an integration head's full-tier parts.
+#: The built-in word of ``forge request full``: re-queue a served head's stalled parts.
 FULL_WORD = 'full'
 #: The door a refused hand-written request issue names.
 _ISSUE_DOOR = 'open it with `forge request <producer> --sha <sha>` or `forge try <paths>`'
 _FULL_SHA_DOOR = 'supply the full 40-hex commit SHA to --sha (use git rev-parse <ref>)'
 _UNSERVED_DOOR = 'push it as the head of a PR into the integration branch (a request rides its PR head, D525)'
+
+_PART_DOOR = (
+    '{part} is a part, not a producer: a serve host runs it on every served head unasked (forge queue shows it '
+    'waiting); a stalled one is re-queued with forge request full --pr <N> (an open PR head) or --sha <sha>'
+)
 
 
 class RequestRefused(ValueError):
@@ -120,6 +126,8 @@ def publish(
     if producer == TESTS and (door := ci_tests_door(root)):
         msg = f'the forge CI produces {TESTS} here, so no host request is published: {door}'
         raise RequestRefused(msg)
+    if producer.startswith('tests/'):  # a part, never a producer: it is served unasked
+        raise RequestRefused(_PART_DOOR.format(part=producer))
     try:
         declared_request(root, sha, producer, paths)
     except UndeclaredRequest as why:

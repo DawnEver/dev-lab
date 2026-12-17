@@ -20,8 +20,9 @@ promotion -- and says ``promotable`` with when the job runs. On Gitea the host's
   condition (:func:`decide`, the standing push admission reads, over the commit's whole status history) -- and
   whose frozen changes all hold the user's consent: a forum pass that let one land provisionally on a task's
   integration branch (user ruling D656, :func:`dev_lab.dev._frozen_forum.unreceipted`) is refused here, each grant
-  named with the one batch door that collects the receipts.
-  Never a merge onto the trunk.
+  named with the one batch door that collects the receipts -- and whose every first-parent landing since the trunk
+  carries the IR version its landing derives (``IR-VERSION-UNSTAMPED``, :func:`dev_lab.dev.irstamp.replay`, D220,
+  naming the landing commit and its door). Never a merge onto the trunk.
 * ``promote --newest <tip>`` -- the same decision on each first parent of *tip* down to the trunk (at most
   :data:`DEPTH`), promoting the NEWEST that passes (W5, dev-lab#644: integration moves faster than a full run, so the
   tip alone was refused nightly and a consumer's trunk froze). Every commit passed over is an ALARM naming its
@@ -66,6 +67,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.increment import stands
+from dev_lab.dev.irstamp import replay
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
@@ -148,6 +150,16 @@ def pending(root: Path, policy: Policy, sha: str) -> bool:
     return not (found and trunk and contains(root, trunk, found))
 
 
+def _held(root: Path, trunk: str | None, found: str) -> tuple[str, ...]:
+    """Why the range trunk..*found* may not reach the trunk whatever its parts: unconsented or unstamped; ``()``."""
+    if grants := unreceipted(root, trunk, found):  # D656: a forum pass grants provisionally, never past the trunk
+        why = f'{found[:12]} carries frozen changes the user has not yet consented to'
+        return (why, *grants, f'Door: {BATCH_DOOR}')
+    if trunk is not None and (unstamped := replay(root, trunk, found)):  # D220: the landing stamps, promote checks
+        return (f'{found[:12]} carries an IR change its landing did not stamp', *unstamped)
+    return ()
+
+
 def decide(root: Path, client: Client, policy: Policy, sha: str) -> Promotion:
     """Whether origin's trunk may fast-forward to *sha*; pure of any write. Reads origin's integration branch."""
     found = rev(root, sha)
@@ -160,9 +172,8 @@ def decide(root: Path, client: Client, policy: Policy, sha: str) -> Promotion:
     if trunk is not None and not contains(root, found, trunk):
         why = f'{policy.trunk} ({trunk[:12]}) is not an ancestor of {found[:12]}: it cannot fast-forward'
         return Promotion('refused', found, (why,))
-    if grants := unreceipted(root, trunk, found):  # D656: a forum pass grants provisionally, never past the trunk
-        why = f'{found[:12]} carries frozen changes the user has not yet consented to'
-        return Promotion('refused', found, (why, *grants, f'Door: {BATCH_DOOR}'))
+    if held := _held(root, trunk, found):
+        return Promotion('refused', found, held)
     verdict = stands(root, client, found)  # full, or incremental on a base that itself stands (D141)
     if verdict.result is not Conclusion.PASS:
         why = f'the parts of {found[:12]} stand {verdict.result.name}'

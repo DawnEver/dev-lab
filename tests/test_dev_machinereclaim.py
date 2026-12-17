@@ -170,6 +170,8 @@ def test_a_pass_runs_below_normal_priority() -> None:
     probe = (
         'import sys, os, ctypes\n'
         'from dev_lab.dev.machinereclaim import lower_priority\n'
+        'if sys.platform != "win32":\n'
+        '    print(os.getpriority(os.PRIO_PROCESS, 0))\n'
         'lower_priority()\n'
         'if sys.platform == "win32":\n'
         '    k = ctypes.windll.kernel32; k.GetCurrentProcess.restype = ctypes.c_void_p\n'
@@ -180,7 +182,13 @@ def test_a_pass_runs_below_normal_priority() -> None:
     out = subprocess.run(
         [sys.executable, '-c', probe], check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
     ).stdout
-    assert int(out) == (0x4000 if sys.platform == 'win32' else 10), out
+    if sys.platform == 'win32':
+        assert int(out) == 0x4000, out
+        return
+    # Relative to what it inherited: the producer running this suite is already below normal (measured at
+    # bc9444d283a1 on macOS, where an absolute 10 failed), and the kernel caps niceness at 19 (Linux) or 20 (macOS).
+    before, after = map(int, out.split())
+    assert after >= min(before + 10, 19), out
 
 
 def test_a_posix_pass_lowers_its_niceness_by_setpriority(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -220,3 +228,15 @@ def test_an_unchanged_unlanded_tree_is_not_judged_landed_again(repo: Path, monke
     again = reclaim.reclaim(repo, holders, occupied=lambda _p: False, apply=False, quiet_s=0.0, runtimes={}, memo=memo)
     assert again is not None
     assert any('unlanded' in line and 'not landed' in line for line in again), again
+
+
+def test_a_merged_lane_whose_environment_an_overlay_borrows_keeps_it_and_its_pointer(repo: Path) -> None:
+    """Incident 2026-12-16: a merged idle donor lost its env; every overlay borrowing it lost its packages mid-run."""
+    home = repo / '.claude' / 'worktrees'
+    lent = home / 'merged' / '.venvs' / 'dev-lab-20261201T000000Z'
+    overlay = home / 'live' / '.venvs' / 'dev-lab-20261202T000000Z'
+    overlay.mkdir(parents=True)
+    (overlay / 'borrowed-env.txt').write_text(str(lent.resolve()), encoding='utf-8')
+    said = machinereclaim.lane_envs(repo, occupied=lambda path: path.name == 'live', quiet_s=0.0)
+    assert lent.is_dir(), said
+    assert any(str(home / 'merged') in line and 'lends' in line for line in said), said

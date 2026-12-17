@@ -19,6 +19,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev import taskhead
+
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
@@ -40,25 +42,29 @@ def task_line(
     client: Callable[[], Client] | None = None,
     deadline_s: float = DEADLINE_S,
 ) -> str:
-    """The open-FIX warning for task *slug*'s ``pr/<slug>/integration`` PR; ``''`` with none."""
+    """The open-FIX warning for task *slug*'s open integration PR (:mod:`dev_lab.dev.taskhead`); ``''`` with none."""
     from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415 -- a network leaf, read only by task next
-    from dev_lab.dev.forgepulls import pr_by_head  # noqa: PLC0415
+    from dev_lab.dev.forgepulls import pr_list  # noqa: PLC0415
     from dev_lab.dev.landwait import FIX_WARNING, latest_at  # noqa: PLC0415
     from dev_lab.dev.lanepolicy import load_policy  # noqa: PLC0415
 
-    head = f'pr/{slug}/integration'
+    head = taskhead.default_head(slug)
     found: list[str] = []
     failed: list[Exception] = []
 
     def read() -> None:
         try:
             forge = client_for(root) if client is None else client()
-            pull = pr_by_head(forge, head, integration or load_policy(root).integration)
-            live = pull is not None and pull.state == 'open' and not pull.merged and bool(pull.head_sha)
+            pulls = pr_list(forge)
+            heads = taskhead.open_heads(pulls, integration or load_policy(root).integration, slug)
+            pull = next((p for p in pulls if heads and p.head == heads[0] and p.state == 'open'), None)
+            live = pull is not None and not pull.merged and bool(pull.head_sha)
             if pull is None or not live or latest_at(forge, pull, pull.head_sha) != _FIX_WORD:
                 found.append('')
             else:
-                found.append(f'{_TAG} {head}: PR #{pull.number} judged FIX at {pull.head_sha[:12]} -- {FIX_WARNING}')
+                found.append(
+                    f'{_TAG} {pull.head}: PR #{pull.number} judged FIX at {pull.head_sha[:12]} -- {FIX_WARNING}'
+                )
         except Exception as exc:  # noqa: BLE001 -- a warning must never fail task next
             failed.append(exc)
 

@@ -49,7 +49,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import familyroot, lockpins, metrics, venvpointer, walls
+from dev_lab.dev import forgerepo, lockpins, metrics, venvpointer, walls
 from dev_lab.dev.githooks import fitting, inprocess, kitlag, novenv
 from dev_lab.dev.githooks._gitread import (
     PushLine,
@@ -211,7 +211,8 @@ def missing_executable(hook: Hook, executable: str, root: Path) -> str:
     """Row *hook* names an *executable* that is not there (a half-built venv): the row, the file, the door."""
     return (
         f'{hook.wall_rule()}: {hook.stage} row {hook.id} could not start: its executable {executable} does not exist '
-        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()}\n'
+        f'(a half-built venv?)\n'
+        f'  Door: {fitting.bootstrap_interpreter(root)} -m dev_lab.dev.dep --bootstrap {root.as_posix()}\n'
     )
 
 
@@ -313,20 +314,18 @@ def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:
 
     Consumer v1 #1557: a new worktree's post-checkout fell back to the main checkout's stale kit, whose follow
     ignored ``lab.nativeBuild=false`` and detached a native build. A kit behind the target's lock launches nothing.
+    The door is the target's own bootstrap only: following the main checkout first (2026-12-11) stalled whenever that
+    checkout held another session's uncommitted edits, and its lock is not the target's anyway.
     """
     stale = lockpins.mismatches(lockpins.installed_git(), lockpins.locked_git(root / 'uv.lock'))
     if not stale:
         return None
     lagging = '; '.join(f'{one.name} {one.commit[:12]}, lock pins {pin[:12]}' for one, pin in stale)
-    try:
-        main = familyroot.main_checkout(root).as_posix()
-    except RuntimeError:
-        main = '<main checkout>'
     return (
         f"[githooks] {stage}: ENV-BEHIND-LOCK -- the borrowed kit {sys.executable} is behind {root.as_posix()}'s "
         f'lock ({lagging}), so nothing was launched.\n'
-        f'[githooks] {stage}: Door: bring the kit current: {sys.executable} -m '
-        f'dev_lab.dev.venvfollow --root {main}; then bootstrap this checkout with that current kit: {door}'
+        f'[githooks] {stage}: Door: {door} --no-native (it syncs THIS checkout`s own lock whatever kit '
+        'runs it and builds no native: a hook needs none, verify still does), then retry.'
     )
 
 
@@ -386,6 +385,8 @@ def run_stage(
         )
         return 0
     try:
+        if stage == 'pre-push' and forgerepo.admit_push(root, git_args, stdin):
+            return 0
         if lagging := (None if borrowed else kitlag.kit_behind_lock(stage, root)) or kitlag.kit_behind_integration(
             stage, root
         ):

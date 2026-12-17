@@ -83,7 +83,17 @@ kit_only = true
 files = '\.py$'
 pass_files = true
 
-# The conventional-commit shape, owned once in dev_lab.dev.commitmsg (an empty message is an abort, not a refusal).
+# CARGO-FMT (dev_lab.dev.rustfmtcheck, user ruling D218): the forge cargo part's `cargo fmt --check`, on the staged
+# .rs files, styled by the Cargo edition and the exact rust-toolchain.toml channel (D219).
+# A repo with no Cargo tree selects nothing. Its pre-push twin below judges the pushed range (D218 names both stages).
+[[pre-commit]]
+id = "cargo-fmt"
+run = ["python", "-m", "dev_lab.dev.rustfmtcheck"]
+kit_only = true
+files = '\.rs$'
+pass_files = true
+
+# The conventional-commit shape, owned once in dev_lab.dev.commitmsg (an empty message is refused: the trailer stamps below would make it a trailers-only commit).
 [[commit-msg]]
 id = "conventional-commit"
 run = ["python", "-m", "dev_lab.dev.commitmsg", "--commit-msg-file"]
@@ -94,6 +104,13 @@ kit_only = true
 [[commit-msg]]
 id = "private-markers-message"
 run = ["python", "-m", "dev_lab.dev.privatemarkers", "--commit-msg-file"]
+kit_only = true
+
+# PROPOSED-BEFORE-COMMIT scope (user ruling D227): a `Proposed:` trailer naming a private implementation name is
+# refused while the message is still free to edit; the landing ignores a pushed one (dev_lab.dev.proposedwall).
+[[commit-msg]]
+id = "proposed-private-trailer"
+run = ["python", "-m", "dev_lab.dev.proposedwall", "--commit-msg-file"]
 kit_only = true
 
 # Warns on a malformed `Refs #N` / `Closes #N` / `Fixes #N` and never blocks (dev_lab.dev.issueref): `advisory`, so
@@ -169,6 +186,15 @@ run = ["python", "-m", "dev_lab.dev.taskgate"]
 kit_only = true
 always_run = true
 
+# CARGO-FMT on the pushed range (D218): the same check as the pre-commit row, over every .rs file the push changes,
+# so a commit made past the pre-commit stage (a merge resolution, a hook-less box) is still judged before it is public.
+[[pre-push]]
+id = "cargo-fmt"
+run = ["python", "-m", "dev_lab.dev.rustfmtcheck"]
+kit_only = true
+files = '\.rs$'
+pass_files = true
+
 # MEMORY-SHAPE, the change half (dev_lab.dev.memoryadds): a push may only ADD under **/.claude/memory/**, judged net
 # over each pushed range since origin/<integration>. ONE stage, the one that PUBLISHES: immutability starts at
 # publication, and every route a commit can take (a merge, a rebase, a commit made with the hook off) reaches it.
@@ -194,6 +220,15 @@ always_run = true
 [[pre-push]]
 id = "env-pending-shrinks"
 run = ["python", "-m", "dev_lab.dev.envreads"]
+kit_only = true
+always_run = true
+
+# ir-change-class at push (dev_lab.dev.irversion, D220): each pushed head's IR change class since its merge base with
+# origin/<integration> (HEAD, named, when none is declared) is REPORTED; it always exits 0, since the landing derives
+# and stamps the version (dev_lab.dev.irstamp) and no branch edits it. Silent in a repo with no IR.
+[[pre-push]]
+id = "ir-change-class"
+run = ["python", "-m", "dev_lab.dev.irversion"]
 kit_only = true
 always_run = true
 

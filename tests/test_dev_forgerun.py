@@ -40,6 +40,7 @@ from lab_commons.hpc.slurm import FORGE_SESSION, Node, Quota, Snapshot, parse_us
 from lab_commons.hpc.tree import NotSubmitted
 
 from dev_lab.dev import (
+    _forgeserve_advance,
     artifactindex,
     artifactpack,
     artifactrestore,
@@ -58,7 +59,7 @@ from dev_lab.dev.artifactfolder import FolderStore
 from dev_lab.dev.artifactindex import MemberFact
 from dev_lab.dev.artifactstores import RECORD_ARCHIVES, RECORD_INDEXES, manifest_of, run_id_of
 from dev_lab.dev.forgealarm import LEASE, RUN, Alarm
-from dev_lab.dev.forgeclaim import DONE, OPEN, Claim, Work, assess
+from dev_lab.dev.forgeclaim import DONE, OPEN, REFUSED_AT_COMMIT, Claim, Work, assess
 from dev_lab.dev.forgecoalesce import DRAINING
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, CommitStatus
@@ -403,11 +404,34 @@ def test_a_failed_build_is_released_inconclusive_naming_its_log(home: Path) -> N
     assert _tick(store, _Unbuilt(home / 'r')) is None, 'released and dropped'
     assert (store.posts[-1]['status'], store.posts[-1]['description']) == (
         'error',
-        release_reason(ProducerExit.INCONCLUSIVE, outage=None).replace(' class=', f' {log} class='),
+        release_reason(ProducerExit.INCONCLUSIVE, outage=None).replace(' class=', f' {log} (look nativelog) class='),
     )
     assert forgerunstate.live('https://f/o/r.git') == ()
     _start(home, store)
     assert _tick(store, _Slurm(home / 'r')).phase == forgerunstate.SUBMITTED
+
+
+def test_a_part_nothing_was_submitted_for_is_released_naming_the_part_and_the_cause(home: Path) -> None:
+    """Live 2026-11-28 (a consumer's tests/cargo): every release read ``inconclusive (exit 3) -- no part``.
+
+    The prep job collected nothing for the part and said so; the release dropped that sentence because it held no
+    ``log=`` word, so the requeue livelock named neither the part nor its cause (every-wall-teaches).
+
+    PLANTED CONTROL: :func:`test_a_failed_build_is_released_inconclusive_naming_its_log` -- a cause carrying a log
+    keeps naming it.
+    """
+    cause = 'nothing collected under tests in /runs/t: no test id matches the part'
+
+    class _Empty(_Slurm):
+        def submit(self, _run: forgerunstate.Run) -> list[str]:
+            raise NotSubmitted(cause)
+
+    store = _Store()
+    _start(home, store)
+    assert _tick(store, _Empty(home / 'r')) is None, 'released and dropped'
+    description = store.posts[-1]['description']
+    assert 'part linux not submitted -- nothing collected under tests' in description, description
+    assert owner_of('error', description) is Owner.ENVIRONMENT, 'the class field survives the status cut'
 
 
 def test_a_host_with_no_room_releases_the_part_open_never_inconclusive(home: Path) -> None:
@@ -1260,6 +1284,61 @@ def test_a_submitted_run_whose_cluster_state_is_gone_is_released_not_held(
     assert (post['status'], post['description'].startswith(RETRYABLE)) == ('error', True)
 
 
+class _Host(_Client):
+    """The forge as the serve host's login sees it: it also answers who it is."""
+
+    def whoami(self) -> str:
+        return HERE.login
+
+
+def _serve_pass(store: _Store, slurm: _Slurm, alarms: list[Alarm]) -> list[str]:
+    """One serve tick's advance pass over the runs on disk; the shas it still holds in flight."""
+    return _forgeserve_advance.advance_runs(
+        Path(), forgerunstate.live('https://f/o/r.git'), client=lambda _root: cast(Any, _Host(store)),
+        machine=HERE.machine, seat=ClusterAccount('ada', 'alice'), lease=HOURS6, slurm=cast(Any, slurm), why='',
+        say=lambda _line: None, alarm=alarms.append,
+    )  # fmt: skip
+
+
+def test_a_gathered_run_whose_record_is_gone_is_released_retryable_and_never_held_again(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A verification account, 2026-11-14..12-17: two gathered runs alarmed "cannot advance" every tick.
+
+    Their record file was gone (log retention or a quota cleanup), so no tick could ever publish them, yet
+    the host held them ``publishing`` with their claims. One pass releases such a run RETRYABLE -- the part
+    is tested anew, never dropped -- drops it from the host's runs and alarms ONCE naming the file.
+    PLANTED CONTROL: a transient failure -- a missing file that is not the run's record -- waits and alarms.
+    """
+    store, slurm, alarms = _Store(), _Slurm(home / 'logs' / 'run-c-base.json.gz'), list[Alarm]()
+    slurm.done = True
+    _start(home, store)
+
+    def no_git(_root: Path, _sha: str) -> str:
+        raise FileNotFoundError(2, 'No such file or directory', 'git')
+
+    monkeypatch.setattr(forgerun, 'pyproject_at', no_git)
+    assert _serve_pass(store, slurm, alarms) == [SHA], 'a transient failure keeps the run in flight'
+    assert [(a.kind, a.subject) for a in alarms] == [(RUN, f'the cluster run of {SHA[:12]} cannot advance')]
+    (kept,) = forgerunstate.live('https://f/o/r.git')
+    assert (kept.phase, store.posts[-1]['status']) == (forgerunstate.GATHERED, 'pending')
+
+    monkeypatch.setattr(forgerun, 'pyproject_at', lambda _root, _sha: '')
+    monkeypatch.setattr(forgerun, 'read_record', records.read_record)  # the real read: its file is gone
+    alarms.clear()
+    assert _serve_pass(store, slurm, alarms) == [], 'released: not in flight'
+    assert forgerunstate.live('https://f/o/r.git') == (), 'dropped: the next tick has nothing to re-alarm'
+    (alarm,) = alarms
+    assert alarm.kind == RUN
+    assert str(slurm.record) in alarm.body
+    post = store.posts[-1]
+    assert (post['status'], post['description'].startswith(RETRYABLE)) == ('error', True), post['description']
+    released = CommitStatus(context=part_context('tests'), state='error', description=post['description'], url='')
+    assert assess([released], part_context('tests'), me=HERE, now=NOW)[0] == OPEN, 'claimable again'
+    assert _serve_pass(store, slurm, alarms) == []
+    assert len(alarms) == 1, 'one alarm, never one per tick'
+
+
 def test_an_unreachable_cluster_is_never_read_as_nothing_submitted(tmp_path: Path) -> None:
     """``load_state`` raises :class:`Unreachable` (a RuntimeError) when no login host answered; that is not ``[]``."""
 
@@ -1928,6 +2007,97 @@ def test_forge_run_supersede_settles_a_landed_pr_heads_claim_for_the_integration
     assert forgesupersede.settle_superseded(Path(), cast('Any', None), PR_REF) == [(tip, 'tests/base', integration)]
     [(sha, kw)] = posts
     assert (sha, kw['description'].startswith(f'superseded by {integration}')) == (tip, True)
+
+
+def _request_run(tmp_path: Path) -> forgerunstate.Run:
+    """A request run a verification seat holds on a PR head, submitted (job 4242)."""
+    run = forgerunstate.Run(
+        'https://f/o/r.git', SHA, PR_REF, '', str(tmp_path / 'out'), HERE.description(), request='request/tests'
+    )
+    return dataclasses.replace(run, phase=forgerunstate.SUBMITTED, job_ids=('4242',))
+
+
+@pytest.mark.parametrize(
+    ('case', 'superseded'),
+    [
+        ('moved', True),  # its ref's tip moved past it: the stale WIP the seat kept for hours
+        ('gone', True),  # its PR closed or merged and the ref deleted
+        ('landed', True),  # the integration tip already contains its sha
+        ('tip', False),  # PLANTED CONTROL: still its ref's tip -- it runs on
+        ('carries', False),  # PLANTED CONTROL: moved, but its result carries to the tip (P6)
+    ],
+)
+def test_a_request_run_whose_head_moved_landed_or_is_gone_releases_its_seat_saying_why(
+    home: Path, monkeypatch: pytest.MonkeyPatch, case: str, *, superseded: bool
+) -> None:
+    """Toolchain 2026-12-14: request runs were pinned to their sha and never superseded, so they held the seat.
+
+    A superseded request run cancels every job and settles the request REFUSED AT ITS COMMIT (DONE: no host takes it
+    again), naming its tip and the door to ask again there.
+    """
+    newer, integration = 'd' * 40, 'e' * 40
+    tips = {PR_REF: {'moved': newer, 'gone': '', 'carries': newer}.get(case, SHA), INTEGRATION_REF: integration}
+    monkeypatch.setattr(forgesupersede, 'tip_of', lambda _root, ref: tips[ref])
+    monkeypatch.setattr(
+        forgesupersede, 'contained', lambda _root, a, b: case == 'landed' and (a, b) == (SHA, integration)
+    )
+    monkeypatch.setattr(forgesupersede, 'equivalent', lambda _root, _a, _b: case == 'carries')
+    monkeypatch.setattr(forgesupersede, 'data_only', lambda _root, _a, _b: False)
+    monkeypatch.setattr(forgesupersede, 'coalesced', lambda _root, _ref: False)  # a request never needs coalescing
+    run = _request_run(home)
+    tip = forgesupersede.superseding_tip(home, run)
+    if not superseded:
+        assert tip == ''
+        return
+    assert tip == {'moved': newer, 'gone': forgesupersede.REF_GONE, 'landed': integration}[case]
+    store, slurm, alarms = _Store(), _Slurm(home / 'r'), []
+    forgerunstate.save(run)
+    after = forgesupersede.supersede(
+        cast('Any', _Client(store)),
+        run,
+        tip,
+        cluster=cast('Any', slurm),
+        lease=HOURS6,
+        say=lambda _l: None,
+        alarm=alarms.append,
+        tag='t',
+    )
+    assert after is None
+    assert slurm.cancelled == ['4242'], 'a request result carries to no tip: every job goes, started ones too'
+    assert forgerunstate.live('https://f/o/r.git') == ()
+    post = store.posts[-1]
+    assert post['status'] == 'error'
+    assert post['description'].startswith(f'{REFUSED_AT_COMMIT} {forgesupersede.SUPERSEDED_BY} {tip[:12]}')
+    assert 'ask again at the tip' in post['description']
+    assert [a.kind for a in alarms] == [RUN]
+
+
+def test_forge_run_supersede_settles_the_requests_on_earlier_heads_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The door frees a stale request on an earlier head -- waiting, claimed or released retryable -- saying why.
+
+    PLANTED CONTROLS: the tip's own request, a request with a verdict, one already refused, and one publishing stay.
+    """
+    tip, old = 'a' * 40, 'b' * 40
+    held = HERE.description()
+    last = dataclasses.replace(HERE, progress='publishing').description()
+    history = {
+        tip: [CommitStatus('request/tests', 'pending', 'asked by bob', '')],
+        old: [
+            CommitStatus('request/tests', 'pending', 'asked by bob', ''),
+            CommitStatus('request/claimed', 'pending', held, ''),
+            CommitStatus('request/retry', 'error', 'released: retryable', ''),
+            CommitStatus('request/done', 'success', 'request done: exit 0', ''),
+            CommitStatus('request/refused', 'error', f'{REFUSED_AT_COMMIT} no room', ''),
+            CommitStatus('request/last', 'pending', last, ''),
+        ],
+    }
+    posts = _settle_fixture(monkeypatch, history)
+    monkeypatch.setattr(forgesupersede, 'tip_of', lambda _root, ref: tip if ref == PR_REF else 'e' * 40)
+    monkeypatch.setattr(forgesupersede, 'earlier_tips', lambda *_a, **_k: [old])
+    monkeypatch.setattr(forgesupersede, 'contained', lambda _root, _a, _b: False)
+    settled = forgesupersede.settle_superseded(Path(), cast('Any', None), PR_REF)
+    assert settled == [(old, context, tip) for context in ('request/claimed', 'request/retry', 'request/tests')]
+    assert all(kw['description'].startswith(f'{REFUSED_AT_COMMIT} superseded by {tip[:12]}') for _, kw in posts)
 
 
 def test_forge_run_supersede_is_a_door_verb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

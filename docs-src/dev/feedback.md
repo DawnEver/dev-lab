@@ -1,8 +1,7 @@
 # Every wall teaches
 
 A wall is any refusal or failure an agent hits. Each one names its cause and its door; one that does not is a
-mechanism gap, and closing it comes before the task (principle `every-wall-teaches`, rule `WALLS-ARE-RECORDED`,
-user ruling 2026-11-13). This page is the one description of the loop; the principle and the rule point here.
+mechanism gap, and closing it comes before the task (principle `every-wall-teaches`, rule `WALLS-ARE-RECORDED`). This page is the one description of the loop; the principle and the rule point here.
 
 ## The layers, outermost first
 
@@ -44,7 +43,7 @@ A gap found late is closed at the earliest layer that could have caught it.
 4. Record the closure: `python -m dev_lab.dev.walls close --rule <rule> --by <sha|issue|path>`.
 5. Otherwise the `Stop` hook (`walls stop`) refuses the turn once, naming the open walls and this loop.
 6. A session at rest is the exception: a comment it posted through `forge issue comment` with a line starting
-   `standby:` (`dev_lab.dev.standby.MARKER`), newer than its checkout's last commit, lets it stop (v1 ruling D218).
+   `standby:` (`dev_lab.dev.standby.MARKER`), newer than its checkout's last commit, lets it stop.
 
 ## A subagent's hand-back
 

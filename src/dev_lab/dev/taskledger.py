@@ -8,6 +8,9 @@
   the issue labeled ``task:<slug>``. No checkout holds a ledger;
 * a task, :func:`task_in` -- ``<slug>/TASK.md`` there, frontmatter ``status: open`` and the ``authority`` the user's
   task-open minted. Its id is ``<slug>@<authority>``, so a task closed and reopened under the same slug is a new id;
+* a task's PUBLIC ALIAS, :func:`alias_of` -- an optional neutral name (frontmatter ``public_alias: <name>``) its heads
+  carry on a repo whose remote is public, ``pr/<alias>/<feature>``, so a public branch never spells a private slug;
+  :func:`slug_named` resolves a head's name, slug or alias, to the task's slug;
 * the task a checkout works on, :func:`task_of` -- DERIVED FROM ITS BRANCH and nothing else: the current HEAD of
   the checkout at a cwd, ``pr/<slug>/<feature>`` (:func:`head_for`), names task ``<slug>``, which must be open in the
   ledger. There is NO binding store: the retired per-session records under ``<machine home>/state/sessions/`` are
@@ -35,6 +38,7 @@ from lab_commons import launch
 from lab_commons.home import part
 
 __all__ = [
+    'ALIAS_KEY',
     'DOOR',
     'INTEGRATION_FEATURE',
     'LEDGER_DIR',
@@ -42,6 +46,7 @@ __all__ = [
     'PREFIX',
     'RETIRED_STORE',
     'LedgerUnresolvedError',
+    'alias_of',
     'branch_of',
     'head_advice',
     'head_for',
@@ -49,6 +54,7 @@ __all__ = [
     'migrate_door',
     'refuse_retired_store',
     'retired_stores',
+    'slug_named',
     'slug_of',
     'slug_on',
     'task_in',
@@ -133,22 +139,55 @@ def refuse_retired_store(cwd: Path) -> None:
         raise LedgerUnresolvedError(msg)
 
 
+#: The frontmatter key naming a task's public alias.
+ALIAS_KEY: Final = 'public_alias'
+
+
+def _fields(tasks: Path, slug: str) -> dict[str, str] | None:
+    """Task *slug*'s frontmatter in the ledger directory *tasks*, values stripped; ``None`` when it has no TASK.md."""
+    try:
+        head = (tasks / slug / 'TASK.md').read_text(encoding='utf-8').split('---')[1]
+    except OSError, IndexError:
+        return None
+    pairs = (line.split(':', 1) for line in head.splitlines() if ':' in line)
+    return {key.strip(): value.strip().strip('"\'') for key, value in pairs}
+
+
 def task_in(tasks: Path, slug: str) -> str:
     """The id ``<slug>@<authority>`` of the OPEN task *slug* in the ledger directory *tasks*; ValueError otherwise."""
     if not re.fullmatch(_SLUG, slug):
         msg = f'{slug!r} is not a task slug'
         raise ValueError(msg)
-    try:
-        head = (tasks / slug / 'TASK.md').read_text(encoding='utf-8').split('---')[1]
-    except OSError, IndexError:
+    fields = _fields(tasks, slug)
+    if fields is None:
         msg = f'no task {slug} in the ledger {tasks.as_posix()}'
-        raise ValueError(msg) from None
-    fields = dict(line.split(':', 1) for line in head.splitlines() if ':' in line)
+        raise ValueError(msg)
     authority, status = fields.get('authority', '').strip(), fields.get('status', '').strip()
     if status != 'open' or not authority:
         msg = f'task {slug} is not open with a user authority (status {status or "none"})'
         raise ValueError(msg)
     return f'{slug}@{authority}'
+
+
+def alias_of(tasks: Path, slug: str) -> str | None:
+    """The public alias task *slug* declares (``public_alias:``) in the ledger directory *tasks*, else ``None``."""
+    alias = (_fields(tasks, slug) or {}).get(ALIAS_KEY, '')
+    return alias if re.fullmatch(_SLUG, alias) else None
+
+
+def slug_named(tasks: Path, name: str) -> str:
+    """The slug of the task a head names by *name*, its slug or the public alias of an OPEN task.
+
+    A task folder of that name wins, then the open task whose alias it is, else *name* itself (:func:`task_in` then
+    refuses it).
+    """
+    if _fields(tasks, name) is not None or not tasks.is_dir():
+        return name
+    for folder in sorted(tasks.iterdir()):
+        fields = _fields(tasks, folder.name) if folder.is_dir() else None
+        if fields and fields.get('status') == 'open' and fields.get(ALIAS_KEY) == name:
+            return folder.name
+    return name
 
 
 def slug_of(task: str) -> str:
@@ -204,7 +243,8 @@ def task_on(cwd: Path, branch: str | None) -> str | None:
     if slug is None:
         return None
     refuse_retired_store(cwd)
-    return task_in(ledger(), slug)
+    tasks = ledger()
+    return task_in(tasks, slug_named(tasks, slug))
 
 
 def head_for(slug: str, feature: str) -> str:

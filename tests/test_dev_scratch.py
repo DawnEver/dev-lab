@@ -182,6 +182,21 @@ def test_list_names_entries_oldest_first_and_discard_deletes_only_scratch_one_of
     assert (tmp_path / 'src/keep.py').exists()
 
 
+def test_discard_takes_a_bare_entry_name_and_its_refusal_names_the_accepted_forms(tmp_path, monkeypatch) -> None:
+    _repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _plant(tmp_path, 'scratch/a.py', age_days=1.0)
+    _plant(tmp_path, 'scratch/probe/run.log', age_days=1.0)
+    old = (tmp_path / 'scratch/probe/run.log').stat().st_mtime
+    os.utime(tmp_path / 'scratch/probe', (old, old))  # quiet, so no live session holds it
+    assert main(['discard', 'a.py', '--as', 'promoted']) == 0
+    assert main(['discard', 'probe', '--as', 'promoted']) == 0
+    assert not (tmp_path / 'scratch/a.py').exists()
+    assert not (tmp_path / 'scratch/probe').exists()
+    with pytest.raises(ValueError, match=r'name the entry bare, as scratch/<entry>, or by its absolute path'):
+        discard_scratch('gone.py', 'run-output', root=tmp_path)
+
+
 def test_a_checkout_with_no_layout_uses_the_family_scratch(tmp_path, monkeypatch, capsys) -> None:
     """2026-11-26 (v1 #1): with no layout.toml every verb refused; the family default ``scratch/`` serves it."""
     launch.run(['git', 'init', '-q', str(tmp_path)], check=True)
@@ -257,3 +272,26 @@ def test_the_retired_max_age_days_is_refused_with_its_new_line(tmp_path) -> None
     _declare(tmp_path, 'max_age_days = 3.0\n')
     with pytest.raises(PlacementNotDeclared, match=r'max_age_days = 3.0 is retired.*write max_age = "3 d"'):
         declared_placement(tmp_path)
+
+
+def test_each_discard_refusal_names_its_own_cause_and_door(tmp_path, monkeypatch) -> None:
+    """2026-12-06 (#1660): absent, outside scratch, its README and a nested directory shared ONE generic line."""
+    _repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _plant(tmp_path, f'scratch/{SCRATCH_README}')
+    _plant(tmp_path, 'scratch/forum/deep/x.py')
+    _plant(tmp_path, 'src/keep.py')
+    with pytest.raises(ValueError, match=r'absent -- resolved to .*gone\.py \(relative to the checkout root') as absent:
+        discard_scratch('scratch/gone.py', 'run-output', root=tmp_path)
+    assert 'scratch list' in str(absent.value)
+    with pytest.raises(ValueError, match=r'src/keep.py: outside scratch -- .*anything else goes through git'):
+        discard_scratch('src/keep.py', 'run-output', root=tmp_path)
+    with pytest.raises(ValueError, match='anchors the directory and is never discarded'):
+        discard_scratch(f'scratch/{SCRATCH_README}', 'run-output', root=tmp_path)
+    with pytest.raises(ValueError, match=r'below the top-level entry forum .*discard forum --as <reason>'):
+        discard_scratch('scratch/forum/deep', 'run-output', root=tmp_path)
+    with pytest.raises(ValueError, match=r'absent -- resolved to .*abs\.py; name the entry') as absolute:
+        discard_scratch(str(tmp_path / 'scratch' / 'abs.py'), 'run-output', root=tmp_path)
+    assert 'relative to the checkout root' not in str(absolute.value), 'PLANTED CONTROL: an absolute path met no root'
+    assert (tmp_path / 'scratch/forum/deep/x.py').exists()
+    assert (tmp_path / 'src/keep.py').exists()

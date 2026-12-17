@@ -5,7 +5,9 @@ cache, so the reading session itself made a tree look live. A commit, checkout, 
 or its reflog ``logs/HEAD``; nothing read-only does. Split from :mod:`dev_lab.dev.reclaim`, which, with
 :mod:`dev_lab.dev.branchfate` and :mod:`dev_lab.dev.worktrees`, judges a tree by it. A tree ANOTHER live session
 marked is live whatever its HEAD (:func:`dev_lab.dev.sessionworktrees.foreign`, user ruling 2026-12-10: one seat's
-cleanup deleted another's worktrees).
+cleanup deleted another's worktrees). A ROLE CHECKOUT is live whatever its HEAD: every session started there holds
+the role its branch's task was granted (:func:`dev_lab.dev.hpcaccount.session.role_checkout`; issue 2026-12-11:
+``reclaim`` took the integrator's landed, quiet checkout twice and its session lost the role).
 """
 
 from __future__ import annotations
@@ -17,10 +19,12 @@ from typing import Final
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.sessionworktrees import foreign
 
-__all__ = ['LIVE_SESSION', 'live_session', 'moved_age_s']
+__all__ = ['LIVE_SESSION', 'ROLE_CHECKOUT', 'live_session', 'moved_age_s']
 
 #: The stable head of a live-session refusal: the key a summary counts it under.
 LIVE_SESSION: Final = 'live session'
+#: The stable head of a role checkout's refusal: the key a summary counts it under.
+ROLE_CHECKOUT: Final = 'role checkout'
 
 
 def moved_age_s(tree: Path) -> float | None:
@@ -42,7 +46,15 @@ def moved_age_s(tree: Path) -> float | None:
 
 
 def live_session(tree: Path, quiet_s: float) -> str:
-    """Why *tree* is a LIVE SESSION -- another live session's, or its HEAD moved within *quiet_s*; ``''`` when free."""
+    """Why *tree* is a LIVE SESSION -- a role checkout, another live session's, or its HEAD moved within *quiet_s*.
+
+    ``''`` when free.
+    """
+    # The role's credential check pulls the consent stack; the light merge door imports this module without it.
+    from dev_lab.dev.hpcaccount.session import role_checkout  # noqa: PLC0415
+
+    if task := role_checkout(tree):
+        return f'{ROLE_CHECKOUT} -- {task} holds a granted role, held by every session there; never reclaimed'
     if held := foreign(tree):
         return f'{LIVE_SESSION}: {held}'
     age = moved_age_s(tree)

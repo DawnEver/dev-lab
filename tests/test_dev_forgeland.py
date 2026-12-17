@@ -18,7 +18,7 @@ import pytest
 from _forge_state import StateForge
 
 from dev_lab.dev import forgecli, forgedeadline, forgeland
-from dev_lab.dev._forgeland_checks import OWNER_DAG, Checked, DeadlineSpent, commands, rust_touched
+from dev_lab.dev._forgeland_checks import OWNER_DAG, Checked, DeadlineSpent, commands, findings, rust_touched
 from dev_lab.dev.forgegates import Wall
 from dev_lab.dev.forgehold import hold
 from dev_lab.dev.forgeland import Doors, land, main
@@ -43,6 +43,15 @@ rule = "L10-started"
 added = '^status = "started"'
 door = "no invented inventory status: keep the row open with a progress note"
 """
+
+
+def _reds(*said: str) -> Checked:
+    """A red :class:`Checked` from ``name (finding)`` lines, one check's findings joined."""
+    reds: dict[str, frozenset[str]] = {}
+    for one in said:
+        name, _, finding = one.partition(' (')
+        reds[name] = reds.get(name, frozenset()) | {finding.removesuffix(')')}
+    return Checked(reds)
 
 
 def _diff(path: str, *lines: str) -> str:
@@ -70,6 +79,7 @@ class Fake:
     clash: set[frozenset[str]] = field(default_factory=set)
     poison: dict[str, str] = field(default_factory=dict)  # merge sha -> the check it fails
     folds: int = 0
+    found: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict)  # sha -> its findings by check
 
     def merge_sha(self, pull: PullRequest) -> str:
         return f'm{pull.number:039d}'
@@ -89,9 +99,11 @@ class Fake:
         if sha in self.slow:
             msg = f'in the check `pyright` of {sha[:12]}'
             raise DeadlineSpent(msg)
+        if sha in self.found:
+            return Checked(self.found[sha])
         if failed := sorted(self.poison[one] for one in self.holds.get(sha, ()) if one in self.poison):
-            return Checked(tuple(failed))
-        return Checked(('pyright (1 regression)',)) if sha in self.red else Checked()
+            return _reds(*failed)
+        return _reds('pyright (1 regression)') if sha in self.red else Checked()
 
     def fold(self, _root: Path, onto: str, head: str) -> CatchUp:
         held = self.holds.get(onto, frozenset())
@@ -266,6 +278,53 @@ def test_the_check_set_is_verify_static_judges_and_cargo_only_for_rust(tmp_path:
     assert rust_touched(['rust/Cargo.toml'])
     assert rust_touched(['a/b.rs'])
     assert not rust_touched(['a.py'])
+
+
+# JUDGED BY WHAT IT ADDS (user ruling D13): a red the trunk already carries skips no PR; it is said as carried, and only
+# a finding new to the merge tree skips it. Live: a TOML-table move was skipped for a typo already on the trunk.
+OLD_TYPO = 'hosts/forge-a1.toml: `alpha` should be `beta`'
+
+
+def test_a_red_the_base_already_carries_skips_no_pr_and_is_said_as_carried(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    number = fake.pull('move')
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[fake.merge_sha(fake.forge.pr_view(number))] = {'typos': frozenset({OLD_TYPO})}
+    assert land(root, [number], fake.doors(), dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert f'#{number} WOULD-LAND' in out
+    (carried,) = [line for line in out.splitlines() if 'carried' in line]
+    assert OLD_TYPO in carried
+    assert TIP[:12] in carried
+    assert [sha for sha, _ in fake.checked] == [fake.merge_sha(fake.forge.pr_view(number)), TIP]
+
+
+def test_a_new_finding_inside_a_carried_red_skips_the_pr_naming_only_the_new_one(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    adds, fails = fake.pull('adds'), fake.pull('fails')
+    new_typo = 'hosts/forge-b2.toml: `gamma` should be `delta`'
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[fake.merge_sha(fake.forge.pr_view(adds))] = {'typos': frozenset({OLD_TYPO, new_typo})}
+    fails_with = {'typos': frozenset({OLD_TYPO}), OWNER_DAG: frozenset({'x'})}
+    fake.found[fake.merge_sha(fake.forge.pr_view(fails))] = fails_with
+    assert land(root, [adds, fails], fake.doors(), dry_run=True) == 0
+    lines = _lines(capsys)
+    assert lines[adds].startswith(f'#{adds} SKIPPED pre-merge check red: typos ({new_typo})')
+    assert 'alpha' not in lines[adds]
+    assert lines[fails].startswith(f'#{fails} SKIPPED pre-merge check red: {OWNER_DAG} (x)')
+
+
+def test_a_finding_is_fingerprinted_without_its_line_so_a_shift_is_no_new_red() -> None:
+    old = findings('hosts/forge-a1.toml:169:55: `alpha` should be `beta`\n')
+    assert old == findings('hosts/forge-a1.toml:171:55: `alpha` should be `beta`\n') == {OLD_TYPO}
+    ruff = 'F401 [*] `os` imported but unused\n --> src/a.py:1:8\n  |\n1 | import os\n  |\nFound 1 error.\n'
+    assert findings(ruff) == {'src/a.py: F401 [*] `os` imported but unused'}
+    assert findings('the owner graph has a cycle: a -> b -> a\n') == {'the owner graph has a cycle: a -> b -> a'}
+    assert findings('E   failure-subject: src/big.py\nother text') == {'src/big.py'}
 
 
 def test_added_lines_reads_only_the_added_side() -> None:

@@ -4,6 +4,11 @@ A claim's lease is its tip's push time and another session may take a lapsed bra
 uncommitted or unpushed on a ``pr/<slug>/<feature>`` branch is invisible to the taker. At the end of each turn the
 row ``python -m dev_lab.dev.taskremind stop`` (detached: three git reads) says so -- a reminder, never a block.
 Split from the claim so the hook path imports no forge client (``tests/test_dev_hook_budget.py``).
+
+A LAND HOLDS THE PUSH (#2030). A task integration branch whose open PR holds a LAND at the head origin holds refuses
+a push (PUSH-WAITS-FOR-ITS-LAND), so demanding one would refuse the session both ways. Its unpushed commits are asked
+of the land-wait row's own reader (:func:`dev_lab.dev.landwait.waiting`, loaded only then) and said as waiting for
+the LAND, with no push demanded.
 """
 
 from __future__ import annotations
@@ -87,9 +92,22 @@ def unpublished(git: Callable[..., tuple[int, str]], branch: str) -> list[str]:
     return [f'never been pushed ({fresh} commit(s) on no remote branch)'] if code == 0 and fresh != '0' else []
 
 
+def _land_wait(cwd: Path, branch: str) -> str | None:
+    """What the land-wait row says of *branch*'s commits ahead of origin when a LAND holds them; else ``None``."""
+    code, ahead = _git(cwd, 'rev-list', '--count', f'refs/remotes/origin/{branch}..HEAD')
+    if code != 0 or ahead in {'', '0'}:
+        return None
+    from dev_lab.dev.landwait import waiting  # noqa: PLC0415 -- the forge client only for a held task branch
+
+    return waiting(cwd, branch, ahead)
+
+
 def _said(cwd: Path, branch: str) -> str | None:
     dirty = bool(_git(cwd, 'status', '--porcelain', '--untracked-files=no')[1])
-    found = (['uncommitted changes'] if dirty else []) + unpublished(lambda *a: _git(cwd, *a), branch)
+    pending = unpublished(lambda *a: _git(cwd, *a), branch)
+    if pending and (wait := _land_wait(cwd, branch)):
+        return f'[task] {branch} has uncommitted changes: commit it; {wait}.' if dirty else f'[task] {branch}: {wait}.'
+    found = (['uncommitted changes'] if dirty else []) + pending
     if not found:
         return None
     door = ('commit it, then ' if dirty else '') + PUSH_DOOR.format(branch=branch)

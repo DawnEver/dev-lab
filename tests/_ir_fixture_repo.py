@@ -249,6 +249,7 @@ dtype = "float64"
 shape = ["k"]
 quantity = "time"
 """,
+    'ir/VERSION': '1.0.0\n',
     'ir/widgets.toml': r"""[enum.Finish]
 values = ["raw", "painted", "anodized"]
 
@@ -291,7 +292,7 @@ packages = ["src/sample_pkg"]
 [tool.hatch.build.hooks.ir-schema]
 
 [tool.dev_lab.ir_schema]
-version = "1.0.0"
+version_file = "ir/VERSION"
 package = "sample_pkg"
 package_dir = "src/sample_pkg"
 quantities = "ir/quantities.toml"

@@ -353,10 +353,10 @@ def main(
 
 
 def _published(args: argparse.Namespace, root: Path, change: Callable[[], int]) -> int:
-    """*change*'s exit, refused when it is a bootstrap that ended 0 with no environment published."""
+    """*change*'s exit, refused when a bootstrap ended 0 with no environment published; a published one wires hooks."""
     before = venvpointer.current(root)
     code = change()
-    if code or args.bootstrap is None or venvpointer.current(root) != before:
+    if code or args.bootstrap is None or (venvpointer.current(root) != before and _dep_bootstrap.hooks_wired(root)):
         return code
     emit(_dep_bootstrap.unpublished(root, before))
     return 1
@@ -372,7 +372,7 @@ def _run(
 ) -> int:
     """One ``dep`` run on *root*; a building one runs under :func:`venvcurrent.exclusive_build`."""
     requested = [*(args.extra or depneeds.task_extras(root) or ()), *depneeds.host_vendor_extras(root)]
-    base, selected, paths = _dep_project.read_project(root, requested)
+    base, selected, paths = _dep_project.read_project(root, requested, dry_run=args.dry_run)
     live = Path(base).parent.parent
     if Path(base).is_file() and Path(_snapshot(base)[0]).resolve() != live.resolve():
         msg = f'{base} does not execute in its own environment {live}'
@@ -402,7 +402,7 @@ def _run(
                 run=run,
                 census=census,
                 natives=_native_build(root, natives, environment=environment, run=run, census=census)
-                if nativelane.asks_native(root, natives)
+                if nativelane.asks_native(root, natives) and not args.no_native
                 else None,  # a source-only lane or a held native build never asks the box for the native price
             )
         )
@@ -418,13 +418,14 @@ def _run(
             environment=environment,
             packages=args.upgrade_package,
             lock_only=args.lock_only,
+            pins=dict(pin.split('=', 1) for pin in args.pin),
         )
         if code or args.lock_only:
             return code
     sync = functools.partial(
         _sync, args, root, base=base, selected=selected, paths=paths, environment=environment, locking=locking, run=run
     )
-    return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping)
+    return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping, no=args.no_native)
 
 
 def _native_build(

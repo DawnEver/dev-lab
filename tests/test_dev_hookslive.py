@@ -90,19 +90,36 @@ def test_a_quarantined_launcher_is_named_with_its_restore_door(repo: Path) -> No
     assert 'restore -- .claude/hooks/py.cjs' in cause.door
 
 
-def _wired(repo: Path) -> None:
+def _wired(repo: Path, transport: str = 'command') -> None:
     hooks = repo / '.claude' / 'hooks'
     (hooks / 'deny-commands.cjs').write_text('// engine', encoding='utf-8')
     (hooks / 'deny-rules.json').write_text('[]', encoding='utf-8')
     wired: dict[str, list[dict[str, object]]] = {}
-    for row in agent_wiring.rows(repo):
-        wired.setdefault(row.event, []).append({'hooks': [{'type': 'command', 'command': row.command}]})
+    for row in agent_wiring.rows(repo, transport):
+        hook = {'type': 'http', 'url': row.url} if row.url else {'type': 'command', 'command': row.command}
+        wired.setdefault(row.event, []).append({'hooks': [hook]})
     (repo / '.claude' / 'settings.json').write_text(json.dumps({'hooks': wired}), encoding='utf-8')
 
 
 def test_rendered_wiring_has_no_cause(repo: Path) -> None:
     _wired(repo)
     assert hookslive.wiring_causes(repo) == []
+
+
+def test_http_transport_wiring_has_no_cause(repo: Path) -> None:
+    _wired(repo, 'http')
+    assert hookslive.wiring_causes(repo) == []
+
+
+def test_an_http_wiring_missing_a_row_is_stale(repo: Path) -> None:
+    _wired(repo, 'http')
+    settings = repo / '.claude' / 'settings.json'
+    document = json.loads(settings.read_text(encoding='utf-8'))
+    del document['hooks']['Stop']
+    settings.write_text(json.dumps(document), encoding='utf-8')
+    (cause,) = hookslive.wiring_causes(repo)
+    assert cause.name == 'WIRING-STALE'
+    assert 'Stop' in cause.said
 
 
 def test_a_settings_file_missing_the_session_start_row_names_the_install_door(repo: Path) -> None:
@@ -199,16 +216,20 @@ def test_a_canary_the_engine_lets_through_is_a_cause(monkeypatch: pytest.MonkeyP
     assert 'DENY-CANARY' in banner
 
 
-def test_the_canary_is_refused_by_the_shipped_engine_and_rules(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The planted denial is real: the shipped engine refuses it under the family's rendered rules.
-
-    The verdict is judged, not the wall time a shared runner spends starting ``node``: the bound is lifted here
-    through the production parameter, and the 2.5 s timeout verdict is pinned in-process by the next test.
-    """
-    monkeypatch.setattr(hookslive, 'CANARY_BOUND_S', 60.0)
+def _shipped(tmp_path: Path) -> Path:
     root = _checkout(tmp_path / 'repo')
     (root / '.claude' / 'hooks' / 'deny-commands.cjs').write_bytes(engine_path('deny-commands').read_bytes())
     (root / '.claude' / 'hooks' / 'deny-rules.json').write_bytes(FAMILY_RULES.read_bytes())
+    return root
+
+
+def test_the_canary_is_refused_by_the_shipped_engine_and_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The planted denial is real: the shipped engine refuses it under the family's rendered rules.
+
+    The bound is lifted so a slow runner cannot turn the verdict into ``unproven`` (that branch has its own test).
+    """
+    monkeypatch.setattr(hookslive, 'CANARY_BOUND_S', 120.0)
+    root = _shipped(tmp_path)
     assert hookslive._canary(root) == ''
     (root / '.claude' / 'hooks' / 'deny-rules.json').write_text('[]', encoding='utf-8')
     assert 'let the planted' in hookslive._canary(root)

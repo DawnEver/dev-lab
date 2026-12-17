@@ -44,6 +44,7 @@ from dev_lab.dev.jobparts import systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
 from dev_lab.dev.ostiers import SHARD_JOB
 from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, ambient_venvs, family_venv
+from dev_lab.dev.rusttoolchain import CHANNEL
 from dev_lab.dev.taskkeys import REVIEW_TASK, secret_name
 
 #: A repo declares no placement: the roles are the kinds the test carries (_roles_fixtures; EVERY_CI by default).
@@ -125,9 +126,22 @@ def test_every_job_holds_least_permissions_and_the_workflow_only_reads(tmp_path:
         'security': {'contents': 'read', 'statuses': 'write', 'pull-requests': 'read'},
         'head-gates': {'contents': 'read', 'statuses': 'write', 'pull-requests': 'read'},
         'review': {'contents': 'read', 'statuses': 'write', 'pull-requests': 'write', 'issues': 'write'},
-        'merge-ready': {'contents': 'write', 'statuses': 'write', 'pull-requests': 'write', 'actions': 'write'},
-        'merge-rejudge': {'contents': 'write', 'statuses': 'write', 'pull-requests': 'write', 'actions': 'write'},
-        'promote': {'contents': 'write', 'statuses': 'write', 'pull-requests': 'write'},
+        'merge-ready': {
+            'contents': 'write',
+            'statuses': 'write',
+            'pull-requests': 'write',
+            'issues': 'read',
+            'actions': 'write',
+        },
+        'merge-rejudge': {
+            'contents': 'write',
+            'statuses': 'write',
+            'pull-requests': 'write',
+            'issues': 'read',
+            'actions': 'write',
+        },
+        'promote': {'contents': 'write', 'statuses': 'write', 'pull-requests': 'write', 'issues': 'read'},
+        'merge-tick': {'contents': 'read', 'actions': 'write'},  # dispatches the tick (user ruling 2026-12-14)
     }
 
 
@@ -154,7 +168,7 @@ def test_the_matrix_is_the_command_s_output_and_merge_ready_decides_before_the_r
     assert jobs['merge-ready']['if'].startswith(_ci_prefix() + 'always()')
     ready, dispatch = jobs['merge-ready']['steps'][-2:]
     assert 'forge merge ready --pr' in ready['run']
-    assert '"; merged") echo "merged=true" >> "$GITHUB_OUTPUT"' in ready['run']
+    assert '"; merged"*) echo "merged=true" >> "$GITHUB_OUTPUT"' in ready['run']
     assert dispatch['if'] == "${{ steps.ready.outputs.merged == 'true' }}", 'only a merge it made is dispatched'
     assert 'gh workflow run ci.yml' in dispatch['run'], 'a job-token merge starts no workflow (dev-lab#15)'
     assert 'forge review run --pr' in jobs['review']['steps'][-1]['run']
@@ -648,10 +662,11 @@ def test_a_declared_cache_renders_one_cache_step_keyed_on_its_file_just_before_t
         'uses': 'actions/cache@v4',
         'with': {'path': 'output/cache/corpus', 'key': "corpus-${{ runner.os }}-${{ hashFiles('corpus.lock') }}"},
     }
-    assert [step for step in steps if 'actions/cache' in step.get('uses', '')] == [steps[setup - 1]], 'one step'
-    assert not any('actions/cache' in step.get('uses', '') for step in jobs['part-linux']['steps']), (
-        'PLANTED CONTROL: no cache declared, no cache step'
-    )
+    caches = [step for step in steps if 'actions/cache' in step.get('uses', '') and 'if' not in step]
+    assert caches == [steps[setup - 1]], 'one step (the toolchain cache is conditional)'
+    assert not any(
+        'actions/cache' in step.get('uses', '') and 'if' not in step for step in jobs['part-linux']['steps']
+    ), 'PLANTED CONTROL: no cache declared, no cache step'
 
 
 def _forgets_keys(job: dict[str, Any]) -> bool:
@@ -950,20 +965,19 @@ def _locked_ref(run: str, lock: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_the_door_reads_the_locked_git_revision_and_refuses_any_other_source(tmp_path: Path) -> None:
-    """A consumer's lock names a git revision; dev-lab's own (editable) is its base; anything else refuses."""
+    """A consumer's lock names a git revision; dev-lab's own (editable) is its base; no dev-lab, the family line."""
     run = _door_steps(tmp_path)[0]['run']
     lock = '[[package]]\nname = "{name}"\nsource = {source}\n'
     git = lock.format(name='dev-lab', source='{ git = "https://github.com/DawnEver/dev-lab.git#' + 'a' * 40 + '" }')
     assert _locked_ref(run, git).stdout.strip() == 'a' * 40
     own = lock.format(name='dev-lab', source='{ editable = "." }')
     assert _locked_ref(run, own).stdout.strip() == 'b' * 40, 'dev-lab reviews itself with its base'
-    for refused in (
-        lock.format(name='dev-lab', source='{ registry = "https://pypi.org/simple" }'),
-        lock.format(name='other', source='{ editable = "." }'),
-    ):
-        done = _locked_ref(run, refused)
-        assert done.returncode != 0, refused
-        assert not done.stdout.strip(), refused
+    none = lock.format(name='other', source='{ editable = "." }')
+    assert _locked_ref(run, none).stdout.strip() == 'integrate/main', 'a lock pinning no dev-lab: the family line'
+    refused = lock.format(name='dev-lab', source='{ registry = "https://pypi.org/simple" }')
+    done = _locked_ref(run, refused)
+    assert done.returncode != 0, refused
+    assert not done.stdout.strip(), refused
 
 
 def test_every_workflow_names_the_branches_the_repo_declares(tmp_path: Path) -> None:
@@ -1418,14 +1432,15 @@ def test_the_mirror_follows_the_forge_when_it_moves_hosts(tmp_path: Path) -> Non
     assert set_url < run.index('git -C "$MIRROR" -c gc.auto=0 fetch')
 
 
-def test_the_scheduled_tick_prunes_the_records_home_nothing_else_does_on_github(tmp_path: Path) -> None:
+def test_the_dispatched_tick_prunes_the_records_home_nothing_else_does_on_github(tmp_path: Path) -> None:
     """GitHub has no ``forge serve``, whose tick is the only other records prune.
 
     LIVE 2026-11-13 (dev-lab 6cc2d023..cdb5439b): the records release reached its 1000-asset cap and every part's
     post was refused.
 
-    The tick prunes on its schedule (and by hand), even when merge-ready failed; a ``status`` event, one per
-    posted part, never prunes. PLANTED CONTROL: merge-ready itself carries no such guard.
+    The tick prunes on every dispatch -- the nightly ci.yml run asks it (user ruling 2026-12-14: no cron of its own)
+    -- even when merge-ready failed; a ``status`` event, one per posted part, never prunes. PLANTED CONTROL:
+    merge-ready itself carries no such guard.
     """
     (tmp_path / 'pyproject.toml').write_text(ACTIONS_REPO + '[tool.dev_lab.ci."merge-tick.yml"]\n', encoding='utf-8')
     job = workflows(tmp_path)['merge-tick.yml']['jobs']['merge-tick']
@@ -1440,14 +1455,14 @@ def test_the_scheduled_tick_prunes_the_records_home_nothing_else_does_on_github(
 def test_a_part_posted_after_merge_ready_ran_re_judges_every_open_pr(tmp_path: Path) -> None:
     """A part settling after ci.yml's merge-ready ran (a workstation or HPC part) re-judges the PR, no human.
 
-    GitHub runs ``status`` and ``schedule`` from the DEFAULT branch's file, never a PR head's. PLANTED CONTROL:
-    merge-ready's own decision, and a pending part, start nothing (no loop, no judging a claim).
+    GitHub runs ``status`` and ``workflow_dispatch`` from the DEFAULT branch's file, never a PR head's; no cron
+    (user ruling 2026-12-14). PLANTED CONTROL: merge-ready's own decision, and a pending part, start nothing.
     """
     (tmp_path / 'pyproject.toml').write_text(
         ACTIONS_REPO + '[tool.dev_lab.ci."ci.yml"]\n[tool.dev_lab.ci."merge-tick.yml"]\n', encoding='utf-8'
     )
     tick = workflows(tmp_path)['merge-tick.yml']
-    assert {'status', 'schedule', 'workflow_dispatch'} <= set(tick['on'])
+    assert set(tick['on']) == {'status', 'workflow_dispatch'}, 'event-driven: no cron'
     assert not {'pull_request', 'pull_request_target'} & set(tick['on']), 'a merging token never runs a PR head'
     job = tick['jobs']['merge-tick']
     gate = job['if']
@@ -1466,6 +1481,7 @@ def test_a_part_posted_after_merge_ready_ran_re_judges_every_open_pr(tmp_path: P
         'statuses': 'write',
         'pull-requests': 'write',
         'actions': 'write',
+        'issues': 'read',
     }
 
 
@@ -1684,6 +1700,27 @@ def test_a_repo_that_locks_no_python_runs_the_family_line_s_door(tmp_path: Path)
     assert locked.stdout.strip() == pin, locked.stderr
 
 
+def test_a_manifest_repo_whose_lock_pins_no_dev_lab_runs_the_family_line_s_door(tmp_path: Path) -> None:
+    """hosts-config 2026-12-11: a pyproject with no dependencies locks no dev-lab; every PR's gates failed on it.
+
+    Its lock is the data repo's absent one in effect -- it names no door -- so the door is the family line too.
+    """
+    run = _door_steps(tmp_path)[0]['run']
+    workspace = tmp_path / 'ws'
+    workspace.mkdir()
+    env = unlocated()
+    git = ['git', '-C', str(workspace), '-c', 'user.name=t', '-c', 'user.email=t@t']
+    subprocess.run([*git, 'init', '-q'], check=True, env=env)
+    (workspace / 'uv.lock').write_text(
+        'version = 1\n[[package]]\nname = "hosts-config"\nsource = { virtual = "." }\n', encoding='utf-8'
+    )
+    subprocess.run([*git, 'add', '.'], check=True, env=env)
+    subprocess.run([*git, 'commit', '-q', '-m', 'manifest'], check=True, env=env)
+    done = _door_ref(run, workspace, tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == 'integrate/main'
+
+
 def test_a_part_job_keeps_its_verify_log_whatever_ends_it(tmp_path: Path) -> None:
     """A part that failed or hung uploaded no verify log, so its red was unreadable (document-lab tests/windows, 11-18).
 
@@ -1820,8 +1857,10 @@ def test_a_job_whose_macos_interpreter_is_not_the_provisioned_one_is_refused_at_
     (tmp_path / 'pyproject.toml').write_text(
         ACTIONS_REPO + f'[tool.dev_lab.ci."ci.yml"]\n[tool.dev_lab.ci._steps]\nsetup = {setup}\n', encoding='utf-8'
     )
-    with pytest.raises(ValueError, match=f'MACOS-INTERPRETER.*{said}'):
+    with pytest.raises(ValueError, match=f'MACOS-INTERPRETER.*{said}') as refused:
         workflows(tmp_path)
+    # claude-code-config 2026-12-11: its node-adding `setup` replaced the base's whole; the door names that layer
+    assert '[tool.dev_lab.ci._steps]' in str(refused.value)
 
 
 #: A data repo's check job as it was declared (2026-11-29): a venv on the light runner's own python3.
@@ -1855,6 +1894,103 @@ def test_a_venv_on_the_runner_s_python3_is_refused_at_render_and_the_placeholder
     manifest.write_text(_AMBIENT_CHECK.format(venv=ciworkflowrefusals.VENV_PLACEHOLDER), encoding='utf-8')
     (step,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert step['run'] == FAMILY_VENV + ' "$RUNNER_TEMP/door"'
-    monkeypatch.setattr(ciworkflows, 'FAMILY_VENV', family_venv('3.99'))
+    monkeypatch.setattr(ciworkflowrefusals, 'FAMILY_VENV', family_venv('3.99'))
     (moved,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert '--python 3.99' in moved['run']
+
+
+def test_a_pr_workflow_that_skips_drafts_reruns_when_the_draft_is_readied() -> None:
+    """A draft-guarded PR workflow starts on ``ready_for_review``, or a PR opened as a draft keeps a skipped check.
+
+    pull_request's DEFAULT types are opened/synchronize/reopened (hosts-config #201: opened as a draft, skipped,
+    readied -- never re-run). PLANTED CONTROL: a declared ``labeled`` trigger is kept as declared (a draft never earns
+    the label), and a workflow no PR starts is untouched.
+    """
+    for event in sorted(PR_EVENTS):
+        bare = ready_only({'on': {event: {'branches': ['main']}}, 'jobs': {'check': {}}})['on'][event]
+        assert bare == {'types': ['opened', 'synchronize', 'reopened', 'ready_for_review'], 'branches': ['main']}
+        declared = ready_only({'on': {event: {'types': ['opened']}}, 'jobs': {'check': {}}})['on'][event]
+        assert declared['types'] == ['opened', 'ready_for_review']
+        labeled = ready_only({'on': {event: {'types': ['labeled']}}, 'jobs': {'check': {}}})['on'][event]
+        assert labeled['types'] == ['labeled']
+    push = {'on': {'push': {'branches': ['main']}}, 'jobs': {'check': {}}}
+    assert ready_only(push) == push
+
+
+def _ready_steps() -> list[str]:
+    """Every ``id = "ready"`` step's run, wherever ci_base.toml declares it (a job, or a shared ``_steps`` list)."""
+    found: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            if node.get('id') == 'ready' and 'run' in node:
+                found.append(node['run'])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(tomllib.loads(BASE_PATH.read_text(encoding='utf-8')))
+    return found
+
+
+def _outputs_of(run: str) -> str:
+    """The step's ``case`` clauses alone (no merge is called), each output echoed to stdout."""
+    return run[run.index('case "$said"') :].replace(' >> "$GITHUB_OUTPUT"', '')
+
+
+@pytest.mark.parametrize(
+    'said',
+    [
+        'admitted; merged; head branch pr/t/integration deleted; folds closed none',  # forgemergeready's own shape
+        'admitted; merged (by the forge before this call); folds closed none',
+        'admitted; merged, but after it: refused; folds closed none',
+    ],
+)
+def test_every_merge_step_dispatches_ci_on_a_merge_line(said: str) -> None:
+    """A merge said with its cleanup after it still says merged=true: else the trunk candidate never gets CI.
+
+    Measured 2026-12-14: #1971 merged as af0865dfb7e0, the pattern anchored at '; merged"' missed the trailing
+    cleanup, no CI was dispatched (a GITHUB_TOKEN push triggers no push run) and its tests/base never came.
+    """
+    sh = shutil.which('sh') or shutil.which('bash')
+    assert sh is not None
+    steps = _ready_steps()
+    assert len(steps) >= 2
+    for run in steps:
+        script = _outputs_of(run)
+        out = subprocess.run(
+            [sh, '-c', script], env={'said': said}, capture_output=True, text=True, encoding='utf-8', check=True
+        )
+        assert 'merged=true' in out.stdout, run
+
+
+def test_a_merge_step_dispatches_nothing_on_an_unmerged_line() -> None:
+    sh = shutil.which('sh') or shutil.which('bash')
+    assert sh is not None
+    for run in _ready_steps():
+        script = _outputs_of(run)
+        said = 'admitted; NOT merged -- held while judged: x'
+        out = subprocess.run(
+            [sh, '-c', script], env={'said': said}, capture_output=True, text=True, encoding='utf-8', check=True
+        )
+        assert 'merged=true' not in out.stdout, run
+
+
+def test_the_linux_base_part_installs_the_family_toolchain_with_clippy_before_its_tests(tmp_path: Path) -> None:
+    """dev-lab #2024: the runner's rustup holds only stable, so the clippy control xfailed in CI and never ran.
+
+    The Linux tests/base row installs :data:`CHANNEL` with clippy, cached, before it syncs; no other row pays for it.
+    """
+    _hosted(tmp_path)
+    steps = workflows(tmp_path)['ci.yml']['jobs']['part']['steps']
+    rust = [step for step in steps if CHANNEL in json.dumps(step)]
+    assert [step.get('uses', step.get('run', '')).split(' --')[0] for step in rust] == [
+        'actions/cache@v4', f'rustup toolchain install {CHANNEL}'
+    ]  # fmt: skip
+    assert '--component clippy' in rust[1]['run']
+    assert all(step['if'] == "${{ matrix.part == 'base' && runner.os == 'Linux' }}" for step in rust)
+    assert '@rust-channel@' not in json.dumps(steps), 'the placeholder renders'
+    produce = next(at for at, step in enumerate(steps) if 'jobparts produce' in step.get('run', ''))
+    assert steps.index(rust[1]) < produce

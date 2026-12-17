@@ -23,7 +23,7 @@ from dev_lab.ops.consent.client import await_code
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import Send, ssh_send
 from dev_lab.ops.consent.relay import relay_dir
-from dev_lab.ops.request import version_line
+from dev_lab.ops.request import FOLLOW_DOOR, version_line
 
 _TABLE = {'endpoint': 'bg@host'}
 
@@ -572,6 +572,8 @@ def test_preflight_refuses_an_old_server_asked_above_the_old_limits(
     assert '--hours 168 > 24' in err
     assert '--max-merges 1000 > 100' in err
     assert 'ask within them, or upgrade the server' in err
+    assert 'sudo' not in err, 'D231: the door is a seat step, never a host command'
+    assert FOLLOW_DOOR in err
     assert calls == [], 'no receipt is written'
 
 

@@ -17,6 +17,11 @@ reload does (:func:`dev_lab.ops.caddy.install_caddy`): an unchanged file whose s
 write whose restart never ran is named again. On the live host ``install`` runs that restart itself
 (:func:`restart`).
 
+DECLARED MEMORY LIMITS RIDE THE SAME RESTART (D201): ``memory_high`` / ``memory_max`` (systemd sizes, ``6G``) render
+the drop-in ``/etc/systemd/system/<service>.service.d/dev-lab-memory.conf`` (``[Service] MemoryHigh=``/``MemoryMax=``);
+the stamp holds the digest of the app.ini AND the drop-in, so a change to either owes ONE ``daemon-reload`` plus
+restart. Both empty renders no drop-in and removes one dev-lab left (the unit's own limits then hold).
+
 ``gitea show`` READS WITHOUT A GRANT (:func:`show`): each declared key's live value beside its declaration, and
 whether it holds -- ``holds``, ``DIFFERS`` or ``ABSENT``. A key whose name carries a secret word (:data:`SECRET_KEY`:
 ``TOKEN``, ``SECRET``, ``KEY``, ``PASSW``) is masked on both sides, its verdict still said; no other key is read.
@@ -55,6 +60,8 @@ _NAME: Final = re.compile(r'[A-Za-z0-9_.-]+')
 #: Beside the file: ``sha256sum``'s line for the file the last restart loaded.
 _STAMP: Final = '.restarted-sha256'
 _BACKUP: Final = '.bak-dev-lab'
+#: A systemd size a drop-in may carry: bytes with an optional K/M/G/T suffix, a percentage, or ``infinity``.
+_SIZE: Final = re.compile(r'[0-9]+[KMGT]?|[0-9]+%|infinity')
 #: A key whose value ``show`` never prints: its name carries a secret word (``SECRET_KEY``, ``PASSWD``).
 SECRET_KEY: Final = re.compile(r'TOKEN|SECRET|KEY|PASSW', re.IGNORECASE)
 _MASK: Final = '***'
@@ -82,16 +89,23 @@ class Gitea:
     ``app_ini`` is ``{section: {key: value}}``, each merged into ``file``; ``service`` is the systemd unit restarted
     when the file changes and the unit ``service restart`` may restart (:mod:`dev_lab.ops.servicerestart`); ``api``
     is Gitea's local base URL (``http://127.0.0.1:3000``) whose ``/api/v1/version`` latency the probe measures
-    (:mod:`dev_lab.ops.servicehealth`) -- empty, it is not measured.
+    (:mod:`dev_lab.ops.servicehealth`) -- empty, it is not measured; ``memory_high`` / ``memory_max`` are the unit's
+    ``MemoryHigh=`` / ``MemoryMax=`` through a dev-lab drop-in (empty: none).
     """
 
     app_ini: Mapping[str, Mapping[str, Any]] = field(default_factory=dict[str, Mapping[str, Any]])
     file: str = '/var/lib/gitea/custom/conf/app.ini'
     service: str = 'gitea'
     api: str = ''
+    memory_high: str = ''
+    memory_max: str = ''
 
     def __post_init__(self) -> None:
         """Refuse a section, key or value that is not plain (see the module docstring)."""
+        for name, size in (('memory_high', self.memory_high), ('memory_max', self.memory_max)):
+            if size and not _SIZE.fullmatch(size):
+                msg = f'[ops.gitea] {name} = {size!r} is not a systemd size ({_SIZE.pattern}), e.g. "6G"'
+                raise ValueError(msg)
         if not self.app_ini:
             msg = '[ops.gitea] app_ini declares no section; declare [ops.gitea.app_ini.<section>] KEY = value'
             raise ValueError(msg)
@@ -108,6 +122,17 @@ class Gitea:
                     msg = f'{where} {key!r}: the key is not plain ({_NAME.pattern})'
                     raise ValueError(msg)
                 _value(value, f'{where} {key}')
+
+    def dropin(self) -> str:
+        """The memory drop-in's path (absolute); its text is :meth:`dropin_text`."""
+        unit = self.service if self.service.endswith('.service') else f'{self.service}.service'
+        return f'/etc/systemd/system/{unit}.d/dev-lab-memory.conf'
+
+    def dropin_text(self) -> str:
+        """The drop-in's text; empty when no limit is declared (no drop-in)."""
+        limits = [f'MemoryHigh={self.memory_high}'] * bool(self.memory_high)
+        limits += [f'MemoryMax={self.memory_max}'] * bool(self.memory_max)
+        return '[Service]\n' + ''.join(f'{line}\n' for line in limits) if limits else ''
 
     def lines(self) -> dict[str, dict[str, str]]:
         """``{section: {key: rendered value}}``."""
@@ -158,7 +183,7 @@ def merged(text: str, declared: Mapping[str, Mapping[str, str]]) -> str:
 
 
 def _live(role: Gitea, root: Path) -> Path:
-    live = root / Path(role.file).relative_to(Path(role.file).anchor)
+    live = _under(root, role.file)
     if not live.is_file():
         msg = f'[ops.gitea] file {role.file} does not exist; declare the app.ini Gitea runs on (its --config)'
         raise ValueError(msg)
@@ -176,22 +201,52 @@ def plan(role: Gitea, root: Path) -> str:
 
 def restart_step(role: Gitea) -> str:
     """The step that restarts Gitea and stamps the digest it restarted on."""
-    return f'systemctl restart {role.service} && sha256sum {role.file} > {role.file}{_STAMP}'
+    files = ' '.join([role.file, *([role.dropin()] * bool(role.dropin_text()))])
+    return f'systemctl daemon-reload && systemctl restart {role.service} && sha256sum {files} > {role.file}{_STAMP}'
 
 
-def _restarted(live: Path) -> str | None:
-    stamp = live.with_name(f'{live.name}{_STAMP}')
-    words = stamp.read_text(encoding='utf-8').split() if stamp.is_file() else []
-    return words[0] if words else None
+def _digests(role: Gitea, root: Path) -> str:
+    """``sha256sum``'s lines for what a restart loads: the app.ini, then the drop-in when one is declared."""
+    files = [role.file, *([role.dropin()] * bool(role.dropin_text()))]
+    return ''.join(f'{hashlib.sha256(_under(root, name).read_bytes()).hexdigest()}  {name}\n' for name in files)
+
+
+def _under(root: Path, name: str) -> Path:
+    """*name* (absolute on the host) under *root*."""
+    return root / Path(name).relative_to(Path(name).anchor)
+
+
+def _restarted(role: Gitea, root: Path) -> bool:
+    stamp = _under(root, f'{role.file}{_STAMP}')
+    return stamp.is_file() and stamp.read_text(encoding='utf-8').split() == _digests(role, root).split()
+
+
+def _install_dropin(role: Gitea, root: Path, done: dict[str, str]) -> bool:
+    """Write (or remove) the memory drop-in, record it in *done*; whether it changed."""
+    path = _under(root, role.dropin())
+    text = role.dropin_text()
+    relative = path.relative_to(root).as_posix()
+    if not text:
+        if not path.is_file():
+            return False
+        path.unlink()
+        done[relative] = 'removed'
+        return True
+    if path.is_file() and path.read_text(encoding='utf-8') == text:
+        done[relative] = 'unchanged'
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding='utf-8', newline='\n')
+    done[relative] = 'written'
+    return True
 
 
 def install_gitea(role: Gitea | None, root: Path, done: dict[str, str]) -> list[str]:
-    """Merge the declared keys into the live file (backup first), record it in *done*; the restart step owed, if any."""
+    """Merge the declared keys (backup first) and the memory drop-in into *done*; the one restart owed, if any."""
     if role is None:
         return []
     live = _live(role, root)
-    raw = live.read_bytes()
-    old = raw.decode('utf-8')
+    old = live.read_bytes().decode('utf-8')
     new = merged(old, role.lines())
     relative = live.relative_to(root).as_posix()
     if new != old:
@@ -201,18 +256,16 @@ def install_gitea(role: Gitea | None, root: Path, done: dict[str, str]) -> list[
         done[relative] = 'written'
     else:
         done[relative] = 'unchanged'
-        if _restarted(live) == hashlib.sha256(raw).hexdigest():
-            return []
-    return [restart_step(role)]
+    changed = _install_dropin(role, root, done) or new != old
+    return [] if not changed and _restarted(role, root) else [restart_step(role)]
 
 
 def restart(role: Gitea, root: Path, run: Runner) -> bool:
-    """Restart the declared service and stamp the file's digest (the live host's :func:`restart_step`)."""
-    if run(['systemctl', 'restart', role.service]) != 0:
+    """Reload units, restart the declared service and stamp the digests it loaded (the live :func:`restart_step`)."""
+    if run(['systemctl', 'daemon-reload']) != 0 or run(['systemctl', 'restart', role.service]) != 0:
         return False
-    live = _live(role, root)
-    stamp = live.with_name(f'{live.name}{_STAMP}')
-    stamp.write_text(f'{hashlib.sha256(live.read_bytes()).hexdigest()}  {role.file}\n', encoding='utf-8')
+    _live(role, root)
+    _under(root, f'{role.file}{_STAMP}').write_text(_digests(role, root), encoding='utf-8')
     return True
 
 

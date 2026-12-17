@@ -1,12 +1,14 @@
 """The family rows NO repo can drop: a pytest plugin that installing dev-lab switches on.
 
 THE ONE EXCEPTION TO THIS PACKAGE'S SHAPE, and it is a user ruling (2026-11-07), not a convenience:
-NO-CJK-IN-TRACKED-SOURCE is enforced in every family repo from ONE place, with no per-repo copy and
+SCRIPT-MATCHES-LANGUAGE is enforced in every family repo from ONE place, with no per-repo copy and
 no opt-out. Every other body in :mod:`dev_lab.dev.famtests` is parametrized by a consumer file that
 names its repo's facts; this rule has none left to name -- the corpus is the repo's tracked files,
-the exemptions are :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES`, and the declared set is DATA in the repo's
-own manifest (``[tool.dev_lab.cjk] declared``, :func:`declared_cjk`; added for D26, 2026-11-17, when
-memory and tasks lost their exemption) -- so a consumer file could only be a copy, or a place to forget it.
+the exemptions are :data:`dev_lab.dev.translations.EXEMPT_PREFIXES`, and the languages, roots and declared set are
+DATA in
+the repo's own manifest (``[tool.dev_lab.translations]``, :func:`dev_lab.dev.translations.declared_translations`; the
+set added for D26, 2026-11-17, when memory and tasks lost their exemption) -- so a consumer file could only be a
+copy, or a place to forget it.
 
 HOW IT REACHES A REPO. dev-lab registers :mod:`dev_lab.pytest_family` under pytest's ``pytest11``
 entry point, so any pytest session in an environment where dev-lab is installed loads it, and that
@@ -21,15 +23,14 @@ A DECLARED CHECKOUT ALSO GETS THE TREE CHECKS (:mod:`dev_lab.dev.famtests.treech
 ONE STREAMED SCAN FINDS THE CANDIDATES (:func:`dev_lab.dev.rules.tracked_texts`): not ``git grep -P``,
 which a git built without PCRE (the HPC verification hosts) refuses, so the row never ran there. The
 coordinator ruling of 2026-11-07 stands on cost: a pure-ASCII file is dropped by a C-speed byte test before
-any decode, so only non-ASCII text meets the character class built from
-:data:`dev_lab.dev.cjk.CJK_RANGES`; binaries and :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES` are skipped. The
-translation exemption and orphan check run on the short list, and only hit files are re-read to name line
-and column. The floor: ``git ls-files`` lists at least one file.
+any decode, so only non-ASCII text meets the character class its language forbids
+(:func:`dev_lab.dev.translations.forbidden_ranges`: CJK in English source, any other script in a translation); binaries
+and :data:`dev_lab.dev.translations.EXEMPT_PREFIXES` are skipped. The orphan check runs on the tracked names, and only
+hit files are re-read to name line and column. The floor: ``git ls-files`` lists at least one file.
 """
 
 from __future__ import annotations
 
-import re
 import shutil
 import subprocess
 import tomllib
@@ -43,7 +44,6 @@ from lab_commons.launch import run
 from lab_commons.outcomes import Cell, Reason, Status
 
 from dev_lab.dev import (
-    cjk,
     corechange,
     deptable,
     envreads,
@@ -54,6 +54,7 @@ from dev_lab.dev import (
     passthrough,
     remretired,
 )
+from dev_lab.dev import translations as lang
 from dev_lab.dev.family import declared_table, is_member
 from dev_lab.dev.famtests import hiddenintake, modulealarm, treechecks
 from dev_lab.dev.rules import ALWAYS_ON, tracked_files, tracked_texts
@@ -65,9 +66,7 @@ __all__ = [
     'append_rows',
     'assert_required_collected',
     'candidates',
-    'check_no_cjk',
-    'cjk_pattern',
-    'declared_cjk',
+    'check_scripts',
     'required_ids',
     'resource_nodes',
     'rows',
@@ -78,61 +77,54 @@ _GIT_TIMEOUT_S: Final = 60
 _GIT: Final = shutil.which('git') or 'git'
 
 
-def cjk_pattern(ranges: tuple[tuple[int, int], ...] = cjk.CJK_RANGES) -> re.Pattern[str]:
-    """A character class over *ranges* -- DERIVED from :data:`dev_lab.dev.cjk.CJK_RANGES`, never copied."""
-    return re.compile('[' + ''.join(f'{chr(lo)}-{chr(hi)}' for lo, hi in ranges) + ']')
-
-
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     return run([_GIT, *args], cwd=root, capture_output=True, check=False, timeout=_GIT_TIMEOUT_S)
 
 
-def candidates(root: Path) -> tuple[str, ...]:
-    """Tracked, text, non-exempt files under *root* holding a CJK character, sorted. Raises when git fails."""
-    pattern = cjk_pattern()
-    judged = partial(_not_exempt, cjk.EXEMPT_PREFIXES)
-    return tuple(name for name, text in tracked_texts(root, judged, ascii_too=False) if pattern.search(text))
+def candidates(root: Path, translations: lang.Translations, corpus: frozenset[str]) -> tuple[str, ...]:
+    """Tracked, text, non-exempt files under *root* holding a character their language forbids, sorted.
+
+    Raises when git fails. English source is searched for CJK, a translation beside its source for every
+    script but its own (:func:`dev_lab.dev.translations.forbidden_ranges`).
+    """
+    judged = partial(_not_exempt, lang.EXEMPT_PREFIXES)
+    return tuple(
+        name
+        for name, text in tracked_texts(root, judged, ascii_too=False)
+        if lang.find_cjk(text, lang.forbidden_ranges(lang.file_language(name, corpus, translations)))
+    )
 
 
 def _not_exempt(prefixes: tuple[str, ...], name: str) -> bool:
-    return not cjk.exempted(name, prefixes)
+    return not lang.exempted(name, prefixes)
 
 
-def declared_cjk(root: Path) -> tuple[str, ...]:
-    """The repo's migration ledger: ``[tool.dev_lab.cjk] declared`` in *root*'s ``pyproject.toml``.
-
-    Repo-relative POSIX paths still carrying CJK; the set may only shrink (:func:`dev_lab.dev.cjk.ratchet`
-    refuses a declared file with none left). No manifest or no table is the empty set. A value that is
-    not a list of strings is refused by name rather than read as empty, which would hide every entry.
-    """
+def _declared(root: Path) -> tuple[lang.Translations, tuple[str, ...]]:
     try:
-        text = (root / 'pyproject.toml').read_text(encoding='utf-8')
-    except OSError:
-        return ()
-    entries = declared_table(tomllib.loads(text), 'cjk', {}).get('declared', [])
-    if not isinstance(entries, list) or not all(isinstance(entry, str) for entry in entries):
-        msg = f'[tool.dev_lab.cjk] declared must be a list of repo-relative paths, not {entries!r}'
-        raise AssertionError(msg)
-    return tuple(entries)
+        return lang.declared_translations(root)
+    except lang.UnknownLanguage as exc:
+        raise AssertionError(str(exc)) from exc
 
 
-def check_no_cjk(root: Path) -> None:
-    """Raise unless no tracked, non-exempt file under *root* carries CJK and no translation is orphaned."""
+def check_scripts(root: Path) -> None:
+    """Raise unless every tracked, non-exempt file under *root* keeps to its language and no translation is orphaned."""
     tracked = tracked_files(root)  # raises rather than answering empty
-    problems = list(cjk.orphaned_translations(tracked))
+    translations, declared = _declared(root)
+    corpus = frozenset(tracked)
+    problems = list(lang.orphaned_translations(tracked, translations))
     if not tracked:
         problems.append('git ls-files listed no file, so a clean result would mean nothing')
-    hits = [name for name in candidates(root) if not cjk.translation_exempted(name, tracked)]
-    scan = cjk.scan_files([root / name for name in hits], exempt_prefixes=cjk.EXEMPT_PREFIXES, root=root)
-    problems.extend(cjk.ratchet(scan.occurrences, declared_cjk(root)))
+    hits = candidates(root, translations, corpus)
+    scan = lang.scan_files([root / name for name in hits], root=root, translations=translations, corpus=corpus)
+    problems.extend(lang.ratchet(scan.occurrences, declared))
     if problems:
-        raise AssertionError('\n  '.join(('NO-CJK-IN-TRACKED-SOURCE:', *problems)))
+        raise AssertionError('\n  '.join(('SCRIPT-MATCHES-LANGUAGE:', *problems)))
 
 
 #: Rule ID -> the check this plugin runs for it over the repo root.
 _LAYOUT_RULE: Final = 'MODULE-SIZE-ALARM'
 _CHECKS: Final[dict[str, Callable[[Path], None]]] = {
-    'NO-CJK-IN-TRACKED-SOURCE': check_no_cjk,
+    'SCRIPT-MATCHES-LANGUAGE': check_scripts,
     remretired.RULE_ID: remretired.check,
     hiddenintake.RULE_ID: hiddenintake.check,
     _LAYOUT_RULE: modulealarm.check,

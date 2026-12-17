@@ -44,7 +44,7 @@ neither is a constant here: this family's repos hold 2, 7 and 394 call sites ove
 thousands of files. Both floors are taken on BOTH sides, through :mod:`dev_lab.dev.floors`.
 
 THE CORPUS IS THE CALLER'S LIST AND IS NEVER WALKED HERE, the same seam
-:func:`dev_lab.dev.cjk.scan_files` draws: one repo asks git for its tracked ``*.py``, another walks
+:func:`dev_lab.dev.translations.scan_files` draws: one repo asks git for its tracked ``*.py``, another walks
 ``tests/`` alone, and a third hands over a corpus module's enumerator. A guessed walk does not raise --
 it reads a directory that is not there and reports clean -- which is the whole reason the floors above
 are mandatory rather than polite.

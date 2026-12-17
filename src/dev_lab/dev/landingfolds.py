@@ -6,8 +6,12 @@ later sweep. Every landing path (the merge tick, :mod:`dev_lab.dev.forgemergerea
 holds the merge. THE FOLDED SET is every PR the task PR names on a ``Folds:`` line of its body
 (:func:`~dev_lab.dev._branch_sweep.fold_list`) or whose head is ``pr/<slug>/*`` of the same task, judged by the
 sweep's one judge (:class:`~dev_lab.dev._branch_sweep.Judge`: ancestry, else content on integration): each one
-judged landed is closed ``folded into #N (landed as <sha>)`` and its head lease-deleted, and so is the task PR's own
-head when integration holds it. NEVER closed or deleted: a named PR whose content is NOT on integration (said on the
+judged landed is closed ``folded into #N (landed as <sha>)`` and its head lease-deleted. A task integration head
+(``pr/<task>/integration`` or ``-<n>``, the landed PR's own included) is NEVER deleted: the task keeps iterating on
+it after the landing (D103/D104/D558). A branch a merged PR supersedes (its body's ``Supersedes: <branch>`` line,
+D217) or whose every patch is already on the trunk is landed too, and the task PR's own
+``Supersedes:`` lines name candidates.
+NEVER closed or deleted: a named PR whose content is NOT on integration (said on the
 task PR as ``named but not folded`` with its door), a rescue branch (D533), a long-lived (non-ephemeral) head (its PR
 is closed, the branch stays). A cleanup that fails never undoes the merge: it is said on the task PR and in the
 landing's log, and the serve sweep (:func:`dev_lab.dev._branch_sweep.sweep`), which judges folds the same way,
@@ -21,11 +25,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev._branch_supersede import push_verdict, superseded, supersedes_list
 from dev_lab.dev._branch_sweep import RESCUE, Judge, closed_listing, fold_list, pr_holds
 from dev_lab.dev.branchdelete import DELETED_EVENT, origin_branches, push_delete
 from dev_lab.dev.checkout import ancestry
 from dev_lab.dev.deletejudge import ORIGIN
 from dev_lab.dev.forgepulls import Marker, comment_upsert, pr_list
+from dev_lab.dev.taskhead import task_of
 from dev_lab.dev.taskledger import PREFIX, slug_on
 
 if TYPE_CHECKING:
@@ -60,7 +66,7 @@ def clean_folds(
     named = fold_list(task.body)
     slug = slug_on(task.head)
     numbered = {pr.number: pr.head for pr in opened.values()} | {n: h for h, n in refused.items()}
-    candidates = {head for number, head in numbered.items() if number in named}
+    candidates = {head for number, head in numbered.items() if number in named} | supersedes_list(task.body)
     own = f'{PREFIX}{slug}/' if slug else None
     on_origin = set(origin_branches(root))
     candidates |= {name for name in on_origin if own and name.startswith(own)}
@@ -68,7 +74,18 @@ def clean_folds(
     folds = dict.fromkeys(candidates - {task.head}, task.number)
     tips = ancestry(root, tuple(f'{ORIGIN}{name}' for name in (policy.integration, policy.trunk)))
     judge = Judge(
-        root, policy, opened, refused, merged_heads, tips, {}, lambda: 0.0, None, folds, listed.merges, listed.noted
+        root,
+        policy,
+        opened,
+        refused,
+        merged_heads,
+        tips,
+        {},
+        lambda: 0.0,
+        None,
+        folds,
+        listed.merges,
+        listed.noted,
     )
     unnamed = sorted(n for n in named if n not in numbered)
     failed: list[str] = [f'#{n}: named on the Folds line but no open or refused PR has that number' for n in unnamed]
@@ -76,24 +93,28 @@ def clean_folds(
     deleted: list[str] = []
     text = f'folded into #{task.number} (landed as {landed_as[:12]})'
     for name in sorted(candidates & on_origin):
-        _kind, line, found = judge.verdict(name)
+        _kind, line, found = superseded(root, name, listed.superseded, opened) or judge.verdict(name)
         if found is None:
             if RESCUE in name.lower():
                 say(line)
             elif name != task.head:
                 failed.append(
                     f'{name}: named but not folded -- {line.strip()}. Door: merge it into {task.head} and push '
-                    f'(the next landing folds it), or close its PR by its own decision'
+                    f'(the next landing folds it); when a landed re-land replaced it, a line "Supersedes: {name}" '
+                    f'in that merged PR body (D217); or close its PR by its own decision'
                 )
             continue
         if why := pr_holds(root, client, opened, found, tip=landed_as, session=session, say=say, text=text):
             failed.append(f'{name}: not closed -- {why}')
             continue
         closed += [name] if name in opened else []
+        if task_of(name) is not None:
+            say(f'{name}: kept -- a task integration head outlives its landing (D103/D558)')
+            continue
         if not ephemeral(name):
             say(f'{name}: kept -- a long-lived branch, never deleted by a landing')
             continue
-        if why := push(root, name, found.sha):
+        if why := push_verdict(root, found, push):
             failed.append(f'{name}: the delete failed: {why}. The serve sweep retries it')
             continue
         say(json.dumps({'event': DELETED_EVENT, 'ref': name, 'sha': found.sha, 'container': found.container}))

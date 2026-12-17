@@ -5,9 +5,11 @@ task ledger -- the same trust root a ``User-Ruling`` cites -- as a decision open
 
     python -m dev_lab.dev.task --task <task> decide "(forum) pass: <what changed and why it is sound>"
 
-and the change commits on ``pr/<task>/integration`` under the trailer ``Forum-Pass: <task>/D<n>`` (always qualified,
-so a promoter reading the trunk's window never guesses the task). That trailer is the PROVISIONAL GRANT: it stands
-in for the missing user receipt (:data:`dev_lab.dev.frozen.RECEIPT_FILE`) and for a rows-mode ``User-Ruling`` while
+and the change commits on the task's integration head (:mod:`dev_lab.dev.taskhead`: ``pr/<task>/integration``, or
+the ``pr/<task>/integration-<n>`` of its one open PR once an earlier PR closed unmerged) under the trailer
+``Forum-Pass: <task>/D<n>`` (always qualified, so a promoter reading the trunk's window never guesses the task).
+That trailer is the PROVISIONAL GRANT: it stands in for the missing user receipt
+(:data:`dev_lab.dev.frozen.RECEIPT_FILE`) and for a rows-mode ``User-Ruling`` while
 the change is off the trunk. The user's consent is collected afterwards in ONE batch (:data:`BATCH_DOOR`) and gates
 ONLY the trunk: :func:`unreceipted` is what ``integrate promote`` refuses on, naming every change still unsettled. A
 changed ``[frozen]`` row is settled by a receipt covering it (per-row receipts, PROPOSED,
@@ -23,6 +25,8 @@ import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev import taskhead
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from pathlib import Path
@@ -34,9 +38,11 @@ __all__ = [
     'BATCH_DOOR',
     'DOOR',
     'Grant',
+    'forge_head',
     'grant_problems',
     'grants',
     'integration_task',
+    'pass_problems',
     'trunk_of',
     'unreceipted',
     'window_grants',
@@ -46,7 +52,6 @@ _SLUG: Final = r'[a-z0-9]+(?:-[a-z0-9]+)*'
 _TRAILER: Final = re.compile(rf'^Forum-Pass:\s*(?:({_SLUG})/)?D(\d+)\s*$', re.MULTILINE)
 #: A journal decision recording a forum pass: ``(forum ...)`` at its start, optionally behind its own id.
 FORUM_PASS: Final = re.compile(r'^(D\d+\s+)?\(forum(?=[\s,)])', re.IGNORECASE)
-_BRANCH: Final = re.compile(rf'^pr/({_SLUG})/integration$')
 
 DOOR: Final = (
     "forum reviews the change and journals its pass in the task's ledger, "
@@ -82,12 +87,29 @@ def grants(messages: Iterable[str]) -> list[Grant]:
 
 
 def integration_task(root: Path) -> str | None:
-    """The task whose ``pr/<task>/integration`` branch *root* has checked out; ``None`` on any other branch."""
+    """The task whose integration head (:mod:`dev_lab.dev.taskhead`) *root* has checked out; ``None`` otherwise.
+
+    ``pr/<task>/integration`` is its task's head offline; a ``pr/<task>/integration-<n>`` is one only while the forge
+    names it the head of the task's one open integration PR.
+    """
     from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415 -- the frozen module's git reads
 
     found = git_or_none(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')
-    match = _BRANCH.match(found.decode().strip()) if found else None
-    return match[1] if match else None
+    branch = found.decode().strip() if found else ''
+    task = taskhead.task_of(branch)
+    if task is None or branch == taskhead.default_head(task):
+        return task
+    try:
+        return task if forge_head(root, task) == branch else None
+    except LookupError, OSError, ValueError:
+        return None
+
+
+def forge_head(root: Path, task: str) -> str:
+    """*task*'s integration head as the forge reads now (:func:`dev_lab.dev.prheads.task_head`)."""
+    from dev_lab.dev.prheads import task_head  # noqa: PLC0415 -- the forge read, paid only off the default head
+
+    return task_head(root, task)
 
 
 def _journal(slug: str) -> str:
@@ -314,3 +336,19 @@ def _unratified(
                 f'{rest}'
             )
     return problems
+
+
+def pass_problems(root: Path, forum_pass: str) -> list[str]:
+    """Why *forum_pass* does not grant a provisional apply in *root*; empty when it does."""
+    cites = grants([f'Forum-Pass: {forum_pass}'])
+    if not cites:
+        return [f'--forum-pass {forum_pass!r} is not `<task>/D<n>`']
+    task = integration_task(root)
+    if task is None or task != cites[0].task:
+        return [
+            (
+                f"--forum-pass {forum_pass} grants only on task {cites[0].task}'s integration head "
+                f'(pr/{cites[0].task}/integration, or the integration-<n> of its one open PR), not this branch'
+            )
+        ]
+    return grant_problems(cites)

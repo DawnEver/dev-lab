@@ -9,10 +9,16 @@ seat holds no task in the ledger at all (D586 M3).
 
 from __future__ import annotations
 
+import argparse
+import io
 import re
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dev_lab.dev import taskbacklog, taskjournal, taskmodules
+from lab_commons.log import emit
+
+from dev_lab.dev import ephemeralbox, hoststrength, native_session, taskbacklog, taskjournal, taskmodules
 from dev_lab.dev._task_io import TaskRefused
 
 if TYPE_CHECKING:
@@ -122,3 +128,35 @@ def short(root: Path, slug: str, seat: str) -> str:
         f'one (fewer than {READY_FLOOR}, D586 M2). Door: refill with python -m dev_lab.dev.task backlog add '
         f'"<item>" --source <ref> --estimate <d> --task {slug}, or answer the receipts it waits on (task asks)'
     )
+
+
+def weak_skip(root: Path, fields: dict[str, str]) -> tuple[Callable[[taskbacklog.Item], bool] | None, str]:
+    """On a weak host, ``task next``'s skip of native-heavy items (goal or title, :mod:`hoststrength`) and its door."""
+    if not hoststrength.weak_here(machine := native_session.machine_name()):
+        return None, ''
+    goal = hoststrength.heavy_work(fields.get('description', ''))
+    skipped = (
+        f'weak host: {machine} ({hoststrength.strength(machine)}) takes no native-heavy item (a goal or title naming '
+        f'{hoststrength.HEAVY_WORK.pattern}).\nDoor: reassign to a strong host -- strong seats: '
+        f'{hoststrength.strong_seats(taskmodules.seats(root))}'
+    )
+    return (lambda item: goal or hoststrength.heavy_work(item.title)), skipped
+
+
+def precheck(parser: argparse.ArgumentParser, args: argparse.Namespace, cwd: Path | None) -> int | None:
+    """An exit code when the run must stop before it starts (an ephemeral box mid-rebuild); else ``None``."""
+    if rebuilding := ephemeralbox.refusal(cwd or Path.cwd()):  # an ephemeral box mid-rebuild: the ETA
+        emit(rebuilding, err=True)
+        return 2
+    if args.source_only and args.verb != 'start':
+        parser.error('--source-only applies only to task start; omit it for an existing task or worktree')
+    if args.reason_file:
+        args.reason = _read_reason(args.reason_file)
+    return None
+
+
+def _read_reason(path: str) -> str:
+    """The reason in file *path* ('-': stdin), read as UTF-8 so no code page crosses it (argv on Windows can)."""
+    if path == '-':
+        return sys.stdin.buffer.read().decode('utf-8') if isinstance(sys.stdin, io.TextIOWrapper) else sys.stdin.read()
+    return Path(path).read_text(encoding='utf-8')

@@ -45,6 +45,7 @@ from dev_lab.dev.hpcaccount import prep, tickload, tickquota
 from dev_lab.dev.hpcaccount.checks import ALWAYS, PINNED_RUST, broken_toolchain, follow_uv, runs, said, tool_plan
 from dev_lab.dev.hpcaccount.grantslice import RERENDER
 from dev_lab.dev.hpcaccount.spec import (
+    KIT,
     RESEARCH,
     VERIFICATION,
     Deployment,
@@ -62,7 +63,12 @@ from dev_lab.dev.lockcheck import TOOLCHAIN
 from dev_lab.dev.roles import Unbound
 from dev_lab.dev.tickholder import Holder
 
-__all__ = ['account', 'announce_held', 'prep_build', 'prep_retry', 'skipped', 'tick']
+__all__ = ['account', 'announce_held', 'prep_build', 'prep_retry', 'refresh_kit', 'skipped', 'tick']
+
+
+def _mark_card(checkout: Path, host: str, held: dict[str, Any]) -> str:
+    """Republish *host*'s card on *checkout*'s forge carrying *held* (:func:`dev_lab.dev.forgehosts.mark_held`)."""
+    return mark_held(unprompted_client(checkout), host, held)
 
 
 def account() -> str:
@@ -295,6 +301,35 @@ def skipped(
     return why
 
 
+def refresh_kit(
+    names: list[str],
+    *,
+    home: Path,
+    config: Path | None = None,
+    tools: Tools | None = None,
+    submit: prep.Submit = prep.submit,
+) -> int:
+    """Refresh the KIT checkout at its declared ref when the tick of *names* does not already name it; 2 when not.
+
+    D213 (option A): an account's tick ALWAYS refreshes the dev-lab kit, whatever forge hosts dev-lab and whether
+    or not it is served here -- for refresh only, never to serve it. It is the same refresh a ticked repo gets
+    (:func:`_refresh`: the checkout moved, an environment whose key moved asked of the prep job), under the tick's
+    one lock, so the kit keeps one writer. A failure is named in the tick log and never stops serving the others;
+    ``forge serve`` names the kit drift it leaves on the next status (:mod:`dev_lab.dev.forgeserveunread`).
+    """
+    if KIT in names:
+        return 0  # its own tick refreshes it
+    found = _declared(KIT, config or config_path())
+    if isinstance(found, str):
+        emit(f'[tick] kit {KIT} not refreshed this tick: {found}', err=True)
+        return 2
+    spec, repo = found
+    if why := _refresh(Step(tools or Tools(), dry=False), spec, home, repo, submit):
+        emit(f'[tick] kit {KIT} not refreshed this tick: {why}', err=True)
+        return 2
+    return 0
+
+
 def tick(
     name: str,
     *,
@@ -306,6 +341,7 @@ def tick(
     submit: prep.Submit = prep.submit,
     wall: Wall | None = None,
     request: int = 0,
+    mark: Callable[[Path, str, dict[str, Any]], str] = _mark_card,
 ) -> int:
     """One cron tick of served repo *name*: THE HOST refreshes, then serves it with its own kit.
 
@@ -317,7 +353,9 @@ def tick(
     declares no ``hpc`` producer is refreshed and not served.
 
     With a *wall* (:mod:`dev_lab.dev.hpcaccount.tickwall`) each phase is named in the tick's holder record and the
-    serve runs within what is left of it; a refresh that spent the whole wall serves nothing this tick.
+    serve runs within what is left of it; a wall spent before *name*'s serve (by a refresh, or another repo's serve)
+    serves nothing this tick and publishes on *name*'s host card what the wall went to (*mark*,
+    :meth:`~dev_lab.dev.hpcaccount.tickwall.Wall.unserved`); the next tick serves it first (:func:`~.tickwall.order`).
 
     BEFORE THE REFRESH the account's quota is judged (:mod:`~dev_lab.dev.hpcaccount.tickquota`): ``storage`` alarm at
     ``[retention] pressure``, and the account's own ``retention --cluster --apply`` at ``refuse``.
@@ -355,16 +393,27 @@ def tick(
         serve_off({one.name: one.name in here for one in spec.repos}, account(), alarm=alarm, repo=repo.url)
     if not ours:
         return 0  # checked out and fresh; its producer is not the HPC, so this account never serves its queue
-    return _serve(name, checkout, run, wall, only=request if on_demand else 0)
+    unserved = partial(announce_held, name, config=config, mark=mark)
+    return _serve(name, checkout, run, wall, unserved, only=request if on_demand else 0)
 
 
-def _serve(name: str, checkout: Path, run: Callable[..., Any], wall: Wall | None, *, only: int = 0) -> int:
-    """The host kit's ``forge serve`` in *checkout*, within what is left of *wall*; nothing when it is spent."""
+def _serve(
+    name: str,
+    checkout: Path,
+    run: Callable[..., Any],
+    wall: Wall | None,
+    unserved: Callable[[Holder], str],
+    *,
+    only: int = 0,
+) -> int:
+    """The host kit's ``forge serve`` in *checkout*, within what is left of *wall*; when it is spent, *unserved*."""
     if wall is not None:
         if not wall.left():
             emit(wall.ended('ended at its wall'), err=True)
+            if (skipped := wall.unserved()) is not None:
+                emit(unserved(skipped), err=True)
             return WALL
-        wall.phase(f'serving {name}')
+        wall.serving(name)
     argv = host_serve_argv() + (['--only-request', str(only)] if only else [])
     return run(argv, cwd=checkout, check=False, wall=wall).returncode
 
@@ -374,9 +423,7 @@ def announce_held(
     holder: Holder,
     *,
     config: Path | None = None,
-    mark: Callable[[Path, str, dict[str, Any]], str] = lambda checkout, host, held: mark_held(
-        unprompted_client(checkout), host, held
-    ),
+    mark: Callable[[Path, str, dict[str, Any]], str] = _mark_card,
 ) -> str:
     """Publish on *name*'s host card that its tick is held by *holder*; what happened, as one line.
 

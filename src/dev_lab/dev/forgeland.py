@@ -18,7 +18,9 @@ For each PR, in order, the FIRST gate that holds it says its outcome:
 * THE LANDING GATE -- :func:`dev_lab.dev.forgelanding.landing_walls` as the merge door asks it (break-glass's
   reading with ``--wave``): admission (never USER-FROZEN-FILES: promotion judges it, D82), and with no wave the
   tests and reviews too;
-* PRE-MERGE CHECK -- the static judges (:mod:`dev_lab.dev._forgeland_checks`) on that merge's tree;
+* PRE-MERGE CHECK -- the static judges (:mod:`dev_lab.dev._forgeland_checks`) on that merge's tree, judged by the
+  findings it ADDS to the integration tip's (user ruling D13): a red the tip already carries is said as carried and
+  skips nothing;
 * MERGE -- inside the open break-glass wave with ``--wave`` (:func:`dev_lab.dev.forgebreakglass.merge_main`
   ``--queue``: the stale head caught up first), else the forge's merge decision
   (:func:`dev_lab.dev.forgemergeready.ready`); refused -> ``REFUSED``;
@@ -64,7 +66,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import prcatchup
-from dev_lab.dev._forgeland_checks import Checked, DeadlineSpent, run_checks, rust_touched
+from dev_lab.dev._forgeland_checks import Checked, DeadlineSpent, reds_added, run_checks, rust_touched
 from dev_lab.dev.datedlog import output_dir
 from dev_lab.dev.family import declared_in
 from dev_lab.dev.forge import fetch_origin
@@ -273,7 +275,7 @@ class _Pass:
             return member
         merge, paths, said = member.merge, member.paths, member.said
         if (pull.head_sha, said['base']) not in self.record.green:
-            checked = self.doors.check(self.root, merge, paths, until)
+            checked = reds_added(lambda at: self.doors.check(self.root, at, paths, until), merge, said['base'])
             if not checked.green:
                 return Outcome(pull.number, SKIPPED, cause=f'pre-merge check red: {"; ".join(checked.failed)}',
                                door=f'fix it on {pull.head}, push, then rerun', precheck='red', **said)  # fmt: skip
@@ -351,7 +353,7 @@ class _Pass:
         try:
             checked = self.doors.check(self.root, tip, paths, until)
         except DeadlineSpent as spent:
-            checked = Checked((f'the post-merge check ran out of time {spent}',))
+            checked = Checked({f'the post-merge check ran out of time {spent}': frozenset()})
         if not checked.green:
             self.record.write(outcome)
             emit(outcome.line(), flush=True)
@@ -364,8 +366,7 @@ class _Batch:
     """``--batch``: the gated PRs folded into one combined tree, checked once, bisected when red (module docstring)."""
 
     def __init__(self, run: _Pass, members: list[_Member], tip: str) -> None:
-        self.run, self.doors, self.tip = run, run.doors, tip
-        self.members = members
+        self.run, self.doors, self.tip, self.members = run, run.doors, tip, members
         self.said: set[int] = set()
         self.refused = False
         self.green = tip  # the last combined commit checked green
@@ -397,9 +398,11 @@ class _Batch:
             kept.append(member)
         return sha, kept
 
-    def check(self, sha: str, group: list[_Member]) -> Checked:
+    def check(self, sha: str, group: list[_Member], *, base: str = '') -> Checked:
+        """*sha*'s checks with *group*'s paths: by the findings it adds to *base* (before the merge), else whole."""
         paths = tuple(dict.fromkeys(path for member in group for path in member.paths))
-        return self.doors.check(self.run.root, sha, paths, self.doors.now() + self.run.deadline_s)
+        until = self.doors.now() + self.run.deadline_s
+        return reds_added(lambda at: self.doors.check(self.run.root, at, paths, until), sha, base)
 
     def grow(self, accepted: list[_Member], group: list[_Member]) -> list[_Member]:
         """*accepted* (proven green) grown by every member of *group* whose addition keeps it green."""
@@ -407,7 +410,7 @@ class _Batch:
         group = [member for member in group if member in kept]
         if not group:
             return accepted
-        checked = self.check(sha, [*accepted, *group])
+        checked = self.check(sha, [*accepted, *group], base=self.tip)
         if checked.green:
             self.green = sha
             return [*accepted, *group]
@@ -473,7 +476,7 @@ class _Batch:
         try:
             checked = self.check(tip, landed)
         except DeadlineSpent as spent:
-            checked = Checked((f'the post-merge check ran out of time {spent}',))
+            checked = Checked({f'the post-merge check ran out of time {spent}': frozenset()})
         if not checked.green:
             names = ' '.join(f'#{one.pull.number}' for one in landed)
             msg = (f'the batch {names} BROKE {base} at {tip[:12]}: {"; ".join(checked.failed)} -- door: fix '

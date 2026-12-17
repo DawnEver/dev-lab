@@ -466,23 +466,25 @@ def standing(
     waived: frozenset[str] = frozenset(),
     required: frozenset[str] = frozenset(),
     policy: str | None = None,
+    door: Callable[[str], str] = lambda _name: _PRODUCE,
 ) -> Standing:
     """The :class:`Standing` of commit *head* from its statuses; *scope* requires every part at it.
 
     A *waived* part -- a scarce part a PR's diff does not reach (:mod:`dev_lab.dev.forgescarce`) -- is neither
     read nor required, and an unsettled status of it is no problem. Every *required* part (the commit's
     declaration, :func:`required_at`) must stand whether or not anything posted or handed to it. Under a
-    *policy* only facts of that policy are read (:func:`parts_of`), and each must name the env it ran in.
+    *policy* only facts of that policy are read (:func:`parts_of`), and each must name the env it ran in. A missing
+    required part names *door* of its name (its producer's remedy, :func:`dev_lab.dev.partdoor.door`), else a serve
+    host's claim.
     """
     parts, unsettled = parts_of(statuses, policy=policy)
     unsettled = tuple(one for one in unsettled if not any(one.startswith(part_context(n) + ' ') for n in waived))
     composed = compose(parts, head=head, waived=waived)
     problems = [*unsettled, *composed.problems]
+    of = f' of policy {policy[:POLICY_CHARS]}' if policy is not None else ''
     problems += [
-        f'missing the required {name} part'
-        + (f' of policy {policy[:POLICY_CHARS]}' if policy is not None else '')
-        + f' (declared in [tool.dev_lab.parts] required); {_PRODUCE}'
-        for name in sorted(required - set(parts))
+        f'missing the required {n} part{of} (declared in [tool.dev_lab.parts] required); {door(n)}'
+        for n in sorted(required - set(parts))
     ]
     if policy is not None:
         problems += [

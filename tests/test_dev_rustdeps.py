@@ -166,7 +166,7 @@ def test_a_crate_layout_toml_declares_but_the_tree_lacks_is_allowed(tmp_path: Pa
 
 
 def test_no_crate_and_no_rust_row_means_rust_is_not_judged(tmp_path: Path) -> None:
-    decl = deptable.Declared({}, {}, {}, {}, {}, {}, {})
+    decl = deptable.Declared({}, {}, {}, {}, {}, {}, {}, {}, {})
     assert rustdeps.problems(tmp_path, decl, []) == []
 
 

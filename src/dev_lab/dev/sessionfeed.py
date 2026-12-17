@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 __all__ = ['SUFFIX', 'Subs', 'listeners', 'parse', 'subscribe', 'subscribers', 'subscriptions']
 
+#: The parts of a thread key's place, before its ``#<n>``: the reader resolves the forge from all three.
+_PLACE: Final = ('forge', 'owner', 'repo')
 #: The file suffix of a session's subscription, beside its PR record.
 SUFFIX: Final = '.subs'
 
@@ -51,10 +53,11 @@ def _path(session: str) -> Path:
 
 
 def subscriptions(session: str) -> Subs:
-    """*session*'s subscription; empty when it has none."""
+    """*session*'s subscription; empty when it has none. A held thread key :func:`parse` refuses is not read."""
     try:
         raw = json.loads(_path(session).read_text(encoding='utf-8'))
-        return Subs(frozenset(raw['tasks']), frozenset(raw['threads']), float(raw['since']))
+        threads = frozenset(key for key in raw['threads'] if _thread(key))  # one held before parse refused it
+        return Subs(frozenset(raw['tasks']), threads, float(raw['since']))
     except OSError, ValueError, KeyError, TypeError:
         return Subs()
 
@@ -75,8 +78,17 @@ def subscribe(session: str, *, tasks: Iterable[str] = (), threads: Iterable[str]
     return new
 
 
+def _thread(word: str) -> bool:
+    """Whether *word* is a thread key: ``<forge>/<owner>/<repo>#<n>``, each part present."""
+    where, _, number = word.rpartition('#')
+    return number.isdigit() and len(parts := where.split('/')) == len(_PLACE) and all(parts)
+
+
 def parse(words: Iterable[str]) -> tuple[list[str], list[str]]:
-    """``(tasks, threads)`` named by *words*: ``task:<slug>`` or ``<forge>#<n>``.
+    """``(tasks, threads)`` named by *words*: ``task:<slug>`` or ``<forge>/<owner>/<repo>#<n>``.
+
+    A thread key needs all three parts of its place: the reader resolves the forge from them, so a key missing one
+    (``<owner>/<repo>#<n>``) would be held and then fail every read.
 
     Raises:
         ValueError: a word is neither (named, with the two shapes).
@@ -87,7 +99,7 @@ def parse(words: Iterable[str]) -> tuple[list[str], list[str]]:
     for word in words:
         if word.startswith(LABEL) and len(word) > len(LABEL):
             tasks.append(word[len(LABEL) :])
-        elif '#' in word and word.rsplit('#', 1)[1].isdigit():
+        elif _thread(word):
             threads.append(word)
         else:
             msg = f'{word!r} is no subscription; name task:<slug> or <forge>/<owner>/<repo>#<n>'

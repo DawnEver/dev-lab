@@ -14,6 +14,7 @@ from dev_lab.dev.forgefirstreview import post_verdict
 from dev_lab.dev.forgelandingboard import AWAITING, CONFLICT, EVIDENCE, FINAL, FIRST, HELD, board, main
 from dev_lab.dev.forgepulls import Marker, marker
 from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.relock import TITLE as RELOCK_TITLE
 from dev_lab.dev.roles import HPC, Roles
 
 NOW = datetime(2026, 12, 3, 12, tzinfo=UTC)
@@ -98,3 +99,17 @@ def test_post_keeps_one_comment_on_the_thread_naming_the_overdue(
 def test_no_overdue_pr_is_said_plainly() -> None:
     assert 'no ready PR has waited' in forgelandingboard.notice([])
     assert forgelandingboard.text([]) == 'landing board: no ready pull request'
+
+
+def test_the_relock_pr_ranks_first_while_the_lock_lags(tmp_path: Path) -> None:
+    """2026-12-11: landing the relock PR is the one fix of every PR's red ``lock/lag``, so it leads the board.
+
+    PLANTED CONTROL: a current lock ranks it by age like any PR.
+    """
+    forge = StateForge()
+    old = _pull(forge, 'old', hours=30)
+    relock = forge.add_pull('pr/relock', 'integrate/main', title=RELOCK_TITLE, sha='9' * 40, body=VERDICT)
+    forge.files[relock] = ['uv.lock']
+    forge.pulls[relock] |= {'created_at': '2026-12-03T11:00:00Z'}
+    assert [row.number for row in board(tmp_path, forge, now=NOW, lagging=lambda _r: True)] == [relock, old]
+    assert [row.number for row in board(tmp_path, forge, now=NOW, lagging=lambda _r: False)] == [old, relock]

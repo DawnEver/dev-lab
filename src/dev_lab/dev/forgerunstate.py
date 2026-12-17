@@ -253,8 +253,11 @@ class Run:
     yielded_to: str = ''
     #: When this integration run was first seen queued with no task started, on the cluster's clock; ``0.0`` else.
     queued_at: float = 0.0
+    #: Since when no task of this seat's other refs has occupied the allocation while this integration run waits, on
+    #: the cluster's clock (:mod:`dev_lab.dev.forgeyield`); ``0.0`` while one does or while it does not wait.
+    clear_at: float = 0.0
     #: The ``request/<n>`` context of a request a verification seat runs (:mod:`dev_lab.dev.forgeseatrequest`); ''
-    #: for a part. A request is pinned to its sha: never superseded, settled on its own context.
+    #: for a part. A request is pinned to its sha (never carried to a newer head), released once that head is stale.
     request: str = ''
     #: The cores a request run holds (its claimed demand), counted against the seat grant's ``request_cores``.
     cpu: float = 0.0
@@ -405,7 +408,7 @@ def migrate(*, apply: bool) -> tuple[str, ...]:
     """
     lines = []
     paths = sorted(directory().glob('*.json')) if directory().is_dir() else ()
-    renamed = {row.old: row.new for row in family().rows_in('field', RECORD)}
+    renamed = {row.old: row.new[0] for row in family().rows_in('field', RECORD) if len(row.new) == 1}
     for path in paths:
         raw = json.loads(path.read_text(encoding='utf-8'))
         retired = sorted(set(raw) & set(renamed))

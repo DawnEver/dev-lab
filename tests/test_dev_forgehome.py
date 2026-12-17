@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import _forgecli_args, forgeclient, forgehome
+from dev_lab.dev import _forgecli_args, codeplace, forgecli, forgeclient, forgehome, forgeissuepr, forgeland
 from dev_lab.dev.forge import Forge, UnreadableRemote
 
 LIVE = {'family_repos': {'alpha': {'remote': 'https://new.example/o/alpha.git', 'branch': 'integrate/main'}}}
@@ -42,8 +42,21 @@ def test_an_archived_refusal_names_the_catalogued_home(tmp_path: Path) -> None:
 def test_repo_overrides_the_catalogue_and_a_malformed_one_is_refused(tmp_path: Path) -> None:
     where = forgehome.home(tmp_path, STALE, LIVE, repo='elsewhere/thing')
     assert where == forgehome.Home(Forge(host='old.example', owner='elsewhere', repo='thing'))
-    with pytest.raises(UnreadableRemote, match='not <owner>/<name>'):
+    with pytest.raises(UnreadableRemote, match=r"--repo 'nothing' names no family repo.*known: alpha"):
         forgehome.home(tmp_path, STALE, LIVE, repo='nothing')
+    with pytest.raises(UnreadableRemote, match='not <owner>/<name>'):
+        forgehome.home(tmp_path, STALE, LIVE, repo='a/b/c')
+
+
+def test_a_bare_repo_name_resolves_through_the_catalogue(tmp_path: Path) -> None:
+    where = forgehome.home(tmp_path, STALE, LIVE, repo='Alpha')
+    assert where == forgehome.Home(
+        Forge(host='new.example', owner='o', repo='alpha'), 'https://new.example/o/alpha.git'
+    )
+    twins = {'family_repos': {'alpha': {'remote': 'https://a.example/o/alpha.git'},
+                              'alpha-fork': {'remote': 'https://b.example/p/alpha.git'}}}  # fmt: skip
+    with pytest.raises(UnreadableRemote, match=r'ambiguous.*a\.example/o/alpha.*b\.example/p/alpha'):
+        forgehome.home(tmp_path, STALE, twins, repo='alpha')
 
 
 def test_client_for_uses_the_catalogue_and_says_the_mismatch_once(
@@ -67,3 +80,39 @@ def test_client_for_uses_the_catalogue_and_says_the_mismatch_once(
 @pytest.mark.parametrize('argv', [['issue', 'comment', '7', '--body', 'x'], ['pr', 'view', '7']])
 def test_issue_and_pr_verbs_take_repo(argv: list[str]) -> None:
     assert _forgecli_args.parser().parse_args([*argv, '--repo', 'elsewhere/thing']).repo == 'elsewhere/thing'
+
+
+def test_an_unreadable_remote_is_one_refusal_line_with_its_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def refuse(_args: list[str]) -> int:
+        forgehome.home(tmp_path, STALE, LIVE, repo='nothing')
+        return 0
+
+    monkeypatch.setattr(forgeissuepr, 'issue_and_pr', refuse)
+    assert forgecli.main(['issue', 'view', '213', '--repo', 'nothing']) == 2
+    err = capsys.readouterr().err
+    assert 'Traceback' not in err
+    assert "UNREADABLE-REMOTE: forge issue view: --repo 'nothing' names no family repo" in err
+    assert 'door:' in err
+
+
+def test_a_retired_placement_table_is_one_refusal_line_through_forge_land(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.placement]\ncode = ["src"]\n', encoding='utf-8')
+    monkeypatch.chdir(tmp_path)
+
+    def refuse(_args: list[str]) -> int:
+        codeplace.placement_table(tmp_path)
+        return 0
+
+    monkeypatch.setattr(forgeland, 'main', refuse)
+    assert forgecli.main(['land', '202']) == 2
+    err = capsys.readouterr().err
+    assert 'Traceback' not in err
+    assert 'PLACEMENT-NOT-DECLARED: forge land 202:' in err
+    assert 'FORMATS-MIGRATE-ONCE' in err
+    assert 'door:' in err

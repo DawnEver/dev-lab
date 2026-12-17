@@ -26,6 +26,7 @@ the tracked tree (nothing is imported or run) and refuses, naming the file, the 
   any other, ``tests`` or ``tests/unit`` naming it as a path; an import of a repo-local name (``tests``, a sibling
   module) is not judged.
 * RUST: :mod:`dev_lab.dev.rustdeps` (Cargo dependencies and std paths).
+* TYPESCRIPT: :mod:`dev_lab.dev.tsdeps` (workspace package.json dependencies).
 * THE DECLARATION ITSELF: :mod:`dev_lab.dev.depcites` -- a package, stdlib name or crate a row's reason cites and
   no row grants, before any code uses it.
 
@@ -45,7 +46,7 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import depcites, deptable, pyfacts, rustdeps
+from dev_lab.dev import depcites, deptable, pyfacts, rustdeps, tsdeps
 from dev_lab.dev._ownerdag_python import JSON_FLAG, elsewhere, runs_here
 from dev_lab.dev._ownerdag_tree import (
     PythonTree,
@@ -354,7 +355,8 @@ def problems(root: Path, decl: Declared, files: Iterable[str]) -> list[str]:
         layout = None
         out = [f'{_FILE} paths are layout.toml rows, but {root.name} declares no usable layout.toml ({exc})']
     out += depcites.problems(decl, rustdeps.crates(root, files).keys() | rustdeps.stages(root, files, layout).keys())
-    return out + _python_problems(root, decl, files, layout) + rustdeps.problems(root, decl, files, layout=layout)
+    out += _python_problems(root, decl, files, layout) + rustdeps.problems(root, decl, files, layout=layout)
+    return out + tsdeps.problems(root, decl, files)
 
 
 def judged(root: Path, judge: Callable[[Path, Declared, Iterable[str]], list[str]]) -> list[str] | None:

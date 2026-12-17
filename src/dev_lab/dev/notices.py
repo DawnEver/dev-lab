@@ -7,6 +7,8 @@ dependencies -- the installed environment IS the resolved graph whose notice is 
 WHY A BUILD PRODUCT, NOT A TRACKED FILE. A committed notice is only as current as the last regeneration, and a notice
 saying "we comply" while the graph moved is a declaration that lies in a document where the lie is a legal one.
 
+WHY node_modules, NOT ``pnpm licenses``: :mod:`dev_lab.dev._notices_npm`.
+
 THE COMPLIANCE CHECK. A third-party license that normalizes to no SPDX expression is an ALARM:
 :func:`refuse_unknown` raises :class:`UnknownLicense` naming every such package, and the CLI exits non-zero.
 
@@ -17,6 +19,7 @@ A REPO DECLARES ONLY DATA -- the product, never a mechanism::
     product = "Example"                    # the product's name in the notice
     in_tree = ["example", "example_native"]  # own distributions, never listed as third party
     cargo_manifest = "rust/Cargo.toml"     # optional: crate licenses from `cargo metadata`
+    npm_roots = ["gui"]                    # optional: npm package roots whose PRODUCTION dependencies ship
     out = "docs/notices"                   # optional: the default output directory
     [tool.dev_lab.notices.overrides]       # name -> curated SPDX, for metadata too broken to trust
     scipy = "BSD-3-Clause"
@@ -37,10 +40,12 @@ import shutil
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
+
+from dev_lab.dev._notices_npm import npm_closure, texts_section
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -123,6 +128,7 @@ class NoticeData:
     overrides: Mapping[str, str] = field(default_factory=dict)
     vendored: tuple[Mapping[str, str], ...] = ()
     cargo_manifest: str = ''
+    npm_roots: tuple[str, ...] = ()
     out: str = 'docs/notices'
 
 
@@ -134,8 +140,12 @@ def notice_data(root: Path) -> NoticeData:
 
     """
     manifest = root / 'pyproject.toml'
-    table = tomllib.loads(manifest.read_text(encoding='utf-8')).get('tool', {}).get('dev_lab', {}).get('notices')
-    if not isinstance(table, dict) or not table.get('entity') or not table.get('product'):
+    tool: dict[str, Any] = tomllib.loads(manifest.read_text(encoding='utf-8')).get('tool', {})
+    table: Any = cast('dict[str, Any]', tool.get('dev_lab', {})).get('notices')
+    if not isinstance(table, dict):
+        table = {}
+    table = cast('dict[str, Any]', table)
+    if not table.get('entity') or not table.get('product'):
         msg = (
             f'{manifest} declares no [tool.dev_lab.notices] entity and product: declare them (see dev_lab.dev.notices)'
         )
@@ -147,6 +157,7 @@ def notice_data(root: Path) -> NoticeData:
         overrides=dict(table.get('overrides', {})),
         vendored=tuple(table.get('vendored', ())),
         cargo_manifest=table.get('cargo_manifest', ''),
+        npm_roots=tuple(table.get('npm_roots', ())),
         out=table.get('out', 'docs/notices'),
     )
 
@@ -310,10 +321,20 @@ def notices_markdown(root: Path, data: NoticeData) -> str:
         if r['name'].replace('_', '-') in git
     ]
     third_party = [r for r in py_rows if r['name'].replace('_', '-') not in git]
-    refuse_unknown(third_party + rust_rows)
+    npm, skipped = npm_closure(root, data.npm_roots, normalize_license, data.overrides)
+    npm_rows = [pkg.row() for pkg in npm]
+    for line in skipped:
+        emit(f'notices: npm skipped -- {line}', err=True)
+    refuse_unknown(third_party + rust_rows + npm_rows)
     sections = ['## Third-party Python packages', grouped(third_party)]
     if rust_rows:
         sections += ['## Rust crates', grouped(rust_rows)]
+    if npm_rows:
+        sections += ['## npm packages (production)', grouped(npm_rows)]
+    if skipped:
+        sections += ['## Skipped npm sources', '\n'.join(f'- {line}' for line in skipped)]
+    if npm_rows:
+        sections += ['## npm license and notice texts', texts_section(npm)]
     if data.vendored:
         sections += [
             '## Vendored code',

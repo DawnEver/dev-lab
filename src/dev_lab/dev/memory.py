@@ -120,7 +120,7 @@ def _note(template: str, **fields: str) -> str:
 
 
 def _english(approved: str) -> None:
-    """Refuse non-ASCII approving words BEFORE any write: the note is tracked source (NO-CJK-IN-TRACKED-SOURCE)."""
+    """Refuse non-ASCII approving words BEFORE any write: the note is tracked source (SCRIPT-MATCHES-LANGUAGE)."""
     if not approved.isascii():
         msg = (
             'the user`s approving words are written into the note verbatim and a tracked note is English only -- '

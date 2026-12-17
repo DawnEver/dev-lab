@@ -12,6 +12,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from _ops_fixtures import unstaged
+
 from dev_lab.ops import upgrade
 from dev_lab.ops.config import OpsConfig, load
 
@@ -74,6 +76,7 @@ def test_the_upgrade_installs_the_tip_commit_with_its_own_locked_family(tmp_path
     commits = iter([OLD, TIP])
     code, said = upgrade.run(
         host,
+        stage=unstaged,
         install=install,
         probe=lambda argv: (0, next(commits)) if '-c' in argv and 'direct_url' in argv[-1] else (0, ''),
         fetch=lambda _source, _ref: (TIP, LOCK),
@@ -101,7 +104,7 @@ def test_a_rollback_reinstalls_the_old_commit_with_the_old_commits_lock(tmp_path
         return (1, '') if len(installs) == 1 else (0, '')  # the tip fails its self-check, the rollback passes
 
     code, said = upgrade.run(
-        host, install=lambda argv: (installs.append(list(argv)), (0, ''))[1], probe=probe, fetch=fetch
+        host, stage=unstaged, install=lambda argv: (installs.append(list(argv)), (0, ''))[1], probe=probe, fetch=fetch
     )
     assert code == 1
     assert 'restored' in said
@@ -151,6 +154,7 @@ def test_a_tip_the_live_file_refuses_is_admitted_when_its_candidate_loads(tmp_pa
     installs: list[list[str]] = []
     code, said = upgrade.run(
         host,
+        stage=unstaged,
         install=lambda argv: (installs.append(list(argv)), (0, ''))[1],
         probe=_split_probe(installs, str(host.path), candidate_loads=True),
         fetch=lambda _source, ref: (TIP if ref != OLD else OLD, LOCK),
@@ -168,6 +172,7 @@ def test_a_tip_neither_the_live_file_nor_its_candidate_loads_under_is_restored(t
     installs: list[list[str]] = []
     code, said = upgrade.run(
         host,
+        stage=unstaged,
         install=lambda argv: (installs.append(list(argv)), (0, ''))[1],
         probe=_split_probe(installs, str(host.path), candidate_loads=False),
         fetch=lambda _source, ref: (TIP if ref != OLD else OLD, LOCK),

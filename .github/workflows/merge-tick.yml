@@ -3,11 +3,6 @@
   "name": "Merge tick",
   "on": {
     "status": {},
-    "schedule": [
-      {
-        "cron": "*/15 * * * *"
-      }
-    ],
     "workflow_dispatch": {}
   },
   "concurrency": {
@@ -79,6 +74,7 @@
         "contents": "write",
         "statuses": "write",
         "pull-requests": "write",
+        "issues": "read",
         "actions": "write"
       }
     }

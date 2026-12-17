@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import subprocess
@@ -19,6 +20,12 @@ from dev_lab.ops.totp import STEP, code_at
 RFC_KEY = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
 NOW = 1_800_000_000.0
 _GIT = shutil.which('git') or 'git'
+
+
+def unstaged(_source: str, _ref: str) -> contextlib.nullcontext[Path]:
+    """An upgrade's target tree, never fetched: a fake probe answers its gate (:mod:`dev_lab.ops.upgradegate`)."""
+    return contextlib.nullcontext(Path('target-src'))
+
 
 #: A fake issuer transport: ``(endpoint table, request)`` -> ``(exit status, output)``.
 type FakeSend = Callable[[Mapping[str, Any], dict[str, Any]], tuple[int, str]]

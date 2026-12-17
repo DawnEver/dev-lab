@@ -39,10 +39,11 @@ from dev_lab.dev.forgestatus import CommitStatus, status_history
 from dev_lab.dev.hostedparts import hosted_parts
 from dev_lab.dev.jobparts import off_gate
 from dev_lab.dev.lockreach import resolve_lock
+from dev_lab.dev.partdoor import door, tests_kind
 from dev_lab.dev.partfacts import Part
 from dev_lab.dev.platformparts import UndeclaredPart, derived, required_at, standing
 from dev_lab.dev.roles import optional_needs_from, optional_parts
-from dev_lab.dev.trialmerge import contains, rev
+from dev_lab.dev.trialmerge import contains, hold_head, rev
 from dev_lab.dev.unproduced import unproduced_waived
 from dev_lab.dev.verdictenv import verdict_policy_at
 
@@ -94,11 +95,14 @@ def stands(
     """The :class:`Verdict` of commit *sha*: each required part full, or incremental on a standing base.
 
     The base must be an ancestor of *sha* and itself stand, at most *depth* links (module docstring); *seen* holds
-    the answers of one walk.
+    the answers of one walk. The walk's first commit is fetched when this checkout lacks it (:func:`hold_head`,
+    raising :class:`~dev_lab.dev.trialmerge.HeadAbsent`): its declaration is read from the local object store.
     """
     seen = {} if seen is None else seen
     if sha in seen:
         return seen[sha]
+    if depth == DEPTH:
+        hold_head(root, sha)
     statuses = status_history(client, sha)  # every fact: another env or policy never overwrote one
     off = _off_gate(root, client, sha, statuses)
     try:
@@ -107,7 +111,9 @@ def stands(
         return Verdict(Conclusion.INCONCLUSIVE, (str(why),), off)
     optional = optional_parts(derived(statuses), optional_needs_from(pyproject_at(root, sha)))
     waived = (unproduced_waived(root, sha, statuses) | off | optional) - required
-    parts = standing(statuses, head=sha, waived=waived, required=required, policy=verdict_policy_at(root, sha))
+    policy = verdict_policy_at(root, sha)
+    named = door(root, sha, tests_kind(root))
+    parts = standing(statuses, head=sha, waived=waived, required=required, policy=policy, door=named)
     if parts.result is not Conclusion.PASS:
         seen[sha] = Verdict(parts.result, parts.problems, off)
         return seen[sha]

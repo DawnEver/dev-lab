@@ -18,7 +18,16 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import _frozen_receipts, codeplace, frozen, indextree, walls
+from dev_lab.dev import (
+    _frozen_receipts,
+    _frozen_resolve,
+    _frozen_since,
+    codeplace,
+    frozen,
+    indextree,
+    mergeresolution,
+    walls,
+)
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
 from dev_lab.dev.famtests import alwayson
 from dev_lab.ops.consent.actions import ACTIONS
@@ -679,6 +688,36 @@ def test_apply_refuses_without_a_draft_or_a_matching_receipt(repo: Path, monkeyp
     assert (repo / _SETTINGS).read_bytes() == _BYTES
 
 
+def test_withdraw_drops_an_unapproved_draft_so_apply_writes_only_the_approved_bytes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale draft the receipt never covered blocks apply, names the withdraw door; withdrawn, it stays unwritten."""
+    monkeypatch.chdir(repo)
+    assert _draft(repo, _SETTINGS, _NEW) == 0
+    assert frozen.main(['request'], stdout=io.BytesIO()) == 0
+    request = json.loads(next((repo / 'output' / 'logs').rglob('freeze-*.json')).read_text(encoding='utf-8'))
+    credential = repo / 'granted.json'
+    credential.write_bytes(_credential(request['subject']))
+    assert frozen.main(['receipt', str(credential)], stdout=io.BytesIO()) == 0
+    assert _draft(repo, f'{_DOCS}/b.md', b'# B\n') == 0  # the unrelated draft no receipt covers
+    out = io.BytesIO()
+    assert frozen.main(['apply'], stdout=out) == 1
+    assert 'frozen withdraw <file>' in out.getvalue().decode(), out.getvalue()
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', 'nowhere.txt'], stdout=out) == 1
+    assert f'drafted: {_SETTINGS}, {_DOCS}/b.md' in out.getvalue().decode(), out.getvalue()
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', f'{_DOCS}/b.md'], stdout=out) == 0
+    assert f'still drafted: {_SETTINGS}' in out.getvalue().decode()
+    receipt = (repo / frozen.RECEIPT_FILE).read_bytes()
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
+    assert (repo / _SETTINGS).read_bytes() == _NEW
+    assert not (repo / _DOCS / 'b.md').exists()
+    assert (repo / frozen.RECEIPT_FILE).read_bytes() == receipt
+    _git(repo, 'add', '.')
+    assert _commit_refusal(repo, monkeypatch) == ''
+
+
 def test_the_shell_judge_admits_the_door_and_still_refuses_a_hand_write(repo: Path) -> None:
     assert _admit(f'python -m dev_lab.dev.frozen draft {_SETTINGS} --from scratch/proposed', repo) == 0
     assert _admit('python -m dev_lab.dev.frozen apply', repo) == 0
@@ -789,3 +828,235 @@ def foreign_fold(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_merged_in_published_citation_is_not_judged_against_this_task(foreign_fold: Path) -> None:
     """2026-12-05: a merged-in commit's bare `User-Ruling: D457` was judged as this task's D457 and refused."""
     assert _message_refusal(foreign_fold, 'Merge other-task' + NL + NL + 'User-Ruling: D401' + NL) == ''
+
+
+# ---- the first freeze: a repo holding no freeze.toml ---------------------------------------------------------------
+
+
+@pytest.fixture
+def unfrozen(tmp_path: Path) -> Path:
+    """A repo opting in with layout.toml and dependencies.toml but no freeze.toml yet."""
+    _git(tmp_path, 'init', '-q')
+    manifest = f'[project]\nname = "x"\n\n[tool.dev_lab.freeze]\nrepo = "{_REPO}"\n'
+    (tmp_path / 'pyproject.toml').write_text(manifest, encoding='utf-8')
+    (tmp_path / 'layout.toml').write_text('[layout]\n', encoding='utf-8')
+    (tmp_path / 'dependencies.toml').write_text('[python.owners]\n', encoding='utf-8')
+    _git(tmp_path, 'add', '.')
+    return tmp_path
+
+
+def test_request_without_freeze_or_draft_refuses_naming_the_first_freeze_door(
+    unfrozen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(unfrozen)
+    out = io.BytesIO()
+    assert frozen.main(['request'], stdout=out) == 1  # was an unhandled FileNotFoundError
+    said = out.getvalue().decode('utf-8')
+    assert 'holds no freeze.toml' in said
+    assert 'draft <file> --from <file>' in said
+
+
+def test_a_first_freeze_drafts_requests_receipts_and_applies(unfrozen: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(unfrozen)
+    for name in ('layout.toml', 'dependencies.toml'):
+        assert frozen.main(['draft', name, '--from', name], stdout=io.BytesIO()) == 0
+    assert frozen.main(['request'], stdout=io.BytesIO()) == 0
+    request = json.loads(next((unfrozen / 'output' / 'logs').rglob('freeze-*.json')).read_text(encoding='utf-8'))
+    credential = unfrozen / 'granted.json'
+    credential.write_bytes(_credential(request['subject']))
+    assert frozen.main(['receipt', str(credential)], stdout=io.BytesIO()) == 0
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
+    pinned = frozen.parse((unfrozen / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    assert pinned[frozen.FREEZE_FILE] == frozen.SELF
+    assert pinned['layout.toml'] == (frozen.index_object(unfrozen, 'layout.toml') or ('', ''))[1]
+    assert set(pinned) == {frozen.FREEZE_FILE, 'layout.toml', 'dependencies.toml'}
+
+
+def test_a_first_freeze_applies_nothing_without_the_receipt(unfrozen: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(unfrozen)
+    assert frozen.main(['draft', 'layout.toml', '--from', 'layout.toml'], stdout=io.BytesIO()) == 0
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 1
+    assert not (unfrozen / frozen.FREEZE_FILE).exists()
+
+
+def test_a_repo_naming_no_freeze_table_is_refused_with_the_table_to_add(
+    unfrozen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (unfrozen / 'pyproject.toml').write_text('[project]\nname = "x"\n', encoding='utf-8')
+    monkeypatch.chdir(unfrozen)
+    assert frozen.main(['draft', 'layout.toml', '--from', 'layout.toml'], stdout=io.BytesIO()) == 0
+    for argv in (['request'], ['apply']):
+        out = io.BytesIO()
+        assert frozen.main(argv, stdout=out) == 1  # a refusal, never a traceback
+        said = out.getvalue().decode('utf-8')
+        assert '[tool.dev_lab.freeze]' in said
+        assert 'repo = ' in said
+        assert 'Door:' in said
+
+
+# ---- resolve: a sync merge's freeze file from pins each parent receipted ------------------------------------------
+
+_EXTRA = 'cfg/extra.toml'
+
+
+def _oid(root: Path, path: str) -> str:
+    found = frozen.index_object(root, path)
+    assert found is not None, path
+    return found[1]
+
+
+def _receipted(root: Path) -> None:
+    """Re-pin every row to its staged object, with the user's whole-file receipt; stage and commit it."""
+    _git(root, 'add', '.')
+    listed = frozen.parse((root / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    rows = {p: _oid(root, p) for p in listed if p != frozen.FREEZE_FILE}
+    text = '[frozen]\n' + ''.join(f'"{p}" = "{o}"\n' for p, o in rows.items()) + f'"{frozen.FREEZE_FILE}" = "self"\n'
+    (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    (root / frozen.RECEIPT_FILE).write_bytes(_whole_file(text.encode()))
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'pin', '--no-verify')
+
+
+@pytest.fixture
+def sync_merge(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Main re-pins the settings, the task freezes a new file, each receipted on its side; the task merges main."""
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base', '--no-verify')
+    _git(repo, 'branch', '-M', 'main')
+    _git(repo, 'checkout', '-qb', 'task')
+    (repo / 'cfg').mkdir()
+    (repo / _EXTRA).write_text('x = 1\n', encoding='utf-8')
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8')
+    (repo / frozen.FREEZE_FILE).write_text(text.replace('[frozen]\n', f'[frozen]\n"{_EXTRA}" = "{"0" * 40}"\n'))
+    _receipted(repo)
+    _git(repo, 'checkout', '-q', 'main')
+    (repo / _SETTINGS).write_bytes(b'{}\n')
+    _receipted(repo)
+    _git(repo, 'checkout', '-q', 'task')
+    with pytest.raises(subprocess.CalledProcessError):  # the freeze file conflicts
+        _git(repo, 'merge', '--no-ff', 'main')
+    monkeypatch.chdir(repo)
+    return repo
+
+
+def _resolve() -> tuple[int, str]:
+    out = io.BytesIO()
+    code = frozen.main(['resolve'], stdout=out)
+    return code, out.getvalue().decode('utf-8')
+
+
+def test_resolve_settles_a_merge_of_rows_each_side_receipted(sync_merge: Path) -> None:
+    code, said = _resolve()
+    assert code == 0, said
+    pins = frozen.parse((sync_merge / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    assert pins[_EXTRA] == _oid(sync_merge, _EXTRA)
+    assert pins[_SETTINGS] == _oid(sync_merge, _SETTINGS)
+    assert not _frozen_since.git(sync_merge, 'ls-files', '-u')
+    assert frozen.main(['commit'], stdout=io.BytesIO()) == 0  # every row covered by a side's receipt
+    message = (sync_merge / '.git' / 'MERGE_MSG').read_text(encoding='utf-8')
+    assert not mergeresolution.undeclared(mergeresolution.conflicted(sync_merge, ['HEAD', 'MERGE_HEAD']), message)
+
+
+def test_resolve_refuses_merged_bytes_no_parent_receipted(sync_merge: Path) -> None:
+    (sync_merge / _SETTINGS).write_bytes(b'{"new": 1}\n')
+    _git(sync_merge, 'add', _SETTINGS)
+    code, said = _resolve()
+    assert code == 1
+    assert _SETTINGS in said
+    assert 'no parent`s receipted pin' in said
+    assert _frozen_resolve.REFUSED in said
+    assert 'consent grant' in said  # the user's receipt door
+
+
+def test_resolve_refuses_outside_a_merge(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(repo)
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base', '--no-verify')
+    code, said = _resolve()
+    assert code == 1
+    assert 'MERGE_HEAD absent' in said
+
+
+def test_every_frozen_wall_and_the_conflict_refusal_name_resolve(sync_merge: Path) -> None:
+    assert 'frozen resolve' in frozen.LIVE_DOORS
+    assert 'frozen resolve' in mergeresolution.FROZEN_DOOR
+    msg = sync_merge / 'msg.txt'
+    msg.write_text('Merge main\n', encoding='utf-8')
+    assert mergeresolution.main([str(msg)]) == 1
+
+
+# ---- withdraw: one file leaves the draft record, all or nothing ----------------------------------------------------
+
+
+def _drafts(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Draft the settings file and a file inside the frozen docs directory; the drafted record's path."""
+    monkeypatch.chdir(repo)
+    for path, data in ((_SETTINGS, b'{"a": 1}\n'), (f'{_DOCS}/a.md', b'# B\n')):
+        source = repo / 'proposed.bin'
+        source.write_bytes(data)
+        assert frozen.main(['draft', path, '--from', str(source)], stdout=io.BytesIO()) == 0
+    return next((repo / 'output').rglob(frozen.DRAFT_NAME))
+
+
+def test_withdraw_drops_one_draft_and_repins_only_the_rest(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _drafts(repo, monkeypatch)
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', _SETTINGS], stdout=out) == 0
+    assert f'still drafted: {_DOCS}/a.md' in out.getvalue().decode('utf-8')
+    record = frozen.drafted(repo)
+    assert record is not None
+    assert set(record['files']) == {f'{_DOCS}/a.md'}
+    pins = frozen.parse(record['freeze']).frozen
+    assert pins[_SETTINGS] == _oid(repo, _SETTINGS)  # back to the root's
+    assert pins[_DOCS] != _oid(repo, _DOCS)  # still the drafted tree
+
+
+def test_withdraw_of_an_undrafted_file_refuses_naming_the_drafted(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _drafts(repo, monkeypatch)
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', 'nope.txt'], stdout=out) == 1
+    said = out.getvalue().decode('utf-8')
+    assert 'nope.txt has no draft entry' in said
+    assert _SETTINGS in said
+
+
+def test_withdraw_is_all_or_nothing_when_a_repin_fails(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    where = _drafts(repo, monkeypatch)
+    before = where.read_bytes()
+
+    def broken(*_args: object) -> tuple[str, str, str]:
+        msg = 'planted: a remaining file cannot be re-pinned'
+        raise ValueError(msg)
+
+    monkeypatch.setattr(frozen, '_DRAFTING', frozen._DRAFTING._replace(pin=broken))
+    out = io.BytesIO()
+    assert frozen.main(['withdraw', _SETTINGS], stdout=out) == 1
+    assert 'planted' in out.getvalue().decode('utf-8')
+    assert next((repo / 'output').rglob(frozen.DRAFT_NAME)).read_bytes() == before  # the old record, untouched
+
+
+def test_withdrawing_the_last_draft_removes_the_record(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _drafts(repo, monkeypatch)
+    assert frozen.main(['withdraw', _SETTINGS], stdout=io.BytesIO()) == 0
+    assert frozen.main(['withdraw', f'{_DOCS}/a.md'], stdout=io.BytesIO()) == 0
+    assert frozen.drafted(repo) is None
+
+
+@pytest.mark.parametrize(
+    'code',
+    [
+        "from pathlib import Path; (Path('scratch/row3') / '{name}').write_text('x')",
+        "from pathlib import Path; root = Path('scratch/row3'); (root / '{name}').write_text('x')",
+        "import os; from pathlib import Path; Path(os.path.join('scratch', 'row3', '{name}')).write_text('x')",
+    ],
+)
+def test_a_same_named_copy_elsewhere_is_not_the_frozen_file(repo: Path, code: str) -> None:
+    """2026-12-14: writing scratch/row3/<frozen name> was refused -- a bare literal was judged at the checkout root.
+
+    The judge reads the REPO-RELATIVE path the code writes: a literal joined onto a base (``/``, ``os.path.join``)
+    is that base's child, never the same-named root file. PLANTED CONTROL: the frozen path itself stays refused.
+    """
+    name = _SETTINGS.rsplit('/', 1)[-1]
+    nested = code.replace("'scratch/row3'", "'scratch/row3/.vscode'").replace("'row3', ", "'row3', '.vscode', ")
+    assert _admit(f'python -c "{nested.format(name=name)}"', repo) == 0
+    assert _admit(f"""python -c "open('{_SETTINGS}', 'w').write('x')\"""", repo) == 1
+    assert _admit(f"""python -c "from pathlib import Path; Path('{_SETTINGS}').write_text('x')\"""", repo) == 1
+    assert _admit(f"""python -c "from pathlib import Path; (Path('.vscode') / '{name}').write_text('x')\"""", repo) == 1

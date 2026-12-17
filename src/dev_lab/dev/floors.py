@@ -8,7 +8,7 @@ scan is evidence at all.
 
 WHY THIS IS A FAMILY MODULE AND NOT A CONVENTION, measured 2026-09-18. The refusal is written by
 hand EIGHT times in this family and no two copies agree. In the kit alone:
-:func:`dev_lab.dev.cjk.assert_floor`, :func:`dev_lab.dev.docwidth.assert_width_floor`,
+:func:`dev_lab.dev.translations.assert_floor`, :func:`dev_lab.dev.docwidth.assert_width_floor`,
 ``dev_lab.dev.famtests._configrender_readings.assert_floor`` and this repo's own
 ``tests/_arch_corpus.assert_floor`` are four separate bodies of the same four lines, raising four
 different exception types -- two ``RuntimeError``, two ``AssertionError``, and TWO OF THE FOUR ARE
@@ -28,7 +28,7 @@ ratchet has two sides: :func:`assert_floor_still_binds` is that side, and it fai
 remedy being to re-measure the floor, never to widen the headroom.
 
 EVERY NUMBER HERE ARRIVES AS A KEYWORD ARGUMENT WITH NO DEFAULT, including the LABEL, and that last
-one is measured rather than symmetry. :func:`dev_lab.dev.cjk.assert_floor` defaults *what* to
+one is measured rather than symmetry. :func:`dev_lab.dev.translations.assert_floor` defaults *what* to
 ``'CJK'``; a second scan calling it inherits that label and its refusal then names a guard that is
 not the one which failed. A wrong label does not raise -- it MISDIRECTS, which is the
 ``LAB_CZ_BASE_REF`` shape one layer down: THE FAILURE MODE OF A GUESSED ANSWER IS NOT AN ERROR, IT IS

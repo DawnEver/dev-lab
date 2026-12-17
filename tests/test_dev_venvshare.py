@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import venv
@@ -193,3 +194,59 @@ def test_the_native_build_installs_only_the_natives_editable_from_this_source(
     assert '--no-deps' in argv
     assert argv[-2:] == ['-e', str(tmp_path / 'rust' / 'nat')]
     assert seen['prefix'] == str(tmp_path / 'overlay')
+
+
+def _pin_kit(env: Path, commit: str) -> None:
+    """*env* holds ``dev-lab`` installed from git at *commit* (PEP 610)."""
+    site = venvshare.site_packages(env)
+    assert site is not None
+    info = site / 'dev_lab-1.0.dist-info'
+    info.mkdir()
+    (info / 'METADATA').write_text('Metadata-Version: 2.1\nName: dev-lab\nVersion: 1.0\n', encoding='utf-8')
+    url = json.dumps({'url': 'https://x/dev-lab', 'vcs_info': {'vcs': 'git', 'commit_id': commit}})
+    (info / 'direct_url.json').write_text(url, encoding='utf-8')
+
+
+def _lock(root: Path, commit: str) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / 'uv.lock').write_text(
+        f'[[package]]\nname = "dev-lab"\nversion = "1.0"\nsource = {{ git = "https://x/dev-lab?rev=main#{commit}" }}\n',
+        encoding='utf-8',
+    )
+
+
+def test_a_donor_stamped_at_the_key_but_holding_an_old_pin_is_passed_over(tmp_path: Path) -> None:
+    """Consumer v1 2026-12-11: an env stamped at the relocked key still held the old dev-lab; overlays imported it."""
+    root, env = _donor(tmp_path)
+    _pin_kit(env, 'a' * 40)
+    here = tmp_path / 'wt'
+    _lock(here, 'b' * 40)
+    assert 'dev-lab installed aaaaaaaaaaaa, lock pins bbbbbbbbbbbb' in venvshare.unpinned(env, here / 'uv.lock')
+    assert venvshare.donor(here, KEY, stamp=venvfollow.ENV_STAMP, checkouts=(root,)) is None
+    _lock(here, 'a' * 40)
+    assert venvshare.donor(here, KEY, stamp=venvfollow.ENV_STAMP, checkouts=(root,)) == (root, env)
+
+
+def test_an_env_holding_other_pins_than_its_lock_is_never_stamped(tmp_path: Path) -> None:
+    root, env = _donor(tmp_path)
+    (env / venvfollow.ENV_STAMP).unlink()
+    _pin_kit(env, 'a' * 40)
+    _lock(root, 'b' * 40)
+    said = venvfollow.stamp(root, KEY)
+    assert 'REFUSED to stamp' in said
+    assert f'dep --sync --root {root.as_posix()}' in said
+    assert not (env / venvfollow.ENV_STAMP).exists()
+    _lock(root, 'a' * 40)
+    assert venvfollow.stamp(root, KEY) == ''
+    assert (env / venvfollow.ENV_STAMP).read_text(encoding='utf-8') == KEY
+
+
+def test_an_overlay_is_judged_by_the_pins_of_the_env_it_borrows(tmp_path: Path) -> None:
+    root, env = _donor(tmp_path)
+    _pin_kit(env, 'a' * 40)
+    here = tmp_path / 'wt'
+    (here / 'src').mkdir(parents=True)
+    _lock(here, 'b' * 40)
+    prefix = here / venvpointer.HOME / 'abc-2'
+    venvshare.lay_overlay(here, prefix, root, env)
+    assert 'dev-lab installed aaaaaaaaaaaa' in venvshare.unpinned(prefix, here / 'uv.lock')

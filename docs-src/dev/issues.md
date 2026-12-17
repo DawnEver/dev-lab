@@ -61,19 +61,18 @@ issues only through `python -m dev_lab.dev.forge issue ...` ([the forge](forge.m
 
 ## Issues never rot
 
-`forge serve` runs `forge tidy` on every host, every tick, for every repo it serves (user ruling 2026-10-15;
-`python -m dev_lab.dev.forge tidy --dry-run` shows the plan). Every rule is ON; a repo only tunes it in
+`forge serve` runs `forge tidy` on every host, every tick, for every repo it serves (`python -m dev_lab.dev.forge tidy --dry-run` shows the plan). Every rule is ON; a repo only tunes it in
 `[tool.dev_lab.forge.issue_hygiene]` -- these are the defaults:
 
 ```toml
 [tool.dev_lab.forge.issue_hygiene]
 host_duplicates = true       # DELETE every machine-made `forge hosts` issue but the oldest (the one home)
 green_areas = true           # close an `area:*` issue with no `- [ ]` row
-request_max_age = "14 d"     # retired by D525: every `forge:request` issue is drained (below); still read
+request_max_age = "14 d"     # retired: every `forge:request` issue is drained (below); still read
 work_max_idle = "14 d"       # close a WORK issue not updated for longer than this
 ```
 
-- A REQUEST issue (`forge:request`) is drained: a request is now its PR head's `request/<producer>` status (D525), so
+- A REQUEST issue (`forge:request`) is drained: a request is now its PR head's `request/<producer>` status, so
   each open one is closed once, its comment naming the migration.
 - A WORK issue is one no machinery keeps: not the hosts issue, not `area:*`, not a request, and with no hidden marker in
   its body. Alarms (`integration`, `starved`, ...) are never issues: they ride the host card (`forge queue`). A comment, a claim or an edit counts as an update.
@@ -98,7 +97,7 @@ switched on (`[tool.dev_lab.forge.issue_hygiene]` keys, default off until ratifi
 
 | # | closes | when | cites |
 |---|---|---|---|
-| 1 | a request (`forge:request`) | retired by D525: a request is a status on its PR head, and every request issue is drained | `migrated D525` |
+| 1 | a request (`forge:request`) | retired: a request is a status on its PR head, and every request issue is drained | `migrated` |
 | 2 | a `decision`/`question` issue | a task-ledger decision `D<n>` cites `#N` | the `D<n>` and its task |
 | 3 | any issue | a commit carrying `Fixes #N` / `Closes #N` reaches the INTEGRATION branch (today: only the default branch) | the commit and its PR |
 | 4 | a PR | its head is already in its base (`forge pr close-landed`, now run on the tick) | the base commit holding it |
@@ -107,7 +106,7 @@ switched on (`[tool.dev_lab.forge.issue_hygiene]` keys, default off until ratifi
 
 ### Ownership follows the ledger (PROPOSED)
 
-Each open PR and issue maps to the task owning the module it touches (the ledger's `modules:`, D505), and so to
+Each open PR and issue maps to the task owning the module it touches (the ledger's `modules:`), and so to
 that task's seat. When the authoring session shows no activity for `orphan_after` (default 6 h), the item joins the
 seat's queue: `task next` surfaces it first, and the seat syncs it, answers its comments and lands or closes it. A
 PR touching modules of several tasks goes to the task owning most of its changed lines.
@@ -115,7 +114,7 @@ PR touching modules of several tasks goes to the task owning most of its changed
 ### A digest per seat (PROPOSED)
 
 The feed renders, per seat, ONE digest upserted in place on the seat's task issue: new comments on its items, its
-open questions (`Q<n>`, #1521), its reds, and its orphaned items. A seat reads one page per tick instead of every
+open questions (`Q<n>`), its reds, and its orphaned items. A seat reads one page per tick instead of every
 raw comment, so an order addressed to a seat reaches it.
 
 ## Labels the machinery reads
@@ -124,7 +123,7 @@ raw comment, so an order addressed to a seat reaches it.
 |---|---|---|
 | `priority:user` | the scheduler | adds the declared boost to a PR or issue |
 | `priority:<n>` | the scheduler | adds `n` |
-| `forge:request` | `forge tidy` | drained: a request is a `request/<producer>` status on its PR head (D525), never an issue |
+| `forge:request` | `forge tidy` | drained: a request is a `request/<producer>` status on its PR head, never an issue |
 | `keep` | the artifact store | pins its sha's artifacts past retention ([artifacts](artifacts.md)) |
 
 No other label carries state.

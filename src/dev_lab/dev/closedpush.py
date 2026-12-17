@@ -17,6 +17,9 @@ A closed PR governs only the INCARNATION of the branch it was opened on: a head 
 in no history the push carries. So a close whose head commit is not an ancestor of (or equal to) the pushed commit
 passes with a warning naming it; one in the pushed history, or whose ancestry cannot be read, still refuses.
 
+A task head whose closed PR LANDED (its head on origin's integration or trunk: a break-glass landing closes it
+outside the PR button) passes too and continues on the same branch (:mod:`dev_lab.dev.landedhead`, D103/D558).
+
 A forge that cannot be read refuses differently: the close is UNKNOWN, so nothing is pushed anywhere and the door
 is the same push retried through the retry wrapper. A forge that answered but whose listing stayed incomplete
 (``ListingIncomplete``: its listing and its pair route can never be reconciled) fails OPEN with a warning naming
@@ -46,6 +49,7 @@ from typing import TYPE_CHECKING, Final, Protocol, TypeGuard, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev import landedhead, taskhead
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
@@ -140,6 +144,8 @@ def _from_record(
     base: str,
     record: Path | None,
     is_ancestor: Callable[[str, str], bool | None],
+    *,
+    targets: tuple[str, ...] = (),
 ) -> list[str]:
     """The forge answered only a rate limit: judge by the closes it confirmed before, else pass with a warning."""
     reset = (
@@ -159,6 +165,9 @@ def _from_record(
         if _previous_incarnation(pull, sha, is_ancestor):
             unjudged.append(branch)
             continue
+        if into := landedhead.landed_into(branch, pull.head_sha, targets, is_ancestor):
+            emit(landedhead.note(RULE, pull.number, branch, into, base), err=True)
+            continue
         found.append(
             _refusal(pull, branch, base)
             + f'\n  (the forge is rate limited until {reset}; this close is its last answered state, recorded locally)'
@@ -175,17 +184,27 @@ def _from_record(
 
 
 def _refusal(pull: _Close, branch: str, base: str) -> str:
-    """The CONFIRMED close: the head stays as the closed PR left it, the new work goes to its task's branch (D558)."""
-    prefix, task, feature = ([*branch.split('/', 2), '', ''])[:3]
-    task_branch = f'pr/{task}/integration' if prefix == 'pr' and task and feature else 'pr/<task>/integration'
+    """The CONFIRMED close: the head stays as the closed PR left it, the new work goes to its task's head (D558)."""
+    head = f'{RULE}: {branch} is the head of PR #{pull.number} into {base}, which the forge closed unmerged, '
+    keep = f'and no open PR has it; this push would reach no integration branch. Keep {branch} as the closed PR left '
+    keep += 'it'
+    if (task := taskhead.task_of(branch)) is not None:
+        fresh = taskhead.next_head(task, [branch])
+        return (
+            f'{head}{keep} (PROPOSED: a closed task head is not reopened).\n'
+            f'  Door: continue the task on a NEW integration head -- `git branch {fresh} {branch}`, '
+            f'`python -m dev_lab.dev.netverb -- git push origin {fresh}`, then '
+            f'`python -m dev_lab.dev.forge pr create --head {fresh} --base {base}`: that open PR makes {fresh} the '
+            f"task's integration head (dev_lab.dev.taskhead), where a forum pass and pr_heads follow it"
+        )
+    prefix, named, feature = ([*branch.split('/', 2), '', ''])[:3]
+    task_branch = taskhead.default_head(named if prefix == 'pr' and named and feature else '<task>')
     return (
-        f'{RULE}: {branch} is the head of PR #{pull.number} into {base}, which the forge closed unmerged, and no open '
-        f'PR has it; this push would reach no integration branch. Keep {branch} as the closed PR left it -- never '
-        f'reopen #{pull.number} or push onto its head.\n'
+        f'{head}{keep} -- never reopen #{pull.number} or push onto its head.\n'
         f'  Door: rescue the work under a NEW name -- '
         f'`git branch {branch}-2 {branch}` then `git push origin {branch}-2` -- and fold it into {task_branch} '
-        f'(D558: the task has ONE branch; `git merge {branch}-2` from where {task_branch} is checked out, then push '
-        f'{task_branch} normally; its one PR carries it). When the integrator FOLDED it '
+        f"(or the task's open integration-<n> head; D558: the task has ONE branch; `git merge {branch}-2` from where "
+        f'{task_branch} is checked out, then push it normally; its one PR carries it). When the integrator FOLDED it '
         f'(`git merge-base --is-ancestor {branch} origin/{base}` succeeds), {branch} is spent: continue on '
         f'{task_branch} and `git branch -d {branch}` '
         f'(docs-src/dev/integration.md#a-folded-pr-continues-on-its-task-branch)'
@@ -263,7 +282,7 @@ def refusals(
     except _UNREADABLE as failed:
         if _rate_limited(failed):
             ancestry = git_ancestry(root) if is_ancestor is None else is_ancestor
-            return _from_record(failed, pushed, integration, record, ancestry)
+            return _from_record(failed, pushed, integration, record, ancestry, targets=(integration, trunk))
         return [
             (
                 f'{RULE}: the forge cannot be read ({type(failed).__name__}: {failed}), so whether '
@@ -292,6 +311,9 @@ def refusals(
                 f'govern it: `python -m dev_lab.dev.forge pr create --head {branch} --base {integration} --title ...`',
                 err=True,
             )
+            continue
+        if into := landedhead.landed_into(branch, pull.head_sha, (integration, trunk), ancestry):
+            emit(landedhead.note(RULE, pull.number, branch, into, integration), err=True)
             continue
         found.append(_refusal(pull, branch, integration))
     return found

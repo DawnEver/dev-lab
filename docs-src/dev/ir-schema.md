@@ -15,7 +15,7 @@ committed.
 
 ```toml
 [tool.dev_lab.ir_schema]
-version = "1.4.0"                    # MAJOR.MINOR.PATCH: the repo's ONE version epoch
+version_file = "ir/VERSION"          # one MAJOR.MINOR.PATCH line, written ONLY by a landing (see Versioning)
 package = "sample_pkg"               # importable package the Python modules go into
 package_dir = "src/sample_pkg"       # its directory, relative to the repo root
 quantities = "ir/quantities.toml"
@@ -204,8 +204,21 @@ reason = "the exact pre-2019 value, not CODATA's measured one: pointwise FEMM/JM
 
 ## Versioning
 
-`version` in the declaration is `MAJOR.MINOR.PATCH`, one per repo. The generator classifies a change by
-diffing every schema file and the catalogue against the last commit.
+The version is `MAJOR.MINOR.PATCH`, one per repo, held in the file `version_file` names. No branch writes it: it
+is DERIVED AT LANDING (D220, D221). Every door that lands on the integration branch (`forge merge ready`, break-glass)
+classifies the change from the integration tip it lands on to the merged tree, steps the tip's version, writes it into
+the merge commit's `version_file` and adds the trailer `IR-Schema-Version: x.y.z (CLASS)` (audit only;
+`dev_lab.dev.irstamp`, `dev_lab.dev.stampedland`). Two landings racing for one tip serialize at the non-forced push:
+the second rebuilds its merge and stamp from the new tip, so the numbers follow landing order.
+
+- Below 1.0.0 a MAJOR-class change steps MINOR and any other change steps PATCH (Cargo's 0.x convention); from
+  1.0.0, semver.
+- A MAJOR step (0.x to 1.0.0, or N to N+1) is never derived: a commit the landing brings declares it with the
+  trailer `IR-Schema-Major: <reason>` (PROPOSED, D221).
+- A head that edits `version_file` does not land (`IR-VERSION-HAND-EDITED`; break-glass does not waive it).
+- `integrate promote` replays the stamp over every first-parent landing it carries (`IR-VERSION-UNSTAMPED`).
+- The pre-push row `ir-change-class` prints each pushed head's class since its merge base and exits 0.
+- The compatibility epoch a reader and the migrate door judge is MAJOR from 1.0.0 on and `0.MINOR` below it.
 
 | class | what changed | migration | what is retested |
 |---|---|---|---|
@@ -213,12 +226,10 @@ diffing every schema file and the catalogue against the last commit.
 | MINOR | new optional field, record, enum, enum value, quantity, constant, port domain, dim, module | none | modules consuming the changed records, and their tests |
 | MAJOR | anything else: a removed or renamed field, a changed type, dtype, shape or quantity, an optional made required, a removed enum value, a changed unit, a removed constant or a changed constant value or unit | tracked records migrate ONCE in the same change (`FORMATS-MIGRATE-ONCE`) | everything |
 
-- A declared bump below the computed class is refused, and so is a change with no bump.
 - A consumer of a record is a module that imports it from the generated module.
 - `python -m dev_lab.dev.irschema affected` names the class and the consuming modules.
 - `verify --changed` reads an IR change by its class. PATCH adds nothing, MINOR adds the consumers, and MAJOR
-  adds `pyproject.toml`, which every test's footprint reaches. A `pyproject.toml` edit that only moves the IR
-  version reaches nothing.
+  adds `pyproject.toml`, which every test's footprint reaches. The `version_file` reaches nothing of its own.
 - A new enum value is MINOR. Rust's `match` stays exhaustive, so a Rust consumer fails to compile until it
   handles the value. That compile error is the retest.
 
@@ -250,19 +261,23 @@ One byte sequence per value; `content_hash = sha256(canonical bytes)`, hex.
 ## Reading and migration
 
 - A reader accepts only the current shape.
-- An envelope of an older MAJOR is refused by name, with the migrate door:
+- An envelope of an older epoch (MAJOR, or `0.MINOR` below 1.0.0) is refused by name, with the migrate door:
   `python -m dev_lab.dev.irschema migrate <path>`.
 - A field it does not know is refused by name. From a newer MINOR the door is regenerate
   (`python -m dev_lab.dev.irschema generate`).
-- The migrate door is generic. It runs the repo's registered functions, `MIGRATIONS: dict[int, Callable]`
+- The migrate door is generic. It runs the repo's registered functions, `MIGRATIONS: dict[int | str, Callable]`
   in the `migrations` module.
-- Key `k` turns a MAJOR-`k` value into MAJOR `k+1`: `fn(record_name, value_dict) -> value_dict`. The door
-  chains them and rewrites the file at the current version.
+- Key `k` turns a MAJOR-`k` value into MAJOR `k+1`, and key `"0.m"` a `0.m` value into `0.m+1`:
+  `fn(record_name, value_dict) -> value_dict`. The door chains them and rewrites the file at the current version.
+  A record across the 0.x -> 1.x opt-in is refused by name.
+- `migrate --renumbered-from X.Y.Z` (PROPOSED, D221) re-stamps, once, every named record holding exactly that
+  version at the current one with no step: the door for a renumbered series.
 
 ## Python output
 
-`python -m dev_lab.dev.irschema generate` refuses a bump below the change's class, then writes `<package_dir>/_ir_<module>.py` for each module. The
-files are git-ignored. No Pydantic; the runtime and codec need `numpy` only,
+`python -m dev_lab.dev.irschema generate` writes `<package_dir>/_ir_<module>.py` for each module. The
+files are git-ignored by the repository's root `.gitignore` (`IR-GENERATED-NOT-IGNORED` otherwise); no other file is
+generated inside the package directory. No Pydantic; the runtime and codec need `numpy` only,
 and the codec imports the declared `boundary` module.
 
 - Records are `@dataclass(frozen=True, slots=True, kw_only=True)`; `__post_init__` validates and
@@ -295,7 +310,8 @@ build-backend = "hatchling.build"
 - The first line of a generated module is `# ir-schema-fingerprint: <sources>:<generator>`. The first
   half is the sha256 of this module's schema file, the catalogue and the declared version. The second is
   the generator's version.
-- `python -m dev_lab.dev.irschema check` refuses a missing or stale module by name (`IR-STALE-GENERATED`).
+- `python -m dev_lab.dev.irschema check` refuses a missing or stale module by name (`IR-STALE-GENERATED`)
+  and a package directory the root `.gitignore` does not ignore (`IR-GENERATED-NOT-IGNORED`).
   `verify` runs the same check on every run of a repo that declares an IR.
 - At import, the module re-hashes its sources when they are present (an editable checkout) and raises
   `IR-STALE-GENERATED` on a mismatch. A wheel ships no sources: its module was generated in the same
@@ -324,7 +340,7 @@ The consuming crate's `build.rs` runs the generator into `OUT_DIR`; nothing is c
 - `validate()` gives the same path messages as Python. `to_json()` writes the canonical bytes with a
   generated writer, because serde_json's float format and key order are not canonical.
 - Behind the crate feature `pyo3` (pyo3 and numpy at `irrustpy.PYO3_VERSION` / `NUMPY_VERSION`, ndarray
-  0.17), records convert FIELD BY FIELD and never through the canonical bytes (D49). Those bytes are only for hashing, persistence and the
+  0.17), records convert FIELD BY FIELD and never through the canonical bytes. Those bytes are only for hashing, persistence and the
   byte-equality test.
   - `<Record>View<'py>` reads a Python record with its arrays as `numpy::PyReadonlyArrayDyn`: zero-copy.
   - `view.into_owned()` and `FromPyObject` for the record copy each array at most once.
@@ -350,11 +366,15 @@ The consuming crate's `build.rs` runs the generator into `OUT_DIR`; nothing is c
 | `IR-DIMENSION-MISMATCH` | a catalogue unit disagrees with its dimension, or a port domain is not a power | correct the row |
 | `IR-CONSTANT-SPEC` | a constant missing or emptying `value`/`unit`/`citation`/`reason`, an unknown key, a non-lower_snake name, a non-finite value or an expression outside numbers, `pi`, `e`, `+ - * / **`; a schema module named `constants` | the message names the key or the expression |
 | `IR-FIELD-SPEC` | an unknown field or record key, or a misplaced, ill-typed or incomplete one (`dtype`, `shape`, `unique_by`, `csr_values`, `gauge_reference`, `default`, `default_from`, `one_of`, `requires`, `rest`, `string`, `array`, `fill`, `nonempty`, `minimum`, `maximum`) | the message names the key |
-| `IR-VERSION-NOT-BUMPED` | IR changed, version did not, or the bump is below the class | bump to at least the named class |
-| `IR-OLD-RECORD` | a stored record of an older MAJOR | `python -m dev_lab.dev.irschema migrate <path>` |
+| `IR-NO-VERSION-FILE` | `[tool.dev_lab.ir_schema]` declares no `version_file` | declare it (PROPOSED, D220) |
+| `IR-VERSION-FILE-MISSING` | the declared `version_file` is absent or not one `MAJOR.MINOR.PATCH` line | restore it from the integration branch; only a landing writes it |
+| `IR-VERSION-HAND-EDITED` | a landing head edits `version_file` (break-glass does not waive it) | restore the file; `IR-Schema-Major: <reason>` opts into a MAJOR |
+| `IR-VERSION-UNSTAMPED` | `integrate promote` finds a first-parent landing whose version is not the stamp's | promote below it, or the emergency door |
+| `IR-OLD-RECORD` | a stored record of an older epoch | `python -m dev_lab.dev.irschema migrate <path>` |
 | `IR-UNKNOWN-FIELD` | a stored record carries a field this reader does not know | regenerate; if MAJOR-older, migrate |
-| `IR-NO-MIGRATION` | the migrate door finds no function for a MAJOR step | register it in `MIGRATIONS` |
+| `IR-NO-MIGRATION` | the migrate door finds no function for an epoch step, or the record crosses the 0.x -> 1.x opt-in | register it in `MIGRATIONS` |
 | `IR-STALE-GENERATED` | a generated module is missing or its fingerprint differs | `python -m dev_lab.dev.irschema generate` |
+| `IR-GENERATED-NOT-IGNORED` | the root `.gitignore` does not ignore `<package_dir>/_ir_*.py` (nothing but the modules is generated inside the package directory) | add `/<package_dir>/` or `_ir_*.py` to the root `.gitignore` |
 | `IR-NON-FINITE` | NaN or infinity in a float, complex or array | fix the producer |
 | `IR-BOUNDARY-UNIT` | a boundary unit unparsable, of the wrong dimension, or dB without a reference | give a unit of the field's quantity |
 

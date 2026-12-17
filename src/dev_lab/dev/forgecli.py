@@ -9,7 +9,9 @@ failing ids), ``run supersede|withdraw --ref <ref>`` to settle or withdraw a ref
 ``tick`` for requests and claims, ``queue`` for the read-only status view, ``route <record>``
 for failure routing and ``serve`` for the whole harness sequence, ``sync`` / ``integration``
 for the branch flow, ``land N...`` (PROPOSED) to land PRs one at a time -- gated, checked, merged, re-checked,
-``tidy`` for declared issue hygiene, ``hosts retire HOST`` to drop a host card,
+``tidy`` for declared issue hygiene,
+``repo bootstrap --at <sha>`` (PROPOSED) for an empty origin's first branches,
+``hosts retire HOST`` to drop a host card,
 ``request <producer> --sha <sha>`` to publish a request,
 ``pr close-landed [N...]`` to close landed PRs, ``pr close-superseded N... --by <M|sha>``
 to close salvaged ones (neither deletes a branch),
@@ -41,7 +43,8 @@ from lab_commons.hpc.declared import RetiredTable
 from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedeadline, forgegittimeout
+from dev_lab.dev import ephemeralbox, forgedeadline, forgegittimeout
+from dev_lab.dev.typedrefusal import TypedRefusal
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -133,6 +136,7 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'security': Door('forgesecurity'),
     'tidy': Door('forgetidy'),
     'hosts': Door('forgehosts'),
+    'repo': Door('forgerepo'),
     'request': Door('forgepublish'),
     'cancel-stuck': Door('forgestuck'),
     'train': Door('forgetrain'),
@@ -142,10 +146,11 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
 
 
 def _ready_refusals(root: Path, client: Client, pull: PullRequest) -> list[str]:
-    """The ready door's judgment: a current head (:mod:`prcurrent`) inside its task's scope (TASK-SCOPE)."""
-    from dev_lab.dev import forgetaskplan, prcurrent  # noqa: PLC0415 -- a door, imported when its verb runs
+    """The ready door's judgment: a declared head (:mod:`prheads`), current, in scope (TASK-SCOPE)."""
+    from dev_lab.dev import forgetaskplan, prcurrent, prheads  # noqa: PLC0415 -- a door, imported when its verb runs
 
-    return [*prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
+    heads = [said] if (said := prheads.head_refusal(root, pull.head)) else []
+    return [*heads, *prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
 
 
 def _drafted(verb: str, argv: list[str]) -> int:
@@ -179,6 +184,9 @@ def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -
 
     The verb ends within *deadline_s* (:mod:`dev_lab.dev.forgedeadline`), naming the phase it was stopped in.
     """
+    if rebuilding := ephemeralbox.refusal(Path.cwd()):  # an ephemeral box mid-rebuild: the ETA, not a half-built env
+        emit(rebuilding, err=True)
+        return 2
     if behind := env_behind_lock(argv, Path.cwd()):  # local and quick: said before the deadline clock starts
         emit(behind, err=True)
     code = forgedeadline.bounded(
@@ -241,6 +249,9 @@ def _walled(args: list[str]) -> int:
 
     RETIRED-TABLE (numerics-lab, 2026-12-06): a pyproject keeping a retired ``[tool.lab_commons.<name>]`` table
     crashed ``forge pr view`` raw; whichever door read it, the line names the file and the rename door.
+    UNREADABLE-REMOTE (2026-12-15): ``--repo numerics-lab`` died on a raw ``UnreadableRemote``; it is one line now.
+    PLACEMENT-NOT-DECLARED (2026-12-15): ``forge land 202`` in hosts-config died on a raw ``PlacementNotDeclared``;
+    every :class:`TypedRefusal` (remote, placement, layout) is now caught once as its own line and door.
     """
     try:
         return _rate_limit_refused(args)
@@ -250,6 +261,9 @@ def _walled(args: list[str]) -> int:
 
         root = Path((git_out(Path.cwd(), 'rev-parse', '--show-toplevel') or '').strip() or Path.cwd()).resolve()
         emit(retired_table_wall(why, root), err=True)
+        return 2
+    except TypedRefusal as why:  # a reader refused a declaration by type: its one line and door, never a traceback
+        emit(why.line(f'forge {" ".join(args[:2])}'), err=True)
         return 2
 
 

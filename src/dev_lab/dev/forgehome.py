@@ -6,7 +6,9 @@ already named the live home. The forge door read ``origin`` alone, so no seat co
 
 ONE SOURCE. :func:`home` answers which repository a forge verb in a checkout talks to:
 
-1. an explicit ``--repo <owner/name>`` (a repository outside the catalogue), on the origin's host;
+1. an explicit ``--repo <owner/name>`` (a repository outside the catalogue), on the origin's host; a bare
+   ``--repo <name>`` is the catalogue row of that name (its key or its remote's repository name), refused naming
+   the candidates when none or several match;
 2. else the catalogue row of this checkout -- the row whose remote IS the origin, else whose ``[repos]`` path is
    this checkout's main tree, else the one row naming the origin's repository name -- and, when the origin
    disagrees with it, ONE line naming the mismatch and its door (``git -C <checkout> remote set-url origin <url>``);
@@ -66,9 +68,11 @@ def home(root: Path, origin: Forge, live: Mapping[str, Any], *, repo: str = '') 
     """Where a forge verb in *root* goes, given its *origin* and the machine config *live* (see the module).
 
     Raises:
-        UnreadableRemote: *repo* is not ``<owner>/<name>``.
+        UnreadableRemote: *repo* is neither ``<owner>/<name>`` nor the name of exactly one catalogue row.
 
     """
+    if repo and '/' not in repo.strip('/'):
+        return _bare(repo.strip('/'), live)
     if repo:
         owner, _, name = repo.strip('/').partition('/')
         if not owner or not name or '/' in name:
@@ -86,6 +90,24 @@ def home(root: Path, origin: Forge, live: Mapping[str, Any], *, repo: str = '') 
         f're-point the checkout: git -C {Path(root).as_posix()} remote set-url origin {catalogued}'
     )
     return Home(forge, catalogued, said)
+
+
+def _bare(name: str, live: Mapping[str, Any]) -> Home:
+    """The catalogue row a bare ``--repo <name>`` means: its key or its remote's repository name, case-blind."""
+    rows = {key: str(row.get('remote', '')) for key, row in family_rows(live).items() if row.get('remote')}
+    wanted = name.lower()
+    hits = sorted({remote_key(url): url for key, url in rows.items()
+                   if wanted in {key.lower(), remote_key(url).rsplit('/', 1)[-1]}}.items())  # fmt: skip
+    if len(hits) == 1:
+        return Home(forge_of_url(hits[0][1]), hits[0][1])
+    if hits:
+        msg = f'--repo {name!r} is ambiguous in [family_repos]: pass one of ' + ', '.join(
+            '/'.join(key.split('/')[1:]) + f' ({key})' for key, _ in hits
+        )
+        raise UnreadableRemote(msg)
+    known = ', '.join(sorted(rows)) or 'none'
+    msg = f'--repo {name!r} names no family repo in [family_repos] (known: {known}): pass --repo <owner>/<name>'
+    raise UnreadableRemote(msg)
 
 
 def archived_line(refusal: str, where: Home) -> str:

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Final
 from dev_lab.ops.giteaadmin import ROLE_GRANTS, ForgeRefused
 
 if TYPE_CHECKING:
+    from dev_lab.ops.forgeplace import Placement
     from dev_lab.ops.giteaadmin import Forge
 
 __all__ = [
@@ -85,17 +86,18 @@ def declared_request(role: Forge, login: str) -> AccountRequest:
 
 @dataclass(frozen=True)
 class TokenRequest:
-    """``token mint --login L --name N --scope S [--rotate]``."""
+    """``token mint --login L --name N --scope S [--rotate] [--into PATH | --into-role R]``."""
 
     login: str
     name: str
     scope: str
     rotate: bool
+    into: Placement | None = None
 
     def subject(self) -> str:
-        """The digest an ``ops.forge.token`` credential's subject must equal."""
+        """The digest an ``ops.forge.token`` credential's subject must equal; a placement's destination with it."""
         fields = {'login': self.login, 'name': self.name, 'scope': self.scope, 'rotate': str(int(self.rotate))}
-        return digest(MINT_ACTION, fields)
+        return digest(MINT_ACTION, fields | (self.into.fields() if self.into else {}))
 
 
 @dataclass(frozen=True)

@@ -118,3 +118,31 @@ def test_install_renders_the_rules_with_the_engine(tmp_path: Path) -> None:
     report = agent_guard.guard_installation(tmp_path)
     assert report.by_part['rules'].status == agent_guard.INSTALLED, report.by_part['rules'].detail
     assert report.by_part['engine'].status == agent_guard.INSTALLED
+
+
+@pytest.mark.parametrize('command', ['git status', REPAIRS[0]])
+def test_the_gate_front_with_no_gate_refuses_loudly_and_admits_only_repairs(tmp_path: Path, command: str) -> None:
+    repo = _broken(tmp_path, 'no-engine')
+    payload = {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(repo)}
+    done = subprocess.run(
+        [_SHELL, '-c', agent_wiring.hook_command('gate')],
+        cwd=repo,
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        check=False,
+        timeout=60,
+        env={**os.environ, 'CLAUDE_PROJECT_DIR': repo.as_posix(), 'PATH': f'{_NODE}{os.pathsep}{os.environ["PATH"]}'},
+    )
+    if command == 'git status':
+        assert done.returncode == 2
+        assert 'no gate at' in done.stderr
+    else:
+        assert done.returncode == 0, done.stderr
+
+
+def test_an_unknown_deny_front_is_refused_by_name() -> None:
+    with pytest.raises(ValueError, match='DENY_FRONT'):
+        agent_wiring.hook_command('fast')

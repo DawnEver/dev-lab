@@ -28,6 +28,7 @@ __all__ = [
     'HOOK_MODES',
     'HOST_ONLY',
     'HPC_REACH',
+    'LOWER_ONLY',
     'MACHINE_TABLES',
     'RENAMED',
     'RESOURCES',
@@ -54,7 +55,7 @@ SCHEMA: Final = {
     'helpers': dict, 'channels': dict, 'bridge': dict, 'hooks': str, 'default': dict, 'apps': list,
     'client_keys': list, 'hostname': str, 'forge_reach': list, 'servers': dict,
     'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str, 'native_build_env': dict,
-    'session_worktrees': int,
+    'session_worktrees': int, 'persist': str,
 }  # fmt: skip
 #: ``[dev] session_worktrees``: the most live linked worktrees one agent session holds per checkout -- the family
 #: default in ``family.toml``, a host may declare its own; enforced when a lane is cut
@@ -86,9 +87,8 @@ HOOK_MODES: Final = ('enforce', 'warn')
 #: (:mod:`dev_lab.dev.devprofile`); ``servers`` -- the servers every workstation operates, by address
 #: (:mod:`dev_lab.dev.devservers`).
 FAMILY_ONLY: Final = ('default', 'apps', 'servers')
-#: ``[dev]`` keys that are one machine's facts and never the family's: ``channels`` -- session channel source ->
-#: the user whose messages through it ARE the machine's user (an undeclared channel or user carries no authority);
-#: ``client_keys`` -- the machine's ssh client public keys, from which a server derives who may reach its approval
+#: ``[dev]`` keys that are one machine's facts and never the family's: ``client_keys`` -- the machine's ssh client
+#: public keys, from which a server derives who may reach its approval
 #: accounts (:mod:`dev_lab.ops.clientkeys`); ``hostname`` -- the machine's own host name, one of the labels
 #: it is known by (:func:`dev_lab.dev.machineroutes.identities`); ``forge_reach`` -- the transports its own network lets
 #: it reach the forge by (:data:`FORGE_REACH`); ``hpc_reach`` -- how its network reaches each cluster
@@ -98,9 +98,10 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: ``[devhost] uv_python``, which silences the session-start notice of a pin the repo refuses
 #: (:mod:`dev_lab.dev.uvpin`); ``native_build_env`` -- the env overrides this machine's native builds run under (a
 #: weak host's low-memory profile), rendered as ``[devhost] native_build_env``
-#: (:func:`dev_lab.dev.devdeclared.native_build_env`).
+#: (:func:`dev_lab.dev.devdeclared.native_build_env`); ``persist`` -- the absolute root an EPHEMERAL box keeps across
+#: a reboot, rendered as ``[devhost] persist``: every tool home derives under it and session start rebuilds the rest
+#: (:func:`dev_lab.dev.devdeclared.persisted`, :mod:`dev_lab.dev.ephemeralbox`).
 HOST_ONLY: Final = (
-    'channels',
     'client_keys',
     'hostname',
     'forge_reach',
@@ -109,11 +110,17 @@ HOST_ONLY: Final = (
     'uv_cache',
     'uv_python',
     'native_build_env',
+    'persist',
 )
 #: ``[dev]`` keys the family declares for every machine and a host may OVERRIDE with a different value: ``forges`` --
-#: the workstation login is one person's, so another person's machine names its own. A host restating the family's
-#: value is still refused: one fact, one place.
-OVERRIDABLE: Final = ('forges',)
+#: the workstation login is one person's, so another person's machine names its own; ``channels`` -- session channel
+#: source -> the user whose messages through it ARE the machine's user (an undeclared channel or user carries no
+#: authority): the user's own Telegram is declared ONCE for every dev machine (user ruling 2026-12-14), and another
+#: person's machine names its own user; ``session_worktrees`` -- the family cap, a host may declare fewer (user design
+#: 2026-12-07; :data:`LOWER_ONLY`). A host restating the family's value is still refused: one fact, one place.
+OVERRIDABLE: Final = ('forges', 'channels', 'session_worktrees')
+#: The :data:`OVERRIDABLE` keys that are a family CAP: a host may only lower one; a higher value is refused naming it.
+LOWER_ONLY: Final = ('session_worktrees',)
 #: The machine-file table ``[dev] channels`` renders into, as ``[agent] channels``: its consumer is the agent session
 #: (the harness and its channel plugins), not the dev tooling, so the table is named for who reads it.
 CHANNELS_TABLE: Final = 'agent'
@@ -328,6 +335,13 @@ def _restated(host: Mapping[str, Any], family: Mapping[str, Any]) -> list[str]:
                   if not (key.startswith(overridable) or key in scalars) or ours[key] == theirs[key])  # fmt: skip
 
 
+def _raised(host: Mapping[str, Any], family: Mapping[str, Any]) -> list[str]:
+    """A :data:`LOWER_ONLY` cap the host declares above the family's."""
+    return [f'[dev].{key} = {host[key]} exceeds the family cap {family[key]} (family.toml); a host may only lower it'
+            for key in LOWER_ONLY if isinstance(host.get(key), int) and isinstance(family.get(key), int)
+            and host[key] > family[key]]  # fmt: skip
+
+
 def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> list[str]:
     """Defects of a development host file against the family: ``[dev]`` shape, a restated family key, a gap."""
     shared = family or {}
@@ -336,6 +350,7 @@ def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> l
               if key in host.get('dev', {})]  # fmt: skip
     restated = _restated(host, shared)
     found += [f'{key} restates the family file; it lives there once' for key in restated]
+    found += _raised(host.get('dev', {}), shared.get('dev', {}))
     merged = {**shared.get('dev', {}), **host.get('dev', {})}
     clusters = shared.get('hpc', {}).get('clusters', {})
     found += [f'[dev].hpc_reach.{name} names no family [hpc.clusters] cluster; declared: {sorted(clusters)}'
@@ -387,8 +402,8 @@ def usable(dev: Mapping[str, Any]) -> tuple[int | None, int | None]:
 def declared_channels(live: Mapping[str, Any] | None = None) -> dict[str, str]:
     """Return this machine's session channels: source -> the user whose messages through it ARE the machine's user.
 
-    Read from the machine file's ``[agent] channels`` (the render of the host file's ``[dev] channels``). Empty when
-    none is declared: an undeclared channel or user carries no authority.
+    Read from the machine file's ``[agent] channels`` (the render of the effective ``[dev] channels``: the family's
+    under the host's). Empty when none is declared: an undeclared channel or user carries no authority.
 
     Raises:
         ValueError: the table is not non-empty source strings to non-empty user strings -- never read past.

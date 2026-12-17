@@ -54,7 +54,7 @@ re-render; never hand-edit a rendered file.
   `python -m dev_lab.dev.ciworkflows render` writes `.github/workflows/*.yml` as stamped JSON (JSON is YAML);
   `check` refuses a hand edit or an undeclared workflow, naming the render command.
   A table's `nightly = true` schedules it at the default 02:00 UTC (`nightlycron.NIGHTLY_CRON`); a repo sets its
-  own time with `nightly = "<5-field cron>"` in that table (D63), and a malformed cron is refused by name. GitHub
+  own time with `nightly = "<5-field cron>"` in that table, and a malformed cron is refused by name. GitHub
   starts a scheduled run ~6-8 h late (measured 2026-11-18, `.claude/memory/2026/11/18/`).
 - **A relock re-renders.** Every generated row of `_famfiles_registry.PROJECT_FILES` names its renderer, and
   `_famfiles_registry.RENDERERS` is read off those rows. After a relock moves the lock, the relock
@@ -74,7 +74,7 @@ re-render; never hand-edit a rendered file.
 | `.github/workflows/*.yml` | `ciworkflows` RENDERED from `[tool.dev_lab.ci]` over `ci_base.toml` |
 | `ruff.toml` / `[tool.ruff*]` | section bases `[tool.ruff]`, `[tool.ruff.lint]`, `[tool.ruff.format]` |
 | `pyproject.toml` | section bases for `[project]` and `[tool.pytest.ini_options]`; the rest declined in `PYPROJECT_DECLINED` |
-| `.claude/settings.json` | `agent_guard.wire_settings` and `allow_adoption`: one `hookdispatch` row per event, from `agent_wiring.WIRING` plus the repo's `[[tool.dev_lab.agent_hooks]]` rows (`events`, `module`, `args`, `tools`, `may_block`, `once`, `timeout`, `detached`), run in the same dispatcher; every row's `timeout` is 5 (`HOOK-UNDER-FIVE-SECONDS`) |
+| `.claude/settings.json` | `guardrows.wire_settings` and `allow_adoption`: one `hookdispatch` row per event, from `agent_wiring.WIRING` plus the repo's `[[tool.dev_lab.agent_hooks]]` rows (`events`, `module`, `args`, `tools`, `may_block`, `once`, `timeout`, `detached`), run in the same dispatcher; every row's `timeout` is 5 (`HOOK-UNDER-FIVE-SECONDS`) |
 | `.claude/hooks/deny-commands.cjs`, `deny-rules.json` | `agent_guard` install and `hook_adoption.render` |
 | `docs-src/dev/index.md` pointer table | `devdocs.pointer_table`, asserted by `famtests.devdocs` |
 | always-loaded rule pages | rule IDs from `dev_lab.dev.rules`, `famtests.rulespages` |
@@ -90,7 +90,6 @@ re-render; never hand-edit a rendered file.
 ## The interpreter spelling
 
 One owner: `dev_lab.dev.venvpath` (`VENV_LAYOUTS`, `VENV_INTERPRETER_GLOB`). Rendered from it: one allow row
-per door and layout (`dev_lab.dev.doorrows.INTERPRETERS`; no blanket interpreter row, user ruling
-2026-11-07), and the deny row `BARE-INTERPRETER`, which refuses
+per door and layout (`dev_lab.dev.doorrows.INTERPRETERS`; no blanket interpreter row), and the deny row `BARE-INTERPRETER`, which refuses
 `uv run`, `uvx` and a bare `python`/`python3`/`py` and names the venv interpreter instead. A repo whose
 user-facing CLI runs through `uv run` opens exactly that with its own `Remedy.allow`.

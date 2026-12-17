@@ -1,15 +1,14 @@
 """THE STATUS COMMAND -- ``python -m dev_lab.dev.forge queue``: the work queue, runs in flight, hosts, starvation.
 
-Read-only, and read from the forge, so any machine with a forge credential sees what a cluster login
-node sees: every waiting candidate with its class, value, expected cost, score, wait and what blocks it
-(:mod:`dev_lab.dev.forgeschedule`); every run in flight with its owner and the live progress its
-claim carries (:class:`dev_lab.dev.forgeclaim.Claim`); every host card, stale ones flagged
-(:mod:`dev_lab.dev.forgehosts`) with its supply and what runs on it; and every candidate starved
+Read-only, and read from the forge, so any machine with a forge credential sees what a cluster login node sees: every
+waiting candidate with its class, value, expected cost, score, wait and what blocks it
+(:mod:`dev_lab.dev.forgeschedule`); every run in flight with its owner and the live progress its claim carries
+(:class:`dev_lab.dev.forgeclaim.Claim`); every host card, stale ones and those live only through a held tick
+(``held_only``) flagged (:mod:`dev_lab.dev.forgehosts`) with its supply and what runs on it; and every candidate starved
 past its class's bound. A candidate EVERY live host serving it refuses to admit says so, naming each host and the
-resources it lacks there (``no host admits it -- box-g lacking cpu; ada/alice lacking mem_gb``). It first brings
-up to origin ONLY the refs it ranks (:func:`served_fetch`: the integration branch, the trunk, every
-``pr/*/integration``, the declared trains and ``classes_by_ref`` branches -- never all ~700 heads, 25-31 s measured on
-v1), and posts nothing.
+resources it lacks there (``no host admits it -- box-g lacking cpu; ada/alice lacking mem_gb``). It first brings up to
+origin ONLY the refs it ranks (:func:`served_fetch`: the integration branch, the trunk, every ``pr/*/integration``, the
+declared trains and ``classes_by_ref`` branches -- never all ~700 heads, 25-31 s measured on v1), and posts nothing.
 
 It also lists every undeclared origin branch idle past its grace (:mod:`dev_lab.dev.branchprune`):
 ``deletable`` (merged, the repo has not opted into pruning), ``delete`` (any serving host prunes it on
@@ -41,7 +40,7 @@ from lab_commons.config import section
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.log import emit
 
-from dev_lab.dev import issueclaim
+from dev_lab.dev import taskhead, taskindex
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_matching, forge_transport
@@ -60,7 +59,6 @@ from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import (
     NO_HOST,
     NOT_ADMITTED,
-    TASK_INTEGRATION,
     candidates,
     host_weights,
     load_schedule,
@@ -115,7 +113,7 @@ def _row(item: Ranked, favored: Sequence[str] = ()) -> dict[str, Any]:
 def served_patterns(root: Path) -> list[str]:
     """The branch globs whose tips the queue ranks (:func:`dev_lab.dev.forgeschedule.landing`, plus the trunk)."""
     policy = load_policy(root)
-    globs = [policy.integration, policy.trunk, TASK_INTEGRATION, *train_refs(root), *load_schedule(root).classes_by_ref]
+    globs = [policy.integration, policy.trunk, *taskhead.GLOBS, *train_refs(root), *load_schedule(root).classes_by_ref]
     return list(dict.fromkeys(globs))
 
 
@@ -193,6 +191,7 @@ def view(
                 'alarms': list(card.alarms),
                 'running': list(card.running),
                 'stale': card.stale(now),
+                'held_only': card.held_only(now),
             }
             for card in cards
         ],
@@ -418,8 +417,8 @@ def main(
 ) -> int:
     """``queue [--json]``; exit 1 when the forge cannot be read, or not within *budget_s* -- naming the call.
 
-    ``queue --render N`` instead regenerates issue N's body from the leased task claims
-    (:func:`~dev_lab.dev.issueclaim.render_queue`).
+    ``queue --render N`` instead regenerates issue N's one index comment from the task issues
+    (:func:`~dev_lab.dev.taskindex.render_index`).
 
     ONE deadline, *budget_s* from the start, bounds the whole read: the fetch (every attempt and backoff,
     :func:`served_fetch`'s *deadline*) and then each forge call, cut to what the fetch
@@ -430,7 +429,7 @@ def main(
     parser.add_argument('--json', action='store_true', help='print the whole view as JSON')
     parser.add_argument(
         '--render', type=int, default=None, metavar='N',
-        help="regenerate issue N's body from the leased claims on every tracked task issue",
+        help="regenerate issue N's one index comment from the task issues and pending user decisions",
     )  # fmt: skip
     parser.add_argument(
         '--judge-s', type=float, default=JUDGE_BUDGET_S, metavar='N',
@@ -439,7 +438,7 @@ def main(
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     if args.render is not None:
-        return issueclaim.render_main(root, args.render, env=env, transport=transport)
+        return taskindex.render_main(root, args.render, env=env, transport=transport)
     phases = Phases(clock)
     try:
         deadline = clock() + budget_s

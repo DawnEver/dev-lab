@@ -11,6 +11,9 @@ state of an issue is computed from exactly that, every time it is asked:
                  named ``fix/<N>-...``
     todo         open, and nothing on origin references it
 
+The one exception is a task issue's ``state:``/``owner:`` labels, facts of the plan and its people that no ref
+can derive (:mod:`dev_lab.dev.taskissue`).
+
 FETCH-FREE, AND THAT IS THE CALLER'S HALF. The branches read are the local REMOTE-TRACKING refs
 (``refs/remotes/origin/*``); a network verb belongs to the caller, who runs ``git fetch --prune``
 first when freshness matters. A read that silently fetched would be a network call hidden in a

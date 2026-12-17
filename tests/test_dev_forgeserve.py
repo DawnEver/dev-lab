@@ -60,7 +60,16 @@ from dev_lab.dev.forgetick import TickReport
 from dev_lab.dev.forgetidy import Hygiene
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 from dev_lab.dev.platformparts import ClusterPart
-from dev_lab.dev.producer import PRODUCING_VAR, RETRYABLE, Owner, ProducerExit, outage_env, owner_of, release_reason
+from dev_lab.dev.producer import (
+    PRODUCING_VAR,
+    REQUEUES,
+    RETRYABLE,
+    Owner,
+    ProducerExit,
+    outage_env,
+    owner_of,
+    release_reason,
+)
 from dev_lab.dev.shatree import Tree, TreeFailed
 
 _DECLARED = "[tool.dev_lab.integrator]\nintegration = 'integrate/main'\n"  # every repo declares it (D83)
@@ -1915,7 +1924,7 @@ def test_a_queued_integration_run_holds_the_seats_claims_and_releases_its_pr_run
         assert callable(seen['yields'])
         assert report.in_flight == (SHA,), 'the PR run is released, never advanced'
         assert slurm.withdrawn == [pr_sha[:2]]
-        assert any(state == 'error' and 'yields to the integration run' in why for _, state, why in forge.posts)
+        assert any(state == 'error' and why.startswith(REQUEUES) and SHA[:12] in why for _, state, why in forge.posts)
     else:
         assert seen['yields'] is None
         assert sorted(report.in_flight) == sorted([SHA, pr_sha])

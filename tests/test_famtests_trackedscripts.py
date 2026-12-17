@@ -1,7 +1,7 @@
-"""The controls for :mod:`dev_lab.dev.famtests.trackedcjk` -- every arm, driven on doctored input.
+"""The controls for :mod:`dev_lab.dev.famtests.trackedscripts` -- every arm, driven on doctored input.
 
 NO CJK CHARACTER IS WRITTEN INTO THIS FILE EITHER. Every planted one is built with :func:`chr` from
-:data:`dev_lab.dev.cjk.CJK_RANGES`, so the ranges stay derived and this test module is itself the
+:data:`dev_lab.dev.translations.CJK_RANGES`, so the ranges stay derived and this test module is itself the
 plain-ASCII tracked source its subject is about -- which is the one place a guard like this can
 convict the file that tests it.
 
@@ -18,8 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import cjk, floors
-from dev_lab.dev.famtests.trackedcjk import (
+from dev_lab.dev import floors
+from dev_lab.dev import translations as lang
+from dev_lab.dev.famtests.trackedscripts import (
     MisdeclaredWaiver,
     NonAsciiRemains,
     OrphanedTranslation,
@@ -34,9 +35,9 @@ from dev_lab.dev.famtests.trackedcjk import (
     take_scan,
 )
 
-_CHAR = chr(cjk.CJK_RANGES[2][0])
-_PREFIXES = cjk.EXEMPT_PREFIXES
-_WHAT = 'NO-CJK-IN-TRACKED-SOURCE'
+_CHAR = chr(lang.CJK_RANGES[2][0])
+_PREFIXES = lang.EXEMPT_PREFIXES
+_WHAT = 'SCRIPT-MATCHES-LANGUAGE'
 
 
 def _plant(root: Path, name: str, body: str) -> Path:
@@ -46,15 +47,20 @@ def _plant(root: Path, name: str, body: str) -> Path:
     return path
 
 
-def _scan(root: Path) -> cjk.Scan:
-    return take_scan(sorted(p for p in root.rglob('*') if p.is_file()), root=root, exempt_prefixes=_PREFIXES)
+def _scan(root: Path) -> lang.Scan:
+    return take_scan(
+        sorted(p for p in root.rglob('*') if p.is_file()),
+        root=root,
+        exempt_prefixes=_PREFIXES,
+        translations=lang.Translations(),
+    )
 
 
 # -- THE VERDICT: the floor first, then the ratchet, in that order. ---------------------------------
 
 
 def test_a_dirty_file_is_refused_and_declaring_it_clears_the_arm(tmp_path: Path) -> None:
-    """The two-sided ratchet, both sides, through the shipped verdict rather than through cjk.ratchet."""
+    """The two-sided ratchet, both sides, through the shipped verdict rather than through lang.ratchet."""
     _plant(tmp_path, 'dirty.md', f'{_CHAR}\n')
     scan = _scan(tmp_path)
     with pytest.raises(UndeclaredCjk, match=r'dirty\.md'):
@@ -90,7 +96,7 @@ def test_a_floor_the_corpus_outgrew_is_refused_where_no_consumer_refuses_it(tmp_
 
 
 def test_the_label_reaches_the_refusal_so_a_reader_is_not_sent_to_the_wrong_guard(tmp_path: Path) -> None:
-    """``what`` has no default here precisely because ``cjk.assert_floor`` has one that misdirects."""
+    """``what`` has no default here precisely because ``lang.assert_floor`` has one that misdirects."""
     with pytest.raises(floors.FloorUnmet) as caught:
         assert_no_undeclared_cjk(_scan(tmp_path), declared=(), floor=9, headroom=5, what='A-SECOND-SCAN')
     assert 'A-SECOND-SCAN' in str(caught.value)
@@ -118,7 +124,7 @@ def test_a_correctly_spelled_waiver_and_an_empty_set_both_pass() -> None:
 def test_a_misdeclared_waiver_really_does_only_orphan(tmp_path: Path) -> None:
     """THE MEASUREMENT BEHIND THE ARM, asserted rather than claimed in its docstring."""
     _plant(tmp_path, 'dirty.md', f'{_CHAR}\n')
-    problems = cjk.ratchet(_scan(tmp_path).occurrences, ['dirty.md:1'])
+    problems = lang.ratchet(_scan(tmp_path).occurrences, ['dirty.md:1'])
     assert any('ORPHANED' in problem for problem in problems), 'the line-keyed waiver must fail to match'
     assert any('UNDECLARED' in problem for problem in problems), 'and the real offender stays undeclared'
 
@@ -133,7 +139,7 @@ def test_the_shipped_exemption_arm_passes_over_the_shipped_prefixes() -> None:
 def test_the_exemption_arm_reds_when_the_matcher_is_doctored(monkeypatch: pytest.MonkeyPatch) -> None:
     """DOCTORED INPUT, the direction that matters: a substring matcher excuses a tree nobody named."""
     monkeypatch.setattr(
-        'dev_lab.dev.cjk.exempted',
+        'dev_lab.dev.translations.exempted',
         lambda name, prefixes=_PREFIXES: any(prefix.rstrip('/') in name for prefix in prefixes),
     )
     with pytest.raises(AssertionError, match='substring'):
@@ -143,7 +149,7 @@ def test_the_exemption_arm_reds_when_the_matcher_is_doctored(monkeypatch: pytest
 def test_the_exemption_arm_reds_when_nesting_is_lost(monkeypatch: pytest.MonkeyPatch) -> None:
     """The opposite doctoring: a root-only match, which reported 47,521 phantom characters once."""
     monkeypatch.setattr(
-        'dev_lab.dev.cjk.exempted',
+        'dev_lab.dev.translations.exempted',
         lambda name, prefixes=_PREFIXES: any(name.startswith(prefix) for prefix in prefixes),
     )
     with pytest.raises(AssertionError, match='nested path SEGMENT'):
@@ -167,7 +173,7 @@ def test_the_shipped_control_reds_when_the_scanner_finds_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """DRIVE THE REAL ARM ON A DOCTORED READER AND ASSERT IT REDS, before trusting that it works."""
-    monkeypatch.setattr('dev_lab.dev.cjk.find_cjk', lambda _text, _ranges=None: ())
+    monkeypatch.setattr('dev_lab.dev.translations.find_cjk', lambda _text, _ranges=None: ())
     with pytest.raises(AssertionError, match='planted offender'):
         assert_the_scanner_still_convicts(tmp_path, exempt_prefixes=_PREFIXES)
 
@@ -176,18 +182,18 @@ def test_the_shipped_control_reds_when_an_exemption_stops_being_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The second doctoring: an excused file folded silently into the clean result rather than named."""
-    real = cjk.scan_files
+    real = lang.scan_files
 
     def _forgetful(paths, **kwargs):  # noqa: ANN003, ANN202 -- a stand-in for one shipped signature
         scan = real(paths, **kwargs)
-        return cjk.Scan(
+        return lang.Scan(
             occurrences=scan.occurrences,
             files_read=scan.files_read,
             exempted=(),
             undecodable=scan.undecodable,
         )
 
-    monkeypatch.setattr('dev_lab.dev.cjk.scan_files', _forgetful)
+    monkeypatch.setattr('dev_lab.dev.translations.scan_files', _forgetful)
     with pytest.raises(AssertionError, match='exempt file is missing'):
         assert_the_scanner_still_convicts(tmp_path, exempt_prefixes=_PREFIXES)
 
@@ -248,12 +254,12 @@ def test_the_consumer_path_is_required_and_has_no_default_to_fall_back_on() -> N
 
 def test_this_control_file_carries_no_cjk_either() -> None:
     """The arm the shipped one cannot make: a control planting a real character must stay ASCII too."""
-    assert cjk.find_cjk(Path(__file__).read_text(encoding='utf-8')) == ()
+    assert lang.find_cjk(Path(__file__).read_text(encoding='utf-8')) == ()
 
 
 def test_the_planted_character_really_is_in_the_shared_ranges() -> None:
     """A control planting something the ranges do not cover would be green and prove nothing."""
-    assert cjk.is_cjk(_CHAR), 'the planted code point must be derived from CJK_RANGES, never typed'
+    assert lang.is_cjk(_CHAR), 'the planted code point must be derived from CJK_RANGES, never typed'
 
 
 # -- THE 2026-09-23 ARMS: root-anchored `archived/`, the translation rule, the non-ASCII distance. ---
@@ -266,15 +272,16 @@ def test_the_segment_arm_reds_when_an_anchored_prefix_matches_nested(monkeypatch
     def segment_everywhere(name: str, _prefixes: object = ()) -> bool:
         return name.startswith('archived/') or '/archived/' in name
 
-    monkeypatch.setattr(cjk, 'exempted', segment_everywhere)
+    monkeypatch.setattr(lang, 'exempted', segment_everywhere)
     with pytest.raises(AssertionError, match='ROOT-ANCHORED'):
         assert_the_exemptions_match_a_path_segment(('/archived/',))
 
 
 def test_an_orphaned_translation_is_refused_and_a_paired_one_is_not() -> None:
-    assert_every_translation_has_its_source(('docs/a.md', 'docs/a.zh.md'))
+    zh = lang.Translations(languages=('zh',))
+    assert_every_translation_has_its_source(('docs/a.md', 'docs/a.zh.md'), translations=zh)
     with pytest.raises(OrphanedTranslation, match=r'docs/a\.md'):
-        assert_every_translation_has_its_source(('docs/a.zh.md',))
+        assert_every_translation_has_its_source(('docs/a.zh.md',), translations=zh)
 
 
 def test_the_non_ascii_arm_fails_with_the_distance_and_passes_on_ascii(tmp_path: Path) -> None:
@@ -282,8 +289,8 @@ def test_the_non_ascii_arm_fails_with_the_distance_and_passes_on_ascii(tmp_path:
     _plant(tmp_path, 'clean.md', 'ascii\n')
     files = sorted(p for p in tmp_path.rglob('*') if p.is_file())
     with pytest.raises(NonAsciiRemains, match=r'1 non-ASCII character\(s\) remain in 1 of 2'):
-        assert_no_tracked_non_ascii(cjk.scan_non_ascii(files, root=tmp_path), floor=2, what=_WHAT)
+        assert_no_tracked_non_ascii(lang.scan_non_ascii(files, root=tmp_path), floor=2, what=_WHAT)
     clean = [tmp_path / 'clean.md']
-    assert_no_tracked_non_ascii(cjk.scan_non_ascii(clean, root=tmp_path), floor=1, what=_WHAT)
+    assert_no_tracked_non_ascii(lang.scan_non_ascii(clean, root=tmp_path), floor=1, what=_WHAT)
     with pytest.raises(floors.FloorUnmet):
-        assert_no_tracked_non_ascii(cjk.scan_non_ascii(clean, root=tmp_path), floor=5, what=_WHAT)
+        assert_no_tracked_non_ascii(lang.scan_non_ascii(clean, root=tmp_path), floor=5, what=_WHAT)

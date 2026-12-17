@@ -203,12 +203,14 @@ class Marker(StrEnum):
     LANDED = 'landed'  #: a landed PR's one closing comment, keyed by the head sha (:mod:`dev_lab.dev.prlanded`)
     FOLDS = 'folds'  #: a landed task PR's one fold-cleanup report, keyed by the landing sha (landingfolds)
     POLLER = 'poller'  #: the hosts issue's one poller lease (:mod:`dev_lab.dev.forgepoller`)
+    QUEUE = 'queue-index'  #: the queue issue's one generated index comment (:mod:`dev_lab.dev.taskindex`)
     BRANCH_REVIEW = 'branch-review'  #: a branch's one review record issue, keyed by the branch (branchreview)
     FIRST_REVIEW = 'first-review'  #: a seat's first-review verdict, keyed by seat and head (forgefirstreview)
     FIRST_REVIEW_OVERRIDE = 'first-review-override'  #: the integrator's override of a standing changes verdict
     LANDING_BOARD = 'landing-board'  #: the integration thread's one D452 overdue list (forgelandingboard)
     REQUEST_FORM = 'request-form'  #: the one reply naming the request form to a malformed ask (forgerequesthost)
     BREAKGLASS_REFUSAL = 'breakglass-refusal'  #: a break-glass NOT MERGED, keyed by head and cause (ops.breakglass)
+    RELOCK_FAILURE = 'relock-failure'  #: a repo's one relock-failure note, on pr/relock or an issue (ops.relock)
 
 
 def marker(kind: Marker, key: str = '') -> str:

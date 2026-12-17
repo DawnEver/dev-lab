@@ -523,3 +523,18 @@ def test_the_family_verb_reads_its_repos_from_the_family_layer(
     _family_layer(tmp_path, '')
     assert forgeprotect.main(['plan', '--family', '--root', str(tmp_path)]) == 2
     assert 'declares no [family_repos]' in capsys.readouterr().err
+
+
+# -- the receive-side creation rule (PROPOSED, D218): rendered from the one list pre-push P6 judges ---------------
+
+_BRANCHES = "[tool.dev_lab.branchset]\ntrunk = 'main'\nsessions = ['integrate/main']\n"
+_ONE_PR = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\ntrunk = "main"\npr_heads = "integration"\n'
+
+
+def test_a_one_pr_per_task_repo_renders_its_creatable_heads_and_nothing_else() -> None:
+    heads = forgeprotect.creation_heads(_BRANCHES + _ONE_PR, 'pyproject.toml')
+    assert heads == ('integrate/main', 'main', 'pr/*/integration', 'pr/*/integration-*', 'pr/relock')
+
+
+def test_a_repo_declaring_no_pr_heads_renders_no_creation_rule() -> None:
+    assert forgeprotect.creation_heads(_BRANCHES + _ONE_PR.replace('pr_heads = "integration"\n', ''), 'p') == ()

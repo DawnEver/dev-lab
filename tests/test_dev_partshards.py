@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import _CI_JOB_ENV
 from lab_commons.hpc.testcells import TestCell
 from lab_commons.outcomes import Cell, Conclusion, Reason, Status
 
 from dev_lab.dev import partshards
+from dev_lab.dev.ostiers import RECORDS_VAR, SHARD_VAR
 from dev_lab.dev.partshards import Shard
 
 SHA = 'b' * 40
@@ -61,6 +63,25 @@ def test_the_split_is_deterministic_by_file_disjoint_and_covers_the_whole_popula
         'a file stays whole in one shard'
     )
     assert partshards.assigned(IDS, Shard(1, 1)) == IDS
+
+
+def test_a_session_row_of_no_file_is_dealt_to_no_shard_and_the_part_still_settles() -> None:
+    family = ('::family::ENV-IS-READ-ONCE', '::family::REM-RETIRED')
+    population = (*family, *IDS)
+    pieces = [partshards.assigned(population, Shard(index, 2)) for index in (1, 2)]
+    assert sorted(node for piece in pieces for node in piece) == sorted(IDS), (
+        'a session row runs in every shard (its plugin appends it to every session): no slice owns it'
+    )
+    assert partshards.shard_fields(population, Shard(1, 2))['size'] == len(IDS)
+    records = {}
+    for index in (1, 2):
+        record = _shard_record(Shard(index, 2))
+        record['handed'] = {**record['handed'], **dict.fromkeys(family, 'femm')}
+        record[partshards.SHARD_KEY] = partshards.shard_fields(population, Shard(index, 2))
+        records[index] = record
+    composed, merged = partshards.compose_shards(records, 2)
+    assert composed.result is Conclusion.PASS, composed.reason
+    assert merged is not None
 
 
 def test_every_shard_passing_composes_one_full_record_of_the_whole_part() -> None:
@@ -139,3 +160,14 @@ def test_a_producer_named_a_shard_runs_its_slice_from_an_argsfile_and_without_on
     assert partshards.narrowed(tmp_path, 'base', ('-m', 'x'), {}) == (('-m', 'x'), None), 'PLANTED CONTROL'
     with pytest.raises(ValueError, match='--part'):
         partshards.narrowed(tmp_path, '', (), env)
+
+
+def test_a_shard_jobs_slice_never_reaches_a_test() -> None:
+    """A sharded producer's ``DEV_LAB_SHARD``/``..._RECORDS`` are its own: a test's ``verify.main`` inherited them.
+
+    Measured at bc9444d283a1 (tests/base@windows and @macos, 4 shards): every in-process ``verify.main([])`` read the
+    job's shard without a ``--part`` and refused (:func:`partshards.narrowed`), so 19 verify tests failed off Linux.
+    """
+    assert _CI_JOB_ENV.fullmatch(SHARD_VAR)
+    assert _CI_JOB_ENV.fullmatch(RECORDS_VAR)
+    assert not _CI_JOB_ENV.fullmatch('DEV_LAB_SHARDS'), 'PLANTED CONTROL: only the two names'

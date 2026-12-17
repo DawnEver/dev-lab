@@ -217,6 +217,20 @@
           "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils findutils"
         },
         {
+          "name": "Cache the family Rust toolchain",
+          "if": "${{ matrix.part == 'base' && runner.os == 'Linux' }}",
+          "uses": "actions/cache@v4",
+          "with": {
+            "path": "~/.rustup/toolchains/1.100.0-*\n~/.rustup/update-hashes/1.100.0-*",
+            "key": "rust-1.100.0-clippy-${{ runner.os }}-${{ runner.arch }}"
+          }
+        },
+        {
+          "name": "Install the family Rust toolchain with clippy",
+          "if": "${{ matrix.part == 'base' && runner.os == 'Linux' }}",
+          "run": "rustup toolchain install 1.100.0 --profile minimal --component clippy --no-self-update"
+        },
+        {
           "name": "Sync the part's extras",
           "shell": "bash",
           "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
@@ -361,6 +375,46 @@
         "issues": "write"
       }
     },
+    "merge-tick": {
+      "env": {
+        "GITHUB_TOKEN": "${{ github.token }}"
+      },
+      "if": "${{ (!(github.event.pull_request.draft || startsWith(github.event.pull_request.title, 'WIP:') || startsWith(github.event.pull_request.title, '[WIP]'))) && ((inputs.measurement_paths == '' && inputs.measurement_sha == '') && (github.event_name == 'schedule')) }}",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v4",
+          "with": {
+            "ref": "${{ env.HEAD_SHA }}",
+            "fetch-depth": 0
+          }
+        },
+        {
+          "name": "Install uv",
+          "uses": "astral-sh/setup-uv@v5",
+          "with": {
+            "enable-cache": true
+          }
+        },
+        {
+          "name": "Install the macOS interpreter and its Tk",
+          "if": "${{ runner.os == 'macOS' }}",
+          "run": "HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.14 python-tk@3.14"
+        },
+        {
+          "name": "Sync the environment",
+          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} --extra test --extra ops"
+        },
+        {
+          "name": "Ask the merge tick",
+          "run": "uv run --no-sync python -m dev_lab.dev.mergetick rejudge"
+        }
+      ],
+      "permissions": {
+        "contents": "read",
+        "actions": "write"
+      }
+    },
     "security": {
       "env": {
         "GITHUB_TOKEN": "${{ github.token }}"
@@ -485,7 +539,7 @@
         {
           "id": "ready",
           "name": "tests/merge-ready",
-          "run": "said=\"$(uv run --no-sync python -m dev_lab.dev.forge merge ready --pr \"$PR_NUMBER\")\"; echo \"$said\"; case \"$said\" in *\"; merged\") echo \"merged=true\" >> \"$GITHUB_OUTPUT\" ;; esac; case \"$said\" in *\"; review due\"*) echo \"due=true\" >> \"$GITHUB_OUTPUT\" ;; esac"
+          "run": "said=\"$(uv run --no-sync python -m dev_lab.dev.forge merge ready --pr \"$PR_NUMBER\")\"; echo \"$said\"; case \"$said\" in *\"; merged\"*) echo \"merged=true\" >> \"$GITHUB_OUTPUT\" ;; esac; case \"$said\" in *\"; review due\"*) echo \"due=true\" >> \"$GITHUB_OUTPUT\" ;; esac"
         },
         {
           "name": "Run CI on the merged integration",
@@ -500,6 +554,7 @@
         "contents": "write",
         "statuses": "write",
         "pull-requests": "write",
+        "issues": "read",
         "actions": "write"
       }
     },
@@ -550,7 +605,8 @@
       "permissions": {
         "contents": "write",
         "statuses": "write",
-        "pull-requests": "write"
+        "pull-requests": "write",
+        "issues": "read"
       }
     }
   }

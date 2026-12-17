@@ -18,10 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import netverb, task, taskclaim, taskremind
+from dev_lab.dev import native_session, netverb, task, taskclaim, taskremind
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.hook_install import PROTECTED, hook_installation
-from dev_lab.dev.labsession import holder
+from dev_lab.dev.labsession import ORIGIN_HOST, holder
 from dev_lab.dev.nativelane import KEY
 
 _GIT = shutil.which('git') or 'git'
@@ -593,8 +593,10 @@ def test_a_push_that_really_times_out_and_never_lands_leaves_nothing(
     _gate(one, '#!/bin/sh\nsleep 5\nexit 1\n')
     monkeypatch.setattr(taskclaim, '_PUSH_TIMEOUT_S', 1)
     monkeypatch.setattr(taskclaim, '_LANDING', (0.0, 0.0))
-    with pytest.raises(TaskRefused, match=r'(?s)claim push of pr/demo/feat failed.*killed at its 1 s bound.*Door:'):
+    with pytest.raises(TaskRefused, match=r'(?s)claim push of pr/demo/feat failed.*Door:') as refused:
         _claim(one, 'session-one')
+    # The bound or the remote hanging up on the killed gate may fire first (Windows); either is a named cause.
+    assert any(cause in str(refused.value) for cause in ('killed at its 1 s bound', 'remote end hung up'))
     _nothing_made(one, forge)
 
 
@@ -702,4 +704,47 @@ def test_a_pre_claim_read_that_times_out_names_its_phase_elapsed_time_and_door(
     with pytest.raises(TaskRefused, match=r'(?s)pre-claim read.*timed-out after \d+ s.*Door: ') as refused:
         _claim(one, 'session-one')
     assert 'ls-remote origin refs/heads/pr/demo/feat' in str(refused.value)
+    _nothing_made(one, forge)
+
+
+def _opt_in(clone: Path, table: str) -> str:
+    """*clone*'s base opts in to the family hooks with *table* appended to its pyproject; the new base sha."""
+    (clone / 'pyproject.toml').write_text(f'[tool.dev_lab.hooks]\n{table}', encoding='utf-8', newline='\n')
+    _git(clone, 'add', 'pyproject.toml')
+    _git(clone, 'commit', '-q', '-m', 'chore: opt in to the family hooks')
+    _git(clone, 'push', '-q', 'origin', _BASE)
+    return _git(clone, 'rev-parse', 'HEAD')
+
+
+def test_a_claim_commit_runs_the_family_commit_stage_and_carries_its_stamp(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOOKS-ARE-WIRED: the claim carries the ``Forge-Host`` stamp the head gate's ``hooks-wired`` reads.
+
+    ``commit-tree`` runs no hook, so the claim runs the commit-msg stage itself, or every lane ``task start`` opens
+    reads unwired on its claim. The stage runs with no session: the claim stamps its session itself, so a host-shell
+    session neither replaces it nor puts the claim under the task gate of the integration checkout it is cut from (a
+    required repo). PLANTED control: the base commit, made with no stage, carries none.
+    """
+    for key in native_session.harness_keys():
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(_NATIVE, 'session-of-the-host-shell')
+    one = _clone(forge, tmp_path / 'one')
+    base = _opt_in(one, '\n[tool.dev_lab.task]\nrequired = true\n')
+    _claim(one, 'session-one')
+    stamp = f'--format=%(trailers:key={ORIGIN_HOST},valueonly)'
+    assert _git(forge, 'log', '-1', stamp, 'refs/heads/pr/demo/feat'), 'the claim commit names its origin host'
+    assert _git(forge, 'log', '-1', stamp, base) == ''
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
+
+
+def test_a_claim_the_commit_stage_refuses_says_so_and_leaves_nothing(forge: Path, tmp_path: Path) -> None:
+    """A commit-msg row refusing the claim's message refuses the claim before anything is pushed or made."""
+    one = _clone(forge, tmp_path / 'one')
+    _opt_in(one, '[[tool.dev_lab.hooks.commit-msg]]\nid = "refuse"\nrun = ["git", "--no-such-option"]\n')
+    opener = _Opener()
+    with pytest.raises(TaskRefused, match=r'commit-msg stage exited \d+ on `chore\(claim\): demo/feat`') as refused:
+        _claim(one, 'session-one', opener)
+    assert 'Door:' in str(refused.value)
+    assert opener.opened == []
     _nothing_made(one, forge)

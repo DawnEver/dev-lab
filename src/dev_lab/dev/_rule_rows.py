@@ -356,15 +356,15 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ('tests/test_dev_installdoor.py', 'tests/test_dev_lockcheck.py'),
     ),
     (
-        'NO-CJK-IN-TRACKED-SOURCE',
+        'SCRIPT-MATCHES-LANGUAGE',
         (
-            'No tracked CJK except under `attic/`, root `archived/`, and `<stem>.zh.md|toml|json` beside its English '
-            '`<stem>.md|toml|json` (an orphan is refused by name); memory and tasks are English only, quotes marked '
-            '`(user, translated)` (D26). A population too large for one commit is a RATCHET: a repo declares files '
-            'still carrying CJK in `[tool.dev_lab.cjk] declared`, a NAMED SET that may only shrink; a declared file '
-            'with no CJK left is an ORPHANED waiver, refused like an undeclared one.'
+            'No tracked CJK except under `attic/`, root `archived/`, and a twin in a `[tool.dev_lab.translations] '
+            'languages` tag (`<stem>.<tag>.md|toml|json` beside its source, or `<root>/<tag>/<rel>` under `roots`), '
+            'which carries ASCII and its own script only (orphans refused); memory and tasks are English (D26). A '
+            'RATCHET: files still carrying forbidden text are a `declared` NAMED SET that may only shrink; a declared '
+            'file with none left is an ORPHANED waiver, refused like an undeclared one.'
         ),
-        ('tests/test_dev_cjk.py', 'tests/test_famtests_alwayson.py'),
+        ('tests/test_dev_translations.py', 'tests/test_famtests_alwayson.py'),
     ),
     (
         'INJECTED-DOC-WIDTH-CEILING',

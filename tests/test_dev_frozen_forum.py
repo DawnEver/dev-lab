@@ -269,3 +269,93 @@ def test_a_rows_grant_is_settled_only_by_the_users_ratification(repo: Path) -> N
 
 def test_a_tree_with_no_grants_and_a_good_receipt_is_not_gated(repo: Path) -> None:
     assert _frozen_forum.unreceipted(repo, 'origin/main', _git(repo, 'rev-parse', 'HEAD')) == []
+
+
+def test_apply_grants_on_the_integration_n_head_of_the_tasks_one_open_pr(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pr/<task>/integration's PR closed unmerged; integration-2 heads the task's one open PR (taskhead)."""
+    _git(repo, 'switch', '-qc', f'pr/{_TASK}/integration-2')
+    source = repo / '.git' / 'new-settings'
+    source.write_bytes(b'{"a": 9}\n')
+    assert frozen.main(['draft', _SETTINGS, '--from', str(source)], stdout=io.BytesIO()) == 0
+    monkeypatch.setattr(_frozen_forum, 'forge_head', lambda _root, task: f'pr/{task}/integration-3')
+    assert 'grants only on task' in _said(['apply', '--forum-pass', f'{_TASK}/D700'])  # PLANTED: not its open head
+    monkeypatch.setattr(_frozen_forum, 'forge_head', lambda _root, task: f'pr/{task}/integration-2')
+    assert _said(['apply', '--forum-pass', f'{_TASK}/D700']) == ''
+    assert (repo / _SETTINGS).read_bytes() == b'{"a": 9}\n'
+
+
+# ---- apply writes only the rows its draft names ----------------------------------------------------------------------
+
+
+def _freeze(root: Path, pins: dict[str, str]) -> str:
+    """Write and commit freeze.toml pinning *pins* beside the schema rows and itself; its text."""
+    lines = ''.join(f'"{path}" = "{oid}"\n' for path, oid in pins.items())
+    text = f'[frozen]\n{lines}"{_SCHEMA}" = {{ mode = "rows" }}\n"{frozen.FREEZE_FILE}" = "self"\n'
+    (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    _git(root, 'add', '.')
+    _git(root, 'commit', '-qm', 'chore: re-pin')
+    return text
+
+
+def _commit_file(root: Path, path: str, data: bytes) -> str:
+    (root / path).write_bytes(data)
+    _git(root, 'add', path)
+    return _git(root, 'hash-object', path)
+
+
+def _draft_settings(root: Path, data: bytes) -> None:
+    source = root / '.git' / 'new-settings'
+    source.write_bytes(data)
+    assert frozen.main(['draft', _SETTINGS, '--from', str(source)], stdout=io.BytesIO()) == 0
+
+
+def test_apply_re_pins_only_the_drafted_row_over_the_freeze_as_it_stands(repo: Path) -> None:
+    settings = _git(repo, 'hash-object', _SETTINGS)
+    _freeze(repo, {_SETTINGS: settings, 'pyproject.toml': _commit_file(repo, 'pyproject.toml', b'[x]\n')})
+    _draft_settings(repo, b'{"a": 9}\n')  # the draft's snapshot pins pyproject.toml at [x] and knows no notes.txt
+    manifest = f'[project]\nname = "x"\n\n[tool.dev_lab.freeze]\nrepo = "{_REPO}"\n'.encode()
+    pins = {_SETTINGS: settings, 'pyproject.toml': _commit_file(repo, 'pyproject.toml', manifest)}
+    pins['notes.txt'] = _commit_file(repo, 'notes.txt', b'n\n')
+    before = _freeze(repo, pins)
+    assert _said(['apply', '--forum-pass', f'{_TASK}/D700']) == ''
+    new = _git(repo, 'hash-object', _SETTINGS)
+    assert (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') == before.replace(settings, new)
+
+
+def test_apply_refuses_a_drafted_row_that_moved_under_the_draft(repo: Path) -> None:
+    _draft_settings(repo, b'{"a": 9}\n')
+    _freeze(repo, {_SETTINGS: _commit_file(repo, _SETTINGS, b'{"a": 5}\n')})
+    said = _said(['apply', '--forum-pass', f'{_TASK}/D700'])
+    assert f'{_SETTINGS} moved under the draft' in said
+    assert 'request' in said
+    assert walls.names_its_door(said)
+    assert (repo / _SETTINGS).read_bytes() == b'{"a": 5}\n'
+
+
+def test_repair_restores_the_rows_an_apply_commit_dropped_or_clobbered(repo: Path) -> None:
+    settings = _git(repo, 'hash-object', _SETTINGS)
+    notes = _commit_file(repo, 'notes.txt', b'n\n')
+    manifest = _git(repo, 'hash-object', 'pyproject.toml')
+    before = _freeze(repo, {_SETTINGS: settings, 'pyproject.toml': manifest, 'notes.txt': notes})
+    new = _commit_file(repo, _SETTINGS, b'{"a": 9}\n')
+    _freeze(repo, {_SETTINGS: new, 'pyproject.toml': '0' * 40})  # the whole stale snapshot an apply once wrote
+    out = io.BytesIO()
+    assert frozen.main(['repair'], stdout=out) == 0
+    said = out.getvalue().decode()
+    assert 'restored notes.txt' in said
+    assert 'restored pyproject.toml' in said
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8')
+    assert frozen.parse(text) == frozen.parse(before.replace(settings, new))
+
+
+def test_repair_refuses_a_restored_pin_the_tree_no_longer_matches(repo: Path) -> None:
+    settings = _git(repo, 'hash-object', _SETTINGS)
+    _freeze(repo, {_SETTINGS: settings, 'notes.txt': _commit_file(repo, 'notes.txt', b'n\n')})
+    _commit_file(repo, 'notes.txt', b'moved\n')
+    _git(repo, 'commit', '-qm', 'docs: notes moved')
+    _freeze(repo, {_SETTINGS: _commit_file(repo, _SETTINGS, b'{"a": 9}\n')})
+    said = _said(['repair'])
+    assert 'notes.txt: the tree holds' in said
+    assert walls.names_its_door(said)

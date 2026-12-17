@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from _ops_fixtures import unstaged
 from test_ops_promote import Outcome
 from test_ops_upgrade_follows_a_declared_branch import FOLLOW, Host, _line
 from test_ops_upgrade_installs_the_locked_family import LOCK, OLD, TIP, _config
@@ -47,7 +48,7 @@ class Refusing(Host):
 def _tick(tmp: Path, host: Host, line: upgradefollow.LineReader | None = None) -> tuple[int, str]:
     return upgradefollow.follow(
         _config(tmp, FOLLOW), line=line or _line(), install=host.install, probe=host.probe, alert=host.alert,
-        fetch=lambda _source, ref: (ref, LOCK), candidate=lambda _config: None,
+        fetch=lambda _source, ref: (ref, LOCK), candidate=lambda _config: None, stage=unstaged,
     )  # fmt: skip
 
 

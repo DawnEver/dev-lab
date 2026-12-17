@@ -27,7 +27,7 @@ global tasks repo by the task door, :func:`dev_lab.dev.taskledger.ledger`, user 
   amendment note whose reason says ``moved`` and names ``<old> -> <new>`` (the paths, or two directories ending
   ``/`` that carry a whole scope), with the user's words (:func:`dev_lab.dev.memoryentry.move_approved`). Git
   reads it as ``R`` or as ``D`` + ``A``; both are judged as the move (:func:`_without_approved_moves`);
-* a CJK removal (CJK-REMOVAL, user ruling D195 option A, 2026-12-11) -- NO-CJK-IN-TRACKED-SOURCE covers memory, so
+* a CJK removal (CJK-REMOVAL, user ruling D195 option A, 2026-12-11) -- SCRIPT-MATCHES-LANGUAGE covers memory, so
   an entry carrying CJK is fixed in place (:mod:`dev_lab.dev._memory_cjkremoval`): the new text holds no CJK, and
   line by line every removed line held CJK and pairs, in order within its hunk, with an added line containing that
   removed line minus its CJK as a character subsequence (a gloss such as ``<zh label: graded sampling>`` may stand

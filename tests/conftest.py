@@ -22,7 +22,7 @@ import pytest
 from _box_fake import TEST_MACHINE
 from _roles_fixtures import EVERY_CI, carry
 from lab_commons.box import BOX_ENV, CPU_ENV, INSIDE_ENV
-from lab_commons.config import CONFIG_ENV
+from lab_commons.config import CONFIG_ENV, config_path
 from lab_commons.hostenv import HOME_ENV
 
 from dev_lab.dev import (
@@ -38,9 +38,21 @@ from dev_lab.dev import (
 )
 from dev_lab.dev.lockcheck import uv_version
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
+from dev_lab.dev.ostiers import RECORDS_VAR, SHARD_VAR
 from dev_lab.dev.producer import OUTCOME_VAR
 from dev_lab.dev.reviewgitauth import FORGE_TOKEN_ENVS
 from dev_lab.dev.storage import ROOTS_ENV
+
+#: The machine file this session would read before any test isolates it: a test that reads the LIVE family (a
+#: ``hostsconfig`` test, through ``[devhost] source``) asks for :func:`live_machine_file`, never the test box's.
+_LIVE_MACHINE_FILE: Final = config_path()
+
+
+@pytest.fixture
+def live_machine_file(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the machine file back at the one this session started with (the test box keeps its HOME and ledger)."""
+    monkeypatch.setenv(CONFIG_ENV, str(_LIVE_MACHINE_FILE))
+    return _LIVE_MACHINE_FILE
 
 
 @pytest.fixture(autouse=True)
@@ -71,8 +83,11 @@ def _a_box_of_its_own(
 #: What a CI job's environment carries that no test may inherit: the run id (every simulated review host would
 #: share one run, and a claim naming the reader's own run reads as a killed re-run's), the forge tokens (the
 #: review door refuses them in its environment) and the workflow's ``GIT_CONFIG_COUNT``/``KEY_n``/``VALUE_n``
-#: auth header. A test that means one plants it with ``monkeypatch.setenv``.
-_CI_JOB_ENV: Final = re.compile(r'GITHUB_RUN_ID|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)|' + '|'.join(FORGE_TOKEN_ENVS))
+#: auth header, and a sharded job's slice (:mod:`dev_lab.dev.partshards`: an in-process ``verify.main`` without
+#: ``--part`` refuses a shard). A test that means one plants it with ``monkeypatch.setenv``.
+_CI_JOB_ENV: Final = re.compile(
+    r'GITHUB_RUN_ID|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)|' + '|'.join((SHARD_VAR, RECORDS_VAR, *FORGE_TOKEN_ENVS))
+)
 
 
 @pytest.fixture(autouse=True)

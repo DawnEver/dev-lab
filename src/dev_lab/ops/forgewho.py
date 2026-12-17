@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -30,13 +31,40 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forge import Transport
     from dev_lab.ops.config import OpsConfig
+    from dev_lab.ops.giteaadmin import Forge as GiteaForge
     from dev_lab.ops.judgerole import Judge
     from dev_lab.ops.proberole import Probe
 
-__all__ = ['ROLES', 'WhoRefused', 'run', 'whoami']
+__all__ = [
+    'FILE_ROLES',
+    'ROLES',
+    'Identity',
+    'TokenFile',
+    'WhoRefused',
+    'declared_logins',
+    'identity',
+    'placement_of',
+    'role_file',
+    'run',
+    'token_files',
+    'whoami',
+]
 
 #: The ops roles whose config table holds ``repos`` and a ``tokens`` file per forge host.
 ROLES: Final = ('breakglass', 'probe', 'judge')
+#: Every role whose token file this host holds: :data:`ROLES`, ``[ops.config] token_file`` (a bare token) and
+#: ``[ops.promote] credentials`` (a git credential store, one ``https://<login>:<token>@<host>`` line per forge).
+FILE_ROLES: Final = (*ROLES, 'config', 'promote')
+
+
+@dataclass(frozen=True)
+class TokenFile:
+    """One role's token file on this host: its forge *host* ('' for a store, one per line), *path* and *form*."""
+
+    role: str
+    host: str
+    path: str
+    form: str
 
 
 class WhoRefused(RuntimeError):
@@ -58,6 +86,44 @@ def _get(host: str, path: str, token: str, transport: Transport) -> tuple[int, o
         return status, None
 
 
+@dataclass(frozen=True)
+class Identity:
+    """Who a token is on its forge: its *login* and whether the account is *disabled*, or why it was *refused*."""
+
+    login: str = ''
+    disabled: bool = False
+    refused: str = ''
+
+
+def identity(host: str, token: str, *, transport: Transport = forge_transport) -> Identity:
+    """Gitea's answer to ``GET /api/v1/user`` for *token* on *host*; the token is presented, never said.
+
+    A disabled account is one Gitea reports ``active: false`` or ``prohibit_login: true``; a token Gitea refuses
+    (a deleted or prohibited account, a revoked token) is ``refused`` with the status.
+
+    Raises:
+        OSError: *host* could not be reached.
+
+    """
+    status, body = _get(host, '/api/v1/user', token, transport)
+    if status != HTTPStatus.OK or not isinstance(body, dict):
+        return Identity(refused=f'{host} answered GET /api/v1/user with {status}')
+    disabled = body.get('active') is False or body.get('prohibit_login') is True
+    return Identity(str(body.get('login', '')), disabled=disabled)
+
+
+def declared_logins(forge: GiteaForge | None, role: str) -> tuple[str, ...] | None:
+    """The logins ``[ops.forge.accounts]`` declares that a *role* token file may be; ``None`` when undeclared here.
+
+    A ``breakglass`` file must be a login declared with role ``breakglass``; every other file a declared login.
+    ``None`` on a host that carries no ``[ops.forge]``: the declaration is the forge host's, so nothing compares.
+    """
+    if forge is None:
+        return None
+    rows = forge.accounts.items()
+    return tuple(sorted(login for login, row in rows if role != 'breakglass' or row.get('role') == 'breakglass'))
+
+
 def _host(tokens: Mapping[str, str], forge: str | None, role: str) -> str:
     """*forge* when *role* holds a token for it, else the one host it holds; refused otherwise."""
     if forge is None and len(tokens) == 1:
@@ -66,6 +132,20 @@ def _host(tokens: Mapping[str, str], forge: str | None, role: str) -> str:
         return forge
     msg = f'[ops.{role}.tokens] holds {sorted(tokens) or "no forge"}; name one with --forge'
     raise WhoRefused(msg)
+
+
+def _login(host: str, path: str, token: str, role: str, transport: Transport) -> str:
+    """The login Gitea on *host* says *token* (read from *path*) is.
+
+    Raises:
+        WhoRefused: Gitea refused ``/user``.
+
+    """
+    found = identity(host, token, transport=transport)
+    if found.refused:
+        msg = f'{host} refused the {role} token in {path}: {found.refused}'
+        raise WhoRefused(msg)
+    return found.login
 
 
 def whoami(
@@ -81,12 +161,9 @@ def whoami(
     """
     host = _host(tokens, forge, role)
     token = Path(tokens[host]).read_text(encoding='utf-8').strip()
-    status, body = _get(host, '/api/v1/user', token, transport)
-    if status != HTTPStatus.OK or not isinstance(body, dict):
-        msg = f'{host} refused the {role} token in {tokens[host]}: {status}'
-        raise WhoRefused(msg)
+    login = _login(host, tokens[host], token, role, transport)
     digest = hashlib.sha256(token.encode('utf-8')).hexdigest()[:8]
-    lines = [f'{host}: {role} token (sha256 {digest}) is login {body.get("login")}']
+    lines = [f'{host}: {role} token (sha256 {digest}) is login {login}']
     for url in repos:
         place = forge_of_url(url)
         if place.host != host:
@@ -97,9 +174,44 @@ def whoami(
     return lines
 
 
-def _placement(config: OpsConfig, role: str) -> Breakglass | Probe | Judge | None:
+def placement_of(config: OpsConfig, role: str) -> Breakglass | Probe | Judge | None:
     """The config table of *role* (one of :data:`ROLES`)."""
     return {'breakglass': config.breakglass, 'probe': config.probe, 'judge': config.judge}[role]
+
+
+def token_files(config: OpsConfig) -> list[TokenFile]:
+    """Every token file of every enabled role in :data:`FILE_ROLES` on this host."""
+    found: list[TokenFile] = []
+    for role in ROLES:
+        placement = placement_of(config, role)
+        tokens: Mapping[str, str] = placement.tokens if placement else {}
+        found.extend(TokenFile(role, host, path, 'token') for host, path in sorted(tokens.items()))
+    if config.config_source is not None:
+        source = config.config_source
+        found.append(TokenFile('config', forge_of_url(source.source).host, source.token_file, 'token'))
+    if config.promote is not None:
+        found.append(TokenFile('promote', '', config.promote.credentials, 'store'))
+    return found
+
+
+def role_file(config: OpsConfig, role: str, forge: str | None) -> str:
+    """The token file *role* (one of :data:`FILE_ROLES`) holds for *forge* (its one forge when ``None``).
+
+    Raises:
+        WhoRefused: the role is not enabled, or holds no file for that forge.
+
+    """
+    if role in {'config', 'promote'}:
+        held = [one.path for one in token_files(config) if one.role == role]
+        if not held:
+            msg = f'{config.path} enables no [ops.{role}]'
+            raise WhoRefused(msg)
+        return held[0]
+    placement = placement_of(config, role)
+    if placement is None:
+        msg = f'{config.path} enables no [ops.{role}]'
+        raise WhoRefused(msg)
+    return placement.tokens[_host(placement.tokens, forge, role)]
 
 
 def _repos(placement: Breakglass | Probe | Judge) -> tuple[str, ...]:
@@ -111,7 +223,7 @@ def _repos(placement: Breakglass | Probe | Judge) -> tuple[str, ...]:
 
 def run(config: OpsConfig, args: argparse.Namespace) -> int:
     """``forge token whoami``: 0 with the login said, 2 when not configured or refused."""
-    placement = _placement(config, args.role)
+    placement = placement_of(config, args.role)
     if placement is None:
         emit(f'refused: {config.path} enables no [ops.{args.role}]', err=True)
         return 2

@@ -58,12 +58,13 @@ def test_a_wall_line_carries_a_digest_never_the_command(tmp_path: Path) -> None:
         (REMEDIED, True),
         ("[targets C:/x, which declares no door; repo files named below are C:/y's]\n" + REMEDIED, True),
         ('BLOCKED', False),
-        ('SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule', False),
+        ('SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule', True),
+        ('SOME-RULE: refused.\ndetails: see the manual', False),
         ('', False),
     ],
 )
-def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: str, *, expected: bool) -> None:
-    """PLANTED both ways: a one-line refusal, or one whose only second line is ``details:``, names no door."""
+def test_a_remedy_is_a_door_line_beyond_the_cause(text: str, *, expected: bool) -> None:
+    """PLANTED both ways: a one-line refusal names no door; a ``details: docs-src/...#anchor`` pointer is one."""
     assert walls.names_its_door(text) is expected
 
 
@@ -78,6 +79,8 @@ def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: st
         'memory-adds: commit REFUSED -- an entry was rewritten.\nmemory-adds:   Remedy: commit each entry back.',
         '[pushgate] refused.\n[pushgate] Remedy: the trunk WAITS for the forge.',
         'SOME-RULE: refused.\nsome context\nDoor: python -m dev_lab.dev.thing fix',
+        'filechecks: refused -- a.py fails.\nrun: uv run python -m lab_commons.fmt a.py',
+        'SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule (dev-lab)',
         (
             'SCRATCH-IS-NEVER-COMMITTED: this session left 1 entry: x.\nPromote what is useful into src/ with tests '
             '(a finding into memory), then python -m dev_lab.dev.scratch discard x --as one-off'
@@ -103,10 +106,10 @@ def test_a_refusal_with_no_door_line_stays_doorless(text: str) -> None:
 
 
 def test_the_live_and_recorded_paths_take_one_door_test(tmp_path: Path) -> None:
-    """ONE DOOR TEST: ``names_its_door`` is the only one; a pointer-only refusal read live is door-less too."""
+    """ONE DOOR TEST: ``names_its_door`` is the only one; a refusal with no door line read live is door-less too."""
     with pytest.raises(AttributeError):
         _ = importlib.import_module(walls.__name__).has_remedy
-    text = 'PreToolUse:Bash hook error: SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule'
+    text = 'PreToolUse:Bash hook error: SOME-RULE: refused.\nsee the manual'
     payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {}, 'error': text}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
     assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
@@ -775,3 +778,31 @@ def test_the_harness_foreground_sleep_block_is_excluded_with_a_named_reason(tmp_
     payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'error': text}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
     assert not walls.ledger(tmp_path).exists()
+
+
+@pytest.mark.parametrize(
+    'command',
+    ['git worktree add -b pr/t/x .claude/worktrees/x origin/main', 'git -C repo checkout main', 'git switch x'],
+)
+def test_a_tree_command_that_ran_out_of_space_is_answered_with_the_tree_doors(
+    tmp_path: Path, command: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ENOSPC on a worktree add or checkout names the volume and the doors that free trees."""
+    error = 'Exit code 128\nfatal: could not write new index file: No space left on device'
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {'command': command}}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps({**payload, 'error': error}))) == 0
+    said = capsys.readouterr()
+    shown = said.out + said.err
+    assert 'DISK-FULL: ' in shown
+    assert '-m dev_lab.dev.worktrees --prune' in shown
+    assert '--reap-orphans' in shown
+
+
+def test_a_full_volume_outside_a_tree_command_is_not_answered_with_the_tree_doors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    error = 'Exit code 1\nNo space left on device'
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {'command': 'cp a b'}}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps({**payload, 'error': error}))) == 0
+    said = capsys.readouterr()
+    assert '--reap-orphans' not in said.out + said.err

@@ -24,6 +24,11 @@ keys to the tables, never to an owner's name, so a repo renames its owners freel
     [rust.std]                   # restricted std paths or tokens (unsafe, extern "C") -> crates; unlisted = allowed;
     "std::env" = { crates = [], reason = "..." }     # kind normal (default) judges src/, build judges build.rs only
     "std::fs" = { crates = ["contracts"], kind = "build", reason = "the build writes OUT_DIR" }
+    [typescript.packages]        # workspace package dir -> the workspace packages it may depend on; acyclic
+    "packages/scene" = []        # (judged by :mod:`dev_lab.dev.tsdeps` from each package.json)
+    "packages/app" = ["packages/scene"]
+    [typescript.npm]             # npm package -> workspace package dirs ("*" = all); an unlisted one is refused
+    three = { packages = ["packages/scene"], reason = "..." }
 
 There is no crate table: a workspace crate lives at ``rust/crates/<owner path>`` (``rust/crates/compile/assemble``,
 named ``compile_assemble``), so it IS a stage of the Python owner graph, and its Cargo edges are judged by the same
@@ -79,6 +84,7 @@ _RULE: Final = 'OWNER-DAG'
 _SHAPE: Final = {
     'python': {'owners', 'siblings', 'importers', 'packages', 'stdlib'},
     'rust': {'external', 'std'},
+    'typescript': {'packages', 'npm'},
 }
 _EDGE_KEYS: Final = frozenset({'name', 'adds'})
 _DETAILS: Final = 'details: docs-src/dev/refusals.md#owner-dag (dev-lab)'
@@ -121,6 +127,10 @@ class Declared:
     stdlib: Mapping[str, Grant]
     external: Mapping[str, Grant]
     std: Mapping[str, Grant]
+    #: ``[typescript.packages]``: workspace package dir -> the workspace package dirs it may depend on.
+    workspace: Mapping[str, tuple[Edge, ...]]
+    #: ``[typescript.npm]``: npm package -> the workspace package dirs granted it.
+    npm: Mapping[str, Grant]
 
 
 def crate_key(name: str) -> str:
@@ -320,7 +330,7 @@ def load(root: Path) -> Declared | None:
     if not path.is_file():
         return None
     data = _read(path)
-    python, rust = data.get('python', {}), data.get('rust', {})
+    python, rust, typescript = data.get('python', {}), data.get('rust', {}), data.get('typescript', {})
     owners = _edges('python.owners', python.get('owners', {}))
     return Declared(
         owners=owners,
@@ -330,4 +340,6 @@ def load(root: Path) -> Declared | None:
         stdlib=_grants('python.stdlib', python.get('stdlib', {}), 'owners'),
         external=_grants('rust.external', rust.get('external', {}), 'crates', rust_external=True),
         std=_grants('rust.std', rust.get('std', {}), 'crates'),
+        workspace=_edges('typescript.packages', typescript.get('packages', {})),
+        npm=_grants('typescript.npm', typescript.get('npm', {}), 'packages'),
     )

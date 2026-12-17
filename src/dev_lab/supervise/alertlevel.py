@@ -15,14 +15,18 @@ Notifier, the same set):
 * :data:`SERVER_PRESSURE` -- a SERVER host (never a workstation) critically pressed: disk >= 95 % or memory
   exhausted (:mod:`dev_lab.supervise.components.pressure`, :mod:`dev_lab.dev.hostalarm` for an integrator host);
 * :data:`CONSENT_LOCKOUT` -- the consent issuer locked out while NO grant of the user is in flight on it
-  (unsolicited); a lockout during the user's own request is :data:`CONSENT_LOCKOUT_SOLICITED`, a digest kind.
+  (unsolicited); a lockout during the user's own request is :data:`CONSENT_LOCKOUT_SOLICITED`, a digest kind;
+* :data:`RELOCK_STUCK` (D216) -- one repo's ops relock failing on :data:`dev_lab.ops.relockwatch.ESCALATE_AFTER`
+  consecutive runs, paged once per (repo, cause) (:func:`dev_lab.ops.relockwatch.failures`): forge-a1 failed one
+  repo's relock for ~10 h with only a digest line, and its ``pr/relock`` just stopped moving.
 
 The machine's ``[alerts]`` table overrides it: ``page = [kinds]`` adds kinds to paging, ``digest = [kinds]`` moves
 kinds out of it (digest wins). Any other kind is digest.
 
-THE PAGING KINDS ARE CONDITIONS (:data:`CONDITIONS`), paged by :meth:`Router.state`: ONCE on entering the state
-(after its :data:`HOLD`), ONCE on recovery ("recovered: ..."), never while it persists. Their open episodes live in
-``alert-pages.json`` beside the machine file. Every other alert is an EVENT (:meth:`Router.alert`): a page-level one
+THE PAGING KINDS BUT :data:`RELOCK_STUCK` ARE CONDITIONS (:data:`CONDITIONS`), paged by :meth:`Router.state`: ONCE
+on entering the state (after its :data:`HOLD`), ONCE on recovery ("recovered: ..."), never while it persists. Their
+open episodes live in ``alert-pages.json`` beside the machine file. :data:`RELOCK_STUCK` is an EVENT whose repeat
+its reader suppresses. Every other alert is an EVENT (:meth:`Router.alert`): a page-level one
 is sent now, a digest one is appended to ``alert-digest.jsonl`` beside ``forge-alarms.json``.
 
 THE DIGEST IS FLUSHED ONCE A DAY (:meth:`Router.flush`) at the first route at or after ``[alerts] digest_at``
@@ -64,6 +68,7 @@ __all__ = [
     'PAGE',
     'PAGES',
     'PRESSURE_COMPONENT',
+    'RELOCK_STUCK',
     'SERVER_PRESSURE',
     'SUPERVISE_REFUSED',
     'SUPERVISION',
@@ -87,14 +92,18 @@ SERVER_PRESSURE: Final = 'server-pressure'
 CONSENT_LOCKOUT: Final = 'consent-lockout'
 #: A lockout while the user's own grant is in flight: the user is typing; told in the digest.
 CONSENT_LOCKOUT_SOLICITED: Final = 'consent-lockout-solicited'
+#: One repo's ops relock failing run after run (D216): an event its reader pages once per (repo, cause).
+RELOCK_STUCK: Final = 'relock-stuck'
 
-#: The default page table; ``[alerts] page``/``digest`` override it.
-PAGES: Final = frozenset({HEALTH, FLEET_DARK, SUPERVISE_REFUSED, SERVER_PRESSURE, CONSENT_LOCKOUT})
 #: The kinds that are a state with an entry and a recovery (paged by :meth:`Router.state`).
-CONDITIONS: Final = PAGES
+CONDITIONS: Final = frozenset({HEALTH, FLEET_DARK, SUPERVISE_REFUSED, SERVER_PRESSURE, CONSENT_LOCKOUT})
+#: The default page table; ``[alerts] page``/``digest`` override it.
+PAGES: Final = CONDITIONS | {RELOCK_STUCK}
 #: How long a condition must hold continuously before it pages.
 HOLD: Final[Mapping[str, timedelta]] = {HEALTH: timedelta(minutes=15), FLEET_DARK: timedelta(hours=1)}
-#: When the day's digest goes out, unless ``[alerts] digest_at`` declares another (toolchain ledger D191).
+#: When the day's digest goes out, unless ``[alerts] digest_at`` declares another (toolchain ledger D191); the one
+#: source :data:`dev_lab.supervise.config.DEFAULTS` declares it from (config imports the tomlkit-backed loader, which
+#: the light merge door's verbs reaching this module must not).
 DIGEST_AT: Final = '08:00 UTC'
 #: The key ``digest_at`` replaced (D191: a value carries its unit and zone), refused naming its replacement.
 _RETIRED_DIGEST_HOUR: Final = 'digest_hour'

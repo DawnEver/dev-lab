@@ -8,11 +8,11 @@ only if it is DECLARED, and small archives stay on the forge.
 
 ## Set up an HPC account (once per account)
 
-On the login host (Ada), with a machine that has a browser beside you:
+On the cluster login host, with a machine that has a browser beside you:
 
 1. `rclone config` -> `n` (new remote), name `hpc-data`, storage `onedrive`; leave client id and secret blank.
 2. At "Use web browser to automatically authenticate?" answer `n`. On the machine with a browser run
-   `rclone authorize "onedrive"`, sign in as yourself, and paste the token it prints back into Ada.
+   `rclone authorize "onedrive"`, sign in as yourself, and paste the token it prints back into the login host.
 3. Choose `sharepoint` ("Sharepoint site name or URL"), give the site of the team "HPC Data", and pick its
    `Documents` library. The remote then reads `drive_type = documentLibrary`.
 4. `chmod 600 ~/.config/rclone/rclone.conf` -- it holds your token.
@@ -199,6 +199,6 @@ cap = "0 GiB"              # per writer; 0 = no cap
   under `output/` (`REPORTS-LIVE-IN-MEMORY`). `output/` holds only what a program can regenerate.
 - A file outside every checkout is nobody's artifact: an agent writes into the checkout's
   `output/logs/<yy>/<mm>/<dd>/<kind>/` or `scratch/`, never into a temp, `var` or `src` root -- not even into a
-  checkout there, an abandoned old version (user ruling 2026-11-06) -- or loose into the home
+  checkout there, an abandoned old version -- or loose into the home
   (`WRITES-STAY-IN-THE-TREE`, [refusals](refusals.md#writes-stay-in-the-tree)). `python -m dev_lab.dev.tmpsweep`
   lists those roots; `--apply` ages old temp entries out (a person's command or a scheduled task; hooks only report).

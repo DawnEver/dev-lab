@@ -77,6 +77,9 @@ its ``[tool.dev_lab.native.vendor]`` rows :data:`~dev_lab.dev.nativewheels.VENDO
 (:mod:`dev_lab.dev.nativewheels`), and its promote job dispatches the wheels on the trunk it promoted; a repo
 without them renders none.
 
+A SITE DEPLOY IS OPT-IN: a repo's ``[tool.dev_lab.deploy]`` adds :data:`~dev_lab.dev.sitedeploy.WORKFLOW` on its
+forge (:mod:`dev_lab.dev.sitedeploy`), its setup the base's ``setup`` steps, and its promote job dispatches it.
+
 THE REVIEW TOOLING IS PINNED ONCE, BY LOCKS: the ``door`` steps install the dev-lab commit the BASE's ``uv.lock`` pins
 (dev-lab #18), and the ``method`` steps the ai-lab commit THAT dev-lab's lock pins (its ``review`` group) --
 never a floating branch, and never the PR head's own lock (F-76c85dbc4b77).
@@ -96,7 +99,7 @@ from typing import Any, Final, cast
 from lab_commons import extras
 from lab_commons.log import emit
 
-from dev_lab.dev import hostedjobs, hostedparts, nativewheels
+from dev_lab.dev import hostedjobs, hostedparts, nativewheels, sitedeploy
 from dev_lab.dev._forgebackends import BACKENDS, JUDGE_HOST, backend_for, require_producer
 from dev_lab.dev.ciworkflowrefusals import (
     MACOS_PLACEHOLDER,
@@ -105,6 +108,7 @@ from dev_lab.dev.ciworkflowrefusals import (
     refuse_ambient_venv,
     refuse_everything,
     refuse_foreign_python,
+    toolchains,
 )
 from dev_lab.dev.ciworkflowshape import (
     BASE_PATH,
@@ -122,7 +126,6 @@ from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, policy_from
 from dev_lab.dev.nightlycron import scheduled
-from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS
 from dev_lab.dev.roles import HOST, REVIEW, ROLES_ENV, Roles, roles_at
 from dev_lab.dev.verifybox import wall_of
 
@@ -264,6 +267,8 @@ def declared_paths(root: Path) -> frozenset[str]:
         names.add(nativewheels.WORKFLOW)
     if nativewheels.vendor_workflow(text, origin) is not None:
         names.add(nativewheels.VENDOR_WORKFLOW)
+    if sitedeploy.deploy_workflow(text, origin) is not None:
+        names.add(sitedeploy.WORKFLOW)
     return frozenset((WORKFLOW_DIRS[forge] / name).as_posix() for name in names)
 
 
@@ -289,6 +294,9 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
     hosted_on = forge
     for name in base_names(forge):
         declared.setdefault(name, {})
+    # The merge waits on declared merge_checks IN PLACE of the head gates and security (user ruling 2026-11-12):
+    # GATES would post statuses no merge reads, from a door a lockless manifest cannot install.
+    declared.pop(GATES, None) if _merge_checks(text, origin) else None
     shared = merge(base.get(SHARED, {}), declared.pop(SHARED, {}))
     if roles.kind(REVIEW) == HOST:
         require_producer(BACKENDS[forge], JUDGE_HOST, f'{origin}: review bound to a host (a judge)')
@@ -330,17 +338,33 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
             )
             raise ValueError(msg)
         out[name] = (WORKFLOW_DIRS['github'], wheels)
+    deploy = sitedeploy.deploy_workflow(text, origin)
+    rendered = {} if deploy is None else _named(expand(deploy, shared), integration, timeout, extras_words)
+    out.update(_deploy_placed(rendered, origin, WORKFLOW_DIRS[hosted_on]))
     return follow_checks(_dispatching(out, text, origin))
+
+
+def _deploy_placed(rendered: object, origin: str, directory: Path) -> dict[str, tuple[Path, dict[str, Any]]]:
+    """The rendered deploy workflow (:mod:`dev_lab.dev.sitedeploy`) placed in *directory*; none when empty.
+
+    Its sync is refused unless it runs on the family Python, as every base workflow's.
+    """
+    workflow = cast('dict[str, Any]', rendered)
+    if not workflow:
+        return {}
+    refuse_foreign_python(workflow, f'{origin} [tool.dev_lab.deploy]')
+    return {sitedeploy.WORKFLOW: (directory, workflow)}
 
 
 def _dispatching(
     rendered: dict[str, tuple[Path, dict[str, Any]]], text: str, origin: str
 ) -> dict[str, tuple[Path, dict[str, Any]]]:
-    """*rendered* with ci.yml's promote job dispatching the wheels: its token push of the trunk starts none."""
+    """*rendered* with ci.yml's promote job dispatching the wheels and the deploy: its token push starts none."""
     if 'ci.yml' not in rendered:
         return rendered
     where, ci = rendered['ci.yml']
-    return {**rendered, 'ci.yml': (where, nativewheels.dispatched(ci, text, origin))}
+    ci = sitedeploy.dispatched(nativewheels.dispatched(ci, text, origin), text, origin)
+    return {**rendered, 'ci.yml': (where, ci)}
 
 
 def follow_checks(rendered: dict[str, tuple[Path, dict[str, Any]]]) -> dict[str, tuple[Path, dict[str, Any]]]:
@@ -367,6 +391,13 @@ def follow_checks(rendered: dict[str, tuple[Path, dict[str, Any]]]) -> dict[str,
     return out
 
 
+def _merge_checks(text: str, origin: str) -> tuple[str, ...]:
+    """The ``[tool.dev_lab.integrator] merge_checks`` pyproject *text* declares; none without the table."""
+    if not declared_table(tomllib.loads(text), 'integrator', {}):
+        return ()
+    return policy_from(text, origin).merge_checks
+
+
 def _integration(text: str, origin: str) -> str:
     """The integration branch pyproject *text* declares; :data:`FAMILY_INTEGRATION` when it declares no table."""
     if not declared_table(tomllib.loads(text), 'integrator', {}):
@@ -386,16 +417,15 @@ def _named(value: object, integration: str, timeout: int, extras_words: str = ''
     """*value* with its placeholders rendered (integration branch, part timeout, declared extras, Python). PURE.
 
     :data:`INTEGRATION_PLACEHOLDER` in every string becomes *integration*, :data:`EXTRAS_PLACEHOLDER` the
-    *extras_words*, :data:`PYTHON_PLACEHOLDER` the family :data:`RUNNER_SYNC_FLAGS`, :data:`VENV_PLACEHOLDER`
-    :data:`FAMILY_VENV`, :data:`MACOS_PLACEHOLDER` :data:`MACOS_PROVISION`; a string that IS
+    *extras_words*, the family toolchains' placeholders as :func:`~dev_lab.dev.ciworkflowrefusals.toolchains` renders
+    them; a string that IS
     :data:`PART_TIMEOUT_PLACEHOLDER` becomes the int *timeout*.
     """
     if value == PART_TIMEOUT_PLACEHOLDER:
         return timeout
     if isinstance(value, str):
         named = value.replace(INTEGRATION_PLACEHOLDER, integration).replace(EXTRAS_PLACEHOLDER, extras_words)
-        named = named.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(VENV_PLACEHOLDER, FAMILY_VENV)
-        return named.replace(MACOS_PLACEHOLDER, MACOS_PROVISION)
+        return toolchains(named)
     if isinstance(value, dict):
         return {key: _named(item, integration, timeout, extras_words) for key, item in value.items()}
     if isinstance(value, list):
@@ -408,7 +438,7 @@ def light_gates(root: Path) -> bool:
 
     Then the security scan and the head gates are that workflow's, never the HPC serve tick's
     (:func:`dev_lab.dev.forgeservesteps.prompt`). A GitHub repo, or a Gitea one whose ``merge`` role is not on ``ci``,
-    renders no :data:`GATES`.
+    renders no :data:`GATES`, nor does one declaring ``merge_checks`` (its merge waits on those instead).
     """
     return repo_forge(root) == 'gitea' and GATES in _placed(root)
 
@@ -437,11 +467,18 @@ def drift(root: Path) -> list[str]:
     for directory in WORKFLOW_DIRS.values():
         if (root / directory).is_dir():
             out += [
-                f'{path}: a workflow no [tool.dev_lab.ci] table declares -- hand-written; declare it in TOML'
+                f'{path}: {_undeclared_why(path)}'
                 for path in sorted((root / directory).iterdir())
                 if path.suffix in {'.yml', '.yaml'} and declared.get(path.name, (None,))[0] != directory
             ]
     return out
+
+
+def _undeclared_why(path: Path) -> str:
+    """Why *path*, a workflow file no render places, is drift -- and its door."""
+    if _rendered_here(path):
+        return f'an earlier render wrote it and nothing renders it now -- re-render (`{RENDER_COMMAND}`) removes it'
+    return 'a workflow no [tool.dev_lab.ci] table declares -- hand-written; declare it in TOML'
 
 
 def _rendered_here(path: Path) -> bool:

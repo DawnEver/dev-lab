@@ -20,8 +20,9 @@ from typing import Final
 
 from dev_lab.dev import devdeclared
 from dev_lab.dev._scratch_owners import live
-from dev_lab.dev.checkout import git_out, worktrees
+from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.devschema import SESSION_WORKTREES
+from dev_lab.dev.gitdirs import git_dir
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.venvpath import running_interpreter
 
@@ -54,8 +55,9 @@ def declared_cap() -> int | None:
 
 
 def _marker(tree: Path) -> Path | None:
-    path = (git_out(tree, 'rev-parse', '--path-format=absolute', '--git-path', SESSION_MARK) or '').strip()
-    return Path(path) if path else None
+    """*tree*'s own admin-directory mark, read from git's files (no subprocess: the Stop census asks every lane)."""
+    own = git_dir(tree) if (tree / '.git').exists() else None
+    return own / SESSION_MARK if own is not None else None
 
 
 def mark(tree: Path, session: str) -> None:

@@ -24,7 +24,7 @@ from dev_lab.dev._task_io import TaskRefused
 _DAY = '2026-12-06'
 _AT = datetime(2026, 12, 6, 11, 0, tzinfo=UTC).timestamp()
 _SLUG = 'toolchain'
-#: The ruling's reason, written as escapes (NO-CJK-IN-TRACKED-SOURCE).
+#: The ruling's reason, written as escapes (SCRIPT-MATCHES-LANGUAGE).
 _REASON = '\u7c7b\u578b\u9519\u8bef\u4e0a\u9650\u6309\u5e73\u53f0\u5206\u522b\u8bb0\u5f55'
 _PROMPT = '\u6211\u91cd\u590d\u8fc7\u65e0\u6570\u904d\u4e86\uff01 ' + _REASON + ' 10 \u540c\u610f'
 

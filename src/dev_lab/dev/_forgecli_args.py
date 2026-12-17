@@ -15,7 +15,7 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
+from dev_lab.dev import forgedraft, forgepr, prheads, privatemarkers, queuecomment, rulingcomment
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.forgepublish import issue_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
@@ -96,14 +96,9 @@ def _edit_args(editing: argparse.ArgumentParser) -> None:
     )
 
 
-def _issue_number(sub: argparse.ArgumentParser, verb: str) -> None:
-    """``issue view|close N``; a close also takes the verification line CLOSE-ON-VERIFIED-ORIGIN reads."""
+def _issue_number(sub: argparse.ArgumentParser) -> None:
+    """``issue view|close N``; a tracked issue's close is ``forge task verify N --close`` (CLOSE-ON-VERIFIED-ORIGIN)."""
     sub.add_argument('number', type=int)
-    if verb == 'close':
-        sub.add_argument(
-            '--verified', default=None,
-            help=f'a {issuetracked.TRACKED} issue closes only with `{issuetracked.LINE_FORMAT}`',
-        )  # fmt: skip
 
 
 def pr_verbs(names: Iterable[str]) -> str:
@@ -146,7 +141,7 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument('--limit', type=int, default=30)
     listing.add_argument('--label', action='append', default=[], help='only issues carrying it (repeatable)')
     for name in ('view', 'close'):
-        _issue_number(_verb(issue, name), name)
+        _issue_number(_verb(issue, name))
     _reopen_args(_verb(issue, 'reopen'))
     create = _verb(issue, 'create')
     create.add_argument('--title', required=True)
@@ -199,7 +194,10 @@ def parser() -> argparse.ArgumentParser:
     moving.add_argument('--reason', required=True, help='why; posted as a comment before the move')
     opened = _verb(pr, 'create', PR_MEANINGS['create'])
     opened.add_argument('--title', required=True)
-    opened.add_argument('--body', default='')
+    opened.add_argument(
+        '--body', default='',
+        help='a re-land names each branch it replaces on a line `Supersedes: <branch>`: pruned once it merges (D217)',
+    )  # fmt: skip
     opened.add_argument('--body-file', help=_BODY_FILE)
     opened.add_argument('--head', required=True)
     opened.add_argument('--base', required=True)
@@ -222,6 +220,28 @@ def parser() -> argparse.ArgumentParser:
     return built
 
 
+def _target_refusal(args: argparse.Namespace, root: Path) -> str:
+    """A ``pr create`` head ``pr_heads`` refuses, a ``pr retarget`` base not declared, a queue-issue hand comment."""
+    if (args.noun, args.verb) == ('pr', 'create'):
+        return prheads.head_refusal(root, args.head)
+    if (args.noun, args.verb) == ('pr', 'retarget'):
+        return forgepr.retarget_refusal(args.number, args.base, forgepr.declared_bases(root))
+    if (args.noun, args.verb) == ('issue', 'comment'):
+        return queuecomment.comment_refusal(root, args.number) or ''
+    return ''
+
+
+def _issue_text_refusal(
+    args: argparse.Namespace, root: Path, env: Mapping[str, str] | None, transport: Transport
+) -> str | None:
+    """An issue's kind label on create; on comment, BROADCAST-FROM-JOURNAL and RELAY-IS-NOT-DONE."""
+    if (args.noun, args.verb) == ('issue', 'create'):
+        return issue_refusal(root, args.label)
+    if (args.noun, args.verb) == ('issue', 'comment'):
+        return rulingcomment.door_refusal(root, args.number, args.body, repo=args.repo, env=env, transport=transport)
+    return None
+
+
 def refused(
     parser: argparse.ArgumentParser,
     args: argparse.Namespace,
@@ -242,16 +262,14 @@ def refused(
         parser.error('pr edit: nothing to write -- give --title T, --body B, --body-file F or --append-line L')
     if (args.noun, args.verb) == ('pr', 'create') and args.ready and args.ready_when_current:
         parser.error('pr create: --ready opens it ready; --ready-when-current opens a draft -- choose one')
-    if (args.noun, args.verb) == ('pr', 'retarget') and (
-        said := forgepr.retarget_refusal(args.number, args.base, forgepr.declared_bases(root))
-    ):
+    if said := _target_refusal(args, root):
         return said
     if (published := _PUBLISHED_TEXT.get((args.noun, args.verb))) is None:
         return None
     what, texts = published
     if said := _body_read(args) or _lost(what, texts(args)):
         return said
-    if (args.noun, args.verb) == ('issue', 'create') and (said := issue_refusal(root, args.label)):
+    if said := _issue_text_refusal(args, root, env, transport):
         return said
     private, why = privatemarkers.repo_is_private(root, env=env, transport=transport)
     if private:

@@ -2501,3 +2501,103 @@ door = "python -m dev_lab.dev.baselines put --lock <references.lock> --kind ... 
 ruling = "user ruling 2026-12-03: Oracle holds lock-named objects only (D332); the directory upload retired"
 since = "2026-12-03"
 scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.dev_lab.cjk"
+class = "renamed"
+new = "tool.dev_lab.translations"
+door = "declare [tool.dev_lab.translations] languages = [...], roots = [...], declared = [...]; dev_lab.dev.translations.declared_translations refuses the old table by name"
+ruling = "adopting-repo ruling 2026-12-11: language is not essential to any fact; English is the source, every further language a declared translation"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "option"
+old = "translation_roots"
+class = "renamed"
+new = "roots"
+door = "[tool.dev_lab.translations] roots = [\"<dir>\", ...]: <dir>/<tag>/<rel> renders <dir>/<rel> for every declared language"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "TRANSLATION_SUFFIXES"
+class = "renamed"
+new = "TRANSLATION_EXTENSIONS"
+door = "dev_lab.dev.translations.TRANSLATION_EXTENSIONS with the declared languages (dev_lab.dev.translations.Translations): <stem>.<tag>.<ext>"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "translation_source"
+class = "renamed"
+new = "translation_twin"
+door = "dev_lab.dev.translations.translation_twin(name, translations) -> Twin(source, language) | None"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "translation_exempted"
+class = "renamed"
+new = "file_language"
+door = "dev_lab.dev.translations.file_language(name, corpus, translations): a translation is judged in its language, no longer exempt"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "declared_cjk"
+class = "renamed"
+new = "declared_translations"
+door = "dev_lab.dev.translations.declared_translations(root) -> (Translations, declared)"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "cjk_pattern"
+class = "renamed"
+new = "forbidden_ranges"
+door = "dev_lab.dev.translations.forbidden_ranges(language) with dev_lab.dev.translations.find_cjk(text, ranges)"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "NO-CJK-IN-TRACKED-SOURCE"
+class = "renamed"
+new = "SCRIPT-MATCHES-LANGUAGE"
+door = "SCRIPT-MATCHES-LANGUAGE: English source carries no CJK, a declared translation only its language's scripts (docs-src/dev/refusals.md#script-matches-language)"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.cjk"
+class = "renamed"
+new = "dev_lab.dev.translations"
+door = "dev_lab.dev.translations: the same names (Translations, scan_files, ratchet, CJK_RANGES, ...), the module now guards every declared language"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.famtests.trackedcjk"
+class = "renamed"
+new = "dev_lab.dev.famtests.trackedscripts"
+door = "dev_lab.dev.famtests.trackedscripts: take_scan, assert_every_translation_has_its_source, assert_no_tracked_non_ascii"
+since = "2026-12-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "check_no_cjk"
+class = "renamed"
+new = "check_scripts"
+door = "dev_lab.dev.famtests.alwayson.check_scripts(root): the always-on SCRIPT-MATCHES-LANGUAGE row"
+since = "2026-12-11"
+scope = "family"

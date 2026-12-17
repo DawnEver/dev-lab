@@ -12,7 +12,16 @@ from _forge_state import StateForge
 from dev_lab.dev import forgebreakglass, forgelanding, forgemergecall
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecontexts import REVIEW_CONTEXT
-from dev_lab.dev.forgelanding import ADMISSION, CLAIM_ONLY, PRODUCER, REVIEW, breakglass_landing, landing_walls
+from dev_lab.dev.forgegates import Wall
+from dev_lab.dev.forgelanding import (
+    ADMISSION,
+    CLAIM_ONLY,
+    HAND_EDITED,
+    PRODUCER,
+    REVIEW,
+    breakglass_landing,
+    landing_walls,
+)
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.roles import CI, HPC, Roles
 
@@ -34,8 +43,10 @@ def _repo(root: Path) -> None:
     )
 
 
-def _pull(forge: StateForge, *, body: str = VERDICT, paths: tuple[str, ...] = ('src/pkg/x.py',)) -> int:
-    number = forge.add_pull('pr/t/x', 'integrate/main', sha=HEAD, body=body)
+def _pull(
+    forge: StateForge, *, body: str = VERDICT, paths: tuple[str, ...] = ('src/pkg/x.py',), sha: str = HEAD
+) -> int:
+    number = forge.add_pull('pr/t/x', 'integrate/main', sha=sha, body=body)
     forge.files[number] = list(paths)
     return number
 
@@ -69,13 +80,17 @@ def test_a_claim_only_head_is_refused_naming_the_door(
 def test_a_head_without_its_evidence_is_refused_naming_admission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The head is a real commit of the judging checkout: its declaration reads, and the missing parts are named."""
     _repo(tmp_path)
+    run_git(tmp_path, 'init', '-q', '-b', 'integrate/main')
+    head = commit(tmp_path, 'pyproject.toml', (tmp_path / 'pyproject.toml').read_text(encoding='utf-8'))
     _bound(monkeypatch, HPC)
     forge = StateForge()
-    number = _pull(forge, body='trust me')
+    number = _pull(forge, body='trust me', sha=head)
     (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
     assert wall.rule == ADMISSION
-    assert 'needs-evidence: the forge tests/<part> verdict' in wall.cause  # VERDICTS-FROM-THE-FORGE
+    assert f'needs-evidence: VERDICTS-FROM-THE-FORGE: the tests/<part> verdict at head {head[:12]}' in wall.cause
+    assert 'unreadable' not in wall.cause
     assert f'forge admission {number}' in wall.door
 
 
@@ -225,3 +240,23 @@ def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkey
     (wall,) = breakglass_landing(work, forge, forge.pr_view(number))
     assert wall.rule == ADMISSION
     assert 'base.txt' in wall.cause
+
+
+@pytest.mark.parametrize('breakglass', [False, True])
+def test_a_hand_edited_ir_version_is_refused_and_break_glass_does_not_waive_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, breakglass: bool
+) -> None:
+    """IR-VERSION-HAND-EDITED (D220): the landing gate asks the wall at both doors, judged at the landed head."""
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    asked: list[str] = []
+
+    def wall(_root: Path, _pull: object, head: str) -> list[Wall]:
+        asked.append(head)
+        return [Wall(HAND_EDITED, 'edits ir/VERSION', 'restore it')]
+
+    monkeypatch.setattr(forgelanding, 'hand_edit_walls', wall)
+    forge = StateForge()
+    rules = _rules(tmp_path, forge, _pull(forge), breakglass=breakglass)
+    assert HAND_EDITED in rules
+    assert asked == [HEAD]

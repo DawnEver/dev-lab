@@ -49,7 +49,7 @@ import lab_commons.launch as _door
 from dev_lab.dev.branchlocal import main, reclaim_gone
 from dev_lab.dev.branchset import checked_out, declared_branchset
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.deletejudge import NOTHING_LANDED, ORIGIN, Verdict, grant, judge, unlanded, wrote_nothing
+from dev_lab.dev.deletejudge import NOTHING_LANDED, ORIGIN, Verdict, grant, judge, landed_by, unlanded, wrote_nothing
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgealarm import PRUNED, Alarm, sound
 from dev_lab.dev.forgepulls import pr_list
@@ -90,13 +90,11 @@ UNAPPROVED: Final = (
     '[branchprune] discard: --approved "<the user words>" is required: it drops commits held nowhere else, '
     'so only the user orders it'
 )
-#: What a LOSSY refusal adds: the two doors MERGE-OR-DELETE leaves (D22, no tags). Never a content-neutral merge
-#: (dev-lab #611): ``git merge -s ours`` makes the commits ancestors, so every ancestry check reads them landed, and
-#: their content is lost; the user approves what a discard drops, or the branch is left alone.
+#: A LOSSY refusal's doors (D22 no tags, D217); never ``git merge -s ours`` (#611): ancestors whose content is lost.
 MERGE_OR_DISCARD: Final = (
-    'MERGE-OR-DELETE (D22, no tags): MERGE what is still wanted through a PR; or show the user what dropping it '
-    'discards and, only on their words, ' + DISCARD_DOOR + '; else leave it. Never `git merge -s ours`: it keeps '
-    'the commits as ancestors and loses their content'
+    'MERGE-OR-DELETE (D22): MERGE what is still wanted through a PR; or, on their words, ' + DISCARD_DOOR + '; '
+    'or, reimplemented on integration (D217), branchprune delete {branch} --superseded-by <commit> --evidence '
+    '"<file>:<line> <tests/x.py::test_y>; ..."; else leave it. Never `git merge -s ours`: it loses the content'
 )
 
 
@@ -353,8 +351,8 @@ def landed(root: Path, policy: Policy, ref: str) -> Verdict:
         lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in holders)) or '').split()
         return Verdict(branch, sha, lost=tuple(lost), refused=NOTHING_LANDED.format(branch=branch))
     files = unlanded(root, sha, holders, policy.integration, exempt=frozenset())
-    if not files:
-        return Verdict(branch, sha, container=f'{policy.integration} (by content: no content it lacks)')
+    if held := landed_by(root, sha, holders, files, policy.integration):
+        return Verdict(branch, sha, container=held)
     lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in holders)) or '').split()
     refused = NOT_LANDED.format(branch=branch, count=len(lost), integration=policy.integration, files=', '.join(files))
     return Verdict(branch, sha, lost=tuple(lost), refused=refused)

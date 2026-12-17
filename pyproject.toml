@@ -11,14 +11,15 @@ requires-python = "==3.14.*"
 # dev-lab IS the development system, so what lab-commons shipped as its `dev` extra is this package's base
 # install: the lab-commons runtime it is built on (logging, paths, config, units for the duration/quantity
 # parsers) plus the tools it DRIVES as executables (pytest, ruff, `cz check` for the base commit-msg hook).
-# Floor: lab-commons 2a149753 (hatch-vcs 0.3.1.dev1779), the #260 merge carrying lab_commons.quantity.registry(),
-# .objects and .hostenv, which dev-lab imports at load (a relock moving dev-lab alone would leave kits on an older
-# lab-commons that dies importing them); a floor any dev-lab import needs is raised here, so `--upgrade-package
-# dev-lab` pulls lab-commons along.
+# Floor: lab-commons 1781e4ba (hatch-vcs 0.3.1.dev1822), the first carrying RunSpec.entry/items, which the cluster's
+# cargo part is submitted with (forgeslurm.entry_of; a relock moving dev-lab alone left a kit on dev1818, where that
+# submit raises); it also carries the #260 merge's lab_commons.quantity.registry(), .objects and .hostenv, which
+# dev-lab imports at load. A floor any dev-lab import or call needs is raised here, so `--upgrade-package dev-lab`
+# pulls lab-commons along.
 # One bare git URL graph-wide, as the
 # consumers spell it, so uv.lock pins its tip -- never a machine-local path.
 dependencies = [
-    "lab-commons[units,paths,io,structured]>=0.3.1.dev1779",
+    "lab-commons[units,paths,io,structured]>=0.3.1.dev1822",
     "pytest",
     # The verify door runs a selection on every core its claim admits (verifybox.selection_workers); without the
     # plugin xdist_installed() answers False and every part ran serially -- this repo's hosted part measured 483 s
@@ -91,7 +92,7 @@ forge = "dev_lab.dev.forgeaffinity:research_affinity"
 dev_lab = "dev_lab.ops.consent.client:verify_held"
 
 # THE FAMILY ROWS NO REPO CAN DROP (user ruling 2026-11-07): pytest autoloads this wherever dev-lab is
-# installed, so NO-CJK-IN-TRACKED-SOURCE runs in every family repo with no consumer file (famtests.alwayson).
+# installed, so SCRIPT-MATCHES-LANGUAGE runs in every family repo with no consumer file (famtests.alwayson).
 [project.entry-points.pytest11]
 dev_lab_family = "dev_lab.pytest_family"
 
@@ -373,8 +374,10 @@ ignore = [
 [tool.dev_lab.review]
 judge_app = 5619495
 
-# NO-CJK-IN-TRACKED-SOURCE (D26): files still carrying CJK, a set that may only shrink.
-[tool.dev_lab.cjk]
+# SCRIPT-MATCHES-LANGUAGE (D26): translation languages + roots (docs-src/dev/translations.md) and the files
+# still carrying text outside their language's script, a set that may only shrink.
+[tool.dev_lab.translations]
+languages = []
 declared = []
 
 [tool.pyright]

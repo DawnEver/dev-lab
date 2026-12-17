@@ -18,7 +18,7 @@ convenience here; it is one repo's answer handed silently to another and then re
 
 THE SHAPE IS THE ONE THE KIT ALREADY USES, and it is deliberately not a pytest plugin. ``assert_*``
 callables live here -- :func:`~dev_lab.dev.hook_adoption.assert_shippable`,
-:func:`~dev_lab.dev.rules.assert_adopted`, :func:`~dev_lab.dev.cjk.assert_cjk_floor` are the
+:func:`~dev_lab.dev.rules.assert_adopted`, :func:`~dev_lab.dev.translations.assert_cjk_floor` are the
 precedent -- beside PURE predicates a consumer can parametrize and assert on directly. The consumer's
 file stays a real test module in its own tree, naming its own facts, which is what keeps the
 declaration where the repo can see it. A plugin would move the decision out of sight and give a
@@ -27,7 +27,7 @@ repo no place to say what its answer is.
 THE ONE PLUGIN, AND IT IS A USER RULING (2026-11-07): :mod:`dev_lab.dev.famtests.alwayson` is
 registered under ``pytest11``, so its rows run in every repo that installs dev-lab, with no consumer
 file and no opt-out. Only a rule with no repo answer left to name belongs there --
-NO-CJK-IN-TRACKED-SOURCE today -- and :data:`dev_lab.dev.rules.ALWAYS_ON` refuses an adoption row for it.
+SCRIPT-MATCHES-LANGUAGE today -- and :data:`dev_lab.dev.rules.ALWAYS_ON` refuses an adoption row for it.
 
 A SHARED FILENAME IS NOT SHARED CODE, and the counter-evidence is kept because it is what makes the
 rest mean something. ``test_the_public_surface_is_declared.py`` exists under one name in two repos at
@@ -134,8 +134,8 @@ WHAT IS HERE, one module per shared body:
   Reads a POSITIONAL ``rel``/``abs`` pair every consumer file is blind to today, which makes this
   stricter than the files it replaces -- said here because an adopter meets it as a first red.
 
-* :mod:`dev_lab.dev.famtests.trackedcjk` -- no tracked, non-exempt file carries CJK, over
-  :mod:`dev_lab.dev.cjk`'s readings. Takes the floor on BOTH sides where every consumer takes
+* :mod:`dev_lab.dev.famtests.trackedscripts` -- no tracked, non-exempt file carries CJK, over
+  :mod:`dev_lab.dev.translations`'s readings. Takes the floor on BOTH sides where every consumer takes
   only the low one, and refuses a waiver spelled in a shape the ratchet cannot key on -- the failure
   that reds loudly for the wrong reason. NOT the body the injected-width guard needs: the two
   scanners' surfaces share no name, and the declared set is keyed by FILE here and by site there.
@@ -146,7 +146,7 @@ WHAT IS HERE, one module per shared body:
   span: the page a turn copies verbatim never teaches the wall ``BARE-PYTHON`` hints (W8, dev-lab#646).
 
 * :mod:`dev_lab.dev.famtests.injectedwidth` -- every document an agent is handed fits the width,
-  over :mod:`dev_lab.dev.docwidth`'s readings. The PAIR to ``trackedcjk``: each refuses the
+  over :mod:`dev_lab.dev.docwidth`'s readings. The PAIR to ``trackedscripts``: each refuses the
   other's ledger shape, a ``path:line`` SITE here against a FILE there, which is what stops a
   consumer copying one declaration into the other guard. Carries the ceiling on the escape hatch,
   where ``0`` is legal and strongest -- the opposite of a floor, which refuses zero. Carries the

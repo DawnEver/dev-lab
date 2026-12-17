@@ -1,7 +1,8 @@
 """The forge queue's VIEW AS TEXT -- the lines ``python -m dev_lab.dev.forge queue`` prints for a human.
 
 :func:`dev_lab.dev.forgequeue.view` reads the forge into one JSON-shaped mapping; :func:`render` turns that mapping
-into the queue, the runs in flight, the host cards (stale ones with why), unbound seats, idle origin branches and
+into the queue, the runs in flight, the host cards (stale ones with why; one live only through its held tick
+with its holder and its own stale tick), unbound seats, idle origin branches and
 the starved candidates. Pure over its argument: it reads nothing and posts nothing.
 """
 
@@ -33,6 +34,18 @@ def _stale(host: Mapping[str, Any], now: str) -> str:
         return _STALE
     age = span((datetime.fromisoformat(now) - datetime.fromisoformat(held['since'])).total_seconds())
     return f'  tick held {age} in {held["phase"]} (pid {held["pid"]} since {held["since"]})'
+
+
+def _held_only(host: Mapping[str, Any], now: str) -> str:
+    """A card live only through its held tick: the holder, and the age of its own tick -- not serving this repo."""
+    if not host.get('held_only'):
+        return ''
+    held = host['held']
+    age = span((datetime.fromisoformat(now) - datetime.fromisoformat(host['ticked'])).total_seconds())
+    return (
+        f'  held since {held["since"]} in {held["phase"]} (seen {held["seen"]}); '
+        f'own tick {age} ago: alive, not serving this repo'
+    )
 
 
 def _amounts(resources: Mapping[str, float] | str) -> str:
@@ -77,7 +90,8 @@ def render(view_: Mapping[str, Any]) -> list[str]:
         for h in view_['hosts']
         for line in (
             (
-                f'  {h["host"]:<20} {h["platform"]:<8} ticked {h["ticked"]}{_stale(h, view_["now"])}  '
+                f'  {h["host"]:<20} {h["platform"]:<8} ticked {h["ticked"]}'
+                f'{_stale(h, view_["now"])}{_held_only(h, view_["now"])}  '
                 f'supply {"none (stale)" if h["stale"] else _amounts(h["supply"])}  holds {_holds(h)}'
             ),
             *([f'    running {", ".join(h["running"])}'] if h.get('running') else []),

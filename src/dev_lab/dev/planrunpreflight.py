@@ -22,7 +22,9 @@ roles -- and the granted step was refused at run). The host's ``--subject`` runs
 host that cannot derive it BLOCKS; an unreached host's is listed unchecked, as its door is.
 
 AN UPGRADE ITS HOST CANNOT CARRY OUT BLOCKS (2026-11-29: a code spent on an install uv refused): a reached host's
-installed upgrade is asked whether it reaches the granted commit (:mod:`dev_lab.dev.planrunupgrade`).
+installed upgrade is asked whether it reaches the granted commit (:mod:`dev_lab.dev.planrunupgrade`); and, reached or
+not, its host's reviewed file (the step's ``config_host``) is loaded here with the granted commit's loader -- a release
+is never carried to a host whose config it refuses (user ruling 2026-12-10).
 """
 
 from __future__ import annotations
@@ -161,6 +163,7 @@ class Readers:
     listed: configdoor.SourceLister = listed_at
     config_source: Callable[[], str] = devsource.config_source
     issued: IssuerSubject = issuer_subject
+    target: planrunupgrade.TargetTree = planrunupgrade.target_here
     tip: planrunupgrade.TipReader = planrunupgrade.ref_tip
 
 
@@ -428,6 +431,7 @@ def preflight(
         else:
             verdict, fault, later = _host_check(plan, steps, index, remotes(step.dest), readers)
             verdict = f'{verdict} on {step.dest}'
+        verdict, fault, later = planrunupgrade.gated(grant, step, (verdict, fault, later), readers)
         if grant['action'] in stale:
             verdict, fault = f'BLOCKED -- {not_registered([grant["action"]])}', True
         lines.append(f'{name}: {verdict}')

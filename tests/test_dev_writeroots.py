@@ -415,8 +415,11 @@ def test_every_refusal_names_its_door_on_a_line_of_its_own(
     assert reason is not None, line
     assert walls.names_its_door(reason), reason
     assert (family['repo'] / 'scratch').as_posix() + '/' in reason
-    # Planted control: the same cause with its door dropped is door-less, so the assertion above can say no.
-    doorless = (one for one in reason.splitlines() if 'scratch/' not in one and not one.startswith('Door:'))
+    # Planted control: the same cause with its doors dropped (the door line and the ``details: docs-src/...#anchor``
+    # pointer, itself a door) is door-less, so the assertion above can say no.
+    doorless = (
+        one for one in reason.splitlines() if 'scratch/' not in one and not one.startswith(('Door:', 'details:'))
+    )
     assert not walls.names_its_door('\n'.join(doorless))
 
 

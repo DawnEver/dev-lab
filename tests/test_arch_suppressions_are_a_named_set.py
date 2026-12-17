@@ -235,11 +235,23 @@ ALLOWED: Final[dict[Site, str]] = {
     ): 'the deadline names the phase a blocked main thread is in, and the interpreter offers that stack to '
     'another thread only as sys._current_frames (documented in the sys module; no public spelling exists)',
     (
+        'src/dev_lab/dev/_frozen_resolve.py',
+        'PLC0415',
+        'from dev_lab.dev.mergeresolution import conflicted',
+    ): 'frozen imports this module on every frozen-files hook (HOOK-UNDER-FIVE-SECONDS), and mergeresolution pulls '
+    'mergeaudit and the forge stack; only a mid-merge `frozen resolve` asks for the conflicted set',
+    (
         'src/dev_lab/dev/indexlock.py',
         'PLC0415',
         'from dev_lab.dev import liverun',
     ): 'indexlock.remedy is on the hook path (HOOK-UNDER-FIVE-SECONDS: it imports nothing heavy); only the rare '
     '`reap --lane` door needs the liverun census, so it is imported there',
+    (
+        'src/dev_lab/dev/_walls_doors.py',
+        'PLC0415',
+        'from dev_lab.dev.diskfull import tree_refusal',
+    ): 'the walls post-tool hook runs on every tool call; diskfull pulls the census and venvprune (0.45 s), so it is '
+    'imported only when a worktree add, checkout or switch may have hit a full volume',
     (
         'src/dev_lab/dev/netverb.py',
         'PLC0415',
@@ -320,12 +332,12 @@ ALLOWED: Final[dict[Site, str]] = {
         'scan = real(paths, **kwargs)',
     ): 'a monkeypatch stand-in takes the shipped call untyped and forwards it verbatim to the real one',
     (
-        'tests/test_famtests_trackedcjk.py',
+        'tests/test_famtests_trackedscripts.py',
         'ANN003',
         'def _forgetful(paths, **kwargs):',
     ): 'the same stand-in shape: annotating it would assert a signature the patch is not claiming',
     (
-        'tests/test_famtests_trackedcjk.py',
+        'tests/test_famtests_trackedscripts.py',
         'ANN202',
         'def _forgetful(paths, **kwargs):',
     ): 'its return is whatever the shipped scanner returns, so a written return type would be a second claim',
@@ -1161,6 +1173,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'def _plan(**over: Any) -> TaskPlan:',
     ): 'a TaskPlan field override: each keyword is replace()d onto a field of its own type (str or tuple[str, ...])',
     (
+        'tests/test_dev_notices.py',
+        'PLC0415',
+        'import _winapi',
+    ): '_winapi exists only on Windows; imported on the branch where an unprivileged symlink fails',
+    (
         'tests/test_dev_hpcaccount_fleet.py',
         'PLC0415',
         'import _winapi',
@@ -1239,6 +1256,14 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'from dev_lab.dev import _frozen_receipts, frozen',
     ): 'the freeze judgment',
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
+        'from dev_lab.dev.prheads import task_head',
+    ): (
+        'the forge read behind a pr/<task>/integration-<n> forum pass is paid only on such a branch, never by the '
+        'commit hooks on any other (HOOK-UNDER-FIVE-SECONDS)'
+    ),
     (
         'src/dev_lab/dev/_frozen_forum.py',
         'PLC0415',
@@ -1326,11 +1351,29 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_receipts.py',
         'PLC0415',
-        'from dev_lab.dev.frozen import RECEIPT_FILE, _python',
+        'from dev_lab.dev.frozen import RECEIPT_FILE, python_of',
     ): (
         'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in '
         'retired_format_refusal'
     ),
+    (
+        'src/dev_lab/dev/_frozen_apply.py',
+        'PLC0415',
+        'from dev_lab.dev import _frozen_forum, frozen',
+    ): 'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in apply',
+    (
+        'src/dev_lab/dev/_frozen_apply.py',
+        'PLC0415',
+        'from dev_lab.dev import frozen',
+    ): (
+        'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in '
+        'base_of, passed and repair'
+    ),
+    (
+        'src/dev_lab/dev/_frozen_apply.py',
+        'PLC0415',
+        'from dev_lab.dev._frozen_since import git_or_none',
+    ): 'only a repair reads git history, so only it pays for the frozen git reads',
     (
         'src/dev_lab/dev/_frozen_receipts.py',
         'PLC0415',
@@ -1516,7 +1559,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/forgecli.py',
         'PLC0415',
-        'from dev_lab.dev import forgetaskplan, prcurrent',
+        'from dev_lab.dev import forgetaskplan, prcurrent, prheads',
     ): 'a door, imported when its verb runs',
     (
         'src/dev_lab/dev/forgecli.py',
@@ -1793,7 +1836,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/openfix.py',
         'PLC0415',
-        'from dev_lab.dev.forgepulls import pr_by_head',
+        'from dev_lab.dev.forgepulls import pr_list',
     ): (
         'dev_lab.dev.forgepulls is deferred: only task_line() needs it, so importing this module stays light '
         '(HOOK-UNDER-FIVE-SECONDS)'
@@ -1934,6 +1977,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.lanepolicy import load_policy',
     ): 'the lane policy is read only for an unpushed feature lane, off the Stop hook light start',
     (
+        'src/dev_lab/dev/sessionlanes.py',
+        'PLC0415',
+        'from dev_lab.dev.landwait import STOP_DEADLINE_S, waiting',
+    ): 'the land-wait forge read only for a task branch with unpushed commits, off the Stop hook light start',
+    (
+        'src/dev_lab/dev/taskremind.py',
+        'PLC0415',
+        'from dev_lab.dev.landwait import waiting',
+    ): 'the forge client only for a task branch with unpushed commits: the Stop row imports none otherwise',
+    (
         'tests/test_dev_toolcensus.py',
         'E731',
         "ok = lambda _p: (True, 'install complete')",
@@ -1999,6 +2052,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'from dev_lab.dev.mainsync import tracking',
     ): 'mainsync pulls the forge and box stacks onto the hook path; only map_rows reads it (test_dev_hook_budget)',
+    (
+        'src/dev_lab/dev/livesession.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.session import role_checkout',
+    ): 'the role check pulls the consent stack; the light merge door imports livesession without it',
     (
         'src/dev_lab/dev/hpcaccount/session.py',
         'PLC0415',
@@ -3218,6 +3276,74 @@ ALLOWED: Final[dict[Site, str]] = {
         'S105',
         "self.token = 'tok'",
     ): "a fake client's token: no secret",
+    (
+        'src/dev_lab/dev/hookserve.py',
+        'PLC0415',
+        'from dev_lab.dev._hookservice import serve',
+    ): 'the client verbs (start, session-start, health, stop) must not import http.server and the email '
+    'package (0.6 s on a scanned box; test_the_client_verbs_import_no_http_machinery holds it), so only '
+    'the serve verb loads the service',
+    (
+        'src/dev_lab/dev/_hookservice.py',
+        'BLE001',
+        'except Exception as crashed:',
+    ): "the resident service answers every caller: one request's crash becomes a fail-closed deny for "
+    'PreToolUse, never the death of the process every hook call goes through',
+    (
+        'src/dev_lab/dev/family/__init__.py',
+        'PLC0415',
+        'from lab_commons.hpc.declared import RetiredTable',
+    ): 'the hook dispatcher imports family on every hook call; lab_commons.hpc costs 0.3 s and only a '
+    "retired table's refusal needs it",
+    (
+        'src/dev_lab/dev/family/__init__.py',
+        'PLC0415',
+        'from lab_commons.hpc.declared import kit_tables',
+    ): 'the same 0.3 s: declared_table, the per-hook-call reader, never pays it; only declared_in (a '
+    'pyproject read) does',
+    (
+        'src/dev_lab/dev/hookdispatch.py',
+        'PLC0415',
+        'import traceback',
+    ): 'the dispatcher runs per hook call under a five-second budget; traceback costs 0.2 s and is needed '
+    'only when a handler crashed',
+    (
+        'src/dev_lab/dev/hookdispatch.py',
+        'PLC0415',
+        'from dev_lab.dev.disclosure import details_for as said',
+    ): "only a detached hand-off names its details; the dispatcher's common path never loads disclosure",
+    (
+        'src/dev_lab/dev/hookdispatch.py',
+        'PLC0415',
+        'import ctypes',
+    ): "ctypes lowers the background runner's priority on Windows; only the runner process loads it, never a hook call",
+    (
+        'src/dev_lab/dev/hookhandoff.py',
+        'PLC0415',
+        'from lab_commons.liveness import still_the_same_process',
+    ): "the hook's common path (enqueue and read deferred answers) never checks a process; liveness loads "
+    'only where a runner is judged',
+    (
+        'src/dev_lab/dev/hookhandoff.py',
+        'PLC0415',
+        'from dev_lab.dev.backgroundrun import detach_argv',
+    ): 'backgroundrun costs 1 s of imports and is needed only when a job actually starts, not on every hook call',
+    (
+        'src/dev_lab/dev/hookhandoff.py',
+        'PLC0415',
+        'from lab_commons.liveness import creation_stamp',
+    ): "the same: a process stamp is read only where a runner is started or judged, off the hook's common path",
+    (
+        'src/dev_lab/dev/storage.py',
+        'PLC0415',
+        'from lab_commons import objects as _objects',
+    ): 'storage is imported by checkout on every hook call; lab_commons.objects costs 0.4 s and only the '
+    'rclone render and a run store read it',
+    (
+        'src/dev_lab/dev/storage.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.grantslice import read_machine',
+    ): 'only the storage CLI reads the machine grant; the hpcaccount package is never paid by the library callers',
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

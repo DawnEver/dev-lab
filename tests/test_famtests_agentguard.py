@@ -45,6 +45,7 @@ from dev_lab.dev.famtests.agentguard import (
     GuardNotLive,
     assert_committed_rules_are_rendered,
     assert_doors_name_live_rules,
+    assert_doors_name_live_verbs,
     assert_every_rule_is_accounted_for,
     assert_node_is_available,
     assert_refused_by,
@@ -324,6 +325,29 @@ def test_a_door_keyed_by_a_live_rule_passes(tmp_path: Path) -> None:
 
 def test_this_repo_keys_its_doors_by_live_rules() -> None:
     assert_doors_name_live_rules(root=Path(__file__).resolve().parents[1])
+
+
+def test_a_door_naming_a_dead_verb_is_refused_naming_the_live_ones(tmp_path: Path) -> None:
+    """2026-12-14: a consumer's RECURSIVE-DELETE door named ``scratch clear``, a verb scratch no longer has."""
+    (tmp_path / 'pyproject.toml').write_text(
+        '[tool.dev_lab.doors]\nRECURSIVE-DELETE = "python -m dev_lab.dev.scratch clear <NAME> --yes"\n',
+        encoding='utf-8',
+    )
+    with pytest.raises(GuardNotLive, match=r"scratch has no verb 'clear' \(its verbs: .*discard"):
+        assert_doors_name_live_verbs(root=tmp_path)
+
+
+def test_a_door_naming_a_live_verb_passes(tmp_path: Path) -> None:
+    """PLANTED CONTROL for the test above: the same door with the verb scratch accepts."""
+    (tmp_path / 'pyproject.toml').write_text(
+        '[tool.dev_lab.doors]\nRECURSIVE-DELETE = "python -m dev_lab.dev.scratch discard <NAME> --as <reason>"\n',
+        encoding='utf-8',
+    )
+    assert_doors_name_live_verbs(root=tmp_path)
+
+
+def test_this_repo_doors_name_live_verbs() -> None:
+    assert_doors_name_live_verbs(root=Path(__file__).resolve().parents[1])
 
 
 # --------------------------------------------------------------------------------------------

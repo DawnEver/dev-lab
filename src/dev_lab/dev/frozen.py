@@ -46,8 +46,9 @@ module, so an agent never writes a frozen file by hand:
 
 1. ``python -m dev_lab.dev.frozen draft <file> --from <path>`` stores the proposed bytes in the draft record
    (:data:`DRAFT_NAME`, a dated consent record) and drafts the matching :data:`FREEZE_FILE` row there (a file row
-   takes the new blob id, a directory row its new tree id); repeat per file.
-   The agent may also hand-draft :data:`FREEZE_FILE` itself.
+   takes the new blob id, a directory row its new tree id); repeat per file. A repo holding no :data:`FREEZE_FILE`
+   yet drafts its FIRST freeze the same way: the draft starts from :data:`FIRST_FREEZE` (the file freezing only
+   itself), and ``draft <file> --from <file>`` pins *file* as it stands.
 2. ``python -m dev_lab.dev.frozen request [--row <path> ...] [--whole-file]`` writes the consent request for the
    changed rows no receipt covers yet (since the trunk; ``--row`` picks some, ``--whole-file`` approves the drafted
    freeze file whole) and names the grant; ``python -m dev_lab.dev.frozen receipt <credential.json>`` adds the signed
@@ -78,20 +79,23 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 import lab_commons.launch as _launch
 from lab_commons.log import emit
 
-from dev_lab.dev import _frozen_forum, _frozen_receipts, _frozen_rows
+from dev_lab.dev import _frozen_apply, _frozen_forum, _frozen_receipts, _frozen_resolve, _frozen_rows
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
+from dev_lab.dev._frozen_manifest import RULE_ID, TABLE, UnnamedRepoError, declared, repo_name
 from dev_lab.dev._frozen_shell import shell_targets
 from dev_lab.dev._frozen_since import (
     GIT_TIMEOUT_S,
     GitTimedOut,
     branch_log,
     change_base,
+    consent_rows,
     git,
+    outgrown,
     row_problems,
     rows_parse,
 )
+from dev_lab.dev._frozen_withdraw import Drafting, withdraw
 from dev_lab.dev.datedlog import CONSENT_BASE, CONSENT_KIND, dated_found, dated_log
-from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -128,12 +132,10 @@ __all__ = [
     'subject',
 ]
 
-RULE_ID: Final = 'USER-FROZEN-FILES'
 FREEZE_FILE: Final = 'freeze.toml'
 RECEIPT_FILE: Final = 'freeze.receipt.json'
 ACTION: Final = 'repo.freeze.change'
 SELF: Final = 'self'
-_TABLE: Final = 'freeze'
 _OID: Final = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 HAZARD: Final = 'a file or directory the user finalized is frozen: its content changes only with their consent.'
 #: The dated records ``draft``, ``request`` and ``receipt`` keep their state in: the family's consent kind
@@ -152,9 +154,10 @@ REMEDY: Final = (
 #: The live wall's second door line: the deny row's :data:`REMEDY` fits its one-line budget, and a refusal met at
 #: write or commit time also names how the question reaches the user and the provisional pass's exact spelling.
 LIVE_DOORS: Final = (
-    'No receipt yet: `{python} -m dev_lab.dev.task ask "<question>" --frozen <path> --blocks <pr>`; on '
-    'pr/<task>/integration, `frozen apply --forum-pass <task>/D<n>` and the trailer `Forum-Pass: <task>/D<n>` '
-    f'(D656); a receipt commits as {RECEIPT_FILE}.'
+    'No receipt yet: `{python} -m dev_lab.dev.task ask "<question>" --kind frozen-receipt --frozen <path> '
+    '--blocks <pr>`; on pr/<task>/integration, `frozen apply --forum-pass <task>/D<n>` and the trailer '
+    '`Forum-Pass: <task>/D<n>` '
+    f'(D656); a receipt commits as {RECEIPT_FILE}; a sync merge`s conflict: `{{python}} -m dev_lab.dev.frozen resolve`.'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
@@ -173,15 +176,15 @@ class Freeze:
     rows: frozenset[str] = frozenset()
 
 
-def _python() -> str:
+def python_of() -> str:
     from dev_lab.dev.venvpath import running_interpreter  # noqa: PLC0415 -- the remedy's interpreter, at refusal time
 
     return running_interpreter()
 
 
 def _refusal(what: str) -> str:
-    remedy = REMEDY.replace('{python}', _python())
-    more = LIVE_DOORS.replace('{python}', _python())
+    remedy = REMEDY.replace('{python}', python_of())
+    more = LIVE_DOORS.replace('{python}', python_of())
     cause = f'{RULE_ID}: {what} -- {HAZARD}'
     return f'{cause}\nDoor: {remedy}\n{more}\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
 
@@ -262,7 +265,6 @@ def credential_problems(data: object, key: Ed25519PublicKey, want: str) -> list[
     from dev_lab.ops.consent.credential import ConsentRefused, verify  # noqa: PLC0415
 
     try:
-        issued = cast('dict[str, object]', data).get('issued') if isinstance(data, dict) else None
         issued = data.get('issued') if isinstance(data, dict) else None
         when = float(issued) if isinstance(issued, int | float) and not isinstance(issued, bool) else time.time()
         credential = verify(cast('Any', data), key, now=when)
@@ -279,31 +281,6 @@ def credential_problems(data: object, key: Ed25519PublicKey, want: str) -> list[
 def consent_problems(repo: str, old: Freeze | None, new: Freeze, receipt: bytes | None) -> list[str]:
     """Every ``[frozen]`` row *new* changes against *old* that no receipt in *receipt* covers; empty when all are."""
     return _frozen_receipts.uncovered(repo, receipt, _frozen_receipts.freeze_changes(old, new), issuer_key())
-
-
-def _manifest(root: Path) -> dict[str, Any] | None:
-    try:
-        return tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
-    except OSError:
-        return None
-    except ValueError:
-        return {}
-
-
-def declared(root: Path) -> bool:
-    """Whether *root*'s ``pyproject.toml`` opts in with ``[tool.dev_lab.freeze]``; a broken manifest opts in."""
-    data = _manifest(root)
-    return data is not None and (not data or declared_table(data, _TABLE) is not None)
-
-
-def repo_name(root: Path) -> str:
-    """The repo name *root* declares in `[tool.dev_lab.freeze]`: half the consent subject; raises when unnamed."""
-    table = declared_table(_manifest(root) or {}, _TABLE) or {}
-    repo = table.get('repo')
-    if not isinstance(repo, str) or not repo:
-        msg = f'[tool.dev_lab.{_TABLE}] must name the repo (`repo = "<name>"`): it is half the consent subject'
-        raise ValueError(msg)
-    return repo
 
 
 def _staged(root: Path, path: str) -> bytes | None:
@@ -339,12 +316,12 @@ def _problems(root: Path, *, granted: Callable[[], bool] | None = None) -> list[
         return []
     text = _staged(root, FREEZE_FILE)
     if text is None:
-        return [f'[tool.dev_lab.{_TABLE}] is declared but {FREEZE_FILE} is not tracked']
+        return [f'[tool.dev_lab.{TABLE}] is declared but {FREEZE_FILE} is not tracked']
     try:
         repo = repo_name(root)
         freeze = parse(text.decode('utf-8'))
     except ValueError as exc:
-        door = f'{_python()} -m dev_lab.dev.dep --bootstrap {root}'
+        door = f'{python_of()} -m dev_lab.dev.dep --bootstrap {root}'
         return [f'{exc} -- {UNREADABLE}, re-bootstrap the venv to the lock`s dev-lab first: {door}']
     found = consent_problems(repo, None, freeze, _staged(root, RECEIPT_FILE))  # every row, whatever its base
     if found and granted is not None and granted():
@@ -518,14 +495,34 @@ def drafted(root: Path) -> dict[str, Any] | None:
     return json.loads(found[-1].read_text(encoding='utf-8')) if found else None
 
 
+#: The freeze file a repo holding none starts its first draft from: it freezes only itself.
+FIRST_FREEZE: Final = f'[frozen]\n"{FREEZE_FILE}" = "{SELF}"\n'
+
+
+def root_freeze(root: Path) -> str | None:
+    """*root*'s own :data:`FREEZE_FILE` text, else ``None`` (no freeze yet)."""
+    path = root / FREEZE_FILE
+    return path.read_text(encoding='utf-8') if path.is_file() else None
+
+
+def _no_freeze_refusal(root: Path) -> str:
+    return (
+        f'{RULE_ID}: {root.as_posix()} holds no {FREEZE_FILE} and no draft, so nothing awaits consent -- {HAZARD}\n'
+        f'Door: draft the first freeze -- `{python_of()} -m dev_lab.dev.frozen draft <file> --from <file>` per file to '
+        f'freeze as it stands (the draft starts from {FREEZE_FILE} freezing only itself), then '
+        f'`{python_of()} -m dev_lab.dev.frozen request`, the grant, `receipt` and `apply` as for any frozen change.\n'
+        'details: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
+    )
+
+
 def _draft_freeze(root: Path) -> str:
-    """The freeze file awaiting consent: the drafted one, else the root's own."""
+    """The freeze file awaiting consent: the drafted one, else the root's own, else :data:`FIRST_FREEZE`."""
     draft = drafted(root)
-    return draft['freeze'] if draft else (root / FREEZE_FILE).read_text(encoding='utf-8')
+    return draft['freeze'] if draft else (root_freeze(root) or FIRST_FREEZE)
 
 
-def _drop(root: Path, name: str) -> None:
-    """Remove the consent record *name* on every day."""
+def drop_draft(root: Path, name: str = DRAFT_NAME) -> None:
+    """Remove the consent record *name* (the draft record by default) on every day."""
     for found in _records(root, name):
         found.unlink(missing_ok=True)
 
@@ -543,13 +540,16 @@ def _git_with(root: Path, data: bytes, *args: str, index: Path | None = None) ->
     return done.stdout.decode('utf-8').strip()
 
 
-def _draft(root: Path, path: str, source: Path) -> str:
-    """Store *source*'s bytes as the draft of frozen *path* and re-pin its row in the drafted freeze file."""
-    path = path.replace('\\', '/').strip('/')
-    data = source.read_bytes()
-    record = drafted(root) or {'files': {}}
-    text = _draft_freeze(root)
-    rows = parse(text).frozen
+def _pin(root: Path, text: str, path: str, data: bytes) -> tuple[str, str, str]:
+    """*text* (a freeze file) with *path*'s row re-pinned to *data*: ``(text, row, oid)``; it writes no record."""
+    declared = parse(text)
+    if path not in declared.frozen and any(path == r or path.startswith(f'{r}/') for r in declared.rows):
+        msg = (
+            f'{path} is frozen per row ({{ mode = "rows" }}), not drafted whole: edit it in place, then '
+            f'`{python_of()} -m dev_lab.dev.frozen request --row {path}` asks for its changed rows'
+        )
+        raise ValueError(msg)
+    rows = declared.frozen
     row = next((r for r in sorted(rows, key=len, reverse=True) if path == r or path.startswith(f'{r}/')), path)
     if rows.get(row) == SELF:
         msg = f'{FREEZE_FILE} is drafted by editing it, not through `draft`'
@@ -565,61 +565,36 @@ def _draft(root: Path, path: str, source: Path) -> str:
         _git_with(root, b'', 'update-index', '--add', '--cacheinfo', entry, index=index)
         oid = _git_with(root, b'', 'write-tree', index=index)
         index.unlink()
-    line = f'"{row}" = "{oid}"'
-    pattern = re.compile(rf'^"{re.escape(row)}"\s*=\s*"[0-9a-f]+"[^\n]*$', re.MULTILINE)
-    text = pattern.sub(line, text) if pattern.search(text) else f'{text.rstrip()}\n{line}\n'
+    text = _frozen_apply.set_row(text, row, f'"{oid}"')
     parse(text)
-    record['files'][path] = base64.b64encode(data).decode('ascii')
-    record['freeze'] = text
-    _drop(root, DRAFT_NAME)
+    return text, row, oid
+
+
+def _store(root: Path, record: dict[str, Any]) -> Path:
+    """Replace *root*'s draft record with *record* in one write; where it now lives."""
+    drop_draft(root, DRAFT_NAME)
     where = dated_log(root, DRAFT_NAME, base=_BASE, kind=CONSENT_KIND)
     where.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+    return where
+
+
+def _draft(root: Path, path: str, source: Path) -> str:
+    """Store *source*'s bytes as the draft of frozen *path* and re-pin its row in the drafted freeze file."""
+    path = path.replace('\\', '/').strip('/')
+    data = source.read_bytes()
+    record = drafted(root) or {'files': {}, 'bases': {}}
+    base = _draft_freeze(root)
+    record['freeze'], row, oid = _pin(root, base, path, data)
+    record.setdefault('bases', {}).setdefault(row, _frozen_apply.base_of(base, path)[1])
+    record['files'][path] = base64.b64encode(data).decode('ascii')
+    where = _store(root, record)
     return (
         f'drafted {path} ({row} -> {oid[:12]}) in {where.as_posix()}; draft any other file, then run '
-        f'`{_python()} -m dev_lab.dev.frozen request`'
+        f'`{python_of()} -m dev_lab.dev.frozen request`'
     )
 
 
-def _apply(root: Path, forum_pass: str | None = None) -> list[str]:
-    """Write the drafted files and freeze file once placed receipts cover every row the draft changes.
-
-    *forum_pass* (``<task>/D<n>``): on that task's ``pr/<task>/integration`` branch a valid forum pass stands in for
-    the receipt (user ruling D656); the commit then carries ``Forum-Pass: <task>/D<n>``.
-    """
-    draft = drafted(root)
-    if draft is None:
-        where = f'{_BASE}/<yy>/<mm>/<dd>/{CONSENT_KIND}/{DRAFT_NAME}'
-        return [f'no draft ({where}): run `{_python()} -m dev_lab.dev.frozen draft <file> --from <path>` first']
-    text = draft['freeze'].encode('utf-8')
-    receipt = root / RECEIPT_FILE
-    placed = receipt.read_bytes() if receipt.is_file() else None
-    current = parse((root / FREEZE_FILE).read_text(encoding='utf-8'))
-    problems = consent_problems(repo_name(root), current, parse(text.decode('utf-8')), placed)
-    if problems and forum_pass is not None:
-        problems = _forum_pass_problems(root, forum_pass)
-    if problems:
-        return problems
-    for path, data in sorted(draft['files'].items()):
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(base64.b64decode(data))
-    (root / FREEZE_FILE).write_bytes(text)
-    _drop(root, DRAFT_NAME)
-    return []
-
-
-def _forum_pass_problems(root: Path, forum_pass: str) -> list[str]:
-    """Why *forum_pass* does not grant a provisional apply in *root*; empty when it does."""
-    cites = _frozen_forum.grants([f'Forum-Pass: {forum_pass}'])
-    if not cites:
-        return [f'--forum-pass {forum_pass!r} is not `<task>/D<n>`']
-    task = _frozen_forum.integration_task(root)
-    if task is None or task != cites[0].task:
-        return [f'--forum-pass {forum_pass} grants only on pr/{cites[0].task}/integration, not this branch']
-    return _frozen_forum.grant_problems(cites)
-
-
-def _worktree_object(root: Path, path: str) -> tuple[str, str] | None:
+def worktree_object(root: Path, path: str) -> tuple[str, str] | None:
     """*path*'s ``(kind, id)`` as it would be committed: a file's working-tree blob, else its index object."""
     if (root / path).is_file():
         return 'blob', git(root, 'hash-object', '--', path).decode().strip()
@@ -628,7 +603,7 @@ def _worktree_object(root: Path, path: str) -> tuple[str, str] | None:
 
 def _stale_draft(root: Path, draft: Freeze) -> str | None:
     """The refusal when *draft*'s rows do not pin the frozen paths as they stand; else ``None``."""
-    moved = [problem.split(' is frozen', 1)[0] for problem in judge(draft, lambda p: _worktree_object(root, p))]
+    moved = [problem.split(' is frozen', 1)[0] for problem in judge(draft, lambda p: worktree_object(root, p))]
     if not moved:
         return None
     doors = '; '.join(
@@ -638,40 +613,9 @@ def _stale_draft(root: Path, draft: Freeze) -> str | None:
     return (
         f'{RULE_ID}: {FREEZE_FILE} does not pin {", ".join(moved)} as it stands in the working tree, so a receipt '
         f"would approve the UNCHANGED file and spend the user's code.\nDoor: update {FREEZE_FILE}'s row first -- "
-        f'{doors} -- then run `{_python()} -m dev_lab.dev.frozen request` again.\n'
+        f'{doors} -- then run `{python_of()} -m dev_lab.dev.frozen request` again.\n'
         'details: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
     )
-
-
-def _consent_base(root: Path) -> str | None:
-    """Where the rows awaiting consent began: the fork from ``origin/<trunk>``, else :func:`change_base`.
-
-    From the trunk, so one batch collects every grant past it (D656).
-    """
-    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
-
-    trunk = _frozen_forum.trunk_of(root)
-    found = git_or_none(root, 'merge-base', 'HEAD', f'refs/remotes/origin/{trunk}') if trunk else None
-    return found.decode().strip() if found else change_base(root)
-
-
-def consent_rows(root: Path, base: str | None, freeze: Freeze) -> set[_frozen_receipts.Row]:
-    """Every row a receipt may cover in *root*.
-
-    *freeze*'s ``[frozen]`` entries, and the RULED rows of its rows-mode files the working tree changes since *base*.
-    """
-    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
-
-    found = _frozen_receipts.freeze_changes(None, freeze)
-    if not freeze.rows or not base:
-        return found
-    listed = git_or_none(root, '-c', 'core.quotepath=off', 'diff', '--name-only', '-z', base, '--', *freeze.rows)
-    for path in sorted(p for p in (listed or b'').decode('utf-8').split('\0') if p.endswith('.toml')):
-        old = git_or_none(root, 'show', f'{base}:{path}')
-        new = (root / path).read_text(encoding='utf-8') if (root / path).is_file() else None
-        for _, key, digest in _frozen_rows.changes(path, old.decode('utf-8') if old is not None else None, new):
-            found.add(_frozen_receipts.Row(path, key, digest))
-    return found
 
 
 def _request(root: Path, picked: list[str] | None = None, *, whole_file: bool = False) -> str:
@@ -689,26 +633,26 @@ def _request(root: Path, picked: list[str] | None = None, *, whole_file: bool = 
     else:
         placed = root / RECEIPT_FILE
         held, _ = _frozen_receipts.covered(repo, placed.read_bytes() if placed.is_file() else None, issuer_key())
-        rows = consent_rows(root, _consent_base(root), freeze) - held
+        rows = consent_rows(root, freeze) - held
         if picked:
             rows = {r for r in rows if r.path in picked or f'{r.path} {r.row}' in picked}
-        if not rows:
-            msg = f'no changed frozen row awaits consent{f" among {picked}" if picked else ""}'
-            raise ValueError(msg)
+        if not rows:  # say what an added row needs, and what `frozen commit` requires instead (a seat's wall)
+            raise ValueError(_frozen_rows.none_awaits(picked, _problems(root)))
         want, approves = _frozen_receipts.subject(repo, rows), {'rows': [r.as_json() for r in sorted(rows)]}
         what = '; '.join(map(str, sorted(rows)))
     digest = want.rsplit(' ', 1)[1]
     approves_name = _APPROVES.format(digest=digest)
-    _drop(root, approves_name)
+    drop_draft(root, _APPROVES.format(digest='*'))  # a new request supersedes every older one: none is left to sign
+    drop_draft(root, 'freeze-*.json')
     sidecar = dated_log(root, approves_name, base=_BASE, kind=CONSENT_KIND)
     sidecar.write_text(json.dumps(approves, indent=2) + '\n', encoding='utf-8')
     request = dated_log(root, f'freeze-{digest[:12]}.json', base=_BASE, kind=CONSENT_KIND)
     request.write_text(json.dumps({'action': ACTION, 'subject': want, 'params': {}}, indent=2) + '\n', encoding='utf-8')
     return (
         f'wrote {request.as_posix()} for {ACTION} {want!r}, approving {what}; run '
-        f'`{_python()} -m dev_lab.ops.consent grant {request.as_posix()}` (it says READY: only then ask the user for '
+        f'`{python_of()} -m dev_lab.ops.consent grant {request.as_posix()}` (it says READY: only then ask the user for '
         'the cluster code) and '
-        f'`{_python()} -m dev_lab.dev.frozen receipt <the credential it wrote>`'
+        f'`{python_of()} -m dev_lab.dev.frozen receipt <the credential it wrote>`'
     )
 
 
@@ -728,13 +672,15 @@ def _receipt(root: Path, credential: Path) -> list[str]:
     asked = _records(root, approves_name) if digest else []
     if asked:
         entry: dict[str, object] = json.loads(asked[-1].read_text(encoding='utf-8'))
+        if 'rows' in entry and (gone := outgrown(root, entry['rows'], parse(_draft_freeze(root)))):
+            return [f'{gone}: the grant is refused. Door: run `{python_of()} -m dev_lab.dev.frozen request` again']
     else:
         text = _draft_freeze(root).replace('\r\n', '\n')
         if subject(repo_name(root), text.encode('utf-8')) != said:
             why = (
                 f'{credential} answers no request of this checkout (no {_BASE}/<yy>/<mm>/<dd>/{CONSENT_KIND}/'
                 f'{approves_name}) and approves no '
-                f'{FREEZE_FILE} as it stands: run `{_python()} -m dev_lab.dev.frozen request` first'
+                f'{FREEZE_FILE} as it stands: run `{python_of()} -m dev_lab.dev.frozen request` first'
             )
             return [why]
         entry = {'freeze': text}
@@ -746,20 +692,26 @@ def _receipt(root: Path, credential: Path) -> list[str]:
         return [f'{credential} covers nothing: {exc}']
     placed.write_bytes(_frozen_receipts.add(placed.read_bytes() if placed.is_file() else None, entry))
     if digest:
-        _drop(root, approves_name)
+        drop_draft(root, approves_name)
     return []
 
 
-def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str | None = None) -> str | None:
-    """``draft`` *file* from *source* (both given), else ``apply``, in the working directory; the refusal, else none."""
+_FREEZING: Final = _frozen_resolve.Freezing(FREEZE_FILE, RECEIPT_FILE, SELF, parse)
+_DRAFTING: Final = Drafting(drafted, lambda r: root_freeze(r) or FIRST_FREEZE, _pin, _store, drop_draft)
+
+
+def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str | None, mode: str) -> str | None:
+    """``draft`` *file* from *source*, ``withdraw`` *file*, else ``apply``/``resolve`` here; the refusal or none."""
     root = Path.cwd()
-    if file is None or source is None:
-        problems = _apply(root, forum_pass)
+    if file is None:
+        resolving = mode == 'resolve'
+        problems = _frozen_resolve.resolve(_FREEZING, root) if resolving else _frozen_apply.apply(root, forum_pass)
         return _refusal('; '.join(problems)) if problems else None
     try:
-        out.write(_draft(root, file.as_posix(), source).encode('utf-8') + b'\n')
+        said = _draft(root, file.as_posix(), source) if source else withdraw(_DRAFTING, root, str(file))
+        out.write(said.encode('utf-8') + b'\n')
     except (ValueError, RuntimeError, OSError) as exc:
-        return _refusal(f'cannot draft {file.as_posix()}: {exc}')
+        return _refusal(f'cannot {mode} {file.as_posix()}: {exc}')
     return None
 
 
@@ -769,14 +721,22 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
     ``request [--row <path>] [--whole-file]``: write the consent request for the changed rows awaiting consent.
 
     ``draft <file> --from <path>``: draft *path*'s bytes as frozen *file*. ``receipt <credential.json>``: place a
-    granted credential as the receipt. ``apply``: write the draft the receipt approves. ``--admit``: judge a shell
-    hook payload on stdin. A refusal exits 1 with its reason on stdout.
+    granted credential as the receipt. ``withdraw <file>``: drop *file*'s draft (:mod:`dev_lab.dev._frozen_withdraw`).
+    ``apply``: write the draft the receipt approves, re-pinning only its rows. ``repair [--at <commit>]`` (PROPOSED):
+    restore every row an apply commit did not name (:mod:`dev_lab.dev._frozen_apply`). ``resolve``: mid-merge,
+    settle the freeze file from pins a parent receipted (:mod:`dev_lab.dev._frozen_resolve`). ``--admit``: judge a
+    shell hook payload on stdin. A refusal exits 1 with its reason on stdout.
     """
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.frozen', description=main.__doc__)
-    parser.add_argument('mode', nargs='?', choices=('commit', 'commit-msg', 'draft', 'request', 'receipt', 'apply'))
+    parser.add_argument(
+        'mode',
+        nargs='?',
+        choices=('commit', 'commit-msg', 'draft', 'withdraw', 'request', 'receipt', 'apply', 'repair', 'resolve'),
+    )
     parser.add_argument('file', nargs='?', type=Path, help='the credential, message file or drafted file')
     parser.add_argument('--from', dest='source', type=Path, help='draft: the file holding the proposed bytes')
     parser.add_argument('--forum-pass', help='apply: the forum pass <task>/D<n> granting provisionally (D656)')
+    parser.add_argument('--at', help='repair (PROPOSED): the apply commit (default: the last changing freeze.toml)')
     parser.add_argument('--row', action='append', help='request: only the changed rows of this path (repeatable)')
     parser.add_argument('--whole-file', action='store_true', help='request: approve the drafted freeze file whole')
     parser.add_argument('--admit', action='store_true')
@@ -786,6 +746,8 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
         reason = _judged(parser, args, stdin, out)
     except GitTimedOut as exc:
         reason = _timed_out(exc)
+    except UnnamedRepoError as exc:
+        reason = str(exc)
     if reason is None:
         return 0
     code = 1
@@ -829,6 +791,21 @@ def _commit_msg(root: Path, message: str) -> str | None:
     return _refusal('; '.join(problems)) if problems else None
 
 
+def _requested(root: Path, args: argparse.Namespace, out: BinaryIO) -> str | None:
+    """``request`` in *root*: the refusal, else ``None`` once the request is written."""
+    if drafted(root) is None:  # a door draft pins its own bytes; the root's freeze must pin the tree's
+        held = root_freeze(root)
+        if (reason := _no_freeze_refusal(root) if held is None else _stale_draft(root, parse(held))) is not None:
+            return reason
+    try:
+        out.write(_request(root, args.row, whole_file=args.whole_file).encode() + b'\n')
+    except UnnamedRepoError as exc:
+        return str(exc)
+    except ValueError as exc:
+        return _refusal(str(exc))
+    return None
+
+
 def _judged(
     parser: argparse.ArgumentParser, args: argparse.Namespace, stdin: BinaryIO | None, out: BinaryIO
 ) -> str | None:
@@ -845,26 +822,22 @@ def _judged(
         problems = _problems(root, granted=lambda: _frozen_forum.integration_task(root) is not None)
         reason = _refusal('; '.join(problems)) if problems else None
     elif args.mode == 'request':
-        root = Path.cwd()
-        door_draft = drafted(root) is not None  # a door draft pins its own bytes, not the tree's
-        reason = None if door_draft else _stale_draft(root, parse((root / FREEZE_FILE).read_text(encoding='utf-8')))
-        if reason is None:
-            try:
-                out.write(_request(root, args.row, whole_file=args.whole_file).encode() + b'\n')
-            except ValueError as exc:
-                reason = _refusal(str(exc))
+        reason = _requested(Path.cwd(), args, out)
     elif args.mode == 'commit-msg' and args.file is not None:
         reason = _commit_msg(Path.cwd(), args.file.read_text(encoding='utf-8'))
-    elif args.mode == 'apply' or (args.mode == 'draft' and args.file is not None and args.source is not None):
-        reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.forum_pass)
+    elif args.mode in {'apply', 'resolve'} or (args.mode == 'draft' and args.file is not None and args.source):
+        reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.forum_pass, args.mode)
+    elif args.mode == 'withdraw' and args.file is not None:
+        reason = _door(args.file, None, out, None, args.mode)
+    elif args.mode == 'repair':
+        restored, problems = _frozen_apply.repair(Path.cwd(), args.at)
+        out.write(''.join(f'restored {line}\n' for line in restored).encode('utf-8'))
+        reason = _refusal('; '.join(problems)) if problems else None
     elif args.mode == 'receipt' and args.file is not None:
         problems = _receipt(Path.cwd(), args.file)
         reason = _refusal('; '.join(problems)) if problems else None
     else:
-        parser.error(
-            'name a mode: commit, commit-msg <message file>, draft <file> --from <path>, request, '
-            'receipt <credential.json>, apply, or --admit'
-        )
+        parser.error(f'name a mode or --admit: {main.__doc__}')
     return reason
 
 

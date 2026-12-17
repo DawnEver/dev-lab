@@ -64,6 +64,7 @@ __all__ = [
     'CLASS_FIELD',
     'OUTCOME_VAR',
     'PRODUCING_VAR',
+    'REQUEUES',
     'RETRYABLE',
     'Owner',
     'ProducerExit',
@@ -185,6 +186,9 @@ def whose(state: str, description: str) -> str:
 
 #: The description prefix of a released claim the next tick may claim again (:func:`release_reason`): OPEN, not settled.
 RETRYABLE: Final = 'released: unreachable'
+#: The description prefix of a claim RELEASED ON PURPOSE that comes back by itself, followed by the condition it
+#: waits on (:mod:`dev_lab.dev.forgeyield`): as open as :data:`RETRYABLE`, but nothing was unreachable.
+REQUEUES: Final = 'released retryable: requeues once'
 
 
 #: The path ``forge serve`` hands its producer: a producer whose infrastructure did not answer WRITES its outage there.

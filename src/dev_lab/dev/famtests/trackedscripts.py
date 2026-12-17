@@ -1,9 +1,9 @@
-"""NO CJK IN TRACKED SOURCE -- the VERDICTS over :mod:`dev_lab.dev.cjk`'s readings, and the control.
+"""SCRIPT MATCHES LANGUAGE -- the VERDICTS over :mod:`dev_lab.dev.translations`'s readings, and the control.
 
 WHAT THE CONSUMER'S FILE ASSERTS. Across every repo in this family, no content git tracks may contain
-CJK characters, outside the exempt prefixes :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES` names.
+CJK characters, outside the exempt prefixes :data:`dev_lab.dev.translations.EXEMPT_PREFIXES` names.
 The scan, the ranges, the exemption match and the two-sided ratchet are all
-:mod:`dev_lab.dev.cjk`'s and are not restated here; what was missing was everything a consumer
+:mod:`dev_lab.dev.translations`'s and are not restated here; what was missing was everything a consumer
 still had to write around them, and the three copies of it measure as near-twins.
 
 THREE CONSUMERS, and the two labs' copies share their test-function NAMES line for line -- the same
@@ -17,7 +17,7 @@ module was written rather than after. That guard's assertion half is still UNWRI
 consumer files really do share five of their nine arm names. One body for both was refused on three
 measured differences, not on taste:
 
-* THE SURFACES THEY SIT ON SHARE NO NAME AT ALL. Measured 2026-09-18, ``dev_lab.dev.cjk``
+* THE SURFACES THEY SIT ON SHARE NO NAME AT ALL. Measured 2026-09-18, ``dev_lab.dev.translations``
   publishes 12 names and ``dev_lab.dev.docwidth`` publishes 14, and the intersection is EMPTY --
   ``scan_files``/``scan_widths``, ``ratchet``/``width_ratchet``, ``remedy``/``width_remedy``. They are
   deliberate parallels, not one surface with two entry points.
@@ -36,18 +36,18 @@ measured differences, not on taste:
   ten-line bodies is the abstraction that costs more than it saves.
 
 THE FLOOR IS TAKEN ON BOTH SIDES HERE, WHERE EVERY CONSUMER TAKES ONLY THE LOW ONE. All three call
-:func:`dev_lab.dev.cjk.assert_floor`, which refuses an under-read tree and says nothing about a
+:func:`dev_lab.dev.translations.assert_floor`, which refuses an under-read tree and says nothing about a
 floor the tree has outgrown -- and one consumer sits at 500 against a measured 624 while another sits
 exactly ON its measurement at 53. The first of those refuses only a total collapse today. So this body
 routes through :mod:`dev_lab.dev.floors` instead, which has both sides, and whose ``what`` has no
-default: ``cjk.assert_floor`` defaults its label to ``'CJK'``, and a second scan inheriting that label
+default: ``lang.assert_floor`` defaults its label to ``'CJK'``, and a second scan inheriting that label
 sends a reader to a guard that did not fail.
 
 THE CONTROL PLANTS A CJK CHARACTER AND THIS FILE CONTAINS NONE, which is the one place the guard must
-not convict itself. :mod:`dev_lab.dev.cjk` already solved this for a consumer by scanning FILE
+not convict itself. :mod:`dev_lab.dev.translations` already solved this for a consumer by scanning FILE
 TEXT taken verbatim, so a backslash-u escape is eight plain ASCII characters and passes on its own.
 This module does not need even that: it builds the planted character with :func:`chr` from a code
-point in :data:`dev_lab.dev.cjk.CJK_RANGES`, so the ranges stay DERIVED -- widening them widens the
+point in :data:`dev_lab.dev.translations.CJK_RANGES`, so the ranges stay DERIVED -- widening them widens the
 control -- and nothing that looks like CJK appears in the source at all.
 :func:`assert_the_source_is_itself_clean` is the arm that keeps that true rather than asserted, and it
 takes the CONSUMER's file through ``also`` because the consumer's file is subject to the same
@@ -63,7 +63,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dev_lab.dev import cjk, floors
+from dev_lab.dev import floors
+from dev_lab.dev import translations as lang
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
@@ -83,11 +84,11 @@ __all__ = [
     'take_scan',
 ]
 
-#: A code point inside :data:`dev_lab.dev.cjk.CJK_RANGES`, reached through :func:`chr` so that no
+#: A code point inside :data:`dev_lab.dev.translations.CJK_RANGES`, reached through :func:`chr` so that no
 #: CJK character is ever written into this file. DERIVED from the shared ranges rather than typed, so
 #: a range list that is narrowed until it matches nothing takes the control down with it instead of
 #: leaving it green.
-_PLANTED_POINT = cjk.CJK_RANGES[2][0]
+_PLANTED_POINT = lang.CJK_RANGES[2][0]
 
 
 class UndeclaredCjk(AssertionError):
@@ -95,7 +96,7 @@ class UndeclaredCjk(AssertionError):
 
 
 class OrphanedTranslation(AssertionError):
-    """A ``<stem>.zh.md`` translation is tracked without the English ``<stem>.md`` it must render."""
+    """A ``<stem>.<tag>.md`` translation is tracked without the English ``<stem>.md`` it must render."""
 
 
 class NonAsciiRemains(AssertionError):
@@ -106,7 +107,9 @@ class MisdeclaredWaiver(AssertionError):
     """A declared waiver is spelled in a shape the ratchet cannot key on, so it can only ever orphan."""
 
 
-def take_scan(paths: Iterable[Path], *, root: Path, exempt_prefixes: Collection[str]) -> cjk.Scan:
+def take_scan(
+    paths: Iterable[Path], *, root: Path, exempt_prefixes: Collection[str], translations: lang.Translations
+) -> lang.Scan:
     """Read *paths* once, naming every record relative to *root*. One walk, under the name the arms use.
 
     Args:
@@ -116,20 +119,22 @@ def take_scan(paths: Iterable[Path], *, root: Path, exempt_prefixes: Collection[
             a guessed corpus does not raise, it reads an empty list and reports clean.
         root: what a record is named relative to, so a refusal is checkable on another box.
         exempt_prefixes: where CJK is permitted without a declaration. NO DEFAULT even though
-            :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES` exists and every consumer passes exactly it --
+            :data:`dev_lab.dev.translations.EXEMPT_PREFIXES` exists and every consumer passes exactly it --
             an exemption set is the one argument whose wrong value WIDENS the silence, and a repo that
             inherits it has never said it agrees.
+        translations: the repo's declared languages and roots -- :func:`dev_lab.dev.translations.declared_translations`
+            over its root. NO DEFAULT: an empty declaration reads every twin as English source.
 
     Returns:
-        A :class:`dev_lab.dev.cjk.Scan`, whose ``exempted`` and ``undecodable`` are NAMED rather
+        A :class:`dev_lab.dev.translations.Scan`, whose ``exempted`` and ``undecodable`` are NAMED rather
         than counted: "could not be decoded" is not evidence of "contains no CJK".
 
     """
-    return cjk.scan_files(paths, exempt_prefixes=exempt_prefixes, root=root)
+    return lang.scan_files(paths, exempt_prefixes=exempt_prefixes, root=root, translations=translations)
 
 
 def assert_no_undeclared_cjk(
-    scan: cjk.Scan,
+    scan: lang.Scan,
     *,
     declared: Collection[str],
     floor: int,
@@ -146,7 +151,7 @@ def assert_no_undeclared_cjk(
     Args:
         scan: what :func:`take_scan` returned.
         declared: the repo's own named set of files still carrying CJK -- its migration ledger, keyed
-            by FILE exactly as :func:`dev_lab.dev.cjk.ratchet` keys its own. Two-sided: an
+            by FILE exactly as :func:`dev_lab.dev.translations.ratchet` keys its own. Two-sided: an
             undeclared file reds, and a declared file that has been cleaned reds too. An EMPTY set is
             legal and is the state every repo in this family measures today; what stops it being
             vacuous is the floor above, not a refusal of the empty set.
@@ -168,7 +173,7 @@ def assert_no_undeclared_cjk(
     """
     floors.assert_floor(scan.files_read, floor=floor, what=what)
     floors.assert_floor_still_binds(scan.files_read, floor=floor, headroom=headroom, what=what)
-    problems = cjk.ratchet(scan.occurrences, declared)
+    problems = lang.ratchet(scan.occurrences, declared)
     if problems:
         raise UndeclaredCjk('\n  '.join(('the CJK ratchet moved:', *problems)))
 
@@ -176,7 +181,7 @@ def assert_no_undeclared_cjk(
 def assert_the_declaration_is_the_shape_the_ratchet_keys_on(declared: Collection[str]) -> None:
     """A waiver spelled in the wrong shape can ONLY orphan, so the ratchet reds for the wrong reason.
 
-    :func:`dev_lab.dev.cjk.ratchet` keys its found set by repo-relative POSIX PATH. An entry
+    :func:`dev_lab.dev.translations.ratchet` keys its found set by repo-relative POSIX PATH. An entry
     carrying a line number, a backslash, or a leading ``./`` matches nothing it could ever have been
     about; the arm still fires, which is why this is not caught by testing that the guard fails, and
     the reader's cheapest repair is to delete the entry that was trying to say something true.
@@ -206,7 +211,7 @@ def assert_the_declaration_is_the_shape_the_ratchet_keys_on(declared: Collection
 def assert_the_exemptions_match_a_path_segment(exempt_prefixes: Collection[str]) -> None:
     """Nested exempt dirs match, a ROOT-ANCHORED one matches only at the root, a lookalike never.
 
-    The measured reason is in :data:`dev_lab.dev.cjk.EXEMPT_PREFIXES`: one repo's memory tree is
+    The measured reason is in :data:`dev_lab.dev.translations.EXEMPT_PREFIXES`: one repo's memory tree is
     scoped per module and a root-only prefix reported 47,521 CJK characters where the true answer is
     zero. The opposite error is as fatal and is planted beside it -- a substring match would exempt
     ``notattic/`` and open an island nobody declared. An ANCHORED prefix (leading ``/``, e.g.
@@ -220,45 +225,46 @@ def assert_the_exemptions_match_a_path_segment(exempt_prefixes: Collection[str])
         anchored = prefix.startswith('/')
         bare = prefix.lstrip('/')
         stem = bare.rstrip('/')
-        nested = cjk.exempted(f'src/pkg/{bare}note.md', exempt_prefixes)
+        nested = lang.exempted(f'src/pkg/{bare}note.md', exempt_prefixes)
         if anchored and nested:
             msg = f'{prefix!r} is ROOT-ANCHORED yet matched src/pkg/{bare}; a nested {bare} is not exempt'
             raise AssertionError(msg)
         if not anchored and not nested:
             msg = f'{prefix!r} is not matched as a nested path SEGMENT; a scoped tree would be scanned wrongly'
             raise AssertionError(msg)
-        if not cjk.exempted(f'{bare}note.md', exempt_prefixes):
+        if not lang.exempted(f'{bare}note.md', exempt_prefixes):
             msg = f'{prefix!r} is not matched at the ROOT, where every repo in this family also puts it'
             raise AssertionError(msg)
-        if cjk.exempted(f'not{stem}/note.md', exempt_prefixes):
+        if lang.exempted(f'not{stem}/note.md', exempt_prefixes):
             msg = f'{prefix!r} matched not{stem}/, so the exemption is a substring test and excuses a tree nobody named'
             raise AssertionError(msg)
 
 
-def assert_every_translation_has_its_source(corpus: Collection[str]) -> None:
-    """``TRANSLATION-HAS-ITS-SOURCE``: every tracked ``<stem>.zh.md`` has its English ``<stem>.md``.
+def assert_every_translation_has_its_source(corpus: Collection[str], *, translations: lang.Translations) -> None:
+    """``TRANSLATION-HAS-ITS-SOURCE``: every tracked ``<stem>.<tag>.md`` has its English ``<stem>.md``.
 
-    The translation is exempt from the CJK guard only BESIDE its source, and the scan already reads
+    A translation is judged in its language only BESIDE its source, and the scan already reads
     an orphan like any other file -- this arm is what names the orphan AS an orphan, with the remedy,
     instead of leaving it to surface as one more anonymous CJK hit someone is tempted to declare.
 
     Args:
         corpus: the consumer's repo-relative tracked names -- the same corpus its scan reads.
+        translations: the repo's declared languages and roots (:func:`dev_lab.dev.translations.declared_translations`).
 
     Raises:
         OrphanedTranslation: a translation has no English source in *corpus*.
 
     """
-    problems = cjk.orphaned_translations(corpus)
+    problems = lang.orphaned_translations(corpus, translations)
     if problems:
         raise OrphanedTranslation('\n  '.join(('a translation without its source:', *problems)))
 
 
-def assert_no_tracked_non_ascii(scan: cjk.NonAsciiScan, *, floor: int, what: str) -> None:
+def assert_no_tracked_non_ascii(scan: lang.NonAsciiScan, *, floor: int, what: str) -> None:
     """THE FINAL GOAL: no non-ASCII character in the corpus. FAILS, stating the distance, until it holds.
 
     The floor comes first for the reason it does everywhere: an unread corpus has no non-ASCII either.
-    The failure message IS :func:`dev_lab.dev.cjk.non_ascii_distance` -- total characters, file
+    The failure message IS :func:`dev_lab.dev.translations.non_ascii_distance` -- total characters, file
     count, the per-class breakdown and the top offending files -- because the user asked for the gap
     to be shown AS a test error, and a red that does not say how far is only a color.
 
@@ -269,7 +275,7 @@ def assert_no_tracked_non_ascii(scan: cjk.NonAsciiScan, *, floor: int, what: str
     """
     floors.assert_floor(scan.files_read, floor=floor, what=what)
     if scan.total:
-        msg = f'{what}: the corpus is not yet all-ASCII. Distance to the goal:\n{cjk.non_ascii_distance(scan)}'
+        msg = f'{what}: the corpus is not yet all-ASCII. Distance to the goal:\n{lang.non_ascii_distance(scan)}'
         raise NonAsciiRemains(msg)
 
 
@@ -280,11 +286,11 @@ def assert_the_scanner_still_convicts(plant_root: Path, *, exempt_prefixes: Coll
     against its neighbor: a dirty file must be NAMED at the right line and column; a clean ASCII file
     must not be; a file under an exempt prefix must be EXEMPTED rather than read; and a file spelling
     the character as a backslash-u ESCAPE must pass, because that escape is the remedy
-    :func:`dev_lab.dev.cjk.remedy` recommends and a scanner convicting its own remedy is worse
+    :func:`dev_lab.dev.translations.remedy` recommends and a scanner convicting its own remedy is worse
     than one that convicts nothing.
 
     NO CJK CHARACTER IS WRITTEN INTO THIS FILE. The planted one is built with :func:`chr` from
-    :data:`dev_lab.dev.cjk.CJK_RANGES`, so it stays DERIVED from the shared ranges and this
+    :data:`dev_lab.dev.translations.CJK_RANGES`, so it stays DERIVED from the shared ranges and this
     module's own source is plain ASCII -- which :func:`assert_the_source_is_itself_clean` then holds,
     over this module AND over the consumer file it is handed.
 
@@ -321,7 +327,7 @@ def assert_the_scanner_still_convicts(plant_root: Path, *, exempt_prefixes: Coll
     # the scanner reads what it is handed, so the control died on a PermissionError instead of
     # reporting. A corpus is a list of files -- every consumer's `tracked_files` already is one.
     planted_files = sorted(path for path in plant_root.rglob('*') if path.is_file())
-    scan = take_scan(planted_files, root=plant_root, exempt_prefixes=prefixes)
+    scan = take_scan(planted_files, root=plant_root, exempt_prefixes=prefixes, translations=lang.Translations())
     named = [(hit.path, hit.line, hit.col) for hit in scan.occurrences]
     if named != [('dirty.md', 2, 7)]:
         msg = (
@@ -337,7 +343,7 @@ def assert_the_scanner_still_convicts(plant_root: Path, *, exempt_prefixes: Coll
             f'not silently folded into the clean result: excused and clean are different facts.'
         )
         raise AssertionError(msg)
-    if cjk.ratchet(scan.occurrences, ()) == () or cjk.ratchet(scan.occurrences, ('dirty.md',)) != ():
+    if lang.ratchet(scan.occurrences, ()) == () or lang.ratchet(scan.occurrences, ('dirty.md',)) != ():
         msg = 'the ratchet must convict the undeclared file and fall silent once it is declared, in that order'
         raise AssertionError(msg)
 
@@ -357,7 +363,7 @@ def assert_the_source_is_itself_clean(*, also: Collection[Path]) -> None:
     guessed would report the kit's answer as the repo's, and the guess would be silent precisely
     because the wrong answer (scan the kit) is the one this function produced before.
 
-    ASCII, NOT MERELY OUTSIDE :data:`dev_lab.dev.cjk.CJK_RANGES`, and the consumers' own arm is
+    ASCII, NOT MERELY OUTSIDE :data:`dev_lab.dev.translations.CJK_RANGES`, and the consumers' own arm is
     why. Both asserted ``text.isascii()`` -- strictly stronger than the ranges -- under the reasoning
     that a guard refusing a character may not be written with one. Applying the ranges here would
     have left that stronger half in the consumer and closed nothing; the family's tracked-source

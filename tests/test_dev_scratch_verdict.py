@@ -13,7 +13,7 @@ import time
 import pytest
 from lab_commons import hostenv, launch
 
-from dev_lab.dev import scratchorphans
+from dev_lab.dev import _scratch_verdict, scratchorphans
 from dev_lab.dev._scratch_verdict import REASONS, suggest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR
 from dev_lab.dev.scratch import SCRATCH_README, main
@@ -100,7 +100,9 @@ def test_discard_names_one_entry_and_its_reason_and_judges_derived_classes(tmp_p
         'run-output',
         'empty',
         'spent-helper',
+        'regenerable',
         'repro-repo',
+        'dependency-clone',
         'promoted',
     }
 
@@ -128,6 +130,28 @@ def test_a_spent_helper_is_discarded_and_owned_shaped_work_is_refused(tmp_path, 
     assert main(['discard', 'scratch/notes', '--as', 'spent-helper']) == 0
     assert not (tmp_path / 'scratch/probe.py').exists()
     assert not (tmp_path / 'scratch/notes').exists()
+
+
+def test_regenerable_output_is_discarded_and_code_is_refused_naming_the_promote_door(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """2026-12-10: a checker's report at named SHAs had no discard reason; code under it still refuses."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/rat_main.txt')
+    _plant(tmp_path, 'scratch/probe/diff.py')
+    old = time.time() - 7200
+    for path in (tmp_path / 'scratch').rglob('*'):
+        os.utime(path, (old, old))
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/probe', '--as', 'regenerable']) == 2  # PLANTED CONTROL: code is work
+    said = capsys.readouterr().out
+    assert 'diff.py' in said
+    assert 'regenerable' in said
+    assert '--as promoted' in said
+    assert main(['discard', 'scratch/probe', '--as', 'nonsense']) == 2
+    assert '--as promoted' in capsys.readouterr().out
+    assert main(['discard', 'rat_main.txt', '--as', 'regenerable']) == 0
+    assert not (tmp_path / 'scratch/rat_main.txt').exists()
 
 
 def test_the_refusal_and_the_stop_name_the_spent_helper_reason(tmp_path, monkeypatch, capsys) -> None:
@@ -224,3 +248,122 @@ def test_a_spent_repro_repo_is_discarded_and_one_with_a_remote_or_stash_is_refus
     assert not (tmp_path / 'scratch/tracking').exists()
     assert not (tmp_path / 'scratch/halfbuilt').exists()
     assert (tmp_path / 'scratch/stashed').exists()
+
+
+def _aged(root) -> None:
+    old = time.time() - 7200
+    for path in (root / 'scratch').rglob('*'):
+        os.utime(path, (old, old))
+
+
+def test_each_misfit_names_what_the_reason_requires_and_why_each_file_fails_it(tmp_path, monkeypatch, capsys) -> None:
+    """#2001: every reason answered only 'does not fit: it holds <path>', naming neither the need nor the cause."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/mixed/pyproject.toml', '[project]\nname = "never-committed"\n')
+    _plant(tmp_path, 'scratch/mixed/resolve.py', 'print(1)\n')
+    _aged(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    for reason in ('spent-helper', 'regenerable', 'pycache', 'run-output', 'empty'):
+        assert main(['discard', 'scratch/mixed', '--as', reason]) == 2
+        said = capsys.readouterr().out
+        assert f'--as {reason} requires {REASONS[reason]}' in said, said
+    assert main(['discard', 'scratch/mixed', '--as', 'regenerable']) == 2
+    said = capsys.readouterr().out
+    assert 'mixed/resolve.py (code, and its content matches no git object of a known repo)' in said, said
+    assert main(['discard', 'scratch/mixed', '--as', 'spent-helper']) == 2
+    assert 'mixed/pyproject.toml (a test, package or project manifest: owned-shaped work)' in capsys.readouterr().out
+    assert (tmp_path / 'scratch/mixed/resolve.py').exists()
+
+
+def test_a_snapshot_of_a_known_repos_tracked_files_is_regenerable_and_an_edited_one_is_not(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """#2001: a before-snapshot of a sibling repo's tracked files fit no reason; git holds every file."""
+    _repo(tmp_path)
+    sibling = tmp_path / 'sibling'
+    _git('init', '-q', str(sibling))
+    files = {'family.toml': 'x = 1\n', 'hosts/a.toml': 'h = 2\n', 'pyproject.toml': '[project]\nname = "s"\n'}
+    for rel, text in files.items():
+        _plant(sibling, rel, text)
+    _git('-C', str(sibling), 'add', '.')
+    _git('-C', str(sibling), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seed')
+    for rel, text in files.items():
+        _plant(tmp_path, f'scratch/before/{rel}', text)
+        _plant(tmp_path, f'scratch/edited/{rel}', text)
+    _plant(tmp_path, 'scratch/before/resolve.py', 'print(1)\n')
+    _plant(tmp_path, 'scratch/edited/pyproject.toml', '[project]\nname = "changed"\n')
+    _aged(tmp_path)
+    monkeypatch.setattr(_scratch_verdict.home, 'repos', lambda: {'sibling': sibling})
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/edited', '--as', 'regenerable']) == 2  # PLANTED CONTROL: an edited copy
+    assert 'edited/pyproject.toml' in capsys.readouterr().out
+    assert main(['discard', 'scratch/before', '--as', 'regenerable']) == 2  # its spent resolver is no git object
+    said = capsys.readouterr().out
+    assert 'before/resolve.py' in said
+    assert 'before/pyproject.toml' not in said
+    assert main(['discard', 'scratch/before/resolve.py', '--as', 'spent-helper']) == 0
+    _aged(tmp_path)  # the file's removal touched the entry; it was made long ago
+    assert main(['discard', 'scratch/before', '--as', 'regenerable']) == 0
+    assert not (tmp_path / 'scratch/before').exists()
+    assert (tmp_path / 'scratch/edited').exists()
+
+
+def test_a_linked_worktree_in_scratch_is_refused_naming_the_worktree_removal_door(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """#2001: a session's detached baseline tree under scratch fit no discard reason and named no door."""
+    _repo(tmp_path)
+    _git('-C', str(tmp_path), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seed')
+    _git('-C', str(tmp_path), 'worktree', 'add', '-q', '--detach', str(tmp_path / 'scratch' / 'base'), 'HEAD')
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/base', '--as', 'promoted']) == 2
+    said = capsys.readouterr().out
+    assert 'a linked worktree' in said, said
+    assert '-m dev_lab.dev.worktrees --remove base' in said, said
+    assert (tmp_path / 'scratch/base/layout.toml').exists()
+
+
+def _upstream(tmp_path, name: str) -> object:
+    """A local bare repo standing in for a third-party upstream (no network)."""
+    work = tmp_path / 'up' / name
+    _git('init', '-q', str(work))
+    (work / 'lib.lean').write_text('x\n', encoding='utf-8')
+    _git('-C', str(work), 'add', 'lib.lean')
+    _git('-C', str(work), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'upstream')
+    bare = tmp_path / 'up' / f'{name}.git'
+    _git('clone', '-q', '--bare', str(work), str(bare))
+    return bare
+
+
+def test_a_pristine_dependency_clone_is_discarded_and_one_holding_work_or_this_repo_is_refused(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """2026-12-12: an aborted build-tool fetch left upstream clones in scratch that no discard reason admitted."""
+    _repo(tmp_path)
+    _git('-C', str(tmp_path), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base')
+    upstream = _upstream(tmp_path, 'mathlib')
+    for name in ('pristine', 'unpushed', 'untracked'):
+        _git('clone', '-q', str(upstream), str(tmp_path / 'scratch' / name))
+    _git('clone', '-q', str(tmp_path), str(tmp_path / 'scratch' / 'ours'))
+    _plant(tmp_path, 'scratch/unpushed/work.lean')
+    _git('-C', str(tmp_path / 'scratch/unpushed'), 'add', 'work.lean')
+    _git('-C', str(tmp_path / 'scratch/unpushed'), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'w')
+    _plant(tmp_path, 'scratch/untracked/new.lean')
+    _plant(tmp_path, 'scratch/plain/probe.py')
+    _aged(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/ours', '--as', 'dependency-clone']) == 2  # PLANTED CONTROL: a clone of this repo
+    assert 'clone of this repository' in capsys.readouterr().out
+    assert main(['discard', 'scratch/unpushed', '--as', 'dependency-clone']) == 2  # PLANTED CONTROL: unpushed commit
+    assert 'not on its remote' in capsys.readouterr().out
+    assert main(['discard', 'scratch/untracked', '--as', 'dependency-clone']) == 2  # PLANTED CONTROL: untracked file
+    assert 'untracked or modified' in capsys.readouterr().out
+    assert main(['discard', 'scratch/plain', '--as', 'dependency-clone']) == 2  # PLANTED CONTROL: not a git repo
+    assert 'not its own git repo' in capsys.readouterr().out
+    assert main(['discard', 'scratch/pristine', '--as', 'repro-repo']) == 2  # its origin still refuses repro-repo
+    capsys.readouterr()
+    assert main(['discard', 'scratch/pristine', '--as', 'dependency-clone']) == 0
+    assert 'discarded scratch/pristine (dependency-clone)' in capsys.readouterr().out
+    assert not (tmp_path / 'scratch/pristine').exists()
+    for kept in ('ours', 'unpushed', 'untracked', 'plain'):
+        assert (tmp_path / 'scratch' / kept).exists()

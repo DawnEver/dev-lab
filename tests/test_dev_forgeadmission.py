@@ -8,6 +8,7 @@ import pytest
 from _branch_repos import clone_pair, commit
 from _forge_fake import run_git
 from _forge_state import StateForge
+from lab_commons.hpc.declared import pyproject_at
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import forgegates
@@ -26,6 +27,7 @@ from dev_lab.dev.forgegates import (
 )
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.increment import Verdict
+from dev_lab.dev.trialmerge import present
 
 #: The a product repo's declared substantive globs (ruling D394): a fixture, never a dev-lab default.
 V1 = (
@@ -251,7 +253,12 @@ def _gap(
     pull = forge.pr_view(forge.add_pull('pr/v1/x', 'integrate/main', sha=HEAD))
     monkeypatch.setattr(forgegates, 'known_reds', lambda _c, _s: reds)
     return parts_gap(
-        Path(), forge, pull, judge=lambda _sha: judged, inherited=lambda: base, producer=lambda: 'the tests role, X'
+        Path(),
+        forge,
+        pull,
+        judge=lambda _sha: judged,
+        inherited=lambda: base,
+        producer=lambda: 'the tests role, X',
     )
 
 
@@ -303,3 +310,38 @@ def test_only_the_producers_own_branch_and_title_count_as_the_rolling_relock() -
     assert forgegates.rolling_relock(replace(base, head=BRANCH, title=TITLE))
     assert not forgegates.rolling_relock(replace(base, head='pr/x/integration', title=TITLE))
     assert not forgegates.rolling_relock(replace(base, head=BRANCH, title='feat: something else'))
+
+
+def _box_without_head(tmp_path: Path) -> tuple[Path, str]:
+    """A second clone (the admitting box) and a PR head pushed to origin after it cloned: its object is absent."""
+    bare, work = clone_pair(tmp_path)
+    box = tmp_path / 'box'
+    run_git(tmp_path, 'clone', '-q', str(bare), str(box))
+    head = commit(work, 'x.txt', 'x\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/pull/7/head')
+    return box, head
+
+
+def test_a_head_absent_from_the_judging_checkout_is_fetched_and_then_judged(tmp_path: Path) -> None:
+    """The box lacks the head object (``git ls-tree`` would exit 128): the walk fetches that sha, then judges it."""
+    box, head = _box_without_head(tmp_path)
+    forge = StateForge()
+    pull = forge.pr_view(forge.add_pull('pr/v1/x', 'integrate/main', sha=head))
+    said = parts_gap(box, forge, pull, producer=lambda: 'X')
+    assert present(box, (head,)) == {head}
+    assert 'unreadable' not in said
+    assert pyproject_at(box, head)
+
+
+def test_a_failed_head_fetch_names_its_cause_and_the_fetch_door_never_the_producer(tmp_path: Path) -> None:
+    """PLANTED CONTROL: origin unreachable -- the gap says the object is absent and the fetch failed."""
+    box, head = _box_without_head(tmp_path)
+    run_git(box, 'remote', 'set-url', 'origin', str(tmp_path / 'gone.git'))
+    forge = StateForge()
+    pull = forge.pr_view(forge.add_pull('pr/v1/x', 'integrate/main', sha=head))
+    said = parts_gap(box, forge, pull, producer=lambda: 'X')
+    assert f'head {head[:12]} is unreadable in this checkout: commit {head[:12]} is absent and its fetch failed' in said
+    assert 'gone.git' in said
+    assert f'git fetch origin {head}' in said
+    assert 'forge request full' not in said
+    assert 'produced by' not in said

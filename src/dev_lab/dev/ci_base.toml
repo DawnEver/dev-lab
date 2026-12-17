@@ -181,6 +181,11 @@ steps = [
     # The GNU userland the fixed HPC login-host lines are written for (find -printf, stat --printf, timeout): macOS
     # carries BSD's, so its tests ran none of them (dev-lab tests/base@macos, 2026-12-10); the tests put gnubin first.
     { name = "Install the GNU userland on macOS", if = "${{ runner.os == 'macOS' }}", run = "HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils findutils" },
+    # THE FAMILY TOOLCHAIN'S CLIPPY ON THE LINUX BASE ROW (dev-lab #2024): the runner's rustup carries only stable,
+    # so the planted clippy control and the warn-by-default drift test xfailed and never ran in CI. Linux alone (one
+    # shard, every event): ~20 s installed, a few s from the cache; the macOS/Windows legs keep the named xfail.
+    { name = "Cache the family Rust toolchain", if = "${{ matrix.part == 'base' && runner.os == 'Linux' }}", uses = "actions/cache@v4", with = { path = "~/.rustup/toolchains/@rust-channel@-*\n~/.rustup/update-hashes/@rust-channel@-*", key = "rust-@rust-channel@-clippy-${{ runner.os }}-${{ runner.arch }}" } },
+    { name = "Install the family Rust toolchain with clippy", if = "${{ matrix.part == 'base' && runner.os == 'Linux' }}", run = "rustup toolchain install @rust-channel@ --profile minimal --component clippy --no-self-update" },
     # THE PART'S OWN EXTRAS (user, 2026-11-20: most parts need no torch): the declared extras plus those its need-set
     # maps to, from the repo's one declaration (dev_lab.dev.depneeds flags -> lab_commons.extras); never all of them.
     # Through buildidentity, dep --sync's native half: each stale declared native rebuilt from the tree and stamped,
@@ -241,6 +246,23 @@ steps = [
 contents = "read"
 statuses = "read"
 issues = "write"
+
+# THE NIGHTLY RUN ASKS THE MERGE TICK (user ruling 2026-12-14): the tick has no cron of its own; its time-driven
+# needs (the records prune, a review batch to resume) ride this schedule. `mergetick rejudge` dispatches it on the
+# default branch and FAILS naming `gh workflow enable` when the forge holds it disabled (drift is a wall).
+["ci.yml".jobs.merge-tick]
+role = "merge"  # ciworkflows renders it only where the family binds this role to ci (roles, D73)
+env = { GITHUB_TOKEN = "${{ github.token }}" }
+if = "${{ github.event_name == 'schedule' }}"
+runs-on = "ubuntu-latest"
+steps = [
+    { use-steps = "setup" },
+    { name = "Ask the merge tick", run = "uv run --no-sync python -m dev_lab.dev.mergetick rejudge" },
+]
+
+["ci.yml".jobs.merge-tick.permissions]
+contents = "read"
+actions = "write"
 
 ["ci.yml".jobs.security]
 role = "merge"  # ciworkflows renders it only where the family binds this role to ci (roles, D73)
@@ -323,6 +345,7 @@ steps = [{ use-steps = "setup" }, { use-steps = "merge-ready" }]
 contents = "write"
 statuses = "write"
 pull-requests = "write"
+issues = "read"  # the landing pause (forgepause) is an issue search
 actions = "write"
 
 # THE MERGE JUDGED AGAIN once the review posted (numerics-lab #19, 2026-11-10): the review runs last, so
@@ -343,26 +366,31 @@ steps = [{ use-steps = "setup" }, { use-steps = "merge-ready" }]
 contents = "write"
 statuses = "write"
 pull-requests = "write"
+issues = "read"  # the landing pause (forgepause) is an issue search
 actions = "write"
 
-# GITHUB'S MERGE TICK (user ruling 2026-11-04): the parts gate the merge, and a part can settle AFTER ci.yml's
-# merge-ready ran -- a re-run job's part -- so a posted `tests/<part>` re-judges every open PR
-# into integration (`forge merge ready`, no number: the ONE decision) and merges each ready head as the job token, the
-# way Gitea's merge.yml does. TRIGGERS: `status` and `schedule` run the DEFAULT branch's file (integrate/main), never a
-# PR head's, so the merging token runs no head's code; the schedule catches a status the job token posted (it starts
-# no workflow). A part the job token posts starts no workflow either, so the status that completes a PR is `admission`
-# (the user's token): a terminal admission runs the tick at once (learn-lab 2026-12-08: the guard skipped it and a
-# green PR waited ~11 h for the schedule). merge-ready's own decision and a pending claim start nothing. A merge it makes starts no workflow, so
-# it dispatches the merge's smoke run on integrate/main, as merge-ready does. When the decision calls a head's review
-# due (the review runs last, advisory), the `review` job below reviews it, and a later tick merges it. The tick is also
-# GitHub's RECORDS PRUNE (`forge records prune`; Gitea's is serve's tick): on the schedule, never per status event,
-# else the records release fills to its 1000-asset cap and every part's post is refused (live 2026-11-13).
+# GITHUB'S MERGE TICK (user ruling 2026-11-04; EVENT-DRIVEN, no cron: user ruling 2026-12-14, dev_lab.dev.mergetick):
+# `forge merge ready`, no number -- the ONE decision over every open PR into integration -- merging each ready head
+# as the job token, the way Gitea's merge.yml does. It runs the DEFAULT branch's file (integrate/main), never a PR
+# head's, so the merging token runs no head's code. WHAT RE-JUDGES A PR after its own run's merge-ready:
+#   `status`             a status a user or an App posts: a terminal `admission` (learn-lab 2026-12-08: a green PR
+#                        waited ~11 h when the guard skipped it), a `tests/<part>` posted by hand. A status the JOB
+#                        token posts starts no workflow, so each of those producers runs inside the PR's run before its
+#                        merge-ready (parts, security, head gates; a re-run job re-runs the jobs needing it), or
+#                        re-judges itself (merge-rejudge). merge-ready's own decision and a pending claim start nothing.
+#   `workflow_dispatch`  every door that changes a decision with NO status: `forge pr release`, `forge landing resume`
+#                        (mergetick.rejudge); and the nightly ci.yml run (`merge-tick` job there), which carries the
+#                        two needs that are TIME: GitHub's RECORDS PRUNE (`forge records prune`; Gitea's is serve's
+#                        tick; never per status event, else the records release fills to its 1000-asset cap and every
+#                        part's post is refused, live 2026-11-13) and a review batch to resume (the `review` job).
+# A merge it makes starts no workflow, so it dispatches the merge's smoke run on integrate/main, as merge-ready does.
+# ONE tick at a time (group `merge-tick`, never cancelled): a dispatch while one runs waits, and judging twice is
+# idempotent -- an unchanged decision posts nothing, a merge is asked at the judged head only and never of a merged PR.
 ["merge-tick.yml"]
 name = "Merge tick"
 
 ["merge-tick.yml".on]
 status = {}
-schedule = [{ cron = "*/15 * * * *" }]
 workflow_dispatch = {}
 
 ["merge-tick.yml".concurrency]
@@ -393,6 +421,7 @@ steps = [
 contents = "write"
 statuses = "write"
 pull-requests = "write"
+issues = "read"  # the landing pause (forgepause) is an issue search
 actions = "write"
 
 # THE REVIEW THE TICK ASKS FOR (user ruling 2026-11-05: review runs last; advisory since 2026-11-11/12), on the merge tick's ONE cadence:
@@ -442,6 +471,7 @@ steps = [
 contents = "write"
 statuses = "write"
 pull-requests = "write"
+issues = "read"  # the landing pause (forgepause) is an issue search
 
 # THE SETUP EVERY JOB SHARES, once: the commit statuses are about (HEAD_SHA) with every origin branch fetched
 # -- the outbox posts only on a commit an origin ref holds, and the merge decision trial-merges against one.
@@ -462,7 +492,7 @@ setup = [
 # ci.yml's merge decision on its one PR and the smoke run its merge dispatches; merge-ready and merge-rejudge list
 # `setup` before it, so a repo that narrows `setup` narrows both -- never a copy.
 merge-ready = [
-    { id = "ready", name = "tests/merge-ready", run = 'said="$(uv run --no-sync python -m dev_lab.dev.forge merge ready --pr "$PR_NUMBER")"; echo "$said"; case "$said" in *"; merged") echo "merged=true" >> "$GITHUB_OUTPUT" ;; esac; case "$said" in *"; review due"*) echo "due=true" >> "$GITHUB_OUTPUT" ;; esac' },
+    { id = "ready", name = "tests/merge-ready", run = 'said="$(uv run --no-sync python -m dev_lab.dev.forge merge ready --pr "$PR_NUMBER")"; echo "$said"; case "$said" in *"; merged"*) echo "merged=true" >> "$GITHUB_OUTPUT" ;; esac; case "$said" in *"; review due"*) echo "due=true" >> "$GITHUB_OUTPUT" ;; esac' },
     { name = "Run CI on the merged integration", if = "${{ steps.ready.outputs.merged == 'true' }}", run = 'gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref @integration@ -f smoke=true', env = { GH_TOKEN = "${{ github.token }}" } },
 ]
 
@@ -555,11 +585,12 @@ door = [
 cd "$RUNNER_TEMP"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${FORGE_URL:-$GITHUB_SERVER_URL}/.extraHeader" GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "${FAMILY_READ_TOKEN:-$GITHUB_TOKEN}" | base64 -w0)"
 [ -n "$DOOR_SHA" ] || { echo "no commit names the door: no pull request base and no INTEGRATION_SHA"; exit 1; }
-# A repo that locks no Python (a data repo) pins no door: the family's integration line is the door it runs.
+# A repo whose base pins no door -- no uv.lock (a data repo), or a lock without dev-lab (a manifest repo, its
+# pyproject depending on nothing) -- runs the family's integration line as its door.
 if ! git -C "$GITHUB_WORKSPACE" cat-file -e "$DOOR_SHA:uv.lock" 2>/dev/null; then DEV_LAB_REF=integrate/main; else
 DEV_LAB_REF=$(git -C "$GITHUB_WORKSPACE" show "$DOOR_SHA:uv.lock" | python3 -I -c 'import sys, tomllib
 lock = tomllib.loads(sys.stdin.read())
-(source,) = [p["source"] for p in lock.get("package", []) if p["name"] == "dev-lab"] or sys.exit("the base lock pins no dev-lab")
+(source,) = [p["source"] for p in lock.get("package", []) if p["name"] == "dev-lab"] or [{"git": "#integrate/main"}]
 if "git" in source:
     print(source["git"].rpartition("#")[2])
 elif source.get("editable") == ".":
@@ -734,8 +765,8 @@ try:
 except urllib.error.HTTPError as absent:
     if absent.code != 404:
         raise
-    lock = {"package": [{"name": "dev-lab", "source": {"git": "#integrate/main"}}]}  # no lock: the family line
-(source,) = [p["source"] for p in lock.get("package", []) if p["name"] == "dev-lab"] or sys.exit("the base lock pins no dev-lab")
+    lock = {}  # no lock: the family line, as a lock pinning no dev-lab (a manifest repo)
+(source,) = [p["source"] for p in lock.get("package", []) if p["name"] == "dev-lab"] or [{"git": "#integrate/main"}]
 if "git" in source:
     text = get(env["FAMILY_SOURCE"] + "dev-lab/raw/" + source["git"].rpartition("#")[2] + "/" + path, {})
 elif source.get("editable") == ".":
@@ -917,9 +948,12 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$FORGE_URL/.extraHeader" GIT_CO
 ''' },
 ]
 
+# Gitea 1.28 leaves an unlisted scope at none: `forge merge ready` reads the landing pause (forgepause, an issue
+# search) and prlanded labels, comments on and closes the task issues a landed PR names, so issues: write.
 ["merge.yml".jobs.merge.permissions]
 contents = "write"
 pull-requests = "write"
+issues = "write"
 
 # GITEA'S FAST GATES RUN ON THE LIGHT RUNNER (user ruling 2026-11-27, architecture v2 (b)): forge-a1's light runner
 # runs ONLY environment-free gates of a Gitea repo's PR head -- ruff check and format --check, typos, the structural

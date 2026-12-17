@@ -7,8 +7,9 @@ User ruling (consumer v1 ledger D107): type checking is a family mechanism. The 
 THE RATCHET is ``[tool.dev_lab.typecheck.errors]`` in the repo's ``pyproject.toml``, one record PER PLATFORM
 (user ruling, dev-lab D137): ``linux = { <owner> = <count> }``, ``windows = {...}``, ``darwin = {...}`` -- pyright
 resolves ``sys.platform`` branches and platform stubs, so one tree counts differently on each, and a platform is
-judged only against its own record (``--pythonplatform`` is passed, so ``--platform`` measures any of them from any
-host). An
+judged only against its own record (``--pythonplatform`` is passed, so any host measures any of them). A judgment
+with no ``--platform`` -- verify's lint step -- judges ALL THREE, concurrently, so a regression only darwin or windows
+resolves is red on the PR's linux ``tests/base``, not first on the nightly run (user ruling 2026-12-15). An
 owner is the child package of the repo's package a file lies in (``src/<package>/<owner>/...``, the OWNER-DAG
 owners), a module directly in the package counting as the package's own name, and any other file its top
 directory (``tests``, ``scripts``). A count ABOVE the record is refused as a regression, and so is an owner
@@ -35,10 +36,12 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import io
 import json
 import sys
 import tomllib
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Final, cast
 
@@ -327,10 +330,35 @@ def check(
     return FOUND if found else CLEAN
 
 
+def _check_every_platform(root: Path, *, handle: IO[str]) -> int:
+    """Judge *root* against EVERY platform's record from this one host: the worst of the three verdicts.
+
+    A pull request's run measures its own runner's platform alone, so a regression only another platform sees went
+    red first on the nightly full run (dev-lab: darwin 987 -> 992 across PRs whose runs were all green). So the
+    verify lint step judges all three on every run (user ruling 2026-12-15), and ``tests/base`` -- a merge condition
+    -- is red on the PR. The three pyright runs are concurrent subprocesses; each platform's verdict is printed
+    whole, in a fixed order, a verdict the platforms share (not adopted) once.
+    """
+
+    def judged(key: str) -> tuple[int, str]:
+        out = io.StringIO()
+        return check(root, handle=out, platform=key), out.getvalue()
+
+    with ThreadPoolExecutor(max_workers=len(_KEYS)) as pool:
+        verdicts = list(pool.map(judged, sorted(_KEYS)))
+    for text in dict.fromkeys(text for _, text in verdicts):
+        handle.write(text)
+    return max(code for code, _ in verdicts)
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Judge the tree at the working directory; ``--write`` records the measured counts instead."""
+    """Judge the tree at the working directory on every platform (one with ``--platform``); ``--write`` records."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.typecheck', description=__doc__.splitlines()[0])
-    parser.add_argument('--platform', choices=sorted(_KEYS), help='the platform measured (default: the running one)')
+    parser.add_argument(
+        '--platform',
+        choices=sorted(_KEYS),
+        help='one platform (default: judge all three; --write records the running one)',
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         '--write',
@@ -339,6 +367,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     mode.add_argument('--record-platform', action='store_true', help="write a platform's FIRST record")
     parsed = parser.parse_args(argv)
+    if parsed.platform is None and not (parsed.write or parsed.record_platform):
+        return _check_every_platform(Path.cwd(), handle=sys.stdout)
     return check(
         Path.cwd(),
         handle=sys.stdout,

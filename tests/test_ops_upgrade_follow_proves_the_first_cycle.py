@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from _ops_fixtures import unstaged
 from test_ops_upgrade_follows_a_declared_branch import FOLLOW, Host, _line
 from test_ops_upgrade_installs_the_locked_family import LOCK, OLD, TIP, _config
 
@@ -37,6 +38,7 @@ class Box:
         return upgradefollow.follow(
             _config(self.tmp, FOLLOW), line=line or self.line, install=self.host.install, probe=self.host.probe,
             alert=self.host.alert, fetch=lambda _source, ref: (ref, LOCK), candidate=lambda _config: None,
+            stage=unstaged,
             card=lambda: self.card, restart=self.restart, clock=lambda: self.now,
         )  # fmt: skip
 
@@ -102,7 +104,7 @@ def test_a_host_declaring_no_card_is_not_asked_a_proof(tmp_path: Path) -> None:
     for _ in range(2):
         code, said = upgradefollow.follow(
             _config(tmp_path, FOLLOW), line=_line(), install=host.install, probe=host.probe, alert=host.alert,
-            fetch=lambda _source, ref: (ref, LOCK), candidate=lambda _config: None,
+            fetch=lambda _source, ref: (ref, LOCK), candidate=lambda _config: None, stage=unstaged,
         )  # fmt: skip
         host.installed = OLD  # the line reader expects OLD; a second tick re-judges from it
     assert code == 0, said

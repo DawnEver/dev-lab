@@ -53,6 +53,7 @@ __all__ = [
     'candidates',
     'continuation',
     'continue_landed',
+    'continued',
     'continues_body',
     'continues_title',
     'main',
@@ -62,12 +63,21 @@ __all__ = [
 
 _ORIGIN: Final = 'refs/remotes/origin/'
 _CONTINUES: Final = re.compile(r'\s*\(continues #\d+\)$')
+_MARKED: Final = re.compile(r'\(continues #(\d+)\)$')
 
 
 def continuation(client: Client, branch: str, base: str, tip: str) -> PullRequest | None:
     """The merged PR *branch* (at *tip*) continues into *base*; ``None``: its newest PR open, closed, or at *tip*."""
     newest = pr_by_head(client, branch, base)
     return newest if newest is not None and newest.merged and newest.head_sha != tip else None
+
+
+def continued(pull: PullRequest) -> int | None:
+    """The PR number *pull* continues (:func:`continues_title` and :func:`continues_body` agree), else ``None``."""
+    marked = _MARKED.search(pull.title)
+    if marked is None or not pull.body.startswith(f'Continues #{marked[1]}:'):
+        return None
+    return int(marked[1])
 
 
 def continues_title(landed: PullRequest) -> str:

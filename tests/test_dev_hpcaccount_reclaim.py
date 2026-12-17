@@ -45,7 +45,9 @@ class _Fleet:
                 raise LookupError(undeclared)
             return grants[user]
 
-        monkeypatch.setattr(reclaim, 'reached_machine', lambda _users: SimpleNamespace(grant=grant))
+        refused = (SimpleNamespace(user='other-role', role='verification'),)  # a Machine's unreached grants
+        machine = SimpleNamespace(grant=grant, refused=refused)
+        monkeypatch.setattr(reclaim, 'reached_machine', lambda _users: machine)
 
     def connect(self, grant: SimpleNamespace) -> object:
         def run(command: str, _stdin: str | None) -> str:

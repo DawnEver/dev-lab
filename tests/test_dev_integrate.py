@@ -372,3 +372,26 @@ def test_a_promote_over_an_unreceipted_provisional_grant_is_refused_naming_it_an
     assert grant in found.reasons
     assert any('frozen request' in reason and reason.startswith('Door:') for reason in found.reasons)
     assert git_out(bare, 'rev-parse', 'main') == before
+
+
+def test_a_promote_of_an_unstamped_ir_landing_is_refused_over_the_promoted_range(
+    server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """IR-VERSION-UNSTAMPED (D220): the stamp is replayed over trunk..sha, and its refusal is carried verbatim."""
+    bare, repo = clone_pair(tmp_path)
+    tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
+    before = git_out(bare, 'rev-parse', 'main')
+    answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip)]))
+    judged: list[tuple[str, str]] = []
+    unstamped = 'IR-VERSION-UNSTAMPED: abc (x) holds ir/VERSION = 1.0.0, the stamp from def is 1.1.0: ...'
+
+    def replay(_root: Path, trunk: str, found: str) -> list[str]:
+        judged.append((trunk, found))
+        return [unstamped]
+
+    monkeypatch.setattr(integrate, 'replay', replay)
+    found = promote(repo, client(GITEA, Loopback(server)), tip)
+    assert found.action == 'refused'
+    assert unstamped in found.reasons
+    assert judged == [(before, tip)]
+    assert git_out(bare, 'rev-parse', 'main') == before

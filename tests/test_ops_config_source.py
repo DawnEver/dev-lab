@@ -60,6 +60,26 @@ def test_a_failed_fetch_is_refused_without_echoing_the_token(tmp_path: Path) -> 
     assert _PLANTED not in str(refused.value)
 
 
+def test_a_failed_fetch_names_what_git_said_and_its_door(tmp_path: Path) -> None:
+    """A bare ``git exit 128`` taught nothing (a host's subject read stopped there): git's words and a door travel."""
+
+    def refused_auth(_argv: list[str], env: Mapping[str, str]) -> tuple[int, str]:
+        return 128, (
+            'remote: Failed to authenticate user\n'
+            f"fatal: Authentication failed for 'https://forge.example/team/host-config.git/' "
+            f'({env["GIT_CONFIG_VALUE_0"]})'
+        )
+
+    source = _source(tmp_path)
+    with pytest.raises(ConfigRefused) as refused:
+        fetch(source, run=refused_auth)
+    said = str(refused.value)
+    assert 'Authentication failed' in said
+    assert _PLANTED not in said
+    assert 'Door:' in said
+    assert source.token_file in said
+
+
 def test_a_missing_host_file_is_refused(tmp_path: Path) -> None:
     def empty(argv: list[str], _env: Mapping[str, str]) -> tuple[int, str]:
         Path(argv[-1]).mkdir(parents=True)

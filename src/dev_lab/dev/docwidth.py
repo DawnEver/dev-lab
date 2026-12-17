@@ -35,7 +35,7 @@ tree that is also always-loaded, say) overrides them rather than being guessed f
 is excluded by default for the same reason the CJK guard excludes it: a dated memory entry is not
 prose an agent is handed on every turn.
 
-THE RATCHET SHAPE IS THE SAME ONE THIS MODULE'S SIBLING, :mod:`dev_lab.dev.cjk`, ALREADY USES,
+THE RATCHET SHAPE IS THE SAME ONE THIS MODULE'S SIBLING, :mod:`dev_lab.dev.translations`, ALREADY USES,
 because it is the same problem: a population already over a fresh ceiling cannot be fixed in one
 commit, so this module supplies the scan, the corpus definition and the floor, and each adopting
 repo supplies its own declaration -- a named set of ``path:line`` sites still over width, which may
@@ -115,7 +115,7 @@ def _under(name: str, prefixes: Collection[str]) -> bool:
 
     Checked both at the root (``name.startswith(prefix)``) and as a nested SEGMENT
     (``f'/{prefix}'`` in *name*), for the same measured reason as
-    :func:`dev_lab.dev.cjk.exempted`: consumer-a's ``.claude/rules/`` pages are SCOPED per
+    :func:`dev_lab.dev.translations.exempted`: consumer-a's ``.claude/rules/`` pages are SCOPED per
     module (``src/consumer_a/hamilton/.claude/rules/femm.md``, ``scripts/.claude/rules/scripts.md``,
     every ``src/consumer_a/*/.claude/rules/MEMORY.md``), and a root-only prefix would silently miss
     every one of them -- the width ceiling would then cover nothing that repo actually injects. The
@@ -183,7 +183,7 @@ def scan_widths(paths: Iterable[Path | str], *, ceiling: int = WIDTH_CEILING, ro
     """Every line in *paths* past *ceiling* columns. Never raises a verdict, only reports.
 
     *paths* is the caller's own list and is never walked, for the reason
-    :func:`dev_lab.dev.cjk.scan_files` gives at the same seam: a control can drive this real
+    :func:`dev_lab.dev.translations.scan_files` gives at the same seam: a control can drive this real
     function against a planted tree instead of a re-implementation that agrees with itself.
 
     Raises:
@@ -231,7 +231,7 @@ def width_remedy(overwidth: Overwidth, ceiling: int = WIDTH_CEILING) -> str:
 
 
 def width_ratchet(overwidth: Sequence[Overwidth], declared: Collection[str]) -> tuple[str, ...]:
-    """BOTH SIDES of the width ratchet, keyed the same way :func:`dev_lab.dev.cjk.ratchet` is.
+    """BOTH SIDES of the width ratchet, keyed the same way :func:`dev_lab.dev.translations.ratchet` is.
 
     *declared* is the adopting repo's own named set of ``path:line`` sites it still carries an
     over-width line at. A site found here and not declared refuses, naming the remedy; a declared

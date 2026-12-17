@@ -43,6 +43,7 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.verifysteps` — the steps verify runs under one root into one log, and the verdict they fold into.
 * :mod:`dev_lab.dev.changeselect` — which test files a change reaches, read off the working tree's footprints
   (:mod:`dev_lab.dev.footprint`); ``verify --changed [RANGE]`` runs them.
+* :mod:`dev_lab.dev.judges` — the structural tests that judge a change by path, added to a targeted verify.
 * :mod:`dev_lab.dev.stallwatch` — ends a pytest step silent AND idle for twice its declared per-test timeout.
 * :mod:`dev_lab.dev.worktreeseeds` — ``[tool.dev_lab.worktree] seeds``: gitignored inputs ``dep --bootstrap``
   copies from the main checkout into a worktree that lacks them.
@@ -60,11 +61,17 @@ are too unqualified to survive being flattened into a namespace this wide.
   ships the IR modules. Imports hatchling; loaded only by a build.
 * :mod:`dev_lab.dev.irrust` — the IR's generated Rust: one ``ir.rs`` a ``build.rs`` writes into ``OUT_DIR``.
 * :mod:`dev_lab.dev.irrustpy` — the generated Rust's pyo3 conversion: field by field, arrays zero-copy on read.
-* :mod:`dev_lab.dev.irversion` — the class of an IR change (PATCH/MINOR/MAJOR) against a git revision, and the
-  refusal of a declared bump below it.
+* :mod:`dev_lab.dev.irversion` — the class of an IR change (PATCH/MINOR/MAJOR) against a git revision; the
+  ``ir-change-class`` pre-push row reports it (D220).
+* :mod:`dev_lab.dev.irstamp` — the IR version derived at landing: the 0.x step rule, the merge commit's stamp and
+  trailer, the promote replay (``IR-VERSION-UNSTAMPED``; D220, D221) and the catch-up settling an unstamped landing.
+* :mod:`dev_lab.dev.stampedland` — a landing built by git plumbing with its IR version stamped, pushed non-forced
+  and rebuilt on a moved tip (both landing doors).
+* :mod:`dev_lab.dev.proposedwall` -- ``PROPOSED-BEFORE-COMMIT`` at landing: a new rule ID or verb waits for a receipt.
+* :mod:`dev_lab.dev.irlandingwall` — ``IR-VERSION-HAND-EDITED``: a head editing the version file does not land.
 * :mod:`dev_lab.dev.irmigrate` — the one migrate door: stored records rewritten once through the repo's steps.
-* :mod:`dev_lab.dev.irschema` — the IR door (``generate``, ``check``, ``rust``, ``migrate``, ``affected``) and what
-  ``verify`` runs of it.
+* :mod:`dev_lab.dev.irschema` — the IR door (``generate``, ``check``, ``rust``, ``migrate``, ``affected``, ``settle``)
+  and what ``verify`` runs of it.
 * :mod:`dev_lab.dev.cratefresh` — the Rust side of dependency freshness: a crate whose declared spec cannot reach
   crates.io's newest release.
 * :mod:`dev_lab.dev.toolchain` — what a checkout needs on this host before its environment builds (git, uv, a
@@ -102,23 +109,26 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.unit_slices` -- the unit-in-name gap that scan does NOT see, measured as
   named slices (locals, attributes, output keys, Rust identifiers, comment units, absolute
   tolerances) and reported, never a verdict; ``python -m dev_lab.dev.units report <root>``.
-* :mod:`dev_lab.dev.cjk` — the family's ONE "no CJK in tracked source" guard (user directive,
+* :mod:`dev_lab.dev.translations` — the family's ONE script guard, SCRIPT-MATCHES-LANGUAGE (user directive,
   2026-09-16): the scan, the five CJK ranges, the ``attic/``/``archived/`` exemptions (memory
-  and tasks are English only since D26, 2026-11-17), ``<stem>.zh.{md,toml,json}`` translations
-  and the floor are shared; each adopting repo declares its files still carrying CJK in
-  ``[tool.dev_lab.cjk] declared``, the shape the suppression ratchet already uses, so a population
+  and tasks are English only since D26, 2026-11-17), translations in every declared language
+  (``<stem>.<tag>.{md,toml,json}``, ``<root>/<tag>/<rel>``) judged by their own script, and the floor are
+  shared; each adopting repo declares its languages, roots and files still carrying foreign text in
+  ``[tool.dev_lab.translations]``, the shape the suppression ratchet already uses, so a population
   too large for one commit can be migrated as a ratchet instead of a flat assertion.
 * :mod:`dev_lab.dev.docwidth` — the family's ONE per-line WIDTH ceiling for every document
   injected into an agent's context (user directive, 2026-09-16): a line-COUNT ratchet is blind to
   how long each line is, so this caps columns too, at 120 -- the ceiling every repo already uses for
   code. The injected-document corpus (``AGENTS.md``/``CLAUDE.md`` by basename,
   ``.claude/memory/`` excluded) is DATA a consumer may override, and the ratchet shape is the same
-  named-set declaration as :mod:`dev_lab.dev.cjk`.
+  named-set declaration as :mod:`dev_lab.dev.translations`.
 * :mod:`dev_lab.dev.principles` — the family's engineering PRINCIPLES, one tuple (user ruling 2026-10-27):
   rendered into the family section of every repo's ``AGENTS.md`` by :mod:`dev_lab.dev.agentsection` (pinned by
   :mod:`dev_lab.dev.famtests.agentsection`), and handed to the review method as ``--principles <json>``.
 * :mod:`dev_lab.dev.reviewpolicy` — the family REVIEW POLICY resolved for one repo (``--json [--repo]``),
   read from the values the forge review runs on and exported for both triggers (user ruling D83).
+* :mod:`dev_lab.dev.mainstays` — MAIN-CHECKOUT-STAYS-ON-INTEGRATION (D344): a main checkout never leaves, nor
+  commits on, its declared integration branch; the agent guard's judge (``--admit``).
 * :mod:`dev_lab.dev.hook_install` — HOOKS-ARE-WIRED, and the half a hook table cannot answer
   for itself: the TOML DECLARES hooks, installing their shims is a separate act on a separate
   machine, and nothing links the two. Measured 2026-09-16: ``consumer-b`` and
@@ -194,6 +204,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   each fails differently, and installing is an EXPLICIT request that never clobbers an unrelated
   setting, matcher, or an engine lab-commons did not ship. A TRACKED file moves only as
   :mod:`~dev_lab.dev.trackedrender` decides. Not re-exported below.
+* :mod:`dev_lab.dev.guardrows` -- the guard's settings rows: which hook rows the renderer owns, the wiring it
+  renders (``wire_settings``), the transport a checkout's settings carry, and where a file drifts.
 * :mod:`dev_lab.dev.trackedrender` -- a render moves a TRACKED file only under the checkout's own kit (its
   ``src/dev_lab``, or the dev-lab commit its ``uv.lock`` pins) in a linked worktree, never a main checkout;
   a refusal names the files, the kit and pin, and the door (toolchain O14). Not re-exported below.
@@ -204,6 +216,10 @@ are too unqualified to survive being flattened into a namespace this wide.
   ``may_block``/``once``/``timeout`` and five-second budget enforced, the answers merged into one.
 * :mod:`dev_lab.dev.hookhandoff` -- what a hook cannot finish in its budget: one queue and one runner per repo that
   run it to completion, and the session's deferred answers.
+* :mod:`dev_lab.dev.hookserve` -- the resident per-user hook service (PROPOSED, opt-in ``HOOK_TRANSPORT = 'http'``):
+  one loopback process answering every hook call with the same engine and dispatcher the command rows run.
+* :mod:`dev_lab.dev.hooktransport` -- how a settings row reaches its judge: the ``HOOK_TRANSPORT`` switch, the
+  service's loopback address and bearer variable, and the shape of an HTTP row.
 * :mod:`dev_lab.dev.gitdirs` -- a checkout's git dir and common dir, read off ``.git`` without starting git.
 * :mod:`dev_lab.dev.docsite` -- the documentation-site driver: a TABLE of sub-sites, every
   subprocess checked and bounded, and a missing toolchain that SKIPS and SAYS SO on the portal page
@@ -228,6 +244,7 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.forgeserve` -- ``forge serve``: the one harness entry (tick, produce,
   publish, route); a producer refusing its argv is a broken contract, never a skip.
 * :mod:`dev_lab.dev.forgeservedeclared` -- the machine-file tables a serve reads; a refused one is a named release.
+* :mod:`dev_lab.dev.forgeserveunread` -- a repo declaration a serve host cannot read is told on its heads.
 * :mod:`dev_lab.dev.forgeservesteps` -- the contained steps after a serve tick: issue alarms, hygiene, retention.
 * :mod:`dev_lab.dev.forgeproduce` -- one local part produced inline: streamed, claim held, released if left pending.
 * :mod:`dev_lab.dev.producerpriority` -- a producer starts at below-normal priority, inherited by its descendants.
@@ -284,8 +301,12 @@ are too unqualified to survive being flattened into a namespace this wide.
   statuses on every open PR head, each naming its fix; the merge requires ``session-branch``, the rest alarm.
 * :mod:`dev_lab.dev.lanepolicy` -- the branch names a repo declares in
   ``[tool.dev_lab.integrator]``, read by the queue, admission, the tick and the record attacher.
+* :mod:`dev_lab.dev.prheads` -- ``[tool.dev_lab.integrator] pr_heads``: a repo declaring ``integration`` opens and
+  readies a PR only from an open task's ``pr/<task>/integration`` (one PR per task); the default opens any head.
 * :mod:`dev_lab.dev.platformparts` -- a result COMPOSED of one part per need-set the suite derives
   (``base``, ``jmag``, ``femm+windows``...), each a ``tests/<part>`` status on the forge.
+* :mod:`dev_lab.dev.partdoor` -- who produces a part (forge Actions when ``tests`` is bound to ``ci``, else a
+  serve host) and the door a missing one names.
 * :mod:`dev_lab.dev.partenvironment` -- a record whose reds are the host's missing native build is no verdict:
   released ``class=environment`` and requeued, never posted FAIL against the tree.
 * :mod:`dev_lab.dev.partfacts` -- one ``tests/<part>`` status read as a (part, env, policy) fact; a later post
@@ -348,6 +369,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   against OSV. Not re-exported below.
 * :mod:`dev_lab.dev.ephemeralrefs` -- TRACKED-CITES-NO-EPHEMERAL: no tracked file cites what git
   ignores, nothing untracked under a stray root (``scratch/``), and no machine-local path. Not re-exported below.
+* :mod:`dev_lab.dev.evidencestatus` -- the evidence record's producer: ``verify --post`` (PROPOSED) posts
+  ``evidence/verify`` on the head a clean run measured (D320). Not re-exported below.
 * :mod:`dev_lab.dev.evidencerefs` -- EVIDENCE-OUTLIVES-OUTPUT: no tracked Python literal or TOML/YAML/JSON
   value records output-tree content as its evidence. Not re-exported below.
 * :mod:`dev_lab.dev.guardcollection` -- the zero-collection control: a rule's test mechanism that collects
@@ -438,6 +461,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgememo` -- one poller pass's forge reads, answered once (a write empties it).
 * :mod:`dev_lab.dev.forgelabels` -- labels by NAME on both forges: resolved to ids, created, put on an issue.
 * :mod:`dev_lab.dev.forgepublish` -- ``forge request``: publish a request only when a host could reproduce it.
+* :mod:`dev_lab.dev.forgerepo` -- ``forge repo bootstrap --at <sha>`` (PROPOSED): an empty origin's first branches.
 * :mod:`dev_lab.dev.forgestatus` -- a verdict PUBLISHED as a commit status (INCONCLUSIVE: ``error``).
 * :mod:`dev_lab.dev.statuscontinuation` -- a status description past its forge's limit continues, never cut.
 * :mod:`dev_lab.dev.forgewatch` -- ``forge watch <sha>...``: read-only, verdicts until one sha settles or a deadline.
@@ -457,11 +481,13 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.fetchedrefs` -- origin's refs as last fetched: tips, commit times, a ref's recent core-hours.
 * :mod:`dev_lab.dev.forgeorigin` -- the commit-msg ``Forge-Host:`` stamp a ``[priority] hosts`` entry matches.
 * :mod:`dev_lab.dev.forgetake` -- the claim pass of a tick: each ranked candidate claimed while it admits.
+* :mod:`dev_lab.dev.partproducer` -- what produces a part off a cluster: cargo its own, every other the declared.
 * :mod:`dev_lab.dev.forgerequest` -- a request: a head's status-declared job ranked, admitted and run on the part path.
-* :mod:`dev_lab.dev.forgerequestfull` -- ``forge request full --sha``: re-queue an integration head's stalled full tier.
+* :mod:`dev_lab.dev.forgerequestfull` -- ``forge request full --sha|--pr``: re-queue a served head's stalled parts.
 * :mod:`dev_lab.dev.forgeseatrequest` -- a verification cluster seat runs a claimed request as a bounded Slurm job.
 * :mod:`dev_lab.dev.forgerequesthost` -- how a serve host treats a request: trust, the unadmitted reminder, its verdict.
 * :mod:`dev_lab.dev.forgerequestreap` -- a request carried to a moved head, expired at its deadline; issues drained.
+* :mod:`dev_lab.dev.typedrefusal` -- a reader's declaration refusal as a type: one named line and door at every door.
 * :mod:`dev_lab.dev.forgerequestpaths` -- a tests request's files read at its sha: roots, blobs, refusals, placement.
 * :mod:`dev_lab.dev.forgetick` -- requests derived from origin; the best feasible one claimed each tick.
 * :mod:`dev_lab.dev.forgecred` -- how a stored secret (:mod:`lab_commons.credentials`) meets a forge.
@@ -486,6 +512,12 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   having a part's need-set is named.
 * :mod:`dev_lab.dev.issuekind` -- an issue is a need, defect or decision; routine notices live on the host card.
 * :mod:`dev_lab.dev.issuetracked` -- an integrator-tracked issue opens on a plan and closes on a sha on origin.
+* :mod:`dev_lab.dev.taskissue` -- one task, one issue: ``state:`` and ``owner:`` labels, ``forge task state``, and
+  the landing that closes the issues a PR names.
+* :mod:`dev_lab.dev.taskindex` -- the declared queue issue's one generated index comment (``forge queue --render``).
+* :mod:`dev_lab.dev.queuecomment` -- QUEUE-IS-GENERATED: a hand comment on the queue issue names the task-issue door.
+* :mod:`dev_lab.dev.rulingcomment` -- BROADCAST-FROM-JOURNAL and RELAY-IS-NOT-DONE (PROPOSED): a hand comment on
+  the standing-orders issue, or one stating an unjournaled ruling, names ``task decide --broadcast``.
 * :mod:`dev_lab.dev.forgetidy` -- ``forge tidy``: issues never rot: finished, idle and retired-marker leftovers go.
 * :mod:`dev_lab.dev.forgerun` -- a cluster part as a resumable tick: on-disk run state advanced per serve call.
 * :mod:`dev_lab.dev.forgesupersede` -- NEWEST-HEAD-ONLY: a superseded or landed run drained, settled ``superseded by``.
@@ -558,7 +590,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgenotice` -- ``forge notices``: a red, conflicting or stalled PR head, told to its sessions.
 * :mod:`dev_lab.dev.forgetry` -- ``forge try <paths>``: named tests on a host with room now, or ``no room`` at once.
 * :mod:`dev_lab.dev.forgetrain` -- ``forge train build/show/land``: N member PRs merged into one train, landed as one.
-* :mod:`dev_lab.dev.forgeyield` -- a seat whose integration run waits queued claims no PR run and withdraws theirs.
+* :mod:`dev_lab.dev.forgeyield` -- a seat whose integration run waits queued holds its PR runs while they occupy.
 * :mod:`dev_lab.dev.forgewait` -- a part's wait answered, bounded and seen: why a box does not admit it, until when.
 * :mod:`dev_lab.dev.forgecontexts` -- the status contexts under ``tests/``: the part prefix, and those never a part.
 * :mod:`dev_lab.dev.forgesecurity` -- ``tests/security``, one status per head from a serve step; a merge condition.
@@ -594,6 +626,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.ledgerguard` -- LEDGER-WRITES-THROUGH-ITS-DOOR: a task file is written by the ledger CLI alone.
 * :mod:`dev_lab.dev.nativewheeljobs` -- the jobs of the native ``wheels.yml``: build, test, sdist test, publish.
 * :mod:`dev_lab.dev.nativewheels` -- ``[tool.dev_lab.native] wheels``: the opt-in native wheels and their options.
+* :mod:`dev_lab.dev.sitedeploy` -- ``[tool.dev_lab.deploy]``: the opt-in site deploy on the trunk's advance.
 * :mod:`dev_lab.dev.rendergoldens` -- every family render of the declaration fixtures, pinned byte for byte as goldens.
 * :mod:`dev_lab.dev.forgetakeover` -- ``forge review again|takeover|cap|run``: the review's doors (takeover is advice).
 * :mod:`dev_lab.dev.forgereview_job` -- the forge's review job: ``review run --pr N`` on its one PR, and its exit.
@@ -611,6 +644,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.walls` -- the wall ledger: every refusal is a session's wall; one naming no door holds the stop.
 * :mod:`dev_lab.dev.standby` -- the family standby marker; a fresh posted standby is a resting state (D218).
 * :mod:`dev_lab.dev.blobfetch` -- fetch what a partial clone lacks in one request per chunk, before git reads it.
+* :mod:`dev_lab.dev.mergetick` -- GitHub's merge tick asked by event (no cron); a disabled declared workflow a wall.
 * :mod:`dev_lab.dev.mergeaudit` -- a merge may not lose or rewrite a test in silence: the three-way audit at commit.
 * :mod:`dev_lab.dev.rangebase` -- the family's one answer to where *head*'s range starts, for every range-reading check.
 * :mod:`dev_lab.dev.mergeresolution` -- a conflicted merge names, per conflicted file, how it was resolved and why.
@@ -638,16 +672,19 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.taskledger` -- the ONE reader of the global task ledger and of the task a branch pr/<task>/ names.
 * :mod:`dev_lab.dev.task` -- the task door: ``python -m dev_lab.dev.task``, the one writer of the task ledger.
 * :mod:`dev_lab.dev.taskclaim` -- ``task start``: the claim IS the pushed branch; and its takeover.
+* :mod:`dev_lab.dev.taskhead` -- a task's integration head: the head of its ONE open integration PR (PROPOSED).
 * :mod:`dev_lab.dev.taskmodules` -- new work lands on a module task named explicitly; the umbrella marks itself.
 * :mod:`dev_lab.dev.taskremind` -- the Stop row reminding a task branch with unpushed work to push.
 * :mod:`dev_lab.dev.machinehooks` -- the session checks run from the machine's dev-lab environment, not a checkout's.
+* :mod:`dev_lab.dev.ephemeralbox` -- an ephemeral box ([dev] persist) rebuilds what a reboot lost at session start.
 * :mod:`dev_lab.dev.sessioncheck` -- session start: the main checkout on its integration branch, the env fitting.
 * :mod:`dev_lab.dev.sessionlanes` -- session stop: the lanes it touched left uncommitted or unpushed.
 * :mod:`dev_lab.dev.taskjournal` -- TASK.md fields, journal and citation grammars, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
 * :mod:`dev_lab.dev.taskproof` -- a task grant's or user ruling's proof: the transcript shows the user typed it.
 * :mod:`dev_lab.dev.taskgrantstore` -- the task authority store: one append-only JSONL history per ledger, locked.
-* :mod:`dev_lab.dev.taskasks` -- the ruling-requests register: a question awaiting a user ruling is ONE Q<n>.
+* :mod:`dev_lab.dev.taskasks` -- the ruling-requests register: a question awaiting a ruling is ONE Q<n>.
+* :mod:`dev_lab.dev.taskroute` -- each ask kind's route: PROPOSED rows, method options forum-first; the rest, user.
 * :mod:`dev_lab.dev.taskdecider` -- the decider seat: a task's decision only from a seat its ``deciders`` names.
 * :mod:`dev_lab.dev.taskbatch` -- several task opens and closes under ONE user approval, and a task's seat.
 * :mod:`dev_lab.dev.taskmigrate` -- the one-time move of a retired task store into the ledger; open tasks get issues.
@@ -683,6 +720,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   head its target branch does not hold (``merge-base --is-ancestor``).
 * :mod:`dev_lab.dev.prcatchup` -- a queued PR head (``pr breakglass N1 N2 ... --queue``) catches up with
   integration before its merge: merged in when clean, locks taken from integration; a code conflict stops it.
+* :mod:`dev_lab.dev.forgehost` -- ``forgehost reinstall``: a consented ``ops install`` of the forge host, delivered to
+  the consent issuer's inbox and run by the host's ``config tick`` (:mod:`dev_lab.ops.reinstall`); no ssh.
 * :mod:`dev_lab.dev.frozen` -- USER-FROZEN-FILES: the frozen files and closed tracked inventory a repo declares.
 * :mod:`dev_lab.dev.corechange` -- ZERO-CORE-CHANGE: a change set touching an application and the core needs a
   recorded architecture decision; the core never imports an application, and the applications are acyclic.
@@ -690,7 +729,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   path, and no test comparing a native stage against its Python twin.
 * :mod:`dev_lab.dev.deptable` -- a repo's root ``dependencies.toml`` (owner graph, packages, crates) read by its shape.
 * :mod:`dev_lab.dev.ownerdag` -- OWNER-DAG: actual Python imports against the declared owner graph;
-  :mod:`dev_lab.dev.rustdeps` is its Rust half (Cargo dependencies, std uses).
+  :mod:`dev_lab.dev.rustdeps` is its Rust half (Cargo dependencies, std uses), :mod:`dev_lab.dev.tsdeps` its
+  TypeScript workspace half (package.json dependencies).
 * :mod:`dev_lab.dev.passthrough` -- NO-DETOUR: a module or crate file that only forwards names what the hop adds.
 * :mod:`dev_lab.dev.ownercov` -- OWNER-COVERAGE: each declared owner meets the family line/branch bar (a repo may
   only raise it) and a floor that ratchets up; :mod:`dev_lab.dev.covreports` reads coverage.py's and
@@ -762,6 +802,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.cloneremove` -- CLONE-REMOVE: ``cloneremove <path> --approved "<words>"`` removes a whole
   redundant clone, refused while a commit is on no remote, work is uncommitted or stashed, a process or a
   ``[repos]`` row holds it.
+* :mod:`dev_lab.dev.doorverbs` -- DOORS-NAME-LIVE-VERBS: a door spelling ``dev_lab.dev.<module> <verb>`` names a verb
+  that module's source declares (``add_parser`` or ``_VERBS``); famtests arm ``assert_doors_name_live_verbs``.
 * :mod:`dev_lab.dev.prlanded` -- LANDED-PRS-CLOSE: an open PR whose head is on its base is commented and closed,
   its branch left to the prune; every serve tick, and ``forge pr close-landed``.
 * :mod:`dev_lab.dev.prsuperseded` -- SUPERSEDED-PRS-CLOSE: ``forge pr close-superseded <n>... --by <pr|sha>``
@@ -781,7 +823,9 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.autodoors` -- AUTO-MODE-RUNS-THE-DOORS: one door table, rendered for Claude and Codex.
 * :mod:`dev_lab.dev.automode` -- REPO-AUTOMODE: the machine-local, gitignored auto-mode prose, derived per machine.
 * :mod:`dev_lab.dev.worktrees` -- the local worktree door: reclaim clean, landed, unoccupied trees; list the rest.
-* :mod:`dev_lab.dev.salvage` -- ``worktrees --salvage`` and ``--reap-orphans``: a tree's unreachable work is
+* :mod:`dev_lab.dev.detachedtree` -- a detached tree at a commit no ref holds: its keeping door, and
+  ``worktrees --discard NAME --approved`` dropping it on the user's words, recorded under ``prune/``.
+* :mod:`dev_lab.dev.salvage` --``worktrees --salvage`` and ``--reap-orphans``: a tree's unreachable work is
   recorded on a salvage commit before anything is reclaimed.
 * :mod:`dev_lab.dev.disposable` -- the DISPOSABLE declaration of a throwaway worktree, in its git admin directory.
 * :mod:`dev_lab.dev.livesession` -- LIVE SESSION: a tree is live while its HEAD moves; a read never makes it so.
@@ -876,6 +920,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.devdeclared` -- the effective ``[dev]`` of a host: the family's table under the host file's.
 * :mod:`dev_lab.dev.devcredential` -- a minted forge token placed in this machine's store for a declared login.
 * :mod:`dev_lab.dev.forgecredential` -- this machine's forge helper and stored logins against its declaration.
+* :mod:`dev_lab.dev.devchannels` -- ``devhost channels``: the declared session channels as JSON; empty is refused.
 * :mod:`dev_lab.dev.devhostadmit` -- ``devhost admit``: one code admits a declared key, from any admitted machine.
 * :mod:`dev_lab.dev.msyspath` -- MSYS-PATH-REWRITE: a remote argv Git Bash rewrote is refused before it is sent.
 * :mod:`dev_lab.dev.forgetoken` -- a forge token's declared shape per kind (Gitea, GitHub), judged at every intake.
@@ -923,8 +968,14 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   caught. NOT RE-EXPORTED -- ``read`` and ``write`` say nothing once flattened.
 * :mod:`dev_lab.dev.baselines` -- baselines live in the object store; the repo keeps its declared locks; a
   rewrite quotes old and new numbers; tracked data under ``tests/`` is refused (``get|put|verify``).
-* :mod:`dev_lab.dev.cargostep` -- each cargo workspace's ``fmt --check``, ``clippy``/``doc -D warnings``, ``test``:
-  each its own verify step and result, produced as ``tests/cargo`` by a hosted job -- never wrapped in a pytest test.
+* :mod:`dev_lab.dev.baselinelocks` -- the locks a repo declares, and the one a qualified name or a row's test
+  infers when ``--lock`` is absent.
+* :mod:`dev_lab.dev.cargostep` -- each cargo workspace's ``fmt --check``, ``clippy`` (the lint rows' denies),
+  ``doc -D warnings``, ``test``: each its own verify step and result, produced as ``tests/cargo`` by a hosted job --
+  never wrapped in a pytest test.
+* :mod:`dev_lab.dev.rustfmtcheck` -- that part's ``cargo fmt --check`` as a pre-commit and pre-push row (D218), under
+  its edition and pinned ``rust-toolchain.toml`` (D219); :mod:`dev_lab.dev.githooks.forgecover` maps every forge
+  check to its hook.
 * :mod:`dev_lab.dev.heavybox` -- heavy native work (cargo, native syncs) takes the box at a declared cost.
 * :mod:`dev_lab.dev.cargobox` -- an agent's own compiling cargo line runs in the box at its learned cost.
 * :mod:`dev_lab.dev.cargoincremental` -- after a cargo build, each crate keeps its newest incremental generations alone.
@@ -944,6 +995,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.increment` -- an integration tip is verified incrementally: its nearest PASS ancestor plus what
   changed since.
 * :mod:`dev_lab.dev.indextree` -- the tree a checkout's index records, read without taking ``index.lock``.
+* :mod:`dev_lab.dev.landedhead` -- a task head whose closed PR LANDED (head on integration/trunk) continues.
 * :mod:`dev_lab.dev.landingfolds` -- FOLDS-CLEANED-AT-LANDING: a landing task PR closes and deletes what it folds.
 * :mod:`dev_lab.dev.lazymodule` -- a module bound now and executed on its first attribute read.
 * :mod:`dev_lab.dev.nativeprebuilt` -- the native follows the tree: a seat fetches the prebuilt native its tree's

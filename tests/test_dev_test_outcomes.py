@@ -256,7 +256,7 @@ def test_planted_control_a_run_that_recorded_no_failure_adds_no_reason(tmp_path:
 def test_a_cut_verify_names_what_it_recorded_failing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Through the real ``run_verify``: the wall cut the session, so its only named failures are the cells."""
+    """Through the real ``run_verify``: the wall cut the session; its decided red is FAIL, the cut its reason."""
     (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noutput = "out/logs"\n', 'utf-8')
     (tmp_path / 'tests').mkdir()
     (tmp_path / 'tests' / 'test_one.py').write_text('def test_one():\n    pass\n', 'utf-8')
@@ -272,7 +272,8 @@ def test_a_cut_verify_names_what_it_recorded_failing(
     monkeypatch.setattr(verifysteps, 'boxed', lambda _root, argv, **_k: (argv, None))
     monkeypatch.setattr(verifysteps, '_tee', cut)
     verdict = verifysteps.run_verify(tmp_path, ('tests/test_one.py',), hooks=False)
-    assert verdict.result.outcome is Conclusion.INCONCLUSIVE, verdict.result
+    assert verdict.result.outcome is Conclusion.FAIL, verdict.result  # the red it saw is never hidden by the cut
+    assert verdict.result.failures == ('tests/test_one.py::test_red',)
     said = str(verdict.result)
     assert 'tests/test_one.py::test_wedged' in said
     assert 'tests/test_one.py::test_red' in said

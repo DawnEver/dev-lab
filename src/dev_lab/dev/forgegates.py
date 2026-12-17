@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Final, cast
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import breakglassstatic
+from dev_lab.dev._review_waiver import waived
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
@@ -181,9 +182,8 @@ def base_reds(client: Client, pull: PullRequest) -> frozenset[str]:
         raw = cast('dict[str, object]', client.call('GET', f'{client.repo}/pulls/{pull.number}'))
         base = str(raw.get('merge_base') or '')
         if not base:
-            compared = cast(
-                'dict[str, object]', client.call('GET', f'{client.repo}/compare/{pull.base}...{pull.head_sha}')
-            )
+            compare = f'{client.repo}/compare/{pull.base}...{pull.head_sha}'
+            compared = cast('dict[str, object]', client.call('GET', compare))
             base = str(cast('dict[str, object]', compared.get('merge_base_commit') or {}).get('sha') or '')
         reds = known_reds(client, base) if base else {}
     except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
@@ -224,12 +224,13 @@ def parts_gap(
         if verdict.result is Conclusion.FAIL and reds and reds <= (inherited or (lambda: base_reds(client, pull)))():
             return ''
         why = '; '.join(verdict.problems) or verdict.result.name
+    except subprocess.CalledProcessError as failed:  # this checkout's git read (HeadAbsent), never the forge's verdict
+        return f'head {head[:12]} is unreadable in this checkout: {failed}'
     except (ForgeCallFailed, ValueError, OSError, subprocess.SubprocessError) as failed:
-        why = f'unreadable ({failed})'
-    by = (producer or (lambda: _producer(root)))()
+        why = f'the verdict is unreadable ({failed})'
     return (
-        f'the forge tests/<part> verdict at head {head[:12]} does not stand: {why}; produced by {by} -- door: wait '
-        f'for that producer to post it, or python -m dev_lab.dev.forge request full (VERDICTS-FROM-THE-FORGE)'
+        f'VERDICTS-FROM-THE-FORGE: the tests/<part> verdict at head {head[:12]} does not stand: {why}; produced by '
+        f'{(producer or (lambda: _producer(root)))()} -- door: wait for it, or python -m dev_lab.dev.forge request full'
     )
 
 
@@ -393,8 +394,7 @@ def reviewed_at(client: Client, pull: PullRequest) -> bool:
 
 
 def _one_pr(client: Client, pull: PullRequest) -> list[Wall]:
-    mine = _tasks(pull.body)
-    if not mine:
+    if not (mine := _tasks(pull.body)):
         return []
     walls: list[Wall] = []
     for other in pr_list(client):
@@ -500,12 +500,14 @@ def static_walls(root: Path, pull: PullRequest) -> list[Wall]:
 def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
     """Why *pull* may not merge by break-glass, when *root* opts in: no verdict, or no contracts review.
 
-    Admission is the landing gate's, asked of break-glass too
+    The review is waived for a landing of tests and formatter output alone
+    (:data:`~dev_lab.dev._review_waiver.RULE`, user ruling D219). Admission is the landing gate's, asked of
+    break-glass too
     (:func:`dev_lab.dev.forgelanding.landing_walls`).
     """
     if not declares(root, BREAKGLASS):
         return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
-    return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+    return [*_verdict(client, pull), *[w for w in _reviewer(root, client, pull, BREAKGLASS) if not waived(root, pull)]]
 
 
 # ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)

@@ -104,16 +104,20 @@ def _sample(s: ModuleType, n: int = 2, **change: object) -> _Record:
     return s.Sample(**{**fields, **change})
 
 
-def test_every_generated_file_carries_its_fingerprint_and_is_ignored(repo: Path) -> None:
+def test_every_generated_file_carries_its_fingerprint(repo: Path) -> None:
     ir = _loaded(repo)
     written = irpython.write(ir)
     names = {p.name for p in written}
     templates = {'_ir_runtime.py', '_ir_tree.py', '_ir_surface.py', '_ir_codec.py'}
-    assert names == {*templates, '_ir_ids.py', '_ir_constants.py', '_ir_widgets.py', '_ir_samples.py', '.gitignore'}
+    assert names == {*templates, '_ir_ids.py', '_ir_constants.py', '_ir_widgets.py', '_ir_samples.py'}
     first = (repo / 'src' / 'sample_pkg' / '_ir_widgets.py').read_text(encoding='utf-8').splitlines()[0]
     assert first == irpython.FINGERPRINT_PREFIX + irpython.fingerprint(ir, 'widgets')
-    assert '_ir_*.py' in (repo / 'src' / 'sample_pkg' / '.gitignore').read_text(encoding='utf-8')
     assert irpython.write(ir) == (), 'an unchanged IR rewrites nothing'
+
+
+def test_nothing_but_python_is_generated_inside_the_package_dir(repo: Path) -> None:
+    files = irpython.expected_files(_loaded(repo))
+    assert {path.suffix for path in files} == {'.py'}, sorted(p.name for p in files if p.suffix != '.py')
 
 
 def _imported(source: str) -> set[str]:

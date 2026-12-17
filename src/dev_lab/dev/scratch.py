@@ -54,7 +54,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from lab_commons import launch
 from lab_commons.log import emit
@@ -73,7 +73,7 @@ from dev_lab.dev._scratch_clear import (
     untracked_scratch,
 )
 from dev_lab.dev._scratch_owners import owners
-from dev_lab.dev._scratch_verdict import DISCARD_DOOR, REASONS, misfits
+from dev_lab.dev._scratch_verdict import DISCARD_DOOR, REASONS, misfits, worktree_misfit
 from dev_lab.dev.codeplace import PRUNED_NAMES, PlacementNotDeclared, checkout_root, scratch_placement
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.scratchrecords import DOOR as RECORDS_DOOR
@@ -207,6 +207,34 @@ def scratch_reminder(root: Path) -> str | None:
     return '\n'.join(said) or None
 
 
+_PROMOTE_DOOR: Final = (
+    f'move its content to its owner (src/ with tests, memory, output/logs), then {DISCARD_DOOR} <entry> --as promoted'
+)
+
+
+def _refusal(raw: str, path: Path, *, scratch: Path, root: Path) -> str:
+    """Why *raw* (resolved to *path*) is no discardable target, with its own door; a relative *raw* names *root*."""
+    where = '' if Path(raw).is_absolute() else f' (relative to the checkout root {root}, or bare under scratch)'
+    rel = scratch.relative_to(root).as_posix() if scratch.is_relative_to(root) else scratch
+    if not path.exists():
+        return (
+            f'{raw}: absent -- resolved to {path}{where}; name the entry bare, as {rel}/<entry>, or by its absolute '
+            f'path; python -m dev_lab.dev.scratch list shows what exists'
+        )
+    if not path.is_relative_to(scratch) or path == scratch:
+        return (
+            f'{raw}: outside scratch -- resolved to {path}{where}, not under {scratch}. discard deletes only '
+            'scratch one-offs; anything else goes through git'
+        )
+    if path == scratch / SCRATCH_README:
+        return f'{raw}: the scratch {SCRATCH_README} anchors the directory and is never discarded'
+    top = path.relative_to(scratch).parts[0]
+    return (
+        f'{raw}: a directory below the top-level entry {top} -- discard takes whole entries or single files: '
+        f'{DISCARD_DOOR} {top} --as <reason>, or each file by its path'
+    )
+
+
 def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> str:
     """Delete ONE entry or file under *root*'s declared scratch for the named *reason*; return it repo-relative.
 
@@ -214,30 +242,35 @@ def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> 
     always goes and another live session's, or a freshly touched one, is refused (:func:`in_use`). The *reason* must
     fit the content (:func:`~dev_lab.dev._scratch_verdict.misfits`).
 
+    *raw* is the entry's repo-relative path, its absolute path, or its bare name under scratch.
+
     Raises:
         ValueError: the reason is unknown or contradicted by the content; the path is outside scratch, its README, a
             directory below a top-level entry, or absent; or :func:`clear_scratch` refuses it.
 
     """
     if reason not in REASONS:
-        msg = f'--as {reason!r}: not a discard reason; the reasons are ' + '; '.join(
-            f'{name} ({what})' for name, what in REASONS.items()
+        msg = (
+            f'--as {reason!r}: not a discard reason; the reasons are '
+            + '; '.join(f'{name} ({what})' for name, what in REASONS.items())
+            + f'. Content no reason fits has an owner: {_PROMOTE_DOOR}'
         )
         raise ValueError(msg)
     scratch = (root / scratch_placement(root).scratch).resolve()
     path = (Path(raw) if Path(raw).is_absolute() else root / raw).resolve()
+    if not path.exists() and not Path(raw).is_absolute() and (scratch / raw).exists():
+        path = (scratch / raw).resolve()  # a bare entry name: the scratch entry it names
     entry = path.parent == scratch and path.is_dir()
     if not entry and not (path.is_relative_to(scratch) and path != scratch / SCRATCH_README and path.is_file()):
-        msg = (
-            f'{raw}: discard deletes only a one-off file or a top-level entry directory under {scratch}, never '
-            f'its {SCRATCH_README}'
-        )
+        raise ValueError(_refusal(raw, path, scratch=scratch, root=root.resolve()))
+    if entry and (said := worktree_misfit(path)):
+        msg = f'{raw}: {said}; nothing deleted'
         raise ValueError(msg)
     if wrong := misfits(path, reason):
         msg = (
-            f'{raw}: --as {reason} does not fit: it holds {", ".join(wrong[:_SHOWN])}; nothing deleted. '
-            f'Move its content to its owner (src/ with tests, memory, output/logs), then {DISCARD_DOOR} {raw} '
-            '--as promoted'
+            f'{raw}: --as {reason} requires {REASONS[reason]}, and it does not fit: {", ".join(wrong[:_SHOWN])}; '
+            f'nothing deleted. A file that fits another reason leaves alone ({DISCARD_DOOR} {raw}/<file> --as '
+            f'<reason>); the reasons: {", ".join(REASONS)}. {_PROMOTE_DOOR.replace("<entry>", raw)}'
         )
         raise ValueError(msg)
     if entry:

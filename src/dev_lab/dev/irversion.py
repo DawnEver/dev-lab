@@ -1,9 +1,15 @@
-"""THE IR VERSION CLASS: what a schema change IS, computed by diffing against a git revision.
+"""THE IR CHANGE CLASS: what a schema change IS, computed by diffing against a git revision.
 
-``version`` in ``[tool.dev_lab.ir_schema]`` is ``MAJOR.MINOR.PATCH``, one epoch per repo (``docs-src/dev/ir-schema.md``,
-"Versioning"). PATCH is docs only; MINOR is additive (a new optional field, record, enum, enum value, quantity,
-constant, port domain, dim or module); MAJOR is everything else, and its tracked records migrate once in the same
-change. The generator refuses a declared bump below the class it computes here (``IR-VERSION-NOT-BUMPED``).
+The version is ``MAJOR.MINOR.PATCH`` in ``[tool.dev_lab.ir_schema] version_file``, one epoch per repo
+(``docs-src/dev/ir-schema.md``, "Versioning"), and NO BRANCH WRITES IT (D220): the landing derives it from the class
+computed here (:func:`dev_lab.dev.irstamp.stamp`). PATCH is docs only; MINOR is additive (a new optional field,
+record, enum, enum value, quantity, constant, port domain, dim or module); MAJOR is everything else, and its tracked
+records migrate once in the same change.
+
+WHAT IS CLASSED IS THE BRANCH, NOT THE LAST COMMIT: :func:`change_since` compares the schema at the merge base with
+the declared integration branch (:func:`judged_base`) against the head. The ``ir-change-class`` pre-push row
+(``python -m dev_lab.dev.irversion``, git's ref lines on stdin) prints each pushed head's class and always exits 0:
+it reports, it never asks a seat to edit a version.
 """
 
 from __future__ import annotations
@@ -11,25 +17,42 @@ from __future__ import annotations
 import dataclasses
 import enum
 import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
+from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev.ircheck import records_reached
 from dev_lab.dev.irmodel import parse
+from dev_lab.dev.lanepolicy import policy_at
+from dev_lab.dev.rangebase import EMPTY_TREE, NoMergeBaseError, range_base
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
+    from collections.abc import Iterator, Mapping, Sequence
 
     from dev_lab.dev._ir_catalogue import Constant
     from dev_lab.dev.irmodel import IR, Record
 
-__all__ = ['Change', 'Level', 'at_revision', 'bump_refusal', 'classify', 'declared_level']
+__all__ = [
+    'Change',
+    'Level',
+    'at_revision',
+    'change_since',
+    'classify',
+    'judged_base',
+    'main',
+    'pushed',
+]
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 60.0
+_ZERO: Final = '0' * 40
+_REF_LINE_FIELDS: Final = 4
 
 
 class Level(enum.IntEnum):
@@ -157,34 +180,11 @@ def classify(old: IR | None, new: IR) -> Change:
     return Change(max((n[0] for n in notes), default=Level.NONE), frozenset(records), tuple(n[1] for n in notes))
 
 
-def declared_level(old: tuple[int, int, int], new: tuple[int, int, int]) -> Level | None:
-    """The bump *old* -> *new* declares; ``None`` for a version that went backwards."""
-    if new < old:
-        return None
-    for level, (a, b) in zip((Level.MAJOR, Level.MINOR, Level.PATCH), zip(old, new, strict=True), strict=True):
-        if b != a:
-            return level
-    return Level.NONE
+def at_revision(root: Path, revision: str, env: Mapping[str, str] | None = None) -> IR | None:
+    """The repo's IR as committed at *revision* (any tree-ish); ``None`` when it declared none there.
 
-
-def bump_refusal(old: IR | None, new: IR) -> str | None:
-    """``IR-VERSION-NOT-BUMPED`` naming the computed class and the reasons, or ``None`` when the bump covers it."""
-    change = classify(old, new)
-    if old is None or change.level == Level.NONE:
-        return None
-    was, now = old.declaration.version, new.declaration.version
-    declared = declared_level(was, now)
-    if declared is not None and declared >= change.level:
-        return None
-    return (
-        f'IR-VERSION-NOT-BUMPED: version {old.declaration.version_text} -> {new.declaration.version_text} declares '
-        f'{"a decrease" if declared is None else declared.name}, the change is {change.level.name} '
-        f'({"; ".join(change.why)}) -- bump [tool.dev_lab.ir_schema] version to at least the next {change.level.name}'
-    )
-
-
-def at_revision(root: Path, revision: str) -> IR | None:
-    """The repo's IR as committed at *revision*; ``None`` when it declared none there."""
+    *env* is git's environment (a throwaway landing clone passes its credential header for a lazy blob fetch).
+    """
 
     def read(relative: str) -> str:
         done = _door.run(
@@ -194,6 +194,7 @@ def at_revision(root: Path, revision: str) -> IR | None:
             encoding='utf-8',
             check=False,
             timeout=_GIT_TIMEOUT_S,
+            env=None if env is None else dict(env),
         )
         if done.returncode != 0:
             raise FileNotFoundError(relative)
@@ -203,3 +204,84 @@ def at_revision(root: Path, revision: str) -> IR | None:
         return parse(root, read)
     except FileNotFoundError:
         return None
+    except IRSchemaError as error:
+        if error.code == 'IR-NO-VERSION-FILE':  # history before D220 holds no stamp base: classed as new
+            return None
+        raise
+
+
+def _git(root: Path, *args: str) -> tuple[int, str]:
+    done = _door.run(
+        [_GIT, '-C', str(root), *args],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        check=False,
+        timeout=_GIT_TIMEOUT_S,
+    )
+    return done.returncode, done.stdout
+
+
+def judged_base(root: Path) -> tuple[str, str]:
+    """What a branch's schema change is judged from: ``origin/<integration>``, else the local one, else ``HEAD``.
+
+    The second item is empty for the integration branch, else the sentence naming why ``HEAD`` stands in.
+    """
+    try:
+        integration = policy_at(root, 'HEAD').integration
+    except ValueError, RuntimeError, OSError, subprocess.CalledProcessError:
+        return 'HEAD', 'no [tool.dev_lab.integrator] integration is declared at HEAD, so the change is judged from HEAD'
+    for ref in (f'origin/{integration}', integration):
+        if _git(root, 'rev-parse', '--verify', '-q', f'{ref}^{{commit}}')[0] == 0:
+            return ref, ''
+    return 'HEAD', f'neither origin/{integration} nor {integration} exists here, so the change is judged from HEAD'
+
+
+def change_since(root: Path, base: str, head: str) -> tuple[str, Change] | str:
+    """``(merge base, class)`` of *head*'s IR against its merge base with *base*; the reason line when unreadable."""
+    try:
+        since = range_base(root, base, head)
+    except NoMergeBaseError as error:
+        return str(error)
+    new = at_revision(root, head)
+    if new is None:
+        return since, Change(Level.NONE)
+    return since, classify(None if since == EMPTY_TREE else at_revision(root, since), new)
+
+
+def pushed(root: Path, ref_lines: str, base: str) -> list[str]:
+    """One line per pushed head (git's pre-push lines) naming its IR change class since its merge base with *base*."""
+    found: list[str] = []
+    for line in ref_lines.splitlines():
+        parts = line.split()
+        if len(parts) != _REF_LINE_FIELDS or parts[1] == _ZERO:
+            continue
+        try:
+            got = change_since(root, base, parts[1])
+        except IRSchemaError as error:
+            found.append(f'{parts[2]}: the IR could not be read: {error}')
+            continue
+        if isinstance(got, str):
+            found.append(f'{parts[2]}: {got}')
+        elif got[1].level > Level.NONE:
+            since, change = got
+            found.append(
+                f'ir-change-class: {parts[2]} changes the IR, class {change.level.name} since {since[:12]} '
+                f'({"; ".join(change.why)}); the landing stamps the version (D220), nothing to edit'
+            )
+    return found
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """The ``ir-change-class`` pre-push row: git's ref lines on stdin; prints each head's class, exits 0."""
+    del argv
+    root = Path(_git(Path.cwd(), 'rev-parse', '--show-toplevel')[1].strip() or '.')
+    base, why = judged_base(root)
+    for line in pushed(root, '' if sys.stdin.isatty() else sys.stdin.read(), base):
+        emit(f'{line} ({why})' if why else line, err=True)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

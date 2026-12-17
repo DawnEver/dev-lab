@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.launch import run
 from lab_commons.log import emit
 
-from dev_lab.dev import _frozen_rows
-from dev_lab.dev._frozen_receipts import Row, covered
+from dev_lab.dev import _frozen_forum, _frozen_rows
+from dev_lab.dev._frozen_receipts import Row, covered, freeze_changes, parse_rows
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -25,8 +25,10 @@ __all__ = [
     'GitTimedOut',
     'branch_log',
     'change_base',
+    'consent_rows',
     'git',
     'git_or_none',
+    'outgrown',
     'row_problems',
     'rows_parse',
 ]
@@ -219,3 +221,45 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
     for notice in _frozen_rows.citation_problems(old, branch_task, journal, stale=stale):
         emit(f'notice (USER-FROZEN-FILES, already pushed, not judged again): {notice}', err=True)
     return _frozen_rows.citation_problems(fresh, branch_task, journal, stale=stale)
+
+
+def _consent_base(root: Path) -> str | None:
+    """Where the rows awaiting consent began: the fork from ``origin/<trunk>``, else :func:`change_base`.
+
+    From the trunk, so one batch collects every grant past it (D656).
+    """
+    trunk = _frozen_forum.trunk_of(root)
+    found = git_or_none(root, 'merge-base', 'HEAD', f'refs/remotes/origin/{trunk}') if trunk else None
+    return found.decode().strip() if found else change_base(root)
+
+
+def consent_rows(root: Path, freeze: Freeze) -> set[Row]:
+    """Every row a receipt may cover in *root*: its change since the trunk, never a pin the trunk already holds.
+
+    *freeze*'s ``[frozen]`` entries that differ from the base's (every entry without a base), and the RULED rows of
+    its rows-mode files the working tree changes since the base.
+    """
+    from dev_lab.dev import frozen  # noqa: PLC0415 -- the freeze module imports this one
+
+    base = _consent_base(root)
+    held = git_or_none(root, 'show', f'{base}:{frozen.FREEZE_FILE}') if base else None
+    found = freeze_changes(frozen.parse(held.decode('utf-8')) if held is not None else None, freeze)
+    if not freeze.rows or not base:
+        return found
+    listed = git_or_none(root, '-c', 'core.quotepath=off', 'diff', '--name-only', '-z', base, '--', *freeze.rows)
+    for path in sorted(p for p in (listed or b'').decode('utf-8').split('\0') if p.endswith('.toml')):
+        old = git_or_none(root, 'show', f'{base}:{path}')
+        new = (root / path).read_text(encoding='utf-8') if (root / path).is_file() else None
+        for _, key, digest in _frozen_rows.changes(path, old.decode('utf-8') if old is not None else None, new):
+            found.add(Row(path, key, digest))
+    return found
+
+
+def outgrown(root: Path, asked: object, freeze: Freeze) -> str | None:
+    """What of the rows a request *asked* the working change (*freeze* drafted) no longer makes; ``None``: none.
+
+    A grant for a request the change outgrew would approve bytes nobody is changing to: it is refused, never kept.
+    """
+    if gone := sorted(parse_rows(asked) - consent_rows(root, freeze)):
+        return f'the request approves {"; ".join(map(str, gone))}, which the working change no longer makes'
+    return None

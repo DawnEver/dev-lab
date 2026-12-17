@@ -8,7 +8,9 @@ to close: a later ask overwrites it, and the verdict settles it in place. Three 
   holds. A request settled ``success``, claimed, or refused at its commit stays where it was. A request the new head
   already carries is never posted twice.
 * EXPIRED: an unclaimed request past its ``until`` deadline is settled ``error`` on its own context, refused at its
-  commit as ``no room`` (:func:`expire`): an answer, never a wait, whether or not a host considered it.
+  commit as ``no room`` (:func:`expire`): an answer, never a wait, whether or not a host considered it. An ask with
+  no deadline is bounded by its class's ``starve_after`` (``[tool.lab_commons.schedule]``, ``request`` 48 h by
+  default; toolchain 2026-12-14: an undated ask otherwise waited forever, alarmed and never answered).
 * DRAINED: an open issue still labeled the request label is closed ONCE, its comment naming the cause
   (:data:`MIGRATED`, :func:`close_request`; :mod:`dev_lab.dev.forgetidy` applies it) -- no host reads one.
 """
@@ -16,15 +18,18 @@ to close: a later ask overwrites it, and the verdict settles it in place. Three 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Final
+
+from lab_commons.compute.model import REQUEST
 
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev._forgeschedule_requests import requests_on
 from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT, forge_now
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
+from dev_lab.dev.forgeschedule import load_schedule
 from dev_lab.dev.forgesettled import SettledHistories
 from dev_lab.dev.forgestatus import CommitStatus, status_history, status_post
 from dev_lab.dev.forgework import Client
@@ -36,6 +41,7 @@ __all__ = ['MIGRATED', 'carry_requests', 'close_request', 'expire', 'serve_step'
 MIGRATED: Final = 'migrated D525: a request is now the `request/<producer>` status on its PR head'
 #: What an unclaimed request past its deadline is settled with (the scheduler's ``NO_ROOM`` answer).
 _NO_ROOM: Final = 'no room'
+_HOUR: Final = timedelta(hours=1)
 
 
 def carry_requests(
@@ -66,16 +72,30 @@ def carry_requests(
     return said
 
 
-def expire(client: Client, sha: str, statuses: Sequence[CommitStatus], now: datetime) -> list[str]:
-    """Settle ``error`` each unclaimed request on *sha* (*statuses* oldest first) past its deadline; a line each."""
+def expire(
+    client: Client, sha: str, statuses: Sequence[CommitStatus], now: datetime, *, undated: timedelta | None = None
+) -> list[str]:
+    """Settle ``error`` each unclaimed request on *sha* (*statuses* oldest first) past its deadline; a line each.
+
+    An ask with no deadline expires once it has waited *undated* since it was posted (``None``: never).
+    """
     said = []
     for one in requests_on(statuses):
-        deadline = one.asked.deadline
-        if not one.unclaimed or deadline is None or now <= deadline:
+        if not one.unclaimed:
             continue
-        why = f'{REFUSED_AT_COMMIT} {_NO_ROOM}: unclaimed at its deadline {deadline.isoformat()}'
-        status_post(client, sha, context=one.context, state='error', description=why)
-        said.append(f'expired {one.context} at {sha[:12]}: unclaimed at its deadline')
+        deadline = one.asked.deadline
+        if deadline is not None and now > deadline:
+            short, why = 'unclaimed at its deadline', f'unclaimed at its deadline {deadline.isoformat()}'
+        elif deadline is None and undated is not None and one.asking.created and now - one.asking.created > undated:
+            waited = (now - one.asking.created) / _HOUR
+            why = f'unclaimed {waited:.1f} h, past the {undated / _HOUR:g} h starve_after bound'
+            short = why
+        else:
+            continue
+        status_post(
+            client, sha, context=one.context, state='error', description=f'{REFUSED_AT_COMMIT} {_NO_ROOM}: {why}'
+        )
+        said.append(f'expired {one.context} at {sha[:12]}: {short}')
     return said
 
 
@@ -86,6 +106,8 @@ def serve_step(root: Path, built: Client, *, say: Callable[[str], None]) -> None
     (:meth:`~dev_lab.dev.forgesettled.SettledHistories.previous_head`). Idempotent; a failure is said, never raised.
     """
     integration = load_policy(root).integration
+    hours = load_schedule(root).starve_after_hours.get(REQUEST)
+    undated = None if hours is None else timedelta(hours=hours)
     try:
         history = SettledHistories(built)
         now = forge_now(built)
@@ -94,7 +116,7 @@ def serve_step(root: Path, built: Client, *, say: Callable[[str], None]) -> None
                 continue
             before = history.previous_head(pull.number, pull.head_sha)
             carried = carry_requests(built, pull, before)
-            for line in carried + expire(built, pull.head_sha, history.fresh(pull.head_sha), now):
+            for line in carried + expire(built, pull.head_sha, history.fresh(pull.head_sha), now, undated=undated):
                 say(f'[serve] {line}')
     except (ForgeCallFailed, ListingIncomplete, ValueError, OSError) as failed:
         say(f'[serve] the request carry did not run: {failed}')

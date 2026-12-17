@@ -25,6 +25,7 @@ from dev_lab.dev.forgerequesthost import verdict
 from dev_lab.dev.forgerunstate import Killed, Run, save
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_post
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.hpcaccount.lookslurm import build_log_door
 from dev_lab.dev.partenvironment import CAUSE, DOOR
 from dev_lab.dev.platformparts import PartRefusal, part_of, run_tag
 from dev_lab.dev.producer import RETRYABLE, Owner, ProducerExit, owned, release_reason
@@ -82,7 +83,13 @@ def settle_request(client: Client, run: Run, say: Callable[[str], None]) -> str:
 
 
 def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None]) -> str:
-    """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms."""
+    """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms.
+
+    Any other refusal (:class:`~lab_commons.hpc.tree.NotSubmitted`: nothing collected, a failed build, a missing
+    need) is released naming its build log with the door to read it, whole (the forge cuts a status at 140
+    characters; the context names the part), else the part and the whole cause -- never a bare ``no part``, which
+    left a requeue loop of ``tests/cargo`` naming neither (live 2026-11-28, every-wall-teaches).
+    """
     for kind, subject, owner, prefix in _OUTPUT_REFUSALS:
         if isinstance(why, kind):
             alarm(Alarm(RUN, run.repo_url, subject.format(sha=run.sha[:12]), str(why), context=Context(sha=run.sha)))
@@ -101,7 +108,11 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
     if isinstance(why, NoRoom):  # a fact about this HOST: the part stays open to every host (forgeclaim.assess)
         return owned(Owner.SCHEDULING, f'{RETRYABLE} -- this host had no room: {why}')
     log = next((word for word in str(why).split() if word.startswith('log=')), '')  # the build log, named
-    return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=f' {log}' if log else '')
+    door = build_log_door(log)  # the log's key is in its path: the door names only the read (a status is cut at 139)
+    cause = ' '.join(str(why).split()) or type(why).__name__
+    # A log holds the whole cause and its path fills the cut alone: its context names the part, the status its read.
+    detail = f' {log}' + (f' ({door})' if door else '') if log else f': part {run.platform} not submitted -- {cause}'
+    return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=detail)
 
 
 def step(run: Run, **changes: object) -> Run:

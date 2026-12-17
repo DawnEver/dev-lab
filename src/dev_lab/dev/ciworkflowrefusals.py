@@ -1,7 +1,8 @@
 """What a rendered CI workflow may not do, refused at render -- split from ciworkflows at the module-size band.
 
 ALL-EXTRAS-REFUSED (a sync of every extra), MACOS-INTERPRETER (a sync onto an interpreter nobody provisioned) and
-AMBIENT-PYTHON (a venv on the runner's own ``python3``), with the placeholders their doors name.
+AMBIENT-PYTHON (a venv on the runner's own ``python3``), with the placeholders their doors name; :func:`toolchains`
+renders every family-toolchain placeholder (the interpreter's and the Rust channel's).
 """
 
 from __future__ import annotations
@@ -9,15 +10,18 @@ from __future__ import annotations
 import re
 from typing import Any, Final
 
-from dev_lab.dev.pythontoolchain import MACOS_PROVISION, RUNNER_SYNC_FLAGS, UV_BOOT, ambient_venvs
+from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, UV_BOOT, ambient_venvs
+from dev_lab.dev.rusttoolchain import CHANNEL
 
 __all__ = [
     'MACOS_PLACEHOLDER',
     'PYTHON_PLACEHOLDER',
+    'RUST_CHANNEL_PLACEHOLDER',
     'VENV_PLACEHOLDER',
     'refuse_ambient_venv',
     'refuse_everything',
     'refuse_foreign_python',
+    'toolchains',
 ]
 
 #: In any base or layer string, the family interpreter's sync flags (:data:`RUNNER_SYNC_FLAGS`), at render.
@@ -26,6 +30,15 @@ PYTHON_PLACEHOLDER: Final = '@python@'
 MACOS_PLACEHOLDER: Final = '@macos-python@'
 #: In any base or layer string, the command prefix making a venv on the family interpreter (:data:`FAMILY_VENV`).
 VENV_PLACEHOLDER: Final = '@family-venv@'
+#: In any base or layer string, the family Rust toolchain (:data:`dev_lab.dev.rusttoolchain.CHANNEL`), at render.
+RUST_CHANNEL_PLACEHOLDER: Final = '@rust-channel@'
+
+
+def toolchains(text: str) -> str:
+    """*text* with every family-toolchain placeholder rendered (interpreter flags, venv, macOS, Rust). PURE."""
+    text = text.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(VENV_PLACEHOLDER, FAMILY_VENV)
+    return text.replace(MACOS_PLACEHOLDER, MACOS_PROVISION).replace(RUST_CHANNEL_PLACEHOLDER, CHANNEL)
+
 
 #: A sync line installing every extra -- the over-install the per-need declaration ends (user, 2026-11-20).
 _EVERYTHING: Final = re.compile(r'\buv sync\b[^\n]*(--all-extras|--extra[ =]all\b)')
@@ -57,7 +70,10 @@ def refuse_foreign_python(workflow: dict[str, Any], origin: str) -> None:
     for job_name, job in workflow.get('jobs', {}).items():
         runs = [str(step.get('run', '')) for step in job.get('steps', [])]
         syncs = [at for at, run in enumerate(runs) if 'uv sync' in run]
-        door = f"use `{PYTHON_PLACEHOLDER}` and `{MACOS_PLACEHOLDER}` (the base's `setup` steps)"
+        door = (
+            f"use `{PYTHON_PLACEHOLDER}` and `{MACOS_PLACEHOLDER}` (the base's `setup` steps); a repo's "
+            '[tool.dev_lab.ci._steps] list replaces the base one whole, so it keeps both steps'
+        )
         if syncs and not any(MACOS_PROVISION in run for run in runs[: syncs[0]]):
             msg = f'{origin} job {job_name}: MACOS-INTERPRETER -- no step installs it before it syncs; {door}'
             raise ValueError(msg)

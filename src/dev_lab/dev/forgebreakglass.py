@@ -1,4 +1,4 @@
-"""``forge breakglass open|close|ack|status|audit`` and ``forge pr breakglass <N> --reason "..."``: the waves' client.
+"""``forge breakglass open|close|ack|status|follow|audit``, ``forge pr breakglass <N> --reason "..."``: the client.
 
 The client half of :mod:`dev_lab.ops.breakglass`. A WAVE opens on a ``breakglass.wave`` consent credential the USER
 granted. ``open --hours H --max-merges N`` grants it AND opens in ONE call (the code lives one 30-second TOTP step, so
@@ -84,8 +84,7 @@ from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, SSH_FAILED, Send, endpoint_send, reached, receipt_path
 from dev_lab.ops.consent.relay import relay_dir
 from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
-from dev_lab.ops.installunits import UPGRADE_NOW
-from dev_lab.ops.request import BOUNDS_JUDGED, server_version
+from dev_lab.ops.request import BOUNDS_JUDGED, FOLLOW_DOOR, follow_unreported, server_version
 from dev_lab.ops.totp import STEP, write_private
 
 __all__ = ['TABLE', 'carry_catch_up', 'failure', 'merge_main', 'promote_trunk', 'retrying', 'wave_main']
@@ -109,7 +108,7 @@ _REFUSED: Final = 2
 
 #: The wave verbs sent again after a failed send: nothing they do is spent or counted twice (a merge: see
 #: :meth:`_Door.merge`). ``open`` spends its credential, ``ack`` records once: each is sent once.
-_IDEMPOTENT: Final = frozenset({'status', 'close'})
+_IDEMPOTENT: Final = frozenset({'status', 'close', 'follow'})
 #: Attempts per idempotent send (one retry) and the pause before the retry: long enough for a crashed request's
 #: cause to pass (a role lock a wave tick held), short enough not to stall a queue.
 _ATTEMPTS: Final = 2
@@ -227,7 +226,7 @@ def _clamped(args: argparse.Namespace) -> tuple[float, int]:
     if above:
         msg = (
             f'no code asked: {CLAMPED}, but you asked for more ({", ".join(above)}): ask within them, or upgrade '
-            f'the server so it judges the newer ceilings (its upgrade timer follows the branch; now: `{UPGRADE_NOW}`)'
+            f'the server so it judges the newer ceilings -- {FOLLOW_DOOR}'
         )
         raise ConsentRefused(msg)
     hours = CLAMPED_WAVE_HOURS if args.hours is None else args.hours
@@ -329,7 +328,7 @@ def _answer(send: Send, table: Mapping[str, Any], request: dict[str, Any]) -> in
     """
     status, said = send(table, request)
     if status in {0, _REFUSED}:
-        emit(said, err=status != 0)
+        emit(said + follow_unreported(said, request['action']), err=status != 0)
     if status == _REFUSED:
         lines = said.strip().splitlines()
         cause = next((line for line in reversed(lines) if line.startswith('refused:')), lines[-1] if lines else '')
@@ -350,9 +349,10 @@ def wave_main(
     preflight_: Preflight = preflight,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
-    """``breakglass open|close|ack|status``: exit 0 done, 2 refused, 1 the server failed or could not be reached.
+    """``breakglass open|close|ack|status|follow``: exit 0 done, 2 refused, 1 the server failed or could not be reached.
 
-    ``status`` (and the preflight's) and ``close`` are retried once (:func:`retrying`); ``open`` and ``ack`` never.
+    ``follow`` starts the server's declared upgrade-follow unit. ``status`` (and the preflight's), ``close`` and
+    ``follow`` are retried once (:func:`retrying`); ``open`` and ``ack`` never.
     ``audit`` asks no server: it is :mod:`dev_lab.dev.breakglassaudit`, read-only.
     """
     if (asked := list(sys.argv[1:] if argv is None else argv))[:1] == ['audit']:
@@ -362,7 +362,7 @@ def wave_main(
     parser = argparse.ArgumentParser(
         prog='python -m dev_lab.dev.forge breakglass', description=__doc__.splitlines()[0], allow_abbrev=False
     )
-    parser.add_argument('action', choices=('open', 'close', 'ack', 'status', 'audit'))
+    parser.add_argument('action', choices=('open', 'close', 'ack', 'status', 'follow', 'audit'))
     parser.add_argument('id', nargs='?', default='', help='ack: the wave (default: the oldest unacknowledged)')
     parser.add_argument('--credential', default='', help='open: the id of the breakglass.wave credential granted')
     parser.add_argument('--preflight', action='store_true', help='open: prove, with no code, that the code can succeed')

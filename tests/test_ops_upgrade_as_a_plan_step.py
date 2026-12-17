@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from _ops_fixtures import unstaged
 from test_ops_upgrade_installs_the_locked_family import LOCK, OLD, TIP, _config
 
 from dev_lab.ops import __main__ as ops_main
@@ -43,7 +44,7 @@ class Host:
 
 def _planned(tmp_path: Path, host: Host, sha: str) -> tuple[int, str]:
     return upgrade.planned(_config(tmp_path), sha, redeem=host.redeem, credential={}, install=host.install,
-                           probe=host.probe, fetch=host.fetch)  # fmt: skip
+                           probe=host.probe, fetch=host.fetch, stage=unstaged)  # fmt: skip
 
 
 def test_the_action_is_a_single_use_boundary_row() -> None:

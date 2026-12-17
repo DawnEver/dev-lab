@@ -75,14 +75,16 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PROPOSED-BEFORE-COMMIT',
         (
-            # Why: user ruling D505 (2026-12-04), restating D267/D384.
-            'A new term, verb, schema row or frozen change waits as PROPOSED for a user receipt. It goes to the '
-            'integrator as PROPOSED and is never committed without one. A frozen path, and a RULED row of a '
-            'rows-mode path, changes only under a `User-Ruling: D<n>` trailer citing a journal row in the user`s '
-            'own words (`frozen`, `_frozen_rows`); a new term or verb outside a frozen path is NOT ENFORCED (D267, '
-            'D384, D505).'
+            # Why: user ruling D505 (2026-12-04), restating D267/D384; scope by user ruling D227 (2026-12-14).
+            'A new user-visible term, verb, schema row or frozen change waits as PROPOSED for a receipt. It goes to '
+            'the integrator as PROPOSED and is never committed without one. User-visible is a verb, flag, rule ID, '
+            'trailer, config key or term; a private implementation name needs no receipt and no PROPOSED mark '
+            '(D227). A frozen path, and a RULED row of a rows-mode path, changes only under a `User-Ruling: D<n>` '
+            'trailer citing the user`s own words (`frozen`, `_frozen_rows`); a new rule ID or verb lands only under a '
+            '`Proposed: <NAME>` trailer and a journaled receipt (`proposedwall`); a new term, flag or config key is '
+            'NOT ENFORCED (D267, D384, D505, D227).'
         ),
-        ('tests/test_dev_frozen.py', 'tests/test_dev_frozen_rows.py'),
+        ('tests/test_dev_frozen.py', 'tests/test_dev_frozen_rows.py', 'tests/test_dev_proposedwall.py'),
     ),
     (
         'CHECK-RULINGS-BEFORE-ASKING',
@@ -98,9 +100,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'CLOSE-ON-VERIFIED-ORIGIN',
         (
             'A tracked issue closes only on the integrator`s verification: the head on origin and the acceptance '
-            'result. A relay or forum post never closes it. `forge issue close N` on an `integrator-tracked` issue '
-            'needs `--verified "Verified: <sha> on origin/<integration>; acceptance: <result>"` whose sha '
-            '`merge-base --is-ancestor` finds there; the line is posted, then the issue closes (`issuetracked`).'
+            'result. A relay or forum post never closes it, nor a typed claim: `forge issue close N` on an '
+            '`integrator-tracked` issue is refused, naming `forge task verify N --close`, which derives '
+            '"Verified: <sha> on origin/<integration>; acceptance: <result>" from origin; the line is posted, then '
+            'the issue closes through the one close function (`issuetracked.close`).'
         ),
         ('tests/test_dev_issuetracked.py',),
     ),

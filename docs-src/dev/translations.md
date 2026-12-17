@@ -1,42 +1,81 @@
 # Translations
 
-No tracked file may contain a CJK character (`NO-CJK-IN-TRACKED-SOURCE`), with one named exception: a
-translation `<stem>.zh.md`, `<stem>.zh.toml` or `<stem>.zh.json` beside its English `<stem>.md`, `<stem>.toml`
-or `<stem>.json`. Write or change the English file first, then put the translation beside it in the same commit.
-The English file is the source of truth.
+English is the source of every tracked fact. Each further language (`zh`, `zh-Hant`, `fr`, `ja`, ...) is a
+translation over the English file, declared once per repo; adding a language is a declaration, never a tool change.
+Each file keeps to its language's script (`SCRIPT-MATCHES-LANGUAGE`): English source carries no CJK; a
+translation carries its own language's script and no other. Write or change the English file first, then the
+translation beside it in the same commit.
+
+## Declaring the languages
+
+In the repo's `pyproject.toml`:
+
+```toml
+[tool.dev_lab.translations]
+languages = ["zh", "zh-Hant", "fr"]   # every translation tag the repo carries
+roots = ["docs-src"]                  # optional: directories holding <root>/<tag>/<rel> trees
+declared = []                         # optional: the migration set, may only shrink
+```
+
+A tag with no script mapping is refused naming `dev_lab.dev.translations.LANGUAGE_SCRIPTS`, the table to extend (with
+`SCRIPT_RANGES` for a new script). A tag is looked up whole, then by its primary subtag (`fr-CA` -> `fr`).
+
+## Adopting
+
+A repo that already tracks translations (`<stem>.zh.md` beside `<stem>.md`, or a `<root>/zh/` tree) before it
+declares a language is judged as English source in every such file: each non-English character is refused at its
+`file:line`, and the refusal for a twin-shaped name (`<stem>.<tag>.<ext>` with a mapped tag) names the line to add.
+Each adopter adds one line per language it carries, in the same commit that takes this dev-lab:
+
+```toml
+[tool.dev_lab.translations]
+languages = ["zh"]        # every tag its twins use: "zh", "ja", "fr", ...
+```
+
+A repo with `<root>/<tag>/<rel>` trees also adds `roots = ["<root>"]`; a repo still on the retired table is refused
+by name and moves its keys here (`declared` stays, its directory list becomes `roots`). A repo with no translation
+adds nothing.
 
 ## The rule
 
 - Exempt everywhere: `attic/` at any depth, and `archived/` at the repo root only.
-- `.claude/memory/` and the task ledger are English only (D26, user, 2026-11-17). A user's words quoted there are
+- `.claude/memory/` and the task ledger are English only (user). A user's words quoted there are
   translated and marked `(user, translated)`.
 - Dated memory before the cutoff (`dev_lab.dev.memoryentry.MEMORY_CUTOFF`) is immutable history and exempt
-  (user ruling 2026-12-06, option A); a newer entry is English only.
-- A `<stem>.zh.<ext>` is exempt **only while `<stem>.<ext>` is tracked beside it**. An orphaned translation is
-  scanned like any other file, and the `TRANSLATION-HAS-ITS-SOURCE` refusal names the English file to add.
-- Migration: a repo lists the files that still carry CJK in its `pyproject.toml` as
-  `[tool.dev_lab.cjk] declared = ["<repo-relative path>", ...]`. The set may only shrink: a declared file with no
-  CJK left is refused until its entry is removed in the same commit.
+  (option A); a newer entry is English only.
+- Twins, for every declared tag: `<stem>.<tag>.<ext>` beside a tracked `<stem>.<ext>` (`<ext>` one of `.md`,
+  `.toml`, `.json`), and `<root>/<tag>/<rel>` beside `<root>/<rel>` for a declared root.
+- A twin beside its source carries ASCII and its language's scripts only: `zh`/`zh-Hans`/`zh-Hant` Han (with CJK
+  punctuation and full-width forms), `ja` Han + kana, `ko` Hangul, `ru` and the other Cyrillic languages
+  Cyrillic, `el` Greek, the Latin-script languages Latin letters with accents. A letter of any other script is
+  refused at its `file:line`; symbols such as an em dash belong to no script and stay legal.
+- An orphan (no English source tracked) is refused naming the missing source, and is read as English source.
+  A file whose tag is not declared is English source too.
+- Migration: a file that still carries forbidden text is listed in `declared`; a declared file with none left is
+  refused until its entry is removed in the same commit.
 
 ## Where it is implemented
 
-- `dev_lab.dev.cjk`: `TRANSLATION_SUFFIXES`, `translation_source`, `translation_exempted`,
-  `orphaned_translations`. `scan_files` treats the paths it is handed as the corpus.
-- `dev_lab.dev.famtests.trackedcjk.assert_every_translation_has_its_source`: each repo calls it from its own
-  architecture suite over its tracked corpus.
-- `dev_lab.dev.famtests.alwayson.check_no_cjk`: the always-on row; `declared_cjk` reads the migration set.
+- `dev_lab.dev.translations`: `Translations`, `declared_translations` (reads the table), `LANGUAGE_SCRIPTS`,
+  `SCRIPT_RANGES`, `TRANSLATION_EXTENSIONS`, `translation_twin`, `file_language`, `forbidden_ranges`,
+  `orphaned_translations`. `scan_files` and `scan_non_ascii` take `translations=` and an optional `corpus=`.
+- `dev_lab.dev.famtests.trackedscripts`: `take_scan` and `assert_every_translation_has_its_source` take the repo's
+  `translations=`; each repo calls them from its own architecture suite over its tracked corpus.
+- `dev_lab.dev.famtests.alwayson.check_scripts`: the always-on row, reading the table itself.
 
 ## Adding or updating a translation
 
 1. Write or change the English page.
-2. Put the translation beside it as `<stem>.zh.md`; link it from the index as secondary.
+2. Put the translation beside it as `<stem>.<tag>.md` (or under `<root>/<tag>/`); declare the tag if it is new;
+   link it from the index as secondary.
 3. When the English page changes, update the translation in the same commit or mark it stale at its top. The
    guard checks that the source exists, not that the two agree.
-4. Never put CJK anywhere else. A CJK value a program must send or compare verbatim is written as `\uXXXX`
+4. Never put CJK in English source. A value a program must send or compare verbatim is written as `\uXXXX`
    escapes, so the source stays ASCII.
 
 ## The goal: no non-ASCII at all
 
-- `dev_lab.dev.cjk.scan_non_ascii` applies the same exemptions to every non-ASCII character, and
-  `non_ascii_distance` reports how far a repo is from zero. `famtests.trackedcjk.assert_no_tracked_non_ascii` is
-  the goal test a repo wires, failing on purpose until the distance is zero.
+- `dev_lab.dev.translations.scan_non_ascii` applies the same exemptions and languages to every non-ASCII character (a
+  translation's own script is not counted), and `non_ascii_distance` reports how far a repo is from zero.
+  `famtests.trackedscripts.assert_no_tracked_non_ascii` is the goal test a repo wires, failing on purpose until the
+  distance is zero.

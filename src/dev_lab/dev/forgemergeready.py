@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev.branchset import declared_branchset
@@ -23,14 +25,16 @@ from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgeadmission import fetch_pull
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
+from dev_lab.dev.forgecred import authorization
 from dev_lab.dev.forgedraft import waiting
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgemerge import EXTERNAL, Decision, external, judged
-from dev_lab.dev.forgemergecall import MergeRefused, merge
+from dev_lab.dev.forgemergecall import MergeRefused, delete_merged_head, merge
 from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgestatus import status_list, status_post
+from dev_lab.dev.irstamp import declares_stamp
 from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import (
     FAMILY_INTEGRATION,
@@ -41,15 +45,17 @@ from dev_lab.dev.lanepolicy import (
 )
 from dev_lab.dev.reviewturn import review_turn
 from dev_lab.dev.roles import CI, MERGE, roles_at
+from dev_lab.dev.stampedland import land_pull
 from dev_lab.dev.trialmerge import present
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['READY', 'NotMerged', 'main', 'ready']
+__all__ = ['READY', 'NotMerged', 'land', 'main', 'ready']
 
 #: What a ``success`` :data:`~dev_lab.dev.forgecontexts.MERGE_READY_CONTEXT` says.
 READY: Final = 'ready: every merge condition holds'
+_GIT: Final = shutil.which('git') or 'git'
 
 
 class NotMerged(Exception):
@@ -103,7 +109,7 @@ def ready(root: Path, client: Client, number: int) -> str:
     said = f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} {state}: {why}{turn}'
     if missing or roles_at(root).kind(MERGE) != CI:
         return said
-    said = _merged(root, client, pull, decision.message, said)
+    said = land(root, client, pull, decision.message, said)
     if unpassed := decision.unreviewed or decision.review:
         client.issue_comment(number, f'Merged WITHOUT a passing review (advisory) -- {unpassed}')
     return said
@@ -135,8 +141,10 @@ def _decide(client: Client, head: str, state: str, why: str) -> None:
         status_post(client, head, context=MERGE_READY_CONTEXT, state=state, description=why)
 
 
-def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: str) -> str:
-    """Merge *pull* at its judged head; *said* naming the outcome. NOT merged only when the forge's PR state says so.
+def land(root: Path, client: Client, pull: PullRequest, message: str, said: str) -> str:
+    """THE one landing of a decided PR: merge *pull* at its judged head; *said* naming the outcome.
+
+    NOT merged only when the forge's PR state says so.
 
     The PR is read first: one the forge already merged (GitHub's native auto-merge fires on the ready just posted)
     is said merged and never asked again (dev-lab #1148). Its HOLD is re-read from that same view, never taken from
@@ -155,6 +163,10 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
         return f'{said}; NOT merged -- held while judged: {held}'
     try:
         number, ephemeral = pull.number, declared_branchset(root).is_ephemeral(pull.head)
+        if stamped := _stamped(root, client, pull, message):  # D220: a due IR version stamp is the landing's
+            deleted = delete_merged_head(client, number, head=pull.head_sha) if ephemeral else ''
+            said = f'{said}; merged, {stamped}' + (f'; {deleted}' if deleted else '')
+            return f'{said}; {_cleaned(root, client, number)}'
         deleted = merge(client, number, head=pull.head_sha, message=message, delete_branch=ephemeral)
     except ForgeCallFailed as refused:
         if not client.pr_view(pull.number).merged:
@@ -165,6 +177,25 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
             return f'{said}; merged (by the forge before this call); {cleaned}'
         return f'{said}; merged, but after it: {refused}; {cleaned}'
     return f'{said}; merged' + (f'; {deleted}' if deleted else '') + f'; {_cleaned(root, client, pull.number)}'
+
+
+def _stamped(root: Path, client: Client, pull: PullRequest, message: str) -> str:
+    """*pull* landed by a stamped merge (:func:`dev_lab.dev.stampedland.land_pull`) when a stamp is due, else ``''``.
+
+    Only a checkout declaring an IR ``version_file`` can owe one. A push the forge refuses is :class:`NotMerged`
+    naming git's lines: the PR stays open and its decision stands.
+    """
+    pyproject = root / 'pyproject.toml'
+    if not pyproject.is_file() or not declares_stamp(pyproject.read_text(encoding='utf-8')):
+        return ''
+    url = _door.run([_GIT, '-C', str(root), 'remote', 'get-url', 'origin'], capture_output=True, text=True,
+                    encoding='utf-8', check=False, timeout=60).stdout.strip()  # fmt: skip
+    header = f'Authorization: {authorization("x-access-token", client.token, "")}'
+    try:
+        return land_pull(client, url, header, pull.number, head=pull.head_sha, base=pull.base, message=message)
+    except (OSError, ValueError) as refused:  # a push refused, or IR-SCHEMA-MAJOR-UNDECLARED
+        msg = f'#{pull.number} NOT merged -- its IR version stamp could not land: {refused}'
+        raise NotMerged(msg) from refused
 
 
 def _said(line: str) -> None:

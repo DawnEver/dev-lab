@@ -108,11 +108,17 @@ class Finding:
     #: Why the tree is reported but never stopped (a git operation mid-way in it); empty when it may be stopped.
     kept: str = ''
 
+    def matched(self) -> str:
+        """What the row matched and why: the cause and the command line, as every line about it names them."""
+        return f'{self.why}: {self._shown()}'
+
+    def _shown(self) -> str:
+        return repr(self.process.command_line[:_CMD_SHOWN])
+
     def line(self) -> str:
         """The report line: pid, row, why, and the command line."""
         held = f'; NOT STOPPED: {self.kept}' if self.kept else ''
-        shown = self.process.command_line[:_CMD_SHOWN]
-        return f'reap: {self.process.pid} {self.row.name} -- {self.why}{held}: {shown!r}'
+        return f'reap: {self.process.pid} {self.row.name} -- {self.why}{held}: {self._shown()}'
 
 
 def transcript_age(session: str, root: Path, now: float) -> float | None:
@@ -346,13 +352,14 @@ def _keep_git(table: Mapping[int, Process], hit: Finding) -> Finding:
 
 
 def reap(findings: Iterable[Finding], *, kill: Callable[[int], frozenset[int]] = kill_process_tree) -> list[str]:
-    """Stop each finding's whole tree; one line per root naming how many processes it took.
+    """Stop each finding's whole tree; one line per root naming how many processes it took and what it matched.
 
     A finding with a git operation mid-way in its tree is reported, never stopped: a kill would leave the checkout
     half-merged or its index locked.
     """
     return [f'reap: left {hit.process.pid} {hit.row.name} running -- {hit.kept}' if hit.kept
             else f'reap: stopped {hit.process.pid} {hit.row.name} and its tree ({len(kill(hit.process.pid))} gone)'
+            f' -- {hit.matched()}'
             for hit in findings]  # fmt: skip
 
 

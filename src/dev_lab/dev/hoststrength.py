@@ -27,7 +27,7 @@ from typing import Any, Final, cast
 from lab_commons import config as machineconfig
 
 from dev_lab.dev._task_io import TaskRefused
-from dev_lab.dev.devdeclared import OWN_TABLE
+from dev_lab.dev.devdeclared import NATIVE_BUILD_ENV, OWN_TABLE
 
 __all__ = ['HEAVY_WORK', 'WEAK_BELOW_CORES', 'cores_of', 'declares_build_profile', 'heavy', 'heavy_work', 'host_of',
            'hosts_clone', 'is_weak', 'native_build_held', 'refuse_weak_heavy', 'strength', 'strong_hosts',
@@ -127,7 +127,7 @@ def declares_build_profile(host: str) -> bool:
     if path is None or not path.is_file():
         return False
     parsed: dict[str, Any] = tomllib.loads(path.read_text(encoding='utf-8'))
-    return bool(parsed.get('dev', {}).get('native_build_env'))
+    return bool(parsed.get('dev', {}).get(NATIVE_BUILD_ENV))
 
 
 def native_build_held(machine: str | None = None) -> str:
@@ -144,8 +144,9 @@ def native_build_held(machine: str | None = None) -> str:
     if not (weak := weak_here(machine)) or declares_build_profile(machine):
         return ''
     return (
-        f'{weak}\nOr declare its low-memory build profile in hosts-config hosts/{machine}.toml [dev] '
-        'native_build_env, render it, and bootstrap again'
+        f'{weak}\nOr declare its low-memory build profile in hosts-config hosts/{machine}.toml: [dev] '
+        f'{NATIVE_BUILD_ENV} = {{ CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_BUILD_JOBS = "1", ... }}, render it and '
+        'bootstrap again'
     )
 
 

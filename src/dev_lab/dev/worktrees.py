@@ -17,9 +17,10 @@ every file in it is reachable.
 A THROWAWAY CHECKOUT (2026-11-10, a consumer, three times in one day: a detached base tree made to diff tests
 against was kept by reclaim as ``not landed`` and refused to ``git worktree remove``, so each needed the user):
 ``--scratch NAME SHA`` makes it DETACHED under the worktree home and declares it DISPOSABLE; ``--discard NAME``
-removes it now (:func:`dev_lab.dev.scratchtree.discard`), and ``--prune`` once it is quiet. Disposable means its
-untracked content is scratch and it waits for no landing -- never that a tracked change, a commit no ref holds,
-a lock or a live process may go with it.
+removes it now (:func:`dev_lab.dev.scratchtree.discard`), and ``--prune`` once it is quiet.
+``--discard NAME --approved "<the user words>"`` drops a detached tree no ref holds (:mod:`dev_lab.dev.detachedtree`).
+Disposable means its untracked content is scratch and it waits for no landing -- never that a tracked change, a
+commit no ref holds, a lock or a live process may go with it.
 
 THE INCIDENT IT ENCODES (a consumer, 2026-10-04): a cleanup loop ran ``mkdir -p "$D" && mv output "$D"``
 and then ``; git worktree remove --force``. The archive helper failed, ``mv`` never ran, and the ``;``
@@ -59,11 +60,12 @@ from typing import Final, TextIO
 from lab_commons.census import processes
 from lab_commons.log import emit
 
-from dev_lab.dev import reclaimrun
+from dev_lab.dev import reclaimrun, sessionworktrees
 from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
 from dev_lab.dev.backgroundrun import repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset, holders
-from dev_lab.dev.checkout import authority_for, git_out, linked, worktrees
+from dev_lab.dev.checkout import authority_for, git_out, linked, worktrees, worktrees_or_why
+from dev_lab.dev.detachedtree import APPROVED_WORDS, discard_detached, keep_door
 from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.processkinds import describe
 from dev_lab.dev.reclaim import QUIET_S, blockers, reclaim, removed_approved, unlanded_work
@@ -191,8 +193,9 @@ def _judged_head(main: Path, tree: Path, name: str, census: Census) -> tuple[boo
         return False, f'refused  {name}: the tree is live; nothing was removed\n{describe(live)}'
     if head := unheld_head(tree):
         return False, (
-            f'refused  {name}: detached {head} -- a commit no ref contains would go with it; salvage it first '
-            f'(python -m dev_lab.dev.worktrees --salvage {name} records it on salvage/{name}), then --remove {name}'
+            f'refused  {name}: detached {head} -- a commit no ref contains would go with it; '
+            f'{keep_door(main, name, worktrees_door(main, f"--salvage {name}"))}; or, on the user words dropping it: '
+            f'{worktrees_door(main, f"--discard {name} --approved {APPROVED_WORDS}")}'
         )
     if holder := probe_holder(tree, name):
         if why := removed_approved(main, tree, quiet_s=0):
@@ -210,14 +213,17 @@ def remove(
     """THE NAMED-TREE REMOVAL DOOR: remove linked worktree *name*, branch or detached; ``(removed, the line)``.
 
     Refused, nothing touched: no linked tree of that name (the main checkout never is one); a process holding it
-    (the REMOVAL lock, :func:`dev_lab.dev.liverun.removal_holders`); a detached commit no ref contains (salvage
-    it first: ``--salvage NAME``); a PROBE tree (:data:`PROBE_NAME`) detached at a commit a ref holds goes with
-    its uncommitted scratch (:func:`probe_holder`); unlanded work in it -- a tracked change or an untracked,
-    not-ignored file (:func:`dev_lab.dev.reclaim.unlanded_work`), named with its doors (D31:
-    merged or cleaned, never parked) -- unless *approved* carries the user's words (issue dev-lab#1123: a
-    DETACHED tree has no branch for ``branchset --discard``), echoed into the line as that door's record is.
+    (the REMOVAL lock, :func:`dev_lab.dev.liverun.removal_holders`); a detached commit no ref contains (its doors:
+    :mod:`dev_lab.dev.detachedtree`); a PROBE tree
+    (:data:`PROBE_NAME`) detached at a commit a ref holds goes with its uncommitted scratch
+    (:func:`probe_holder`); unlanded work in it -- a tracked change or an untracked, not-ignored file
+    (:func:`dev_lab.dev.reclaim.unlanded_work`), named with its doors (D31: merged or cleaned, never parked) --
+    unless *approved* carries the user's words (issue dev-lab#1123: a DETACHED tree has no branch for
+    ``branchset --discard``), echoed into the line as that door's record is.
     Then the same all-or-nothing delete ``branchset --discard`` uses (:func:`dev_lab.dev.reclaim.removed_approved`),
     whose own refusals stand: a live session, outputs that cannot move home. A branch stays for ``branchset --apply``.
+    The session that MADE the tree (its :data:`~dev_lab.dev.sessionworktrees.SESSION_MARK`) skips the quiet wait
+    (#2001: its own baseline tree blocked verify for an hour); every other session, and an unmarked tree, waits.
     """
     main = root.resolve()
     tree = _standing(main, name)
@@ -229,8 +235,14 @@ def remove(
     words = approved.strip()
     if not recorded and not words and (work := unlanded_work(tree)):
         return False, f'refused  {name}: {work.replace("<name>", name)}; nothing was removed'
-    if why := removed_approved(main, tree, quiet_s=0 if recorded else quiet_s):
-        return False, f'refused  {name}: {why}'
+    marked = sessionworktrees.owner(tree)
+    own = bool(marked) and marked == sessionworktrees.me()
+    if why := removed_approved(main, tree, quiet_s=0 if recorded or own else quiet_s):
+        whose = f'session {marked}' if marked else 'no session'
+        return False, (
+            f'refused  {name}: {why}; the tree is marked by {whose}, and only the session that made it removes it '
+            'at once (#2001)'
+        )
     kept = 'it held nothing unlanded; a branch it held stays for branchset --apply'
     return True, f'discarded {tree} -- approved: "{words}"' if words else f'removed  {tree}  ({kept})'
 
@@ -260,15 +272,32 @@ def hook_payload(stdin: TextIO, *, wait_s: float = HOOK_READ_S) -> dict[str, obj
     return payload if isinstance(payload, dict) and 'hook_event_name' in payload else None
 
 
+def _discarded(args: argparse.Namespace, name: str) -> str:
+    """``--discard NAME``: a scratch tree, or with the user's words a detached tree at a commit no ref contains."""
+    if not (args.approved or args.approved_file):
+        return discard(args.root.resolve(), name)
+    record_in_utf8()  # the line echoes the user's words: the record, byte-exact
+    try:
+        words = approval(args.approved, args.approved_file, speaker='worktrees')
+    except ValueError as lost:
+        return f'refused  {name}: {lost}'
+    tree = _standing(main := args.root.resolve(), name)
+    return (
+        tree[1]
+        if isinstance(tree, tuple)
+        else discard_detached(main, tree, name, unheld_head(tree), words, census=processes)[1]
+    )
+
+
 def _named(args: argparse.Namespace) -> int | None:
     """Run the doors that act on named trees or orphans; their exit code, or ``None`` when none was asked."""
     if args.add or args.scratch or args.discard:
         made = [lane(args.root.resolve(), *args.add)] if args.add else []
         made += [scratch(args.root.resolve(), *args.scratch)] if args.scratch else []
-        lines = made + [discard(args.root.resolve(), name) for name in args.discard]
+        lines = made + [_discarded(args, name) for name in args.discard]
         for line in lines:
             emit(line)
-        return 1 if any(not line.startswith(('made', 'removed')) for line in lines) else 0
+        return 1 if any(not line.startswith(('made', 'removed', 'discarded')) for line in lines) else 0
     if not (args.salvage or args.reap_orphans or args.remove):
         return None
     record_in_utf8()  # a --remove line echoes the user's --approved words: the record, byte-exact
@@ -313,7 +342,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         '--approved',
         default='',
         metavar='WORDS',
-        help="with --remove: the user's words approving the discard of the unlanded work in it",
+        help="with --remove or --discard: the user's words approving the discard of the unlanded work in it",
     )
     parser.add_argument('--approved-file', default='', metavar='PATH', help=f'with --remove: {APPROVED_FILE_HELP}')
     parser.add_argument(
@@ -334,7 +363,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         action='append',
         default=[],
         metavar='NAME',
-        help='remove the disposable worktree NAME now (made by --scratch; refused with tracked work or a process)',
+        help='remove the disposable worktree NAME now (made by --scratch; refused with tracked work or a process); '
+        'with --approved, a DETACHED tree whose commit no ref contains, recorded under output/logs/.../prune/',
     )
     parser.add_argument(
         '--salvage',
@@ -367,7 +397,12 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     limit = args.limit if args.limit > 0 else None
     lines = prune(args.root.resolve(), apply=args.prune, limit=limit)
     if lines is None:
-        emit(f'git could not read the worktrees of {args.root}; nothing was touched')
+        why = worktrees_or_why(args.root.resolve())
+        cause = why if isinstance(why, str) else 'a branch or orphan read failed'
+        emit(
+            f'could not read the worktrees of {args.root} ({cause}); nothing was touched -- '
+            'run from the repository or pass --root <checkout>'
+        )
         return 2
     for line in (*lines, *_next_batch(args.root.resolve(), lines, limit)):
         emit(line)

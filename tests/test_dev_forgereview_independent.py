@@ -100,10 +100,12 @@ def test_guarded_paths_derive_from_the_declarations(tmp_path: Path) -> None:
     paths = ('docs/guide/a.md', 'pkg/contracts/x.py', 'schema/ir.toml', 'src/y.py', FREEZE_FILE)
     assert guarded(tmp_path, paths) == ('pkg/contracts/x.py',)
     (tmp_path / 'pyproject.toml').write_text(
-        "[tool.dev_lab.freeze]\nrepo = 'r'\n[tool.dev_lab.ir_schema]\nversion = '1.0.0'\npackage = 'p'\n"
+        "[tool.dev_lab.freeze]\nrepo = 'r'\n[tool.dev_lab.ir_schema]\nversion_file = 'schema/VERSION'\npackage = 'p'\n"
         "package_dir = 'p'\nquantities = 'schema/q.toml'\nboundary = 'b'\nmodules = { ir = 'schema/ir.toml' }\n",
         encoding='utf-8',
     )
+    (tmp_path / 'schema').mkdir()
+    (tmp_path / 'schema' / 'VERSION').write_text('0.1.0\n', encoding='utf-8')
     (tmp_path / FREEZE_FILE).write_text(
         f'[frozen]\n"{FREEZE_FILE}" = "{SELF}"\n"docs/guide" = "{"a" * 40}"\n', encoding='utf-8'
     )

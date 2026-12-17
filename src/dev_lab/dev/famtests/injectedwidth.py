@@ -13,14 +13,14 @@ values -- the corpus, the floor, the declared set, and whether there is a CEILIN
 at all. Every one arrives as a keyword argument with NO DEFAULT.
 
 **THE DECLARED SET IS KEYED BY SITE, NOT BY FILE, AND THAT IS THIS MODULE'S SHARPEST EDGE AGAINST**
-:mod:`dev_lab.dev.famtests.trackedcjk`. There a waiver names a FILE; here it names ``path:line``.
+:mod:`dev_lab.dev.famtests.trackedscripts`. There a waiver names a FILE; here it names ``path:line``.
 The two guards' consumer files share five of their nine arm names, so the shapes are close enough to
 copy -- and a declaration copied in the wrong shape does not fall silent, it ORPHANS every entry, so
 the ratchet reds LOUDLY for a reason that is not the real one and the cheapest-looking repair is to
 delete a true declaration. :func:`assert_the_declaration_is_the_shape_the_ratchet_keys_on` is the arm
-that refuses it, and its mirror lives in ``trackedcjk``; the pair is why neither guard is the other
+that refuses it, and its mirror lives in ``trackedscripts``; the pair is why neither guard is the other
 one's body. See that module's docstring for the three measurements that decided it -- foremost that
-``dev.cjk`` and ``dev.docwidth`` publish 12 and 14 names with an EMPTY intersection.
+``dev.translations`` and ``dev.docwidth`` publish 12 and 14 names with an EMPTY intersection.
 
 **A CEILING ON THE ESCAPE HATCH, AND IT IS THE ONE PLACE A ZERO IS LEGAL.** One repo pins its
 over-width declaration at 23 and may only lower it; the other declares an empty set and has no pin at
@@ -217,7 +217,7 @@ def assert_every_document_handed_in_was_read(
 def assert_the_declaration_is_the_shape_the_ratchet_keys_on(declared: Collection[str]) -> None:
     """A waiver that is not ``path:line`` can ONLY orphan, so the ratchet reds for the wrong reason.
 
-    THE MIRROR OF :func:`dev_lab.dev.famtests.trackedcjk.assert_the_declaration_is_the_shape_the_ratchet_keys_on`,
+    THE MIRROR OF :func:`dev_lab.dev.famtests.trackedscripts.assert_the_declaration_is_the_shape_the_ratchet_keys_on`,
     and the pair is the mechanism that keeps those two guards apart. There a waiver names a FILE and a
     line number is the misdeclaration; here a bare path is. The two consumer files are close enough to
     copy from one another, and a copied declaration passes every other arm in either file.

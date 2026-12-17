@@ -95,7 +95,7 @@ from lab_commons.hpc.needsets import scarce_parts
 from lab_commons.hpc.retired import RETIRED
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
-from dev_lab.dev import cargostep
+from dev_lab.dev import cargostep, taskhead
 from dev_lab.dev._forgeschedule_issues import optional
 from dev_lab.dev._forgeschedule_requests import request_candidates
 from dev_lab.dev._forgeschedule_since import waiting_since, walks
@@ -125,7 +125,6 @@ __all__ = [
     'OVER_BUDGET',
     'SERVED_FIRST',
     'SLICE_SPENT',
-    'TASK_INTEGRATION',
     'candidates',
     'coalesced',
     'held',
@@ -152,10 +151,6 @@ SLICE_SPENT: Final = "this tick's time slice is spent"
 #: is small and a person waits on it; ranked below every PR head it waited hours behind a seat's PR runs. A repository
 #: still declares its own ``served_first``.
 SERVED_FIRST: Final = (INTEGRATION, REQUEST, PR)
-#: A task's integration branch (D558: a task lands as ONE PR whose head is it): a ``pr`` head whether or not its PR
-#: is open. Any other PR head is a retired per-feature head (:func:`landing`): measured 2026-12-07, oldest-first
-#: they took every claim from the task tips, some unclaimed for 31 h.
-TASK_INTEGRATION: Final = 'pr/*/integration'
 
 
 def load_schedule(root: Path) -> Schedule:
@@ -298,7 +293,7 @@ def landing(root: Path, ref: str, schedule: Schedule, policy: Policy) -> bool:
     """
     return (
         ref == policy.integration
-        or fnmatch.fnmatchcase(ref, TASK_INTEGRATION)
+        or taskhead.task_of(ref) is not None  # D558: a task's integration branch (taskhead), PR opened or not
         or _is_train(ref, train_refs(root))
         or schedule.class_of(ref) is not None
     )
@@ -321,7 +316,7 @@ def served_refs(
             refs.append((pull.head, sha, PR, pull.labels, pull.number, pull.author))
     served = {ref for ref, *_ in refs}
     for branch, sha in sorted(tips.items()):  # D558: a task's integration branch is its PR head, PR opened or not
-        if fnmatch.fnmatchcase(branch, TASK_INTEGRATION) and branch not in served:
+        if taskhead.task_of(branch) is not None and branch not in served:
             refs.append((branch, sha, PR, (), 0, ''))
     served = {ref for ref, *_ in refs}
     trains = train_refs(root)

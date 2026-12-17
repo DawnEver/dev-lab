@@ -37,6 +37,44 @@ function interpreter(root) {
   return null;
 }
 
+//: The base interpreter names a pyvenv.cfg `home` may hold (dev_lab.dev.venvpath._BASE_NAMES).
+const BASE_NAMES = ['python.exe', 'python3', 'python'];
+
+/** BASE-PYTHON-QUARANTINED (2026-12-03): the refusal for `root`'s current environment when its pyvenv.cfg `home`
+ * lacks the base interpreter (an endpoint scanner removed uv's managed python.exe), else null. The Python twin is
+ * dev_lab.dev.venvpath.missing_base; spawning such a venv fails only with the uv trampoline's `entity not found`. */
+function missingBase(root) {
+  const env = currentEnv(root);
+  let text;
+  try {
+    text = fs.readFileSync(path.join(env, 'pyvenv.cfg'), 'utf8');
+  } catch {
+    return null;
+  }
+  const cfg = {};
+  for (const line of text.split(/\r?\n/)) {
+    const at = line.indexOf('=');
+    if (at >= 0) cfg[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  const home = cfg.home;
+  const present = (name) => {
+    try {
+      return fs.statSync(path.join(home, name)).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (!home || BASE_NAMES.some(present)) return null;
+  const posix = (p) => p.replace(/\\/g, '/');
+  const exe = process.platform === 'win32' ? BASE_NAMES[0] : BASE_NAMES[1];
+  return (
+    `BASE-PYTHON-QUARANTINED: the venv's base interpreter ${posix(home)}/${exe} is missing ` +
+    `(removed or quarantined), so ${posix(env)} cannot start; door: python -m dev_lab.dev.netverb -- ` +
+    `uv python install ${cfg.version_info || '<version>'} --reinstall, then python -m dev_lab.dev.venvfollow ` +
+    `--root ${posix(root)}`
+  );
+}
+
 /** The POSIX twin: one line defining `_current_env ROOT`, which prints the same answer as currentEnv. It holds no
  * `%`: a crontab line embeds it, and cron reads an unescaped `%` as a newline. */
 function shellFunction() {
@@ -46,7 +84,7 @@ function shellFunction() {
   );
 }
 
-module.exports = { HOME, POINTER, TAILS, currentEnv, interpreter, shellFunction };
+module.exports = { HOME, POINTER, TAILS, currentEnv, interpreter, missingBase, shellFunction };
 
 if (require.main === module) {
   const [verb, root] = process.argv.slice(2);

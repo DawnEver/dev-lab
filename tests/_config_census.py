@@ -130,7 +130,7 @@ def read_at_head(root: Path, relpath: str) -> str | None:
 
     **A DECLARATION IS A COMMITTED FACT, AND THIS IS NOT THIS MODULE'S INVENTION.** It is the rule
     :func:`dev_lab.dev.rules.tracked_files` already states and
-    :mod:`dev_lab.dev.cjk` already turns down its corpus for: *a file that exists only in one
+    :mod:`dev_lab.dev.translations` already turns down its corpus for: *a file that exists only in one
     working copy is not a file the fleet has, so a guarantee resting on it is one nobody else can
     reproduce.* A cross-repo census asks what the four repos DECLARE, and a working tree is what one
     box happens to hold this minute -- including another agent's half-finished edit.

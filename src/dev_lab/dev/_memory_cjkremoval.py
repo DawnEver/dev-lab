@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import difflib
 
-from dev_lab.dev.cjk import find_cjk
 from dev_lab.dev.memoryentry import lf
+from dev_lab.dev.translations import find_cjk
 
 __provenance__ = ('original',)
 

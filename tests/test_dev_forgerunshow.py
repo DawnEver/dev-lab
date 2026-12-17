@@ -17,7 +17,7 @@ from typing import Any, NoReturn
 
 import pytest
 
-from dev_lab.dev import forgerun, forgerunpost, forgerunshow, forgerunstate
+from dev_lab.dev import forgerunpost, forgerunshow, forgerunstate
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecli import NOUNS, Door
 from dev_lab.dev.forgerecordkeep import sha_of
@@ -81,7 +81,7 @@ def _run() -> forgerunstate.Run:
 
 def _publish(home: _Home, monkeypatch: pytest.MonkeyPatch, rounds: list[dict[str, Any]]) -> tuple[Any, int, int]:
     monkeypatch.setattr(forgerunpost, 'step', dataclasses.replace)
-    return forgerun._publish_rounds(home.client(), _run(), _Cluster(rounds), lambda _l: None, 'tag')
+    return forgerunshow.publish_rounds(home.client(), _run(), _Cluster(rounds), lambda _l: None, 'tag')
 
 
 @pytest.mark.usefixtures('no_shell')
@@ -115,7 +115,7 @@ def test_a_round_is_published_once(home: _Home, monkeypatch: pytest.MonkeyPatch)
     rounds = [{'job_ids': ['11'], 'lost': [OOM]}]
     run, _, _ = _publish(home, monkeypatch, rounds)
     home.files.clear()
-    again, _, _ = forgerun._publish_rounds(home.client(), run, _Cluster(rounds), lambda _l: None, 'tag')
+    again, _, _ = forgerunshow.publish_rounds(home.client(), run, _Cluster(rounds), lambda _l: None, 'tag')
     assert (again.rounds_posted, home.files) == (1, {}), 'an unchanged round count posts nothing'
 
 

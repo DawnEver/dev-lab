@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import open_task, plant_ledger
 
+from dev_lab.dev import _sessionbranch_task
 from dev_lab.dev._rename_door import rename_remedy
 from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.branchset import branchset_from
@@ -25,7 +26,7 @@ from dev_lab.dev.metrics import BYPASS, HAND_ACTION, read
 from dev_lab.dev.native_session import harness_keys
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.sessionbranch import MACHINE_BRANCHES, P2, P3, P5, P6, P7, head_refusals, refusals
-from dev_lab.dev.taskledger import DOOR
+from dev_lab.dev.taskledger import DOOR, slug_named
 
 _GIT = shutil.which('git') or 'git'
 _BASE = 'integrate/main'  # the integration branch whose declaration names the forge
@@ -151,6 +152,32 @@ def test_a_bare_tip_of_a_branch_checked_out_elsewhere_names_that_worktree(repo: 
     done = _push(repo, 'HEAD:refs/heads/pr/t/z')
     assert done.returncode != 0, done.stderr
     assert f'`git -C {other.resolve().as_posix()} push origin pr/t/z`' in done.stderr
+
+
+def test_a_deleted_branch_is_restored_at_an_older_tip_its_local_branch_holds(repo: Path, tmp_path: Path) -> None:
+    """#1991: origin lost a landed branch while the lane held one unpublished commit; no door restored the landed tip.
+
+    PLANTED CONTROLS: the same bare sha onto a branch origin still holds, and a sha the local branch does not hold,
+    stay refused -- and the refusal names the restore door.
+    """
+    _git(repo, 'checkout', '-b', 'pr/t/w', 'stable')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: landed')
+    landed = _git(repo, 'rev-parse', 'HEAD')
+    assert _push(repo, 'pr/t/w').returncode == 0
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: not yet')
+    _git(repo, 'checkout', '--detach', 'stable')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: elsewhere')
+    stray = _git(repo, 'rev-parse', 'HEAD')
+    _git(repo, 'checkout', 'pr/t/w')
+    held = _push(repo, f'{stray}:refs/heads/pr/t/w')
+    assert held.returncode != 0, held.stderr  # origin still holds it: a bare sha is no restore
+    _git(tmp_path / 'origin.git', 'update-ref', '-d', 'refs/heads/pr/t/w')
+    done = _push(repo, f'{stray}:refs/heads/pr/t/w')
+    assert done.returncode != 0, done.stderr
+    assert 'netverb -- git push origin <sha>:refs/heads/pr/t/w' in done.stderr, done.stderr
+    done = _push(repo, f'{landed}:refs/heads/pr/t/w')
+    assert done.returncode == 0, done.stderr
+    assert _remote(repo, 'pr/t/w') == landed
 
 
 def test_a_feature_pushed_under_another_pr_name_is_told_to_rename_to_that_name(repo: Path) -> None:
@@ -368,6 +395,68 @@ def test_creating_the_integration_branch_judges_only_commits_after_the_declared_
     _git(repo, 'checkout', 'stable')
     done = _push(repo, 'int/line')
     assert done.returncode == 0, done.stderr
+
+
+def _fresh(tmp_path: Path) -> Path:
+    """A clone of an EMPTY origin on ``int/line``, the pre-push hook installed: a new repo before its first push."""
+    origin = tmp_path / 'fresh.git'
+    _git(tmp_path, 'init', '--bare', '-b', 'stable', str(origin))
+    work = tmp_path / 'fresh'
+    _git(tmp_path, 'clone', str(origin), str(work))
+    _git(work, 'checkout', '-b', 'int/line')
+    hooks = tmp_path / 'hooks'
+    hooks.mkdir()
+    (hooks / 'pre-push').write_text(
+        f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" -m dev_lab.dev.sessionbranch "$@"\n',
+        encoding='utf-8',
+        newline='\n',
+    )
+    (hooks / 'pre-push').chmod(0o755)
+    _git(work, 'config', 'core.hooksPath', hooks.as_posix())
+    return work
+
+
+def _scaffold(work: Path, message: str, *, declares: bool) -> None:
+    """A non-merge commit; *declares* writes ``merges_only_since = 'declaration'`` into its pyproject."""
+    (work / 'pyproject.toml').write_text(_DECL + ("merges_only_since = 'declaration'\n" if declares else ''), 'utf-8')
+    (work / f'{len(list(work.glob("*.txt")))}.txt').write_text(message, encoding='utf-8')
+    _git(work, 'add', '.')
+    _git(work, 'commit', '-m', message)
+
+
+def test_a_lone_root_commit_declaring_declaration_creates_the_integration_branch(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=True)
+    done = _push(work, 'int/line')
+    assert done.returncode == 0, done.stderr
+    assert _remote(work, 'int/line') == _git(work, 'rev-parse', 'int/line')
+
+
+def test_scaffold_commits_whose_last_declares_declaration_create_the_integration_branch(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=False)
+    _scaffold(work, 'feat: scaffold', declares=False)
+    _scaffold(work, 'chore: start INTEGRATION-IS-MERGES-ONLY', declares=True)
+    done = _push(work, 'int/line')
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_non_merge_after_the_declaring_commit_is_refused(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=True)
+    _scaffold(work, 'feat: not a merge', declares=True)
+    refused = _push(work, 'int/line')
+    assert refused.returncode != 0
+    assert 'INTEGRATION-IS-MERGES-ONLY' in refused.stderr
+    assert 'is not a merge' in refused.stderr
+
+
+def test_creating_the_integration_branch_with_no_start_declared_names_declaration(tmp_path: Path) -> None:
+    work = _fresh(tmp_path)
+    _scaffold(work, 'chore: family root', declares=False)
+    refused = _push(work, 'int/line')
+    assert refused.returncode != 0
+    assert '"declaration"' in refused.stderr
 
 
 def test_a_push_that_drops_the_integrator_table_is_judged_by_the_table_origin_held(repo: Path) -> None:
@@ -784,3 +873,118 @@ def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(repo: Path) 
     tip = _git(repo, 'rev-parse', 'stable')
     updated = f'refs/heads/pr/toolchain/x {tip} refs/heads/pr/toolchain/x {tip}'
     assert not [line for line in refusals(repo, updated, env=_AGENT) if line.startswith(P7)], 'on origin: exempt'
+
+
+# --- P7 a task's public alias: its heads on a public remote --------------------------------------------------------
+
+
+def _visibility(monkeypatch: pytest.MonkeyPatch, *, private: bool) -> None:
+    monkeypatch.setattr(_sessionbranch_task, 'repo_is_private', lambda _root: (private, ''))
+
+
+def test_a_public_alias_is_accepted_on_a_public_remote(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    _visibility(monkeypatch, private=False)
+    assert _p7(repo, 'pr/neutral/integration', _AGENT) == []
+
+
+def test_the_slug_is_refused_on_a_public_remote_naming_the_alias(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    _visibility(monkeypatch, private=False)
+    [said] = _p7(repo, 'pr/toolchain/integration', _AGENT)
+    assert 'public alias neutral' in said
+    assert said.split('\n')[1].startswith('Door: push it as pr/neutral/integration')
+
+
+def test_a_private_remote_keeps_the_slug_and_refuses_the_alias(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    _visibility(monkeypatch, private=True)
+    assert _p7(repo, 'pr/toolchain/integration', _AGENT) == []
+    [said] = _p7(repo, 'pr/neutral/integration', _AGENT)
+    assert 'Door: push it as pr/toolchain/integration' in said
+
+
+def test_a_task_without_an_alias_never_asks_the_visibility(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _tasks()
+    monkeypatch.setattr(_sessionbranch_task, 'repo_is_private', lambda _root: pytest.fail('asked'))
+    assert _p7(repo, 'pr/toolchain/x', _AGENT) == []
+
+
+def test_a_head_name_resolves_to_its_task_by_slug_or_open_alias() -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='public_alias: neutral\n')
+    assert slug_named(ledger, 'neutral') == 'toolchain'
+    assert slug_named(ledger, 'toolchain') == 'toolchain'
+    open_task(ledger, 'toolchain', status='closed', extra='public_alias: neutral\n')
+    assert slug_named(ledger, 'neutral') == 'neutral', 'a closed task lends no alias'
+
+
+# --- P6 narrowed by ONE-BRANCH-PER-SESSION (D558, D218) -----------------------------------------------------
+
+
+def _integration_heads(repo: Path) -> None:
+    """Declare ``pr_heads = "integration"`` and ``train/*`` as an ephemeral namespace on stable (pushed)."""
+    decl = _DECL.replace(
+        "sessions = ['int/line', 'feat/s']\n", "sessions = ['int/line', 'feat/s']\nephemeral = ['pr/*', 'train/*']\n"
+    )
+    (repo / 'pyproject.toml').write_text(decl + 'pr_heads = "integration"\n', encoding='utf-8')
+    _git(repo, 'checkout', 'stable')
+    _git(repo, 'commit', '-am', 'chore: one PR per task')
+
+
+def _narrowed(repo: Path, branch: str) -> list[str]:
+    if branch != 'stable':  # stable is checked out: it already names the tip
+        _git(repo, 'branch', '-f', branch, 'stable')
+    return [line for line in refusals(repo, _created(repo, branch), env={}) if line.startswith(P6)]
+
+
+@pytest.mark.parametrize(
+    'branch', ['pr/toolchain/integration', 'pr/toolchain/integration-2', 'int/line', 'feat/s', 'stable', RELOCK_BRANCH]
+)
+def test_an_integration_head_a_declared_branch_and_relock_are_admitted(repo: Path, branch: str) -> None:
+    _integration_heads(repo)
+    assert _narrowed(repo, branch) == []
+
+
+@pytest.mark.parametrize(
+    ('branch', 'target'),
+    [
+        ('pr/toolchain/feature', 'pr/toolchain/integration'),
+        ('train/x', 'pr/<task>/integration'),
+        ('pr/3823', 'pr/<task>/integration'),
+    ],
+)
+def test_any_other_head_is_refused_naming_the_integration_head_and_the_merge_door(
+    repo: Path, branch: str, target: str
+) -> None:
+    _integration_heads(repo)
+    [said] = _narrowed(repo, branch)
+    cause, door = said.split('\n')
+    assert 'ONE-BRANCH-PER-SESSION' in cause
+    assert door.strip() == (
+        f'Door: in the worktree of {target} (git switch {target}), git merge {branch}; '
+        f'then python -m dev_lab.dev.netverb -- git push origin {target}'
+    )
+
+
+def test_a_real_push_of_a_feature_head_is_refused_and_its_deletion_lands(repo: Path) -> None:
+    _integration_heads(repo)
+    _git(repo, 'push', 'origin', 'stable')
+    _git(repo.parent / 'origin.git', 'fetch', str(repo), 'stable:refs/heads/pr/toolchain/feature')
+    _git(repo, 'checkout', '-b', 'pr/toolchain/feature')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: x')
+    done = _push(repo, 'pr/toolchain/feature')
+    assert done.returncode != 0
+    assert P6 in done.stderr
+    assert 'ONE-BRANCH-PER-SESSION' in done.stderr
+    done = _push(repo, '--delete', 'pr/toolchain/feature')
+    assert done.returncode == 0, done.stderr
+    assert _remote(repo, 'pr/toolchain/feature') == ''
+
+
+def test_a_repo_declaring_no_pr_heads_is_untouched(repo: Path) -> None:
+    for branch in ('pr/toolchain/feature', 'pr/3823'):
+        assert _narrowed(repo, branch) == []

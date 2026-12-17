@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -117,6 +118,7 @@ def test_taking_integrations_lock_into_a_dirty_lane_clears_the_wall(lane: Path) 
     (lane / 'work.txt').write_text('in progress\n', encoding='utf-8')
     said = kitlag.kit_behind_integration('pre-push', lane, installed=_kit(OLD)) or ''
     assert 'checkout origin/integrate/main -- uv.lock' in said
+    assert f'{Path(sys.executable).as_posix()} -m dev_lab.dev.dep --bootstrap {lane.as_posix()}' in said
     _git(lane, 'checkout', 'origin/integrate/main', '--', 'uv.lock')
     _git(lane, 'commit', '-q', '-m', 'take integration lock')
     synced = kitlag.KIT, kitlag.lockpins.pinned_git((lane / 'uv.lock').read_text(encoding='utf-8'))[kitlag.KIT]
@@ -132,7 +134,9 @@ def test_a_kit_an_earlier_lane_lock_pinned_is_refused_by_name_with_the_bootstrap
     said = kitlag.kit_behind_lock(stage, lane, installed=_kit(OLD))
     assert said is not None
     assert f"the hook kit {OLD[:12]} is older than this lane's lock {LANE[:12]}" in said
-    assert f'python -m dev_lab.dev.dep --bootstrap {lane.as_posix()}' in said
+    door = said.split('Door: ', 1)[1]
+    python = Path(sys.executable).as_posix()  # the lane's own venv runs its hook: the door names it absolutely
+    assert door.startswith(f'{python} -m dev_lab.dev.dep --bootstrap {lane.as_posix()} --no-native')  # no native
 
 
 def test_a_kit_at_the_lanes_own_pin_passes(lane: Path) -> None:

@@ -486,3 +486,10 @@ def test_a_value_naming_an_open_task_is_refused(tmp_path: Path) -> None:
     assert configcheck.check_slugs([host], ['wdg-optimization'])[0].startswith(
         "G.toml: dev.os names the open task 'wdg-optimization'"
     )
+
+
+def test_a_host_declaring_the_alert_digest_time_passes(tmp_path: Path) -> None:
+    """``[alerts] digest_at`` (D191) is a supervise DEFAULTS key; PLANTED CONTROL: an undeclared key is refused."""
+    assert check_host(_write(tmp_path, 'ok.toml', HOST + '\n[alerts]\ndigest_at = "06:30 UTC"\n')) == []
+    found = check_host(_write(tmp_path, 'bad.toml', HOST + '\n[alerts]\ndigest_hour = 6\n'))
+    assert [line for line in found if 'digest_hour is not a declared key' in line], found

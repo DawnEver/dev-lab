@@ -30,6 +30,14 @@ _DOORS: Final = {
         'e with + - * / **), unit (coherent SI, "1" when dimensionless), citation and reason, all non-empty; no '
         'schema module is named `constants` (docs-src/dev/ir-schema.md, "Constants")'
     ),
+    'IR-NO-VERSION-FILE': (
+        'declare `version_file = "<repo-relative path>"` in [tool.dev_lab.ir_schema]: the one-line MAJOR.MINOR.PATCH '
+        'file the landing stamps (D220; docs-src/dev/ir-schema.md, "Versioning")'
+    ),
+    'IR-VERSION-FILE-MISSING': (
+        'the declared version_file must hold one MAJOR.MINOR.PATCH line; a branch never writes it -- restore it from '
+        'the integration branch (git checkout origin/<integration> -- <path>): only a landing stamps it (D220)'
+    ),
     'IR-UNIT-LIBRARY': (
         'generated code holds SI only and reads no unit; units cross at the declared `boundary` module, so fix the '
         'generator template that names it'

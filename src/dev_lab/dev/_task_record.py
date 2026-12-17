@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import taskauthority, taskjournal, taskledger
 from dev_lab.dev._task_io import TaskRefused, today
-from dev_lab.dev.cjk import find_cjk
 from dev_lab.dev.taskjournal import LINE
 from dev_lab.dev.taskledger import ledger
+from dev_lab.dev.translations import find_cjk
 
 if TYPE_CHECKING:
     from pathlib import Path

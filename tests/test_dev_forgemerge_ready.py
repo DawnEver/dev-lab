@@ -530,6 +530,34 @@ def test_an_external_green_pr_is_never_merged_and_waits_on_a_maintainer(tmp_path
     assert said.endswith(f'pending: {EXTERNAL}')
 
 
+@pytest.mark.parametrize(
+    ('branch', 'files', 'fork', 'external'),
+    [
+        ('pr/relock', ['uv.lock'], False, False),
+        ('pr/relock', ['uv.lock', 'Cargo.lock', 'rust-toolchain.toml'], False, False),
+        ('pr/relock', ['uv.lock', 'src/x.py'], False, True),  # a relock head carrying code is a stranger's PR
+        ('pr/relock', ['uv.lock'], True, True),  # a fork's pr/relock is not the machine's
+        ('pr/x', ['uv.lock'], False, True),  # a lock-only PR on any other head is a stranger's PR
+    ],
+)
+def test_the_machine_relock_pr_merges_by_merge_ready_and_nothing_else_by_a_non_writer_does(
+    tmp_path: Path, branch: str, files: list[str], *, fork: bool, external: bool
+) -> None:
+    """The relock app is no collaborator, yet its green lock-only ``pr/relock`` is the forge's to merge.
+
+    Measured 2026-12-14: dev-lab #1955 (author ``app/ops-relock``) waited on EXTERNAL while every other PR went
+    red on lock/lag naming it. PLANTED CONTROLS: the same author on another head, with code, or from a fork.
+    """
+    work, forge, number, head = _hub_pr(tmp_path)
+    forge.pulls[number]['user'] = {'login': 'app/ops-relock'}
+    forge.pulls[number]['head']['ref'] = branch
+    if fork:
+        forge.pulls[number]['head']['repo'] = {'full_name': 'stranger/r'}
+    forge.files[number] = files
+    found = judged(work, forge, load_policy(work), branch=branch, number=number, head=head)
+    assert (EXTERNAL in found.missing) is external
+
+
 @pytest.mark.parametrize('how', ['non-writer', 'fork'])
 def test_gitea_vets_no_author_so_the_serve_tick_has_no_external_pr(tmp_path: Path, how: str) -> None:
     """Gitea is the private forge (user ruling 2026-11-06): nothing on it is external.
@@ -634,3 +662,33 @@ def test_a_head_the_checkout_never_fetched_is_fetched_from_its_pull_ref_and_judg
     (stale / 'pyproject.toml').write_text((work / 'pyproject.toml').read_text(encoding='utf-8'), encoding='utf-8')
     ready(stale, forge, number)
     assert _merge_ready(forge, head)[0] == 'success', _merge_ready(forge, head)
+
+
+@pytest.mark.parametrize(
+    ('marked', 'landed_by', 'fork', 'external'),
+    [
+        (True, 'a', False, False),  # the continuation of a trusted, merged PR of the same head
+        (False, 'a', False, True),  # an Actions-bot PR without the continue marker is any bot's
+        (True, 'stranger', False, True),  # continuing an external PR inherits no trust
+        (True, 'a', True, True),  # a fork is external whatever it says
+    ],
+)
+def test_the_continue_workflows_pr_of_a_trusted_landed_pr_is_not_external(
+    tmp_path: Path, *, marked: bool, landed_by: str, fork: bool, external: bool
+) -> None:
+    """LANDED-BRANCH-CONTINUES: the job token opens ``<title> (continues #N)``, author the Actions bot.
+
+    Measured 2026-12-14: cc-config #118 (continuing a trusted, merged PR) waited on EXTERNAL forever. PLANTED
+    CONTROLS: the same bot PR without the marker, continuing a stranger's PR, or from a fork.
+    """
+    work, forge, landed, head = _hub_pr(tmp_path)
+    forge.pulls[landed].update(title='feat', state='closed', merged=True, user={'login': landed_by})
+    number = forge.add_pull('pr/x', 'integrate/main', sha=head)  # opened after #landed, as continue.yml does
+    pull = forge.pulls[number]
+    pull['user'] = {'login': 'github-actions[bot]'}
+    if marked:
+        pull.update(title=f'feat (continues #{landed})', body=f'Continues #{landed}: `pr/x` landed there.')
+    if fork:
+        pull['head']['repo'] = {'full_name': 'stranger/r'}
+    found = judged(work, forge, load_policy(work), branch='pr/x', number=number, head=head)
+    assert (EXTERNAL in found.missing) is external

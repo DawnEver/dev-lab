@@ -34,7 +34,7 @@ from dev_lab.dev.lockcheck import LOCK, UNRESOLVED
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.relock import SHORT, RelockFailed
 
-__all__ = ['LAG_WINDOW', 'LOCAL_ONLY', 'Lag', 'floating_lag', 'hours', 'lag_of']
+__all__ = ['LAG_WINDOW', 'LOCAL_ONLY', 'Lag', 'floating_lag', 'hours', 'lag_of', 'relock_door']
 
 #: How long a line may hold a landing a commit lacks and the commit still be current enough -- THE one window. The
 #: relock pull request follows every sibling push within a serve tick or two, so a carried lock lags minutes; past
@@ -128,3 +128,14 @@ def floating_lag(lock: str, window: timedelta, *, behind: Callable[[str, str, st
         if lag.past(window):
             found.append(f'{LOCK} pins {one.name} {lag} behind its {one.branch} (window {hours(window)})')
     return tuple(found)
+
+
+def relock_door(number: int, lock: str, relocked: str) -> str:
+    """The door a lagging *lock* names when relock PR *number*'s lock *relocked* pins a floated sibling anew, else ''.
+
+    A red ``lock/lag`` on every PR has ONE fix -- land the waiting relock PR -- so the line says so (2026-12-11: a
+    relock PR sat unlanded for hours while every seat read only "N landings behind").
+    """
+    held = {one.name: one.sha for one in floated(lock)}
+    newer = [one.sha for one in floated(relocked) if held.get(one.name, one.sha) != one.sha]
+    return f'door: land the relock PR #{number} (it pins {newer[0][:SHORT]})' if newer else ''

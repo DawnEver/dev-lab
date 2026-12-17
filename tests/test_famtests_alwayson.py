@@ -18,14 +18,14 @@ from pathlib import Path
 import pytest
 
 from dev_lab import pytest_family
-from dev_lab.dev import cjk, rules
+from dev_lab.dev import rules
+from dev_lab.dev import translations as lang
 from dev_lab.dev.famtests import alwayson
 
 pytest_plugins = ['pytester']
 
-# An ASSIGNED character of the range: its first code point (U+3040) is unassigned, and APFS refuses it in a file name
-# (macOS CI: OSError Errno 92 Illegal byte sequence).
-_CHAR = chr(cjk.CJK_RANGES[2][0] + 1)
+_CHAR = chr(lang.SCRIPT_RANGES['Han'][2][0])  # Han: CJK in English source, native in a zh twin
+_ZH = '[tool.dev_lab.translations]\nlanguages = ["zh"]\n'
 _ROOT = Path(__file__).resolve().parents[1]
 _GIT = shutil.which('git') or 'git'
 
@@ -50,7 +50,7 @@ def test_a_tracked_cjk_file_is_refused(pytester: pytest.Pytester, monkeypatch: p
     _git_repo(pytester.path, {'dirty.md': f'ahead {_CHAR}\n', 'test_x.py': 'def test_x():\n    pass\n'})
     result = _run(pytester, monkeypatch)
     result.assert_outcomes(passed=len(alwayson.rows()), failed=1)
-    result.stdout.fnmatch_lines(['*NO-CJK-IN-TRACKED-SOURCE*', '*dirty.md*'])
+    result.stdout.fnmatch_lines(['*SCRIPT-MATCHES-LANGUAGE*', '*dirty.md*'])
 
 
 def test_a_clean_tree_passes_and_exemptions_hold(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -61,17 +61,22 @@ def test_a_clean_tree_passes_and_exemptions_hold(pytester: pytest.Pytester, monk
             'clean.md': 'plain\n',
             'page.md': 'english\n',
             'page.zh.md': f'{_CHAR}\n',
+            'pyproject.toml': _ZH,
             'attic/old.py': f'# {_CHAR}\n',
             'test_x.py': 'def test_x():\n    pass\n',
         },
     )
-    _run(pytester, monkeypatch).assert_outcomes(passed=1 + len(alwayson.rows()))
+    result = _run(pytester, monkeypatch)  # a pyproject may switch on further family rows; this judges the one
+    assert result.ret == 0, result.stdout.str()
+    result.stdout.fnmatch_lines(['*PASSED ::family::SCRIPT-MATCHES-LANGUAGE*'])
 
 
 def test_an_orphaned_translation_is_refused(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
-    _git_repo(pytester.path, {'lone.zh.md': f'{_CHAR}\n', 'test_x.py': 'def test_x():\n    pass\n'})
+    _git_repo(
+        pytester.path, {'lone.zh.md': f'{_CHAR}\n', 'pyproject.toml': _ZH, 'test_x.py': 'def test_x():\n    pass\n'}
+    )
     result = _run(pytester, monkeypatch)
-    result.assert_outcomes(passed=len(alwayson.rows()), failed=1)
+    assert result.parseoutcomes()['failed'] == 1
     result.stdout.fnmatch_lines(['*ORPHANED TRANSLATION*lone.zh.md*'])
 
 
@@ -210,12 +215,12 @@ def test_the_plugin_is_an_entry_point() -> None:
 
 def test_an_always_on_rule_cannot_be_waived_or_copied() -> None:
     """No opt-out and no per-repo row: the family plugin is the one mechanism."""
-    assert 'NO-CJK-IN-TRACKED-SOURCE' in rules.ALWAYS_ON
+    assert 'SCRIPT-MATCHES-LANGUAGE' in rules.ALWAYS_ON
     with pytest.raises(ValueError, match='always on'):
-        rules.Adoption(app_name='x', declared_absent=frozenset({'NO-CJK-IN-TRACKED-SOURCE'}))
+        rules.Adoption(app_name='x', declared_absent=frozenset({'SCRIPT-MATCHES-LANGUAGE'}))
     with pytest.raises(ValueError, match='always on'):
-        rules.Adoption(app_name='x', mechanisms={'NO-CJK-IN-TRACKED-SOURCE': (rules.guard('tests/t.py'),)})
-    assert 'NO-CJK-IN-TRACKED-SOURCE' not in rules.unadopted(rules.RULES, rules.Adoption(app_name='x'))
+        rules.Adoption(app_name='x', mechanisms={'SCRIPT-MATCHES-LANGUAGE': (rules.guard('tests/t.py'),)})
+    assert 'SCRIPT-MATCHES-LANGUAGE' not in rules.unadopted(rules.RULES, rules.Adoption(app_name='x'))
 
 
 def test_the_scan_finds_a_planted_file_and_skips_exempt_and_binary(tmp_path: Path) -> None:
@@ -233,51 +238,91 @@ def test_the_scan_finds_a_planted_file_and_skips_exempt_and_binary(tmp_path: Pat
     )
     (tmp_path / 'blob.bin').write_bytes(b'\x00' + _CHAR.encode())
     subprocess.run([_GIT, 'add', 'blob.bin'], cwd=tmp_path, check=True, timeout=60)
-    assert alwayson.candidates(tmp_path) == ('deep/.claude/memory/m.md', 'dirty.py', 'x/archived/b.md')
+    assert alwayson.candidates(tmp_path, lang.Translations(), frozenset()) == (
+        'deep/.claude/memory/m.md',
+        'dirty.py',
+        'x/archived/b.md',
+    )
 
 
 def test_a_memory_file_with_cjk_is_refused_naming_both_doors_d26(tmp_path: Path) -> None:
     """D26: memory and tasks are English only; the refusal names translate-or-declare."""
     _git_repo(tmp_path, {'.claude/memory/m.md': f'{_CHAR}\n', 'attic/a.md': f'{_CHAR}\n'})
     with pytest.raises(AssertionError) as caught:
-        alwayson.check_no_cjk(tmp_path)
+        alwayson.check_scripts(tmp_path)
     text = str(caught.value)
     assert '.claude/memory/m.md' in text
     assert 'attic/a.md' not in text, 'attic stays exempt'
     assert '(user, translated)' in text
-    assert '[tool.dev_lab.cjk]' in text
+    assert '[tool.dev_lab.translations]' in text
 
 
 def test_a_declared_file_passes_and_a_cleaned_declaration_is_refused(tmp_path: Path) -> None:
-    """The named set is read from ``[tool.dev_lab.cjk] declared``, and it may only shrink."""
-    manifest = '[tool.dev_lab.cjk]\ndeclared = [".claude/memory/m.md"]\n'
+    """The named set is read from ``[tool.dev_lab.translations] declared``, and it may only shrink."""
+    manifest = '[tool.dev_lab.translations]\ndeclared = [".claude/memory/m.md"]\n'
     _git_repo(tmp_path, {'.claude/memory/m.md': f'{_CHAR}\n', 'pyproject.toml': manifest})
-    alwayson.check_no_cjk(tmp_path)
+    alwayson.check_scripts(tmp_path)
     (tmp_path / '.claude/memory/m.md').write_text('translated to English\n', encoding='utf-8')
     with pytest.raises(AssertionError, match='ORPHANED CJK declaration'):
-        alwayson.check_no_cjk(tmp_path)
+        alwayson.check_scripts(tmp_path)
 
 
 def test_a_malformed_declaration_is_refused_by_name(tmp_path: Path) -> None:
-    _git_repo(tmp_path, {'pyproject.toml': '[tool.dev_lab.cjk]\ndeclared = "one.md"\n', 'a.md': 'x\n'})
-    with pytest.raises(AssertionError, match=r'\[tool.dev_lab.cjk\] declared'):
-        alwayson.check_no_cjk(tmp_path)
+    _git_repo(tmp_path, {'pyproject.toml': '[tool.dev_lab.translations]\ndeclared = "one.md"\n', 'a.md': 'x\n'})
+    with pytest.raises(AssertionError, match=r'\[tool.dev_lab.translations\] declared'):
+        alwayson.check_scripts(tmp_path)
 
 
 def test_a_zh_json_beside_its_json_passes_and_an_orphan_names_its_source(tmp_path: Path) -> None:
-    _git_repo(tmp_path, {'ui.json': '{}\n', 'ui.zh.json': f'"{_CHAR}"\n'})
-    alwayson.check_no_cjk(tmp_path)
-    _git_repo(tmp_path, {'lone.zh.toml': f'a = "{_CHAR}"\n'})
+    _git_repo(tmp_path, {'ui.json': '{}\n', 'ui.zh.json': f'"{_CHAR}"\n', 'pyproject.toml': _ZH})
+    alwayson.check_scripts(tmp_path)
+    _git_repo(tmp_path, {'lone.zh.toml': f'a = "{_CHAR}"\n', 'pyproject.toml': _ZH})
     with pytest.raises(AssertionError, match=r"ORPHANED TRANSLATION 'lone.zh.toml'.*'lone.toml'"):
-        alwayson.check_no_cjk(tmp_path)
+        alwayson.check_scripts(tmp_path)
 
 
-def test_the_pattern_is_derived_from_the_shared_ranges() -> None:
-    narrowed = ((0x4E00, 0x4E00),)
-    assert alwayson.cjk_pattern(narrowed).pattern == f'[{chr(0x4E00)}-{chr(0x4E00)}]'
-    for lo, hi in cjk.CJK_RANGES:
-        assert alwayson.cjk_pattern().search(chr(lo))
-        assert alwayson.cjk_pattern().search(chr(hi))
+_ROOTS = _ZH + 'roots = ["docs-src"]\n'
+
+
+def test_a_zh_page_under_a_declared_root_beside_its_english_twin_passes(tmp_path: Path) -> None:
+    files = {'pyproject.toml': _ROOTS, 'docs-src/guide/a.md': 'x\n', 'docs-src/zh/guide/a.md': f'{_CHAR}\n'}
+    _git_repo(tmp_path, files)
+    alwayson.check_scripts(tmp_path)
+
+
+def test_an_orphan_zh_page_under_a_declared_root_is_refused_naming_its_twin(tmp_path: Path) -> None:
+    _git_repo(tmp_path, {'pyproject.toml': _ROOTS, 'docs-src/zh/lone.md': f'{_CHAR}\n'})
+    with pytest.raises(AssertionError, match=r"ORPHANED TRANSLATION 'docs-src/zh/lone.md'.*'docs-src/lone.md'"):
+        alwayson.check_scripts(tmp_path)
+
+
+def test_a_zh_page_under_an_undeclared_root_is_refused(tmp_path: Path) -> None:
+    _git_repo(tmp_path, {'docs-src/a.md': 'x\n', 'docs-src/zh/a.md': f'{_CHAR}\n'})
+    with pytest.raises(AssertionError, match=r'docs-src/zh/a\.md'):
+        alwayson.check_scripts(tmp_path)
+
+
+def test_malformed_roots_are_refused_by_name(tmp_path: Path) -> None:
+    _git_repo(tmp_path, {'pyproject.toml': _ZH + 'roots = "docs-src"\n', 'a.md': 'x\n'})
+    with pytest.raises(AssertionError, match=r'roots must be a list'):
+        alwayson.check_scripts(tmp_path)
+
+
+def test_a_wrong_script_in_a_declared_translation_is_refused(tmp_path: Path) -> None:
+    """A Cyrillic letter in a zh twin is no CJK, yet the row finds it: a translation keeps to its own script."""
+    files = {'pyproject.toml': _ZH, 'a.md': 'x\n', 'a.zh.md': f'{_CHAR}\n{chr(0x0416)}\n'}
+    _git_repo(tmp_path, files)
+    with pytest.raises(AssertionError, match=r"a\.zh\.md:2: a Cyrillic character .* 'zh' translation"):
+        alwayson.check_scripts(tmp_path)
+
+
+def test_an_unmapped_language_and_the_retired_table_are_refused_by_name(tmp_path: Path) -> None:
+    _git_repo(tmp_path, {'pyproject.toml': '[tool.dev_lab.translations]\nlanguages = ["tlh"]\n', 'a.md': 'x\n'})
+    with pytest.raises(AssertionError, match=r'LANGUAGE_SCRIPTS'):
+        alwayson.check_scripts(tmp_path)
+    _git_repo(tmp_path, {'pyproject.toml': '[tool.dev_lab.' + 'cjk]\ndeclared = []\n', 'a.md': 'x\n'})
+    with pytest.raises(AssertionError, match=r'tool\.dev_lab\.translations'):
+        alwayson.check_scripts(tmp_path)
 
 
 def test_the_always_on_set_is_registry_data_read_off_the_rule_rows() -> None:
@@ -423,9 +468,9 @@ def test_the_cjk_check_needs_no_pcre_git(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(rules._door, 'run', no_pcre)
     monkeypatch.setattr(alwayson, 'run', no_pcre, raising=False)
     with pytest.raises(AssertionError, match=r'dirty\.py'):
-        alwayson.check_no_cjk(tmp_path)
+        alwayson.check_scripts(tmp_path)
 
 
 def test_a_tracked_file_named_in_cjk_is_read_not_skipped(tmp_path: Path) -> None:
     _git_repo(tmp_path, {f'{_CHAR}.md': 'plain\n', 'd.md': f'{_CHAR}\n'})
-    assert alwayson.candidates(tmp_path) == ('d.md',)
+    assert alwayson.candidates(tmp_path, lang.Translations(), frozenset()) == ('d.md',)

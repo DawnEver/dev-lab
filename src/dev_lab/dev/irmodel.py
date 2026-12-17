@@ -36,6 +36,7 @@ from dev_lab.dev._ir_metadata import (
     signed,
     string,
 )
+from dev_lab.dev._ir_version_file import read_version
 
 __all__ = [
     'CONSTANTS_MODULE',
@@ -190,7 +191,8 @@ class Declaration:
     """The repo's ``[tool.dev_lab.ir_schema]`` table."""
 
     root: Path
-    version: tuple[int, int, int]
+    version: tuple[int, int, int]  # read from version_file, which only a landing writes (irstamp, D220)
+    version_file: str
     package: str
     package_dir: str
     quantities: str
@@ -226,11 +228,9 @@ class IR:
 
 def declaration(root: Path, read: Reader) -> Declaration | None:
     """The ``[tool.dev_lab.ir_schema]`` table *read* finds in the pyproject; ``None`` when none."""
-    table = tomllib.loads(read('pyproject.toml')).get('tool', {})
-    table = table.get('dev_lab', {}).get('ir_schema')
+    table = tomllib.loads(read('pyproject.toml')).get('tool', {}).get('dev_lab', {}).get('ir_schema')
     if table is None:
         return None
-    major, minor, patch = (int(part) for part in table['version'].split('.'))
     if CONSTANTS_MODULE in table['modules']:
         refuse(
             'IR-CONSTANT-SPEC', 'pyproject.toml [tool.dev_lab.ir_schema.modules]', f'{CONSTANTS_MODULE!r} is reserved'
@@ -239,7 +239,7 @@ def declaration(root: Path, read: Reader) -> Declaration | None:
         refuse('IR-NO-BOUNDARY', 'pyproject.toml [tool.dev_lab.ir_schema]', 'no `boundary` module is declared')
     return Declaration(
         root=root,
-        version=(major, minor, patch),
+        **read_version(table, read),  # version and version_file (D220)
         package=table['package'],
         package_dir=table['package_dir'],
         quantities=table['quantities'],

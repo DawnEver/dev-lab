@@ -30,6 +30,7 @@ from dev_lab.ops import (
     breakglassforge,
     consentverbs,
     enableunits,
+    forgeaudit,
     install,
     judge,
     offsite,
@@ -47,6 +48,7 @@ from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.consentrole import Consent
+from dev_lab.ops.forgewho import declared_logins
 from dev_lab.ops.giteaadmin import ForgeRefused
 from dev_lab.ops.giteaini import plan as gitea_plan
 from dev_lab.ops.giteaini import restart as gitea_restart
@@ -56,7 +58,7 @@ from dev_lab.ops.installunits import UNIT
 from dev_lab.ops.request import version_line
 from dev_lab.ops.statelock import StateBusy
 from dev_lab.supervise.alert import Notifier
-from dev_lab.supervise.alertlevel import Router
+from dev_lab.supervise.alertlevel import RELOCK_STUCK, Router
 from dev_lab.supervise.notice import Context, Notice, host_label
 
 __all__ = [
@@ -182,7 +184,7 @@ def install_verb(config: OpsConfig, root: Path) -> int:
         steps += _retire_and_join(config, root, live=True)
         if config.gitea is not None and (owed := gitea_restart_step(config.gitea)) in steps:
             restarted = gitea_restart(config.gitea, root, lambda argv: launch.run(argv, check=False).returncode)
-            emit(f'{"restarted" if restarted else "FAILED":9} {config.gitea.service} (app.ini changed)')
+            emit(f'{"restarted" if restarted else "FAILED":9} {config.gitea.service} (app.ini or drop-in changed)')
             steps = tuple(step for step in steps if step != owed) if restarted else steps
         if config.postgres is not None:  # declared roles: ensured, like the units, only from a consented config
             ensured = pgroles.ensure(config.postgres)
@@ -237,7 +239,7 @@ def relock_verb(config: OpsConfig) -> int:
     A pass that RAISES is alerted too, naming the unit's journal.
     """
     try:
-        outcomes = relock.run(config)
+        outcomes = relock.run(config, page=alerting(config, RELOCK_STUCK))
     except (OSError, ValueError, LookupError, RuntimeError, ImportError) as broke:
         alert(config, 'relock', 'relock FAILED', f'{type(broke).__name__}: {broke} -- the full output: {RELOCK_LOG}')
         return 1
@@ -324,7 +326,9 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
         return 2
     server = breakglass.Server(
         config,
-        forge_for=lambda url: breakglassforge.ClientForge(url, breakglassforge.credential(role, url, secret=_secret)),
+        forge_for=lambda url: breakglassforge.client_forge(
+            role, url, secret=_secret, declared=declared_logins(config.forge, 'breakglass')
+        ),
         alert=alerting(config, 'breakglass'),
         now=time.time,
         consent_key=verifier,
@@ -346,7 +350,7 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
 
 
 def probe_verb(config: OpsConfig) -> int:
-    """``probe``: one probe pass, each line said; its findings alerted."""
+    """``probe``: one probe pass, each line said; its findings (this host's token files too) alerted."""
     role = config.probe
     if role is None:
         emit(f'[ops] {config.path} enables no [ops.probe]', err=True)
@@ -356,9 +360,12 @@ def probe_verb(config: OpsConfig) -> int:
             config,
             lambda url: Client(forge_of_url(url), _secret(role.token_file(url))),
             alerting(config, 'probe'),
-            servicehealth.findings(
-                config, run=servicehealth.run, read=servicehealth.read_text, fetch=servicehealth.fetch_latency
-            ),
+            [
+                *servicehealth.findings(
+                    config, run=servicehealth.run, read=servicehealth.read_text, fetch=servicehealth.fetch_latency
+                ),
+                *forgeaudit.findings(config),  # every role's token file here: disabled or undeclared (#1936)
+            ],
         )
     except ForgeRefused as refused:  # its roles are the placed family file's: none placed, nothing renders
         emit(f'refused: {refused}', err=True)
