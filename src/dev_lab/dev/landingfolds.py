@@ -31,7 +31,7 @@ from dev_lab.dev.branchdelete import DELETED_EVENT, origin_branches, push_delete
 from dev_lab.dev.checkout import ancestry
 from dev_lab.dev.deletejudge import ORIGIN
 from dev_lab.dev.forgepulls import Marker, comment_upsert, pr_list
-from dev_lab.dev.taskhead import task_of
+from dev_lab.dev.taskhead import LONG_LIVED, outlives_landing
 from dev_lab.dev.taskledger import PREFIX, slug_on
 
 if TYPE_CHECKING:
@@ -108,8 +108,8 @@ def clean_folds(
             failed.append(f'{name}: not closed -- {why}')
             continue
         closed += [name] if name in opened else []
-        if task_of(name) is not None:
-            say(f'{name}: kept -- a task integration head outlives its landing (D103/D558)')
+        if outlives_landing(name):
+            say(f'{name}: kept -- {LONG_LIVED}')
             continue
         if not ephemeral(name):
             say(f'{name}: kept -- a long-lived branch, never deleted by a landing')

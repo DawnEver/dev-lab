@@ -201,8 +201,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         (
             'A push that creates or updates `refs/heads/<X>` (the integration branch and the trunk aside) is refused '
             'at pre-push when the forge`s newest PR with head `<X>` into the integration branch was closed UNMERGED: '
-            'no PR would ever carry the push. The refusal names the remedy (a new PR from `<X>`, or a new branch '
-            'name), and a forge that cannot be read refuses, never passes unchecked. A merged PR`s branch passes: '
+            'no PR would ever carry the push. The refusal names the remedy: for a task`s `pr/<task>/integration` a '
+            'new PR on that SAME head or a reopen, never a new name (D103), and the push passes once an open PR heads '
+            'it; for another head a new branch name. A forge that cannot be read refuses, never passes unchecked. A '
+            'merged PR`s branch passes: '
             'the forge continues it (LANDED-BRANCH-CONTINUES).'
         ),
         ('tests/test_dev_closedpush.py',),
@@ -268,9 +270,9 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         (
             'A push that creates or updates `refs/heads/<X>` on origin is refused at pre-push unless the branch '
             'set its pushed tip declares admits `<X>` (the trunk, a `sessions` branch, or a branch in an '
-            '`ephemeral` namespace, default `pr/*`, whose `*` crosses `/`): a session publishes its work on its '
-            'task`s one `pr/<task>/integration` (PUSHED-HEAD-CARRIES-ITS-TASK, D558), and its fan-out `lane/` `feat/` '
-            '`fix/` branches stay local. '
+            '`ephemeral` namespace, default `pr/*`, whose `*` crosses `/`): a session publishes its work ONLY on its '
+            'task`s one `pr/<task>/integration` (PUSHED-HEAD-CARRIES-ITS-TASK, D558, D103), and its fan-out `lane/` '
+            '`feat/` `fix/` branches stay local, folded into it. '
             'Deletions and tags are not judged, so an '
             'existing undeclared origin branch takes no new push and is deleted by a human.'
         ),
@@ -279,13 +281,15 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PUSHED-HEAD-CARRIES-ITS-TASK',
         (
-            'Branch names follow the task (user ruling D25, 2026-11-17): an agent session creates or updates a head in'
-            ' the task namespace (`[tool.dev_lab.branchset] task_heads`, default `pr/<task>/<feature>`) only as '
-            '`<task>/<feature>` of a task open in the machine`s one task ledger (the branch IS the task); a task`s one'
-            ' branch is `pr/<task>/integration` (D558). A flat `pr/<feature>`, the bare `pr/<task>` (which git cannot '
-            'hold beside its heads) and a head naming a task the ledger does not hold open are refused at pre-push in '
-            'the `session-branch` row, naming the door. A human push, the forge and a machine branch '
-            '(`MACHINE_BRANCHES`, the rolling `pr/relock`) are not judged.'
+            'Branch names follow the task (user ruling D25, 2026-11-17), and only a task`s ONE branch is pushed (user '
+            'ruling D103, 2026-12-13): an agent session creates or updates a head in the task namespace '
+            '(`[tool.dev_lab.branchset] task_heads`, default `pr/<task>/integration`) only as `<task>/integration` '
+            '(or `-<n>` after a closed PR) of a task open in the machine`s one task ledger (the branch IS the task). '
+            'A `pr/<task>/<feature>`, a flat `pr/<feature>`, the bare `pr/<task>`, a `pr/<number>` and a `train/*` '
+            'head are refused at pre-push in the `session-branch` row citing D103, naming the door that merges it '
+            'into `pr/<task>/integration` and pushes that; a head naming a task the ledger does not hold open is '
+            'refused naming the door. A human push, the forge and a machine branch (`MACHINE_BRANCHES`, the rolling '
+            '`pr/relock`) are not judged.'
         ),
         ('tests/test_dev_sessionbranch.py',),
     ),

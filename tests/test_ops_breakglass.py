@@ -776,6 +776,15 @@ def test_a_break_glass_merge_deletes_its_ephemeral_head(loopback: Loopback, url:
     assert _deleted(_merge_head(loopback, url, prefix, verb, head_ref='pr/task/feature'), prefix, 'pr/task/feature')
 
 
+@pytest.mark.parametrize(('url', 'prefix', 'verb'), _BACKENDS)
+def test_a_break_glass_merge_keeps_a_task_integration_head(
+    loopback: Loopback, url: str, prefix: str, verb: str
+) -> None:
+    """O78: a task's integration branch is long-lived (D103); the control above deletes a feature head."""
+    head_ref = 'pr/task/integration'
+    assert not _deleted(_merge_head(loopback, url, prefix, verb, head_ref=head_ref), prefix, head_ref)
+
+
 def test_a_break_glass_merge_on_github_retargets_a_pr_stacked_on_its_head(loopback: Loopback) -> None:
     """#1047: GitHub closes a PR whose base is deleted, so the landing moves a stacked child onto its own base first.
 

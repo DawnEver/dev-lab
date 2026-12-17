@@ -73,6 +73,7 @@ from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.native_session import current
 from dev_lab.dev.retired import family
+from dev_lab.dev.taskhead import outlives_landing
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -188,7 +189,7 @@ def survey(
     refs = [
         (name, sha, datetime.fromtimestamp(int(stamp), tz=UTC))
         for ref, sha, stamp in (line.split('\t') for line in listed.splitlines())
-        if (name := ref.removeprefix(ORIGIN)) not in keep
+        if (name := ref.removeprefix(ORIGIN)) not in keep and not outlives_landing(name)  # O78, D103
     ]
     prefetch(name for name, _, committed in refs if (now - committed).total_seconds() / _HOUR_S >= bound)
     rows: list[Row] = []
