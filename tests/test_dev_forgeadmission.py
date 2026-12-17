@@ -285,18 +285,20 @@ def test_parts_gap_stands_on_pass_or_on_reds_inherited_from_the_merge_base(monke
     assert 'forge request full' in missing
 
 
-def test_an_unsettled_ci_part_names_a_new_head_and_a_serve_part_keeps_its_door(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An unsettled part forge Actions ran names a new head; a serve host's keeps "wait for it, or forge request full".
+def test_an_unsettled_ci_part_names_its_ci_rerun_and_a_serve_part_keeps_its_door(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unsettled part forge Actions ran names ``forge request full --pr <N>`` (ci.yml re-run on the head) alone.
 
-    Measured 2026-12-17 (#2064): tests/base@macos posted ``error`` named those two doors, which re-run nothing an
-    Actions run finished. PLANTED CONTROL: the serve host's part.
+    Measured 2026-12-17 (#2064): tests/base@macos posted ``error`` named "wait for it" for a run that had finished.
+    PLANTED CONTROL: a serve host's part keeps "wait for it, or forge request full".
     """
     said = "is error ('shards unsettled: shard envs differ class=environment') -- not a settled part"
     ci = Verdict(Conclusion.INCONCLUSIVE, (f'tests/base@macos {said}',))
     gap = _gap(monkeypatch, ci, reds={}, base=frozenset())
-    assert 'python -m dev_lab.dev.forge sync' in gap, gap
+    assert 'python -m dev_lab.dev.forge request full --pr ' in gap, gap
     assert 'wait for it' not in gap
-    assert 'forge request full' not in gap
+    assert 'forge sync' not in gap
     serve = _gap(monkeypatch, Verdict(Conclusion.INCONCLUSIVE, (f'tests/jmag {said}',)), reds={}, base=frozenset())
     assert 'wait for it, or python -m dev_lab.dev.forge request full' in serve, serve
     assert 'forge sync' not in serve

@@ -207,7 +207,7 @@ def parts_gap(
     incremental on a standing base (D141) -- or when every red id at the head is red on the merge base too
     (*inherited*, :func:`base_reds`). Otherwise the gap names the missing or red parts at the head, who produces
     them (*producer*: the ``tests`` role binding) and the door (:func:`dev_lab.dev.partdoor.verdict_door`: a part
-    forge Actions -- *ci*, by context -- ran and left unsettled is re-run by a new head alone).
+    forge Actions -- *ci*, by context -- ran and left unsettled is re-run by ``forge request full --pr <N>``).
     """
     head = pull.head_sha
     try:
@@ -222,7 +222,8 @@ def parts_gap(
         return f'head {head[:12]} is unreadable in this checkout: {failed}'
     except (ForgeCallFailed, ValueError, OSError, subprocess.SubprocessError) as failed:
         problems, why = (), f'the verdict is unreadable ({failed})'
-    door = verdict_door(problems, ci or by_ci(root, head, tests_kind(root))) if problems else WAIT_DOOR
+    ci = ci or by_ci(root, head, tests_kind(root))
+    door = verdict_door(problems, ci, head, pull.number) if problems else WAIT_DOOR
     return (
         f'VERDICTS-FROM-THE-FORGE: the tests/<part> verdict at head {head[:12]} does not stand: {why}; produced by '
         f'{(producer or (lambda: tests_producer(root)))()} -- door: {door}'

@@ -1,4 +1,4 @@
-"""A part names its producer's door: ci.yml (missing) or a new head (unsettled) for a ci part, else a serve claim."""
+"""A part names its producer's door: ci.yml on the head (``forge request full``) for a ci part, else a serve claim."""
 
 from __future__ import annotations
 
@@ -26,6 +26,9 @@ def test_standing_says_the_given_door_for_a_missing_required_part() -> None:
     assert any('missing the required base part' in one and one.endswith('DOOR<base>') for one in found.problems)
 
 
+HEAD = 'c' * 40
+
+
 def _macos_by_ci(context: str) -> bool:
     return context == 'tests/base@macos'
 
@@ -42,25 +45,27 @@ def _unsettled(*states: tuple[str, str]) -> tuple[str, ...]:
     return tuple(one for one in standing(statuses, head='a' * 40).problems if one.startswith('tests/'))
 
 
-def test_an_unsettled_ci_part_names_a_new_head_never_a_wait_or_a_serve_requeue() -> None:
-    """A finished Actions run is re-run by nothing but a new head (``forge sync``, then push).
+def test_an_unsettled_ci_part_names_its_ci_rerun_on_the_head_never_a_wait_or_a_sync() -> None:
+    """``forge request full`` dispatches ci.yml once on the head's branch: THE door of a part Actions left unsettled.
 
-    Measured 2026-12-17: a GitHub Actions part posted ``error`` named "wait for it, or forge request full".
+    Measured 2026-12-17: a GitHub Actions part posted ``error`` named "wait for it" -- a run that had finished.
     """
-    said = verdict_door(_unsettled(('base@macos', 'error')), _macos_by_ci)
-    assert 'python -m dev_lab.dev.forge sync' in said, said
+    said = verdict_door(_unsettled(('base@macos', 'error')), _macos_by_ci, HEAD, 7)
+    assert 'python -m dev_lab.dev.forge request full --pr 7' in said, said
     assert 'tests/base@macos' in said, said
     assert 'wait for it' not in said
-    assert 'forge request' not in said
+    assert 'forge sync' not in said
+    bare = verdict_door(_unsettled(('base@macos', 'error')), _macos_by_ci, HEAD)
+    assert f'python -m dev_lab.dev.forge request full --sha {HEAD}' in bare, 'no PR number at hand: the head'
 
 
 def test_a_serve_part_a_pending_ci_run_or_another_problem_keeps_the_wait_door() -> None:
     """PLANTED CONTROL: a serve host's unsettled part, a CI run still pending, and a mix with any other problem."""
-    assert verdict_door(_unsettled(('jmag', 'error')), _macos_by_ci) == WAIT_DOOR
-    assert verdict_door(_unsettled(('base@macos', 'pending')), _macos_by_ci) == WAIT_DOOR, (
+    assert verdict_door(_unsettled(('jmag', 'error')), _macos_by_ci, HEAD) == WAIT_DOOR
+    assert verdict_door(_unsettled(('base@macos', 'pending')), _macos_by_ci, HEAD) == WAIT_DOOR, (
         'a run still running is waited for'
     )
-    mixed = verdict_door((*_unsettled(('base@macos', 'error')), 'missing the required jmag part'), _macos_by_ci)
-    assert 'python -m dev_lab.dev.forge sync' in mixed
+    mixed = verdict_door((*_unsettled(('base@macos', 'error')), 'missing the required jmag part'), _macos_by_ci, HEAD)
+    assert f'request full --sha {HEAD}' in mixed
     assert mixed.endswith(WAIT_DOOR), 'the other problem keeps its door'
-    assert verdict_door((), _macos_by_ci) == WAIT_DOOR
+    assert verdict_door((), _macos_by_ci, HEAD) == WAIT_DOOR
