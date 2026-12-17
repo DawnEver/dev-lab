@@ -5,8 +5,10 @@ COORDINATION is the forge branch ``pr/<slug>/<feature>`` and its PR: THE CLAIM I
 worktree, ``<worktree home>/<slug>-<feature>`` (:func:`dev_lab.dev.worktreeplace.home`).
 
 * :func:`start` (``python -m dev_lab.dev.task start <slug>/<feature>``): a claim commit (empty, on the integration
-  tip, carrying the session's trailers) is made as the local branch, pushed as itself (PUBLISH-IS-THE-LOCAL-REF;
-  a claim publishes no work, so SESSION-COMMITS-UNDER-ITS-TASK does not ask it of the pushing checkout's HEAD) FROM
+  tip, carrying the session's trailers and what the commit-msg stage stamps, ``Forge-Host`` among them: ``commit-tree``
+  runs no hook, so the claim runs the stage itself, :func:`dev_lab.dev.githooks.stamped_message`) is made as
+  the local branch, pushed as itself (PUBLISH-IS-THE-LOCAL-REF; a claim publishes no work, so
+  SESSION-COMMITS-UNDER-ITS-TASK does not ask it of the pushing checkout's HEAD) FROM
   the checkout running the command as a NEW ref -- never forced, so the forge refusing an existing ref IS the atomic
   claim -- and only once it LANDED is its worktree made and a DRAFT PR opened. A fresh worktree of a native repo has
   no venv for the push gates, and a refused claim must leave no directory (dev-lab #1472). The push
@@ -32,7 +34,6 @@ worktree, ``<worktree home>/<slug>-<feature>`` (:func:`dev_lab.dev.worktreeplace
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -50,7 +51,9 @@ from dev_lab.dev import _git_config, nativelane
 from dev_lab.dev._task_io import TaskRefused, refuse_if_dry
 from dev_lab.dev._task_record import slug_of
 from dev_lab.dev.checkoutfollow import integration
+from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgeclient import client_for
+from dev_lab.dev.githooks import stamped_message
 from dev_lab.dev.harness import PYTHON_ENV, child_env
 from dev_lab.dev.hook_install import HookInstallError, declared_stages, install
 from dev_lab.dev.labsession import current, holder, trailers
@@ -69,7 +72,6 @@ __all__ = [
     'windows',
 ]
 
-_GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 120
 #: The bound (s) on the claim push; a push past it may still have LANDED, so origin is read before anything goes.
 _PUSH_TIMEOUT_S = 120
@@ -342,8 +344,8 @@ def start(
     sha, place = _local_claim(root, branch, me)
     if not sha:
         tip = _fetch(root, base, tips[base])
-        message = '\n'.join([f'chore(claim): {slug}/{feature}', '', *trailers(env)])
-        sha = _must(root, 'commit-tree', f'{tip}^{{tree}}', '-p', tip, '-m', message)
+        text = '\n'.join([f'chore(claim): {slug}/{feature}', '', *trailers(env)])  # + the stage's stamps
+        sha = _must(root, 'commit-tree', f'{tip}^{{tree}}', '-p', tip, '-m', stamped_message(root, text, TaskRefused))
         _must(root, 'branch', '-q', branch, sha)
     code, said = _push(root, branch)
     if (seen := _landed(root, branch)) != sha:  # the sha carries our Lab-Session trailer: equal sha, our claim

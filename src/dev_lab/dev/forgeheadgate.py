@@ -25,7 +25,8 @@ by :func:`dev_lab.dev.forgemerge.decide`); the hook stays as early feedback only
   (:data:`dev_lab.dev.labsession.ORIGIN_HOST`), so one without it was made where no family stage ran -- an unwired
   checkout -- and is named by sha. An ALARM, never a gate: a commit made on the forge or cherry-picked from outside
   the family carries no stamp either. No pre-push stage can stamp the pushed commit, so the commit-msg stamp is
-  the one admission mark a head carries.
+  the one admission mark a head carries; a family door that commits where git runs no stage (the relock, the
+  ``task start`` claim's ``commit-tree``) runs that stage itself (:func:`dev_lab.dev.githooks.stamped_message`).
 
 The other two push rows are not head statuses, by what they judge: ``merge-resolution``
 (:func:`dev_lab.dev.mergeresolution.unresolved`) is already a condition of the merge decision itself, on the same
