@@ -357,10 +357,15 @@ def test_status_show_names_the_ci_door_for_a_red_part_a_ci_job_produced() -> Non
     """The wall an agent met: a red part whose target is a job page. It now names the door, and the door parses."""
     target = 'https://github.com/o/r/actions/runs/7/job/71'
     statuses = [{'context': 'tests/base', 'state': 'error', 'description': 'producer exited 1', 'target_url': target}]
-    client = SimpleNamespace(backend=GITHUB, repo=REPO, call=lambda *_a, **_k: statuses)
+
+    def call(_method: str, path: str, *_a: object, **_k: object) -> list[dict[str, str]]:
+        return statuses if '/statuses' in path else []  # the records home holds no release: no record read
+
+    client = SimpleNamespace(backend=GITHUB, repo=REPO, forge=SimpleNamespace(identity='github.com/o/r'), call=call)
     lines = status_show(_as_client(client), SHA)
     door = CI_LOGS_DOOR.format(sha=SHA)
     assert f'  its job log (a CI job produced it): {door}' in lines
+    assert any(line.startswith('  no record: its target') for line in lines), 'the record lookup says where it looked'
     argv = door.split(' -m dev_lab.dev.forge ', 1)[1].split()
     assert argv[0] == 'ci'
     assert forgeci._parser().parse_args(argv[1:]).failed

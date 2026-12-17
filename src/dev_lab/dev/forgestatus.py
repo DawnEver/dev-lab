@@ -44,7 +44,7 @@ from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev._forge_journal import Durable, Probe
-from dev_lab.dev._forgestatus_record import not_ok, record, red_lines
+from dev_lab.dev._forgestatus_record import attached, not_ok, record, red_lines
 from dev_lab.dev.failprint import Fingerprints, subjects_of
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S, Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
@@ -260,11 +260,12 @@ def known_fingerprints(client: Client, sha: str) -> Fingerprints:
     """Every part's not-ok node ids of *sha*, each with the subjects its failure names (:mod:`dev_lab.dev.failprint`).
 
     A part whose record cannot be read contributes nothing (every red against it then reads ``NEW`` -- never a
-    false ``inherited``).
+    false ``inherited``). Only an ATTACHED record is read: the merge gate asks this of a head, its base and the
+    integration tip every tick, and a records-home listing per unsettled status is no part of its judgment.
     """
     prints: dict[str, dict[str, frozenset[str]]] = {}
     for status in status_list(client, sha):
-        read = record(status, client, sha) if status.state != 'success' else ''
+        read = record(status, client, sha) if status.state != 'success' and attached(status.url) else ''
         cells = not_ok(read[0])[0] if not isinstance(read, str) else {}
         prints[status.context] = {node: subjects_of(cell.why) for node, cell in cells.items()}
     return prints

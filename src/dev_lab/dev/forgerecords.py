@@ -84,8 +84,6 @@ _RECORDS_BODY: Final = (
 #: The tag of the one GitHub release whose assets are the run records.
 RECORDS_TAG: Final = 'run-records'
 
-#: GitHub serves release-asset uploads from its own host.
-_GITHUB_UPLOADS: Final = 'uploads.github.com'
 #: GitHub's limit of assets on one release: past it every upload is refused (422).
 GITHUB_ASSET_CAP: Final = 1000
 
@@ -154,7 +152,9 @@ def _store(client: Client, *, create: bool) -> _Store | None:
         release = records_release(client, create=create)
         if release is None:
             return None
-        return _Store(f'{client.repo}/releases/{release}/assets', f'{client.repo}/releases/assets/', _GITHUB_UPLOADS)
+        return _Store(
+            f'{client.repo}/releases/{release}/assets', f'{client.repo}/releases/assets/', client.backend.upload_host
+        )
     number = records_issue(client, create=create)
     if number is None:
         return None

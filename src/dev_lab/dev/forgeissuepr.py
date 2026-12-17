@@ -56,6 +56,10 @@ if TYPE_CHECKING:
 
 __all__ = ['NOT_ARMED', 'READ_BUDGET_S', 'WRITE_BUDGET_S', 'issue_and_pr']
 
+#: The ``issue`` verbs whose number the board door judges: ``board`` resolves for view/lock/comment, and a post
+#: (comment, reopen) on a retired board is refused. Every other verb's number is a plain int the door returns as is.
+_BOARD_VERBS: Final = frozenset({'view', 'lock', 'comment', 'reopen'})
+
 
 def _dispatch(
     client: Client, args: argparse.Namespace, root: Path
@@ -128,7 +132,7 @@ def _board(
     Run twice: resolving first (a number asks nothing), the post check after the local walls, so a text's private
     markers are refused before this door's first forge call.
     """
-    if args.noun != 'issue' or not hasattr(args, 'number'):
+    if args.noun != 'issue' or args.verb not in _BOARD_VERBS:
         return None
     try:
         args.number = boardroll.door(

@@ -3,7 +3,8 @@
 A verdict line answers "is it green"; why it is red is in the part's run record. That record is the status's
 target when it is an attachment, else the newest ``run-<sha>-<part>-<req>.json.gz`` on the records home
 (:mod:`dev_lab.dev.forgerecords`) -- a final record (one carrying ``cells``) over the in-flight ledger
-(:mod:`dev_lab.dev.forgerunshow`). It is fetched through the forge client WITH its credential; a forge's
+(:mod:`dev_lab.dev.forgerunshow`). It is fetched through the forge client WITH its credential, so only from the
+forge's own hosts over https -- a target elsewhere is refused unfetched, or it would carry the token there; a forge's
 SIGN-IN page (what an unauthenticated read of a Gitea attachment answers) is never taken for a record but named an
 authentication failure, and a lookup that finds nothing says which lookup it was, where, and the door.
 
@@ -38,6 +39,7 @@ __all__ = [
     'RECORD_DOOR',
     'RECORD_SUFFIX',
     'WHY_TAIL',
+    'attached',
     'not_ok',
     'record',
     'red_lines',
@@ -58,7 +60,8 @@ ATTACHMENT_SEGMENTS: Final = ('/attachments/', '/releases/download/')
 RECORD_DOOR: Final = 'python -m dev_lab.dev.forge run show {sha}'
 
 
-def _attached(url: str) -> bool:
+def attached(url: str) -> bool:
+    """Whether *url* is a forge attachment, read as a record; any other target is no record."""
     path = urlsplit(url).path
     return path.endswith(RECORD_SUFFIX) or any(segment in path for segment in ATTACHMENT_SEGMENTS)
 
@@ -81,6 +84,9 @@ def _sign_in(payload: bytes) -> bool:
 def _fetch(client: Client, url: str, door: str) -> _Read | str:
     """The run record at *url*, fetched with the client's credential, or why it is not one."""
     unreadable = f'  the record is attached at {url} but could not be read as a run record ({{}}); door: {door}'
+    parts = urlsplit(url)
+    if parts.scheme != 'https' or parts.netloc.lower() not in client.backend.credential_hosts(client.forge):
+        return f'  record target {url} is not on this forge ({client.forge.host}); not fetched; door: {door}'
     try:
         payload = client.download(url)
     except (ForgeCallFailed, OSError) as failed:
@@ -106,7 +112,7 @@ def record(status: CommitStatus, client: Client, sha: str) -> _Read | str:
     carrying ``cells``) wins over the in-flight ledger.
     """
     door = RECORD_DOOR.format(sha=sha)
-    if _attached(status.url):
+    if attached(status.url):
         return _fetch(client, status.url, door)
     target = f'its target {status.url} is no attachment' if status.url else 'the status names none'
     if not status.context.startswith(CONTEXT_PREFIX):  # only a part's records are named on the home
