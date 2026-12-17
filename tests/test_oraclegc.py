@@ -101,7 +101,7 @@ def test_an_object_named_only_on_a_non_default_branch_is_kept(repo: tuple[Path, 
 def test_an_unnamed_object_is_reported_with_size_and_age(repo: tuple[Path, dict[str, str]]) -> None:
     """LOOSE's sha256 sits in a uv.lock, which is not a lock naming objects: it is still unreferenced."""
     root, heads = repo
-    found = report({'alpha': root}, FakeForge({'alpha': heads}), FakeStore(STORE), now=NOW)
+    found = report({'alpha': root}, FakeForge({'alpha': heads}), FakeStore([*STORE, _row(ABSENT, 1, 1)]), now=NOW)
     assert [(u.stored.sha256, u.stored.bytes, round(u.age_days)) for u in found.unreferenced] == [(LOOSE, 2048, 40)]
     assert found.foreign == ('stray.txt',)
     text = render(found, now=NOW)
@@ -318,15 +318,45 @@ def test_a_reference_manifest_roots_its_members(tmp_path: Path) -> None:
     assert (found.unread, found.unknown) == ((), ())
 
 
-def test_a_manifest_names_its_members_transitively_and_a_missing_member_by_its_manifest(tmp_path: Path) -> None:
-    absent = 'c' * 64
-    outer = json.dumps({'inner': _sha(MANIFEST), 'lost.json': absent}).encode()
+def test_a_manifest_names_its_members_transitively(tmp_path: Path) -> None:
+    outer = json.dumps({'inner': _sha(MANIFEST), 'row.json': _sha(ROW)}).encode()
     root, heads = _locking(tmp_path, _sha(outer))
     rows, objects = _held(outer, MANIFEST, ROW, RECEIPT, ORPHANED)
     found = report({'consumer': root}, FakeForge({'consumer': heads}), FakeStore(rows, objects), now=NOW)
     assert [u.stored.sha256 for u in found.unreferenced] == [_sha(ORPHANED)]
-    assert [(m.sha256, m.named_by) for m in found.missing] == [(absent, (f'sha256/{_sha(outer)}',))]
+    assert found.referenced == 4
     assert 'consumer:main:cases/r/references.lock' in found.rooted
+
+
+def test_a_root_missing_from_the_store_keeps_every_unnamed_object_unknown(tmp_path: Path) -> None:
+    """A missing root may be a manifest whose members the store still holds: what it names cannot be known."""
+    absent, lost = 'c' * 64, 'e' * 64
+    outer = json.dumps({'lost.json': lost}).encode()
+    root, heads = _locking(tmp_path, _sha(MANIFEST), absent, _sha(outer))
+    rows, objects = _held(MANIFEST, ROW, RECEIPT, ORPHANED, outer)
+    found = report({'consumer': root}, FakeForge({'consumer': heads}), FakeStore(rows, objects), now=NOW)
+    assert found.unreferenced == ()
+    assert [u.stored.sha256 for u in found.unknown] == [_sha(ORPHANED)]
+    assert [(u.sha256, u.cause) for u in found.unread] == sorted(
+        [(absent, 'missing from the store'), (lost, 'missing from the store')]
+    )
+    assert [(m.sha256, m.named_by) for m in found.missing] == [
+        (absent, ('consumer:main:cases/r/references.lock',)),
+        (lost, (f'sha256/{_sha(outer)}',)),
+    ]
+
+
+def test_a_root_over_the_read_bound_keeps_every_unnamed_object_unknown(tmp_path: Path) -> None:
+    """An object past the bound is never fetched, so whether it is a manifest is unknown: it is unread by name."""
+    root, heads = _locking(tmp_path, _sha(MANIFEST), BIG)
+    rows, objects = _held(MANIFEST, ROW, RECEIPT, ORPHANED)
+    size = oraclegcstore.MANIFEST_BYTES + 1
+    store = FakeStore([*rows, _row(BIG, size, 5)], objects)
+    found = report({'consumer': root}, FakeForge({'consumer': heads}), store, now=NOW)
+    assert BIG not in store.read_back
+    assert found.unreferenced == ()
+    assert [u.stored.sha256 for u in found.unknown] == [_sha(ORPHANED)]
+    assert [(u.sha256, u.cause) for u in found.unread] == [(BIG, f'over the read bound, {size} bytes')]
 
 
 def test_an_unreadable_manifest_keeps_every_unnamed_object_unknown(tmp_path: Path) -> None:
@@ -345,13 +375,13 @@ def test_an_unreadable_manifest_keeps_every_unnamed_object_unknown(tmp_path: Pat
 
 
 def test_a_lock_named_object_that_is_no_manifest_is_a_plain_root(tmp_path: Path) -> None:
-    """A JSON row, or text quoting a sha256, names nothing; an object past the manifest bound is never read."""
+    """The control: a JSON row, or text quoting a sha256, names nothing; read and small, the orphan stays loose."""
     quoting = f'see {_sha(ORPHANED)}'.encode()
-    root, heads = _locking(tmp_path, _sha(ROW), _sha(quoting), BIG)
+    root, heads = _locking(tmp_path, _sha(ROW), _sha(quoting))
     rows, objects = _held(ROW, quoting, ORPHANED)
-    store = FakeStore([*rows, _row(BIG, oraclegcstore.MANIFEST_BYTES + 1, 5)], objects)
+    store = FakeStore(rows, objects)
     found = report({'consumer': root}, FakeForge({'consumer': heads}), store, now=NOW)
     assert [u.stored.sha256 for u in found.unreferenced] == [_sha(ORPHANED)]
-    assert found.referenced == 3
-    assert BIG not in store.read_back
-    assert found.unread == ()
+    assert found.referenced == 2
+    assert sorted(store.read_back) == sorted([_sha(ROW), _sha(quoting)])
+    assert (found.unread, found.unknown) == ((), ())

@@ -3,13 +3,15 @@
 A consumer's reference result is TWO-LEVEL content-addressed: its lock names only a MANIFEST's sha256, and the
 manifest -- ``canonical({file: content_hash})``, the bytes :func:`lab_commons.compute.store.result_hash` hashes --
 names its member objects (a characteristic row, a capture receipt), which no lock names. :func:`expand` reads each
-held root of at most :data:`MANIFEST_BYTES` through the store's own re-hashing fetch and roots the members of every
-one that is a manifest, transitively; each held object is read at most once, so the walk is bounded by the store.
+root through the store's own re-hashing fetch and roots the members of every one that is a manifest, transitively;
+each root is read at most once, so the walk is bounded by the store.
 
 A manifest is recognized by its SHAPE (:func:`members_of`): a non-empty JSON object whose every value is a sha256.
 Not by its canonical byte form: a re-encoded manifest still keeps its members, and a false recognition only keeps
-more. A root that cannot be read is :class:`Unread`: whether it names anything is unknown, so the report calls
-nothing unreferenced while one stands.
+more. A root that cannot be read is :class:`Unread`, by its cause: a refused or mismatched fetch, a root missing from
+the store (it may be a manifest whose members the store still holds), or a root past :data:`MANIFEST_BYTES` (never
+fetched just to learn whether it names anything). Whether an unread root names anything is unknown, so the report
+calls nothing unreferenced while one stands.
 """
 
 from __future__ import annotations
@@ -35,8 +37,8 @@ if TYPE_CHECKING:
 
 __all__ = ['MANIFEST_BYTES', 'ObjectStore', 'Store', 'Stored', 'Unread', 'expand', 'listed', 'members_of']
 
-#: The largest held root read as a possible manifest: a manifest names a result's few files, a payload past this
-#: (a vendor reference, a mesh) is never fetched just to learn it names nothing.
+#: The largest root read as a possible manifest: a manifest names a result's few files; a root past this (a vendor
+#: reference, a mesh) is never fetched, and is unread by its size.
 MANIFEST_BYTES: Final = 1 << 20
 #: A stored object's key: ``sha256/<sha>``, two segments.
 _KEY_SEGMENTS: Final = 2
@@ -66,7 +68,7 @@ class Stored:
 
 @dataclass(frozen=True)
 class Unread:
-    """A held root that could not be read: whether it is a manifest, and so what it names, is unknown."""
+    """A root that could not be read (refused, missing, or past the bound): whether it is a manifest is unknown."""
 
     sha256: str
     cause: str
@@ -99,17 +101,18 @@ def members_of(data: bytes) -> tuple[str, ...]:
 
 
 def expand(roots: dict[str, list[str]], stored: Sequence[Stored], store: Store) -> tuple[Unread, ...]:
-    """Root in *roots* every member a held manifest root names (named by ``sha256/<manifest>``); the unread roots."""
+    """Root in *roots* every member a manifest root names (named by ``sha256/<manifest>``); the unread roots."""
     sizes = {item.sha256: item.bytes for item in stored}
-
-    def small(sha256: str) -> bool:
-        return sizes.get(sha256, MANIFEST_BYTES + 1) <= MANIFEST_BYTES
-
-    queue = sorted(sha256 for sha256 in roots if small(sha256))
+    queue = sorted(roots)
     seen = set(queue)
     unread: list[Unread] = []
     while queue:
         sha256 = queue.pop()
+        size = sizes.get(sha256)
+        if size is None or size > MANIFEST_BYTES:
+            why = 'missing from the store' if size is None else f'over the read bound, {size} bytes'
+            unread.append(Unread(sha256, why))
+            continue
         try:
             data = store.read(sha256, frozenset(roots))
         except (OSError, ValueError) as cause:  # a refused fetch, or bytes that do not re-hash
@@ -117,7 +120,7 @@ def expand(roots: dict[str, list[str]], stored: Sequence[Stored], store: Store) 
             continue
         for member in members_of(data):
             roots.setdefault(member, []).append(f'{OBJECTS_PREFIX}/{sha256}')
-            if member not in seen and small(member):
+            if member not in seen:
                 seen.add(member)
                 queue.append(member)
     return tuple(sorted(unread, key=lambda u: u.sha256))

@@ -11,7 +11,8 @@ This lane is REPORT-ONLY: there is no delete verb. ``report`` writes, under
 ``<output>/<yy>/<mm>/<dd>/oraclegc/``, the objects no root names (size and age), the sha256s a lock names that the
 store does not hold, and totals. A later ``--apply`` is a separate user ruling.
 
-UNKNOWN IS KEPT. A held root that could not be read may be a manifest, so what it names is unknown: the report
+UNKNOWN IS KEPT. A root that could not be read -- refused, missing from the store, or past the read bound
+(:data:`~dev_lab.dev.oraclegcstore.MANIFEST_BYTES`) -- may be a manifest, so what it names is unknown: the report
 lists each such root with its cause, and while one stands it lists the objects no read root names as UNKNOWN, none
 as unreferenced. ``apply``, whenever it is ruled, deletes only the unreferenced list and keeps every unknown object.
 
