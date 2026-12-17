@@ -21,9 +21,14 @@ def _repo(tmp_path: Path, text: str) -> Path:
     return tmp_path
 
 
-def test_an_undeclared_repo_opens_any_head(tmp_path: Path) -> None:
-    root = _repo(tmp_path, '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n')
-    assert prheads.head_refusal(root, 'pr/toolchain/some-feature', open_tasks=('toolchain',)) == ''
+def test_integration_only_is_the_family_default_and_any_is_the_declared_opt_out(tmp_path: Path) -> None:
+    """D103: a repo declaring no ``pr_heads`` opens a PR only from its task's head; ``"any"`` must be declared."""
+    undeclared = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
+    assert policy_from(undeclared, 'x').pr_heads == 'integration'
+    said = prheads.head_refusal(_repo(tmp_path, undeclared), 'pr/toolchain/some-feature', open_tasks=('toolchain',))
+    assert 'git merge pr/toolchain/some-feature' in said
+    opted_out = _repo(tmp_path, undeclared + 'pr_heads = "any"\n')
+    assert prheads.head_refusal(opted_out, 'pr/toolchain/some-feature', open_tasks=('toolchain',)) == '', 'PLANTED'
 
 
 def test_a_feature_head_is_refused_naming_the_merge_door(tmp_path: Path) -> None:

@@ -39,9 +39,11 @@ The invariants refused here by name, with NO network call beyond the push itself
   when the branch set admits ``X`` (:meth:`BranchSet.admits`: a declared long-lived branch, or one in an
   ``ephemeral`` namespace, default ``pr/*``). Fan-out ``lane/`` ``feat/`` ``fix/`` branches stay local; a
   task's work is published on its one ``pr/<task>/integration`` (D103). A deletion is P3's business, so origin's
-  existing undeclared branches may still be deleted -- never automatically here -- and take no new push. Tags are
-  not branches and are not judged. A repo declaring ``[tool.dev_lab.integrator] pr_heads = "integration"`` (D558,
-  ONE-BRANCH-PER-SESSION, user ruling D218) narrows the set for EVERY pusher, human or agent, to
+  existing undeclared branches may still be deleted -- never automatically here -- and take no new push. Its door
+  folds the branch into a task's ``pr/<task>/integration`` (:func:`dev_lab.dev.taskhead.fold_door`), never a rename
+  to a feature head. Tags are not branches and are not judged. ``[tool.dev_lab.integrator] pr_heads =
+  "integration"`` -- the FAMILY DEFAULT (user ruling D103; first D558, ONE-BRANCH-PER-SESSION, D218), which only a
+  repo declaring ``"any"`` leaves -- narrows the set for EVERY pusher, human or agent, to
   :func:`dev_lab.dev.taskhead.admitted_heads`: its declared branches, each task's ``pr/<task>/integration[-<n>]``,
   ``pr/relock`` and its ``derived`` branches; a ``pr/<task>/<feature>``, ``train/*`` or ``pr/<number>`` is refused
   naming the integration head to merge it into.
@@ -83,13 +85,13 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import forgerepo, metrics, taskhead
-from dev_lab.dev._rename_door import holder, rename_remedy, rename_to
 from dev_lab.dev._sessionbranch_task import MACHINE_BRANCHES, P7, off_task
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, KitOlderThanCheckout, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
+from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.lanepolicy import KitOlderThanDeclaration, Policy, policy_at
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
-from dev_lab.dev.taskledger import slug_of, task_of
+from dev_lab.dev.taskledger import slug_of, slug_on, task_of
 
 __all__ = [
     'HOOK_ID',
@@ -284,7 +286,12 @@ def _bound_slug() -> str | None:
     return None if task is None else slug_of(task)
 
 
-def _undeclared(root: Path, declared: BranchSet, policy: Policy | None, branch: str) -> list[str]:
+def _fold_target(*branches: str) -> str:
+    """The integration branch work on *branches* folds into: the first one's task, else the cwd's, else ``<task>``."""
+    return taskhead.default_head(next(filter(None, map(slug_on, branches)), None) or _bound_slug() or '<task>')
+
+
+def _undeclared(declared: BranchSet, policy: Policy | None, branch: str) -> list[str]:
     """P6 for a create or update of *branch*: refused unless the branch set (narrowed by ``pr_heads``) admits it."""
     if declared.admits(branch) and policy is not None and policy.pr_heads == 'integration':
         return _not_integration_head(declared, policy, branch)
@@ -295,7 +302,7 @@ def _undeclared(root: Path, declared: BranchSet, policy: Policy | None, branch: 
     return [
         (
             f'{P6}: origin holds only the declared branches ({names}) and the ephemeral namespaces ({globs}), '
-            f'not {branch}; {rename_remedy(root, branch, _bound_slug())}'
+            f'not {branch}; {taskhead.fold_door(branch, _fold_target(branch))}'
         )
     ]
 
@@ -331,7 +338,8 @@ def _misnamed(root: Path, local: str, target: str, sha: str, old: str) -> list[s
     if named.startswith(_HEADS):
         branch = named[len(_HEADS) :]
         own = f'push `git push origin {branch}`'
-        exit_text = rename_to(root, branch, target) if target.startswith('pr/') else own
+        into = _fold_target(target, branch) if target.startswith('pr/') else branch
+        exit_text = own if into == branch else taskhead.fold_door(branch, into)
         return [f'{P2}: the local branch {branch} is published only as {branch}, not {target}; {exit_text}']
     if target in MACHINE_BRANCHES:
         return []
@@ -347,7 +355,7 @@ _RESTORE: Final = (
 
 def _publish_door(root: Path, target: str, sha: str) -> str:
     """The door for a tip pushed bare onto *target*: point the local branch at it, or push from its worktree."""
-    tree = holder(root, target)
+    tree = next((tree for tree, name in worktrees(root) or () if name == target), None)
     if tree is not None:
         return (
             f'{target} is checked out in the worktree {tree.as_posix()}; move it there to {sha[:12]} and push from '
@@ -436,7 +444,7 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
             found.append(_unreadable(at, label, fields[2], 'integrator', exc))
             policy = None
         if not _zero(fields[1]):
-            found += _undeclared(root, declared, policy, fields[2][len(_HEADS) :])
+            found += _undeclared(declared, policy, fields[2][len(_HEADS) :])
             found += off_task(root, declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
         if fields[2] in {f'{_HEADS}{name}' for name in declared.sessions | {declared.trunk}}:
             if (judged := _trusted(root, policy, fields[3])) is not None:

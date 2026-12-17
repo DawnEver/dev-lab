@@ -137,14 +137,14 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     """:func:`landing_walls` as break-glass asks it: no conflict, DAG or layout fault; no tests, no review.
 
-    In a repo declaring ``pr_heads = "integration"`` (D558) a head other than its task's integration branch is
-    refused first, always (user ruling D219): a side head is never what break-glass lands.
+    Under ``pr_heads = "integration"`` (D558; the family default, D103) a head other than its task's integration
+    branch is refused first, always (user ruling D219): a side head is never what break-glass lands.
     """
     return [*side_head_walls(root, pull), *landing_walls(root, client, pull, breakglass=True)]
 
 
 def side_head_walls(root: Path, pull: PullRequest) -> list[Wall]:
-    """:data:`SIDE_HEAD` when *root* declares ``pr_heads = "integration"`` and *pull* heads no task integration."""
+    """:data:`SIDE_HEAD` when *root*'s ``pr_heads`` is ``"integration"`` and *pull* heads no task integration."""
     policy = load_policy(root)
     machine = {RELOCK_BRANCH, *(row.branch for row in policy.derived)}
     if policy.pr_heads != 'integration' or task_of(pull.head) is not None or pull.head in machine:

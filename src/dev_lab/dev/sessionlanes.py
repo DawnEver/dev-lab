@@ -12,12 +12,13 @@ stamps alone listed five lanes of a concurrent session on another task as this s
 A LAND HOLDS THE PUSH (#2030): a task integration branch whose unpushed commits wait for its PR's LAND at origin's
 head says so through the land-wait row's own reader (:func:`dev_lab.dev.landwait.waiting`) and demands no push.
 
-Each line names the lane, what it holds and its door (MERGE-OR-DELETE). A feature lane ``pr/<task>/<feature>``
-with commits no origin ref holds is judged against its task branch and the trunk, from local refs only: when every
-non-merge commit it holds is already in ``origin/pr/<task>/integration`` or the origin trunk, what is left is sync
-merges of a CLOSED or FOLDED lane, and the door is :data:`DELETE_DOOR` -- a push would meet
-NO-PUSH-ONTO-A-CLOSED-PR and a commit the frozen rows. Otherwise the PR's state is not read (no network inside the
-budget), so the line says so and names both doors: push while its PR is open, else :data:`FOLD_DOOR`.
+Each line names the lane, what it holds and its door (MERGE-OR-DELETE). A task's feature lane
+(``lane/<task>/<feature>``, or a ``pr/<task>/<feature>`` head) with commits no origin ref holds is judged against its
+task branch and the trunk, from local refs only: when every non-merge commit it holds is already in
+``origin/pr/<task>/integration`` or the origin trunk, what is left is sync merges of a CLOSED or FOLDED lane, and the
+door is :data:`DELETE_DOOR` -- a push would meet NO-PUSH-ONTO-A-CLOSED-PR and a commit the frozen rows. Otherwise
+the door merges it into ``pr/<task>/integration`` and pushes that (:func:`dev_lab.dev.taskremind.publish_door`):
+only a task's integration branch is ever pushed (D103), so no PR state is read.
 
 THE CENSUS HAS A BUDGET (#1542): a box of hundreds of lanes outran the Stop hook's limit, deferring the census every
 time. It reads local refs only -- "unpushed" and "never been pushed" are judged against the local remote-tracking refs,
@@ -60,10 +61,11 @@ from dev_lab.dev.checkout import git_answer, worktrees
 from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.gitdirs import common_dir, git_dir
 from dev_lab.dev.sessionworktrees import me, owner
-from dev_lab.dev.taskremind import PUSH_DOOR
+from dev_lab.dev.taskledger import slug_on
+from dev_lab.dev.taskremind import publish_door
 
 __all__ = [
-    'ALL_DOOR', 'CENSUS_BOUND_S', 'DELETE_DOOR', 'DOOR', 'EITHER_DOOR', 'FOLD_DOOR', 'LANE_BUDGET_S', 'LANE_WORKERS',
+    'ALL_DOOR', 'CENSUS_BOUND_S', 'DELETE_DOOR', 'LANE_BUDGET_S', 'LANE_WORKERS',
     'OPEN_PR_CAP', 'cap_lines', 'leftovers', 'lines', 'main', 'own_open_prs', 'seat_open_prs',
 ]  # fmt: skip
 
@@ -82,20 +84,11 @@ LANE_WORKERS: Final = 8
 #: What lists every lane's leftovers when the budget cut the census short.
 ALL_DOOR: Final = 'python -m dev_lab.dev.sessionlanes (every lane of this repository, no budget)'
 
-#: What clears a leftover: commit the edits on the lane's branch, then push it.
-DOOR: Final = 'commit it, then ' + PUSH_DOOR
 #: A lane whose work its task branch or the trunk already holds: delete it, never push it (MERGE-OR-DELETE).
 DELETE_DOOR: Final = (
     '{task_branch} or the trunk already holds its work (what is left is sync merges; a push onto a closed PR is '
     'refused): python -m dev_lab.dev.branchset --apply, or python -m dev_lab.dev.worktrees --remove {name}'
 )
-#: A lane whose PR was closed or folded with work not yet landed: merge it into its task branch (D558).
-FOLD_DOOR: Final = (
-    'from where {task_branch} is checked out, git merge {branch}, then '
-    'python -m dev_lab.dev.netverb -- git push origin {task_branch}'
-)
-#: A feature lane with unlanded work whose PR state the census cannot read: both doors.
-EITHER_DOOR: Final = 'PR state unknown at Stop -- if its PR is open: {push}; if CLOSED or FOLDED: {fold}'
 
 #: What a lane with commits ahead of its own origin branch holds.
 _UNPUSHED: Final = 'unpushed commit(s)'
@@ -173,10 +166,9 @@ def _left(
 
 
 def _task_branch(branch: str) -> str:
-    """``pr/<task>/integration`` for a feature lane ``pr/<task>/<feature>``; ``''`` for any other branch."""
-    prefix, task, feature = [*branch.split('/', 2), '', ''][:3]
-    lane = prefix == 'pr' and task and feature and taskhead.task_of(branch) is None
-    return taskhead.default_head(task) if lane else ''
+    """``pr/<task>/integration`` for a feature lane (``lane/`` or ``pr/<task>/<feature>``); ``''`` for any other."""
+    task = slug_on(branch)
+    return taskhead.default_head(task) if task and taskhead.task_of(branch) is None else ''
 
 
 def _trunk(tree: Path) -> str:
@@ -192,11 +184,11 @@ def _door(
 ) -> str:
     """The door of *tree*'s *left*: MERGE-OR-DELETE's for a feature lane with commits no origin ref holds."""
     if not branch:
-        return 'commit it on a branch (the tree is detached), then push'
-    push = DOOR.format(branch=branch)
+        return 'commit it on a branch (the tree is detached), then ' + publish_door('<branch>')
+    publish = ('commit it, then ' if 'uncommitted changes' in left else '') + publish_door(branch)
     task_branch = _task_branch(branch)
     if not task_branch or not any('push' in what for what in left):
-        return push
+        return publish
     held = [
         f'refs/remotes/origin/{name}'
         for name in (task_branch, _trunk(tree))
@@ -206,8 +198,7 @@ def _door(
     own = _git(tree, 'rev-list', '--count', '--no-merges', 'HEAD', '--not', *held, until=until, clock=clock)
     if held and own is not None and not int(own.strip() or 0):
         return DELETE_DOOR.format(task_branch=task_branch, name=tree.name)
-    fold = FOLD_DOOR.format(task_branch=task_branch, branch=branch)
-    return EITHER_DOOR.format(push=push, fold=fold)
+    return publish
 
 
 def _check(

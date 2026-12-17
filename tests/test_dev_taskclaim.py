@@ -256,7 +256,20 @@ def test_the_stop_row_says_the_reminder_as_a_system_message_never_a_block(
     said = json.loads(capsys.readouterr().out)
     assert 'decision' not in said
     assert 'never been pushed' in said['systemMessage']
-    assert 'netverb -- git push -u origin pr/demo/local' in said['systemMessage']
+    assert 'git merge pr/demo/local' in said['systemMessage']
+    assert 'netverb -- git push origin pr/demo/integration' in said['systemMessage']
+    assert 'origin pr/demo/local' not in said['systemMessage'], 'D103: a feature head is folded, never pushed'
+
+
+def test_the_reminder_pushes_only_the_tasks_integration_branch(forge: Path, tmp_path: Path) -> None:
+    """D103: the integration branch itself is the one head its door pushes (the control of the fold above)."""
+    one = _clone(forge, tmp_path / 'one')
+    _git(one, 'switch', '-q', '-c', 'pr/demo/integration')
+    (one / 'a.txt').write_text('local\n', encoding='utf-8')
+    _git(one, 'commit', '-q', '-am', 'local')
+    said = taskremind.reminder(one) or ''
+    assert 'netverb -- git push -u origin pr/demo/integration' in said
+    assert 'git merge' not in said
 
 
 def test_a_stalled_git_skips_the_reminder_with_one_line_never_stalling_the_stop_row(

@@ -119,7 +119,11 @@ def test_breakglass_refuses_a_side_head_where_pr_heads_is_integration(tmp_path: 
     assert side_head_walls(tmp_path, forge.pr_view(_pull(forge, 'pr/toolchain/integration'))) == []
 
 
-def test_a_repo_without_pr_heads_lands_any_head(tmp_path: Path) -> None:
+def test_a_repo_without_pr_heads_refuses_a_side_head_and_only_any_lands_one(tmp_path: Path) -> None:
+    """D103: integration-only is the family default; a repo lands any head only declaring ``pr_heads = "any"``."""
     (tmp_path / 'pyproject.toml').write_text(_INTEGRATOR, encoding='utf-8')
     forge = StateForge()
-    assert side_head_walls(tmp_path, forge.pr_view(_pull(forge, 'pr/toolchain/small-fix'))) == []
+    (wall,) = side_head_walls(tmp_path, forge.pr_view(_pull(forge, 'pr/toolchain/small-fix')))
+    assert wall.rule == SIDE_HEAD
+    (tmp_path / 'pyproject.toml').write_text(_INTEGRATOR + 'pr_heads = "any"\n', encoding='utf-8')
+    assert side_head_walls(tmp_path, forge.pr_view(_pull(forge, 'pr/toolchain/small-fix'))) == [], 'PLANTED'

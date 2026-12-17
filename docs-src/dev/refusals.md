@@ -564,7 +564,8 @@ When a refused command targets a repo other than the session's (its cwd, `cd X &
 
 ## ONE-BRANCH-PER-SESSION
 
-- **Why it is refused.** In a repo declaring `[tool.dev_lab.integrator] pr_heads = "integration"` (D558) a task lands
+- **Why it is refused.** Under `[tool.dev_lab.integrator] pr_heads = "integration"` (D558; the family default, D103,
+  which only a repo declaring `"any"` leaves) a task lands
   as one PR from `pr/<task>/integration`; `forge pr breakglass` refuses any other head (user ruling D219), so a side
   head pushed to carry a small fix never lands. The relock branch and the repo's derived branches are exempt.
 - **The exit.** Merge the branch into its task's `pr/<task>/integration` and land that PR; a tests-only or

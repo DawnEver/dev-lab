@@ -301,8 +301,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   statuses on every open PR head, each naming its fix; the merge requires ``session-branch``, the rest alarm.
 * :mod:`dev_lab.dev.lanepolicy` -- the branch names a repo declares in
   ``[tool.dev_lab.integrator]``, read by the queue, admission, the tick and the record attacher.
-* :mod:`dev_lab.dev.prheads` -- ``[tool.dev_lab.integrator] pr_heads``: a repo declaring ``integration`` opens and
-  readies a PR only from an open task's ``pr/<task>/integration`` (one PR per task); the default opens any head.
+* :mod:`dev_lab.dev.prheads` -- ``[tool.dev_lab.integrator] pr_heads``: ``integration`` (the family default,
+  D103) opens and readies a PR only from an open task's ``pr/<task>/integration``; a repo declaring ``any`` any head.
 * :mod:`dev_lab.dev.platformparts` -- a result COMPOSED of one part per need-set the suite derives
   (``base``, ``jmag``, ``femm+windows``...), each a ``tests/<part>`` status on the forge.
 * :mod:`dev_lab.dev.partdoor` -- who produces a part (forge Actions when ``tests`` is bound to ``ci``, else a

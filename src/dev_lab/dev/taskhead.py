@@ -30,6 +30,7 @@ __all__ = [
     'HeadUnsettled',
     'admitted_heads',
     'default_head',
+    'fold',
     'fold_door',
     'integration_head',
     'integration_leaf',
@@ -90,12 +91,17 @@ def integration_leaf(leaf: str) -> bool:
     return re.fullmatch(_LEAF, leaf) is not None
 
 
-def fold_door(branch: str, target: str) -> str:
-    """The door that folds *branch* into the task integration branch *target* and publishes that (D103, D558)."""
+def fold(branch: str, target: str) -> str:
+    """How *branch* is folded into the task integration branch *target* and that is published (D103, D558)."""
     return (
-        f'Door: in the worktree of {target} (git switch {target}), git merge {branch}; then '
+        f'in the worktree of {target} (git switch {target}), git merge {branch}; then '
         f'python -m dev_lab.dev.netverb -- git push origin {target}'
     )
+
+
+def fold_door(branch: str, target: str) -> str:
+    """:func:`fold` said as a refusal's door."""
+    return f'Door: {fold(branch, target)}'
 
 
 def default_head(task: str) -> str:
