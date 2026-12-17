@@ -96,10 +96,16 @@ class Backend:
     #: The longest commit-status ``description`` the forge stores whole, ``None`` when it stores any length.
     #: Gitea keeps it as ``TEXT`` (models/git/commit_status.go); GitHub cuts it at 140 characters, silently.
     description_limit: int | None = None
+    #: Where the forge takes a raw upload when that is not its API host: GitHub's release assets, ``None`` elsewhere.
+    upload_host: str | None = None
 
     def host(self, forge: Forge) -> str:
         """The API host: GitHub's is fixed, a Gitea forge serves its API on its own host."""
         return self.fixed_host or forge.host
+
+    def credential_hosts(self, forge: Forge) -> frozenset[str]:
+        """The hosts the forge's credential may be sent to -- its web, API and upload hosts -- and no other."""
+        return frozenset(host.lower() for host in (forge.host, self.host(forge), self.upload_host) if host)
 
     def repo_path(self, forge: Forge) -> str:
         """The repository's API collection."""
@@ -127,6 +133,7 @@ GITHUB: Final = Backend(
     auth_scheme='Bearer',
     list_query='state={state}&per_page={limit}',
     fixed_host='api.github.com',
+    upload_host='uploads.github.com',
     page_param='per_page',
     branch_delete='git/refs/heads/{name}',
     file_at='blob/{sha}/{path}',

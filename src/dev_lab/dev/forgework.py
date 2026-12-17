@@ -164,10 +164,10 @@ class Client(Verbs):
                 f'({self.repo!r}), e.g. f"{{client.repo}}/issues/1/comments?page=2"'
             )
             raise ValueError(msg)
-        auth = _forge.authorization(self.username, self.token, backend.auth_scheme)
         target = host or backend.host(self.forge)
-        # authed: no credential follows a redirect; no token: an anonymous read of a public repo
-        sent = {'Authorization': auth} if authed and self.token else {}
+        # authed: no credential follows a redirect, nor reaches a host not the forge's own; no token: an anonymous read
+        owned = authed and bool(self.token) and target.lower() in backend.credential_hosts(self.forge)
+        sent = {'Authorization': _forge.authorization(self.username, self.token, backend.auth_scheme)} if owned else {}
         sent |= {'Content-Type': content_type, 'User-Agent': _forge.user_agent(self.forge)} | dict(backend.headers)
         sent |= {'Accept': accept} if accept else {}
         sent |= dict(extra or {})

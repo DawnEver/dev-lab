@@ -8,13 +8,21 @@ from __future__ import annotations
 
 import gzip
 import json
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
+import pytest
+from _forge_fake import Loopback, Recorder, answer, client, serve
+
 from dev_lab.dev._forgebackends import GITEA
-from dev_lab.dev.forgestatus import known_reds, status_show
+from dev_lab.dev._forgestatus_record import record
+from dev_lab.dev.forge import Forge
+from dev_lab.dev.forgestatus import CommitStatus, known_reds, status_show
 
 if TYPE_CHECKING:
+    from http.server import ThreadingHTTPServer
+
     from dev_lab.dev.forgework import Client
 
 _SHA = 'a' * 40
@@ -30,7 +38,7 @@ class _Client:
 
     backend = GITEA
     repo = '/api/v1/repos/o/r'
-    forge = SimpleNamespace(identity='forge.example.org/o/r')
+    forge = SimpleNamespace(host='forge.example.org', identity='forge.example.org/o/r')
 
     def __init__(
         self, statuses: list[dict[str, Any]], record: dict[str, Any] | None, home: list[dict[str, Any]] | None = None
@@ -304,3 +312,39 @@ def test_a_sign_in_page_is_named_an_auth_failure_never_a_record() -> None:
     assert 'scopes repository (read and write), issue (read and write), user (read)' in said[0]
     assert '-m dev_lab.dev.forge auth login' in said[0]
     assert 'could not be read as a run record' not in said[0]
+
+
+@pytest.fixture
+def server() -> Iterator[ThreadingHTTPServer]:
+    yield from serve()
+
+
+_FORGE = Forge('forge.example.org', 'o', 'r')
+
+
+@pytest.mark.parametrize(
+    'target',
+    [
+        'https://attacker.example/x.json.gz',
+        'http://forge.example.org/attachments/x.json.gz',
+        'https://forge.example.org.attacker.example/attachments/x',
+    ],
+)
+def test_a_record_target_off_this_forge_is_refused_by_name_and_never_fetched(server, target: str) -> None:
+    """Review of #2079: a status targeting another host made ``status show`` send that host the forge token.
+
+    PLANTED CONTROL: a target on the forge's own host is fetched, with the credential (the test below).
+    """
+    transport = Loopback(server)
+    read = record(CommitStatus('tests/base', 'failure', '', target), client(_FORGE, transport), _SHA)
+    assert read == f'  record target {target} is not on this forge (forge.example.org); not fetched; door: {_DOOR}'
+    assert (transport.asked, Recorder.received) == ([], [])
+
+
+def test_a_record_target_on_this_forge_is_fetched_with_the_credential(server) -> None:
+    transport = Loopback(server)
+    answer('GET', '/attachments/x.json.gz', (200, {'k': 1}))
+    target = 'https://forge.example.org/attachments/x.json.gz'
+    record(CommitStatus('tests/base', 'failure', '', target), client(_FORGE, transport), _SHA)
+    assert transport.asked == ['forge.example.org']
+    assert Recorder.received[-1]['headers']['Authorization'] == 'token T'

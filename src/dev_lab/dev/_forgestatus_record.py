@@ -3,7 +3,8 @@
 A verdict line answers "is it green"; why it is red is in the part's run record. That record is the status's
 target when it is an attachment, else the newest ``run-<sha>-<part>-<req>.json.gz`` on the records home
 (:mod:`dev_lab.dev.forgerecords`) -- a final record (one carrying ``cells``) over the in-flight ledger
-(:mod:`dev_lab.dev.forgerunshow`). It is fetched through the forge client WITH its credential; a forge's
+(:mod:`dev_lab.dev.forgerunshow`). It is fetched through the forge client WITH its credential, so only from the
+forge's own hosts over https -- a target elsewhere is refused unfetched, or it would carry the token there; a forge's
 SIGN-IN page (what an unauthenticated read of a Gitea attachment answers) is never taken for a record but named an
 authentication failure, and a lookup that finds nothing says which lookup it was, where, and the door.
 
@@ -83,6 +84,9 @@ def _sign_in(payload: bytes) -> bool:
 def _fetch(client: Client, url: str, door: str) -> _Read | str:
     """The run record at *url*, fetched with the client's credential, or why it is not one."""
     unreadable = f'  the record is attached at {url} but could not be read as a run record ({{}}); door: {door}'
+    parts = urlsplit(url)
+    if parts.scheme != 'https' or parts.netloc.lower() not in client.backend.credential_hosts(client.forge):
+        return f'  record target {url} is not on this forge ({client.forge.host}); not fetched; door: {door}'
     try:
         payload = client.download(url)
     except (ForgeCallFailed, OSError) as failed:
