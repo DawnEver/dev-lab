@@ -39,6 +39,7 @@ from lab_commons.hpc.slurm import FORGE_SESSION, Node, Quota, Snapshot, parse_us
 from lab_commons.hpc.tree import NotSubmitted
 
 from dev_lab.dev import (
+    _forgeserve_advance,
     artifactindex,
     artifactpack,
     artifactrestore,
@@ -1280,6 +1281,61 @@ def test_a_submitted_run_whose_cluster_state_is_gone_is_released_not_held(
     assert forgerunstate.live('https://f/o/r.git') == ()
     post = store.posts[-1]
     assert (post['status'], post['description'].startswith(RETRYABLE)) == ('error', True)
+
+
+class _Host(_Client):
+    """The forge as the serve host's login sees it: it also answers who it is."""
+
+    def whoami(self) -> str:
+        return HERE.login
+
+
+def _serve_pass(store: _Store, slurm: _Slurm, alarms: list[Alarm]) -> list[str]:
+    """One serve tick's advance pass over the runs on disk; the shas it still holds in flight."""
+    return _forgeserve_advance.advance_runs(
+        Path(), forgerunstate.live('https://f/o/r.git'), client=lambda _root: cast(Any, _Host(store)),
+        machine=HERE.machine, seat=ClusterAccount('ada', 'alice'), lease=HOURS6, slurm=cast(Any, slurm), why='',
+        say=lambda _line: None, alarm=alarms.append,
+    )  # fmt: skip
+
+
+def test_a_gathered_run_whose_record_is_gone_is_released_retryable_and_never_held_again(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A verification account, 2026-11-14..12-17: two gathered runs alarmed "cannot advance" every tick.
+
+    Their record file was gone (log retention or a quota cleanup), so no tick could ever publish them, yet
+    the host held them ``publishing`` with their claims. One pass releases such a run RETRYABLE -- the part
+    is tested anew, never dropped -- drops it from the host's runs and alarms ONCE naming the file.
+    PLANTED CONTROL: a transient failure -- a missing file that is not the run's record -- waits and alarms.
+    """
+    store, slurm, alarms = _Store(), _Slurm(home / 'logs' / 'run-c-base.json.gz'), list[Alarm]()
+    slurm.done = True
+    _start(home, store)
+
+    def no_git(_root: Path, _sha: str) -> str:
+        raise FileNotFoundError(2, 'No such file or directory', 'git')
+
+    monkeypatch.setattr(forgerun, 'pyproject_at', no_git)
+    assert _serve_pass(store, slurm, alarms) == [SHA], 'a transient failure keeps the run in flight'
+    assert [(a.kind, a.subject) for a in alarms] == [(RUN, f'the cluster run of {SHA[:12]} cannot advance')]
+    (kept,) = forgerunstate.live('https://f/o/r.git')
+    assert (kept.phase, store.posts[-1]['status']) == (forgerunstate.GATHERED, 'pending')
+
+    monkeypatch.setattr(forgerun, 'pyproject_at', lambda _root, _sha: '')
+    monkeypatch.setattr(forgerun, 'read_record', records.read_record)  # the real read: its file is gone
+    alarms.clear()
+    assert _serve_pass(store, slurm, alarms) == [], 'released: not in flight'
+    assert forgerunstate.live('https://f/o/r.git') == (), 'dropped: the next tick has nothing to re-alarm'
+    (alarm,) = alarms
+    assert alarm.kind == RUN
+    assert str(slurm.record) in alarm.body
+    post = store.posts[-1]
+    assert (post['status'], post['description'].startswith(RETRYABLE)) == ('error', True), post['description']
+    released = CommitStatus(context=part_context('tests'), state='error', description=post['description'], url='')
+    assert assess([released], part_context('tests'), me=HERE, now=NOW)[0] == OPEN, 'claimable again'
+    assert _serve_pass(store, slurm, alarms) == []
+    assert len(alarms) == 1, 'one alarm, never one per tick'
 
 
 def test_an_unreachable_cluster_is_never_read_as_nothing_submitted(tmp_path: Path) -> None:
