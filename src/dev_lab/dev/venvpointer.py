@@ -25,6 +25,7 @@ if sys.platform == 'win32':
     import _winapi
 
 __all__ = [
+    'BORROWED',
     'CHECKOUT_MARK',
     'HOME',
     'POINTER',
@@ -48,6 +49,9 @@ POINTER: Final = '.venv'
 HOME: Final = '.venvs'
 #: The file a BOUND home carries naming its checkout, so a bound environment still traces back to it.
 CHECKOUT_MARK: Final = '.checkout'
+#: The file an OVERLAY carries naming the environment it borrows (:mod:`dev_lab.dev.venvshare`): read here, beside
+#: the other markers, so a kit whose borrowed packages are gone can still name its lender.
+BORROWED: Final = 'borrowed-env.txt'
 #: The retired pointer file (2026-11-16 .. 2026-11-20): the migration removes it once, the guard refuses its spelling.
 RETIRED_POINTER: Final = '.venv-current'
 

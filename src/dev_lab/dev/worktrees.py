@@ -67,6 +67,7 @@ from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_br
 from dev_lab.dev.checkout import authority_for, git_out, linked, worktrees, worktrees_or_why
 from dev_lab.dev.detachedtree import APPROVED_WORDS, discard_detached, keep_door
 from dev_lab.dev.liverun import Census, removal_holders
+from dev_lab.dev.livesession import LIVE_SESSION
 from dev_lab.dev.processkinds import describe
 from dev_lab.dev.reclaim import QUIET_S, blockers, reclaim, removed_approved, unlanded_work
 from dev_lab.dev.salvage import reap_orphans, salvage, salvaged
@@ -239,9 +240,11 @@ def remove(
     own = bool(marked) and marked == sessionworktrees.me()
     if why := removed_approved(main, tree, quiet_s=0 if recorded or own else quiet_s):
         whose = f'session {marked}' if marked else 'no session'
-        return False, (
-            f'refused  {name}: {why}; the tree is marked by {whose}, and only the session that made it removes it '
-            'at once (#2001)'
+        waits = why.startswith(LIVE_SESSION)  # only the quiet wait is the session's to skip
+        return False, f'refused  {name}: {why}' + (
+            f'; the tree is marked by {whose}, and only the session that made it removes it at once (#2001)'
+            if waits
+            else ''
         )
     kept = 'it held nothing unlanded; a branch it held stays for branchset --apply'
     return True, f'discarded {tree} -- approved: "{words}"' if words else f'removed  {tree}  ({kept})'

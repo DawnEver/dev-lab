@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import lab_commons.launch as _door
 from lab_commons.proc import kill_process_tree
 
-from dev_lab.dev import heavybox, nativelane, sessionworktrees, venvcurrent, venvfollow
+from dev_lab.dev import heavybox, nativelane, sessionworktrees, venvcurrent, venvfollow, venvshare
 from dev_lab.dev._git_config import ConfigWriteError
 from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
@@ -265,8 +265,9 @@ def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callab
     Refused: a path that is not a registered linked worktree, a main checkout or repository
     (:func:`repository_at`), a tree :func:`scratch` did not declare, a locked one, one with a tracked change or a
     HEAD no ref holds, one any process works in, executes from or reads (:func:`occupancy`, the asker's own family
-    included), and one holding run outputs (a writer defect). Submodule checkouts inside it go with it: git keeps
-    their repositories in the tree's admin directory, which the prune removes.
+    included), one holding run outputs (a writer defect), and a LENDER (:func:`dev_lab.dev.venvshare.lends`: another
+    worktree's overlay borrows its environment; the line names that borrower's doors). Submodule checkouts inside it
+    go with it: git keeps their repositories in the tree's admin directory, which the prune removes.
     """
     place = _scratch_path(root, name, home, '--discard {}')
     if isinstance(place, str):
@@ -292,6 +293,7 @@ def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callab
         or sessionworktrees.foreign(tree)
         or scrap_unsaved(tree, base, declared_generated(main))
         or (LIVE_REASON if (occupied or occupancy())(tree) else '')
+        or venvshare.lends(tree)
     )
     if reason:
         return f'refused: {tree} ({reason})'

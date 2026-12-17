@@ -43,6 +43,31 @@ def test_a_missing_lab_commons_module_names_the_heal(tmp_path: Path) -> None:
     assert f'--lock-upgrade {tmp_path} --upgrade-package lab-commons' in message
 
 
+def test_an_overlay_whose_lender_is_gone_names_the_lender_and_the_bootstrap_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live 2026-12-17: a borrowed env's lender was removed; verify died on a bare ``No module named 'lab_commons'``.
+
+    PLANTED CONTROL: the same overlay while its lender stands meets the floor's own heal, no lender named.
+    """
+    tree = tmp_path / 'borrower'
+    overlay = tree / '.venvs' / 'k-2'
+    overlay.mkdir(parents=True)
+    lent = tmp_path / 'lender' / '.venvs' / 'k-1'
+    (overlay / 'borrowed-env.txt').write_text(str(lent), encoding='utf-8')
+    monkeypatch.setattr(sys, 'prefix', str(overlay))
+    with pytest.raises(CommonsBelowFloor) as refused:
+        _import_under_guard(tree, 'lab_commons')
+    message = str(refused.value)
+    assert RULE in message
+    assert f'borrowing {lent}, which is gone' in message, message
+    assert message.endswith(f'-m dev_lab.dev.dep --bootstrap {tree}'), message
+    lent.mkdir(parents=True)
+    with pytest.raises(CommonsBelowFloor) as floor:
+        _import_under_guard(tree, 'lab_commons')
+    assert 'gone' not in str(floor.value)
+
+
 def test_any_other_missing_module_is_not_reworded(tmp_path: Path) -> None:
     """Planted control: the wall speaks only for lab-commons; an unrelated missing module keeps its own error."""
     with pytest.raises(ModuleNotFoundError) as raised:

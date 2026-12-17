@@ -149,6 +149,28 @@ def test_the_door_makes_and_discards(tmp_path: Path) -> None:
     assert main(['--root', str(work), '--discard', 'cmp']) == 1
 
 
+def test_a_scratch_tree_lending_its_environment_is_kept_until_its_borrower_goes(tmp_path: Path) -> None:
+    """Live 2026-12-17: a removed lender took every borrowing overlay's packages; a discard asks the same question.
+
+    PLANTED CONTROL: the borrower's overlay gone, the same discard removes the tree.
+    """
+    work = _repo(tmp_path)
+    (work / '.git' / 'info' / 'exclude').write_text('.venvs/\n', encoding='utf-8')
+    assert main(['--root', str(work), '--scratch', 'cmp', 'HEAD']) == 0
+    lent = work / '.claude' / 'worktrees' / 'cmp' / '.venvs' / 'k-1'
+    lent.mkdir(parents=True)
+    overlay = work / '.venvs' / 'k-2'
+    overlay.mkdir(parents=True)
+    (overlay / 'borrowed-env.txt').write_text(str(lent.resolve()), encoding='utf-8')
+    line = discard(work, 'cmp', occupied=_free)
+    assert _refused(line, f'first {overlay}'), line
+    assert lent.is_dir()
+    (overlay / 'borrowed-env.txt').unlink()
+    line = discard(work, 'cmp', occupied=_free)
+    assert not line.startswith('refused'), line
+    assert not lent.exists()
+
+
 def test_each_refusal_names_its_one_cause_and_its_door(tmp_path: Path) -> None:
     """Issue #1029: a path given as NAME, an unreadable root and an undeclared detached tree each say which and how.
 
