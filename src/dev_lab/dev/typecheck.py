@@ -49,6 +49,7 @@ from typing import IO, TYPE_CHECKING, Final, cast
 
 import lab_commons.launch as _door
 import tomlkit
+from lab_commons.log import emit
 
 from dev_lab.dev import bounded, harness
 from dev_lab.dev._ownerdag_tree import python_tree
@@ -382,7 +383,7 @@ def _judging_shard() -> str:
     index, _, count = harness.shard().partition('/')
     if not index.isdigit() or int(index) == 1:
         return ''
-    return f'types ratchet: judged once per part, by shard 1/{count} (this is shard {index}/{count})\n'
+    return f'types ratchet: judged once per part, by shard 1/{count} (this is shard {index}/{count})'
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -403,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     parsed = parser.parse_args(argv)
     if parsed.platform is None and not (parsed.write or parsed.record_platform):
         if judge := _judging_shard():
-            sys.stdout.write(judge)
+            emit(judge)
             return CLEAN
         return _check_every_platform(Path.cwd(), handle=sys.stdout)
     return check(

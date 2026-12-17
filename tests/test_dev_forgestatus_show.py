@@ -132,6 +132,17 @@ def test_a_record_on_the_records_home_is_read_when_the_status_names_none() -> No
     assert f'  record: {url}' in lines
 
 
+def test_the_merge_gates_known_reds_read_only_an_attached_record() -> None:
+    """The merge gate reads every unsettled status each tick; a records-home listing per status is not its read.
+
+    PLANTED CONTROL: ``status show`` reads the same home record (the test above).
+    """
+    home = [{'id': 3, 'name': f'run-{_SHA}-base-20261217-1.json.gz', 'browser_download_url': 'home-record'}]
+    client = _Client([_status('failure', url='')], {'cells': _cells(**{'tests/test_a.py::test_a': 'error'})}, home)
+    assert known_reds(cast('Client', client), _SHA) == {'tests/base': frozenset()}
+    assert client.downloads == []
+
+
 def test_an_in_flight_ledger_on_the_home_names_what_its_rounds_lost() -> None:
     url = 'https://forge.example.org/attachments/0002'
     home = [{'id': 4, 'name': f'run-{_SHA}-base-rounds.json.gz', 'browser_download_url': url}]
