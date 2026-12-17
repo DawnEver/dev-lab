@@ -245,7 +245,9 @@ def test_a_build_killed_at_its_claim_retries_at_least_the_cold_floor(tmp_path: P
 def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) -> None:
     """The build is admitted within BUILD_WAIT_S and measured; the measure is what the next claim reads."""
     outcome = tmp_path / 'build.json'
-    argv = heavybox.build_boxed(['uv', 'sync'], {'cpu': 2, 'mem_gb': 4.0}, root=tmp_path, outcome=outcome)
+    argv = heavybox.build_boxed(
+        ['uv', 'sync'], {'cpu': 2, 'mem_gb': 4.0}, root=tmp_path, outcome=outcome, wall_s=heavybox.BUILD_WALL_S
+    )
     assert argv[-3:] == ['--', 'uv', 'sync']
     assert argv[argv.index('--queue-s') + 1] == f'{heavybox.BUILD_WAIT_S:g}'
     record(argv, ProcessEnd(0, 'exit', 3 * GB, 120.0, 60.0, 'fake', 'k', None))
