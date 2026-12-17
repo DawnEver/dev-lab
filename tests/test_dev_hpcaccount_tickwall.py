@@ -216,3 +216,69 @@ def test_each_phase_ended_says_how_long_it_held_the_tick(tmp_path: Path) -> None
     holder = tickholder.read(record)
     assert holder is not None
     assert holder.phase == 'tidying runs and storage'
+
+
+def _two_repo_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, hog: str
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """``tick alpha beta`` through the CLI, each repo fresh and ours; *hog*'s serve spends the whole wall.
+
+    Returns the repos whose serve ran, in order, and every ``(checkout, phase)`` published on a host card.
+    """
+    lab = deploy_spec.Repo(deploy_spec.KIT, 'https://f/o/dev-lab.git', 'trunk')
+    repos = {name: deploy_spec.Repo(name, f'https://f/o/{name}.git', 'trunk') for name in ('alpha', 'beta')}
+    spec = deploy_spec.Deployment('h', str(tmp_path), '3.13', (lab, *repos.values()), role=deploy_spec.VERIFICATION)
+    monkeypatch.setattr(tick, '_declared', lambda name, _path: (spec, repos[name]))
+    monkeypatch.setattr(tick.tickquota, 'guard', lambda *_a, **_kw: None)
+    monkeypatch.setattr(tick, '_refresh', lambda *_a: '')
+    monkeypatch.setattr(tick, '_ours', lambda *_a: True)
+    monkeypatch.setattr(tick, 'serve_off', lambda *_a, **_kw: None)
+    monkeypatch.setattr(tick, 'served', lambda _spec: set(repos))
+    monkeypatch.setattr(tick, 'skipped', lambda *_a, **_kw: '')
+    monkeypatch.setattr(tick, 'refresh_kit', lambda *_a, **_kw: 0)
+    ran: list[str] = []
+    marked: list[tuple[str, str]] = []
+
+    def run(_argv: list[str], *, cwd: Path, wall: tickwall.Wall, **_kw: object) -> tickwall.Ran:
+        ran.append(cwd.name)
+        if cwd.name == hog:
+            wall.start -= wall.wall_s  # its serve pass spent the whole wall
+        return tickwall.Ran(0)
+
+    def mark(checkout: Path, _host: str, held: dict[str, object]) -> str:
+        marked.append((checkout.name, str(held['phase'])))
+        return 'updated'
+
+    real = tick.tick
+    monkeypatch.setattr(tick, 'tick', lambda name, **kw: real(name, config=tmp_path, run=run, mark=mark, **kw))
+    return ran, marked
+
+
+def test_a_repo_the_wall_skipped_is_served_first_next_tick_and_its_card_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ada 2026-11-28..12-16: the first repo's serve spent every tick's wall; the second was never served again.
+
+    The tick serves its repos LEAST-RECENTLY-SERVED FIRST (never served first, ties as declared), and a repo the
+    spent wall skips is published on its host card naming what the wall went to, not only in the cron log.
+    """
+    ran, marked = _two_repo_tick(tmp_path, monkeypatch, hog='alpha')
+    lock = tmp_path / 'serve' / 'tick.lock'
+    argv = ['tick', 'alpha', 'beta', '--lock', str(lock), '--wall-minutes', '40']
+    assert hpcaccount.main(argv) == tickwall.WALL
+    assert ran == ['alpha'], 'first tick: neither served before, so declared order; alpha spends the wall'
+    assert marked == [('beta', 'not served: the wall went to alpha')]
+    marked.clear()
+    assert hpcaccount.main(argv) == 0, 'alpha, served last, spends the wall after beta was served'
+    assert ran == ['alpha', 'beta', 'alpha'], 'second tick: beta, never served, goes first'
+    assert marked == []
+
+
+def test_planted_control_with_ample_wall_both_repos_are_served_in_declared_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran, marked = _two_repo_tick(tmp_path, monkeypatch, hog='')
+    lock = tmp_path / 'serve' / 'tick.lock'
+    assert hpcaccount.main(['tick', 'alpha', 'beta', '--lock', str(lock), '--wall-minutes', '40']) == 0
+    assert ran == ['alpha', 'beta']
+    assert marked == []
