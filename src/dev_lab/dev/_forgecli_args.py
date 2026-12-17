@@ -15,8 +15,9 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, prheads, privatemarkers, queuecomment, rulingcomment
+from dev_lab.dev import boardroll, forgedraft, forgepr, prheads, privatemarkers, queuecomment, rulingcomment
 from dev_lab.dev.forge import Transport
+from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgepublish import issue_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
 from dev_lab.dev.issuekind import KIND_HELP, KINDS
@@ -234,11 +235,18 @@ def _target_refusal(args: argparse.Namespace, root: Path) -> str:
 def _issue_text_refusal(
     args: argparse.Namespace, root: Path, env: Mapping[str, str] | None, transport: Transport
 ) -> str | None:
-    """An issue's kind label on create; on comment, BROADCAST-FROM-JOURNAL and RELAY-IS-NOT-DONE."""
+    """An issue's kind label on create; on comment, BROADCAST-FROM-JOURNAL and RELAY-IS-NOT-DONE; BOARD-IS-RETIRED."""
     if (args.noun, args.verb) == ('issue', 'create'):
         return issue_refusal(root, args.label)
-    if (args.noun, args.verb) == ('issue', 'comment'):
-        return rulingcomment.door_refusal(root, args.number, args.body, repo=args.repo, env=env, transport=transport)
+    if (args.noun, args.verb) == ('issue', 'comment') and (
+        said := rulingcomment.door_refusal(root, args.number, args.body, repo=args.repo, env=env, transport=transport)
+    ):
+        return said
+    if (args.noun, args.verb) in {('issue', 'comment'), ('issue', 'reopen')}:  # BOARD-IS-RETIRED (boardroll)
+        try:
+            return boardroll.post_refusal(client_for(root, env=env, transport=transport, repo=args.repo), args.number)
+        except OSError, LookupError, TypeError, ValueError:  # the post itself then meets the same forge and says why
+            return None
     return None
 
 
