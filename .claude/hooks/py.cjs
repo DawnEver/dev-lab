@@ -133,6 +133,23 @@ if (base) {
   recordWall(roots[0], args, 'BASE-PYTHON-QUARANTINED');
   process.exit(0);
 }
+// AN OVERLAY WHOSE LENDER IS GONE (O73, 2026-12-17): an overlay borrows another tree's environment
+// (dev_lab.dev.venvshare), dev_lab included, so with its lender gone Python dies on a bare `No module named 'dev_lab'`
+// before any Python wall (dev_lab.dev.commonsfloor.lender_gone) can speak. This launcher is the one layer alive: it
+// names the lender and the bootstrap door, run by the main checkout's interpreter, and spawns nothing.
+const lent = lenderGone(python);
+if (lent) {
+  const checkout = roots.find((root) => interpreter(root) === python);
+  const carrier = interpreter((roots.length > 1 ? roots : withMain())[roots.length - 1]);
+  const door = carrier && carrier !== python && !lenderGone(carrier) && carrier;
+  process.stderr.write(
+    `[hook] COMMONS-BELOW-FLOOR: ${path.dirname(path.dirname(python))} is an overlay borrowing ${lent}, which is ` +
+      `gone, so every package it lent -- dev_lab first -- is missing and ${args.join(' ')} did not run -- door: ` +
+      `${door || '<an interpreter carrying dev_lab>'} -m dev_lab.dev.dep --bootstrap ${checkout}\n`,
+  );
+  recordWall(checkout, args, 'COMMONS-BELOW-FLOOR');
+  process.exit(1);
+}
 const run = spawnSync(python, args, { stdio: ['inherit', 'inherit', 'pipe'], windowsHide: true });
 const stderr = run.stderr ? run.stderr.toString('utf8') : '';
 const fault = wiringFault(run.status, stderr);
@@ -273,6 +290,18 @@ function baseMissing(python) {
   const names = ['python.exe', 'python3', 'python', `python${minor}`];
   if (!keys.home || names.some((name) => fs.existsSync(path.join(keys.home, name)))) return null;
   return { home: keys.home, version };
+}
+
+// The environment `python`'s overlay borrows when it is gone, else '' (also when it borrows nothing). The marker is
+// dev_lab.dev.venvpointer.BORROWED; the Python twin is dev_lab.dev.commonsfloor.lender_gone.
+function lenderGone(python) {
+  let lent;
+  try {
+    lent = fs.readFileSync(path.join(path.dirname(path.dirname(python)), 'borrowed-env.txt'), 'utf8').trim();
+  } catch {
+    return '';
+  }
+  return fs.existsSync(lent) && fs.statSync(lent).isDirectory() ? '' : lent;
 }
 
 // The ETA of a live rebuild marker (.venvs/REBUILDING.json, dev_lab.dev.ephemeralbox) under `root`, else ''.
