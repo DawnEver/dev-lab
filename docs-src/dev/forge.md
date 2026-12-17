@@ -625,9 +625,15 @@ newest N identities); (3) `venvfollow` keying its staleness by the native identi
 Agents read and write the forge only through `python -m dev_lab.dev.forge` (`FORGE-THROUGH-THE-DOOR`);
 no `gh` or `tea` binary is needed.
 
-- Verbs: `issue list|view|create|comment|close|label|claim|status|comments`, `issue comments-since ISO8601`,
+- Verbs: `issue list|view|create|comment|close|label|lock|claim|status|comments`, `issue comments-since ISO8601`,
   `issue view N --comments [--since ISO8601|--last K]` (the thread, oldest first, every page), `issue comment-view ID`,
   `pr list [--state open|closed|all] [--head B] [--limit N]` (`#N [state] head -> base  title  url`, every page read), `pr create|view|close N --reason R` (the reason is commented first; no branch is deleted), `status post|list`. Every verb takes `--json` and returns the same shape on either forge.
+- The board (D410) is named, never numbered (forum PASS 2026-12-17, D656): `board` stands for the issue number in
+  `issue comment|view|lock` and `issue view board --comments`, resolved to the ONE open issue labeled `board`; post
+  with `forge issue comment board --body "<text>"`. Zero or two such issues refuse naming the label door, and a post
+  on a retired board is refused naming the live one (`BOARD-IS-RETIRED`). `issue lock <N|board>` locks an issue
+  through the same call the rollover uses (`dev_lab.dev.boardroll.lock`); a refused lock exits 1 with its
+  `NOT LOCKED` line. There is no unlock verb.
 - A raw `client.call` path is absolute (`f'{client.repo}/issues/1/comments?page=2'`); a relative one is refused.
 - The backend is read off `origin`: `github.com` is GitHub REST, any other host is Gitea (`<host>/api/v1`).
 - When `HARNESS_MACHINE` and `HARNESS_AGENT` are set, every created body opens with

@@ -302,4 +302,5 @@ def test_session_start_names_the_live_board_the_tick_found(planted: Path, monkey
     (planted / 'output' / 'logs').mkdir(parents=True, exist_ok=True)
     (planted / 'output' / 'logs' / 'board.live').write_text('707\n', encoding='utf-8')
     assert main(['--session-start'], stdin=io.StringIO(payload)) == 0
-    assert any(line.startswith('[board] the board is #707') for line in said), said
+    door = '[board] the board is #707 -- post with: forge issue comment board'
+    assert any(line.startswith(door) for line in said), said
