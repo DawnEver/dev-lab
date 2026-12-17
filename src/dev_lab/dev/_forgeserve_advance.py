@@ -41,6 +41,9 @@ def advance_runs(
 ) -> list[str]:
     """Advance every run one tick; the shas still in flight. A run that cannot advance waits and alarms.
 
+    Waiting is for a TRANSIENT cause: a run nothing more can come of (its record file gone, its jobs ended without
+    one) settles inside :func:`forgerun.advance` -- released, dropped, one alarm -- and is no longer in flight.
+
     A run's step can be slow (a gather, the routing and the post of a 55k-test record, a submit's prep), so
     the host card is published (*beat*) before each, and once the runs' own period is *spent* (counted from
     the first run, so the rounds before cannot spend it) the runs not yet reached wait for the next tick. A
