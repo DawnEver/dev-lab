@@ -84,9 +84,9 @@ from lab_commons.log import emit
 from dev_lab.dev import forgerepo, metrics, taskhead
 from dev_lab.dev._rename_door import holder, rename_remedy, rename_to
 from dev_lab.dev._sessionbranch_task import MACHINE_BRANCHES, P7, off_task
-from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
+from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, KitOlderThanCheckout, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
-from dev_lab.dev.lanepolicy import Policy, policy_at
+from dev_lab.dev.lanepolicy import KitOlderThanDeclaration, Policy, policy_at
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.taskledger import slug_of, task_of
 
@@ -120,6 +120,12 @@ DECLARATION: Final = 'declaration'
 
 _GIT: Final = shutil.which('git') or 'git'
 _HEADS: Final = 'refs/heads/'
+_REMOTES: Final = 'refs/remotes/'
+#: The door of an unreadable declaration on origin's integration branch: no seat's push changes it.
+_ON_ORIGIN: Final = (
+    'that declaration is fixed on origin by a PR the integrator lands, never by this push: send the integrator this '
+    'refusal (`python -m dev_lab.dev.mail send <integrator seat> --body-file -`)'
+)
 _FIELDS: Final = 4
 _PARENTS: Final = 2
 _TRAILER: Final = re.compile(rf'^{MERGED_BRANCH}:\s*(\S+)\s*$', re.MULTILINE)
@@ -365,7 +371,7 @@ def _deletion_rev(root: Path) -> str:
     except ValueError, OSError, subprocess.CalledProcessError:
         return 'HEAD'
     for name in (policy.integration, policy.trunk):
-        rev = f'refs/remotes/origin/{name}'
+        rev = f'{_REMOTES}origin/{name}'
         if _git(root, 'rev-parse', '-q', '--verify', f'{rev}^{{commit}}').returncode == 0:
             return rev
     return 'HEAD'
@@ -387,6 +393,25 @@ def _trusted(root: Path, pushed: Policy | None, old: str) -> Policy | None:
     return held if pushed is None or held.integration != pushed.integration else pushed
 
 
+def _unreadable(at: str, label: str, ref: str, table: str, exc: Exception) -> str:
+    """P2's refusal when *at*'s ``[tool.dev_lab.<table>]`` cannot be read: the file, why, and the door.
+
+    The door follows the cause: git could not read the file (refresh origin's refs), the installed dev_lab is older
+    than the declaration (rebuild the venv), or the declaration itself is wrong -- fixed in the pushed commit, or,
+    on origin's integration branch, by a PR the integrator lands (:data:`_ON_ORIGIN`).
+    """
+    if isinstance(exc.__cause__ if isinstance(exc, BranchSetNotDeclared) else exc, subprocess.CalledProcessError):
+        door = f'refresh {at} (`python -m dev_lab.dev.netverb -- git fetch origin`), then push again'
+    elif isinstance(exc, (KitOlderThanDeclaration, KitOlderThanCheckout)):
+        door = 'rebuild this venv at the declared dev_lab (`python -m dev_lab.dev.dep --bootstrap .`), then push again'
+    else:
+        door = _ON_ORIGIN if at.startswith(_REMOTES) else f'fix it in the pyproject.toml of {label}, then push again'
+    return (
+        f'{P2}: {label} declares no readable {table.replace("branchset", "branch set")} ([tool.dev_lab.{table}] in '
+        f'{at}:pyproject.toml), so {ref} cannot be judged: {exc}\n    Door: {door}'
+    )
+
+
 def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> list[str]:
     """Every refusal for the push *lines* describe, from local reads; *env* names the pushing session (P7).
 
@@ -404,12 +429,12 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
         try:
             declared = branchset_at(root, at)
         except (BranchSetNotDeclared, ValueError, subprocess.CalledProcessError) as exc:
-            found.append(f'{P2}: {label} declares no readable branch set, so {fields[2]} cannot be judged: {exc}')
+            found.append(_unreadable(at, label, fields[2], 'branchset', exc))
             continue
         try:
             policy: Policy | None = policy_at(root, at)
         except (ValueError, subprocess.CalledProcessError) as exc:
-            found.append(f'{P2}: {label} declares no readable integrator, so {fields[2]} cannot be judged: {exc}')
+            found.append(_unreadable(at, label, fields[2], 'integrator', exc))
             policy = None
         if not _zero(fields[1]):
             found += _undeclared(root, declared, policy, fields[2][len(_HEADS) :])

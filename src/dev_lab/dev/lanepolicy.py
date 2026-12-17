@@ -32,6 +32,7 @@ __all__ = [
     'UNDECLARED_INTEGRATION',
     'Derived',
     'IntegrationNotDeclared',
+    'KitOlderThanDeclaration',
     'Policy',
     'declares_no_test_roots',
     'load_policy',
@@ -59,6 +60,14 @@ UNDECLARED_INTEGRATION: Final = f'no [tool.dev_lab.{_TABLE}]: judged into {FAMIL
 
 class IntegrationNotDeclared(ValueError):
     """The manifest names no ``integration`` branch; the message names the declaration that is the exit."""
+
+
+class KitOlderThanDeclaration(ValueError):
+    """The table carries a key this INSTALLED dev_lab does not know: the venv is older than the declaration.
+
+    Not a malformed declaration -- most often a newer one (as :class:`dev_lab.dev.branchset.KitOlderThanCheckout`
+    for the branch set): the remedy is to rebuild the venv, unless the key is misspelled.
+    """
 
 
 @dataclass(frozen=True)
@@ -157,7 +166,11 @@ def policy_from(text: str, origin: str) -> Policy:
 
     ``integration`` is never defaulted: an absent table, or one naming no branch, is refused naming *origin*.
     """
-    declared = declared_table(tomllib.loads(text), _TABLE, {})
+    try:
+        declared = declared_table(tomllib.loads(text), _TABLE, {})
+    except tomllib.TOMLDecodeError as exc:
+        msg = f'{origin} does not parse as TOML: {exc}'
+        raise ValueError(msg) from exc
     spelled = {key: f'{_TABLE}.{key}' if f'{_TABLE}.{key}' in RETIRED else key for key in declared}
     if retired := [f'{key} is retired: {RETIRED[name]}' for key, name in spelled.items() if name in RETIRED]:
         msg = f'[tool.dev_lab.{_TABLE}] in {origin}: ' + '; '.join(retired)
@@ -165,8 +178,11 @@ def policy_from(text: str, origin: str) -> Policy:
     known = {field.name for field in dataclasses.fields(Policy)}
     unknown = sorted(set(declared) - known)
     if unknown:
-        msg = f'[tool.dev_lab.{_TABLE}] in {origin} has unknown key(s) {unknown}; the keys are {sorted(known)}'
-        raise ValueError(msg)
+        msg = (
+            f'your kit is older than this declaration, or a key is misspelled: [tool.dev_lab.{_TABLE}] in {origin} '
+            f'has key(s) {unknown} this installed dev_lab does not know; the keys are {sorted(known)}'
+        )
+        raise KitOlderThanDeclaration(msg)
     if not declared.get('integration'):
         # The exit leads: a forge status description is cut at its limit, and the origin path is the longest part.
         msg = (
