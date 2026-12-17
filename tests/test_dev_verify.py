@@ -34,6 +34,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Final
 
+import _ir_fixture_repo
 import pytest
 from _box_fake import ended
 from lab_commons import box, launch
@@ -61,6 +62,7 @@ from dev_lab.dev import (
 from dev_lab.dev.datedlog import UndeclaredOutput, date_parts
 from dev_lab.dev.famtests import alwayson
 from dev_lab.dev.inflight import RunKey, seat
+from dev_lab.dev.irschema import stale_refusal
 from dev_lab.dev.lockwait import lock_wait
 from dev_lab.dev.logref import LogRef, UnverifiableLog, verify_log
 from dev_lab.dev.platformparts import part_context, part_of
@@ -1662,6 +1664,37 @@ def test_a_part_the_declaration_cannot_have_is_refused_before_it_runs(monkeypatc
     monkeypatch.setattr(verify, 'run_verify', lambda *_a, **_k: pytest.fail('a refused part ran'))
     assert verify.main(['--part', 'matlab']) == ProducerExit.USAGE
     assert "needs ['matlab']" in capsys.readouterr().err
+
+
+_PART = '\n[tool.dev_lab.parts]\noutput = "out"\n[tool.lab_commons.tests]\nresources = ["femm"]\n'
+
+
+def _producing_femm(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """``verify --part femm`` as a producer runs it in *tmp_path*, its run and post faked."""
+    _cached(monkeypatch, tmp_path)
+    for name, value in producing(part_context('femm'), 'a' * 40).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(verify, 'run_verify', lambda *_a, **_k: _judged(tmp_path))
+    monkeypatch.setattr(verify, 'post_part', lambda *_a, **_k: 'posted')
+
+
+def test_a_producer_in_a_fresh_tree_writes_its_ir_instead_of_refusing(monkeypatch, tmp_path: Path) -> None:
+    """A fresh tree has no git-ignored IR: ``verify --part`` refused IR-STALE-GENERATED before pytest could write it."""
+    _ir_fixture_repo.build(tmp_path)
+    with (tmp_path / 'pyproject.toml').open('a', encoding='utf-8') as manifest:
+        manifest.write(_PART)
+    monkeypatch.syspath_prepend(str(tmp_path / 'src'))
+    assert stale_refusal(tmp_path) is not None, 'PLANTED CONTROL: the tree starts without its IR'
+    _producing_femm(monkeypatch, tmp_path)
+    assert verify.main(['--part', 'femm']) == ProducerExit.PASS
+    assert stale_refusal(tmp_path) is None
+
+
+def test_planted_a_producer_over_a_malformed_ir_still_refuses_it_by_name(monkeypatch, tmp_path: Path, capsys) -> None:
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.ir_schema]\nmodules = {}\n' + _PART, encoding='utf-8')
+    _producing_femm(monkeypatch, tmp_path)
+    assert verify.main(['--part', 'femm']) == ProducerExit.USAGE
+    assert 'IR-NO-BOUNDARY' in capsys.readouterr().err
 
 
 def _boxed_on(monkeypatch: pytest.MonkeyPatch, cpu: float, *, xdist: bool, free_gb: float = 16.0) -> None:
