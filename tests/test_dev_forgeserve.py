@@ -29,6 +29,7 @@ from lab_commons.compute.model import Candidate, Ranked, Resources, Supply
 from lab_commons.compute.presence import Evidence, Presence
 from lab_commons.config import CONFIG_ENV
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.records import write_record
 from lab_commons.hpc.shell import FULL
 
 from dev_lab.dev import (
@@ -672,25 +673,45 @@ def test_inconclusive_and_unreachable_producers_are_released_never_red(monkeypat
         assert forge.posts[-1][2].startswith(reason)
 
 
-@pytest.mark.parametrize('kept', [('', ()), ('output/26/10/20/parts/x', ())])
-def test_an_inconclusive_part_without_its_record_names_the_missing_record(
-    monkeypatch, tmp_path: Path, kept: tuple
-) -> None:
-    """W1.4 (live on Ada): a part ending ``inconclusive (exit 3) -- no part`` gave its author nothing to act on.
-
-    PLANTED CONTROL: the same exit with its record written is released with the bare reason.
-    """
-    monkeypatch.setattr(forgeproduce, 'record_manifest', lambda _r, _s, _c: kept)
+def _inconclusive(monkeypatch, tmp_path: Path, made: tuple[Path, ...]) -> str:
+    """The description an inconclusive local run of ``tests/windows`` is released with, its tree having *made* files."""
+    monkeypatch.setattr(forgeproduce, 'record_files', lambda _r, _s, _c: made)
     forge = _Forge()
     forge.post(None, SHA, context='tests/windows', state='pending', description=ME.description())
     local = Work('integrate/main', SHA, 'windows', 'mine', ME, argv=('verify',))
     _serve(monkeypatch, tmp_path, _claimed(local), {'verify': _Proc(ProducerExit.INCONCLUSIVE)}, forge)
     assert forge.posts[-1][1] == 'error'
-    assert forge.posts[-1][2].startswith(
-        release_reason(ProducerExit.INCONCLUSIVE, outage=None).removesuffix(' class=environment')
-    )
-    assert owner_of('error', forge.posts[-1][2]) is Owner.ENVIRONMENT
-    assert ('the run wrote no record' in forge.posts[-1][2]) is not kept[0]
+    said = forge.posts[-1][2]
+    assert said.startswith(release_reason(ProducerExit.INCONCLUSIVE, outage=None).removesuffix(' class=environment'))
+    assert owner_of('error', said) is Owner.ENVIRONMENT
+    return said
+
+
+def test_an_inconclusive_part_that_wrote_no_record_says_so(monkeypatch, tmp_path: Path) -> None:
+    """W1.4 (live on Ada): a part ending ``inconclusive (exit 3) -- no part`` gave its author nothing to act on.
+
+    Live 2026-12-17: a tree that DECLARED its record directory but wrote nothing there read as written -- the bare
+    reason. PLANTED CONTROL: a written record names its cause instead (the test below).
+    """
+    assert 'the run wrote no record' in _inconclusive(monkeypatch, tmp_path, ())
+
+
+def test_an_inconclusive_part_names_the_cause_its_record_states(monkeypatch, tmp_path: Path) -> None:
+    """Live 2026-12-17: every consumer ``tests/base`` read the bare reason though its record held why."""
+    cells = {
+        'tests/test_a.py::test_a': {'status': 'ok', 'evidence': 'observed'},
+        'tests/test_b.py::test_b': {
+            'status': 'timeout',
+            'evidence': 'observed',
+            'reason': {'kind': 'timeout', 'text': 'timed out after 300 s'},
+        },
+    }
+    plain = {'sha': SHA, 'platform': 'windows', 'scope': 'full', 'req': 'r1', 'cells': cells, 'handed': {}}
+    made = write_record(plain, tmp_path / 'parts')
+    said = _inconclusive(monkeypatch, tmp_path, (tmp_path / 'notes.txt', made))
+    cause = ': 1 of 2 test(s) gave no answer -- timed out after 300 s (tests/test_b.py::test_b)'
+    assert said == release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=cause)
+    assert 'the run wrote no record' not in said
 
 
 @pytest.mark.parametrize('code', [69, 137])
