@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import _ir_fixture_repo
 import lab_commons.launch as _door
 import pytest
 
+from dev_lab import pytest_family
 from dev_lab.dev.ircheck import load
 from dev_lab.dev.irmigrate import migrate
 from dev_lab.dev.irschema import changed_reach, main, stale_refusal
@@ -149,3 +153,67 @@ def test_a_major_change_reaches_everything(repo: Path) -> None:
 def test_a_patch_change_reaches_nothing_of_its_own(repo: Path) -> None:
     _edit(repo, 'ir/samples.toml', 'doc = "A measured trace taken from one widget."', 'doc = "A trace."')
     assert changed_reach(repo, ['ir/samples.toml', 'ir/VERSION']) == ['ir/samples.toml']
+
+
+def _collection_starts(root: Path) -> None:
+    """Pytest's first step in *root* (a fresh run tree): the family plugin, before any conftest imports a package."""
+    pytest_family.pytest_load_initial_conftests(early_config=cast('pytest.Config', SimpleNamespace(rootpath=root)))
+
+
+def test_a_fresh_tree_writes_its_ir_before_collection_imports_it(repo: Path) -> None:
+    """The serve host's run tree is a fresh checkout: its git-ignored IR was absent, so collection died.
+
+    Measured 2026-12-17: pytest exit 4, ``No module named '<pkg>.generated'``, though its environment built fine.
+    """
+    assert stale_refusal(repo) is not None, 'PLANTED CONTROL: the fresh tree has no generated IR'
+    _collection_starts(repo)
+    assert stale_refusal(repo) is None
+
+
+def test_planted_a_tree_declaring_no_ir_writes_nothing_at_collection(tmp_path: Path) -> None:
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname = "plain"\n', encoding='utf-8')
+    _collection_starts(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['pyproject.toml']
+
+
+def test_a_malformed_ir_stops_collection_naming_its_door(tmp_path: Path) -> None:
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.ir_schema]\nmodules = {}\n', encoding='utf-8')
+    with pytest.raises(pytest.UsageError, match=r'IR-NO-BOUNDARY.*-m dev_lab\.dev\.irschema --root'):
+        _collection_starts(tmp_path)
+
+
+def _files(root: Path) -> dict[str, tuple[int, bytes]]:
+    """Every file of *root* outside ``.git``, tracked and generated alike: ``{relative: (mtime ns, bytes)}``."""
+    return {
+        path.relative_to(root).as_posix(): (path.stat().st_mtime_ns, path.read_bytes())
+        for path in root.rglob('*')
+        if path.is_file() and '.git' not in path.relative_to(root).parts
+    }
+
+
+def _session(root: Path) -> None:
+    """A real pytest session in *root*: the installed family plugin loads, collection runs, nothing is cached."""
+    _door.run(
+        [sys.executable, '-m', 'pytest', '--collect-only', '-q', '-p', 'no:cacheprovider', '--rootdir', str(root)],
+        cwd=root, check=False, capture_output=True, text=True, encoding='utf-8', timeout=120,
+        env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'},
+    )  # fmt: skip
+
+
+def test_a_pytest_session_over_a_current_ir_modifies_nothing(repo: Path) -> None:
+    assert main(['--root', str(repo), 'generate']) == 0
+    before = _files(repo)
+    _session(repo)
+    assert _files(repo) == before
+
+
+def test_a_pytest_session_over_a_stale_ir_touches_only_the_generated_package(repo: Path) -> None:
+    assert main(['--root', str(repo), 'generate']) == 0
+    _edit(repo, 'ir/widgets.toml', 'doc = "One manufactured widget."', 'doc = "x"')
+    before = _files(repo)
+    _session(repo)
+    after = _files(repo)
+    moved = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    assert moved, 'PLANTED CONTROL: the stale IR was rewritten'
+    assert all(path.startswith('src/sample_pkg/_ir_') for path in moved), moved
+    assert stale_refusal(repo) is None

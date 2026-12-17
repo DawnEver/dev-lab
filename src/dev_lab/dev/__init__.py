@@ -744,6 +744,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.configkeys` -- CONFIG-VALUES-CARRY-UNITS: a config key never spells its unit; its value carries it.
 * :mod:`dev_lab.dev.tablequantity` -- a table schema's quantity fields, parsed by one reader.
 * :mod:`dev_lab.dev.oraclegc` -- the object-store objects no lock on any family branch names (ruling D86).
+* :mod:`dev_lab.dev.oraclegcstore` -- the object store as oraclegc reads it, and the members a reference manifest
+  root names.
 * :mod:`dev_lab.dev.envreads` -- ENV-IS-READ-ONCE: the environment is read only in a repo's declared entry modules;
   the pending ledger of existing reads only shrinks; a test switch is refused in every mode.
 * :mod:`dev_lab.dev.harness` -- dev-lab's ENV-IS-READ-ONCE entry: the harness context as a typed record, and the
@@ -832,7 +834,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.reclaim` -- WORKTREE LEASES: a tree goes once its content is landed and it holds nothing else.
 * :mod:`dev_lab.dev.boxmigrate` -- LEDGER-MIGRATES-ON-INSTALL: each lab-commons install door migrates the box ledger.
 * :mod:`dev_lab.dev.backgroundrun` -- the shared detached-run and per-repo lock helpers every background hook uses.
-* :mod:`dev_lab.dev.boardroll` -- the D410 board rolls over past its comment limit: successor opened, label moved.
+* :mod:`dev_lab.dev.boardroll` -- the D410 board rolls over past its comment limit: successor opened, label moved;
+  a retired board is closed, locked and refuses posts (BOARD-IS-RETIRED); ``board`` names the live one (D656).
 * :mod:`dev_lab.dev.repomaint` -- repository maintenance: pack and loose counts measured, git maintenance on --apply.
 * :mod:`dev_lab.dev.reclaimrun` -- reclaim as a SessionStart step: detached, locked, a bounded batch, never blocks.
 * :mod:`dev_lab.dev.machinereclaim` -- the machine reclaim CLOCK: on Stop, a bounded pass over all ``[repos]``.

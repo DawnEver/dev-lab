@@ -277,7 +277,9 @@ One byte sequence per value; `content_hash = sha256(canonical bytes)`, hex.
 
 `python -m dev_lab.dev.irschema generate` writes `<package_dir>/_ir_<module>.py` for each module. The
 files are git-ignored by the repository's root `.gitignore` (`IR-GENERATED-NOT-IGNORED` otherwise); no other file is
-generated inside the package directory. No Pydantic; the runtime and codec need `numpy` only,
+generated inside the package directory. Every `dep --bootstrap`, `dep --sync` and HPC prep job runs it under the
+environment it just published, and the family pytest plugin runs it before collection, so a fresh tree (a worktree,
+a serve host's run tree) imports its package. No Pydantic; the runtime and codec need `numpy` only,
 and the codec imports the declared `boundary` module.
 
 - Records are `@dataclass(frozen=True, slots=True, kw_only=True)`; `__post_init__` validates and

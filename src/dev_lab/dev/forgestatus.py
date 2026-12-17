@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import gzip
 import json
 import re
 import sys
@@ -41,11 +40,11 @@ from typing import Any, Final
 from urllib.parse import quote, urlsplit
 
 import lab_commons.launch as _door
-from lab_commons.hpc.testcells import TestCell
 from lab_commons.log import emit
-from lab_commons.outcomes import Conclusion, Status
+from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev._forge_journal import Durable, Probe
+from dev_lab.dev._forgestatus_record import attached, not_ok, record, red_lines
 from dev_lab.dev.failprint import Fingerprints, subjects_of
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S, Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
@@ -96,8 +95,6 @@ _FULL_SHA: Final = re.compile(r'[0-9a-f]{40}')
 #: The door a red part a CI job produced names for its job log (:mod:`dev_lab.dev.forgeci`, which reads this module).
 CI_LOGS_DOOR: Final = f'{running_interpreter()} -m dev_lab.dev.forge ci logs {{sha}} --failed'
 
-#: How many failing node ids ``status show`` prints before it says how many it left out.
-FAILING_LIMIT: Final = 20
 
 _STATE_FOR: Final[dict[Conclusion, str]] = {
     Conclusion.PASS: 'success',
@@ -259,77 +256,17 @@ def verdict_commit(
     return head_before
 
 
-#: A run record's file suffix (``lab_commons.hpc.records``: ``run-<sha>-<part>-<req>.json.gz``).
-RECORD_SUFFIX: Final = '.json.gz'
-#: URL path segments of a forge ATTACHMENT: a Gitea attachment (``/attachments/<uuid>``, no suffix) or a release
-#: asset. A target holding one is an attached record and is read as one; any other target -- an outage's Actions run
-#: page -- is no record, and fetching it as one reads the HTML page's 406.
-ATTACHMENT_SEGMENTS: Final = ('/attachments/', '/releases/download/')
-#: The door that reads what a run published on the records home through the forge client (no ssh, no tree).
-RECORD_DOOR: Final = 'python -m dev_lab.dev.forge run show {sha}'
-
-
-def _attached(url: str) -> bool:
-    path = urlsplit(url).path
-    return path.endswith(RECORD_SUFFIX) or any(segment in path for segment in ATTACHMENT_SEGMENTS)
-
-
-def _not_ok(status: CommitStatus, client: Client, sha: str) -> tuple[dict[str, TestCell], int] | str:
-    """``({node: cell} of every test not ``ok``, how many cells)`` in the record behind *status*, or why not read."""
-    door = RECORD_DOOR.format(sha=sha)
-    if not status.url:
-        return f'  no record is attached to this part; what the run published: {door}'
-    if not _attached(status.url):  # an outage's target is its run page, not a record
-        return f'  no record is attached to this part; its target is {status.url}; what the run published: {door}'
-    try:
-        record = json.loads(gzip.decompress(client.download(status.url)).decode('utf-8'))
-    except (ForgeCallFailed, OSError, ValueError) as failed:
-        return (
-            f'  the record is attached at {status.url} but could not be read as a run record ({failed}); door: {door}'
-        )
-    cells = record.get('cells') or {}
-    found = {node: TestCell.from_plain(plain) for node, plain in cells.items() if isinstance(plain, Mapping)}
-    return {node: cell for node, cell in sorted(found.items()) if cell.status is not Status.OK}, len(cells)
-
-
-def _red_lines(
-    status: CommitStatus, client: Client, sha: str, known: Mapping[str, frozenset[str]] | None
-) -> tuple[str, ...]:
-    """Every test the record behind *status* does not call ``ok``, with its own word, or why it cannot say.
-
-    With *known* (the base's not-ok nodes per part), each is labeled ``inherited`` (red on the base too) or ``NEW``.
-    """
-    read = _not_ok(status, client, sha)
-    if isinstance(read, str):
-        return (read,)
-    not_ok, total = read
-    base = known.get(status.context) if known is not None else None
-
-    def label(node: str) -> str:
-        if known is None:
-            return ''
-        return '  inherited' if base is not None and node in base else '  NEW'
-
-    nodes = list(not_ok)
-    shown = [f'  - {node}  {not_ok[node].word()}{label(node)}' for node in nodes[:FAILING_LIMIT]]
-    more = [f'  ... and {len(nodes) - FAILING_LIMIT} more'] if len(nodes) > FAILING_LIMIT else []
-    tally = []
-    if known is not None:
-        new = sum(1 for node in nodes if label(node) == '  NEW')
-        tally = [f'  against the base: {len(nodes) - new} inherited, {new} new']
-    return (f'  not ok: {len(nodes)} of {total} test(s)', *tally, *shown, *more, f'  record: {status.url}')
-
-
 def known_fingerprints(client: Client, sha: str) -> Fingerprints:
     """Every part's not-ok node ids of *sha*, each with the subjects its failure names (:mod:`dev_lab.dev.failprint`).
 
     A part whose record cannot be read contributes nothing (every red against it then reads ``NEW`` -- never a
-    false ``inherited``).
+    false ``inherited``). Only an ATTACHED record is read: the merge gate asks this of a head, its base and the
+    integration tip every tick, and a records-home listing per unsettled status is no part of its judgment.
     """
     prints: dict[str, dict[str, frozenset[str]]] = {}
     for status in status_list(client, sha):
-        read = _not_ok(status, client, sha) if status.state != 'success' else ({}, 0)
-        cells = read[0] if not isinstance(read, str) else {}
+        read = record(status, client, sha) if status.state != 'success' and attached(status.url) else ''
+        cells = not_ok(read[0])[0] if not isinstance(read, str) else {}
         prints[status.context] = {node: subjects_of(cell.why) for node, cell in cells.items()}
     return prints
 
@@ -355,7 +292,8 @@ def status_show(client: Client, sha: str, *, part: str = '', against: str = '') 
     """``forge status show``: each part's verdict, and WHICH tests failed in it.
 
     A verdict line answers "is it green"; the reason it is red is in the record the status carries as its
-    target URL (:mod:`dev_lab.dev.forgerecords`), one cell per test. *part* narrows the answer to one.
+    target URL, or else the records home holds (:mod:`dev_lab.dev.forgerecords`), one cell per test, each red
+    printed with the tail of its why; a lookup that finds none says where it looked. *part* narrows the answer.
     *against* (a base sha, e.g. the integration tip) labels each red ``inherited`` or ``NEW``
     (:func:`known_reds`); ``show <integration tip>`` alone IS the list of the known reds.
     """
@@ -366,7 +304,7 @@ def status_show(client: Client, sha: str, *, part: str = '', against: str = '') 
             continue
         lines.append(f'{status.context}  {status.state}  {status.description}')
         if status.state != 'success':
-            lines += list(_red_lines(status, client, sha, known))
+            lines += list(red_lines(status, client, sha, known))
         if status.state in {'failure', 'error'} and '/actions/' in urlsplit(status.url).path:
             lines.append(f'  its job log (a CI job produced it): {CI_LOGS_DOOR.format(sha=sha)}')
     return tuple(lines if len(lines) > bool(against) else (f'{sha[:12]} carries no {part or "tests/<part>"} status',))

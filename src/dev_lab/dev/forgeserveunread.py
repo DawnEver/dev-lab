@@ -30,16 +30,13 @@ from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgeservedeclared import DeclarationRefused
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.forgework import Client
-from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.lanepolicy import KitOlderThanDeclaration, load_policy
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import BASE, UndeclaredPart, part_context, required_at
 from dev_lab.dev.producer import CLASS_FIELD, RETRYABLE, Owner
 from dev_lab.supervise.card import installed_sha
 
-__all__ = ['REDEPLOY', 'UNKNOWN_KEY', 'RepoUnread', 'lock_pin', 'post_unread', 'readable', 'unread_cause']
-
-#: What a reader's refusal of a key it does not know says -- the kit is older than the declaration.
-UNKNOWN_KEY: Final = 'unknown key(s)'
+__all__ = ['REDEPLOY', 'RepoUnread', 'lock_pin', 'post_unread', 'readable', 'unread_cause']
 
 #: The door that brings a host kit to the integration tip; ``{account}`` is the serving account.
 REDEPLOY: Final = 'python -m dev_lab.dev.hpcaccount deploy-fleet --account {account} --at-integration'
@@ -85,7 +82,7 @@ def unread_cause(root: Path, failure: BaseException, *, host: str, account: str)
     """The one line a head is told: the host, the cause (the kit behind for an unknown key) and the door."""
     cause = ' '.join(str(failure).split()) or type(failure).__name__
     door = REDEPLOY.format(account=account or '<account>')
-    if UNKNOWN_KEY in cause:
+    if isinstance(failure, KitOlderThanDeclaration):
         pin = lock_pin(root) or 'unreadable'
         kit = installed_sha()[:_SHA]
         return (

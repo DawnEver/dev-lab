@@ -75,7 +75,7 @@ from dev_lab.dev.forgegates import Wall, counts_as_verdict
 from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
-from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
+from dev_lab.dev.hpcaccount.session import INTEGRATOR, looked_for, roles
 from dev_lab.dev.netverb import Attempt, run_network_verb
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
@@ -181,8 +181,8 @@ def _integrator_or_refuse(verb: str) -> bool:
         return True
     emit(
         f'[breakglass] {verb} belongs to the integrator alone and this session does not hold the {INTEGRATOR} role (a '
-        'consent credential: python -m dev_lab.dev.hpcaccount.session status). A seat lands by its own door: mark '
-        'the PR ready (`python -m dev_lab.dev.forge pr ready <n>`); the integrator lands it',
+        f'consent credential: python -m dev_lab.dev.hpcaccount.session status): {looked_for()}\nDoor: a seat lands by '
+        'its own door: mark the PR ready (`python -m dev_lab.dev.forge pr ready <n>`); the integrator lands it',
         err=True,
     )
     return False

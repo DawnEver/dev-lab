@@ -15,7 +15,7 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, prheads, privatemarkers, queuecomment, rulingcomment
+from dev_lab.dev import boardroll, forgedraft, forgepr, prheads, privatemarkers, queuecomment, rulingcomment
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.forgepublish import issue_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
@@ -36,6 +36,8 @@ __all__ = [
 
 #: The help of every ``--body-file``: the door for text a console cannot carry through argv.
 _BODY_FILE = 'the body from this UTF-8 file (- is stdin): every character arrives, whatever the console code page'
+#: The help of an issue argument that also takes ``board`` (D656).
+_BOARD = f'an issue number, or `{boardroll.BOARD}`: the ONE open issue labeled `{boardroll.BOARD}`'
 #: What a channel that could not carry the text leaves of it: U+FFFD, or a lone surrogate (an undecodable byte).
 _LOST = re.compile(r'[\ufffd\ud800-\udfff]')
 #: EVERY ``forge pr`` verb and what it does: the one table the parser, ``pr --help``, the dispatcher
@@ -96,9 +98,9 @@ def _edit_args(editing: argparse.ArgumentParser) -> None:
     )
 
 
-def _issue_number(sub: argparse.ArgumentParser) -> None:
-    """``issue view|close N``; a tracked issue's close is ``forge task verify N --close`` (CLOSE-ON-VERIFIED-ORIGIN)."""
-    sub.add_argument('number', type=int)
+def _issue_number(sub: argparse.ArgumentParser, *, board: bool = False) -> None:
+    """``issue view|lock|close N`` (*board*: or ``board``); a tracked issue closes by ``task verify N --close``."""
+    sub.add_argument('number', type=boardroll.issue_ref if board else int, help=_BOARD if board else None)
 
 
 def pr_verbs(names: Iterable[str]) -> str:
@@ -140,8 +142,8 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument('--state', choices=('open', 'closed', 'all'), default='open')
     listing.add_argument('--limit', type=int, default=30)
     listing.add_argument('--label', action='append', default=[], help='only issues carrying it (repeatable)')
-    for name in ('view', 'close'):
-        _issue_number(_verb(issue, name))
+    for name in ('view', 'lock', 'close'):
+        _issue_number(_verb(issue, name), board=name != 'close')
     _reopen_args(_verb(issue, 'reopen'))
     create = _verb(issue, 'create')
     create.add_argument('--title', required=True)
@@ -154,7 +156,7 @@ def parser() -> argparse.ArgumentParser:
     label.add_argument('--add', nargs='+', default=[], help='labels to put on it; a missing one is created first')
     label.add_argument('--remove', nargs='+', default=[], help='labels to take off it')
     comment = _verb(issue, 'comment')
-    comment.add_argument('number', type=int)
+    _issue_number(comment, board=True)
     comment.add_argument('--body', default='')
     comment.add_argument('--body-file', help=_BODY_FILE)
     comment.add_argument(

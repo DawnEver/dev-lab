@@ -83,7 +83,7 @@ with importing(entry=__name__ == '__main__'):
     from dev_lab.dev.forgework import Client
     from dev_lab.dev.hook_install import HOOKS_STEP
     from dev_lab.dev.inflight import RunKey, box_directory, run_once
-    from dev_lab.dev.irschema import stale_refusal
+    from dev_lab.dev.irschema import generated, stale_refusal
     from dev_lab.dev.layout import scan_refusal
     from dev_lab.dev.localpart import part_selection, post_cited, post_part
     from dev_lab.dev.lockpins import lock_freshness
@@ -222,8 +222,9 @@ def _main(argv: list[str] | None) -> int:
     posted, arguments, shard, why = _selection(root, parsed.part, arguments)
     parsed.rerun = parsed.rerun or shard is not None  # a slice never cites, nor is cited as, the whole part
     refused = refused or why or scan_refusal(root)  # DECLARED-LAYOUT / NO-BACKUP-COPIES, every run
-    # IR-STALE-GENERATED / IR-GENERATED-NOT-IGNORED (dev.irschema); OWNER-DAG / NO-DETOUR, when declared
-    refused = refused or stale_refusal(root) or ownerdag.refusal(root) or passthrough.refusal(root)
+    # The IR written first (a fresh tree has none: dev.irschema.generated), then IR-STALE-GENERATED /
+    # IR-GENERATED-NOT-IGNORED; OWNER-DAG / NO-DETOUR, when declared
+    refused = refused or generated(root) or stale_refusal(root) or ownerdag.refusal(root) or passthrough.refusal(root)
     if parsed.part == cargostep.PART:  # T8: the Rust suite is its own part, produced natively beside pytest
         early: int | None = cargostep.produce(root)
     else:

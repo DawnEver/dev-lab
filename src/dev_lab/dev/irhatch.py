@@ -20,6 +20,7 @@ from hatchling.plugin import hookimpl
 
 from dev_lab.dev import irpython
 from dev_lab.dev.ircheck import load
+from dev_lab.dev.irschema import generated
 
 __all__ = ['IrSchemaBuildHook', 'hatch_register_build_hook']
 
@@ -32,10 +33,11 @@ class IrSchemaBuildHook(BuildHookInterface):
     def initialize(self, version: str, build_data: dict) -> None:  # noqa: ARG002 -- hatchling's signature
         """Write the generated modules and add them to the build's artifacts."""
         root = Path(self.root)
+        if why := generated(root):  # the one IR writer
+            raise ValueError(why)
         ir = load(root)
         if ir is None:
             return
-        irpython.write(ir)
         artifacts = build_data.setdefault('artifacts', [])
         artifacts.extend(path.relative_to(root).as_posix() for path in irpython.expected_files(ir))
 

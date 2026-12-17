@@ -1,9 +1,9 @@
 # Fan-out
 
-Parallel work happens in worktrees, one branch each, each with its own `.venv`. Create the worktree at an
-explicit sha under `.claude/worktrees/`, bootstrap its environment, split work by file-disjointness, measure
-only what you touched, commit, and push (a subagent hands its SHA back instead). Proving the combination is the
-forge's job, not yours.
+Parallel work happens in worktrees, one LOCAL branch each, each with its own `.venv`. Create the worktree under
+`.claude/worktrees/`, bootstrap its environment, split work by file-disjointness, measure only what you touched,
+commit, and merge the lane into the task's one `pr/<task>/integration`, which is the only branch pushed (user
+ruling D103; a subagent hands its SHA back instead). Proving the combination is the forge's job, not yours.
 
 ## Environments: each worktree owns its venv
 
@@ -59,9 +59,16 @@ forge's job, not yours.
 
 ## Setting up a lane
 
-- Branch from the current integration tip, never from `main`.
-- **Create the worktree at an explicit commit, inside the repo**:
-  `git worktree add --detach .claude/worktrees/<name> <sha>` ([worktrees stay inside](worktrees.md)).
+- A lane is LOCAL: it is never pushed and never a PR head. Only the task's `pr/<task>/integration` lives on
+  origin (user ruling D103); the pre-push `session-branch` row refuses an agent's push of any other `pr/*` head,
+  a `train/*` head or a `pr/<number>` head, naming the merge door.
+- `python -m dev_lab.dev.task start <task>/<feature>` cuts the lane `lane/<task>/<feature>` from origin's
+  `pr/<task>/integration` in its own worktree, pushes nothing and opens no PR; it names the fold door. A lane
+  names its task, so a repo requiring a task branch commits on it. `task start <task>/integration` is the claim
+  of the task's one branch (a new ref and its draft PR).
+- Or by hand: branch from the task's integration tip, never from `main`, and **create the worktree at an explicit
+  commit, inside the repo**: `git worktree add --detach .claude/worktrees/<name> <sha>`
+  ([worktrees stay inside](worktrees.md)).
 - **Split by file-disjointness.** Shared hotspots (an entry-point module, the central chain, the registries
   every feature touches) go to ONE lane, or are serialized.
 - There is no lane ledger: `python -m dev_lab.dev.worktrees` lists the trees, `--prune` reclaims clean,
@@ -103,9 +110,11 @@ forge's job, not yours.
 
 ## Landing
 
-- Each lane: implement, measure, commit on its branch, push (or hand the SHA back), report SHAs, the
+- Each lane: implement, measure, commit on its branch (a subagent hands the SHA back), report SHAs, the
   measurement and every file touched.
-- Keep the branch current with `forge sync`; open a PR into integration when it should be taken.
-- The forge merges a PR whose parts stand PASS ([the integration branch](integration.md)).
-- Once merged, delete the worktree, its output directory and the branch, tree clean first
-  ([one branch per session](branch-set.md)).
+- Fold it: in the worktree of `pr/<task>/integration`, `git merge <lane>`, then
+  `python -m dev_lab.dev.netverb -- git push origin pr/<task>/integration`. The lane itself is never pushed.
+- The task's ONE PR is its integration branch's, into the integration branch; there is no PR per lane or
+  feature. The forge merges it once its parts stand PASS ([the integration branch](integration.md)).
+- Once merged into `pr/<task>/integration`, delete the worktree, its output directory and the lane, tree clean
+  first ([one branch per session](branch-set.md)).

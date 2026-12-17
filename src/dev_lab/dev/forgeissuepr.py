@@ -1,9 +1,11 @@
 """``python -m dev_lab.dev.forge issue|pr <verb>`` -- the issue/PR door the noun dispatch falls back to.
 
 Every ``issue`` and ``pr`` verb no door module of its own owns (:data:`dev_lab.dev.forgecli.PR_VERBS`,
-:data:`~dev_lab.dev.forgecli.ISSUE_VERBS`) lands here: list, view, create, comment, close, label, reopen, retarget,
-edit. Split from :mod:`dev_lab.dev.forgecli` so the dispatch imports this door (and its forge client, admission and
-notices) only when an issue/PR verb runs, never to start another verb.
+:data:`~dev_lab.dev.forgecli.ISSUE_VERBS`) lands here: list, view, create, comment, close, label, lock, reopen,
+retarget, edit. ``board`` names the live board wherever ``issue comment|view|lock`` takes a number, and a post on a
+retired board is refused first (:func:`dev_lab.dev.boardroll.door`, D656). Split from :mod:`dev_lab.dev.forgecli`
+so the dispatch imports this door (and its forge client, admission and notices) only when an issue/PR verb runs, never
+to start another verb.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import (
     _forgecli_args,
+    boardroll,
     branchnotices,
     forgedraft,
     forgehome,
@@ -53,6 +56,10 @@ if TYPE_CHECKING:
 
 __all__ = ['NOT_ARMED', 'READ_BUDGET_S', 'WRITE_BUDGET_S', 'issue_and_pr']
 
+#: The ``issue`` verbs whose number the board door judges: ``board`` resolves for view/lock/comment, and a post
+#: (comment, reopen) on a retired board is refused. Every other verb's number is a plain int the door returns as is.
+_BOARD_VERBS: Final = frozenset({'view', 'lock', 'comment', 'reopen'})
+
 
 def _dispatch(
     client: Client, args: argparse.Namespace, root: Path
@@ -64,6 +71,7 @@ def _dispatch(
         ('issue', 'comment'): lambda: _commented(client, args),
         ('issue', 'close'): lambda: issuetracked.close(client, root, args.number, None, load_policy(root).integration),
         ('issue', 'label'): lambda: _relabeled(client, args),
+        ('issue', 'lock'): lambda: _locked(client, args.number),
         ('pr', 'create'): lambda: client.pr_create(
             args.title, _forgecli_args.declared_body(args), head=args.head, base=args.base, draft=not args.ready
         ),
@@ -107,6 +115,34 @@ def _commented(client: Client, args: argparse.Namespace) -> Comment:
         done = client.comment_attach(posted.id, name, content)
         emit(f'attached {done.name} {done.url} sha256={done.sha256} bytes={done.size}', err=args.json)
     return posted
+
+
+def _locked(client: Client, number: int) -> Issue:
+    """Lock issue *number* through :func:`dev_lab.dev.boardroll.locked`; its NOT LOCKED line is the refusal."""
+    if (said := boardroll.locked(client, number)).startswith(boardroll.NOT_LOCKED):
+        raise boardroll.BoardRefused(said)
+    return client.issue_view(number)
+
+
+def _board(
+    args: argparse.Namespace, root: Path, env: Mapping[str, str] | None, transport: Transport, *, posts: bool
+) -> str | None:
+    """Resolve ``board`` in *args* to the live board's number, and with *posts* refuse a post on a retired board.
+
+    Run twice: resolving first (a number asks nothing), the post check after the local walls, so a text's private
+    markers are refused before this door's first forge call.
+    """
+    if args.noun != 'issue' or args.verb not in _BOARD_VERBS:
+        return None
+    try:
+        args.number = boardroll.door(
+            lambda: client_for(root, env=env, transport=transport, repo=args.repo),
+            args.number,
+            posts=posts and args.verb in {'comment', 'reopen'},
+        )
+    except boardroll.BoardRefused as refused:
+        return str(refused)
+    return None
 
 
 def _pulls(client: Client, args: argparse.Namespace) -> tuple[PullRequest, ...]:
@@ -240,7 +276,12 @@ def issue_and_pr(
     budget = budget_s if _budgeted(args.noun, args.verb) else write_budget_s
     clock = NetworkClock()  # local git work (pr create's trial walk) is set aside, off the budget
     transport = within(transport, clock() + budget, f'forge {args.noun} {args.verb}', budget, now=clock)
-    if (refused := _forgecli_args.refused(parser, args, root, env, transport)) is not None:
+    refused = (
+        _board(args, root, env, transport, posts=False)
+        or _forgecli_args.refused(parser, args, root, env, transport)
+        or _board(args, root, env, transport, posts=True)
+    )
+    if refused is not None:
         emit(refused, err=True)
         walls.refused_text(root, refused, reason=f'forge {args.noun} {args.verb}')
         return 1

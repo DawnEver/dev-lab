@@ -100,19 +100,47 @@ def _on_integration(checkout: Path, branch: str | None) -> bool:
 
 
 def looked_for(session: str | None = None) -> str:
-    """Which identities :func:`holder` looks for and where the task came from -- for a refusal that names its cause."""
+    """Which identities :func:`holder` looks for, and the checkout, branch and task it read: a refusal's cause.
+
+    A passed role checkout proving no integrator task is said so, with its door (:func:`_off_role`).
+    """
     session = session_of() if session is None else session
     checkout, passed = proving_checkout()
     task = _task()
-    how = f"the parent's checkout {checkout} ({CHECKOUT_ENV})" if passed else (
-        f"this checkout {checkout} -- no parent's checkout was passed ({CHECKOUT_ENV} unset)"
+    on = f'on branch {branch}' if (branch := branch_of(checkout)) else 'on no branch'
+    how = f'the role checkout {checkout} {on} ({CHECKOUT_ENV})' if passed else (
+        f'this checkout {checkout} {on} -- no role checkout was passed ({CHECKOUT_ENV} unset)'
     )  # fmt: skip
     named = task or (
         f'(none: its branch names no open task -- a pr/<task>/* head, or the declared integration branch for an '
         f'open task {INTEGRATOR!r})'
     )
-    return (
+    said = (
         f'the integrator role was looked for as session {session or "(none)"} or task {named}, the task read from {how}'
+    )
+    return said + (_off_role(checkout, task) if passed else '')
+
+
+def _off_role(checkout: Path, task: str | None) -> str:
+    """Why the role checkout *checkout* (working on *task*) proves no integrator, and its door; ``''`` when it does.
+
+    Issue 2026-12-17: the role checkout was an old worktree left on another task's branch, so the lookup read that
+    task, and the refusal said neither where it read nor which branch would prove the role.
+    """
+    try:
+        integrator = task_in(ledger(), INTEGRATOR)
+    except ValueError, LookupError, OSError:
+        integrator = f'(none open: no task {INTEGRATOR!r} in the ledger)'
+    if task == integrator or role_checkout(checkout):
+        return ''
+    try:
+        integration = load_policy(checkout).integration
+    except ValueError, OSError:
+        integration = 'the declared integration branch'
+    return (
+        f'. That branch works on {task or "no open task"}, not the integrator task {integrator}.\n'
+        f'Door: point {CHECKOUT_ENV} at a checkout of {integration} (or of a pr/{INTEGRATOR}/* head), or unset '
+        f'{CHECKOUT_ENV} to read the checkout this session runs in'
     )
 
 

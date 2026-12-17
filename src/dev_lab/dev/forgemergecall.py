@@ -10,7 +10,7 @@ import urllib.parse
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Final, cast
 
-from dev_lab.dev import forgepr, forgestatus, sessionprs
+from dev_lab.dev import forgepr, forgestatus, sessionprs, taskhead
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgework import GITHUB
 from dev_lab.dev.prcurrent import HOOK_ID, RULE, SYNC
@@ -117,9 +117,14 @@ def delete_merged_head(client: Client, number: int, *, head: str) -> str:
 
 
 def _withheld(client: Client, landed: PullRequest, head: str) -> str | None:
-    """Why merged *landed*'s head branch may not be deleted losslessly, or ``None``: its tip is the merged *head*."""
+    """Why merged *landed*'s head branch may not be deleted losslessly, or ``None``: its tip is the merged *head*.
+
+    A task's integration branch is never deleted (O78): it outlives every landing (:func:`taskhead.outlives_landing`).
+    """
     branch = landed.head
     kept = f'head branch {branch} KEPT'
+    if taskhead.outlives_landing(branch):
+        return f'{kept}: {taskhead.LONG_LIVED}'
     why = (
         f'the forge does not hold #{landed.number} merged, so its commits are not known in {landed.base}'
         if not landed.merged or not landed.merge_sha

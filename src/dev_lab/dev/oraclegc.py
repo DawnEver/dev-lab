@@ -4,10 +4,17 @@ The object store (``[storage] objects``, :func:`dev_lab.dev.storage.lock_objects
 write-once: an object lives under ``sha256/<sha>`` (:data:`lab_commons.objects.OBJECTS_PREFIX`), and a repo names
 the objects it needs by sha256 in a committed lock file (:data:`LOCK_NAMES`). The GC ROOTS are every lock on EVERY
 branch of EVERY family repo (``[repos]`` of the machine file): a branch nobody has merged yet still needs its objects.
+A root that is a reference MANIFEST roots its members too, transitively (:func:`~dev_lab.dev.oraclegcstore.expand`):
+a consumer's lock names only the manifest of a reference result, never the member objects it is made of.
 
 This lane is REPORT-ONLY: there is no delete verb. ``report`` writes, under
 ``<output>/<yy>/<mm>/<dd>/oraclegc/``, the objects no root names (size and age), the sha256s a lock names that the
 store does not hold, and totals. A later ``--apply`` is a separate user ruling.
+
+UNKNOWN IS KEPT. A root that could not be read -- refused, missing from the store, or past the read bound
+(:data:`~dev_lab.dev.oraclegcstore.MANIFEST_BYTES`) -- may be a manifest, so what it names is unknown: the report
+lists each such root with its cause, and while one stands it lists the objects no read root names as UNKNOWN, none
+as unreferenced. ``apply``, whenever it is ruled, deletes only the unreferenced list and keeps every unknown object.
 
 WHICH FILES NAME ROOTS. ALWAYS every tracked ``*.lock`` whose rows name an object by a bare sha256 (discovered by
 content: a package manager's ``sha256:<hex>`` digests do not count), plus :data:`LOCK_NAMES`, any ``--lock`` name and
@@ -37,7 +44,7 @@ import argparse
 import re
 import subprocess
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
@@ -48,12 +55,10 @@ from lab_commons import launch as _door
 from lab_commons.config import section
 from lab_commons.home import repos
 from lab_commons.log import emit
-from lab_commons.objects import OBJECTS_PREFIX
 
-from dev_lab.dev.artifactstores import RcloneStore
 from dev_lab.dev.datedlog import dated_log, declared_output
 from dev_lab.dev.netverb import run_network_verb
-from dev_lab.dev.storage import lock_objects
+from dev_lab.dev.oraclegcstore import ObjectStore, Store, Stored, Unread, expand, listed
 
 __all__ = [
     'FAMILY_TABLE',
@@ -67,8 +72,6 @@ __all__ = [
     'PatternRefused',
     'Report',
     'RootsUnread',
-    'Store',
-    'Stored',
     'Unreferenced',
     'collect_roots',
     'family_patterns',
@@ -84,8 +87,6 @@ LOCK_NAMES: Final = ('references.lock', 'baselines.lock')
 #: The report's kind: its leaf directory under the dated output tree.
 KIND: Final = 'oraclegc'
 
-#: A stored object's key: ``sha256/<sha>``, two segments.
-_KEY_SEGMENTS: Final = 2
 _SHA256: Final = re.compile(r'(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])')
 _HEAD: Final = re.compile(r'^([0-9a-f]{40})\trefs/heads/(\S+)$', re.MULTILINE)
 _GIT: Final = 'git'
@@ -138,14 +139,6 @@ class Forge(Protocol):
         ...
 
 
-class Store(Protocol):
-    """The object store's listing: ``rclone lsjson -R`` rows (``Path``, ``Size``, ``ModTime``), every key."""
-
-    def files(self) -> list[dict[str, Any]]:
-        """Every file the store holds, paths relative to its root."""
-        ...
-
-
 @dataclass(frozen=True)
 class GitForge:
     """The forge as ``git ls-remote --heads origin``, through the network-verb door."""
@@ -161,15 +154,6 @@ class GitForge:
             msg = f'{name}: the forge listed no branches ({done.remedy})'
             raise RootsUnread(msg)
         return found
-
-
-@dataclass(frozen=True)
-class Stored:
-    """One object the store holds."""
-
-    sha256: str
-    bytes: int
-    modified: datetime
 
 
 @dataclass(frozen=True)
@@ -200,6 +184,8 @@ class Report:
     missing: tuple[Missing, ...]
     foreign: tuple[str, ...] = field(default=())
     rooted: tuple[str, ...] = field(default=())
+    unread: tuple[Unread, ...] = field(default=())
+    unknown: tuple[Unreferenced, ...] = field(default=())
 
 
 def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -345,19 +331,6 @@ def collect_roots(
     return roots, branches
 
 
-def _listed(rows: Iterable[Mapping[str, Any]]) -> tuple[list[Stored], list[str]]:
-    stored: list[Stored] = []
-    foreign: list[str] = []
-    for row in rows:
-        parts = PurePosixPath(row['Path']).parts
-        if len(parts) == _KEY_SEGMENTS and parts[0] == OBJECTS_PREFIX and _SHA256.fullmatch(parts[1]):
-            when = datetime.fromisoformat(str(row['ModTime']))
-            stored.append(Stored(parts[1], int(row['Size']), when))
-        else:
-            foreign.append(row['Path'])
-    return stored, foreign
-
-
 def report(
     repos: Mapping[str, Path],
     forge: Forge,
@@ -367,19 +340,20 @@ def report(
     names: Sequence[str] = LOCK_NAMES,
     family: Mapping[str, Sequence[Pattern]] | None = None,
 ) -> Report:
-    """The roots first (a partial set raises before the store is asked), then the store against them."""
+    """The roots first (a partial set raises before the store is asked), then their manifests, then the store."""
     roots, branches = collect_roots(repos, forge, names=names, family=family)
     rooted = tuple(sorted({where for named in roots.values() for where in named}))
-    stored, foreign = _listed(store.files())
+    stored, foreign = listed(store.files())
+    unread = expand(roots, stored, store)
     held = {item.sha256 for item in stored}
-    unreferenced = tuple(
+    unnamed = tuple(
         Unreferenced(item, (now - item.modified).total_seconds() / 86400)
         for item in sorted(stored, key=lambda s: s.modified)
         if item.sha256 not in roots
     )
     missing = tuple(Missing(sha, tuple(where)) for sha, where in sorted(roots.items()) if sha not in held)
-    return Report(tuple(sorted(repos)), branches, tuple(stored), len(held & roots.keys()), unreferenced, missing,
-                  tuple(sorted(foreign)), rooted)  # fmt: skip
+    return Report(tuple(sorted(repos)), branches, tuple(stored), len(held & roots.keys()), () if unread else unnamed,
+                  missing, tuple(sorted(foreign)), rooted, unread, unnamed if unread else ())  # fmt: skip
 
 
 def _mib(size: int) -> str:
@@ -396,6 +370,7 @@ def render(found: Report, *, now: datetime) -> str:
         f'- stored: {len(found.stored)} objects, {_mib(sum(item.bytes for item in found.stored))}',
         f'- referenced and held: {found.referenced}',
         f'- unreferenced: {len(found.unreferenced)} objects, {_mib(loose)}',
+        f'- unknown, kept: {len(found.unknown)} objects ({len(found.unread)} roots could not be read)',
         f'- referenced but missing: {len(found.missing)}',
         f'- not an object key: {len(found.foreign)}',
         '',
@@ -404,6 +379,16 @@ def render(found: Report, *, now: datetime) -> str:
         '| sha256 | bytes | age (days) |',
         '|---|---:|---:|',
         *(f'| `{u.stored.sha256}` | {u.stored.bytes} | {u.age_days:.1f} |' for u in found.unreferenced),
+        '',
+        '## Unknown objects, kept: no read root names them, and a root could not be read',
+        '',
+        *(f'- `{u.stored.sha256}` ({u.stored.bytes} bytes)' for u in found.unknown),
+        '',
+        '## Roots that could not be read',
+        '',
+        '| sha256 | cause |',
+        '|---|---|',
+        *(f'| `{u.sha256}` | {u.cause} |' for u in found.unread),
         '',
         '## Referenced but missing',
         '',
@@ -420,20 +405,6 @@ def render(found: Report, *, now: datetime) -> str:
         *(f'- `{where}`' for where in found.rooted),
     ]
     return '\n'.join(lines) + '\n'
-
-
-@dataclass(frozen=True)
-class _ObjectStore:
-    """The declared object store's listing, through :class:`~dev_lab.dev.artifactstores.RcloneStore`."""
-
-    tree: Path
-
-    def files(self) -> list[dict[str, Any]]:
-        objects = lock_objects(self.tree)
-        if objects is None:
-            msg = 'the family declares no object store ([storage] objects): there is nothing to collect'
-            raise SystemExit(msg)
-        return RcloneStore(objects.remote, '', objects.rclone).files('')
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -458,7 +429,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         found = report(
             repos(),
             GitForge(),
-            _ObjectStore(tree),
+            ObjectStore(tree),
             now=now,
             names=(*LOCK_NAMES, *cast('list[str]', args.lock or [])),
             family=family,

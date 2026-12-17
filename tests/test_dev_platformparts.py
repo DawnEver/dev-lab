@@ -12,6 +12,7 @@ from lab_commons.hpc import __main__ as hpc_cli
 from lab_commons.hpc.grants import Machine
 from lab_commons.hpc.needsets import BASE, Vocabulary, read_vocabulary
 from lab_commons.hpc.records import write_record
+from lab_commons.hpc.shell import nothing_collected
 from lab_commons.hpc.testcells import TestCell
 from lab_commons.hpc.tree import NotSubmitted
 from lab_commons.outcomes import Cell, Conclusion, Expectation, Reason, Status
@@ -537,3 +538,22 @@ def test_a_release_naming_an_env_build_log_names_the_look_door_whole() -> None:
     said = forgerunpost_reason(RuntimeError(f'env build failed {log}'))
     assert f'{log} (look envlog) class=environment' in said
     assert said.endswith('class=environment')
+
+
+#: What the cluster collector writes when the run fails as a whole (lab_commons.hpc.collect), as measured 2026-12-17.
+_MISSING = "No module named 'consumer.contracts.generated'"
+TREE = f'/lab/runs/{SHA}/tree'
+_COLLECTION_DIED = f'ERROR collection run failed -- pytest exit 4: E   ModuleNotFoundError: {_MISSING}'
+
+
+def test_a_collection_that_died_is_released_naming_its_cause() -> None:
+    """Every consumer base part on the serve host read ``inconclusive (exit 3) -- no part``: the cause was cut off."""
+    said = forgerunpost_reason(NotSubmitted(nothing_collected(TREE, 'tests', _COLLECTION_DIED + '\n')))
+    assert 'collection failed: ModuleNotFoundError: consumer.contracts.generated' in said, said
+    assert said.endswith('class=environment')
+
+
+def test_planted_an_empty_collection_names_no_collection_failure() -> None:
+    said = forgerunpost_reason(NotSubmitted(nothing_collected(TREE, 'tests', '')))
+    assert 'collection failed' not in said
+    assert 'not submitted' in said

@@ -373,6 +373,24 @@ def test_an_unmerged_ephemeral_branch_is_listed_with_its_doors_and_never_deleted
     assert 'branchprune discard pr/unmerged --approved' in stale.body
 
 
+def test_a_merged_idle_task_integration_branch_is_never_pruned(tmp_path: Path) -> None:
+    """O78: ``pr/<task>/integration`` outlives its landing (D103); PLANTED CONTROL: a merged feature head is pruned."""
+    root, _ = _planted(tmp_path)
+    for name in ('pr/done/integration', 'pr/done-feature'):
+        _git(root, 'checkout', '-qb', name, 'main')
+        _commit(root, name.replace('/', '-'))
+        _git(root, 'push', '-q', 'origin', name)
+        _git(root, 'checkout', '-q', 'integrate/main')
+        _git(root, 'merge', '-q', '--no-ff', '-m', f'merge {name}', name)
+    _git(root, 'push', '-q', 'origin', 'integrate/main')
+    _git(root, 'fetch', '-q', 'origin')
+    branchset = BranchSet('main', frozenset({'integrate/main', 'feat/session'}), ephemeral=('pr/*',), prune_merged=True)
+    rows = survey(root, branchset, POLICY, open_heads=frozenset(), now=NOW, activity=ACTIVITY)
+    assert {(r.ref, r.rule, r.action) for r in rows if r.ref.startswith('pr/')} == {
+        ('pr/done-feature', EPHEMERAL, DELETE)
+    }
+
+
 class LateForge(BareForge):
     """A PR is opened on ``lane/merged`` after the survey listed the open PRs (G-BG-BRANCH-GONE)."""
 

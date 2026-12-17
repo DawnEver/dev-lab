@@ -279,3 +279,28 @@ def test_the_session_start_report_also_says_what_the_machine_reclaim_took(tmp_pa
     said = reclaimrun.unreported(tmp_path)
     assert any(str(env) in line and 'environment reclaimed' in line for line in said), said
     assert reclaimrun.unreported(tmp_path) == ()
+
+
+def test_a_retired_board_left_unlocked_is_said_at_every_session_start(tmp_path: Path) -> None:
+    """2026-12-17: the board's lock failed into a reclaim log nobody read; each tick's refusal is said once, by name."""
+    logs = tmp_path / 'output' / 'logs' / '26' / '12' / '17' / 'reclaim'
+    logs.mkdir(parents=True)
+    (logs / '090000-1.log').write_text('NOT LOCKED #705: HTTP 404\nlocked   #706\n', encoding='utf-8')
+    said = reclaimrun.unreported(tmp_path)
+    assert len(said) == 1, 'CONTROL: a lock that held is not news'
+    assert said[0].startswith('[reclaim] retired board NOT LOCKED: #705: HTTP 404'), said
+    assert 'python -m dev_lab.dev.boardroll --apply' in said[0]
+
+
+def test_session_start_names_the_live_board_the_tick_found(planted: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reclaimrun, 'detach', lambda _root, **_: None)
+    said: list[str] = []
+    monkeypatch.setattr(reclaimrun, 'emit', said.append)
+    payload = json.dumps({'cwd': str(planted)})
+    assert main(['--session-start'], stdin=io.StringIO(payload)) == 0
+    assert not any(line.startswith('[board]') for line in said), 'PLANTED CONTROL: no board known, no line'
+    (planted / 'output' / 'logs').mkdir(parents=True, exist_ok=True)
+    (planted / 'output' / 'logs' / 'board.live').write_text('707\n', encoding='utf-8')
+    assert main(['--session-start'], stdin=io.StringIO(payload)) == 0
+    door = '[board] the board is #707 -- post with: forge issue comment board'
+    assert any(line.startswith(door) for line in said), said

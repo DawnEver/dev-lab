@@ -390,6 +390,11 @@ onto the folded head is refused by NO-PUSH-ONTO-A-CLOSED-PR, whose door is:
 
 The refusal names both steps (`dev_lab.dev.closedpush`).
 
+A PR closed unmerged on `pr/<task>/integration` itself never strands the branch (D103: it is the task's only one):
+the refusal's door is a new PR on that SAME head (`python -m dev_lab.dev.forge pr create --head
+pr/<task>/integration --base <integration>`) or a reopen, and the push passes once an open PR heads it. No merge,
+landing, fold cleanup or prune deletes a task's integration branch (`dev_lab.dev.taskhead.outlives_landing`).
+
 ## Child branches sync from integration
 
 `DOWNSTREAM-SYNCS-INTEGRATION`: a child merges only integration. Another child's work reaches it once, through
@@ -423,8 +428,9 @@ Frozen rows ride that one PR -- no separate frozen-row PR -- and landing checks 
 nothing (`"any"`, dev-lab and lab-commons today) opens a PR from any head.
 
 `ONE-BRANCH-ONE-OWNER` (user design 2026-11-29, D558): one task, one branch, one PR -- the claim IS the task's
-branch (`python -m dev_lab.dev.task start [--take] <slug>/integration`, `dev_lab.dev.taskclaim`). Its owner is the
-tip commit's `Lab-Session` trailer and its lease the tip's time, with no heartbeat; a takeover waits
+branch (`python -m dev_lab.dev.task start [--take] <slug>/integration`, `dev_lab.dev.taskclaim`); `task start
+<slug>/<feature>` claims nothing (D103): it cuts the local lane `lane/<slug>/<feature>` from that branch. The claim's
+owner is the tip commit's `Lab-Session` trailer and its lease the tip's time, with no heartbeat; a takeover waits
 `[tasks] takeover_after` (default 2 h) for a branch held on this machine, in that machine's worktree, and
 `[tasks] remote_takeover_after` (default twice that) for one held elsewhere. A session's identity is its native
 harness session with its agent, `<agent>:<native id>` (`dev_lab.dev.native_session`, declared once in

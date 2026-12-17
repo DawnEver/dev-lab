@@ -10,7 +10,7 @@ import argparse
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgepr, issuetracked
+from dev_lab.dev import boardroll, forgepr, issuetracked
 from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed
 from dev_lab.dev.forgelabels import LabelMissing
 from dev_lab.dev.forgepulls import ListingIncomplete
@@ -32,7 +32,15 @@ def stopped_said(args: argparse.Namespace, stopped: BaseException) -> int:
         stopped = RuntimeError(f'a step under the verb ended it with exit {stopped.code} and said nothing')
     answered = isinstance(
         stopped,
-        (ForgeCallFailed, AttachRefused, BudgetSpent, LabelMissing, ListingIncomplete, issuetracked.TrackedRefused),
+        (
+            ForgeCallFailed,
+            AttachRefused,
+            BudgetSpent,
+            LabelMissing,
+            ListingIncomplete,
+            issuetracked.TrackedRefused,
+            boardroll.BoardRefused,
+        ),
     )
     if not answered and not creating:
         raise stopped

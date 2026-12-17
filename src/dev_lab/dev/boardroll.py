@@ -11,7 +11,21 @@ thread that long is unreadable and every listing of it pages for minutes. The bo
    closes its own as a duplicate of the winner, so two hosts racing leave one successor. A run interrupted midway
    finds the marked successor and finishes the remaining steps (each step is skipped once already done);
 4. the label moves: put on the successor, taken off the predecessor;
-5. the predecessor gets a final ``continued at #N`` comment and is locked.
+5. the predecessor gets a final ``continued at #N`` comment and is RETIRED (:func:`retire`): closed and locked.
+
+A RETIRED BOARD STAYS RETIRED (measured 2026-12-17 on a consumer: its predecessor stood closed but NOT locked -- the
+lock's failure only reached a reclaim log -- and held 11002 comments, 494 that day from every seat):
+
+* the predecessors are a CHAIN, each successor's body naming its own (:func:`marker`), walked from the live board
+  (:func:`predecessors`); every :func:`roll` re-checks each and retires the one still open or unlocked, idempotently;
+* :func:`lock` is the ONE lock call; a lock refused is a ``NOT LOCKED`` line, which the next session start says
+  (:func:`dev_lab.dev.reclaimrun.unreported`) and every tick retries;
+* ``forge issue comment`` (and ``reopen``) on a retired board is refused before any write, naming the live board
+  (``BOARD-IS-RETIRED``, forum PASS 2026-12-17, D656; :func:`post_refusal`);
+* ``board`` is accepted wherever ``forge issue comment|view|lock`` takes a number (:func:`issue_ref`), resolved to
+  the ONE open issue labeled :data:`BOARD` (:func:`door`); ``forge issue lock <n|board>`` is :func:`locked`;
+* the live board's number is remembered beside the reclaim logs (:func:`remember`) so the session start names it
+  and the door to post there, ``forge issue comment board`` (:func:`banner`).
 
 SCHEDULED: :func:`tick` runs in the detached SessionStart reclaim's origin phase (:mod:`dev_lab.dev.reclaimrun`),
 the one periodic run alive on every box where a session starts (no supervisor host needed). Without ``--apply`` the
@@ -33,7 +47,29 @@ from dev_lab.dev.forgelabels import add_label, remove_label
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, Issue
 
-__all__ = ['AT', 'BOARD', 'SUFFIX', 'comment_count', 'main', 'marker', 'roll', 'tick']
+__all__ = [
+    'AT',
+    'BOARD',
+    'NOT_LOCKED',
+    'RETIRED',
+    'SUFFIX',
+    'BoardRefused',
+    'banner',
+    'comment_count',
+    'door',
+    'issue_ref',
+    'live',
+    'lock',
+    'locked',
+    'main',
+    'marker',
+    'post_refusal',
+    'predecessors',
+    'remember',
+    'retire',
+    'roll',
+    'tick',
+]
 
 #: The label whose ONE open issue is the board (D410).
 BOARD: Final = 'board'
@@ -42,6 +78,19 @@ AT: Final = 1000
 #: What a successor's title adds to its predecessor's.
 SUFFIX: Final = ' (continued)'
 _CONTINUED: Final = 'continued at #'
+#: The refusal of a post on a retired board (PROPOSED).
+RETIRED: Final = 'BOARD-IS-RETIRED'
+#: How a line says a retired board's lock was refused: the head the session start reports.
+NOT_LOCKED: Final = 'NOT LOCKED'
+#: The file beside the reclaim logs that remembers the live board's number for the session start.
+_REMEMBERED: Final = 'board.live'
+#: How many predecessors the chain walk reads at most: a bound, never reached by a real board.
+_CHAIN: Final = 64
+_SUCCESSOR_OF: Final = re.compile(r'<!-- dev_lab\.dev\.boardroll successor-of #(\d+) -->')
+
+
+class BoardRefused(ValueError):
+    """A verb naming the board is refused: no ONE board, a retired one posted on, or a lock refused; said whole."""
 
 
 def marker(predecessor: int) -> str:
@@ -49,10 +98,130 @@ def marker(predecessor: int) -> str:
     return f'<!-- dev_lab.dev.boardroll successor-of #{predecessor} -->'
 
 
+def _raw(client: Client, number: int) -> dict[str, object]:
+    found = client.call('GET', f'{client.repo}/issues/{number}')
+    return cast('dict[str, object]', found) if isinstance(found, dict) else {}
+
+
 def comment_count(client: Client, number: int) -> int:
     """How many comments issue *number* holds, as the forge counts them (both forges answer ``comments``)."""
-    found = client.call('GET', f'{client.repo}/issues/{number}')
-    return int(cast('dict[str, int]', found).get('comments', 0)) if isinstance(found, dict) else 0
+    return int(cast('int', _raw(client, number).get('comments', 0)))
+
+
+def _boards(client: Client) -> tuple[Issue, ...]:
+    return client.issue_list(state='open', limit=50, labels=(BOARD,))
+
+
+def _not_one(boards: tuple[Issue, ...]) -> str:
+    held = ', '.join(f'#{one.number}' for one in boards) or 'none'
+    return (
+        f'board: {len(boards)} open issues carry `{BOARD}` ({held}); it names ONE. '
+        f'Door: forge issue label <N> --add {BOARD} / --remove {BOARD}'
+    )
+
+
+def live(client: Client) -> Issue | None:
+    """The board: the ONE open issue labeled :data:`BOARD`; ``None`` when none or several carry it."""
+    boards = _boards(client)
+    return boards[0] if len(boards) == 1 else None
+
+
+def issue_ref(text: str) -> int | str:
+    """An issue argument: its number, or :data:`BOARD` -- the live board, resolved by :func:`door`."""
+    if text == BOARD:
+        return BOARD
+    try:
+        return int(text)
+    except ValueError:
+        msg = f'{text!r} is neither an issue number nor `{BOARD}` (the ONE open issue labeled `{BOARD}`)'
+        raise argparse.ArgumentTypeError(msg) from None
+
+
+def _resolved(client_of: Callable[[], Client], ref: int | str, *, posts: bool) -> tuple[int | None, str | None]:
+    """``(number, refusal)``; the number is ``None`` when the forge cannot say (a number then admits)."""
+    try:
+        client = client_of()
+        boards = _boards(client) if ref == BOARD else ()
+        if ref == BOARD and len(boards) != 1:
+            return None, _not_one(boards)
+        number = boards[0].number if boards else int(ref)
+        return number, post_refusal(client, number) if posts else None
+    except (OSError, LookupError, TypeError, ValueError) as failed:
+        return None, f'`{BOARD}` names no issue: the forge could not say ({failed})' if ref == BOARD else None
+
+
+def door(client_of: Callable[[], Client], ref: int | str, *, posts: bool) -> int:
+    """The issue *ref* names (:data:`BOARD`: the live board), a post on it admitted.
+
+    A read naming a number builds no client. A forge that cannot say admits a number: the verb meets the same forge.
+
+    Raises:
+        BoardRefused: *ref* is :data:`BOARD` and no ONE board resolves, or *posts* and it is a retired board
+            (:func:`post_refusal`).
+
+    """
+    if ref != BOARD and not posts:
+        return int(ref)
+    number, said = _resolved(client_of, ref, posts=posts)
+    if said:
+        raise BoardRefused(said)
+    return int(ref) if number is None else number
+
+
+def predecessors(client: Client, board: Issue) -> tuple[int, ...]:
+    """Every board *board* continues, newest first: each successor's :func:`marker` names its predecessor."""
+    chain: list[int] = []
+    body = board.body
+    while (found := _SUCCESSOR_OF.search(body)) and int(found[1]) not in chain and len(chain) < _CHAIN:
+        chain.append(int(found[1]))
+        body = str(_raw(client, chain[-1]).get('body') or '')
+    return tuple(chain)
+
+
+def post_refusal(client: Client, number: int) -> str | None:
+    """Why a post on issue *number* is refused: a closed predecessor of the live board; ``None`` admits.
+
+    An open issue costs one read; the board unresolved (no label, or several) admits.
+    """
+    if client.issue_view(number).state != 'closed' or (board := live(client)) is None:
+        return None
+    if number not in predecessors(client, board):
+        return None
+    return (
+        f'{RETIRED}: #{number} is a retired board; the board continues at #{board.number}, the ONE open issue '
+        f'labeled `{BOARD}` (found by its label, never by a number), so a post here reaches no seat. '
+        f'Door: forge issue comment {BOARD} --body "<text>"\n'
+        f'details: docs-src/dev/refusals.md#{RETIRED.lower()} (dev-lab)'
+    )
+
+
+def lock(client: Client, number: int) -> None:
+    """The ONE lock of a retired board: ``PUT <repo>/issues/<n>/lock`` (the path GitHub and Gitea share)."""
+    client.call('PUT', f'{client.repo}/issues/{number}/lock', {'lock_reason': 'resolved'})
+
+
+def locked(client: Client, number: int) -> str:
+    """:func:`lock` issue *number*: ``locked   #N``, or the ``NOT LOCKED #N: <cause>`` line when the forge refuses."""
+    try:
+        lock(client, number)
+    except (OSError, ValueError) as failed:  # a forge failure is an OSError; the line is the alarm, retried
+        return f'{NOT_LOCKED} #{number}: {failed}'
+    return f'locked   #{number}'
+
+
+def retire(client: Client, number: int, *, apply: bool = True) -> tuple[str, ...]:
+    """Close and lock board *number*, each step only when not yet done; a refused lock is a NOT LOCKED line."""
+    raw = _raw(client, number)
+    lines: list[str] = []
+    if raw.get('state') != 'closed':
+        if apply:
+            client.issue_close(number)
+        lines.append(f'closed   #{number}' if apply else f'#{number} is a retired board still open')
+    if raw.get('is_locked') or raw.get('locked'):  # Gitea says is_locked, GitHub locked
+        return tuple(lines)
+    if not apply:
+        return (*lines, f'#{number} is a retired board not locked; locks with --apply')
+    return (*lines, locked(client, number))
 
 
 def _successors(client: Client, predecessor: int) -> list[Issue]:
@@ -67,17 +236,16 @@ def _body(old: Issue) -> str:
 
 
 def roll(client: Client, *, at: int = AT, apply: bool = False) -> tuple[str, ...]:
-    """Roll the board over when it holds more than *at* comments; each line says what was (or would be) done."""
-    boards = client.issue_list(state='open', limit=50, labels=(BOARD,))
+    """Re-retire every predecessor, then roll the board over past *at* comments; each line says what was done."""
+    boards = _boards(client)
     if len(boards) != 1:
-        held = ', '.join(f'#{one.number}' for one in boards) or 'none'
-        return (
-            (
-                f'board: {len(boards)} open issues carry `{BOARD}` ({held}); it names ONE. '
-                f'Door: forge issue label <N> --add {BOARD} / --remove {BOARD}'
-            ),
-        )
+        return (_not_one(boards),)
     old = boards[0]
+    held = tuple(line for one in predecessors(client, old) for line in retire(client, one, apply=apply))
+    return (*held, *_rolled(client, old, at=at, apply=apply))
+
+
+def _rolled(client: Client, old: Issue, *, at: int, apply: bool) -> tuple[str, ...]:
     count = comment_count(client, old.number)
     if count <= at:
         return ()
@@ -102,22 +270,39 @@ def roll(client: Client, *, at: int = AT, apply: bool = False) -> tuple[str, ...
     remove_label(client, old.number, BOARD)
     lines.append(f'unlabeled #{old.number}')
     client.issue_comment(old.number, f'This board is full; it is {_CONTINUED}{new.number}.')
-    try:
-        client.call('PUT', f'{client.repo}/issues/{old.number}/lock', {'lock_reason': 'resolved'})
-        lines.append(f'locked   #{old.number}')
-    except Exception as failed:  # noqa: BLE001 -- a forge without the lock API is said, never fatal
-        lines.append(f'not locked #{old.number}: {failed}')
-    return tuple(lines)
+    return (*lines, *retire(client, old.number))
+
+
+def remember(root: Path, board: Issue | None) -> None:
+    """Keep the live *board*'s number beside *root*'s reclaim logs for :func:`banner`; none forgets it."""
+    path = root / 'output' / 'logs' / _REMEMBERED
+    if board is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'{board.number}\n', encoding='utf-8')
+
+
+def banner(root: Path) -> str | None:
+    """The session start's line naming the live board, as the last tick found it; ``None`` when none is known."""
+    path = root / 'output' / 'logs' / _REMEMBERED
+    number = path.read_text(encoding='utf-8').strip() if path.is_file() else ''
+    if not number.isdigit():
+        return None
+    return f'[board] the board is #{number} -- post with: forge issue comment {BOARD} --body "<text>"'
 
 
 def tick(root: Path, client_of: Callable[[Path], Client] | None = None, *, at: int = AT) -> tuple[str, ...]:
-    """The scheduled run inside the reclaim's origin phase: :func:`roll` with apply; a failure is one line."""
+    """The scheduled run inside the reclaim's origin phase: :func:`roll` with apply, the live board remembered."""
     if client_of is None:
         from dev_lab.dev.forgeclient import client_for as client_of  # noqa: PLC0415 -- forge only when ticking
     try:
-        return roll(client_of(root), at=at, apply=True)
+        client = client_of(root)
+        lines = roll(client, at=at, apply=True)
+        remember(root, live(client))
     except Exception as failed:  # noqa: BLE001 -- the reclaim run never crashes on the board
         return (f'board not rolled: {failed}',)
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -127,12 +312,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.boardroll', description=main.__doc__)
     parser.add_argument('--repo', type=Path, default=Path.cwd(), help='a checkout of the repository (default: cwd)')
     parser.add_argument('--at', type=int, default=AT, help=f'comments past which it rolls (default {AT})')
-    parser.add_argument('--apply', action='store_true', help='open the successor, move the label, lock the old one')
+    parser.add_argument('--apply', action='store_true', help='open the successor, move the label, retire the old one')
     args = parser.parse_args(argv)
     lines = roll(client_for(args.repo), at=args.at, apply=args.apply)
     for line in lines or (f'board within {args.at} comments',):
         emit(line)
-    return 1 if any(re.match(r'(FAILED|board: )', line) for line in lines) else 0
+    return 1 if any(re.match(rf'(FAILED|board: |{NOT_LOCKED})', line) for line in lines) else 0
 
 
 if __name__ == '__main__':

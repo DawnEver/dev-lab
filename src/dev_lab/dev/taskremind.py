@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Final, TextIO, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev.taskledger import slug_on
+from dev_lab.dev.taskledger import PREFIX, slug_on
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -69,7 +69,7 @@ def reminder(cwd: Path) -> str | None:
         branch = _branch(cwd)
     except OSError:
         return None
-    if branch is None or slug_on(branch) is None:
+    if branch is None or not branch.startswith(PREFIX) or slug_on(branch) is None:  # a lane is never pushed (D103)
         return None
     try:
         return _said(cwd, branch)

@@ -802,6 +802,21 @@ def _created(repo: Path, branch: str) -> str:
     return f'refs/heads/{branch} {tip} refs/heads/{branch} {"0" * 40}'
 
 
+def _agent_push(cwd: Path, *branches: str) -> subprocess.CompletedProcess[str]:
+    """``git push origin <branches>`` through the installed pre-push hook as the agent session ``_AGENT`` names."""
+    env = {k: v for k, v in os.environ.items() if k not in harness_keys()} | _AGENT
+    return subprocess.run(
+        [_GIT, 'push', 'origin', *branches],
+        check=False,
+        env=env,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        timeout=120,
+    )
+
+
 def _p7(repo: Path, branch: str, env: dict[str, str]) -> list[str]:
     _git(repo, 'branch', '-f', branch, 'stable')
     return [line for line in refusals(repo, _created(repo, branch), env=env) if line.startswith(P7)]
@@ -809,34 +824,60 @@ def _p7(repo: Path, branch: str, env: dict[str, str]) -> list[str]:
 
 def test_a_head_naming_an_open_task_is_admitted(repo: Path) -> None:
     _tasks()
-    assert _p7(repo, 'pr/toolchain/x', _AGENT) == []
-    assert _p7(repo, 'pr/other/x', _AGENT) == [], 'the branch names its task; no session holds one'
+    assert _p7(repo, 'pr/toolchain/integration', _AGENT) == []
+    assert _p7(repo, 'pr/other/integration-2', _AGENT) == [], 'the branch names its task; no session holds one'
 
 
-@pytest.mark.parametrize('branch', ['pr/x', 'pr/toolchain'])
-def test_a_head_naming_no_task_is_refused_naming_the_shape(repo: Path, branch: str) -> None:
+@pytest.mark.parametrize(
+    ('branch', 'target'),
+    [
+        ('pr/toolchain/feature', 'pr/toolchain/integration'),
+        ('pr/x', 'pr/<task>/integration'),
+        ('pr/toolchain', 'pr/<task>/integration'),
+        ('pr/3823', 'pr/<task>/integration'),
+        ('train/x', 'pr/<task>/integration'),
+    ],
+)
+def test_an_agent_side_head_is_refused_citing_d103_with_the_fold_door(repo: Path, branch: str, target: str) -> None:
+    """D103: an agent publishes only its task's integration branch; a feature, flat, numbered or train head folds.
+
+    A REAL agent push carries the side head beside an admitted one, so the hook must SELECT the refused head: one
+    P7 refusal, citing D103, whose door merges that head -- never the admitted sibling, which then lands alone.
+    """
     _tasks()
-    [said] = _p7(repo, branch, _AGENT)
-    cause, door = said.split('\n')
-    assert 'pr/<task>/<feature>' in cause
-    assert door.startswith(f'Door: {DOOR}; then push it as pr/<task>/')
+    admitted = 'pr/other/integration'
+    for name in (branch, admitted):
+        _git(repo, 'branch', '-f', name, 'stable')
+    done = _agent_push(repo, branch, admitted)
+    assert done.returncode != 0, done.stderr
+    assert _remote(repo, branch) == '', 'the refused head never reached origin'
+    lines = done.stderr.splitlines()
+    [at] = [i for i, line in enumerate(lines) if line.strip().startswith(f'REFUSED: {P7}')]
+    assert 'D103' in lines[at]
+    assert lines[at + 1].strip() == (
+        f'Door: in the worktree of {target} (git switch {target}), git merge {branch}; '
+        f'then python -m dev_lab.dev.netverb -- git push origin {target}'
+    )
+    alone = _agent_push(repo, admitted)
+    assert alone.returncode == 0, f'planted control: the admitted head lands alone\n{alone.stderr}'
 
 
 def test_a_head_naming_a_task_the_ledger_holds_not_open_is_refused(repo: Path) -> None:
     ledger = _tasks()
-    [said] = _p7(repo, 'pr/nosuch/x', _AGENT)
+    [said] = _p7(repo, 'pr/nosuch/integration', _AGENT)
     assert 'does not hold open' in said
     open_task(ledger, 'toolchain', status='closed')
-    [closed] = _p7(repo, 'pr/toolchain/y', _AGENT)
+    [closed] = _p7(repo, 'pr/toolchain/integration', _AGENT)
     assert 'not open' in closed
     assert closed.endswith(f'Door: {DOOR}.')
 
 
-def test_a_human_push_and_the_forge_are_not_judged(repo: Path) -> None:
+@pytest.mark.parametrize('branch', ['pr/x', 'pr/toolchain/feature', 'train/x', 'pr/3823'])
+def test_a_human_push_and_the_forge_are_not_judged(repo: Path, branch: str) -> None:
     _tasks()
-    assert _p7(repo, 'pr/x', {}) == []
+    assert _p7(repo, branch, {}) == []
     tip = _git(repo, 'rev-parse', 'stable')
-    assert not [line for line in head_refusals(repo, tip, 'pr/x') if line.startswith(P7)]
+    assert not [line for line in head_refusals(repo, tip, branch) if line.startswith(P7)]
 
 
 def test_the_relock_home_the_lock_refusal_names_is_admitted(repo: Path) -> None:
@@ -856,22 +897,29 @@ def test_local_fan_out_is_never_a_task_head(repo: Path, branch: str) -> None:
 
 def test_task_heads_is_policy_in_the_branch_set() -> None:
     table = "[tool.dev_lab.branchset]\ntrunk = 'main'\n"
-    assert branchset_from(table, 't').task_head('toolchain', 'x') == 'pr/toolchain/x'
-    assert branchset_from(table + "task_heads = 'pub/<task>/<feature>'\n", 't').task_namespace == 'pub/'
+    assert branchset_from(table, 't').task_head('toolchain') == 'pr/toolchain/integration'
+    assert branchset_from(table, 't').task_head('toolchain', 'integration-2') == 'pr/toolchain/integration-2'
+    assert branchset_from(table + "task_heads = 'pub/<task>/integration'\n", 't').task_namespace == 'pub/'
     assert branchset_from(table + "task_heads = ''\n", 't').task_namespace == ''
     with pytest.raises(ValueError, match='task_heads'):
         branchset_from(table + "task_heads = 'pr/<feature>'\n", 't')
 
 
+def test_a_feature_head_shape_is_refused_naming_d103() -> None:
+    """The retired per-feature shape is refused by name, naming the one shape left (D103)."""
+    table = "[tool.dev_lab.branchset]\ntrunk = 'main'\ntask_heads = 'pr/<task>/<feature>'\n"
+    with pytest.raises(ValueError, match=r"(?s)D103.*'pr/<task>/integration'"):
+        branchset_from(table, 't')
+
+
 def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(repo: Path) -> None:
     ledger = _tasks()
     open_task(ledger, 'toolchain', extra='umbrella: true\numbrella_features: ["frozen-"]\n')
-    [said] = _p7(repo, 'pr/toolchain/x', _AGENT)
+    [said] = _p7(repo, 'pr/toolchain/integration', _AGENT)
     assert said.endswith('(open module tasks: other)')
-    assert _p7(repo, 'pr/toolchain/frozen-receipt', _AGENT) == [], 'a declared feature prefix'
-    assert _p7(repo, 'pr/other/x', _AGENT) == [], 'a module task: no seat check'
+    assert _p7(repo, 'pr/other/integration', _AGENT) == [], 'a module task: no seat check'
     tip = _git(repo, 'rev-parse', 'stable')
-    updated = f'refs/heads/pr/toolchain/x {tip} refs/heads/pr/toolchain/x {tip}'
+    updated = f'refs/heads/pr/toolchain/integration {tip} refs/heads/pr/toolchain/integration {tip}'
     assert not [line for line in refusals(repo, updated, env=_AGENT) if line.startswith(P7)], 'on origin: exempt'
 
 
@@ -910,7 +958,7 @@ def test_a_private_remote_keeps_the_slug_and_refuses_the_alias(repo: Path, monke
 def test_a_task_without_an_alias_never_asks_the_visibility(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _tasks()
     monkeypatch.setattr(_sessionbranch_task, 'repo_is_private', lambda _root: pytest.fail('asked'))
-    assert _p7(repo, 'pr/toolchain/x', _AGENT) == []
+    assert _p7(repo, 'pr/toolchain/integration', _AGENT) == []
 
 
 def test_a_head_name_resolves_to_its_task_by_slug_or_open_alias() -> None:
@@ -988,3 +1036,41 @@ def test_a_real_push_of_a_feature_head_is_refused_and_its_deletion_lands(repo: P
 def test_a_repo_declaring_no_pr_heads_is_untouched(repo: Path) -> None:
     for branch in ('pr/toolchain/feature', 'pr/3823'):
         assert _narrowed(repo, branch) == []
+
+
+def _declaring(repo: Path, text: str) -> str:
+    """A commit on ``lane/x`` whose ``pyproject.toml`` is *text*; HEAD stays where it was."""
+    _git(repo, 'checkout', 'lane/x')
+    (repo / 'pyproject.toml').write_text(text, encoding='utf-8')
+    _git(repo, 'commit', '-am', 'chore: a declaration')
+    sha = _git(repo, 'rev-parse', 'HEAD')
+    _git(repo, 'checkout', '-')
+    return sha
+
+
+@pytest.mark.parametrize(
+    ('declared', 'table', 'why', 'door'),
+    [
+        (_DECL + "future_key = 'x'\n", 'integrator', 'older than', 'dev_lab.dev.dep --bootstrap'),
+        (_DECL.split('[tool.dev_lab.integrator]', maxsplit=1)[0], 'integrator', 'names no integration', 'integrator'),
+        (_DECL + 'this is [not toml\n', 'branch set', 'not a readable TOML manifest', 'integrator'),
+    ],
+)
+def test_an_unreadable_declaration_names_its_file_its_cause_and_its_door(
+    repo: Path, declared: str, table: str, why: str, door: str
+) -> None:
+    """An unreadable declaration a push is judged by names its file and table, why, and a door of its own.
+
+    The wall: a deletion judged by origin's integration declaration said it "declares no readable integrator" and
+    named no door. PLANTED control: the same deletion, judged by a readable declaration, is not refused.
+    """
+    deletion = f'(delete) {"0" * 40} refs/heads/lane/x {_git(repo, "rev-parse", "lane/x")}'
+    assert refusals(repo, deletion, env={}) == [], 'planted control: a readable declaration judges as today'
+    _git(repo, 'update-ref', 'refs/remotes/origin/int/line', _declaring(repo, declared))
+    (said,) = refusals(repo, deletion, env={})
+    named = table.replace(' ', '')
+    assert said.startswith(f'{P2}: refs/remotes/origin/int/line declares no readable {table} ')
+    assert f'[tool.dev_lab.{named}] in refs/remotes/origin/int/line:pyproject.toml' in said
+    assert why in said
+    assert door in said.splitlines()[-1]
+    assert names_its_door(said), said

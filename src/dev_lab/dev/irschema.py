@@ -8,6 +8,9 @@ records a change touched; ``settle SHA`` (PROPOSED) is the catch-up door for a l
 writes the version that landing was due and prints the trailers the catch-up commit carries
 (:func:`dev_lab.dev.irstamp.catch_up`).
 :func:`changed_reach` is how ``verify --changed`` widens or narrows a selection by the change's class.
+:func:`generated` is the one IR writer (``generate``, ``verify`` and the family pytest plugin before a run, the hatch
+hook), so a fresh tree (a worktree, a serve host's run tree) imports its package; ``dep`` and the HPC prep job run
+``generate`` under the environment they publish.
 
 EXIT CODES: 0 done or nothing to do; 1 refused (each refusal printed with its door).
 """
@@ -35,7 +38,7 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.irmodel import IR
 
-__all__ = ['changed_reach', 'consumers', 'main', 'not_ignored', 'stale', 'stale_refusal']
+__all__ = ['changed_reach', 'consumers', 'generated', 'main', 'not_ignored', 'stale', 'stale_refusal']
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 60.0
@@ -97,6 +100,25 @@ def stale_refusal(root: Path) -> str | None:
     if ir is None:
         return None
     return '\n'.join(stale(ir) + not_ignored(ir)) or None
+
+
+def generated(root: Path) -> str:
+    """THE ONE IR WRITER: *root*'s declared IR where missing or stale, each file written named; why not, else ``''``.
+
+    Every path that renders the IR calls it: the ``generate`` verb (so ``dep`` and the HPC prep job, which run that
+    verb under the environment they published), ``verify`` before its stale check, the family pytest plugin and the
+    hatch build hook. The writer rewrites only a file whose content differs, so a current tree is left untouched; a
+    root declaring no ``[tool.dev_lab.ir_schema]`` (or with no ``pyproject.toml``) writes nothing.
+    """
+    if not (root / 'pyproject.toml').is_file():
+        return ''
+    try:
+        ir = load(root)
+    except IRSchemaError as error:
+        return f'{error} -- fix it, then run python -m dev_lab.dev.irschema --root {root} generate'
+    for path in irpython.write(ir) if ir is not None else ():
+        emit(f'irschema: wrote {path}')
+    return ''
 
 
 def _tracked_python(root: Path) -> list[str]:
@@ -212,10 +234,8 @@ def _report(refusals: list[str | None]) -> int:
     return 1 if lines else 0
 
 
-def _generate(_root: Path, ir: IR, _parsed: argparse.Namespace) -> int:
-    for path in irpython.write(ir):
-        emit(f'irschema: wrote {path}')
-    return 0
+def _generate(root: Path, _ir: IR, _parsed: argparse.Namespace) -> int:
+    return _report([generated(root)])
 
 
 def _rust(_root: Path, ir: IR, parsed: argparse.Namespace) -> int:

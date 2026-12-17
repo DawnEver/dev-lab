@@ -10,13 +10,14 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'ONE-BRANCH-ONE-OWNER',
         (
             # Why: user design 2026-11-29 (multi-session part C): ownership is per branch, never per session.
-            'One task, one branch, one PR: THE CLAIM IS THE BRANCH, the task`s `pr/<slug>/integration` (D558), which '
-            'every seat on the task shares. `python -m dev_lab.dev.task start <slug>/integration` pushes '
-            '`pr/<slug>/integration` as a NEW ref (the forge refusing an existing ref is the atomic claim), then makes'
-            ' its worktree and draft PR. The owner is the tip`s `Lab-Session: <agent>:<native id>` trailer, the lease '
-            'its time; `start --take` takes over a branch with no push for `[tasks] takeover_after` (default 2 h) in '
-            'its worktree when held here, else after `[tasks] remote_takeover_after` (default twice that), by '
-            'fast-forward. A session may hold several tasks; the Stop row asks an unpushed task branch to push.'
+            'One task, one branch, one PR: THE CLAIM IS THE BRANCH, the task`s `pr/<slug>/integration` (D558), shared '
+            'by every seat on it. `python -m dev_lab.dev.task start <slug>/integration` pushes it as a NEW ref (the '
+            'forge refusing an existing one is the atomic claim) and makes its worktree and draft PR; `start '
+            '<slug>/<feature>` claims nothing (D103): it cuts a LOCAL lane `lane/<slug>/<feature>`, pushes nothing, '
+            'opens no PR and names the door merging it into `pr/<slug>/integration`. The owner is the tip`s '
+            '`Lab-Session` trailer, the lease its time; `start --take` fast-forwards over a branch idle past '
+            '`[tasks] takeover_after`. A session may hold several tasks; the Stop row asks an unpushed task branch '
+            'to push.'
         ),
         ('tests/test_dev_taskclaim.py', 'tests/test_dev_labsession.py', 'tests/test_dev_pradmit.py'),
     ),

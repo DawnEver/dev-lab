@@ -28,7 +28,9 @@ being too slow to run inline. So this module decides nothing; it RUNS that owner
   worktree at a sha an open PR holds -- its head under review or a LAND's sha (:func:`dev_lab.dev.landwait.gates`);
   a forge that cannot be read removes no tree that run;
 * the same run is the repository's maintenance tick (:func:`dev_lab.dev.repomaint.tick`: over a threshold, once a
-  day per common dir), and an origin run is the board's rollover tick (:func:`dev_lab.dev.boardroll.tick`).
+  day per common dir), and an origin run is the board's rollover tick (:func:`dev_lab.dev.boardroll.tick`): a
+  retired board it could not lock is said at the next session start, which also names the live board
+  (:func:`dev_lab.dev.boardroll.banner`).
 
 ``python -m dev_lab.dev.reclaimrun [--root R] [--batch N] [--background | --session-start]``; always exits 0.
 """
@@ -78,6 +80,13 @@ _CAUSES: Final = {
         (
             'superseded in its checkout (or its whole lane merged and idle), not being built, borrowed by no '
             'overlay, and nothing executed from it'
+        ),
+    ),
+    f'{boardroll.NOT_LOCKED} ': (
+        f'retired board {boardroll.NOT_LOCKED}',
+        (
+            'the forge refused its lock, so seats can still post to it; every reclaim tick retries -- door: '
+            'python -m dev_lab.dev.boardroll --apply'
         ),
     ),
 }
@@ -225,6 +234,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             if root is not None:
                 for line in unreported(root) if args.session_start else ():
                     emit(line)
+                if args.session_start and (board := boardroll.banner(root)):
+                    emit(board)
                 detach(root, batch=args.batch)
             return 0
         root = main_checkout(args.root)

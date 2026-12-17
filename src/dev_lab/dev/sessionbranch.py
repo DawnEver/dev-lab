@@ -38,23 +38,24 @@ The invariants refused here by name, with NO network call beyond the push itself
 * ``ORIGIN-HOLDS-ONLY-DECLARED-BRANCHES`` (P6) -- a push that creates or updates ``refs/heads/X`` lands only
   when the branch set admits ``X`` (:meth:`BranchSet.admits`: a declared long-lived branch, or one in an
   ``ephemeral`` namespace, default ``pr/*``). Fan-out ``lane/`` ``feat/`` ``fix/`` branches stay local; a
-  feature is published as its one ``pr/<feature>``. A deletion is P3's business, so origin's existing
-  undeclared branches may still be deleted -- never automatically here -- and take no new push. Tags are not
-  branches and are not judged. A repo declaring ``[tool.dev_lab.integrator] pr_heads = "integration"`` (D558,
+  task's work is published on its one ``pr/<task>/integration`` (D103). A deletion is P3's business, so origin's
+  existing undeclared branches may still be deleted -- never automatically here -- and take no new push. Tags are
+  not branches and are not judged. A repo declaring ``[tool.dev_lab.integrator] pr_heads = "integration"`` (D558,
   ONE-BRANCH-PER-SESSION, user ruling D218) narrows the set for EVERY pusher, human or agent, to
   :func:`dev_lab.dev.taskhead.admitted_heads`: its declared branches, each task's ``pr/<task>/integration[-<n>]``,
   ``pr/relock`` and its ``derived`` branches; a ``pr/<task>/<feature>``, ``train/*`` or ``pr/<number>`` is refused
   naming the integration head to merge it into.
-* ``PUSHED-HEAD-CARRIES-ITS-TASK`` (P7, user ruling D25 2026-11-17) -- branch names follow the task: an AGENT
-  session (:func:`~dev_lab.dev.native_session.session_of`) creates or updates a head in the task namespace
-  (``[tool.dev_lab.branchset] task_heads``, default ``pr/<task>/<feature>``) only as ``<task>/<feature>`` of a task
-  OPEN in the machine's task ledger (:func:`dev_lab.dev.taskledger.ledger`; user ruling 2026-11-23: the branch IS
-  the task, no binding store), one feature per PR. A flat ``pr/<feature>``, the bare ``pr/<task>`` and a head naming
-  a task the ledger does not hold open are refused naming the door. A task declaring a public alias
-  (:func:`dev_lab.dev.taskledger.alias_of`) is pushed as ``<alias>/<feature>`` where the forge says the repo is
-  public (:func:`dev_lab.dev.privatemarkers.repo_is_private`, the one visibility read; unreadable is public) and as
-  ``<task>/<feature>`` elsewhere; the other spelling is refused naming the one to use. A human push and the forge
-  (which holds no session) are not judged; local fan-out never reaches origin.
+* ``PUSHED-HEAD-CARRIES-ITS-TASK`` (P7, user rulings D25 2026-11-17 and D103 2026-12-13) -- branch names follow
+  the task, and a task publishes ONE branch: an AGENT session (:func:`~dev_lab.dev.native_session.session_of`)
+  creates or updates a head in the task namespace (``[tool.dev_lab.branchset] task_heads``, default
+  ``pr/<task>/integration``) only as ``<task>/integration[-<n>]`` of a task OPEN in the machine's task ledger
+  (:func:`dev_lab.dev.taskledger.ledger`; user ruling 2026-11-23: the branch IS the task, no binding store). A
+  ``pr/<task>/<feature>``, a flat ``pr/<feature>``, a ``pr/<number>`` and a ``train/*`` head are refused citing D103
+  with the fold door, and a head naming a task the ledger does not hold open is refused naming the door. A task
+  declaring a public alias (:func:`dev_lab.dev.taskledger.alias_of`) is pushed as ``<alias>/integration`` where the
+  forge says the repo is public (:func:`dev_lab.dev.privatemarkers.repo_is_private`, the one visibility read;
+  unreadable is public) and as ``<task>/integration`` elsewhere; the other spelling is refused naming the one to
+  use. A human push and the forge (which holds no session) are not judged; local fan-out never reaches origin.
 
 THE FORGE DECIDES; this hook is EARLY FEEDBACK (user ruling 2026-11-07: a family check never depends on a consumer's
 local hook being current). The same :func:`refusals` runs on every open PR head as the forge's ``session-branch``
@@ -84,9 +85,9 @@ from lab_commons.log import emit
 from dev_lab.dev import forgerepo, metrics, taskhead
 from dev_lab.dev._rename_door import holder, rename_remedy, rename_to
 from dev_lab.dev._sessionbranch_task import MACHINE_BRANCHES, P7, off_task
-from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
+from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, KitOlderThanCheckout, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
-from dev_lab.dev.lanepolicy import Policy, policy_at
+from dev_lab.dev.lanepolicy import KitOlderThanDeclaration, Policy, policy_at
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.taskledger import slug_of, task_of
 
@@ -120,6 +121,12 @@ DECLARATION: Final = 'declaration'
 
 _GIT: Final = shutil.which('git') or 'git'
 _HEADS: Final = 'refs/heads/'
+_REMOTES: Final = 'refs/remotes/'
+#: The door of an unreadable declaration on origin's integration branch: no seat's push changes it.
+_ON_ORIGIN: Final = (
+    'that declaration is fixed on origin by a PR the integrator lands, never by this push: send the integrator this '
+    'refusal (`python -m dev_lab.dev.mail send <integrator seat> --body-file -`)'
+)
 _FIELDS: Final = 4
 _PARENTS: Final = 2
 _TRAILER: Final = re.compile(rf'^{MERGED_BRANCH}:\s*(\S+)\s*$', re.MULTILINE)
@@ -305,9 +312,7 @@ def _not_integration_head(declared: BranchSet, policy: Policy, branch: str) -> l
         (
             f'{P6}: this repo publishes ONE branch per task (pr_heads = "integration", ONE-BRANCH-PER-SESSION, D558) '
             f'-- its declared branches, {target} and its machine branches -- not {branch}; a side branch is '
-            'folded, never pushed\n'
-            f'    Door: in the worktree of {target} (git switch {target}), git merge {branch}; then '
-            f'python -m dev_lab.dev.netverb -- git push origin {target}'
+            f'folded, never pushed\n    {taskhead.fold_door(branch, target)}'
         )
     ]
 
@@ -365,7 +370,7 @@ def _deletion_rev(root: Path) -> str:
     except ValueError, OSError, subprocess.CalledProcessError:
         return 'HEAD'
     for name in (policy.integration, policy.trunk):
-        rev = f'refs/remotes/origin/{name}'
+        rev = f'{_REMOTES}origin/{name}'
         if _git(root, 'rev-parse', '-q', '--verify', f'{rev}^{{commit}}').returncode == 0:
             return rev
     return 'HEAD'
@@ -387,6 +392,25 @@ def _trusted(root: Path, pushed: Policy | None, old: str) -> Policy | None:
     return held if pushed is None or held.integration != pushed.integration else pushed
 
 
+def _unreadable(at: str, label: str, ref: str, table: str, exc: Exception) -> str:
+    """P2's refusal when *at*'s ``[tool.dev_lab.<table>]`` cannot be read: the file, why, and the door.
+
+    The door follows the cause: git could not read the file (refresh origin's refs), the installed dev_lab is older
+    than the declaration (rebuild the venv), or the declaration itself is wrong -- fixed in the pushed commit, or,
+    on origin's integration branch, by a PR the integrator lands (:data:`_ON_ORIGIN`).
+    """
+    if isinstance(exc.__cause__ if isinstance(exc, BranchSetNotDeclared) else exc, subprocess.CalledProcessError):
+        door = f'refresh {at} (`python -m dev_lab.dev.netverb -- git fetch origin`), then push again'
+    elif isinstance(exc, (KitOlderThanDeclaration, KitOlderThanCheckout)):
+        door = 'rebuild this venv at the declared dev_lab (`python -m dev_lab.dev.dep --bootstrap .`), then push again'
+    else:
+        door = _ON_ORIGIN if at.startswith(_REMOTES) else f'fix it in the pyproject.toml of {label}, then push again'
+    return (
+        f'{P2}: {label} declares no readable {table.replace("branchset", "branch set")} ([tool.dev_lab.{table}] in '
+        f'{at}:pyproject.toml), so {ref} cannot be judged: {exc}\n    Door: {door}'
+    )
+
+
 def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> list[str]:
     """Every refusal for the push *lines* describe, from local reads; *env* names the pushing session (P7).
 
@@ -404,12 +428,12 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
         try:
             declared = branchset_at(root, at)
         except (BranchSetNotDeclared, ValueError, subprocess.CalledProcessError) as exc:
-            found.append(f'{P2}: {label} declares no readable branch set, so {fields[2]} cannot be judged: {exc}')
+            found.append(_unreadable(at, label, fields[2], 'branchset', exc))
             continue
         try:
             policy: Policy | None = policy_at(root, at)
         except (ValueError, subprocess.CalledProcessError) as exc:
-            found.append(f'{P2}: {label} declares no readable integrator, so {fields[2]} cannot be judged: {exc}')
+            found.append(_unreadable(at, label, fields[2], 'integrator', exc))
             policy = None
         if not _zero(fields[1]):
             found += _undeclared(root, declared, policy, fields[2][len(_HEADS) :])

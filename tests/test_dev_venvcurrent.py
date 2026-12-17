@@ -396,6 +396,28 @@ def test_planted_a_held_lock_whose_recorded_pid_runs_names_it_as_running(tmp_pat
     assert 'stoprun --pid 4141' in said
 
 
+def test_a_lock_left_behind_by_an_exited_holder_is_taken_naming_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A hook-started bootstrap died and left ``build.lock`` naming its pid: the next run takes it, naming it.
+
+    The OS lock went with its holder, so the lock is taken at once and records the new pid. A LIVE holder is refused:
+    test_a_second_bootstrap_on_one_worktree_is_refused_naming_the_first.
+    """
+    lock = tmp_path / venvpointer.HOME / venvcurrent.BUILD_LOCK
+    lock.parent.mkdir(parents=True)
+    lock.write_bytes(b'\x004141 2026-12-17T10:00:00Z\n')
+    with venvcurrent.exclusive_build(tmp_path), lock.open('rb') as handle:
+        handle.seek(1)  # byte 0 is the locked region, unreadable on Windows while held
+        assert handle.read().split()[0] == str(os.getpid()).encode()
+    said = capsys.readouterr().out
+    assert 'pid 4141' in said, said
+    assert lock.read_bytes()[1:] == b'', 'released, it names no holder'
+    with venvcurrent.exclusive_build(tmp_path):
+        pass
+    assert 'pid' not in capsys.readouterr().out, 'PLANTED CONTROL: a lock released cleanly names no one'
+
+
 def test_a_held_file_is_found_before_any_removal_and_a_free_tree_has_none(tmp_path: Path) -> None:
     """The scan over a built environment; the OS's held-image probe is faked so it runs on every OS."""
     env = built_env(tmp_path / 'env')

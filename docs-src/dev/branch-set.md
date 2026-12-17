@@ -77,10 +77,12 @@ refuses a push that creates or updates `refs/heads/X` unless `BranchSet.admits(X
 branch, or a branch in an `ephemeral` namespace -- by the set the PUSHED tip declares. The refusal names `X`,
 the declared branches, the ephemeral globs and the remedy: publish the work on its task's `pr/<task>/integration`, or keep
 the branch local. PUSHED-HEAD-CARRIES-ITS-TASK, in the same row: an agent session's head in the task namespace
-(`[tool.dev_lab.branchset] task_heads`, default `pr/<task>/<feature>`; `''` judges none) names a task open in the
-machine's one task ledger (`dev_lab.dev.taskledger`; the branch IS the task) -- a flat
-`pr/<feature>`, a bare `pr/<task>` and a head naming a task the ledger does not hold open are refused naming the
-door. A human push and the forge's own status are not judged; `pr/*` admits the head (fnmatch's `*` crosses `/`), and a task never publishes a bare
+(`[tool.dev_lab.branchset] task_heads`, default `pr/<task>/integration`; `''` judges none) is its task's ONE
+integration branch, `pr/<task>/integration` (or `-<n>` after a closed PR), of a task open in the machine's one task
+ledger (`dev_lab.dev.taskledger`; the branch IS the task). User ruling D103: a `pr/<task>/<feature>`, a flat
+`pr/<feature>`, a bare `pr/<task>`, a `pr/<number>` and a `train/*` head are refused citing D103 with the door that
+merges it into `pr/<task>/integration` and pushes that; a head naming a task the ledger does not hold open is
+refused naming the door. A human push and the forge's own status are not judged; `pr/*` admits the head (fnmatch's `*` crosses `/`), and a task never publishes a bare
 `pr/<task>`, which git cannot hold beside `pr/<task>/integration`. Agent fan-out (`lane/` `feat/` `fix/`) is local by construction. Deletions are judged by
 SESSION-HISTORY-ONLY-GROWS alone, and tags are not branches, so an existing undeclared origin branch takes no new
 push and is deleted by a human. The machine pushers all land: relock (`pr/relock`), forge autosync (`pr/*`

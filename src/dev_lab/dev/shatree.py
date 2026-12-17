@@ -50,6 +50,7 @@ __all__ = [
     'close_tree',
     'keep_record',
     'open_tree',
+    'record_files',
     'record_manifest',
     'tree_path',
 ]
@@ -113,20 +114,38 @@ def open_tree(
         raise TreeFailed(str(missing)) from None
 
 
+def _judged(root: Path, sha: str, context: str) -> tuple[Path, Path] | None:
+    """``(the tree, its record directory)`` of job *context* at *sha*; ``None`` when the tree declares no record."""
+    tree = tree_path(root, sha, context)
+    try:
+        return tree, record_directory(tree, sha)
+    except UndeclaredPart, FileNotFoundError:
+        return None
+
+
+def record_files(root: Path, sha: str, context: str) -> tuple[Path, ...]:
+    """Every file the tree of *context* at *sha* made in its ``parts/<sha>/`` (on any day: a run may cross midnight).
+
+    None when the tree declares no record or the run wrote nothing there.
+    """
+    judged = _judged(root, sha, context)
+    if judged is None:
+        return ()
+    return tuple(sorted(one for one in judged[1].parents[4].glob(f'*/*/*/parts/{sha}/*') if one.is_file()))
+
+
 def record_manifest(root: Path, sha: str, context: str) -> tuple[str, tuple[tuple[str, str], ...]]:
     """Where *sha*'s record is kept in *root* (posix, relative) and ``(name, sha256)`` of each file its tree made.
 
     What a request's requester is told before the tree is removed: the record path on the serving host and a
-    checksum per file, so a copy fetched later is verified. ``('', ())`` when the tree declares no record.
+    checksum per file (:func:`record_files`), so a copy fetched later is verified. ``('', ())`` when the tree
+    declares no record.
     """
-    tree = tree_path(root, sha, context)
-    try:
-        judged = record_directory(tree, sha)
-    except UndeclaredPart, FileNotFoundError:
+    judged = _judged(root, sha, context)
+    if judged is None:
         return '', ()
-    made = sorted(one for one in judged.parents[4].glob(f'*/*/*/parts/{sha}/*') if one.is_file())
-    sums = tuple((one.name, hashlib.sha256(one.read_bytes()).hexdigest()) for one in made)
-    return judged.relative_to(tree).as_posix(), sums
+    sums = tuple((one.name, hashlib.sha256(one.read_bytes()).hexdigest()) for one in record_files(root, sha, context))
+    return judged[1].relative_to(judged[0]).as_posix(), sums
 
 
 def keep_record(root: Path, sha: str, context: str, *, log: str) -> str:

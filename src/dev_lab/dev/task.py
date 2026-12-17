@@ -125,7 +125,7 @@ VERBS: Final = (
         'start',
         'agent',
         '[--take | --source-only] <slug>/<feature>',
-        'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR; no slug: refused listing the module tasks',
+        '<slug>/integration: claim it (ref, worktree, draft PR); <slug>/<feature>: a local lane; no slug: refused',
     ),
     (
         'request',
