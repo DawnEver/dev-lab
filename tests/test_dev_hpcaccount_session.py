@@ -232,10 +232,10 @@ def test_a_child_proves_the_task_by_the_parents_checkout_only(tmp_path: Path, mo
     monkeypatch.chdir(detached)
     monkeypatch.delenv(hpcsession.CHECKOUT_ENV, raising=False)
     assert _held(tmp_path) == frozenset(), 'planted control: a detached worktree names no task'
-    assert 'no parent' in hpcsession.looked_for(_SESSION)
+    assert 'no role checkout was passed' in hpcsession.looked_for(_SESSION)
     monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(tmp_path / 'repo'))
     assert _holder(tmp_path) == f'task {task}'
-    assert "the parent's checkout" in hpcsession.looked_for(_SESSION)
+    assert 'the role checkout' in hpcsession.looked_for(_SESSION)
     elsewhere = tmp_path / 'elsewhere'
     on_branch(elsewhere, 'pr/no-such-task/x')
     monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(elsewhere))
@@ -317,3 +317,32 @@ def test_a_session_on_the_declared_integration_branch_works_on_the_integrator_ta
     assert _holder(tmp_path) == f'task {task}'
     on_branch(repo, 'main')
     assert _held(tmp_path) == frozenset(), 'planted control: another branch is not the integration branch'
+
+
+def test_a_role_checkout_on_another_tasks_branch_is_named_with_its_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A role checkout on another task's branch is named: where, its branch, its task, and the door.
+
+    The 2026-12-17 wall: DEV_LAB_ROLE_CHECKOUT named an old worktree on another task's branch, and the refusal said
+    neither where the role was read nor that the checkout's branch is not the integrator's.
+
+    PLANTED control: the same role checkout moved onto the integration branch proves the integrator task as before.
+    """
+    task = _task_checkout(tmp_path / 'repo')
+    _task_credential(tmp_path, task)
+    other = _task_checkout(tmp_path / 'repo', 'other-task')
+    stale = on_branch(tmp_path / 'stale', 'pr/other-task/x')
+    (stale / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', 'utf-8')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(stale))
+    assert _held(tmp_path) == frozenset()
+    said = hpcsession.looked_for(_SESSION)
+    assert str(stale) in said, 'where the role was read'
+    assert 'pr/other-task/x' in said, 'the branch it is on'
+    assert f'{other}, not the integrator task {task}' in said, 'the task it resolved, said to be the wrong one'
+    assert f'Door: point {hpcsession.CHECKOUT_ENV} at a checkout of integrate/main' in said
+    assert f'or unset {hpcsession.CHECKOUT_ENV}' in said
+    on_branch(stale, 'integrate/main')
+    assert _holder(tmp_path) == f'task {task}', 'planted control: a role checkout on the integration branch proves it'
+    assert 'not the integrator task' not in hpcsession.looked_for(_SESSION)

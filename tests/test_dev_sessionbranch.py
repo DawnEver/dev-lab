@@ -988,3 +988,41 @@ def test_a_real_push_of_a_feature_head_is_refused_and_its_deletion_lands(repo: P
 def test_a_repo_declaring_no_pr_heads_is_untouched(repo: Path) -> None:
     for branch in ('pr/toolchain/feature', 'pr/3823'):
         assert _narrowed(repo, branch) == []
+
+
+def _declaring(repo: Path, text: str) -> str:
+    """A commit on ``lane/x`` whose ``pyproject.toml`` is *text*; HEAD stays where it was."""
+    _git(repo, 'checkout', 'lane/x')
+    (repo / 'pyproject.toml').write_text(text, encoding='utf-8')
+    _git(repo, 'commit', '-am', 'chore: a declaration')
+    sha = _git(repo, 'rev-parse', 'HEAD')
+    _git(repo, 'checkout', '-')
+    return sha
+
+
+@pytest.mark.parametrize(
+    ('declared', 'table', 'why', 'door'),
+    [
+        (_DECL + "future_key = 'x'\n", 'integrator', 'older than', 'dev_lab.dev.dep --bootstrap'),
+        (_DECL.split('[tool.dev_lab.integrator]', maxsplit=1)[0], 'integrator', 'names no integration', 'integrator'),
+        (_DECL + 'this is [not toml\n', 'branch set', 'not a readable TOML manifest', 'integrator'),
+    ],
+)
+def test_an_unreadable_declaration_names_its_file_its_cause_and_its_door(
+    repo: Path, declared: str, table: str, why: str, door: str
+) -> None:
+    """An unreadable declaration a push is judged by names its file and table, why, and a door of its own.
+
+    The wall: a deletion judged by origin's integration declaration said it "declares no readable integrator" and
+    named no door. PLANTED control: the same deletion, judged by a readable declaration, is not refused.
+    """
+    deletion = f'(delete) {"0" * 40} refs/heads/lane/x {_git(repo, "rev-parse", "lane/x")}'
+    assert refusals(repo, deletion, env={}) == [], 'planted control: a readable declaration judges as today'
+    _git(repo, 'update-ref', 'refs/remotes/origin/int/line', _declaring(repo, declared))
+    (said,) = refusals(repo, deletion, env={})
+    named = table.replace(' ', '')
+    assert said.startswith(f'{P2}: refs/remotes/origin/int/line declares no readable {table} ')
+    assert f'[tool.dev_lab.{named}] in refs/remotes/origin/int/line:pyproject.toml' in said
+    assert why in said
+    assert door in said.splitlines()[-1]
+    assert names_its_door(said), said
