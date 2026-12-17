@@ -15,6 +15,12 @@ output with no per-finding structure the whole output. Before the merge, :func:`
 the base it merges into, checked within the same deadline: a finding the base carries is said as CARRIED, one line,
 and holds nothing; a finding new to the tree -- in a check the base passes, or new inside one it already fails
 (:func:`dev_lab.dev.failprint.new_subjects`) -- is the red. After the merge the tip is judged whole, as before.
+
+THE BASE IS MEASURED WITH THE MERGE TREE'S INSTRUMENT: only the code differs. The configuration a check reads from its
+tree -- the scratch sink the ruff steps exclude -- is the merge tree's (:attr:`Checked.scratch`), applied to the
+base's root, so a PR that migrates that configuration is judged against a base the old reader cannot read. A base whose
+check setup still refuses (a :class:`~dev_lab.dev.typedrefusal.TypedRefusal`) is said, one line, and the merge tree is
+judged whole.
 """
 
 from __future__ import annotations
@@ -32,9 +38,11 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import cargostep
+from dev_lab.dev.codeplace import scratch_placement
 from dev_lab.dev.failprint import new_subjects, subjects_of
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.relock import detached_worktree
+from dev_lab.dev.typedrefusal import TypedRefusal
 from dev_lab.dev.verifysteps import LINT_STEPS, lint_arguments
 
 __all__ = ['OWNER_DAG', 'Checked', 'DeadlineSpent', 'commands', 'findings', 'reds_added', 'run_checks', 'rust_touched']
@@ -57,6 +65,8 @@ class Checked:
     """The checks of one tree: each failed check's findings (:func:`findings`) by its name; green when none failed."""
 
     findings: Mapping[str, frozenset[str]] = field(default_factory=dict[str, frozenset[str]])
+    #: The scratch sink, relative to the root, its ruff steps excluded: the configuration a base run is measured with.
+    scratch: str | None = None
 
     @property
     def green(self) -> bool:
@@ -100,10 +110,17 @@ def rust_touched(paths: Iterable[str]) -> bool:
     return any(path.endswith('.rs') or PurePosixPath(path).name == 'Cargo.toml' for path in paths)
 
 
-def commands(tree: Path, *, rust: bool) -> list[tuple[str, list[str]]]:
-    """``(name, argv)`` of every check of *tree*, in order; ``cargo check`` per workspace only when *rust*."""
+def commands(tree: Path, *, rust: bool, scratch: str | None = None) -> list[tuple[str, list[str]]]:
+    """``(name, argv)`` of every check of *tree*, in order; ``cargo check`` per workspace only when *rust*.
+
+    *scratch*: the sink the ruff steps exclude, relative to *tree* (:func:`~dev_lab.dev.verifysteps.lint_arguments`);
+    ``None`` reads *tree*'s placement.
+    """
     found = [(OWNER_DAG, [sys.executable, '-m', 'dev_lab.dev.ownerdag'])]
-    found += [(name, [sys.executable, '-m', *lint_arguments(tree, arguments)]) for name, arguments in LINT_STEPS]
+    found += [
+        (name, [sys.executable, '-m', *lint_arguments(tree, arguments, scratch=scratch)])
+        for name, arguments in LINT_STEPS
+    ]
     if rust:
         cargo = shutil.which('cargo') or 'cargo'
         found += [
@@ -125,14 +142,18 @@ def _output(done: subprocess.CompletedProcess[str], tree: Path) -> str:
     return text if text.strip() else f'exit {done.returncode}'
 
 
-def run_checks(root: Path, sha: str, *, rust: bool, until: float, now: Callable[[], float]) -> Checked:
+def run_checks(
+    root: Path, sha: str, *, rust: bool, until: float, now: Callable[[], float], scratch: str | None = None
+) -> Checked:
     """Every :func:`commands` check of commit *sha* of *root*, each within what is left before *until* (on *now*).
 
-    RAISES :class:`DeadlineSpent` naming the check the deadline ran out in.
+    *scratch* given (another run's :attr:`Checked.scratch`) is the configuration used instead of *sha*'s placement;
+    the one used is recorded. RAISES :class:`DeadlineSpent` naming the check the deadline ran out in.
     """
     failed: dict[str, frozenset[str]] = {}
     with detached_worktree(root, sha) as tree:
-        for name, argv in commands(tree, rust=rust):
+        scratch = scratch_placement(tree).scratch if scratch is None else scratch
+        for name, argv in commands(tree, rust=rust, scratch=scratch):
             if (left := until - now()) <= 0:
                 msg = f'before the check `{name}` of {sha[:12]}'
                 raise DeadlineSpent(msg)
@@ -145,19 +166,26 @@ def run_checks(root: Path, sha: str, *, rust: bool, until: float, now: Callable[
                 raise DeadlineSpent(msg) from None
             if done.returncode:
                 failed[name] = findings(_output(done, tree))
-    return Checked(failed)
+    return Checked(failed, scratch)
 
 
-def reds_added(check: Callable[[str], Checked], sha: str, base: str) -> Checked:
+def reds_added(check: Callable[[str, str | None], Checked], sha: str, base: str) -> Checked:
     """*check* of commit *sha*, judged by the findings it ADDS to *base*'s (module docstring); *base* empty: whole.
 
-    *base* is checked only when *sha* is red, by the same *check* (so within the same deadline); the findings it
-    carries are said, one line.
+    *check* takes a commit and the configuration to measure it with (``None``: its own). *base* is checked only when
+    *sha* is red, by the same *check* (so within the same deadline) with *sha*'s configuration; the findings it
+    carries are said, one line. A base whose check setup refuses is said, one line, and *sha* is judged whole.
     """
-    checked = check(sha)
+    checked = check(sha, None)
     if checked.green or not base:
         return checked
-    known = check(base).findings
+    try:
+        known = check(base, checked.scratch).findings
+    except TypedRefusal as refused:
+        first = next(iter(str(refused).splitlines()), '')
+        emit(f'[land] pre-merge check of {sha[:12]}: base {base[:12]} cannot be checked: {refused.wall}: {first}; '
+             'judging the merge tree whole', flush=True)  # fmt: skip
+        return checked
     inside = new_subjects({'': checked.findings}, {'': known})
     new = {name: inside.get(('', name), frozenset()) if name in known else found
            for name, found in checked.findings.items()}  # fmt: skip
