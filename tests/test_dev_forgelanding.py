@@ -46,7 +46,7 @@ def _repo(root: Path) -> None:
 def _pull(
     forge: StateForge, *, body: str = VERDICT, paths: tuple[str, ...] = ('src/pkg/x.py',), sha: str = HEAD
 ) -> int:
-    number = forge.add_pull('pr/t/x', 'integrate/main', sha=sha, body=body)
+    number = forge.add_pull('pr/t/integration', 'integrate/main', sha=sha, body=body)
     forge.files[number] = list(paths)
     return number
 
@@ -233,7 +233,7 @@ def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkey
     _repo(work)
     _bound(monkeypatch, CI)
     forge = StateForge()
-    number = forge.add_pull('pr/t/x', 'integrate/main', sha=head, body='')
+    number = forge.add_pull('pr/t/integration', 'integrate/main', sha=head, body='')
     forge.files[number] = ['base.txt']
     forge.pulls[number]['mergeable'] = False
     forge.pulls[number]['base']['sha'] = moved

@@ -419,13 +419,13 @@ python -m dev_lab.dev.forge sync --watch origin/<ref>  # opt in to one more upst
 `PRS-TARGET-INTEGRATION`: every pull request targets integration; one opened against the trunk is retargeted
 with a comment saying why. Each task carries ONE PR, from its `pr/<task>/integration`.
 
-A repo that ENFORCES it declares `[tool.dev_lab.integrator] pr_heads = "integration"` (PROPOSED;
-a consumer ruling, D97, `dev_lab.dev.prheads`): `forge pr create` and `forge pr ready` then refuse any
+Every repo ENFORCES it: `[tool.dev_lab.integrator] pr_heads = "integration"` is the family default (user ruling
+D103; first a consumer ruling, D97, `dev_lab.dev.prheads`): `forge pr create` and `forge pr ready` refuse any
 head but `pr/<task>/integration` of an open ledger task, the door being `git merge <feature>` in that branch's
 worktree, a push, and that task's one PR. The exceptions are the repo's `derived` branches and `pr/relock`; the
 integrator's own openers (train, lanes, `pr continue`, the task claim) call the client and never pass the door.
-Frozen rows ride that one PR -- no separate frozen-row PR -- and landing checks their receipt. A repo declaring
-nothing (`"any"`, dev-lab and lab-commons today) opens a PR from any head.
+Frozen rows ride that one PR -- no separate frozen-row PR -- and landing checks their receipt. Only a repo
+declaring `pr_heads = "any"` opens a PR from any head.
 
 `ONE-BRANCH-ONE-OWNER` (user design 2026-11-29, D558): one task, one branch, one PR -- the claim IS the task's
 branch (`python -m dev_lab.dev.task start [--take] <slug>/integration`, `dev_lab.dev.taskclaim`); `task start

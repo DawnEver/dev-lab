@@ -250,7 +250,8 @@ def targets(text: str, origin: str, forge: Forge, *, layer: Mapping[str, Any] | 
 def creation_heads(text: str, origin: str) -> tuple[str, ...]:
     """The heads (names and globs) a receive-side catch-all rule would let *text*'s repo create or update.
 
-    Empty for a repo not declaring ``pr_heads = "integration"`` (any head stays creatable). Otherwise
+    Empty for a repo declaring ``pr_heads = "any"`` (any head stays creatable). Otherwise -- the family default
+    (D103), declared or not --
     :func:`dev_lab.dev.taskhead.admitted_heads` -- the SAME list pre-push P6 (:mod:`dev_lab.dev.sessionbranch`)
     judges -- so a forge rule rendered from it (GitHub: a ruleset restricting creation and update on ``~ALL`` excluding
     these; Gitea: a ``*`` protection rule beside per-head rules) never disagrees with the local hook. PROPOSED (D218):
