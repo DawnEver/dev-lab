@@ -1,15 +1,14 @@
 """THE STATUS COMMAND -- ``python -m dev_lab.dev.forge queue``: the work queue, runs in flight, hosts, starvation.
 
-Read-only, and read from the forge, so any machine with a forge credential sees what a cluster login
-node sees: every waiting candidate with its class, value, expected cost, score, wait and what blocks it
-(:mod:`dev_lab.dev.forgeschedule`); every run in flight with its owner and the live progress its
-claim carries (:class:`dev_lab.dev.forgeclaim.Claim`); every host card, stale ones flagged
-(:mod:`dev_lab.dev.forgehosts`) with its supply and what runs on it; and every candidate starved
+Read-only, and read from the forge, so any machine with a forge credential sees what a cluster login node sees: every
+waiting candidate with its class, value, expected cost, score, wait and what blocks it
+(:mod:`dev_lab.dev.forgeschedule`); every run in flight with its owner and the live progress its claim carries
+(:class:`dev_lab.dev.forgeclaim.Claim`); every host card, stale ones and those live only through a held tick
+(``held_only``) flagged (:mod:`dev_lab.dev.forgehosts`) with its supply and what runs on it; and every candidate starved
 past its class's bound. A candidate EVERY live host serving it refuses to admit says so, naming each host and the
-resources it lacks there (``no host admits it -- box-g lacking cpu; ada/alice lacking mem_gb``). It first brings
-up to origin ONLY the refs it ranks (:func:`served_fetch`: the integration branch, the trunk, every
-``pr/*/integration``, the declared trains and ``classes_by_ref`` branches -- never all ~700 heads, 25-31 s measured on
-v1), and posts nothing.
+resources it lacks there (``no host admits it -- box-g lacking cpu; ada/alice lacking mem_gb``). It first brings up to
+origin ONLY the refs it ranks (:func:`served_fetch`: the integration branch, the trunk, every ``pr/*/integration``, the
+declared trains and ``classes_by_ref`` branches -- never all ~700 heads, 25-31 s measured on v1), and posts nothing.
 
 It also lists every undeclared origin branch idle past its grace (:mod:`dev_lab.dev.branchprune`):
 ``deletable`` (merged, the repo has not opted into pruning), ``delete`` (any serving host prunes it on
@@ -192,6 +191,7 @@ def view(
                 'alarms': list(card.alarms),
                 'running': list(card.running),
                 'stale': card.stale(now),
+                'held_only': card.held_only(now),
             }
             for card in cards
         ],
