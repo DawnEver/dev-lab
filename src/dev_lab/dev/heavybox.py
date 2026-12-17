@@ -237,7 +237,8 @@ BUILD_COST: Final[dict[str, float]] = {'cpu': SYNC_JOBS, 'mem_gb': BUILD_MEM_GB}
 BUILD_WAIT_S: Final = 900.0
 
 
-#: The wall a native dependency sync's build runs within, in seconds.
+#: The wall a native dependency sync's build runs within, in seconds, until one its wall stopped was learned to need
+#: more (:func:`dev_lab.dev._dep_build.build_wall`).
 BUILD_WALL_S: Final = 30 * 60
 #: Under what the learned table keeps a repo's native build (:mod:`lab_commons.compute.learned`).
 BUILD_PRODUCER: Final = 'dep:native-build'
@@ -342,10 +343,10 @@ def fit_build(
     return claim, LEAN_PROFILE, dict(LEAN_ENV), note
 
 
-def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outcome: Path) -> list[str]:
-    """*argv* (the sync that builds) run in the box at *cost*, admitted within :data:`BUILD_WAIT_S`, recorded."""
+def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outcome: Path, wall_s: int) -> list[str]:
+    """*argv* (the sync that builds) run in the box at *cost* within *wall_s*, admitted within :data:`BUILD_WAIT_S`."""
     what = f'dep build:{run_owner(root)}'
-    return command(argv, cost, BUILD_WALL_S, BUILD_WAIT_S, key=f'dep:{root}', what=what, outcome=outcome)
+    return command(argv, cost, wall_s, BUILD_WAIT_S, key=f'dep:{root}', what=what, outcome=outcome)
 
 
 def build_admitted(root: Path) -> bool:
@@ -358,7 +359,9 @@ def learn_build(repo: str, record: Path, source: str, *, profile: str = '') -> s
     """Keep what the box measured of the build of *source* under *profile*; why it did not build, or ``None``.
 
     The first build of a *source* is the repo's cold measure too. A memory kill is learned at no less than the cold
-    floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445).
+    floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445). A wall
+    kill is its caller's to learn and name (:meth:`dev_lab.dev._dep_build.NativeBuild.refusal`): it knows the tree,
+    the cores and the wall it claimed.
     """
     ended = read_ended(record)
     if isinstance(ended, Refused) and (never_fits(str(ended)) or OUT_OF_REACH in str(ended)):
@@ -384,10 +387,6 @@ def learn_build(repo: str, record: Path, source: str, *, profile: str = '') -> s
         return (
             f'the box killed the native build at its memory claim ({ended.peak_mem_bytes / GB:.1f} GB): the next '
             f'sync claims more (learned); re-issue it.'
-        )
-    if ended.killed:
-        return (
-            f'the box cut the native build at its {BUILD_WALL_S} s wall ({ended.reason}); a stuck build, see its output'
         )
     return None
 

@@ -106,7 +106,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         venvprune,
     )
     from dev_lab.dev._dep_aftersync import retire_anchors
-    from dev_lab.dev._dep_build import NativeBuild
+    from dev_lab.dev._dep_build import NativeBuild, NoNativeHere
     from dev_lab.dev._dep_network import CHILD_WALL_S, init_submodules, run_change
     from dev_lab.dev._dep_pip import Mode, Version, pip_argv
     from dev_lab.dev._dep_report import Report
@@ -287,7 +287,7 @@ def _change(
             returncode = None
             try:
                 returncode = run_change(
-                    build.argv, verb=argv, run=run, timeout=timeout, cwd=cwd, environment=environment
+                    build.argv, verb=argv, run=run, timeout=build.bound(timeout), cwd=cwd, environment=environment
                 )
                 if why := build.refusal():
                     why = f'{port.name}: {why}'
@@ -462,7 +462,7 @@ def _native_build(
                 census=census,
                 then=buildidentity.stamped(lambda: 0, prefix, natives),
             )
-        except (HeldEnvironmentError, UnlockedNative) as exc:
+        except (HeldEnvironmentError, UnlockedNative, NoNativeHere) as exc:
             emit(f'REFUSED: {exc}')
             return 1
         emit(result.render())
@@ -531,7 +531,7 @@ def _sync(
                 then=buildidentity.stamped(overlay, prefix, natives),
                 builds=any(flag.startswith('--reinstall-package') for flag in flags),  # unmoved: no claim
             )
-        except (HeldEnvironmentError, UnlockedNative) as exc:
+        except (HeldEnvironmentError, UnlockedNative, NoNativeHere) as exc:
             emit(f'REFUSED: {exc}')
             return 1
         emit(result.render())
