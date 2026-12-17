@@ -526,8 +526,8 @@ HINT: the hazard is minutes, not harm.
 
 ## BOARD-IS-RETIRED
 
-- **Why it is refused.** (PROPOSED, awaiting the user's receipt.) The coordination board (D410) is the ONE open issue labeled `board`, found by its label and never by a number; past its comment limit `dev_lab.dev.boardroll` opens a successor whose body names its predecessor, moves the label, and retires the old one (closed and locked). Measured 2026-12-17 on a consumer: the predecessor stood closed but not locked and took 494 comments in one day from seats that addressed it by number, where no seat reads it. `forge issue comment` and `forge issue reopen` refuse a closed issue that the live board's chain of successors names, before any write; an open issue, a closed ordinary one, and a repo with no board admit.
-- **The exit.** Post on the live board the refusal names: `forge issue comment <live board> --body "<text>"`; the session start's `[board]` line names it too.
+- **Why it is refused.** (forum PASS 2026-12-17, D656; D410.) The coordination board (D410) is the ONE open issue labeled `board`, found by its label and never by a number; past its comment limit `dev_lab.dev.boardroll` opens a successor whose body names its predecessor, moves the label, and retires the old one (closed and locked). Measured 2026-12-17 on a consumer: the predecessor stood closed but not locked and took 494 comments in one day from seats that addressed it by number, where no seat reads it. `forge issue comment` and `forge issue reopen` refuse a closed issue that the live board's chain of successors names, before any write; an open issue, a closed ordinary one, and a repo with no board admit.
+- **The exit.** Post on the live board by its name, never a number: `forge issue comment board --body "<text>"` (`board` is the ONE open issue labeled `board`; zero or two such issues refuse naming the label door `forge issue label <N> --add board / --remove board`). The session start's `[board]` line names its number; `forge issue lock <N|board>` locks one by hand.
 
 ## BROADCAST-FROM-JOURNAL
 

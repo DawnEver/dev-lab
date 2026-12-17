@@ -7,19 +7,17 @@ NOT LOCKED line the session start says, and the session start names the live boa
 
 from __future__ import annotations
 
-import argparse
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from dev_lab.dev import _forgecli_args, boardroll, rulingcomment
+from dev_lab.dev import _forgecli_args, _forgecli_stop, boardroll, forgeissuepr
 from dev_lab.dev.forgework import Issue
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from dev_lab.dev.forge import Transport
     from dev_lab.dev.forgework import Client
 
 
@@ -153,27 +151,95 @@ def test_a_post_on_a_retired_board_is_refused_naming_the_live_board() -> None:
         said = boardroll.post_refusal(_client(forge), number)
         assert said is not None
         assert said.startswith(f'{boardroll.RETIRED}: #{number} is a retired board; the board continues at #707')
-        assert 'Door: forge issue comment 707 --body' in said
+        assert 'Door: forge issue comment board --body' in said
     for number in (707, 9, 8):
         assert boardroll.post_refusal(_client(forge), number) is None, f'PLANTED CONTROL: #{number} posts as today'
     forge.issues[707] = replace(forge.issues[707], labels=())
     assert boardroll.post_refusal(_client(forge), 706) is None, 'no board label: nothing to name, so it admits'
 
 
-def test_the_forge_comment_and_reopen_doors_ask_the_board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_board_names_the_one_open_issue_labeled_board() -> None:
+    """D656: `board` stands for the number; a number still works and builds no client for a read."""
     forge = _retired()
-    monkeypatch.setattr(_forgecli_args, 'client_for', lambda *_a, **_kw: forge)
-    monkeypatch.setattr(rulingcomment, 'door_refusal', lambda *_a, **_kw: None)
-    monkeypatch.setattr(_forgecli_args.queuecomment, 'comment_refusal', lambda _root, _n: None)
+    assert boardroll.door(lambda: _client(forge), boardroll.BOARD, posts=True) == 707
+    assert boardroll.door(lambda: _client(forge), boardroll.BOARD, posts=False) == 707
+    assert boardroll.door(lambda: _client(forge), 9, posts=True) == 9, 'PLANTED CONTROL: a number still works'
+
+    def unbuilt() -> Client:
+        pytest.fail('a read naming a number asks no forge')
+
+    assert boardroll.door(unbuilt, 8, posts=False) == 8
+
+
+@pytest.mark.parametrize('labeled', [(), (8, 707)], ids=['zero', 'two'])
+def test_zero_or_two_boards_refuse_by_name_with_the_label_door(labeled: tuple[int, ...]) -> None:
+    forge = _retired()
+    for number, one in forge.issues.items():
+        forge.issues[number] = replace(one, labels=('board',) if number in labeled else ())
+    with pytest.raises(boardroll.BoardRefused) as refused:
+        boardroll.door(lambda: _client(forge), boardroll.BOARD, posts=True)
+    said = str(refused.value)
+    assert said.startswith(f'board: {len(labeled)} open issues carry `board`'), said
+    assert 'Door: forge issue label <N> --add board / --remove board' in said
+
+
+def test_a_post_on_a_retired_board_is_refused_by_the_door() -> None:
+    forge = _retired()
+    for posts in (True, False):
+        if posts:
+            with pytest.raises(boardroll.BoardRefused, match=r'^BOARD-IS-RETIRED: #706 .*forge issue comment board'):
+                boardroll.door(lambda: _client(forge), 706, posts=posts)
+        else:
+            assert boardroll.door(lambda: _client(forge), 706, posts=posts) == 706, 'CONTROL: a read of it admits'
+
+
+def test_comment_view_and_lock_take_board_close_does_not() -> None:
+    parse = _forgecli_args.parser().parse_args
+    for verb, extra in (('comment', ['--body', 'x']), ('view', []), ('lock', [])):
+        assert parse(['issue', verb, 'board', *extra]).number == 'board'
+        assert parse(['issue', verb, '705', *extra]).number == 705, 'PLANTED CONTROL: a number still parses'
+    with pytest.raises(SystemExit):
+        parse(['issue', 'close', 'board'])
+    with pytest.raises(SystemExit):
+        parse(['issue', 'comment', 'boards', '--body', 'x'])
+
+
+def _door(monkeypatch: pytest.MonkeyPatch, forge: _Forge) -> list[str]:
+    said: list[str] = []
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_kw: forge)
+    monkeypatch.setattr(forgeissuepr, 'emit', lambda line, **_kw: said.append(line))
+    monkeypatch.setattr(_forgecli_stop, 'emit', lambda line, **_kw: said.append(line))
+    monkeypatch.setattr(forgeissuepr.walls, 'refused_text', lambda *_a, **_kw: None)
+    monkeypatch.setattr(_forgecli_args.rulingcomment, 'door_refusal', lambda *_a, **_kw: None)
     monkeypatch.setattr(_forgecli_args.privatemarkers, 'repo_is_private', lambda *_a, **_kw: (True, ''))
-    no_forge = cast('Transport', None)
-    for verb, extra in (('comment', {'body': 'hello', 'body_file': None}), ('reopen', {'reason': 'back'})):
-        args = argparse.Namespace(noun='issue', verb=verb, number=706, repo='', **extra)
-        said = _forgecli_args.refused(argparse.ArgumentParser(), args, tmp_path, None, no_forge)
-        assert said is not None, verb
-        assert said.startswith(boardroll.RETIRED), said
-        args.number = 9
-        assert _forgecli_args.refused(argparse.ArgumentParser(), args, tmp_path, None, no_forge) is None, 'CONTROL'
+    return said
+
+
+def test_the_lock_verb_is_boardroll_lock_and_a_refusal_exits_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forge = _retired(locked=False)
+    said = _door(monkeypatch, forge)
+    assert forgeissuepr.issue_and_pr(['issue', 'lock', 'board'], cwd=tmp_path) == 0
+    assert forge.locked == [707]
+    assert forgeissuepr.issue_and_pr(['issue', 'lock', '9'], cwd=tmp_path) == 0, 'PLANTED CONTROL: a number'
+    assert forge.locked == [707, 9]
+    forge.lock_refused = 'HTTP 403'
+    assert forgeissuepr.issue_and_pr(['issue', 'lock', '706'], cwd=tmp_path) == 1
+    assert f'[forge] {boardroll.NOT_LOCKED} #706: HTTP 403' in said, said
+
+
+def test_the_comment_door_refuses_a_retired_board_before_any_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forge = _retired()
+    said = _door(monkeypatch, forge)
+    assert forgeissuepr.issue_and_pr(['issue', 'comment', '706', '--body', 'hi'], cwd=tmp_path) == 1
+    assert said[0].startswith(boardroll.RETIRED), said
+    assert forge.comments == {}, 'nothing was posted'
+    forge.issues = {n: replace(one, labels=()) for n, one in forge.issues.items()}
+    assert forgeissuepr.issue_and_pr(['issue', 'comment', 'board', '--body', 'hi'], cwd=tmp_path) == 1
+    assert said[-1].startswith('board: 0 open issues carry `board`'), said
 
 
 def test_every_roll_relocks_a_predecessor_left_unlocked_once() -> None:
@@ -215,8 +281,7 @@ def test_the_tick_remembers_the_live_board_for_the_session_start(tmp_path: Path)
     assert boardroll.tick(tmp_path, lambda _root: _client(forge)) == ()
     said = boardroll.banner(tmp_path)
     assert said is not None
-    assert said.startswith('[board] the board is #707')
-    assert 'forge issue comment 707 --body' in said
+    assert said == '[board] the board is #707 -- post with: forge issue comment board --body "<text>"'
     forge.issues[707] = replace(forge.issues[707], labels=())
     boardroll.tick(tmp_path, lambda _root: _client(forge))
     assert boardroll.banner(tmp_path) is None, 'PLANTED CONTROL: no board label, no banner line and no error'

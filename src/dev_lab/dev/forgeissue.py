@@ -43,6 +43,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev import boardroll
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S, Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -238,7 +239,7 @@ def _parser() -> argparse.ArgumentParser:
     wide = verbs.add_parser('comments-since')
     wide.add_argument('since')
     view = verbs.add_parser('view', help='the issue and its comments, oldest first')
-    view.add_argument('number', type=int)
+    view.add_argument('number', type=boardroll.issue_ref, help=f'an issue number, or `{boardroll.BOARD}` (D656)')
     view.add_argument('--comments', action='store_true', required=True)
     window = view.add_mutually_exclusive_group()
     window.add_argument('--since', default=None, help='only comments updated at or after this ISO 8601 time')
@@ -254,8 +255,9 @@ type _Result = Comment | IssueState | IssueThread | IssueComment | tuple[IssueCo
 
 
 def _run(client: Client, root: Path, args: argparse.Namespace) -> _Result:
-    if args.verb == 'view':
-        return issue_thread(client, args.number, since=args.since, last=args.last)
+    if args.verb == 'view':  # `board` is the live board; none resolving is a BoardRefused, a ValueError
+        number = boardroll.door(lambda: client, args.number, posts=False)
+        return issue_thread(client, number, since=args.since, last=args.last)
     if args.verb == 'comment-view':
         return comment_view(client, args.id)
     if args.verb == 'comments':
