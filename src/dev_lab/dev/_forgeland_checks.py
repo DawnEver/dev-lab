@@ -8,30 +8,44 @@ pytest -- OWNER-DAG (:mod:`dev_lab.dev.ownerdag`) and each :data:`~dev_lab.dev.v
 a removed fn still called). The tests stay the forge's (VERDICTS-FROM-THE-FORGE). Nothing runs in the caller's
 checkout: the tree is :func:`dev_lab.dev.relock.detached_worktree`'s, removed after. Every check is bounded by what
 is left of the PR's deadline; past it :class:`DeadlineSpent` names the check.
+
+JUDGED BY WHAT IT ADDS (user ruling D13). A red check is kept as its FINDINGS, each a fingerprint (:func:`findings`):
+for a line-oriented linter ``file: message`` WITHOUT the line and column, so an unrelated shift is no new red; for an
+output with no per-finding structure the whole output. Before the merge, :func:`reds_added` compares a red tree with
+the base it merges into, checked within the same deadline: a finding the base carries is said as CARRIED, one line,
+and holds nothing; a finding new to the tree -- in a check the base passes, or new inside one it already fails
+(:func:`dev_lab.dev.failprint.new_subjects`) -- is the red. After the merge the tip is judged whole, as before.
 """
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Final
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
 from dev_lab.dev import cargostep
+from dev_lab.dev.failprint import new_subjects, subjects_of
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.relock import detached_worktree
 from dev_lab.dev.verifysteps import LINT_STEPS, lint_arguments
 
-__all__ = ['OWNER_DAG', 'Checked', 'DeadlineSpent', 'commands', 'run_checks', 'rust_touched']
+__all__ = ['OWNER_DAG', 'Checked', 'DeadlineSpent', 'commands', 'findings', 'reds_added', 'run_checks', 'rust_touched']
 
 #: The OWNER-DAG check's name, as an outcome names it.
 OWNER_DAG: Final = 'ownerdag'
 _TAIL: Final = 160
+#: How many findings of one check a said red names before ``+N more``.
+_SHOWN: Final = 3
+#: A line-oriented finding: ``file:line[:col]`` and its message (a bare ``-->`` location: ruff's and rustc's).
+_AT: Final = re.compile(r'^\s*(?:-->\s*)?(?P<file>(?:[A-Za-z]:)?[^\s:]+):\d+(?::\d+)?(?P<message>(?:[\s:].*)?)$')
 
 
 class DeadlineSpent(Exception):
@@ -40,14 +54,45 @@ class DeadlineSpent(Exception):
 
 @dataclass(frozen=True)
 class Checked:
-    """The checks of one tree: each failed one as ``name (its last output line)``; green when none failed."""
+    """The checks of one tree: each failed check's findings (:func:`findings`) by its name; green when none failed."""
 
-    failed: tuple[str, ...] = ()
+    findings: Mapping[str, frozenset[str]] = field(default_factory=dict[str, frozenset[str]])
 
     @property
     def green(self) -> bool:
         """Whether every check passed."""
-        return not self.failed
+        return not self.findings
+
+    @property
+    def failed(self) -> tuple[str, ...]:
+        """Each failed check as ``name (its first findings)``."""
+        return tuple(_said(name, found) for name, found in self.findings.items())
+
+
+def _said(name: str, found: frozenset[str]) -> str:
+    shown = [_last_line(one) for one in sorted(found)[:_SHOWN]]
+    more = f'; +{len(found) - _SHOWN} more' if len(found) > _SHOWN else ''
+    return f'{name} ({"; ".join(shown)}{more})' if shown else name
+
+
+def findings(text: str) -> frozenset[str]:
+    """The fingerprints of a failed check's output *text*, one per finding (module docstring).
+
+    Its ``failure-subject:`` lines when it says any (:func:`dev_lab.dev.failprint.subjects_of`); else each
+    ``file:line[:col] message`` line as ``file: message`` (a bare location line takes the line above as its message);
+    else the whole output.
+    """
+    if said := subjects_of(text):
+        return said
+    found: set[str] = set()
+    above = ''
+    for line in text.splitlines():
+        if at := _AT.match(line):
+            path = at['file'].replace('\\', '/').lstrip('/')
+            found.add(f'{path}: {at["message"].strip(" :-") or above}')
+        elif line.strip():
+            above = line.strip()
+    return frozenset(found) or frozenset({text.strip()})
 
 
 def rust_touched(paths: Iterable[str]) -> bool:
@@ -67,9 +112,17 @@ def commands(tree: Path, *, rust: bool) -> list[tuple[str, list[str]]]:
     return found
 
 
-def _last_line(done: subprocess.CompletedProcess[str]) -> str:
-    lines = [line.strip() for line in f'{done.stdout}\n{done.stderr}'.splitlines() if line.strip()]
-    return lines[-1][:_TAIL] if lines else f'exit {done.returncode}'
+def _last_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1][:_TAIL] if lines else ''
+
+
+def _output(done: subprocess.CompletedProcess[str], tree: Path) -> str:
+    """*done*'s output, the check tree's path dropped (the base's tree is another); ``exit N`` when it says nothing."""
+    text = f'{done.stdout}\n{done.stderr}'
+    for spelled in {str(tree), tree.as_posix(), str(tree.resolve()), tree.resolve().as_posix()}:
+        text = text.replace(spelled, '')
+    return text if text.strip() else f'exit {done.returncode}'
 
 
 def run_checks(root: Path, sha: str, *, rust: bool, until: float, now: Callable[[], float]) -> Checked:
@@ -77,7 +130,7 @@ def run_checks(root: Path, sha: str, *, rust: bool, until: float, now: Callable[
 
     RAISES :class:`DeadlineSpent` naming the check the deadline ran out in.
     """
-    failed: list[str] = []
+    failed: dict[str, frozenset[str]] = {}
     with detached_worktree(root, sha) as tree:
         for name, argv in commands(tree, rust=rust):
             if (left := until - now()) <= 0:
@@ -91,8 +144,30 @@ def run_checks(root: Path, sha: str, *, rust: bool, until: float, now: Callable[
                 msg = f'in the check `{name}` of {sha[:12]} (cut after {left:.0f} s)'
                 raise DeadlineSpent(msg) from None
             if done.returncode:
-                failed.append(f'{name} ({_last_line(done)})')
-    return Checked(tuple(failed))
+                failed[name] = findings(_output(done, tree))
+    return Checked(failed)
+
+
+def reds_added(check: Callable[[str], Checked], sha: str, base: str) -> Checked:
+    """*check* of commit *sha*, judged by the findings it ADDS to *base*'s (module docstring); *base* empty: whole.
+
+    *base* is checked only when *sha* is red, by the same *check* (so within the same deadline); the findings it
+    carries are said, one line.
+    """
+    checked = check(sha)
+    if checked.green or not base:
+        return checked
+    known = check(base).findings
+    inside = new_subjects({'': checked.findings}, {'': known})
+    new = {name: inside.get(('', name), frozenset()) if name in known else found
+           for name, found in checked.findings.items()}  # fmt: skip
+    carried = Checked(
+        {name: kept for name, found in checked.findings.items() if (kept := found & known.get(name, frozenset()))}
+    )
+    if carried.findings:
+        emit(f'[land] pre-merge check of {sha[:12]}: carried red, already on {base[:12]} and not added: '
+             f'{"; ".join(carried.failed)}', flush=True)  # fmt: skip
+    return Checked({name: found for name, found in new.items() if found})
 
 
 # ORIGINAL: 2026-12-04, the integrator's landing script's pre- and post-merge checks as one bounded set
