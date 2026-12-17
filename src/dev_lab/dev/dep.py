@@ -377,8 +377,8 @@ def _run(
     if Path(base).is_file() and Path(_snapshot(base)[0]).resolve() != live.resolve():
         msg = f'{base} does not execute in its own environment {live}'
         raise ValueError(msg)
-    environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
-    environment = _dep_python.declared_env(root, environment)  # the repo's interpreter, never an ambient UV_PYTHON
+    # The declared uv cache (else uv's) and the repo's interpreter, never an ambient UV_PYTHON.
+    environment = _dep_python.declared_env(root, devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep'))
     if why := (
         init_submodules(root, dry_run=args.dry_run)
         or (None if args.lock_only else _dep_bootstrap.unbuildable(root, environment, dry_run=args.dry_run))
@@ -404,6 +404,7 @@ def _run(
                 natives=_native_build(root, natives, environment=environment, run=run, census=census)
                 if nativelane.asks_native(root, natives) and not args.no_native
                 else None,  # a source-only lane or a held native build never asks the box for the native price
+                environment=environment,
             )
         )
         is not None

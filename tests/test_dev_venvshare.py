@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import venv
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -278,3 +279,57 @@ def test_verify_under_an_overlay_whose_lender_is_gone_meets_the_named_wall_not_a
     assert 'Traceback' not in ran.stderr, ran.stderr
     assert f'borrowing {lent}, which is gone' in ran.stderr, ran.stderr
     assert f'-m dev_lab.dev.dep --bootstrap {tree}' in ran.stderr, ran.stderr
+
+
+def _project(here: Path, *, scripts: bool) -> None:
+    table = '[project.scripts]\nproj = "proj:main"\n' if scripts else ''
+    (here / 'pyproject.toml').write_text(f'[project]\nname = "proj"\nversion = "0"\n{table}', encoding='utf-8')
+
+
+def _recorded() -> tuple[list[list[str]], Callable[..., SimpleNamespace]]:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_kw: object) -> SimpleNamespace:
+        calls.append(list(argv))
+        return SimpleNamespace(returncode=0)
+
+    return calls, run
+
+
+def _installs(calls: list[list[str]]) -> list[list[str]]:
+    return [argv for argv in calls if argv[1:3] == ['pip', 'install']]
+
+
+def test_a_borrowed_overlay_installs_the_projects_own_entry_points(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh worktree's ``.venv`` had python.exe but not ``<project>.exe`` until a second ``dep --sync``."""
+    here = _borrowing(tmp_path, monkeypatch)
+    _project(here, scripts=True)
+    calls, run = _recorded()
+    assert _dep_bootstrap.borrow(here, run=run, census=list) == 0
+    published = venvpointer.named(here)
+    assert published is not None
+    python = str(published.joinpath(*VENV_LAYOUTS[os.name][1:]))
+    [install] = _installs(calls)
+    assert install[3:] == ['--python', python, '--no-deps', '--reinstall', '-e', str(here)]
+
+
+def test_planted_a_project_without_entry_points_installs_nothing_over_the_overlay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = _borrowing(tmp_path, monkeypatch)
+    _project(here, scripts=False)
+    calls, run = _recorded()
+    assert _dep_bootstrap.borrow(here, run=run, census=list) == 0
+    assert not _installs(calls)
+
+
+def test_a_failed_entry_point_install_drops_the_overlay_and_builds_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    here = _borrowing(tmp_path, monkeypatch)
+    _project(here, scripts=True)
+    assert _dep_bootstrap.borrow(here, run=lambda *_a, **_k: SimpleNamespace(returncode=2), census=list) is None
+    assert venvpointer.named(here) is None
+    assert 'entry points' in capsys.readouterr().out

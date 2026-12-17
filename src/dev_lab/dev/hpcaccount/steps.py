@@ -18,6 +18,7 @@ from lab_commons.hpc.shell import UV_CACHE_LOCK_FD
 from lab_commons.log import emit
 
 from dev_lab.dev import boxmigrate, nativelock, venvcurrent, venvpointer
+from dev_lab.dev._dep_aftersync import generate_ir
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.hpcaccount import selfclean
 from dev_lab.dev.hpcaccount.checkout import clone, converge, read_only
@@ -156,6 +157,7 @@ def build(step: Step, spec: Deployment, _home: Path, repo: Repo) -> int:
         step.change(f'{repo.name}: build .venv with its [tool.lab_commons.hpc] install (e.g. uv sync --extra dev)', [])
         step.change(f'{repo.name}: its native build, when declared, into {checkout / ".lab-native"}', [])
         step.change(f'{repo.name}: box ledger migration, when its lab-commons provides the verb', [])
+        step.change(f'{repo.name}: its declared IR generated (irschema generate), when it declares one', [])
         return 0
     builds = declared(checkout)
     if not builds.install:
@@ -187,7 +189,8 @@ def build(step: Step, spec: Deployment, _home: Path, repo: Repo) -> int:
             emit(f'  {repo.name}: REFUSED: {refused}')
             return 1
     # LEDGER-MIGRATES-ON-INSTALL: every deploy, idempotent, so a venv stamped before the verb existed migrates too
-    if rc := boxmigrate.migrate(str(venvpointer.current(checkout) / 'bin' / 'python')):
+    python = str(venvpointer.current(checkout) / 'bin' / 'python')
+    if rc := boxmigrate.migrate(python) or generate_ir(checkout, python, run=_door.run):  # git-ignored: a fresh clone
         return rc
     return _native(step, spec.root, checkout, builds, {**env, 'ENV_KEY': key}) if builds.native_build else 0
 
