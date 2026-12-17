@@ -8,8 +8,9 @@ THE RATCHET is ``[tool.dev_lab.typecheck.errors]`` in the repo's ``pyproject.tom
 (user ruling, dev-lab D137): ``linux = { <owner> = <count> }``, ``windows = {...}``, ``darwin = {...}`` -- pyright
 resolves ``sys.platform`` branches and platform stubs, so one tree counts differently on each, and a platform is
 judged only against its own record (``--pythonplatform`` is passed, so any host measures any of them). A judgment
-with no ``--platform`` -- verify's lint step -- judges ALL THREE, concurrently, so a regression only darwin or windows
-resolves is red on the PR's linux ``tests/base``, not first on the nightly run (user ruling 2026-12-15). An
+with no ``--platform`` -- verify's lint step -- judges ALL THREE, so a regression only darwin or windows resolves is
+red on the PR's linux ``tests/base``, not first on the nightly run (user ruling 2026-12-15): as many at once as the
+host's memory holds (:func:`platform_workers`), and ONCE per part -- a sharded part's shard 1 alone. An
 owner is the child package of the repo's package a file lies in (``src/<package>/<owner>/...``, the OWNER-DAG
 owners), a module directly in the package counting as the package's own name, and any other file its top
 directory (``tests``, ``scripts``). A count ABOVE the record is refused as a regression, and so is an owner
@@ -38,6 +39,7 @@ import argparse
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 import tomllib
 from collections import Counter
@@ -48,6 +50,7 @@ from typing import IO, TYPE_CHECKING, Final, cast
 import lab_commons.launch as _door
 import tomlkit
 
+from dev_lab.dev import bounded, harness
 from dev_lab.dev._ownerdag_tree import python_tree
 from dev_lab.dev.family import declared_table
 
@@ -194,6 +197,11 @@ _CRASH_CAUSES: Final = (
 )
 #: How many of a crashed pyright's lines are shown; the rest is in the checker's own run.
 _CRASH_LINES: Final = 8
+#: One pyright run's bound. MEASURED (dev-lab CI, pyright 1.1.414, ~4300 errors): one platform ~4 min on a 3-core
+#: 7 GB macOS runner, three concurrent ~3 min on a 16 GB one -- so 1200 s is a 5x margin over one run.
+BOUND_S: Final = 1200
+#: Memory one concurrent pyright run is given (MEASURED: three on 7 GB each passed 1200 s; three on 16 GB ~3 min).
+_MEMORY_PER_RUN: Final = 4 * 1024**3
 
 
 class PyrightCrashedError(RuntimeError):
@@ -217,16 +225,25 @@ def crash_diagnosis(returncode: int, stderr: str, stdout: str) -> str:
 
 
 def _measure(root: Path, pyright: tuple[str, ...], key: str) -> dict[str, object]:
-    done = _door.run(
-        [*pyright, '--outputjson', '--pythonplatform', _KEYS[key], '--pythonpath', sys.executable],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        check=False,
-        timeout=1200,
-    )
+    argv = [*pyright, '--outputjson', '--pythonplatform', _KEYS[key], '--pythonpath', sys.executable]
+    try:
+        done = _door.run(
+            argv,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            check=False,
+            timeout=BOUND_S,
+        )
+    except subprocess.TimeoutExpired:
+        msg = (
+            f'{RULE_ID}: pyright did not finish within {BOUND_S} s for {key} (one run takes ~4 min): the host stalled\n'
+            f'Door: rerun `python -m dev_lab.dev.typecheck --platform {key}` alone; still stalled, report the host; '
+            f'{_DETAILS}\n'
+        )
+        raise PyrightCrashedError(msg) from None
     if done.returncode >= ERRORED:
         raise PyrightCrashedError(crash_diagnosis(done.returncode, done.stderr or '', done.stdout or ''))
     report = json.loads(done.stdout)
@@ -344,11 +361,28 @@ def _check_every_platform(root: Path, *, handle: IO[str]) -> int:
         out = io.StringIO()
         return check(root, handle=out, platform=key), out.getvalue()
 
-    with ThreadPoolExecutor(max_workers=len(_KEYS)) as pool:
+    with ThreadPoolExecutor(max_workers=platform_workers(bounded.physical_memory())) as pool:
         verdicts = list(pool.map(judged, sorted(_KEYS)))
     for text in dict.fromkeys(text for _, text in verdicts):
         handle.write(text)
     return max(code for code, _ in verdicts)
+
+
+def platform_workers(memory: int | None) -> int:
+    """How many platforms' pyright runs this host holds at once: its memory over one run's, 1..3 (unknown: 1)."""
+    return 1 if memory is None else max(1, min(len(_KEYS), memory // _MEMORY_PER_RUN))
+
+
+def _judging_shard() -> str:
+    """``''`` when this run judges every platform; else the line naming the shard that does (ONCE PER PART).
+
+    The judgment is a fact about the tree, so a sharded part (:func:`dev_lab.dev.harness.shard`, ``"<i>/<N>"``)
+    runs it on shard 1 alone -- each of N shards repeating it cost N times the runner time and timed out N times.
+    """
+    index, _, count = harness.shard().partition('/')
+    if not index.isdigit() or int(index) == 1:
+        return ''
+    return f'types ratchet: judged once per part, by shard 1/{count} (this is shard {index}/{count})\n'
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -368,6 +402,9 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument('--record-platform', action='store_true', help="write a platform's FIRST record")
     parsed = parser.parse_args(argv)
     if parsed.platform is None and not (parsed.write or parsed.record_platform):
+        if judge := _judging_shard():
+            sys.stdout.write(judge)
+            return CLEAN
         return _check_every_platform(Path.cwd(), handle=sys.stdout)
     return check(
         Path.cwd(),

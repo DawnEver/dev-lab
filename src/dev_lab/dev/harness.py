@@ -34,6 +34,7 @@ __all__ = [
     'PYTHON_ENV',
     'ROLE_CHECKOUT_ENV',
     'SEAT_ENV',
+    'SHARD_ENV',
     'SUDO_USER_ENV',
     'USER_ENVS',
     'UV_PYTHON_ENV',
@@ -44,6 +45,7 @@ __all__ = [
     'child_env',
     'context',
     'enter_project',
+    'shard',
 ]
 
 #: The agent harness's project directory (Claude Code sets it for every hook).
@@ -55,6 +57,8 @@ CODEX_HOME_ENV: Final = 'CODEX_HOME'
 MACHINE_ENV: Final = 'HARNESS_MACHINE'
 #: The seat of the task ledger a shell speaks as (``mail send`` / ``inbox`` without ``--from`` / ``--seat``).
 SEAT_ENV: Final = 'LAB_SEAT'
+#: The producer's shard of a part split across runners, ``<i>/<N>`` (D179, :mod:`dev_lab.dev.partshards`).
+SHARD_ENV: Final = 'DEV_LAB_SHARD'
 #: The account that ran a door under ``sudo``.
 SUDO_USER_ENV: Final = 'SUDO_USER'
 #: The interpreter request every uv this process starts inherits (:mod:`dev_lab.dev.uvpin` judges it).
@@ -103,6 +107,11 @@ def cargo_jobs(env: Mapping[str, str] | None = None) -> int | None:
     """The job count ``CARGO_BUILD_JOBS`` names in *env* (default: this process's), or ``None`` when no positive one."""
     named = (os.environ if env is None else env).get('CARGO_BUILD_JOBS', '')
     return int(named) if named.isdigit() and int(named) > 0 else None
+
+
+def shard(env: Mapping[str, str] | None = None) -> str:
+    """The ``<i>/<N>`` shard *env* (default: this process's) names, ``''`` outside a sharded part."""
+    return (os.environ if env is None else env).get(SHARD_ENV, '')
 
 
 @dataclass(frozen=True, slots=True)
