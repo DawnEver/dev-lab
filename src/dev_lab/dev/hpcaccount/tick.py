@@ -27,6 +27,7 @@ from __future__ import annotations
 import getpass
 import shlex
 from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Final
@@ -314,20 +315,17 @@ def refresh_kit(
     D213 (option A): an account's tick ALWAYS refreshes the dev-lab kit, whatever forge hosts dev-lab and whether
     or not it is served here -- for refresh only, never to serve it. It is the same refresh a ticked repo gets
     (:func:`_refresh`: the checkout moved, an environment whose key moved asked of the prep job), under the tick's
-    one lock, so the kit keeps one writer. A failure is named in the tick log and never stops serving the others;
-    ``forge serve`` names the kit drift it leaves on the next status (:mod:`dev_lab.dev.forgeserveunread`).
+    one lock, so the kit keeps one writer. A failure is named in the tick log with its UTC time (the log carries no
+    other clock; ``look ... kit`` reads the last such line) and never stops serving the others; ``forge serve`` names
+    the kit drift it leaves on the next status (:mod:`dev_lab.dev.forgeserveunread`).
     """
     if KIT in names:
         return 0  # its own tick refreshes it
     found = _declared(KIT, config or config_path())
-    if isinstance(found, str):
-        emit(f'[tick] kit {KIT} not refreshed this tick: {found}', err=True)
-        return 2
-    spec, repo = found
-    if why := _refresh(Step(tools or Tools(), dry=False), spec, home, repo, submit):
-        emit(f'[tick] kit {KIT} not refreshed this tick: {why}', err=True)
-        return 2
-    return 0
+    step = Step(tools or Tools(), dry=False)
+    if why := found if isinstance(found, str) else _refresh(step, found[0], home, found[1], submit):
+        emit(f'[tick] kit {KIT} not refreshed this tick at {datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}: {why}', err=True)
+    return 2 if why else 0
 
 
 def tick(

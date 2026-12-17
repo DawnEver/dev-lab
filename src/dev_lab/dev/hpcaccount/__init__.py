@@ -43,12 +43,13 @@ The three ``lab_commons.hpc`` verbs that launched the forge, moved here with it 
   (:mod:`~dev_lab.dev.hpcaccount.credential`) places one minted forge token in the account's ``~/.git-credentials``
   (a role's named ``config_reader``: in its own ``~/.git-credentials.reader``) and confirms the forge answers as
   that login.
-* ``look --account <user> {processes|ticks|log|crontab|failed|job <id|name>|stuck <path>|inventory <path>}``
+* ``look --account <user> {processes|ticks|log [<pattern>]|kit|crontab|failed|job <id|name>|stuck <path>|inventory
+  [<path>]}``
   (:mod:`~dev_lab.dev.hpcaccount.look`) is a READ-ONLY look at one account through its rate-limited key ssh: a closed
   set of reads, no free-form command; ``inventory`` judges every git checkout under a path pushed or NOT PUSHED
   (:mod:`~dev_lab.dev.hpcaccount.inventory`). Its reads are built by :mod:`~.lookwords` (the argument grammar),
-  :mod:`~.lookmodule` (the Lmod and license reads), :mod:`~.lookcheckout` (the compute-node checkout) and
-  :mod:`~.lookslurm` (job, runs and preps).
+  :mod:`~.lookmodule` (the Lmod and license reads), :mod:`~.lookcheckout` (the compute-node checkout),
+  :mod:`~.lookslurm` (job, runs and preps) and :mod:`~.looktick` (the tick log and the kit).
 * ``archive-clean --account <user> <path> [--regenerable '<why>'] [--apply]`` (:mod:`~dev_lab.dev.hpcaccount.archive`)
   deletes ``~/<path>`` through ``lab_commons.hpc clean`` only once every file under it is named by a declared lock
   (published through ``baselines put --lock``) or declared regenerable; else refused, naming the unpublished files.

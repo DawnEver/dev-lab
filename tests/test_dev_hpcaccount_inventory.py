@@ -11,12 +11,16 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _gnu_userland import gnu_path
+from lab_commons.hpc.cluster import Runner
 
 from dev_lab.dev.hpcaccount import inventory, look
+from dev_lab.dev.hpcaccount.fleet import Target
 
 _SH = shutil.which('sh')
 _GIT = shutil.which('git')
@@ -32,12 +36,12 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout
 
 
-def _read(home: Path, path: str) -> str:
-    """Run the inventory's fixed line in a real POSIX shell with *home* as ``$HOME``."""
+def _read(home: Path, path: str, first: Path | None = None) -> str:
+    """Run the inventory's fixed line in a real POSIX shell, *home* as ``$HOME`` (*first*: a PATH dir before all)."""
     assert _SH is not None, 'no sh on PATH: every runner (Linux, Git for Windows) carries one'
     env = {
         **os.environ,
-        'PATH': gnu_path(),
+        'PATH': f'{first.as_posix()}:{gnu_path()}' if first else gnu_path(),
         'HOME': home.as_posix(),
         'GIT_CONFIG_GLOBAL': os.devnull,
         'GIT_CONFIG_NOSYSTEM': '1',
@@ -79,7 +83,9 @@ def home(tmp_path: Path) -> Path:
     return home
 
 
-@pytest.mark.parametrize('path', ['', '../etc', '/etc', 'a/../../b', 'a b', 'x/$(rm -rf ~)', 'a;b'])
+@pytest.mark.parametrize(
+    'path', ['..', '...', '../etc', '/etc', 'a/../../b', '.a/../b', 'a b', 'x/$(rm -rf ~)', 'a;b', 'a/./b', '-x', '.-x']
+)
 def test_a_path_that_is_not_home_relative_names_is_refused(path: str) -> None:
     with pytest.raises(ValueError, match=r'^look: '):
         look.command_of('inventory', path, '/root')
@@ -88,8 +94,75 @@ def test_a_path_that_is_not_home_relative_names_is_refused(path: str) -> None:
 def test_inventory_is_a_read_of_look_and_takes_a_path() -> None:
     assert 'inventory' in look.READS
     assert look.command_of('inventory', 'work/src', '/root') == inventory.command('work/src')
-    with pytest.raises(ValueError, match='inventory takes one path'):
-        look.command_of('inventory', '', '/root')
+
+
+def test_the_home_root_and_a_hidden_directory_are_inventoried() -> None:
+    """O75: ``inventory`` (or ``inventory .``) reads the home ROOT; a dot-dir (``.cache``) is a name like any other."""
+    assert look.command_of('inventory', '', '/root') == look.command_of('inventory', '.', '/root')
+    assert look.command_of('inventory', '.', '/root') == inventory.command('.')
+    assert look.command_of('inventory', '.cache/uv', '/root') == inventory.command('.cache/uv')
+
+
+def test_planted_control_a_named_path_keeps_todays_line() -> None:
+    """Only the home root is bounded by the clock and carries the quota; a named path's line is today's."""
+    line = inventory.command('work')
+    assert 'timeout' not in line
+    assert 'quota' not in line
+
+
+def _bin(tmp_path: Path, **scripts: str) -> Path:
+    """A PATH dir of shell scripts standing in for the account's tools."""
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir(exist_ok=True)
+    for name, body in scripts.items():
+        (bin_dir / name).write_text(f'#!/bin/sh\n{body}\n', encoding='utf-8')
+        (bin_dir / name).chmod(0o755)
+    return bin_dir
+
+
+def test_the_home_root_lists_each_entry_then_one_quota_read(home: Path, tmp_path: Path) -> None:
+    quota = _bin(tmp_path, quota='echo "Disk quotas for user u1 (uid 1): $*"')
+    text = _read(home, '.', quota)
+    found = inventory.parse(text)
+    assert found.path == home.resolve().as_posix() or found.path.endswith('/home'), found.path
+    assert {Path(entry.path).name for entry in found.entries} == {'work'}
+    assert found.quota == ['Disk quotas for user u1 (uid 1): -s'], 'quota -s, a FIXED argv'
+    rows = inventory.rows(text)
+    assert 'quota: Disk quotas for user u1 (uid 1): -s' in rows
+    assert not any(row.startswith(inventory.REFUSED) for row in rows)
+
+
+def test_gpfs_mmlsquota_is_read_when_present(home: Path, tmp_path: Path) -> None:
+    tools = _bin(tmp_path, mmlsquota='echo "gpfs home $# args"', quota='echo never')
+    assert inventory.parse(_read(home, '.', tools)).quota == ['gpfs home 0 args']
+
+
+def test_the_home_root_walk_past_its_wall_is_refused_by_name(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(inventory, 'HOME_WALL', 1)
+    slow = _bin(tmp_path, find='sleep 20', quota='echo q')
+    text = _read(home, '.', slow)
+    rows = inventory.rows(text)
+    assert f'{inventory.REFUSED} the walk of the home ran past 1 s' in '\n'.join(rows), rows
+    assert 'quota: q' in rows, 'the quota is read even when the walk ran out'
+
+
+def test_a_look_whose_walk_ran_past_its_wall_exits_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    grant = SimpleNamespace(user='u1')
+    monkeypatch.setattr(look, 'declared_login', lambda _g: '')
+    monkeypatch.setattr(look, 'reached_machine', lambda _users: SimpleNamespace(grants=[grant]))
+    monkeypatch.setattr(look, 'declared_target', lambda _g, _shell: Target('login1', '/root'))
+    said: list[str] = []
+
+    def runner(text: str) -> Callable[..., Runner]:
+        return lambda _g, *_a, **_kw: lambda _command, _stdin: text
+
+    assert look.look('u1', 'inventory', say=said.append, connect=runner(''), pin=runner('P\t/h\nX\t120\n')) == 2
+    assert said[0] == 'u1@login1: inventory'
+    assert said[-1].startswith(inventory.REFUSED), said
+    said.clear()
+    assert look.look('u1', 'inventory', say=said.append, connect=runner(''), pin=runner('P\t/h\nQ\tq\n')) == 0
 
 
 def test_the_line_only_reads() -> None:
