@@ -8,7 +8,7 @@ records a change touched; ``settle SHA`` (PROPOSED) is the catch-up door for a l
 writes the version that landing was due and prints the trailers the catch-up commit carries
 (:func:`dev_lab.dev.irstamp.catch_up`).
 :func:`changed_reach` is how ``verify --changed`` widens or narrows a selection by the change's class.
-:func:`generated` is the one IR writer (``generate``, the family pytest plugin before collection, the hatch
+:func:`generated` is the one IR writer (``generate``, ``verify`` and the family pytest plugin before a run, the hatch
 hook), so a fresh tree (a worktree, a serve host's run tree) imports its package; ``dep`` and the HPC prep job run
 ``generate`` under the environment they publish.
 
@@ -106,10 +106,12 @@ def generated(root: Path) -> str:
     """THE ONE IR WRITER: *root*'s declared IR where missing or stale, each file written named; why not, else ``''``.
 
     Every path that renders the IR calls it: the ``generate`` verb (so ``dep`` and the HPC prep job, which run that
-    verb under the environment they published), the family pytest plugin and the hatch build hook. The writer
-    rewrites only a file whose content differs, so a current tree is left untouched; a root declaring no
-    ``[tool.dev_lab.ir_schema]`` writes nothing.
+    verb under the environment they published), ``verify`` before its stale check, the family pytest plugin and the
+    hatch build hook. The writer rewrites only a file whose content differs, so a current tree is left untouched; a
+    root declaring no ``[tool.dev_lab.ir_schema]`` (or with no ``pyproject.toml``) writes nothing.
     """
+    if not (root / 'pyproject.toml').is_file():
+        return ''
     try:
         ir = load(root)
     except IRSchemaError as error:
