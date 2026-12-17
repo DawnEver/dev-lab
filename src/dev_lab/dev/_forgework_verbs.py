@@ -123,7 +123,7 @@ class Verbs:
         path, payload = f'{self.repo}/issues/{number}/comments', {'body': _stamped(self, body)}
         probe = Probe(f'{path}?since={since(self.clock())}', payload)
         posted = comment_of(self.call('POST', path, payload, Durable(probe=probe)))
-        record_own(f'{self.forge.identity}#{number}')  # TASK-HEARS-ITS-FORGE-EVENTS: own words are never news
+        record_own(f'{self.forge.identity}#{number}', comment=posted.id)  # TASK-HEARS-ITS-FORGE-EVENTS: never news
         return posted
 
     def comment_attach(self, comment: int, name: str, content: bytes) -> Attached:
