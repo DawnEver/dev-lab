@@ -43,13 +43,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "Install the review door",

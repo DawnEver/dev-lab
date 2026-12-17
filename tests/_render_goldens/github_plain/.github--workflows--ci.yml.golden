@@ -91,17 +91,17 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "Build and stamp the natives",
-          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "Install the normal measurement hooks",
@@ -145,18 +145,18 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "id": "python",
           "name": "The interpreter every part runs",
-          "run": "echo \"python=$(uv run --no-sync python -c \"import platform; print(platform.python_version())\")\" >> \"$GITHUB_OUTPUT\""
+          "run": "python=\"$(uv run --no-sync python -I -c \"import platform; print(platform.python_version())\")\" && [ -n \"$python\" ] || { echo \"the parts job could not read its own interpreter's version\" >&2; exit 1; }\necho \"python=$python\" >> \"$GITHUB_OUTPUT\""
         },
         {
           "id": "pending",
@@ -196,6 +196,11 @@
       "timeout-minutes": 90,
       "steps": [
         {
+          "name": "The interpreter the parts job resolved",
+          "shell": "bash",
+          "run": "[ -n \"$PARTS_PYTHON\" ] || { echo \"PARTS_PYTHON is empty: the parts job published no python; rerun parts\" >&2; exit 1; }"
+        },
+        {
           "uses": "actions/checkout@v4",
           "with": {
             "ref": "${{ env.HEAD_SHA }}",
@@ -210,13 +215,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install \"$PARTS_PYTHON\"\n\"$(uv python find --managed-python --system \"$PARTS_PYTHON\")\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python \"$PARTS_PYTHON\" lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON }} --managed-python"
         },
         {
           "name": "Install the GNU userland on macOS",
@@ -240,7 +245,7 @@
         {
           "name": "Sync the part's extras",
           "shell": "bash",
-          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
+          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen --python ${{ env.PARTS_PYTHON }} --managed-python $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
         },
         {
           "name": "Produce and post the part",
@@ -304,13 +309,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "Fetch the shard records",
@@ -363,13 +368,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "Raise every red row as a FIX",
@@ -404,13 +409,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "Ask the merge tick",
@@ -444,13 +449,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "tests/security",
@@ -485,13 +490,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "head gates",
@@ -605,13 +610,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "id": "ready",
@@ -660,13 +665,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "id": "ready",
@@ -716,13 +721,13 @@
           }
         },
         {
-          "name": "Install the macOS interpreter",
+          "name": "Install the macOS interpreter and prove its Tk",
           "if": "${{ runner.os == 'macOS' }}",
-          "run": "uv python install ${{ env.PARTS_PYTHON || '3.14' }}"
+          "run": "uv python install 3.14\n\"$(uv python find --managed-python --system 3.14)\" -I -c \"import tkinter; print(tkinter.Tcl().eval('info patchlevel'))\" || { echo \"the managed python 3.14 lacks Tk (#1105)\" >&2; exit 1; }"
         },
         {
           "name": "Sync the environment",
-          "run": "uv sync --frozen --python ${{ env.PARTS_PYTHON || '3.14' }} --managed-python"
+          "run": "uv sync --frozen --python 3.14 --managed-python"
         },
         {
           "name": "Promote main",

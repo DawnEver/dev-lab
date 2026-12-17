@@ -9,12 +9,13 @@
   :func:`drift`;
 * every venv ``dep --bootstrap`` builds: it builds under the target's ``requires-python``, which only this
   interpreter fits (:func:`dev_lab.dev._dep_python.bootstrap_python`);
-* every ``uv sync`` a rendered CI workflow runs (``ci_base.toml``'s ``@python@``, :data:`RUNNER_SYNC_FLAGS`): ONE
-  exact interpreter, uv-managed on every OS (:data:`RUNNER_PYTHON`) -- the patch its job names in :data:`PATCH_ENV`
-  (ci.yml's ``parts`` job resolves it once, so every shard of a part runs the same one), else this minor; never the
+* every ``uv sync`` a rendered CI workflow runs (``ci_base.toml``'s ``@python@``): uv-managed on every OS, never the
   runner's own, whose patch moves with the image (dev-lab tests/base@macos 2026-12-17: Homebrew's python@3.14 gave
-  3.14.10 to three shards and 3.14.11 to the fourth). uv's standalone build carries the Aqua Tk 9.0 a GUI capture
-  needs (dev-lab #1105; measured 2026-12-17 on its 3.14.10 aarch64-apple-darwin build);
+  3.14.10 to three shards and 3.14.11 to the fourth). A job naming :data:`PATCH_ENV` (a row of ci.yml's matrix)
+  syncs onto exactly that patch (:data:`PATCH_SYNC_FLAGS`), which the ``parts`` job resolved once for every shard,
+  and refuses an empty one first (:data:`PATCH_GUARD`) -- never a fallback; every other job onto this minor
+  (:data:`SYNC_FLAGS`). On macOS the job installs it first and proves its Tk (:func:`macos_provision`, dev-lab
+  #1105: uv's standalone build carries the Aqua Tk 9.0, measured 2026-12-17 on its 3.14.10 aarch64-apple-darwin);
 * every venv a rendered workflow makes on a bare runner (``ci_base.toml``'s ``@family-venv@``, :data:`FAMILY_VENV`):
   the runner's ``python3`` only bootstraps uv (any minor runs it), which installs this interpreter and makes the venv
   on it -- a data repo's check door on a ``python3`` older than the family failed in seconds installing dev-lab;
@@ -56,12 +57,13 @@ __all__ = [
     'MACOS_PROVISION',
     'MANIFEST',
     'PATCH_ENV',
+    'PATCH_GUARD',
+    'PATCH_MACOS_PROVISION',
+    'PATCH_SYNC_FLAGS',
     'PIN_REASON',
     'RENDER_COMMAND',
     'REQUIRES_PYTHON',
     'RESTATED_KEY',
-    'RUNNER_PYTHON',
-    'RUNNER_SYNC_FLAGS',
     'SECTIONS',
     'SYNC_FLAGS',
     'UV_BOOT',
@@ -69,6 +71,7 @@ __all__ = [
     'ambient_venvs',
     'drift',
     'family_venv',
+    'macos_provision',
     'main',
     'minor_check',
     'unpinned_syncs',
@@ -84,16 +87,33 @@ REQUIRES_PYTHON: Final = f'=={VERSION}.*'
 PIN_REASON: Final = 'the one family interpreter (dev_lab.dev.pythontoolchain, user ruling 2026-11-27)'
 #: ``[tool.ruff] target-version``: a restatement of the version ruff already infers from ``requires-python``.
 RESTATED_KEY: Final = ('tool', 'ruff', 'target-version')
-#: What every rendered ``uv sync`` carries: this interpreter, uv-managed -- never the runner's own.
+#: What a rendered ``uv sync`` carries outside a part row: this minor, uv-managed -- never the runner's own.
 SYNC_FLAGS: Final = f'--python {VERSION} --managed-python'
-#: The job env naming the exact patch a rendered workflow runs: ci.yml's ``parts`` job resolves it once for every shard.
+#: The job env naming the exact patch a row of ci.yml's matrix runs: the ``parts`` job resolves it once for every shard.
 PATCH_ENV: Final = 'PARTS_PYTHON'
-#: The interpreter a rendered workflow asks for: its job's :data:`PATCH_ENV`, else this minor (an Actions expression).
-RUNNER_PYTHON: Final = f"${{{{ env.{PATCH_ENV} || '{VERSION}' }}}}"
-#: What every rendered workflow ``uv sync`` carries: :data:`RUNNER_PYTHON`, uv-managed on every OS.
-RUNNER_SYNC_FLAGS: Final = f'--python {RUNNER_PYTHON} --managed-python'
-#: The step installing the macOS interpreter before its first sync (ciworkflows refuses less): the same uv-managed one.
-MACOS_PROVISION: Final = f'uv python install {RUNNER_PYTHON}'
+#: What a rendered ``uv sync`` carries in a job naming :data:`PATCH_ENV`: exactly that patch, uv-managed, no fallback.
+PATCH_SYNC_FLAGS: Final = f'--python ${{{{ env.{PATCH_ENV} }}}} --managed-python'
+#: The bash step a job naming :data:`PATCH_ENV` runs first: an empty one fails the row by name before a step reads it.
+PATCH_GUARD: Final = (
+    f'[ -n "${PATCH_ENV}" ] || {{ echo "{PATCH_ENV} is empty: the parts job published no python; rerun parts" >&2; '
+    'exit 1; }'
+)
+
+
+def macos_provision(request: str) -> str:
+    """The bash step installing uv-managed Python *request* on macOS, then proving its Tk (dev-lab #1105) by name."""
+    return (
+        f'uv python install {request}\n'
+        f'"$(uv python find --managed-python --system {request})" -I -c '
+        '"import tkinter; print(tkinter.Tcl().eval(\'info patchlevel\'))" '
+        f'|| {{ echo "the managed python {request} lacks Tk (#1105)" >&2; exit 1; }}'
+    )
+
+
+#: The macOS install a job outside a part row runs before its first sync (ciworkflows refuses less): this minor.
+MACOS_PROVISION: Final = macos_provision(VERSION)
+#: The macOS install a job naming :data:`PATCH_ENV` runs before its first sync: exactly that patch.
+PATCH_MACOS_PROVISION: Final = macos_provision(f'"${PATCH_ENV}"')
 
 #: The uv every rendered family venv is made with, bootstrapped by :data:`FAMILY_VENV` from the runner's python3.
 UV_BOOT: Final = '"$RUNNER_TEMP/uv-boot/bin/uv"'
@@ -142,9 +162,13 @@ def minor_check(want: str) -> str:
 
 
 def unpinned_syncs(workflow: object) -> list[str]:
-    """Every ``uv sync`` command line in *workflow* (a rendered workflow's data) lacking :data:`RUNNER_SYNC_FLAGS`."""
+    """Every ``uv sync`` command line in *workflow* (a rendered workflow's data) on no family interpreter's flags."""
     if isinstance(workflow, str):
-        return [line for line in workflow.splitlines() if 'uv sync' in line and RUNNER_SYNC_FLAGS not in line]
+        return [
+            line
+            for line in workflow.splitlines()
+            if 'uv sync' in line and SYNC_FLAGS not in line and PATCH_SYNC_FLAGS not in line
+        ]
     values: Iterable[object] = ()
     if isinstance(workflow, Mapping):
         values = cast('Mapping[object, object]', workflow).values()
@@ -200,7 +224,7 @@ def drift(root: Path) -> list[str]:
         )
     for path, workflow in _rendered_workflows(root).items():
         out += [
-            f'{path.relative_to(root).as_posix()}: `{line.strip()}` syncs without `{RUNNER_SYNC_FLAGS}` -- the family '
+            f'{path.relative_to(root).as_posix()}: `{line.strip()}` syncs without `{SYNC_FLAGS}` -- the family '
             f'Python reaches a workflow through ci_base.toml; drop the override, then `python -m dev_lab.dev.famfiles`'
             for line in unpinned_syncs(workflow)
         ]
