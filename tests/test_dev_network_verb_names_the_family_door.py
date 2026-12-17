@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import agenthooks
+from dev_lab.dev import agenthooks, venvpointer
 from dev_lab.dev.hook_adoption import HookAdoption, render
 from dev_lab.dev.hooks import Remedy
 
@@ -167,3 +167,43 @@ def test_a_declared_door_whose_venv_carries_dev_lab_is_named_as_is(
     door = f'{target.joinpath(".venv", *TAIL).as_posix()} -m dev_lab.dev.netverb -- git <verb>'
     assert door.lower() in said.lower(), said
     assert 'dev_lab.dev.dep --bootstrap' not in said, said
+
+
+def _borrowing(tmp_path: Path, *, donor_carries: bool) -> Path:
+    """A target whose ``.venv`` is an overlay (no dist-info of its own) borrowing a donor env (venvshare)."""
+    target = _declaring_kit_door(tmp_path, carries_dev_lab=False)
+    donor = tmp_path / 'donor'
+    _venv(donor, carries_dev_lab=donor_carries)
+    (target / '.venv' / venvpointer.BORROWED).write_text(str(donor / '.venv'), encoding='utf-8')
+    return target
+
+
+def test_a_borrowed_overlay_whose_lender_carries_dev_lab_is_not_told_to_bootstrap(
+    repos: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    """MEASURED 2026-12-17: an overlay that imported dev_lab fine was told it ``does not carry dev_lab``.
+
+    An overlay holds no dist-info of its own; its packages are its lender's (``venvpointer.BORROWED`` names it).
+    """
+    session, _bare, rules = repos
+    _venv(session, carries_dev_lab=True)
+    target = _borrowing(tmp_path, donor_carries=True)
+    said = agenthooks.decide('git fetch origin', rules, cwd=target, hint=True)
+    assert said is not None
+    assert 'does not carry dev_lab' not in said, said
+    assert f'{target.joinpath(".venv", *TAIL).as_posix()} -m dev_lab.dev.netverb'.lower() in said.lower(), said
+
+
+def test_planted_a_borrowed_overlay_whose_lender_lacks_dev_lab_still_names_the_bootstrap(
+    repos: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    session, _bare, rules = repos
+    _venv(session, carries_dev_lab=True)
+    said = agenthooks.decide('git fetch origin', rules, cwd=_borrowing(tmp_path, donor_carries=False), hint=True)
+    assert said is not None
+    assert 'does not carry dev_lab' in said, said
+
+
+def test_the_hook_reads_the_borrowed_marker_by_its_one_name() -> None:
+    hook = Path(agenthooks.__file__).with_name('deny-commands.cjs').read_text(encoding='utf-8')
+    assert f"'{venvpointer.BORROWED}'" in hook

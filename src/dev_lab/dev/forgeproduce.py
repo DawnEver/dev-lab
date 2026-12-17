@@ -51,17 +51,19 @@ import contextlib
 import dataclasses
 import functools
 import math
+import re
 import subprocess
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from lab_commons.box import GB, Capacity, ProcessEnd, Refused, not_admitted, read_ended, release
 from lab_commons.box import Claim as BoxClaim
 from lab_commons.compute.learned import Run
+from lab_commons.hpc.records import cells_of, read_record
 from lab_commons.proccpu import TreeCpu
 
 from dev_lab.dev import forgerecords, forgerequest, nativeprebuilt, producer
@@ -75,11 +77,11 @@ from dev_lab.dev.forgerequesthost import result, verdict
 from dev_lab.dev.forgestatus import CommitStatus, status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.harness import child_env
-from dev_lab.dev.platformparts import parts_of, run_tag
+from dev_lab.dev.platformparts import PartRefusal, part_of, parts_of, run_tag
 from dev_lab.dev.producer import RETRYABLE, Owner, ProducerExit, box_release_reason, owned, producing, release_reason
 from dev_lab.dev.producerpriority import below_normal
 from dev_lab.dev.servelock import was_stopped
-from dev_lab.dev.shatree import TreeFailed, close_tree, open_tree, record_manifest
+from dev_lab.dev.shatree import TreeFailed, close_tree, open_tree, record_files, record_manifest
 
 __all__ = ['Produced', 'produce']
 
@@ -249,12 +251,12 @@ def _run(
             client(root),
             item,
             (returncode, boxed_out, said),
-            record_manifest(root, item.sha, item.context),
+            (record_manifest(root, item.sha, item.context), record_files(root, item.sha, item.context)),
             say,
         )  # a request: its producer posts nothing
     elif posts and posts[-1].state == 'pending':
-        manifest = record_manifest(root, item.sha, item.context)
-        released = release_reason(returncode, outage=said, detail=_named(returncode, manifest))
+        made = record_files(root, item.sha, item.context)
+        released = release_reason(returncode, outage=said, detail=_named(returncode, made))
         reason = owned(Owner.SCHEDULING, 'stopped') if stopped else boxed_out or released
         _post(client(root), item, 'error', reason, say)
     elif posts and posts[-1].state in SETTLED:
@@ -320,32 +322,63 @@ def _carry(root: Path, client: Client, item: Work, verdict: CommitStatus, say: C
         say(f'{tag} carried {verdict.state} to {target[:12]}: no test footprint reaches the diff')
 
 
-def _named(returncode: int, record: tuple[str, tuple[tuple[str, str], ...]]) -> str:
-    """The detail naming the missing record when an inconclusive run ended without writing one, else ``''``.
+#: A run record's name (:func:`lab_commons.hpc.records.record_name`): its cells say why a run settled nothing.
+_RUN_RECORD: Final = re.compile(r'run-[0-9a-f]{40}-.+\.json\.gz')
 
-    W1.4: "inconclusive (exit 3) -- no part" left an author with nothing to act on; the missing record is
-    the fact and it belongs in the status. *record* is :func:`record_manifest`'s, ``('', ())`` when none.
+
+def _named(returncode: int, made: tuple[Path, ...]) -> str:
+    """The detail saying WHY an inconclusive run is no part: the cause its record states, or that it wrote none.
+
+    W1.4: "inconclusive (exit 3) -- no part" left an author with nothing to act on. Live 2026-12-17: a tree that
+    DECLARED a record directory read as one that wrote a record, and one that wrote a record released the bare
+    reason though the record held the cause. *made* is :func:`~dev_lab.dev.shatree.record_files`'s; a request's
+    own files (no run record) add nothing, its verdict naming where they are kept. The status cuts the detail to
+    fit (:func:`~dev_lab.dev.producer.owned`), so the cause leads.
     """
-    if record[0] or returncode != ProducerExit.INCONCLUSIVE:
+    if returncode != ProducerExit.INCONCLUSIVE:
         return ''
-    return '; the run wrote no record, so nothing about its tree was judged'
+    if not made:
+        return '; the run wrote no record, so nothing about its tree was judged'
+    runs = [one for one in made if _RUN_RECORD.fullmatch(one.name)]
+    if not runs:
+        return ''
+    try:
+        return f': {_cause(read_record(runs[-1]))}'
+    except (OSError, ValueError, KeyError) as unread:
+        return f'; its record {runs[-1].name} could not be read ({unread})'
+
+
+def _cause(record: Mapping[str, Any]) -> str:
+    """Why *record* is no part (:func:`~dev_lab.dev.platformparts.part_of`), the first unanswered test's why first."""
+    try:
+        part_of(record)
+    except PartRefusal as refused:
+        covered = cells_of(dict(record))
+        unanswered = sorted(node for node, one in covered.items() if one.met is None)
+        if not unanswered:
+            return str(refused)
+        first = covered[unanswered[0]]
+        said = first.why or first.word()
+        return f'{len(unanswered)} of {len(covered)} test(s) gave no answer -- {said} ({unanswered[0]})'
+    return 'its record reads a settled part; why it exited 3 is in its kept output'
 
 
 def _settle(
     client: Client,
     item: Work,
     ended: tuple[int, str | None, Owner | None],
-    record: tuple[str, tuple[tuple[str, str], ...]],
+    kept: tuple[tuple[str, tuple[tuple[str, str], ...]], tuple[Path, ...]],
     say: Callable[[str], None],
 ) -> None:
     """A request's result -- the box's release when it ended the run, else the exit code's -- posted on its context.
 
-    The verdict overwrites the request's own ``request/<producer>`` status (D525), naming where *record*
-    (:func:`~dev_lab.dev.shatree.record_manifest`) is kept.
+    The verdict overwrites the request's own ``request/<producer>`` status (D525), naming where its record
+    (:func:`~dev_lab.dev.shatree.record_manifest`, *kept* with the files it sums) is kept.
     """
     returncode, boxed_out, said = ended
+    record, made = kept
     host = (item.holder.machine or item.holder.login) if item.holder else '-'
-    named = _named(returncode, record)
+    named = _named(returncode, made)
     state, description = ('error', boxed_out) if boxed_out else result(returncode, host, outage=said, detail=named)
     _post(client, item, state, verdict(description, host=host, record=record), say)
 

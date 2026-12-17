@@ -18,9 +18,10 @@ from the donor's base interpreter (seconds, no packages) and lays into its ``sit
 The overlay is published like any build (``.venv`` -> ``.venvs/<key>-<stamp>``) and carries
 :data:`~dev_lab.dev.venvpointer.BORROWED`, the donor environment's path. Console-script shims (every
 ``[console_scripts]``/``[gui_scripts]`` entry point) are not laid: they embed the donor's interpreter and would run
-the donor's source. Every OTHER file of the donor's scripts directory is a native executable a wheel ships
-(``ruff``, ``typos``) that the hooks start by name; :func:`_carry`
-links it (a copy across volumes), since an overlay without it fails every commit.
+the donor's source; the project's own are installed over the overlay
+(:func:`dev_lab.dev._dep_bootstrap.own_entry_points`). Every OTHER file of the donor's scripts directory is a
+native executable a wheel ships (``ruff``, ``typos``) that the hooks start by name; :func:`_carry` links it
+(a copy across volumes), since an overlay without it fails every commit.
 A repo that declares natives borrows too (D142): its natives' rewritten editables point at this worktree's source,
 and :func:`dev_lab.dev._dep_bootstrap.borrow` builds only them into the overlay (``uv pip install --no-deps -e``),
 so the dependency layer is shared and only the native module is built per worktree.

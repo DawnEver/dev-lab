@@ -33,7 +33,7 @@ it with its worktree pass.
 ONE PUBLISHER PER WORKTREE. Two ``dep`` runs on one worktree each build and publish, and the later publish
 re-points the pointer at an environment the other run's reclaim already removed. So a run that builds holds
 :func:`exclusive_build` -- the OS lock of :func:`dev_lab.dev.servelock.held` on ``.venvs/build.lock``, dropped by the
-OS however its holder dies, so a dead holder's lock is simply taken -- and a second run refuses at once naming the
+OS however its holder dies, so a dead holder's lock is taken (naming it) -- and a second run refuses at once naming the
 holder. The holder writes its pid and start time into the lock file past the locked byte; the per-environment
 :data:`BUILDING` marker stays a different fact (which environment reclaim must spare), so neither replaces the other.
 """
@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons.census import processes
+from lab_commons.log import emit
 
 from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.diskusage import held_file, remove_tree
@@ -377,6 +378,10 @@ def exclusive_build(root: Path, *, census: Census = processes) -> Iterator[None]
         if not mine:
             raise BuildBusy(_holder(lock, census=census))
         with lock.open('r+b') as handle:
+            handle.seek(_HOLDER_AT)
+            if left := handle.read().decode('utf-8', 'replace').strip():  # a released lock names no one
+                pid, _, start = left.partition(' ')
+                emit(f'[dep] took {lock}: its recorded holder (pid {pid}, started {start}) exited without releasing it')
             handle.seek(_HOLDER_AT)
             handle.write(f'{os.getpid()} {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}\n'.encode())
             handle.truncate()

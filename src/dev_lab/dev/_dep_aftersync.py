@@ -1,4 +1,4 @@
-"""What a successful environment change does next: migrate the box ledger, refresh auto-mode, re-render on a relock.
+"""After a successful environment change: migrate the ledger, refresh auto-mode, write the IR, re-render on a relock.
 
 LEDGER-MIGRATES-ON-INSTALL runs before anything in the new environment opens the ledger; the auto-mode prose is
 rendered in its own process so this door imports nothing of the forge it does not need.
@@ -6,6 +6,7 @@ rendered in its own process so this door imports nothing of the forge it does no
 
 from __future__ import annotations
 
+import tomllib
 from typing import TYPE_CHECKING, Any
 
 from lab_commons.log import emit
@@ -17,17 +18,44 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-__all__ = ['after_sync', 'refresh_automode', 'rerender', 'retire_anchors']
+__all__ = ['after_sync', 'generate_ir', 'refresh_automode', 'rerender', 'retire_anchors']
 
 
 def after_sync(root: Path, python: str, *, run: Callable[..., Any], relocked: bool = False) -> int:
-    """Migrate the box ledger *python*'s environment holds, refresh *root*'s auto-mode; after a relock, re-render.
+    """Migrate *python*'s box ledger, refresh *root*'s auto-mode, write its declared IR; after a relock, re-render.
 
-    The exit code is the migration's, else the re-render's.
+    The exit code is the migration's, else the generation's, else the re-render's.
     """
     migrated = migrate_box(python, run=run)
     refresh_automode(root, python, run=run)
-    return migrated or (rerender(root, python, run=run) if relocked else 0)
+    return migrated or generate_ir(root, python, run=run) or (rerender(root, python, run=run) if relocked else 0)
+
+
+def generate_ir(root: Path, python: str, *, run: Callable[..., Any]) -> int:
+    """Write *root*'s generated IR (``irschema generate``) under *python* when *root* declares an IR schema.
+
+    The generated package is git-ignored, so a fresh worktree has none, and a package that imports it dies on every
+    verb, ``help`` included (2026-12-17: ``ModuleNotFoundError: <pkg>.contracts.generated`` after bootstrap and
+    sync). It runs under the environment just made: its dev-lab is the generator the fingerprints name. The writer
+    rewrites only a file whose content differs, so a current tree is left untouched. A repo declaring no
+    ``[tool.dev_lab.ir_schema]`` runs nothing.
+    """
+    try:
+        manifest = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
+    except OSError, tomllib.TOMLDecodeError:
+        return 0  # no readable manifest declares nothing; the sync itself names a malformed one
+    if 'ir_schema' not in manifest.get('tool', {}).get('dev_lab', {}):
+        return 0
+    argv = [python, '-m', 'dev_lab.dev.irschema', '--root', str(root), 'generate']
+    code = run(argv, check=False, timeout=CHILD_WALL_S, cwd=root).returncode
+    if code:
+        door = ' '.join(argv)
+        emit(
+            f'REFUSED: `{door}` exited {code}: {root} declares [tool.dev_lab.ir_schema] and its generated IR is not '
+            'written, so its package cannot import -- fix the refusal it printed above, then rerun that door',
+            flush=True,
+        )
+    return code
 
 
 def rerender(root: Path, python: str, *, run: Callable[..., Any]) -> int:

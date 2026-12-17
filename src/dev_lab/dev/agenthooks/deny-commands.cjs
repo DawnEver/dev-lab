@@ -589,11 +589,26 @@ const listDir = (dir) => {
   }
 };
 
-/** Whether `python`'s venv has dev_lab installed: a `dev_lab-*.dist-info` in its site-packages. */
-function carriesDevLab(python) {
-  const lib = path.join(path.dirname(path.dirname(python)), process.platform === 'win32' ? 'Lib' : 'lib');
+/** The marker naming the env an overlay borrows (dev_lab.dev.venvpointer.BORROWED, read by dev_lab.dev.venvshare). */
+const BORROWED = 'borrowed-env.txt';
+
+/** Whether the venv at `env` has dev_lab installed: a `dev_lab-*.dist-info` in its site-packages. */
+function envCarriesDevLab(env) {
+  const lib = path.join(env, process.platform === 'win32' ? 'Lib' : 'lib');
   const sites = process.platform === 'win32' ? [lib] : listDir(lib).map((version) => path.join(lib, version));
   return sites.some((site) => listDir(path.join(site, 'site-packages')).some((name) => /^dev_lab-.*\.dist-info$/.test(name)));
+}
+
+/** Whether `python`'s venv carries dev_lab: its own, else -- an overlay holds no dist-info of its own -- the env it
+ * borrows (2026-12-17: an overlay that imported dev_lab fine was told it `does not carry dev_lab`). */
+function carriesDevLab(python) {
+  const env = path.dirname(path.dirname(python));
+  if (envCarriesDevLab(env)) return true;
+  try {
+    return envCarriesDevLab(fs.readFileSync(path.join(env, BORROWED), 'utf8').trim());
+  } catch {
+    return false; // no marker: not an overlay
+  }
 }
 
 /** The interpreter a declared `door` of `target` would run when it exists but lacks dev_lab, else null

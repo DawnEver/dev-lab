@@ -772,3 +772,13 @@ def test_open_waits_on_the_bridge_relay_naming_the_wave(monkeypatch: pytest.Monk
                      grant_=_Grant()) == 0  # fmt: skip
     assert seen[0]['relay'] == relay_dir(tmp_path)
     assert seen[0]['about'].startswith('breakglass.wave ')
+
+
+def test_the_integrator_refusal_names_where_the_role_was_looked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A refusal that said only "not integrator" hid a role checkout on another task's branch: it names the lookup."""
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.roles', frozenset)
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.looked_for', lambda: 'LOOKED IN the role checkout X')
+    assert wave_main(['open', '--preflight'], table=_TABLE, send=_Recorder(), home=tmp_path) == 2
+    assert 'LOOKED IN the role checkout X' in capsys.readouterr().err

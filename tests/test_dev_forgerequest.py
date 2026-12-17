@@ -307,6 +307,7 @@ def _produce(monkeypatch, tmp_path: Path, code: int, kept: tuple = ()) -> tuple[
     monkeypatch.setattr(forgeproduce, 'open_tree', lambda _r, _s, _c: SimpleNamespace(path=tmp_path, python='py'))
     monkeypatch.setattr(forgeproduce, 'close_tree', lambda _r, _s, _c, **_kw: 'removed')
     monkeypatch.setattr(forgeproduce, 'record_manifest', lambda _r, _s, _c: kept or (KEPT, (('goldens.csv', DIGEST),)))
+    monkeypatch.setattr(forgeproduce, 'record_files', lambda _r, _s, _c: () if kept else (tmp_path / 'goldens.csv',))
     item = Work(_GOLDENS_CONTEXT, sha, 'femm+windows', MINE, ME, argv=ARGV, request=_GOLDENS_CONTEXT)
     forgeproduce.produce(
         tmp_path, item, client=lambda _r: client, spawn=lambda argv, **_k: record(argv, ended(code)) or _Proc(code),
