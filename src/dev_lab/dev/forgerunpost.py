@@ -7,6 +7,7 @@ file, and the alarms a run raises when it loses its claim or finds jobs it never
 from __future__ import annotations
 
 import dataclasses
+import re
 import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -35,7 +36,30 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from datetime import timedelta
 
-__all__ = ['killed', 'lost', 'orphaned', 'release', 'release_reason_for', 'report', 'settle_request', 'step']
+__all__ = [
+    'collection_died',
+    'killed',
+    'lost',
+    'orphaned',
+    'release',
+    'release_reason_for',
+    'report',
+    'settle_request',
+    'step',
+]
+
+#: The cluster collector's line for a run that failed AS A WHOLE (``lab_commons.hpc.collect``): pytest's exit and its
+#: last line, quoted by the refusal that nothing was collected.
+_DIED: Final = re.compile(r'collection run failed -- pytest exit \d+: (?:E\s+)?(?P<cause>.+)')
+#: pytest's spelling of a missing module, shortened to the module so the status keeps it whole.
+_NO_MODULE: Final = re.compile(r"No module named '(?P<module>[^']+)'")
+
+
+def collection_died(said: str) -> str:
+    """The cause a collection that died as a whole names in *said* (``ModuleNotFoundError: <module>``); ``''``."""
+    found = _DIED.search(said)
+    return _NO_MODULE.sub(r'\g<module>', found['cause'].strip()) if found else ''
+
 
 #: A status description is short on every forge.
 
@@ -85,7 +109,8 @@ def settle_request(client: Client, run: Run, say: Callable[[str], None]) -> str:
 def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None]) -> str:
     """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms.
 
-    Any other refusal (:class:`~lab_commons.hpc.tree.NotSubmitted`: nothing collected, a failed build, a missing
+    A collection that died as a whole is released naming its cause first (:func:`collection_died`). Any other
+    refusal (:class:`~lab_commons.hpc.tree.NotSubmitted`: nothing collected, a failed build, a missing
     need) is released naming its build log with the door to read it, whole (the forge cuts a status at 140
     characters; the context names the part), else the part and the whole cause -- never a bare ``no part``, which
     left a requeue loop of ``tests/cargo`` naming neither (live 2026-11-28, every-wall-teaches).
@@ -112,6 +137,8 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
     cause = ' '.join(str(why).split()) or type(why).__name__
     # A log holds the whole cause and its path fills the cut alone: its context names the part, the status its read.
     detail = f' {log}' + (f' ({door})' if door else '') if log else f': part {run.platform} not submitted -- {cause}'
+    if died := collection_died(str(why)):  # the collector's one cause leads: the refusal around it would cut it off
+        detail = f': collection failed: {died}'
     return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=detail)
 
 

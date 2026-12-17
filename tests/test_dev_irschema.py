@@ -7,11 +7,14 @@ import json
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import _ir_fixture_repo
 import lab_commons.launch as _door
 import pytest
 
+from dev_lab import pytest_family
 from dev_lab.dev.ircheck import load
 from dev_lab.dev.irmigrate import migrate
 from dev_lab.dev.irschema import changed_reach, main, stale_refusal
@@ -149,3 +152,30 @@ def test_a_major_change_reaches_everything(repo: Path) -> None:
 def test_a_patch_change_reaches_nothing_of_its_own(repo: Path) -> None:
     _edit(repo, 'ir/samples.toml', 'doc = "A measured trace taken from one widget."', 'doc = "A trace."')
     assert changed_reach(repo, ['ir/samples.toml', 'ir/VERSION']) == ['ir/samples.toml']
+
+
+def _collection_starts(root: Path) -> None:
+    """Pytest's first step in *root* (a fresh run tree): the family plugin, before any conftest imports a package."""
+    pytest_family.pytest_load_initial_conftests(early_config=cast('pytest.Config', SimpleNamespace(rootpath=root)))
+
+
+def test_a_fresh_tree_writes_its_ir_before_collection_imports_it(repo: Path) -> None:
+    """The serve host's run tree is a fresh checkout: its git-ignored IR was absent, so collection died.
+
+    Measured 2026-12-17: pytest exit 4, ``No module named '<pkg>.generated'``, though its environment built fine.
+    """
+    assert stale_refusal(repo) is not None, 'PLANTED CONTROL: the fresh tree has no generated IR'
+    _collection_starts(repo)
+    assert stale_refusal(repo) is None
+
+
+def test_planted_a_tree_declaring_no_ir_writes_nothing_at_collection(tmp_path: Path) -> None:
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname = "plain"\n', encoding='utf-8')
+    _collection_starts(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['pyproject.toml']
+
+
+def test_a_malformed_ir_stops_collection_naming_its_door(tmp_path: Path) -> None:
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.ir_schema]\nmodules = {}\n', encoding='utf-8')
+    with pytest.raises(pytest.UsageError, match=r'IR-NO-BOUNDARY.*-m dev_lab\.dev\.irschema --root'):
+        _collection_starts(tmp_path)

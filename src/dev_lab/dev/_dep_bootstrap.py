@@ -7,7 +7,10 @@ of :mod:`dev_lab.dev.nativelane`: a bootstrap whose declared natives must build 
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +35,7 @@ from dev_lab.dev import (
 from dev_lab.dev._dep_aftersync import after_sync
 from dev_lab.dev._dep_network import failure_line
 from dev_lab.dev._dep_publish import publish_built
+from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import POINTER
 
 if TYPE_CHECKING:
@@ -44,6 +48,7 @@ __all__ = [
     'floor_after',
     'hooks_wired',
     'in_phases',
+    'own_entry_points',
     'prerequisites',
     'settle',
     'sync_refusal',
@@ -82,11 +87,14 @@ def borrow(
     run: Callable[..., Any],
     census: Census,
     natives: Callable[[Path], int] | None = None,
+    environment: dict[str, str] | None = None,
 ) -> int | None:
     """Publish an overlay on another worktree's built env of *root*'s key (:mod:`.venvshare`); ``None``: build.
 
     A repo that declares natives hands *natives*, which builds only its native modules into the laid overlay from
     this worktree's source (D142: the dependency layer is shared); a failure drops the overlay and builds as before.
+    The project's own entry points are installed into it the same way (:func:`own_entry_points`, under
+    *environment*), and a failure there drops it too.
 
     Runs inside the bootstrap's :func:`~dev_lab.dev.venvcurrent.exclusive_build`. A borrow that fails to lay is
     dropped and named, and the bootstrap builds as before: borrowing only ever saves a build.
@@ -102,9 +110,12 @@ def borrow(
         venvcurrent.abandon(prefix)
         emit(f'[dep] could not borrow {env} ({exc}); building {root}`s own environment instead')
         return None
-    if natives is not None and (code := natives(prefix)):
+    what, code = 'building the natives', natives(prefix) if natives is not None else 0
+    if not code:
+        what, code = 'installing the entry points', own_entry_points(root, prefix, run=run, environment=environment)
+    if code:
         venvcurrent.abandon(prefix)
-        emit(f'[dep] building the natives over borrowed {env} exited {code}; building {root}`s own environment instead')
+        emit(f'[dep] {what} over borrowed {env} exited {code}; building {root}`s own environment instead')
         return None
     emit(f'[dep] borrowing {env} (built in {donor_root} at this env key): an overlay, no resolution built')
     if code := publish_built(root, prefix, Path(root) / POINTER, ok=True, census=census):
@@ -113,6 +124,30 @@ def borrow(
         emit(refused)
         return 1
     return after_sync(root, str(venvfollow.venv_python(root)), run=run)
+
+
+def own_entry_points(
+    root: Path, prefix: Path, *, run: Callable[..., Any], environment: dict[str, str] | None = None
+) -> int:
+    """Install *root*'s project editable into the overlay at *prefix* when it declares entry points; the exit code.
+
+    An overlay lays no console shim of the donor's (each embeds the donor's interpreter, :mod:`.venvshare`), so a
+    borrowed ``.venv`` had ``python`` but not ``<project>`` until a second ``dep --sync`` (2026-12-17). ``--no-deps``
+    installs nothing but the project: its shims then embed the overlay's own interpreter. A project with no
+    ``[project.scripts]``/``[project.gui-scripts]`` runs nothing, and a NATIVE root project is the natives' build.
+    """
+    try:
+        manifest = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
+    except OSError, tomllib.TOMLDecodeError:
+        return 0
+    project, kinds = manifest.get('project', {}), ('scripts', 'gui-scripts')
+    declared = any(project.get(kind) or kind in project.get('dynamic', ()) for kind in kinds)
+    virtual = manifest.get('tool', {}).get('uv', {}).get('package', True) is False  # uv installs no such project
+    if not declared or virtual or any(source == root for source, _ in buildidentity.sources(root).values()):
+        return 0
+    python, uv = str(prefix.joinpath(*VENV_LAYOUTS[os.name][1:])), shutil.which('uv') or 'uv'
+    argv = [uv, 'pip', 'install', '--python', python, '--no-deps', '--reinstall', '-e', str(root)]
+    return run(argv, check=False, cwd=root, env=environment).returncode
 
 
 def in_phases(

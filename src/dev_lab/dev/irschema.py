@@ -8,6 +8,8 @@ records a change touched; ``settle SHA`` (PROPOSED) is the catch-up door for a l
 writes the version that landing was due and prints the trailers the catch-up commit carries
 (:func:`dev_lab.dev.irstamp.catch_up`).
 :func:`changed_reach` is how ``verify --changed`` widens or narrows a selection by the change's class.
+:func:`generated` is ``generate`` in-process: the family pytest plugin runs it before collection, so a fresh tree
+(a worktree, a serve host's run tree) imports its package; ``dep`` runs ``generate`` after each publish.
 
 EXIT CODES: 0 done or nothing to do; 1 refused (each refusal printed with its door).
 """
@@ -35,7 +37,7 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.irmodel import IR
 
-__all__ = ['changed_reach', 'consumers', 'main', 'not_ignored', 'stale', 'stale_refusal']
+__all__ = ['changed_reach', 'consumers', 'generated', 'main', 'not_ignored', 'stale', 'stale_refusal']
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 60.0
@@ -97,6 +99,21 @@ def stale_refusal(root: Path) -> str | None:
     if ir is None:
         return None
     return '\n'.join(stale(ir) + not_ignored(ir)) or None
+
+
+def generated(root: Path) -> str:
+    """Write *root*'s declared IR where it is missing or stale (``generate``, in-process); why it cannot, else ``''``.
+
+    The writer rewrites only a file whose content differs, so a current tree is left untouched; a root declaring no
+    ``[tool.dev_lab.ir_schema]`` writes nothing.
+    """
+    try:
+        ir = load(root)
+    except IRSchemaError as error:
+        return f'{error} -- fix it, then run python -m dev_lab.dev.irschema --root {root} generate'
+    if ir is not None:
+        irpython.write(ir)
+    return ''
 
 
 def _tracked_python(root: Path) -> list[str]:
