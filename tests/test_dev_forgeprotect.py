@@ -536,5 +536,9 @@ def test_a_one_pr_per_task_repo_renders_its_creatable_heads_and_nothing_else() -
     assert heads == ('integrate/main', 'main', 'pr/*/integration', 'pr/*/integration-*', 'pr/relock')
 
 
-def test_a_repo_declaring_no_pr_heads_renders_no_creation_rule() -> None:
-    assert forgeprotect.creation_heads(_BRANCHES + _ONE_PR.replace('pr_heads = "integration"\n', ''), 'p') == ()
+def test_a_repo_declaring_no_pr_heads_renders_the_family_default_rule_and_any_renders_none() -> None:
+    """D103: integration-only is the family default; only a repo declaring ``pr_heads = "any"`` leaves heads open."""
+    undeclared = _BRANCHES + _ONE_PR.replace('pr_heads = "integration"\n', '')
+    assert forgeprotect.creation_heads(undeclared, 'p') == forgeprotect.creation_heads(_BRANCHES + _ONE_PR, 'p')
+    opted_out = _BRANCHES + _ONE_PR.replace('"integration"\n', '"any"\n')
+    assert forgeprotect.creation_heads(opted_out, 'p') == (), 'PLANTED: the declared opt-out renders no rule'

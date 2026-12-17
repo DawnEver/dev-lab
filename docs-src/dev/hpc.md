@@ -87,11 +87,15 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
   `forge queue` reads `tick held <age> in <phase>`. From the workstation: `python -m dev_lab.dev.hpcaccount
   tick-status --account <user>` reads every lock's holder; `tick-stop --account <user> [--repo R]` stops a tick
   older than its wall (verified a tick of that repo, this user's) and refuses a younger one by name;
-  `look --account <user> {processes|ticks|log|crontab|failed|job <id|name>|stuck <path>|inventory <path>}` is the
-  closed set of read-only looks; `failed` lists the last 24 h of Slurm jobs failed first, and `job` reads one job's
+  `look --account <user> {processes|ticks|log [<pattern>]|kit|crontab|failed|job <id|name>|stuck <path>|inventory
+  [<path>]}` is the closed set of read-only looks (`look --help` lists every read); `log <pattern>` shows only the
+  tick log's lines an extended regex matches (the pattern crosses as one quoted word); `kit` shows where the dev-lab
+  kit stands -- branch, HEAD, commits behind its declared ref at the last fetch (it never fetches) and that fetch's
+  age, the env key the tick computes, the venv in use, the last `[tick] kit dev-lab` line with its time; `failed` lists the last 24 h of Slurm jobs failed first, and `job` reads one job's
   `sacct` rows and the log its kind writes (an envprep's `prep.log`, a deploy job's `serve/<name>-<id>.log`, a run's
   `results.jsonl`); a read that prints nothing says why; `inventory` lists each entry's files, bytes and newest change and judges every git checkout under
-  the path pushed or NOT PUSHED (`dev_lab.dev.hpcaccount.inventory`).
+  the path pushed or NOT PUSHED (`dev_lab.dev.hpcaccount.inventory`); with no path it reads the home root, bounded
+  by a wall clock, then the account's quota.
   **A tick adds little load to the shared filesystem** (PROPOSED, after a shared-filesystem slowdown). It first takes two
   cheap readings and SKIPS ITSELF, exit 0, one `[tick] skipped ...` line in its log naming the reading and its key,
   when a `stat` of the home and root takes longer than `[schedule] slow_stat` (default `"2 s"`) or the login node's

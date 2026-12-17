@@ -14,7 +14,7 @@ from _branch_repos import clone_pair, commit
 from _forge_fake import run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgeissuepr, netverb, pushwatch
+from dev_lab.dev import forgeissuepr, netverb, prheads, pushwatch
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.forgewatch import watch
 from dev_lab.dev.pushwatch import RULE, heard_line, pushed_ref
@@ -119,6 +119,7 @@ def test_forge_pr_create_prints_the_heard_line_for_the_pr_head(tmp_path: Path, m
     forge = StateForge()
     monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
     monkeypatch.setattr(forgeissuepr.pradmit, 'create_advice', lambda *_a, **_k: ())
+    monkeypatch.setattr(prheads, 'head_refusal', lambda *_a, **_k: '')  # D103's head policy: test_dev_prheads
     monkeypatch.setattr(forgeissuepr.forgemergecall, 'auto_merge', lambda *_a: 'auto-merge enabled')
     monkeypatch.setattr(forgeissuepr.branchnotices, 'report', lambda *_a, **_k: '')
     argv = ['pr', 'create', '--title', 't', '--head', 'pr/w', '--base', 'integrate/main']
@@ -138,6 +139,7 @@ def test_forge_pr_create_arms_auto_merge_only_when_asked_and_says_so(
     forge, asked = StateForge(), []
     monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
     monkeypatch.setattr(forgeissuepr.pradmit, 'create_advice', lambda *_a, **_k: ())
+    monkeypatch.setattr(prheads, 'head_refusal', lambda *_a, **_k: '')  # D103's head policy: test_dev_prheads
     monkeypatch.setattr(forgeissuepr.forgemergecall, 'auto_merge', lambda *_a: asked.append(1) or 'auto-merge enabled')
     monkeypatch.setattr(forgeissuepr.branchnotices, 'report', lambda *_a, **_k: '')
     argv = ['pr', 'create', '--title', 't', '--head', 'pr/w', '--base', 'integrate/main', *flags]

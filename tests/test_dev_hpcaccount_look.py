@@ -41,8 +41,8 @@ def test_each_read_is_a_fixed_line(what: str, repo: str, wanted: str) -> None:
 
 
 @pytest.mark.parametrize(('what', 'repo'), [
-    ('rm', ''), ('run', ''), ('kill', ''), ('crontab -r', ''), ('log', 'alpha'),
-    ('log', 'a;rm -rf ~'), ('ticks', 'alpha'), ('stuck', ''), ('stuck', '../etc'),
+    ('rm', ''), ('run', ''), ('kill', ''), ('crontab -r', ''), ('kit', 'alpha'),
+    ('log', '$(rm -rf ~'), ('ticks', 'alpha'), ('stuck', ''), ('stuck', '.'), ('stuck', '.cache'), ('stuck', '../etc'),
     ('stuck', 'ci/../../x'), ('stuck', '/etc'), ('stuck', 'ci/$(rm -rf ~)'), ('stuck', 'a b'),
 ])  # fmt: skip
 def test_a_write_shaped_request_is_refused_naming_the_reads(what: str, repo: str) -> None:

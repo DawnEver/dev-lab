@@ -7,6 +7,9 @@ against a planted repo, each paired with the planted wrong truth it must report;
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Final
 
@@ -19,11 +22,12 @@ from dev_lab.dev.hpcaccount.spec import DEFAULT_PYTHON
 from dev_lab.dev.lockcheck import unreasoned_holds
 from dev_lab.dev.pythontoolchain import (
     FAMILY_VENV,
-    MACOS_FORMULAE,
     MACOS_PROVISION,
-    MACOS_SYNC_FLAGS,
+    PATCH_ENV,
+    PATCH_GUARD,
+    PATCH_MACOS_PROVISION,
+    PATCH_SYNC_FLAGS,
     REQUIRES_PYTHON,
-    RUNNER_SYNC_FLAGS,
     SYNC_FLAGS,
     VERSION,
     ambient_venvs,
@@ -62,16 +66,62 @@ def test_every_derived_fact_reads_the_one_version() -> None:
     assert f'=={VERSION}.*' == REQUIRES_PYTHON, 'the pin says what it does: this minor, any patch'
     assert f'--python {VERSION} --managed-python' == SYNC_FLAGS
     assert DEFAULT_PYTHON == VERSION, 'a cluster venv on another minor would install no family repo'
-    assert (f'python@{VERSION}', f'python-tk@{VERSION}') == MACOS_FORMULAE
-    assert all(formula in MACOS_PROVISION for formula in MACOS_FORMULAE)
-    assert f'python@{VERSION})/bin/python{VERSION}' in MACOS_SYNC_FLAGS
-    assert '--no-managed-python' in MACOS_SYNC_FLAGS
 
 
-def test_a_runner_syncs_the_provisioned_interpreter_on_macos_and_the_managed_one_elsewhere() -> None:
-    """dev-lab #1105: ONE interpreter per OS -- the one its setup installed -- chosen by the runner at run time."""
-    assert f"${{{{ runner.os == 'macOS' && '{MACOS_SYNC_FLAGS}' || '{SYNC_FLAGS}' }}}}" == RUNNER_SYNC_FLAGS
-    assert "'" not in MACOS_SYNC_FLAGS + SYNC_FLAGS, 'a quote would end the expression literal'
+def test_a_part_row_asks_for_the_exact_patch_its_job_names_and_never_guesses() -> None:
+    """dev-lab tests/base@macos 2026-12-17: Homebrew's python@3.14 resolved 3.14.10 on three shards and 3.14.11 on one.
+
+    A row of ci.yml's matrix names the patch its ``parts`` job resolved once (:data:`PATCH_ENV`) and syncs onto
+    exactly that, uv-managed on every OS -- no fallback to the minor; every other job syncs onto the family minor.
+    """
+    assert f'--python ${{{{ env.{PATCH_ENV} }}}} --managed-python' == PATCH_SYNC_FLAGS
+    assert '||' not in PATCH_SYNC_FLAGS, 'an empty patch is refused, never replaced by a guess'
+    assert f'"${PATCH_ENV}"' in PATCH_MACOS_PROVISION
+    assert VERSION not in PATCH_SYNC_FLAGS + PATCH_MACOS_PROVISION
+    assert f'uv python install {VERSION}' in MACOS_PROVISION
+    assert 'brew' not in PATCH_MACOS_PROVISION + MACOS_PROVISION, 'no runner-image interpreter: its patch drifts'
+
+
+def _bash(command: str, env: dict[str, str], path: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run *command* in bash -e (as an Actions step runs it) with *env*, *path* first on PATH."""
+    bash = shutil.which('bash')
+    assert bash is not None
+    full = {**os.environ, **env}
+    if path is not None:
+        full['PATH'] = f'{path}{os.pathsep}{full["PATH"]}'
+    return subprocess.run(
+        [bash, '-e', '-c', command], env=full, capture_output=True, text=True, encoding='utf-8', check=False
+    )
+
+
+def test_an_empty_patch_fails_the_row_at_once_by_name() -> None:
+    """The guard the render puts first in a row's job: no step reads an empty :data:`PATCH_ENV`. CONTROL: one set."""
+    empty = _bash(PATCH_GUARD, {PATCH_ENV: ''})
+    assert empty.returncode != 0
+    assert 'parts job published no python; rerun parts' in empty.stdout + empty.stderr
+    assert _bash(PATCH_GUARD, {PATCH_ENV: '3.14.11'}).returncode == 0
+
+
+def _fake_uv(root: Path, python_exit: int) -> Path:
+    """A ``uv`` whose install succeeds and whose find names a python exiting *python_exit* (a Tk import's outcome)."""
+    root.mkdir(parents=True, exist_ok=True)
+    python = root / 'fakepython'
+    python.write_text(f'#!/usr/bin/env bash\nexit {python_exit}\n', encoding='utf-8', newline='\n')
+    uv = root / 'uv'
+    uv.write_text(
+        f'#!/usr/bin/env bash\ncase "$2" in find) echo "{python.as_posix()}" ;; esac\n', encoding='utf-8', newline='\n'
+    )
+    for path in (python, uv):
+        path.chmod(0o755)
+    return root
+
+
+def test_the_macos_row_proves_its_managed_python_carries_tk(tmp_path: Path) -> None:
+    """dev-lab #1105: a managed interpreter without Tk fails the row by name. CONTROL: one with Tk passes."""
+    lacking = _bash(PATCH_MACOS_PROVISION, {PATCH_ENV: '3.14.11'}, _fake_uv(tmp_path / 'lacking', 1))
+    assert lacking.returncode != 0
+    assert 'the managed python 3.14.11 lacks Tk (#1105)' in lacking.stdout + lacking.stderr
+    assert _bash(PATCH_MACOS_PROVISION, {PATCH_ENV: '3.14.11'}, _fake_uv(tmp_path / 'tk', 0)).returncode == 0
 
 
 def test_the_ci_base_types_no_python_version() -> None:
@@ -140,7 +190,7 @@ def test_a_rendered_sync_without_the_family_interpreter_is_named(tmp_path: Path)
     _workflow(root, 'uv sync --frozen --extra test')
     with pytest.raises(ForeignPython, match=r'\.github/workflows/ci\.yml: `uv sync --frozen --extra test`'):
         assert_the_family_python(root=root)
-    _workflow(root, f'uv sync --frozen {RUNNER_SYNC_FLAGS} --extra test')
+    _workflow(root, f'uv sync --frozen {SYNC_FLAGS} --extra test')
     assert_the_family_python(root=root)
 
 
@@ -157,8 +207,9 @@ def test_a_hand_written_workflow_is_not_this_bodys_to_parse(tmp_path: Path) -> N
 @pytest.mark.parametrize(
     ('workflow', 'unpinned'),
     [
-        ({'run': f'uv sync --frozen {RUNNER_SYNC_FLAGS}'}, []),
-        ({'run': f'uv sync --frozen {SYNC_FLAGS}'}, [f'uv sync --frozen {SYNC_FLAGS}']),
+        ({'run': f'uv sync --frozen {SYNC_FLAGS}'}, []),
+        ({'run': f'uv sync --frozen {PATCH_SYNC_FLAGS}'}, []),
+        ({'run': 'uv sync --frozen --python 3.13'}, ['uv sync --frozen --python 3.13']),
         ({'steps': [{'run': 'echo hi\nuv sync --frozen'}]}, ['uv sync --frozen']),
         ([{'run': 'uv run --no-sync python -m x'}], []),
     ],

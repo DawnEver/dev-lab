@@ -283,15 +283,29 @@ def test_a_lane_whose_work_its_task_branch_holds_is_told_to_delete_not_push(tmp_
     assert 'git push -u origin pr/t/f' not in said[0]
 
 
-def test_a_lane_with_unlanded_work_names_both_doors_and_the_merge_into_its_task_branch(tmp_path: Path) -> None:
-    """The PR's state is not read at Stop (no network in the budget): push if open, else merge into pr/t/integration."""
+def test_a_lane_with_unlanded_work_is_told_to_merge_into_its_task_branch_never_to_push(tmp_path: Path) -> None:
+    """D103: a feature lane's work is merged into pr/t/integration and that is pushed; the lane is never pushed."""
     root, lane = _stale_lane(tmp_path)
     (lane / 'new.txt').write_text('y', encoding='utf-8')
     _git(lane, 'add', 'new.txt')
     _git(lane, 'commit', '-q', '-m', 'c4')
     said = next(line for line in sessionlanes.leftovers(root, since=0.0) if 'pr/t/f' in line)
-    assert 'PR state unknown' in said
-    assert 'git push -u origin pr/t/f' in said
     assert 'git merge pr/t/f' in said
     assert 'git push origin pr/t/integration' in said
+    assert 'origin pr/t/f' not in said
     assert 'branchset' not in said
+
+
+def test_a_local_lane_with_unpushed_or_uncommitted_work_folds_into_its_task_branch(tmp_path: Path) -> None:
+    """D103: ``lane/<task>/<feature>`` is never pushed; each leftover's door merges it into pr/<task>/integration."""
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'lane/t/f', str(lane), 'integrate/main')
+    (lane / 'pyproject.toml').write_text(_DECLARED + '# edit\n', encoding='utf-8')
+    dirty = next(line for line in sessionlanes.leftovers(root, since=0.0) if 'lane/t/f' in line)
+    assert 'commit it, then' in dirty
+    _git(lane, 'commit', '-q', '-am', 'c2')
+    for said in (dirty, next(line for line in sessionlanes.leftovers(root, since=0.0) if 'lane/t/f' in line)):
+        assert 'git merge lane/t/f' in said
+        assert 'git push origin pr/t/integration' in said
+        assert 'origin lane/t/f' not in said, said
