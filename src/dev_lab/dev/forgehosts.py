@@ -174,6 +174,16 @@ class HostCard:
         """Silent past :data:`STALE_TICKS` of its own period (:meth:`staleness`); a held tick's ``seen`` is life."""
         return bool(self.staleness(now))
 
+    def held_only(self, now: datetime) -> bool:
+        """Live only through :attr:`held`: its own ``ticked`` is past :data:`STALE_TICKS` of its period.
+
+        A cron tick lately found the serve holding its lock, so the host is alive, yet this repo's serve publishes
+        nothing: the account's one tick is busy in ``held['phase']`` -- serving another repo, or wedged there. A fact
+        ``forge queue`` shows, never a scheduling input (:meth:`stale` alone is).
+        """
+        own = now - datetime.fromisoformat(self.ticked)
+        return own > timedelta(seconds=STALE_TICKS * self.tick) and not self.stale(now)
+
     def redacted(self) -> HostCard:
         """The card as a PUBLIC repository may show it: an opaque host id and only what scheduling reads."""
         return dataclasses.replace(

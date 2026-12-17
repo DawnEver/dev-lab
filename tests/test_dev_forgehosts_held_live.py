@@ -28,6 +28,13 @@ def test_a_held_card_seen_by_the_last_cron_tick_is_live() -> None:
     assert HostCard('c/b', 'u', 'linux', TICKED).stale(NOW), 'no tick at all: stale'
 
 
+def test_a_card_live_only_through_its_held_tick_is_held_only() -> None:
+    """Its own ``ticked`` past STALE_TICKS, a cron tick saw the holder 4 min ago. PLANTED CONTROLS: fresh, silent."""
+    assert _held(NOW - timedelta(minutes=4)).held_only(NOW)
+    assert not HostCard('c/a', 'u', 'linux', NOW.isoformat()).held_only(NOW), 'its own tick is fresh'
+    assert not _held(NOW - timedelta(minutes=30)).held_only(NOW), 'stale, not held-only'
+
+
 def test_staleness_names_age_last_tick_and_holder() -> None:
     cause = _held(NOW - timedelta(minutes=30)).staleness(NOW)
     assert 'silent 30 min > 3 ticks of 300 s' in cause
