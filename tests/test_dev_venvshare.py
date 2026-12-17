@@ -43,7 +43,7 @@ def test_a_donor_is_another_checkouts_published_env_stamped_at_the_key(tmp_path:
 
 def test_an_overlay_never_donates(tmp_path: Path) -> None:
     root, env = _donor(tmp_path)
-    (env / venvshare.BORROWED).write_text('elsewhere', encoding='utf-8')
+    (env / venvpointer.BORROWED).write_text('elsewhere', encoding='utf-8')
     assert venvshare.donor(tmp_path / 'wt', KEY, stamp=venvfollow.ENV_STAMP, checkouts=(root,)) is None
 
 
@@ -64,7 +64,7 @@ def test_the_overlay_runs_its_own_source_over_the_donors_packages(tmp_path: Path
     mine, theirs = str((here / 'src').resolve()), str((root / 'src').resolve())
     assert mine in out
     assert theirs not in out or out.index(mine) < out.index(theirs)
-    assert (prefix / venvshare.BORROWED).read_text(encoding='utf-8') == str(env.resolve())
+    assert (prefix / venvpointer.BORROWED).read_text(encoding='utf-8') == str(env.resolve())
 
 
 def test_reclaim_keeps_an_environment_an_overlay_borrows(tmp_path: Path) -> None:
@@ -76,7 +76,7 @@ def test_reclaim_keeps_an_environment_an_overlay_borrows(tmp_path: Path) -> None
     venvcurrent.publish(root, live, census=list)
     overlay = root / venvpointer.HOME / 'c-overlay'
     overlay.mkdir()
-    (overlay / venvshare.BORROWED).write_text(str(lent.resolve()), encoding='utf-8')
+    (overlay / venvpointer.BORROWED).write_text(str(lent.resolve()), encoding='utf-8')
     assert venvshare.borrowers(lent, checkouts=(root,)) == (overlay,)
     lines = venvcurrent.reclaim(root, census=list)
     assert lent.is_dir(), lines
@@ -94,7 +94,7 @@ def test_a_bootstrap_borrows_and_publishes_instead_of_building(tmp_path: Path, m
     assert code == 0
     published = venvpointer.named(here)
     assert published is not None
-    assert (published / venvshare.BORROWED).is_file()
+    assert (published / venvpointer.BORROWED).is_file()
     assert venvfollow.stale(here) is None
 
 
@@ -112,7 +112,7 @@ def test_prune_keeps_an_environment_an_overlay_borrows(tmp_path: Path) -> None:
     venvcurrent.publish(root, live, census=list)
     overlay = root / venvpointer.HOME / 'c-overlay'
     overlay.mkdir()
-    (overlay / venvshare.BORROWED).write_text(str(lent.resolve()), encoding='utf-8')
+    (overlay / venvpointer.BORROWED).write_text(str(lent.resolve()), encoding='utf-8')
     rows = {row.env.name: row.keep for row in venvprune.plan(root, census=list)}
     assert rows['a-20260101T000000Z'].startswith('lent')
 
@@ -159,7 +159,7 @@ def test_a_native_repo_borrows_and_builds_only_its_natives_into_the_overlay(
     published = venvpointer.named(here)
     assert published is not None
     assert built == [published]
-    assert (published / venvshare.BORROWED).is_file()
+    assert (published / venvpointer.BORROWED).is_file()
 
 
 def test_a_failed_native_build_drops_the_overlay_and_builds_as_before(
@@ -250,3 +250,31 @@ def test_an_overlay_is_judged_by_the_pins_of_the_env_it_borrows(tmp_path: Path) 
     prefix = here / venvpointer.HOME / 'abc-2'
     venvshare.lay_overlay(here, prefix, root, env)
     assert 'dev-lab installed aaaaaaaaaaaa' in venvshare.unpinned(prefix, here / 'uv.lock')
+
+
+def test_verify_under_an_overlay_whose_lender_is_gone_meets_the_named_wall_not_a_traceback(tmp_path: Path) -> None:
+    """Live 2026-12-17: verify under such an overlay crashed on ``ModuleNotFoundError: lab_commons``, no door."""
+    tree = tmp_path / 'borrower'
+    overlay = tree / venvpointer.HOME / 'k-2'
+    venv.EnvBuilder(with_pip=False).create(overlay)
+    site = venvshare.site_packages(overlay)
+    assert site is not None
+    (site / '_editable_impl_dev_lab.pth').write_text(f'{Path(venvshare.__file__).parents[2]}\n', encoding='utf-8')
+    lent = tmp_path / 'lender' / venvpointer.HOME / 'k-1'
+    (overlay / venvpointer.BORROWED).write_text(str(lent), encoding='utf-8')
+    python = overlay.joinpath(*VENV_LAYOUTS[os.name][1:])
+    env = {k: v for k, v in os.environ.items() if k not in {'PYTHONPATH', 'VIRTUAL_ENV', 'PYTHONHOME'}}
+    ran = subprocess.run(
+        [str(python), '-m', 'dev_lab.dev.verify', '--', 'tests'],
+        cwd=tree,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        timeout=120,
+    )
+    assert ran.returncode == 2, ran.stderr
+    assert 'Traceback' not in ran.stderr, ran.stderr
+    assert f'borrowing {lent}, which is gone' in ran.stderr, ran.stderr
+    assert f'-m dev_lab.dev.dep --bootstrap {tree}' in ran.stderr, ran.stderr

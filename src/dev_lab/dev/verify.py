@@ -46,57 +46,61 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
-import lab_commons.launch as _door
-from lab_commons.box import POLL_S, Holding, Refused
-from lab_commons.box.demand import not_admitted
-from lab_commons.box.ledger import holdings
-from lab_commons.hpc.needsets import BASE
-from lab_commons.log import emit
-from lab_commons.outcomes import Conclusion
+from dev_lab.dev.commonsfloor import importing
 
-from dev_lab.dev import (
-    _verify_args,
-    cargostep,
-    depneeds,
-    diskfull,
-    evidencestatus,
-    heavybox,
-    judges,
-    nativescope,
-    ownerdag,
-    passthrough,
-    verifiedby,
-)
-from dev_lab.dev._hook_shim import INSTALL_COMMAND
-from dev_lab.dev._verify_address import tree_address
-from dev_lab.dev._verify_native import native_selection
-from dev_lab.dev._verify_tree import foreign_import_refusal
-from dev_lab.dev.changeselect import changed_selection
-from dev_lab.dev.forgeclaim import this_machine
-from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgerequest import offer_line
-from dev_lab.dev.forgestatus import head_sha, verdict_commit
-from dev_lab.dev.forgework import Client
-from dev_lab.dev.hook_install import HOOKS_STEP
-from dev_lab.dev.inflight import RunKey, box_directory, run_once
-from dev_lab.dev.irschema import stale_refusal
-from dev_lab.dev.layout import scan_refusal
-from dev_lab.dev.localpart import part_selection, post_cited, post_part
-from dev_lab.dev.lockpins import lock_freshness
-from dev_lab.dev.logref import UnverifiableLog
-from dev_lab.dev.partshards import Sharded, narrowed
-from dev_lab.dev.platformparts import part_context
-from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
-from dev_lab.dev.runcache import cache_path, cached, remember
-from dev_lab.dev.selection import is_targeted, missing_paths
-from dev_lab.dev.skipallowance import MalformedAllowance
-from dev_lab.dev.treedirt import status_paths
-from dev_lab.dev.verdict import Verdict
-from dev_lab.dev.verdictenv import verdict_env
-from dev_lab.dev.verdictstore import ContentKey, Found
-from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S, holders_line
-from dev_lab.dev.verifysteps import run_verify
-from dev_lab.dev.workstationverdict import after_run, before_run, head_tree, workstation_fields, workstation_refusal
+# COMMONS-BELOW-FLOOR: a kit missing lab_commons -- an overlay whose lender is gone among them -- is a named wall
+with importing(entry=__name__ == '__main__'):
+    import lab_commons.launch as _door
+    from lab_commons.box import POLL_S, Holding, Refused
+    from lab_commons.box.demand import not_admitted
+    from lab_commons.box.ledger import holdings
+    from lab_commons.hpc.needsets import BASE
+    from lab_commons.log import emit
+    from lab_commons.outcomes import Conclusion
+
+    from dev_lab.dev import (
+        _verify_args,
+        cargostep,
+        depneeds,
+        diskfull,
+        evidencestatus,
+        heavybox,
+        judges,
+        nativescope,
+        ownerdag,
+        passthrough,
+        verifiedby,
+    )
+    from dev_lab.dev._hook_shim import INSTALL_COMMAND
+    from dev_lab.dev._verify_address import tree_address
+    from dev_lab.dev._verify_native import native_selection
+    from dev_lab.dev._verify_tree import foreign_import_refusal
+    from dev_lab.dev.changeselect import changed_selection
+    from dev_lab.dev.forgeclaim import this_machine
+    from dev_lab.dev.forgeclient import client_for
+    from dev_lab.dev.forgerequest import offer_line
+    from dev_lab.dev.forgestatus import head_sha, verdict_commit
+    from dev_lab.dev.forgework import Client
+    from dev_lab.dev.hook_install import HOOKS_STEP
+    from dev_lab.dev.inflight import RunKey, box_directory, run_once
+    from dev_lab.dev.irschema import stale_refusal
+    from dev_lab.dev.layout import scan_refusal
+    from dev_lab.dev.localpart import part_selection, post_cited, post_part
+    from dev_lab.dev.lockpins import lock_freshness
+    from dev_lab.dev.logref import UnverifiableLog
+    from dev_lab.dev.partshards import Sharded, narrowed
+    from dev_lab.dev.platformparts import part_context
+    from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
+    from dev_lab.dev.runcache import cache_path, cached, remember
+    from dev_lab.dev.selection import is_targeted, missing_paths
+    from dev_lab.dev.skipallowance import MalformedAllowance
+    from dev_lab.dev.treedirt import status_paths
+    from dev_lab.dev.verdict import Verdict
+    from dev_lab.dev.verdictenv import verdict_env
+    from dev_lab.dev.verdictstore import ContentKey, Found
+    from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S, holders_line
+    from dev_lab.dev.verifysteps import run_verify
+    from dev_lab.dev.workstationverdict import after_run, before_run, head_tree, workstation_fields, workstation_refusal
 
 __all__ = ['EXIT_CODES', 'is_targeted', 'main', 'missing_refusal', 'project_root', 'run_key']
 

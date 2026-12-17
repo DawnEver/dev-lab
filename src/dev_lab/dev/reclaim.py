@@ -501,13 +501,12 @@ def removed_approved(root: Path, tree: Path, *, quiet_s: float = QUIET_S) -> str
     """Remove ONE linked worktree a user approved discarding, unlanded work included; ``''`` when gone, else why not.
 
     The approval replaces only the landed-and-clean judgment: the main checkout or a repository, a live session
-    (a HEAD moved within *quiet_s*, :func:`dev_lab.dev.livesession.live_session`) still refuse, and the delete is
-    the same all-or-nothing :func:`delete_whole`.
+    (a HEAD moved within *quiet_s*, :func:`dev_lab.dev.livesession.live_session`) and a LENDER (another worktree's
+    overlay borrows one of its environments, :func:`dev_lab.dev.venvshare.lends`, its doors named) still refuse,
+    and the delete is the same all-or-nothing :func:`delete_whole`.
     """
-    if refused := repository_at(root, tree):
+    if refused := repository_at(root, tree) or live_session(tree, quiet_s) or lends(tree):
         return refused
-    if live := live_session(tree, quiet_s):
-        return live
     if refused := delete_whole(tree):
         return refused.replace('{label}', str(tree))
     git_out(root, 'worktree', 'prune')
