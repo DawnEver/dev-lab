@@ -16,6 +16,7 @@ from typing import Any, cast
 from lab_commons.compute import learned
 from lab_commons.compute.admission import admit
 from lab_commons.compute.model import Job, Resources, Supply
+from lab_commons.hpc.grants import Grant
 from lab_commons.hpc.provider import SlurmAccount
 from lab_commons.hpc.slurm import Node, Quota, Snapshot
 
@@ -102,7 +103,7 @@ def test_the_card_states_the_storage_and_says_a_full_home_claims_nothing(tmp_pat
     assert 'AT THE FILE LIMIT' not in storage_text(parse_mmlsquota(AT_BYTE_LIMIT)), 'PLANTED CONTROL'
     assert storage_text(None).startswith('unread'), 'unreadable is stated, never a zero'
     snapshot = _snapshot()
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='carol', slurm_account='a', concurrent_cores=None)])
+    machine: Any = SimpleNamespace(grants=[Grant(user='carol', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: full)
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: snapshot)
     standing = cluster.standing()

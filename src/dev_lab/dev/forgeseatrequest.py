@@ -7,16 +7,18 @@ that path; any other producer waits for a box. WHICH seat runs one is the family
 grant role executes the repo's ``tests`` (:func:`dev_lab.dev.forgetake.seat_runs`, #1480); a research seat runs
 only a request its task pins to it (:func:`role_refusal`).
 
-THE BOUND KEEPS PART WORK FIRST. The seat's machine file declares what one request may ask and how many run at once::
+THE BOUND KEEPS PART WORK FIRST. The seat's machine file declares what one request may ask::
 
-    [serve.requests]     # PROPOSED (2026-12-03); absent: no cap beyond the roles binding
+    [serve.requests]     # PROPOSED (2026-12-03); absent: no per-request bound beyond the roles binding
     cpu = 4
     mem = "16 GiB"
     wall = "2 h"
-    max_cores = 16       # cores every running request on this seat may hold together
 
-A request over it, one whose cpu would lift the cores the seat's running requests hold past ``max_cores`` (user
-ruling 2026-12-03: one cap on cores in use, which subsumes a count of requests), or one met while a part of the
+How many cores every running request may hold together is the seat grant's REQUEST CAP, not this table's:
+:attr:`lab_commons.hpc.grants.Grant.request_cores` (user 2026-12-10, translated: "16 cores is the cap for test
+requests allowed outside CI", while CI parts read the account's ``cores``; one cap on cores in use, which
+subsumes a count of requests, user ruling 2026-12-03). A request over the bound, one whose cpu would lift the cores
+the seat's running requests hold past the cap (the refusal names its source), or one met while a part of the
 pass waits for room on the seat, waits named (:func:`seat_refusal`). A request also waits while a run of its own
 commit holds the seat: both would share the commit's cluster run tree.
 ``forge try`` reads the same bound off the seat's card (:meth:`RequestBound.card`).
@@ -56,17 +58,16 @@ TABLE: Final = '[serve.requests]'
 ASSIGN_DOOR: Final = (
     'the integrator assigns it: python -m dev_lab.dev.hpcaccount allocate --until <iso> --assign <account>=<task>'
 )
-_KEYS: Final = frozenset({'cpu', 'mem', 'wall', 'max_cores'})
+_KEYS: Final = frozenset({'cpu', 'mem', 'wall'})
 
 
 @dataclass(frozen=True)
 class RequestBound:
-    """What one request may ask of a seat, and how many cores all its running requests may hold together."""
+    """What one request may ask of a seat (how many cores all its requests hold together is the grant's cap)."""
 
     cpu: float
     mem_gb: float
     wall_s: float
-    max_cores: float
 
     def over(self, cpu: float, mem_gb: float, wall_s: float) -> str:
         """Why a request of this size exceeds the bound, ``''`` when it fits."""
@@ -79,14 +80,14 @@ class RequestBound:
 
     def card(self) -> dict[str, float]:
         """The bound as a host card carries it (``forge try`` reads it there)."""
-        return {'cpu': self.cpu, 'mem_gb': self.mem_gb, 'wall_s': self.wall_s, 'max_cores': self.max_cores}
+        return {'cpu': self.cpu, 'mem_gb': self.mem_gb, 'wall_s': self.wall_s}
 
     @classmethod
     def of_card(cls, row: Mapping[str, Any]) -> RequestBound | None:
         """The bound a card carries; ``None`` when it carries none."""
         if not row:
             return None
-        return cls(float(row['cpu']), float(row['mem_gb']), float(row['wall_s']), float(row['max_cores']))
+        return cls(float(row['cpu']), float(row['mem_gb']), float(row['wall_s']))
 
 
 def bound_of(serve: Mapping[str, Any]) -> RequestBound | None:
@@ -103,13 +104,11 @@ def bound_of(serve: Mapping[str, Any]) -> RequestBound | None:
         wall = parse(f'{TABLE} wall', row['wall'], 'duration', positive=True)
     except QuantityRefused as bad:
         raise ValueError(str(bad)) from bad
-    cpu, cores = row['cpu'], row['max_cores']
-    if not all(isinstance(one, (int, float)) and one > 0 for one in (cpu, cores)) or float(str(cpu)) > float(
-        str(cores)
-    ):
-        msg = f'{TABLE} cpu and max_cores must be positive numbers, cpu <= max_cores; got {cpu!r}, {cores!r}'
+    cpu = row['cpu']
+    if not isinstance(cpu, (int, float)) or isinstance(cpu, bool) or cpu <= 0:
+        msg = f'{TABLE} cpu must be a positive number; got {cpu!r}'
         raise ValueError(msg)
-    return RequestBound(float(str(cpu)), mem / GB, wall, float(str(cores)))
+    return RequestBound(float(cpu), mem / GB, wall)
 
 
 def seat_refusal(
@@ -120,14 +119,16 @@ def seat_refusal(
     runs: Mapping[str, str],
     parts_waiting: str,
     held_cores: float = 0.0,
+    cap: tuple[float, str] | None = None,
 ) -> str:
     """Why a verification seat does not claim the request *declared* at *sha* now, ``''`` when it does.
 
     *runs* is every run this seat holds, sha -> its status context; *parts_waiting* the key of a part this pass
-    left waiting for room on the seat (``''``: none); *held_cores* the cores its running requests hold.
+    left waiting for room on the seat (``''``: none); *held_cores* the cores its running requests hold; *cap* the
+    seat grant's request cap and its source (:attr:`lab_commons.hpc.grants.Grant.request_cores`; ``None``: none).
     """
     return _unrunnable(bound, declared) or _waiting(
-        bound, declared.cpu, sha=sha, runs=runs, parts_waiting=parts_waiting, held_cores=held_cores
+        cap, declared.cpu, sha=sha, runs=runs, parts_waiting=parts_waiting, held_cores=held_cores
     )
 
 
@@ -139,7 +140,7 @@ def _unrunnable(bound: RequestBound | None, declared: Declared) -> str:
 
 
 def _waiting(
-    bound: RequestBound | None,
+    cap: tuple[float, str] | None,
     cpu: float,
     *,
     sha: str,
@@ -147,13 +148,14 @@ def _waiting(
     parts_waiting: str,
     held_cores: float,
 ) -> str:
-    """Why a request this seat can run waits now: its commit's run, ``max_cores``, or a part waiting first."""
+    """Why a request this seat can run waits now: its commit's run, the request cap, or a part waiting first."""
     if sha in runs:
         return f'waiting: a run of its commit ({runs[sha]}) holds this seat'
-    if bound is not None and held_cores + cpu > bound.max_cores:
+    if cap is not None and held_cores + cpu > cap[0]:
         return (
-            f'waiting: running requests hold {held_cores:g} core(s) and this one asks {cpu:g}, past {TABLE} '
-            f'max_cores {bound.max_cores:g}'
+            f'waiting: running requests hold {held_cores:g} core(s) and this one asks {cpu:g}, past the request cap '
+            f'{cap[1]} (raise it in the family declaration: [[hpc.grant]], slurm_accounts.<account> or [hpc] '
+            'request_cores)'
         )
     if parts_waiting:
         return f'waiting: {parts_waiting} waits for room on this seat, and parts keep priority over requests'
