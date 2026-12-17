@@ -116,16 +116,18 @@ LINT_STEPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
 _READERS: Final = {'pyright': read_types}
 
 
-def lint_arguments(root: Path, arguments: tuple[str, ...]) -> tuple[str, ...]:
+def lint_arguments(root: Path, arguments: tuple[str, ...], *, scratch: str | None = None) -> tuple[str, ...]:
     """A lint step's module *arguments* for *root*: a ruff step never judges the declared scratch (#1037).
 
     OUTPUT-HOLDS-NO-CODE sends an agent's one-off code to scratch, which is never committed
     (SCRATCH-IS-NEVER-COMMITTED), so a ruff verdict over it judged what is no part of the tree. The sink is read
     from the placement (one source) and excluded by absolute path, so a same-named directory elsewhere is judged.
+    *scratch*, the sink relative to a root, is given instead when another tree's placement is the measure
+    (``forge land``'s base run, :func:`dev_lab.dev._forgeland_checks.reds_added`).
     """
     if arguments[0] != 'ruff':
         return arguments
-    sink = (root / scratch_placement(root).scratch).resolve()
+    sink = (root / (scratch_placement(root).scratch if scratch is None else scratch)).resolve()
     return (*arguments, '--extend-exclude', sink.as_posix())
 
 

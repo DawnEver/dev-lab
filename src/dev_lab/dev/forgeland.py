@@ -188,8 +188,8 @@ class Doors:
     touched: Callable[[Path, PullRequest], tuple[str, ...]]
     #: The landing gate as the merge door asks it.
     walls: Callable[[Path, Client, PullRequest], Sequence[Wall]]
-    #: The checks of a commit: ``(root, sha, the paths the PR changes, until)``.
-    check: Callable[[Path, str, tuple[str, ...], float], Checked]
+    #: The checks of a commit: ``(root, sha, the paths the PR changes, until, the scratch sink or None)``.
+    check: Callable[[Path, str, tuple[str, ...], float, str | None], Checked]
     #: The merge door; its exit code (0 merged).
     merge: Callable[[int], int]
     #: The commit ``origin/<branch>`` names after the fetch.
@@ -275,7 +275,7 @@ class _Pass:
             return member
         merge, paths, said = member.merge, member.paths, member.said
         if (pull.head_sha, said['base']) not in self.record.green:
-            checked = reds_added(lambda at: self.doors.check(self.root, at, paths, until), merge, said['base'])
+            checked = reds_added(lambda at, s: self.doors.check(self.root, at, paths, until, s), merge, said['base'])
             if not checked.green:
                 return Outcome(pull.number, SKIPPED, cause=f'pre-merge check red: {"; ".join(checked.failed)}',
                                door=f'fix it on {pull.head}, push, then rerun', precheck='red', **said)  # fmt: skip
@@ -351,7 +351,7 @@ class _Pass:
         self.doors.fetch(self.root)
         tip = self.doors.tip(self.root, pull.base)
         try:
-            checked = self.doors.check(self.root, tip, paths, until)
+            checked = self.doors.check(self.root, tip, paths, until, None)
         except DeadlineSpent as spent:
             checked = Checked({f'the post-merge check ran out of time {spent}': frozenset()})
         if not checked.green:
@@ -402,7 +402,7 @@ class _Batch:
         """*sha*'s checks with *group*'s paths: by the findings it adds to *base* (before the merge), else whole."""
         paths = tuple(dict.fromkeys(path for member in group for path in member.paths))
         until = self.doors.now() + self.run.deadline_s
-        return reds_added(lambda at: self.doors.check(self.run.root, at, paths, until), sha, base)
+        return reds_added(lambda at, sink: self.doors.check(self.run.root, at, paths, until, sink), sha, base)
 
     def grow(self, accepted: list[_Member], group: list[_Member]) -> list[_Member]:
         """*accepted* (proven green) grown by every member of *group* whose addition keeps it green."""
@@ -586,8 +586,8 @@ def real_doors(root: Path, client: Client, *, wave: bool, reason: str, boards: t
         diff=_diff,
         touched=lambda at, pull: touched(at, f'refs/remotes/origin/{pull.base}', pull.head_sha),
         walls=walls,
-        check=lambda at, sha, paths, until: run_checks(
-            at, sha, rust=rust_touched(paths), until=until, now=time.monotonic
+        check=lambda at, sha, paths, until, sink: run_checks(
+            at, sha, rust=rust_touched(paths), until=until, now=time.monotonic, scratch=sink
         ),
         merge=merge,
         tip=lambda at, branch: rev(at, f'refs/remotes/origin/{branch}') or '',

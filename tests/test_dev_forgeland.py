@@ -10,15 +10,27 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
+import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _forge_state import StateForge
 
-from dev_lab.dev import forgecli, forgedeadline, forgeland
-from dev_lab.dev._forgeland_checks import OWNER_DAG, Checked, DeadlineSpent, commands, findings, rust_touched
+from dev_lab.dev import _forgeland_checks, forgecli, forgedeadline, forgeland
+from dev_lab.dev._forgeland_checks import (
+    OWNER_DAG,
+    Checked,
+    DeadlineSpent,
+    commands,
+    findings,
+    run_checks,
+    rust_touched,
+)
+from dev_lab.dev.codeplace import PlacementNotDeclared
 from dev_lab.dev.forgegates import Wall
 from dev_lab.dev.forgehold import hold
 from dev_lab.dev.forgeland import Doors, land, main
@@ -80,6 +92,7 @@ class Fake:
     poison: dict[str, str] = field(default_factory=dict)  # merge sha -> the check it fails
     folds: int = 0
     found: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict)  # sha -> its findings by check
+    refused: dict[str, PlacementNotDeclared] = field(default_factory=dict)  # sha -> what its check setup raises
 
     def merge_sha(self, pull: PullRequest) -> str:
         return f'm{pull.number:039d}'
@@ -94,8 +107,10 @@ class Fake:
             return [Wall('USER-FROZEN-FILES', f'#{pull.number}: layout.toml changed unreceipted', 'cite the receipt')]
         return []
 
-    def check(self, _root: Path, sha: str, paths: tuple[str, ...], _until: float) -> Checked:
+    def check(self, _root: Path, sha: str, paths: tuple[str, ...], _until: float, _scratch: str | None) -> Checked:
         self.checked.append((sha, paths))
+        if sha in self.refused:
+            raise self.refused[sha]
         if sha in self.slow:
             msg = f'in the check `pyright` of {sha[:12]}'
             raise DeadlineSpent(msg)
@@ -318,6 +333,86 @@ def test_a_new_finding_inside_a_carried_red_skips_the_pr_naming_only_the_new_one
     assert lines[fails].startswith(f'#{fails} SKIPPED pre-merge check red: {OWNER_DAG} (x)')
 
 
+# A BASE MEASURED WITH THE MERGE'S CONFIGURATION. Live (#2068): a config repo's PR migrating [tool.dev_lab.placement]
+# to layout.toml could never land -- the base run read the base's retired placement and refused the whole land.
+_GIT = shutil.which('git') or 'git'
+_RETIRED_PLACEMENT = "[tool.dev_lab.placement]\nscratch = 'work/sink/'\n"
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        [_GIT, '-C', str(repo), *args], check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
+    ).stdout.strip()
+
+
+def _commit(repo: Path, files: dict[str, str]) -> str:
+    for rel, text in files.items():
+        (repo / rel).write_text(text, encoding='utf-8')
+    _git(repo, 'add', '-A')
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--no-verify', '-m', 'c')
+    return _git(repo, 'rev-parse', 'HEAD')
+
+
+@pytest.mark.parametrize('adds', [False, True], ids=['migrates', 'migrates-and-adds-a-typo'])
+def test_a_base_still_on_the_retired_placement_is_checked_with_the_merge_trees_sink(
+    root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, *, adds: bool
+) -> None:
+    repo = root / 'repo'
+    repo.mkdir()
+    _git(repo, 'init', '-q')
+    base = _commit(repo, {'pyproject.toml': _RETIRED_PLACEMENT, 'notes.txt': 'alpha\n'})
+    migrated = {'pyproject.toml': '', 'layout.toml': "scratch = 'work/sink/'\n"}
+    merge = _commit(repo, migrated | ({'more.txt': 'gamma\n'} if adds else {}))
+    ran: list[tuple[Path, list[str]]] = []
+
+    def run(argv: list[str], *, cwd: Path, **_: object) -> subprocess.CompletedProcess[str]:
+        ran.append((Path(cwd), argv))
+        said = ''
+        if 'dev_lab.dev.spelling' in argv:
+            typos = sorted(Path(cwd).glob('*.txt'))
+            said = '\n'.join(f'{one.name}:1:1: `{one.read_text().strip()}` should be `beta`' for one in typos)
+        return subprocess.CompletedProcess(argv, 1 if said else 0, said, '')
+
+    monkeypatch.setattr(_forgeland_checks, '_door', SimpleNamespace(run=run))
+    fake = Fake()
+    number = fake.pull('migrate')
+    doors = dataclasses.replace(
+        fake.doors(),
+        merged=lambda _root, _pull: CatchUp(merge),
+        tip=lambda _root, _branch: base,
+        check=lambda _root, sha, _paths, until, scratch: run_checks(
+            repo, sha, rust=False, until=until, now=lambda: 0.0, scratch=scratch
+        ),
+    )
+    assert land(root, [number], doors, dry_run=True) == 0
+    out = capsys.readouterr().out
+    (carried,) = [line for line in out.splitlines() if 'carried' in line]
+    assert '`alpha`' in carried
+    if adds:  # PLANTED CONTROL: a typo the PR adds is still the red
+        assert f'#{number} SKIPPED pre-merge check red: typos (more.txt: `gamma` should be `beta`)' in out
+    else:
+        assert f'#{number} WOULD-LAND' in out
+    excluded = {argv[-1] for cwd, argv in ran if cwd.name == base[:12] and 'ruff' in argv}
+    assert excluded == {(repo / '.git' / 'relock' / base[:12] / 'work' / 'sink').resolve().as_posix()}
+
+
+def test_a_base_whose_check_setup_refuses_is_said_in_one_line_and_the_merge_tree_judged_whole(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    number = fake.pull('migrate')
+    fake.found[fake.merge_sha(fake.forge.pr_view(number))] = {'typos': frozenset({OLD_TYPO})}
+    fake.refused[TIP] = PlacementNotDeclared('pyproject.toml still holds [tool.dev_lab.placement]\nmigrate it once')
+    assert land(root, [number], fake.doors(), dry_run=True) == 0
+    out = capsys.readouterr().out
+    (said,) = [line for line in out.splitlines() if 'cannot be checked' in line]
+    assert said.endswith(
+        f'base {TIP[:12]} cannot be checked: PLACEMENT-NOT-DECLARED: pyproject.toml still holds '
+        '[tool.dev_lab.placement]; judging the merge tree whole'
+    )
+    assert f'#{number} SKIPPED pre-merge check red: typos ({OLD_TYPO})' in out
+
+
 def test_a_finding_is_fingerprinted_without_its_line_so_a_shift_is_no_new_red() -> None:
     old = findings('hosts/forge-a1.toml:169:55: `alpha` should be `beta`\n')
     assert old == findings('hosts/forge-a1.toml:171:55: `alpha` should be `beta`\n') == {OLD_TYPO}
@@ -371,7 +466,7 @@ def test_a_red_batch_is_bisected_to_the_culprit_with_its_evidence_and_the_rest_l
     landed_in = {row['combined'] for row in _records(root) if row['kind'] == 'LANDED'}
     assert len(landed_in) == 1
     assert {sha for sha, _ in fake.checked[:-1]} >= landed_in, 'the landed set was itself checked green'
-    assert not fake.check(root, landed_in.pop(), (), 0.0).failed
+    assert not fake.check(root, landed_in.pop(), (), 0.0, None).failed
 
 
 def test_two_culprits_are_both_named_and_no_green_pr_is_blamed(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
