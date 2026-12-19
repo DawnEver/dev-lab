@@ -70,7 +70,9 @@ def pages(client: Client, path: str, query: Mapping[str, str], *, bound: int | N
     """Every page of the listing at *path*; one still full at *bound* pages is :class:`ListingIncomplete`.
 
     ``bound=None`` reads on to the first short page: a listing that grows without a forge cap (a gitea records home,
-    O20) has no honest bound. A forge that ignores ``page`` would then answer the same full page forever, so a page
+    O20) has no honest bound. A forge that ignores ``page`` would answer the same full page forever, so -- bounded
+    or not (gitea's issue comments page nothing: a PR past 50 comments was refused after 100 identical reads and
+    killed the serve tick's whole integration pass, 2026-12-19) -- a page
     repeating the one before it is never read again -- and what it means is DECIDED BY THE FORGE'S ANSWER, never
     assumed (:func:`_unpaged`): an endpoint that pages nothing answered its whole listing both times, a complete
     read (gitea's issue assets, measured 2026-11-22: a records home past one page killed every tick); one that
@@ -83,7 +85,7 @@ def pages(client: Client, path: str, query: Mapping[str, str], *, bound: int | N
         page += 1
         params = dict(query) | {client.backend.page_param: str(_PAGE), 'page': str(page)}
         listed = client.call('GET', f'{path}?{urllib.parse.urlencode(params)}')
-        if bound is None and listed and listed == previous:
+        if listed and listed == previous:  # bounded or not: else an unpaged listing past one page is 100 calls, refused
             if (whole := _unpaged(client, path, query)) is not None:
                 return whole
             msg = f'{path} answered page {page} with page {page - 1}: the forge ignores paging; refusing a partial read'
