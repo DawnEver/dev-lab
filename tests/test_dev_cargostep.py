@@ -497,6 +497,39 @@ def test_a_red_cluster_item_carries_its_failing_tests_back_in_its_record(
     assert cargostep.run_item(item) == {'exit': 0, 'node': _PARENT}
 
 
+def test_a_cargo_refusal_with_no_diagnostic_names_its_error_line_in_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured 2026-12-19: three cluster items read only ``exit 101`` -- one died in 8 s, before any compile.
+
+    Those items ran a dev-lab pinned before the item named its finding; an array task's output has no read door on the
+    account, so the record is all a reader gets. Cargo's own ``error:`` line is carried, and with no error line at all
+    (a killed child) the last line it said.
+    """
+    refusal = (
+        '    Updating crates.io index\n'
+        'error: the lock file /t/Cargo.lock needs to be updated but --locked was passed to prevent this\n'
+        'If you want to try to generate the lock file without accessing the network, remove the --locked flag\n'
+    )
+    monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: 'cargo')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, refusal))
+    item = {'manifest': 'rust/Cargo.toml', 'command': 'clippy', 'node': 'cargo clippy rust/Cargo.toml'}
+    with pytest.raises(Failed) as failed:
+        cargostep.run_item(item)
+    assert failed.value.reason.text == (
+        'cargo clippy rust/Cargo.toml exited 101: error: the lock file /t/Cargo.lock needs to be updated but '
+        '--locked was passed to prevent this'
+    )
+    monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, 'Killed\n'))
+    with pytest.raises(Failed) as killed:
+        cargostep.run_item(item)
+    assert (
+        killed.value.reason.text
+        == 'cargo clippy rust/Cargo.toml exited 101 with no parsable finding; it last said: Killed'
+    )
+
+
 def test_a_red_targeted_crate_step_names_each_failing_test(tmp_path: Path) -> None:
     """Verify's targeted crate run named only ``cargo test <manifest>``; it now names the failing test too."""
     crate = 'rust/crates/a/Cargo.toml'

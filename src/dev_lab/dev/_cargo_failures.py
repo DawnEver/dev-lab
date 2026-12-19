@@ -208,7 +208,9 @@ def _linted(name: str, command: str, exited: str, output: str) -> dict[str, Test
     named, compile_error = findings(command, output)
     if not named:
         broke = compile_error or _first_error(output)
-        kind, why = (COMPILE, f'{exited}: {broke}') if broke else (ENVIRONMENT, f'{exited} with no parsable finding')
+        last = next((line.strip() for line in reversed(output.splitlines()) if line.strip()), '')
+        silent = f'{exited} with no parsable finding' + (f'; it last said: {last}' if last else '')
+        kind, why = (COMPILE, f'{exited}: {broke}') if broke else (ENVIRONMENT, silent)
         return {name: TestCell(Cell(Status.REJECTED, reason=Reason(kind, _bounded(why))))}
     listed = f': {len(named)} finding(s): {", ".join(one for one, _ in named)}'
     rows = [(name, _bounded(exited + listed))] + [(f'{name}::{one}', why) for one, why in named]
