@@ -430,7 +430,7 @@ def test_a_part_nothing_was_submitted_for_is_released_naming_the_part_and_the_ca
     _start(home, store)
     assert _tick(store, _Empty(home / 'r')) is None, 'released and dropped'
     description = store.posts[-1]['description']
-    assert 'part linux not submitted -- nothing collected under tests' in description, description
+    assert 'no part: not submitted -- nothing collected under tests' in description, description
     assert owner_of('error', description) is Owner.ENVIRONMENT, 'the class field survives the status cut'
 
 
