@@ -32,6 +32,7 @@ prints this host's plan without deleting anything.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import itertools
 import json
@@ -50,7 +51,7 @@ from lab_commons.hpc.layout import RootUndeclared, local_root
 from lab_commons.log import emit
 
 from dev_lab.dev import devdeclared, oldcopies, quotawatch
-from dev_lab.dev._retention_paths import BuildLock, Doomed, remove
+from dev_lab.dev._retention_paths import Doomed, remove
 from dev_lab.dev.diskusage import Usage, files_first, measure, pressure_text, read_usage
 from dev_lab.dev.familyroot import main_checkout
 from dev_lab.dev.forgedemand import seat_builds
@@ -110,7 +111,8 @@ def _kept_active(doomed: Doomed, say: Callable[[str], None]) -> bool:
 
 def _guarded_remove(doomed: Doomed, *, dry_run: bool, say: Callable[[str], None]) -> tuple[int, int] | None:
     """*doomed*'s size and files, removed unless *dry_run*, under its build lock; ``None``, said, while one holds it."""
-    with BuildLock(doomed.guard) as free:
+    lock = doomed.guard if doomed.guard is not None and doomed.guard.is_file() else None  # never made here
+    with held(lock) if lock is not None else contextlib.nullcontext(enter_result=True) as free:
         if not free:
             kept = f'a build holds {doomed.guard}'
             say(json.dumps({'event': EVENT, 'path': str(doomed.path), 'rule': doomed.rule, 'kept': kept}))

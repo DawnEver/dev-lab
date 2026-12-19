@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import json
 import os
@@ -20,7 +19,6 @@ from lab_commons.hpc.slurm import parse_workdirs
 from lab_commons.outcomes import Cell, Reason, Status
 
 from dev_lab.dev import _retention_home, retention, retentionheld, retentionqueue
-from dev_lab.dev._retention_paths import BuildLock
 from dev_lab.dev.diskusage import Usage, parse_mmlsquota
 from dev_lab.dev.retention import apply, serve_pass
 from dev_lab.dev.retentionplan import (
@@ -34,6 +32,7 @@ from dev_lab.dev.retentionplan import (
     workstation_plan,
 )
 from dev_lab.dev.retentionqueue import occupied_shas
+from dev_lab.dev.servelock import held
 
 NOW = datetime(2026, 10, 13, 12, tzinfo=UTC)
 OLD = NOW - timedelta(days=10)
@@ -171,32 +170,33 @@ def test_a_cargo_target_goes_when_no_kept_run_names_its_native_key(home: Path) -
     assert guards == {'n9': targets / 'n9.lock', 'n9.lock': targets / 'n9.lock', 'release': targets / 'release.lock'}
 
 
-def test_a_cargo_target_a_build_holds_is_kept_and_said(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """B92: removal takes the build's flock without waiting; held, the target is kept with one line naming it.
+def test_a_cargo_target_a_build_holds_is_kept_and_said(home: Path) -> None:
+    """B92: removal takes the build's lock without waiting (servelock.held); held, the target is kept, said once.
 
     Measured 2026-12-19: a rebuild reused an old key directory (its mtime never moved), the sweep removed it, and the
-    native link found ``runtime_execution``'s rlib gone.
+    native link found ``runtime_execution``'s rlib gone. The lock here is a real one, held by a second handle.
     """
     targets = home / 'lab' / 'cache' / 'cargo'
-    held = _dir(targets / 'n9', OLD)
-    _touch(targets / 'n9.lock', OLD)
-    plan = Plan(tuple(d for d in _plan(home).doomed if d.path == held))
-    busy: set[Path] = {targets / 'n9.lock'}
-
-    monkeypatch.setattr(retention, 'BuildLock', lambda path: contextlib.nullcontext(path not in busy))
+    target = _dir(targets / 'n9', OLD)
+    lock = _touch(targets / 'n9.lock', OLD)
+    plan = Plan(tuple(d for d in _plan(home).doomed if d.path == target))
     lines: list[str] = []
-    apply(plan, POLICY, usage=None, dry_run=False, say=lines.append, run=_no_run)
-    assert held.is_dir()
-    assert [json.loads(line).get('kept') for line in lines] == [f'a build holds {targets / "n9.lock"}']
-    busy.clear()  # planted control: the same target, no build holding it, goes
-    apply(plan, POLICY, usage=None, dry_run=False, say=lines.append, run=_no_run)
-    assert not held.exists()
+    with held(lock) as building:
+        assert building
+        apply(plan, POLICY, usage=None, dry_run=False, say=lines.append, run=_no_run)
+    assert target.is_dir()
+    assert [json.loads(line).get('kept') for line in lines] == [f'a build holds {lock}']
+    apply(plan, POLICY, usage=None, dry_run=False, say=lines.append, run=_no_run)  # planted control: released
+    assert not target.exists()
 
 
-def test_a_missing_lock_holds_nothing(tmp_path: Path) -> None:
-    with BuildLock(tmp_path / 'absent.lock') as free, BuildLock(None) as none:
-        assert free
-        assert none
+def test_a_target_with_no_lock_beside_it_goes_and_no_lock_is_made(home: Path) -> None:
+    targets = home / 'lab' / 'cache' / 'cargo'
+    target = _dir(targets / 'n9', OLD)
+    plan = Plan(tuple(d for d in _plan(home).doomed if d.path == target))
+    apply(plan, POLICY, usage=None, dry_run=False, say=lambda _: None, run=_no_run)
+    assert not target.exists()
+    assert not (targets / 'n9.lock').exists()
 
 
 def test_harder_is_this_repos_carry_sources_oldest_first_never_in_flight(home: Path) -> None:
