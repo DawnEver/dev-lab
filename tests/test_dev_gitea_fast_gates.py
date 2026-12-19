@@ -22,6 +22,7 @@ from lab_commons.hpc.worker import Failed
 
 from dev_lab.dev import (
     cargostep,
+    cargowall,
     ciworkflows,
     forgeclaim,
     forgeschedule,
@@ -128,6 +129,7 @@ def test_the_cluster_submits_the_cargo_part_with_its_own_entry_and_items(
     seen: list[Any] = []
     monkeypatch.setattr(forgeslurm, 'vocabulary_at', lambda _root, _sha: None)
     monkeypatch.setattr(forgeslurm, 'seat_builds', lambda _root, _sha: None)
+    monkeypatch.setattr(cargowall, 'cold_priced', lambda _part, builds, _root, _sha: builds)  # its own test pins it
     monkeypatch.setattr(forgeslurm, 'scoped_files', lambda _root, _run: None)
     # this kit's lab-commons predates RunSpec.entry/items (arch-part-entry): the spec's keywords are what is pinned
     monkeypatch.setattr(forgeslurm, 'RunSpec', lambda **kw: SimpleNamespace(**{'entry': '', 'items': '', **kw}))

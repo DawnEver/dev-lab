@@ -83,8 +83,17 @@ def unreferenced_builds(ci: Path, builds: list[object], now: datetime, policy: P
     ):
         named = {cast('dict[str, object]', b).get(kind) for b in builds if isinstance(b, dict)}
         out += [
-            Doomed(e, f'{rule}-unreferenced')
+            Doomed(e, f'{rule}-unreferenced', guard=_build_lock(e) if rule == 'cargo' else None)
             for e in entries(ci / where)
             if e.name.split('.')[0] not in named and age(e, now) >= young
         ]
     return out
+
+
+def _build_lock(entry: Path) -> Path:
+    """The flock a cargo build holds over *entry* (``<target>.lock``, or the lock itself), checked at removal.
+
+    The key directory's own mtime does not move while a rebuild reuses it, so age alone doomed a target a build
+    was writing (B92, 2026-12-19: an rlib vanished between compile and link on a verification account).
+    """
+    return entry if entry.name.endswith('.lock') else entry.with_name(f'{entry.name}.lock')

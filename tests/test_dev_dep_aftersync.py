@@ -25,7 +25,11 @@ if TYPE_CHECKING:
 
 
 class _Done:
+    """A finished child: the faked ``launch.run`` also answers the box's own probes (``vm_stat`` on macOS)."""
+
     returncode = 0
+    stdout = ''
+    stderr = ''
 
 
 def _calls(monkeypatch: pytest.MonkeyPatch) -> tuple[list[list[str]], Callable[..., _Done]]:
@@ -125,6 +129,8 @@ def _prep_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, ir: bool) ->
 
     class Failed:
         returncode = 6
+        stdout = ''
+        stderr = ''
 
     monkeypatch.setattr(steps._door, 'run', run)
     step = steps.Step(steps.Tools(sh=('true',)), dry=False)

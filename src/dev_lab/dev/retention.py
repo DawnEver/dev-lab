@@ -32,13 +32,13 @@ prints this host's plan without deleting anything.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import itertools
 import json
 import shutil
 import subprocess
 import sys
-import tarfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -48,12 +48,11 @@ from typing import Any, Final
 import lab_commons.launch as _door
 from lab_commons.config import config_path, section
 from lab_commons.hpc.layout import RootUndeclared, local_root
-from lab_commons.hpc.records import kept_text
 from lab_commons.log import emit
 
 from dev_lab.dev import devdeclared, oldcopies, quotawatch
-from dev_lab.dev._retention_paths import Doomed
-from dev_lab.dev.diskusage import Usage, files_first, measure, pressure_text, read_usage, remove_tree
+from dev_lab.dev._retention_paths import Doomed, remove
+from dev_lab.dev.diskusage import Usage, files_first, measure, pressure_text, read_usage
 from dev_lab.dev.familyroot import main_checkout
 from dev_lab.dev.forgedemand import seat_builds
 from dev_lab.dev.forgerunstate import directory as run_files
@@ -100,29 +99,6 @@ class Freed:
     watch: str = ''  # still over: ``QUOTA-NEAR on files`` -- the named warning and the ceiling that binds
 
 
-def _remove(doomed: Doomed) -> None:
-    for source, target in doomed.keep:
-        if text := kept_text(source):
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding='utf-8')
-    if doomed.pack:
-        _pack(doomed.path)
-    if doomed.rotate:
-        doomed.path.replace(doomed.path.with_name(doomed.path.name + '.1'))
-    elif doomed.path.is_dir() and not doomed.path.is_symlink():
-        remove_tree(doomed.path)
-    else:
-        doomed.path.unlink(missing_ok=True)
-
-
-def _pack(tree: Path) -> None:
-    """*tree* as ONE ``<tree>.tar`` beside it, written whole before it is renamed into place (then *tree* goes)."""
-    part = tree.with_name(f'{tree.name}.tar.part')
-    with tarfile.open(part, 'w') as tar:
-        tar.add(tree, arcname=tree.name)
-    part.replace(tree.with_name(f'{tree.name}.tar'))
-
-
 def _kept_active(doomed: Doomed, say: Callable[[str], None]) -> bool:
     """The plan's activity predicate re-read at removal; a path touched within its window is kept, one line."""
     if doomed.idle_hours is None or not doomed.path.is_dir():
@@ -131,6 +107,20 @@ def _kept_active(doomed: Doomed, say: Callable[[str], None]) -> bool:
         return False
     say(json.dumps({'event': EVENT, 'path': str(doomed.path), 'rule': doomed.rule, 'kept': 'became active'}))
     return True
+
+
+def _guarded_remove(doomed: Doomed, *, dry_run: bool, say: Callable[[str], None]) -> tuple[int, int] | None:
+    """*doomed*'s size and files, removed unless *dry_run*, under its build lock; ``None``, said, while one holds it."""
+    lock = doomed.guard if doomed.guard is not None and doomed.guard.is_file() else None  # never made here
+    with held(lock) if lock is not None else contextlib.nullcontext(enter_result=True) as free:
+        if not free:
+            kept = f'a build holds {doomed.guard}'
+            say(json.dumps({'event': EVENT, 'path': str(doomed.path), 'rule': doomed.rule, 'kept': kept}))
+            return None
+        size, files = measure(doomed.path)
+        if not dry_run:
+            remove(doomed)
+        return size, files
 
 
 def _skipped(doomed: Doomed, *, dry_run: bool, say: Callable[[str], None]) -> bool:
@@ -165,9 +155,9 @@ def apply(
     def one(doomed: Doomed) -> None:
         if _skipped(doomed, dry_run=dry_run, say=say):
             return
-        size, files = measure(doomed.path)
-        if not dry_run:
-            _remove(doomed)
+        if (measured := _guarded_remove(doomed, dry_run=dry_run, say=say)) is None:
+            return
+        size, files = measured
         files = 0 if doomed.rotate else files - 1 if doomed.pack else files  # a pack leaves its one tar
         freed[0], freed[1] = freed[0] + size, freed[1] + files
         paths, total, count = by_rule.get(doomed.rule, (0, 0, 0))

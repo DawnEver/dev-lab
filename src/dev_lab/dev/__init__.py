@@ -687,6 +687,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.taskroute` -- each ask kind's route: PROPOSED rows, method options forum-first; the rest, user.
 * :mod:`dev_lab.dev.taskdecider` -- the decider seat: a task's decision only from a seat its ``deciders`` names.
 * :mod:`dev_lab.dev.taskbatch` -- several task opens and closes under ONE user approval, and a task's seat.
+* :mod:`dev_lab.dev.taskroles` -- a task's standing session roles (``TASK.md`` ``roles:``, D207) under the user's grant.
 * :mod:`dev_lab.dev.taskmigrate` -- the one-time move of a retired task store into the ledger; open tasks get issues.
 * :mod:`dev_lab.dev.taskpublish` -- the task ledger publishes its own write: each ledger commit pushed to its origin.
 * :mod:`dev_lab.dev.taskgate` -- an opt-in repo refuses an agent push from a branch naming no open task.
@@ -974,6 +975,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.baselinelocks` -- the locks a repo declares, and the one a qualified name or a row's test
   infers when ``--lock`` is absent.
 * :mod:`dev_lab.dev.cargostep` -- each cargo workspace's ``fmt --check``, ``clippy`` (the lint rows' denies),
+* :mod:`dev_lab.dev.cargowall` -- the cargo part's cold wall, handed to its cluster plan as priced floors (B93).
   ``doc -D warnings``, ``test``: each its own verify step and result, produced as ``tests/cargo`` by a hosted job --
   never wrapped in a pytest test.
 * :mod:`dev_lab.dev.rustfmtcheck` -- that part's ``cargo fmt --check`` as a pre-commit and pre-push row (D218), under

@@ -22,6 +22,9 @@ A task's MODULES (D506) are its TASK.md field ``modules: ["<path>", ...]``, the 
 ``task open`` (a batch's ``modules``) and changed by ``task modules <slug> <module>...`` (:func:`set_modules`) under
 the user's ``modules`` grant; :func:`dev_lab.dev.taskmodules.check_modules` refuses a module another open task claims.
 
+A task's ROLES (toolchain D207) are its TASK.md field ``roles:``, changed by ``task roles <slug> <role>...`` under the
+user's ``roles`` grant (:mod:`dev_lab.dev.taskroles`).
+
 A task's ALLOCATIONS (CONFIG-IS-ACCESS-TASK-IS-ALLOCATION) are its TASK.md field ``allocations: ["<host>:<what>", ...]``
 -- which host USES which account or software for this task, a fact hosts-config may not hold -- added by ``task
 allocate <slug> <host> <what>`` (:func:`set_allocation`) under the user's ``allocate`` grant, once
@@ -36,7 +39,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, cast
 
-from dev_lab.dev import allocation, hoststrength, taskauthority, taskmodules
+from dev_lab.dev import allocation, hoststrength, taskauthority, taskmodules, taskroles
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, check_seat, check_text, open_record, slug_of
 from dev_lab.dev.taskledger import ledger
@@ -62,12 +65,13 @@ _FIELDS: Final = {
     'seat': ('slug', 'seat'),
     'modules': ('slug', 'modules'),
     'allocate': ('slug', 'host', 'what'),
+    'roles': ('slug', 'roles'),
 }
 #: The tables a batch file may hold.
-_TABLES: Final = ('open', 'close', 'modules', 'seat', 'allocate')
+_TABLES: Final = ('open', 'close', 'modules', 'seat', 'allocate', 'roles')
 _OPEN_ARGS: Final = 3
 _SEAT_ARGS: Final = 3
-#: A modules item: the slug and at least one module.
+#: A modules or roles item: the slug and at least one module or role.
 _MODULES_ARGS: Final = 2
 #: An allocate item: the slug, the host and the account or software.
 _ALLOCATE_ARGS: Final = 3
@@ -118,9 +122,15 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
     fields = {} if verb == 'open' else taskmodules.fields_of(root, slug)
     _refuse_weak(root, item.get('seat') or fields.get('seat', ''),
                  _modules(item) if verb in {'open', 'modules'} else taskmodules.modules_of(fields))  # fmt: skip
+    _check_grant_fields(root, slug, verb, item)
 
+
+def _check_grant_fields(root: Path, slug: str, verb: str, item: dict[str, str]) -> None:
+    """The allocate and roles items' own checks: the reach in hosts-config, the role a task may hold."""
     if verb == 'allocate':
         _check_allocation(root, slug, item.get('host', ''), item.get('what', ''))
+    if verb == 'roles':
+        taskroles.check_roles(taskroles.roles_of_item(item))
 
 
 def _refuse_weak(root: Path, seat: str, modules: Sequence[str]) -> None:
@@ -227,8 +237,8 @@ def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
         return [{'verb': 'close', 'slug': slug} for slug in rest]
     if sub == 'seat' and len(words) == _SEAT_ARGS:
         return [{'verb': 'seat', 'slug': rest[0], 'seat': rest[1]}]
-    if sub == 'modules' and len(rest) >= _MODULES_ARGS and not seat:
-        return [{'verb': 'modules', 'slug': rest[0], 'modules': ','.join(rest[1:])}]
+    if sub in {'modules', 'roles'} and len(rest) >= _MODULES_ARGS and not seat:
+        return [{'verb': sub, 'slug': rest[0], sub: ','.join(rest[1:])}]
     if sub == 'allocate' and len(rest) == _ALLOCATE_ARGS and not seat:
         return [{'verb': 'allocate', 'slug': rest[0], 'host': rest[1], 'what': rest[2]}]
     if sub == 'batch' and len(rest) == 1 and not seat:
@@ -320,11 +330,18 @@ def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through) -
             slug, cwd=cwd, journal_only=kept, date=date, forge=through.forge, branches=through.branches, dry_run=dry_run
         )
         return f'[task] closed {slug}; archived to {where.as_posix()}'
+    return f'[task] {_field(verb, slug, item, date=date, dry_run=dry_run)}'
+
+
+def _field(verb: str, slug: str, item: dict[str, str], *, date: str | None, dry_run: bool) -> str:
+    """Apply one TASK.md field item -- modules, allocate, roles or seat -- under its grant; the journal line."""
     if verb == 'modules':
-        return f'[task] {set_modules(slug, _modules(item), date=date, dry_run=dry_run)}'
+        return set_modules(slug, _modules(item), date=date, dry_run=dry_run)
     if verb == 'allocate':
-        return f'[task] {set_allocation(slug, item["host"], item["what"], date=date, dry_run=dry_run)}'
-    return f'[task] {set_seat(slug, item["seat"], date=date, dry_run=dry_run)}'
+        return set_allocation(slug, item['host'], item['what'], date=date, dry_run=dry_run)
+    if verb == 'roles':
+        return taskroles.set_roles(slug, taskroles.roles_of_item(item), date=date, dry_run=dry_run)
+    return set_seat(slug, item['seat'], date=date, dry_run=dry_run)
 
 
 def apply(
@@ -366,23 +383,14 @@ def apply(
 
 
 def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: bool = False) -> str:
-    """The CLI's ``request``, ``apply``, ``seat``, ``modules`` and ``allocate`` verbs; :class:`UsageError` else."""
+    """The CLI's ``request``, ``apply`` and field verbs (``seat``, ``modules``, ``allocate``, ``roles``); else usage."""
     if verb == 'apply':
         if len(words) != 1:
             raise UsageError(verb)
         return '\n'.join(apply(words[0], cwd, dry_run=dry_run))
-    if verb == 'seat':
-        if len(words) != _SEAT_ARGS - 1:
-            raise UsageError(verb)
-        return f'[task] {set_seat(words[0], words[1], dry_run=dry_run)}'
-    if verb == 'modules':
-        if len(words) < _MODULES_ARGS:
-            raise UsageError(verb)
-        return f'[task] {set_modules(words[0], words[1:], dry_run=dry_run)}'
-    if verb == 'allocate':
-        if len(words) != _ALLOCATE_ARGS:
-            raise UsageError(verb)
-        return f'[task] {set_allocation(*words, dry_run=dry_run)}'
+    if verb in _FIELDS and verb not in {'open', 'close'}:
+        item = items_of([verb, *words])[0]
+        return f'[task] {_field(verb, item["slug"], item, date=None, dry_run=dry_run)}'
     items = items_of(words, seat=seat)
     check(ledger(), items)
     listed = '\n'.join(f'  {_named(i)}' for i in items)

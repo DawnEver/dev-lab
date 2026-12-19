@@ -6,14 +6,20 @@ declares ``[hpc] session_reach = { integrator = ["verification"] }`` and ``[hpc]
 :func:`roles`, which :func:`lab_commons.hpc.grants.load_grants` calls -- so the ``lab_commons.hpc`` door and every
 ``dev_lab.dev.hpcaccount`` verb (all of which load through it) check the role before they touch an account.
 
-THE ROLE IS NEVER SELF-CLAIMED. It is a consent credential of :mod:`dev_lab.ops.consent` the user grants with one
-TOTP code, held by one of two identities:
+THE ROLE IS NEVER SELF-CLAIMED. The user grants it in one of three ways:
 
-* a SESSION -- :data:`ACTION`, subject = the canonical native harness identity, a day at most;
-* a TASK -- :data:`TASK_ACTION`, subject = the task id ``<slug>@<authority>``, a week at most. A task is a directory
-  ``<slug>/`` of the machine's one task ledger (:func:`dev_lab.dev.taskledger.ledger`) whose ``TASK.md`` the
-  user's own task-open wrote with the ``authority`` minted then: a task closed and reopened under the same slug is a
-  new id, so an old grant never carries over.
+* to a SESSION -- a consent credential of :mod:`dev_lab.ops.consent` (one TOTP code), :data:`ACTION`, subject = the
+  canonical native harness identity, a day at most;
+* to a TASK for a while -- a consent credential, :data:`TASK_ACTION`, subject = the task id ``<slug>@<authority>``, a
+  week at most;
+* to a TASK as its standing allocation -- the task's ``TASK.md`` ``roles:`` field, written only by ``task roles``
+  under the user's ``roles`` grant (:func:`dev_lab.dev.taskledger.roles_of`; toolchain D207, 2026-12-12: the
+  integrator and toolchain tasks hold the integrator role, and a refusal there is a defect -- a credential that
+  expires weekly could not carry a standing ruling).
+
+A task is a directory ``<slug>/`` of the machine's one task ledger (:func:`dev_lab.dev.taskledger.ledger`) whose
+``TASK.md`` the user's own task-open wrote with the ``authority`` minted then: a task closed and reopened under the
+same slug is a new id, so an old grant never carries over.
 
 A ROLE CHECKOUT is a checkout whose branch names a task holding the grant (:func:`role_checkout`): every session
 started in it holds the role, so a worktree remover keeps it (issue 2026-12-11: ``reclaim`` took the integrator's
@@ -50,7 +56,7 @@ from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.harness import ROLE_CHECKOUT_ENV, context
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.native_session import session_of
-from dev_lab.dev.taskledger import branch_of, ledger, task_in, task_on
+from dev_lab.dev.taskledger import branch_of, ledger, roles_of, task_in, task_on
 from dev_lab.ops.consent.actions import ACTIONS
 from dev_lab.ops.consent.credential import ConsentRefused, verify
 
@@ -160,8 +166,18 @@ def holder(
         return None
     wanted = {(ACTION, session): f'session {session}'}
     if task := _task():
+        if _allocated(task):
+            return f'task {task} (roles)'
         wanted[(TASK_ACTION, task)] = f'task {task}'
     return _granted(wanted, home=home, now=now, table=table)
+
+
+def _allocated(task: str) -> bool:
+    """Whether *task* holds the role as its standing allocation (``TASK.md`` ``roles:``, D207); fail closed."""
+    try:
+        return INTEGRATOR in roles_of(ledger(), task)
+    except LookupError, OSError:
+        return False
 
 
 def _granted(
@@ -213,6 +229,8 @@ def role_checkout(
     task = _task_at(checkout) if checkout.is_dir() else None
     if not task:
         return ''
+    if _allocated(task):
+        return f'task {task} (roles)'
     return _granted({(TASK_ACTION, task): f'task {task}'}, home=home, now=now, table=table) or ''
 
 

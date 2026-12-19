@@ -105,6 +105,43 @@ def test_another_tasks_or_an_expired_task_credential_grants_nothing(
     assert _held(tmp_path) == {hpcsession.INTEGRATOR}
 
 
+def _roles(slug: str, line: str) -> None:
+    """Task *slug*'s TASK.md gains *line* in its front matter, as ``task roles`` writes it under the user's grant."""
+    head = taskledger.ledger() / slug / 'TASK.md'
+    front, sep, body = head.read_text(encoding='utf-8').partition('\n---\n')
+    head.write_text(f'{front}\n{line}{sep}{body}', encoding='utf-8')
+
+
+def test_a_task_allocated_the_role_holds_it_with_no_credential(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D207: the integrator and toolchain tasks hold the role as a STANDING allocation, never a weekly credential.
+
+    Measured 2026-12-18: the serving workstation went offline, its sessions' credentials expired, and both tasks on
+    the remaining one were refused the verification accounts although the user had allocated the role to them.
+    """
+    task = _task_checkout(tmp_path / 'repo')
+    other = _task_checkout(tmp_path / 'repo', 'other-task')
+    _on_task(tmp_path / 'repo', _TASK, monkeypatch)
+    assert _held(tmp_path) == frozenset(), 'planted control: no credential and no roles field, no role'
+    _roles('other-task', 'roles: ["integrator"]')
+    assert _held(tmp_path) == frozenset(), "another task's allocation grants nothing here"
+    _roles(_TASK, 'roles: ["reader"]')
+    assert _held(tmp_path) == frozenset(), 'a role word that is not the integrator grants nothing'
+    _roles(_TASK, 'roles: ["integrator"]')
+    assert _held(tmp_path) == {hpcsession.INTEGRATOR}
+    assert _holder(tmp_path) == f'task {task} (roles)', 'status names the allocation that holds it'
+    checkout = on_branch(tmp_path / 'repo', f'pr/{_TASK}/landing')
+    assert hpcsession.role_checkout(checkout, home=tmp_path, now=_NOW, table=_TABLE) == f'task {task} (roles)'
+    assert other
+
+
+def test_a_closed_tasks_allocation_grants_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _task_checkout(tmp_path / 'repo', status='closed')
+    _roles(_TASK, 'roles: ["integrator"]')
+    _on_task(tmp_path / 'repo', _TASK, monkeypatch)
+    assert _held(tmp_path) == frozenset()
+    assert taskledger.roles_of(taskledger.ledger(), f'{_TASK}@a1b2c3') == frozenset()
+
+
 def test_a_session_credential_still_names_the_session(tmp_path: Path) -> None:
     _credential(tmp_path)
     assert _holder(tmp_path) == f'session {_SESSION}'
