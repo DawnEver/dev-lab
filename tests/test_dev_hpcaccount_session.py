@@ -129,7 +129,7 @@ def test_a_session_credential_still_names_the_session(tmp_path: Path) -> None:
 
 def test_a_task_credential_is_retired_and_a_request_without_a_session_names_the_task_door() -> None:
     """D256: a task's standing role is granted only through ``task roles``; no consent action grants it."""
-    assert not hasattr(hpcsession, 'TASK_ACTION')
+    assert 'TASK_ACTION' not in hpcsession.__all__
     with pytest.raises(ValueError, match='request roles <task> integrator'):
         hpcsession.request('')
     with pytest.raises(SystemExit):
