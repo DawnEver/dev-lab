@@ -1,0 +1,5 @@
+error: kernel: leaf `Ident.f` does not match [a-z][a-z0-9]*(_[a-z0-9]+)*(\.[a-z][a-z0-9]*(_[a-z0-9]+)*)*; door: write lower snake_case segments joined by `.`, no `__` and no trailing `_` (two names must not map to one Lean theorem; the owner, child and module prefix are derived, never written)
+ --> tests/ui/fail_bad_leaf.rs:3:17
+  |
+3 | #[kernel(leaf = "Ident.f", statement = "identity")]
+  |                 ^^^^^^^^^

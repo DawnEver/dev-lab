@@ -1,0 +1,5 @@
+error: kernel: field `statement` is repeated; door: write it once
+ --> tests/ui/fail_repeated_key.rs:3:46
+  |
+3 | #[kernel(leaf = "f", statement = "identity", statement = "again")]
+  |                                              ^^^^^^^^^
