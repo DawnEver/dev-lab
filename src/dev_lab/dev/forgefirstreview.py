@@ -56,7 +56,7 @@ _FIELD: Final = re.compile(r'^- (?P<name>[a-z ]+): (?P<value>.*)$', re.MULTILINE
 _FINDINGS: Final = '\nFindings:\n'
 _FORGE: Final = 'python -m dev_lab.dev.forge review'
 _GRANT: Final = (
-    'python -m dev_lab.dev.hpcaccount.session request [--task SLUG] > req.json && '
+    'python -m dev_lab.dev.hpcaccount.session request > req.json && '
     'python -m dev_lab.ops.consent grant req.json (it says READY: only then ask for the code)'
 )
 

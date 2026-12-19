@@ -19,6 +19,7 @@ from test_ops_consent_door import Wire
 
 from dev_lab.dev.forgebreakglass import wave_main
 from dev_lab.ops.consent import __main__ as consent_main
+from dev_lab.ops.consent.actions import ACTIONS
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused, public_text
 from dev_lab.ops.consent.door import (
@@ -29,7 +30,7 @@ from dev_lab.ops.consent.door import (
     receipt_path,
     require_receipt,
 )
-from dev_lab.ops.consent.issuer import Issuer, keygen
+from dev_lab.ops.consent.issuer import Issuer, keygen, requested
 
 WAVE = {'action': 'breakglass.wave', 'subject': 'w', 'params': {'hours': 1, 'max_merges': 1}}
 
@@ -125,11 +126,11 @@ def test_a_stale_subject_is_refused_naming_how_to_write_the_request_again(
     issuer: Issuer, table: dict[str, Any], tmp_path: Path
 ) -> None:
     """Incident (c). PLANTED CONTROL: the current subject is admitted."""
-    task = {'action': 'task.integrator', 'subject': 'toolchain@old', 'ttl': 3600}
-    subjects = {'task.integrator': lambda s: '' if s == 'toolchain@new' else f'{s} is not the open task toolchain@new'}
-    with pytest.raises(ConsentRefused, match='not the open task'):
+    task = {'action': 'session.integrator', 'subject': 'session-old', 'ttl': 3600}
+    subjects = {'session.integrator': lambda s: '' if s == 'session-new' else f'{s} is not the current session-new'}
+    with pytest.raises(ConsentRefused, match='not the current'):
         preflight(task, table=table, send=Wire(issuer), subjects=subjects, home=tmp_path, now=NOW)
-    preflight(task | {'subject': 'toolchain@new'}, table=table, send=Wire(issuer), subjects=subjects, home=tmp_path,
+    preflight(task | {'subject': 'session-new'}, table=table, send=Wire(issuer), subjects=subjects, home=tmp_path,
               now=NOW)  # fmt: skip
 
 
@@ -182,3 +183,13 @@ def test_breakglass_open_preflight_checks_the_server_too(
     assert fresh_receipts(home=tmp_path) == []
     assert run(lambda _t, _r: (0, 'no wave open')) == 0
     assert 'ask the user for the code' in capsys.readouterr().out
+
+
+def test_the_retired_task_integrator_action_is_refused_by_name_with_its_door() -> None:
+    """D256: a task's standing role is granted only through ``task roles``; the TOTP action is gone, not aliased."""
+    assert 'task.integrator' not in ACTIONS
+    with pytest.raises(ConsentRefused, match=r'task\.integrator') as refused:
+        requested({'action': 'task.integrator', 'subject': 'toolchain@a1', 'ttl': 3600})
+    assert 'python -m dev_lab.dev.task request roles <task> integrator' in str(refused.value)
+    with pytest.raises(ConsentRefused, match='action must be one of'):  # PLANTED CONTROL: an unknown one, not retired
+        requested({'action': 'no.such.action', 'subject': 's', 'ttl': 3600})

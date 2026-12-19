@@ -1375,12 +1375,12 @@ def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never
 
 def test_a_grant_about_to_expire_alerts_once(host: Host) -> None:
     """D586 M2: the issuer records each grant's expiry; the tick alerts ONCE in its last quarter, at most 24 h ahead."""
-    request = {'action': 'task.integrator', 'subject': 'toolchain@forge', 'params': {}, 'ttl': 3 * 24 * HOUR}
+    request = {'action': 'session.integrator', 'subject': 'session-a', 'params': {}, 'ttl': 24 * HOUR}
     granted = host.issuer.issue(request, host.code())
     host.later(STEP)
     host.server.tick()
-    assert not [title for title, _ in host.alerts if 'expiring' in title], 'two days left: not yet'
-    host.clock[0] = granted['expires'] - 17 * HOUR  # its window: a quarter of 72 h
+    assert not [title for title, _ in host.alerts if 'expiring' in title], 'most of a day left: not yet'
+    host.clock[0] = granted['expires'] - 5 * HOUR  # its window: a quarter of 24 h
     said = host.server.tick()
     host.server.tick()
     expiring = [body for title, body in host.alerts if 'expiring' in title]

@@ -119,10 +119,6 @@ ACTIONS: Final[Mapping[str, Action]] = MappingProxyType({
         # One session holds the integrator role (verification HPC accounts) until expiry; subject = the session id,
         # verified offline on every load (dev_lab.dev.hpcaccount.session); a day at most, never a standing grant.
         Action('session.integrator', {}, SINGLE, 12 * _HOUR, 24 * _HOUR, boundary=True),
-        # One TASK holds the integrator role until expiry; subject = the task id `<slug>@<authority>` (the authority the
-        # user's own task-open minted). A session inherits it only while the USER's prompt bound it to that task
-        # (dev_lab.dev.hpcaccount.session). A week at most: a task outlives its sessions, never its re-consent.
-        Action('task.integrator', {}, SINGLE, 3 * _DAY, 7 * _DAY, boundary=True),
         # One CI cron change on one cluster's accounts (`hpcaccount ci-pause[-fleet]` / `ci-resume[-fleet]
         # --credential`); subject = `<pause|resume> <cluster> <sorted accounts>` (dev_lab.dev.hpcaccount.cicron).
         Action('hpcaccount.ci-cron', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=False),
