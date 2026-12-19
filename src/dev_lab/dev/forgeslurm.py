@@ -64,7 +64,7 @@ from lab_commons.hpc.slurm import FORGE_SESSION, Snapshot
 from lab_commons.hpc.watch import PENDING, settle
 from lab_commons.resources import Engine
 
-from dev_lab.dev import cargostep, hpcusage, quotawatch
+from dev_lab.dev import cargostep, cargowall, hpcusage, quotawatch
 from dev_lab.dev.diskusage import Usage, read_usage
 from dev_lab.dev.forgecarry import carry_from, env_carries, reached_tests, read_by
 from dev_lab.dev.forgedemand import seat_builds
@@ -166,7 +166,7 @@ class SlurmCluster:
             vocabulary=vocabulary_at(self.root, run.sha),
             part=run.platform,
             pack_from=self.root,
-            builds=seat_builds(self.root, run.sha),
+            builds=cargowall.cold_priced(run.platform, seat_builds(self.root, run.sha), self.root, run.sha),
             only=scoped_files(self.root, run),
             **entry_of(run.platform),
         )
