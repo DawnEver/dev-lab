@@ -302,7 +302,6 @@ _ENFORCED = {
         guard('tests/test_dev_scratchcensus.py'),
     ),
     'STACKED-ON-DECLARED': (guard('tests/test_dev_pradmit.py'),),
-    'TIP-RED-STOPS-MERGES': (guard('tests/test_dev_forgetipred.py'),),
     'WORK-FROM-THE-QUEUE': (guard('tests/test_dev_taskbacklog.py'), guard('tests/test_dev_taskmodules.py')),
 }
 

@@ -246,48 +246,37 @@ def test_a_body_verdict_is_corroboration_and_never_reads_the_forge() -> None:
     assert admission(('src/pkg/x.py',), VERDICT, conflict=False, substantive=V1, parts=unread).evidence_present
 
 
-def _gap(
-    monkeypatch: pytest.MonkeyPatch, judged: Verdict, *, reds: dict[str, frozenset[str]], base: frozenset[str]
-) -> str:
+def _gap(judged: Verdict) -> str:
     forge = StateForge()
     pull = forge.pr_view(forge.add_pull('pr/v1/x', 'integrate/main', sha=HEAD))
-    monkeypatch.setattr(forgegates, 'known_reds', lambda _c, _s: reds)
     return parts_gap(
         Path(),
         forge,
         pull,
         judge=lambda _sha: judged,
-        inherited=lambda: base,
         producer=lambda: 'the tests role, X',
         ci=lambda context: context == 'tests/base@macos',
     )
 
 
-def test_parts_gap_stands_on_pass_or_on_reds_inherited_from_the_merge_base(monkeypatch: pytest.MonkeyPatch) -> None:
-    """PASS (full, or incremental on a standing base, D141) stands; reds all red on the base too stand.
+def test_parts_gap_stands_on_pass_or_on_a_decided_fail() -> None:
+    """PASS (full, or incremental on a standing base, D141) stands; so does a DECIDED FAIL (user ruling D166).
 
-    PLANTED CONTROL: one red new to the head, or a missing part, is named with head, producer and door.
+    Integration only needs its tests run, red or green. PLANTED CONTROLS: a FAIL beside a missing part, and an
+    INCONCLUSIVE head, are named with head, producer and door.
     """
-    assert _gap(monkeypatch, Verdict(Conclusion.PASS), reds={}, base=frozenset()) == ''
-    failed = Verdict(Conclusion.FAIL, ('tests/unit is FAIL',))
-    assert _gap(monkeypatch, failed, reds={'tests/unit': frozenset({'t::a'})}, base=frozenset({'t::a', 't::b'})) == ''
-    said = _gap(monkeypatch, failed, reds={'tests/unit': frozenset({'t::a', 't::new'})}, base=frozenset({'t::a'}))
-    assert 'tests/unit is FAIL' in said
-    missing = _gap(
-        monkeypatch,
-        Verdict(Conclusion.INCONCLUSIVE, ('tests/rust has no status at the head',)),
-        reds={},
-        base=frozenset(),
-    )
+    assert _gap(Verdict(Conclusion.PASS)) == ''
+    assert _gap(Verdict(Conclusion.FAIL)) == '', 'a red that ran is decided (D166)'
+    red_and_missing = _gap(Verdict(Conclusion.FAIL, ('missing the required rust part',)))
+    assert 'missing the required rust part' in red_and_missing
+    missing = _gap(Verdict(Conclusion.INCONCLUSIVE, ('tests/rust has no status at the head',)))
     assert f'at head {HEAD[:12]}' in missing
     assert 'tests/rust has no status at the head' in missing
     assert 'the tests role, X' in missing
     assert 'forge request full' in missing
 
 
-def test_an_unsettled_ci_part_names_its_ci_rerun_and_a_serve_part_keeps_its_door(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_an_unsettled_ci_part_names_its_ci_rerun_and_a_serve_part_keeps_its_door() -> None:
     """An unsettled part forge Actions ran names ``forge request full --pr <N>`` (ci.yml re-run on the head) alone.
 
     Measured 2026-12-17 (#2064): tests/base@macos posted ``error`` named "wait for it" for a run that had finished.
@@ -295,11 +284,11 @@ def test_an_unsettled_ci_part_names_its_ci_rerun_and_a_serve_part_keeps_its_door
     """
     said = "is error ('shards unsettled: shard envs differ class=environment') -- not a settled part"
     ci = Verdict(Conclusion.INCONCLUSIVE, (f'tests/base@macos {said}',))
-    gap = _gap(monkeypatch, ci, reds={}, base=frozenset())
+    gap = _gap(ci)
     assert 'python -m dev_lab.dev.forge request full --pr ' in gap, gap
     assert 'wait for it' not in gap
     assert 'forge sync' not in gap
-    serve = _gap(monkeypatch, Verdict(Conclusion.INCONCLUSIVE, (f'tests/jmag {said}',)), reds={}, base=frozenset())
+    serve = _gap(Verdict(Conclusion.INCONCLUSIVE, (f'tests/jmag {said}',)))
     assert 'wait for it, or python -m dev_lab.dev.forge request full' in serve, serve
     assert 'forge sync' not in serve
 

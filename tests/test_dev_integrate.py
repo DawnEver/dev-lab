@@ -325,7 +325,11 @@ def test_on_github_only_the_promote_job_moves_the_trunk_and_no_push_the_ruleset_
 def test_a_promote_refused_on_its_parts_names_the_break_glass_door(
     server, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Every wall teaches: the refusal says how the USER moves the trunk anyway, and the trunk stays."""
+    """Every wall teaches: the refusal says how the USER moves the trunk anyway, and the trunk stays.
+
+    A decided FAIL lands on integrate/main (user rulings D166, D167 -- a red integrate/main tip holds no landing
+    either) yet never on main: promote still demands PASS.
+    """
     bare, repo = clone_pair(tmp_path)
     tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
     before = git_out(bare, 'rev-parse', 'main')

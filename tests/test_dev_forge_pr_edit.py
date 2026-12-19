@@ -1,7 +1,7 @@
 """``forge pr edit N``: the door rewrites or extends a PR body, the same request on GitHub and Gitea.
 
-THE NEED, 2026-11-25 (dev-lab #956): merge-ready asked for ``Red-On-Record`` lines in a PR body, and the family
-door could view, open and close a PR but never change its body -- the wall named a fix no door could make.
+THE NEED, 2026-11-25 (dev-lab #956): a wall asked for record lines in a PR body (today ``Stacked-On: #N``), and the
+family door could view, open and close a PR but never change its body -- the wall named a fix no door could make.
 """
 
 from __future__ import annotations
@@ -67,10 +67,8 @@ def test_appended_lines_follow_the_body_the_forge_holds(server, forge, host, roo
     del host
     _answer('GET', f'{root}/pulls/9', (200, _PR))
     _answer('PATCH', f'{root}/pulls/9', (200, _PR))
-    pr_edit(_client(forge, _Loopback(server)), 9, append=('Red-On-Record: a -- b', 'Red-On-Record: c -- d'))
-    assert _writes() == [
-        ('PATCH', f'{root}/pulls/9', {'body': 'fixes it\nRed-On-Record: a -- b\nRed-On-Record: c -- d\n'})
-    ]
+    pr_edit(_client(forge, _Loopback(server)), 9, append=('Stacked-On: #7', 'Stacked-On: #8'))
+    assert _writes() == [('PATCH', f'{root}/pulls/9', {'body': 'fixes it\nStacked-On: #7\nStacked-On: #8\n'})]
 
 
 def test_an_edit_naming_neither_a_body_nor_a_line_is_refused_before_any_call(server, tmp_path: Path) -> None:
