@@ -159,12 +159,12 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'RED-INTEGRATION-MERGES',
         (
-            # Why: user rulings 2026-11-06/11-12/11-17 (D18) -- integration may be red; only the trunk must be green.
-            'Integration MAY be red and the trunk may not. The forge merges a PR into integration once every hosted '
-            'part it needs RAN and each FAIL is ON RECORD: a `Red-On-Record: <part> -- <residual>` line in the PR '
-            'names it (absent or pending waits; a red off the record waits naming that line; `forgemerge`). A '
+            # Why: user rulings 2026-11-06/11-12/11-17 (D18), D166, D167 -- integrate/main may be red; main green.
+            'integrate/main MAY be red and main may not. The forge merges a PR into integrate/main once every hosted '
+            'part it needs is DECIDED -- PASS or a FAIL that ran (D166, D167); absent, pending or unsettled waits '
+            '(`forgemerge`). A '
             'break-glass merge records its reds in its comment, audit line and wave summary (`ops.breakglass`). '
-            '`integrate promote` is the one gate to the trunk: a part not posted or not PASS refuses it.'
+            '`integrate promote` is the one gate to main: a part not posted or not PASS refuses it.'
         ),
         ('tests/test_dev_forgemerge.py', 'tests/test_ops_breakglass.py', 'tests/test_dev_integrate.py'),
     ),

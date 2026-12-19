@@ -11,8 +11,8 @@ per-feature branch, lane write-back or `train/<module>` exists.
    pushed with no row); every seat on the task commits there and pushes it normally, and its one PR into
    `integrate/main` (`forge pr create`) stays open across commits. Sync with `forge sync`, never rebase. A missing
    verdict never blocks a commit or push to it; it gates only the land.
-2. The forge produces its `tests/<part>` parts, and they GATE THE MERGE (RED-INTEGRATION-MERGES): every part it needs RAN at the head and each FAIL is ON RECORD as a
-   `Red-On-Record: <part> -- <residual>` line in the PR; integration may be red, only `main` must be green
+2. The forge produces its `tests/<part>` parts, and they GATE THE MERGE (RED-INTEGRATION-MERGES): every part it needs is DECIDED at the head -- PASS or a FAIL
+   that ran (user rulings D166, D167); absent or pending waits; integration may be red, only `main` must be green
    (`integrate promote` asks every part PASS at scope full, or incremental on a base that stands). Each
    tick (`forge integration`, and every `forge serve`), a PR whose parts, review and `tests/security` stand, whose head merges cleanly into `integrate/main`, and whose merge passes the
    merge audit is MERGED BY THE FORGE: a merge commit carrying `Merged-Branch: <head>` and `Forge-Pull: <N>`

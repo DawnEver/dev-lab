@@ -3,8 +3,10 @@
 User ruling 2026-10-19: every change is a short-lived branch returning by a PR to the integration branch,
 which takes ONLY server-side merges. THE TEST PARTS GATE THAT MERGE (user ruling 2026-11-04, superseding
 2026-10-29's "parts never gate", after dev-lab#78 merged with ``tests/base`` FAILED and reddened integration): every
-part the head needs stands PASS (:func:`dev_lab.dev.platformparts.standing`, the reading promotion uses at scope full
-in :func:`dev_lab.dev.integrate.promote`); absent or pending waits, FAIL refuses -- every GATING part (``base``,
+part the head needs is DECIDED (:func:`dev_lab.dev.platformparts.standing`): PASS, or a FAIL that RAN, which lands
+(user rulings D166, D167: integrate/main needs its tests run, not all green; main needs all green); absent or pending
+waits, and promotion still asks every part PASS at scope full (:func:`dev_lab.dev.integrate.promote`) -- every
+GATING part (``base``,
 ``cargo``, a pull request's hosted parts, and the parts of each OS ``[tool.dev_lab.integrator] merge_systems`` names,
 Windows by default: user ruling 2026-11-27, :func:`~dev_lab.dev.forgemergewaits.gates`): a hand part
 (:func:`~dev_lab.dev.forgemergewaits.hand_parts`, user ruling 2026-11-10) is named and tested later, never waited on.
@@ -98,10 +100,8 @@ from dev_lab.dev.forgeheadgate import alarms_said
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgelanding import landing_walls
 from dev_lab.dev.forgemergewaits import (
+    decided_as_ran,
     hand_note,
-    inherited_parts,
-    off_record,
-    recorded_as_ran,
     red_checks,
     status_waits,
 )
@@ -109,7 +109,7 @@ from dev_lab.dev.forgemessages import MESSAGES_NOT_DECLARED, message_row, messag
 from dev_lab.dev.forgereview_declared import load_review
 from dev_lab.dev.forgereview_gate import review_gate
 from dev_lab.dev.forgereview_independent import independence
-from dev_lab.dev.forgestatus import fingerprints_at, known_reds, status_list
+from dev_lab.dev.forgestatus import known_reds, status_list
 from dev_lab.dev.forgetipred import tip_red
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lockcheck import LOCK
@@ -195,21 +195,17 @@ def decide(
     statuses: Sequence[CommitStatus],
     reviewed: Reviewed,
     waiver: str | None = None,
-    record: str = '',
-    inherited: frozenset[str] = frozenset(),
 ) -> Decision:
     """What PR *number* (*branch* at *head*) lacks to be merged into ``origin/<integration>``; writes nothing.
 
     *waiver* (:func:`dev_lab.dev.reviewcap.unreviewed_waiver`) waives the review condition alone, and the message and
-    the decision carry it. *record* is the PR body: a red test part it puts on record (``Red-On-Record:``) reads
-    as ran (RED-INTEGRATION-MERGES); so does an *inherited* part, red only where its base is red
-    (:func:`~dev_lab.dev.forgemergewaits.inherited_parts`, user ruling D141); every other red still waits, named with
-    that door.
+    the decision carry it. A gating test part that RAN and failed reads as ran (RED-INTEGRATION-MERGES, user ruling
+    D166: integration only needs its tests run, red or green; :func:`~dev_lab.dev.forgemergewaits.decided_as_ran`);
+    an absent, pending or unsettled part still waits, and promote to main still demands PASS.
     """
     hosted = _hosted(root)
     systems = policy.merge_systems
-    unrecorded = off_record(statuses, record, systems=systems, hosted=hosted, inherited=inherited)
-    statuses = recorded_as_ran(statuses, record, systems=systems, hosted=hosted, inherited=inherited)
+    statuses = decided_as_ran(statuses, systems=systems, hosted=hosted)
     into = policy.integration
     base = f'refs/remotes/origin/{into}'
     message = merge_message(branch, number, policy)
@@ -227,7 +223,7 @@ def decide(
         waits = status_waits(policy, head, statuses, tests=roles_at(root).kind(TESTS), hosted=hosted)
     except Unbound as undeclared:  # a malformed producer is named, never merged
         waits = [f'its producer: {undeclared}']
-    missing += waits + unrecorded
+    missing += waits
     lock_alone, merging = _merge_waits(root, policy, branch=branch, base=base, head=head, message=message,
                                        number=number)  # fmt: skip
     waits += lock_alone
@@ -356,7 +352,8 @@ def hidden_reds(
     """Why *head*'s reds name subjects *base*'s tip does not carry under the same test (D13), or ``None``.
 
     *read* is a ref's fingerprints (:func:`dev_lab.dev.forgestatus.fingerprints_at`); the break-glass admission
-    asks this too. A head with no red reads no record, and one whose reds name no subject reads no base.
+    asks it; the integration merge no longer does (user ruling D166: a decided red lands).
+    A head with no red reads no record, and one whose reds name no subject reads no base.
     Pass-to-fail is not judged here: a red the base lacks is its own wait.
     """
     if all(status.state == 'success' for status in statuses):
@@ -370,16 +367,16 @@ def hidden_reds(
         return f'its failure fingerprints against {base} cannot be read ({failed}); the forge must answer first'
 
 
-def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple[frozenset[str], tuple[str, ...]]:
-    """``(the inherited part contexts, one note per red part naming its NEW and inherited ids)`` of *head*.
+def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple[str, ...]:
+    """One note per red part of *head* naming its NEW and inherited ids -- said, never waited on (D166).
 
     Judged against its merge base with the integration branch (user ruling D141); a base git or the forge cannot
-    name inherits nothing, so every red stays its own wait.
+    name says nothing.
     """
     try:
         mine = known_reds(client, head)
         if not any(mine.values()):
-            return frozenset(), ()
+            return ()
         found = _door.run(
             ['git', '-C', str(root), 'merge-base', f'refs/remotes/origin/{policy.integration}', head],
             capture_output=True, text=True, encoding='utf-8', check=False, timeout=120,
@@ -387,15 +384,14 @@ def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple
         base = found.stdout.strip() if found.returncode == 0 else ''
         theirs = known_reds(client, base) if base else {}
     except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
-        return frozenset(), ()
-    notes = tuple(
+        return ()
+    return tuple(
         f'{part} against the base {base[:12]}: NEW {", ".join(sorted(new)) or "none"}; '
         f'inherited {", ".join(sorted(nodes - new)) or "none"}'
         for part, nodes in sorted(mine.items())
         if nodes
         for new in (nodes - theirs.get(part, frozenset[str]()),)
     )
-    return inherited_parts(mine, theirs), notes
 
 
 def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: int, head: str) -> Decision:
@@ -410,7 +406,7 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
 
     waiver = unreviewed_waiver(client, number, base=policy.integration)
     pull = client.pr_view(number)
-    inherited, compared = against_base(root, client, policy, head)
+    compared = against_base(root, client, policy, head)
     found = decide(
         root,
         policy,
@@ -420,14 +416,8 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
         statuses=statuses,
         reviewed=reviewed,
         waiver=waiver,
-        record=pull.body,
-        inherited=inherited,
     )
     others = found.others
-    if (
-        hidden := hidden_reds(lambda ref: fingerprints_at(client, ref), head, policy.integration, statuses)
-    ) is not None:
-        others = (hidden, *others)
     if external(client, pull):  # INTERNAL-ONLY (2026-11-05): never merged by the forge, whatever else is green
         others = (EXTERNAL, *others)
     independent = independence(root, client, number, base=f'refs/remotes/origin/{policy.integration}', head=head)

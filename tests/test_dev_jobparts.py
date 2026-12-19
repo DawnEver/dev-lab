@@ -591,7 +591,7 @@ def test_a_pull_request_merge_gate_never_waits_on_a_hosted_part() -> None:
 def test_merge_ready_requires_a_hosted_part_another_part_hands_to() -> None:
     """dev-lab#1024: document-lab#92 merged with hosted ``tests/corpus`` red because base ``hands=corpus:140``.
 
-    A hosted part a pull request's own job produces is base's peer: red, it holds the merge until put on record.
+    A hosted part a pull request's own job produces is base's peer: it gates, and red it is decided once it ran (D166).
     PLANTED CONTROL: the same statuses with ``corpus`` not hosted (an unproduced part) waive it, as before.
     """
     hosting = 'scope=full ran=3 hands=corpus:140'
@@ -603,13 +603,9 @@ def test_merge_ready_requires_a_hosted_part_another_part_hands_to() -> None:
     assert held is not None
     assert 'FAIL' in held, held
     assert 'corpus' not in forgemergewaits.hand_parts(statuses, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'})
-    assert forgemergewaits.off_record(statuses, '', systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'}), (
-        'its red asks for Red-On-Record'
-    )
-    record = 'Red-On-Record: tests/corpus -- t::x\n'
-    recorded = forgemergewaits.recorded_as_ran(statuses, record, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'})
-    assert forgemergewaits.parts_wait('h', recorded, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'}) is None, (
-        'on record, it is no wait'
+    ran = forgemergewaits.decided_as_ran(statuses, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'})
+    assert forgemergewaits.parts_wait('h', ran, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'}) is None, (
+        'a red that ran is decided: no wait for integration (D166)'
     )
     assert forgemergewaits.parts_wait('h', statuses, systems=FAMILY_MERGE_SYSTEMS, hosted=()) is None, (
         'PLANTED CONTROL: unproduced is waived'

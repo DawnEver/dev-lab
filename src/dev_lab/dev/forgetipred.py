@@ -8,7 +8,7 @@ tip's ``Forge-Pull:`` trailer) and the two doors: revert it through the forge, o
 
 A FIX PR is recognized by one line in its body, ``Fixes-Red: <tip sha>`` (:data:`FIXES_RED`, at least
 :data:`_MIN_SHA` hex digits of the tip). The body, not a commit trailer: it is where the PR's other record lines
-already live (``Red-On-Record:``, :mod:`dev_lab.dev.forgemergewaits`), the author edits it without rewriting
+already live, the author edits it without rewriting
 history, and it is read by the decision that holds the PR. Naming the SHA, not just "a fix", binds the door to
 THIS red: once the tip moves the line no longer matches, so a stale ``Fixes-Red`` never waives the next red.
 A revert is the same door -- a PR of ``git revert -m 1 <tip>`` carrying the line.

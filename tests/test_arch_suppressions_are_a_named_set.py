@@ -1621,7 +1621,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/forgegates.py',
         'E731',
-        'parts = lambda: parts_gap(root, client, pull, inherited=inherited)',
+        'parts = lambda: parts_gap(root, client, pull)',
     ): 'gate inputs are deferred thunks evaluated only when the gate that needs them runs',
     (
         'src/dev_lab/dev/forgehttpcache.py',
@@ -2475,15 +2475,6 @@ ALLOWED: Final[dict[Site, str]] = {
     ): (
         'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
         'type checker sees'
-    ),
-    (
-        'tests/test_dev_forgemerge.py',
-        'PLC0415',
-        'from dev_lab.dev.forgemergewaits import inherited_parts',
-    ): (
-        'the test imports dev_lab.dev.forgemergewaits inside '
-        'test_a_red_part_failing_only_where_its_base_fails_is_inherited_and_waits_on_nothing, after its '
-        'environment and monkeypatches are in place'
     ),
     (
         'tests/test_dev_forgereopen.py',

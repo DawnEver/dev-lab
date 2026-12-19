@@ -118,12 +118,11 @@ def test_a_pr_whose_base_failed_is_not_ready_though_review_and_security_pass(tmp
     assert any(one.startswith('its test parts: ') and 'FAIL' in one for one in found.missing), found.missing
 
 
-def test_a_pr_whose_every_red_part_is_on_record_merges_into_integration(tmp_path: Path) -> None:
-    """RED-INTEGRATION-MERGES (user ruling, repeated; last 2026-11-06): integration MAY be red.
+def test_a_pr_whose_parts_ran_red_merges_into_integration_and_an_unrun_part_still_waits(tmp_path: Path) -> None:
+    """RED-INTEGRATION-MERGES, user ruling D166: integration only needs its tests RUN, red or green.
 
-    A head whose parts all RAN merges once every FAIL is on record: one ``Red-On-Record: <part> -- <residual>``
-    line in the PR names it. PLANTED CONTROLS: a red part left off the record, a line with no residual, and a
-    pending part each still wait.
+    A head whose gating parts all RAN merges though they FAILED, with nothing put on record. PLANTED CONTROL: the
+    same red with one part still pending waits.
     """
     work, head = _work(tmp_path)
     gates = [r for r in _green() if r['context'] != 'tests/base']
@@ -134,7 +133,7 @@ def test_a_pr_whose_every_red_part_is_on_record_merges_into_integration(tmp_path
         {'id': 8, 'context': 'tests/base@windows', 'status': 'failure', 'description': red},
     ]
 
-    def judge(record: str, statuses: list[dict[str, object]] = raw) -> Decision:
+    def judge(statuses: list[dict[str, object]]) -> Decision:
         return decide(
             work,
             POLICY,
@@ -143,16 +142,11 @@ def test_a_pr_whose_every_red_part_is_on_record_merges_into_integration(tmp_path
             head=head,
             statuses=_statuses(statuses),
             reviewed=status_gate(github_posted),
-            record=record,
         )
 
-    both = 'Red-On-Record: tests/base -- test_x: 3 subjects\nRed-On-Record: tests/base@windows -- test_x: same\n'
-    assert judge(both).ready, judge(both).missing
-    one = judge('Red-On-Record: tests/base -- test_x: 3 subjects\n')
-    assert any('tests/base@windows' in why for why in one.missing), one.missing
-    assert not judge('Red-On-Record: tests/base --\nRed-On-Record: tests/base@windows --\n').ready, 'no residual'
-    pending = [*gates, {'id': 7, 'context': 'tests/base', 'status': 'pending', 'description': 'scope=full'}]
-    assert not judge('Red-On-Record: tests/base -- a residual\n', pending).ready, 'an unrun part still waits'
+    assert judge(raw).ready, judge(raw).missing
+    pending = [*raw[:-1], {'id': 8, 'context': 'tests/base@windows', 'status': 'pending', 'description': 'scope=full'}]
+    assert not judge(pending).ready, 'PLANTED CONTROL: an unrun part still waits'
 
 
 def test_a_pr_whose_parts_are_absent_or_pending_waits(tmp_path: Path) -> None:
@@ -748,13 +742,3 @@ def test_a_head_adding_a_crate_waits_for_its_measured_port_record(tmp_path: Path
         reviewed=status_gate(github_posted),
     )
     assert found.ready, found.missing
-
-
-def test_a_red_part_failing_only_where_its_base_fails_is_inherited_and_waits_on_nothing() -> None:
-    """D141: a part whose every red id is red on the merge base too is no new failure; one new id is its own wait."""
-    from dev_lab.dev.forgemergewaits import inherited_parts  # noqa: PLC0415
-
-    base = {'tests/base': frozenset({'::family::NO-CJK', 'ruff'})}
-    assert inherited_parts({'tests/base': frozenset({'ruff'})}, base) == {'tests/base'}
-    assert inherited_parts({'tests/base': frozenset({'ruff', 'tests/t.py::new'})}, base) == frozenset()
-    assert inherited_parts({'tests/base': frozenset()}, base) == frozenset(), 'CONTROL: nothing read inherits nothing'
