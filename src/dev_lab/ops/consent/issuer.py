@@ -34,6 +34,7 @@ from typing import Any, Final, cast
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, load_pem_private_key
 
+from dev_lab.dev.retired import family
 from dev_lab.ops.consent.actions import ACTIONS, CAMPAIGN, Action
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, full_digest, params_hash, sign, verify
 from dev_lab.ops.consent.plan import parsed, request
@@ -49,6 +50,9 @@ __all__ = ['EXPIRY_LEAD', 'LEDGER', 'Grant', 'Issuer', 'expiring', 'keygen', 're
 LEDGER: Final = 'ledger.jsonl'
 #: How long before a grant expires its alarm is raised (:func:`expiring`).
 EXPIRY_LEAD: Final = 24 * 3600.0
+#: The retired-name scope a request's action is looked up in (:mod:`dev_lab.dev.retired`): a retired one is refused
+#: by name with its door.
+RETIRED_SCOPE: Final = 'consent action'
 
 
 @dataclass(frozen=True)
@@ -65,7 +69,7 @@ class Grant:
 def expiring(state: Path, *, now: float, lead: float = EXPIRY_LEAD) -> list[Grant]:
     """Every live, unused grant the ledger under *state* records that enters its alarm window at *now*.
 
-    A grant's window is the last quarter of its life, at most *lead*: a role held for days (``task.integrator``) is
+    A grant's window is the last quarter of its life, at most *lead*: a grant held for days is
     said 24 h ahead, a 24 h one 6 h ahead. A grant the ledger records as ``used`` has done its work and is not said.
     A ledger not yet written records none; an unreadable one raises ``OSError``.
     """
@@ -140,7 +144,8 @@ def requested(data: object) -> tuple[Action, str, dict[str, Any], int | None, fl
         raise ConsentRefused(msg)
     row = ACTIONS.get(str(data.get('action')))
     if row is None:
-        msg = f'action must be one of {sorted(ACTIONS)}'
+        retired = family().refusal('enum', str(data.get('action')), RETIRED_SCOPE)
+        msg = retired or f'action must be one of {sorted(ACTIONS)}'
         raise ConsentRefused(msg)
     subject = data.get('subject')
     if not isinstance(subject, str) or not subject.strip():

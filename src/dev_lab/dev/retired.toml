@@ -2601,3 +2601,13 @@ new = "check_scripts"
 door = "dev_lab.dev.famtests.alwayson.check_scripts(root): the always-on SCRIPT-MATCHES-LANGUAGE row"
 since = "2026-12-11"
 scope = "family"
+
+[[retired]]
+kind = "enum"
+old = "task.integrator"
+class = "renamed"
+new = "task roles"
+door = "a task's standing integrator role is its TASK.md roles: field -- python -m dev_lab.dev.task request roles <task> integrator (the user approves it); a session's role stays session.integrator"
+ruling = "D256: one way to grant a task's standing role"
+since = "2026-12-19"
+scope = "consent action"
