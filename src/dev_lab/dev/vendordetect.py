@@ -5,7 +5,7 @@ Split from :mod:`dev_lab.dev.devhost`, whose ``detect`` verb is :func:`report`: 
 Candidates come from two places, searched in order: :data:`LAYOUTS`, the install layouts the toolchain knows by
 their marker file (a managed tools home, a vendor's fixed root), then the family's ``[dev.detect]`` glob patterns.
 A vendor's first live layout is its home. A ``retired`` layout that is present is reported as retired and never
-emits a row. Finding nothing names every path searched.
+emits a row. Each declared vendor not found is named with the paths searched for it, so one hit never hides a miss.
 """
 
 from __future__ import annotations
@@ -142,4 +142,14 @@ def report(source: Path | None) -> int:
             log.emit(f'# {hit.vendor}: {what}\n[dev.vendors.{hit.vendor}]\nhome = {render_value(hit.home)}\n')
     if all(hit.retired for hit in found):
         log.emit('no vendor install found on this machine; searched: ' + ', '.join(searched))
+        return 0
+    patterns = family.get('dev', {}).get('detect', {})
+    live = {hit.vendor for hit in found if not hit.retired}
+    for vendor in dict.fromkeys([*LAYOUTS, *patterns]):
+        if vendor not in live:
+            paths = [
+                *(f'{layout.root}/{layout.marker}' for layout in LAYOUTS.get(vendor, ())),
+                *patterns.get(vendor, []),
+            ]
+            log.emit(f'# {vendor}: NOT FOUND on this machine; searched: ' + ', '.join(paths))
     return 0
