@@ -34,5 +34,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'goal',  # ORIGINAL: the repo's declared goal file, shown or named as one line (toolchain fold, 2026-12)
     'ratchetmerge',  # ORIGINAL: RATCHET-MERGES-BY-MINIMUM, the ratchet-min git merge driver (toolchain fold, 2026-12)
     'toolcensus',  # ORIGINAL: the seat's measured tool census beside its declarations (toolchain fold, 2026-12)
+    'kernels',  # ORIGINAL: no repo declared a Lean root for its #[kernel] registry before B66 P2 (2026-12-12)
     'sitedeploy',  # ORIGINAL: no consumer deployed a site from CI before this opt-in (2026-12-11)
 )
