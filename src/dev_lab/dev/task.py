@@ -115,6 +115,7 @@ VERBS: Final = (
         "open a task and its task:<slug> issue (spends the user's /task open grant)",
     ),
     ('seat', 'user', '<slug> <seat>', "change the task's seat (spends the user's /task seat grant)"),
+    ('roles', 'user', '<slug> <role>...', "set the task's standing session roles (D207) under the user's grant"),
     (
         'close',
         'user',
@@ -200,12 +201,7 @@ VERBS: Final = (
         '[--older <age>] [<slug>]',
         'every open question of the ledger, oldest first: age, state, recommendation, what it blocks (PROPOSED)',
     ),
-    (
-        'present',
-        'agent',
-        '',
-        'every asked user-route question as ONE numbered batch for the user, each marked presented (PROPOSED)',
-    ),
+    ('present', 'agent', '', 'every asked user-route question as ONE numbered batch, each marked presented (PROPOSED)'),
     (
         'escalate',
         'agent',
@@ -409,7 +405,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if dry:
             return _dry(f'[task] would close {words[0]} and archive it to {where.as_posix()}', dry=dry)
         return f'[task] closed {words[0]}; archived to {where.as_posix()}'
-    if verb in {'request', 'apply', 'seat', 'modules', 'allocate'}:
+    if verb in {'request', 'apply', 'seat', 'modules', 'allocate', 'roles'}:
         try:
             return _dry(taskbatch.run(verb, words, cwd=cwd, seat=args.seat or '', dry_run=dry), dry=dry)
         except taskbatch.UsageError:

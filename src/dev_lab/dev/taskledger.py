@@ -56,6 +56,7 @@ __all__ = [
     'migrate_door',
     'refuse_retired_store',
     'retired_stores',
+    'roles_of',
     'slug_named',
     'slug_of',
     'slug_on',
@@ -155,6 +156,22 @@ def _fields(tasks: Path, slug: str) -> dict[str, str] | None:
         return None
     pairs = (line.split(':', 1) for line in head.splitlines() if ':' in line)
     return {key.strip(): value.strip().strip('"\'') for key, value in pairs}
+
+
+def roles_of(tasks: Path, task: str) -> frozenset[str]:
+    """The roles the OPEN task *task* (``<slug>@<authority>``) holds by its TASK.md ``roles:`` field (D207).
+
+    The field is written only by ``task roles`` under the user's ``roles`` grant (:mod:`dev_lab.dev.taskbatch`); a
+    task closed and reopened under its slug is a new id, so a field naming another authority grants nothing.
+    """
+    slug, _, authority = task.partition('@')
+    try:
+        if task_in(tasks, slug) != f'{slug}@{authority}':
+            return frozenset()
+    except ValueError:
+        return frozenset()
+    raw = (_fields(tasks, slug) or {}).get('roles', '')
+    return frozenset(one.strip().strip('"\'') for one in raw.strip('[]').split(',') if one.strip())
 
 
 def task_in(tasks: Path, slug: str) -> str:

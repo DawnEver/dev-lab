@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import on_branch, plant_ledger, typed, typed_payload
 
-from dev_lab.dev import hoststrength, task, taskauthority, taskbatch, taskgrantstore
+from dev_lab.dev import hoststrength, task, taskauthority, taskbatch, taskgrantstore, taskroles
 from dev_lab.dev._task_io import TaskRefused
 
 _DAY = '2026-12-02'
@@ -227,6 +227,26 @@ def test_the_modules_change_only_through_the_users_grant(
     assert 'modules: ["src/dev_lab/dev", "tests/unit"]' in head
     journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
     assert 'progress: modules: src/dev_lab/dev, tests/unit (authority' in journal
+
+
+def test_the_roles_change_only_through_the_users_grant(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D207: TASK.md ``roles:`` is the task's standing allocation of a session role, written under the user's grant."""
+    forge = _Forge()
+    _open('toolchain', forge, seat='seat-a')
+    with pytest.raises(taskauthority.AuthorityRefused, match='roles task toolchain'):
+        taskroles.set_roles('toolchain', ['integrator'])
+    assert task.main(['request', 'roles', 'toolchain', 'reader'], cwd=tmp_path) == 1
+    assert "names reader, no role of ['integrator']" in capsys.readouterr().err
+    assert task.main(['request', 'roles', 'toolchain', 'integrator'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['roles', 'toolchain', 'integrator'], cwd=tmp_path) == 0
+    head = (ledger / 'toolchain' / 'TASK.md').read_text(encoding='utf-8')
+    assert head.count('roles:') == 1
+    assert 'roles: ["integrator"]' in head
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: roles: integrator (authority' in journal
 
 
 def test_a_module_another_open_task_claims_refuses_the_request_naming_both(
