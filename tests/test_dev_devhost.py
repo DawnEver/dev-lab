@@ -861,6 +861,24 @@ def test_report_prints_the_row_or_names_the_searched_paths(
     assert '[dev.vendors.solverx]' in capsys.readouterr().out
 
 
+def test_report_names_each_vendor_it_did_not_find_beside_the_ones_it_did(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One vendor found must not hide another one missing: each miss is named with the paths searched for it.
+
+    PLANTED CONTROL: solverx is installed and reported; solvery has no install and is named as not found.
+    """
+    monkeypatch.setattr(vendordetect, 'LAYOUTS', {})
+    found_at = (tmp_path / 'SolverX*').as_posix()
+    missed_at = (tmp_path / 'SolverY*').as_posix()
+    (tmp_path / 'SolverX-1').mkdir()
+    _write(tmp_path, 'family.toml', f'[dev]\ndetect = {{ solverx = ["{found_at}"], solvery = ["{missed_at}"] }}\n')
+    assert vendordetect.report(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert '[dev.vendors.solverx]' in out
+    assert f'# solvery: NOT FOUND on this machine; searched: {missed_at}' in out
+
+
 def test_an_account_repo_row_renders_its_family_remote_and_branch(tmp_path: Path) -> None:
     """A ``[deploy] repos`` row naming a ``[family_repos]`` row renders whole: the deploy reads url and ref (#44).
 
