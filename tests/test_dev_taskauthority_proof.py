@@ -303,3 +303,20 @@ def test_an_unanswered_request_says_a_mid_turn_approve_is_not_seen(ledger: Path)
         taskauthority.consume(ledger, 'open', 'midturn', session='sess-mid')
     assert 'an approve sent while a turn runs is not seen' in str(refused.value)
     assert 'send it as a fresh prompt after the turn ends' in str(refused.value)
+
+
+def test_an_approve_with_words_after_it_grants_even_holding_a_lone_surrogate(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """B108, measured 2026-12-19 (code 431332): `approve <code>` followed by Chinese words granted nothing.
+
+    The hook died writing the prompt: ``utf-8 codec can't encode character`` U+DC90 ``in position 50: surrogates not
+    allowed`` -- the payload carried a lone surrogate after the code. The same code alone, later, granted.
+    PLANTED CONTROL: the grant is spent, so the stored prompt still matches the transcript's line.
+    """
+    code = taskauthority.request(ledger, [{'verb': 'seat', 'slug': 'gaps', 'seat': 'WS5-2'}])
+    prompt = f'approve {code} \u597d\u7684\uff0c\u7ee7\u7eed\udc90'
+    assert _hook(typed_payload(prompt, 'sess-b108')) == 0
+    assert 'not granted' not in capsys.readouterr().out
+    assert len(_granted(ledger)) == 1
+    assert taskauthority.consume(ledger, 'seat', 'gaps', session='sess-b108')

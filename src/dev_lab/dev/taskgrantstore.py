@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import re
 import sys
 import time
 from collections.abc import Iterator, Sequence
@@ -29,10 +30,12 @@ from lab_commons.home import part
 from lab_commons.log import emit
 
 __all__ = [
-    'LOCK_WAIT_S', 'SHARED_DIR', 'append', 'events', 'fold', 'heal', 'key_of', 'locked', 'main', 'share',
-    'share_history', 'shared', 'store',
+    'LOCK_WAIT_S', 'SHARED_DIR', 'append', 'events', 'fold', 'heal', 'key_of', 'line', 'locked', 'main',
+    'share', 'share_history', 'shared', 'store',
 ]  # fmt: skip
 
+#: A UTF-16 surrogate standing alone: UTF-8 cannot hold it, so a store line writes it escaped (:func:`line`).
+_LONE_SURROGATE: Final = re.compile('[\ud800-\udfff]')
 #: How long a writer waits for the store's lock, in seconds.
 LOCK_WAIT_S: Final = 30.0
 #: rem dated its events in epoch MILLISECONDS: an ``at`` above this is one (epoch seconds reach it in the year 5138).
@@ -84,11 +87,21 @@ def events(ledger: Path) -> list[dict[str, object]]:
     return out
 
 
+def line(event: dict[str, object]) -> str:
+    """*event* as one JSON line, readable words kept and every lone surrogate written as its JSON escape.
+
+    B108, measured 2026-12-19: a prompt reading ``approve <code>`` then Chinese words carried a lone surrogate
+    (U+DC90), and the UTF-8 store refused it, so the approval granted nothing. The escape reads back as the same
+    string, so the recorded prompt still equals the transcript's line the proof compares it with.
+    """
+    return _LONE_SURROGATE.sub(lambda one: f'\\u{ord(one[0]):04x}', json.dumps(event, ensure_ascii=False)) + '\n'
+
+
 def append(file: Path, event: dict[str, object]) -> None:
-    """Append *event* to store *file* as one JSON line; the caller holds :func:`locked`."""
+    """Append *event* to store *file* as one JSON line (:func:`line`); the caller holds :func:`locked`."""
     file.parent.mkdir(parents=True, exist_ok=True)
     with file.open('a', encoding='utf-8', newline='\n') as out:
-        out.write(json.dumps(event, ensure_ascii=False) + '\n')
+        out.write(line(event))
 
 
 def _shared_file(ledger: Path, grant: str) -> Path:
@@ -134,7 +147,7 @@ def _write(ledger: Path, event: dict[str, object]) -> str:
     file = _shared_file(ledger, grant)
     file.parent.mkdir(parents=True, exist_ok=True)
     with file.open('a', encoding='utf-8', newline='\n') as out:
-        out.write(json.dumps(_public(event), ensure_ascii=False) + '\n')
+        out.write(line(_public(event)))
     return f'{SHARED_DIR}/{grant}.jsonl'
 
 
