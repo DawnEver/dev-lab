@@ -993,8 +993,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.supersede` -- has the family ALREADY expressed this roster row; overlap GRADES, never detects.
 * :mod:`dev_lab.dev.forgehttpcache` -- GitHub's hourly REST budget spent only on news: a cross-process read cache,
   conditional reads and a call log.
-* :mod:`dev_lab.dev.forgetipred` -- TIP-RED-STOPS-MERGES: no PR merges while integration's tip has ``tests/cargo``
-  not PASS.
+* :mod:`dev_lab.dev.forgetipred` -- a red integrate/main tip (``tests/cargo`` not PASS) is reported on every merge
+  decision as trunk debt, never a wait (D167).
 * :mod:`dev_lab.dev.hookslive` -- HOOKS-LIVE-OR-LOUD: a session whose hooks do not run says so at its start.
 * :mod:`dev_lab.dev.hoststrength` -- a weak host (fewer than 8 declared physical cores) takes no native-heavy item.
 * :mod:`dev_lab.dev.increment` -- an integration tip is verified incrementally: its nearest PASS ancestor plus what

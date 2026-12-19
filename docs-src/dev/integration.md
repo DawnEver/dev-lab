@@ -19,12 +19,10 @@ per-feature branch, lane write-back or `train/<module>` exists.
    (`dev_lab.dev.forgemerge`), the `pr/*` head deleted with it. Otherwise its one integration comment says
    what is missing -- on a conflict, "merge `integrate/main` into the branch".
 
-   TIP-RED-STOPS-MERGES (two PRs green at their own heads broke integration
-   together): while the integration tip tracks a Cargo workspace and its `tests/cargo` is failing or NOT YET RUN, the
-   decision merges NO PR (`dev_lab.dev.forgetipred`). The wall names the last merged PR (the tip's `Forge-Pull:`)
-   and two doors -- revert it through the forge (a PR of `git revert -m 1 <tip>`), or a fix PR -- and either is
-   admitted by one PR body line, `Fixes-Red: <tip sha>`. The line names THAT tip, so it expires when the tip moves
-   and never waives the next red.
+   A red integrate/main tip never holds a landing (user ruling D167, superseding D125 (a)/D163): while its
+   `tests/cargo` is failing or NOT YET RUN, every merge decision says it as trunk debt -- the tip, its state and the
+   last merged PR (the tip's `Forge-Pull:`) -- and merges as on a green tip (`dev_lab.dev.forgetipred`);
+   `integrate promote` keeps that commit off main until it stands PASS.
 
    LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (no local train): the merge decision and
    break-glass (`forge pr breakglass N [--queue]`) ask ONE gate, `dev_lab.dev.forgelanding.landing_walls` --

@@ -327,7 +327,8 @@ def test_a_promote_refused_on_its_parts_names_the_break_glass_door(
 ) -> None:
     """Every wall teaches: the refusal says how the USER moves the trunk anyway, and the trunk stays.
 
-    A decided FAIL lands on integration (user ruling D166) yet never on the trunk: promote still demands PASS.
+    A decided FAIL lands on integrate/main (user rulings D166, D167 -- a red integrate/main tip holds no landing
+    either) yet never on main: promote still demands PASS.
     """
     bare, repo = clone_pair(tmp_path)
     tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')

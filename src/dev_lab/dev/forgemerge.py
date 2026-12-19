@@ -69,11 +69,12 @@ fifth conditions, which a serve host posts):
   merge is the one place no client can skip it; a repo declaring no such row is not judged on messages;
 * a head that adds a crate (a ``Cargo.toml``) carries a measured ``Port-Measured:`` trailer
   (:func:`dev_lab.dev.portmeasure.unmeasured`, MEASURE-BEFORE-PORTING);
-* integration's tip does not stand red: while its ``tests/cargo`` is failing or not yet run, only a fix PR naming
-  that tip (``Fixes-Red: <sha>``) merges (:mod:`dev_lab.dev.forgetipred`, TIP-RED-STOPS-MERGES, D125 (a));
 * every merge commit its head adds over integration declares each file its parents conflict on
   (:func:`dev_lab.dev.mergeresolution.unresolved`, MERGE-RESOLUTION-DECLARED) -- the one place no client and no
   web-UI merge can skip it.
+
+A red integrate/main tip is never a condition (user ruling D167): it is said as a trunk-debt note
+(:func:`dev_lab.dev.forgetipred.tip_red`) and ``integrate promote`` keeps it off main.
 
 Otherwise the PR stays open and the missing conditions are said in its one integration comment. The merge
 is a MERGE COMMIT (``Do: merge``, never squash or rebase), pinned to the judged head (``head_commit_id``: a
@@ -424,14 +425,13 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
     others = (*independent.refusals, *others)  # REVIEW BY ANOTHER SESSION (2026-11-29, F)
     others = (*map(str, merge_walls(root, client, pull)), *others)  # D323-REVIEWER: contracts tier only (D335 (2))
     others = (*map(str, landing_walls(root, client, pull, breakglass=False)), *others)  # the landing gate
-    if (red := tip_red(root, client, policy, pull.body)) is not None:  # TIP-RED-STOPS-MERGES (D125 (a))
-        others = (red, *others)
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too
         others = (HELD.format(n=number), *others)
     waiting = found.waiting and len(others) == len(found.others)
-    notes = (*found.notes, *compared, *independent.notes)
+    debt = tip_red(root, client, policy)  # a red integrate/main tip: reported, never a wait (D167)
+    notes = (*found.notes, *compared, *independent.notes, *filter(None, [debt]))
     return Decision(others, found.message, found.review, found.unreviewed, notes, waiting)
 
 
