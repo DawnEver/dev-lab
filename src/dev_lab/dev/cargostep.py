@@ -42,7 +42,7 @@ import tomllib
 from collections.abc import Callable, Iterable
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import IO, TYPE_CHECKING, Final
+from typing import IO, TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
 from lab_commons.hpc.builds import FULL, INCREMENTAL
@@ -304,11 +304,12 @@ def items(root: Path, sha: str) -> list[dict[str, str]]:
     ]
 
 
-def run_item(item: dict[str, str]) -> dict[str, object]:
+def run_item(item: dict[str, str]) -> dict[str, Any]:
     """:data:`ITEM_ENTRY`: run one :func:`items` entry in the task's tree (its cwd); ``{'exit': 0, 'node': id}``.
 
-    A red raises the array's ``Failed`` naming each failing test (:func:`~dev_lab.dev._cargo_failures.item_result`),
-    so the item is an ERROR whose record names the test; no cargo on the node raises, an ERROR naming the toolchain.
+    A red RETURNS its exit and the reason naming each failing test (:func:`~dev_lab.dev._cargo_failures.item_result`),
+    so the item is REJECTED (a decided red) and its record names the test; no cargo on the node raises, an ERROR
+    naming the toolchain.
     """
     cargo = shutil.which('cargo')
     if cargo is None:

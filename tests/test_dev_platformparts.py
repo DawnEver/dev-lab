@@ -557,3 +557,16 @@ def test_planted_an_empty_collection_names_no_collection_failure() -> None:
     said = forgerunpost_reason(NotSubmitted(nothing_collected(TREE, 'tests', '')))
     assert 'collection failed' not in said
     assert 'not submitted' in said
+
+
+def test_a_part_refusal_leads_with_its_cause_not_the_record_name() -> None:
+    """Measured 2026-12-19: 'released: part refused (exit 5) -- requeued by its class: the cargo record for <40-hex>'.
+
+    The status limit cut the release there, before the cause; every refusal now opens with what it found.
+    """
+    record = _record({})
+    with pytest.raises(platformparts.PartRefusal) as refused:
+        platformparts.part_of(record)
+    sha = str(record['sha'])
+    assert str(refused.value).startswith(f'covers no test: the {record["platform"]} record of {sha[:12]} ')
+    assert sha not in str(refused.value), 'the short sha, never the 40-hex one'

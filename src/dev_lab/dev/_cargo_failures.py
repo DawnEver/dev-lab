@@ -11,9 +11,9 @@ A run that COMPILED NOTHING it could test is a distinct reason: kind :data:`COMP
 ``error[...]`` line (else the first ``error:`` line), so a build break never reads as a test assertion.
 Every reason text is bounded at :data:`REASON_CHARS`.
 
-THE SAME CELLS ON EVERY PATH (#1999 follow-up). The cluster item (:func:`item_result`) raises the array's
-``Failed`` with the parent cell's reason and carries every failing test's reason back in its value, so the
-released record names them; verify's targeted and workspace steps read their teed output through :class:`Tap`
+THE SAME CELLS ON EVERY PATH (#1999 follow-up). The cluster item (:func:`item_result`) returns its exit with the
+parent cell's reason and every failing test's reason, so the released record names them;
+verify's targeted and workspace steps read their teed output through :class:`Tap`
 and :func:`step_report`, so a red names ``<node>::<binary>::<test>`` beside the step.
 
 A RED LINT CELL NAMES EACH FINDING (D107 (1): break-glass refuses a failing id new at the head, and a command cell
@@ -31,11 +31,10 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from typing import IO, TYPE_CHECKING, Final, cast
+from typing import IO, TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.hpc.testcells import TestCell
-from lab_commons.hpc.worker import Failed
 from lab_commons.log import emit
 from lab_commons.outcomes import Cell, Reason, Status
 
@@ -255,18 +254,21 @@ def spawn_captured(command: list[str], *, cwd: Path) -> tuple[int, str]:
     return code, ''.join(seen)
 
 
-def item_result(name: str, command: str, code: int, output: str) -> dict[str, object]:
-    """A cluster item's value: ``{'exit': 0, 'node': name}`` on a pass; a red raises ``Failed`` naming its tests.
+def item_result(name: str, command: str, code: int, output: str) -> dict[str, Any]:
+    """A cluster item's value: ``{'exit': 0, 'node': name}`` on a pass; on a red its exit, ``reason`` and ``failures``.
 
-    The raise carries the parent cell's reason (:func:`cells`) and ``failures`` -- each failing test's cell id ->
-    its reason -- so the released record names the test, its panic or the compile error, not ``exited N``.
+    The ``reason`` is the parent cell's (:func:`cells`); ``failures`` maps each failing test's cell id to its reason.
+
+    RETURNED, never raised: the entry runner records a returned non-zero exit as REJECTED (a decided red, the part a
+    FAIL), but anything RAISED as ERROR -- retryable, no answer. Measured 2026-12-19: raising ``Failed`` made every red
+    cargo item unanswered, so the part was refused as INCONCLUSIVE, never posted, and requeued on the other account.
     """
     if not code:
         return {'exit': 0, 'node': name}
     found = cells(name, command, code, output)
     reason = found[name].cell.reason or Reason('exit', f'{name} exited {code}')
     named = {one: (cell.cell.reason.text if cell.cell.reason else '') for one, cell in found.items() if one != name}
-    raise Failed(reason, {'exit': code, 'node': name, 'failures': named})
+    return {'exit': code, 'node': name, 'reason': {'kind': reason.kind, 'text': reason.text}, 'failures': named}
 
 
 def step_report(name: str, command: str, code: int, output: str) -> StepReport:

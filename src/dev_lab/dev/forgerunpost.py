@@ -136,7 +136,9 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
     door = build_log_door(log)  # the log's key is in its path: the door names only the read (a status is cut at 139)
     cause = ' '.join(str(why).split()) or type(why).__name__
     # A log holds the whole cause and its path fills the cut alone: its context names the part, the status its read.
-    detail = f' {log}' + (f' ({door})' if door else '') if log else f': part {run.platform} not submitted -- {cause}'
+    detail = (
+        f' {log}' + (f' ({door})' if door else '') if log else f': not submitted -- {cause}'
+    )  # the context names the part
     if died := collection_died(str(why)):  # the collector's one cause leads: the refusal around it would cut it off
         detail = f': collection failed: {died}'
     return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=detail)

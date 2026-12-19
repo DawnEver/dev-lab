@@ -18,7 +18,6 @@ from lab_commons.box import Refused
 from lab_commons.compute.measured import Measured
 from lab_commons.hpc.builds import INCREMENTAL, Builds
 from lab_commons.hpc.config import Cost
-from lab_commons.hpc.worker import Failed
 
 from dev_lab.dev import _cargo_failures, cargostep, cargowall, heavybox, localpart, verify
 from dev_lab.dev._famconfig_cargo_rows import (
@@ -472,16 +471,15 @@ def _spawned(code: int, output: str) -> Callable[..., tuple[int, str]]:
 def test_a_red_cluster_item_carries_its_failing_tests_back_in_its_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The cluster path said only ``exited 101``: the item's Failed reason and value now name the test."""
+    """The cluster path said only ``exited 101``: the item's returned reason and failures now name the test."""
     planted = _cargo_output([('a', ''), ('every_fixture', 'tests/expm_is_scipy.rs:98:5')])
     monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: 'cargo')
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, planted))
     item = {'manifest': 'rust/Cargo.toml', 'command': 'test', 'node': _PARENT}
-    with pytest.raises(Failed) as failed:
-        cargostep.run_item(item)
-    assert failed.value.reason.text.endswith('exited 101: 1 failing test(s): expm_is_scipy::every_fixture')
-    assert failed.value.value == {
+    failed = cargostep.run_item(item)
+    assert str(failed['reason']['text']).endswith('exited 101: 1 failing test(s): expm_is_scipy::every_fixture')
+    assert {k: failed[k] for k in ('exit', 'node', 'failures')} == {
         'exit': 101,
         'node': _PARENT,
         'failures': {
@@ -490,9 +488,8 @@ def test_a_red_cluster_item_carries_its_failing_tests_back_in_its_record(
         },
     }
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, _COMPILE_ERROR))
-    with pytest.raises(Failed) as broken:
-        cargostep.run_item(item)
-    assert broken.value.reason.kind == _cargo_failures.COMPILE
+    broken = cargostep.run_item(item)
+    assert broken['reason']['kind'] == _cargo_failures.COMPILE
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(0, planted))
     assert cargostep.run_item(item) == {'exit': 0, 'node': _PARENT}
 
@@ -515,17 +512,15 @@ def test_a_cargo_refusal_with_no_diagnostic_names_its_error_line_in_the_record(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, refusal))
     item = {'manifest': 'rust/Cargo.toml', 'command': 'clippy', 'node': 'cargo clippy rust/Cargo.toml'}
-    with pytest.raises(Failed) as failed:
-        cargostep.run_item(item)
-    assert failed.value.reason.text == (
+    failed = cargostep.run_item(item)
+    assert failed['reason']['text'] == (
         'cargo clippy rust/Cargo.toml exited 101: error: the lock file /t/Cargo.lock needs to be updated but '
         '--locked was passed to prevent this'
     )
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, 'Killed\n'))
-    with pytest.raises(Failed) as killed:
-        cargostep.run_item(item)
+    killed = cargostep.run_item(item)
     assert (
-        killed.value.reason.text
+        killed['reason']['text']
         == 'cargo clippy rust/Cargo.toml exited 101 with no parsable finding; it last said: Killed'
     )
 
@@ -743,9 +738,8 @@ def test_a_red_clippy_cluster_item_and_verify_step_name_each_finding(
     monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: 'cargo')
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, planted))
-    with pytest.raises(Failed) as failed:
-        cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'clippy', 'node': _CLIPPY})
-    assert list(cast('dict[str, Any]', failed.value.value)['failures']) == [finding]
+    failed = cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'clippy', 'node': _CLIPPY})
+    assert list(cast('dict[str, Any]', failed['failures'])) == [finding]
 
     def tee(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
         del cwd
