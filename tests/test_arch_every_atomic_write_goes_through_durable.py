@@ -29,8 +29,8 @@ EXEMPT: Final[dict[str, str]] = {
     'src/dev_lab/dev/hook_install.py': 'a hook shim gets its executable bit before the rename',
     'src/dev_lab/ops/configdoor.py': "a config file gets its predecessor's mode before the rename",
     'src/dev_lab/supervise/card.py': 'a card is made 0644 before the rename whatever the umask',
-    'src/dev_lab/dev/retention.py': 'a pack is a tar streamed from a tree to its .part, never one bytes value in '
-    'memory; durable_write takes the whole content',
+    'src/dev_lab/dev/_retention_paths.py': 'a pack is a tar streamed from a tree to its .part, never one bytes '
+    'value in memory; durable_write takes the whole content',
 }
 
 #: One-argument renames in src; MEASURED 2026-12-03 (a floor refuses an unread corpus).
