@@ -1,0 +1,5 @@
+error: kernel: `diff` is UNSUPPORTED until its checker lands (B66 P3); door: remove `diff` until then -- nothing is accepted that nothing verifies (D595)
+ --> tests/ui/fail_diff_unsupported.rs:3:46
+  |
+3 | #[kernel(leaf = "f", statement = "identity", diff = analytic)]
+  |                                              ^^^^

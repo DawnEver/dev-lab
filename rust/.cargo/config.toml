@@ -1,0 +1,3 @@
+# Every tool cache lives under output/cache/<tool>/ (layout.toml tool_caches); paths are relative to rust/.
+[build]
+target-dir = "../output/cache/cargo"
