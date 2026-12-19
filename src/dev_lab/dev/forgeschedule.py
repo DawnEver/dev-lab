@@ -115,6 +115,7 @@ from dev_lab.dev.forgework import GITEA, Client
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.roles import HPC, TESTS, optional_needs_each, optional_parts, roles_at
 from dev_lab.dev.vocabularies import vocabulary
 
@@ -287,12 +288,13 @@ def _is_train(ref: str, trains: Sequence[str]) -> bool:
 def landing(root: Path, ref: str, schedule: Schedule, policy: Policy) -> bool:
     """Whether *ref* is a LANDING candidate under D558.
 
-    The integration branch, a task's ``pr/<task>/integration``, a declared train, or a branch ``classes_by_ref``
-    classes. A per-feature ref is not, PR open or not: it is never offered, and a held run of it is cancelled and
-    released (:func:`dev_lab.dev.forgesupersede.superseding_tip`).
+    The integration branch, a task's ``pr/<task>/integration``, the rolling relock (:mod:`dev_lab.dev.relock`'s
+    branch: it lands as its own PR, so a serve host must produce its parts -- served only while that PR is open), a
+    declared train, or a branch ``classes_by_ref`` classes. A per-feature ref is not, PR open or not: it is never
+    offered, and a held run of it is cancelled and released (:func:`dev_lab.dev.forgesupersede.superseding_tip`).
     """
     return (
-        ref == policy.integration
+        ref in {policy.integration, RELOCK_BRANCH}  # the relock: measured 2026-12-19, #387 waited 30 h on parts
         or taskhead.task_of(ref) is not None  # D558: a task's integration branch (taskhead), PR opened or not
         or _is_train(ref, train_refs(root))
         or schedule.class_of(ref) is not None
