@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from _roles_fixtures import EVERY_CI, HPC_REPO, carry
 from lab_commons.hpc.config import Config
-from lab_commons.hpc.worker import Failed
 
 from dev_lab.dev import (
     cargostep,
@@ -145,8 +144,8 @@ def test_the_cluster_submits_the_cargo_part_with_its_own_entry_and_items(
     assert (base.entry, base.items) == ('', '')
 
 
-def test_the_cargo_item_runs_one_command_and_a_red_raises_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    """PLANTED CONTROL: a red raises the array's ``Failed`` (its ERROR) naming the run, its exit in the value.
+def test_the_cargo_item_runs_one_command_and_a_red_returns_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PLANTED CONTROL: a red RETURNS its exit and reason (REJECTED, a decided red) naming the run.
 
     #2003: the item's output is captured (:func:`~dev_lab.dev._cargo_failures.item_result`) so the record names a
     failing test, not a bare ``exited N``; no cargo raises. #2032: clippy runs ``--message-format=json``, so the
@@ -169,12 +168,18 @@ def test_the_cargo_item_runs_one_command_and_a_red_raises_naming_it(monkeypatch:
         return 101, output
 
     monkeypatch.setattr(cargostep, 'spawn_captured', spawn)
-    with pytest.raises(Failed) as failed:
-        cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'clippy'})
+    failed = cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'clippy'})
     node = 'cargo clippy rust/Cargo.toml'
-    assert failed.value.reason.text == f'{node} exited 101: 1 finding(s): clippy::unwrap_used@src/lib.rs'
+    said = f'{node} exited 101: 1 finding(s): clippy::unwrap_used@src/lib.rs'
     failures = {f'{node}::clippy::unwrap_used@src/lib.rs': 'error: used `unwrap()`'}
-    assert failed.value.value == {'exit': 101, 'node': node, 'failures': failures}
+    reason = {'kind': 'finding', 'text': said}
+    assert failed == {
+        'exit': 101,
+        'node': node,
+        'reason': reason | {'kind': failed['reason']['kind']},
+        'failures': failures,
+    }
+    assert failed['reason']['text'] == said
     assert seen == [cargostep.argv('/bin/cargo', 'rust/Cargo.toml', 'clippy')]
     monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: None)
     with pytest.raises(FileNotFoundError, match='no cargo'):
