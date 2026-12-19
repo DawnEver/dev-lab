@@ -15,16 +15,21 @@ from _forge_state import StateForge
 from _roles_fixtures import EVERY_CI, HPC_REVIEWED, carry
 from test_dev_forgereview import _DECLARED, FakeCommand, _can, _work
 
+from dev_lab.dev import forgemerge
 from dev_lab.dev.ciworkflows import workflows
 from dev_lab.dev.forge import Forge
+from dev_lab.dev.forgegates import Wall
 from dev_lab.dev.forgeheadgate import GATES
+from dev_lab.dev.forgelanding import REVIEW as NEEDS_REVIEW
 from dev_lab.dev.forgemerge import Decision
 from dev_lab.dev.forgemergeready import ready
 from dev_lab.dev.forgereview_claim import DUE, WAITS
 from dev_lab.dev.forgereview_command import Runner
+from dev_lab.dev.forgereview_independent import Independence
 from dev_lab.dev.forgereview_job import review_run
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.forgework import ACTIONS_BOT
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.platformparts import REVIEW_CONTEXT
 from dev_lab.dev.reviewturn import REVIEW_DUE_SAID, REVIEW_LABEL, review_turn
 
@@ -202,3 +207,33 @@ def test_on_github_a_users_success_is_no_review_and_the_decision_still_calls_it_
         status_post(forge, 'c' * 40, context=REVIEW_CONTEXT, state='success', description='clean')
         forge.login = ACTIONS_BOT
         assert review_turn(forge, number, 'c' * 40, decision, env={}) == said, (host, poster)
+
+
+@pytest.mark.parametrize('needs', [True, False])
+def test_a_head_the_landing_refuses_unreviewed_is_the_head_the_decision_calls_due(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    needs: bool,  # noqa: FBT001 -- parametrized
+) -> None:
+    """One 'needs a review': a judge-reviewed (advisory) head whose landing wants a review gets DUE, not silence.
+
+    The advisory gate reports nothing (``review`` None); the landing's LANDING-NEEDS-REVIEW wall is what asks, and it
+    is never the 'other' condition it would wait on. PLANTED CONTROL: no such wall, nothing is posted.
+    """
+    forge = StateForge()
+    head = 'c' * 40
+    number = forge.add_pull('pr/x', _BASE, title='add x', sha=head)
+    wall = Wall(NEEDS_REVIEW, f'#{number} head {head[:12]} changes substantive freeze.toml', 'have the review run')
+    monkeypatch.setattr(forgemerge, 'review_gate', lambda *_a, **_k: lambda _s: None)
+    monkeypatch.setattr(forgemerge, 'unreviewed_waiver', lambda *_a, **_k: None)
+    monkeypatch.setattr(forgemerge, 'against_base', lambda *_a, **_k: ())
+    monkeypatch.setattr(forgemerge, 'decide', lambda *_a, **_k: Decision(others=(), message='m'))
+    monkeypatch.setattr(forgemerge, 'external', lambda *_a, **_k: False)
+    monkeypatch.setattr(forgemerge, 'independence', lambda *_a, **_k: Independence())
+    monkeypatch.setattr(forgemerge, 'merge_walls', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgemerge, 'landing_walls', lambda *_a, **_k: [wall] if needs else [])
+    monkeypatch.setattr(forgemerge, 'tip_red', lambda *_a, **_k: None)
+    found = forgemerge.judged(tmp_path, forge, load_policy(tmp_path), branch='pr/x', number=number, head=head)
+    assert (found.review == str(wall)) is needs
+    assert review_turn(forge, number, head, found, env={}) == (REVIEW_DUE_SAID if needs else '')
+    assert _review(forge, head) == (('pending', DUE) if needs else None)

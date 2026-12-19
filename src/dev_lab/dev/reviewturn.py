@@ -57,8 +57,8 @@ def review_turn(
         latest = None  # a success the gate does not count is no review (dev-lab #38): the decision still asks for one
     if latest is not None and not (latest.state == 'pending' and latest.description.startswith((WAITS, DUE))):
         return ''
-    if decision.others:
-        why = (WAITS + '; '.join(decision.others))[:DESCRIPTION]
+    if others := [one for one in decision.others if one != decision.review]:  # the review's own wall is not another
+        why = (WAITS + '; '.join(others))[:DESCRIPTION]
         if latest is None or latest.description != why:
             post_review(client, head, state='pending', description=why)
         return '; review waits'
