@@ -374,6 +374,24 @@ def test_a_listing_the_forge_pages_nothing_of_is_read_whole_once(server, count: 
     assert [a.id for a in listing(built)] == [item['id'] for item in whole]
 
 
+def test_a_listing_the_forge_pages_nothing_of_is_read_whole_while_it_grows(server) -> None:
+    """MEASURED 2026-12-19 on both cluster accounts: a growing unpaged listing was refused as partial.
+
+    ``issues/79/assets answered page 3 with page 2 ... refusing a partial read`` held every cargo run in 'publishing'
+    for hours. The endpoint pages nothing, but runs upload records between the reads: page 1, page 2 and the
+    one-item probe each answered a LONGER whole listing, so the probe never matched the repeated page and the read
+    was refused.
+    Asked for one item, a forge that pages answers at most one; answering more is the whole listing, read once.
+    PLANTED CONTROL: test_a_forge_that_ignores_paging_is_refused_not_read_forever still refuses a truncated page.
+    """
+    answer('GET', '/repos/o/r/releases', (200, [{'id': 9, 'tag_name': forgerecords.RECORDS_TAG}]))
+    held = [_asset(i, f'run-{i:040x}-linux-r1.json.gz') for i in range(1, 53)]
+    answer('GET', '/repos/o/r/releases/9/assets', (200, held[:50]), (200, held[:51]), (200, held[:51]))
+    answer('GET', '/repos/o/r/releases/9/assets?per_page=1&page=1', (200, held))
+    built = client(Forge('github.com', 'o', 'r'), Loopback(server))
+    assert [a.id for a in listing(built)] == [item['id'] for item in held]
+
+
 def _purge(server, tmp_path: Path, mode: str) -> int:
     old = {**_asset(2, f'unit-{"d" * 64}-{"f" * 64}.tar.gz'), 'size': 300}
     kept = [

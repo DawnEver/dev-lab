@@ -84,8 +84,8 @@ def pages(client: Client, path: str, query: Mapping[str, str], *, bound: int | N
         params = dict(query) | {client.backend.page_param: str(_PAGE), 'page': str(page)}
         listed = client.call('GET', f'{path}?{urllib.parse.urlencode(params)}')
         if bound is None and listed and listed == previous:
-            if _unpaged(client, path, query, listed):
-                return found
+            if (whole := _unpaged(client, path, query)) is not None:
+                return whole
             msg = f'{path} answered page {page} with page {page - 1}: the forge ignores paging; refusing a partial read'
             raise ListingIncomplete(msg)
         found += listed
@@ -96,15 +96,18 @@ def pages(client: Client, path: str, query: Mapping[str, str], *, bound: int | N
     raise ListingIncomplete(msg)
 
 
-def _unpaged(client: Client, path: str, query: Mapping[str, str], whole: list[Any]) -> bool:
-    """Whether the listing at *path* pages nothing, so *whole* -- its answer to page 1 and to page 2 -- is all of it.
+def _unpaged(client: Client, path: str, query: Mapping[str, str]) -> list[Any] | None:
+    """The whole listing at *path* when it pages nothing; ``None`` when it pages.
 
-    Asked for ONE item, a forge that pages answers one; the same *whole* again is a forge applying neither the page
-    size nor the page number to this listing: there is no page to be missing. The count answered against the count
-    asked decides -- the door's JSON read carries no ``Link`` or ``X-Total-Count`` header to ask instead.
+    Asked for ONE item, a forge that pages answers at most one; answering more is a forge applying neither the page
+    size nor the page number to this listing, so that answer is all of it, read once. The count answered against the
+    count asked decides -- the door's JSON read carries no ``Link`` or ``X-Total-Count`` header to ask instead.
+    Measured 2026-12-19: comparing that answer with the repeated page refused a listing that GREW between the reads
+    (runs upload records meanwhile), holding every cluster run in 'publishing'.
     """
     params = dict(query) | {client.backend.page_param: '1', 'page': '1'}
-    return client.call('GET', f'{path}?{urllib.parse.urlencode(params)}') == whole
+    one: list[Any] = client.call('GET', f'{path}?{urllib.parse.urlencode(params)}')
+    return one if len(one) > 1 else None
 
 
 def issues(client: Client, *, state: str = 'all') -> tuple[Mapping[str, Any], ...]:

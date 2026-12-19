@@ -265,7 +265,7 @@ def _record(
     door: str = '',
 ) -> list[dict[str, object]]:
     """Append one grant per *wanted* item, each carrying its proof (*prompt*, *session*, *transcript*, *door*)."""
-    digest = hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]
+    digest = hashlib.sha256(prompt.encode('utf-8', 'surrogatepass')).hexdigest()[:16]  # B108
     grants: list[dict[str, object]] = [
         {'event': 'granted', 'id': secrets.token_hex(6), 'verb': verb, 'slug': slug, 'session': session,
          'promptHash': digest, 'prompt': prompt, 'transcript': transcript, 'at': at,
