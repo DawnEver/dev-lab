@@ -101,6 +101,7 @@ GAPS: Final[dict[str, str]] = {
     'STATUS-VIA-DOORS': 'the forbidden status contexts are an argument value, not a prefix',
     'HPC-THROUGH-THE-DOOR': _HOST,
     'REMOTE-WRITE-THROUGH-A-DOOR': _HOST,
+    'PYTHON-STDIN': 'the `-` follows any flags at any interpreter path, and a heredoc is shell syntax, not argv',
 }
 
 

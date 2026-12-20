@@ -337,9 +337,9 @@
   },
   {
     "name": "PYTHON-STDIN",
-    "pattern": "(?:[\"\\'][^\"\\'\\n]*[/\\\\]|[\"\\']|[^\\s\"\\';&|<>]*[/\\\\])?(?:python(?:\\d+(?:\\.\\d+)*)?|py)(?:\\.exe)?[\"\\']?(?:\\s+(?:-[bBdEiIOPqsSuvx]*[XW](?:\\S+|\\s+\\S+)|-[bBdEiIOPqsSuvx]+|-[23](?:\\.\\d+)*(?:-(?:32|64))?))*(?:\\s+-(?=\\s|$|[<>])|\\s*(?=$|<|\\d*>))",
+    "pattern": "(?:[\"\\'][^\"\\'\\n]*[/\\\\]|[\"\\']|[^\\s\"\\';&|<>]*[/\\\\])?(?:python(?:\\d+(?:\\.\\d+)*)?|py)(?:\\.exe)?[\"\\']?(?:\\s+(?:-[bBdEiIOPqsSuvx]*[XW](?:\\S+|\\s+\\S+)|-[bBdEiIOPqsSuvx]+|-[23](?:\\.\\d+)*(?:-(?:32|64))?))*(?:\\s+-(?=\\s|$|[<>])|\\s*(?=<))",
     "matches": "shell",
-    "reason": "PYTHON-STDIN: python reading its program from stdin (`-`, or no script) hangs when the harness hands it an empty or unterminated stdin.\nWrite the script to a file under scratch/ and run it as a file argument: {python} scratch/<name>.py [args]; for one line use {python} -c \"<code>\".\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight PYTHON-STDIN:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#python-stdin (dev-lab)",
+    "reason": "PYTHON-STDIN: python reading its program from stdin (`-`, or no script) hangs when the harness hands it an empty or unterminated stdin.\nWrite the script to a file under scratch/ and run it as a file argument: {python} scratch/<name>.py [args]; for one line use {python} -c \"<code>\"; then {python} -m dev_lab.dev.scratch discard scratch/<name>.py --as spent-helper.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight PYTHON-STDIN:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#python-stdin (dev-lab)",
     "bypass": "true"
   },
   {

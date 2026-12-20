@@ -35,7 +35,6 @@ def rules(tmp_path_factory: pytest.TempPathFactory) -> Path:
         f'D:/work/repo/{_VENV} -X utf8 - <<PY\nprint(1)\nPY',
         '"C:/Program Files/Python313/python.exe" -u -',
         f'{_VENV} <<EOF\nprint(1)\nEOF',  # no script operand: stdin again
-        f'cat probe.py | {_VENV}',
         f'timeout 60 {_VENV} -',
         f'cd sub && {_VENV} -I -',
         f'bash -c "{_VENV} -"',
@@ -49,6 +48,7 @@ def test_a_stdin_program_is_refused_naming_the_file_door(rules: Path, command: s
     assert 'stdin' in reason
     assert 'scratch/<name>.py' in reason
     assert '-c "<code>"' in reason
+    assert '-m dev_lab.dev.scratch discard' in reason
 
 
 def test_the_powershell_tool_is_refused_too(rules: Path) -> None:

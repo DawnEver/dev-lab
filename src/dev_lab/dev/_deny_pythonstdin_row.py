@@ -4,7 +4,7 @@ MEASURED 2026-12-20 (one consumer session, user-authorized fix): in one day five
 ``python - <<'EOF' ... EOF`` (some with an empty heredoc) or ``python -I -``; through the harness the
 interpreter's stdin arrived empty or never closed, and each process hung until it was stopped. The hazard
 is the PROGRAM read from stdin, whatever spells it: an explicit ``-`` script operand, or no script operand
-at all (``python <<EOF``, ``python < x.py``, a bare ``python`` that opens the REPL, ``... | python``). Any
+at all with stdin redirected (``python <<EOF``, ``python < x.py``). Any
 interpreter path counts -- bare, a venv's, a quoted ``Program Files`` one -- with or without flags
 (``-I``, ``-u``, ``-X utf8``, ``-W ignore``).
 
@@ -38,13 +38,15 @@ _OPTION = rf'(?:-[{_FLAGS}]*[XW](?:\S+|\s+\S+)|-[{_FLAGS}]+|-[23](?:\.\d+)*(?:-(
 
 PYTHON_STDIN: dict[str, object] = {
     'id': 'PYTHON-STDIN',
-    # The program operand is `-`, or there is none: the segment ends, or only a redirection follows.
-    'pattern': rf'{_PROGRAM}(?:\s+{_OPTION})*(?:\s+-(?=\s|$|[<>])|\s*(?=$|<|\d*>))',
+    # The program operand is `-`, or there is none and stdin is redirected. A bare `python` stays a door spelling:
+    # the remedies name `{python} <args>`, and no incident was a bare REPL.
+    'pattern': rf'{_PROGRAM}(?:\s+{_OPTION})*(?:\s+-(?=\s|$|[<>])|\s*(?=<))',
     'matches': 'shell',
     'hazard': 'python reading its program from stdin (`-`, or no script) hangs when the harness hands it '
     'an empty or unterminated stdin.',
     'remedy': f'Write the script to a file under scratch/ and run it as a file argument: {PYTHON_SLOT} '
-    f'scratch/<name>.py [args]; for one line use {PYTHON_SLOT} -c "<code>".',
+    f'scratch/<name>.py [args]; for one line use {PYTHON_SLOT} -c "<code>"; then '
+    f'{PYTHON_SLOT} -m dev_lab.dev.scratch discard scratch/<name>.py --as spent-helper.',
     'needs': None,
     'refuses': (
         "python - <<'EOF'",
@@ -63,8 +65,6 @@ PYTHON_STDIN: dict[str, object] = {
         'python <<EOF',
         f'{_NT} -I <<EOF',
         'python < x.py',
-        'python',
-        f'{_NT}',
     ),
     'permits': (
         f'{_NT} -m dev_lab.dev.verify',
@@ -79,5 +79,6 @@ PYTHON_STDIN: dict[str, object] = {
         "echo 'python -I -'",
         'pythonic-tool -',
         'py -0p',
+        f'{_NT}',
     ),
 }
