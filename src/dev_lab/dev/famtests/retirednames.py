@@ -9,7 +9,7 @@ only its registry and the registry's tests -- and calls::
     REGISTRY = retired.load(ROOT)
 
     def test_no_retired_spelling_in_the_tree() -> None:
-        assert_no_retired_spelling(REGISTRY, files, exempt=(ROOT / 'retired.toml', Path(__file__)))
+        assert_no_retired_spelling(REGISTRY, files, exempt=(*retired.lab_files(ROOT), Path(__file__)))
 
     @pytest.mark.parametrize('row', REGISTRY.rows, ids=lambda row: f'{row.kind}:{row.spelled}')
     def test_every_row_is_sound(row) -> None:
