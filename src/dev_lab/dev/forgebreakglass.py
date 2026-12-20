@@ -49,7 +49,6 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
-import shutil
 import socket
 import subprocess
 import sys
@@ -59,7 +58,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, cast
 
-import lab_commons.launch as _door
 from lab_commons.config import section
 from lab_commons.log import emit
 
@@ -73,6 +71,7 @@ from dev_lab.dev.forgedraft import mark_ready
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import Wall, counts_as_verdict
 from dev_lab.dev.forgepause import paused, refusal
+from dev_lab.dev.forgepr import close_landed, landed_at
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, looked_for, roles
@@ -90,7 +89,6 @@ from dev_lab.ops.totp import STEP, write_private
 
 __all__ = ['TABLE', 'carry_catch_up', 'failure', 'merge_main', 'promote_trunk', 'retrying', 'wave_main']
 
-_GIT: Final = shutil.which('git') or 'git'
 
 #: The machine-file table naming the endpoint.
 TABLE: Final = 'breakglass'
@@ -522,7 +520,7 @@ class _Door:
                 err=True,
             )
             return 2
-        at = _landed_at(root, pull, self.at) if self.at else ''  # None: refused, said
+        at = landed_at(root, pull, self.at) if self.at else ''  # None: refused, said
         refusals = () if at is None else self.gates(root, client, replace(pull, head_sha=at) if at else pull)
         if at is None or refusals:
             for wall in refusals:
@@ -543,7 +541,7 @@ class _Door:
             return self._landed(repo, pull.number, at, status, said)
         send = retrying(self.send, again=lambda: self._merged(pull.number) is None, sleep=self.sleep)
         status, said = send(self.config, request)
-        return self._outcome(repo, pull.number, status, said)
+        return self._outcome(repo, pull, status, said, head)
 
     def _landed(self, repo: str, number: int, at: str, status: int, said: str) -> int:
         """Say ``LANDED`` (the PR stays open) on the server's ok, else ``NOT LANDED`` with its cause; exit 0, 2 or 1.
@@ -565,12 +563,14 @@ class _Door:
             return None
         return landed if landed.merged else None
 
-    def _outcome(self, repo: str, number: int, status: int, said: str) -> int:
+    def _outcome(self, repo: str, pull: PullRequest, status: int, said: str, head: str) -> int:
         """Say ``MERGED`` with the sha the forge holds, else ``NOT MERGED`` with its cause; exit 0, 2 or 1.
 
         G-BG-BRANCH-GONE: the forge is the judge: a server ``ok`` the forge does not hold merged is refused too, and
         a server that failed after the forge merged it is MERGED, naming the wave audit; a MERGED files findings.
+        A server ``ok`` whose base branch holds its merge while the forge shows the PR open is MERGED, the PR closed.
         """
+        number = pull.number
         landed = None if status == _REFUSED else self._merged(number)
         if landed is not None:
             if status != 0:
@@ -580,6 +580,10 @@ class _Door:
             for line in (done, *file_landed(self.client, landed), *file_recent(self.client)):  # D173: never lost
                 emit(f'[breakglass] {line}')
             sessionprs.ended(forge_from_remote(self.root), number)  # TASK-HEARS-ITS-FORGE-EVENTS
+            return 0
+        if status == 0 and (sha := close_landed(self.client, self.root, pull, said, head)):
+            emit(f'[breakglass] MERGED {repo}#{number} as {sha:.12}: {said}; {pull.base} holds it, PR closed')
+            sessionprs.ended(forge_from_remote(self.root), number)
             return 0
         if status == 0:
             cause = f'the server answered {said or "(nothing)"!r} but the forge still holds it open'
@@ -614,43 +618,6 @@ class _Door:
             said = f'carried {", ".join(carried)} from {pull.head_sha[:12]}' if carried else 'carried no verdict'
             emit(f'[breakglass] {repo}#{pull.number}: {said} (forgecarry.equivalent)')
         return done.sha
-
-
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return _door.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
-                          check=False, timeout=120)  # fmt: skip
-
-
-def _landed_at(root: Path, pull: PullRequest, at: str) -> str | None:
-    """``--at``: *at* as a full sha when it is the head or an ancestor of it, else ``None``.
-
-    Never collapsed to ``''`` when it IS the head: the PR's forge merge lands whatever head the forge holds by then
-    (v1 #3364 landed a commit pushed after the review), so a named sha always takes the exact path (a merge commit
-    of THAT sha, :func:`dev_lab.ops.breakglassforge.merge_at`).
-
-    ``None`` is refused, and said with its door.
-
-    The PR head is fetched (``refs/pull/<n>/head``, through the retry door) only when this checkout lacks a commit.
-    """
-
-    def full() -> str:
-        return _git(root, 'rev-parse', '--verify', '--quiet', f'{at}^{{commit}}').stdout.strip()
-
-    held = _git(root, 'cat-file', '-e', f'{pull.head_sha}^{{commit}}').returncode == 0
-    if not (sha := full()) or not held:
-        run_network_verb(['git', 'fetch', '--quiet', 'origin', f'refs/pull/{pull.number}/head'], cwd=root)
-        sha = full()
-    head = pull.head_sha[:12]
-    if not sha:
-        emit(f'[breakglass] --at {at} names no commit this checkout or #{pull.number} head {head} holds. Door: name a '
-             f'commit of its branch (git log {head}), full or abbreviated', err=True)  # fmt: skip
-        return None
-    if _git(root, 'merge-base', '--is-ancestor', sha, pull.head_sha).returncode != 0:
-        emit(f'[breakglass] {sha[:12]} is not an ancestor of #{pull.number} head {head}: --at lands only a commit the '
-             f'PR holds. Door: name a commit of its branch (git log {head}), or push the reviewed one to it',
-             err=True)  # fmt: skip
-        return None
-    return sha
 
 
 def carry_catch_up(root: Path, client: Client, head: str, caught_up: str) -> tuple[str, ...]:
