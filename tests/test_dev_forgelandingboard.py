@@ -9,9 +9,8 @@ from pathlib import Path
 import pytest
 from _forge_state import StateForge
 
-from dev_lab.dev import forgeadmission, forgefirstreview, forgelanding, forgelandingboard
-from dev_lab.dev.forgefirstreview import post_verdict
-from dev_lab.dev.forgelandingboard import AWAITING, CONFLICT, EVIDENCE, FINAL, FIRST, HELD, board, main
+from dev_lab.dev import forgeadmission, forgelanding, forgelandingboard
+from dev_lab.dev.forgelandingboard import AWAITING, CONFLICT, EVIDENCE, FINAL, HELD, SECURITY, board, main
 from dev_lab.dev.forgepulls import Marker, marker
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.relock import TITLE as RELOCK_TITLE
@@ -31,7 +30,6 @@ def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
     kinds = dict.fromkeys(('tests', 'review', 'merge', 'promote', 'prune'), 'ci') | {'tests': HPC}
     monkeypatch.setattr(forgelanding, 'roles_at', lambda _root: Roles.of_kinds(**kinds))
-    monkeypatch.setattr(forgefirstreview, 'own_change', lambda _client, _number: 'same')
     monkeypatch.setattr(forgeadmission, 'git_merge', lambda *_a: (True, 'a textual merge conflict in a.py: sync it'))
 
 
@@ -50,12 +48,15 @@ def _pull(forge: StateForge, title: str, *, hours: float = 1, body: str = VERDIC
 def _planted(forge: StateForge) -> dict[str, int]:
     """One PR per gate, the awaiting one past 24 h, plus a draft the board never lists."""
     first = _pull(forge, 'first')
-    post_verdict(forge, forge.pr_view(first), seat='seat-2', approve=False, findings='a second path',
-                 missed='existing-mechanism-first')  # fmt: skip
+    head = forge.pr_view(first).head_sha
+    forge.add_review(first, login='judge', state='REQUEST_CHANGES', commit=head)
+    forge.reviews[first][-1]['body'] = (
+        '### Security (holds the merge)\n- `F-1` **HIGH** src/pkg/x.py:3 [injection] a shell string built from input'
+    )
     return {
         HELD: _pull(forge, 'held', labels=[{'name': 'hold'}], mergeable=False),
         CONFLICT: _pull(forge, 'conflict', mergeable=False),
-        FIRST: first,
+        SECURITY: first,
         FINAL: _pull(forge, 'final', path=SCHEMA),
         EVIDENCE: _pull(forge, 'evidence', body='trust me'),
         'parts': _pull(forge, 'parts', part='failure'),
@@ -69,7 +70,7 @@ def test_each_ready_pr_shows_its_current_gate_and_age(tmp_path: Path) -> None:
     planted = _planted(forge)
     rows = {row.number: row for row in board(tmp_path, forge, now=NOW)}
     assert planted['draft'] not in rows
-    for name in (HELD, CONFLICT, FIRST, FINAL, EVIDENCE, AWAITING):
+    for name in (HELD, CONFLICT, SECURITY, FINAL, EVIDENCE, AWAITING):
         assert rows[planted[name]].gate == name, rows[planted[name]]
     assert rows[planted['parts']].gate == EVIDENCE
     assert 'tests/unit=failure' in rows[planted['parts']].detail
@@ -89,7 +90,7 @@ def test_post_keeps_one_comment_on_the_thread_naming_the_overdue(
     (comment,) = forge.comments[thread]
     assert marker(Marker.LANDING_BOARD) in comment['body']
     assert f'#{planted[AWAITING]}' in comment['body']
-    assert f'#{planted[FIRST]}' not in comment['body']
+    assert f'#{planted[SECURITY]}' not in comment['body']
     out = capsys.readouterr().out
     assert 'unchanged' in out
     rows = json.loads(out[: out.rindex(']') + 1])

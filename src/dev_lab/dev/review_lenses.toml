@@ -1,5 +1,5 @@
-# THE FAMILY REVIEW LENSES (D445 (6)): the questions every first review reads a PR through.
-# Read by dev_lab.dev.reviewlenses: `forge review verdict --missed-lens` names one of these, or a line
+# THE FAMILY REVIEW LENSES (D445 (6); D171): the questions the judge reads every PR through, carried in its prompt.
+# Read by dev_lab.dev.reviewlenses: `forge review missed --lens` names one of these the judge missed, or a line
 # `NEW LENS: <question> -- taught by #N` that `forge review lenses --new` collects for the owner to adopt here.
 # A consumer's own lenses stay in its docs-src/review.md.
 

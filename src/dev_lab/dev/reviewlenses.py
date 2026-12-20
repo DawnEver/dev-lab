@@ -1,10 +1,12 @@
-"""THE FAMILY REVIEW LENSES (D445 (6)): the table a first-review verdict's ``--missed-lens`` is checked against.
+"""THE FAMILY REVIEW LENSES (D445 (6), carried by the judge since D171): the questions the judge reads a PR through.
 
-The table is data beside this module (``review_lenses.toml``); ``forge review lenses`` prints it. A verdict names
-the lens its reviewer realizes it missed -- a table lens's name, or ``NEW LENS: <question> -- taught by #N``
-(:func:`missed_lens`) -- and ``forge review lenses --new`` (:mod:`dev_lab.dev.forgefirstreview_cli`) collects
-every NEW LENS line from the verdict comments for the owner to adopt into the table. A consumer's own lenses stay
-in its docs-src/review.md.
+The table is data beside this module (``review_lenses.toml``); ``forge review lenses`` prints it. The judge
+(:mod:`dev_lab.dev.forgereview_bundle`) is handed every lens in its prompt (:func:`judge_payload`), beside the
+family principles. When a later finding or defect shows a lens the judge MISSED, ``forge review missed``
+(:mod:`dev_lab.dev.judgelenses`) records it -- a table lens's name, or ``NEW LENS: <question> -- taught by #N``
+(:func:`missed_lens`) -- and the judge's next prompt carries every recorded miss first (user ruling D171: "也应该要
+带各种审查视角, 会从漏掉的视角里学习"); ``forge review lenses --new`` collects the NEW LENS lines for the owner to
+adopt into the table. A consumer's own lenses stay in its docs-src/review.md.
 """
 
 from __future__ import annotations
@@ -14,19 +16,27 @@ import tomllib
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Any, Final
 
-__all__ = ['TABLE', 'Lens', 'lenses', 'missed_lens', 'new_lens']
+from dev_lab.dev.principles import payload
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+__all__ = ['MISSED', 'TABLE', 'Lens', 'judge_payload', 'lenses', 'missed_lens', 'new_lens']
 
 #: The lens table, beside this module.
 TABLE: Final = Path(__file__).with_name('review_lenses.toml')
+
+#: What a lens the judge missed before says in its prompt, after its question.
+MISSED: Final = 'The judge MISSED this lens on an earlier PR: read the change through it first.'
 
 _NEW: Final = re.compile(r'^NEW LENS: (?P<question>.+?) -- taught by #(?P<issue>\d+)$')
 
 
 @dataclass(frozen=True)
 class Lens:
-    """One family lens: its *name* (what ``--missed-lens`` says) and the *question* it asks."""
+    """One family lens: its *name* (what ``forge review missed --lens`` says) and the *question* it asks."""
 
     name: str
     question: str
@@ -51,11 +61,32 @@ def missed_lens(text: str) -> str:
     if said in {one.name for one in lenses()} or new_lens(said):
         return said
     msg = (
-        f'--missed-lens {said!r} is neither a family lens nor a NEW LENS line: name one that '
+        f'--lens {said!r} is neither a family lens nor a NEW LENS line: name one that '
         '`python -m dev_lab.dev.forge review lenses` prints, or say "NEW LENS: <question> -- taught by #N"'
     )
     raise ValueError(msg)
 
 
-# ORIGINAL: the family review lens table, read by the verdict door (D445 (6))
+def judge_payload(taught: Sequence[str] = ()) -> dict[str, list[dict[str, Any]]]:
+    """The judge's principles payload: the family principles, then every lens -- the *taught* misses first.
+
+    *taught* is the missed lenses recorded (:func:`dev_lab.dev.judgelenses.taught`), each a table lens's name or a
+    NEW LENS line; each row is principle-shaped (``id``, ``name``, ``statement``) so the review method renders it.
+    """
+    missed = [one for one in dict.fromkeys(taught) if one]
+    table = {one.name: one for one in lenses()}
+    rows: list[dict[str, Any]] = []
+    for at, said in enumerate(missed, 1):
+        if said in table:
+            rows.append({'id': f'lens/{said}', 'name': said, 'statement': f'{table[said].question} {MISSED}'})
+        elif (found := new_lens(said)) is not None:
+            rows.append(
+                {'id': f'lens/new-{at}', 'name': f'new lens (#{found[1]})', 'statement': f'{found[0]} {MISSED}'}
+            )
+    rows += [{'id': f'lens/{one.name}', 'name': one.name, 'statement': one.question}
+             for one in table.values() if one.name not in missed]  # fmt: skip
+    return {'principles': [*payload()['principles'], *rows]}
+
+
+# ORIGINAL: the family review lens table (D445 (6)), carried by the judge's prompt (D171)
 __provenance__ = ('original',)

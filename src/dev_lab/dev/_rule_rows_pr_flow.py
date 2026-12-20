@@ -102,9 +102,16 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             '`[tool.dev_lab.ready]` refuses `forge pr breakglass <N>`, sending nothing, unless the head carries a '
             '`success` verdict (an `evidence/` status or a `tests/<part>`; '
             'the review is none) and, when it changes a guarded path, a forge review approving that head '
-            '(`forgegates`).'
+            '(`forgegates`). Past that opt-in, break-glass waives every landing gate but a security finding of the '
+            'judge (D172), and at promotion every frozen receipt but a dependency-bearing file`s (D174: '
+            '`dependencies.toml`, `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock`).'
         ),
-        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgebreakglass.py'),
+        (
+            'tests/test_dev_forgegates.py',
+            'tests/test_dev_forgebreakglass.py',
+            'tests/test_dev_forgelanding.py',
+            'tests/test_dev_frozen_promotion.py',
+        ),
     ),
     (
         'FORGE-DOORS-ARE-CONSENT',

@@ -1,7 +1,7 @@
 """``forge land N...``: each PR gated, checked, merged and re-checked, one outcome line each, resumable and bounded.
 
 The reference is the integrator's landing script (consumer, 2026-12-04): the pass skips the same PRs for the same
-reasons -- hold, a latest first-review verdict other than ``land``, closed, a conflict, the L7/L10 lenses (declared
+reasons -- hold, closed, a conflict, the L7/L10 lenses (declared
 here as skip rules), frozen files, a red pre-merge check -- merges the rest one at a time, and stops when a landing
 breaks integration.
 """
@@ -152,13 +152,9 @@ class Fake:
             now=lambda: 0.0,
         )
 
-    def pull(self, name: str, *, verdict: str = 'land', **raw: object) -> int:
+    def pull(self, name: str, **raw: object) -> int:
         number = self.forge.add_pull(f'pr/t/{name}', 'integrate/main', title=name, sha=f'{name[:1]}' * 40)
         self.forge.pulls[number] |= raw
-        if verdict:
-            self.forge.comments[number].append(
-                {'id': number, 'body': f'[seat-2]\nFIRST-REVIEW: {verdict}', 'html_url': 'c', 'user': {'login': 'a'}}
-            )
         return number
 
 
@@ -184,8 +180,6 @@ def test_the_pass_skips_what_the_script_skipped_and_lands_the_rest(
     fake = Fake()
     planted = {
         'held': fake.pull('held'),
-        'fix': fake.pull('fix', verdict='fix'),
-        'none': fake.pull('none', verdict=''),
         'gone': fake.pull('gone', state='closed'),
         'draft': fake.pull('draft', draft=True),
         'conflict': fake.pull('conflict'),
@@ -206,8 +200,7 @@ def test_the_pass_skips_what_the_script_skipped_and_lands_the_rest(
 
     lines = _lines(capsys)
     expected = {
-        'held': 'SKIPPED held', 'fix': 'SKIPPED first review: the latest verdict is `fix`',
-        'none': 'SKIPPED first review: no verdict', 'gone': 'SKIPPED closed unmerged', 'draft': 'SKIPPED a draft',
+        'held': 'SKIPPED held', 'gone': 'SKIPPED closed unmerged', 'draft': 'SKIPPED a draft',
         'conflict': 'SKIPPED conflict with integrate/main on src/a.py', 'l7': 'SKIPPED L7-pyfunction: rust/pybind',
         'l10': 'SKIPPED L10-started: migration/maps/inventory.toml:1', 'frozen': 'SKIPPED USER-FROZEN-FILES',
         'red': 'SKIPPED pre-merge check red: pyright', 'ok': f'LANDED {planted["ok"]:040d}'[:19],
@@ -578,75 +571,43 @@ def test_a_spent_batch_deadline_refuses_every_undecided_pr(root: Path, capsys: p
     assert fake.merged_now == []
 
 
-# LAND RESOLVED BY HEAD: a task PR that merges continues under a new number with the same head branch; a reviewer's
-# LAND citing the merged, dead number and the live head sha still lands the open PR, and the misdirection is said.
+# THE JUDGE'S FINDINGS (user ruling D173): the seat first review is retired; a security finding holds the PR at the
+# landing gate, and every design or correctness finding is filed into the PR's task backlog, never holding it.
 
 
-def _say(fake: Fake, number: int, body: str) -> None:
-    fake.forge.comments[number].append(
-        {'id': 5000 + len(fake.forge.comments[number]) + number * 10, 'body': body, 'html_url': 'c',
-         'user': {'login': 'a'}}
-    )  # fmt: skip
-
-
-def _at(fake: Fake, number: int, sha: str) -> str:
-    fake.forge.pulls[number]['head']['sha'] = sha
-    return sha
-
-
-def test_a_land_citing_the_merged_number_lands_the_open_pr_with_that_head(
+def test_a_pr_with_no_seat_verdict_lands_and_its_judge_findings_are_filed(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake = Fake()
-    dead = fake.pull('task', verdict='', state='closed', merged=True)
-    live = fake.pull('task', verdict='')
-    _at(fake, dead, 'c0ffee' * 6 + 'c0ff')
-    head = _at(fake, live, '5eed' * 10)
-    _say(fake, dead, f'[seat-2]\nLAND #{dead} at {head[:12]}')
+    number = fake.pull('task')
+    asked: list[tuple[int, bool]] = []
 
-    assert land(root, [live], fake.doors(), dry_run=True) == 0
+    def filed(pull: PullRequest, dry_run: bool) -> list[str]:  # noqa: FBT001 -- the Doors shape
+        asked.append((pull.number, dry_run))
+        return [f'#{pull.number}: judge finding F-1 filed as t B1']
 
+    doors = dataclasses.replace(fake.doors(), filed=filed)
+    assert land(root, [number], doors, dry_run=True) == 0
     out = capsys.readouterr().out
-    assert f'#{live} WOULD-LAND' in out
-    assert f'LAND for {head[:12]} cites merged PR #{dead}; the open PR with that head is #{live}' in out
+    assert f'#{number} WOULD-LAND' in out
+    assert f'[land] #{number}: judge finding F-1 filed as t B1' in out
+    assert land(root, [number], doors) == 0
+    assert asked == [(number, True), (number, False)]  # a dry run files nothing; the real pass files
+    assert fake.merged_now == [number]
 
 
-def test_a_first_review_land_on_the_board_naming_the_head_counts(
+def test_a_judge_security_finding_holds_the_pr_and_files_nothing(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """PLANTED CONTROL: the landing gate's security wall is the one finding that holds the PR."""
     fake = Fake()
-    board = fake.forge.add_issue('landing board')
-    live = fake.pull('task', verdict='')
-    head = _at(fake, live, '5eed' * 10)
-    _say(fake, board, f'FIRST-REVIEW: land #{live} head {head}')
-    doors = fake.doors()
-
-    land(root, [live], doors, dry_run=True)  # the board unread: no verdict
-    assert 'SKIPPED first review: no verdict' in capsys.readouterr().out
-    assert land(root, [live], dataclasses.replace(doors, boards=(board,)), dry_run=True) == 0
-    assert f'#{live} WOULD-LAND' in capsys.readouterr().out
-
-
-def test_a_land_naming_a_moved_head_does_not_count_and_says_so(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    fake = Fake()
-    live = fake.pull('task', verdict='')
-    _at(fake, live, '5eed' * 10)
-    _say(fake, live, f'LAND #{live} at {"1234abc" * 2}')
-
-    land(root, [live], fake.doors(), dry_run=True)
-
-    out = capsys.readouterr().out
-    assert f'#{live} SKIPPED first review: no verdict' in out
-    assert f'LAND for 1234abc1234a cites PR #{live}; no open PR has that head' in out
-
-
-def test_a_land_for_another_open_head_does_not_land_this_pr(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    fake = Fake()
-    other = fake.pull('other', verdict='')
-    live = fake.pull('task', verdict='')
-    _at(fake, live, '5eed' * 10)
-    _say(fake, live, f'LAND #{live} at {_at(fake, other, "0123456789" * 4)[:10]}')
-
-    land(root, [live], fake.doors(), dry_run=True)
-
-    assert f'#{live} SKIPPED first review: no verdict' in capsys.readouterr().out
+    number = fake.pull('task')
+    asked: list[int] = []
+    wall = Wall('LANDING-HELD-BY-SECURITY-FINDING', f'#{number}: the judge found a security finding', 'fix it')
+    doors = dataclasses.replace(
+        fake.doors(), walls=lambda *_a: [wall], filed=lambda pull, _dry: asked.append(pull.number) or []
+    )
+    assert land(root, [number], doors) == 0
+    assert f'#{number} SKIPPED LANDING-HELD-BY-SECURITY-FINDING' in capsys.readouterr().out
+    assert asked == []
+    assert fake.merged_now == []

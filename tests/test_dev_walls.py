@@ -647,7 +647,7 @@ def test_a_statusless_codex_call_is_unknown_and_nothing_is_inferred_from_what_it
     [
         ('OTHER-RULE: refused -- a family refusal that names no door', 'OTHER-RULE'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
-        ('LANDING-NEEDS-FIRST-REVIEW-ANSWERED: refused -- unresolved review', 'LANDING-NEEDS-FIRST-REVIEW-ANSWERED'),
+        ('LANDING-HELD-BY-SECURITY-FINDING: refused -- unresolved review', 'LANDING-HELD-BY-SECURITY-FINDING'),
         ('[githooks] pre-commit: refused -- the checkout has no venv of its own', 'UNNAMED-REFUSAL'),
     ],
 )

@@ -263,7 +263,7 @@ def test_a_high_finding_is_advice_and_a_security_finding_requests_changes(
     (review,) = prepared.forge.verdicts()
     assert review['state'] == event
     assert 'F-0123456789ab' in review['body']
-    assert ('Advice' in review['body']) is not security
+    assert ('Design and correctness' in review['body']) is not security
 
 
 @pytest.mark.parametrize('statuses', [('ok', 'timeout'), ('skipped',), ('exhausted',)])

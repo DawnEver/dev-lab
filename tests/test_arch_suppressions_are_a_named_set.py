@@ -1541,7 +1541,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/forgecli.py',
         'PLC0415',
-        'from dev_lab.dev import forgefirstreview_cli, forgereview_bundle, forgetakeover',
+        'from dev_lab.dev import forgereview_bundle, forgetakeover, judgelenses',
     ): (
         'dev_lab.dev is deferred: only _review() needs it, so importing this module stays light '
         '(HOOK-UNDER-FIVE-SECONDS)'

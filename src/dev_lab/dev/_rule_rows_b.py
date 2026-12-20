@@ -222,9 +222,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             '`success` once it ran and `failure` only on a security finding (or a continuation`s open carried '
             'finding, LANDED-BRANCH-CONTINUES), a review that could not run merges '
             'with an `Unreviewed:` line, and one session keeps one task in one PR -- a PR is never split for its '
-            'review.'
+            'review. It replaced the per-PR seat first review (D173): its security finding holds the PR at every '
+            'door, and each design or correctness finding is filed once as a backlog row of the PR`s task at '
+            'landing (`judgefindings`); its prompt carries the review lenses, every lens it was recorded to have '
+            'missed (`forge review missed`) first (D171).'
         ),
-        ('tests/test_dev_forgereview.py', 'tests/test_dev_forgeserve.py'),
+        (
+            'tests/test_dev_forgereview.py',
+            'tests/test_dev_forgeserve.py',
+            'tests/test_dev_judgefindings.py',
+            'tests/test_dev_judgelenses.py',
+        ),
     ),
     (
         'FORMATS-MIGRATE-ONCE',

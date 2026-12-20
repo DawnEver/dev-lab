@@ -27,8 +27,11 @@ per-feature branch, lane write-back or `train/<module>` exists.
    LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (no local train): the merge decision and
    break-glass (`forge pr breakglass N [--queue]`) ask ONE gate, `dev_lab.dev.forgelanding.landing_walls` --
    admission passed, no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
-   decision's own reading), and a `tests/review` success on an admission-substantive head. Break-glass waives the
-   last two, never the first two; a repo with no producer yet is refused by name, its door break-glass `--queue`.
+   decision's own reading), a `tests/review` success on an admission-substantive head, and no security finding in
+   the judge's verdict (its design and correctness findings become backlog rows of the PR's task, D173). Break-glass
+   waives every gate but the security finding and a merge conflict (D172); at promotion it waives every frozen
+   receipt but a dependency-bearing file's (D174). A repo with no producer yet is refused by name, its door
+   break-glass `--queue`.
    Every forge merge, either door, deletes the head branch LOSSLESSLY (`forgemergecall.delete_merged_head`): only
    when the forge holds the PR merged at that head and the branch's tip is still it, never a fork's or a declared
    long-lived branch; a refused delete is said once in the merge's line, never retried.
