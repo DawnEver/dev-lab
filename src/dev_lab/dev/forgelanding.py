@@ -30,8 +30,9 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
   (:mod:`dev_lab.dev.judgefindings`, D173). Its design and correctness findings never hold the merge: ``forge land``
   files each as a backlog row of the PR's task.
 
-BREAK-GLASS (user waves, D395/D396; D172 "可选 break glass 越过到 只有安全问题会挡", D174) waives every landing gate
-but a security finding: :data:`CLAIM_ONLY`, :data:`PRODUCER`, :data:`REVIEW`, :data:`HAND_EDITED`, :data:`PROPOSED`
+BREAK-GLASS (user waves, D395/D396; D172 "break glass may optionally go past everything, only security issues
+block", user, translated; D174) waives every landing gate but a security finding: :data:`CLAIM_ONLY`,
+:data:`PRODUCER`, :data:`REVIEW`, :data:`HAND_EDITED`, :data:`PROPOSED`
 and admission's body test-evidence clause are not asked. :data:`JUDGE_SECURITY` is always asked. What break-glass
 still meets is no gate but a fact of the merge or of its door: admission's merge-conflict clause (git cannot merge
 it), the side-head refusal (D219), the owner-DAG and layout checks and the opt-in

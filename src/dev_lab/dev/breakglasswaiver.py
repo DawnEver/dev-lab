@@ -1,7 +1,8 @@
 """WHAT BREAK-GLASS STILL MEETS (user rulings D172, D174): a security finding, and a dependency file's receipt.
 
-D172 ("可选 break glass 越过到 只有安全问题会挡"): a break-glass wave waives every landing gate but a security finding
-(:func:`dev_lab.dev.forgelanding.landing_walls`, the judge's :data:`~dev_lab.dev.judgefindings.JUDGE_SECURITY`).
+D172 ("break glass may optionally go past everything, only security issues block", user, translated): a
+break-glass wave waives every landing gate but a security finding (:func:`dev_lab.dev.forgelanding.landing_walls`,
+the judge's :data:`~dev_lab.dev.judgefindings.JUDGE_SECURITY`).
 D174 ("B") keeps ONE more: the frozen-file receipt of a DEPENDENCY-BEARING file (:data:`DEPENDENCY_FILES`) -- what
 the family installs and locks is the user's to consent to even in an emergency. Every other frozen file (the layout,
 schema rows, the verb table, ...) is waived with the rest.

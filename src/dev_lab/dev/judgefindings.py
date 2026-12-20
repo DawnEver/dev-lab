@@ -1,8 +1,9 @@
 """THE JUDGE'S FINDINGS AT LANDING (user ruling D173): security holds the merge; every other finding is filed as work.
 
 The forge's own PR review -- the judge (:mod:`dev_lab.dev.forgereview_bundle`) -- replaced the per-PR seat first
-review (D150/D441, retired by D173: "pr review 希望 涉及和正确性问题也要修复只不过不挡合并"). Its verdict body is
-rendered here (:func:`finding_line`, :data:`SECURITY_HEADING`, :data:`ADVICE_HEADING`) and read back here
+review (D150/D441, retired by D173: "in PR review, design and correctness issues should also be fixed, they just
+do not block the merge", user, translated). Its verdict body is rendered here (:func:`finding_line`,
+:data:`SECURITY_HEADING`, :data:`ADVICE_HEADING`) and read back here
 (:func:`parsed`), one grammar in one place:
 
 * a SECURITY finding holds the merge: :func:`security_walls` is :data:`JUDGE_SECURITY` for each one the judge's
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from dev_lab.dev import taskbacklog
 from dev_lab.dev._forgebackends import GITHUB
@@ -98,12 +99,17 @@ def parsed(body: str) -> list[Judged]:
 def judge_bodies(client: Client, pull: PullRequest) -> list[str]:
     """The bodies of every standing judge verdict at *pull*'s head: PR reviews, and on GitHub the judge's check runs."""
     rows = pages(client, f'{client.repo}/pulls/{pull.number}/reviews', {})
-    logins = {str((row.get('user') or {}).get('login', '')) for row in rows}
+    logins = {_text(row.get('user'), 'login') for row in rows}
     bodies = [str(row.get('body') or '') for login in sorted(logins)
               for row in standing_verdicts(rows, login=login, head=pull.head_sha)]  # fmt: skip
     if client.backend is GITHUB:
-        bodies += [str((run.get('output') or {}).get('summary') or '') for run in app_verdicts(client, pull.head_sha)]
+        bodies += [_text(run.get('output'), 'summary') for run in app_verdicts(client, pull.head_sha)]
     return bodies
+
+
+def _text(holder: object, key: str) -> str:
+    """*holder*'s *key* as text: ``''`` when *holder* is no mapping or holds none."""
+    return str(cast('dict[str, object]', holder).get(key) or '') if isinstance(holder, dict) else ''
 
 
 def _findings(client: Client, pull: PullRequest) -> list[Judged]:

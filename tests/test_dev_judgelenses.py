@@ -8,14 +8,18 @@ family lenses with each missed one first.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import cast
 
 import pytest
 from _forge_state import StateForge
 
 from dev_lab.dev import forgereview_bundle, judgelenses
 from dev_lab.dev.forge import Forge
+from dev_lab.dev.forgereview_declared import Review
 from dev_lab.dev.judgelenses import main, record_missed, taught
 from dev_lab.dev.principles import payload
+from dev_lab.dev.reviewbundle import Bundle
 from dev_lab.dev.reviewlenses import MISSED, judge_payload, lenses
 
 NEW = 'NEW LENS: Does it read the lock it writes under? -- taught by #41'
@@ -84,7 +88,7 @@ def test_the_judge_run_hands_the_recorded_misses_to_every_judgment(monkeypatch: 
     monkeypatch.setattr(forgereview_bundle, '_called_due', lambda *_a: True)
     monkeypatch.setattr(forgereview_bundle, 'reviewed_by', lambda *_a: False)
     monkeypatch.setattr(forgereview_bundle, 'judge_one', judged)
-    assert forgereview_bundle.judge_pending(forge, runtimes={}, fetch=lambda *_a: None) == ['nothing to post']
+    assert forgereview_bundle.judge_pending(forge, runtimes={}, fetch=lambda _pull, where: where) == ['nothing to post']
     assert seen == [(lenses()[0].name,)]
 
 
@@ -106,13 +110,13 @@ def test_the_judge_prompt_file_holds_the_judge_payload(monkeypatch: pytest.Monke
     bundle = type('B', (), {'base_sha': 'b' * 40, 'head_sha': pull.head_sha})()
     out = forgereview_bundle._reviewed(
         forge,
-        object(),
+        cast('Review', object()),
         pull,
-        bundle,
+        cast('Bundle', bundle),
         diff='',
         runtimes={},
         run=lambda *_a: '',
-        where=None,  # type: ignore[arg-type]
+        where=Path(),
         taught=(lenses()[3].name,),
     )
     assert 'retried next run' in str(out)

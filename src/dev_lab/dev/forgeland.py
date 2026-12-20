@@ -548,7 +548,7 @@ def _unpushed(_root: Path, _branch: str, _old: str, _new: str) -> None:
     """The catch-up's push, withheld: the pass reads the merge; the merge door makes and pushes its own."""
 
 
-def _filed(client: Client, pull: PullRequest, dry_run: bool) -> list[str]:  # noqa: FBT001 -- the Doors shape
+def _filed(client: Client, pull: PullRequest, *, dry_run: bool) -> list[str]:
     """The judge's findings at *pull*'s head filed into its task's backlog in the ledger (D173); the lines said."""
     try:
         return file_pull(client, pull, ledger(), dry_run=dry_run)
@@ -588,7 +588,7 @@ def real_doors(root: Path, client: Client, *, wave: bool, reason: str) -> Doors:
         merge=merge,
         tip=lambda at, branch: rev(at, f'refs/remotes/origin/{branch}') or '',
         fold=fold,
-        filed=lambda pull, dry_run: _filed(client, pull, dry_run),
+        filed=lambda pull, dry_run: _filed(client, pull, dry_run=dry_run),
     )
 
 

@@ -4,9 +4,10 @@ The table is data beside this module (``review_lenses.toml``); ``forge review le
 (:mod:`dev_lab.dev.forgereview_bundle`) is handed every lens in its prompt (:func:`judge_payload`), beside the
 family principles. When a later finding or defect shows a lens the judge MISSED, ``forge review missed``
 (:mod:`dev_lab.dev.judgelenses`) records it -- a table lens's name, or ``NEW LENS: <question> -- taught by #N``
-(:func:`missed_lens`) -- and the judge's next prompt carries every recorded miss first (user ruling D171: "也应该要
-带各种审查视角, 会从漏掉的视角里学习"); ``forge review lenses --new`` collects the NEW LENS lines for the owner to
-adopt into the table. A consumer's own lenses stay in its docs-src/review.md.
+(:func:`missed_lens`) -- and the judge's next prompt carries every recorded miss first (user ruling D171: "it
+should also carry the various review lenses, and learn from the lenses it missed", user, translated); ``forge
+review lenses --new`` collects the NEW LENS lines for the owner to adopt into the table. A consumer's own lenses
+stay in its docs-src/review.md.
 """
 
 from __future__ import annotations

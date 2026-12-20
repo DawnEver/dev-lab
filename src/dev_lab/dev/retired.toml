@@ -2640,7 +2640,7 @@ old = "dev_lab.dev.forgefirstreview"
 class = "renamed"
 new = "dev_lab.dev.judgefindings"
 door = "the judge's verdict at landing: dev_lab.dev.judgefindings (security holds; design and correctness become backlog rows)"
-ruling = "user ruling D173: pr review 希望 涉及和正确性问题也要修复只不过不挡合并"
+ruling = "user ruling D173: in PR review, design and correctness issues should also be fixed, they just do not block the merge (user, translated)"
 since = "2026-12-20"
 scope = "family"
 

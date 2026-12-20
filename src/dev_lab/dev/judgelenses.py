@@ -1,7 +1,8 @@
 """``forge review missed|lenses``: the judge learns from the lenses it missed (user ruling D171).
 
-"也应该要 带各种审查视角, 会从漏掉的视角里学习": the judge (:mod:`dev_lab.dev.forgereview_bundle`) carries the family
-review lenses (:mod:`dev_lab.dev.reviewlenses`) in its prompt, and learns from the ones it missed -- the loop the
+"it should also carry the various review lenses, and learn from the lenses it missed" (user, translated): the
+judge (:mod:`dev_lab.dev.forgereview_bundle`) carries the family review lenses (:mod:`dev_lab.dev.reviewlenses`) in
+its prompt, and learns from the ones it missed -- the loop the
 retired seat first review ran with its verdict's missed lens, moved to the judge:
 
 * ``missed <pr> --lens "<lens | NEW LENS: q -- taught by #N>" --shown-by "<ref>"`` -- a later finding or defect

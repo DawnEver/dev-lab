@@ -580,10 +580,10 @@ def test_a_pr_with_no_seat_verdict_lands_and_its_judge_findings_are_filed(
 ) -> None:
     fake = Fake()
     number = fake.pull('task')
-    asked: list[tuple[int, bool]] = []
+    asked: list[tuple[int, ...]] = []
 
-    def filed(pull: PullRequest, dry_run: bool) -> list[str]:  # noqa: FBT001 -- the Doors shape
-        asked.append((pull.number, dry_run))
+    def filed(pull: PullRequest, *flags: bool) -> list[str]:
+        asked.append((pull.number, *flags))
         return [f'#{pull.number}: judge finding F-1 filed as t B1']
 
     doors = dataclasses.replace(fake.doors(), filed=filed)
