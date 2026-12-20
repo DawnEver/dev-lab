@@ -218,25 +218,29 @@ def tool_text(transcript: str | None) -> str:
     Only the inputs of calls that WRITE count (:data:`_WRITING_KEYS`): prose, tool RESULTS, a Read's path or an Agent
     prompt name files the session did not write -- MEASURED 2026-12-02, a temp file another session wrote (its
     trailer another session's) was laid at this session's door because a call of this one named it.
+
+    STREAMED one JSONL line at a time: every write of the whole session counts (a stray may be hours old), so no
+    tail would do, and reading the file whole raised MemoryError in the ``strays`` Stop hook on a 250 MB transcript
+    (2026-12-20), which the dispatcher then passed as "not a refusal" -- the check silently off.
     """
     if not transcript:
         return ''
+    said: list[str] = []
     try:
-        lines = Path(transcript).read_text(encoding='utf-8', errors='replace').splitlines()
+        with Path(transcript).open(encoding='utf-8', errors='replace') as lines:
+            for line in lines:
+                if '"tool_use"' not in line:  # most of a long transcript is prose and results: never parsed
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                message = record.get('message') if isinstance(record, dict) else None
+                content = message.get('content') if isinstance(message, dict) else None
+                if isinstance(content, list):
+                    said.extend(map(_written, cast('list[object]', content)))
     except OSError:
         return ''
-    said: list[str] = []
-    for line in lines:
-        if '"tool_use"' not in line:  # most of a long transcript is prose and results: never parsed
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        message = record.get('message') if isinstance(record, dict) else None
-        content = message.get('content') if isinstance(message, dict) else None
-        if isinstance(content, list):
-            said.extend(map(_written, cast('list[object]', content)))
     return '\n'.join(one for one in said if one)
 
 
