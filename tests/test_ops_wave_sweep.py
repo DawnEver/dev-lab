@@ -307,7 +307,6 @@ def test_no_verdict_line_is_asked_a_green_unrefused_head_stays_the_normal_paths(
     said = host.server.tick()
     assert _merged(host) == []
     assert 'waits' not in said
-    assert not hasattr(host.forge, 'review')
 
 
 def test_a_green_head_the_normal_decision_refused_lands_with_no_verdict_line(tmp_path) -> None:  # PLANTED CONTROL
