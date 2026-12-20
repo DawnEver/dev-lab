@@ -89,8 +89,9 @@ def _pinned(seat: str, task: str = 'toolchain') -> Candidate:
     return dataclasses.replace(REQ, labels=(f'{SEAT_LABEL}{seat}', f'{TASK_LABEL}{task}'))
 
 
-def _record(accounts: dict[str, str], hours: float = 1.0) -> str:
-    return render(Allocation(NOW + timedelta(hours=hours), {}, accounts=accounts))
+def _record(accounts: dict[str, str], hours: float | None = 1.0) -> str:
+    expires = None if hours is None else NOW + timedelta(hours=hours)
+    return render(Allocation(expires, {}, accounts={a: frozenset(t.split(',')) for a, t in accounts.items()}))
 
 
 def _research(declared: Declared | None = None, record: str | None = None) -> ClaimPass:
@@ -103,7 +104,7 @@ def test_a_research_seat_claims_only_a_request_pinned_for_the_task_the_record_as
     assert _research()._seat_refusal(_pinned('alice')) == ''
     assert 'unpinned request' in _research()._seat_refusal(REQ)
     other = _research()._seat_refusal(_pinned('alice', 'migration'))
-    assert 'assigned to task toolchain, not migration' in other
+    assert 'assigned to task(s) toolchain, not migration' in other
     assert ASSIGN_DOOR in other
     assert 'pinned to seat bob' in _research()._seat_refusal(_pinned('bob'))
     unassigned = _research(record=_record({'carol': 'toolchain'}))._seat_refusal(_pinned('alice'))
@@ -112,6 +113,19 @@ def test_a_research_seat_claims_only_a_request_pinned_for_the_task_the_record_as
     assert 'is expired' in _research(record=_record({'alice': 'toolchain'}, hours=-1))._seat_refusal(_pinned('alice'))
     none = _seat(role='research')
     assert 'is unassigned' in none._seat_refusal(_pinned('alice')), 'no record at all: unassigned'
+
+
+def test_a_research_seat_serves_every_task_it_is_assigned_with_no_expiry() -> None:
+    """User ruling 2026-12-20: many-to-many, no time limit; the bare slug matches the request's slug@authority."""
+    shared = _research(record=_record({'alice': 'toolchain,migration'}, hours=None))
+    assert shared._seat_refusal(_pinned('alice', 'toolchain@abc123')) == ''
+    assert shared._seat_refusal(_pinned('alice', 'migration@def456')) == ''
+    exact = _research(record=_record({'alice': 'toolchain@abc123'}, hours=None))
+    assert exact._seat_refusal(_pinned('alice', 'toolchain@abc123')) == ''
+    # Planted control: another authority under the same slug is another task.
+    assert 'not toolchain@zzz' in exact._seat_refusal(_pinned('alice', 'toolchain@zzz'))
+    assert '<task slug>' in ASSIGN_DOOR
+    assert '--until' not in ASSIGN_DOOR
 
 
 def test_a_research_seat_keeps_the_bound_and_the_request_cap() -> None:

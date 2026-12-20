@@ -44,6 +44,7 @@ __all__ = [
     'ASSIGN_DOOR',
     'TABLE',
     'RequestBound',
+    'assignment_refusal',
     'bound_of',
     'pinned_seat',
     'pinned_task',
@@ -54,9 +55,11 @@ __all__ = [
 
 #: Where a seat declares its request bound: the ``requests`` key of the machine file's ``[serve]`` table.
 TABLE: Final = '[serve.requests]'
-#: The integrator's door that assigns a research account to a task (the allocation record's ``accounts``).
+#: The integrator's door that assigns a research account to a task (the allocation record's ``accounts``). The task is
+#: named by its bare slug (``toolchain``, any authority) or exactly as ``<slug>@<authority>``; no expiry is needed.
 ASSIGN_DOOR: Final = (
-    'the integrator assigns it: python -m dev_lab.dev.hpcaccount allocate --until <iso> --assign <account>=<task>'
+    'the integrator assigns it: python -m dev_lab.dev.hpcaccount allocate --assign <account>=<task slug> '
+    '(the bare slug, e.g. toolchain, or exactly <slug>@<authority>; an account may serve several tasks)'
 )
 _KEYS: Final = frozenset({'cpu', 'mem', 'wall'})
 
@@ -190,24 +193,34 @@ def role_refusal(role: str, account: str, pin: str, *, task: str, record: str | 
 def _research_refusal(account: str, pin: str, *, task: str, record: str | None, now: datetime) -> str:
     """Why research seat *account* claims no request pinned to *pin* for *task* (``''``: it claims it).
 
-    The allocation record's ``accounts`` decides (:func:`lab_commons.hpc.allocation.assignment`): unexpired, it must
-    assign this account to the request's task; the integrator assigns it with :data:`ASSIGN_DOOR`.
+    The allocation record's ``accounts`` decides (:func:`assignment_refusal`): in force, it must list the request's
+    task among this account's; the integrator assigns it with :data:`ASSIGN_DOOR`.
     """
     if not pin:
         return (
             f'{NO_HOST} on research seat {account} runs an unpinned request: a task pins its assigned seat with '
             '`forge request tests --seat <account>`'
         )
+    why = assignment_refusal(record, account, task or 'no task (its branch is no pr/<task>/<feature>)', now=now)
+    return f'{NO_HOST}: {why}' if why else ''
+
+
+def assignment_refusal(record: str | None, account: str, task: str, *, now: datetime) -> str:
+    """Why the allocation record does not assign research *account* to *task* at *now* (``''``: it does).
+
+    The record is many-to-many (user ruling 2026-12-20): *task* is admitted when it is one of the account's tasks,
+    named there exactly or by its bare slug (``<slug>`` matches ``<slug>@<authority>``). Every refusal names
+    :data:`ASSIGN_DOOR`.
+    """
     try:
         assigned, why = assignment(record, account, now=now)
     except (ValueError, KeyError) as unread:
-        return f'{NO_HOST}: research seat {account} cannot read the allocation record ({unread}); {ASSIGN_DOOR}'
+        return f'research seat {account} cannot read the allocation record ({unread}); {ASSIGN_DOOR}'
     if why:
-        return f'{NO_HOST}: research seat {account} is {why} in the allocation record; {ASSIGN_DOOR}'
-    if assigned != task:
-        asked = task or 'no task (its branch is no pr/<task>/<feature>)'
-        return f'{NO_HOST}: research seat {account} is assigned to task {assigned}, not {asked}; {ASSIGN_DOOR}'
-    return ''
+        return f'research seat {account} is {why} in the allocation record; {ASSIGN_DOOR}'
+    if task in assigned or task.split('@', 1)[0] in assigned:
+        return ''
+    return f'research seat {account} is assigned to task(s) {", ".join(sorted(assigned))}, not {task}; {ASSIGN_DOOR}'
 
 
 def seat_collect(paths: Sequence[str]) -> str:
