@@ -45,6 +45,12 @@ def _pull(forge: StateForge, title: str, *, hours: float = 1, body: str = VERDIC
     return number
 
 
+def _approved(forge: StateForge, number: int) -> int:
+    """*number* with the judge's approving verdict at its head: no security hold, the final review still due."""
+    forge.add_review(number, login='judge', state='APPROVED', commit=forge.pr_view(number).head_sha)
+    return number
+
+
 def _planted(forge: StateForge) -> dict[str, int]:
     """One PR per gate, the awaiting one past 24 h, plus a draft the board never lists."""
     first = _pull(forge, 'first')
@@ -57,7 +63,7 @@ def _planted(forge: StateForge) -> dict[str, int]:
         HELD: _pull(forge, 'held', labels=[{'name': 'hold'}], mergeable=False),
         CONFLICT: _pull(forge, 'conflict', mergeable=False),
         SECURITY: first,
-        FINAL: _pull(forge, 'final', path=SCHEMA),
+        FINAL: _approved(forge, _pull(forge, 'final', path=SCHEMA)),
         EVIDENCE: _pull(forge, 'evidence', body='trust me'),
         'parts': _pull(forge, 'parts', part='failure'),
         AWAITING: _pull(forge, 'awaiting', hours=30),

@@ -172,13 +172,14 @@ def security_walls(client: Client, pull: PullRequest, *, needs_review: bool) -> 
 
 def file_findings(
     ledger: Path, slug: str, pull: PullRequest, findings: Sequence[Judged], *,
-    add: Callable[..., taskbacklog.Item] = taskbacklog.add, dry_run: bool = False,
+    add: Callable[..., taskbacklog.Item] | None = None, dry_run: bool = False,
 ) -> list[str]:  # fmt: skip
     """File each design or correctness finding of *findings* as a backlog row of task *slug*; the lines said.
 
     Idempotent per finding: a row of *slug* whose title carries ``[judge <id>]`` already files it, whatever head
     it was filed from.
     """
+    add = add or taskbacklog.add  # read at the call: the ledger door is the one taskbacklog holds now
     filed = {m['id'] for item in taskbacklog.items(ledger, slug) if (m := _TAG.search(item.title))}
     said: list[str] = []
     for one in findings:
@@ -193,7 +194,7 @@ def file_findings(
 
 
 def file_pull(
-    client: Client, pull: PullRequest, ledger: Path, *, add: Callable[..., taskbacklog.Item] = taskbacklog.add,
+    client: Client, pull: PullRequest, ledger: Path, *, add: Callable[..., taskbacklog.Item] | None = None,
     dry_run: bool = False,
 ) -> list[str]:  # fmt: skip
     """File the judge's design and correctness findings at *pull*'s head into its task's backlog; the lines said."""

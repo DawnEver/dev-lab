@@ -568,9 +568,8 @@ class _Door:
     def _outcome(self, repo: str, number: int, status: int, said: str) -> int:
         """Say ``MERGED`` with the sha the forge holds, else ``NOT MERGED`` with its cause; exit 0, 2 or 1.
 
-        G-BG-BRANCH-GONE: a send once printed its header and no outcome. The forge is the judge: a server ``ok`` the
-        forge does not hold merged is refused too, so nothing downstream treats the head as landed -- and a server
-        that failed after the forge merged it is MERGED, naming the wave audit that may lack it.
+        G-BG-BRANCH-GONE: the forge is the judge: a server ``ok`` the forge does not hold merged is refused too, and
+        a server that failed after the forge merged it is MERGED, naming the wave audit; a MERGED files findings.
         """
         landed = None if status == _REFUSED else self._merged(number)
         if landed is not None:
