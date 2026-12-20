@@ -27,6 +27,9 @@ by :func:`dev_lab.dev.forgemerge.decide`); the hook stays as early feedback only
   the family carries no stamp either. No pre-push stage can stamp the pushed commit, so the commit-msg stamp is
   the one admission mark a head carries; a family door that commits where git runs no stage (the relock, the
   ``task start`` claim's ``commit-tree``) runs that stage itself (:func:`dev_lab.dev.githooks.stamped_message`).
+  A bare commit already in history cannot be re-stamped without a force push, so its door is a VOUCH: a later
+  stamped commit in the same range carrying ``Stamp-Vouch: <sha> -- <cause>`` (:data:`VOUCH`), made from a
+  wired checkout; an unstamped vouch, or one naming a sha outside the range, clears nothing.
 
 The other two push rows are not head statuses, by what they judge: ``merge-resolution``
 (:func:`dev_lab.dev.mergeresolution.unresolved`) is already a condition of the merge decision itself, on the same
@@ -105,6 +108,10 @@ SESSION_BRANCH_CONTEXT: Final = sessionbranch.HOOK_ID
 PR_CURRENT_CONTEXT: Final = prcurrent.HOOK_ID
 #: HOOKS-ARE-WIRED: every commit the head adds was made where the family's commit stages ran.
 HOOKS_WIRED_CONTEXT: Final = 'hooks-wired'
+#: The trailer a stamped commit carries to vouch for a bare one already in history: ``<sha> -- <cause>``.
+VOUCH: Final = 'Stamp-Vouch'
+#: The shortest vouched sha prefix honored: git's own default abbreviation.
+_SHORT_SHA: Final = 7
 #: The statuses the merge requires ``success`` (:func:`gates_wait`).
 GATES: Final = (SESSION_BRANCH_CONTEXT,)
 #: The statuses said beside the merge, never waited on (:func:`alarms_said`): freshness is no merge condition.
@@ -145,22 +152,39 @@ def _git(root: Path, *argv: str) -> subprocess.CompletedProcess[str]:
 
 
 def stamped_verdict(root: Path, head: str, integration: str) -> Verdict:
-    """``failure`` naming each commit of *head* over ``origin/<integration>`` with no ``Forge-Host`` stamp."""
+    """``failure`` naming each commit of *head* over ``origin/<integration>`` with no ``Forge-Host`` stamp.
+
+    A bare commit already in history is cleared by a :data:`VOUCH` trailer (``<sha> -- <cause>``) on a STAMPED
+    commit of the same range: an unstamped vouch, or one naming a sha outside the range, counts for nothing.
+    """
     listed = _git(
         root,
         'log',
-        f'--format=%H %(trailers:key={ORIGIN_HOST},valueonly,separator=%x2C)',
+        f'--format=%H%x1f%(trailers:key={ORIGIN_HOST},valueonly,separator=%x2C)'
+        f'%x1f%(trailers:key={VOUCH},valueonly,separator=%x1e)%x1d',
         f'origin/{integration}..{head}',
     )
     if listed.returncode != 0:
         return 'error', f'the commits over origin/{integration} could not be listed: {listed.stderr.strip()[-200:]}'
-    rows = [line.partition(' ') for line in listed.stdout.splitlines() if line.strip()]
-    bare = [sha[:12] for sha, _, stamp in rows if not stamp.strip()]
+    rows = [record.strip('\n').split('\x1f') for record in listed.stdout.split('\x1d') if record.strip()]
+    vouched = {
+        said.split()[0].lower()
+        for _, stamp, vouches in rows
+        if stamp.strip()
+        for said in vouches.split('\x1e')
+        if said.strip()
+    }
+    bare = [
+        sha[:12]
+        for sha, stamp, _ in rows
+        if not stamp.strip() and not any(len(one) >= _SHORT_SHA and sha.startswith(one) for one in vouched)
+    ]
     if not bare:
-        return 'success', f'every commit over origin/{integration} carries {ORIGIN_HOST}: its commit stages ran'
+        return 'success', f'every commit over origin/{integration} carries {ORIGIN_HOST} or a stamped {VOUCH}'
     return 'failure', (
         f'{len(bare)} commit(s) carry no {ORIGIN_HOST} trailer, made where no family commit stage ran (an unwired '
-        f'checkout: hook_install --install there): {", ".join(bare)}'
+        f'checkout: hook_install --install there, or vouch each from a wired checkout: an empty commit with '
+        f'`{VOUCH}: <sha> -- <cause>`): {", ".join(bare)}'
     )
 
 

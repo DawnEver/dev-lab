@@ -12,6 +12,7 @@ from _forge_state import StateForge
 
 from dev_lab.dev import forgeheadgate, locklag, prcurrent, sessionbranch
 from dev_lab.dev.forgeintegration import tick
+from dev_lab.dev.forgeorigin import stamp
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.lockcheck import NOT_RENDERED, UNRESOLVED
@@ -394,3 +395,61 @@ def test_a_lag_the_relock_pr_fixes_names_that_pr_as_its_door(
     assert (state, text) == ('failure', f'{behind} -- {door}')
     unrendered = ('failure', f'{NOT_RENDERED}: run the door')
     assert forgeheadgate._doored(unrendered, lambda: door) == unrendered, 'CONTROL: only a lag names the relock'
+
+
+def test_a_bare_commit_is_cleared_only_by_a_stamped_vouch_inside_the_range(tmp_path: Path) -> None:
+    """The vouch door: a stamped ``Stamp-Vouch: <sha> -- <cause>`` clears a bare commit already in history."""
+    work = tmp_path / 'work'
+    work.mkdir()
+    run_git(work, 'init', '-q', '-b', 'main')
+    run_git(work, 'commit', '-q', '--allow-empty', '-m', 'base')
+    outside = git_out(work, 'rev-parse', 'HEAD').strip()
+    run_git(work, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    run_git(work, 'commit', '-q', '--allow-empty', '-m', 'revert: made unwired')
+    bare = git_out(work, 'rev-parse', 'HEAD').strip()
+    state, said = forgeheadgate.stamped_verdict(work, bare, 'integrate/main')
+    assert state == 'failure'
+    assert 'Stamp-Vouch' in said, 'the failure names the vouch door'
+    run_git(work, 'commit', '-q', '--allow-empty', '-m', 'chore: vouch', '-m', f'Stamp-Vouch: {bare} -- cause')
+    unstamped = git_out(work, 'rev-parse', 'HEAD').strip()
+    state, said = forgeheadgate.stamped_verdict(work, unstamped, 'integrate/main')
+    assert state == 'failure', 'an unstamped vouch counts for nothing'
+    assert bare[:12] in said
+    run_git(
+        work, 'commit', '-q', '--allow-empty', '-m', 'chore: vouch',
+        '-m', f'Stamp-Vouch: {bare} -- made unwired\nStamp-Vouch: {unstamped} -- same\n'
+        f'Stamp-Vouch: {outside} -- outside\nForge-Host: box/a',
+    )  # fmt: skip
+    vouched = git_out(work, 'rev-parse', 'HEAD').strip()
+    assert forgeheadgate.stamped_verdict(work, vouched, 'integrate/main')[0] == 'success'
+
+
+def test_a_vouch_for_a_sha_outside_the_range_clears_nothing(tmp_path: Path) -> None:
+    """A stamped vouch naming a sha outside ``origin/<integration>..head`` leaves the bare commit in range named."""
+    work = tmp_path / 'work'
+    work.mkdir()
+    run_git(work, 'init', '-q', '-b', 'main')
+    run_git(work, 'commit', '-q', '--allow-empty', '-m', 'base')
+    outside = git_out(work, 'rev-parse', 'HEAD').strip()
+    run_git(work, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    run_git(work, 'commit', '-q', '--allow-empty', '-m', 'feat: made unwired')
+    bare = git_out(work, 'rev-parse', 'HEAD').strip()
+    run_git(
+        work, 'commit', '-q', '--allow-empty', '-m', 'chore: vouch',
+        '-m', f'Stamp-Vouch: {outside} -- outside\nForge-Host: box/a',
+    )  # fmt: skip
+    state, said = forgeheadgate.stamped_verdict(work, git_out(work, 'rev-parse', 'HEAD').strip(), 'integrate/main')
+    assert state == 'failure'
+    assert bare[:12] in said
+    assert outside[:12] not in said
+
+
+def test_the_commit_stamp_keeps_a_vouch_it_does_not_own(tmp_path: Path) -> None:
+    # git interpret-trailers matches a key by prefix, so a vouch key starting "Forge-Host" was replaced by the stamp.
+
+    message = tmp_path / 'MSG'
+    message.write_text(f'chore: vouch\n\n{forgeheadgate.VOUCH}: abc1234 -- an unwired revert\n', encoding='utf-8')
+    stamp(str(message), 'host-0123456789ab')
+    text = message.read_text(encoding='utf-8')
+    assert f'{forgeheadgate.VOUCH}: abc1234 -- an unwired revert' in text
+    assert 'Forge-Host: host-0123456789ab' in text
