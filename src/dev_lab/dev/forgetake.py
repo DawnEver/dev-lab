@@ -70,6 +70,7 @@ from dev_lab.dev.forgeclaim import (
 )
 from dev_lab.dev.forgecoalesce import behind
 from dev_lab.dev.forgerequest import (
+    CASE,
     CONTEXT_PREFIX,
     TESTS,
     Declared,
@@ -332,22 +333,25 @@ class ClaimPass:
         one = dataclasses.replace(one, argv=declared.argv, producer=declared.name, wall_s=round(declared.wall))
         if self.serve.hpc:  # a Slurm run on the part path, its selection the collect (dev_lab.dev.forgeseatrequest)
             part = cluster_part(self.root, one.sha)
-            one = dataclasses.replace(one, cluster=dataclasses.replace(part, collect=seat_collect(wanted.paths)))
+            outputs = declared.outputs if declared.name == CASE else part.outputs  # a case ships its own (D9)
+            part = dataclasses.replace(part, collect=seat_collect(wanted.paths), outputs=outputs)
+            one = dataclasses.replace(one, cluster=part)
         return one, ''
 
     def _not_here(self, one: Work, wanted: Candidate, declared: Declared) -> str:
         """Why THIS host does not run the request *one* (producing *declared*), ``''`` when it does.
 
-        A cluster seat runs ONE kind of request: the repository's own test producer (:data:`TESTS`) over a linux
-        need-set, and only when the family's roles binding names the seat's grant role as the repo's ``tests``
-        executor (:attr:`runs_tests`) -- or, on a research seat, when the request is pinned to it (``forge request
-        tests --seat <account>``, user ruling 2026-12-03, #705). Every other request waits for a host off the
-        cluster. The seat's role, the allocation record and its ``[serve.requests]`` bound then decide
-        (:meth:`_seat_refusal`); trust and reachability apply alike (its sources probed once a tick).
+        A cluster seat runs the repository's own test producer (:data:`TESTS`) over a linux need-set, and only
+        when the family's roles binding names the seat's grant role as the repo's ``tests`` executor
+        (:attr:`runs_tests`) -- or, on a research seat, when the request is pinned to it (``forge request
+        tests --seat <account>``, user ruling 2026-12-03, #705). A research seat pinned so also runs the declared
+        case entry (:data:`CASE`, ``forge request case --seat <account>``, PROPOSED D9). Every other request waits
+        for a host off the cluster. The seat's role, the allocation record and its ``[serve.requests]`` bound then
+        decide (:meth:`_seat_refusal`); trust and reachability apply alike (its sources probed once a tick).
         """
         if self.serve.hpc:
             pinned_here = self.seat_role == RESEARCH and bool(pinned_seat(wanted.labels))
-            if not seat_runs(declared, runs_tests=self.runs_tests or pinned_here):
+            if not seat_runs(declared, runs_tests=self.runs_tests or pinned_here, pinned_here=pinned_here):
                 return f'{NO_HOST} on a cluster seat runs a request'
             if why := self._seat_refusal(wanted, declared):
                 return why
@@ -479,13 +483,15 @@ class ClaimPass:
         return one, ''
 
 
-def seat_runs(declared: Declared, *, runs_tests: bool) -> bool:
+def seat_runs(declared: Declared, *, runs_tests: bool, pinned_here: bool = False) -> bool:
     """Whether a cluster seat runs the request producing *declared*.
 
-    Only :data:`TESTS` over a linux need-set, on a seat the roles binding names as the repo's ``tests`` executor
-    (*runs_tests*, :func:`dev_lab.dev.roles.performs_on`).
+    Over a linux need-set only: :data:`TESTS` on a seat the roles binding names as the repo's ``tests`` executor
+    (*runs_tests*, :func:`dev_lab.dev.roles.performs_on`), and :data:`CASE` on a research seat the request is pinned
+    to (*pinned_here*, PROPOSED D9).
     """
-    return runs_tests and declared.name == TESTS and _linux(declared.needs)
+    producer = (runs_tests and declared.name == TESTS) or (pinned_here and declared.name == CASE)
+    return producer and _linux(declared.needs)
 
 
 def _linux(needs: frozenset[str]) -> bool:

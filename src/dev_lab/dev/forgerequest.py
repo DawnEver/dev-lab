@@ -40,6 +40,26 @@ other rule above (trusted sha and author, lock, reachability) applies unchanged.
 built-in is :data:`UNIT`: one compute unit, its bundle and size carried in ``paths``
 (:func:`dev_lab.dev.forgeunit.unit_request`).
 
+THE CASE PRODUCER RUNS THE REPOSITORY'S OWN PRODUCTION ENTRY OVER ONE CASE (PROPOSED, consumer system-level D9:
+"a dev-lab case-run producer runs a native case on a research seat (forge request case --seat ezzls2)"). Its
+name is :data:`CASE`; its command is the repository's, declared as an ordinary row whose ``argv`` ends where the
+case id goes, plus the optional ``outputs`` it writes (packed beside the record as artifacts, readable with
+``forge records``)::
+
+    [tool.dev_lab.requests.case]   # PROPOSED (D9)
+    argv = ["-c", "import sys; from solver.cli import main; sys.exit(main())", "case", "run"]
+    needs = ["linux"]
+    cpu = 4
+    mem = "16 GiB"
+    wall = "2 h"
+    outputs = ["output/logs/**/*.jsonl", "output/store/**"]
+
+``forge request case --case <id> [--select <a,b>]`` carries ``paths = [<id>, <a>, <b>]`` (:func:`case_paths`;
+the selection's commas become path separators, so the line says it losslessly) and runs ``argv + [<id>]`` with
+``--select a,b`` appended when a selection is given. The id and each selection word are refused unless plain words
+(:data:`_CASE_ID`, :data:`_CASE_WORD`): nothing argv-looking, no ``..``. It is the one DECLARED producer that takes
+``paths``.
+
 WHO RUNS A REQUEST: a host off the cluster runs any request it admits. A CLUSTER SEAT runs only :data:`TESTS`
 over a linux need-set, and only when the family's roles binding (``[roles.<forge>] tests = { hpc, role }``,
 :func:`dev_lab.dev.roles.performs_on`, D73) names the seat's grant role as the repo's ``tests`` executor; every
@@ -59,11 +79,12 @@ unclaimed request is refused on its own context as ``no room`` -- an answer, nev
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons.box import GB, Capacity
 from lab_commons.box.machine import RESOURCE_NAME
@@ -102,6 +123,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 __all__ = [
+    'CASE',
     'CONTEXT_PREFIX',
     'LOCK_FILE',
     'SEAT_LABEL',
@@ -111,6 +133,8 @@ __all__ = [
     'Asked',
     'Declared',
     'UndeclaredRequest',
+    'case_of',
+    'case_paths',
     'ci_tests_door',
     'context_producer',
     'declared_request',
@@ -145,6 +169,12 @@ _NOT_IN_LINE: Final = frozenset(',;')
 TESTS: Final = 'tests'
 #: The producer that runs ONE compute unit a box offered because it could not run it (:mod:`dev_lab.dev.forgeunit`).
 UNIT: Final = 'unit'
+#: The producer running the repository's declared case entry over one case and its selection (PROPOSED, D9).
+CASE: Final = 'case'
+#: A case id: slash-separated plain words, never argv-looking (no leading ``-``) and no ``.``/``..`` component.
+_CASE_ID: Final = re.compile(r'^(?![-.])[A-Za-z0-9_.+-]+(?:/(?![-.])[A-Za-z0-9_.+-]+)*$')
+#: One word of a case selection (its commas split it into words).
+_CASE_WORD: Final = re.compile(r'^(?!-)[A-Za-z0-9_.+=:/-]+$')
 
 
 class UndeclaredRequest(ValueError):
@@ -165,6 +195,7 @@ class Declared:
     cpu: float
     mem: float  # bytes
     wall: float  # seconds
+    outputs: tuple[str, ...] = ()  # globs packed beside the record as artifacts (a case request's, D9)
 
     @property
     def part(self) -> str:
@@ -349,8 +380,37 @@ def _unit_request(
     return unit_request(paths)
 
 
-#: The producers every repository has without declaring them: they take ``paths``.
-_BUILT_IN: Final = {TESTS: _tests_request, UNIT: _unit_request}
+def case_paths(case: str, selection: str = '') -> tuple[str, ...]:
+    """The request ``paths`` of a :data:`CASE` request: the case id, then each word of *selection*."""
+    return (case, *selection.split(',')) if selection else (case,)
+
+
+def case_of(paths: Sequence[str]) -> tuple[str, str]:
+    """The case id and selection a :data:`CASE` request's *paths* say (:func:`case_paths` read back)."""
+    return (paths[0], ','.join(paths[1:])) if paths else ('', '')
+
+
+def _case_request(
+    root: Path, sha: str, paths: Sequence[str], _capacity: Callable[[], Capacity] = Capacity.read
+) -> Declared:
+    """The repository's declared case entry over the case and selection *paths* say (module docstring, D9)."""
+    if not paths:
+        msg = f'producer {CASE!r} names one case: forge request case --sha <sha> --case <repo case id> [--select <s>]'
+        raise UndeclaredRequest(msg)
+    case, selection = case_of(paths)
+    if not _CASE_ID.match(case) or '/../' in f'/{case}/':
+        msg = f'producer {CASE!r}: case id {case!r} must be slash-separated plain words (no leading "-", no "..")'
+        raise UndeclaredRequest(msg)
+    if bad := [word for word in paths[1:] if not _CASE_WORD.match(word)]:
+        msg = f'producer {CASE!r}: selection {selection!r} must be comma-separated plain words; refused {bad}'
+        raise UndeclaredRequest(msg)
+    row = _row(root, sha, CASE)
+    tail = (case, '--select', selection) if selection else (case,)
+    return dataclasses.replace(row, argv=(*row.argv, *tail))
+
+
+#: The producers that take ``paths``: the built-ins every repository has, and the declared case entry (D9).
+_BUILT_IN: Final = {TESTS: _tests_request, UNIT: _unit_request, CASE: _case_request}
 
 
 def declared_request(
@@ -381,12 +441,17 @@ def _refuse_local_needs(name: str, sha: str, needs: frozenset[str], optional: fr
 
 def _declared(root: Path, sha: str, name: str, paths: Sequence[str], capacity: Callable[[], Capacity]) -> Declared:
     """The producer *name* as *sha* declares it, before the local-need refusal of :func:`declared_request`."""
-    table = f'[tool.dev_lab.requests.{name}]'
     if sha and name in _BUILT_IN:
         return _BUILT_IN[name](root, sha, paths, capacity)
     if paths:
-        msg = f'only producers {TESTS!r} and {UNIT!r} take paths; {name!r} runs exactly what its row declares'
+        msg = f'only producers {TESTS!r}, {UNIT!r} and {CASE!r} take paths; {name!r} runs exactly what its row declares'
         raise UndeclaredRequest(msg)
+    return _row(root, sha, name)
+
+
+def _row(root: Path, sha: str, name: str) -> Declared:
+    """The ``[tool.dev_lab.requests.<name>]`` row as *sha* declares it."""
+    table = f'[tool.dev_lab.requests.{name}]'
     if not name or not sha:
         msg = f'a request body names `producer = "<declared name>"` and `sha = "<40-hex>"`; got {name!r} at {sha!r}'
         raise UndeclaredRequest(msg)
@@ -411,8 +476,18 @@ def _declared(root: Path, sha: str, name: str, paths: Sequence[str], capacity: C
     if not isinstance(needs, list) or not all(isinstance(one, str) and RESOURCE_NAME.match(one) for one in needs):
         msg = f'{table} needs must be an array of resource names'
         raise UndeclaredRequest(msg)
+    outputs = _globs(cast('dict[str, object]', row).get('outputs', []), table)
     mem, wall = _size(row, table, sha)
-    return Declared(name, tuple(argv), frozenset(needs), float(row['cpu']), mem, wall)
+    return Declared(name, tuple(argv), frozenset(needs), float(row['cpu']), mem, wall, outputs)
+
+
+def _globs(value: object, table: str) -> tuple[str, ...]:
+    """The row's ``outputs``: an array of non-empty globs (what the run writes, packed beside its record)."""
+    given = cast('list[object]', value) if isinstance(value, list) else None
+    if given is None or not all(isinstance(one, str) and one for one in given):
+        msg = f'{table} outputs must be an array of globs (what the run writes, packed beside its record)'
+        raise UndeclaredRequest(msg)
+    return tuple(str(one) for one in given)
 
 
 def _row_shape(table: str, text: str, sha: str) -> str:

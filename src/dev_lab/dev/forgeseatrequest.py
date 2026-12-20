@@ -36,7 +36,7 @@ from lab_commons.box import GB
 from lab_commons.hpc.allocation import assignment
 from lab_commons.quantity import QuantityRefused, parse
 
-from dev_lab.dev.forgerequest import SEAT_LABEL, TASK_LABEL, TESTS, Declared
+from dev_lab.dev.forgerequest import CASE, SEAT_LABEL, TASK_LABEL, TESTS, Declared
 from dev_lab.dev.forgeschedule import NO_HOST
 from dev_lab.dev.hpcaccount.spec import RESEARCH
 
@@ -137,8 +137,11 @@ def seat_refusal(
 
 def _unrunnable(bound: RequestBound | None, declared: Declared) -> str:
     """Why this seat never runs *declared* as it stands: a producer off the part path, or over a declared bound."""
-    if declared.name != TESTS:
-        return f'{NO_HOST} on a cluster seat runs producer {declared.name!r}: a seat runs only the {TESTS!r} producer'
+    if declared.name not in {TESTS, CASE}:
+        return (
+            f'{NO_HOST} on a cluster seat runs producer {declared.name!r}: a seat runs only the {TESTS!r} producer, '
+            f'and a research seat also {CASE!r} pinned to it'
+        )
     return '' if bound is None else bound.over(declared.cpu, declared.mem / GB, declared.wall)
 
 
@@ -199,7 +202,7 @@ def _research_refusal(account: str, pin: str, *, task: str, record: str | None, 
     if not pin:
         return (
             f'{NO_HOST} on research seat {account} runs an unpinned request: a task pins its assigned seat with '
-            '`forge request tests --seat <account>`'
+            '`forge request tests|case --seat <account>`'
         )
     why = assignment_refusal(record, account, task or 'no task (its branch is no pr/<task>/<feature>)', now=now)
     return f'{NO_HOST}: {why}' if why else ''
@@ -224,7 +227,7 @@ def assignment_refusal(record: str | None, account: str, task: str, *, now: date
 
 
 def seat_collect(paths: Sequence[str]) -> str:
-    """A request's selection as a cluster run's ``collect``: its paths, shell-quoted."""
+    """A request's selection as a cluster run's ``collect``: its paths, shell-quoted (a case's id and selection)."""
     return shlex.join(paths)
 
 
