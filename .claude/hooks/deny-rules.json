@@ -329,6 +329,13 @@
     "bypass": "true"
   },
   {
+    "name": "PYTHON-STDIN",
+    "pattern": "(?:[\"\\'][^\"\\'\\n]*[/\\\\]|[\"\\']|[^\\s\"\\';&|<>]*[/\\\\])?(?:python(?:\\d+(?:\\.\\d+)*)?|py)(?:\\.exe)?[\"\\']?(?:\\s+(?:-[bBdEiIOPqsSuvx]*[XW](?:\\S+|\\s+\\S+)|-[bBdEiIOPqsSuvx]+|-[23](?:\\.\\d+)*(?:-(?:32|64))?))*(?:\\s+-(?=\\s|$|[<>])|\\s*(?=$|<|\\d*>))",
+    "matches": "shell",
+    "reason": "PYTHON-STDIN: python reading its program from stdin (`-`, or no script) hangs when the harness hands it an empty or unterminated stdin.\nWrite the script to a file under scratch/ and run it as a file argument: {python} scratch/<name>.py [args]; for one line use {python} -c \"<code>\".\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight PYTHON-STDIN:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#python-stdin (dev-lab)",
+    "bypass": "true"
+  },
+  {
     "name": "MAIN-CHECKOUT-STAYS-ON-INTEGRATION",
     "pattern": "(?:\"?\\S*python[\\w.]*(?:\\.exe)?\"?\\s+-m\\s+dev_lab\\.dev\\.netverb(?:\\s+--)?\\s+)?(?:(?:\"[^\"]*[/\\\\])?\"?\\S*?\\bgit(?:\\.exe)?\"?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*)\\s+(?:switch|checkout|merge|pull|reset|commit|cherry-pick|revert|am|rebase)(?=\\s|$|[;&|)])",
     "matches": "command",

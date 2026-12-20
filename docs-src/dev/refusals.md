@@ -216,6 +216,21 @@ HINT: a bare interpreter mutates nothing; the hazard is a wrong interpreter, not
   `{python} <args>`. If it is missing, `{python} -m dev_lab.dev.dep --bootstrap <worktree>` to create the target's own environment; main's environment belongs
   only to main.
 
+## PYTHON-STDIN
+
+- **Why it is refused.** MEASURED 2026-12-20: in one day five subagents ran `python - <<'EOF' ... EOF` (some with
+  an empty heredoc) or `python -I -`; through the harness the interpreter's stdin arrived empty or never closed, and
+  each process hung until it was stopped. The hazard is the PROGRAM read from stdin, whatever spells it: an explicit
+  `-` script operand, or no script operand at all (`python <<EOF`, `python < x.py`, `... | python`, a bare `python`
+  that opens the REPL). Any interpreter path counts -- bare, a venv's, a quoted one -- with or without flags (`-I`,
+  `-u`, `-X utf8`, `-W ignore`), behind a wrapper, a `cd` or a `bash -c` alike. Permitted: `-m <module>` and
+  `-c <code>` (each names the program; a `-` after them is the program's argument), a file operand (`x.py -`), the
+  info flags (`-V`, `--version`), and a `-` inside a quoted argument of another command. A refusal, not a hint: a
+  hint lets the call run, and this call is the hang. It comes after every row that reads a heredoc's code, so a harm
+  the body does (a recursive delete, a frozen write) is the reason named first.
+- **The exit.** Write the script to a file under the checkout's `scratch/` (a one-off experiment's home) and run it
+  as a file argument: `{python} scratch/<name>.py [args]`; for one line, `{python} -c "<code>"`.
+
 ## RECURSIVE-GREP
 
 HINT: the hazard is minutes, not harm.

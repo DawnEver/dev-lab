@@ -72,7 +72,8 @@ PUSH_ROWS: tuple[dict[str, object], ...] = (
             'sh scripts/hooks/with-retry.sh push origin HEAD:refs/heads/lane/x',
             'sh scripts/hooks/with-retry.sh push origin main',
             'git branch -d lane/x',
-            "python - <<'EOF'  # edits a file whose text says: git push origin --delete lane/x",
+            # A python heredoc was this near-miss until 2026-12-20; PYTHON-STDIN now refuses that vehicle itself.
+            "sed -i 's/a/b/' notes.md  # edits a file whose text says: git push origin --delete lane/x",
             f'{VENV_PYTHONS[0]} -m dev_lab.dev.branchprune delete lane/x',
         ),
     },
