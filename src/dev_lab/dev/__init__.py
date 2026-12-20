@@ -632,9 +632,10 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgereview_job` -- the forge's review job: ``review run --pr N`` on its one PR, and its exit.
 * :mod:`dev_lab.dev.forgereview_scope` -- what a review reads: the own change, minus generated files, in lens slices.
 * :mod:`dev_lab.dev.forgereview_stands` -- a review that stands, or is asked again: a later head reuses the verdict.
-* :mod:`dev_lab.dev.forgefirstreview` -- seat first review: any seat's verdict; a standing changes verdict blocks.
-* :mod:`dev_lab.dev.forgefirstreview_cli` -- ``forge review verdict|override|queue|lenses``: the first review's doors.
-* :mod:`dev_lab.dev.reviewlenses` -- the family review lens table a verdict's ``--missed-lens`` is checked against.
+* :mod:`dev_lab.dev.breakglasswaiver` -- what break-glass still meets: security, a dependency file's receipt.
+* :mod:`dev_lab.dev.judgefindings` -- the judge's findings at landing: security holds, the rest become backlog rows.
+* :mod:`dev_lab.dev.judgelenses` -- ``forge review missed|lenses``: the judge learns from the lenses it missed.
+* :mod:`dev_lab.dev.reviewlenses` -- the family review lens table the judge's prompt carries.
 * :mod:`dev_lab.dev.reviewcode` -- what a review reads as code; the review job's first step settles a PR with none.
 * :mod:`dev_lab.dev.forgereview_runtimes` -- where this host keeps a review command's interpreters (``[runtimes]``).
 * :mod:`dev_lab.dev.reviewruntime` -- the host's ai-lab review runtime, built from the commit dev-lab's lock pins.
@@ -658,7 +659,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgelandingboard` -- ``forge landing board``: each ready PR's age and gate; past 24 h named (D452).
 * :mod:`dev_lab.dev.forgeland` -- ``forge land N...`` (PROPOSED): each PR gated, checked, merged, re-checked; one line.
 * :mod:`dev_lab.dev.forgehome` -- the home of a family repo: the family catalogue names it, never a checkout's origin.
-* :mod:`dev_lab.dev.forgelandverdict` -- land verdicts resolved by the head they name, not the PR number they cite.
+* :mod:`dev_lab.dev.forgelandverdict` -- the verdict-line grammar (no landing door requires a line, D177).
 * :mod:`dev_lab.dev.forgedeadline` -- one deadline over a whole forge verb: stopped past it, naming its phase.
 * :mod:`dev_lab.dev.forgegittimeout` -- a git timeout under a forge verb: retried, then a named diagnosis.
 * :mod:`dev_lab.dev.forgepause` -- ``forge landing pause|resume``: one labeled issue stops every landing (D132).

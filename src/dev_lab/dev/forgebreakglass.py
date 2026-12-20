@@ -76,6 +76,7 @@ from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, looked_for, roles
+from dev_lab.dev.judgefindings import file_landed, file_recent
 from dev_lab.dev.netverb import Attempt, run_network_verb
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
@@ -567,18 +568,17 @@ class _Door:
     def _outcome(self, repo: str, number: int, status: int, said: str) -> int:
         """Say ``MERGED`` with the sha the forge holds, else ``NOT MERGED`` with its cause; exit 0, 2 or 1.
 
-        G-BG-BRANCH-GONE: a send once printed its header and no outcome. The forge is the judge: a server ``ok`` the
-        forge does not hold merged is refused too, so nothing downstream treats the head as landed -- and a server
-        that failed after the forge merged it is MERGED, naming the wave audit that may lack it.
+        G-BG-BRANCH-GONE: the forge is the judge: a server ``ok`` the forge does not hold merged is refused too, and
+        a server that failed after the forge merged it is MERGED, naming the wave audit; a MERGED files findings.
         """
         landed = None if status == _REFUSED else self._merged(number)
         if landed is not None:
             if status != 0:
-                emit(f'[breakglass] {failure(status, said)} -- after the forge merged {repo}#{number}, so its wave '
-                     'may not record this merge: read it with `python -m dev_lab.dev.forge breakglass status`',
-                     err=True)  # fmt: skip
-            how = said if status == 0 else 'the forge holds it merged'
-            emit(f'[breakglass] MERGED {repo}#{number} as {landed.merge_sha[:12]}: {how}')
+                emit(f'[breakglass] {failure(status, said)} -- after the forge merged {repo}#{number}: its wave may '
+                     'lack this merge (`python -m dev_lab.dev.forge breakglass status`)', err=True)  # fmt: skip
+            done = f'MERGED {repo}#{number} as {landed.merge_sha:.12}: {said if not status else "the forge holds it"}'
+            for line in (done, *file_landed(self.client, landed), *file_recent(self.client)):  # D173: never lost
+                emit(f'[breakglass] {line}')
             sessionprs.ended(forge_from_remote(self.root), number)  # TASK-HEARS-ITS-FORGE-EVENTS
             return 0
         if status == 0:

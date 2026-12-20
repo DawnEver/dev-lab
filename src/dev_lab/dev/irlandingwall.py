@@ -1,9 +1,10 @@
 """IR-VERSION-HAND-EDITED: a head that edits the IR version file does not land (user rulings D220, D221).
 
 The version is derived at landing (:mod:`dev_lab.dev.irstamp`); a branch carries no version edit. The landing gate
-(:func:`dev_lab.dev.forgelanding.landing_walls`) asks :func:`hand_edit_walls` at both doors, and break-glass does NOT
-waive it: a hand-written number would land beside the derived one. The edit is judged against the head's merge base
-with its PR base (so a sync bringing integration's stamps is no edit), and only where that merge base declares a
+(:func:`dev_lab.dev.forgelanding.landing_walls`) asks :func:`hand_edit_walls` at the merge decision; break-glass
+waives it with every gate but a security finding (user ruling D172), and the promote replay still judges the span.
+The edit is judged against the head's merge base with its PR base (so a sync bringing integration's stamps is no
+edit), and only where that merge base declares a
 ``version_file`` -- the change introducing the file is the migration itself, not a hand edit -- and a head declaring
 a catch-up (``IR-Schema-Settles``, :func:`dev_lab.dev.irstamp.catch_up`) is no hand edit: the promote replay judges it.
 """

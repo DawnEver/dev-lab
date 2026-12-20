@@ -2,8 +2,8 @@
 
 dev-lab #1985 carried two PROPOSED rule IDs and the merge decision landed it the moment it went green: nothing in the
 landing path read the PROPOSED mark. The landing gate (:func:`dev_lab.dev.forgelanding.landing_walls`) now asks
-:func:`proposed_walls` at both doors -- the merge decision and break-glass, which never waives it (a wave waives the
-tests, not the user's say on vocabulary).
+:func:`proposed_walls` at the merge decision; break-glass waives it with every gate but a security finding (user
+ruling D172: a wave the user opened is already the user's say).
 
 THE NEW NAMES are found mechanically, never by reading prose: a name the head's tree holds and its merge base with
 the PR base does not --

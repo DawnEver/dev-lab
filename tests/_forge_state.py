@@ -216,6 +216,8 @@ class StateForge(Client):
         if route.startswith(f'{api}/commits/') and route.endswith(('/pull', '/pulls')):
             sha, _, tail = route.removeprefix(f'{api}/commits/').partition('/')
             return f'commit_{tail}', sha
+        if route.startswith(f'{api}/commits/') and route.endswith('/check-runs'):  # GitHub's check runs: none here
+            return 'check_runs', ''
         if route.startswith(f'{api}/commits/') and route.endswith('/statuses'):  # GitHub's list, with creators
             return 'statuses', route.removeprefix(f'{api}/commits/').removesuffix('/statuses')
         if route.startswith(f'{api}/pulls/'):
@@ -459,6 +461,7 @@ class StateForge(Client):
             ('GET', 'pulls'): lambda: self._pulls_listed(query),
             ('POST', 'pulls'): lambda: self._create_pull(sent),
             ('GET', 'pull'): lambda: self.pulls[number] | {'labels': self._issue_labels(str(number))},
+            ('GET', 'check_runs'): lambda: {'check_runs': []},
             ('GET', 'reviews'): lambda: self._page(self.reviews.get(number, []), query),
             ('GET', 'files'): lambda: self._page([{'filename': f} for f in self.files.get(number, [])], query),
             ('GET', 'commit_pull'): lambda: self._pull_of(key),

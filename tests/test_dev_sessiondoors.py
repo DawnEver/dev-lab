@@ -18,7 +18,7 @@ from _forge_fake import git_out
 from _forge_state import FORGE, StateForge
 from _ops_fixtures import git
 
-from dev_lab.dev import forgewatch, sessionprs
+from dev_lab.dev import forgebreakglass, forgewatch, sessionprs
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.forge import Forge, forge_from_remote
 from dev_lab.dev.forgebreakglass import merge_main
@@ -195,11 +195,15 @@ def test_a_push_to_the_integration_or_trunk_branch_is_never_a_pr_row(tmp_path: P
 # ---------------------------------------------------------------------------------------------------- merge doors
 
 
-def test_a_break_glass_merge_ends_the_pr_in_every_session_record_and_a_refused_one_does_not(tmp_path: Path) -> None:
+def test_a_break_glass_merge_ends_the_pr_in_every_session_record_and_a_refused_one_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """2026-11-13: a PR merged through break-glass stayed open on record, so the Stop gate blocked on it.
 
     PLANTED control: the same door refused by the server leaves the row open.
     """
+    monkeypatch.setattr(forgebreakglass, 'file_landed', lambda *_a, **_k: [])  # this fake holds no judge verdict
+    monkeypatch.setattr(forgebreakglass, 'file_recent', lambda *_a, **_k: [])
     git(tmp_path, 'init', '-q')
     git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
     forge = forge_from_remote(tmp_path)

@@ -160,7 +160,8 @@ def _known_repos(entry: Path) -> list[Path]:
 
 
 def _blobs(files: list[Path], cwd: Path, *flags: str) -> list[str]:
-    paths = '\n'.join(str(path) for path in files) + '\n'
+    # absolute: git resolves a relative path against -C *cwd*, not the caller's cwd that named *files*
+    paths = '\n'.join(str(path.resolve()) for path in files) + '\n'
     done = launch.run(
         ['git', '-C', str(cwd), 'hash-object', *flags, '--stdin-paths'],
         input=paths, capture_output=True, text=True, encoding='utf-8', check=False,
@@ -263,6 +264,8 @@ def suggest(entry: Path) -> str:
     for reason in ('pycache', 'run-output', 'regenerable-forge-dump', 'empty'):
         if not misfits(entry, reason) and (files or reason == 'empty'):
             return f'discard:{reason}'
+    if files and _known(entry, files) == frozenset(files):  # git holds every file: a spent source snapshot
+        return 'discard:regenerable'
     live = [p.suffix.casefold() for p in files if not _cache(p, entry)]
     if any(suffix in CODE_SUFFIXES for suffix in live):
         return 'promote-src'

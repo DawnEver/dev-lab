@@ -1541,7 +1541,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/forgecli.py',
         'PLC0415',
-        'from dev_lab.dev import forgefirstreview_cli, forgereview_bundle, forgetakeover',
+        'from dev_lab.dev import forgereview_bundle, forgetakeover, judgelenses',
     ): (
         'dev_lab.dev is deferred: only _review() needs it, so importing this module stays light '
         '(HOOK-UNDER-FIVE-SECONDS)'
@@ -2062,11 +2062,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'from dev_lab.ops.consent.client import public_key',
     ): 'the consent client pulls the ops stack onto the hook path; only a held-role check reads the key',
-    (
-        'src/dev_lab/dev/forgelandverdict.py',
-        'PLC0415',
-        'from dev_lab.dev.forgepulls import comment_list, pr_list',
-    ): 'the walls read only the verdict grammar on the hook path; the forge client loads where sources() reads',
     (
         'src/dev_lab/dev/taskmodules.py',
         'PLC0415',
