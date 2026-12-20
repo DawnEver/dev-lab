@@ -93,6 +93,16 @@ kit_only = true
 files = '\.rs$'
 pass_files = true
 
+# ASSIGN-BY-MODULE (dev_lab.dev.ownedfiles, user ruling integrator D178): a source file (src/, rust/) or a
+# data/cases/<dir> the commit adds that no open task's TASK.md modules: covers is refused, naming the door that claims
+# it. A repo none of whose paths a task claims is not judged; an unreadable ledger passes, said. Units already
+# unowned are a ratchet (ownedfiles.assert_unowned_may_only_fall), never a commit-time refusal.
+[[pre-commit]]
+id = "owned-files"
+run = ["python", "-m", "dev_lab.dev.ownedfiles", "commit"]
+kit_only = true
+always_run = true
+
 # The conventional-commit shape, owned once in dev_lab.dev.commitmsg (an empty message is refused: the trailer stamps below would make it a trailers-only commit).
 [[commit-msg]]
 id = "conventional-commit"

@@ -111,6 +111,7 @@ def test_the_base_declares_the_family_stages_with_a_floor() -> None:
         'frozen-files',  # USER-FROZEN-FILES (user ruling 2026-11-24): a frozen file's change is refused before it lands
         'native-first',  # NATIVE-FIRST (user ruling 2026-11-25): a staged numeric loop or Python twin, opt-in
         'cargo-fmt',  # CARGO-FMT (user ruling D218): the forge cargo part's fmt check, on the staged .rs files
+        'owned-files',  # ASSIGN-BY-MODULE (user ruling integrator D178): an added file no task's modules: covers
     }, 'the tracked-tree scans (ephemeral refs, scratch) are forge bodies, never a commit-time refusal'
 
 

@@ -47,9 +47,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'forbidden; a cross-module move needs a user ruling and `task seat` or `task modules` under the user`s '
             'grant. `task seat` refuses a second seat or a split key (`_task_record.check_seat`), `task modules` a '
             'module another open task claims, naming both (`taskmodules.check_modules`), and `famtests.moduleowners` a'
-            ' row owner naming a task or seat.'
+            ' row owner naming a task or seat. Every source file (src/, rust/) and every data/cases/<dir> belongs to '
+            'ONE task`s `modules:` (D178): the `owned-files` pre-commit row refuses an added one no task covers, '
+            'naming `task request modules`; the ones already unowned are a ratchet whose pinned count only falls '
+            '(`ownedfiles`).'
         ),
-        ('tests/test_dev_taskbatch.py', 'tests/test_dev_taskmodules.py', 'tests/test_dev_moduleowners.py'),
+        (
+            'tests/test_dev_taskbatch.py',
+            'tests/test_dev_taskmodules.py',
+            'tests/test_dev_moduleowners.py',
+            'tests/test_dev_ownedfiles.py',
+        ),
     ),
     (
         'NEVER-STOP',

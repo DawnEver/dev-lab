@@ -1,0 +1,135 @@
+"""EVERY SOURCE FILE HAS ONE OWNING TASK (ASSIGN-BY-MODULE; user ruling integrator D178, item 2).
+
+Assignment lives in a task's ``TASK.md`` ``modules:`` (:mod:`dev_lab.dev.taskmodules`), and the longest claimed
+prefix derives a path's ONE owner (:func:`dev_lab.dev.taskmodules.module_owner`; two open tasks claiming one module
+are refused where ``modules:`` is written). A file no task's ``modules:`` covers has no seat to fix it, so a red it
+raises lands nowhere (:mod:`dev_lab.dev.trunkred` files it to the integrator).
+
+THE UNITS JUDGED (:func:`unit_of`): every tracked file under ``src/`` or ``rust/``, and every ``data/cases/<dir>``
+(a case is its directory). A repo is judged once ADOPTED: some open task's ``modules:`` covers one of its units --
+the ledger is the family's, so a repo none of whose paths any task claims is not judged.
+
+* ``commit`` -- the ``owned-files`` pre-commit row: a unit the commit ADDS (``HEAD`` holds none of it) that no open
+  task covers is refused,
+  naming the door that claims it (:data:`dev_lab.dev.taskmodules.MODULES_DOOR`). A ledger that cannot be read is
+  said and the commit passes: the forge-side ratchet still counts it.
+* the RATCHET (:func:`assert_unowned_may_only_fall`) -- the units ALREADY unowned are reported, not refused, so a
+  trunk that predates the rule stays green: a consumer pins their count, which may only fall.
+* ``census`` -- every unowned unit of the checkout, one per line, and their count.
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Final
+
+from lab_commons import launch
+from lab_commons.log import emit
+
+from dev_lab.dev import taskledger
+from dev_lab.dev._task_io import TaskRefused
+from dev_lab.dev.taskmodules import MODULES_DOOR, claims
+
+__all__ = ['HOOK_ID', 'RULE', 'assert_unowned_may_only_fall', 'main', 'unit_of', 'unowned']
+
+#: The rule this row enforces.
+RULE: Final = 'ASSIGN-BY-MODULE'
+#: The pre-commit row.
+HOOK_ID: Final = 'owned-files'
+_SOURCE: Final = ('src/', 'rust/')
+_CASES: Final = 'data/cases/'
+_GIT: Final = shutil.which('git') or 'git'
+_SHOWN: Final = 20
+
+
+def unit_of(path: str) -> str | None:
+    """The unit *path* belongs to: itself under ``src/``/``rust/``, its ``data/cases/<dir>``; ``None`` otherwise."""
+    path = path.replace('\\', '/').strip('/')
+    if path.startswith(_CASES):
+        head, _, rest = path.removeprefix(_CASES).partition('/')
+        return f'{_CASES}{head}' if rest else path
+    return path if path.startswith(_SOURCE) else None
+
+
+def _covered(unit: str, modules: Iterable[str]) -> bool:
+    return any(unit == m or unit.startswith(m.rstrip('/') + '/') for m in modules)
+
+
+def unowned(tasks: Path, paths: Iterable[str]) -> list[str]:
+    """The units of *paths* no open task of the ledger *tasks* covers; ``[]`` in a repo no task claims a unit of."""
+    modules = list(claims(tasks))
+    units = sorted({u for p in paths if (u := unit_of(p)) is not None})
+    missing = [u for u in units if not _covered(u, modules)]
+    return missing if len(missing) < len(units) else []
+
+
+def _door(units: Sequence[str]) -> str:
+    shown = ', '.join(units[:_SHOWN]) + (f', +{len(units) - _SHOWN} more' if len(units) > _SHOWN else '')
+    return (
+        f'{RULE}: {len(units)} file(s) no task owns: {shown}. Every source file and every data/cases/<dir> belongs '
+        f"to ONE task's modules: -- claim it: {MODULES_DOOR} (the task that will fix it), then commit again"
+    )
+
+
+def assert_unowned_may_only_fall(*, root: Path, tasks: Path, pinned: int) -> None:
+    """The ratchet: *root*'s tracked units no task owns number exactly *pinned*.
+
+    Raises:
+        AssertionError: more (each named, with the door) or fewer (lower the pin to the new count).
+
+    """
+    found = unowned(tasks, _git(root, 'ls-files', '-z'))
+    if len(found) > pinned:
+        raise AssertionError(_door(found) + f' (pinned {pinned}: the count may only fall)')
+    if len(found) < pinned:
+        msg = f'{RULE}: {len(found)} unowned file(s), pinned {pinned}: lower the pin to {len(found)}'
+        raise AssertionError(msg)
+
+
+def _git(root: Path, *args: str) -> list[str]:
+    done = launch.run([_GIT, *args], cwd=root, capture_output=True, text=True, encoding='utf-8', check=True)
+    return [one for one in done.stdout.split('\0') if one]
+
+
+def _held(root: Path) -> set[str]:
+    """The units ``HEAD`` already holds (none before the first commit): a file added to an old case is no new unit."""
+    try:
+        return {u for p in _git(root, 'ls-tree', '-r', '--name-only', '-z', 'HEAD') if (u := unit_of(p))}
+    except subprocess.CalledProcessError:
+        return set()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """``commit``: refuse an added unit no task owns (exit 1); ``census``: list every unowned unit. Else 0."""
+    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.ownedfiles', description=__doc__.splitlines()[0])
+    parser.add_argument('mode', choices=('commit', 'census'))
+    parser.add_argument('files', nargs='*', help='ignored: the index is read')
+    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    try:
+        root = Path(''.join(_git(Path.cwd(), 'rev-parse', '--show-toplevel')).strip())
+        tracked = _git(root, 'ls-files', '-z')
+        tasks = taskledger.ledger()
+        missing = set(unowned(tasks, tracked))
+    except (taskledger.LedgerUnresolvedError, TaskRefused, OSError, subprocess.CalledProcessError) as unread:
+        emit(f'[{HOOK_ID}] not judged: {unread}', err=True)
+        return 0
+    if args.mode == 'census':
+        emit('\n'.join([*sorted(missing), f'{len(missing)} unowned unit(s)']))
+        return 0
+    added = {u for p in _git(root, 'diff', '--cached', '--name-only', '--diff-filter=A', '-z') if (u := unit_of(p))}
+    if new := sorted((added & missing) - _held(root)):
+        emit(_door(new))
+        return 1
+    return 0
+
+
+# ORIGINAL: user ruling integrator D178 (2): every source file belongs to exactly one task's modules
+__provenance__ = ('original',)
+
+if __name__ == '__main__':
+    sys.exit(main())

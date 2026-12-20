@@ -637,6 +637,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.breakglasswaiver` -- what break-glass still meets: security, a dependency file's receipt.
 * :mod:`dev_lab.dev.judgefindings` -- the judge's findings at landing: security holds, the rest become backlog rows.
 * :mod:`dev_lab.dev.trunkred` -- a red base verdict on the integration tip is filed, per failing test, to its owner.
+* :mod:`dev_lab.dev.ownedfiles` -- every source file and data/cases/<dir> has one owning task: refused when added.
 * :mod:`dev_lab.dev.judgelenses` -- ``forge review missed|lenses``: the judge learns from the lenses it missed.
 * :mod:`dev_lab.dev.reviewlenses` -- the family review lens table the judge's prompt carries.
 * :mod:`dev_lab.dev.reviewcode` -- what a review reads as code; the review job's first step settles a PR with none.
