@@ -84,6 +84,39 @@ def test_allocate_refuses_a_past_expiry_and_a_naive_time(monkeypatch: pytest.Mon
         hpcaccount.main(['allocate', '--until', '2099-01-01T00:00Z'])
 
 
+def test_allocate_assigns_many_to_many_with_no_expiry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """User ruling 2026-12-20: an account serves several tasks, a task several accounts, and no time limit is set."""
+    store = _Store()
+    monkeypatch.setattr(verb, 'allocation_store', lambda: store)
+    assert hpcaccount.main(['allocate', '--assign', 'rsa1=toolchain', '--assign', 'rsa2=toolchain']) == 0
+    assert hpcaccount.main(['allocate', '--assign', 'rsa1=migration']) == 0
+    written = parse(store.text or '')
+    assert written.expires is None, 'no --until: the allocation holds until cleared'
+    assert written.accounts == {'rsa1': frozenset({'toolchain', 'migration'}), 'rsa2': frozenset({'toolchain'})}
+    assert hpcaccount.main(['allocate', '--unassign', 'rsa1=toolchain', '--unassign', 'rsa2=toolchain']) == 0
+    assert parse(store.text or '').accounts == {'rsa1': frozenset({'migration'})}
+
+
+def test_allocate_keeps_shares_and_borrow_when_it_only_assigns(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = _Store()
+    monkeypatch.setattr(verb, 'allocation_store', lambda: store)
+    assert hpcaccount.main(['allocate', 'a=8/16', '--borrow', VERIFY_BORROWS_RESEARCH]) == 0
+    assert hpcaccount.main(['allocate', '--assign', 'rsa1=toolchain']) == 0
+    written = parse(store.text or '')
+    assert set(written.sessions) == {'a'}
+    assert written.borrow == {VERIFY_BORROWS_RESEARCH}
+    # Planted control: an expired record's contents are not carried into a new one.
+    store.text = (store.text or '').replace('"sessions"', '"expires": "2000-01-01T00:00:00+00:00", "sessions"')
+    assert hpcaccount.main(['allocate', '--assign', 'rsa2=migration']) == 0
+    assert parse(store.text or '').accounts == {'rsa2': frozenset({'migration'})}
+
+
+def test_allocate_refuses_an_unassign_of_what_is_not_assigned(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(verb, 'allocation_store', _Store)
+    with pytest.raises(SystemExit):
+        hpcaccount.main(['allocate', '--unassign', 'rsa1=toolchain'])
+
+
 def test_the_forge_installs_the_one_reader_lab_commons_loads() -> None:
     """``lab_commons.hpc`` reads the record through this entry point; without it a person's submit ignores it."""
     declared = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']['entry-points']
