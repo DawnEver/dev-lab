@@ -28,7 +28,7 @@ by :func:`dev_lab.dev.forgemerge.decide`); the hook stays as early feedback only
   the one admission mark a head carries; a family door that commits where git runs no stage (the relock, the
   ``task start`` claim's ``commit-tree``) runs that stage itself (:func:`dev_lab.dev.githooks.stamped_message`).
   A bare commit already in history cannot be re-stamped without a force push, so its door is a VOUCH: a later
-  stamped commit in the same range carrying ``Forge-Host-Vouch: <sha> -- <cause>`` (:data:`VOUCH`), made from a
+  stamped commit in the same range carrying ``Stamp-Vouch: <sha> -- <cause>`` (:data:`VOUCH`), made from a
   wired checkout; an unstamped vouch, or one naming a sha outside the range, clears nothing.
 
 The other two push rows are not head statuses, by what they judge: ``merge-resolution``
@@ -109,7 +109,7 @@ PR_CURRENT_CONTEXT: Final = prcurrent.HOOK_ID
 #: HOOKS-ARE-WIRED: every commit the head adds was made where the family's commit stages ran.
 HOOKS_WIRED_CONTEXT: Final = 'hooks-wired'
 #: The trailer a stamped commit carries to vouch for a bare one already in history: ``<sha> -- <cause>``.
-VOUCH: Final = 'Forge-Host-Vouch'
+VOUCH: Final = 'Stamp-Vouch'
 #: The shortest vouched sha prefix honored: git's own default abbreviation.
 _SHORT_SHA: Final = 7
 #: The statuses the merge requires ``success`` (:func:`gates_wait`).
