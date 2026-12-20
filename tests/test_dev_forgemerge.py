@@ -123,7 +123,7 @@ def test_a_pr_whose_base_failed_is_ready_and_one_whose_base_is_pending_waits(tmp
     assert any(one.startswith('its test parts: ') for one in waits.missing), waits.missing
 
 
-def test_a_pr_whose_parts_ran_red_merges_into_integration_and_an_unrun_part_still_waits(tmp_path: Path) -> None:
+def test_a_pr_whose_parts_ran_red_merges_into_integration_and_a_part_not_yet_run_still_waits(tmp_path: Path) -> None:
     """RED-INTEGRATION-MERGES, user ruling D166: integration only needs its tests RUN, red or green.
 
     A head whose gating parts all RAN merges though they FAILED, with nothing put on record. PLANTED CONTROL: the
