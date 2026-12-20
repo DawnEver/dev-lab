@@ -110,7 +110,7 @@ PR_CURRENT_CONTEXT: Final = prcurrent.HOOK_ID
 HOOKS_WIRED_CONTEXT: Final = 'hooks-wired'
 #: The trailer a stamped commit carries to vouch for a bare one already in history: ``<sha> -- <cause>``.
 VOUCH: Final = 'Forge-Host-Vouch'
-#: The shortest vouched sha prefix honoured: git's own default abbreviation.
+#: The shortest vouched sha prefix honored: git's own default abbreviation.
 _SHORT_SHA: Final = 7
 #: The statuses the merge requires ``success`` (:func:`gates_wait`).
 GATES: Final = (SESSION_BRANCH_CONTEXT,)
@@ -161,12 +161,12 @@ def stamped_verdict(root: Path, head: str, integration: str) -> Verdict:
         root,
         'log',
         f'--format=%H%x1f%(trailers:key={ORIGIN_HOST},valueonly,separator=%x2C)'
-        f'%x1f%(trailers:key={VOUCH},valueonly,separator=%x1e)',
+        f'%x1f%(trailers:key={VOUCH},valueonly,separator=%x1e)%x1d',
         f'origin/{integration}..{head}',
     )
     if listed.returncode != 0:
         return 'error', f'the commits over origin/{integration} could not be listed: {listed.stderr.strip()[-200:]}'
-    rows = [line.split('\x1f') for line in listed.stdout.splitlines() if line.strip()]
+    rows = [record.strip('\n').split('\x1f') for record in listed.stdout.split('\x1d') if record.strip()]
     vouched = {
         said.split()[0].lower()
         for _, stamp, vouches in rows
