@@ -145,7 +145,6 @@ def test_break_glass_lands_it_with_no_frozen_wall(repo: Path, monkeypatch: pytes
     _git(repo, 'update-ref', f'refs/remotes/origin/{_INTEGRATION}', _INTEGRATION)
     monkeypatch.setattr(forgelanding, 'admitted', lambda *_a, **_k: (head, _Admitted()))
     monkeypatch.setattr(forgelanding, 'static_walls', lambda *_a: [])
-    monkeypatch.setattr(forgelanding, 'breakglass_walls', lambda *_a: [])
     monkeypatch.setattr(forgelanding, 'security_walls', lambda *_a: [])  # no judge verdict on this head
     pull = PullRequest(7, 'x', 'open', '', 'u', 'a', 'pr/x/y', _INTEGRATION, head_sha=head)
     assert forgelanding.breakglass_landing(repo, object(), pull) == []  # type: ignore[arg-type]

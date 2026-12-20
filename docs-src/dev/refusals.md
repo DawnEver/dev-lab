@@ -472,7 +472,7 @@ HINT: the hazard is minutes, not harm.
 
 ## BREAK-GLASS-NEEDS-EVIDENCE
 
-- **Why it is refused.** Break-glass is the door that bypasses tests, so this gate is OPT-IN: only a repo declaring `breakglass_evidence = true` in `[tool.dev_lab.ready]` refuses. There, `forge pr breakglass <N>` sends nothing unless the head carries a `success` verdict -- an `evidence/` status or a `tests/<part>` (the review is none) -- and, when the head changes a guarded path (as D323-REVIEWER reads it), a forge review approving that head (`dev_lab.dev.forgegates.breakglass_walls`).
+- **Why it is refused.** Break-glass is the door that bypasses tests, so this gate is OPT-IN: only a repo declaring `breakglass_evidence = true` in `[tool.dev_lab.ready]` refuses. There, `forge pr breakglass <N>` sends nothing unless the head carries a `success` verdict -- an `evidence/` status or a `tests/<part>` (the review is none) -- and, when the head changes a guarded path (as D323-REVIEWER reads it), a forge review approving that head (`dev_lab.dev.forgegates.breakglass_walls`). User ruling D177 waives it at break-glass: a wave meets only a security finding of the judge, a merge conflict and the owner-DAG check (`dev_lab.dev.forgelanding.breakglass_landing`).
 - **The exit.** Post the evidence on this head (`verify --post`) or let a part pass at it, get the contracts review at it when the refusal names one, then rerun `python -m dev_lab.dev.forge pr breakglass <N> --reason "..."`.
 
 ## LANDING-NEEDS-ADMISSION

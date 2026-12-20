@@ -659,7 +659,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgelandingboard` -- ``forge landing board``: each ready PR's age and gate; past 24 h named (D452).
 * :mod:`dev_lab.dev.forgeland` -- ``forge land N...`` (PROPOSED): each PR gated, checked, merged, re-checked; one line.
 * :mod:`dev_lab.dev.forgehome` -- the home of a family repo: the family catalogue names it, never a checkout's origin.
-* :mod:`dev_lab.dev.forgelandverdict` -- land verdicts resolved by the head they name, not the PR number they cite.
+* :mod:`dev_lab.dev.forgelandverdict` -- the verdict-line grammar (no landing door requires a line, D177).
 * :mod:`dev_lab.dev.forgedeadline` -- one deadline over a whole forge verb: stopped past it, naming its phase.
 * :mod:`dev_lab.dev.forgegittimeout` -- a git timeout under a forge verb: retried, then a named diagnosis.
 * :mod:`dev_lab.dev.forgepause` -- ``forge landing pause|resume``: one labeled issue stops every landing (D132).

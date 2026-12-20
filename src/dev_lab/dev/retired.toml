@@ -2748,3 +2748,51 @@ door = "Marker.JUDGE_MISSED_LENS records a lens the judge missed (dev_lab.dev.ju
 ruling = "user ruling D173"
 since = "2026-12-20"
 scope = "forgepulls.Marker"
+
+# D177 (2026-12-20): break-glass requires no FIRST-REVIEW: land / LAND verdict line, and waives the side-head
+# refusal, the layout check and the opt-in evidence walls (the merge conflict and the owner-DAG check stay).
+
+[[retired]]
+kind = "public-name"
+old = "Resolved"
+class = "capability-dropped"
+door = "no landing door reads a verdict line: the judge's review decides a landing (dev_lab.dev.judgefindings)"
+ruling = "user ruling D177: break-glass does not require the first-review landable line"
+since = "2026-12-20"
+scope = "dev_lab.dev.forgelandverdict"
+
+[[retired]]
+kind = "public-name"
+old = "sources"
+class = "capability-dropped"
+door = "no landing door reads a verdict line: the judge's review decides a landing (dev_lab.dev.judgefindings)"
+ruling = "user ruling D177"
+since = "2026-12-20"
+scope = "dev_lab.dev.forgelandverdict"
+
+[[retired]]
+kind = "public-name"
+old = "resolve"
+class = "capability-dropped"
+door = "no landing door reads a verdict line: the judge's review decides a landing (dev_lab.dev.judgefindings)"
+ruling = "user ruling D177"
+since = "2026-12-20"
+scope = "dev_lab.dev.forgelandverdict"
+
+[[retired]]
+kind = "public-name"
+old = "land_waits"
+class = "capability-dropped"
+door = "the wave sweep lands a green head the normal decision refused; a LAND line no longer lands one early (D637 (2) retired)"
+ruling = "user ruling D177: break-glass does not require the first-review landable line"
+since = "2026-12-20"
+scope = "dev_lab.ops.wavesweep"
+
+[[retired]]
+kind = "public-name"
+old = "side_head_walls"
+class = "capability-dropped"
+door = "break-glass lands any head (D177); the merge decision's own PR flow keeps task heads on pr/<task>/integration"
+ruling = "user ruling D177: the remaining break-glass checks agreed -- the side-head refusal (D219) is waived"
+since = "2026-12-20"
+scope = "family"

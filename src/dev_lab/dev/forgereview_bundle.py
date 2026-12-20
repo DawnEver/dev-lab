@@ -303,7 +303,7 @@ def judge_pending(
     me = client.whoami()
     if (other := _not_the_judge(client, review, me)) is not None:
         return [f'{integration} declares {other}: it judges nothing']
-    said = []
+    said: list[str] = []
     try:  # D171: the lenses this judge missed before lead its prompts; an unread record is retried next run
         missed = taught(client)
     except _UNREAD as failed:

@@ -31,7 +31,6 @@ from dev_lab.dev.breakglass import reason
 from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR
-from dev_lab.dev.forgelandverdict import Resolved
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import RESUME_DOOR as PAUSE_RESUME_DOOR
@@ -101,10 +100,6 @@ class FakeForge:
 
     def paused(self) -> Pause | None:
         return self.pause
-
-    def review(self, number: int) -> Resolved:
-        del number
-        return Resolved((), ())
 
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:

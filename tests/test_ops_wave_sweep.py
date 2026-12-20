@@ -15,7 +15,6 @@ from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeheadgate import PR_CURRENT_CONTEXT
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR
-from dev_lab.dev.forgelandverdict import Resolved
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.netverb import Report
 from dev_lab.ops.configcheck import LABEL
@@ -37,11 +36,6 @@ class ListingForge(FakeForge):
 
     pulls: list[Pull] = field(default_factory=list)
     by_head: dict[str, tuple[CommitStatus, ...]] = field(default_factory=dict)
-    #: Each PR's verdicts as ``forge land`` reads them; none by default.
-    verdicts: dict[int, Resolved] = field(default_factory=dict)
-
-    def review(self, number: int) -> Resolved:
-        return self.verdicts.get(number, Resolved((), ()))
 
     def open_pulls(self) -> list[Pull]:
         return list(self.pulls)
@@ -299,48 +293,25 @@ compile = { setup = "cargo check" }
 REVIEWED = (*GREEN, CommitStatus('tests/compile', 'success', 'scope=full ran=1 hands=-', ''))
 
 
-def _reviewed(tmp_path, *, land_at: str, posted: tuple[CommitStatus, ...] = REVIEWED) -> tuple[Fleet, ListingForge]:
-    forge = ListingForge(pulls=[Pull(7, 'integrate/main', HEAD, draft=False)], by_head={HEAD: posted})
+def _reviewed(tmp_path) -> Fleet:
+    forge = ListingForge(pulls=[Pull(7, 'integrate/main', HEAD, draft=False)], by_head={HEAD: REVIEWED})
     forge.manifests['integrate/main'] = COMPILE_DECLARED
-    forge.verdicts[7] = Resolved(('land',), (), (land_at,))
     host = Fleet(config(tmp_path, [], extra='wave_ceiling = "4 h"'), forge=forge)
     host.open(max_merges=5)
-    return host, forge
+    return host
 
 
-def test_a_land_at_the_head_with_its_required_parts_pass_merges(tmp_path) -> None:
-    host, _ = _reviewed(tmp_path, land_at=HEAD[:12])
-    said = host.server.tick()
-    assert _merged(host) == [7], said
-    assert any('the review marked LAND' in message for verb, _, message in host.forge.calls if verb == 'merge')
-
-
-def test_a_land_for_another_sha_waits_naming_it(tmp_path) -> None:  # PLANTED CONTROL
-    other = 'b' * 40
-    host, _ = _reviewed(tmp_path, land_at=other[:12])
+def test_no_verdict_line_is_asked_a_green_unrefused_head_stays_the_normal_paths(tmp_path) -> None:
+    """D177: the sweep reads no LAND line; a head the normal decision has not refused is never the wave's."""
+    host = _reviewed(tmp_path)
     said = host.server.tick()
     assert _merged(host) == []
-    assert f'#7 waits: its LAND names {other[:12]}, not the head {HEAD[:12]}' in said
-    assert 'door:' in said
+    assert 'waits' not in said
+    assert not hasattr(host.forge, 'review')
 
 
-def test_a_missing_required_part_waits_naming_it(tmp_path) -> None:  # PLANTED CONTROL
-    host, _ = _reviewed(tmp_path, land_at=HEAD, posted=GREEN)
-    said = host.server.tick()
-    assert _merged(host) == []
-    assert '#7 waits: tests/compile does not stand PASS' in said
-
-
-def test_a_sha_less_land_waits(tmp_path) -> None:  # PLANTED CONTROL
-    host, _ = _reviewed(tmp_path, land_at='')
-    said = host.server.tick()
-    assert _merged(host) == []
-    assert 'its LAND names no head sha' in said
-
-
-def test_a_green_head_without_a_land_or_a_refusal_is_the_normal_paths(tmp_path) -> None:  # PLANTED CONTROL
-    host, forge = _reviewed(tmp_path, land_at=HEAD)
-    forge.verdicts[7] = Resolved(('revise',), (), (HEAD,))
-    said = host.server.tick()
-    assert _merged(host) == []
-    assert 'waits' not in said, 'a PR the review did not mark LAND is not the sweep to speak for'
+def test_a_green_head_the_normal_decision_refused_lands_with_no_verdict_line(tmp_path) -> None:  # PLANTED CONTROL
+    host = _reviewed(tmp_path)
+    host.forge.by_head[HEAD] = (*REVIEWED, REFUSED)
+    host.server.tick()
+    assert _merged(host) == [7]
