@@ -9,6 +9,7 @@ import io
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 from lab_commons import hostenv, launch
@@ -367,3 +368,19 @@ def test_a_pristine_dependency_clone_is_discarded_and_one_holding_work_or_this_r
     assert not (tmp_path / 'scratch/pristine').exists()
     for kept in ('ours', 'unpushed', 'untracked', 'plain'):
         assert (tmp_path / 'scratch' / kept).exists()
+
+
+def test_a_copy_named_by_a_relative_path_is_regenerable_and_its_door_says_so(tmp_path, monkeypatch) -> None:
+    """A seat's spent source snapshot, named relatively (scratch/<copy>), fits regenerable; an edited copy does not."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'src/pkg/mod.py', 'print(1)\n')
+    _git('-C', str(tmp_path), 'add', 'src')
+    _git('-C', str(tmp_path), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seed')
+    _plant(tmp_path, 'scratch/snap/base/src/pkg/mod.py', 'print(1)\n')
+    _plant(tmp_path, 'scratch/edited/base/src/pkg/mod.py', 'print(2)\n')
+    monkeypatch.setattr(_scratch_verdict.home, 'repos', dict)
+    monkeypatch.chdir(tmp_path)
+    assert _scratch_verdict.misfits(Path('scratch/snap'), 'regenerable') == []
+    assert _scratch_verdict.misfits(Path('scratch/edited'), 'regenerable')  # PLANTED CONTROL: an edited copy
+    assert '--as regenerable' in _scratch_verdict.copy_door('scratch/snap', Path('scratch/snap'), deep=False)
+    assert '--as regenerable' not in _scratch_verdict.copy_door('scratch/edited', Path('scratch/edited'), deep=False)
