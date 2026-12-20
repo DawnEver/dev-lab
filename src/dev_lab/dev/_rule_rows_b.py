@@ -215,17 +215,11 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PR-REVIEW-IS-ONE-SHOT-ADVICE',
         (
-            'The PR review is ONE independent acceptance check per PR with advice: the repo-declared command '
-            '(`[tool.dev_lab.review] command`), run by the forge -- which holds no model client, prompt or key -- '
-            'once on a ready PR and again only when its own change has grown or a session asks, its stdout read as '
-            'the versioned findings JSON (an unknown `schema_version` refused by name); its `tests/review` is '
-            '`success` once it ran and `failure` only on a security finding (or a continuation`s open carried '
-            'finding, LANDED-BRANCH-CONTINUES), a review that could not run merges '
-            'with an `Unreviewed:` line, and one session keeps one task in one PR -- a PR is never split for its '
-            'review. It replaced the per-PR seat first review (D173): its security finding holds the PR at every '
-            'door, and each design or correctness finding is filed once as a backlog row of the PR`s task at '
-            'landing (`judgefindings`); its prompt carries the review lenses, every lens it was recorded to have '
-            'missed (`forge review missed`) first (D171).'
+            'The PR review is the forge`s ONE independent judge per PR (D173): the repo-declared command reads the '
+            'versioned findings JSON; a changes verdict, or none where a review is needed, holds the merge at every '
+            'door (`judgefindings`); each design or correctness finding never holds it and is filed once as a '
+            'backlog row of the PR`s task by every landing door; its prompt carries the review lenses, missed ones '
+            '(`forge review missed`) first (D171); a PR is never split for its review.'
         ),
         (
             'tests/test_dev_forgereview.py',

@@ -166,12 +166,14 @@ def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkey
     _bound(monkeypatch, HPC)
     forge = StateForge()
     number = _pull(forge, paths=(SCHEMA,))
-    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
-    assert wall.rule == REVIEW
+    held, wall = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
+    assert (held.rule, wall.rule) == (JUDGE_SECURITY, REVIEW)
     assert SCHEMA in wall.cause
     status_post(forge, HEAD, context=REVIEW_CONTEXT, state='failure', description='red')
-    assert _rules(tmp_path, forge, number) == [REVIEW]
+    assert _rules(tmp_path, forge, number) == [JUDGE_SECURITY, REVIEW]
     status_post(forge, HEAD, context=REVIEW_CONTEXT, state='success', description='reviewed')
+    assert _rules(tmp_path, forge, number) == [JUDGE_SECURITY]  # no judge verdict: held open (#2116 review)
+    forge.add_review(number, login='judge', state='APPROVED', commit=HEAD)
     assert _rules(tmp_path, forge, number) == []
 
 
@@ -181,6 +183,9 @@ def test_break_glass_waives_tests_evidence_and_review(tmp_path: Path, monkeypatc
     _bound(monkeypatch, CI)
     forge = StateForge()
     substantive = _pull(forge, body='', paths=(SCHEMA,))
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(substantive))
+    assert wall.rule == JUDGE_SECURITY  # a head needing review with no judge verdict is held open, even here
+    forge.add_review(substantive, login='judge', state='APPROVED', commit=HEAD)
     assert breakglass_landing(tmp_path, forge, forge.pr_view(substantive)) == []
 
 
@@ -222,7 +227,7 @@ def test_one_gate_refuses_every_missing_condition_at_once(tmp_path: Path, monkey
     _bound(monkeypatch, CI)
     forge = StateForge()
     number = _pull(forge, body='', paths=(SCHEMA,))
-    assert _rules(tmp_path, forge, number) == [ADMISSION, PRODUCER, REVIEW]
+    assert _rules(tmp_path, forge, number) == [ADMISSION, JUDGE_SECURITY, PRODUCER, REVIEW]
 
 
 def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

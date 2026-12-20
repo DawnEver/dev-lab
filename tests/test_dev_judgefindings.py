@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from _forge_state import StateForge
 
-from dev_lab.dev import taskbacklog
+from dev_lab.dev import judgefindings, taskbacklog
+from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgereview_findings import Finding
 from dev_lab.dev.judgefindings import (
     ADVICE_HEADING,
@@ -70,20 +72,20 @@ def test_the_rendered_body_reads_back_each_finding_marked_by_its_section() -> No
 def test_a_security_finding_is_a_landing_wall_and_a_correctness_finding_is_not() -> None:
     forge = StateForge()
     held = _judged(forge, _finding('F-sec', security=True), state='REQUEST_CHANGES')
-    (wall,) = security_walls(forge, forge.pr_view(held))
+    (wall,) = security_walls(forge, forge.pr_view(held), needs_review=False)
     assert wall.rule == JUDGE_SECURITY
     assert 'F-sec' in wall.cause
     assert 'D172' in wall.door
     forge = StateForge()  # PLANTED CONTROL: the same finding as design advice holds nothing
     free = _judged(forge, _finding('F-design', security=False))
-    assert security_walls(forge, forge.pr_view(free)) == []
+    assert security_walls(forge, forge.pr_view(free), needs_review=True) == []
 
 
 def test_a_verdict_on_an_older_head_holds_nothing() -> None:
     forge = StateForge()
     number = _judged(forge, _finding('F-sec', security=True), state='REQUEST_CHANGES')
     forge.reviews[number][-1]['commit_id'] = 'd' * 40
-    assert security_walls(forge, forge.pr_view(number)) == []
+    assert security_walls(forge, forge.pr_view(number), needs_review=False) == []
 
 
 def test_each_correctness_finding_files_one_backlog_row_naming_the_pr_and_head(tmp_path: Path) -> None:
@@ -133,3 +135,72 @@ def test_a_head_of_no_task_files_nothing_and_names_the_door(tmp_path: Path) -> N
     forge.reviews[number][-1]['body'] = _body(_finding('F-1', security=False))
     (line,) = file_pull(forge, forge.pr_view(number), tmp_path, add=_add)
     assert 'task backlog add' in line
+
+
+# ---- the hold keys on the verdict STATE and fails closed (first review of #2116) -----------------------------------
+
+
+def test_a_changes_verdict_whose_body_no_parser_reads_still_holds() -> None:
+    forge = StateForge()
+    number = forge.add_pull(f'pr/{SLUG}/integration', 'integrate/main', sha=HEAD)
+    forge.add_review(number, login='judge', state='REQUEST_CHANGES', commit=HEAD)
+    forge.reviews[number][-1]['body'] = 'a body in a shape the grammar does not know'
+    (wall,) = security_walls(forge, forge.pr_view(number), needs_review=False)
+    assert wall.rule == JUDGE_SECURITY
+    assert 'the state holds' in wall.cause
+
+
+def test_no_verdict_holds_where_the_landing_needs_a_review_and_only_there() -> None:
+    forge = StateForge()
+    number = forge.add_pull(f'pr/{SLUG}/integration', 'integrate/main', sha=HEAD)
+    (wall,) = security_walls(forge, forge.pr_view(number), needs_review=True)
+    assert 'no judge verdict at this head' in wall.cause
+    assert security_walls(forge, forge.pr_view(number), needs_review=False) == []  # PLANTED CONTROL
+
+
+def test_an_unreadable_verdict_holds_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    forge = StateForge()
+    number = forge.add_pull(f'pr/{SLUG}/integration', 'integrate/main', sha=HEAD)
+
+    def down(*_a: object) -> list[object]:
+        msg = 'forge down'
+        raise OSError(msg)
+
+    monkeypatch.setattr(judgefindings, 'standing', down)
+    (wall,) = security_walls(forge, forge.pr_view(number), needs_review=False)
+    assert 'held open' in wall.cause
+
+
+def test_on_github_a_review_approval_never_clears_and_its_changes_still_hold() -> None:
+    forge = StateForge(Forge('github.com', 'o', 'r'))
+    number = forge.add_pull(f'pr/{SLUG}/integration', 'integrate/main', sha=HEAD)
+    forge.add_review(number, login='anyone', state='APPROVED', commit=HEAD)
+    (wall,) = security_walls(forge, forge.pr_view(number), needs_review=True)
+    assert 'no judge verdict' in wall.cause
+    forge.add_review(number, login='anyone', state='REQUEST_CHANGES', commit=HEAD)
+    (wall,) = security_walls(forge, forge.pr_view(number), needs_review=False)
+    assert 'requests changes' in wall.cause
+
+
+def test_a_pr_another_door_landed_is_filed_by_the_catch_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every landing door files, and catches up the newest merged PRs: a wave-swept PR's finding is never lost."""
+    forge = StateForge()
+    number = _judged(forge, _finding('F-9', security=False))
+    forge.pulls[number] |= {'state': 'closed', 'merged': True}
+    monkeypatch.setattr(judgefindings.taskledger, 'ledger', lambda: tmp_path)
+    monkeypatch.setattr(judgefindings.taskbacklog, 'add', _add)
+    assert judgefindings.file_recent(forge) == [f'#{number}: judge finding F-9 filed as {SLUG} B1']
+    assert judgefindings.file_recent(forge) == []  # PLANTED CONTROL: idempotent per finding
+
+
+def test_an_unreachable_ledger_is_said_never_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    forge = StateForge()
+    number = _judged(forge, _finding('F-9', security=False))
+
+    def gone() -> Path:
+        msg = 'no ledger on this host'
+        raise judgefindings.taskledger.LedgerUnresolvedError(msg)
+
+    monkeypatch.setattr(judgefindings.taskledger, 'ledger', gone)
+    (line,) = judgefindings.file_landed(forge, forge.pr_view(number))
+    assert 'a later landing pass files them' in line

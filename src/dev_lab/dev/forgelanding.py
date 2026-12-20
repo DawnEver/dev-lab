@@ -108,7 +108,8 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'supply what it names (sync a conflict; put the VERDICT line in the PR body), push; python -m '
             f'dev_lab.dev.forge admission {pull.number} says the record',
         ))  # fmt: skip
-    walls += security_walls(client, pull)  # D172/D173: a security finding holds every door, break-glass too
+    # D172/D173: the judge's state holds at every door, break-glass too, failing closed when a review is needed
+    walls += security_walls(client, pull, needs_review=record.review_required)
     if breakglass:  # D172: the version (D220) and a new name's receipt are waived with the rest
         # D177: of the static checks the owner-DAG alone stays; layout and the opt-in evidence walls are waived
         return [*walls, *(wall for wall in static_walls(root, pull) if wall.rule == OWNER_DAG)]

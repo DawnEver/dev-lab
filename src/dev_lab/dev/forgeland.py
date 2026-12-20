@@ -16,7 +16,8 @@ For each PR, in order, the FIRST gate that holds it says its outcome:
   findings at every door, and with no wave the tests and reviews too;
 * THE JUDGE'S OTHER FINDINGS (user ruling D173) -- the forge's own PR review replaced the seat first review: its
   design and correctness findings never hold the PR, and each is filed as a backlog row of the PR's task
-  (:func:`dev_lab.dev.judgefindings.file_pull`, idempotent per finding; ``--dry-run`` files nothing);
+  (:func:`dev_lab.dev.judgefindings.file_landed`, idempotent per finding; ``--dry-run`` files nothing), the pass
+  first catching up the newest merged PRs another door landed (:func:`~dev_lab.dev.judgefindings.file_recent`);
 * PRE-MERGE CHECK -- the static judges (:mod:`dev_lab.dev._forgeland_checks`) on that merge's tree, judged by the
   findings it ADDS to the integration tip's (user ruling D13): a red the tip already carries is said as carried and
   skips nothing;
@@ -68,7 +69,6 @@ from lab_commons.log import emit
 
 from dev_lab.dev import prcatchup
 from dev_lab.dev._forgeland_checks import Checked, DeadlineSpent, landing_reds, reds_added, run_checks, rust_touched
-from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.datedlog import output_dir
 from dev_lab.dev.family import declared_in
 from dev_lab.dev.forge import fetch_origin
@@ -78,10 +78,9 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgelanding import breakglass_landing, landing_walls
 from dev_lab.dev.forgemergeready import NotMerged, ready
-from dev_lab.dev.judgefindings import file_pull
+from dev_lab.dev.judgefindings import file_landed, file_recent
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError, fold
 from dev_lab.dev.privatemarkers import added_lines
-from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger
 from dev_lab.dev.trialmerge import rev, touched
 
 if TYPE_CHECKING:
@@ -198,8 +197,10 @@ class Doors:
     #: ``--batch``: a commit merged onto another by plumbing alone, or its real conflicts (:func:`prcatchup.fold`).
     fold: Callable[[Path, str, str], CatchUp]
     #: Files the judge's design and correctness findings at the PR's head into its task's backlog (``True``: a dry
-    #: run, nothing written); the lines said (D173, :func:`dev_lab.dev.judgefindings.file_pull`).
+    #: run, nothing written); the lines said (D173, :func:`dev_lab.dev.judgefindings.file_landed`).
     filed: Callable[[PullRequest, bool], Sequence[str]] = lambda _pull, _dry: ()
+    #: Files the findings of the newest merged PRs, whatever door landed them (``True``: a dry run); the lines said.
+    caught: Callable[[bool], Sequence[str]] = lambda _dry: ()
     now: Callable[[], float] = time.monotonic
 
 
@@ -510,6 +511,8 @@ def land(root: Path, numbers: Sequence[int], doors: Doors, *, dry_run: bool = Fa
     row, before any PR is read.
     """
     run = _Pass(root, doors, skip_rules(root), _Record(output_dir(root, LOG_KIND)), dry_run, deadline_s)
+    for line in doors.caught(dry_run):  # D173: a PR another door landed has its findings filed too
+        emit(f'[land] {line}', flush=True)
     if batch:
         return _land_batch(run, numbers)
     refused = False
@@ -548,14 +551,6 @@ def _unpushed(_root: Path, _branch: str, _old: str, _new: str) -> None:
     """The catch-up's push, withheld: the pass reads the merge; the merge door makes and pushes its own."""
 
 
-def _filed(client: Client, pull: PullRequest, *, dry_run: bool) -> list[str]:
-    """The judge's findings at *pull*'s head filed into its task's backlog in the ledger (D173); the lines said."""
-    try:
-        return file_pull(client, pull, ledger(), dry_run=dry_run)
-    except (LedgerUnresolvedError, TaskRefused) as refused:
-        return [f"#{pull.number}: the judge's findings could not be filed ({refused}); the next pass files them"]
-
-
 def real_doors(root: Path, client: Client, *, wave: bool, reason: str) -> Doors:
     """The real doors; *wave*: the landing gate and the merge are break-glass's (``--queue``), else the forge's."""
 
@@ -588,7 +583,8 @@ def real_doors(root: Path, client: Client, *, wave: bool, reason: str) -> Doors:
         merge=merge,
         tip=lambda at, branch: rev(at, f'refs/remotes/origin/{branch}') or '',
         fold=fold,
-        filed=lambda pull, dry_run: _filed(client, pull, dry_run=dry_run),
+        filed=lambda pull, dry_run: file_landed(client, pull, dry_run=dry_run),
+        caught=lambda dry_run: file_recent(client, dry_run=dry_run),
     )
 
 

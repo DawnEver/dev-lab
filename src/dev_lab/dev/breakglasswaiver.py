@@ -8,31 +8,29 @@ the family installs and locks is the user's to consent to even in an emergency. 
 schema rows, the verb table, ...) is waived with the rest.
 
 The frozen receipts act at promotion (user ruling D82), so this is asked there: ``integrate promote <sha>
---breakglass`` keeps, of :func:`dev_lab.dev._frozen_forum.unreceipted`'s problems over the span, those naming a
-dependency-bearing file (:func:`dependency_problems`), and refuses on any.
+--breakglass`` finds the dependency-bearing files the span CHANGES by their paths (:func:`dependency_paths`, never by
+reading problem text -- first review of #2116), and when one changed while the span's frozen receipts do not all
+stand (:func:`dev_lab.dev._frozen_forum.unreceipted`), it refuses naming those paths. Failing closed: an
+unreceipted problem anywhere in a span that changes a dependency file holds it.
 """
 
 from __future__ import annotations
 
-import re
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-__all__ = ['DEPENDENCY_FILES', 'dependency_problems']
+__all__ = ['DEPENDENCY_FILES', 'dependency_paths']
 
 #: The dependency-bearing files (D174): what declares, resolves or locks the packages a repo installs.
 DEPENDENCY_FILES: Final = frozenset({'dependencies.toml', 'pyproject.toml', 'uv.lock', 'Cargo.toml', 'Cargo.lock'})
 
-_NAMED: Final = re.compile(
-    r'(?:^|[\s/`\'"(\[])(' + '|'.join(re.escape(one) for one in sorted(DEPENDENCY_FILES)) + r')(?=$|[\s`\'":,)\]])'
-)
 
-
-def dependency_problems(problems: Iterable[str]) -> list[str]:
-    """The frozen-receipt *problems* naming a dependency-bearing file (any directory): what break-glass still meets."""
-    return [one for one in problems if _NAMED.search(one)]
+def dependency_paths(changed: Iterable[str]) -> list[str]:
+    """The *changed* repo paths (any directory) whose file is dependency-bearing: what break-glass still meets."""
+    return sorted(path for path in changed if PurePosixPath(path).name in DEPENDENCY_FILES)
 
 
 # ORIGINAL: D172/D174, what a break-glass wave still meets

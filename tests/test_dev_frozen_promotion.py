@@ -269,3 +269,19 @@ def test_break_glass_promotion_refuses_a_dependency_file_without_its_receipt(
 def test_a_sha_the_checkout_does_not_hold_is_refused_never_waved_through(locked: Path) -> None:
     (held,) = integrate.dependency_held(locked, '0' * 40)
     assert 'git fetch origin' in held
+
+
+def test_the_dependency_hold_reads_changed_paths_never_problem_text(
+    locked: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """First review of #2116: problem TEXT naming uv.lock holds nothing when no dependency file changed.
+
+    PLANTED CONTROL: a changed uv.lock holds whatever the problem text says.
+    """
+    head = _commit(locked, _KEPT, '[layout]\nnew = 1\n')
+    monkeypatch.setattr(integrate, 'unreceipted', lambda *_a: ['a line naming uv.lock and Cargo.lock'])
+    assert integrate.dependency_held(locked, head) == ()
+    moved = _commit(locked, 'uv.lock', 'version = 3\n')
+    monkeypatch.setattr(integrate, 'unreceipted', lambda *_a: ['a row of freeze.toml lacks its receipt'])
+    held = integrate.dependency_held(locked, moved)
+    assert 'uv.lock' in held[0]

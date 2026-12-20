@@ -76,6 +76,7 @@ from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, looked_for, roles
+from dev_lab.dev.judgefindings import file_landed, file_recent
 from dev_lab.dev.netverb import Attempt, run_network_verb
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
@@ -579,6 +580,8 @@ class _Door:
                      err=True)  # fmt: skip
             how = said if status == 0 else 'the forge holds it merged'
             emit(f'[breakglass] MERGED {repo}#{number} as {landed.merge_sha[:12]}: {how}')
+            for line in (*file_landed(self.client, landed), *file_recent(self.client)):  # D173: never lost
+                emit(f'[breakglass] {line}')
             sessionprs.ended(forge_from_remote(self.root), number)  # TASK-HEARS-ITS-FORGE-EVENTS
             return 0
         if status == 0:

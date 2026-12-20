@@ -62,7 +62,7 @@ from lab_commons.outcomes import Conclusion
 from dev_lab.dev import metrics
 from dev_lab.dev._forgebackends import GITHUB, actions_token, backend_for
 from dev_lab.dev._frozen_forum import BATCH_DOOR, unreceipted
-from dev_lab.dev.breakglasswaiver import dependency_problems
+from dev_lab.dev.breakglasswaiver import DEPENDENCY_FILES, dependency_paths
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgebreakglass import promote_trunk
 from dev_lab.dev.forgeclient import client_for
@@ -74,7 +74,7 @@ from dev_lab.dev.irstamp import replay
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
-from dev_lab.dev.trialmerge import contains, rev
+from dev_lab.dev.trialmerge import contains, rev, touched
 
 __all__ = [
     'DEPTH',
@@ -262,9 +262,15 @@ def dependency_held(root: Path, sha: str) -> tuple[str, ...]:
     found = rev(root, sha)
     if found is None:
         return (f'{sha} is no commit here: fetch it (python -m dev_lab.dev.netverb -- git fetch origin), then rerun',)
-    if held := dependency_problems(unreceipted(root, _trunk(root, _policy(root, found)), found)):
-        why = f'{found[:12]} changes a dependency-bearing file the user has not consented to (D174)'
-        return (why, *held, f'Door: {BATCH_DOOR}')
+    trunk = _trunk(root, _policy(root, found))
+    try:
+        changed = touched(root, trunk, found) if trunk else ()
+    except ValueError as unread:
+        return (f'the span to {found[:12]} cannot be diffed ({unread}): held, never waved through',)
+    paths = dependency_paths(changed) if trunk else list(DEPENDENCY_FILES)  # no trunk: every one may be new
+    if paths and (problems := unreceipted(root, trunk, found)):
+        why = f'{found[:12]} changes {", ".join(paths)} while the span lacks the user`s frozen receipts (D174)'
+        return (why, *problems, f'Door: {BATCH_DOOR}')
     return ()
 
 
