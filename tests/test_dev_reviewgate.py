@@ -76,9 +76,9 @@ def test_every_review_state_but_success_is_reported_and_never_blocks_the_merge(t
     passed = decide(work, policy, branch='pr/x', number=1, head=head, statuses=ok, reviewed=status_gate(github_posted))
     assert passed.ready
     assert passed.review is None
-    red = tuple(_status('tests/base', 'failure', 'scope=full ran=3 hands=-') if one.context == 'tests/base' else one
-                for one in statuses)  # fmt: skip
-    held = decide(work, policy, branch='pr/x', number=1, head=head, statuses=red, reviewed=status_gate(github_posted))
+    unrun = tuple(_status('tests/base', 'pending', 'queued') if one.context == 'tests/base' else one
+                  for one in statuses)  # fmt: skip  # D166/D167: a decided red no longer holds; a part not yet run does
+    held = decide(work, policy, branch='pr/x', number=1, head=head, statuses=unrun, reviewed=status_gate(github_posted))
     assert not held.ready
     assert not any(REVIEW_CONTEXT in one for one in held.missing), held.missing
 

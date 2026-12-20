@@ -48,7 +48,7 @@ tests = ['.py', '.json', '.jsonl', '.toml', '.txt', '.golden', '.gitattributes']
 'tests/_*' = ['.py', '.json', '.jsonl', '.toml', '.txt', '.golden', '.gitattributes']
 'tests/_*/*' = ['.py', '.json', '.jsonl', '.toml', '.txt', '.golden', '.gitattributes']
 # The Rust toolchain workspace (D35, PROPOSED): the #[kernel(...)] attribute, its grammar crate and the registry
-# scanner (B66, D569); its build dir is output/cache/cargo/ (rust/.cargo/config.toml).
+# scanner (B66, D569); its build dir is set in rust/.cargo/config.toml.
 rust = ['.toml', '.lock']
 'rust/.cargo' = ['config.toml']
 'rust/crates' = []
