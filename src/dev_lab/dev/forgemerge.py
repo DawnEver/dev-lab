@@ -99,6 +99,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import changed_paths, merge_walls
 from dev_lab.dev.forgeheadgate import alarms_said
 from dev_lab.dev.forgehold import HELD, is_held
+from dev_lab.dev.forgelanding import REVIEW as NEEDS_REVIEW
 from dev_lab.dev.forgelanding import landing_walls
 from dev_lab.dev.forgemergewaits import (
     decided_as_ran,
@@ -162,7 +163,7 @@ class Decision:
 
     others: tuple[str, ...]  # every missing condition; the review is never one (advisory)
     message: str
-    review: str | None = None  # why the head is not reviewed, REPORTED; ``None``: it is (reviewturn asks for it)
+    review: str | None = None  # why the head is not reviewed (reviewturn asks for it); ``None``: none is needed
     unreviewed: str = ''  # the unreviewed warning (:mod:`dev_lab.dev.reviewcap`) when the review was waived
     notes: tuple[str, ...] = ()
     waiting: bool = False  # every missing condition is a check not yet terminal: posted ``pending``, not ``failure``
@@ -424,7 +425,10 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
     independent = independence(root, client, number, base=f'refs/remotes/origin/{policy.integration}', head=head)
     others = (*independent.refusals, *others)  # REVIEW BY ANOTHER SESSION (2026-11-29, F)
     others = (*map(str, merge_walls(root, client, pull)), *others)  # D323-REVIEWER: contracts tier only (D335 (2))
-    others = (*map(str, landing_walls(root, client, pull, breakglass=False)), *others)  # the landing gate
+    walls = landing_walls(root, client, pull, breakglass=False)  # the landing gate
+    others = (*map(str, walls), *others)
+    # THE ONE 'needs a review': the wall that refuses an unreviewed substantive head is what reviewturn asks with
+    review = found.review or next((str(one) for one in walls if one.rule == NEEDS_REVIEW), None)
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too
@@ -432,7 +436,7 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
     waiting = found.waiting and len(others) == len(found.others)
     debt = tip_red(root, client, policy)  # a red integrate/main tip: reported, never a wait (D167)
     notes = (*found.notes, *compared, *independent.notes, *filter(None, [debt]))
-    return Decision(others, found.message, found.review, found.unreviewed, notes, waiting)
+    return Decision(others, found.message, review, found.unreviewed, notes, waiting)
 
 
 __provenance__ = ('original',)
