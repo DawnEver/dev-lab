@@ -210,3 +210,13 @@ def test_a_pass_says_why_its_runs_are_kept(tmp_path: Path) -> None:
         'runs kept: 1 of 2 in flight (live run file 0, queued or running job 1, active within min_age 0); '
         '1 failed within failed_keep'
     )
+
+
+def test_an_unrecorded_run_is_in_flight_until_abandon(tmp_path: Path) -> None:
+    """PLANTED CONTROL (B125): an unrecorded state younger than ``abandon`` with an empty queue keeps its tree."""
+    _run(tmp_path, 'young', NOW - timedelta(days=3), done=False)
+    _run(tmp_path, 'stale', NOW - timedelta(days=40), done=False)
+    rules = _rules(_plan(tmp_path, POLICY), tmp_path)
+    assert not any(path.startswith('runs/young/') for path in rules), 'the forge still counts it running'
+    assert rules['runs/stale/tree'] == 'tree-not-in-flight', 'past abandon it is reclaimed'
+    assert rules['runs/stale/base'] == 'run-abandoned'
