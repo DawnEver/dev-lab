@@ -385,7 +385,7 @@ def apply_local(
     not yet judged is said ``deferred`` and a last line names the door that continues (measured 2026-12-06, v1: an
     unbounded run over 175 trees decided nothing in 40 min). *memo* lets a tree whose HEAD, index and holder tips
     are unchanged keep its remembered keep verdict unjudged (:mod:`dev_lab.dev.reclaimmemo`). *gate* names why a tree
-    is a named gate, kept (:func:`dev_lab.dev.landwait.gate_of`).
+    is a named gate, kept (:func:`dev_lab.dev.reclaimrun.gate_of`).
     """
     deadline = None if budget_s is None else time.monotonic() + budget_s
     held_by = holders(root, branchset)

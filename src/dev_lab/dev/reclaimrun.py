@@ -25,7 +25,7 @@ being too slow to run inline. So this module decides nothing; it RUNS that owner
   why): every ``--session-start`` first says each worktree and environment the runs since the last one reclaimed,
   with its cause (:func:`unreported`, reading these runs' logs AND the machine pass's ``reclaim-machine/``, which
   took a donor's environment unsaid on 2026-12-16, :mod:`dev_lab.dev.machinereclaim`), and a run spares every
-  worktree at a sha an open PR holds -- its head under review or a LAND's sha (:func:`dev_lab.dev.landwait.gates`);
+  worktree at a sha an open PR holds -- the head it asks a review for (:func:`gates`);
   a forge that cannot be read removes no tree that run;
 * the same run is the repository's maintenance tick (:func:`dev_lab.dev.repomaint.tick`: over a threshold, once a
   day per common dir), and an origin run is the board's rollover tick (:func:`dev_lab.dev.boardroll.tick`): a
@@ -41,22 +41,24 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Final, TextIO
+from typing import TYPE_CHECKING, Final, TextIO
 
 from lab_commons.log import emit
 
 from dev_lab.dev import boardroll, repomaint
 from dev_lab.dev.backgroundrun import detach_argv, held, main_checkout, repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset
-from dev_lab.dev.checkout import worktrees
-from dev_lab.dev.landwait import gate_of, gates
+from dev_lab.dev.checkout import git_out, worktrees
 from dev_lab.dev.reclaim import QUIET_S
 from dev_lab.dev.venvcurrent import reclaim as reclaim_envs
 
-__all__ = ['BATCH', 'BUDGET_S', 'REPORTED', 'detach', 'gates_or_none', 'main', 'run', 'unreported']
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
+
+__all__ = ['BATCH', 'BUDGET_S', 'REPORTED', 'detach', 'gate_of', 'gates', 'gates_or_none', 'main', 'run', 'unreported']
 
 #: Trees removed per run at most: a run stays minutes, and the next session start takes the next batch.
 BATCH: Final = 10
@@ -139,8 +141,25 @@ def run(
         return log
 
 
+def gates(client: Client) -> dict[str, str]:
+    """Every head an open PR asks a review for, mapped to why: a worktree at one is a named gate (v1 #705 c188472)."""
+    from dev_lab.dev.forgepulls import pr_list  # noqa: PLC0415 -- the forge only for an origin run
+
+    return {
+        p.head_sha: f'PR #{p.number} asks a review at its head {p.head_sha[:12]}' for p in pr_list(client) if p.head_sha
+    }
+
+
+def gate_of(tree: Path, gates: Mapping[str, str] | None) -> str:
+    """Why *tree* is a named gate, else ``''``: its HEAD is a sha an open PR holds (:func:`gates`)."""
+    if not gates or not (head := (git_out(tree, 'rev-parse', 'HEAD') or '').strip()):
+        return ''
+    why = next((why for sha, why in gates.items() if head.startswith(sha)), '')
+    return f'a named gate: {why} (reclaimed once it merges)' if why else ''
+
+
 def gates_or_none(root: Path, say: Callable[[str], None]) -> dict[str, str] | None:
-    """The shas open PRs hold (:func:`dev_lab.dev.landwait.gates`); ``None``, said, when the forge cannot be read."""
+    """The shas open PRs hold (:func:`gates`); ``None``, said, when the forge cannot be read."""
     from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415 -- the forge client is built only for an origin run
     from dev_lab.dev.forgefailure import ForgeCallFailed  # noqa: PLC0415
 
