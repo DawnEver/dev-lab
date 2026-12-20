@@ -190,5 +190,7 @@ def test_pyo3_boxes_and_unboxes_a_self_reference(tmp_path: Path) -> None:
     ir = load(repo)
     assert ir is not None
     text = irrust.render(ir)
-    assert 'parent: self.parent.map(|x| Box::new(x.into_owned())),' in text
+    assert "pub parent: Option<Box<NodeView<'py>>>," in text, 'a view of a self-reference has finite size'
+    assert 'Some(Box::new(<NodeView as pyo3::FromPyObject>::extract(a.as_borrowed())?))' in text
+    assert 'parent: self.parent.map(|x| Box::new((*x).into_owned())),' in text
     assert 'match self.parent { Some(x) => pyo3::IntoPyObject::into_pyobject(*x, py)?' in text
