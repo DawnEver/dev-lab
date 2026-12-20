@@ -4,8 +4,8 @@ requires-python = "==3.14.*"
 
 [[package]]
 name = "ai-lab"
-version = "0.0.1.dev542+gc8edf43f1"
-source = { git = "https://github.com/DawnEver/ai-lab.git#c8edf43f11a3b5211155eb009df7199067dbefcf" }
+version = "0.0.1.dev544+gdfc4e511e"
+source = { git = "https://github.com/DawnEver/ai-lab.git#dfc4e511e0936d5ed4a47c0d503f8c511f366bcf" }
 dependencies = [
     { name = "lab-commons", extra = ["paths"] },
 ]
