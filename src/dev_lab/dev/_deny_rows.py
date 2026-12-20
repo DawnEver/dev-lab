@@ -79,6 +79,7 @@ from dev_lab.dev._deny_mainstays_row import MAIN_CHECKOUT_STAYS_ON_INTEGRATION
 from dev_lab.dev._deny_nobackup_row import NO_BACKUP_COPIES
 from dev_lab.dev._deny_outputcode_row import OUTPUT_HOLDS_NO_CODE
 from dev_lab.dev._deny_push_rows import PUSH_ROWS
+from dev_lab.dev._deny_pythonstdin_row import PYTHON_STDIN
 from dev_lab.dev._deny_remote_row import REMOTE_WRITE
 from dev_lab.dev._deny_report_row import REPORTS_LIVE_IN_MEMORY
 from dev_lab.dev._deny_scratchrecord_row import RECORDS_NEVER_LAND_IN_SCRATCH
@@ -301,6 +302,8 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     CI_CRON_NEEDS_CONSENT,
     HPC_THROUGH_THE_DOOR,
     REMOTE_WRITE,
+    # After every row that reads a heredoc body's code: a harm the body does is named first, then the stdin hang.
+    PYTHON_STDIN,
     # Before HOOKS-ARE-WIRED: leaving or committing on a main checkout's integration branch is the specific harm.
     MAIN_CHECKOUT_STAYS_ON_INTEGRATION,
     # LAST: it prefilters every history-writing git verb, so a row naming the specific harm (a force, an amend)
