@@ -19,8 +19,8 @@ to close salvaged ones (neither deletes a branch),
 ``ci logs|artifact <sha|pr:N|run:ID>`` to read a CI run's job logs and artifacts (read-only),
 ``notices`` for a session's PR notices, ``asks [--older-than N]`` for the open-asks queue,
 ``review again <pr>`` to have a PR reviewed again,
-``review takeover|plan <sha>`` for a session's advisory review, ``review verdict|override|queue|lenses`` for
-the seat first review, ``security release <pr> --why`` for a head's new
+``review takeover|plan <sha>`` for a session's advisory review, ``review missed|lenses`` for the lenses the
+judge carries and learns from (D171), ``security release <pr> --why`` for a head's new
 security exemptions, ``headgate run --pr <N>`` for a PR head's gate statuses, ``secrets sync --task <task>`` for
 a task's key bundle on every declared repo; anything else is the issue/PR door (:mod:`forgeissuepr`). The verbs
 live in the sibling modules, which import :mod:`forge`, so :mod:`forge` reaches this module only from its
@@ -89,9 +89,9 @@ def _serve(argv: list[str]) -> int:
 
 def _review(argv: list[str]) -> int:
     """``forge review``'s doors by verb; every other verb is :mod:`~dev_lab.dev.forgetakeover`'s."""
-    from dev_lab.dev import forgefirstreview_cli, forgereview_bundle, forgetakeover  # noqa: PLC0415 -- a door
+    from dev_lab.dev import forgereview_bundle, forgetakeover, judgelenses  # noqa: PLC0415 -- a door
 
-    doors = {'judge': forgereview_bundle.main} | dict.fromkeys(forgefirstreview_cli.VERBS, forgefirstreview_cli.main)
+    doors = {'judge': forgereview_bundle.main} | dict.fromkeys(judgelenses.VERBS, judgelenses.main)
     return doors.get(argv[0] if argv else '', forgetakeover.main)(argv)
 
 

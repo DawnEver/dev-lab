@@ -5,7 +5,7 @@ repo, its age and its CURRENT gate -- the first that holds it, in landing order:
 
 * :data:`HELD` -- the hold label (:func:`dev_lab.dev.forgehold.is_held`); nothing else is read for it;
 * :data:`CONFLICT` -- admission's merge-conflict clause;
-* :data:`FIRST` -- a standing first-review changes verdict (:mod:`dev_lab.dev.forgefirstreview`);
+* :data:`SECURITY` -- a security finding of the judge's standing verdict (:mod:`dev_lab.dev.judgefindings`, D173);
 * :data:`FINAL` -- the integrator's final review: a substantive head without a success review status;
 * :data:`EVIDENCE` -- the rest of the landing gate (body evidence, the producer binding), or a
   ``tests/<part>`` status not standing ``success`` at the head (each named);
@@ -40,12 +40,11 @@ from lab_commons.log import emit
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, NOT_PARTS
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgefirstreview import FIRST_REVIEW
 from dev_lab.dev.forgegates import CONFLICT as ADMISSION_CONFLICT
 from dev_lab.dev.forgegates import rolling_relock
 from dev_lab.dev.forgeheadgate import lag_verdict
 from dev_lab.dev.forgehold import is_held
-from dev_lab.dev.forgelanding import ADMISSION, REVIEW, landing_walls
+from dev_lab.dev.forgelanding import ADMISSION, JUDGE_SECURITY, REVIEW, landing_walls
 from dev_lab.dev.forgepulls import Marker, comment_upsert, pages, pull_of
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.lanepolicy import load_policy
@@ -61,9 +60,9 @@ __all__ = [
     'CONFLICT',
     'EVIDENCE',
     'FINAL',
-    'FIRST',
     'HELD',
     'OVERDUE_H',
+    'SECURITY',
     'Row',
     'board',
     'lock_lags',
@@ -73,7 +72,7 @@ __all__ = [
 
 HELD: Final = 'held'
 CONFLICT: Final = 'conflict'
-FIRST: Final = 'first review'
+SECURITY: Final = 'judge security'
 FINAL: Final = 'integrator final'
 EVIDENCE: Final = 'evidence/parts'
 AWAITING: Final = 'admissible, awaiting auto-merge'
@@ -130,10 +129,10 @@ def gate(root: Path, client: Client, pull: PullRequest) -> tuple[str, str]:
     admission = _first(walls, ADMISSION)
     if admission is not None and f'-- {ADMISSION_CONFLICT}:' in admission.cause:
         return CONFLICT, admission.cause
-    for name, rule in ((FIRST, FIRST_REVIEW), (FINAL, REVIEW)):
+    for name, rule in ((SECURITY, JUDGE_SECURITY), (FINAL, REVIEW)):
         if (wall := _first(walls, rule)) is not None:
             return name, wall.cause
-    if rest := [wall for wall in walls if wall.rule not in {FIRST_REVIEW, REVIEW}]:
+    if rest := [wall for wall in walls if wall.rule not in {JUDGE_SECURITY, REVIEW}]:
         return EVIDENCE, rest[0].cause
     if missing := _parts(client, pull.head_sha):
         return EVIDENCE, missing

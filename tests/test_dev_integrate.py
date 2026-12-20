@@ -343,8 +343,11 @@ def test_a_promote_refused_on_its_parts_names_the_break_glass_door(
     assert git_out(bare, 'rev-parse', 'main') == before
 
 
-def test_breakglass_hands_one_sha_and_its_reason_to_the_wave_and_moves_nothing_itself(tmp_path: Path) -> None:
+def test_breakglass_hands_one_sha_and_its_reason_to_the_wave_and_moves_nothing_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """PLANTED: no reason, or --newest, is refused before the wave is asked."""
+    monkeypatch.setattr(integrate, 'dependency_held', lambda _root, _sha: ())  # D174's own tests: frozen_promotion
     asked: list[tuple[Path, str, str]] = []
 
     def wave(root: Path, sha: str, reason: str) -> int:
@@ -357,7 +360,7 @@ def test_breakglass_hands_one_sha_and_its_reason_to_the_wave_and_moves_nothing_i
                           breakglass=wave) == 2  # fmt: skip
     assert asked == []
     assert integrate.main(['promote', sha, '--breakglass', '--reason', ' CI down '], cwd=tmp_path,
-                          breakglass=wave) == 0  # fmt: skip
+                          breakglass=wave, fetch=lambda _root: None) == 0  # fmt: skip
     assert asked == [(tmp_path, sha, 'CI down')]
 
 

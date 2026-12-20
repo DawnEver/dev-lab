@@ -2629,3 +2629,170 @@ door = "no PR body line admits a landing past a red integrate/main tip: none is 
 ruling = "user ruling integrator D167: red is never a reason to refuse a landing on integrate/main and never a reason for break-glass (supersedes D125 (a), D163)"
 since = "2026-12-19"
 scope = "family"
+
+# D173 (2026-12-20): the per-PR seat first review (D150/D441) is the forge's own PR review now -- the judge. The
+# verdict path is RENAMED to the judge (its security finding holds, every other finding becomes a backlog row);
+# the doors that only served a seat's standing changes verdict are baggage: nothing stands to override or queue.
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.forgefirstreview"
+class = "renamed"
+new = "dev_lab.dev.judgefindings"
+door = "the judge's verdict at landing: dev_lab.dev.judgefindings (security holds; design and correctness become backlog rows)"
+ruling = "user ruling D173: in PR review, design and correctness issues should also be fixed, they just do not block the merge (user, translated)"
+since = "2026-12-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.forgefirstreview_cli"
+class = "renamed"
+new = "dev_lab.dev.judgelenses"
+door = "python -m dev_lab.dev.forge review missed|lenses (dev_lab.dev.judgelenses)"
+ruling = "user rulings D173, D171: the seat first review's doors moved to the judge"
+since = "2026-12-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "LANDING-NEEDS-FIRST-REVIEW-ANSWERED"
+class = "renamed"
+new = "LANDING-HELD-BY-SECURITY-FINDING"
+door = "LANDING-HELD-BY-SECURITY-FINDING: only the judge's security finding holds a landing (dev_lab.dev.judgefindings)"
+ruling = "user ruling D173: correctness findings are fixed but never block the merge"
+since = "2026-12-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "first_review_walls"
+class = "renamed"
+new = "security_walls"
+door = "dev_lab.dev.judgefindings.security_walls, asked by dev_lab.dev.forgelanding.landing_walls"
+ruling = "user ruling D173"
+since = "2026-12-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "FIRST_REVIEW_CONTEXT"
+class = "renamed"
+new = "REVIEW_CONTEXT"
+door = "the judge's review (dev_lab.dev.forgecontexts.REVIEW_CONTEXT and its PR review verdict)"
+ruling = "user ruling D173"
+since = "2026-12-20"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "verdict"
+class = "renamed"
+new = "judge"
+door = "python -m dev_lab.dev.forge review judge: the forge's judge posts the one verdict per head"
+ruling = "user ruling D173: the seat first review is replaced by the forge's own PR review"
+since = "2026-12-20"
+scope = "forge review"
+
+[[retired]]
+kind = "verb"
+old = "override"
+class = "baggage"
+door = "nothing to override: a design or correctness finding never holds the merge (D173); a security one is fixed"
+ruling = "user ruling D173"
+since = "2026-12-20"
+scope = "forge review"
+
+[[retired]]
+kind = "verb"
+old = "queue"
+class = "baggage"
+door = "python -m dev_lab.dev.forge landing board: each ready PR and its one current gate"
+ruling = "user ruling D173"
+since = "2026-12-20"
+scope = "forge review"
+
+[[retired]]
+kind = "option"
+old = "--missed-lens"
+class = "renamed"
+new = "--lens"
+door = "python -m dev_lab.dev.forge review missed <pr> --lens \"<lens | NEW LENS: q -- taught by #N>\" --shown-by \"<ref>\""
+ruling = "user ruling D171: the judge learns from the lenses it missed"
+since = "2026-12-20"
+scope = "forge review"
+
+[[retired]]
+kind = "option"
+old = "--board"
+class = "baggage"
+door = "forge land reads no verdict line: the landing gate and the judge's findings decide (D173)"
+ruling = "user ruling D173"
+since = "2026-12-20"
+scope = "forge land"
+
+[[retired]]
+kind = "enum"
+old = "first-review"
+class = "baggage"
+door = "Marker.JUDGE_MISSED_LENS records a lens the judge missed (dev_lab.dev.judgelenses)"
+ruling = "user ruling D173"
+since = "2026-12-20"
+scope = "forgepulls.Marker"
+
+[[retired]]
+kind = "enum"
+old = "first-review-override"
+class = "baggage"
+door = "Marker.JUDGE_MISSED_LENS records a lens the judge missed (dev_lab.dev.judgelenses)"
+ruling = "user ruling D173"
+since = "2026-12-20"
+scope = "forgepulls.Marker"
+
+# D177 (2026-12-20): break-glass requires no FIRST-REVIEW: land / LAND verdict line, and waives the side-head
+# refusal, the layout check and the opt-in evidence walls (the merge conflict and the owner-DAG check stay).
+
+[[retired]]
+kind = "public-name"
+old = "Resolved"
+class = "capability-dropped"
+door = "no landing door reads a verdict line: the judge's review decides a landing (dev_lab.dev.judgefindings)"
+ruling = "user ruling D177: break-glass does not require the first-review landable line"
+since = "2026-12-20"
+scope = "dev_lab.dev.forgelandverdict"
+
+[[retired]]
+kind = "public-name"
+old = "sources"
+class = "capability-dropped"
+door = "no landing door reads a verdict line: the judge's review decides a landing (dev_lab.dev.judgefindings)"
+ruling = "user ruling D177"
+since = "2026-12-20"
+scope = "dev_lab.dev.forgelandverdict"
+
+[[retired]]
+kind = "public-name"
+old = "resolve"
+class = "capability-dropped"
+door = "no landing door reads a verdict line: the judge's review decides a landing (dev_lab.dev.judgefindings)"
+ruling = "user ruling D177"
+since = "2026-12-20"
+scope = "dev_lab.dev.forgelandverdict"
+
+[[retired]]
+kind = "public-name"
+old = "land_waits"
+class = "capability-dropped"
+door = "the wave sweep lands a green head the normal decision refused; a LAND line no longer lands one early (D637 (2) retired)"
+ruling = "user ruling D177: break-glass does not require the first-review landable line"
+since = "2026-12-20"
+scope = "dev_lab.ops.wavesweep"
+
+[[retired]]
+kind = "public-name"
+old = "side_head_walls"
+class = "capability-dropped"
+door = "break-glass lands any head (D177); the merge decision's own PR flow keeps task heads on pr/<task>/integration"
+ruling = "user ruling D177: the remaining break-glass checks agreed -- the side-head refusal (D219) is waived"
+since = "2026-12-20"
+scope = "family"

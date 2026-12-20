@@ -28,6 +28,13 @@ from dev_lab.ops.request import FOLLOW_DOOR, version_line
 _TABLE = {'endpoint': 'bg@host'}
 
 
+@pytest.fixture(autouse=True)
+def _nothing_to_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These fakes hold no judge verdict: filing the judge's findings (D173) reads none."""
+    monkeypatch.setattr(forgebreakglass, 'file_landed', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgebreakglass, 'file_recent', lambda *_a, **_k: [])
+
+
 class _Recorder:
     def __init__(self, status: int = 0, said: str = 'said') -> None:
         self.sent: list[dict[str, Any]] = []
