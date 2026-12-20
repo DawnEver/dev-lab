@@ -310,6 +310,7 @@ WIRING: Final = (
     Wire(('PreToolUse',), 'dev_lab.dev.docrules', tools=WRITE_TOOLS),
     Wire(('PreToolUse',), 'dev_lab.dev.allocation', tools=WRITE_TOOLS),  # CONFIG-IS-ACCESS-TASK-IS-ALLOCATION
     Wire(('PreToolUse',), 'dev_lab.dev.scratch', ('claim', 'write'), tools=WRITE_TOOLS),
+    Wire(('PreToolUse',), 'dev_lab.dev.harnessoutput', tools=('Read',)),  # HARNESS-OUTPUT-IS-NO-RECORD: a hint
     Wire(('PostToolUse', 'PostToolUseFailure'), 'dev_lab.dev.walls', ('post-tool',), tools=SHELL_TOOLS),
     Wire(('PostToolUse', 'PostToolUseFailure'), 'dev_lab.dev.scratch', ('claim', 'shell'), tools=SHELL_TOOLS),
     Wire(('UserPromptSubmit',), 'dev_lab.dev.hookslive', ('prompt',), may_block=True),

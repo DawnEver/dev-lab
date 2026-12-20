@@ -67,6 +67,7 @@ from dev_lab.dev._deny_forge_rows import FORGE_WRITE_ROWS, VENV_PYTHONS
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
 from dev_lab.dev._deny_git_rows import GIT_LOCAL_ROWS
 from dev_lab.dev._deny_grep_row import RECURSIVE_GREP
+from dev_lab.dev._deny_harnessoutput_row import HARNESS_OUTPUT_IS_NO_RECORD
 from dev_lab.dev._deny_hookswired_row import HOOKS_ARE_WIRED
 from dev_lab.dev._deny_hpc_row import HPC_THROUGH_THE_DOOR
 from dev_lab.dev._deny_interpreter_row import BARE_INTERPRETER, BARE_PYTHON
@@ -294,6 +295,7 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     OUTPUT_HOLDS_NO_CODE,
     NO_BACKUP_COPIES,
     WRITES_STAY_IN_THE_TREE,
+    HARNESS_OUTPUT_IS_NO_RECORD,
     RECORDS_NEVER_LAND_IN_SCRATCH,
     STATUS_VIA_DOORS,
     CI_CRON_NEEDS_CONSENT,

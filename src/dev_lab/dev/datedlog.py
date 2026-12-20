@@ -100,6 +100,7 @@ FAMILY_KINDS: Final[dict[str, dict[str, frozenset[str]]]] = {
     'reclaim': {'.': frozenset({'.log'})},  # reclaimrun
     'reclaim-machine': {'.': frozenset({'.log'})},  # machinereclaim: the machine-wide pass and its census
     'reaper': {'.': frozenset({'.log'})},  # shellreaper
+    'forgefeed': {'.': frozenset({'.log'})},  # forgefeed await: each wait's own record (HARNESS-OUTPUT-IS-NO-RECORD)
     'complexity': {'.': frozenset({'.jsonl'})},  # complexity: one owners.jsonl record per run
     'oraclegc': {'.': frozenset({'.md'})},  # oraclegc report: one report per run
     'deploy-femm': {'.': frozenset({'.log'})},  # hpcaccount.femm: the FEMM build log

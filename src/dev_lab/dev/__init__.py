@@ -212,6 +212,8 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.agent_wiring` -- the hook wiring, as data: the engine's paths and command, the one ``WIRING``
   table of handlers per event, a repo's own ``[[tool.dev_lab.agent_hooks]]`` rows, and the rows
   :mod:`~dev_lab.dev.agent_guard` renders. Not re-exported below.
+* :mod:`dev_lab.dev.harnessoutput` -- HARNESS-OUTPUT-IS-NO-RECORD: a read of a harness task's output file is
+  hinted the in-tree door (tee into ``output/logs/<yy>/<mm>/<dd>/<action>/``).
 * :mod:`dev_lab.dev.hookdispatch` -- one interpreter per hook event: every family and repo-declared row of it, its
   ``may_block``/``once``/``timeout`` and five-second budget enforced, the answers merged into one.
 * :mod:`dev_lab.dev.hookhandoff` -- what a hook cannot finish in its budget: one queue and one runner per repo that

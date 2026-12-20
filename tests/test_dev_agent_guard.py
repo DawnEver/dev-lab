@@ -39,7 +39,7 @@ def _row(command: str) -> dict[str, object]:
 _ENGINE = _row(agent_wiring.HOOK_COMMAND)
 #: The PreToolUse dispatcher: the codeplace write hook before every write. A shell call meets the engine alone.
 _PRE = {
-    'matcher': 'Write|Edit|MultiEdit|NotebookEdit',
+    'matcher': 'Write|Edit|MultiEdit|NotebookEdit|Read',
     'hooks': [_row(agent_wiring.dispatch_command('PreToolUse'))],
 }
 
@@ -674,7 +674,7 @@ def test_settings_carry_the_engine_and_one_dispatcher_row_per_event() -> None:
 def test_a_rows_matcher_derives_from_its_handlers_and_its_timeout_is_the_ceiling() -> None:
     """The matcher is the union of the handlers' tools (none when one sees every call); the bound is the ceiling."""
     by_event = {row.event: row for row in agent_wiring.rows() if row.command != agent_wiring.HOOK_COMMAND}
-    assert by_event['PreToolUse'].matcher == 'Write|Edit|MultiEdit|NotebookEdit'
+    assert by_event['PreToolUse'].matcher == 'Write|Edit|MultiEdit|NotebookEdit|Read'
     assert by_event['UserPromptSubmit'].matcher is None
     for event, row in by_event.items():
         assert row.timeout == agent_wiring.HOOK_TIMEOUT_S, event
@@ -760,13 +760,13 @@ def _declare_wire(repo: Path, module: str, row: str) -> None:
 
 
 def test_rows_derive_matcher_from_the_family_and_the_repo_declaration(repo: Path) -> None:
-    _declare_wire(repo, 'planted_guard_wire_a', 'events = ["PreToolUse", "PreCompact"]\ntools = ["Read"]\ntimeout = 1')
+    _declare_wire(repo, 'planted_guard_wire_a', 'events = ["PreToolUse", "PreCompact"]\ntools = ["Glob"]\ntimeout = 1')
     family = {row.event: row for row in agent_wiring.rows()}
     merged = {row.event: row for row in agent_wiring.rows(repo)}
-    assert merged['PreToolUse'].matcher == f'{family["PreToolUse"].matcher}|Read'
+    assert merged['PreToolUse'].matcher == f'{family["PreToolUse"].matcher}|Glob'
     assert merged['PreToolUse'].timeout == family['PreToolUse'].timeout == agent_wiring.HOOK_TIMEOUT_S
     assert merged['PreCompact'] == agent_wiring.Row(
-        'PreCompact', 'Read', agent_wiring.dispatch_command('PreCompact'), agent_wiring.HOOK_TIMEOUT_S
+        'PreCompact', 'Glob', agent_wiring.dispatch_command('PreCompact'), agent_wiring.HOOK_TIMEOUT_S
     )
     assert 'PreCompact' not in family, 'PLANTED CONTROL: the family alone serves no such event'
 
