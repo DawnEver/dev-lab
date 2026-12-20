@@ -9,11 +9,13 @@ from _forge_fake import git_out
 
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.proposedwall import PROPOSED, main, new_names, proposed_walls
+from dev_lab.dev.taskledger import LedgerUnresolvedError
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 RECEIPT = '- 2026-12-14 D1: (user, 2026-12-14, session s) adopt NEW-RULE and launch -- user words: "yes"\n'
+_NO_CLONE: Final = 'no tasks clone'
 NOT_USER = '- 2026-12-14 D1: the seat thinks NEW-RULE is fine\n'
 
 
@@ -152,3 +154,17 @@ def test_public_shaped_trailers_without_new_code_are_not_called_private(tmp_path
         root = tmp_path / str(i)
         root.mkdir()
         assert _walls(root, _private_repo(root, name), '') == []
+
+
+def test_a_host_without_the_task_ledger_walls_the_receipt_as_unreadable_never_errors_or_passes(tmp_path: Path) -> None:
+    def no_ledger(_slug: str) -> str:
+        raise LedgerUnresolvedError(_NO_CLONE)
+
+    pull = _repo(tmp_path, rule='NEW-RULE', message='feat: x\n\nProposed: NEW-RULE')
+    (wall,) = proposed_walls(tmp_path, pull, journal=no_ledger)
+    assert wall.rule == PROPOSED
+    assert 'cannot be read on this host' in wall.cause
+    assert 'NEW-RULE' in wall.cause
+    assert 'forge land 7' in wall.door
+    # the planted control: a host holding the ledger still judges the receipt
+    assert _walls(tmp_path, pull, RECEIPT) == []

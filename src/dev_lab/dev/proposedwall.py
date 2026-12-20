@@ -17,7 +17,8 @@ one name per line. A new name no trailer declares is refused as undeclared.
 THE RECEIPT is the one the ruling door already writes: a user-ruling row of the head task's journal
 (:data:`dev_lab.dev.taskjournal.USER_RULING`, written by ``task decide ... --reason "<their words>"``) naming the
 name as a whole word. A declared name no such row names is refused, pending, naming it and that door. An unreadable
-journal is no receipt.
+journal is no receipt; a host with no task ledger (a CI runner) cannot read receipts at all, and says so as a wall
+whose door is to land from a host that holds the ledger -- never an error, never a pass.
 
 THE SCOPE (user ruling D227): a receipt covers only user-visible vocabulary -- verbs, flags, rule IDs, trailers,
 config keys, terms. A private implementation name needs none (:func:`private`): a name with a leading-underscore
@@ -177,7 +178,19 @@ def proposed_walls(
             )
         )
     pending = [name for name in added if name in trailers]
-    if pending := [name for name in pending if name not in _receipted(pending, slug, journal)]:
+    try:
+        receipted = _receipted(pending, slug, journal)
+    except taskledger.LedgerUnresolvedError as exc:
+        walls.append(
+            Wall(
+                PROPOSED,
+                f'#{pull.number} head {head[:12]} declares PROPOSED {", ".join(pending)}; the user receipts cannot be '
+                f'read on this host: its task ledger is unresolved ({exc}), so the receipt is unjudged, not passed',
+                f'land it from a door that holds the task ledger: python -m dev_lab.dev.forge land {pull.number}',
+            )
+        )
+        return walls
+    if pending := [name for name in pending if name not in receipted]:
         task = f' --task {slug}' if slug else ' --task <task>'
         walls.append(
             Wall(
