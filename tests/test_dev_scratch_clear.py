@@ -381,3 +381,40 @@ def test_a_fresh_unclaimed_entry_refusal_says_no_session_claimed_it(tmp_path, mo
     said = capsys.readouterr().out
     assert 'no session claimed it' in said, said
     assert 'its own session discards it at once' in said, said
+
+
+def test_a_gone_sessions_entry_on_a_task_checkout_goes_to_the_task_seat(tmp_path, monkeypatch, capsys) -> None:
+    """PLANTED CONTROL (D178 item 4): a task with a seat is told as that seat; no resolvable task, the integrator."""
+    _repo(tmp_path)
+    _write(tmp_path, 'scratch/left.txt', session='gone-session')
+    _age(tmp_path / 'scratch' / 'left.txt', 2 * RECENT_S)
+    _gone('gone-session')
+    monkeypatch.setattr(scratchorphans, 'task_seat', lambda _root: ('toolchain', 'SEAT-A'))
+    assert _report(tmp_path, 'this-session') == 0
+    reason = _message(capsys)
+    assert 'as the seat SEAT-A of task toolchain' in reason
+    assert 'scratch/left.txt (gone session gone-session)' in reason
+    assert 'integrator' not in reason
+    monkeypatch.setattr(scratchorphans, 'task_seat', lambda _root: None)
+    assert _report(tmp_path, 'this-session') == 0
+    assert capsys.readouterr().out == ''  # no resolvable task: not this session's, the integrator's
+    assert _report(tmp_path, 'integrator-session') == 0
+    assert 'as the integrator' in _message(capsys)
+
+
+def test_task_seat_reads_the_branch_task_and_its_ledger_seat(tmp_path, monkeypatch) -> None:
+    """The seat comes from the ledger record of the task the branch names; no task, no seat, or no ledger -> None."""
+    monkeypatch.setattr(scratchorphans, 'ledger', lambda: tmp_path)
+    monkeypatch.setattr(scratchorphans, 'task_of', lambda _root: 'toolchain@D1')
+    monkeypatch.setattr(scratchorphans, 'fields_of', lambda _l, slug: {'seat': 'SEAT-A'} if slug == 'toolchain' else {})
+    assert scratchorphans.task_seat(tmp_path) == ('toolchain', 'SEAT-A')
+    monkeypatch.setattr(scratchorphans, 'fields_of', lambda _l, _s: {})
+    assert scratchorphans.task_seat(tmp_path) is None
+    monkeypatch.setattr(scratchorphans, 'task_of', lambda _root: None)
+    assert scratchorphans.task_seat(tmp_path) is None
+
+    def unresolved(_root: object) -> str:
+        raise LookupError
+
+    monkeypatch.setattr(scratchorphans, 'task_of', unresolved)
+    assert scratchorphans.task_seat(tmp_path) is None
