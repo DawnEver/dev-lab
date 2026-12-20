@@ -77,9 +77,13 @@ def _run(work: Path, forge: StateForge, number: int, command: FakeCommand) -> st
         forge.login = 'a'
 
 
-def test_a_red_test_head_waits_unreviewed_and_spends_nothing(tmp_path: Path) -> None:
-    """PLANTED CONTROL: the same PR with its parts green is called due and reviewed (the test below)."""
-    work, forge, number, head = _pr(tmp_path, parts='failure')
+def test_a_head_whose_tests_have_not_run_waits_unreviewed_and_spends_nothing(tmp_path: Path) -> None:
+    """A head whose test parts are not yet decided waits: its review is never asked for, nothing is spent.
+
+    D166/D167: a decided red no longer waits (it lands on integrate/main, so its review is due); only a part that
+    has not run holds the review. PLANTED CONTROL: the same PR with its parts green is called due (the test below).
+    """
+    work, forge, number, head = _pr(tmp_path, parts='pending')
     said = ready(work, forge, number)
     state, why = _review(forge, head)
     assert (state, why.startswith(WAITS)) == ('pending', True), why
@@ -209,20 +213,19 @@ def test_on_github_a_users_success_is_no_review_and_the_decision_still_calls_it_
         assert review_turn(forge, number, 'c' * 40, decision, env={}) == said, (host, poster)
 
 
-@pytest.mark.parametrize('needs', [True, False])
+@pytest.mark.parametrize('case', ['needs a review', 'needs none'])
 def test_a_head_the_landing_refuses_unreviewed_is_the_head_the_decision_calls_due(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    needs: bool,  # noqa: FBT001 -- parametrized
+    case: str,
 ) -> None:
     """One 'needs a review': a judge-reviewed (advisory) head whose landing wants a review gets DUE, not silence.
 
     The advisory gate reports nothing (``review`` None); the landing's LANDING-NEEDS-REVIEW wall is what asks, and it
     is never the 'other' condition it would wait on. PLANTED CONTROL: no such wall, nothing is posted.
     """
-    forge = StateForge()
-    head = 'c' * 40
-    number = forge.add_pull('pr/x', _BASE, title='add x', sha=head)
+    needs = case == 'needs a review'
+    work, forge, number, head = _pr(tmp_path)
     wall = Wall(NEEDS_REVIEW, f'#{number} head {head[:12]} changes substantive freeze.toml', 'have the review run')
     monkeypatch.setattr(forgemerge, 'review_gate', lambda *_a, **_k: lambda _s: None)
     monkeypatch.setattr(forgemerge, 'unreviewed_waiver', lambda *_a, **_k: None)
@@ -233,7 +236,7 @@ def test_a_head_the_landing_refuses_unreviewed_is_the_head_the_decision_calls_du
     monkeypatch.setattr(forgemerge, 'merge_walls', lambda *_a, **_k: [])
     monkeypatch.setattr(forgemerge, 'landing_walls', lambda *_a, **_k: [wall] if needs else [])
     monkeypatch.setattr(forgemerge, 'tip_red', lambda *_a, **_k: None)
-    found = forgemerge.judged(tmp_path, forge, load_policy(tmp_path), branch='pr/x', number=number, head=head)
+    found = forgemerge.judged(work, forge, load_policy(work), branch='pr/x', number=number, head=head)
     assert (found.review == str(wall)) is needs
     assert review_turn(forge, number, head, found, env={}) == (REVIEW_DUE_SAID if needs else '')
     assert _review(forge, head) == (('pending', DUE) if needs else None)
