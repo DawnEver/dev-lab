@@ -27,13 +27,11 @@ PATTERN: Final = (
     r'(?:[Tt][Ee][Mm][Pp]|tmp)[\\/]+claude[\\/]+(?:[^\s"\'\\/]+[\\/]+)+tasks[\\/]+[^\s"\'\\/]+\.output(?![\w.])'
 )
 HAZARD: Final = (
-    "a background command's result read from the harness temp dir is outside every checkout and gone with the "
-    'session, so nothing after this turn can cite it.'
+    "a background command's output in the harness temp dir is outside every checkout and gone with the session."
 )
 REMEDY: Final = (
-    "Read it now if you must, then keep the record in the tree: tee the command's output into "
-    'output/logs/<yy>/<mm>/<dd>/<action>/ (e.g. <command> 2>&1 | tee output/logs/<yy>/<mm>/<dd>/<action>/<name>.log) '
-    'and read it there.'
+    "No door: read it now if you must, then tee the command's output into the tree and read it there: "
+    '<command> 2>&1 | tee output/logs/<yy>/<mm>/<dd>/<action>/<name>.log.'
 )
 _FOUND: Final = re.compile(PATTERN)
 
