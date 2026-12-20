@@ -17,6 +17,8 @@ import re
 import sys
 from typing import Any, Final, TextIO, cast
 
+from lab_commons.log import emit
+
 __all__ = ['HAZARD', 'PATTERN', 'REMEDY', 'RULE_ID', 'main']
 
 RULE_ID: Final = 'HARNESS-OUTPUT-IS-NO-RECORD'
@@ -56,7 +58,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     path = cast('dict[str, Any]', tool_input).get('file_path') if isinstance(tool_input, dict) else ''
     if said := hint(str(path or '')):
         answer = {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'additionalContext': said}}
-        sys.stdout.write(json.dumps(answer) + '\n')  # the hook answer is this module's whole stdout
+        emit(json.dumps(answer))  # the hook answer is this module's whole stdout
     return 0
 
 
