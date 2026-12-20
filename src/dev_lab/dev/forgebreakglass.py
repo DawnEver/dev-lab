@@ -574,12 +574,10 @@ class _Door:
         landed = None if status == _REFUSED else self._merged(number)
         if landed is not None:
             if status != 0:
-                emit(f'[breakglass] {failure(status, said)} -- after the forge merged {repo}#{number}, so its wave '
-                     'may not record this merge: read it with `python -m dev_lab.dev.forge breakglass status`',
-                     err=True)  # fmt: skip
-            how = said if status == 0 else 'the forge holds it merged'
-            emit(f'[breakglass] MERGED {repo}#{number} as {landed.merge_sha[:12]}: {how}')
-            for line in (*file_landed(self.client, landed), *file_recent(self.client)):  # D173: never lost
+                emit(f'[breakglass] {failure(status, said)} -- after the forge merged {repo}#{number}: its wave may '
+                     'lack this merge (`python -m dev_lab.dev.forge breakglass status`)', err=True)  # fmt: skip
+            done = f'MERGED {repo}#{number} as {landed.merge_sha:.12}: {said if not status else "the forge holds it"}'
+            for line in (done, *file_landed(self.client, landed), *file_recent(self.client)):  # D173: never lost
                 emit(f'[breakglass] {line}')
             sessionprs.ended(forge_from_remote(self.root), number)  # TASK-HEARS-ITS-FORGE-EVENTS
             return 0
