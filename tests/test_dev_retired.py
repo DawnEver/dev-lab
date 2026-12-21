@@ -58,64 +58,18 @@ def test_the_refusal_names_the_class_the_successor_and_the_door(base: Path) -> N
     assert registry.refusals('option', ['--live', '--gone'], 'tool deploy') == [said]
 
 
-def _lab(root: Path, name: str, *rows: dict[str, str]) -> Path:
-    path = root / retired.LAB_DIR / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return _toml(path, *rows)
-
-
 def test_a_lab_layers_its_rows_over_the_family_base(base: Path, tmp_path: Path) -> None:
     root = tmp_path / 'lab'
     root.mkdir()
-    assert retired.load(root, base=base).rows == retired.load(None, base=base).rows, 'no lab layer: the base alone'
-    _lab(root, 'lab.toml', {'old': 'labname'})
+    assert retired.load(root, base=base).rows == retired.load(None, base=base).rows, 'no lab file: the base alone'
+    _toml(root / retired.LAB_FILE, {'old': 'labname'})
     registry = retired.load(root, base=base)
     assert registry.refusal('public-name', 'labname') is not None
     assert registry.refusal('public-name', 'oldname') is not None
 
 
-def test_a_lab_layer_is_every_file_of_its_folder_read_as_one_registry(base: Path, tmp_path: Path) -> None:
-    _lab(tmp_path, 'contracts.toml', {'old': 'contractname'})
-    _lab(tmp_path, 'applications/machine.toml', {'old': 'machinename', 'scope': 'machine'})
-    assert retired.lab_files(tmp_path) == (
-        tmp_path / 'retired' / 'applications' / 'machine.toml',
-        tmp_path / 'retired' / 'contracts.toml',
-    ), 'every file under the folder, in path order'
-    registry = retired.load(tmp_path, base=base)
-    assert registry.refusal('public-name', 'contractname') is not None
-    assert registry.refusal('public-name', 'machinename', 'machine') is not None
-
-
-def test_a_kind_one_lab_file_declares_serves_every_lab_file(base: Path, tmp_path: Path) -> None:
-    kinds = _lab(tmp_path, 'contracts.toml', {'old': 'contractname'})
-    kinds.write_text('[kinds]\nwidget = "a widget name"\n\n' + kinds.read_text(encoding='utf-8'), encoding='utf-8')
-    _lab(tmp_path, 'models.toml', {'old': 'oldwidget', 'kind': 'widget'})
-    assert retired.load(tmp_path, base=base).refusal('widget', 'oldwidget') is not None
-
-
-def test_a_kind_declared_in_two_lab_files_is_refused_naming_both(base: Path, tmp_path: Path) -> None:
-    for name in ('a.toml', 'b.toml'):
-        path = _lab(tmp_path, name, {'old': f'x{name[0]}'})
-        path.write_text('[kinds]\nwidget = "a widget name"\n\n' + path.read_text(encoding='utf-8'), encoding='utf-8')
-    with pytest.raises(retired.RegistryError, match=r'kind widget is declared in .*a\.toml and .*b\.toml'):
-        retired.load(tmp_path, base=base)
-
-
-def test_one_row_in_two_lab_files_is_refused_naming_both(base: Path, tmp_path: Path) -> None:
-    _lab(tmp_path, 'a.toml', {'old': 'twice'})
-    _lab(tmp_path, 'b.toml', {'old': 'twice'})
-    with pytest.raises(retired.RegistryError, match=r'retire .*twice.* in .*a\.toml and .*b\.toml: keep one'):
-        retired.load(tmp_path, base=base)
-
-
-def test_a_root_registry_file_is_refused_with_its_door(base: Path, tmp_path: Path) -> None:
-    _toml(tmp_path / 'retired.toml', {'old': 'labname'})
-    with pytest.raises(retired.RegistryError, match=r'retired\.toml at the checkout root .* retired/<owner>\.toml'):
-        retired.load(tmp_path, base=base)
-
-
 def test_a_lab_restating_a_family_row_is_refused(base: Path, tmp_path: Path) -> None:
-    _lab(tmp_path, 'lab.toml', {'old': 'oldname', 'cls': 'renamed', 'extra': 'new = "newname"\n'})
+    _toml(tmp_path / retired.LAB_FILE, {'old': 'oldname', 'cls': 'renamed', 'extra': 'new = "newname"\n'})
     with pytest.raises(retired.RegistryError, match='restates family row'):
         retired.load(tmp_path, base=base)
 
