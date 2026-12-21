@@ -11,6 +11,12 @@ holds (:func:`session_seats`) with the comment's id and first line -- once per s
 MAIL (PROPOSED): a changed issue labeled :data:`~dev_lab.dev.mail.MAILBOX` is an addressee's inbox; each
 new message on it is delivered WHOLE to every session here whose subscribed tasks hold that seat, or whose id it is,
 once per session (:func:`hear_mailbox`).
+
+SERVER MAIL (toolchain B161, D267: the primary path between hosts): with a server mailbox declared
+(:func:`~dev_lab.dev.mailserver.server_for`), each tick beats every session here as live and hearing it, then reads
+the server for each seat and session id held here, past a machine cursor (:func:`hear_server`); each message is
+delivered WHOLE once per session through the same inbox door and receipted on the server (``mail status``). A
+``ping`` is answered by the hearer itself with a ``pong`` (:func:`dev_lab.dev.mail.pong`), never shown to the agent.
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ import functools
 import json
 import re
 import socket
+import time
 from typing import TYPE_CHECKING, Final
 
 from lab_commons import home as _home
@@ -40,7 +47,7 @@ from dev_lab.dev.issuecomments import IssueComment, issue_comments
 from dev_lab.dev.mailtransport import MailTransport
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
 
     from dev_lab.dev.forge import Forge
@@ -84,17 +91,22 @@ def _woken_path(session: str) -> Path:
     return _home.home() / native_session.SESSIONS / f'{session}.woken'
 
 
-def _once(session: str, mark: str, line: str, thread: str) -> bool:
-    """Deliver *line* to *session* unless *mark* was delivered to it before; whether it was delivered now."""
+def _done(session: str, mark: str, act: Callable[[], object]) -> bool:
+    """Run *act* for *session* unless *mark* was done for it before, then mark it; whether it ran now."""
     path = _woken_path(session)
     with contextlib.suppress(OSError):
         if mark in path.read_text(encoding='utf-8').split('\n'):
             return False
-    _forgefeed_inbox.deliver(session, line, thread=thread)
+    act()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a', encoding='utf-8') as out:
         out.write(mark + '\n')
     return True
+
+
+def _once(session: str, mark: str, line: str, thread: str) -> bool:
+    """Deliver *line* to *session* unless *mark* was delivered to it before; whether it was delivered now."""
+    return _done(session, mark, lambda: _forgefeed_inbox.deliver(session, line, thread=thread))
 
 
 def wake(thread: str, comment: IssueComment, seats: set[str], held: dict[str, set[str]]) -> list[str]:
@@ -154,6 +166,53 @@ def hear_mailbox(
     path.write_text(json.dumps(moved), encoding='utf-8')
 
 
+#: On first sight of an addressee (no machine cursor yet), only server mail this recent is delivered: older mail
+#: was the business of whoever held the seat before, and stays readable through ``mail inbox``.
+FIRST_SIGHT_S: Final = 3600.0
+#: The thread name server mail is delivered under in a session's inbox.
+SERVER_THREAD: Final = 'mail'
+
+
+def _server_cursor(name: str) -> Path:
+    return feed_dir() / 'mail-server' / f'{name}.json'
+
+
+def hear_server(
+    server: mailserver.ServerTransport, held: Mapping[str, set[str]], *, machine: str, now: float | None = None
+) -> list[tuple[str, str]]:
+    """Deliver the server's new mail for each seat and session id in *held* to the sessions holding it; what was.
+
+    *held* is session -> the seats its subscribed tasks hold. Each addressee is read past its machine cursor (first
+    sight: the last :data:`FIRST_SIGHT_S`); each message reaches each holding session once (``mail/<id>`` in its
+    woken marks) and is receipted on the server. A ping is answered with a pong instead; a pong is for the waiting
+    ``mail ping`` and is delivered to no session. Answers ``(session, message id)`` per delivery or pong.
+    """
+    floor = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime((time.time() if now is None else now) - FIRST_SIGHT_S))
+    done: list[tuple[str, str]] = []
+    for name in sorted({*held, *(seat for seats in held.values() for seat in seats)}):
+        path = _server_cursor(name)
+        cursor = read_json(path)
+        messages, moved = server.since(name, cursor)
+        sessions = sorted(s for s, mine in held.items() if s == name or name in mine)
+        for m in messages if cursor else [m for m in messages if m.at >= floor]:
+            if mail.is_pong(m.body):
+                continue
+            for session in sessions:
+                if mail.is_ping(m.body):
+                    pong = mail.pong(m.id, session=session, machine=machine)
+                    act: Callable[[], object] = functools.partial(
+                        server.send, m.sender, pong, sender=session, harness='hearer', reply_to=m.id
+                    )
+                else:
+                    act = functools.partial(_forgefeed_inbox.deliver, session, m.rendered(), thread=SERVER_THREAD)
+                if _done(session, f'{SERVER_THREAD}/{m.id}', act):
+                    server.receipt(m.id, session=session, machine=machine)
+                    done.append((session, m.id))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(moved), encoding='utf-8')
+    return done
+
+
 def say_thread(thread: Thread) -> str:
     return f'{thread.key} ({thread.kind or "thread"}) changed at {thread.updated}: {thread.title}'
 
@@ -206,12 +265,14 @@ def hear_feed(
                     (faults if faults is not None else []).append(
                         f'{thread.key} inbox messages: {str(failed).splitlines()[0]}'
                     )
-    try:  # MAIL-PRESENCE (PROPOSED): this machine's sessions beat on the server mailbox, when one is declared
-        seats = functools.partial(session_seats, subs, by_task) if by_task is not None else None
-        held = seats or (lambda: session_seats(subs, ledger_seats()))
-        mailserver.beat_tick(clients, declared, held, machine=socket.gethostname())
+    try:  # SERVER MAIL (B161): this machine's sessions beat on the server mailbox and hear it, when one is declared
+        if (server := mailserver.server_for(clients, declared)) is not None:
+            held = session_seats(subs, ledger_seats() if by_task is None else by_task)
+            host = socket.gethostname()
+            mailserver.heartbeat(server, held, harness='claude', machine=host, hears='server')
+            hear_server(server, held, machine=host)
     except (ForgeCallFailed, OSError, ValueError) as failed:
-        (faults if faults is not None else []).append(f'mail presence: {str(failed).splitlines()[0]}')
+        (faults if faults is not None else []).append(f'server mail: {str(failed).splitlines()[0]}')
     return tuple(heard_repos)
 
 

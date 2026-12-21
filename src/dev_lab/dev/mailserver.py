@@ -8,7 +8,8 @@ HTTP only to loopback) and presenting the forge client's own token -- the server
 :class:`FallbackTransport` puts it first and slice 1's Gitea inbox issues second, used ONLY while the server is
 unreachable (:class:`MailUnreachable`); a refusal is never a reason to fall back. The server ingests the fallback
 inboxes on recovery and marks each message ``origin = gitea:<id>``, so a reader that saw it on Gitea skips it.
-:func:`heartbeat` is the machine hearer's presence beat (``POST /presence`` per live session).
+:func:`heartbeat` is the machine hearer's presence beat (``POST /presence`` per live session); the hearer reads the
+server it names (:func:`server_for`) and delivers its mail unasked (:func:`dev_lab.dev._forgefeed_hear.hear_server`).
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
 __all__ = [
-    'FallbackTransport', 'MailRefused', 'MailUnreachable', 'ServerTransport', 'beat_tick', 'heartbeat', 'server_url',
+    'FallbackTransport', 'MailRefused', 'MailUnreachable', 'ServerTransport', 'heartbeat', 'server_for', 'server_url',
     'transport_for',
 ]  # fmt: skip
 
@@ -156,9 +157,18 @@ class ServerTransport:
         """Each recent sender -> the harness its last message declared (the server's window)."""
         return dict(self.presence()['harnesses'])
 
-    def beat(self, session: str, *, seat: str, harness: str, machine: str) -> None:
-        """``POST /presence``: *session* is live here."""
-        self.call('POST', 'presence', {'session': session, 'seat': seat, 'harness': harness, 'machine': machine})
+    def beat(self, session: str, *, seat: str, harness: str, machine: str, hears: str = '') -> None:
+        """``POST /presence``: *session* is live here (*hears* ``server``: its hearer delivers this mailbox to it)."""
+        row = {'session': session, 'seat': seat, 'harness': harness, 'machine': machine, 'hears': hears}
+        self.call('POST', 'presence', row)
+
+    def receipt(self, message_id: str, *, session: str, machine: str) -> bool:
+        """``POST /receipts``: message *message_id* was delivered to *session* on *machine*; whether it was new."""
+        return bool(self.call('POST', 'receipts', {'id': message_id, 'session': session, 'machine': machine})['new'])
+
+    def receipts(self, message_id: str) -> list[dict[str, Any]]:
+        """``GET /receipts``: every delivery of *message_id* (session, machine, hearer login, time)."""
+        return list(self.call('GET', 'receipts', query=urllib.parse.urlencode({'id': message_id}))['receipts'])
 
 
 @dataclass(frozen=True)
@@ -213,7 +223,9 @@ def transport_for(client: Client, gitea: MailTransport, *, server: str | None = 
     return FallbackTransport(ServerTransport(url, client.token), gitea) if url else gitea
 
 
-def heartbeat(server: ServerTransport, seats: Mapping[str, set[str]], *, harness: str, machine: str) -> list[str]:
+def heartbeat(
+    server: ServerTransport, seats: Mapping[str, set[str]], *, harness: str, machine: str, hears: str = ''
+) -> list[str]:
     """Beat each session of *seats* (session -> the seats its tasks hold) as live; the sessions beaten.
 
     A session holding several seats beats once per seat, so ``mail who`` lists it under each.
@@ -221,19 +233,13 @@ def heartbeat(server: ServerTransport, seats: Mapping[str, set[str]], *, harness
     beaten: list[str] = []
     for session, held in sorted(seats.items()):
         for seat in sorted(held) or ['']:
-            server.beat(session, seat=seat, harness=harness, machine=machine)
+            server.beat(session, seat=seat, harness=harness, machine=machine, hears=hears)
         beaten.append(session)
     return beaten
 
 
-def beat_tick(
-    clients: Callable[[Forge], Client],
-    forges: Iterable[Forge],
-    seats: Callable[[], Mapping[str, set[str]]],
-    *,
-    machine: str,
-) -> list[str]:
-    """The hearer's per-tick presence beat: each session *seats* names on the declared server (none: nothing read).
+def server_for(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> ServerTransport | None:
+    """The declared server mailbox as the hearer reads it; None when no host serves ``[ops.mail]``.
 
     The token presented is the forge client's for the repository on the server's own host (the Gitea the server
     checks tokens against).
@@ -243,13 +249,13 @@ def beat_tick(
 
     """
     if not (url := server_url()):
-        return []
+        return None
     host = urllib.parse.urlsplit(url).netloc
     forge = next((f for f in forges if f.host == host), None)
     if forge is None:
         msg = f'[mail] server {url}: no repository under [repos] lives on {host} -- door: declare a checkout of one'
         raise ValueError(msg)
-    return heartbeat(ServerTransport(url, clients(forge).token), seats(), harness='claude', machine=machine)
+    return ServerTransport(url, clients(forge).token)
 
 
 # the server mailbox client and its Gitea fallback: devlab-host messaging slice 2 (PROPOSED)
