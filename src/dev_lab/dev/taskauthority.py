@@ -139,9 +139,14 @@ _NOT_LIVE: Final = (
 _MID_TURN: Final = 'an approve sent while a turn runs is not seen -- send it as a fresh prompt after the turn ends'
 
 
+#: A prompt the harness hands over that another agent worded: a peer session's message, a task notification. The
+#: ``UserPromptSubmit`` row fires for it too (measured: a peer quoting ``approve <code>`` recorded a grant).
+_NOT_THE_USER: Final = re.compile(r'<(cross-session-message|task-notification)\b[^>]*>.*?(?:</\1>|\Z)', re.DOTALL)
+
+
 def approvals(prompt: str) -> list[str]:
-    """Every request code the user typed as ``approve <code>`` in *prompt*, once each; pasted blocks skipped."""
-    return list(dict.fromkeys(m[1].lower() for m in _APPROVE.finditer(prompt)))
+    """Every request code the user typed as ``approve <code>`` in *prompt*, once each; an agent's envelope skipped."""
+    return list(dict.fromkeys(m[1].lower() for m in _APPROVE.finditer(_NOT_THE_USER.sub('', prompt))))
 
 
 class AuthorityRefused(PermissionError):
