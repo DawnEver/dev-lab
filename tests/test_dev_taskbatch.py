@@ -538,3 +538,19 @@ def test_a_grant_consumed_but_never_written_is_finished_by_apply(ledger: Path, t
     )
     with pytest.raises(TaskRefused, match='fully applied'):  # planted control: a landed grant is never re-spent
         taskbatch.apply(kept, tmp_path, forge=forge, date=_DAY)
+
+
+def test_a_seat_that_is_no_seat_name_is_refused_at_request_and_apply(ledger: Path, tmp_path: Path) -> None:
+    """B160: `request seat <slug> <goal>` wrote the goal text into seat:; a seat is one name."""
+    forge = _Forge()
+    _open('live', forge, seat='seat-a')
+    before = taskgrantstore.events(ledger)
+    with pytest.raises(TaskRefused, match=r'(?s)no seat name \(B160\).*Door: python -m dev_lab.dev.task request seat'):
+        taskbatch.run('request', ['seat', 'live', 'reseat to seat-b per user ruling'], cwd=tmp_path)
+    assert taskgrantstore.events(ledger) == before, 'nothing was requested'
+    code = taskauthority.request(ledger, [{'verb': 'seat', 'slug': 'live', 'seat': 'reseat to seat-b'}])
+    _hook(f'approve {code}')
+    with pytest.raises(TaskRefused, match='is no seat name'):
+        taskbatch.apply(code, tmp_path, forge=forge, date=_DAY)
+    assert 'seat: seat-a' in (ledger / 'live' / 'TASK.md').read_text(encoding='utf-8')
+    assert 'apply' in taskbatch.run('request', ['seat', 'live', 'WS9-2'], cwd=tmp_path), 'planted control'

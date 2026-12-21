@@ -43,6 +43,8 @@ __all__ = [
 #: The reserved directory closed tasks move under: ``archive/<YYYY-MM-DD>/<slug>/``.
 ARCHIVE: Final = 'archive'
 SLUG: Final = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
+#: A seat name: one token, as every seat an open task holds (``<host>-<n>``, ``<host>-<role>``), never a sentence.
+SEAT: Final = re.compile(r'[A-Za-z0-9][\w.-]*')
 #: The status a verb prints stays under this many bytes.
 STATUS_BYTES: Final = 2048
 #: A seat value holding a second seat (a list) or a non-module split key: row-id parity or a row-id range.
@@ -84,6 +86,13 @@ def check_seat(seat: str) -> str:
             f'task seat {seat!r} splits the task ({found.group(0).strip()!r}): ASSIGN-BY-MODULE -- one seat per task, '
             'never split by row-id parity, a row range or any non-module key; a cross-module move of the whole task '
             'needs a user ruling and `task seat <slug> <seat>`'
+        )
+        raise TaskRefused(msg)
+    if not SEAT.fullmatch(seat):
+        msg = (
+            f'task seat {seat!r} is no seat name (B160): a seat is ONE name such as <host>-<n> (letters, digits, '
+            "'.', '_', '-'), never a goal or a reason.\nDoor: python -m dev_lab.dev.task request seat <slug> <seat>; "
+            'the reason belongs in the journal'
         )
         raise TaskRefused(msg)
     return seat
