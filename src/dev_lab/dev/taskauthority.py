@@ -72,7 +72,7 @@ from typing import Final, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev.taskgrantstore import append, events, heal, locked, share, shared, store
+from dev_lab.dev.taskgrantstore import append, events, heal, locked, share, share_all, shared, store
 from dev_lab.dev.taskproof import (
     belongs,
     harness_projects,
@@ -233,15 +233,10 @@ def grant_from_prompt(
         msg = f"no grant recorded: {why}; a grant is recorded only from the harness's own prompt (its transcript)"
         raise AuthorityRefused(msg)
     if command := _COMMAND.match(prompt):
-        return _record(ledger, [(command[1], command[2])], code=None, prompt=prompt, session=session,
+        return _record(ledger, [(command[1], command[2], None)], prompt=prompt, session=session,
                        transcript=transcript, at=at)  # fmt: skip
-    grants = [
-        grant
-        for code in codes
-        if (wanted := _asked(ledger, code, at))
-        for grant in _record(ledger, wanted, code=code, prompt=prompt, session=session, transcript=transcript, at=at)
-    ]
-    return grants or None
+    wanted = [(verb, slug, code) for code in codes for verb, slug in _asked(ledger, code, at)]  # every code, B162
+    return _record(ledger, wanted, prompt=prompt, session=session, transcript=transcript, at=at) or None
 
 
 def _asked(ledger: Path, code: str, at: float) -> list[tuple[str, str]]:
@@ -254,29 +249,31 @@ def _asked(ledger: Path, code: str, at: float) -> list[tuple[str, str]]:
 
 def _record(
     ledger: Path,
-    wanted: Sequence[tuple[str, str]],
+    wanted: Sequence[tuple[str, str, str | None]],
     *,
-    code: str | None,
     prompt: str,
     session: str,
     transcript: str,
     at: float,
     door: str = '',
 ) -> list[dict[str, object]]:
-    """Append one grant per *wanted* item, each carrying its proof (*prompt*, *session*, *transcript*, *door*)."""
+    """Append one grant per *wanted* ``(verb, slug, code)``, each with its proof (*prompt*, *session*, *transcript*).
+
+    Every grant is written to this machine's store first, then all are shared in ONE ledger commit
+    (:func:`~dev_lab.dev.taskgrantstore.share_all`): a failed or slow commit never drops a later code of the prompt.
+    """
     digest = hashlib.sha256(prompt.encode('utf-8', 'surrogatepass')).hexdigest()[:16]  # B108
     grants: list[dict[str, object]] = [
         {'event': 'granted', 'id': secrets.token_hex(6), 'verb': verb, 'slug': slug, 'session': session,
          'promptHash': digest, 'prompt': prompt, 'transcript': transcript, 'at': at,
          **({'code': code} if code else {}), **({'door': door} if door else {})}
-        for verb, slug in wanted
+        for verb, slug, code in wanted
     ]  # fmt: skip
     file = store(ledger)
     with locked(file):
         for grant in grants:
             append(file, grant)
-    for grant in grants:  # every seat verifies it from the ledger (D163)
-        share(ledger, grant)
+    share_all(ledger, grants)  # every seat verifies it from the ledger (D163)
     return grants
 
 
@@ -312,9 +309,8 @@ def approve(
     prompt = (
         typed_shell(transcript, here, at, _approve_line(code)) or f'<bash-input>{_APPROVE_DOOR} {code}</bash-input>'
     )
-    return _record(
-        ledger, wanted, code=code, prompt=prompt, session=here, transcript=str(transcript), at=at, door=APPROVE_DOOR
-    )
+    asked = [(verb, slug, code) for verb, slug in wanted]
+    return _record(ledger, asked, prompt=prompt, session=here, transcript=str(transcript), at=at, door=APPROVE_DOOR)
 
 
 #: The ``door`` field of a grant :func:`approve` recorded: proven at spend time by the user's typed approve line.

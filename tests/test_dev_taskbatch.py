@@ -554,3 +554,25 @@ def test_a_seat_that_is_no_seat_name_is_refused_at_request_and_apply(ledger: Pat
         taskbatch.apply(code, tmp_path, forge=forge, date=_DAY)
     assert 'seat: seat-a' in (ledger / 'live' / 'TASK.md').read_text(encoding='utf-8')
     assert 'apply' in taskbatch.run('request', ['seat', 'live', 'WS9-2'], cwd=tmp_path), 'planted control'
+
+
+def test_every_code_of_a_prompt_grants_though_the_ledger_commit_fails(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Measured: four codes in one prompt, two on one line, under a stale ledger lock granted two, silently.
+
+    Each grant's shared-record commit raised and cut the prompt's later codes; now every code is written to this
+    machine's store first, all are shared in one commit, and a failed commit is said with its door.
+    """
+    one, two, three, four = (_request_open(ledger, s) for s in ('one', 'two', 'three', 'four'))
+    (ledger / '.git' / 'index.lock').write_text('', encoding='utf-8')
+    _hook(f'approve {one}\napprove {two}\napprove {three}  approve {four}')
+    assert _granted(ledger) == {'one', 'two', 'three', 'four'}
+    out = capsys.readouterr().out
+    assert 'shared record was not committed' in out
+    assert 'taskgrantstore share-history' in out
+    assert all(f'task apply {c}' in out for c in (one, two, three, four))
+    (ledger / '.git' / 'index.lock').unlink()
+    five = _request_open(ledger, 'five')
+    _hook(f'approve {five}')
+    assert 'shared record was not committed' not in capsys.readouterr().out, 'planted control: a free ledger commits'
