@@ -21,7 +21,7 @@ from dev_lab.dev.famtests.retirednames import RetiredSpelling, assert_no_retired
 
 PROSE_FLOOR: Final = 100
 REGISTRY: Final = retired.family()
-_BASE: Final = Path(retired.__file__).with_name(retired.LAB_FILE)
+_BASE: Final = Path(retired.__file__).with_name(retired.BASE_FILE)
 #: The registry and its tests -- its own, and each boundary's test proving that boundary refuses a retired spelling
 #: with the registry's message: the only declared exemptions.
 _REFUSAL_TESTS: Final = (
