@@ -123,7 +123,24 @@ def looked_for(session: str | None = None) -> str:
     said = (
         f'the integrator role was looked for as session {session or "(none)"} or task {named}, the task read from {how}'
     )
-    return said + (_off_role(checkout, task) if passed else '')
+    off = _off_role(checkout, task) if passed else ''
+    return said + (off or _unallocated(task))
+
+
+def _unallocated(task: str | None) -> str:
+    """Why the open *task* proves no role -- its ``TASK.md`` lacks ``roles:`` -- and the two doors; ``''`` when held.
+
+    Toolchain B159: the integrator task's only grant was the retired weekly task credential, its TASK.md never gained
+    ``roles:``, and the refusal named the task as if found, with no door to the allocation.
+    """
+    if not task or _allocated(task):
+        return ''
+    slug = task.split('@', 1)[0]
+    return (
+        f'. The task {task} holds no roles: field in its TASK.md (the standing allocation, D207).\n'
+        f'Door: {TASK_DOOR.replace("<task>", slug)} (the user approves it), or a one-session grant: '
+        'python -m dev_lab.dev.hpcaccount.session request'
+    )
 
 
 def _off_role(checkout: Path, task: str | None) -> str:
