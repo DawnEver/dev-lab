@@ -1,12 +1,10 @@
-"""RETIRED-NAMES-REGISTERED (D625): one layered retired-name registry per lab is the only source of a retired name.
+"""RETIRED-NAMES-REGISTERED (D625): one layered ``retired.toml`` registry per lab is the only source of a retired name.
 
 THE LAYERS. The family base ships beside this module (``dev_lab/dev/retired.toml``: every name a family tool
-retired); a lab adds its own rows in the files of the ``retired/`` folder at its checkout root, one file per owner
-(``retired/<owner>.toml``, any depth: :func:`lab_files`), so no owner's rows crowd another's file toward the size
-limit. :func:`load` reads the base and every lab file as ONE registry: a row in two files, a kind declared in two
-files, and a lab row restating a family row are each refused naming both places (one fact, one place). Python
-reads the rows here; Rust reads the same rows through the table :func:`rust_table` renders (``python -m
-dev_lab.dev.retired rust --root <checkout>`` from a crate's ``build.rs``), never a hand copy.
+retired); a lab adds its own rows in ``retired.toml`` at its checkout root. :func:`load` reads both; a lab row may
+not restate a family row (one fact, one place). Python reads the rows here; Rust reads the same rows through the
+table :func:`rust_table` renders (``python -m dev_lab.dev.retired rust --root <checkout>`` from a crate's
+``build.rs``), never a hand copy.
 
 A ROW (``[[retired]]``): ``kind`` (one of :data:`KINDS` or a layer's ``[kinds]``, or a list of them: one row
 retiring the spelling as each), ``old`` (the retired spelling), ``class`` (:data:`CLASSES`, keep-valuable-options),
@@ -47,11 +45,10 @@ from dev_lab.dev import _retired_match
 from dev_lab.dev._retired_match import Hit
 
 __all__ = [
-    'BASE_FILE',
     'CLASSES',
     'FAMILY',
     'KINDS',
-    'LAB_DIR',
+    'LAB_FILE',
     'MATCHES',
     'STATUSES',
     'Hit',
@@ -59,7 +56,6 @@ __all__ = [
     'RegistryError',
     'Row',
     'family',
-    'lab_files',
     'load',
     'main',
     'row_defects',
@@ -74,11 +70,9 @@ STATUSES: Final = ('ruled', 'proposed')
 MATCHES: Final = ('exact', 'suffix', 'key-value', 'glob', 'cli')
 #: The scope of a name retired everywhere: its bare spelling is refused and scanned.
 FAMILY: Final = 'family'
-#: The family base's file name, beside this module.
-BASE_FILE: Final = 'retired.toml'
-#: The lab layer's folder at a checkout root: one ``<owner>.toml`` per owner, read as one registry.
-LAB_DIR: Final = 'retired'
-_BASE: Final = Path(__file__).with_name(BASE_FILE)
+#: The lab layer's file, at a checkout root.
+LAB_FILE: Final = 'retired.toml'
+_BASE: Final = Path(__file__).with_name(LAB_FILE)
 _FIELDS: Final = frozenset(
     {'kind', 'old', 'class', 'new', 'ruling', 'since', 'scope', 'door', 'status', 'match', 'spares', 'meta'}
 )
@@ -282,61 +276,18 @@ def _read(path: Path, inherited: AbstractSet[str]) -> tuple[tuple[Row, ...], fro
     return rows, kinds
 
 
-def lab_files(root: Path) -> tuple[Path, ...]:
-    """*root*'s lab layer: every ``.toml`` under its :data:`LAB_DIR` folder, in path order (no folder: none)."""
-    folder = root / LAB_DIR
-    return tuple(sorted(folder.rglob('*.toml'))) if folder.is_dir() else ()
-
-
-def _declared_kinds(path: Path) -> frozenset[str]:
-    """The kinds *path*'s own ``[kinds]`` declares (an unreadable file is refused by :func:`_read`, read next)."""
-    try:
-        return frozenset(tomllib.loads(path.read_text(encoding='utf-8')).get('kinds', {}))
-    except tomllib.TOMLDecodeError:
-        return frozenset()
-
-
-def _lab_layer(root: Path, base: Path, family_kinds: frozenset[str]) -> tuple[Row, ...]:
-    """Every row of *root*'s lab files, each file read against the family kinds and every lab file's kinds."""
-    if (stale := root / BASE_FILE).is_file() and stale.resolve() != base.resolve():
-        _refuse(
-            f'{stale}: a {BASE_FILE} at the checkout root is no lab layer: the lab layer is the {LAB_DIR}/ folder, one '
-            f'file per owner -- move its rows into {LAB_DIR}/<owner>.toml (git mv {BASE_FILE} {LAB_DIR}/<owner>.toml '
-            'for one owner) and delete it (D625)'
-        )
-    files = [path for path in lab_files(root) if path.resolve() != base.resolve()]
-    declared: dict[str, Path] = {}
-    for path in files:
-        for kind in sorted(_declared_kinds(path)):
-            if kind in declared:
-                _refuse(f'kind {kind} is declared in {declared[kind]} and {path}: declare it in one lab file (D625)')
-            declared[kind] = path
-    kinds = family_kinds | frozenset(declared)
-    lab: list[Row] = []
-    where: dict[tuple[str, str, str], Path] = {}
-    for path in files:
-        rows, _ = _read(path, kinds - {kind for kind, at in declared.items() if at == path})
-        for row in rows:
-            key = (row.kind, row.scope, row.old)
-            if key in where:
-                _refuse(f"two rows retire {key} in {where[key]} and {path}: keep one, in its owner's file (D625)")
-            where[key] = path
-        lab += rows
-    return tuple(lab)
-
-
 def load(root: Path | None, *, base: Path = _BASE, spares: Mapping[str, AbstractSet[str]] | None = None) -> Registry:
-    """The family base layered with *root*'s lab files (:func:`lab_files`; none: no lab rows), as one registry.
+    """The family base layered with *root*'s ``retired.toml`` (absent: no lab rows); a restated family row refused.
 
-    A lab row restating a family row is refused. *spares* binds each named exception set a glob row's ``spares``
-    names; an unbound name is refused.
+    *spares* binds each named exception set a glob row's ``spares`` names; an unbound name is refused.
     """
     rows, kinds = _read(base, frozenset(KINDS))
-    if root is not None:
-        lab = _lab_layer(root, base, kinds)
+    lab_file = root / LAB_FILE if root is not None else None
+    if lab_file is not None and lab_file.is_file() and lab_file.resolve() != base.resolve():
+        lab, _ = _read(lab_file, kinds)
         family_keys = {(row.kind, row.scope, row.old) for row in rows}
         if restated := sorted(str((r.kind, r.scope, r.old)) for r in lab if (r.kind, r.scope, r.old) in family_keys):
-            _refuse(f'{root / LAB_DIR} restates family row(s) {restated} of {base}: delete them from the lab layer')
+            _refuse(f'{lab_file} restates family row(s) {restated} of {base}: delete them from the lab layer')
         rows += lab
     bound = dict(spares or {})
     if unbound := sorted({row.spares for row in rows if row.spares and row.spares not in bound}):
@@ -398,7 +349,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest='verb', required=True)
     rust = sub.add_parser('rust', help='render retired.rs from the layered registry')
-    rust.add_argument('--root', type=Path, default=None, help='the checkout whose retired/ folder layers the base')
+    rust.add_argument('--root', type=Path, default=None, help='the checkout whose retired.toml layers the base')
     rust.add_argument('--out', type=Path, default=None, help='write here instead of stdout (a build.rs OUT_DIR)')
     parsed = parser.parse_args(argv)
     text = rust_table(load(parsed.root))
