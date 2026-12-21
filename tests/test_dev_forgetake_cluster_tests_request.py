@@ -16,7 +16,8 @@ from lab_commons.compute.model import REQUEST, Candidate
 from dev_lab.dev import forgetake
 from dev_lab.dev.forgeclaim import Serving, Work
 from dev_lab.dev.forgerequest import CASE, TESTS, Declared
-from dev_lab.dev.forgetake import ClaimPass, seat_runs
+from dev_lab.dev.forgeseatrequest import seat_runs
+from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.roles import CI, HPC, ROLES, Executor, Roles, performs_on
 
 NOW = datetime(2026, 12, 4, tzinfo=UTC)

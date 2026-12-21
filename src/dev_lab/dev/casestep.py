@@ -2,7 +2,7 @@
 
 A consumer user ruling (system-level D9): "a dev-lab case-run producer runs a native case on a research seat (forge
 request case --seat ezzls2)". The request (:data:`dev_lab.dev.forgerequest.CASE`) is claimed by the pinned research
-seat like a test request (:func:`dev_lab.dev.forgetake.seat_runs`) and runs on the part path
+seat like a test request (:func:`dev_lab.dev.forgeseatrequest.seat_runs`) and runs on the part path
 (:mod:`dev_lab.dev.forgerun`): its run's ``collect`` carries the request's paths -- the case id, then each word of its
 selection (:func:`dev_lab.dev.forgeseatrequest.seat_collect`) -- and it is an ITEM KIND of the lab-commons array like
 the cargo part (:func:`dev_lab.dev.forgeslurm.entry_of`): :data:`ITEMS_ENTRY` lists ONE item in the prep job,

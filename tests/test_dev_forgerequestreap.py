@@ -13,7 +13,8 @@ from _forge_state import StateForge
 
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT, Claim
-from dev_lab.dev.forgerequest import TESTS, request_context, request_line
+from dev_lab.dev.forgerequest import TESTS, request_context
+from dev_lab.dev.forgerequestline import request_line
 from dev_lab.dev.forgerequestreap import MIGRATED, carry_requests, expire
 from dev_lab.dev.forgestatus import status_history, status_list, status_post
 from dev_lab.dev.forgetidy import Hygiene, tidy

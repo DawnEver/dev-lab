@@ -46,13 +46,12 @@ from dev_lab.dev.forgerequest import (
     case_paths,
     declared_request,
     git_sources,
-    parse_line,
     request_context,
-    request_line,
     unreachable_source,
     unserved,
 )
 from dev_lab.dev.forgerequesthost import UNADMITTED, remind
+from dev_lab.dev.forgerequestline import parse_line, request_line
 from dev_lab.dev.forgeschedule import NOT_ADMITTED, SLICE_SPENT
 from dev_lab.dev.forgestatus import CommitStatus, _status, status_post
 from dev_lab.dev.platformparts import origin_url

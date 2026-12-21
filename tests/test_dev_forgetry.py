@@ -16,13 +16,8 @@ from _forge_fake import git_out, run_git
 from lab_commons.box import GB
 
 from dev_lab.dev.forgehosts import HostCard
-from dev_lab.dev.forgerequest import (
-    TESTS,
-    Declared,
-    declared_request,
-    parse_line,
-    request_line,
-)
+from dev_lab.dev.forgerequest import TESTS, Declared, declared_request
+from dev_lab.dev.forgerequestline import parse_line, request_line
 from dev_lab.dev.forgetry import room
 from dev_lab.dev.roles import HPC, Executor, Roles
 

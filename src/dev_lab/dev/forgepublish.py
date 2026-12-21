@@ -1,7 +1,7 @@
 """``forge request <producer> --sha <sha>`` -- PUBLISH a request only when a serve host could reproduce it.
 
 A request is ONE commit status on a served head (user ruling D525): ``pending`` in ``request/<producer>``, its
-description the asker line (:func:`~dev_lab.dev.forgerequest.request_line`). Asking again overwrites it in place,
+description the asker line (:func:`~dev_lab.dev.forgerequestline.request_line`). Asking again overwrites it in place,
 so one record stands per (head, producer), never one per push. A producer the sha does not declare, a sha origin
 cannot serve, a sha without a lock, or a sha no served ref heads (discovery reads only served heads) would publish
 "successfully" and never run: this verb refuses each by name BEFORE the status exists. It fetches origin, reads the
@@ -52,10 +52,10 @@ from dev_lab.dev.forgerequest import (
     declared_request,
     is_full_sha,
     request_context,
-    request_line,
     unreproducible,
     unserved,
 )
+from dev_lab.dev.forgerequestline import request_line
 from dev_lab.dev.forgeschedule import load_schedule, served_refs
 from dev_lab.dev.forgestatus import CommitStatus, status_post
 from dev_lab.dev.forgework import Client

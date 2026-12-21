@@ -48,7 +48,6 @@ from lab_commons.box import release
 from lab_commons.compute.admission import Admission
 from lab_commons.compute.learned import BOX_WALL_S
 from lab_commons.compute.model import REQUEST, Candidate, Job, Ranked, Resources, Schedule, Supply
-from lab_commons.compute.probe import OS_NAMES
 from lab_commons.compute.serves import EVERY, Serves
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
@@ -72,7 +71,6 @@ from dev_lab.dev.forgecoalesce import behind
 from dev_lab.dev.forgerequest import (
     CASE,
     CONTEXT_PREFIX,
-    TESTS,
     Declared,
     UndeclaredRequest,
     declared_request,
@@ -89,6 +87,7 @@ from dev_lab.dev.forgeseatrequest import (
     role_refusal,
     seat_collect,
     seat_refusal,
+    seat_runs,
 )
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgewait import RESEARCH_SEAT_DOOR, Box, Outlook
@@ -99,7 +98,7 @@ from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
 
-__all__ = ['CORES_DOOR', 'ClaimPass', 'seat_runs', 'skips']
+__all__ = ['CORES_DOOR', 'ClaimPass', 'skips']
 
 #: What a part refused ``cpu`` under a grant's concurrent-core ceiling may do: wait, or raise the declared ceiling.
 CORES_DOOR: Final = (
@@ -481,22 +480,6 @@ class ClaimPass:
         elif one.box:
             release(BoxClaim(one.box, 0.0))  # another host holds the part: its box claim is not ours to keep
         return one, ''
-
-
-def seat_runs(declared: Declared, *, runs_tests: bool, pinned_here: bool = False) -> bool:
-    """Whether a cluster seat runs the request producing *declared*.
-
-    Over a linux need-set only: :data:`TESTS` on a seat the roles binding names as the repo's ``tests`` executor
-    (*runs_tests*, :func:`dev_lab.dev.roles.performs_on`), and :data:`CASE` on a research seat the request is pinned
-    to (*pinned_here*, PROPOSED D9).
-    """
-    producer = (runs_tests and declared.name == TESTS) or (pinned_here and declared.name == CASE)
-    return producer and _linux(declared.needs)
-
-
-def _linux(needs: frozenset[str]) -> bool:
-    """Whether *needs* names no OS but linux: what a cluster seat can satisfy."""
-    return not (needs & (set(OS_NAMES.values()) - {OS_NAMES['linux']}))
 
 
 # ORIGINAL: split out of forgetick/forgeserve inside the kit; no consumer held them.

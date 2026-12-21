@@ -62,7 +62,8 @@ from dev_lab.dev.forgeclaim import (
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND, behind
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehosts import HostCard
-from dev_lab.dev.forgerequest import request_context, request_line
+from dev_lab.dev.forgerequest import request_context
+from dev_lab.dev.forgerequestline import request_line
 from dev_lab.dev.forgeschedule import NOT_ADMITTED, OVER_BUDGET, candidates, load_schedule
 from dev_lab.dev.forgestatus import CommitStatus, status_history
 from dev_lab.dev.forgetick import tick

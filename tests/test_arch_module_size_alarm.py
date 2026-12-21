@@ -97,11 +97,9 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/forgegates.py': 323,  # D170 (1): to be split
     'src/dev_lab/dev/forgeland.py': 461,  # D170 (1): to be split
     'src/dev_lab/dev/forgequeue.py': 341,  # D170 (1): to be split
-    'src/dev_lab/dev/forgerequest.py': 305,  # D170 (1): to be split
     'src/dev_lab/dev/forgerun.py': 326,  # D170 (1): to be split
     'src/dev_lab/dev/forgeschedule.py': 320,  # D170 (1): to be split
-    'src/dev_lab/dev/forgeslurm.py': 302,  # D170 (1): to be split
-    'src/dev_lab/dev/forgetake.py': 344,  # D170 (1): to be split
+    'src/dev_lab/dev/forgetake.py': 339,  # D170 (1): to be split
     'src/dev_lab/dev/forgetick.py': 330,  # D170 (1): to be split
     'src/dev_lab/dev/forgework.py': 306,  # D170 (1): to be split
     'src/dev_lab/dev/forum.py': 324,  # D170 (1): to be split
@@ -155,7 +153,7 @@ DEBT: dict[str, int] = {
 #: 2026-12-17: down, 17356 -> 17354, paid back by the tests producer moving to partdoor (forgegates 325 -> 323).
 #: 2026-12-17: down, 17354 -> 17335, paid back by the store side moving to oraclegcstore (oraclegc 330 -> 311).
 #: 2026-12-17: down, 17335 -> 17327, paid back by the task worktree moving to _task_worktree (taskclaim 371 -> 363).
-DEBT_CEILING = 17327
+DEBT_CEILING = 16715
 
 
 def oversized(paths: tuple[Path, ...], band: int) -> dict[str, int]:

@@ -4,7 +4,7 @@ A seat claims a ``forge try`` / ``forge request`` and runs it as a Slurm job thr
 ``tests/<part>`` part (:mod:`dev_lab.dev.forgerun`): the request's selection is the run's ``collect``
 (:func:`seat_collect`). Only the repository's own test producer (:data:`~dev_lab.dev.forgerequest.TESTS`) maps onto
 that path; any other producer waits for a box. WHICH seat runs one is the family's roles binding: the seat whose
-grant role executes the repo's ``tests`` (:func:`dev_lab.dev.forgetake.seat_runs`, #1480); a research seat runs
+grant role executes the repo's ``tests`` (:func:`seat_runs`, #1480); a research seat runs
 only a request its task pins to it (:func:`role_refusal`).
 
 THE BOUND KEEPS PART WORK FIRST. The seat's machine file declares what one request may ask::
@@ -33,10 +33,12 @@ from datetime import datetime
 from typing import Any, Final, cast
 
 from lab_commons.box import GB
+from lab_commons.compute.probe import OS_NAMES
 from lab_commons.hpc.allocation import assignment
 from lab_commons.quantity import QuantityRefused, parse
 
-from dev_lab.dev.forgerequest import CASE, SEAT_LABEL, TASK_LABEL, TESTS, Declared
+from dev_lab.dev.forgerequest import CASE, TESTS, Declared
+from dev_lab.dev.forgerequestline import SEAT_LABEL, TASK_LABEL
 from dev_lab.dev.forgeschedule import NO_HOST
 from dev_lab.dev.hpcaccount.spec import RESEARCH
 
@@ -51,6 +53,7 @@ __all__ = [
     'role_refusal',
     'seat_collect',
     'seat_refusal',
+    'seat_runs',
 ]
 
 #: Where a seat declares its request bound: the ``requests`` key of the machine file's ``[serve]`` table.
@@ -183,7 +186,7 @@ def role_refusal(role: str, account: str, pin: str, *, task: str, record: str | 
 
     No seat runs a request pinned to another. A research seat runs ONLY a request pinned to its own account for the
     task the allocation record assigns it (user ruling 2026-12-03, #705). Any other seat the roles binding admitted
-    (:func:`dev_lab.dev.forgetake.seat_runs`: the repo's ``tests`` executor, #1480) runs unpinned requests and those
+    (:func:`seat_runs`: the repo's ``tests`` executor, #1480) runs unpinned requests and those
     pinned to itself.
     """
     if pin and pin != account:
@@ -229,6 +232,22 @@ def assignment_refusal(record: str | None, account: str, task: str, *, now: date
 def seat_collect(paths: Sequence[str]) -> str:
     """A request's selection as a cluster run's ``collect``: its paths, shell-quoted (a case's id and selection)."""
     return shlex.join(paths)
+
+
+def seat_runs(declared: Declared, *, runs_tests: bool, pinned_here: bool = False) -> bool:
+    """Whether a cluster seat runs the request producing *declared*.
+
+    Over a linux need-set only: :data:`TESTS` on a seat the roles binding names as the repo's ``tests`` executor
+    (*runs_tests*, :func:`dev_lab.dev.roles.performs_on`), and :data:`CASE` on a research seat the request is pinned
+    to (*pinned_here*, PROPOSED D9).
+    """
+    producer = (runs_tests and declared.name == TESTS) or (pinned_here and declared.name == CASE)
+    return producer and _linux(declared.needs)
+
+
+def _linux(needs: frozenset[str]) -> bool:
+    """Whether *needs* names no OS but linux: what a cluster seat can satisfy."""
+    return not (needs & (set(OS_NAMES.values()) - {OS_NAMES['linux']}))
 
 
 # ORIGINAL: 2026-12-03, a verification cluster seat running one bounded request

@@ -424,11 +424,8 @@ def entry_of(part: str, request: str = '') -> dict[str, str]:
     (lab-commons pr/toolchain/arch-part-entry): exit 0 passes, any other exit rejects, a raise is an environment
     error. Every other part is pytest (``{}``).
     """
-    if casestep.is_case(request):
-        return {'entry': casestep.ITEM_ENTRY, 'items': casestep.ITEMS_ENTRY}
-    if part == cargostep.PART:
-        return {'entry': cargostep.ITEM_ENTRY, 'items': cargostep.ITEMS_ENTRY}
-    return {}
+    step = casestep if casestep.is_case(request) else cargostep if part == cargostep.PART else None
+    return {'entry': step.ITEM_ENTRY, 'items': step.ITEMS_ENTRY} if step is not None else {}
 
 
 def job_ids(state: dict[str, Any]) -> list[str]:

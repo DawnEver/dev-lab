@@ -20,7 +20,8 @@ from lab_commons.hpc.allocation import Allocation, render
 
 from dev_lab.dev.forgeclaim import Serving
 from dev_lab.dev.forgehosts import HostCard
-from dev_lab.dev.forgerequest import SEAT_LABEL, TASK_LABEL, TESTS, Declared, parse_line, request_line
+from dev_lab.dev.forgerequest import TESTS, Declared
+from dev_lab.dev.forgerequestline import SEAT_LABEL, TASK_LABEL, parse_line, request_line
 from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR, RequestBound, bound_of, seat_collect
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgetry import room

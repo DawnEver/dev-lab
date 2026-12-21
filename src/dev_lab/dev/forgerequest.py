@@ -9,7 +9,7 @@ free), claimed, leased, renewed and released by the one path (:mod:`dev_lab.dev.
 :mod:`dev_lab.dev.forgeproduce`).
 
 A REQUEST IS ONE COMMIT STATUS ON A SERVED HEAD (user ruling D525): ``pending`` in context ``request/<producer>``
-on the commit it runs at, its description the ASKER LINE (:func:`request_line`, read back by :func:`parse_line`)::
+on the commit it runs at, its description the ASKER LINE (:mod:`dev_lab.dev.forgerequestline`)::
 
     asked by alice; paths tests/test_a.py,tests/test_b.py; until 2026-12-05T10:00:00+00:00
 
@@ -83,7 +83,6 @@ import dataclasses
 import re
 import tomllib
 from dataclasses import dataclass
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons.box import GB, Capacity
@@ -126,11 +125,8 @@ __all__ = [
     'CASE',
     'CONTEXT_PREFIX',
     'LOCK_FILE',
-    'SEAT_LABEL',
-    'TASK_LABEL',
     'TESTS',
     'UNIT',
-    'Asked',
     'Declared',
     'UndeclaredRequest',
     'case_of',
@@ -140,10 +136,8 @@ __all__ = [
     'declared_request',
     'git_sources',
     'offer_line',
-    'parse_line',
     'prefetch_requests',
     'request_context',
-    'request_line',
     'unreachable_source',
     'unreproducible',
     'unserved',
@@ -153,17 +147,8 @@ __all__ = [
 CONTEXT_PREFIX: Final = 'request/'
 
 _SHA: Final = re.compile(r'^[0-9a-f]{40}$')
-#: The label a request pinned to a research seat's account carries on its job (``seat`` in its line).
-SEAT_LABEL: Final = 'seat:'
-#: The label a pinned request's task rides on its job (``task`` in its line).
-TASK_LABEL: Final = 'task:'
-#: The asker line's head and its field separator (:func:`request_line`).
-_ASKED_BY: Final = 'asked by '
-_FIELDS: Final = '; '
 #: What separates a keyed request context's producer from its key (:func:`request_context`).
 _KEYED: Final = ':'
-#: What a path in the line may not hold: the line's own separators.
-_NOT_IN_LINE: Final = frozenset(',;')
 
 #: The reserved producer name of the repository's own test producer over named test files (D5).
 TESTS: Final = 'tests'
@@ -216,79 +201,6 @@ def request_context(producer: str, key: str = '') -> str:
 def context_producer(context: str) -> str:
     """The producer a request context names (its *key* dropped, :func:`request_context`)."""
     return context.removeprefix(CONTEXT_PREFIX).partition(_KEYED)[0]
-
-
-@dataclass(frozen=True)
-class Asked:
-    """What an asker line says: who asked, the paths, the deadline, a research seat pin with its task, a host pin."""
-
-    asker: str
-    paths: tuple[str, ...] = ()
-    deadline: datetime | None = None
-    seat: str = ''
-    task: str = ''
-    host: str = ''
-
-    @property
-    def labels(self) -> tuple[str, ...]:
-        """The labels a pinned request rides on: its seat and its task (``forge request --seat``)."""
-        seat = (f'{SEAT_LABEL}{self.seat}',) if self.seat else ()
-        return seat + ((f'{TASK_LABEL}{self.task}',) if self.task else ())
-
-
-def request_line(
-    asker: str,
-    paths: Sequence[str] = (),
-    *,
-    deadline: datetime | None = None,
-    seat: str = '',
-    task: str = '',
-    host: str = '',
-) -> str:
-    """The asker line a request status carries: ``asked by <user>; paths a,b; until <iso>; seat <s>; task <t>``.
-
-    Each field but the asker is absent when empty; ``host <card>`` pins it to one host card, vouched by the forge
-    login that posted it (:func:`dev_lab.dev.forgeorigin.vouched`). A path holding ``,`` or ``;`` cannot be said in
-    it, nor a seat, task or host holding a space or ``;``: refused.
-    """
-    if bad := [one for one in (seat, task, host) if set(one) & {' ', ';'}]:
-        msg = f'a request seat, task or host may not hold a space or ";": {bad}'
-        raise ValueError(msg)
-    if bad := [path for path in paths if _NOT_IN_LINE & set(path) or not path]:
-        msg = f'a request path may not be empty nor hold "," or ";": {bad}'
-        raise ValueError(msg)
-    fields = [f'{_ASKED_BY}{asker or "-"}']
-    fields += [f'paths {",".join(paths)}'] if paths else []
-    fields += [f'until {deadline.isoformat(timespec="seconds")}'] if deadline is not None else []
-    fields += [f'seat {seat}'] if seat else []
-    fields += [f'task {task}'] if task else []
-    fields += [f'host {host}'] if host else []
-    return _FIELDS.join(fields)
-
-
-def parse_line(text: str) -> Asked | None:
-    """The :class:`Asked` an asker line states; ``None`` for any other description (a claim, a verdict)."""
-    if not text.startswith(_ASKED_BY):
-        return None
-    head, *rest = text.split(_FIELDS)
-    found: dict[str, str] = {}
-    for field in rest:
-        key, _, value = field.partition(' ')
-        if key not in {'paths', 'until', 'seat', 'task', 'host'} or not value or key in found:
-            return None
-        found[key] = value
-    asker = head.removeprefix(_ASKED_BY)
-    deadline = None
-    if 'until' in found:
-        try:
-            deadline = datetime.fromisoformat(found['until'])
-        except ValueError:
-            return None
-        if deadline.tzinfo is None:
-            return None
-    paths = tuple(found['paths'].split(',')) if 'paths' in found else ()
-    seat, task, host = (found.get(key, '') for key in ('seat', 'task', 'host'))
-    return Asked('' if asker == '-' else asker, paths, deadline, seat, task, host)
 
 
 def is_full_sha(value: str) -> bool:
