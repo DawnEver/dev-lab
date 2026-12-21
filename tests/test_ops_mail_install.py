@@ -42,7 +42,8 @@ def test_the_mail_role_renders_its_unit_paths_and_steps(tmp_path: Path) -> None:
     assert '--fallback-repo https://forge-a1.example/owner/inbox.git --fallback-token-file' in unit
     assert '--ingest-every 120' in unit
     routed = {(d.site, d.path, d.port) for d in https_doors(host)}
-    assert {('forge-a1.example', '/dev-lab/mail', 8461), ('forge-a1.example', '/dev-lab/presence', 8461)} <= routed
+    assert {('forge-a1.example', '/dev-lab/mail', 8461), ('forge-a1.example', '/dev-lab/presence', 8461),
+            ('forge-a1.example', '/dev-lab/receipts', 8461)} <= routed  # fmt: skip
     steps = _steps(host, tmp_path / 'root', [], None)
     assert 'install -d -o dev-lab-mail -g dev-lab-mail -m 0750 /var/lib/dev-lab-ops/mail' in steps
     assert 'systemctl enable dev-lab-ops-mail.service && systemctl restart dev-lab-ops-mail.service' in steps
@@ -87,18 +88,14 @@ class _Beats:
         self.token = 'tok'  # noqa: S105 -- a fake
 
 
-def test_beat_tick_needs_a_declared_server_and_a_repo_on_its_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    asked: list[str] = []
-
-    def seats() -> dict[str, set[str]]:
-        asked.append('seats')
-        return {}
-
+def test_the_hearer_reads_a_server_only_when_declared_and_a_repo_lives_on_its_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(mailserver, 'server_url', lambda: '')
-    assert mailserver.beat_tick(lambda _f: cast('Client', _Beats()), [], seats, machine='m') == []
-    assert asked == []  # no server declared: the ledger is not even read
+    assert mailserver.server_for(lambda _f: cast('Client', _Beats()), []) is None
     monkeypatch.setattr(mailserver, 'server_url', lambda: 'https://forge-a1.example/dev-lab')
     with pytest.raises(ValueError, match='door: declare a checkout'):
-        mailserver.beat_tick(
-            lambda _f: cast('Client', _Beats()), [Forge('other.example', 'o', 'r')], seats, machine='m'
-        )
+        mailserver.server_for(lambda _f: cast('Client', _Beats()), [Forge('other.example', 'o', 'r')])
+    found = mailserver.server_for(lambda _f: cast('Client', _Beats()), [Forge('forge-a1.example', 'o', 'r')])
+    assert found is not None
+    assert (found.base, found.token) == ('https://forge-a1.example/dev-lab', 'tok')
