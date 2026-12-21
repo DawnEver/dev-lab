@@ -131,6 +131,18 @@ def _cached_github(tmp_path: Path) -> StateForge:
     return forge
 
 
+def test_a_comment_thread_past_the_page_bound_is_read_whole() -> None:
+    """THE INCIDENT (2026-12-21): a PR past 100 pages of 50 comments refused every verdict (ListingIncomplete)."""
+    forge = StateForge()
+    number = forge.add_issue('long thread')
+    forge.comments[number] = [
+        {'id': i, 'body': f'c{i}', 'html_url': f'u{i}', 'user': {'login': 'me'}} for i in range(1, 50 * 101 + 8)
+    ]
+    found = comment_list(forge, number)
+    assert len(found) == 50 * 101 + 7
+    assert found[-1].body == f'c{50 * 101 + 7}'
+
+
 def test_a_comment_listing_the_forge_pages_nothing_of_is_read_whole_once() -> None:
     """MEASURED 2026-12-19: a bounded read of a listing the forge pages nothing of is read whole, once.
 
