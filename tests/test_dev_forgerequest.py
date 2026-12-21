@@ -31,7 +31,7 @@ from test_dev_forgetick import (  # the autouse fixture applies here too: a requ
     _tick,
 )
 
-from dev_lab.dev import _forgeproduce_box, forgeclaim, forgeproduce, forgerequesthost
+from dev_lab.dev import _forgeproduce_box, forgeclaim, forgeproduce, forgepublish, forgerequesthost
 from dev_lab.dev._forgebackends import GITEA, GITHUB
 from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev._forgeschedule_requests import requests_on
@@ -855,8 +855,6 @@ def test_a_case_request_is_published_as_one_status_whose_line_names_its_case(tmp
     ],
 )
 def test_planted_case_flags_belong_to_the_case_producer_alone(argv: list[str], tmp_path: Path) -> None:
-    from dev_lab.dev import forgepublish  # noqa: PLC0415 -- its argparse door, reached as the verb reaches it
-
     with pytest.raises(SystemExit) as refused:
         forgepublish.main(argv, cwd=tmp_path, fetch=lambda _r: pytest.fail('a refused line fetches nothing'))
     assert refused.value.code == 2
