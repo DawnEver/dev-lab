@@ -87,7 +87,6 @@ __all__ = [
     'APPROVE_DOOR',
     'TTL_S',
     'AuthorityRefused',
-    'applied',
     'approvals',
     'approve',
     'asks',
@@ -374,19 +373,21 @@ def _other_session(grant: Mapping[str, object], here: str) -> str | None:
 
 
 def consume(
-    ledger: Path, verb: str, slug: str, *, now: float | None = None, dry_run: bool = False, session: str | None = None
-) -> str:
+    ledger: Path, verb: str, slug: str, *, now: float | None = None, dry_run: bool = False, session: str | None = None,
+    grant: str | None = None,
+) -> str:  # fmt: skip
     """Spend the newest live unspent grant for exactly *verb* and *slug*; its id. :class:`AuthorityRefused` else.
 
     The grant must be the spending *session*'s (default: this process's harness session, :func:`session_here`) and
     proven typed by the user (:func:`proof_missing`). *dry_run* finds the grant and refuses the same way, but spends
-    nothing.
+    nothing. *grant*: spend exactly that one (found by a dry run before its field write landed, B162).
     """
     at, file = time.time() if now is None else now, store(ledger)
     with locked(file):
         history = events(ledger)
         spent = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}
-        live = [e for e in _of(history, 'granted', verb=verb, slug=slug) if e.get('id') not in spent and _live(e, at)]
+        live = [e for e in _of(history, 'granted', verb=verb, slug=slug)
+                if e.get('id') not in spent and _live(e, at) and grant in {None, e.get('id')}]  # fmt: skip
         here = session_here() if session is None else session
         why = {str(e.get('id')): _other_session(e, here) or proof_missing(e) for e in live}
         if live and all(why.values()):
@@ -413,17 +414,6 @@ def consume(
         append(file, record)
     share(ledger, record)
     return str(hit['id'])
-
-
-def applied(ledger: Path, code: str) -> set[tuple[str, str]]:
-    """The ``(verb, slug)`` items of request *code* already applied: their grant from *code* is consumed.
-
-    A batch interrupted part way (a ledger lock timeout on item 2 after item 1 landed) resumes from here: the request
-    stays pending for its unapplied items instead of being burned by its applied ones.
-    """
-    history = events(ledger)
-    spent = {e.get('id') for e in _of(history, 'consumed')}
-    return {(str(g['verb']), str(g['slug'])) for g in _of(history, 'granted', code=code) if g.get('id') in spent}
 
 
 def problem(ledger: Path, slug: str, authority: str) -> tuple[str, str] | None:

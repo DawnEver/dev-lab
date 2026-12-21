@@ -291,7 +291,7 @@ def test_a_batch_cut_by_a_lock_timeout_keeps_its_request_and_resumes(
         taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
     assert 'open two' in str(cut.value)
     assert (ledger / 'one').is_dir()
-    assert taskauthority.applied(ledger, code) == {('open', 'one')}
+    assert set(taskbatch.applied(ledger, code)) == {('open', 'one')}
     monkeypatch.setattr(task, 'open_task', real)
     said = taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
     assert said[0] == '[task] already applied: open one'
@@ -488,3 +488,53 @@ def test_a_weak_host_seat_is_refused_on_a_task_already_holding_heavy_modules(
     _open('light', _Forge(), seat='weakhost-1')
     assert task.main(['request', 'modules', 'light', 'rust/crates/mesh'], cwd=tmp_path) == 1
     assert 'weakhost-1' in capsys.readouterr().err
+
+
+def _seat_request(ledger: Path, slug: str, seat: str) -> str:
+    code = taskauthority.request(ledger, [{'verb': 'seat', 'slug': slug, 'seat': seat}])
+    _hook(f'approve {code}')
+    return code
+
+
+def test_a_failed_ledger_commit_leaves_the_grant_unspent_and_names_the_lock(ledger: Path, tmp_path: Path) -> None:
+    """B162, measured: a stale .git/index.lock failed the commit, yet the grant was recorded consumed."""
+    forge = _Forge()
+    _open('live', forge, seat='seat-a')
+    code = _seat_request(ledger, 'live', 'seat-b')
+    head, journal = ledger / 'live' / 'TASK.md', ledger / 'live' / 'JOURNAL.md'
+    before = head.read_text(encoding='utf-8'), journal.read_text(encoding='utf-8')
+    stale = ledger / '.git' / 'index.lock'
+    stale.write_text('', encoding='utf-8')
+    with pytest.raises(TaskRefused, match=r'(?s)seat live was not written, so grant \w+ stays unspent.*index\.lock'):
+        taskbatch.apply(code, tmp_path, forge=forge, date=_DAY)
+    assert taskbatch.applied(ledger, code) == {}, 'the grant is not consumed'
+    assert (head.read_text(encoding='utf-8'), journal.read_text(encoding='utf-8')) == before, 'both files restored'
+    stale.unlink()
+    said = taskbatch.apply(code, tmp_path, forge=forge, date=_DAY)
+    assert said[0].startswith('[task] - '), 'planted control: with the lock gone the same grant lands'
+    assert 'seat: seat-b' in head.read_text(encoding='utf-8')
+    assert set(taskbatch.applied(ledger, code)) == {('seat', 'live')}
+    with pytest.raises(TaskRefused, match='fully applied'):
+        taskbatch.apply(code, tmp_path, forge=forge, date=_DAY)
+
+
+def test_a_grant_consumed_but_never_written_is_finished_by_apply(ledger: Path, tmp_path: Path) -> None:
+    """B162 recovery: a grant the old order recorded consumed before its write failed lands with no new approval."""
+    forge = _Forge()
+    _open('live', forge, seat='seat-a')
+    _open('done', forge, seat='seat-a')
+    lost = _seat_request(ledger, 'live', 'seat-b')
+    spent = taskauthority.consume(ledger, 'seat', 'live')  # the old order: spent, then the commit failed
+    said = taskbatch.apply(lost, tmp_path, forge=forge, date=_DAY)
+    assert f'(authority {spent})' in said[0]
+    assert 'seat: seat-b' in (ledger / 'live' / 'TASK.md').read_text(encoding='utf-8')
+    with pytest.raises(TaskRefused, match='fully applied'):
+        taskbatch.apply(lost, tmp_path, forge=forge, date=_DAY)
+    kept = _seat_request(ledger, 'done', 'seat-c')
+    taskbatch.apply(kept, tmp_path, forge=forge, date=_DAY)
+    (ledger / 'done' / 'TASK.md').write_text(
+        (ledger / 'done' / 'TASK.md').read_text(encoding='utf-8').replace('seat: seat-c', 'seat: seat-d'),
+        encoding='utf-8',
+    )
+    with pytest.raises(TaskRefused, match='fully applied'):  # planted control: a landed grant is never re-spent
+        taskbatch.apply(kept, tmp_path, forge=forge, date=_DAY)
