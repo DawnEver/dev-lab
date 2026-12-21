@@ -115,7 +115,9 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
   merging stay separate decisions), and a verdict cannot be delegated to someone who cannot see the code.
 - `NEVER-STOP`: Blocked is not a status: while one item waits, a seat takes the next one.
 - `WORK-FROM-THE-QUEUE`: A seat takes its work with `task next` and sees it with `task backlog`.
-- `ASSIGN-BY-MODULE`: The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`.
+- `ASSIGN-BY-MODULE`: The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`; a
+  locked document`s row `owner` names a module path, and row -> module -> task -> seat follows the longest `modules:`
+  prefix (D488, D506).
 - `CONFIG-IS-ACCESS-TASK-IS-ALLOCATION`: hosts-config holds access only; who uses what for what is a TASK.md allocation.
 - `PROPOSED-BEFORE-COMMIT`: A new user-visible term, verb, schema row or frozen change waits as PROPOSED for a receipt.
 - `CHECK-RULINGS-BEFORE-ASKING`: Before asking the user, a seat reads `task rulings <term> --live-only`.
