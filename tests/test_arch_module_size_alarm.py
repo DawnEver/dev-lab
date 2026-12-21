@@ -97,11 +97,11 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/forgegates.py': 323,  # D170 (1): to be split
     'src/dev_lab/dev/forgeland.py': 461,  # D170 (1): to be split
     'src/dev_lab/dev/forgequeue.py': 341,  # D170 (1): to be split
-    'src/dev_lab/dev/forgerequest.py': 342,  # D170 (1): to be split; grew by the case producer (PROPOSED D9)
+    'src/dev_lab/dev/forgerequest.py': 305,  # D170 (1): to be split
     'src/dev_lab/dev/forgerun.py': 326,  # D170 (1): to be split
     'src/dev_lab/dev/forgeschedule.py': 320,  # D170 (1): to be split
-    'src/dev_lab/dev/forgeslurm.py': 303,  # D170 (1): to be split; grew by the case producer (PROPOSED D9)
-    'src/dev_lab/dev/forgetake.py': 345,  # D170 (1): to be split; grew by the case producer (PROPOSED D9)
+    'src/dev_lab/dev/forgeslurm.py': 302,  # D170 (1): to be split
+    'src/dev_lab/dev/forgetake.py': 344,  # D170 (1): to be split
     'src/dev_lab/dev/forgetick.py': 330,  # D170 (1): to be split
     'src/dev_lab/dev/forgework.py': 306,  # D170 (1): to be split
     'src/dev_lab/dev/forum.py': 324,  # D170 (1): to be split
