@@ -36,7 +36,6 @@ def test_a_read_only_file_is_made_writable_and_unlinked(tmp_path: Path) -> None:
     assert not target.exists()
 
 
-@pytest.mark.linux
 def test_an_owner_unreadable_directory_is_removed_whole(tmp_path: Path) -> None:
     """The cluster case: a directory the walk cannot open goes, with what it holds."""
     tree = tmp_path / 'tree'
