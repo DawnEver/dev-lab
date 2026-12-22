@@ -8,6 +8,9 @@ closed) -- and PROPOSED otherwise. Rows match by identity, never position: an ar
 promoting a row to RULED, need a ``User-Ruling: D<n>`` (or ``<task>/D<n>``) trailer citing a journal row in the
 user's own words; a PROPOSED row may be added or changed by the chief designer, judged only by its parse. The user's
 journaled ruling IS the consent.
+
+The same row notion judges a sync merge of a whole-file pinned TOML file (:func:`union_problems`, user rulings D70
+and D78): a merged file every row of which some parent's pinned blob already holds freezes nothing new.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ __all__ = [
     'row_changes',
     'rows',
     'tables',
+    'union_problems',
 ]
 
 MODE: Final = 'rows'
@@ -155,6 +159,43 @@ def _key(table: str, row: Row) -> str:
 
 def _digest(row: Row | None) -> str | None:
     return None if row is None else hashlib.sha256('\n'.join(row.lines).encode('utf-8')).hexdigest()
+
+
+def union_problems(path: str, merged: str | None, base: str | None, ours: str | None, theirs: str | None) -> list[str]:
+    """Why *merged* is not a row-level union of receipted sides; empty when it is (user rulings D70, D78).
+
+    *ours*, *theirs* and *base* are the texts each pinned blob holds (``None``: that side pins no blob), so a row in
+    one of them is receipted on that side. A row (keyed by :func:`changes`' key, a repeat counted ``#n``) is admitted
+    when its merged lines equal that row on one side or at the base, and no row changed differently on both sides.
+    Comment-only and blank lines are no row, so they differ freely. Each refusal names the row. *merged* ``None``
+    (no merged text could be read) judges the conflicts alone.
+    """
+    sides = {name: _keyed(text or '') for name, text in (('base', base), ('HEAD', ours), ('MERGE_HEAD', theirs))}
+    result = _keyed(merged) if merged is not None else {}
+    problems: list[str] = []
+    for key in sorted(result.keys() | {k for side in sides.values() for k in side}):
+        old, head, other = (sides[n].get(key) for n in ('base', 'HEAD', 'MERGE_HEAD'))
+        now = result.get(key)
+        if head not in {old, other} and other != old:
+            problems.append(
+                f'{path} row {key}: HEAD and MERGE_HEAD each changed it from the base, differently -- a true conflict'
+            )
+        elif merged is not None and now not in {old, head, other}:
+            how = 'its absence' if now is None else 'its merged lines'
+            problems.append(f'{path} row {key}: receipted on neither side -- {how} is in no parent`s pinned blob')
+    return problems
+
+
+def _keyed(text: str) -> dict[str, Row]:
+    """*text*'s rows by union key: :func:`changes`' row key, a repeat of one key numbered ``#2``, ``#3`` ..."""
+    found: dict[str, Row] = {}
+    seen: dict[str, int] = {}
+    for table, listed in tables(text).items():
+        for row in listed:
+            key = _key(table, row)
+            seen[key] = seen.get(key, 0) + 1
+            found[key if seen[key] == 1 else f'{key} #{seen[key]}'] = row
+    return found
 
 
 def tables(text: str) -> dict[str, list[Row]]:
