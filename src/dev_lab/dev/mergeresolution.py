@@ -50,8 +50,9 @@ from typing import TYPE_CHECKING, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev.mergeaudit import MergeAuditError, pending_parents
+from dev_lab.dev.mergeaudit import pending_parents
 from dev_lab.dev.principles import PRINCIPLES, Principle
+from dev_lab.dev.testsource import MergeAuditError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -63,6 +64,8 @@ __all__ = [
     'conflicted',
     'judge',
     'main',
+    'merges_added',
+    'messages_added',
     'pending',
     'undeclared',
     'ungrounded',
@@ -225,22 +228,33 @@ def paste(conflicts: Sequence[str], message: str) -> tuple[str, ...]:
 
 def unresolved(root: Path, base: str, head: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
     """Each merge commit *head* adds over *base* paired with what its message fails to declare, oldest first."""
-    argv = [_GIT, '-C', str(root), 'log', '--merges', '--reverse', '-z', '--format=%H %P%n%B', f'{base}..{head}']
-    done = _door.run(argv, capture_output=True, check=False, timeout=_GIT_TIMEOUT_S)
-    if done.returncode:
-        msg = f'git log failed: {done.stderr.decode("utf-8", "replace").strip()}'
-        raise MergeAuditError(msg)
+    judged = ((sha, judge(root, parents, message)) for sha, parents, message in merges_added(root, base, head))
+    return tuple((sha, problems) for sha, problems in judged if problems)
+
+
+def merges_added(root: Path, base: str, head: str) -> tuple[tuple[str, list[str], str], ...]:
+    """``(sha, parents, message)`` of each merge in ``base..head``, oldest first, a retired branch's own excluded."""
     merges = []
-    for record in filter(None, done.stdout.decode('utf-8', 'surrogateescape').split('\0')):
+    for record in _log(root, f'{base}..{head}', '--merges', '--reverse', '--format=%H %P%n%B'):
         line, _, message = record.partition('\n')
         sha, *parents = line.split()
         merges.append((sha, parents, message))
     inherited = _retired_history(root, base, [(sha, parents) for sha, parents, _ in merges])
-    found = []
-    for sha, parents, message in merges:
-        if sha not in inherited and (problems := judge(root, parents, message)):
-            found.append((sha, problems))
-    return tuple(found)
+    return tuple(one for one in merges if one[0] not in inherited)
+
+
+def messages_added(root: Path, base: str, head: str) -> tuple[str, ...]:
+    """The message of every commit, merge or not, *head* adds over *base*."""
+    return tuple(_log(root, f'{base}..{head}', '--format=%B'))
+
+
+def _log(root: Path, span: str, *args: str) -> list[str]:
+    done = _door.run([_GIT, '-C', str(root), 'log', '-z', *args, span], capture_output=True, check=False,
+                     timeout=_GIT_TIMEOUT_S)  # fmt: skip
+    if done.returncode:
+        msg = f'git log failed: {done.stderr.decode("utf-8", "replace").strip()}'
+        raise MergeAuditError(msg)
+    return [one for one in done.stdout.decode('utf-8', 'surrogateescape').split('\0') if one]
 
 
 def _retired_history(root: Path, base: str, merges: Sequence[tuple[str, Sequence[str]]]) -> frozenset[str]:

@@ -550,7 +550,13 @@ malformed declaration is refused naming the key. The mechanism is `dev_lab.dev.s
 - It runs as the family base's `merge-audit` commit-msg hook, on both `git merge` and the commit that
   concludes a conflicted one, and refuses with the unnamed list and the remedy.
 - Integrate by merge only: a rebase leaves no merge commit to audit.
-- Not seen: a fixture or helper changed under an unchanged test body.
+- A Rust `#[test]` is audited by its presence, wherever its file lives: it is `LOST` or brought back, never
+  `ALTERED`.
+- The merge decision asks again for every merge a PR adds (`dev_lab.dev.mergeloss`): a test the trunk has and the
+  merge result lacks, dropped by a merge nobody named it in, holds the PR. The exit is to restore the test, or to
+  push an ordinary commit whose message carries `Merge-Audit: LOST <test> -- <reason>`. Break-glass prints the
+  same line and lands.
+- Not seen: a fixture or helper changed under an unchanged test body, and a changed Rust test body.
 
 ## Resolving a conflict
 

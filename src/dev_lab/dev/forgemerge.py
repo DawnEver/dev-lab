@@ -115,7 +115,8 @@ from dev_lab.dev.forgestatus import known_reds, status_list
 from dev_lab.dev.forgetipred import tip_red
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lockcheck import LOCK
-from dev_lab.dev.mergeaudit import MergeAuditError, judge
+from dev_lab.dev.mergeaudit import judge
+from dev_lab.dev.mergeloss import said
 from dev_lab.dev.mergeresolution import unresolved
 from dev_lab.dev.portmeasure import unmeasured
 from dev_lab.dev.prcontinue import continued
@@ -124,6 +125,7 @@ from dev_lab.dev.relock import WRITES as RELOCK_WRITES
 from dev_lab.dev.reviewcap import unreviewed_waiver
 from dev_lab.dev.roles import REVIEW, TESTS, Unbound, roles_at
 from dev_lab.dev.sessionbranch import MERGED_BRANCH
+from dev_lab.dev.testsource import MergeAuditError
 from dev_lab.dev.trialmerge import trial
 
 if TYPE_CHECKING:
@@ -248,6 +250,9 @@ def decide(
         f'file and push the redone branch'
         for sha, problems in undeclared
     ]
+    if not missing:  # asked last: it reads every merge the PR adds, minutes on a long branch that lost a test
+        lost = said(root, base, head, roots=policy.test_roots)
+        missing += [f'a merge the audit passes: {one}' for one in lost]
     # the review is never in missing
     waiting = len(missing) == len(waits) and not red_checks(statuses, systems=policy.merge_systems, hosted=hosted)
     notes = _notes(root, statuses, systems=policy.merge_systems, hosted=hosted)
