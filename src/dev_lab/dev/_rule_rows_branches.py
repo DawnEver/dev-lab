@@ -66,7 +66,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'once, on the one merge being committed; a push does no audit work), and the tests are the feature '
             'inventory, with no second list kept. A Rust `#[test]` is audited by its presence. The merge decision '
             'asks again for every merge a PR adds (`mergeloss`): a test the trunk has and the result lacks, dropped '
-            'by a merge that no commit names, holds it; break-glass says it and lands.'
+            'by a merge that no commit names, holds it, and holds break-glass too (user ruling D269).'
         ),
         ('tests/test_dev_mergeaudit.py', 'tests/test_dev_mergeloss.py'),
     ),

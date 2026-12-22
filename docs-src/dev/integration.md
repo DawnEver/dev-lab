@@ -554,8 +554,8 @@ malformed declaration is refused naming the key. The mechanism is `dev_lab.dev.s
   `ALTERED`.
 - The merge decision asks again for every merge a PR adds (`dev_lab.dev.mergeloss`): a test the trunk has and the
   merge result lacks, dropped by a merge nobody named it in, holds the PR. The exit is to restore the test, or to
-  push an ordinary commit whose message carries `Merge-Audit: LOST <test> -- <reason>`. Break-glass prints the
-  same line and lands.
+  push an ordinary commit whose message carries `Merge-Audit: LOST <test> -- <reason>`. Break-glass
+  holds on it as well (D269); a history the audit cannot read is only said there.
 - Not seen: a fixture or helper changed under an unchanged test body, and a changed Rust test body.
 
 ## Resolving a conflict

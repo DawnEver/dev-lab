@@ -56,7 +56,7 @@ from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.irlandingwall import HAND_EDITED, hand_edit_walls
 from dev_lab.dev.judgefindings import JUDGE_SECURITY, NOT_REVIEWED, security_walls
 from dev_lab.dev.lanepolicy import load_policy
-from dev_lab.dev.mergeloss import said
+from dev_lab.dev.mergeloss import landing_losses
 from dev_lab.dev.ownerdag import RULE_ID as OWNER_DAG
 from dev_lab.dev.proposedwall import PROPOSED, proposed_walls
 from dev_lab.dev.reviewturn import ask_now
@@ -84,6 +84,9 @@ ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
 CLAIM_ONLY: Final = 'CLAIM-ONLY-HEAD'
 PRODUCER: Final = 'LANDING-NEEDS-HPC-VERDICTS'
 REVIEW: Final = NOT_REVIEWED
+#: A trunk test a merge of the PR dropped and no commit names (D269).
+LOST_TEST: Final = 'MERGE-DEVIATIONS-NAMED'
+LOST_DOOR: Final = 'restore the test, or push the commit that names it, as the line says; then land the new head'
 #: The ONE tests producer each forge's repos land on (user ruling 2026-12-02): gitea -> HPC verification, GitHub -> CI.
 ACCEPTED: Final = {'gitea': HPC, 'github': CI}
 
@@ -157,12 +160,15 @@ def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wa
     the merge decision calls a review last, once the tests stand, so a wave would else wait for the very tests it
     exists to go past (measured 2026-12-22, a frozen-file PR). The hold itself stays: unread code is not clean code.
 
-    A test a merge of the PR dropped unnamed (:mod:`dev_lab.dev.mergeloss`) is SAID and holds nothing here.
+    A trunk test a merge of the PR dropped unnamed (:mod:`dev_lab.dev.mergeloss`) holds here too (D269), asked last:
+    it reads every merge the PR adds. An audit that could not read is said and holds nothing.
     """
     walls = landing_walls(root, client, pull, breakglass=True)
     if not walls:
-        for line in said(root, f'refs/remotes/origin/{pull.base}', pull.head_sha):
-            emit(f'[breakglass] #{pull.number} MERGE-DEVIATIONS-NAMED (said, not held): {line}', err=True)
+        lost, unread = landing_losses(root, f'refs/remotes/origin/{pull.base}', pull.head_sha)
+        walls = [Wall(LOST_TEST, f'#{pull.number} head {pull.head_sha[:12]}: {line}', LOST_DOOR) for line in lost]
+        if unread:
+            emit(f'[breakglass] #{pull.number} {LOST_TEST} (said, not held): {unread}', err=True)
     if any(wall.rule == REVIEW for wall in walls):
         ask_now(client, pull.number, pull.head_sha)
     return walls

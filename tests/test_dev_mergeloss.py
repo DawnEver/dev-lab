@@ -7,13 +7,16 @@ from typing import TYPE_CHECKING
 import pytest
 from _branch_repos import commit
 from _forge_fake import git_out, run_git
+from _forge_state import StateForge
 
-from dev_lab.dev import mergeaudit
+from dev_lab.dev import forgelanding, mergeaudit
+from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
 from dev_lab.dev.mergeaudit import LOST, Deviation
 from dev_lab.dev.mergeloss import said, undeclared_losses
 from dev_lab.dev.testsource import read_tests
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 ROOTS = ('tests',)
@@ -96,9 +99,43 @@ def test_a_restored_test_holds_nothing(repo: Path) -> None:
 
 
 def test_a_repository_that_cannot_be_read_is_said_never_raised(tmp_path: Path) -> None:
-    """Break-glass prints these lines: a note that raised would stop the very wave it only informs."""
+    """A landing door reads these lines: an audit that raised would end its whole pass."""
     (line,) = said(tmp_path, 'refs/remotes/origin/main', 'b' * 40)
     assert 'cannot be audited' in line
+
+
+@pytest.mark.parametrize(
+    ('repair', 'held'), [('', 1), ('docs: name it\n\nMerge-Audit: LOST dropped -- kept covers it', 0)]
+)
+def test_break_glass_holds_a_lost_test_until_a_commit_names_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, repair: str, held: int
+) -> None:
+    """User ruling D269. PLANTED CONTROL: the named loss lands."""
+    _sync(repo, 'sync')
+    if repair:
+        run_git(repo, 'commit', '-q', '--allow-empty', '-m', repair)
+    run_git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', 'main')
+    assert len(_break_glass(repo, monkeypatch, git_out(repo, 'rev-parse', 'lane'))) == held
+
+
+def test_an_audit_break_glass_cannot_read_is_said_and_lands(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _break_glass(repo, monkeypatch, 'b' * 40) == []
+    assert 'cannot be audited' in capsys.readouterr().err
+
+
+def _break_glass(repo: Path, monkeypatch: pytest.MonkeyPatch, head: str) -> Sequence[str]:
+    """The rules break-glass refuses *head* by when nothing but the audit has anything to say."""
+    (repo / 'pyproject.toml').write_text(
+        "[tool.dev_lab.integrator]\nintegration = 'integrate/main'\ntest_roots = ['tests']\n", encoding='utf-8'
+    )
+    monkeypatch.setattr(forgelanding, 'landing_walls', lambda *_a, **_k: [])
+    forge = StateForge()
+    pull = forge.pr_view(forge.add_pull('pr/t/integration', 'integrate/main', sha=head))
+    walls = breakglass_landing(repo, forge, pull)
+    assert all('LOST dropped' in wall.cause for wall in walls), 'the refusal says what to write'
+    return [wall.rule for wall in walls]
 
 
 def test_every_shape_of_a_rust_test_is_read_and_a_helper_is_not() -> None:
