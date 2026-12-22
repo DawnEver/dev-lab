@@ -67,16 +67,18 @@ def _tidy(root: Path, storage: _Storage, said: list[str]) -> None:
     )  # fmt: skip
 
 
-def test_a_tidy_longer_than_its_slice_stops_there_says_so_and_resumes_next_tick(tmp_path: Path) -> None:
-    """Items past the slice wait: one line says where it stopped, it is not marked tidied, the next tick goes on."""
+def test_a_tidy_longer_than_its_slice_stops_there_says_so_and_waits_its_period(tmp_path: Path) -> None:
+    """Ada 2026-12-22: a scan longer than its slice was never marked: every tick ran it again and gathered nothing."""
     root, said = _repo(tmp_path), []
     storage = _Storage(items=8, each=TIDY_SLICE / 3)
     _tidy(root, storage, said)
     assert len(storage.left) == 5, 'it stopped between items once its slice was spent'
-    assert any('tidy stopped at its slice after' in line and 'resumes next tick' in line for line in said)
-    assert tidy_due(root, now=storage.now), 'a stopped tidy is not marked done for its period'
+    assert any('tidy stopped at its slice after' in line for line in said)
     _tidy(root, storage, said)
-    assert len(storage.left) == 2, 'the next tick resumed where it stopped'
+    assert len(storage.left) == 5, 'the next tick does not start it again'
+    storage.now += TIDY_EVERY
+    _tidy(root, storage, said)
+    assert len(storage.left) == 2, 'the next period takes what is left'
 
 
 def test_a_tidy_that_fits_its_slice_completes_and_is_marked_tidied(tmp_path: Path) -> None:
