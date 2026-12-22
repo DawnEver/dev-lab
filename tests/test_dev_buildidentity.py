@@ -144,6 +144,22 @@ def test_a_native_built_from_other_inputs_refuses_naming_dep_sync(tmp_path: Path
     assert 'dev_lab.dev.dep --sync' in why
 
 
+def test_a_lenders_shadowed_native_is_neither_judged_nor_keyed(tmp_path: Path) -> None:
+    """Measured 2026-12-22: verify refused a worktree whose own native was right, over its lender's moved checkout.
+
+    PLANTED CONTROL: the same two installs in the other order, where the stale one is what Python imports.
+    """
+    own, lent = tmp_path / 'own', tmp_path / 'lent'
+    own.mkdir()
+    lent.mkdir()
+    mine, theirs = _repo(own) / 'rust', _repo(lent) / 'rust'
+    right = _dists(_site(own, 'native', mine / 'pybind' / 'native', stamp=buildidentity.identity(mine)))
+    moved = _dists(_site(lent, 'native', theirs / 'pybind' / 'native', stamp='0' * 12))
+    assert buildidentity.refusal([*right, *moved]) is None
+    assert buildidentity.keyed_lines([*right, *moved]) == buildidentity.keyed_lines(right)
+    assert buildidentity.refusal([*moved, *right]) is not None
+
+
 def test_an_unstamped_native_refuses_and_a_pure_editable_never_does(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     why = buildidentity.refusal(_dists(_site(tmp_path, 'native', root / 'rust' / 'pybind' / 'native')))

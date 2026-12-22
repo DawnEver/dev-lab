@@ -148,9 +148,17 @@ def _source(dist: metadata.Distribution) -> Path | None:
 
 
 def _editables(distributions: Iterable[metadata.Distribution] | None, skip: str = '') -> Iterable[_Editable]:
-    """``(normalized name, distribution, inputs root, native)`` of every editable path install but *skip*."""
+    """``(normalized name, distribution, inputs root, native)`` of every editable path install but *skip*.
+
+    THE FIRST OF A NAME IS THE ONE PYTHON IMPORTS (path order is import order): an environment that borrows another's
+    packages also lists the lender's copy of what it installed itself, and that copy is neither judged nor keyed.
+    """
+    seen: set[str] = set()
     for dist in metadata.distributions() if distributions is None else distributions:
         name = _normalized(dist.metadata['Name'] or '')
+        if name in seen:
+            continue
+        seen.add(name)
         if name and name != skip and (source := _source(dist)) is not None:
             yield (name, dist, *inputs_root(source))
 
