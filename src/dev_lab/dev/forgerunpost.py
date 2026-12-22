@@ -23,8 +23,8 @@ from dev_lab.dev.forgealarm import LEASE, RUN, Alarm
 from dev_lab.dev.forgeclaim import Claim, forge_now
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgerequesthost import verdict
-from dev_lab.dev.forgerunstate import Killed, Run, save
-from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_post
+from dev_lab.dev.forgerunstate import Cluster, Killed, Run, save
+from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.hpcaccount.lookslurm import build_log_door
 from dev_lab.dev.partenvironment import CAUSE, DOOR
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from datetime import timedelta
 
 __all__ = [
+    'adoptable',
     'collection_died',
     'killed',
     'lost',
@@ -59,6 +60,21 @@ def collection_died(said: str) -> str:
     """The cause a collection that died as a whole names in *said* (``ModuleNotFoundError: <module>``); ``''``."""
     found = _DIED.search(said)
     return _NO_MODULE.sub(r'\g<module>', found['cause'].strip()) if found else ''
+
+
+def adoptable(client: Client, run: Run, cluster: Cluster) -> list[str]:
+    """The jobs the cluster recorded for *run*'s sha that a new claim takes over; ``[]`` when it must submit anew.
+
+    A FINISHED run whose part was already told -- a verdict or a release stands on the commit -- answers no later
+    claim: that claim exists because the part was asked again (``forge request full``, a retryable release).
+    Measured 2026-12-22: a red part asked again posted the morning's record a second time and ran nothing. A
+    finished run nothing was told of (a crash before its post) is adopted, and so is any run still going.
+    """
+    ids = cluster.submitted(run)
+    if not ids or not cluster.finished(run):
+        return ids
+    told = any(one.context == run.context and one.state != 'pending' for one in status_history(client, run.sha))
+    return [] if told else ids
 
 
 #: A status description is short on every forge.

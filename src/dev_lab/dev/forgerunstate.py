@@ -179,6 +179,9 @@ class Cluster(Protocol):
     def submitted(self, run: Run) -> list[str]:
         """The job ids of the run ``hpc`` recorded on the cluster for *run*'s sha, ``[]`` when none."""
 
+    def finished(self, run: Run) -> bool:
+        """Whether the run ``hpc`` recorded for *run*'s sha and part ended and holds its record."""
+
     def orphans(self, run: Run) -> list[str]:
         """Job ids of *run*'s sha that Slurm holds although no run state was written (squeue by job name)."""
 
