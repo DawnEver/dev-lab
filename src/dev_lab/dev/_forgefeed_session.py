@@ -194,7 +194,12 @@ def _comments(session: str, key: str) -> list[str]:
 
 
 def unread(session: str, key: str) -> list[str]:
-    """The comments on thread *key* *session* has not read, its receipt moved; never nothing (v1 #705)."""
+    """The comments on thread *key* *session* has not read, its receipt moved; never nothing (v1 #705).
+
+    Server mail is no forge thread: its event line is the whole message, so nothing is read behind it.
+    """
+    if key == _forgefeed_hear.SERVER_THREAD:
+        return []
     return _comments(session, key) or [sessionreceipt.nothing_new(session, key)]
 
 
