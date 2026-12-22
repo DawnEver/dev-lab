@@ -10,8 +10,8 @@ the merge that dropped each one missing.
   until a commit of the branch names it: ``Merge-Audit: LOST <test> -- <reason>``. A merge message cannot be amended,
   so an ordinary commit's trailer counts as well as the merge's own.
 
-THE MERGE DECISION HOLDS ON IT; BREAK-GLASS SAYS IT AND LANDS: which checks a wave still meets is the user's ruling
-(D172, D177), and this is not one of them.
+THE MERGE DECISION AND BREAK-GLASS BOTH HOLD ON IT (user ruling toolchain D269, added to the list of D172 and D177). A
+history the audit cannot read is no lost test: break-glass says so and lands, the merge decision waits.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-__all__ = ['Loss', 'said', 'undeclared_losses']
+__all__ = ['Loss', 'landing_losses', 'said', 'undeclared_losses']
 
 _PARENTS: Final = 2
 #: The ``<path>::`` an audit puts before a name two files define; one landing's audits need not agree on it.
@@ -80,17 +80,25 @@ def undeclared_losses(root: Path, base: str, head: str, merged: str, *, roots: S
     return tuple(sorted(found.values()))
 
 
-def said(root: Path, base: str, head: str, *, roots: Sequence[str] | None = None) -> tuple[str, ...]:
-    """What landing *head* on *base* loses, as lines; *roots* are *root*'s declared test roots unless given.
+def landing_losses(
+    root: Path, base: str, head: str, *, roots: Sequence[str] | None = None
+) -> tuple[tuple[str, ...], str]:
+    """``(one line per test landing *head* on *base* loses, why the audit could not read)``; one of the two is empty.
 
-    An audit that cannot read SAYS so and never raises: break-glass prints these lines, and a note stops no wave.
+    *roots* are *root*'s declared test roots unless given. Never raises: an unreadable history is no lost test.
     """
     try:
         roots = load_policy(root).test_roots if roots is None else roots
         lost = undeclared_losses(root, base, head, trial(root, base, head).tree, roots=roots)
     except (MergeAuditError, ValueError, OSError) as error:
-        return (f'the merges of {head[:12]} cannot be audited: {error}',)
-    return tuple(one.text() for one in lost)
+        return (), f'the merges of {head[:12]} cannot be audited: {error}'
+    return tuple(one.text() for one in lost), ''
+
+
+def said(root: Path, base: str, head: str, *, roots: Sequence[str] | None = None) -> tuple[str, ...]:
+    """:func:`landing_losses` as the lines the merge decision waits on: an audit it could not read holds it too."""
+    lost, unread = landing_losses(root, base, head, roots=roots)
+    return (*lost, unread) if unread else lost
 
 
 def _bare(test: str) -> str:
