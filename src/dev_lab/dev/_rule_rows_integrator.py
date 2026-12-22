@@ -41,7 +41,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'ASSIGN-BY-MODULE',
         (
-            'The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`; a locked '
+            'The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`. A locked '
             'document`s row `owner` names a module path, and row -> module -> task -> seat follows the longest '
             '`modules:` prefix (D488, D506). No split by a non-module key; a cross-module move needs a user ruling. '
             'Refused by `task seat` (a second seat or split key), `task modules` (a module another open task claims), '
