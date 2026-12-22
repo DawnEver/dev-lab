@@ -383,6 +383,10 @@ def candidates(
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
 
+    A HEAD THAT IS THE INTEGRATION TIP ITSELF is the tip's candidate, never a second one of its own ref: a task
+    branch just synced to the tip changes nothing, and a run claimed under its name ran the tip incrementally and was
+    superseded as soon as the branch moved (measured 2026-12-22, a queued trunk cargo run).
+
     THE SWEEP IS WITHIN THE TICK'S SLICE: once *spent* says so, no further ref is swept but the integration branch,
     and one line says how far it got (:data:`SLICE_SPENT`); the requests, read before the sweep, are all offered.
     Measured 2026-12-03 (Ada): a serve swept for its whole 40-min wall, claimed nothing and said nothing.
@@ -413,12 +417,14 @@ def candidates(
     optional_needs = optional_needs_each(root, (sha for _, sha, *_ in served))  # one git for every sha's declaration
     walked = walks(root, {sha: '' if ref == policy.integration else policy.integration for ref, sha, *_ in served})
     prefetch_ages(sha for walk in walked.values() for sha, _ in walk)
-    unjudged = 0
-    swept = 0
+    unjudged = swept = 0
+    trunk = next((sha for ref, sha, *_ in served if ref == policy.integration), '')
     for ref, sha, kind, labels, number, pr_author in served:
         if ref != policy.integration and spent():
             continue
         swept += 1
+        if sha == trunk and ref != policy.integration:
+            continue
         judged = judging()
         if not judged:  # the git budget is spent: its forge-derived parts, listed whole and unjudged
             unjudged += 1
@@ -428,9 +434,7 @@ def candidates(
             needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
         else:
             needed = _with_cargo(root, client, sha, parts(sha))
-        local = optional_parts(
-            needed, optional_needs.get(sha, frozenset())
-        )  # a local need: never forge work (2026-12-04)
+        local = optional_parts(needed, optional_needs.get(sha, frozenset()))  # never forge work (2026-12-04)
         needed = [row for row in needed if row not in local]
         if kind == PR and judged:
             skipped = waived(sha)
