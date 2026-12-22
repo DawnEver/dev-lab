@@ -12,7 +12,10 @@ the ledger is the family's, so a repo none of whose paths any task claims is not
 * ``commit`` -- the ``owned-files`` pre-commit row: a unit the commit ADDS (``HEAD`` holds none of it) that no open
   task covers is refused,
   naming the door that claims it (:data:`dev_lab.dev.taskmodules.MODULES_DOOR`). A ledger that cannot be read is
-  said and the commit passes: the forge-side ratchet still counts it.
+  said and the commit passes: the forge-side ratchet still counts it. A MERGE commit (``MERGE_HEAD`` present) is
+  judged only on what it writes itself: a file arriving byte-identical from a merged parent is that parent's (a
+  sync from the trunk or a stacked parent carries units other tasks added), so only a path whose staged content
+  differs from EVERY parent's version -- the resolution's own -- is attributed to the commit.
 * the RATCHET (:func:`assert_unowned_may_only_fall`) -- the units ALREADY unowned are reported, not refused, so a
   trunk that predates the rule stays green: a consumer pins their count, which may only fall.
 * ``census`` -- every unowned unit of the checkout, one per line, and their count.
@@ -68,11 +71,17 @@ def unowned(tasks: Path, paths: Iterable[str]) -> list[str]:
     return missing if len(missing) < len(units) else []
 
 
-def _door(units: Sequence[str]) -> str:
+def _door(units: Sequence[str], *, merge: bool = False) -> str:
     shown = ', '.join(units[:_SHOWN]) + (f', +{len(units) - _SHOWN} more' if len(units) > _SHOWN else '')
+    whose = (
+        ' written by this merge itself (content no parent holds: your side or the resolution wrote it; a file '
+        "arriving unchanged from a merged parent is that parent's and is not judged)"
+        if merge
+        else ''
+    )
     return (
-        f'{RULE}: {len(units)} file(s) no task owns: {shown}. Every source file and every data/cases/<dir> belongs '
-        f"to ONE task's modules: -- claim it: {MODULES_DOOR} (the task that will fix it), then commit again"
+        f'{RULE}: {len(units)} file(s) no task owns{whose}: {shown}. Every source file and every data/cases/<dir> '
+        f"belongs to ONE task's modules: -- claim it: {MODULES_DOOR} (the task that will fix it), then commit again"
     )
 
 
@@ -104,6 +113,22 @@ def _held(root: Path) -> set[str]:
         return set()
 
 
+def _merged_parents(root: Path) -> list[str]:
+    """The commits an in-progress merge brings in (``MERGE_HEAD``, one per line for an octopus); ``[]`` otherwise."""
+    merge_head = root / ''.join(_git(root, 'rev-parse', '--git-path', 'MERGE_HEAD')).strip()
+    try:
+        return merge_head.read_text(encoding='utf-8').split()
+    except FileNotFoundError:
+        return []
+
+
+def _written(root: Path, paths: set[str], parents: Sequence[str]) -> set[str]:
+    """The *paths* whose staged content differs from every one of *parents* (a parent lacking a path differs)."""
+    for parent in parents:
+        paths &= set(_git(root, 'diff', '--cached', '--no-renames', '--name-only', '-z', parent))
+    return paths
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """``commit``: refuse an added unit no task owns (exit 1); ``census``: list every unowned unit. Else 0."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.ownedfiles', description=__doc__.splitlines()[0])
@@ -121,9 +146,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.mode == 'census':
         emit('\n'.join([*sorted(missing), f'{len(missing)} unowned unit(s)']))
         return 0
-    added = {u for p in _git(root, 'diff', '--cached', '--name-only', '--diff-filter=A', '-z') if (u := unit_of(p))}
-    if new := sorted((added & missing) - _held(root)):
-        emit(_door(new))
+    added = set(_git(root, 'diff', '--cached', '--name-only', '--diff-filter=A', '-z'))
+    parents = _merged_parents(root)
+    units = {u for p in _written(root, added, parents) if (u := unit_of(p))}
+    if new := sorted((units & missing) - _held(root)):
+        emit(_door(new, merge=bool(parents)))
         return 1
     return 0
 

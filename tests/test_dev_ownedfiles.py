@@ -74,6 +74,50 @@ def test_the_commit_row_refuses_an_added_unowned_file_naming_the_door(tmp_path, 
     assert 'ASSIGN-BY-MODULE' in said
     assert 'src/pkg/cli/b.py' in said
     assert 'legacy' not in said
+    assert 'written by this merge' not in said
+    assert MODULES_DOOR in said
+
+
+def _sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A task branch merging (uncommitted) a trunk that added the unowned ``src/pkg/cli/b.py``."""
+    tasks = _tasks(tmp_path)
+    root = _repo(tmp_path, ['src/pkg/models/a.py'])
+    _git(root, 'branch', '-M', 'task')
+    _git(root, 'switch', '-q', '-c', 'trunk')
+    (root / 'src/pkg/cli').mkdir()
+    (root / 'src/pkg/cli/b.py').write_text('trunk\n', encoding='utf-8')
+    _git(root, 'add', '-A')
+    _git(root, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'feat: trunk adds b')
+    _git(root, 'switch', '-q', 'task')
+    (root / 'src/pkg/models/a.py').write_text('task\n', encoding='utf-8')
+    _git(root, 'add', '-A')
+    _git(root, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'feat: task edits a')
+    _git(root, 'merge', '--no-commit', '--no-ff', 'trunk')
+    monkeypatch.setattr(ownedfiles.taskledger, 'ledger', lambda: tasks)
+    monkeypatch.chdir(root)
+    return root
+
+
+def test_a_sync_merge_admits_an_unowned_file_arriving_unchanged_from_its_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PLANTED CONTROL: the trunk's new unowned file is the trunk's; the merge that carries it is not refused."""
+    _sync(tmp_path, monkeypatch)
+    assert ownedfiles.main(['commit']) == 0
+
+
+def test_a_merge_whose_resolution_writes_an_unowned_file_is_refused_naming_the_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PLANTED CONTROL: content no parent holds is the merge's own, so its unowned file is refused with the door."""
+    root = _sync(tmp_path, monkeypatch)
+    (root / 'src/pkg/cli/b.py').write_text('resolved\n', encoding='utf-8')
+    _git(root, 'add', '-A')
+    capsys.readouterr()
+    assert ownedfiles.main(['commit']) == 1
+    said = capsys.readouterr().out
+    assert 'src/pkg/cli/b.py' in said
+    assert 'written by this merge itself' in said
     assert MODULES_DOOR in said
 
 
