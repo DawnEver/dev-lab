@@ -6,7 +6,8 @@ promotion waiting with nobody claiming it. This door opens it again, once, on th
 :data:`REQUEUED` (no claim, so the next claim pass takes it) in each context the promotion reads
 (:func:`dev_lab.dev.integrate.decide`):
 
-* every part the head derives (``tests/base`` and every posted or handed-to part) and every part its declaration
+* every part the head derives (``tests/base`` and every posted or handed-to part), every part last RELEASED there (an
+  ``error``: it never posted a verdict to derive it from), and every part its declaration
   REQUIRES (:func:`~dev_lab.dev.platformparts.required_at`) -- unless it stands PASS at scope full under the head's
   verdict policy (kept), or a live claim holds it (left to its holder);
 * ``tests/security`` unless it stands ``success`` (the serve step judges a head without a settled one again).
@@ -42,7 +43,7 @@ from dev_lab.dev.fetchedrefs import origin_tips
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_origin, forge_transport
 from dev_lab.dev.forgeclaim import holder
 from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgecontexts import SECURITY_CONTEXT
+from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, NOT_PARTS, SECURITY_CONTEXT
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepublish import RequestRefused, served_number
 from dev_lab.dev.forgerequest import is_full_sha
@@ -51,6 +52,7 @@ from dev_lab.dev.forgestatus import CommitStatus, status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.partdoor import by_ci, tests_kind
+from dev_lab.dev.partrows import is_row
 from dev_lab.dev.platformparts import UndeclaredPart, derived, part_context, parts_of, required_at
 from dev_lab.dev.rolecheck import CI_WORKFLOW
 from dev_lab.dev.trialmerge import contains, rev
@@ -105,6 +107,13 @@ def _live_claim(history: Sequence[CommitStatus], context: str, now: datetime) ->
     return None if held is None or held.until <= now else f'{held.login}@{held.machine} until {held.until:%H:%MZ}'
 
 
+def _released(history: Sequence[CommitStatus]) -> set[str]:
+    """The parts whose latest status in *history* is ``error``: claimed once, given back, no verdict ever posted."""
+    last = {one.context: one.state for one in history if one.context not in NOT_PARTS}
+    names = {name.removeprefix(CONTEXT_PREFIX) for name, state in last.items() if state == 'error'}
+    return {name for name in names if part_context(name) in last and is_row(name)}
+
+
 def _branch(root: Path, sha: str, into: str) -> str | None:
     """The ``origin`` branch *sha* tips, the integration branch first; ``None`` when none does."""
     tips = origin_tips(root)
@@ -130,7 +139,7 @@ def _to_open(
     """The contexts of *found* to open again; a kept or held one is said into *said* instead."""
     parts, _ = parts_of(history, policy=verdict_policy_at(root, found))
     opened: list[str] = []
-    for name in sorted({*derived(history), *required}):
+    for name in sorted({*derived(history), *_released(history), *required}):
         context = part_context(name)
         part = parts.get(name)
         if part is not None and part.result is Conclusion.PASS and (part.scope == FULL or not integrated):
