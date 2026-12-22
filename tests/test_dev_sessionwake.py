@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from dev_lab.dev import (
+    _forgefeed_hear,
     _forgefeed_inbox,
     _forgefeed_session,
     agenthooks,
@@ -316,3 +317,16 @@ def test_the_hold_says_re_arm_after_each_expiry_and_stays_quiet_while_a_bounded_
     for door in (sessionwake.bounded_await_line(_SID, follow=True), sessionwake.bounded_await_line(_SID)):
         cmd = door.replace('timeout 30m ', '', 1)
         assert sessionwake.stop_check(payload, table=lambda c=cmd: {9: (1, c)}) is None, door
+
+
+def test_a_server_mail_event_is_said_and_no_forge_thread_is_read_behind_it() -> None:
+    """Measured 2026-12-22: the first server mail ended an await with ``ValueError``: its key ``mail`` holds no ``#``.
+
+    PLANTED CONTROL: a forge thread beside it is still read by its key.
+    """
+    letter = _forgefeed_inbox.Event('mail 7 from S2-1: rebase please', _forgefeed_hear.SERVER_THREAD)
+    assert sessionwake._said('s1', [letter], _forgefeed_session.unread) == [letter.line]
+    asked: list[str] = []
+    pull = _forgefeed_inbox.Event('changed', 'forge.example.org/o/r#5')
+    sessionwake._said('s1', [letter, pull], lambda _session, key: asked.append(key) or [])
+    assert asked == ['mail', 'forge.example.org/o/r#5']
