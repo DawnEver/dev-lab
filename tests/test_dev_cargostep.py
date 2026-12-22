@@ -19,7 +19,7 @@ from lab_commons.compute.measured import Measured
 from lab_commons.hpc.builds import INCREMENTAL, Builds
 from lab_commons.hpc.config import Cost
 
-from dev_lab.dev import _cargo_failures, cargostep, cargowall, heavybox, localpart, verify
+from dev_lab.dev import _cargo_failures, cargoshared, cargostep, cargowall, heavybox, localpart, verify
 from dev_lab.dev._famconfig_cargo_rows import (
     CARGO_SECTION_ROWS,
     CLIPPY_LINTS,
@@ -513,16 +513,49 @@ def test_a_cargo_refusal_with_no_diagnostic_names_its_error_line_in_the_record(
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, refusal))
     item = {'manifest': 'rust/Cargo.toml', 'command': 'clippy', 'node': 'cargo clippy rust/Cargo.toml'}
     failed = cargostep.run_item(item)
-    assert failed['reason']['text'] == (
+    assert failed['reason']['text'].splitlines()[0] == (
         'cargo clippy rust/Cargo.toml exited 101: error: the lock file /t/Cargo.lock needs to be updated but '
         '--locked was passed to prevent this'
     )
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, 'Killed\n'))
     killed = cargostep.run_item(item)
     assert (
-        killed['reason']['text']
+        killed['reason']['text'].splitlines()[0]
         == 'cargo clippy rust/Cargo.toml exited 101 with no parsable finding; it last said: Killed'
     )
+
+
+def test_the_crates_are_unpacked_once_before_any_task_and_a_failed_fetch_stops_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Three tasks on three nodes unpacked one crate into one ``~/.cargo``, whose lock stops no other node."""
+    ran: list[list[str]] = []
+
+    def fetch(line: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        ran.append(line)
+        return subprocess.CompletedProcess(line, 101, '', 'no network')
+
+    monkeypatch.setattr(cargoshared.shutil, 'which', lambda _name: 'cargo')
+    monkeypatch.setattr(cargoshared._door, 'run', fetch)
+    monkeypatch.setattr(cargostep, 'workspaces_at', lambda _root, _sha: ('rust/Cargo.toml',))
+    listed = cargostep.items(tmp_path, 'a' * 40)
+    assert [one['command'] for one in listed] == list(cargostep.COMMANDS)
+    assert ran == [['cargo', 'fetch', '--locked', '--manifest-path', 'rust/Cargo.toml']]
+    assert 'no network' in capsys.readouterr().err
+
+
+def test_a_broken_build_scripts_own_words_reach_the_record() -> None:
+    output = (
+        '   Compiling tract-linalg v0.23.11\n'
+        'error: failed to run custom build command for `tract-linalg v0.23.11`\n\nCaused by:\n'
+        "  process didn't exit successfully (exit status: 1)\n  --- stdout\n"
+        + '  cargo:rerun-if-changed=x\n' * 200
+        + '  --- stderr\n  Error: no such instruction: `tdpbssd`\n'
+    )
+    text = _cargo_failures.item_result('cargo clippy m', 'clippy', 101, output)['reason']['text']
+    assert text.splitlines()[0].endswith('error: failed to run custom build command for `tract-linalg v0.23.11`')
+    assert 'no such instruction' in text
+    assert 'rerun-if-changed' not in text
 
 
 def test_a_red_targeted_crate_step_names_each_failing_test(tmp_path: Path) -> None:
