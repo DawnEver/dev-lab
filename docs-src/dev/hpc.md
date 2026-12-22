@@ -397,8 +397,8 @@ keeps its tree. The format is declared (`[job] artifact`, `run build --artifact`
 
 Not carried: git submodules (`git archive` omits them) -- declare their data in `artifact_paths` from a
 checkout that has them, or keep that job on a test layout. Retention keeps an artifact while a queued or
-running job submits from `<root>/jobs/<sha>`, plus the newest; `artifact-not-live` otherwise. Every forge env build
-ends with `uv cache prune --ci`.
+running job submits from `<root>/jobs/<sha>`, plus the newest; `artifact-not-live` otherwise. No build prunes the shared
+uv cache: retention bounds it, in a pass that finds no job of the account queued or running.
 
 ## Debugging by hand
 

@@ -226,13 +226,11 @@ def test_the_job_body_probes_its_tools_on_the_node_then_builds(tmp_path: Path, m
     """
     _spec, machine = _deployed(tmp_path)
     built: list[str] = []
-    pruned: list[str] = []
     runs = {'uv': True, 'rclone': True, 'cc': False}
     monkeypatch.setattr(tick, 'follow_uv', lambda: '')
     monkeypatch.setattr(tick, 'declared', lambda _c: Builds(install='uv sync', needs=('cc',)))
     monkeypatch.setattr(tick, '_runs', lambda _sh, _env, tool: runs[tool])
     monkeypatch.setattr(tick, 'build', lambda _step, _spec, _home, repo: built.append(repo.name) or 0)
-    monkeypatch.setattr(tick, 'prune_uv', lambda _step, spec: pruned.append(spec.root) or 0)
     stamped: list[tuple[str, ...]] = []
     monkeypatch.setattr(prep, 'stamp_tools', lambda _checkout, tools: stamped.append(tuple(tools)))
     assert tick.prep_build('alpha', home=tmp_path, config=machine) == 2, 'cc has no installer: refused by name'
@@ -240,7 +238,6 @@ def test_the_job_body_probes_its_tools_on_the_node_then_builds(tmp_path: Path, m
     runs['cc'] = True
     assert tick.prep_build('alpha', home=tmp_path, config=machine) == 0
     assert built == ['alpha']
-    assert pruned == ['/r/src'], 'the ONE uv cache is pruned after the build'
     assert stamped == [('cc',)], 'the needs proven on the node are stamped once the build published'
     assert tick.prep_build('gamma', home=tmp_path, config=machine) == 2, 'an undeclared repo is refused'
 
@@ -270,7 +267,6 @@ def _cargo_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, built: int =
     monkeypatch.setattr(tick, '_said', lambda *_a: '')
     monkeypatch.setattr(tick.Step, 'change', change)
     monkeypatch.setattr(tick, 'build', lambda *_a: built)
-    monkeypatch.setattr(tick, 'prune_uv', lambda *_a: 0)
     return checkout, machine, ran
 
 
