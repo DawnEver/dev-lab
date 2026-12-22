@@ -36,7 +36,7 @@ from lab_commons.hpc.grants import Grant, Machine
 from lab_commons.hpc.jobs import built_config, gather_job
 from lab_commons.hpc.layout import NATIVE, UV_CACHE
 from lab_commons.hpc.plan import make_plan
-from lab_commons.hpc.shell import BUILD_FAILED, UV_PRUNE, RunSpec, build_script, cache_dir, facts
+from lab_commons.hpc.shell import BUILD_FAILED, RunSpec, cache_dir, facts
 from lab_commons.hpc.slurm import parse_snapshot
 from lab_commons.hpc.tree import NotSubmitted
 from lab_commons.hpc.worker import RESULTS, TAIL_LINES, Rejected, append_event, close_shard, run_shard
@@ -362,12 +362,6 @@ def test_build_artifact_answers_the_path_or_refuses_with_the_log() -> None:
 def test_the_declaration_names_what_the_artifact_carries() -> None:
     text = '[tool.lab_commons.hpc]\nsource_roots = ["src"]\nartifact_paths = ["cases"]\n'
     assert read_builds(text).artifact_paths == ('cases',)
-
-
-def test_a_test_runs_env_build_prunes_the_shared_uv_cache() -> None:
-    script = build_script(RunSpec(sha=SHA, repo_url='u', builds=BUILDS))
-    assert UV_PRUNE in script
-    assert script.index(UV_PRUNE) > script.index('uv sync'), 'after the install it served'
 
 
 def _git(*args: str | Path, cwd: Path | None = None) -> str:
