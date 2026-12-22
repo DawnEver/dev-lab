@@ -10,9 +10,9 @@
   ``D<n>`` it mints.
 
 Every other forge client is already refused (``FORGE-WRITE-VIA-*``), so the forge door is the one place a hand post is
-stopped. The journals read: the task of the checkout's branch (``pr/<task>/<feature>``), else every OPEN task of the
-global ledger (a main checkout names no task). An unreadable ledger, or labels the forge cannot say, admits: the
-comment itself then meets the same forge and says why.
+stopped. The journals read are EVERY task's, open or closed: a ruling of another task is cited as well as one's own
+(``task rulings`` prints them all), and a review citing one was refused as unjournaled (2026-12-22). An unreadable
+ledger, or labels the forge cannot say, admits: the comment itself then meets the same forge and says why.
 """
 
 from __future__ import annotations
@@ -42,15 +42,13 @@ _RULING: Final = re.compile(r'(?i:\bruling:)|\bRULED\b')
 _CITED: Final = re.compile(r'\bD(\d+)\b')
 
 
-def tasks_for(root: Path) -> tuple[Record, ...]:
-    """The open tasks a comment from *root* answers to: its branch's task, else every open one; ``()`` unreadable."""
+def tasks_for() -> tuple[Record, ...]:
+    """Every task of the global ledger, whose journals together say what was ruled; ``()`` when it is unreadable."""
     try:
         tasks = taskledger.ledger()
-        task = taskledger.task_of(root)
-        folders = [tasks / taskledger.slug_of(task)] if task else sorted(tasks.iterdir())
-        found = (taskjournal.record(folder, strict=False) for folder in folders if folder.is_dir())
-        return tuple(one for one in found if one is not None and one.status == 'open')
-    except OSError, ValueError, LookupError:  # no ledger, or a branch naming a task the ledger does not hold open
+        found = (taskjournal.record(folder, strict=False) for folder in sorted(tasks.iterdir()) if folder.is_dir())
+        return tuple(one for one in found if one is not None)
+    except OSError, ValueError, LookupError:  # no ledger
         return ()
 
 
@@ -95,7 +93,7 @@ def door_refusal(
 ) -> str | None:
     """The forge door's question: why ``forge issue comment`` from *root* is refused; ``None`` admits."""
     labels = labels_of(root, number, repo=repo, env=env, transport=transport)
-    return comment_refusal(number, body, labels, tasks_for(root))
+    return comment_refusal(number, body, labels, tasks_for())
 
 
 # ORIGINAL: 2026-12-14, BROADCAST-FROM-JOURNAL and RELAY-IS-NOT-DONE (from pr/toolchain/broadcast-relay-rows)

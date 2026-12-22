@@ -554,7 +554,7 @@ HINT: the file is the only place the running command's output exists right now.
 
 ## RELAY-IS-NOT-DONE
 
-- **Why it is refused.** (PROPOSED after v1-migration D581, awaiting the user's receipt.) A comment that states a ruling (`ruling:`, `RULED`) citing no `D<n>`, or citing a `D<n>` no journal holds, relays a ruling nobody recorded -- the "relayed and treated as done" failure. `forge issue comment` refuses it before posting (`dev_lab.dev.rulingcomment`), reading the task of the checkout's branch, else every open task; an unreadable ledger admits.
+- **Why it is refused.** (PROPOSED after v1-migration D581, awaiting the user's receipt.) A comment that states a ruling (`ruling:`, `RULED`) citing no `D<n>`, or citing a `D<n>` no journal holds, relays a ruling nobody recorded -- the "relayed and treated as done" failure. `forge issue comment` refuses it before posting (`dev_lab.dev.rulingcomment`), reading every task's journal, open or closed; an unreadable ledger admits.
 - **The exit.** `python -m dev_lab.dev.task decide "<text>" --broadcast` first, then post the comment citing the `D<n>` it mints.
 
 ## TASK-STATE
