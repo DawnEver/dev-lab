@@ -169,7 +169,11 @@ def security_walls(client: Client, pull: PullRequest, *, needs_review: bool) -> 
         return [Wall(JUDGE_SECURITY, f'{said}: the judge requests changes -- {cause}', door)]
     if needs_review and not verdicts:
         cause = f'{said} is not reviewed yet: no judge verdict at this head, and the landing needs one'
-        door = 'wait for tests/review at this head, then land it; a break-glass attempt asks the judge at once'
+        door = (
+            'wait for tests/review at this head, then land it; a break-glass attempt asks the judge at once. On a '
+            'Gitea repository the judge has never reviewed, a seat of another task may stand in (D188): it reads '
+            f'the diff for security and comments, from its own worktree, SECURITY-REVIEW: clean at {pull.head_sha}'
+        )
         return [Wall(NOT_REVIEWED, cause, door)]
     return []
 

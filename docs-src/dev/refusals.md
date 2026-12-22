@@ -506,6 +506,7 @@ HINT: the file is the only place the running command's output exists right now.
 
 - **Why it is refused.** A head the admission classifies substantive (it touches a `[tool.dev_lab.ready] substantive` glob) lands by the forge only with a `success` `tests/review` commit status at that head. Break-glass waives that status, but not an UNREVIEWED head: only a security finding stops a wave (D172), and code the judge has not read may hold one. So the attempt asks the judge at once, whatever the tests say (`dev_lab.dev.reviewturn.ask_now`), and is refused until its verdict is there.
 - **The exit.** By the forge: have the review run at this head (it posts `tests/review`); the forge merges it on its next tick. By break-glass: run the same command again once `tests/review` has posted at this head.
+- **Until the judge has spoken** (user ruling integrator D188; `dev_lab.dev.seatreview`). On a Gitea repository where the judge has posted no verdict yet, a seat of ANOTHER task stands in: it reads the diff for security problems and comments on the PR, from its own task worktree (the comment's stamp names its branch), one line `SECURITY-REVIEW: clean at <full head sha>` (spelling PROPOSED), or `SECURITY-REVIEW: problem at <full head sha>`, which holds. It counts for that head only, and the rule ends with the judge's first verdict.
 
 ## IR-VERSION-HAND-EDITED
 
