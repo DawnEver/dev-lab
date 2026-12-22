@@ -47,6 +47,7 @@ __all__ = [
     'ADVICE_HEADING',
     'ESTIMATE',
     'JUDGE_SECURITY',
+    'NOT_REVIEWED',
     'SECURITY_HEADING',
     'Judged',
     'Standing',
@@ -61,6 +62,8 @@ __all__ = [
 ]
 
 JUDGE_SECURITY: Final = 'LANDING-HELD-BY-SECURITY-FINDING'
+#: A head whose landing needs a review and that the judge has not reviewed: nothing was found, nothing was read.
+NOT_REVIEWED: Final = 'LANDING-NEEDS-REVIEW'
 #: The verdict body's section headings: the security findings, and the design and correctness findings filed as work.
 SECURITY_HEADING: Final = 'Security (holds the merge)'
 ADVICE_HEADING: Final = 'Design and correctness (filed as backlog rows, never holds the merge)'
@@ -165,8 +168,9 @@ def security_walls(client: Client, pull: PullRequest, *, needs_review: bool) -> 
         cause = what or 'its verdict names no finding a reader parses; the state holds'
         return [Wall(JUDGE_SECURITY, f'{said}: the judge requests changes -- {cause}', door)]
     if needs_review and not verdicts:
-        cause = f'{said}: no judge verdict at this head, and the landing needs a review: held open'
-        return [Wall(JUDGE_SECURITY, cause, 'have the judge review this head (its PR review job), then land it')]
+        cause = f'{said} is not reviewed yet: no judge verdict at this head, and the landing needs one'
+        door = 'wait for tests/review at this head, then land it; a break-glass attempt asks the judge at once'
+        return [Wall(NOT_REVIEWED, cause, door)]
     return []
 
 

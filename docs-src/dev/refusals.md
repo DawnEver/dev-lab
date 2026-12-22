@@ -504,8 +504,8 @@ HINT: the file is the only place the running command's output exists right now.
 
 ## LANDING-NEEDS-REVIEW
 
-- **Why it is refused.** A head the admission classifies substantive (it touches a `[tool.dev_lab.ready] substantive` glob) lands by the forge only with a `success` `tests/review` commit status at that head. Break-glass waives the review as it waives the tests (D172: every gate but a security finding).
-- **The exit.** Have the review run at this head (it posts `tests/review`); the forge merges it on its next tick.
+- **Why it is refused.** A head the admission classifies substantive (it touches a `[tool.dev_lab.ready] substantive` glob) lands by the forge only with a `success` `tests/review` commit status at that head. Break-glass waives that status, but not an UNREVIEWED head: only a security finding stops a wave (D172), and code the judge has not read may hold one. So the attempt asks the judge at once, whatever the tests say (`dev_lab.dev.reviewturn.ask_now`), and is refused until its verdict is there.
+- **The exit.** By the forge: have the review run at this head (it posts `tests/review`); the forge merges it on its next tick. By break-glass: run the same command again once `tests/review` has posted at this head.
 
 ## IR-VERSION-HAND-EDITED
 
@@ -524,7 +524,7 @@ HINT: the file is the only place the running command's output exists right now.
 
 ## LANDING-HELD-BY-SECURITY-FINDING
 
-- **Why it is refused.** The forge's own PR review -- the judge (`dev_lab.dev.forgereview_bundle`) -- replaced the per-PR seat first review (user ruling D173). Its standing verdict at the head names a SECURITY finding, and the landing gate (`dev_lab.dev.forgelanding.landing_walls`, through `dev_lab.dev.judgefindings.security_walls`) refuses at every door: the merge decision, `forge land` and break-glass, which waives every other gate (D172). A design or correctness finding never holds the merge: `forge land` files each as a backlog row of the PR's task (`task backlog`, source `#<pr>@<head>`, once per finding), tracked to done there.
+- **Why it is refused.** The forge's own PR review -- the judge (`dev_lab.dev.forgereview_bundle`) -- replaced the per-PR seat first review (user ruling D173). Its standing verdict at the head requests changes for a SECURITY finding (or cannot be read), and the landing gate (`dev_lab.dev.forgelanding.landing_walls`, through `dev_lab.dev.judgefindings.security_walls`) refuses at every door: the merge decision, `forge land` and break-glass, which waives every other gate (D172). A design or correctness finding never holds the merge: `forge land` files each as a backlog row of the PR's task (`task backlog`, source `#<pr>@<head>`, once per finding), tracked to done there.
 - **The exit.** Fix the finding and push: the judge reviews the new head. When a later finding or defect shows a review lens the judge missed, record it so its next prompts carry it: `python -m dev_lab.dev.forge review missed <N> --lens "<lens | NEW LENS: <question> -- taught by #N>" --shown-by "<ref>"` (D171).
 
 ## NATIVE-BUILD-USES-ITS-LOCK
