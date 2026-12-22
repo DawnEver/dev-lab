@@ -12,8 +12,19 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from dev_lab.dev._forgeserve_tidy import TIDY_EVERY, TIDY_SLICE, mark_tidied, tidy_due, tidy_when_due
+import pytest
+
+from dev_lab.dev._forgeserve_tidy import (
+    GUARD_REST,
+    TIDY_EVERY,
+    TIDY_SLICE,
+    mark_tidied,
+    rested,
+    tidy_due,
+    tidy_when_due,
+)
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.retention import Freed
 
 _GIT = 'git'
 _START = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
@@ -89,3 +100,29 @@ def test_a_tidy_that_fits_its_slice_completes_and_is_marked_tidied(tmp_path: Pat
     assert not storage.left
     assert not any('stopped' in line for line in said)
     assert not tidy_due(root, now=storage.now + timedelta(minutes=1))
+
+
+@pytest.mark.parametrize(
+    ('found', 'scans'),
+    [
+        (Freed(0, 0, over=True, watch='QUOTA-NEAR on files'), 1),
+        (Freed(9, 1, over=True), 2),
+        (None, 2),
+        (Freed(0, 0, over=True, watch='QUOTA-FULL on files'), 2),
+    ],
+    ids=['freed-nothing', 'freed-something', 'under-the-line', 'at-the-refuse-line'],
+)
+def test_the_quota_guard_rests_only_after_a_pass_that_freed_nothing(
+    tmp_path: Path, found: Freed | None, scans: int
+) -> None:
+    """Ada 2026-12-22: a 240 s scan in every tick, freeing nothing, at 86 % of the files. The rest are controls."""
+    now, calls = [_START], []
+    guard = rested(_repo(tmp_path), lambda *_a, **_k: calls.append(1) or found, clock=lambda: now[0])
+    assert guard() == found
+    now[0] += timedelta(minutes=15)
+    again = guard()
+    assert (again.over, again.watch) == (found.over, found.watch) if again and found else again is found
+    assert len(calls) == scans
+    now[0] += GUARD_REST
+    guard()
+    assert len(calls) == scans + 1, 'the rest ends'

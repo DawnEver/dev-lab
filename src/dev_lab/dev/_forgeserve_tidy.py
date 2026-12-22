@@ -13,6 +13,7 @@ an overrun leaves is no danger: the quota guard before a claim
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -25,9 +26,10 @@ from dev_lab.dev.forgealarm import Alarm
 from dev_lab.dev.forgeservesteps import retain_storage, tidy_runs
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.gitdirs import common_dir
+from dev_lab.dev.quotawatch import FULL
 from dev_lab.dev.tickholder import phase
 
-__all__ = ['TIDY_EVERY', 'TIDY_SLICE', 'mark_tidied', 'tidy_due', 'tidy_when_due']
+__all__ = ['GUARD_REST', 'TIDY_EVERY', 'TIDY_SLICE', 'mark_tidied', 'rested', 'tidy_due', 'tidy_when_due']
 
 #: How often a host's artifact cleanup and full retention pass run (:func:`tidy_due`): work no verdict waits on.
 TIDY_EVERY: Final = timedelta(hours=6)
@@ -36,6 +38,10 @@ TIDY_EVERY: Final = timedelta(hours=6)
 #: ran the tick into its wall and held the lock past two cron slots.
 TIDY_SLICE: Final = timedelta(minutes=10)
 _TIDIED: Final = 'lab-serve-tidied'
+#: How long the quota guard rests after a pass that freed nothing (:func:`rested`): the same scan minutes later finds
+#: the same. Ada 2026-12-22: at 86 % of its files an account scanned 240 s in every 15 min tick and freed nothing.
+GUARD_REST: Final = timedelta(hours=1)
+_GUARDED: Final = 'lab-serve-guarded'
 
 
 def tidy_due(root: Path, *, now: datetime, every: timedelta = TIDY_EVERY) -> bool:
@@ -57,6 +63,39 @@ def mark_tidied(root: Path, *, now: datetime) -> None:
     if (shared := common_dir(root)) is not None:
         with contextlib.suppress(OSError):
             (shared / _TIDIED).write_text(now.isoformat(), encoding='utf-8')
+
+
+def rested(
+    root: Path, retain: Callable[..., retention.Freed | None], *, clock: Callable[[], datetime]
+) -> Callable[..., retention.Freed | None]:
+    """*retain* for the quota guard: a pass that freed nothing answers for the next :data:`GUARD_REST` as well.
+
+    Its finding is repeated, so the storage alarm stands while it rests. A pass that freed anything, found the usage
+    under the pressure line (``None``) or found it at the refuse line rests nothing. Without a git directory there is
+    no stamp and no rest.
+    """
+    shared = common_dir(root)
+    stamp = shared / _GUARDED if shared is not None else None
+
+    def guarded(*args: object, **kw: object) -> retention.Freed | None:
+        now = clock()
+        if stamp is not None:
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                told = json.loads(stamp.read_text(encoding='utf-8'))
+                if now - datetime.fromisoformat(told['at']) < GUARD_REST:
+                    return retention.Freed(0, 0, over=True, alarm=told['alarm'], watch=told['watch'])
+        done = retain(*args, **kw)
+        if stamp is not None:
+            with contextlib.suppress(OSError):
+                full = done is not None and done.watch.startswith(FULL)
+                if done is not None and done.over and not (full or done.freed_files or done.freed_bytes):
+                    said = {'at': now.isoformat(), 'alarm': done.alarm, 'watch': done.watch}
+                    stamp.write_text(json.dumps(said), encoding='utf-8')
+                else:
+                    stamp.unlink(missing_ok=True)
+        return done
+
+    return guarded
 
 
 def tidy_when_due(
