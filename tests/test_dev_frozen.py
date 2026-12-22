@@ -8,6 +8,7 @@ half where it reads the declared one.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import subprocess
@@ -981,6 +982,114 @@ def test_every_frozen_wall_and_the_conflict_refusal_name_resolve(sync_merge: Pat
     msg = sync_merge / 'msg.txt'
     msg.write_text('Merge main\n', encoding='utf-8')
     assert mergeresolution.main([str(msg)]) == 1
+
+
+# ---- resolve by row union: a pinned TOML file whose merged rows each parent receipted (user rulings D70, D78) -----
+
+_TABLE = 'cfg/table.toml'
+_TABLE_BASE = '[a]\nx = 1\n\n[m]\nk = 0\nj = 0\n\n[z]\ny = 2\n'
+
+
+def _commit(root: Path, message: str) -> None:
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', message, '--no-verify')
+
+
+def _table_merge(repo: Path, monkeypatch: pytest.MonkeyPatch, task: str, main: str, *, task_pins: bool = True) -> Path:
+    """Both sides change the pinned table, each re-pinning it under a receipt (the task only when *task_pins*)."""
+    _commit(repo, 'base')
+    _git(repo, 'branch', '-M', 'main')
+    (repo / 'cfg').mkdir()
+    (repo / _TABLE).write_bytes(_TABLE_BASE.encode())
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8')
+    (repo / frozen.FREEZE_FILE).write_text(text.replace('[frozen]\n', f'[frozen]\n"{_TABLE}" = "{"0" * 40}"\n'))
+    _receipted(repo)
+    _git(repo, 'checkout', '-qb', 'task')
+    (repo / _TABLE).write_bytes(task.encode())
+    if task_pins:
+        _receipted(repo)
+    else:
+        _git(repo, 'add', _TABLE)
+        _commit(repo, 'an unpinned row')
+    _git(repo, 'checkout', '-q', 'main')
+    (repo / _TABLE).write_bytes(main.encode())
+    _receipted(repo)
+    _git(repo, 'checkout', '-q', 'task')
+    with contextlib.suppress(subprocess.CalledProcessError):  # a conflict, or a clean merge left uncommitted
+        _git(repo, 'merge', '--no-ff', '--no-commit', 'main')
+    monkeypatch.chdir(repo)
+    return repo
+
+
+def _settled(root: Path) -> str:
+    """The merge settled: the table pinned at its staged blob, nothing unmerged, every conflict declared."""
+    pins = frozen.parse((root / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    assert pins[_TABLE] == _oid(root, _TABLE)
+    assert not _frozen_since.git(root, 'ls-files', '-u')
+    message = (root / '.git' / 'MERGE_MSG').read_text(encoding='utf-8')
+    assert not mergeresolution.undeclared(mergeresolution.conflicted(root, ['HEAD', 'MERGE_HEAD']), message)
+    return message
+
+
+def test_resolve_repins_a_clean_union_of_two_receipted_rows(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = _TABLE_BASE.replace('[m]', '[b]\nx = 2\n\n[m]')
+    main = _TABLE_BASE.replace('[z]', '[c]\nx = 3\n\n[z]')
+    root = _table_merge(repo, monkeypatch, task, main)
+    code, said = _resolve()
+    assert code == 0, said
+    assert (root / _TABLE).read_text(encoding='utf-8').count('x = ') == 3  # git merged it; resolve re-pinned it
+    message = _settled(root)
+    heads = [_frozen_since.git(root, 'rev-parse', '--short=12', r).decode().strip() for r in ('HEAD', 'MERGE_HEAD')]
+    (record,) = [line for line in message.splitlines() if line.startswith('Frozen-Row-Union:')]
+    assert _TABLE in record
+    assert all(head in record for head in heads)  # the recorded reason names both parents
+
+
+def test_resolve_composes_two_appended_receipted_rows_git_left_conflicted(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _table_merge(repo, monkeypatch, _TABLE_BASE + '\n[b]\nx = 2\n', _TABLE_BASE + '\n[c]\nx = 3\n')
+    assert _frozen_since.git(root, 'ls-files', '-u', '--', _TABLE)  # both appended: git conflicts
+    code, said = _resolve()
+    assert code == 0, said
+    merged = (root / _TABLE).read_text(encoding='utf-8')
+    assert '[b]' in merged
+    assert '[c]' in merged
+    assert '<<<<<<<' not in merged
+    message = _settled(root)
+    assert f'{_TABLE}: both-needed' in message
+
+
+def test_resolve_refuses_a_row_changed_differently_on_both_sides_naming_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _table_merge(repo, monkeypatch, _TABLE_BASE.replace('k = 0', 'k = 1'), _TABLE_BASE.replace('k = 0', 'k = 2'))
+    code, said = _resolve()
+    assert code == 1
+    assert f'{_TABLE} row [m]: HEAD and MERGE_HEAD each changed it' in said
+    assert _frozen_resolve.REFUSED in said
+    assert 'forum-pass' in said  # the door: a forum pass, else the user's receipt
+    assert _frozen_since.git(root, 'ls-files', '-u', '--', _TABLE)  # nothing written
+
+
+def test_resolve_refuses_a_row_receipted_on_neither_side_naming_it(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = _TABLE_BASE.replace('[m]', '[b]\nx = 2\n\n[m]')
+    main = _TABLE_BASE.replace('[z]', '[c]\nx = 3\n\n[z]')
+    _table_merge(repo, monkeypatch, task, main, task_pins=False)
+    code, said = _resolve()
+    assert code == 1
+    assert f'{_TABLE} row [b]: receipted on neither side' in said
+    assert 'row [c]' not in said  # main's row is receipted on main
+
+
+def test_resolve_admits_comment_only_differences_per_row_semantics(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A comment-only line is no row: the task's, never re-pinned, needs no receipt to ride the union."""
+    task = _TABLE_BASE.replace('[m]', '# the m table\n[m]')
+    main = _TABLE_BASE.replace('[z]', '[c]\nx = 3\n\n[z]')
+    root = _table_merge(repo, monkeypatch, task, main, task_pins=False)
+    code, said = _resolve()
+    assert code == 0, said
+    assert '# the m table' in (root / _TABLE).read_text(encoding='utf-8')
+    _settled(root)
 
 
 # ---- withdraw: one file leaves the draft record, all or nothing ----------------------------------------------------
