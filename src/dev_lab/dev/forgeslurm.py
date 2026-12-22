@@ -59,23 +59,21 @@ from lab_commons.hpc.provider import SlurmAccount, unmeasured
 from lab_commons.hpc.records import held_cells, run_shas
 from lab_commons.hpc.run import _STARTED as STARTED  # the one spelling of a started task's squeue states
 from lab_commons.hpc.run import NoRoom, cancel_run, job_name, load_state, submit_run, withdraw_pending
-from lab_commons.hpc.shell import INCREMENTAL, RunSpec
+from lab_commons.hpc.shell import RunSpec
 from lab_commons.hpc.slurm import FORGE_SESSION, Snapshot
 from lab_commons.hpc.watch import PENDING, settle
 from lab_commons.resources import Engine
 
 from dev_lab.dev import cargostep, cargowall, casestep, hpcusage, quotawatch
 from dev_lab.dev.diskusage import Usage, read_usage
-from dev_lab.dev.forgecarry import carry_from, env_carries, reached_tests, read_by
+from dev_lab.dev.forgecarry import carry_from, env_carries, read_by
 from dev_lab.dev.forgedemand import seat_builds
 from dev_lab.dev.forgeoom import learn_floors, oom_floors, task_files, task_items
 from dev_lab.dev.forgerecords import read_allocation
 from dev_lab.dev.forgerunstate import Cluster, Draining, Killed, Run, Stalled, Standing, Started, Unrecorded
-from dev_lab.dev.forgescope import ReachedFiles
+from dev_lab.dev.forgescope import scoped_files
 from dev_lab.dev.forgestuck import parse_duration, remote_path
 from dev_lab.dev.hpcaccount.prep import proven
-from dev_lab.dev.increment import affected
-from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.slurmkilled import KILLED_FIELDS, killed_jobs
 from dev_lab.dev.slurmstall import FORGE_JOB, stalled_tasks
@@ -83,26 +81,9 @@ from dev_lab.dev.slurmstall import FORGE_JOB, stalled_tasks
 __all__ = [
     'SlurmCluster',
     'progress_text',
-    'scoped_files',
     'slurm_cluster',
     'standing_of',
 ]
-
-
-def scoped_files(root: Path, run: Run) -> ReachedFiles | None:
-    """What an INCREMENTAL *run* submits: the test files its diff reaches; ``None`` -- everything -- otherwise.
-
-    A FULL run, a reach in doubt and a reach of nothing all run everything
-    (:func:`dev_lab.dev.forgecarry.reached_tests`). An integration run naming a base runs what ``git diff base sha``
-    reaches (:func:`dev_lab.dev.increment.affected`, D141).
-    """
-    if run.base:
-        tests = affected(root, run.base, run.sha)
-        return ReachedFiles(tests) if tests else None
-    if run.scope != INCREMENTAL:
-        return None
-    reached = reached_tests(root, load_policy(root).integration, run.sha)
-    return ReachedFiles(reached) if reached else None
 
 
 def progress_text(where_: Progress) -> str:
@@ -144,6 +125,10 @@ class SlurmCluster:
         except RuntimeError:  # no state.json: nothing was submitted, or it died before writing one
             return []
         return job_ids(state)
+
+    def finished(self, run: Run) -> bool:
+        """Whether the recorded run of *run*'s sha and part ended: its state holds the record it was folded into."""
+        return 'record' in load_state(run.sha, run.platform, self.machine, self._runners())[0]
 
     def orphans(self, run: Run) -> list[str]:
         """Jobs Slurm holds under this account with *run*'s job name (``run-<sha12>-<part>``), one id per array.

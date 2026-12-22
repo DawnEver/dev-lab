@@ -50,6 +50,7 @@ from dev_lab.dev import (
     forgerunpost,
     forgerunshow,
     forgerunstate,
+    forgescope,
     forgeship,
     forgeslurm,
     forgesupersede,
@@ -135,6 +136,9 @@ class _Slurm:
 
     def submitted(self, _run: forgerunstate.Run) -> list[str]:
         return list(self.recorded)
+
+    def finished(self, _run: forgerunstate.Run) -> bool:
+        return self.done
 
     def orphans(self, _run: forgerunstate.Run) -> list[str]:
         return list(self.queue)
@@ -265,6 +269,42 @@ def test_a_crash_after_sbatch_adopts_the_jobs_slurm_recorded(home: Path) -> None
     after = _tick(store, slurm)
     assert after is not None
     assert (after.phase, after.job_ids, slurm.submits) == (forgerunstate.SUBMITTED, ('777',), 0)
+
+
+@pytest.mark.parametrize(('told', 'submits'), [('failure', 1), ('error', 1), ('pending', 0)])
+def test_a_part_asked_again_after_it_was_told_runs_again_never_reposts_its_record(
+    home: Path, monkeypatch: pytest.MonkeyPatch, told: str, submits: int
+) -> None:
+    """2026-12-22: ``forge request full`` on a red part posted the morning's record again; no job was submitted.
+
+    PLANTED CONTROL: ``pending`` -- a finished run nothing was told of (a crash before its post) is adopted.
+    """
+    store, slurm = _Store(), _Slurm(home / 'r')
+    posted: list[Path] = []
+    monkeypatch.setattr(forgecarry, 'post', lambda _root, path: posted.append(path) or 'posted')
+    slurm.recorded, slurm.done = ['777'], True
+    store.add(told, 'what this part was last told')
+    _start(home, store)
+    assert _tick(store, slurm) is None, 'this cluster ends a run at once: gathered and published in one tick'
+    assert posted == [home / 'r']
+    assert slurm.submits == submits
+
+
+def test_a_part_told_before_still_adopts_a_run_that_is_going(home: Path) -> None:
+    store, slurm = _Store(), _Slurm(home / 'r')
+    slurm.recorded = ['777']
+    store.add('error', 'released retryable')
+    _start(home, store)
+    after = _tick(store, slurm)
+    assert after is not None
+    assert (after.job_ids, slurm.submits) == (('777',), 0)
+
+
+def test_the_cluster_reads_a_run_as_finished_by_its_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run: Any = SimpleNamespace(sha='a' * 40, platform='base')
+    going = {'rounds': [], 'prep_job': {'job_id': 77}}
+    assert not _prep_cluster(tmp_path, monkeypatch, going).finished(run)
+    assert _prep_cluster(tmp_path, monkeypatch, {**going, 'record': {}}).finished(run)
 
 
 def test_orphaned_jobs_raise_an_alarm_and_are_never_resubmitted(home: Path) -> None:
@@ -2218,9 +2258,9 @@ def test_an_incremental_run_submits_only_the_test_files_its_diff_reaches(
     monkeypatch.setattr(forgeslurm, 'seat_builds', lambda _root, _sha: None)
     monkeypatch.setattr(forgeslurm, 'submit_run', lambda spec, *_a, **_k: seen.append(spec) or {'rounds': []})
     monkeypatch.setattr(
-        forgeslurm, 'reached_tests', lambda _root, ref, sha: reach if (ref, sha) == ('integ', SHA) else None
+        forgescope, 'reached_tests', lambda _root, ref, sha: reach if (ref, sha) == ('integ', SHA) else None
     )
-    monkeypatch.setattr(forgeslurm, 'load_policy', lambda _root: SimpleNamespace(integration='integ'))
+    monkeypatch.setattr(forgescope, 'load_policy', lambda _root: SimpleNamespace(integration='integ'))
     cluster = forgeslurm.SlurmCluster(tmp_path, cast('Any', SimpleNamespace(grants=[])), Config(), lambda _g: None)
     run = forgerunstate.Run('https://f/o/r.git', SHA, PR_REF, 'tests', str(tmp_path), HERE.description(), scope=scope)
     assert cluster.submit(run) == []

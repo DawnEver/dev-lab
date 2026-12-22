@@ -366,12 +366,12 @@ def _submit(
     alarm: Callable[[Alarm], None],
     tag: str,
 ) -> Run | None:
-    """*run* submitted: Slurm's recorded jobs adopted, else ``submitting`` journaled then sbatch; ``None``: orphans.
+    """*run* submitted: jobs :func:`forgerunpost.adoptable` gives adopted, else journaled then sbatch; ``None``: held.
 
     Jobs of the run's name under a ``claimed`` run alarm and wait (never journaled as ours); under a
     ``submitting`` run they are this run's interrupted submit: cancelled, and the run submitted afresh.
     """
-    ids = cluster.submitted(run)
+    ids = forgerunpost.adoptable(client, run, cluster)
     if not ids:
         orphans = cluster.orphans(run)
         if orphans and run.phase == CLAIMED_PHASE:
