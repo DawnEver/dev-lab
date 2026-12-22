@@ -394,7 +394,7 @@ def tick(
         held = holds(claims_of(config_path(), origin_url(root)) if claims is None else claims, policy.integration)
         ranked = opened(ranked, held, lines)
         opted = (not mine and opted_in(built, now)) if borrow is None else borrow
-        taken.defer = deferral(cards, now=now, borrow=opted, mine=mine)
+        taken.defer = deferral(cards, now=now, borrow=opted, mine=mine, here=taken, me=card_host(machine, seat))
     consider(taken, ranked, slice_s, lambda: clock() - began)
     answered = set()
     answers = [

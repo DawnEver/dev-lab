@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import entry_points
@@ -18,12 +19,14 @@ from dev_lab.dev.forgeaffinity import (
     DEFERRED,
     HELD,
     NO_VERIFY_SEAT,
+    ROOMIER,
     claims_of,
     covers,
     declared,
     deferral,
     defers,
     holds,
+    roomier,
 )
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.hpcaccount import spec
@@ -84,6 +87,31 @@ def test_only_the_users_opt_in_lets_a_research_seat_claim_a_verify_part() -> Non
     assert defers('tests/base', hosts=['ada/v1'], borrow=False).startswith(DEFERRED), (
         'PLANTED CONTROL: without it, it waits'
     )
+
+
+def _roomy(host: str, files: float, *, cpu: float = 90.0, held: bool = False) -> HostCard:
+    at = NOW - timedelta(hours=1) if held else NOW
+    seen = {'pid': 1, 'since': at.isoformat(), 'phase': 'sweep', 'seen': NOW.isoformat()} if held else {}
+    supply = {'files': files, 'cpu': cpu, 'submits': 99.0}
+    return dataclasses.replace(_card(host, at=at), supply=supply, held=seen)
+
+
+def test_a_part_goes_to_the_verify_account_with_room_only_while_it_can_take_it() -> None:
+    """Measured 2026-12-22: the account at 84 % of its files held 25 parts, the one at 57 % held 5.
+
+    PLANTED CONTROLS: like room, no core left, a held tick, no quota read here, and a head this seat already runs.
+    """
+    part = _part('a' * 40, age_min=1)
+
+    def leaves(card: HostCard, *, files: float | None = 300_000, runs: tuple[str, ...] = ()) -> str:
+        return roomier([_roomy('ada/me', 1e9), card], me='ada/me', files=files, runs=runs, now=NOW)(part)
+
+    assert leaves(_roomy('ada/other', 900_000)).startswith(ROOMIER)
+    assert leaves(_roomy('ada/other', 500_000)) == ''
+    assert leaves(_roomy('ada/other', 900_000, cpu=0)) == ''
+    assert leaves(_roomy('ada/other', 900_000, held=True)) == ''
+    assert leaves(_roomy('ada/other', 900_000), files=None) == ''
+    assert leaves(_roomy('ada/other', 900_000), runs=(part.sha,)) == ''
 
 
 def test_a_request_is_never_deferred() -> None:
