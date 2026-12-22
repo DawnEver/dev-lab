@@ -174,6 +174,11 @@ def _abandon(env: Path, *, apply: bool) -> str:
     return line
 
 
+def _freed(line: str, size: int) -> int:
+    """*size* when *line* says the environment went (or would go), 0 when it says it was kept."""
+    return size if line.startswith(('reclaimed', 'would remove')) else 0
+
+
 def _stale_lock(root: Path) -> str:
     """Remove :data:`BUILD_LOCK` when no process holds it and no build marker is left; the line saying so, or ``''``."""
     home = venv_home(Path(root))
@@ -272,8 +277,8 @@ def main(argv: Sequence[str] | None = None, *, census: Census = processes) -> in
             if row.keep:
                 lines.append(f'  keep         {row.env.name}  ({row.keep})')
                 continue
-            total += row.bytes
             line = reclaimed(row.env) if args.apply else f'would remove {row.env.name}'
+            total += _freed(line, row.bytes)
             lines.append(f'  {line}  {_gib(row.bytes)}')
         if half := builds(root, census=lambda: table):
             lines.append('  half-built (.building marker; abandoned builds go: builder dead or marker past the wall):')
@@ -281,8 +286,9 @@ def main(argv: Sequence[str] | None = None, *, census: Census = processes) -> in
             if row.keep:
                 lines.append(f'  keep         {row.env.name}  ({row.keep})')
                 continue
-            total += row.bytes
-            lines.append(f'  {_abandon(row.env, apply=args.apply)}  {_gib(row.bytes)}')
+            line = _abandon(row.env, apply=args.apply)
+            total += _freed(line, row.bytes)
+            lines.append(f'  {line}  {_gib(row.bytes)}')
         if args.apply and (line := _stale_lock(root)):
             lines.append(f'  {line}')
     verb = 'reclaimed' if args.apply else 'reclaimable'
