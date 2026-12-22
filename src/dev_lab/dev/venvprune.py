@@ -45,7 +45,7 @@ from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.diskusage import measure
 from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.servelock import held
-from dev_lab.dev.venvcurrent import BUILD_LOCK, BUILDING, RECLAIMING, building, reclaimed
+from dev_lab.dev.venvcurrent import BUILD_LOCK, BUILDING, RECLAIMING, building, is_own, reclaimed
 from dev_lab.dev.venvcurrent import reclaim as reclaim_plain
 from dev_lab.dev.venvpointer import POINTER, is_link, named
 from dev_lab.dev.venvpointer import home as venv_home
@@ -117,6 +117,8 @@ def plan(
             keep = 'newest'
         elif lent := borrowers(env, checkouts=trees):
             keep = f'lent to {len(lent)} overlay(s)'
+        elif is_own(env):
+            keep = 'held by this process'
         elif users := removal_holders(env, census=lambda: table):
             keep = f'held by {len(users)} process(es)'
         else:
