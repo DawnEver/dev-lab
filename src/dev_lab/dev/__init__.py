@@ -638,6 +638,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgereview_scope` -- what a review reads: the own change, minus generated files, in lens slices.
 * :mod:`dev_lab.dev.forgereview_stands` -- a review that stands, or is asked again: a later head reuses the verdict.
 * :mod:`dev_lab.dev.breakglasswaiver` -- what break-glass still meets: security, a dependency file's receipt.
+* :mod:`dev_lab.dev.seatreview` -- another seat's security review stands in until the judge's first verdict.
 * :mod:`dev_lab.dev.judgefindings` -- the judge's findings at landing: security holds, the rest become backlog rows.
 * :mod:`dev_lab.dev.trunkred` -- a red base verdict on the integration tip is filed, per failing test, to its owner.
 * :mod:`dev_lab.dev.ownedfiles` -- every source file and data/cases/<dir> has one owning task: refused when added.

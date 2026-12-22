@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev import seatreview
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgegates import Wall, static_walls
@@ -114,7 +115,8 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'dev_lab.dev.forge admission {pull.number} says the record',
         ))  # fmt: skip
     # D172/D173: the judge's state holds at every door, break-glass too, failing closed when a review is needed
-    walls += security_walls(client, pull, needs_review=record.review_required)
+    unread = record.review_required and not seatreview.stands(root, client, pull)  # D188: a seat stands in
+    walls += security_walls(client, pull, needs_review=unread)
     if breakglass:  # D172: the version (D220) and a new name's receipt are waived with the rest
         # D177: of the static checks the owner-DAG alone stays; layout and the opt-in evidence walls are waived
         return [*walls, *(wall for wall in static_walls(root, pull) if wall.rule == OWNER_DAG)]
@@ -132,7 +134,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'land it by break-glass inside an open wave: python -m dev_lab.dev.forge pr breakglass {pull.number} '
             f'--queue --reason "..."; the forge merges it once the family binds its tests to {accepted}',
         ))  # fmt: skip
-    if record.review_required and not any(
+    if unread and not any(
         one.context == REVIEW_CONTEXT and one.state == 'success' for one in status_list(client, head)
     ):
         walls = [wall for wall in walls if wall.rule != REVIEW]  # one cause, said once
