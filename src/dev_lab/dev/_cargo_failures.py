@@ -72,6 +72,7 @@ REASON_CHARS: Final = 300
 #: How much of a broken run's own words its record keeps (:func:`_excerpt`): lines, and characters.
 EXCERPT: Final = 60
 EXCERPT_CHARS: Final = 4000
+SCRIPT_LINES: Final = 8
 #: ``Running tests/x.rs (<target dir>/deps/<binary>-<hash>)`` -- the test binary the next results belong to.
 _RUNNING: Final = re.compile(r'^\s*Running \S+ \((?:.*[/\\])?(?P<binary>[^/\\]+?)-[0-9a-f]+(?:\.exe)?\)\s*$')
 #: ``Doc-tests numerics`` -- the doctest binary of a crate.
@@ -86,6 +87,8 @@ _PANICKED: Final = re.compile(r"^thread '.*' panicked at (?P<at>\S+?):?\s*$")
 _CODED_ERROR: Final = re.compile(r'^error\[\w+\]: .+')
 #: ``error: could not compile ...`` -- any cargo/rustc error line.
 _ERROR: Final = re.compile(r'^error: .+')
+#: ``warning: <crate>@<version>: ...`` -- what a build script said through cargo, a C compiler's own words among it.
+_SCRIPT_SAID: Final = re.compile(r'^warning: \S+@\d\S*: ')
 #: ``E0308`` -- a rustc error code, a build break rather than a lint.
 _RUSTC_CODE: Final = re.compile(r'^E\d+$')
 
@@ -142,10 +145,16 @@ def _first_error(output: str) -> str:
 
 
 def _excerpt(output: str) -> str:
-    """What a broken run said from its first error on -- a build script's stderr stands well below it -- bounded."""
+    """What a broken run said from its first error on -- a build script's stderr stands well below it -- bounded.
+
+    Before it stand the last lines a build script said through cargo: cargo prints them above the error, and there alone
+    is why a C or assembly file did not build (measured 2026-12-22: the record held the ``cc`` command, not its words).
+    """
     lines = [text for line in output.splitlines() if (text := shown(line)) and not text.lstrip().startswith('cargo:')]
     at = next((n for n, one in enumerate(lines) if _ERROR.match(one) or _CODED_ERROR.match(one)), len(lines) - EXCERPT)
-    return '\n'.join(lines[max(0, at) :][:EXCERPT])[:EXCERPT_CHARS]
+    at = max(0, at)
+    said = [one[:REASON_CHARS] for one in lines[:at] if _SCRIPT_SAID.match(one)][-SCRIPT_LINES:]
+    return '\n'.join([*said, *lines[at:][:EXCERPT]])[:EXCERPT_CHARS]
 
 
 def _object(value: object) -> dict[str, object]:

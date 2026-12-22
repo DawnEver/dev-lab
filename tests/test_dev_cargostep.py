@@ -547,6 +547,8 @@ def test_the_crates_are_unpacked_once_before_any_task_and_a_failed_fetch_stops_n
 def test_a_broken_build_scripts_own_words_reach_the_record() -> None:
     output = (
         '   Compiling tract-linalg v0.23.11\n'
+        'warning: unused variable: `x`\n'
+        'warning: tract-linalg@0.23.11: a.S:4: Error: bad debug line\n'
         'error: failed to run custom build command for `tract-linalg v0.23.11`\n\nCaused by:\n'
         "  process didn't exit successfully (exit status: 1)\n  --- stdout\n"
         + '  cargo:rerun-if-changed=x\n' * 200
@@ -556,6 +558,8 @@ def test_a_broken_build_scripts_own_words_reach_the_record() -> None:
     assert text.splitlines()[0].endswith('error: failed to run custom build command for `tract-linalg v0.23.11`')
     assert 'no such instruction' in text
     assert 'rerun-if-changed' not in text
+    assert 'a.S:4: Error: bad debug line' in text, 'cargo prints the compiler above the error'
+    assert 'unused variable' not in text
 
 
 def test_a_red_targeted_crate_step_names_each_failing_test(tmp_path: Path) -> None:
