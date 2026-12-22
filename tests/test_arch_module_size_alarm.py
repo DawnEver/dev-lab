@@ -87,7 +87,6 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/branchdelete.py': 319,  # D170 (1): to be split
     'src/dev_lab/dev/branchprune.py': 326,  # D170 (1): to be split
     'src/dev_lab/dev/branchset.py': 334,  # D170 (1): to be split
-    'src/dev_lab/dev/cargostep.py': 310,  # D170 (1): to be split
     'src/dev_lab/dev/dep.py': 381,  # D170 (1): to be split
     'src/dev_lab/dev/devhost.py': 382,  # D170 (1): to be split
     'src/dev_lab/dev/footprint.py': 370,  # D170 (1): to be split
