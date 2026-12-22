@@ -42,7 +42,7 @@ def home_rules(home: Path, root: Path, policy: Policy, now: datetime) -> list[Do
 
 
 def registry_rule(home: Path, policy: Policy, now: datetime) -> list[Doomed]:
-    """Stale extracted crate sources (:mod:`.retentionrust`)."""
+    """Crate sources extracted ``min_age`` ago, for an account with no job (:mod:`.retentionrust`)."""
     young = timedelta(seconds=policy.min_age)
     return [Doomed(p, _rust.RULE_REGISTRY) for p in _rust.registry_sources(home / '.cargo', now, young)]
 

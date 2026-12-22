@@ -125,3 +125,7 @@ def test_extracted_sources_go_and_the_crate_cache_stays(tmp_path: Path) -> None:
     gone = {d.path for d in plan.doomed if d.rule == RULE_REGISTRY}
     assert gone == {src}
     assert all(d.path != crate for d in plan.doomed)
+    busy = _plan(home, checkout, idle=False)
+    assert not [d for d in busy.doomed if d.rule == RULE_REGISTRY], (
+        'a running build reads sources of any age (2026-12-22)'
+    )
