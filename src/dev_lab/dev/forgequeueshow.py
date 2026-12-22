@@ -63,7 +63,7 @@ def _holds(host: Mapping[str, Any]) -> str:
 def _flying(row: Mapping[str, Any]) -> str:
     """One in-flight line; a run that lost ids names the whole command that reads them."""
     progress = row['progress'] or 'no progress posted'
-    door = f' -- read them: {forgerunshow.show_command(row["sha"])}' if forgerunshow.LOST.search(progress) else ''
+    door = f' -- read them: {forgerunshow.show_command(row["sha"])}' if forgerunshow.RERUN.search(progress) else ''
     return f'  {row["candidate"]}  {row["owner"]} ({row["login"]})  {progress}{door}'
 
 

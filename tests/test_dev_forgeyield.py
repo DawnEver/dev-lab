@@ -50,15 +50,23 @@ class _Cluster:
     def __init__(self) -> None:
         self.now = 1000.0
         self.started: dict[str, list[Started]] = {}
+        self.pending: dict[str, int] = {}  # a run not named here has one
+        self.ended: set[str] = set()
+        self.spent: dict[str, int] = {}  # rounds; a run not named here is in its first
         self.withdrawn: list[str] = []
         self.cut: list[str] = []
 
     def withdraw(self, run: Run) -> list[str]:
         self.withdrawn.append(run.sha)
+        self.pending[run.sha] = 0
         return [one.job_id for one in self.started.get(run.sha, [])]
 
     def started_tasks(self, run: Run) -> Draining:
-        return Draining(self.now, tuple(self.started.get(run.sha, [])))
+        tasks = tuple(self.started.get(run.sha, []))
+        return Draining(self.now, tasks, self.pending.get(run.sha, 1), run.sha in self.ended)
+
+    def rounds(self, run: Run) -> list[dict[str, Any]]:
+        return [{}] * self.spent.get(run.sha, 1)
 
     def cancel_tasks(self, run: Run, ids: list[str]) -> list[str]:
         self.cut += ids
@@ -113,20 +121,48 @@ def test_a_queued_integration_run_holds_pr_claims_and_withdraws_their_unstarted_
     assert cluster.cut == [], 'a started task within its deadline is never cancelled'
 
 
-def test_a_drained_yielding_run_is_released_retryable_whatever_integration_does_next() -> None:
-    busy = _run('pr/y', 'c' * 40)
+def test_a_run_with_nothing_pending_is_left_to_be_gathered() -> None:
+    """2026-12-22: a run whose four tasks had all COMPLETED was released ungathered and ran again."""
+    done_run, last = _run('pr/x', 'b' * 40), _run('pr/y', 'c' * 40)
     cluster, client, said, alarms = _Cluster(), _Client(), [], []
-    cluster.started['c' * 40] = [Started('7_0', 900.0, 3600.0)]
-    _preempt([_run(INTEGRATION, 'a' * 40), busy], cluster, client, said, alarms)
-    cluster.started = {'a' * 40: [Started('8_0', 1000.0, 3600.0)]}  # integration started; the PR task finished
-    (left,) = [one for one in forgerunstate.live(REPO) if one.ref == 'pr/y']
+    cluster.pending = {'b' * 40: 0, 'c' * 40: 0}
+    cluster.ended = {'b' * 40, 'c' * 40}
+    cluster.started['c' * 40] = [Started('7_3', 900.0, 3600.0)]
+    done = _preempt([_run(INTEGRATION, 'a' * 40), done_run, last], cluster, client, said, alarms)
+    assert [one.sha for one in done.runs] == ['a' * 40, 'b' * 40, 'c' * 40], 'both advance: the next gather reads them'
+    assert (cluster.withdrawn, client.posts) == ([], [])
+    assert done.holds is not None, 'no new PR head is claimed all the same'
+
+
+def test_a_yielding_run_that_worked_keeps_its_answers_and_goes_on_after_the_hold() -> None:
+    """Two of its tasks ended, the rest pend: those are withdrawn, nothing is released, and later it advances."""
+    cluster, client, said, alarms = _Cluster(), _Client(), [], []
+    cluster.ended = {'b' * 40}
+    _preempt([_run(INTEGRATION, 'a' * 40), _run('pr/x', 'b' * 40)], cluster, client, said, alarms)
+    assert cluster.withdrawn == ['b' * 40], 'P1: its unstarted tasks go'
     done = _preempt([*forgerunstate.live(REPO)], cluster, client, said, alarms)
-    assert done.holds is None
-    assert [one.sha for one in done.runs] == ['a' * 40]
-    assert left.yielded_to
-    assert [one.sha for one in forgerunstate.live(REPO)] == ['a' * 40]
-    assert client.posts[-1]['state'] == 'error'
-    assert client.posts[-1]['description'].startswith(REQUEUES)
+    assert [one.sha for one in done.runs] == ['a' * 40], 'while the hold stands no gather submits them again'
+    assert [post for post in client.posts if post['state'] == 'error'] == [], 'its claim is kept'
+    cluster.now += _bound() + 60
+    done = _preempt([*forgerunstate.live(REPO)], cluster, client, said, alarms)
+    assert done.holds is None, 'a kept run occupies nothing, so the hold lifts at its bound'
+    assert {one.sha: one.yielded_to for one in done.runs} == {'a' * 40: '', 'b' * 40: ''}, 'it goes on'
+
+
+def test_a_drained_yielding_run_goes_on_once_integration_started_or_is_released_with_its_rounds_spent() -> None:
+    cluster, client, said, alarms = _Cluster(), _Client(), [], []
+    for sha in ('c' * 40, 'd' * 40):
+        cluster.started[sha] = [Started('7_0', 900.0, 3600.0)]
+    cluster.spent['d' * 40] = 3
+    _preempt(
+        [_run(INTEGRATION, 'a' * 40), _run('pr/y', 'c' * 40), _run('pr/z', 'd' * 40)], cluster, client, said, alarms
+    )
+    cluster.started = {'a' * 40: [Started('8_0', 1000.0, 3600.0)]}  # integration started; the PR tasks finished
+    done = _preempt([*forgerunstate.live(REPO)], cluster, client, said, alarms)
+    assert sorted(one.sha for one in done.runs) == ['a' * 40, 'c' * 40]
+    assert sorted(one.sha for one in forgerunstate.live(REPO)) == ['a' * 40, 'c' * 40], 'a fourth round would lose it'
+    (release,) = [post for post in client.posts if post['state'] == 'error']
+    assert release['description'].startswith(REQUEUES)
 
 
 @pytest.mark.parametrize('integration_started', [True, False], ids=['integration-running', 'integration-absent'])
@@ -228,7 +264,7 @@ def test_pr_heads_claimed_after_the_lift_are_not_withdrawn_again_unless_their_ta
     cluster.started['e' * 40] = []
     cluster.now += 60
     done = _preempt([*forgerunstate.live(REPO)], cluster, client, said, alarms)
-    assert done.holds is not None, 'drained and released this tick: still held'
+    assert done.holds is not None, 'drained this tick: still held'
     cluster.now += 60
     assert _preempt([*forgerunstate.live(REPO)], cluster, client, said, alarms).holds is not None, 'the bound runs anew'
     cluster.now += _bound() + 60

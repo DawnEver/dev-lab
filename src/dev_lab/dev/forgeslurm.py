@@ -320,14 +320,17 @@ class SlurmCluster:
         """
         state, shell = load_state(run.sha, run.platform, self.machine, self._runners())
         names = ','.join((job_name(run.sha, run.platform), *run.job_aliases))
-        lines = shell(f"date +%s; squeue -h --me -n {names} -t {STARTED} -o '%i|%M'", None).split()
+        lines = shell(f"date +%s; squeue -h -r --me -n {names} -o '%i|%M|%T'", None).split()
         now = float(lines[0])
         measured = Measured.of(learned.learned(run.repo_url))
         cost, safety = self.config.cost, self.config.policy.safety
         manifests: dict[str, dict[str, Any]] = {}
         tasks: list[Started] = []
-        for row in lines[1:]:
-            job_id, _, elapsed = row.partition('|')
+        rows = [row.split('|') for row in lines[1:]]
+        pending = sum(1 for *_, at in rows if at == 'PENDING')
+        for job_id, elapsed, at in rows:
+            if at not in STARTED.split(','):
+                continue
             base, _, index = job_id.partition('_')
             ids: list[list[str]] = []
             for one in state['rounds']:
@@ -339,7 +342,9 @@ class SlurmCluster:
                     ids = [list(item.get('ids', ())) for item in manifests[run_dir]['items'][start:stop]]
             seconds = sum(measured.estimate(ids, cost)[0]) if ids else cost.seconds
             tasks.append(Started(job_id, now - parse_duration(elapsed), seconds * safety))
-        return Draining(now, tuple(tasks))
+        rounds = state['rounds']
+        ended = len(rounds) > 1 or (bool(rounds) and len(rounds[-1]['shards']) > pending + len(tasks))
+        return Draining(now, tuple(tasks), pending, ended)
 
     def cancel_tasks(self, run: Run, ids: list[str]) -> list[str]:
         """``scancel`` exactly these tasks of *run*, under the account holding its run state."""

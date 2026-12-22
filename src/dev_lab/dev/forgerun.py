@@ -288,7 +288,7 @@ def _gather(
         say(f'{tag}: running (job {run.job_ids[-1]}, round {len(run.job_ids)})')
         run, lost, rounds = forgerunshow.publish_rounds(client, run, cluster, say, tag)
         progress = cluster.progress(run)
-        said = f'{progress}; {forgerunshow.lost_words(lost, rounds)}' if lost else progress  # the queue names the door
+        said = f'{progress}; {forgerunshow.rerun_words(lost, rounds)}' if lost else progress  # the queue names the door
         return forgerunpost.report(client, run, said, lease, say)
     forgerunpost.killed(client, run, cluster.killed(run, record), say, tag)
     if spent := budget_alarm(run.repo_url, run.sha, budget_spent(record)):

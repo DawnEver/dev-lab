@@ -133,10 +133,15 @@ class Started:
 
 @dataclass(frozen=True)
 class Draining:
-    """A run's started tasks as the cluster read them, and the cluster's clock *now* at that read."""
+    """A run's started tasks as the cluster read them, and the cluster's clock *now* at that read.
+
+    *pending* counts its tasks still queued; *ended* says a task of it has ended, so it holds answers to gather.
+    """
 
     now: float
     tasks: tuple[Started, ...]
+    pending: int = 0
+    ended: bool = False
 
 
 @dataclass(frozen=True)

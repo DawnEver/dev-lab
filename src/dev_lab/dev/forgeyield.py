@@ -9,10 +9,13 @@ in one tick (:func:`preempt`):
 
 1. claims NO new run of any other ref of that repo (:attr:`Preempted.holds`, a tick's ``yields``);
 2. withdraws the NOT-YET-STARTED tasks of its runs of every other ref (the cluster's withdraw, as NEWEST-HEAD-ONLY
-   does, :mod:`dev_lab.dev.forgesupersede`); a run with no started task is released :data:`RETRYABLE` at once, one
-   with started tasks drains them to their deadline (:func:`dev_lab.dev.forgesupersede.overdue`) and is released
-   :data:`RETRYABLE` once none runs -- its claim goes back to the queue, never judged. Each says one line naming
-   the integration run it yields to;
+   does, :mod:`dev_lab.dev.forgesupersede`). A run none of whose tasks ever started is released :data:`REQUEUES` at
+   once: its claim goes back to the queue, never judged. One that has WORKED keeps its claim and its answers: its
+   started tasks drain to their deadline (:func:`dev_lab.dev.forgesupersede.overdue`), it stays while the hold
+   stands, then goes on, and its next gather folds what ran and submits the rest. It is released instead once its
+   retry rounds are spent (the rest would settle as lost). Each says one line naming the integration run it yields
+   to. A run with NOTHING PENDING has nothing to give back and is left alone: measured 2026-12-22, a run whose four
+   tasks had all COMPLETED was released ungathered and ran again;
 3. raises one ``run`` alarm once the integration run has waited past :data:`QUEUED_ALARM_AFTER`, naming it and the
    runs of other refs still holding this seat's jobs -- a wait that was silent before.
 
@@ -41,6 +44,7 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons.compute.model import Candidate
+from lab_commons.hpc.run import RETRIES
 
 from dev_lab.dev import forgerunpost
 from dev_lab.dev.forgealarm import RUN, Alarm
@@ -80,11 +84,11 @@ def waiting(run: Run, cluster: Cluster, integration: str) -> bool:
 
 
 def occupying(runs: Sequence[Run], cluster: Cluster, *, integration: str, trunk: str) -> list[Run]:
-    """The seat's runs of other refs whose tasks hold the allocation now: draining a yield, or a task started."""
+    """The seat's runs of other refs whose tasks hold the allocation now: one whose tasks ended holds nothing."""
     return [
         run for run in runs
         if run.ref not in {integration, trunk}
-        and (run.yielded_to or (run.job_ids and cluster.started_tasks(run).tasks))
+        and run.job_ids and cluster.started_tasks(run).tasks
     ]  # fmt: skip
 
 
@@ -101,7 +105,7 @@ def preempt(
 ) -> Preempted:
     """The module docstring's tick over this seat's *runs* of one repo; the runs left for the advance.
 
-    A yielding run (released, or draining) is never advanced: its withdrawn tasks are no result to gather.
+    A yielding run is never advanced: a gather would submit its withdrawn tasks again, ahead of integration.
     """
     found = next((run for run in runs if waiting(run, cluster, integration)), None)
     ahead = occupying(runs, cluster, integration=integration, trunk=trunk) if found else []
@@ -111,8 +115,9 @@ def preempt(
     kept: list[Run] = []
     for run in runs:
         if run.yielded_to:
-            _drain(run, cluster=cluster, client=client, lease=lease, say=say)
-        elif holding and queued and run.ref not in {integration, trunk} and _unstarted_held(run):
+            left = _drain(run, holding=holding, cluster=cluster, client=client, lease=lease, say=say)
+            kept += [left] if left and not left.yielded_to else []
+        elif holding and queued and run.ref not in {integration, trunk} and _gives_back(run, cluster):
             _yield(run, queued, cluster=cluster, client=client, lease=lease, say=say)
         elif run.ref == integration:
             kept.append(_clocked(run, queued, cluster=cluster, ahead=ahead, alarm=alarm))
@@ -152,9 +157,12 @@ def seat_yields(
     return list(done.runs), done.holds
 
 
-def _unstarted_held(run: Run) -> bool:
-    """Whether *run* holds tasks that may still start here: submitted jobs, or a claim not yet submitted."""
-    return bool(run.job_ids) or run.phase == CLAIMED_PHASE
+def _gives_back(run: Run, cluster: Cluster) -> bool:
+    """Whether *run* holds tasks that may still start here: some pending, or a claim or a build with no round yet."""
+    if not run.job_ids:
+        return run.phase == CLAIMED_PHASE
+    look = cluster.started_tasks(run)
+    return bool(look.pending) or not (look.tasks or look.ended)
 
 
 def _cleared(run: Run, ahead: Sequence[Run], cluster: Cluster) -> Run:
@@ -180,22 +188,28 @@ def _reason(sha: str) -> str:
 def _yield(
     run: Run, queued: Run, *, cluster: Cluster, client: Client, lease: timedelta, say: Callable[[str], None]
 ) -> Run | None:
-    """Withdraw *run*'s unstarted tasks; release it retryable now, or keep it draining its started ones."""
+    """Withdraw *run*'s unstarted tasks; release it now when none ever started, else keep it and its answers."""
     tag = run_tag(run.platform, run.sha)
+    ended = bool(run.job_ids) and cluster.started_tasks(run).ended
     started = cluster.withdraw(run) if run.job_ids else []
-    if not started:
+    if not started and not ended:
         say(f'{tag}: {YIELDS_TO} {queued.sha[:12]} -- pending tasks withdrawn, released retryable')
         forgerunpost.release(client, run, _reason(queued.sha), say)
         drop(run)
         return None
     now = cluster.started_tasks(run).now
     run = forgerunpost.step(run, yielded_to=queued.sha, superseded_at=now)
-    say(f'{tag}: {YIELDS_TO} {queued.sha[:12]} -- pending tasks withdrawn, draining jobs {" ".join(started)}')
+    say(f'{tag}: {YIELDS_TO} {queued.sha[:12]} -- pending tasks withdrawn, draining jobs {" ".join(started) or "none"}')
     return forgerunpost.report(client, run, f'{YIELDS_TO} {queued.sha[:12]}: draining', lease, say)
 
 
-def _drain(run: Run, *, cluster: Cluster, client: Client, lease: timedelta, say: Callable[[str], None]) -> Run | None:
-    """A yielding run's started tasks, drained to their deadline; released retryable once none runs."""
+def _drain(
+    run: Run, *, holding: bool, cluster: Cluster, client: Client, lease: timedelta, say: Callable[[str], None]
+) -> Run | None:
+    """A yielding run's started tasks drained to their deadline; then kept while *holding*, and going on after it.
+
+    Its withdrawn tasks spend one round of :data:`~lab_commons.hpc.run.RETRIES`: with none left it is released.
+    """
     tag = run_tag(run.platform, run.sha)
     drain = cluster.started_tasks(run)
     cut = cluster.cancel_tasks(run, late) if (late := overdue(drain, since=run.superseded_at)) else []
@@ -203,6 +217,11 @@ def _drain(run: Run, *, cluster: Cluster, client: Client, lease: timedelta, say:
         say(f'{tag}: {YIELDS_TO} {run.yielded_to[:12]} -- past their deadline, tasks {" ".join(cut)} cancelled')
     if [one for one in drain.tasks if one.job_id not in cut]:
         return forgerunpost.report(client, run, f'{YIELDS_TO} {run.yielded_to[:12]}: draining', lease, say)
+    if 0 < len(cluster.rounds(run)) <= RETRIES:
+        if holding:
+            return forgerunpost.report(client, run, f'{YIELDS_TO} {run.yielded_to[:12]}: answers kept', lease, say)
+        say(f'{tag}: yielded to the integration run {run.yielded_to[:12]} -- goes on with what is left')
+        return forgerunpost.step(run, yielded_to='', superseded_at=0.0)
     say(f'{tag}: {YIELDS_TO} {run.yielded_to[:12]} -- drained, released retryable')
     forgerunpost.release(client, run, _reason(run.yielded_to), say)
     drop(run)

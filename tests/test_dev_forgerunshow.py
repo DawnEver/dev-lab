@@ -91,8 +91,8 @@ def test_a_round_with_an_oom_a_timeout_and_a_failure_publishes_all_three(
     rounds = [{'job_ids': ['11'], 'lost': [OOM, SLOW, BAD]}, {'job_ids': ['12']}]  # round 1 still running
     run, lost, folded = _publish(home, monkeypatch, rounds)
     assert (run.rounds_posted, lost, folded) == (1, 3, 1)
-    assert forgerunshow.lost_words(lost, folded) == '3 ids lost over 1 round'
-    assert forgerunshow.LOST.search(f'running 1/2; {forgerunshow.lost_words(lost, folded)}')
+    assert forgerunshow.rerun_words(lost, folded) == '3 ids run again over 1 round'
+    assert forgerunshow.RERUN.search(f'running 1/2; {forgerunshow.rerun_words(lost, folded)}')
     shown = '\n'.join(forgerunshow.show(home.client(), SHA))
     assert 'base: in flight' in shown
     assert 'round 0: 3 lost' in shown
@@ -107,7 +107,7 @@ def test_a_clean_round_publishes_no_failure(home: _Home, monkeypatch: pytest.Mon
     """PLANTED CONTROL: the same path over a clean round names no id."""
     run, lost, _ = _publish(home, monkeypatch, [{'job_ids': ['11'], 'lost': []}])
     assert (run.rounds_posted, lost) == (1, 0)
-    assert not forgerunshow.LOST.search('running 1/1 done 0/1')
+    assert not forgerunshow.RERUN.search('running 1/1 done 0/1')
     assert forgerunshow.show(home.client(), SHA) == [f'{SHA[:12]}:', 'base: in flight', '  round 0: clean']
 
 
