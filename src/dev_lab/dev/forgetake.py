@@ -172,6 +172,9 @@ class ClaimPass:
     #: Each grant's concurrent-core ceiling against its pending and running cores
     #: (:func:`dev_lab.dev.forgeslurm.cores_held`), said with its door on a cluster ``cpu`` refusal (U-HPC-CONCURRENT).
     cores_held: str = ''
+    #: The cluster runs claimed but not yet submitted that admission still charges
+    #: (:func:`dev_lab.dev.forgerounds.unsubmitted_charges`), said on a ``files`` or ``submits`` refusal.
+    unsubmitted_held: str = ''
     #: Whether the family's roles binding names THIS cluster seat's grant role as the repo's ``tests`` executor
     #: (:func:`dev_lab.dev.roles.performs_on`, D73): only then does the seat run the repo's test requests.
     runs_tests: bool = False
@@ -418,10 +421,11 @@ class ClaimPass:
                 self.parts_waiting = self.parts_waiting or wanted.key  # parts keep the seat ahead of requests
             if 'cpu' in verdict.lacking and self.cores_held:
                 return f'{NOT_ADMITTED}: {verdict.why}; {self.cores_held}; {CORES_DOOR}'
-            if 'files' not in verdict.lacking:
-                return f'{NOT_ADMITTED}: {verdict.why}'
-            self._held = self.files_held() if self._held is None else self._held
-            return f'{NOT_ADMITTED}: {verdict.why}' + (f'; {self._held}' if self._held else '')
+            said = [self.unsubmitted_held] if {'files', 'submits'} & set(verdict.lacking) else []
+            if 'files' in verdict.lacking:
+                self._held = self.files_held() if self._held is None else self._held
+                said.insert(0, self._held)
+            return '; '.join([f'{NOT_ADMITTED}: {verdict.why}', *filter(None, said)])
         seen = self.box.outlook(demand)
         if seen.over:
             self.over[wanted.key] = (wanted, demand, seen)

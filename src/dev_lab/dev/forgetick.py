@@ -280,6 +280,7 @@ def tick(
     clock: Callable[[], float] = time.monotonic,
     say: Callable[[str], None] = lambda _line: None,
     cores_held: str = '',
+    unsubmitted_held: str = '',
     request_cap: tuple[float, str] | None = None,
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
@@ -326,6 +327,7 @@ def tick(
     *cores_held* is the cluster standing's concurrent-core line (:func:`dev_lab.dev.forgeslurm.cores_held`), said
     on a ``cpu`` refusal; ``''`` on a box. *request_cap* is the seat grant's request cap and its source
     (:attr:`lab_commons.hpc.grants.Grant.request_cores`), what its running requests may hold together.
+    *unsubmitted_held* names the unsubmitted cluster runs *running* charges, said on a ``files``/``submits`` refusal.
     """
     began = clock()
     lines = _Said(say, status_flushed(root, client))
@@ -378,7 +380,8 @@ def tick(
         files_held=account_files_held if serve.hpc else lambda: '', seat_role=role,
         request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
         seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
-        cores_held=cores_held, request_cap=request_cap, allocation=_allocation(built) if serve.hpc else None,
+        cores_held=cores_held, unsubmitted_held=unsubmitted_held, request_cap=request_cap,
+        allocation=_allocation(built) if serve.hpc else None,
         runs_tests=bool(serve.hpc) and (seat_runs_tests(root) if runs_tests is None else runs_tests),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches

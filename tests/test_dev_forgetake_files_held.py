@@ -38,3 +38,10 @@ def test_a_files_refusal_states_needed_against_free_and_names_the_holder() -> No
     assert why == 'not admitted: lacking files (44263 asked, 10800 free); held by runs/aaaaaaaaaaaa 1436 files'
     assert _pass(50_000.0, held)._admission(WANTED, frozenset()) == '', 'PLANTED CONTROL: room admits'
     assert held == [1], 'the holders are counted only for a files refusal'
+
+
+def test_a_files_or_submits_refusal_names_the_unsubmitted_runs_holding_them() -> None:
+    claim = _pass(10_800.0, [])
+    claim.unsubmitted_held = 'held by 2 unsubmitted runs: aaaaaaaaaaaa:base bbbbbbbbbbbb:base'
+    why = claim._admission(WANTED, frozenset())
+    assert why.endswith('; held by 2 unsubmitted runs: aaaaaaaaaaaa:base bbbbbbbbbbbb:base'), why
