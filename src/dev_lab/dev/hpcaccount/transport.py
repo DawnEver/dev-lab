@@ -257,7 +257,7 @@ def outcomes(
     wait_s: float = DEPLOY_S,
     nap: Callable[[float], None] = time.sleep,
 ) -> int:
-    """Say each account's outcome as it ends, with its log's last :data:`TAIL` lines; the count not exiting 0.
+    """Say each account's outcome as it ends, with this run's last :data:`TAIL` log lines; the count not exiting 0.
 
     ``<user>: exit N`` is said and appended to that account's log.
 
@@ -333,7 +333,10 @@ def _progress(log: Path, seen: dict[Path, int], say: Callable[[str], None]) -> s
 
 
 def _said(user: str, log: Path, outcome: str, say: Callable[[str], None], kind: str) -> None:
-    tail = log.read_text(encoding='utf-8', errors='replace').splitlines()[-TAIL:] if log.is_file() else []
+    lines = log.read_text(encoding='utf-8', errors='replace').splitlines() if log.is_file() else []
+    # one day's runs share the log: an earlier run's failure read as this one's (measured 2026-12-22)
+    began = max((at for at, line in enumerate(lines) if line.startswith(f'[{kind}] {user} (')), default=0)
+    tail = lines[began:][-TAIL:]
     say(f'{user}: {outcome}')
     for line in tail:
         say(f'  {line}')
