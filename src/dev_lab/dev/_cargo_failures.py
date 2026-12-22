@@ -69,6 +69,9 @@ JSON: Final = '--message-format=json'
 LINTED: Final = {'clippy': frozenset({'error'}), 'doc': frozenset({'error', 'warning'})}
 #: The longest reason text a cargo cell carries; a longer one is cut with an ellipsis.
 REASON_CHARS: Final = 300
+#: How much of a broken run's own words its record keeps (:func:`_excerpt`): lines, and characters.
+EXCERPT: Final = 60
+EXCERPT_CHARS: Final = 4000
 #: ``Running tests/x.rs (<target dir>/deps/<binary>-<hash>)`` -- the test binary the next results belong to.
 _RUNNING: Final = re.compile(r'^\s*Running \S+ \((?:.*[/\\])?(?P<binary>[^/\\]+?)-[0-9a-f]+(?:\.exe)?\)\s*$')
 #: ``Doc-tests numerics`` -- the doctest binary of a crate.
@@ -136,6 +139,13 @@ def _first_error(output: str) -> str:
         (one for one in lines if _ERROR.match(one)), ''
     )
     return first.strip()
+
+
+def _excerpt(output: str) -> str:
+    """What a broken run said from its first error on -- a build script's stderr stands well below it -- bounded."""
+    lines = [text for line in output.splitlines() if (text := shown(line)) and not text.lstrip().startswith('cargo:')]
+    at = next((n for n, one in enumerate(lines) if _ERROR.match(one) or _CODED_ERROR.match(one)), len(lines) - EXCERPT)
+    return '\n'.join(lines[max(0, at) :][:EXCERPT])[:EXCERPT_CHARS]
 
 
 def _object(value: object) -> dict[str, object]:
@@ -257,7 +267,9 @@ def spawn_captured(command: list[str], *, cwd: Path) -> tuple[int, str]:
 def item_result(name: str, command: str, code: int, output: str) -> dict[str, Any]:
     """A cluster item's value: ``{'exit': 0, 'node': name}`` on a pass; on a red its exit, ``reason`` and ``failures``.
 
-    The ``reason`` is the parent cell's (:func:`cells`); ``failures`` maps each failing test's cell id to its reason.
+    The ``reason`` is the parent cell's (:func:`cells`). Of a run that broke before it judged anything it also holds
+    what cargo said there (:func:`_excerpt`): the task's output is gone with the task, and its first line alone misled.
+    ``failures`` maps each failing test's cell id to its reason.
 
     RETURNED, never raised: the entry runner records a returned non-zero exit as REJECTED (a decided red, the part a
     FAIL), but anything RAISED as ERROR -- retryable, no answer. Measured 2026-12-19: raising ``Failed`` made every red
@@ -267,8 +279,9 @@ def item_result(name: str, command: str, code: int, output: str) -> dict[str, An
         return {'exit': 0, 'node': name}
     found = cells(name, command, code, output)
     reason = found[name].cell.reason or Reason('exit', f'{name} exited {code}')
+    text = f'{reason.text}\n{_excerpt(output)}' if reason.kind in {COMPILE, ENVIRONMENT} else reason.text
     named = {one: (cell.cell.reason.text if cell.cell.reason else '') for one, cell in found.items() if one != name}
-    return {'exit': code, 'node': name, 'reason': {'kind': reason.kind, 'text': reason.text}, 'failures': named}
+    return {'exit': code, 'node': name, 'reason': {'kind': reason.kind, 'text': text}, 'failures': named}
 
 
 def step_report(name: str, command: str, code: int, output: str) -> StepReport:

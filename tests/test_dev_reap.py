@@ -1,6 +1,6 @@
 """``dev_lab.dev.reap`` -- the family's leaked processes are listed and stopped; a live or foreign one never is.
 
-PLANTED census rows drive the judgment both ways; ``test_dev_reap_real.py`` plants real processes.
+PLANTED census rows drive the judgment both ways.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import pytest
 from lab_commons.census import Process
 
 from dev_lab.dev import _reap_rows as reap_rows
-from dev_lab.dev import liverun, reap, stoprun
+from dev_lab.dev import liverun, msystree, reap, stoprun
 
 _OLD_VENV = 'C:/old/.venvs/abc-20261101T000000Z/Scripts/python.exe'
 _WALLS = f'{_OLD_VENV} -m dev_lab.dev.walls refused --rule TREE-HAS-A-LIVE-RUN --reason agent-guard'
@@ -316,6 +316,35 @@ def test_a_background_run_of_a_live_session_is_kept_though_its_shell_is_dead(tmp
     """2026-12-05: a harness's per-call shell exits by design; the run's environment names its live session."""
     census = [_p(5, 2, _CLAUDE, age=90000.0, exe=_CLAUDE), _p(48996, 46696, _BREAKGLASS)]
     assert _owned(census, tmp_path, {48996: 5}) == []
+
+
+def test_a_session_whose_client_updated_itself_still_owns_its_runs(tmp_path: Path) -> None:
+    """Measured 2026-12-22: the running client's file is renamed by its update, and its runs lost their owner."""
+    session = _p(5, 2, 'C:/bin/claude.EXE --continue', age=90000.0, exe='C:/bin/claude.exe.old.1797507001516.6392')
+    assert _owned([session, _p(48996, 46696, _BREAKGLASS)], tmp_path, {48996: 5}) == []
+
+
+def test_a_script_git_bash_execed_is_still_inside_the_timeout_above_it(tmp_path: Path) -> None:
+    """``timeout 45m bash -c 'sleep 25m; bash scratch/x.sh'``: the exec ended the Windows parent, not the bound.
+
+    PLANTED CONTROLS: the same rows without Git Bash's table, and past the bound.
+    """
+    listing = (
+        '      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND\n'
+        '   623518       1  623518       1292  ?        9253020 14:17:39 /usr/bin/bash\n'
+        '   623521  623518  623521        300  ?        9253020 14:17:39 /usr/bin/timeout\n'
+        'S  623522  623521  623521        301  ?        9253020 14:42:39 /usr/bin/bash\n'
+    )
+    parents = msystree.parsed(listing)
+    assert parents == {300: 1292, 301: 300}
+    bound = "timeout 45m bash -c 'sleep 25m; bash /d/repo/scratch/wave/x.sh'"
+
+    def census(age: float) -> list[Process]:
+        return [_p(300, 999, bound, age=age), _p(301, 31192, f'{_SHELL} /d/repo/scratch/wave/x.sh', age=age - 1500.0)]
+
+    assert _find(census(1600.0), tmp_path) == [301]
+    assert _find(list(msystree.rejoined(census(1600.0), parents)), tmp_path) == []
+    assert _find(list(msystree.rejoined(census(3000.0), parents)), tmp_path) == [300]
 
 
 def test_a_reaper_in_one_session_spares_another_live_sessions_run(tmp_path: Path) -> None:

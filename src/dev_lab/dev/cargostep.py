@@ -51,7 +51,7 @@ from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, heavybox
+from dev_lab.dev import buildidentity, cargoshared, heavybox
 from dev_lab.dev._cargo_failures import JSON, Tap, item_result, spawn_captured, step_report
 from dev_lab.dev._cargo_failures import cells as ran_cells
 from dev_lab.dev._famconfig_cargo_rows import clippy_flags
@@ -296,14 +296,12 @@ def items(root: Path, sha: str, collect: str = '') -> list[dict[str, str]]:
     """The array items of commit *sha*'s cargo part: one per workspace and :data:`COMMANDS` entry, cheapest first.
 
     Each names its cell id as ``node`` -- the key ``lab_commons.hpc`` reads a collected entry item by.
-    The cargo part collects nothing, so *collect* (the entry runner's third argument) is unused.
+    Their crates are unpacked here, once, before any task starts (:mod:`dev_lab.dev.cargoshared`). The cargo part
+    collects nothing, so *collect* (the entry runner's third argument) is unused.
     """
     del collect
-    return [
-        {'manifest': one, 'command': command, 'node': node(one, command)}
-        for one in workspaces_at(root, sha)
-        for command in COMMANDS
-    ]
+    cargoshared.unpack(root, found := workspaces_at(root, sha))
+    return [{'manifest': one, 'command': command, 'node': node(one, command)} for one in found for command in COMMANDS]
 
 
 def run_item(item: dict[str, str]) -> dict[str, Any]:
@@ -313,12 +311,8 @@ def run_item(item: dict[str, str]) -> dict[str, Any]:
     so the item is REJECTED (a decided red) and its record names the test; no cargo on the node raises, an ERROR
     naming the toolchain.
     """
-    cargo = shutil.which('cargo')
-    if cargo is None:
-        msg = 'no cargo on this compute node -- install the toolchain rust-toolchain.toml pins (rustup)'
-        raise FileNotFoundError(msg)
     manifest, command = item['manifest'], item['command']
-    code, output = spawn_captured(argv(cargo, manifest, command), cwd=Path.cwd())
+    code, output = spawn_captured(argv(cargoshared.cargo_here(), manifest, command), cwd=Path.cwd())
     return item_result(node(manifest, command), command, code, output)
 
 
