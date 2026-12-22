@@ -18,7 +18,7 @@ import pytest
 from _venv_fake import built_env
 from lab_commons.census import Process, processes
 
-from dev_lab.dev import dep, diskusage, venvcurrent, venvpointer
+from dev_lab.dev import dep, diskusage, venvcurrent, venvpointer, venvprune
 from dev_lab.dev.jsrun import node_path
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
@@ -83,6 +83,24 @@ def test_an_upgrade_under_a_live_holder_completes_and_the_old_env_goes_only_afte
     assert venvcurrent.reclaim(root, census=_census()) == (f'reclaimed {old}',)
     assert not old.exists()
     assert venvpointer.current(root) == new, 'the current env is never reclaimed'
+
+
+def test_a_process_never_reclaims_the_environment_it_runs_in(tmp_path: Path, monkeypatch) -> None:
+    """2026-12-22: a tick published its new kit, reclaimed its own, and its next child found no python.
+
+    PLANTED CONTROL: run from anywhere else, the same superseded environment goes.
+    """
+    root = tmp_path / 'main'
+    old = _project(root)
+    venvcurrent.publish(root, built_env(root / venvpointer.HOME / 'new-20991231T000000Z'), census=list)
+    with monkeypatch.context() as here:
+        here.setattr(venvcurrent.sys, 'executable', str(old.joinpath(*TAIL)))
+        (line,) = venvcurrent.reclaim(root, census=list)
+        assert line.startswith(f'kept     {old}')
+        assert 'this process runs from it' in line
+        assert {row.env: row.keep for row in venvprune.plan(root, census=list)}[old] == 'held by this process'
+    assert old.joinpath(*TAIL).is_file()
+    assert venvcurrent.reclaim(root, census=list) == (f'reclaimed {old}',)
 
 
 def test_an_env_being_built_is_not_reclaimed_and_a_failed_build_is_dropped(tmp_path) -> None:

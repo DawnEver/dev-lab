@@ -74,6 +74,7 @@ __all__ = [
     'exclusive_build',
     'fresh',
     'interpreterless',
+    'is_own',
     'migrate',
     'pending_migration',
     'publish',
@@ -289,6 +290,18 @@ def reclaim(root: Path, *, census: Census = processes, building_here: bool = Fal
         return (f'kept     every environment of {root}: {exc}',)
 
 
+def is_own(env: Path, *, executable: str | None = None) -> bool:
+    """Whether this very process executes from *env*: the holder no removal census names.
+
+    The census leaves the asker out (:func:`dev_lab.dev.liverun.removal_holders`), so a cluster tick that published its
+    new kit reclaimed the environment it ran in and died at its next child: ``FileNotFoundError`` on its own python,
+    one tick per kit change (measured 2026-12-22). *executable*'s DIRECTORY is resolved, never the interpreter link
+    itself, which leaves the environment.
+    """
+    at = Path(executable or sys.executable).parent
+    return bool(executable or sys.executable) and at.resolve().is_relative_to(env.resolve())
+
+
 def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     lines = [line] if (line := migrate(root, census=census)) else []
     home, live = venv_home(root), named(root)
@@ -314,6 +327,9 @@ def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
                 f'kept     {env}  (newest build of the current env key {key}; {root / POINTER} is a plain '
                 f'directory, so publish this build: dep --bootstrap {root})'
             )
+            continue
+        if is_own(env):
+            lines.append(f'kept     {env}  (this process runs from it; the next reclaim takes it)')
             continue
         # The census keeps a process's LAUNCH path: a moved-aside plain env's holders still read ROOT/.venv/...
         sites = (env, root / POINTER) if env.name.startswith(LEGACY) else (env,)
