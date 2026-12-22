@@ -165,12 +165,10 @@ def share_all(ledger: Path, grants: Sequence[dict[str, object]]) -> None:
 
     The grants already stand in this machine's store, which is what a spend reads; only their shared copy waits.
     """
-    from dev_lab.dev._task_io import TaskRefused  # noqa: PLC0415 -- the prompt hook loads it only to grant
-
     rels = list(dict.fromkeys(_write(ledger, grant) for grant in grants))
     try:
         _commit(ledger, f'chore(tasks): authority {" ".join(str(g["id"]) for g in grants)} granted', rels)
-    except (TaskRefused, TimeoutError) as failed:
+    except (ValueError, TimeoutError) as failed:  # TaskRefused is a ValueError
         cause = str(failed).partition('\n')[0]
         emit(f'[task] {len(grants)} grant(s) stand on this machine, but their shared record was not committed: '
              f'{cause}\nDoor: python -m dev_lab.dev.taskgrantstore share-history')  # fmt: skip
