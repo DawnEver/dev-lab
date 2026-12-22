@@ -990,13 +990,13 @@ _TABLE = 'cfg/table.toml'
 _TABLE_BASE = '[a]\nx = 1\n\n[m]\nk = 0\nj = 0\n\n[z]\ny = 2\n'
 
 
-def _commit(root: Path, message: str) -> None:
+def _commit_unhooked(root: Path, message: str) -> None:
     _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', message, '--no-verify')
 
 
 def _table_merge(repo: Path, monkeypatch: pytest.MonkeyPatch, task: str, main: str, *, task_pins: bool = True) -> Path:
     """Both sides change the pinned table, each re-pinning it under a receipt (the task only when *task_pins*)."""
-    _commit(repo, 'base')
+    _commit_unhooked(repo, 'base')
     _git(repo, 'branch', '-M', 'main')
     (repo / 'cfg').mkdir()
     (repo / _TABLE).write_bytes(_TABLE_BASE.encode())
@@ -1009,7 +1009,7 @@ def _table_merge(repo: Path, monkeypatch: pytest.MonkeyPatch, task: str, main: s
         _receipted(repo)
     else:
         _git(repo, 'add', _TABLE)
-        _commit(repo, 'an unpinned row')
+        _commit_unhooked(repo, 'an unpinned row')
     _git(repo, 'checkout', '-q', 'main')
     (repo / _TABLE).write_bytes(main.encode())
     _receipted(repo)
