@@ -20,7 +20,7 @@ from _gnu_userland import gnu_path
 from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant
 
-from dev_lab.dev.hpcaccount import look, lookcheckout, lookmodule, lookproc, lookslurm
+from dev_lab.dev.hpcaccount import look, lookcheckout, looklock, lookmodule, lookproc, lookslurm
 from dev_lab.dev.hpcaccount.fleet import Target
 from dev_lab.dev.hpcaccount.lookmodule import LICENSE_SOURCE
 from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND, NO_ROUTE
@@ -926,3 +926,47 @@ def test_a_build_log_door_names_the_read() -> None:
     assert lookslurm.build_log_door('log=/r/envs/0123abcd.log') == 'look envlog'
     assert lookslurm.build_log_door('log=/r/native/k1.log') == 'look nativelog'
     assert lookslurm.build_log_door('log=/r/runs/x.log') == ''
+
+
+@pytest.mark.parametrize(('said', 'verdict'), [
+    ('same-node login1 BLOCKED\ncomp7 BLOCKED\n', looklock.EXCLUDES),
+    ('same-node login1 BLOCKED\ncomp7 ACQUIRED\n', looklock.IGNORED),
+    ('same-node login1 ACQUIRED\ncomp7 ACQUIRED\n', looklock.UNPROVEN),
+    ('same-node login1 BLOCKED\nlogin1 BLOCKED\n', looklock.UNPROVEN),
+    ('same-node login1 BLOCKED\ncomp7 ERROR flock exited 66\n', looklock.UNPROVEN),
+    ('same-node login1 BLOCKED\nsrun: error: Unable to allocate resources\n', looklock.UNPROVEN),
+])  # fmt: skip
+def test_locks_judges_only_a_second_node_under_a_control_that_was_stopped(said: str, verdict: str) -> None:
+    """Measured 2026-12-21: files vanished under builds guarded by a flock no read could measure across nodes."""
+    assert looklock.lock_rows(said)[-1].startswith(verdict)
+
+
+def test_locks_holds_the_probe_on_the_login_host_while_a_compute_step_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    assert look.look('u1', 'locks', say=lambda _line: None, **fleet) == 0
+    line = ran[1]
+    assert f'mktemp {ROOT}/cache/.look-lock.' in line
+    assert line.index('flock -x 9') < line.index('same-node') < line.index(' srun ')
+    assert "trap 'rm -f" in line
+
+
+@pytest.mark.parametrize(('status', 'answer'), [(0, 'ACQUIRED'), (75, 'BLOCKED'), (66, 'ERROR flock exited 66')])
+def test_the_locks_line_says_what_flock_answered_and_leaves_no_file(tmp_path: Path, status: int, answer: str) -> None:
+    """The real shell line over a planted ``flock`` (Git for Windows and macOS carry none): *status* answers an ask."""
+    (tmp_path / 'cache').mkdir()
+    stubs = tmp_path / 'stubs'
+    stubs.mkdir()
+    planted = f'#!/bin/sh\n[ "$1" = -x ] && exit 0\n[ -e "$4" ] || exit 1\nexit {status}\n'
+    (stubs / 'flock').write_text(planted, encoding='utf-8', newline='\n')
+    (stubs / 'flock').chmod(0o755)
+    line = looklock.holding(f'sh -c {shlex.quote(looklock.ASK)}', '.')
+    bash = shutil.which('bash') or 'bash'
+    out = subprocess.run(
+        [bash, '-c', f'export PATH="$PWD/stubs:$PATH"; {line}'],
+        cwd=tmp_path, capture_output=True, text=True, encoding='utf-8', check=True,
+    ).stdout  # fmt: skip
+    asked = [row for row in out.splitlines() if not row.startswith('filesystem ')]
+    assert [row.endswith(f' {answer}') for row in asked] == [True, True], out
+    assert asked[0].startswith('same-node ')
+    assert list((tmp_path / 'cache').iterdir()) == [], 'the probe file is removed on exit'

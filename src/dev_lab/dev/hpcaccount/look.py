@@ -67,6 +67,9 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   university seats), each path marked ok or failed with its error (:func:`~.lookmodule.seats_command`): Ansys's own
   ``ansysli_util -printavail`` and ``-liusage``, ``lmstat -a`` against the server's resolved IP, ``lmdiag`` naming
   the failing daemon port; LS-DYNA has no info flag that cannot start a solve, so it is skipped, said;
+* ``locks`` -- whether a ``flock`` held on the login host stops a compute node, on the account's own storage
+  (:mod:`~.looklock`): a control on the same node, then one short compute step, then ONE verdict. Its only write is
+  the probe file under ``<root>/cache``, removed on exit;
 * ``tutorials <module>`` -- on the login host, read-only: after ``module load`` and the OpenFOAM environment
   sourced as ``checkout openfoam`` does (:data:`~.lookmodule.FOAM_ENV`), each case under ``$FOAM_TUTORIALS`` (a dir
   with ``system/controlDict``) as ``<path> TAB <solver>``, bounded (:data:`~.lookmodule.TUTORIALS_WALK`), then a count;
@@ -117,6 +120,7 @@ from dev_lab.dev.hpcaccount.cronline import crontab_refusal
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import config_source_of, declared_target, layer_target
 from dev_lab.dev.hpcaccount.lookcheckout import checkout_command, compute_step
+from dev_lab.dev.hpcaccount.looklock import ASK, holding, lock_rows
 from dev_lab.dev.hpcaccount.lookmodule import (
     find_command,
     license_rows,
@@ -175,6 +179,7 @@ READS: Final = {
     'licenses': "license seats per feature, total and in use, of a module's license servers (licenses <module>)",
     'seats': 'measured seat counts per feature, every read-only path marked ok or failed (seats <module>)',
     'checkout': 'a tiny deck run on a compute node: license checked out, status, wall (checkout <module> <tool>)',
+    'locks': 'whether a flock held on the login host stops a compute node, measured on the shared storage',
     'tutorials': 'every OpenFOAM tutorial case and its solver, after module load (tutorials <module>)',
     'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
@@ -206,6 +211,7 @@ EMPTY: Final = {
     'licenses': 'module load, lmstat and lstc_qrun printed nothing',
     'checkout': 'the compute step printed nothing',
     'seats': 'the compute step printed nothing',
+    'locks': 'no probe file could be made under <root>/cache, or its lock was not taken',
     'find': 'module load printed nothing and no install root was found',
     'tutorials': 'module load and the walk printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
@@ -274,6 +280,7 @@ def command_of(what: str, repo: str, root: str) -> str:
         'crontab': 'crontab -l 2>&1',
         'runs': runs_command(root),
         'code': code_command(root),
+        'locks': ASK,
         'preps': preps_command(root),
         'assoc': ASSOC_COMMAND,
         'failed': (
@@ -361,8 +368,10 @@ def look(
             return 2
         shell = pin(grant, target.host)
         command = command_of(what, repo, target.root)
-        if on_compute or what in {'checkout', 'seats'}:
+        if on_compute or what in {'checkout', 'locks', 'seats'}:
             command, where = _on_compute(grant, shell, command)
+        if what == 'locks':
+            command = holding(command, target.root)
         out = shell(command, None)
     except subprocess.TimeoutExpired as slow:
         say(f'look: {user}: refused -- the read ran past {slow.timeout:.0f} s')
@@ -377,6 +386,7 @@ def look(
         'modules': module_rows,
         'licenses': license_rows,
         'seats': license_rows,
+        'locks': lock_rows,
     }.get(what, _lines)
     shown = rows(out)
     for line in shown:
