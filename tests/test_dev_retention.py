@@ -718,8 +718,13 @@ def test_the_uv_cache_is_pruned_every_pass_and_cleaned_once_its_age_passed(home:
     policy = Policy(log_max=1024**2)
 
     def bound() -> str:
-        plan = cluster_plan(home, policy, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES)
+        common = {'root': home / 'lab', 'now': NOW, 'live': {'f1'}, 'repo': 'r', 'sources': SOURCES}
+        assert cluster_plan(home, policy, **common).every == (), 'a job is queued or running: the cache is left'
+        plan = cluster_plan(home, policy, **common, idle=True)
         [(shell, flag, script)] = plan.every
+        # the tick's UV_CACHE_DIR is this same cache, so a bare `uv cache prune` is an UNLOCKED prune of it: one can
+        # remove a live native build's metadata_directory under <cache>/builds-v0 (the 2026-12-22 maturin failure)
+        assert not [c for c in plan.commands if 'cache' in c], 'the locked bound is the one uv command of an account'
         assert (shell, flag) == ('sh', '-c')
         assert f'exec 6> {shlex.quote(f"{cache}.lock")}; flock -xn 6 || ' in script, 'exclusive, non-waiting'
         return script

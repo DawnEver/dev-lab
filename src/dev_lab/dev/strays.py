@@ -272,13 +272,13 @@ def _hook(payload: object) -> int:
     root = cwd if (cwd / '.git').exists() else checkout_root(cwd)
     if root is None:
         return 0
+    mentions = tmpsweep.tool_text(payload.get('transcript_path'))  # read ONCE: a transcript can be hundreds of MB
     try:
-        reason = stray_refusal(root, mentions=tmpsweep.tool_text(payload.get('transcript_path')) or None)
+        reason = stray_refusal(root, mentions=mentions or None)
     except StrayCensusUnreadable as exc:
         reason = f'STRAY-FILE-REFUSED: the stray census could not be read: {exc}'
     roots, excluded = tmpsweep.declared()  # WRITES-STAY-IN-THE-TREE: what the session left outside the checkout
     since = time.time() - tmpsweep.REPORT_WINDOW_S
-    mentions = tmpsweep.tool_text(payload.get('transcript_path'))
     outside = tmpsweep.session_report(
         roots, excluded, since=since, suffixes=CODE_SUFFIXES | {'.md', '.txt'}, mentions=mentions, checkout=root
     )

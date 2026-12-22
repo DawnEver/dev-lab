@@ -2796,3 +2796,66 @@ door = "break-glass lands any head (D177); the merge decision's own PR flow keep
 ruling = "user ruling D177: the remaining break-glass checks agreed -- the side-head refusal (D219) is waived"
 since = "2026-12-20"
 scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PUSH-WAITS-FOR-ITS-LAND"
+class = "baggage"
+door = "no verdict line is written since D173: the judge's review decides a landing (dev_lab.dev.judgefindings); a push never waits on a LAND line"
+ruling = "user ruling integrator D178: nothing writes the LAND/FIX line since D173"
+since = "2026-12-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.landwait"
+class = "baggage"
+door = "no verdict line is written since D173; the reclaim gate (a worktree at an open PR's head) lives in dev_lab.dev.reclaimrun.gates"
+ruling = "user ruling integrator D178: nothing writes the LAND/FIX line since D173"
+since = "2026-12-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.openfix"
+class = "baggage"
+door = "no FIX line is written since D173: the judge's findings are filed as backlog rows (dev_lab.dev.judgefindings) and task next serves them"
+ruling = "user ruling integrator D178: nothing writes the LAND/FIX line since D173"
+since = "2026-12-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "verdicts"
+class = "baggage"
+door = "no verdict line is written since D173; the grammar's one reader left is is_verdict_line (the walls reader)"
+ruling = "user ruling integrator D178: nothing writes the LAND/FIX line since D173"
+since = "2026-12-20"
+scope = "dev_lab.dev.forgelandverdict"
+
+[[retired]]
+kind = "public-name"
+old = "Verdict"
+class = "baggage"
+door = "no verdict line is written since D173; the grammar's one reader left is is_verdict_line (the walls reader)"
+ruling = "user ruling integrator D178: nothing writes the LAND/FIX line since D173"
+since = "2026-12-20"
+scope = "dev_lab.dev.forgelandverdict"
+
+[[retired]]
+kind = "public-name"
+old = "LAND_WORD"
+class = "baggage"
+door = "no verdict line is written since D173; the grammar's one reader left is is_verdict_line (the walls reader)"
+ruling = "user ruling integrator D178: nothing writes the LAND/FIX line since D173"
+since = "2026-12-20"
+scope = "dev_lab.dev.forgelandverdict"
+
+[[retired]]
+kind = "public-name"
+old = "land-wait"
+class = "baggage"
+door = "no verdict line is written since D173; a push onto pr/<task>/integration waits on nothing"
+ruling = "user ruling integrator D178: nothing writes the LAND/FIX line since D173"
+since = "2026-12-20"
+scope = "dev_lab.dev.githooks"

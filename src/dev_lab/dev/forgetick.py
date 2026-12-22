@@ -280,6 +280,7 @@ def tick(
     clock: Callable[[], float] = time.monotonic,
     say: Callable[[str], None] = lambda _line: None,
     cores_held: str = '',
+    unsubmitted_held: str = '',
     request_cap: tuple[float, str] | None = None,
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
@@ -322,7 +323,7 @@ def tick(
     request within its ``[serve.requests]`` bound
     (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first. *only*, a PR number, narrows the
     pass to the requests its head carries (D124(1): a research seat's one on-demand pass, ``forge request --run``).
-    *say* hears each line the moment the tick adds it.
+    *say* hears each line the moment the tick adds it; *unsubmitted_held* names the unsubmitted runs *running* holds.
     *cores_held* is the cluster standing's concurrent-core line (:func:`dev_lab.dev.forgeslurm.cores_held`), said
     on a ``cpu`` refusal; ``''`` on a box. *request_cap* is the seat grant's request cap and its source
     (:attr:`lab_commons.hpc.grants.Grant.request_cores`), what its running requests may hold together.
@@ -368,12 +369,11 @@ def tick(
     sized = demand or demand_of(root, cluster=bool(serve.hpc), history=history, room=room)
     taken = ClaimPass(
         root, built, serve, me, now, schedule, usage, dry_run, repo=repo, supply=room,
-        size=sized,
+        size=sized, unsubmitted_held=unsubmitted_held,
         taken=list(running), trunks=(policy.integration, policy.trunk),
         authors=frozenset(request_authors() if authors is None else authors),
         store_why=probe(root) if serve.hpc else '', history=history,
-        serves=serves or Serves.of(section(SERVE_TABLE)), reserve=reserve, box=box,
-        test_budget=read_budget(section),
+        serves=serves or Serves.of(section(SERVE_TABLE)), reserve=reserve, box=box, test_budget=read_budget(section),
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
         files_held=account_files_held if serve.hpc else lambda: '', seat_role=role,
         request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,

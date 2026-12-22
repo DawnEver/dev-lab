@@ -15,9 +15,8 @@ import re
 from collections.abc import Sequence
 from typing import Final
 
-from dev_lab.dev import taskauthority
-from dev_lab.dev._task_io import TaskRefused, commit, locked
-from dev_lab.dev._task_record import append_line, open_record
+from dev_lab.dev._task_io import TaskRefused, locked
+from dev_lab.dev._task_record import land_field, open_record
 from dev_lab.dev.taskledger import ledger
 
 __all__ = ['ROLES', 'check_roles', 'roles_field', 'roles_of_item', 'set_roles']
@@ -45,24 +44,22 @@ def roles_field(roles: Sequence[str]) -> str:
     return 'roles: [' + ', '.join(f'"{r}"' for r in roles) + ']'
 
 
-def set_roles(slug: str, roles: Sequence[str], *, date: str | None = None, dry_run: bool = False) -> str:
+def set_roles(
+    slug: str, roles: Sequence[str], *, date: str | None = None, dry_run: bool = False, authority: str | None = None
+) -> str:
     """Set task *slug*'s ``roles:`` field, spending the user's ``roles`` grant; the journal line written."""
     root = ledger()
     check_roles(roles)
     with locked(root):
         found = open_record(root, slug)
-        authority = taskauthority.consume(root, 'roles', slug, dry_run=dry_run)
-        said = f'roles: {", ".join(roles)} (authority {authority})'
-        line = append_line(found, 'progress', said, date, dry_run=True)
-        if dry_run:
-            return line
-        head = found.dir / 'TASK.md'
-        front, sep, body = head.read_text(encoding='utf-8').partition('\n---\n')
-        front = re.sub(r'(?m)^roles: .*\n?', '', front).rstrip('\n') + '\n' + roles_field(roles)
-        head.write_text(front + sep + body, encoding='utf-8')
-        append_line(found, 'progress', said, date)
-        commit(root, f'chore(tasks): roles {slug}', slug)
-    return line
+
+        def rewrite(text: str) -> str:
+            front, sep, body = text.partition('\n---\n')
+            return re.sub(r'(?m)^roles: .*\n?', '', front).rstrip('\n') + '\n' + roles_field(roles) + sep + body
+
+        return land_field(root, found, 'roles', said=lambda grant: f'roles: {", ".join(roles)} (authority {grant})',
+                          rewrite=rewrite, message=f'chore(tasks): roles {slug}', date=date, dry_run=dry_run,
+                          authority=authority)  # fmt: skip
 
 
 __provenance__ = ('original',)

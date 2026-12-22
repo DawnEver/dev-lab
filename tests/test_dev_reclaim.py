@@ -25,8 +25,8 @@ from dev_lab.dev import reclaim as reclaim_module
 from dev_lab.dev.branchset import BranchSet, apply_local
 from dev_lab.dev.diskusage import held_file
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
-from dev_lab.dev.landwait import gate_of
 from dev_lab.dev.reclaim import delete_whole, occupancy, reclaim, reclaimable, runtime_of
+from dev_lab.dev.reclaimrun import gate_of
 
 if sys.platform == 'win32':
     import _winapi  # a junction needs no symlink privilege

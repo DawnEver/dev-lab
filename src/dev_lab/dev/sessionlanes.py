@@ -9,9 +9,6 @@ whose git state (``index``, ``HEAD`` log) moved since this session began is stil
 marked ``not yours``, with its door prefixed ``lane owner only`` -- no cleanup keys on it. Attributing by the moved
 stamps alone listed five lanes of a concurrent session on another task as this session's (2026-12-15).
 
-A LAND HOLDS THE PUSH (#2030): a task integration branch whose unpushed commits wait for its PR's LAND at origin's
-head says so through the land-wait row's own reader (:func:`dev_lab.dev.landwait.waiting`) and demands no push.
-
 Each line names the lane, what it holds and its door (MERGE-OR-DELETE). A task's feature lane
 (``lane/<task>/<feature>``, or a ``pr/<task>/<feature>`` head) with commits no origin ref holds is judged against its
 task branch and the trunk, from local refs only: when every non-merge commit it holds is already in
@@ -206,20 +203,7 @@ def _check(
 ) -> tuple[list[str], str]:
     """``(what *tree* holds, its door)``; raises :class:`_Spent` past *until*."""
     left = _left(tree, branch, until, clock)
-    ahead = next((what.split()[0] for what in left if what.endswith(_UNPUSHED)), '')
-    if ahead and (wait := _land_wait(tree, branch, ahead, until, clock)):
-        return [wait if what.endswith(_UNPUSHED) else what for what in left], ''
     return left, (_door(tree, branch, left, until, clock) if left else '')
-
-
-def _land_wait(tree: Path, branch: str, ahead: str, until: float | None, clock: Callable[[], float]) -> str | None:
-    """The land-wait row's word on *branch*'s *ahead* commits when a LAND holds them; asked only of a task branch."""
-    if taskhead.task_of(branch) is None:
-        return None
-    from dev_lab.dev.landwait import STOP_DEADLINE_S, waiting  # noqa: PLC0415 -- the forge only for a held branch
-
-    bound = STOP_DEADLINE_S if until is None else min(STOP_DEADLINE_S, until - clock())
-    return waiting(tree, branch, ahead, deadline_s=bound) if bound > 0 else None
 
 
 def leftovers(

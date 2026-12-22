@@ -291,8 +291,12 @@ def _serve(
         ('observe', lambda *_a, **_k: ()),  # tests/test_dev_branchpolicy.py
     ):
         monkeypatch.setattr(branchpolicy, name, stub)  # the prune duty's steps
-    monkeypatch.setattr(forgeservesteps, 'security_step', lambda _root, _client, **_kw: None)  # its own tests
-    monkeypatch.setattr(forgeservesteps, 'issue_tidy', issue_tidy)
+    for name, stub in (
+        ('security_step', lambda _root, _client, **_kw: None),  # its own tests
+        ('trunk_red', lambda *_a: []),  # tests/test_dev_trunkred.py
+        ('issue_tidy', issue_tidy),
+    ):
+        monkeypatch.setattr(forgeservesteps, name, stub)
     monkeypatch.setattr(forgeservesteps, 'labeled_issues', lambda *_a: ())  # requests: test_dev_forgerequest.py
     monkeypatch.setattr(forgeservesteps, 'request_statuses', lambda *_a, **_k: None)  # test_dev_forgerequestreap.py
     monkeypatch.setattr(forgeservesteps, 'forge_queue', lambda *_a, **_k: (list(starving), []))
@@ -351,6 +355,9 @@ class _Slurm:
 
     def stalled(self) -> list[forgerunstate.Stalled]:
         return []
+
+    def tree(self, run: forgerunstate.Run) -> Path:
+        return Path('no-tree-yet') / run.sha
 
 
 def _claimed(*work: Work) -> TickReport:
@@ -747,10 +754,10 @@ def test_a_claimed_cluster_part_starts_a_run_and_is_advanced_never_spawned(monke
     assert report.produced == (), 'a cluster part is never a blocking process'
     assert advanced == [(forgerunstate.CLAIMED_PHASE, 'ada/alice')]
     assert report.in_flight == (SHA,)
-    assert 'running=[]' in said
+    assert 'running=()' in said
     report, said, _alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm)
     (line,) = [one for one in said if one.startswith('running=')][-1:]
-    assert line == "running=[Demand({'cpu': 1.0, 'mem_gb': 1.0, 'files': 50000.0, 'submits': 1.0})]", (
+    assert line == "running=(Demand({'cpu': 1.0, 'mem_gb': 1.0, 'files': 50000.0, 'submits': 1.0}),)", (
         'the next tick reads the run back from disk as running demand'
     )
     assert len(advanced) == 2
@@ -772,7 +779,7 @@ def test_a_submitted_cluster_run_is_not_running_demand_again_its_tasks_are_in_th
     _serve(monkeypatch, tmp_path, _claimed(work), seat=SEAT, cluster=_Slurm)
     _report, said, _alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm)
     (line,) = [one for one in said if one.startswith('running=')][-1:]
-    assert line == 'running=[]', (
+    assert line == 'running=()', (
         "a submitted run's pending and running tasks are already held in the account's standing: counting its "
         'demand again starved the integration head on Ada (2026-10-23, 0 free while PR runs were in flight)'
     )
@@ -963,7 +970,7 @@ def test_a_box_admits_against_its_capacity_less_every_box_ledger_claim(monkeypat
     with hold({'cpu': 2, 'mem_gb': 4}, 60, 'verify:r', 1, key='verify', capacity=BOX, read=quiet(BOX)):
         _serve(monkeypatch, tmp_path, TickReport((), (), ()), seen=seen, holding=(verify,), cards=cards)
     assert (seen['supply'].resources['cpu'], seen['supply'].resources['mem_gb']) == (1.0, 20.0)
-    assert seen['running'] == [], 'a ledger claim is in the supply already, never counted twice'
+    assert seen['running'] == (), 'a ledger claim is in the supply already, never counted twice'
     assert cards[-1].running == ('verify:r (pid 1)',)
 
 

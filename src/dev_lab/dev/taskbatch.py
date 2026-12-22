@@ -39,14 +39,15 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, cast
 
-from dev_lab.dev import allocation, hoststrength, taskauthority, taskmodules, taskroles
-from dev_lab.dev._task_io import Branches, Forge, TaskRefused, commit, locked
-from dev_lab.dev._task_record import append_line, check_seat, check_text, open_record, slug_of
+from dev_lab.dev import allocation, hoststrength, taskauthority, taskgrantstore, taskmodules, taskroles
+from dev_lab.dev._task_io import Branches, Forge, TaskRefused, locked
+from dev_lab.dev._task_record import check_seat, check_text, land_field, landed, open_record, slug_of
 from dev_lab.dev.taskledger import ledger
 
 __all__ = [
     'UsageError',
     'allocations_of',
+    'applied',
     'apply',
     'check',
     'items_of',
@@ -246,50 +247,49 @@ def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
     raise UsageError(sub)
 
 
-def set_seat(slug: str, seat: str, *, date: str | None = None, dry_run: bool = False) -> str:
-    """Set task *slug*'s ``seat:`` field, spending the user's ``seat`` grant; the journal line written."""
+def _front(text: str, field: str, line: str) -> str:
+    """TASK.md *text* with its front-matter *field* line replaced by *line* (appended when absent)."""
+    front, sep, body = text.partition('\n---\n')
+    return re.sub(rf'(?m)^{field}: .*\n?', '', front).rstrip('\n') + f'\n{line}' + sep + body
+
+
+def set_seat(
+    slug: str, seat: str, *, date: str | None = None, dry_run: bool = False, authority: str | None = None
+) -> str:
+    """Set task *slug*'s ``seat:`` field, spending the user's ``seat`` grant; the journal line written.
+
+    *authority*: a grant recorded consumed whose write never landed (:func:`apply` resumes it, B162).
+    """
     root = ledger()
     check_seat(seat)
     with locked(root):
         found = open_record(root, slug)
-        authority = taskauthority.consume(root, 'seat', slug, dry_run=dry_run)
-        line = append_line(found, 'progress', f'seat: {seat} (authority {authority})', date, dry_run=True)
-        if dry_run:
-            return line
-        head = found.dir / 'TASK.md'
-        text = head.read_text(encoding='utf-8')
-        front, sep, body = text.partition('\n---\n')
-        front = re.sub(r'(?m)^seat: .*\n?', '', front).rstrip('\n') + f'\nseat: {seat}'
-        head.write_text(front + sep + body, encoding='utf-8')
-        append_line(found, 'progress', f'seat: {seat} (authority {authority})', date)
-        commit(root, f'chore(tasks): seat {slug} {seat}', slug)
-    return line
+        return land_field(root, found, 'seat', said=lambda grant: f'seat: {seat} (authority {grant})',
+                          rewrite=lambda text: _front(text, 'seat', f'seat: {seat}'),
+                          message=f'chore(tasks): seat {slug} {seat}', date=date, dry_run=dry_run,
+                          authority=authority)  # fmt: skip
 
 
-def set_modules(slug: str, modules: Sequence[str], *, date: str | None = None, dry_run: bool = False) -> str:
+def set_modules(
+    slug: str, modules: Sequence[str], *, date: str | None = None, dry_run: bool = False, authority: str | None = None
+) -> str:
     """Set task *slug*'s ``modules:`` field, spending the user's ``modules`` grant; the journal line written."""
     root = ledger()
     with locked(root):
         found = open_record(root, slug)
         taskmodules.check_modules(root, slug, modules)
         _refuse_weak(root, taskmodules.fields_of(root, slug).get('seat', ''), modules)
-        authority = taskauthority.consume(root, 'modules', slug, dry_run=dry_run)
-        said = f'modules: {", ".join(modules)} (authority {authority})'
-        line = append_line(found, 'progress', said, date, dry_run=True)
-        if dry_run:
-            return line
-        head = found.dir / 'TASK.md'
-        front, sep, body = head.read_text(encoding='utf-8').partition('\n---\n')
-        front = re.sub(r'(?m)^modules: .*\n?', '', front).rstrip('\n') + '\n' + modules_field(modules)
-        head.write_text(front + sep + body, encoding='utf-8')
-        append_line(found, 'progress', said, date)
-        commit(root, f'chore(tasks): modules {slug}', slug)
-    return line
+        return land_field(root, found, 'modules',
+                          said=lambda grant: f'modules: {", ".join(modules)} (authority {grant})',
+                          rewrite=lambda text: _front(text, 'modules', modules_field(modules)),
+                          message=f'chore(tasks): modules {slug}', date=date, dry_run=dry_run,
+                          authority=authority)  # fmt: skip
 
 
 def set_allocation(
-    slug: str, host: str, what: str, *, clone: Path | None = None, date: str | None = None, dry_run: bool = False
-) -> str:
+    slug: str, host: str, what: str, *, clone: Path | None = None, date: str | None = None, dry_run: bool = False,
+    authority: str | None = None,
+) -> str:  # fmt: skip
     """Add ``<host>:<what>`` to task *slug*'s ``allocations:`` under the user's ``allocate`` grant; the journal line.
 
     Refused before the grant is spent when hosts-config (*clone*, default this machine's) does not record the reach.
@@ -298,24 +298,17 @@ def set_allocation(
     with locked(root):
         found = open_record(root, slug)
         entry = _check_allocation(root, slug, host, what, clone)
-        authority = taskauthority.consume(root, 'allocate', slug, dry_run=dry_run)
-        said = f'allocation: {entry} (authority {authority})'
-        line = append_line(found, 'progress', said, date, dry_run=True)
-        if dry_run:
-            return line
-        head = found.dir / 'TASK.md'
-        text = head.read_text(encoding='utf-8')
-        entries = [*allocations_of(text), entry]
-        front, sep, body = text.partition('\n---\n')
-        front = re.sub(r'(?m)^allocations: .*\n?', '', front).rstrip('\n')
-        front += '\nallocations: [' + ', '.join(f'"{e}"' for e in entries) + ']'
-        head.write_text(front + sep + body, encoding='utf-8')
-        append_line(found, 'progress', said, date)
-        commit(root, f'chore(tasks): allocate {slug} {entry}', slug)
-    return line
+
+        def rewrite(text: str) -> str:
+            entries = ', '.join(f'"{e}"' for e in [*allocations_of(text), entry])
+            return _front(text, 'allocations', f'allocations: [{entries}]')
+
+        return land_field(root, found, 'allocate', said=lambda grant: f'allocation: {entry} (authority {grant})',
+                          rewrite=rewrite, message=f'chore(tasks): allocate {slug} {entry}', date=date,
+                          dry_run=dry_run, authority=authority)  # fmt: skip
 
 
-def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through) -> str:
+def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through, authority: str | None = None) -> str:
     from dev_lab.dev import task  # noqa: PLC0415 -- the door's verbs import this module
 
     verb, slug, date = item['verb'], item['slug'], through.date
@@ -330,18 +323,42 @@ def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through) -
             slug, cwd=cwd, journal_only=kept, date=date, forge=through.forge, branches=through.branches, dry_run=dry_run
         )
         return f'[task] closed {slug}; archived to {where.as_posix()}'
-    return f'[task] {_field(verb, slug, item, date=date, dry_run=dry_run)}'
+    return f'[task] {_field(verb, slug, item, date=date, dry_run=dry_run, authority=authority)}'
 
 
-def _field(verb: str, slug: str, item: dict[str, str], *, date: str | None, dry_run: bool) -> str:
+def _field(
+    verb: str, slug: str, item: dict[str, str], *, date: str | None, dry_run: bool, authority: str | None = None
+) -> str:
     """Apply one TASK.md field item -- modules, allocate, roles or seat -- under its grant; the journal line."""
     if verb == 'modules':
-        return set_modules(slug, _modules(item), date=date, dry_run=dry_run)
+        return set_modules(slug, _modules(item), date=date, dry_run=dry_run, authority=authority)
     if verb == 'allocate':
-        return set_allocation(slug, item['host'], item['what'], date=date, dry_run=dry_run)
+        return set_allocation(slug, item['host'], item['what'], date=date, dry_run=dry_run, authority=authority)
     if verb == 'roles':
-        return taskroles.set_roles(slug, taskroles.roles_of_item(item), date=date, dry_run=dry_run)
-    return set_seat(slug, item['seat'], date=date, dry_run=dry_run)
+        return taskroles.set_roles(slug, taskroles.roles_of_item(item), date=date, dry_run=dry_run, authority=authority)
+    return set_seat(slug, item['seat'], date=date, dry_run=dry_run, authority=authority)
+
+
+def applied(root: Path, code: str) -> dict[tuple[str, str], str]:
+    """The ``(verb, slug)`` items of request *code* whose grant from *code* is consumed, each to that grant's id.
+
+    A batch interrupted part way (a ledger lock timeout on item 2 after item 1 landed) resumes from here: the request
+    stays pending for its unapplied items instead of being burned by its applied ones.
+    """
+    history = taskgrantstore.events(root)
+    spent = {e.get('id') for e in history if e.get('event') == 'consumed'}
+    return {(str(g['verb']), str(g['slug'])): str(g['id']) for g in history
+            if g.get('event') == 'granted' and g.get('code') == code and g.get('id') in spent}  # fmt: skip
+
+
+def _unlanded(root: Path, verb: str, slug: str, grant: str) -> bool:
+    """Whether field item *verb* *slug*'s grant *grant* is recorded consumed yet its write never landed (B162)."""
+    if verb in {'open', 'close'}:
+        return False
+    try:
+        return not landed(open_record(root, slug), grant)
+    except TaskRefused:
+        return False
 
 
 def apply(
@@ -354,7 +371,9 @@ def apply(
     """
     root, through = ledger(), _Through(date, forge, branches)
     asked = taskauthority.requested(root, code)
-    done = taskauthority.applied(root, code)
+    spent = applied(root, code)
+    resume = {k: g for k, g in spent.items() if _unlanded(root, *k, g)}
+    done = {k for k in spent if k not in resume}
     items = [i for i in asked if (i['verb'], i['slug']) not in done]
     if not items:
         msg = f'request {code} is fully applied: every item spent its grant'
@@ -362,7 +381,7 @@ def apply(
     check(root, items)
     for n, item in enumerate(items, 1):
         try:
-            _one(item, cwd, dry_run=True, through=through)
+            _one(item, cwd, dry_run=True, through=through, authority=resume.get((item['verb'], item['slug'])))
         except (TaskRefused, taskauthority.AuthorityRefused) as refused:
             msg = f'item {n} ({_named(item)}) of request {code} refused, so nothing is applied: {refused}'
             raise TaskRefused(msg) from None
@@ -372,7 +391,8 @@ def apply(
     out = list(kept)
     for item in items:
         try:
-            out.append(_one(item, cwd, dry_run=False, through=through))
+            out.append(_one(item, cwd, dry_run=False, through=through,
+                            authority=resume.get((item['verb'], item['slug']))))  # fmt: skip
         except (TaskRefused, TimeoutError) as failed:
             msg = (
                 f'{_named(item)} of request {code} failed: {failed}\nRequest {code} stays pending for its '

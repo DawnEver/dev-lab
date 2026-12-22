@@ -28,7 +28,8 @@ from dev_lab.dev.branchactivity import UNKNOWN
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgehosts import HostCard, card_owners, publish, read_cards
-from dev_lab.dev.forgerequest import UndeclaredRequest, request_context, request_line
+from dev_lab.dev.forgerequest import UndeclaredRequest, request_context
+from dev_lab.dev.forgerequestline import request_line
 from dev_lab.dev.hostsissue import HOSTS_TITLE
 from dev_lab.dev.platformparts import Part
 

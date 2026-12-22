@@ -511,10 +511,11 @@ def test_a_subagent_push_is_refused_and_the_main_session_keeps_its_own_door(rule
 def test_a_subagent_push_is_read_in_shell_text_never_in_python_source(rules: Path) -> None:
     """O25: SUBAGENT-NO-PUSH (matches 'shell') reads what a SHELL runs, never interpreter source.
 
-    A python heredoc EDITING text that names a push runs no push. PLANTED CONTROLS: the same words handed to a
-    shell -- a heredoc body or a ``-c`` script -- are still a push and still refused.
+    A python script EDITING text that names a push runs no push (a ``-c`` script: PYTHON-STDIN refuses the heredoc
+    vehicle). PLANTED CONTROLS: the same words handed to a shell -- a heredoc body or a ``-c`` script -- are still a
+    push and still refused.
     """
-    edit = "python - <<'EOF'\ntext = '''\ngit push origin HEAD\n'''\nEOF"
+    edit = "python -c \"text = '''\ngit push origin HEAD\n'''\""
     assert agenthooks.decide(edit, rules, agent_id='a1') is None
     for shell in ('bash <<EOF\ngit push origin HEAD\nEOF', 'bash -c "git push origin HEAD"'):
         reason = agenthooks.decide(shell, rules, agent_id='a1')
@@ -752,14 +753,15 @@ def test_a_collect_only_segment_admits_no_running_sibling(rules: Path) -> None:
 def test_interpreter_code_is_read_without_its_string_literals(rules: Path) -> None:
     """O48: a python heredoc whose STRING holds ``rmtree(`` (source it writes) was refused RECURSIVE-DELETE.
 
-    Code is read with its string literals blanked, so text a program only carries is never a command it runs.
-    PLANTED CONTROLS: the same heredoc CALLING ``shutil.rmtree`` is still refused, and so is a bash ``rm -rf``.
+    Code is read with its string literals blanked, so text a program only carries is never a command it runs. The
+    admitted arms run as ``-c`` scripts, since PYTHON-STDIN refuses the heredoc vehicle; the refused arms keep it,
+    pinning that a harm in the body is named before the stdin hang.
+    PLANTED CONTROLS: the same code CALLING ``shutil.rmtree`` is still refused, and so is a bash ``rm -rf``.
     """
-    writes = (
-        'python - <<\'EOF\'\nsrc = """\nimport shutil\nshutil.rmtree(target)\n"""\nopen("f.py", "w").write(src)\nEOF'
-    )
+    writes = 'python -c \'src = """\nimport shutil\nshutil.rmtree(target)\n"""\nopen("f.py", "w").write(src)\''
     assert agenthooks.decide(writes, rules) is None, 'a string the program only writes was read as its command'
-    single = "python - <<'EOF'\nnote = 'shutil.rmtree(x)'\nprint(note)\nEOF"
+    # A one-line literal in a `-c` script is still read on the shell segment, so this arm keeps a heredoc vehicle.
+    single = "ruby <<'EOF'\nnote = 'shutil.rmtree(x)'\nprint(note)\nEOF"
     assert agenthooks.decide(single, rules) is None
     calls = "python - <<'EOF'\nimport shutil\nshutil.rmtree('C:/work/repo')\nEOF"
     reason = agenthooks.decide(calls, rules)

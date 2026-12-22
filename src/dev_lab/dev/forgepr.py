@@ -5,13 +5,20 @@ Split from :mod:`dev_lab.dev.forgecli` at the module-size band (2026-11-25); the
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import re
+import shutil
+import subprocess
+from typing import TYPE_CHECKING, Final
+
+import lab_commons.launch as _door
+from lab_commons.log import emit
 
 from dev_lab.dev._forge_records import draft_title, pull_of, ready_title
 from dev_lab.dev.branchset import declared_branchset
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgework import GITHUB
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.netverb import run_network_verb
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -21,8 +28,10 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = [
+    'close_landed',
     'create_refused',
     'declared_bases',
+    'landed_at',
     'pr_close',
     'pr_edit',
     'pr_retarget',
@@ -55,6 +64,62 @@ def pr_close(client: Client, number: int, reason: str) -> PullRequest:
         raise ValueError(said)
     client.issue_comment(number, f'closed: {reason.strip()}')
     return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', {'state': 'closed'}))
+
+
+_GIT: Final = shutil.which('git') or 'git'
+#: A sha a merge answer names (``merged untested ... at <sha> into <branch>``).
+_AT_SHA: Final = re.compile(r'\bat ([0-9a-f]{7,40})\b')
+
+
+def close_landed(client: Client, root: Path, pull: PullRequest, said: str, head: str) -> str:
+    """Close *pull* when the fetched ``origin/<base>`` holds a sha *said* names, or *head*; that sha, else ``''``.
+
+    For a merge the server reports done while the forge still shows the PR open: the branch is the fact.
+    """
+    if not run_network_verb(['git', 'fetch', '-q', 'origin', pull.base], cwd=root).ok:
+        return ''
+    for sha in (*_AT_SHA.findall(said), head):
+        if sha and _git_in(root, 'merge-base', '--is-ancestor', sha, f'origin/{pull.base}').returncode == 0:
+            pr_close(client, pull.number, f'merged as {sha} into {pull.base}: {said}')
+            return sha
+    return ''
+
+
+def landed_at(root: Path, pull: PullRequest, at: str) -> str | None:
+    """``--at``: *at* as a full sha when it is the head or an ancestor of it, else ``None``.
+
+    Never collapsed to ``''`` when it IS the head: the PR's forge merge lands whatever head the forge holds by then
+    (v1 #3364 landed a commit pushed after the review), so a named sha always takes the exact path (a merge commit
+    of THAT sha, :func:`dev_lab.ops.breakglassforge.merge_at`).
+
+    ``None`` is refused, and said with its door.
+
+    The PR head is fetched (``refs/pull/<n>/head``, through the retry door) only when this checkout lacks a commit.
+    """
+
+    def full() -> str:
+        return _git_in(root, 'rev-parse', '--verify', '--quiet', f'{at}^{{commit}}').stdout.strip()
+
+    held = _git_in(root, 'cat-file', '-e', f'{pull.head_sha}^{{commit}}').returncode == 0
+    if not (sha := full()) or not held:
+        run_network_verb(['git', 'fetch', '--quiet', 'origin', f'refs/pull/{pull.number}/head'], cwd=root)
+        sha = full()
+    head = pull.head_sha[:12]
+    if not sha:
+        emit(f'[breakglass] --at {at} names no commit this checkout or #{pull.number} head {head} holds. Door: name a '
+             f'commit of its branch (git log {head}), full or abbreviated', err=True)  # fmt: skip
+        return None
+    if _git_in(root, 'merge-base', '--is-ancestor', sha, pull.head_sha).returncode != 0:
+        emit(f'[breakglass] {sha[:12]} is not an ancestor of #{pull.number} head {head}: --at lands only a commit the '
+             f'PR holds. Door: name a commit of its branch (git log {head}), or push the reviewed one to it',
+             err=True)  # fmt: skip
+        return None
+    return sha
+
+
+def _git_in(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return _door.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
+                     check=False, timeout=120)  # fmt: skip
 
 
 def reopen(client: Client, number: int, reason: str, *, pull: bool) -> Issue | PullRequest:

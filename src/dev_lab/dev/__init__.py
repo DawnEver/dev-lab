@@ -212,6 +212,8 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.agent_wiring` -- the hook wiring, as data: the engine's paths and command, the one ``WIRING``
   table of handlers per event, a repo's own ``[[tool.dev_lab.agent_hooks]]`` rows, and the rows
   :mod:`~dev_lab.dev.agent_guard` renders. Not re-exported below.
+* :mod:`dev_lab.dev.harnessoutput` -- HARNESS-OUTPUT-IS-NO-RECORD: a read of a harness task's output file is
+  hinted the in-tree door (tee into ``output/logs/<yy>/<mm>/<dd>/<action>/``).
 * :mod:`dev_lab.dev.hookdispatch` -- one interpreter per hook event: every family and repo-declared row of it, its
   ``may_block``/``once``/``timeout`` and five-second budget enforced, the answers merged into one.
 * :mod:`dev_lab.dev.hookhandoff` -- what a hook cannot finish in its budget: one queue and one runner per repo that
@@ -438,7 +440,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.retiredfiles` -- files a retirement declared gone: each checkout's own rows, never the leaf's.
 * :mod:`dev_lab.dev.retired` -- the one layered retired-name registry (D625): classified rows, one refusal, Rust table.
 * :mod:`dev_lab.dev.scratch` -- scratch is visible to git, never committed; each entry is promoted or discarded.
-* :mod:`dev_lab.dev.scratchorphans` -- the integrator's report of the scratch entries no live session owns.
+* :mod:`dev_lab.dev.scratchorphans` -- ownerless scratch entries, reported to their task's seat, else the integrator.
 * :mod:`dev_lab.dev.scratchtree` -- `worktrees --scratch` makes a throwaway tree, `--discard` removes it now.
 * :mod:`dev_lab.dev.reportplace` -- no agent-written Markdown under ``output/``; a written report is a memory entry.
 * :mod:`dev_lab.dev.datedlog` -- one dated log layout; the base has NO DEFAULT (four repos, four answers).
@@ -485,6 +487,9 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgerequest` -- a request: a head's status-declared job ranked, admitted and run on the part path.
 * :mod:`dev_lab.dev.forgerequestfull` -- ``forge request full --sha|--pr``: re-queue a served head's stalled parts.
 * :mod:`dev_lab.dev.forgeseatrequest` -- a verification cluster seat runs a claimed request as a bounded Slurm job.
+* :mod:`dev_lab.dev.casestep` -- a case request on its pinned research seat: the repo's declared case entry as one
+  array item (PROPOSED, consumer system-level D9).
+* :mod:`dev_lab.dev.forgerequestline` -- the asker line a request status carries: who asked, paths, deadline, pins.
 * :mod:`dev_lab.dev.forgerequesthost` -- how a serve host treats a request: trust, the unadmitted reminder, its verdict.
 * :mod:`dev_lab.dev.forgerequestreap` -- a request carried to a moved head, expired at its deadline; issues drained.
 * :mod:`dev_lab.dev.typedrefusal` -- a reader's declaration refusal as a type: one named line and door at every door.
@@ -634,6 +639,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgereview_stands` -- a review that stands, or is asked again: a later head reuses the verdict.
 * :mod:`dev_lab.dev.breakglasswaiver` -- what break-glass still meets: security, a dependency file's receipt.
 * :mod:`dev_lab.dev.judgefindings` -- the judge's findings at landing: security holds, the rest become backlog rows.
+* :mod:`dev_lab.dev.trunkred` -- a red base verdict on the integration tip is filed, per failing test, to its owner.
+* :mod:`dev_lab.dev.ownedfiles` -- every source file and data/cases/<dir> has one owning task: refused when added.
 * :mod:`dev_lab.dev.judgelenses` -- ``forge review missed|lenses``: the judge learns from the lenses it missed.
 * :mod:`dev_lab.dev.reviewlenses` -- the family review lens table the judge's prompt carries.
 * :mod:`dev_lab.dev.reviewcode` -- what a review reads as code; the review job's first step settles a PR with none.
@@ -774,8 +781,6 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.milestonebase` -- BASE-HOLDS-THE-MILESTONE: a pushed branch contains the highest ``v*``
   tag in the family grammar on ``origin/<integration>`` or ``origin/<trunk>``; VERSION-TAG-NEEDS-APPROVAL: an
   agent session creates a ``v*`` tag only approved.
-* :mod:`dev_lab.dev.landwait` -- PUSH-WAITS-FOR-ITS-LAND (PROPOSED): a push onto ``pr/<task>/integration`` waits
-  while its open PR holds an unmerged LAND for the head origin holds; over an open FIX only ``fix:`` commits go (B37).
 * :mod:`dev_lab.dev.closedpush` -- NO-PUSH-ONTO-A-CLOSED-PR: a push onto a branch whose PR the forge closed
   unmerged, with no open PR for it, is refused at pre-push; an unreadable forge refuses.
 * :mod:`dev_lab.dev.prcontinue` -- LANDED-BRANCH-CONTINUES: a push onto a merged PR's branch gets a continuation PR
@@ -1006,7 +1011,6 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.lazymodule` -- a module bound now and executed on its first attribute read.
 * :mod:`dev_lab.dev.nativeprebuilt` -- the native follows the tree: a seat fetches the prebuilt native its tree's
   identity names (PROPOSED, default off).
-* :mod:`dev_lab.dev.openfix` -- ``task next`` names an open FIX on the task's integration head (D442).
 * :mod:`dev_lab.dev.reclaimmemo` -- a reclaim pass remembers each worktree's KEEP verdict and re-judges only a
   changed tree.
 * :mod:`dev_lab.dev.scratchcensus` -- the read-only scratch census: every entry with its size, age, owner and class.

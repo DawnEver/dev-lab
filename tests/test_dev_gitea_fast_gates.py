@@ -136,7 +136,7 @@ def test_the_cluster_submits_the_cargo_part_with_its_own_entry_and_items(
     cluster = forgeslurm.SlurmCluster(tmp_path, cast('Any', SimpleNamespace(grants=[])), Config(), lambda _g: None)
     for part in (cargostep.PART, 'base'):
         run: Any = SimpleNamespace(
-            sha='a' * 40, repo_url='https://g/o/r.git', collect='', platform=part, scope='', ref='pr/x'
+            sha='a' * 40, repo_url='https://g/o/r.git', collect='', platform=part, scope='', ref='pr/x', request=''
         )
         cluster.submit(run)
     cargo, base = seen

@@ -292,11 +292,13 @@ def crate_step(
     )
 
 
-def items(root: Path, sha: str) -> list[dict[str, str]]:
+def items(root: Path, sha: str, collect: str = '') -> list[dict[str, str]]:
     """The array items of commit *sha*'s cargo part: one per workspace and :data:`COMMANDS` entry, cheapest first.
 
     Each names its cell id as ``node`` -- the key ``lab_commons.hpc`` reads a collected entry item by.
+    The cargo part collects nothing, so *collect* (the entry runner's third argument) is unused.
     """
+    del collect
     return [
         {'manifest': one, 'command': command, 'node': node(one, command)}
         for one in workspaces_at(root, sha)

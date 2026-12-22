@@ -216,12 +216,34 @@ HINT: a bare interpreter mutates nothing; the hazard is a wrong interpreter, not
   `{python} <args>`. If it is missing, `{python} -m dev_lab.dev.dep --bootstrap <worktree>` to create the target's own environment; main's environment belongs
   only to main.
 
+## PYTHON-STDIN
+
+- **Why it is refused.** MEASURED 2026-12-20: in one day five subagents ran `python - <<'EOF' ... EOF` (some with
+  an empty heredoc) or `python -I -`; through the harness the interpreter's stdin arrived empty or never closed, and
+  each process hung until it was stopped. The hazard is the PROGRAM read from stdin, whatever spells it: an explicit
+  `-` script operand, or no script operand at all with stdin redirected (`python <<EOF`, `python < x.py`). Any interpreter path counts -- bare, a venv's, a quoted one -- with or without flags (`-I`,
+  `-u`, `-X utf8`, `-W ignore`), behind a wrapper, a `cd` or a `bash -c` alike. Permitted: `-m <module>` and
+  `-c <code>` (each names the program; a `-` after them is the program's argument), a file operand (`x.py -`), the
+  info flags (`-V`, `--version`), and a `-` inside a quoted argument of another command. A refusal, not a hint: a
+  hint lets the call run, and this call is the hang. It comes after every row that reads a heredoc's code, so a harm
+  the body does (a recursive delete, a frozen write) is the reason named first.
+- **The exit.** Write the script to a file under the checkout's `scratch/` (a one-off experiment's home) and run it
+  as a file argument: `{python} scratch/<name>.py [args]`; for one line, `{python} -c "<code>"`. Once its step is
+  done, `{python} -m dev_lab.dev.scratch discard scratch/<name>.py --as spent-helper` removes it.
+
 ## RECURSIVE-GREP
 
 HINT: the hazard is minutes, not harm.
 
 - **Why it is said.** `grep -r` walks the filesystem, so it descends into every git-ignored tree a checkout carries: `.venv`, `output/`, `target/`, nested worktrees. MEASURED 2026-10-05 in one consumer repo: `grep -r` over the repo did not finish in 4 min, `git grep -l` took 0.28 s, and about 66k git-ignored files were walked. A grep on a named file, a grep reading a pipe and `git grep` never walk, so they are permitted; the row keys on the recursion flag (`-r`, `-R`, a cluster such as `-rn`, `--recursive`).
 - **The exit.** Search the tracked files: git grep -n <pattern> [-- <paths>] (add `--untracked` for new files), or the agent's built-in Grep tool, which honors `.gitignore`.
+
+## HARNESS-OUTPUT-IS-NO-RECORD
+
+HINT: the file is the only place the running command's output exists right now.
+
+- **Why it is said.** A harness parks a background command's output at `<temp>/claude/<project>/<session>/tasks/<id>.output`, and agents read it there: outside every checkout, unseen by every sweep and search, and gone with the session. WRITES-STAY-IN-THE-TREE judges only the command text an agent writes, so the harness's own write is no refusal; the read is where the door is named -- a shell read (`cat`, `tail`, `grep`, `Get-Content`) of such a path (the deny row) and a `Read` of it (`dev_lab.dev.harnessoutput`, a `PreToolUse` hook).
+- **The exit.** Keep the record in the tree: tee the command's output into `output/logs/<yy>/<mm>/<dd>/<action>/` (`<command> 2>&1 | tee output/logs/<yy>/<mm>/<dd>/<action>/<name>.log`) and read it there. `forgefeed await` keeps its own record under `output/logs/<yy>/<mm>/<dd>/forgefeed/`.
 
 ## RECURSIVE-DELETE
 
@@ -430,11 +452,6 @@ HINT: the hazard is minutes, not harm.
 
 - **Why it is refused.** `forge pr ready` (and, as a warning, the `pr-current` pre-push row and the forge's `pr-current` status; `dev_lab.dev.prcurrent`) reads the pushed `pr/*` head against `origin/<integration>`, fetched afresh. Two causes. BEHIND: the head lacks a first-parent landing of integration older than the lag window. ANOTHER LOCK: `uv.lock differs from <integration>'s` -- the head's `uv.lock` is not the blob integration holds, and the branch declares no dependency change of its own. A head whose `uv.lock` IS integration's blob is current however old its pins are: how far a lock lags its floated siblings (dev-lab, lab-commons, ...) is a property of the INTEGRATION branch, alarmed there (`lock/lag`) and fixed there by ONE relock pull request (`pr/relock`, `dev_lab.dev.relock`), never a per-PR condition (measured on a consumer 2026-11-30: a per-PR relock put a different lock on seven PRs, and a head holding integration's own lock was refused).
 - **The exit.** Merge integration: `python -m dev_lab.dev.forge sync`, then push. The sync merges integration (and the watched refs) and commits NO relock on a child, so a lock the branch never moved is integration's afterwards. Where the refusal adds `the branch's own lock change declares no dependency change`, the branch itself moved the lock: revert that commit (`git log origin/<integration>..<head> -- uv.lock` names it), or declare it -- a dependency change is declared by the `pyproject.toml` it edits, a hand-carried relock by a `Relock-Scope: <full|in-house>` trailer on its commit. A relock belongs on `pr/relock`, the forge's machine branch (no task head, so PUSHED-HEAD-CARRIES-ITS-TASK admits it): a `forge sync` there merges integration and then relocks.
-
-## PUSH-WAITS-FOR-ITS-LAND
-
-- **Why it is refused.** PROPOSED vocabulary: a seat pushed to `pr/<task>/integration` after a LAND for its head was posted and before the merge (five times on one consumer). A LAND is matched by the head sha it names (`dev_lab.dev.forgelandverdict`), so the push moved the head, the LAND stopped matching and the landing restarted. The pre-push row `land-wait` (`dev_lab.dev.landwait`) reads the branch's open PR and refuses when the latest verdict line on its thread naming the head origin holds now says `LAND`. A FIX never blocks -- pushing the fix is how it is resolved, and a FIX after the LAND at the same head supersedes it -- nor does a LAND naming an older head or no sha. An open FIX at the remote head passes with a warning: `D442: an open FIX takes only the fix; stacking new slices on it restarts review -- push the fix alone`. The forge read is bounded (`DEADLINE_S`) and fails OPEN: an unreachable or slow forge passes the push with a warning.
-- **The exit.** Wait for the PR to merge (`{python} -m dev_lab.dev.forge pr list` stops listing it) and keep committing locally; push once it is merged -- the forge continues the branch (LANDED-BRANCH-CONTINUES). A change the landing needs is asked for with a FIX, which the next push then answers.
 
 ## LOSSLESS-DELETE
 

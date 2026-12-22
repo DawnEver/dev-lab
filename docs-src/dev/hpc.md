@@ -194,9 +194,12 @@ movable = "30 min"                   # rerun-safe AND this short = movable
     holding tasks now, plus `untagged` for jobs without one (the forge alarms on those). An idle session gets 0
     and its share lends out; two busy sessions meet at equal halves. No registry, no heartbeat: Slurm is the
     source of truth (`hpc.allocation`).
-  - *Override.* One expiring record, `hpc-allocation.json` on the forge's records home, read by every submitter:
-    `python -m dev_lab.dev.hpcaccount allocate --until 2026-10-18T09:00Z alice=64/240 bob=32/120` (`name=cpus/mem_gb`),
-    `allocate --show`, `allocate --clear`. While unexpired it fixes the named sessions' shares; the remainder (the pool less what each named session
+  - *Override.* One record, `hpc-allocation.json` on the forge's records home, read by every submitter:
+    `python -m dev_lab.dev.hpcaccount allocate alice=64/240 bob=32/120` (`name=cpus/mem_gb`; `--until <iso, zoned>`
+    optionally sets an expiry, none holds until cleared -- user ruling 2026-12-20), `allocate --show`,
+    `allocate --clear`. A write keeps what it does not name. Research seats are assigned to tasks many-to-many with
+    `--assign <account>=<task slug>` and `--unassign <account>=<task slug>` (one account may serve several tasks,
+    one task use several accounts). While in force it fixes the named sessions' shares; the remainder (the pool less what each named session
     uses of its share, floored at 0) is divided by the same max-min among the unnamed active streams, untagged
     included -- a named session's slack lends out.
     Expired or absent, the derived default stands.
@@ -228,10 +231,10 @@ movable = "30 min"                   # rerun-safe AND this short = movable
   - *Claim side.* A research seat never claims a `tests/<part>`, however long it has waited (research and verification accounts are strictly separate). With no live verify card covering it the
     part waits, named `no verification seat live for tests/<part>`; the cure is a live verification seat, never a
     research fallback.
-  - *The only opt-in* is the expiring allocation record:
-    `python -m dev_lab.dev.hpcaccount allocate --until 2026-10-31T09:00Z --borrow research->verify` (research may land
+  - *The only opt-in* is the allocation record:
+    `python -m dev_lab.dev.hpcaccount allocate --borrow research->verify` (research may land
     on a verify account) or `--borrow verify->research` (a research seat may claim a verify part). Both readers
-    honor it until `--until`; expired, cleared or absent, nothing is borrowed. `allocate --show` prints it.
+    honor it while the record holds (until its optional `--until`); expired, cleared or absent, nothing is borrowed. `allocate --show` prints it.
   - No reader installed, an unreadable forge, or no card declaring `verify`: placement is unchanged. A public
     repository's opaque cards name no account, so they declare nothing here. `run submit` (the forge's own verify
     runs) never reads it.
@@ -394,8 +397,8 @@ keeps its tree. The format is declared (`[job] artifact`, `run build --artifact`
 
 Not carried: git submodules (`git archive` omits them) -- declare their data in `artifact_paths` from a
 checkout that has them, or keep that job on a test layout. Retention keeps an artifact while a queued or
-running job submits from `<root>/jobs/<sha>`, plus the newest; `artifact-not-live` otherwise. Every forge env build
-ends with `uv cache prune --ci`.
+running job submits from `<root>/jobs/<sha>`, plus the newest; `artifact-not-live` otherwise. No build prunes the shared
+uv cache: retention bounds it, in a pass that finds no job of the account queued or running.
 
 ## Debugging by hand
 

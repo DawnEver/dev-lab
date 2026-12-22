@@ -35,7 +35,6 @@ __all__ = [
     'declared',
     'env_key',
     'login',
-    'prune_uv',
     'sharing_cache',
     'uncrontab',
     'update',
@@ -105,7 +104,8 @@ def sharing_cache(script: str) -> str:
     """*script* run holding the account's ONE uv cache lock (``$UV_CACHE_DIR.lock``) SHARED, as every run's build does.
 
     The lock is :mod:`lab_commons.hpc.shell`'s (:data:`~lab_commons.hpc.shell.UV_CACHE_LOCK_FD`): builds share it,
-    a prune takes it exclusive or skips (:func:`prune_uv`). Measured 2026-12-01 (20:15-20:30Z, ``deploy-fleet``):
+    retention takes it exclusive or skips (:mod:`dev_lab.dev._retention_home`). Measured 2026-12-01 (20:15-20:30Z,
+    ``deploy-fleet``):
     the deploy's prep jobs installed and pruned the cache no run's build could see, beside in-flight env builds.
     """
     fd = UV_CACHE_LOCK_FD
@@ -217,22 +217,6 @@ def _beside(step: Step, name: str, checkout: Path, install: str, env: dict[str, 
         if not damaged:
             return rc
     return rc
-
-
-def prune_uv(step: Step, spec: Deployment) -> int:
-    """``uv cache prune`` of the account's ONE cache after the venvs: what no env links any more goes now.
-
-    Only under the cache lock held EXCLUSIVE without waiting (:func:`sharing_cache`): while any build -- a run's
-    env, another deploy's -- holds it shared, the prune is skipped, never racing that build's extraction.
-    """
-    cache, fd = uv_placement(spec).cache, UV_CACHE_LOCK_FD
-    prune = shlex.join([*step.tools.uv, 'cache', 'prune', '--cache-dir', str(cache)])
-    script = (
-        f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -xn {fd} || '
-        f'{{ echo "a build holds $UV_CACHE_DIR.lock: not pruned, retention prunes later"; exit 0; }}; {prune}'
-    )
-    step.change(f'uv cache prune --cache-dir {cache}', [*step.tools.sh, script], env={'UV_CACHE_DIR': str(cache)})
-    return 0  # a prune that failed frees nothing; retention prunes again
 
 
 def _native(step: Step, root: str, checkout: Path, builds: Builds, env: dict[str, str]) -> int:

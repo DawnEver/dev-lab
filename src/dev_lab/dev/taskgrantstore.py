@@ -31,7 +31,7 @@ from lab_commons.log import emit
 
 __all__ = [
     'LOCK_WAIT_S', 'SHARED_DIR', 'append', 'events', 'fold', 'heal', 'key_of', 'line', 'locked', 'main',
-    'share', 'share_history', 'shared', 'store',
+    'share', 'share_all', 'share_history', 'shared', 'store',
 ]  # fmt: skip
 
 #: A UTF-16 surrogate standing alone: UTF-8 cannot hold it, so a store line writes it escaped (:func:`line`).
@@ -158,6 +158,20 @@ def share(ledger: Path, event: dict[str, object]) -> None:
     takes the ledger lock unless this process already holds it (a task verb spending the grant).
     """
     _commit(ledger, f'chore(tasks): authority {event["id"]} {event["event"]}', [_write(ledger, event)])
+
+
+def share_all(ledger: Path, grants: Sequence[dict[str, object]]) -> None:
+    """Share every grant of *grants* in ONE ledger commit; a failed commit is SAID, never raised (B162).
+
+    The grants already stand in this machine's store, which is what a spend reads; only their shared copy waits.
+    """
+    rels = list(dict.fromkeys(_write(ledger, grant) for grant in grants))
+    try:
+        _commit(ledger, f'chore(tasks): authority {" ".join(str(g["id"]) for g in grants)} granted', rels)
+    except (ValueError, TimeoutError) as failed:  # TaskRefused is a ValueError
+        cause = str(failed).partition('\n')[0]
+        emit(f'[task] {len(grants)} grant(s) stand on this machine, but their shared record was not committed: '
+             f'{cause}\nDoor: python -m dev_lab.dev.taskgrantstore share-history')  # fmt: skip
 
 
 _SHARED_EVENTS: Final = frozenset({'granted', 'consumed', 'revoked'})

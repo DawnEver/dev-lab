@@ -58,7 +58,7 @@ from dev_lab.dev.hpcaccount.spec import (
     serves_here,
     uv_placement,
 )
-from dev_lab.dev.hpcaccount.steps import Step, Tools, build, declared, env_key, prune_uv, sharing_cache, update
+from dev_lab.dev.hpcaccount.steps import Step, Tools, build, declared, env_key, sharing_cache, update
 from dev_lab.dev.hpcaccount.tickwall import WALL, Wall, within
 from dev_lab.dev.lockcheck import TOOLCHAIN
 from dev_lab.dev.roles import Unbound
@@ -170,7 +170,7 @@ class _StillBroken(Exception):
 
 
 def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tools | None = None) -> int:
-    """The prep job's body, ON A COMPUTE NODE: uv to its pin, *name*'s tools, its environment, the uv cache pruned.
+    """The prep job's body, ON A COMPUTE NODE: uv to its pin, *name*'s tools, its environment.
 
     The tools are ``uv``, ``rclone`` and the repo's ``needs``, each probed by its ``--version`` IN THE CHECKOUT on the
     node (so its ``rust-toolchain.toml`` applies) and one that does not run installed through its one installer
@@ -178,8 +178,8 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
     its toolchain gets that toolchain (``rustup toolchain install`` reads the pin). A toolchain rustup reports broken
     -- by a rust probe, the pinned install or the build -- is reinstalled once (:class:`_Heal`) and the step taken
     again. Every tool is probed again after the installs; then :func:`~dev_lab.dev.hpcaccount.steps.build`, the needs
-    stamped as proven (:func:`~dev_lab.dev.hpcaccount.prep.stamp_tools`, what admits a part needing them) and the
-    account's ONE uv cache pruned. 0 built (or already current); 2 refused, the reason printed -- the job's log is
+    stamped as proven (:func:`~dev_lab.dev.hpcaccount.prep.stamp_tools`, what admits a part needing them).
+    0 built (or already current); 2 refused, the reason printed -- the job's log is
     what the tick's next submit names.
     """
     path = config or config_path()
@@ -227,7 +227,7 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
     if rc:
         return rc
     prep.stamp_tools(checkout, needs)
-    return prune_uv(step, spec)
+    return 0
 
 
 def _declared(name: str, path: Path) -> tuple[Deployment, Repo] | str:

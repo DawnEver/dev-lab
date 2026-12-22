@@ -356,9 +356,13 @@ newest commit lacks, or a request status on a served head.
   `asked by <user>; paths a,b; until <iso>`, continued past the forge's limit; the producer is declared at that
   sha under `[tool.dev_lab.requests.<name>]` with `argv`, its need-set `needs` and its size `cpu`, `mem`,
   `wall` (an unsized row is refused), admitted like a part, claimed and settled in the same context --
-  `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>` or `forge try <paths>`,
-  which refuse a sha origin does not serve, that commits no `uv.lock`, or that no served ref heads; asking again
-  overwrites the record in place. A host runs a request off origin's integration branch and trunk only for a
+  `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>` or `forge try <paths>`.
+  PROPOSED (consumer system-level D9): `forge request case --sha <sha> --case <id> [--select <a,b>] --seat
+  <account> [--run]` runs the repository's own case entry, declared as `[tool.dev_lab.requests.case]` (its `argv`
+  ending where the case id goes, plus the `outputs` it writes), on the research seat it is pinned to, as one
+  lab-commons array item (`dev_lab.dev.casestep`); its record and packed outputs read back with `forge records`.
+  Each publisher refuses a sha origin does not serve, that commits no `uv.lock`, or that no served ref heads;
+  asking again overwrites the record in place. A host runs a request off origin's integration branch and trunk only for a
   login its machine file lists in `[requests] authors` (the login the forge recorded posting the request); it
   waits, named, while a git source of its lock or submodules is unreachable here, and its PR is told once after
   `request_unadmitted`. Its verdict (`success`, `failure`) overwrites the request status, naming the host and

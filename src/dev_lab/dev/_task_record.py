@@ -10,12 +10,13 @@ import re
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import taskauthority, taskjournal, taskledger
-from dev_lab.dev._task_io import TaskRefused, today
+from dev_lab.dev._task_io import TaskRefused, commit, today
 from dev_lab.dev.taskjournal import LINE
 from dev_lab.dev.taskledger import ledger
 from dev_lab.dev.translations import find_cjk
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from dev_lab.dev.taskjournal import Record
@@ -29,6 +30,8 @@ __all__ = [
     'check_text',
     'clip',
     'current',
+    'land_field',
+    'landed',
     'one_line',
     'open_record',
     'read',
@@ -40,6 +43,8 @@ __all__ = [
 #: The reserved directory closed tasks move under: ``archive/<YYYY-MM-DD>/<slug>/``.
 ARCHIVE: Final = 'archive'
 SLUG: Final = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
+#: A seat name: one token, as every seat an open task holds (``<host>-<n>``, ``<host>-<role>``), never a sentence.
+SEAT: Final = re.compile(r'[A-Za-z0-9][\w.-]*')
 #: The status a verb prints stays under this many bytes.
 STATUS_BYTES: Final = 2048
 #: A seat value holding a second seat (a list) or a non-module split key: row-id parity or a row-id range.
@@ -81,6 +86,13 @@ def check_seat(seat: str) -> str:
             f'task seat {seat!r} splits the task ({found.group(0).strip()!r}): ASSIGN-BY-MODULE -- one seat per task, '
             'never split by row-id parity, a row range or any non-module key; a cross-module move of the whole task '
             'needs a user ruling and `task seat <slug> <seat>`'
+        )
+        raise TaskRefused(msg)
+    if not SEAT.fullmatch(seat):
+        msg = (
+            f'task seat {seat!r} is no seat name (B160): a seat is ONE name such as <host>-<n> (letters, digits, '
+            "'.', '_', '-'), never a goal or a reason.\nDoor: python -m dev_lab.dev.task request seat <slug> <seat>; "
+            'the reason belongs in the journal'
         )
         raise TaskRefused(msg)
     return seat
@@ -137,6 +149,54 @@ def status(found: Record) -> str:
         if shown == 0 or len(text.encode('utf-8')) <= STATUS_BYTES:
             return text
         shown -= 1
+
+
+def landed(found: Record, authority: str) -> bool:
+    """Whether grant *authority*'s field write landed in task *found*: its journal holds the line naming it."""
+    return f'(authority {authority})' in (found.dir / 'JOURNAL.md').read_text(encoding='utf-8')
+
+
+def land_field(
+    root: Path, found: Record, verb: str, *, said: Callable[[str], str], rewrite: Callable[[str], str], message: str,
+    date: str | None, dry_run: bool, authority: str | None = None,
+) -> str:  # fmt: skip
+    """Write one TASK.md field of task *found* under the user's *verb* grant; the journal line (B162).
+
+    ATOMIC: the field (*rewrite* of TASK.md's text) and its journal line (*said* of the grant id) land in ONE ledger
+    commit, and only THEN is the grant recorded consumed; a write or commit that fails restores both files and leaves
+    the grant unspent, refused naming its cause. *authority*: a grant already recorded consumed whose write never
+    landed (:func:`landed`) -- finished with no second spend.
+    """
+    grant = authority or taskauthority.consume(root, verb, found.slug, dry_run=True)
+    line = append_line(found, 'progress', said(grant), date, dry_run=True)
+    if dry_run:
+        return line
+    head, journal = found.dir / 'TASK.md', found.dir / 'JOURNAL.md'
+    before = head.read_text(encoding='utf-8'), journal.read_text(encoding='utf-8')
+    try:
+        head.write_text(rewrite(before[0]), encoding='utf-8')
+        append_line(found, 'progress', said(grant), date)
+        commit(root, message, found.slug)
+    except (TaskRefused, OSError) as failed:
+        head.write_text(before[0], encoding='utf-8')
+        journal.write_text(before[1], encoding='utf-8')
+        cause = str(failed).partition('\nDoor:')[0]
+        msg = (
+            f'{verb} {found.slug} was not written, so grant {grant} stays unspent: {cause}.\nDoor: clear the cause (a '
+            f'stale {(root / ".git" / "index.lock").as_posix()} left by a dead git is removed once no git runs in the '
+            'ledger), then run the same verb again'
+        )
+        raise TaskRefused(msg) from None
+    if authority is None:
+        try:
+            taskauthority.consume(root, verb, found.slug, grant=grant)
+        except TaskRefused as unshared:
+            msg = (
+                f'{verb} {found.slug} landed and grant {grant} is spent here, but its shared record failed: {unshared}'
+                '.\nDoor: python -m dev_lab.dev.taskgrantstore share-history'
+            )
+            raise TaskRefused(msg) from None
+    return line
 
 
 def current(cwd: Path) -> str | None:

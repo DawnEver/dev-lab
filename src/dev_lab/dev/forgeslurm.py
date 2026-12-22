@@ -64,7 +64,7 @@ from lab_commons.hpc.slurm import FORGE_SESSION, Snapshot
 from lab_commons.hpc.watch import PENDING, settle
 from lab_commons.resources import Engine
 
-from dev_lab.dev import cargostep, cargowall, hpcusage, quotawatch
+from dev_lab.dev import cargostep, cargowall, casestep, hpcusage, quotawatch
 from dev_lab.dev.diskusage import Usage, read_usage
 from dev_lab.dev.forgecarry import carry_from, env_carries, reached_tests, read_by
 from dev_lab.dev.forgedemand import seat_builds
@@ -168,7 +168,7 @@ class SlurmCluster:
             pack_from=self.root,
             builds=cargowall.cold_priced(run.platform, seat_builds(self.root, run.sha), self.root, run.sha),
             only=scoped_files(self.root, run),
-            **entry_of(run.platform),
+            **entry_of(run.platform, run.request),
         )
         state = submit_run(
             spec,
@@ -415,16 +415,17 @@ def cores_held(probed: Sequence[tuple[Grant, Snapshot]]) -> str:
     return f'concurrent_cores: {", ".join(said)} (pending + running)' if said else ''
 
 
-def entry_of(part: str) -> dict[str, str]:
-    """``RunSpec`` ``entry`` and ``items`` of *part* -- the cargo part's own (:mod:`dev_lab.dev.cargostep`), else none.
+def entry_of(part: str, request: str = '') -> dict[str, str]:
+    """``RunSpec`` ``entry`` and ``items`` of *part* or the request context *request*; none for a pytest part.
+
+    The cargo part's own (:mod:`dev_lab.dev.cargostep`); a case request's (:mod:`dev_lab.dev.casestep`, PROPOSED D9).
 
     A part whose items are not pytest ids runs one ``module:function`` per item, listed in the prep job
     (lab-commons pr/toolchain/arch-part-entry): exit 0 passes, any other exit rejects, a raise is an environment
     error. Every other part is pytest (``{}``).
     """
-    if part == cargostep.PART:
-        return {'entry': cargostep.ITEM_ENTRY, 'items': cargostep.ITEMS_ENTRY}
-    return {}
+    step = casestep if casestep.is_case(request) else cargostep if part == cargostep.PART else None
+    return {'entry': step.ITEM_ENTRY, 'items': step.ITEMS_ENTRY} if step is not None else {}
 
 
 def job_ids(state: dict[str, Any]) -> list[str]:

@@ -83,7 +83,9 @@ in flight exactly while its producer runs. Each repository has its own ``cache/g
 THE UV CACHE IS BOUNDED BY AGE (``uv_cache_age``, :attr:`Plan.every`). ``uv cache prune`` drops only entries no cache
 index names, never the wheels of an env since deleted, so the ONE cache grows by every env ever built: measured
 2026-12-01, ``cache/uv`` held 308,499 of a verification account's 310,945 cache files (git caches 1,173, cargo 1,106,
-packs 60, already bounded by their rules). Every pass the cache is pruned -- and CLEANED whole once its last clean
+packs 60, already bounded by their rules). Each pass that reads a queue holding NO job of the account (a lock
+file on the shared filesystem is not proven to exclude another node, and a live build lost its temporaries under
+one, 2026-12-21) the cache is pruned -- and CLEANED whole once its last clean
 (``cache/uv.cleaned``) is older than ``uv_cache_age`` -- only under ``$UV_CACHE_DIR.lock`` held EXCLUSIVE WITHOUT
 WAITING (:data:`lab_commons.hpc.shell.UV_CACHE_LOCK_FD`): every build holds it shared, so a build in flight skips the
 pass and never loses an extraction. An env HARDLINKS its files from the cache, so a clean frees exactly the files no
@@ -163,7 +165,7 @@ PRODUCERS: Final[Mapping[str, str]] = {
     'PACKS': 'pack-not-in-flight',
     'COLLECT': 'collect-over-budget',
     'CACHES': 'git worktree prune after a deleting pass; a bare cache per repo, regenerable and bounded by repos',
-    'UV_CACHE': 'uv cache prune every pass, cleaned whole past uv_cache_age, under its lock (uv_prune)',
+    'UV_CACHE': 'pruned in a pass with no job queued or running, cleaned whole past uv_cache_age (uv_prune)',
     'SERVE': 'log-over-size (rotated)',
     'BIN': 'the deploy rewrites its tools in place: a fixed set, no growth',
     'LEASES': 'released by its producer (lab_commons.hpc.lease): a record goes with its lease',
@@ -300,7 +302,9 @@ def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], o
     """THE shas in flight (module docstring): live, occupied, or active within ``min_age``.
 
     A RECORDED run (every part concluded) is in flight only while live or occupied: its jobs ended and its verdict is
-    stored, so recent activity in its tree is the job that just finished, not one still to come.
+    stored, so recent activity in its tree is the job that just finished, not one still to come. A run state with NO
+    ``record`` and no round submitted is in flight while younger than ``abandon`` (B125): the forge still counts it
+    running. One whose round (``current``) left the queue ungathered past ``min_age`` was superseded or released.
     """
     young = timedelta(seconds=policy.min_age)
     states = runs(ci)
@@ -308,7 +312,10 @@ def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], o
     shas = {path.name for path, _, when in states if now - when < young}
     shas |= {art.name.split('.')[0] for art in entries(ci / 'artifacts') if age(art, now) < young}
     shas |= {tree.parent.name for tree in _trees(ci) if idle_for(tree, now) < young}
-    return (shas - recorded) | set(live) | set(occupied)
+    abandon = timedelta(seconds=policy.abandon)
+    unsettled = {path.name for path, state, when in states
+                 if 'record' not in state and not state.get('current') and now - when < abandon}  # fmt: skip
+    return (shas - recorded) | unsettled | set(live) | set(occupied)
 
 
 def carry_sources(root: Path, shas: Iterable[str], tips: Iterable[str]) -> set[str]:
@@ -353,7 +360,7 @@ def cluster_plan(
     *current_builds* is ``(who, builds)`` per served repo: the ``{env, native}`` keys its next tick builds, ``None``
     when they cannot be computed (module docstring).
     *idle* says the queue was read and holds no job of this account: only then does an undeclared toolchain go
-    (:mod:`.retentionrust`).
+    (:mod:`.retentionrust`) and is the shared uv cache bounded.
     *salvage* are the checkouts under ``<root>/repos`` holding a commit on no remote: their venvs are never judged
     (``None``: unread, so no venv is; :mod:`._retention_trees`).
     """
@@ -421,11 +428,11 @@ def cluster_plan(
     pinned_out, toolchain_note = toolchains(home, ci, live=set(live), checkouts=checkouts, idle=idle)
     hard = tuple(Doomed(part, 'quota-pressure') for _, sha in sorted(harder) for part in _parts(ci / 'runs' / sha))
     commands = [(_GIT, '--git-dir', str(c), 'worktree', 'prune') for c in entries(ci / 'cache' / 'git') if c.is_dir()]
-    commands += uv_prunes(policy)
     going = {d.path for d in doomed}
     doomed += [Doomed(run, 'run-emptied', if_empty=True) for run in entries(ci / 'runs')
                if run.is_dir() and run.name not in retired and set(entries(run)) <= going]  # fmt: skip
     doomed = [d for d in doomed if d.path.exists() or d.path.is_symlink()]
+    bound = uv_cache_bound(policy, ci / 'cache' / 'uv', now) if idle else ()
     notes = (
         (() if occupied is not None else (UNREAD_QUEUE,))
         + undecided(needed)
@@ -434,9 +441,7 @@ def cluster_plan(
         + toolchain_note
         + by_bytes[1]
     )
-    return Plan(
-        tuple(doomed), hard, tuple(commands), notes, (*uv_cache_bound(policy, ci / 'cache' / 'uv', now), *pinned_out)
-    )
+    return Plan(tuple(doomed), hard, tuple(commands), notes, (*bound, *pinned_out))
 
 
 def _dead_artifacts(store: Path, flying: set[str]) -> list[Doomed]:
