@@ -343,7 +343,7 @@ def test_the_deploy_builds_nothing_and_asks_each_prep_job_once(box: Box) -> None
     for name in ('dev-lab', 'alpha', 'beta'):
         assert box.prep(name) == 0
     assert box.logged().count('uv sync --frozen --extra dev') == 3  # one per repo, in its job
-    assert box.logged().count('uv cache prune --cache-dir') == 3, 'the ONE cache is pruned after every build'
+    assert 'uv cache' not in box.logged(), 'no job prunes the cache other nodes build in; retention does, idle'
     box.jobs.clear()
     assert box.run() == 0
     assert box.jobs == [], 'every environment is current: no job is asked'

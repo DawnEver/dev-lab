@@ -172,13 +172,11 @@ class ClaimPass:
     #: Each grant's concurrent-core ceiling against its pending and running cores
     #: (:func:`dev_lab.dev.forgeslurm.cores_held`), said with its door on a cluster ``cpu`` refusal (U-HPC-CONCURRENT).
     cores_held: str = ''
-    #: The cluster runs claimed but not yet submitted that admission still charges
-    #: (:func:`dev_lab.dev.forgerounds.unsubmitted_charges`), said on a ``files`` or ``submits`` refusal.
+    #: The unsubmitted runs admission charges (:mod:`.forgerounds`), said on a ``files``/``submits`` refusal.
     unsubmitted_held: str = ''
     #: Whether the family's roles binding names THIS cluster seat's grant role as the repo's ``tests`` executor
     #: (:func:`dev_lab.dev.roles.performs_on`, D73): only then does the seat run the repo's test requests.
     runs_tests: bool = False
-    _held: str | None = None
     #: A cluster seat's ``[deploy] role``: only a verification seat claims a request (ruling 2026-12-03).
     seat_role: str = ''
     #: A cluster seat's ``[serve.requests]`` bound (:mod:`dev_lab.dev.forgeseatrequest`); None: it runs no request.
@@ -422,12 +420,11 @@ class ClaimPass:
         if self.box is None:
             if self.serve.hpc and wanted.kind != REQUEST:
                 self.parts_waiting = self.parts_waiting or wanted.key  # parts keep the seat ahead of requests
-            if 'cpu' in verdict.lacking and self.cores_held:
-                return f'{NOT_ADMITTED}: {verdict.why}; {self.cores_held}; {CORES_DOOR}'
-            said = [self.unsubmitted_held] if {'files', 'submits'} & set(verdict.lacking) else []
+            said = [f'{self.cores_held}; {CORES_DOOR}'] if 'cpu' in verdict.lacking and self.cores_held else []
             if 'files' in verdict.lacking:
-                self._held = self.files_held() if self._held is None else self._held
-                said.insert(0, self._held)
+                said.append(held := self.files_held())
+                self.files_held = lambda: held  # counted once per pass
+            said += [self.unsubmitted_held] if {'files', 'submits'} & set(verdict.lacking) else []
             return '; '.join([f'{NOT_ADMITTED}: {verdict.why}', *filter(None, said)])
         seen = self.box.outlook(demand)
         if seen.over:
