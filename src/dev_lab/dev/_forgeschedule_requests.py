@@ -18,13 +18,12 @@ from lab_commons.hpc.shell import FULL
 from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT, Claim
 from dev_lab.dev.forgerequest import (
     CONTEXT_PREFIX,
-    Asked,
     UndeclaredRequest,
     context_producer,
     declared_request,
-    parse_line,
     prefetch_requests,
 )
+from dev_lab.dev.forgerequestline import Asked, parse_line
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

@@ -291,8 +291,12 @@ def _serve(
         ('observe', lambda *_a, **_k: ()),  # tests/test_dev_branchpolicy.py
     ):
         monkeypatch.setattr(branchpolicy, name, stub)  # the prune duty's steps
-    monkeypatch.setattr(forgeservesteps, 'security_step', lambda _root, _client, **_kw: None)  # its own tests
-    monkeypatch.setattr(forgeservesteps, 'issue_tidy', issue_tidy)
+    for name, stub in (
+        ('security_step', lambda _root, _client, **_kw: None),  # its own tests
+        ('trunk_red', lambda *_a: []),  # tests/test_dev_trunkred.py
+        ('issue_tidy', issue_tidy),
+    ):
+        monkeypatch.setattr(forgeservesteps, name, stub)
     monkeypatch.setattr(forgeservesteps, 'labeled_issues', lambda *_a: ())  # requests: test_dev_forgerequest.py
     monkeypatch.setattr(forgeservesteps, 'request_statuses', lambda *_a, **_k: None)  # test_dev_forgerequestreap.py
     monkeypatch.setattr(forgeservesteps, 'forge_queue', lambda *_a, **_k: (list(starving), []))

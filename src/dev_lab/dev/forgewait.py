@@ -60,7 +60,8 @@ NEVER_FITS: Final = 'never fits'
 #: The door a box names when a native build or solve never fits it or lacks memory: the session's research seat
 #: (user ruling 2026-12-03, #705), a request pinned to the account the session owns.
 RESEARCH_SEAT_DOOR: Final = (
-    "run it on this task's research seat: forge request tests --sha <sha> --paths <files> --seat <account> --run"
+    'run it on a research seat assigned to this task: forge request tests --sha <sha> --paths <files> '
+    '--seat <account> --run (any account the allocation record lists for this task)'
 )
 #: What a waiting part's status names as its door: where its order is read, and how a person lifts it.
 WAIT_DOOR: Final = 'see forge queue; lift it with the priority:user label'

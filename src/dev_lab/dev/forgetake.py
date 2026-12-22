@@ -48,7 +48,6 @@ from lab_commons.box import release
 from lab_commons.compute.admission import Admission
 from lab_commons.compute.learned import BOX_WALL_S
 from lab_commons.compute.model import REQUEST, Candidate, Job, Ranked, Resources, Schedule, Supply
-from lab_commons.compute.probe import OS_NAMES
 from lab_commons.compute.serves import EVERY, Serves
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
@@ -70,8 +69,8 @@ from dev_lab.dev.forgeclaim import (
 )
 from dev_lab.dev.forgecoalesce import behind
 from dev_lab.dev.forgerequest import (
+    CASE,
     CONTEXT_PREFIX,
-    TESTS,
     Declared,
     UndeclaredRequest,
     declared_request,
@@ -88,6 +87,7 @@ from dev_lab.dev.forgeseatrequest import (
     role_refusal,
     seat_collect,
     seat_refusal,
+    seat_runs,
 )
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgewait import RESEARCH_SEAT_DOOR, Box, Outlook
@@ -98,7 +98,7 @@ from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
 
-__all__ = ['CORES_DOOR', 'ClaimPass', 'seat_runs', 'skips']
+__all__ = ['CORES_DOOR', 'ClaimPass', 'skips']
 
 #: What a part refused ``cpu`` under a grant's concurrent-core ceiling may do: wait, or raise the declared ceiling.
 CORES_DOOR: Final = (
@@ -172,6 +172,9 @@ class ClaimPass:
     #: Each grant's concurrent-core ceiling against its pending and running cores
     #: (:func:`dev_lab.dev.forgeslurm.cores_held`), said with its door on a cluster ``cpu`` refusal (U-HPC-CONCURRENT).
     cores_held: str = ''
+    #: The cluster runs claimed but not yet submitted that admission still charges
+    #: (:func:`dev_lab.dev.forgerounds.unsubmitted_charges`), said on a ``files`` or ``submits`` refusal.
+    unsubmitted_held: str = ''
     #: Whether the family's roles binding names THIS cluster seat's grant role as the repo's ``tests`` executor
     #: (:func:`dev_lab.dev.roles.performs_on`, D73): only then does the seat run the repo's test requests.
     runs_tests: bool = False
@@ -332,22 +335,25 @@ class ClaimPass:
         one = dataclasses.replace(one, argv=declared.argv, producer=declared.name, wall_s=round(declared.wall))
         if self.serve.hpc:  # a Slurm run on the part path, its selection the collect (dev_lab.dev.forgeseatrequest)
             part = cluster_part(self.root, one.sha)
-            one = dataclasses.replace(one, cluster=dataclasses.replace(part, collect=seat_collect(wanted.paths)))
+            outputs = declared.outputs if declared.name == CASE else part.outputs  # a case ships its own (D9)
+            part = dataclasses.replace(part, collect=seat_collect(wanted.paths), outputs=outputs)
+            one = dataclasses.replace(one, cluster=part)
         return one, ''
 
     def _not_here(self, one: Work, wanted: Candidate, declared: Declared) -> str:
         """Why THIS host does not run the request *one* (producing *declared*), ``''`` when it does.
 
-        A cluster seat runs ONE kind of request: the repository's own test producer (:data:`TESTS`) over a linux
-        need-set, and only when the family's roles binding names the seat's grant role as the repo's ``tests``
-        executor (:attr:`runs_tests`) -- or, on a research seat, when the request is pinned to it (``forge request
-        tests --seat <account>``, user ruling 2026-12-03, #705). Every other request waits for a host off the
-        cluster. The seat's role, the allocation record and its ``[serve.requests]`` bound then decide
-        (:meth:`_seat_refusal`); trust and reachability apply alike (its sources probed once a tick).
+        A cluster seat runs the repository's own test producer (:data:`TESTS`) over a linux need-set, and only
+        when the family's roles binding names the seat's grant role as the repo's ``tests`` executor
+        (:attr:`runs_tests`) -- or, on a research seat, when the request is pinned to it (``forge request
+        tests --seat <account>``, user ruling 2026-12-03, #705). A research seat pinned so also runs the declared
+        case entry (:data:`CASE`, ``forge request case --seat <account>``, PROPOSED D9). Every other request waits
+        for a host off the cluster. The seat's role, the allocation record and its ``[serve.requests]`` bound then
+        decide (:meth:`_seat_refusal`); trust and reachability apply alike (its sources probed once a tick).
         """
         if self.serve.hpc:
             pinned_here = self.seat_role == RESEARCH and bool(pinned_seat(wanted.labels))
-            if not seat_runs(declared, runs_tests=self.runs_tests or pinned_here):
+            if not seat_runs(declared, runs_tests=self.runs_tests or pinned_here, pinned_here=pinned_here):
                 return f'{NO_HOST} on a cluster seat runs a request'
             if why := self._seat_refusal(wanted, declared):
                 return why
@@ -418,10 +424,11 @@ class ClaimPass:
                 self.parts_waiting = self.parts_waiting or wanted.key  # parts keep the seat ahead of requests
             if 'cpu' in verdict.lacking and self.cores_held:
                 return f'{NOT_ADMITTED}: {verdict.why}; {self.cores_held}; {CORES_DOOR}'
-            if 'files' not in verdict.lacking:
-                return f'{NOT_ADMITTED}: {verdict.why}'
-            self._held = self.files_held() if self._held is None else self._held
-            return f'{NOT_ADMITTED}: {verdict.why}' + (f'; {self._held}' if self._held else '')
+            said = [self.unsubmitted_held] if {'files', 'submits'} & set(verdict.lacking) else []
+            if 'files' in verdict.lacking:
+                self._held = self.files_held() if self._held is None else self._held
+                said.insert(0, self._held)
+            return '; '.join([f'{NOT_ADMITTED}: {verdict.why}', *filter(None, said)])
         seen = self.box.outlook(demand)
         if seen.over:
             self.over[wanted.key] = (wanted, demand, seen)
@@ -477,20 +484,6 @@ class ClaimPass:
         elif one.box:
             release(BoxClaim(one.box, 0.0))  # another host holds the part: its box claim is not ours to keep
         return one, ''
-
-
-def seat_runs(declared: Declared, *, runs_tests: bool) -> bool:
-    """Whether a cluster seat runs the request producing *declared*.
-
-    Only :data:`TESTS` over a linux need-set, on a seat the roles binding names as the repo's ``tests`` executor
-    (*runs_tests*, :func:`dev_lab.dev.roles.performs_on`).
-    """
-    return runs_tests and declared.name == TESTS and _linux(declared.needs)
-
-
-def _linux(needs: frozenset[str]) -> bool:
-    """Whether *needs* names no OS but linux: what a cluster seat can satisfy."""
-    return not (needs & (set(OS_NAMES.values()) - {OS_NAMES['linux']}))
 
 
 # ORIGINAL: split out of forgetick/forgeserve inside the kit; no consumer held them.

@@ -29,9 +29,14 @@ class _Store:
 def test_assign_writes_the_accounts_map_shows_it_and_clear_removes_it(monkeypatch: pytest.MonkeyPatch) -> None:
     store = _Store()
     monkeypatch.setattr(allocating, 'allocation_store', lambda: store)
-    assert allocating.allocate(['--until', '2099-01-01T00:00Z', '--assign', 'rsa1=toolchain']) == 0
+    assert (
+        allocating.allocate(['--assign', 'rsa1=toolchain', '--assign', 'rsa1=ingest', '--assign', 'rsa2=toolchain'])
+        == 0
+    )
     assert store.text is not None
-    assert json.loads(store.text)['accounts'] == {'rsa1': 'toolchain'}
+    record = json.loads(store.text)
+    assert record['accounts'] == {'rsa1': ['ingest', 'toolchain'], 'rsa2': ['toolchain']}, 'many-to-many (2026-12-20)'
+    assert 'expires' not in record, 'no --until: the allocation holds until --clear'
     assert allocating.allocate(['--show']) == 0
     assert allocating.allocate(['--clear']) == 0
     assert store.text is None

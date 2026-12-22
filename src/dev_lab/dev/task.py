@@ -47,7 +47,6 @@ from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
     hoststrength,
-    openfix,
     taskauthority,
     taskbatch,
     taskjournal,
@@ -510,7 +509,7 @@ def _seat_shown(seat: str) -> str:
 
 
 def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
-    """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
+    """The work-queue verb on task *slug*."""
     words, dry = args.words, args.dry_run
     if args.verb == 'next':
         fields = taskmodules.fields_of(root, slug)
@@ -527,7 +526,7 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
             f'{passed}[task] next for {slug} (seat {seat}) (from {served.task} {item.source}): {item.line}\n'
             f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served.task}'
         )
-        return _task_ready.joined(said, _task_ready.alarm(root, slug, args.seat or ''), openfix.task_line(cwd, slug))
+        return _task_ready.joined(said, _task_ready.alarm(root, slug, args.seat or ''))
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
                                dry_run=dry)  # fmt: skip

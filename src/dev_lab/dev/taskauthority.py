@@ -72,7 +72,7 @@ from typing import Final, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev.taskgrantstore import append, events, heal, locked, share, shared, store
+from dev_lab.dev.taskgrantstore import append, events, heal, locked, share, share_all, shared, store
 from dev_lab.dev.taskproof import (
     belongs,
     harness_projects,
@@ -87,7 +87,6 @@ __all__ = [
     'APPROVE_DOOR',
     'TTL_S',
     'AuthorityRefused',
-    'applied',
     'approvals',
     'approve',
     'asks',
@@ -140,9 +139,14 @@ _NOT_LIVE: Final = (
 _MID_TURN: Final = 'an approve sent while a turn runs is not seen -- send it as a fresh prompt after the turn ends'
 
 
+#: A prompt the harness hands over that another agent worded: a peer session's message, a task notification. The
+#: ``UserPromptSubmit`` row fires for it too (measured: a peer quoting ``approve <code>`` recorded a grant).
+_NOT_THE_USER: Final = re.compile(r'<(cross-session-message|task-notification)\b[^>]*>.*?(?:</\1>|\Z)', re.DOTALL)
+
+
 def approvals(prompt: str) -> list[str]:
-    """Every request code the user typed as ``approve <code>`` in *prompt*, once each; pasted blocks skipped."""
-    return list(dict.fromkeys(m[1].lower() for m in _APPROVE.finditer(prompt)))
+    """Every request code the user typed as ``approve <code>`` in *prompt*, once each; an agent's envelope skipped."""
+    return list(dict.fromkeys(m[1].lower() for m in _APPROVE.finditer(_NOT_THE_USER.sub('', prompt))))
 
 
 class AuthorityRefused(PermissionError):
@@ -234,15 +238,10 @@ def grant_from_prompt(
         msg = f"no grant recorded: {why}; a grant is recorded only from the harness's own prompt (its transcript)"
         raise AuthorityRefused(msg)
     if command := _COMMAND.match(prompt):
-        return _record(ledger, [(command[1], command[2])], code=None, prompt=prompt, session=session,
+        return _record(ledger, [(command[1], command[2], None)], prompt=prompt, session=session,
                        transcript=transcript, at=at)  # fmt: skip
-    grants = [
-        grant
-        for code in codes
-        if (wanted := _asked(ledger, code, at))
-        for grant in _record(ledger, wanted, code=code, prompt=prompt, session=session, transcript=transcript, at=at)
-    ]
-    return grants or None
+    wanted = [(verb, slug, code) for code in codes for verb, slug in _asked(ledger, code, at)]  # every code, B162
+    return _record(ledger, wanted, prompt=prompt, session=session, transcript=transcript, at=at) or None
 
 
 def _asked(ledger: Path, code: str, at: float) -> list[tuple[str, str]]:
@@ -255,29 +254,31 @@ def _asked(ledger: Path, code: str, at: float) -> list[tuple[str, str]]:
 
 def _record(
     ledger: Path,
-    wanted: Sequence[tuple[str, str]],
+    wanted: Sequence[tuple[str, str, str | None]],
     *,
-    code: str | None,
     prompt: str,
     session: str,
     transcript: str,
     at: float,
     door: str = '',
 ) -> list[dict[str, object]]:
-    """Append one grant per *wanted* item, each carrying its proof (*prompt*, *session*, *transcript*, *door*)."""
+    """Append one grant per *wanted* ``(verb, slug, code)``, each with its proof (*prompt*, *session*, *transcript*).
+
+    Every grant is written to this machine's store first, then all are shared in ONE ledger commit
+    (:func:`~dev_lab.dev.taskgrantstore.share_all`): a failed or slow commit never drops a later code of the prompt.
+    """
     digest = hashlib.sha256(prompt.encode('utf-8', 'surrogatepass')).hexdigest()[:16]  # B108
     grants: list[dict[str, object]] = [
         {'event': 'granted', 'id': secrets.token_hex(6), 'verb': verb, 'slug': slug, 'session': session,
          'promptHash': digest, 'prompt': prompt, 'transcript': transcript, 'at': at,
          **({'code': code} if code else {}), **({'door': door} if door else {})}
-        for verb, slug in wanted
+        for verb, slug, code in wanted
     ]  # fmt: skip
     file = store(ledger)
     with locked(file):
         for grant in grants:
             append(file, grant)
-    for grant in grants:  # every seat verifies it from the ledger (D163)
-        share(ledger, grant)
+    share_all(ledger, grants)  # every seat verifies it from the ledger (D163)
     return grants
 
 
@@ -313,9 +314,8 @@ def approve(
     prompt = (
         typed_shell(transcript, here, at, _approve_line(code)) or f'<bash-input>{_APPROVE_DOOR} {code}</bash-input>'
     )
-    return _record(
-        ledger, wanted, code=code, prompt=prompt, session=here, transcript=str(transcript), at=at, door=APPROVE_DOOR
-    )
+    asked = [(verb, slug, code) for verb, slug in wanted]
+    return _record(ledger, asked, prompt=prompt, session=here, transcript=str(transcript), at=at, door=APPROVE_DOOR)
 
 
 #: The ``door`` field of a grant :func:`approve` recorded: proven at spend time by the user's typed approve line.
@@ -374,19 +374,21 @@ def _other_session(grant: Mapping[str, object], here: str) -> str | None:
 
 
 def consume(
-    ledger: Path, verb: str, slug: str, *, now: float | None = None, dry_run: bool = False, session: str | None = None
-) -> str:
+    ledger: Path, verb: str, slug: str, *, now: float | None = None, dry_run: bool = False, session: str | None = None,
+    grant: str | None = None,
+) -> str:  # fmt: skip
     """Spend the newest live unspent grant for exactly *verb* and *slug*; its id. :class:`AuthorityRefused` else.
 
     The grant must be the spending *session*'s (default: this process's harness session, :func:`session_here`) and
     proven typed by the user (:func:`proof_missing`). *dry_run* finds the grant and refuses the same way, but spends
-    nothing.
+    nothing. *grant*: spend exactly that one (found by a dry run before its field write landed, B162).
     """
     at, file = time.time() if now is None else now, store(ledger)
     with locked(file):
         history = events(ledger)
         spent = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}
-        live = [e for e in _of(history, 'granted', verb=verb, slug=slug) if e.get('id') not in spent and _live(e, at)]
+        live = [e for e in _of(history, 'granted', verb=verb, slug=slug)
+                if e.get('id') not in spent and _live(e, at) and grant in {None, e.get('id')}]  # fmt: skip
         here = session_here() if session is None else session
         why = {str(e.get('id')): _other_session(e, here) or proof_missing(e) for e in live}
         if live and all(why.values()):
@@ -413,17 +415,6 @@ def consume(
         append(file, record)
     share(ledger, record)
     return str(hit['id'])
-
-
-def applied(ledger: Path, code: str) -> set[tuple[str, str]]:
-    """The ``(verb, slug)`` items of request *code* already applied: their grant from *code* is consumed.
-
-    A batch interrupted part way (a ledger lock timeout on item 2 after item 1 landed) resumes from here: the request
-    stays pending for its unapplied items instead of being burned by its applied ones.
-    """
-    history = events(ledger)
-    spent = {e.get('id') for e in _of(history, 'consumed')}
-    return {(str(g['verb']), str(g['slug'])) for g in _of(history, 'granted', code=code) if g.get('id') in spent}
 
 
 def problem(ledger: Path, slug: str, authority: str) -> tuple[str, str] | None:

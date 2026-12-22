@@ -41,15 +41,20 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'ASSIGN-BY-MODULE',
         (
-            'The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`. A locked '
-            'document`s row `owner` names its module path, never a task or seat, and row -> module -> task -> seat is '
-            'derived by the longest `modules:` prefix (D488, D506). Splitting a task by any non-module key is '
-            'forbidden; a cross-module move needs a user ruling and `task seat` or `task modules` under the user`s '
-            'grant. `task seat` refuses a second seat or a split key (`_task_record.check_seat`), `task modules` a '
-            'module another open task claims, naming both (`taskmodules.check_modules`), and `famtests.moduleowners` a'
-            ' row owner naming a task or seat.'
+            'The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`; a locked '
+            'document`s row `owner` names a module path, and row -> module -> task -> seat follows the longest '
+            '`modules:` prefix (D488, D506). No split by a non-module key; a cross-module move needs a user ruling. '
+            'Refused by `task seat` (a second seat or split key), `task modules` (a module another open task claims), '
+            '`famtests.moduleowners` (an owner naming a task or seat) and the `owned-files` pre-commit row (D178: an '
+            'added src/ or rust/ file or data/cases/<dir> no task covers; door `task request modules`; the unowned '
+            'count only falls).'
         ),
-        ('tests/test_dev_taskbatch.py', 'tests/test_dev_taskmodules.py', 'tests/test_dev_moduleowners.py'),
+        (
+            'tests/test_dev_taskbatch.py',
+            'tests/test_dev_taskmodules.py',
+            'tests/test_dev_moduleowners.py',
+            'tests/test_dev_ownedfiles.py',
+        ),
     ),
     (
         'NEVER-STOP',

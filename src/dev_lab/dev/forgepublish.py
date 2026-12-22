@@ -1,12 +1,16 @@
 """``forge request <producer> --sha <sha>`` -- PUBLISH a request only when a serve host could reproduce it.
 
 A request is ONE commit status on a served head (user ruling D525): ``pending`` in ``request/<producer>``, its
-description the asker line (:func:`~dev_lab.dev.forgerequest.request_line`). Asking again overwrites it in place,
+description the asker line (:func:`~dev_lab.dev.forgerequestline.request_line`). Asking again overwrites it in place,
 so one record stands per (head, producer), never one per push. A producer the sha does not declare, a sha origin
 cannot serve, a sha without a lock, or a sha no served ref heads (discovery reads only served heads) would publish
 "successfully" and never run: this verb refuses each by name BEFORE the status exists. It fetches origin, reads the
 producer at the sha (:func:`~dev_lab.dev.forgerequest.declared_request`, its size included), checks origin serves
 the sha, the sha commits its lock and a served ref heads it, and only then posts the status.
+
+``forge request case --sha <sha> --case <id> [--select <a,b>] --seat <account> [--run]`` (PROPOSED, consumer
+system-level D9) asks the repository's declared case entry over one case: ``--case``/``--select`` become the
+request's paths (:func:`~dev_lab.dev.forgerequest.case_paths`), checked like any other at the sha.
 
 ``forge request full --sha <sha> | --pr <N>`` is the one built-in word (:data:`FULL_WORD`): it re-queues a served
 head's parts -- an integration commit, or an open PR's head (:mod:`dev_lab.dev.forgerequestfull`) -- so no repository
@@ -40,16 +44,18 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgerecords import read_named
 from dev_lab.dev.forgerequest import (
+    CASE,
     TESTS,
     UndeclaredRequest,
+    case_paths,
     ci_tests_door,
     declared_request,
     is_full_sha,
     request_context,
-    request_line,
     unreproducible,
     unserved,
 )
+from dev_lab.dev.forgerequestline import request_line
 from dev_lab.dev.forgeschedule import load_schedule, served_refs
 from dev_lab.dev.forgestatus import CommitStatus, status_post
 from dev_lab.dev.forgework import Client
@@ -167,8 +173,12 @@ def main(
         '--paths', nargs='+', action='extend', help='producer `tests` only: the test files to run (repeatable)'
     )
     parser.add_argument(
-        '--seat', default='', help='a research account assigned to this task: only that seat claims it (`tests` only)'
+        '--seat',
+        default='',
+        help='a research account assigned to this task: only that seat claims it (`tests`, `case`)',
     )
+    parser.add_argument('--case', default='', help='producer `case` only: the repository case id to run (PROPOSED D9)')
+    parser.add_argument('--select', default='', help='producer `case` only: its selection, comma-separated words')
     parser.add_argument('--host', default='', help='pin it to one host card your forge login publishes')
     parser.add_argument(
         '--run', action='store_true', help='with --seat: then run ONE claim pass of that seat for it (D124(1))'
@@ -183,6 +193,11 @@ def main(
     args = parser.parse_args(argv)
     if args.run and not args.seat:
         parser.error('--run starts a research seat pass: name the seat with --seat <account>')
+    if (args.case or args.select) and args.producer != CASE:
+        parser.error(f'--case and --select belong to producer {CASE!r}')
+    if args.producer == CASE and (args.paths or not args.case):
+        parser.error(f'producer {CASE!r} names its case with --case <id> [--select <a,b>], never --paths')
+    paths = case_paths(args.case, args.select) if args.producer == CASE else tuple(args.paths or ())
     root = Path.cwd() if cwd is None else cwd
     try:
         fetch(root)
@@ -192,7 +207,7 @@ def main(
             built,
             args.producer,
             args.sha.lower(),
-            paths=tuple(args.paths or ()),
+            paths=paths,
             seat=args.seat,
             run=args.run,
             host=args.host,

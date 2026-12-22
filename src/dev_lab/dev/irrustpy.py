@@ -167,6 +167,7 @@ def record_py(ir: IR, module: Module, record: Record, path: Path, owned: Owned) 
     lines = ['', _CFG, f"pub struct {name}View<'py> {{"]
     for f in record.fields:
         view = _view_type(f, f.type, path, owned)
+        view = f'Box<{view}>' if boxed(ir, qualified, f) else view
         lines.append(f'    pub {f.rust_name}: {f"Option<{view}>" if f.optional else view},')
     if record.rest:
         lines.append('    pub rest: serde_json::Map<String, serde_json::Value>,')
@@ -177,6 +178,7 @@ def record_py(ir: IR, module: Module, record: Record, path: Path, owned: Owned) 
     lines.append(f'        Ok({name}View {{')
     for f in record.fields:
         read = _read(f, f.type, 'a', path)
+        read = f'Box::new({read})' if boxed(ir, qualified, f) else read
         value = f'if a.is_none() {{ None }} else {{ Some({read}) }}' if f.optional else read
         lines.append(f'            {f.rust_name}: {{ let a = ob.getattr("{f.py_name}")?; {value} }},')
     if record.rest:
@@ -184,12 +186,8 @@ def record_py(ir: IR, module: Module, record: Record, path: Path, owned: Owned) 
     lines += ['            _py: std::marker::PhantomData,', '        })', '    }', '}', '', _CFG]
     lines += [f"impl<'py> {name}View<'py> {{", f'    pub fn into_owned(self) -> {name} {{', f'        {name} {{']
     for f in record.fields:
-        item = _owned(f, f.type, 'x')
-        owned = (
-            f'self.{f.rust_name}.map(|x| {f"Box::new({item})" if boxed(ir, qualified, f) else item})'
-            if f.optional
-            else _owned(f, f.type, f'self.{f.rust_name}')
-        )
+        item = f'Box::new({_owned(f, f.type, "(*x)")})' if boxed(ir, qualified, f) else _owned(f, f.type, 'x')
+        owned = f'self.{f.rust_name}.map(|x| {item})' if f.optional else _owned(f, f.type, f'self.{f.rust_name}')
         lines.append(f'            {f.rust_name}: {owned},')
     if record.rest:
         lines.append('            rest: self.rest,')

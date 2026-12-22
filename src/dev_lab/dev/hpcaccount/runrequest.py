@@ -16,11 +16,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 
-from lab_commons.hpc.allocation import assignment
 from lab_commons.hpc.cluster import Runner
 from lab_commons.log import emit
 
-from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR
+from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR, assignment_refusal
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import declared_target, in_checkout
 from dev_lab.dev.hpcaccount.lookwords import REPO_NAME
@@ -39,15 +38,7 @@ def assigned_refusal(record: str | None, account: str, task: str | None, *, now:
     """Why this session may not start *account*'s pass for *task* (``''``: the record assigns it, unexpired)."""
     if not task:
         return f'--run needs a task: this checkout is on no pr/<task>/<feature> branch; {ASSIGN_DOOR}'
-    try:
-        assigned, why = assignment(record, account, now=now)
-    except (ValueError, KeyError) as unread:
-        return f'the allocation record is unreadable ({unread}); {ASSIGN_DOOR}'
-    if why:
-        return f'research seat {account} is {why} in the allocation record; {ASSIGN_DOOR}'
-    if assigned != task:
-        return f'research seat {account} is assigned to task {assigned}, not {task}; {ASSIGN_DOOR}'
-    return ''
+    return assignment_refusal(record, account, task, now=now)
 
 
 def run_pass(

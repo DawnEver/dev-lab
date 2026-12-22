@@ -1773,11 +1773,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'except Exception as unposted:',
     ): 'a fold that fails to close or post is named in the landing report; the landing does not stop on it',
     (
-        'src/dev_lab/dev/landwait.py',
-        'BLE001',
-        'except Exception as failed:',
-    ): 'a wait that fails is reported with its cause and the landing is left as it stood',
-    (
         'src/dev_lab/dev/lockreach.py',
         'PLR2004',
         'if len(sides) != 2:',
@@ -1824,40 +1819,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'if len(parts) < 5:',
     ): 'a prebuilt name carries at least five dash-separated parts; the count is the naming scheme',
     (
-        'src/dev_lab/dev/openfix.py',
-        'BLE001',
-        'except Exception as exc:',
-    ): '`task next` must never fail because the open-FIX probe failed; the probe reports nothing and next goes on',
-    (
-        'src/dev_lab/dev/openfix.py',
-        'PLC0415',
-        'from dev_lab.dev.forgeclient import client_for',
-    ): 'a network leaf, read only by task next',
-    (
-        'src/dev_lab/dev/openfix.py',
-        'PLC0415',
-        'from dev_lab.dev.forgepulls import pr_list',
-    ): (
-        'dev_lab.dev.forgepulls is deferred: only task_line() needs it, so importing this module stays light '
-        '(HOOK-UNDER-FIVE-SECONDS)'
-    ),
-    (
-        'src/dev_lab/dev/openfix.py',
-        'PLC0415',
-        'from dev_lab.dev.landwait import FIX_WARNING, latest_at',
-    ): (
-        'dev_lab.dev.landwait is deferred: only task_line() needs it, so importing this module stays light '
-        '(HOOK-UNDER-FIVE-SECONDS)'
-    ),
-    (
-        'src/dev_lab/dev/openfix.py',
-        'PLC0415',
-        'from dev_lab.dev.lanepolicy import load_policy',
-    ): (
-        'dev_lab.dev.lanepolicy is deferred: only task_line() needs it, so importing this module stays light '
-        '(HOOK-UNDER-FIVE-SECONDS)'
-    ),
-    (
         'src/dev_lab/dev/platformparts.py',
         'PLC0415',
         'from dev_lab.dev.famtests.alwayson import resource_nodes',
@@ -1901,6 +1862,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'dev_lab.dev.forgefailure is deferred: only _origin() needs it, so importing this module stays light '
         '(HOOK-UNDER-FIVE-SECONDS)'
     ),
+    (
+        'src/dev_lab/dev/reclaimrun.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import pr_list',
+    ): 'the open PRs are listed only for an origin run, so importing this module stays light',
     (
         'src/dev_lab/dev/reclaimrun.py',
         'PLC0415',
@@ -1976,16 +1942,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'from dev_lab.dev.lanepolicy import load_policy',
     ): 'the lane policy is read only for an unpushed feature lane, off the Stop hook light start',
-    (
-        'src/dev_lab/dev/sessionlanes.py',
-        'PLC0415',
-        'from dev_lab.dev.landwait import STOP_DEADLINE_S, waiting',
-    ): 'the land-wait forge read only for a task branch with unpushed commits, off the Stop hook light start',
-    (
-        'src/dev_lab/dev/taskremind.py',
-        'PLC0415',
-        'from dev_lab.dev.landwait import waiting',
-    ): 'the forge client only for a task branch with unpushed commits: the Stop row imports none otherwise',
     (
         'tests/test_dev_toolcensus.py',
         'E731',
@@ -2885,14 +2841,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'import re',
     ): 'the test imports re inside itself, after its environment and monkeypatches are in place',
-    (
-        'tests/test_dev_openfix.py',
-        'arg-type',
-        "return openfix.task_line(Path(), slug, integration='integrate/main', client=object, **kw)",
-    ): (
-        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
-        'type checker sees'
-    ),
     (
         'tests/test_dev_reap.py',
         'PLC0415',

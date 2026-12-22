@@ -300,7 +300,9 @@ def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], o
     """THE shas in flight (module docstring): live, occupied, or active within ``min_age``.
 
     A RECORDED run (every part concluded) is in flight only while live or occupied: its jobs ended and its verdict is
-    stored, so recent activity in its tree is the job that just finished, not one still to come.
+    stored, so recent activity in its tree is the job that just finished, not one still to come. A run state with NO
+    ``record`` and no round submitted is in flight while younger than ``abandon`` (B125): the forge still counts it
+    running. One whose round (``current``) left the queue ungathered past ``min_age`` was superseded or released.
     """
     young = timedelta(seconds=policy.min_age)
     states = runs(ci)
@@ -308,7 +310,10 @@ def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], o
     shas = {path.name for path, _, when in states if now - when < young}
     shas |= {art.name.split('.')[0] for art in entries(ci / 'artifacts') if age(art, now) < young}
     shas |= {tree.parent.name for tree in _trees(ci) if idle_for(tree, now) < young}
-    return (shas - recorded) | set(live) | set(occupied)
+    abandon = timedelta(seconds=policy.abandon)
+    unsettled = {path.name for path, state, when in states
+                 if 'record' not in state and not state.get('current') and now - when < abandon}  # fmt: skip
+    return (shas - recorded) | unsettled | set(live) | set(occupied)
 
 
 def carry_sources(root: Path, shas: Iterable[str], tips: Iterable[str]) -> set[str]:

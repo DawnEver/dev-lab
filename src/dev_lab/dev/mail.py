@@ -16,12 +16,20 @@ long-polls it.
 * ``inbox [--seat S] [--follow] [--repo R]`` -- each new message to S printed WHOLE with its id, sender, addressee,
   harness and time, once (a machine-local cursor); ``--follow`` keeps polling (:data:`POLL_S`): the door of a harness
   with no hook (codex, agy).
-* ``who [--repo R] [--json]`` -- who is addressable: each ledger seat with its tasks, its inbox, and the harness its
-  last message declared.
+* ``who [--repo R] [--json]`` -- who is addressable: over the server, each live session with its seat, harness and
+  machine, and whether its machine's hearer delivers server mail to it (``hears``) or it must read ``inbox`` itself;
+  over Gitea alone, each ledger seat with its tasks, its inbox, and the harness its last message declared.
+* ``status <id> [--repo R]`` (PROPOSED) -- the server's delivery receipts of one message: each session a hearer
+  delivered it to, on which machine, when.
+* ``ping <seat|session> [--timeout S] [--from S] [--repo R]`` (PROPOSED) -- send a ``ping``; every hearer holding the
+  addressee answers ``pong <id> session=<sid> machine=<host>`` without involving its agent; prints each pong heard
+  within the timeout (none: exit 1 naming why).
 
-A Claude session needs no polling: the machine hearer (:func:`dev_lab.dev._forgefeed_hear.hear_mailbox`) delivers
-each message to the inbox of every session whose subscribed tasks hold the addressed seat (or whose id it is), whole,
-and the session's hooks show it on its next turn.
+A Claude session whose machine runs the hearer needs no polling: with a server declared the hearer reads the server
+for every seat and session id it holds (:func:`dev_lab.dev._forgefeed_hear.hear_server`), and over Gitea it reads each
+changed inbox issue (:func:`dev_lab.dev._forgefeed_hear.hear_mailbox`); either way the message reaches the inbox of
+every session whose subscribed tasks hold the addressed seat (or whose id it is), whole, and the session's hooks show
+it on its next turn. A session no hearer covers (``who`` says so) reads ``inbox`` itself.
 """
 
 from __future__ import annotations
@@ -47,13 +55,14 @@ from dev_lab.dev.forgelabels import add_label, ensure_labels
 from dev_lab.dev.forgethreads import feed_dir, read_json
 from dev_lab.dev.harness import SEAT_ENV, context
 from dev_lab.dev.issuecomments import IssueComment, issue_comments
-from dev_lab.dev.mailserver import FallbackTransport, MailRefused, MailUnreachable, transport_for
+from dev_lab.dev.mailserver import FallbackTransport, MailRefused, MailUnreachable, ServerTransport, transport_for
 from dev_lab.dev.mailtransport import MailTransport, Message
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
-__all__ = ['MAILBOX', 'GiteaMailbox', 'head', 'inbox_once', 'main', 'parse_head', 'who']
+__all__ = ['MAILBOX', 'PING', 'GiteaMailbox', 'head', 'inbox_once', 'is_ping', 'is_pong', 'main', 'parse_head', 'pong',
+           'who']  # fmt: skip
 
 #: The label every inbox issue carries: how the hearer and :meth:`GiteaMailbox.inbox` find them.
 MAILBOX: Final = 'seat-inbox'
@@ -67,10 +76,33 @@ POLL_S: Final = 30.0
 WHO_HOURS: Final = 72.0
 #: Message ids kept beside a cursor (the ``since`` boundary is inclusive).
 SEEN_KEEP: Final = 500
+#: A ping's whole body: the hearer answers it with :func:`pong` instead of delivering it.
+PING: Final = 'ping'
+#: A pong's whole body: ``pong <ping id> session=<sid> machine=<host>``.
+PONG: Final = re.compile(r'^pong (?P<id>\d+) session=(?P<session>\S+) machine=(?P<machine>\S*)$')
+#: How long ``ping`` waits for pongs by default (s): a hearer ticks about once a minute.
+PING_WAIT_S: Final = 90.0
 USAGE: Final = (
     'usage: python -m dev_lab.dev.mail send <seat|session> --body-file <path|-> [--reply-to <id>] [--from S]'
     ' [--harness H] [--repo R] | inbox [--seat S] [--follow] [--repo R] | who [--repo R] [--json]'
+    ' | status <id> [--repo R] | ping <seat|session> [--timeout S] [--from S] [--repo R]'
 )
+VERBS: Final = frozenset({'send', 'inbox', 'who', 'status', 'ping'})
+
+
+def is_ping(body: str) -> bool:
+    """Whether *body* is a ping (:data:`PING`)."""
+    return body.strip() == PING
+
+
+def pong(ping_id: str, *, session: str, machine: str) -> str:
+    """The hearer's answer to ping *ping_id* from *session* on *machine* (:data:`PONG`)."""
+    return f'pong {ping_id} session={session} machine={machine}'
+
+
+def is_pong(body: str) -> bool:
+    """Whether *body* is a pong (:data:`PONG`)."""
+    return PONG.match(body.strip()) is not None
 
 
 def head(sender: str, to: str, harness: str, reply_to: str = '') -> str:
@@ -189,7 +221,13 @@ def _parser() -> argparse.ArgumentParser:
     i.add_argument('--follow', action='store_true')
     w = verbs.add_parser('who')
     w.add_argument('--json', action='store_true')
-    for sub in (s, i, w):
+    st = verbs.add_parser('status')
+    st.add_argument('id')
+    p = verbs.add_parser('ping')
+    p.add_argument('to')
+    p.add_argument('--timeout', type=float, default=PING_WAIT_S)
+    p.add_argument('--from', dest='sender', default='')
+    for sub in (s, i, w, st, p):
         sub.add_argument('--repo', default='')
     return parser
 
@@ -234,8 +272,49 @@ def _present(transport: MailTransport, *, as_json: bool) -> bool:
         emit(json.dumps(said, indent=2))
         return True
     for r in said['presence']:
-        emit(f'{r["seat"] or "-":14s} {r["session"]:38s} {r["harness"] or "-":8s} {r["machine"]} ({r["age_s"]:.0f} s)')
+        hears = 'hears' if r.get('hears') == 'server' else 'NOT HEARD: reads `mail inbox` itself'
+        line = f'{r["seat"] or "-":14s} {r["session"]:38s} {r["harness"] or "-":8s} {r["machine"]} ({r["age_s"]:.0f} s)'
+        emit(f'{line} {hears}')
     return True
+
+
+def _server(transport: MailTransport, verb: str) -> ServerTransport:
+    if isinstance(transport, FallbackTransport):
+        return transport.primary
+    msg = f'`mail {verb}` reads the server mailbox -- door: declare [ops.mail] on one host of the config source'
+    raise MailRefused(msg)
+
+
+def _status(transport: MailTransport, message_id: str) -> int:
+    found = _server(transport, 'status').receipts(message_id.lstrip('c'))
+    if not found:
+        emit(f'c{message_id.lstrip("c")}: no receipt yet -- no hearer has delivered it (`mail who` names who hears)')
+        return 1
+    for r in found:
+        emit(f'c{message_id.lstrip("c")} delivered to {r["session"]} on {r["machine"] or "?"} at {r["at"]}')
+    return 0
+
+
+def _ping(
+    transport: MailTransport, to: str, *, sender: str, harness: str, timeout: float, clock: Callable[[], float]
+) -> int:
+    server = _server(transport, 'ping')
+    sent = server.send(to, PING, sender=sender, harness=harness)
+    emit(f'ping c{sent} to {to}; waiting {timeout:.0f} s for pongs to {sender}', flush=True)
+    cursor: dict[str, Any] = {'after': int(sent)}
+    heard = 0
+    deadline = clock() + timeout
+    while (left := deadline - clock()) > 0:
+        found, cursor = replace(server, wait=min(left, POLL_S)).since(sender, cursor)
+        for m in found:
+            said = PONG.match(m.body.strip())
+            if said and said['id'] == sent:
+                heard += 1
+                emit(f'pong from {said["session"]} on {said["machine"] or "?"}', flush=True)
+    if heard:
+        return 0
+    emit(f'no pong to c{sent} in {timeout:.0f} s: no hearer holding {to} read the server -- `mail who`', err=True)
+    return 1
 
 
 def _who(transport: MailTransport, *, as_json: bool) -> int:
@@ -270,6 +349,11 @@ def _run(
         return 0
     if args.verb == 'inbox':
         return _inbox(transport, args.seat or seat, where=where, follow=args.follow, sleep=sleep)
+    if args.verb == 'status':
+        return _status(transport, args.id)
+    if args.verb == 'ping':
+        return _ping(transport, args.to, sender=args.sender or seat, harness=agent, timeout=args.timeout,
+                     clock=time.monotonic)  # fmt: skip
     return _who(transport, as_json=args.json)
 
 
@@ -284,13 +368,13 @@ def main(
 ) -> int:
     """Run one verb (:data:`USAGE`); 2 with the usage on a call matching none, or a refusal naming its door."""
     words = list(sys.argv[1:] if argv is None else argv)
-    if not words or words[0] not in {'send', 'inbox', 'who'}:
+    if not words or words[0] not in VERBS:
         emit(USAGE, err=True)
         return 2
     args = _parser().parse_args(words)
     found = context(env)  # the ONE environment read: the harness entry (ENV-IS-READ-ONCE)
     seat = found.seat
-    if args.verb == 'send' and not (args.sender or seat):
+    if args.verb in {'send', 'ping'} and not (args.sender or seat):
         return _refuse('from')
     if args.verb == 'inbox' and not (args.seat or seat):
         return _refuse('seat')

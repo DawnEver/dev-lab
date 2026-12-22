@@ -24,7 +24,9 @@ NOW = datetime(2026, 12, 4, 12, tzinfo=UTC)
 
 
 def _record(accounts: dict[str, str], hours: float = 1.0) -> str:
-    return render(Allocation(NOW + timedelta(hours=hours), {}, accounts=accounts))
+    return render(
+        Allocation(NOW + timedelta(hours=hours), {}, accounts={a: frozenset({t}) for a, t in accounts.items()})
+    )
 
 
 def test_run_is_refused_unless_the_record_assigns_the_seat_to_the_task() -> None:
@@ -32,7 +34,7 @@ def test_run_is_refused_unless_the_record_assigns_the_seat_to_the_task() -> None
     assert runrequest.assigned_refusal(record, 'rsa1', 'toolchain', now=NOW) == ''
     for why, got in (
         (
-            'assigned to task toolchain, not migration',
+            'assigned to task(s) toolchain, not migration',
             runrequest.assigned_refusal(record, 'rsa1', 'migration', now=NOW),
         ),
         ('is unassigned', runrequest.assigned_refusal(record, 'rsa2', 'toolchain', now=NOW)),
@@ -42,6 +44,7 @@ def test_run_is_refused_unless_the_record_assigns_the_seat_to_the_task() -> None
     ):
         assert why in got
         assert ASSIGN_DOOR in got
+    assert runrequest.assigned_refusal(record, 'rsa1', 'toolchain@abc123', now=NOW) == '', 'bare slug matches'
 
 
 def test_the_pass_runs_the_accounts_own_tick_for_one_request(monkeypatch: pytest.MonkeyPatch) -> None:

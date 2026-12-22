@@ -295,6 +295,13 @@
     "asks": "dev_lab.dev.writeroots"
   },
   {
+    "name": "HARNESS-OUTPUT-IS-NO-RECORD",
+    "pattern": "(?:[Tt][Ee][Mm][Pp]|tmp)[\\\\/]+claude[\\\\/]+(?:[^\\s\"\\'\\\\/]+[\\\\/]+)+tasks[\\\\/]+[^\\s\"\\'\\\\/]+\\.output(?![\\w.])",
+    "matches": "argument",
+    "reason": "HARNESS-OUTPUT-IS-NO-RECORD: a background command's output in the harness temp dir is outside every checkout and gone with the session.\nNo door: read it now if you must, then tee the command's output into the tree and read it there: <command> 2>&1 | tee output/logs/<yy>/<mm>/<dd>/<action>/<name>.log.\ndetails: docs-src/dev/refusals.md#harness-output-is-no-record (dev-lab)",
+    "severity": "hint"
+  },
+  {
     "name": "RECORDS-NEVER-LAND-IN-SCRATCH",
     "pattern": "^(?=[\\s\\S]*(?:>(?!&)|\\btee\\b|\\b(?:Out-File|Set-Content|Add-Content|out-file|set-content|add-content)\\b))(?=[\\s\\S]*(?:^|[\\s\"'=/\\\\])scratch(?:[/\\\\\\s\"';&|)]|$))",
     "matches": "line",
@@ -326,6 +333,13 @@
     "pattern": "(?:ssh(?:\\s+(?:-[oplJiFLRDwWcmbeEQS]\\s*\\S+|-[46AaCfGgKkMNnqsTtVvXxYy]+))*\\s+\\S+\\s+[\\'\"]?(?:[^\\n\\'\"]*[;&|]\\s*)?(?:sudo|rm|mv|cp|tee|install|mkdir|rmdir|chmod|chown|ln|truncate|dd|kill|pkill|reboot|shutdown|crontab|systemctl\\s+(?:start|stop|restart|reload|enable|disable|daemon-reload|mask|edit)|apt(?:-get)?|dnf|yum|pip3?|uv|git\\s+(?:pull|push|checkout|switch|reset|merge|clone|fetch|clean|stash)|docker\\s+(?:run|rm|stop|start|restart|compose|pull|exec))\\b|ssh(?:\\s+(?:-[oplJiFLRDwWcmbeEQS]\\s*\\S+|-[46AaCfGgKkMNnqsTtVvXxYy]+))*\\s+\\S+\\s+[^\\n]*(?:\\$[\\w{(]|`|\\bdev_lab\\.ops\\b)|(?:scp|rsync)\\b[^\\n;&|]*\\s\\S*[\\w.-]:\\S*\\s*$)",
     "matches": "command",
     "reason": "REMOTE-WRITE-THROUGH-A-DOOR: a hand-written write to a remote host leaves no record of which door, host or reason changed it.\ndev_lab.ops (--subject too): {python} -m dev_lab.dev.planrun preflight --plan P --steps S asks hosts; sshhold open --hours H --plan P --digest D (it says READY: only then ask for the code); planrun run. Else opsserver <server> <verb>, hpcaccount. Spell out $VAR; read-only ssh is open.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight REMOTE-WRITE-THROUGH-A-DOOR:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#remote-write-through-a-door (dev-lab)",
+    "bypass": "true"
+  },
+  {
+    "name": "PYTHON-STDIN",
+    "pattern": "(?:[\"\\'][^\"\\'\\n]*[/\\\\]|[\"\\']|[^\\s\"\\';&|<>]*[/\\\\])?(?:python(?:\\d+(?:\\.\\d+)*)?|py)(?:\\.exe)?[\"\\']?(?:\\s+(?:-[bBdEiIOPqsSuvx]*[XW](?:\\S+|\\s+\\S+)|-[bBdEiIOPqsSuvx]+|-[23](?:\\.\\d+)*(?:-(?:32|64))?))*(?:\\s+-(?=\\s|$|[<>])|\\s*(?=<))",
+    "matches": "shell",
+    "reason": "PYTHON-STDIN: python reading its program from stdin (`-`, or no script) hangs when the harness hands it an empty or unterminated stdin.\nWrite the script to a file under scratch/ and run it as a file argument: {python} scratch/<name>.py [args]; for one line use {python} -c \"<code>\"; then {python} -m dev_lab.dev.scratch discard scratch/<name>.py --as spent-helper.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight PYTHON-STDIN:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#python-stdin (dev-lab)",
     "bypass": "true"
   },
   {

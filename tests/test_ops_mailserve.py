@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import socket
+import sqlite3
 import threading
 import time
 from collections.abc import Iterator, Mapping
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import pytest
 
-from dev_lab.dev import mail
+from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, mail
 from dev_lab.dev.mailserver import (
     FallbackTransport,
     MailRefused,
@@ -231,3 +232,101 @@ def test_the_mailbox_url_is_derived_from_the_one_host_serving_it(tmp_path: Path)
     (hosts / 'other.toml').write_text('[ops.mail]\nport = 1\nsite = "other.example"\n', encoding='utf-8')
     with pytest.raises(ValueError, match='one host serves the mailbox'):
         served_at(hosts)
+
+
+def test_receipts_are_one_row_per_message_and_session(base: str) -> None:
+    server = ServerTransport(base, 'tok-a')
+    sent = server.send('S', 'x', sender='y', harness='h')
+    assert server.receipts(sent) == []
+    assert server.receipt(sent, session='s1', machine='m1') is True
+    assert server.receipt(sent, session='s1', machine='m1') is False, 'PLANTED CONTROL: a receipt is recorded once'
+    assert [(r['session'], r['machine'], r['login']) for r in server.receipts(sent)] == [('s1', 'm1', 'alice')]
+    other = server.send('S', 'z', sender='y', harness='h')
+    assert server.receipts(other) == [], "PLANTED CONTROL: one message's receipts are not another's"
+    with pytest.raises(MailRefused, match='needs'):
+        server.receipt('', session='s1', machine='m1')
+
+
+def test_a_log_made_before_receipts_opens_and_beats(tmp_path: Path) -> None:
+
+    path = tmp_path / 'old.sqlite3'
+    with sqlite3.connect(path) as old:
+        old.execute(
+            'CREATE TABLE presence (session TEXT NOT NULL, seat TEXT NOT NULL, harness TEXT NOT NULL, '
+            'machine TEXT NOT NULL, login TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (session, seat))'
+        )
+    old.close()
+    store = MailStore(path)
+    store.beat({'session': 's1', 'hears': 'server'}, login='a')
+    assert [p['hears'] for p in store.present(0)] == ['server']
+    store.close()
+
+
+def _held() -> dict[str, set[str]]:
+    return {'s1': {'S'}, 's2': {'T'}}
+
+
+def test_the_hearer_delivers_server_mail_unasked_once_and_receipts_it(base: str) -> None:
+    sender = ServerTransport(base, 'tok-b')
+    to_s = sender.send('S', 'for S\nsecond line', sender='seat-x', harness='codex')
+    sender.send('U', 'for a seat no session here holds', sender='seat-x', harness='codex')
+    to_s1 = sender.send('s1', 'to the session id', sender='seat-x', harness='codex')
+    hearer = ServerTransport(base, 'tok-a')
+    done = _forgefeed_hear.hear_server(hearer, _held(), machine='m1')
+    assert sorted(done) == [('s1', to_s), ('s1', to_s1)]
+    got = _forgefeed_inbox.take_unread('s1')
+    assert len(got) == 2
+    assert 'second line' in got[0], 'WHOLE, with no manual `mail inbox`'
+    assert _forgefeed_inbox.take_unread('s2') == [], "PLANTED CONTROL: another seat's mail reaches no other session"
+    assert [(r['session'], r['machine']) for r in sender.receipts(to_s)] == [('s1', 'm1')]
+    assert _forgefeed_hear.hear_server(hearer, _held(), machine='m1') == []
+    assert _forgefeed_inbox.take_unread('s1') == [], 'PLANTED CONTROL: a message reaches a session once'
+
+
+def test_first_sight_skips_mail_older_than_its_window(base: str) -> None:
+    ServerTransport(base, 'tok-b').send('S', 'old news', sender='x', harness='h')
+    later = time.time() + 2 * _forgefeed_hear.FIRST_SIGHT_S
+    hearer = ServerTransport(base, 'tok-a')
+    assert _forgefeed_hear.hear_server(hearer, _held(), machine='m1', now=later) == []
+    fresh = ServerTransport(base, 'tok-b').send('S', 'new', sender='x', harness='h')
+    assert _forgefeed_hear.hear_server(hearer, _held(), machine='m1', now=later) == [('s1', fresh)]
+
+
+def test_a_ping_is_answered_by_the_hearer_and_never_shown_to_the_agent(
+    base: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hearer = ServerTransport(base, 'tok-a')
+    threading.Timer(0.5, lambda: _forgefeed_hear.hear_server(hearer, _held(), machine='m1')).start()
+    code = mail.main(['ping', 'S', '--timeout', '3', '--from', 'pinger'], client=cast('Client', _Client()), env={},
+                     server=base)  # fmt: skip
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert 'pong from s1 on m1' in out
+    assert _forgefeed_inbox.take_unread('s1') == [], 'the ping never reaches the agent'
+    assert _forgefeed_hear.hear_server(hearer, {'s9': {'pinger'}}, machine='m1') == [], 'nor does the pong'
+
+
+def test_a_ping_no_hearer_answers_says_why(base: str, capsys: pytest.CaptureFixture[str]) -> None:
+    code = mail.main(['ping', 'NOBODY', '--timeout', '0.5', '--from', 'pinger'], client=cast('Client', _Client()),
+                     env={}, server=base)  # fmt: skip
+    assert code == 1
+    assert 'no pong' in capsys.readouterr().err
+
+
+def test_status_lists_the_receipts_of_a_message(base: str, capsys: pytest.CaptureFixture[str]) -> None:
+    sent = ServerTransport(base, 'tok-b').send('S', 'x', sender='y', harness='h')
+    client = cast('Client', _Client())
+    assert mail.main(['status', f'c{sent}'], client=client, env={}, server=base) == 1, 'PLANTED CONTROL: none yet'
+    _forgefeed_hear.hear_server(ServerTransport(base, 'tok-a'), _held(), machine='m1')
+    assert mail.main(['status', f'c{sent}'], client=client, env={}, server=base) == 0
+    assert f'c{sent} delivered to s1 on m1' in capsys.readouterr().out
+
+
+def test_who_marks_whether_a_hearer_covers_each_session(base: str, capsys: pytest.CaptureFixture[str]) -> None:
+    server = ServerTransport(base, 'tok-a')
+    heartbeat(server, {'s1': {'S'}}, harness='claude', machine='m1', hears='server')
+    heartbeat(server, {'s2': {'T'}}, harness='codex', machine='m2')
+    assert mail.main(['who'], client=cast('Client', _Client()), env={}, server=base) == 0
+    lines = {line.split()[1]: line for line in capsys.readouterr().out.splitlines() if line.strip()}
+    assert lines['s1'].endswith(' hears')
+    assert 'NOT HEARD' in lines['s2'], 'PLANTED CONTROL: a session no hearer covers says so'

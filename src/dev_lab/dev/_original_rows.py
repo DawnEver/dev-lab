@@ -371,6 +371,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'familyrepos',  # FAMILY-REPO-IS-CHECKED-OUT: [repos] against the family's repos, listed and enforced, new here
     'familymanifest',  # a repo's manifest text or its family row's declaration (split from familyrepos)
     'writeroots',  # WRITES-STAY-IN-THE-TREE: the write-prone roots outside every checkout, new here
+    'harnessoutput',  # HARNESS-OUTPUT-IS-NO-RECORD: a read of a harness task output hinted the in-tree door, new here
     'tmpsweep',  # the census, Stop report and age sweep over those roots, new here
     'purge',  # one door deletes one git-ignored, untracked named path (rulings 2026-11-23), new here
     'strayleaks',  # the leak families the suites left outside temp, removed only by proof, new here

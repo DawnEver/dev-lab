@@ -360,3 +360,42 @@ def test_a_role_checkout_on_another_tasks_branch_is_named_with_its_door(
         'planted control: a role checkout on the integration branch proves it'
     )
     assert 'not the integrator task' not in hpcsession.looked_for(_SESSION)
+
+
+def test_the_role_belongs_to_the_session_across_family_repos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """B159: the ledger is global, so the integrator task's allocation holds in EVERY family repo, not one checkout's.
+
+    PLANTED control: the same two repos with the allocation absent grant nothing in either.
+    """
+    task = _task_checkout(tmp_path / 'a')
+    repo_a = on_branch(tmp_path / 'a', f'pr/{_TASK}/integration')
+    repo_b = on_branch(tmp_path / 'b', 'integrate/main')
+    (repo_b / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', 'utf-8')
+    for repo in (repo_a, repo_b):
+        monkeypatch.chdir(repo)
+        assert _held(tmp_path) == frozenset(), f'planted control: no allocation, no role in {repo.name}'
+    _allocate(task)
+    for repo in (repo_a, repo_b):
+        monkeypatch.chdir(repo)
+        assert _holder(tmp_path) == f'task {task} (roles)', f'the allocation holds in {repo.name}'
+
+
+def test_an_integrator_task_without_its_allocation_is_refused_with_the_roles_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B159: an integrator task without ``roles:`` is refused naming the cause and the allocation's door.
+
+    Its TASK.md lacked ``roles:`` (the retired weekly credential was its only grant), and the refusal named the task as
+    if it were looked for and found, with no door to the allocation.
+
+    PLANTED control: once allocated, the refusal text carries no door.
+    """
+    task = _task_checkout(tmp_path / 'repo')
+    _on_task(tmp_path / 'repo', _TASK, monkeypatch)
+    assert _held(tmp_path) == frozenset()
+    said = hpcsession.looked_for(_SESSION)
+    assert f'task {task} holds no roles: field' in said, 'the cause: the allocation is absent'
+    assert f'Door: python -m dev_lab.dev.task request roles {_TASK} integrator' in said, 'the door to the allocation'
+    assert 'python -m dev_lab.dev.hpcaccount.session request' in said, 'or the session door'
+    _allocate(task)
+    assert 'Door:' not in hpcsession.looked_for(_SESSION)

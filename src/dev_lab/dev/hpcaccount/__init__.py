@@ -18,8 +18,9 @@ The three ``lab_commons.hpc`` verbs that launched the forge, moved here with it 
   COMPUTE NODE: uv to its pin, the repo's ``needs`` probed, its environment built and published.
 * ``femm-build`` (:func:`~dev_lab.dev.hpcaccount.deploy.femm_in_job`) is the FEMM 5 build job's body, run ON A
   COMPUTE NODE where the deploy found ``[capabilities.femm]`` declared and not installed.
-* ``allocate --until <iso> [name=cpus/mem_gb ...] [--borrow <direction>] | --show | --clear``
-  (:mod:`~dev_lab.dev.hpcaccount.allocate`) writes, prints or deletes the ONE expiring allocation record on the forge
+* ``allocate [--until <iso>] [name=cpus/mem_gb ...] [--borrow <direction>] [--assign|--unassign <acct>=<task>] |
+  --show | --clear`` (:mod:`~dev_lab.dev.hpcaccount.allocate`) writes, prints or deletes the ONE allocation record on
+  the forge
   (:mod:`lab_commons.hpc.allocation`); the forge's own submits read it (:mod:`dev_lab.dev.forgeslurm`).
 
 * ``deploy-fleet [--account <user>]... [--dry-run] [--at-integration]`` (:mod:`~dev_lab.dev.hpcaccount.fleet`) starts,

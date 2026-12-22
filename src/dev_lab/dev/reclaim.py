@@ -387,8 +387,8 @@ def reclaimable(
       :func:`dev_lab.dev.forgereview_runtimes.host_runtimes`) names a path inside it (:func:`runtime_of`);
     * UNOCCUPIED: no process works in, executes from or reads it -- the sweep's own ancestors included
       (:func:`occupancy` by default);
-    * NOT A GATE: *gate* names no reason to keep it (:func:`dev_lab.dev.landwait.gate_of`: its HEAD is a sha an
-      open PR holds, its head under review or a LAND's) -- reclaiming it would strand that review or landing;
+    * NOT A GATE: *gate* names no reason to keep it (:func:`dev_lab.dev.reclaimrun.gate_of`: its HEAD is the head an
+      open PR asks a review for) -- reclaiming it would strand that review;
     * NOT A LENDER: no other worktree's overlay borrows one of its environments (:func:`dev_lab.dev.venvshare.lends`)
       -- removing it would take the packages from under every process that overlay runs.
 

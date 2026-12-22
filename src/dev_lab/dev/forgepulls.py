@@ -316,8 +316,14 @@ def pr_retarget(client: Client, number: int, base: str) -> PullRequest:
 
 
 def comment_list(client: Client, number: int) -> tuple[Comment, ...]:
-    """Every comment on issue or PR *number*, oldest first."""
-    return tuple(comment_of(raw) for raw in pages(client, f'{client.repo}/issues/{number}/comments', {}))
+    """Every comment on issue or PR *number*, oldest first.
+
+    Unbounded (``bound=None``, as a records home, O20): a thread grows without a forge cap, so no page bound is an
+    honest one. A task's one integration PR passed 100 pages of 50 comments (2026-12-21), and the bounded read refused
+    it -- so every ``review verdict`` on that PR died with ListingIncomplete and no landing verdict could be recorded.
+    """
+    listed = pages(client, f'{client.repo}/issues/{number}/comments', {}, bound=None)
+    return tuple(comment_of(raw) for raw in listed)
 
 
 def comment_upsert(
