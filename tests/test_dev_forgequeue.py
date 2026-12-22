@@ -558,12 +558,13 @@ def test_an_in_flight_run_that_lost_ids_names_the_whole_command_that_reads_them(
     """
     sha = 'c' * 40
     row = {'candidate': f'integrate/main@{sha[:12]}:base', 'sha': sha, 'owner': 'ada/alice', 'login': 'alice'}
-    lost = row | {'progress': 'running 1/1 done 0/1; 4649 ids lost over 3 rounds'}
+    lost = row | {'progress': 'running 1/1 done 0/1; 4649 ids run again over 3 rounds'}
     clean = row | {'progress': 'running 1/1 done 0/1'}
     view_ = {'now': NOW.isoformat(), 'queue': [], 'in_flight': [lost, clean], 'hosts': [], 'starved': []}
     lines = forgequeueshow.render(view_)
     flying = lines[lines.index('in flight:') + 1 :][:2]
-    assert flying[0].endswith(f'4649 ids lost over 3 rounds -- read them: python -m dev_lab.dev.forge run show {sha}')
+    door = f'python -m dev_lab.dev.forge run show {sha}'
+    assert flying[0].endswith(f'4649 ids run again over 3 rounds -- read them: {door}')
     assert flying[1].endswith('running 1/1 done 0/1')
 
 

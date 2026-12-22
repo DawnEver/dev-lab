@@ -39,14 +39,14 @@ from dev_lab.dev.forgework import Client
 
 __all__ = [
     'LEDGER',
-    'LOST',
+    'RERUN',
     'failing',
     'ledger',
     'ledger_name',
-    'lost_words',
     'main',
     'posted_rounds',
     'publish_rounds',
+    'rerun_words',
     'show',
     'show_command',
 ]
@@ -63,13 +63,13 @@ _AS_DECLARED: Final = 2
 _NOT_FAILING: Final = frozenset({('unavailable', 'resource')})
 
 
-#: The in-flight progress phrase :func:`lost_words` writes, as a reader finds it (``forge queue``).
-LOST: Final = re.compile(r'\b\d+ ids? lost over \d+ rounds?\b')
+#: The in-flight progress phrase :func:`rerun_words` writes, as a reader finds it (``forge queue``).
+RERUN: Final = re.compile(r'\b\d+ ids? run again over \d+ rounds?\b')
 
 
-def lost_words(lost: int, rounds: int) -> str:
-    """``N ids lost over R rounds``: what a run in flight lost so far, short enough for a status description."""
-    return f'{lost} id{"s" * (lost != 1)} lost over {rounds} round{"s" * (rounds != 1)}'
+def rerun_words(lost: int, rounds: int) -> str:
+    """``N ids run again over R rounds``: what failed or was cut so far, short enough for a status description."""
+    return f'{lost} id{"s" * (lost != 1)} run again over {rounds} round{"s" * (rounds != 1)}'
 
 
 def show_command(sha: str) -> str:
