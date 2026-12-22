@@ -1684,11 +1684,11 @@ def test_a_started_task_is_priced_from_the_learned_table_times_the_safety(
 
     def runner(command: str, _stdin: object) -> str:
         if command.startswith('date'):
-            return '5000\n7_0|10:00\n7_1|1-00:00:00\n'
+            return '5000\n7_0|10:00|RUNNING\n7_1|1-00:00:00|COMPLETING\n7_2|0:00|PENDING\n'
         assert command == 'cat /runs/r0/manifest.json', command
         return json.dumps(manifest)
 
-    state = {'rounds': [{'job_ids': ['7'], 'run_dir': '/runs/r0'}]}
+    state = {'rounds': [{'job_ids': ['7'], 'run_dir': '/runs/r0', 'shards': [0, 1, 2]}]}
     monkeypatch.setattr(forgeslurm, 'load_state', lambda *_a: (state, runner))
     monkeypatch.setattr(learned, 'learned', lambda _repo: {'durations': {'t/a.py::x': 30.0, 't/a.py::y': 10.0}})
     config = Config()
@@ -1698,6 +1698,9 @@ def test_a_started_task_is_priced_from_the_learned_table_times_the_safety(
     safety = config.policy.safety
     assert drain.now == 5000.0
     assert [(t.job_id, t.started_at) for t in drain.tasks] == [('7_0', 4400.0), ('7_1', 5000.0 - 86400)]
+    assert (drain.pending, drain.ended) == (1, False), 'one task queued, none ended'
+    state['rounds'][0]['shards'] = [0, 1, 2, 3]
+    assert cluster.started_tasks(run).ended, 'a shard the queue no longer holds has ended'
     assert [t.limit_s for t in drain.tasks] == [
         pytest.approx(40.0 * safety, rel=1e-9, abs=0.0),
         pytest.approx(config.cost.seconds * safety, rel=1e-9, abs=0.0),
