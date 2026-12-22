@@ -28,11 +28,17 @@ file. A name defined twice anywhere in the four trees is keyed ``path::name`` ev
 the key set is one function of the inputs. A body is fingerprinted with docstrings stripped and
 comments gone (``ast`` drops them): prose is not specification.
 
+A RUST TEST IS AUDITED BY ITS PRESENCE: every ``#[test]`` function of every ``*.rs`` file, wherever it lives (Rust
+keeps its tests beside the code, not under a test root). No Rust parser is at hand, so its body is not compared: a
+Rust test is LOST or brought back, never ALTERED. Added when a sync merge dropped reviewed Rust code and its tests and
+this audit, reading Python alone, passed it (measured 2026-12-22).
+
 WHEN IT RUNS: AT COMMIT, ON THE ONE MERGE BEING COMMITTED. A merge's deviations are a fact about
 that merge, known the moment it is recorded, so :func:`main` is the ``commit-msg`` hook (the family
 base's ``merge-audit`` row): while ``MERGE_HEAD`` exists it audits the INDEX against HEAD and
 MERGE_HEAD and refuses the commit with the unnamed list and the remedy; any other commit costs one
-file check. Push admission does no audit (user ruling 2026-10-10: a push must never block
+file check. The merge decision asks again for every merge a PR adds (:mod:`dev_lab.dev.mergeloss`): a hook can be
+missing or older than the rule. Push admission does no audit (user ruling 2026-10-10: a push must never block
 development -- auditing 152 unpublished merges held one for over twenty minutes).
 
 WHAT THIS DOES NOT SEE, stated so nobody reads it as more: a fixture or helper that changed under an
@@ -42,13 +48,11 @@ specification the gate is held to.
 
 from __future__ import annotations
 
-import ast
-import hashlib
 import re
 import subprocess
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
@@ -61,9 +65,10 @@ from dev_lab.dev.forge import _GIT
 from dev_lab.dev.indextree import IndexTreeError, index_tree
 from dev_lab.dev.lanepolicy import policy_at
 from dev_lab.dev.rangebase import NoMergeBaseError, merge_bases
+from dev_lab.dev.testsource import MergeAuditError, is_test_file, keyed, tests_in
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
 __all__ = [
     'ALTERED',
@@ -73,15 +78,17 @@ __all__ = [
     'AuditReadError',
     'Deviation',
     'MergeAuditError',
+    'Read',
     'audit',
     'batch_timeout',
     'classify',
     'common_base',
     'judge',
+    'losses_named',
     'main',
     'pending',
     'pending_parents',
-    'read_tests',
+    'rows_of',
     'unnamed',
 ]
 
@@ -107,10 +114,6 @@ _NO_BASE: Final = '<merge bases disagree>'
 _PARENTS: Final = 2
 
 
-class MergeAuditError(RuntimeError):
-    """The audit could not read what it must judge -- refused, never read as a clean merge."""
-
-
 class AuditReadError(MergeAuditError):
     """The audit's OWN read (``git cat-file --batch``) failed twice: the cause is the audit, not the merge."""
 
@@ -130,65 +133,6 @@ class Deviation:
 
     kind: str
     test: str
-
-
-def _is_test(name: str) -> bool:
-    return name.startswith('test')
-
-
-def _fingerprint(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    if ast.get_docstring(node, clean=False) is not None:
-        node.body = node.body[1:]
-    return hashlib.sha256(ast.dump(node).encode()).hexdigest()[:16]
-
-
-def _defined(path: str, source: bytes) -> list[tuple[str, str]]:
-    try:
-        module = ast.parse(source, filename=path)
-    except (SyntaxError, ValueError) as error:
-        msg = f'{path}: unparsable ({error}) -- the audit refuses rather than read it as holding no test'
-        raise MergeAuditError(msg) from error
-    found: list[tuple[str, str]] = []
-    for node in module.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_test(node.name):
-            found.append((node.name, _fingerprint(node)))
-        elif isinstance(node, ast.ClassDef) and node.name.startswith('Test'):
-            found.extend(
-                (f'{node.name}::{item.name}', _fingerprint(item))
-                for item in node.body
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_test(item.name)
-            )
-    return found
-
-
-def _is_test_file(path: str) -> bool:
-    name = PurePosixPath(path).name
-    return name.endswith('.py') and (name.startswith('test_') or name.endswith('_test.py'))
-
-
-def _scan(sources: Mapping[str, bytes]) -> list[tuple[str, str, str]]:
-    return [
-        (path, name, fp)
-        for path in sorted(sources)
-        if _is_test_file(path)
-        for name, fp in _defined(path, sources[path])
-    ]
-
-
-def _keyed(rows: Iterable[tuple[str, str, str]], shared: set[str]) -> dict[str, str]:
-    return {(f'{path}::{name}' if name in shared else name): fp for path, name, fp in rows}
-
-
-def read_tests(sources: Mapping[str, bytes], *, shared: set[str] | None = None) -> dict[str, str]:
-    """``{test identity: body fingerprint}`` for the test files in *sources* (``{posix path: bytes}``).
-
-    *shared* names identities defined more than once across the trees being compared; when omitted,
-    the duplicates within *sources* alone decide.
-    """
-    rows = _scan(sources)
-    if shared is None:
-        shared = {name for name, n in Counter(name for _, name, _ in rows).items() if n > 1}
-    return _keyed(rows, shared)
 
 
 def common_base(bases: Sequence[Mapping[str, str]]) -> dict[str, str]:
@@ -238,6 +182,11 @@ def unnamed(found: Sequence[Deviation], message: str) -> tuple[str, ...]:
     return tuple(problems)
 
 
+def losses_named(message: str) -> frozenset[str]:
+    """The tests *message* names LOST with a reason."""
+    return frozenset(m['test'] for m in _LINE.finditer(message) if m['kind'] == LOST and m['reason'])
+
+
 def paste(found: Sequence[Deviation], message: str) -> tuple[str, ...]:
     """The trailer, pre-filled with its kind and test, for each of *found* that *message* does not name."""
     named = {Deviation(m['kind'], m['test']) for m in _LINE.finditer(message) if m['reason']}
@@ -262,12 +211,15 @@ def _git(root: Path, *args: str, data: bytes | None = None, timeout: float = _GI
 
 
 def _test_blobs(root: Path, sha: str, roots: Sequence[str]) -> dict[str, str]:
-    """The blob id of every test file of *sha* under *roots*, by path; ``ls-tree`` reads trees only."""
-    listed = _git(root, 'ls-tree', '-r', '-z', sha, '--', *roots).split(b'\0')
+    """The blob id of every Python test file of *sha* under *roots* and of every Rust file, by path."""
+    under = tuple(f'{PurePosixPath(one)}/' for one in roots)
+    everywhere = './' in under
     blobs: dict[str, str] = {}
-    for entry in filter(None, listed):
-        meta, _, path = entry.decode('utf-8').partition('\t')
-        if meta.split()[1] == 'blob' and _is_test_file(path):
+    for entry in _git(root, 'ls-tree', '-r', '-z', sha).decode('utf-8', 'surrogateescape').split('\0'):
+        meta, _, path = entry.partition('\t')
+        if not path.endswith('.rs') and not (path.endswith('.py') and (everywhere or path.startswith(under))):
+            continue
+        if meta.startswith(('100', '120')) and is_test_file(path):
             blobs[path] = meta.split()[2]
     return blobs
 
@@ -321,10 +273,10 @@ def _fetch_missing(root: Path, merge: str, shas: Sequence[str], wanted: set[str]
         raise MergeAuditError(msg) from error
 
 
-def audit(root: Path, merge: str, *, roots: Sequence[str]) -> tuple[Deviation, ...]:
+def audit(root: Path, merge: str, *, roots: Sequence[str], read: Read | None = None) -> tuple[Deviation, ...]:
     """The deviations of the two-parent merge commit *merge*, reading test files under *roots*."""
     parents = _git(root, 'rev-list', '--parents', '-n', '1', merge).decode().split()[1:]
-    return _audit(root, merge, parents, merge, roots=roots)
+    return _audit(root, merge, parents, merge, roots=roots, read=read)
 
 
 def pending_parents(root: Path) -> list[str] | None:
@@ -336,8 +288,43 @@ def pending_parents(root: Path) -> list[str] | None:
     return [head, *merge_head.read_text(encoding='utf-8').split()]
 
 
+@dataclass(frozen=True)
+class Read:
+    """What one judgment has read so far: the merges of one branch share nearly every blob and many trees."""
+
+    #: The tests each blob defines.
+    tests: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    #: The test files of each commit or tree, by path.
+    trees: dict[str, dict[str, str]] = field(default_factory=dict)
+
+
+def rows_of(
+    root: Path, label: str, shas: Sequence[str], *, roots: Sequence[str], read: Read | None = None
+) -> list[list[tuple[str, str, str]]]:
+    """``(path, test, fingerprint)`` of every test in each of *shas* (commits or trees), one list per sha.
+
+    *read* keeps what was read across calls.
+    """
+    read = Read() if read is None else read
+    for sha in shas:
+        if sha not in read.trees:
+            read.trees[sha] = _test_blobs(root, sha, roots)
+    trees = [read.trees[sha] for sha in shas]
+    new = {oid: path for tree in trees for path, oid in tree.items() if oid not in read.tests}
+    _fetch_missing(root, label, shas, set(new))
+    for oid, source in _blob_bytes(root, set(new)).items():
+        read.tests[oid] = tests_in(new[oid], source)
+    return [[(path, name, fp) for path in sorted(tree) for name, fp in read.tests[tree[path]]] for tree in trees]
+
+
 def _audit(
-    root: Path, merge: str, parents: Sequence[str], merged: str, *, roots: Sequence[str]
+    root: Path,
+    merge: str,
+    parents: Sequence[str],
+    merged: str,
+    *,
+    roots: Sequence[str],
+    read: Read | None = None,
 ) -> tuple[Deviation, ...]:
     """The deviations of *merged* (a commit or a tree) as the merge of *parents*; *merge* labels refusals."""
     if len(parents) != _PARENTS:
@@ -350,18 +337,13 @@ def _audit(
     except NoMergeBaseError as error:
         msg = f'{merge}: {error}'
         raise MergeAuditError(msg) from error
-    shas = (*parents, merged, *bases)
-    trees = [_test_blobs(root, sha, roots) for sha in shas]
-    wanted = {oid for tree in trees for oid in tree.values()}
-    _fetch_missing(root, merge, shas, wanted)
-    read = _blob_bytes(root, wanted)
-    rows = [_scan({path: read[oid] for path, oid in tree.items()}) for tree in trees]
+    rows = rows_of(root, merge, (*parents, merged, *bases), roots=roots, read=read)
     if not any(rows):
         msg = f'{merge}: no test under {list(roots)} in any of its trees -- a vacuous audit is refused'
         raise MergeAuditError(msg)
     counts = [Counter(name for _, name, _ in r) for r in rows]
     shared = {name for c in counts for name, n in c.items() if n > 1}
-    ours, theirs, result, *based = (_keyed(r, shared) for r in rows)
+    ours, theirs, result, *based = (keyed(r, shared) for r in rows)
     return classify(common_base(based), ours, theirs, result)
 
 
@@ -418,7 +400,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             emit(f'merge-audit: commit REFUSED -- a {BREAK_GLASS}: trailer must name its reason', err=True)
             return 1
         found = pending_deviations(root)
-        problems = unnamed(found, message)
+        # a plain commit may name what an EARLIER merge lost: the exit of a landing refusal (dev_lab.dev.mergeloss)
+        problems = unnamed(found, message) if pending_parents(root) is not None else ()
     except AuditReadError as error:
         emit(READ_FAILED.format(error=error), err=True)
         return 1

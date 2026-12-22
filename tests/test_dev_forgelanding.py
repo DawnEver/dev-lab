@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from _branch_repos import clone_pair, commit
@@ -25,6 +24,7 @@ from dev_lab.dev.forgelanding import (
     breakglass_landing,
     landing_walls,
 )
+from dev_lab.dev.forgemerge import Decision
 from dev_lab.dev.forgereview_claim import CLAIMED, DUE
 from dev_lab.dev.forgereview_stands import asked_again
 from dev_lab.dev.forgestatus import status_list, status_post
@@ -216,7 +216,8 @@ def test_a_break_glass_attempt_on_an_unreviewed_head_asks_the_judge_at_once(
     breakglass_landing(tmp_path, forge, forge.pr_view(number))
     assert review() == DUE
     assert asked_again(forge, number, HEAD)
-    waiting = SimpleNamespace(review='its review is missing', others=('its review is missing', 'tests/base pending'))
+    missing = 'its review is missing'
+    waiting = Decision(others=(missing, 'tests/base pending'), message='m', review=missing)
     assert review_turn(forge, number, HEAD, waiting, env={}) == REVIEW_DUE_SAID
     assert review() == DUE, 'the merge decision does not take the call back'
     status_post(forge, HEAD, context=REVIEW_CONTEXT, state='pending', description=f'{CLAIMED} h at t, reviewing')

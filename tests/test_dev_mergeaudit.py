@@ -19,6 +19,7 @@ import pytest
 
 from dev_lab.dev import mergeaudit
 from dev_lab.dev.mergeaudit import ALTERED, CONFLICTED, LOST, Deviation
+from dev_lab.dev.testsource import MergeAuditError, read_tests
 
 _GIT = shutil.which('git') or 'git'
 
@@ -32,7 +33,7 @@ B = 'def test_b():\n    assert True\n'
 
 
 def _fp(*sources: str) -> dict[str, str]:
-    return mergeaudit.read_tests({f'tests/test_{i}.py': s.encode() for i, s in enumerate(sources)})
+    return read_tests({f'tests/test_{i}.py': s.encode() for i, s in enumerate(sources)})
 
 
 def _classify(base: str, ours: str, theirs: str, merged: str) -> set[Deviation]:
@@ -68,7 +69,7 @@ def test_both_sides_changing_one_test_differently_is_conflicted_whatever_the_mer
 def test_a_test_moved_to_another_file_keeps_its_identity() -> None:
     base = {'tests/test_old.py': A.encode()}
     moved = {'tests/test_new.py': A.encode()}
-    trees = [mergeaudit.read_tests(t) for t in (base, moved, base, moved)]
+    trees = [read_tests(t) for t in (base, moved, base, moved)]
     assert mergeaudit.classify(*trees) == ()
 
 
@@ -78,18 +79,18 @@ def test_a_docstring_or_comment_is_prose_not_specification() -> None:
 
 
 def test_a_duplicated_name_is_keyed_by_its_path() -> None:
-    tree = mergeaudit.read_tests({'tests/x/test_m.py': A.encode(), 'tests/y/test_m.py': A2.encode()})
+    tree = read_tests({'tests/x/test_m.py': A.encode(), 'tests/y/test_m.py': A2.encode()})
     assert set(tree) == {'tests/x/test_m.py::test_a', 'tests/y/test_m.py::test_a'}
 
 
 def test_a_method_on_a_test_class_is_a_test() -> None:
-    tree = mergeaudit.read_tests({'tests/test_c.py': b'class TestC:\n    def test_m(self):\n        assert 1\n'})
+    tree = read_tests({'tests/test_c.py': b'class TestC:\n    def test_m(self):\n        assert 1\n'})
     assert set(tree) == {'TestC::test_m'}
 
 
 def test_an_unparsable_file_refuses_rather_than_reading_as_empty() -> None:
-    with pytest.raises(mergeaudit.MergeAuditError, match=r'tests/test_bad[.]py'):
-        mergeaudit.read_tests({'tests/test_bad.py': b'def test_a(:\n'})
+    with pytest.raises(MergeAuditError, match=r'tests/test_bad[.]py'):
+        read_tests({'tests/test_bad.py': b'def test_a(:\n'})
 
 
 def test_the_ledger_must_name_every_deviation_and_nothing_else() -> None:
@@ -168,7 +169,7 @@ def test_an_empty_test_tree_refuses_rather_than_auditing_clean(repo: Path) -> No
     _commit(repo, {'src/n.py': 'Y = 1\n'}, 'main')
     _git(repo, 'merge', '-q', '-m', 'merge', 'lane')
     head = _git(repo, 'rev-parse', 'HEAD')
-    with pytest.raises(mergeaudit.MergeAuditError, match='no test'):
+    with pytest.raises(MergeAuditError, match='no test'):
         mergeaudit.audit(repo, head, roots=('nothing_here',))
 
 
@@ -403,7 +404,7 @@ def test_a_fetch_that_fails_is_the_audits_refusal_not_a_crash(
     head = _merged_lane(repo)
     clone = _blobless_clone(repo, tmp_path_factory.mktemp('gone') / 'clone')
     _git(clone, 'remote', 'set-url', 'origin', (tmp_path_factory.mktemp('nowhere') / 'none.git').as_uri())
-    with pytest.raises(mergeaudit.MergeAuditError, match='fetch'):
+    with pytest.raises(MergeAuditError, match='fetch'):
         mergeaudit.audit(clone, head, roots=('tests',))
 
 
@@ -477,7 +478,7 @@ def test_a_git_that_times_out_is_the_audits_refusal_naming_its_limit(
         raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
 
     monkeypatch.setattr(mergeaudit._door, 'run', slow)
-    with pytest.raises(mergeaudit.MergeAuditError, match=r'git cat-file --batch timed out after \d+ s'):
+    with pytest.raises(MergeAuditError, match=r'git cat-file --batch timed out after \d+ s'):
         mergeaudit._git(repo, 'cat-file', '--batch', data=b'', timeout=7)
 
 

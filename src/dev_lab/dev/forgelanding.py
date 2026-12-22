@@ -46,6 +46,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
+from lab_commons.log import emit
+
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgegates import Wall, static_walls
@@ -53,6 +55,7 @@ from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.irlandingwall import HAND_EDITED, hand_edit_walls
 from dev_lab.dev.judgefindings import JUDGE_SECURITY, NOT_REVIEWED, security_walls
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.mergeloss import said
 from dev_lab.dev.ownerdag import RULE_ID as OWNER_DAG
 from dev_lab.dev.proposedwall import PROPOSED, proposed_walls
 from dev_lab.dev.reviewturn import ask_now
@@ -151,8 +154,13 @@ def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wa
     A head held only because the judge has not reviewed it ASKS THE JUDGE NOW (:func:`~dev_lab.dev.reviewturn.ask_now`):
     the merge decision calls a review last, once the tests stand, so a wave would else wait for the very tests it
     exists to go past (measured 2026-12-22, a frozen-file PR). The hold itself stays: unread code is not clean code.
+
+    A test a merge of the PR dropped unnamed (:mod:`dev_lab.dev.mergeloss`) is SAID and holds nothing here.
     """
     walls = landing_walls(root, client, pull, breakglass=True)
+    if not walls:
+        for line in said(root, f'refs/remotes/origin/{pull.base}', pull.head_sha):
+            emit(f'[breakglass] #{pull.number} MERGE-DEVIATIONS-NAMED (said, not held): {line}', err=True)
     if any(wall.rule == REVIEW for wall in walls):
         ask_now(client, pull.number, pull.head_sha)
     return walls
