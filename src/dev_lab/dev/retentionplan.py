@@ -298,13 +298,18 @@ def idle_for(tree: Path, now: datetime) -> timedelta:
     return min(age(path, now) for path in [tree, *([lab, *entries(lab)] if lab.is_dir() else [])])
 
 
-def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], occupied: Iterable[str]) -> set[str]:
+def in_flight(
+    ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], occupied: Iterable[str], held: Iterable[str] = ()
+) -> set[str]:
     """THE shas in flight (module docstring): live, occupied, or active within ``min_age``.
 
     A RECORDED run (every part concluded) is in flight only while live or occupied: its jobs ended and its verdict is
     stored, so recent activity in its tree is the job that just finished, not one still to come. A run state with NO
-    ``record`` and no round submitted is in flight while younger than ``abandon`` (B125): the forge still counts it
-    running. One whose round (``current``) left the queue ungathered past ``min_age`` was superseded or released.
+    ``record`` and no round submitted is in flight while younger than ``abandon`` AND *held* -- a run file names it
+    (B125: it waits for room, with no job in the queue). The tick drops that file when it supersedes or releases a run,
+    so one without it is finished, verdict or none: measured 2026-12-22, 49 such trees were kept for ``abandon`` and
+    filled an account to 88 % of its files. One whose round (``current``) left the queue ungathered past ``min_age``
+    was superseded or released too.
     """
     young = timedelta(seconds=policy.min_age)
     states = runs(ci)
@@ -313,9 +318,9 @@ def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], o
     shas |= {art.name.split('.')[0] for art in entries(ci / 'artifacts') if age(art, now) < young}
     shas |= {tree.parent.name for tree in _trees(ci) if idle_for(tree, now) < young}
     abandon = timedelta(seconds=policy.abandon)
-    unsettled = {path.name for path, state, when in states
-                 if 'record' not in state and not state.get('current') and now - when < abandon}  # fmt: skip
-    return (shas - recorded) | unsettled | set(live) | set(occupied)
+    waiting = {path.name for path, state, when in states
+               if 'record' not in state and not state.get('current') and now - when < abandon}  # fmt: skip
+    return (shas - recorded) | (waiting & set(held)) | set(live) | set(occupied)
 
 
 def carry_sources(root: Path, shas: Iterable[str], tips: Iterable[str]) -> set[str]:
@@ -355,8 +360,8 @@ def cluster_plan(
 
     *occupied* is ``retentionqueue.slurm_occupied``: those trees are in flight; ``None`` (unreadable) keeps every tree.
     *checkouts* are the served checkouts, whose rust toolchain pins are kept (:mod:`.retentionrust`).
-    *stale_run_files* are the ``forge-runs/`` files the queue proves dead (``retentionqueue.live_run_files``): each
-    goes, ``run-file-stale``; *live* holds only the shas of the live ones.
+    *stale_run_files* are the ``forge-runs/`` files with no queued job (``retentionqueue.live_run_files``): each of a
+    run not in flight goes, ``run-file-stale``; *live* holds only the shas of the live ones.
     *current_builds* is ``(who, builds)`` per served repo: the ``{env, native}`` keys its next tick builds, ``None``
     when they cannot be computed (module docstring).
     *idle* says the queue was read and holds no job of this account: only then does an undeclared toolchain go
@@ -364,8 +369,9 @@ def cluster_plan(
     *salvage* are the checkouts under ``<root>/repos`` holding a commit on no remote: their venvs are never judged
     (``None``: unread, so no venv is; :mod:`._retention_trees`).
     """
-    ci, sources = root, set(sources)
-    flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or ())
+    # a run file is ``<repo hash>-<sha>-<part>-<scope>.json``
+    ci, sources, files = root, set(sources), {path: path.stem.split('-')[1] for path in stale_run_files}
+    flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or (), held=files.values())
     failed = failed_shas(ci, timedelta(seconds=policy.failed_keep), now=now)  # cited by its FAIL: its tree stays
     kept = flying | failed
     packed = failed - flying - _newest_per_part(ci, failed, policy.runs_keep)
@@ -373,7 +379,7 @@ def cluster_plan(
     retired = {path.name for path, state, _ in runs(ci) if path.name not in flying and current is not None
                and state.get('repo') and remote_key(str(state['repo'])) not in current}  # fmt: skip
     doomed: list[Doomed] = [Doomed(ci / 'runs' / sha, 'run-repo-retired') for sha in sorted(retired)]
-    doomed += [Doomed(path, 'run-file-stale') for path in stale_run_files]
+    doomed += [Doomed(path, 'run-file-stale') for path, sha in files.items() if sha not in flying]
     states = [one for one in runs(ci) if one[0].name not in retired]
     kept |= retired  # gone whole above: no rule below judges a part of it
     packed -= retired
