@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _branch_repos import clone_pair, commit
@@ -24,8 +25,11 @@ from dev_lab.dev.forgelanding import (
     breakglass_landing,
     landing_walls,
 )
-from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.forgereview_claim import CLAIMED, DUE
+from dev_lab.dev.forgereview_stands import asked_again
+from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.judgefindings import ADVICE_HEADING, SECURITY_HEADING
+from dev_lab.dev.reviewturn import REVIEW_DUE_SAID, review_turn
 from dev_lab.dev.roles import CI, HPC, Roles
 
 HEAD = 'b' * 40
@@ -166,13 +170,13 @@ def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkey
     _bound(monkeypatch, HPC)
     forge = StateForge()
     number = _pull(forge, paths=(SCHEMA,))
-    held, wall = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
-    assert (held.rule, wall.rule) == (JUDGE_SECURITY, REVIEW)
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
+    assert wall.rule == REVIEW
     assert SCHEMA in wall.cause
     status_post(forge, HEAD, context=REVIEW_CONTEXT, state='failure', description='red')
-    assert _rules(tmp_path, forge, number) == [JUDGE_SECURITY, REVIEW]
+    assert _rules(tmp_path, forge, number) == [REVIEW], 'one cause, said once'
     status_post(forge, HEAD, context=REVIEW_CONTEXT, state='success', description='reviewed')
-    assert _rules(tmp_path, forge, number) == [JUDGE_SECURITY]  # no judge verdict: held open (#2116 review)
+    assert _rules(tmp_path, forge, number) == [REVIEW]  # no judge verdict: held open (#2116 review)
     forge.add_review(number, login='judge', state='APPROVED', commit=HEAD)
     assert _rules(tmp_path, forge, number) == []
 
@@ -184,9 +188,40 @@ def test_break_glass_waives_tests_evidence_and_review(tmp_path: Path, monkeypatc
     forge = StateForge()
     substantive = _pull(forge, body='', paths=(SCHEMA,))
     (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(substantive))
-    assert wall.rule == JUDGE_SECURITY  # a head needing review with no judge verdict is held open, even here
+    assert wall.rule == REVIEW  # a head needing review with no judge verdict is held open, even here
+    assert 'not reviewed yet' in wall.cause, 'nothing was found: it never reads as a security finding'
     forge.add_review(substantive, login='judge', state='APPROVED', commit=HEAD)
     assert breakglass_landing(tmp_path, forge, forge.pr_view(substantive)) == []
+
+
+def test_a_break_glass_attempt_on_an_unreviewed_head_asks_the_judge_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured 2026-12-22: a wave waited for the judge, who waits for the tests the wave exists to go past.
+
+    The call survives the next merge decision, which still misses the tests. PLANTED CONTROLS: a head that needs no
+    review, and one a host is reviewing now, ask nothing.
+    """
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    plain = _pull(forge, sha='c' * 40)
+    assert breakglass_landing(tmp_path, forge, forge.pr_view(plain)) == []
+    assert status_list(forge, 'c' * 40) == ()
+    number = _pull(forge, body='', paths=(SCHEMA,))
+
+    def review() -> str:
+        return next(one.description for one in status_list(forge, HEAD) if one.context == REVIEW_CONTEXT)
+
+    breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert review() == DUE
+    assert asked_again(forge, number, HEAD)
+    waiting = SimpleNamespace(review='its review is missing', others=('its review is missing', 'tests/base pending'))
+    assert review_turn(forge, number, HEAD, waiting, env={}) == REVIEW_DUE_SAID
+    assert review() == DUE, 'the merge decision does not take the call back'
+    status_post(forge, HEAD, context=REVIEW_CONTEXT, state='pending', description=f'{CLAIMED} h at t, reviewing')
+    breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert review().startswith(CLAIMED), 'a review running now is left alone'
 
 
 def test_break_glass_never_waives_a_merge_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -227,7 +262,7 @@ def test_one_gate_refuses_every_missing_condition_at_once(tmp_path: Path, monkey
     _bound(monkeypatch, CI)
     forge = StateForge()
     number = _pull(forge, body='', paths=(SCHEMA,))
-    assert _rules(tmp_path, forge, number) == [ADMISSION, JUDGE_SECURITY, PRODUCER, REVIEW]
+    assert _rules(tmp_path, forge, number) == [ADMISSION, PRODUCER, REVIEW]
 
 
 def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

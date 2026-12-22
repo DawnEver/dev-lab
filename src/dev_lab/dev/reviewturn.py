@@ -13,7 +13,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any, Final
 
-from dev_lab.dev.forgereview_claim import DESCRIPTION, DUE, WAITS
+from dev_lab.dev.forgereview_claim import CLAIMED, DESCRIPTION, DUE, WAITS
+from dev_lab.dev.forgereview_stands import ask_again, asked_again
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import GITEA
 from dev_lab.dev.platformparts import REVIEW_CONTEXT
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgemerge import Decision
     from dev_lab.dev.forgework import Client
 
-__all__ = ['REVIEW_DUE_SAID', 'REVIEW_LABEL', 'review_turn']
+__all__ = ['REVIEW_DUE_SAID', 'REVIEW_LABEL', 'ask_now', 'review_turn']
 
 #: What the decision's line ends with when the head's review is due: a GitHub job reads it to start the review.
 REVIEW_DUE_SAID: Final = '; review due'
@@ -58,6 +59,8 @@ def review_turn(
     if latest is not None and not (latest.state == 'pending' and latest.description.startswith((WAITS, DUE))):
         return ''
     if others := [one for one in decision.others if one != decision.review]:  # the review's own wall is not another
+        if latest is not None and latest.description == DUE and asked_again(client, number, head):
+            return REVIEW_DUE_SAID  # a break-glass landing asked (:func:`ask_now`): it waits for no test
         why = (WAITS + '; '.join(others))[:DESCRIPTION]
         if latest is None or latest.description != why:
             post_review(client, head, state='pending', description=why)
@@ -69,6 +72,22 @@ def review_turn(
         if client.backend is GITEA:
             _request(client, number)
     return REVIEW_DUE_SAID
+
+
+def ask_now(client: Client, number: int, head: str) -> None:
+    """Call *head*'s review at once, whatever else it lacks: a break-glass landing waits for it and for nothing else.
+
+    "About to be merged" (user ruling 2026-11-05) is what a wave is. The request is recorded on the PR
+    (:func:`~dev_lab.dev.forgereview_stands.ask_again`), so the next merge decision does not take the call back. A
+    review a host is running now is left alone.
+    """
+    latest = next((one for one in status_list(client, head) if one.context == REVIEW_CONTEXT), None)
+    if latest is not None and latest.state == 'pending' and latest.description.startswith(CLAIMED):
+        return
+    ask_again(client, number, head, 'a break-glass landing')
+    post_review(client, head, state='pending', description=DUE)
+    if client.backend is GITEA:
+        _request(client, number)
 
 
 def _request(client: Client, number: int) -> None:

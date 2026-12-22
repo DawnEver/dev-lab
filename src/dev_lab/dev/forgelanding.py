@@ -27,8 +27,9 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
 * :data:`REVIEW` -- an admission-substantive head (``[tool.dev_lab.ready] substantive``) carries a ``success``
   :data:`~dev_lab.dev.forgecontexts.REVIEW_CONTEXT` status.
 * :data:`JUDGE_SECURITY` -- the judge's standing verdict at the head names no security finding
-  (:mod:`dev_lab.dev.judgefindings`, D173). Its design and correctness findings never hold the merge: ``forge land``
-  files each as a backlog row of the PR's task.
+  (:mod:`dev_lab.dev.judgefindings`, D173). Its
+  design and correctness findings never hold the merge: ``forge land`` files each as a backlog row of the
+  PR's task.
 
 BREAK-GLASS (user waves, D395/D396; D172 "break glass may optionally go past everything, only security issues
 block", user, translated; D174) waives every landing gate but a security finding: :data:`CLAIM_ONLY`,
@@ -50,10 +51,11 @@ from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgegates import Wall, static_walls
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.irlandingwall import HAND_EDITED, hand_edit_walls
-from dev_lab.dev.judgefindings import JUDGE_SECURITY, security_walls
+from dev_lab.dev.judgefindings import JUDGE_SECURITY, NOT_REVIEWED, security_walls
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.ownerdag import RULE_ID as OWNER_DAG
 from dev_lab.dev.proposedwall import PROPOSED, proposed_walls
+from dev_lab.dev.reviewturn import ask_now
 from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
 
 if TYPE_CHECKING:
@@ -77,7 +79,7 @@ __all__ = [
 ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
 CLAIM_ONLY: Final = 'CLAIM-ONLY-HEAD'
 PRODUCER: Final = 'LANDING-NEEDS-HPC-VERDICTS'
-REVIEW: Final = 'LANDING-NEEDS-REVIEW'
+REVIEW: Final = NOT_REVIEWED
 #: The ONE tests producer each forge's repos land on (user ruling 2026-12-02): gitea -> HPC verification, GitHub -> CI.
 ACCEPTED: Final = {'gitea': HPC, 'github': CI}
 
@@ -130,6 +132,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     if record.review_required and not any(
         one.context == REVIEW_CONTEXT and one.state == 'success' for one in status_list(client, head)
     ):
+        walls = [wall for wall in walls if wall.rule != REVIEW]  # one cause, said once
         walls.append(Wall(
             REVIEW,
             f'#{pull.number} head {head[:12]} changes substantive {", ".join(record.review_paths)} and carries no '
@@ -144,8 +147,15 @@ def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wa
 
     A side head (one not its task's ``pr/<task>/integration``) is no longer refused here (D219's side-head refusal is
     waived by D177); the merge decision lands task heads only through its own PR flow.
+
+    A head held only because the judge has not reviewed it ASKS THE JUDGE NOW (:func:`~dev_lab.dev.reviewturn.ask_now`):
+    the merge decision calls a review last, once the tests stand, so a wave would else wait for the very tests it
+    exists to go past (measured 2026-12-22, a frozen-file PR). The hold itself stays: unread code is not clean code.
     """
-    return landing_walls(root, client, pull, breakglass=True)
+    walls = landing_walls(root, client, pull, breakglass=True)
+    if any(wall.rule == REVIEW for wall in walls):
+        ask_now(client, pull.number, pull.head_sha)
+    return walls
 
 
 # ORIGINAL: 2026-12-02, the one landing gate of the forge merge and break-glass

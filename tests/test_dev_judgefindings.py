@@ -17,6 +17,7 @@ from dev_lab.dev.forgereview_findings import Finding
 from dev_lab.dev.judgefindings import (
     ADVICE_HEADING,
     JUDGE_SECURITY,
+    NOT_REVIEWED,
     SECURITY_HEADING,
     file_findings,
     file_pull,
@@ -155,6 +156,7 @@ def test_no_verdict_holds_where_the_landing_needs_a_review_and_only_there() -> N
     number = forge.add_pull(f'pr/{SLUG}/integration', 'integrate/main', sha=HEAD)
     (wall,) = security_walls(forge, forge.pr_view(number), needs_review=True)
     assert 'no judge verdict at this head' in wall.cause
+    assert wall.rule == NOT_REVIEWED
     assert security_walls(forge, forge.pr_view(number), needs_review=False) == []  # PLANTED CONTROL
 
 
