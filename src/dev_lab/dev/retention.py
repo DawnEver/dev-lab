@@ -119,7 +119,11 @@ def _guarded_remove(doomed: Doomed, *, dry_run: bool, say: Callable[[str], None]
             return None
         size, files = measure(doomed.path)
         if not dry_run:
-            remove(doomed)
+            try:
+                remove(doomed)
+            except OSError as error:  # one path the OS refuses is reported and kept; the sweep goes on
+                say(json.dumps({'event': EVENT, 'path': str(doomed.path), 'rule': doomed.rule, 'kept': str(error)}))
+                return None
         return size, files
 
 

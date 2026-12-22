@@ -373,10 +373,26 @@ def _resolved(path: Path) -> str:
     return os.path.normcase(path.resolve())
 
 
-def writable(func: Callable[..., Any], path: str, _exc: BaseException) -> None:
-    """``rmtree``'s ``onexc``: make *path* writable and retry -- a read-only git object on Windows."""
-    Path(path).chmod(stat.S_IWRITE)  # a read-only git object on Windows
-    func(path)
+#: The removals ``onexc`` may retry with *path* alone; any other failing call (``os.open`` of a directory under
+#: Python 3.14's fd walk, ``os.scandir``, ``os.lstat``) takes more than a path and is never called back.
+_RETRIED: Final = frozenset({os.unlink, os.remove, os.rmdir})
+
+
+def writable(func: Callable[..., Any], path: str, exc: BaseException) -> None:
+    """``rmtree``'s ``onexc``: make *path* writable and retry its removal -- a read-only git object on Windows.
+
+    A directory the walk could not open or list (an owner-read-only one on a cluster home) is made owner-rwx and
+    removed again whole; any other failure is re-raised as it came, never retried with the wrong arguments.
+    """
+    if func in _RETRIED:
+        Path(path).chmod(stat.S_IWRITE)  # a read-only git object on Windows
+        func(path)
+        return
+    if isinstance(exc, PermissionError) and Path(path).is_dir() and not Path(path).is_symlink():
+        Path(path).chmod(stat.S_IRWXU)
+        shutil.rmtree(path, onexc=writable)
+        return
+    raise exc
 
 
 if __name__ == '__main__':
