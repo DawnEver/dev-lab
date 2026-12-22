@@ -20,6 +20,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from dev_lab.dev import _frozen_forum, _frozen_receipts, frozen, walls
+from dev_lab.dev.taskledger import LedgerUnresolvedError
 from dev_lab.ops.consent.credential import params_hash, sign
 
 _SETTINGS = '.vscode/settings.json'
@@ -265,6 +266,21 @@ def test_a_rows_grant_is_settled_only_by_the_users_ratification(repo: Path) -> N
     journal = taskledger.ledger() / _TASK / 'JOURNAL.md'
     journal.write_text(_JOURNAL.replace('D700: (forum, the forum seat)', 'D700: (user, ratified)'), encoding='utf-8')
     assert _frozen_forum.unreceipted(repo, 'origin/main', sha) == []
+
+
+def test_a_host_without_the_ledger_reads_a_rows_grant_as_unratified_and_says_why(repo: Path) -> None:
+    """Fail closed, never a crash: no verification account holds the ledger clone (measured 2026-12-22)."""
+
+    def absent(_slug: str) -> str:
+        msg = 'the task ledger is not a git clone'
+        raise LedgerUnresolvedError(msg)
+
+    (repo / _SCHEMA / 'case.toml').write_text(_RULED.replace('"b"', '"z"'), encoding='utf-8')
+    _git(repo, 'add', _SCHEMA)
+    _git(repo, 'commit', '-qm', f'feat: row\n\nForum-Pass: {_TASK}/D700\n')
+    said = '\n'.join(_frozen_forum.unreceipted(repo, 'origin/main', _git(repo, 'rev-parse', 'HEAD'), journal=absent))
+    assert 'not yet ratified' in said
+    assert 'not a git clone' in said
 
 
 def test_a_tree_with_no_grants_and_a_good_receipt_is_not_gated(repo: Path) -> None:

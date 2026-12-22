@@ -5,9 +5,10 @@ integration commit stands full PASS the trunk silently stays behind while integr
 tick (:func:`dev_lab.dev.forgeservesteps.repo_wide`) reads ``origin/<trunk>..origin/<integration>``: more than the
 repo's ``[tool.dev_lab.integrator] trunk_behind_max`` commits (default 50), or an oldest unpromoted commit older
 than ``trunk_behind_age`` (default ``48 h``), raises an ``integration`` alarm keyed ``trunk behind``. Its body is
-what :func:`dev_lab.dev.integrate.newest` decides on integration's tip -- the parts that do not stand PASS and the
-emergency door -- so the alarm names what is missing, never a second judgment. It refuses nothing: a lane opens
-and merges as before (a user ruling forbids limits on opening work).
+what :func:`dev_lab.dev.integrate.decide` says of integration's tip, that one commit alone (deciding every commit
+above the trunk held a verification account's tick for its whole sweep, 2026-12-22) -- the parts that do not stand
+PASS and the emergency door -- so the alarm names what is missing, never a second judgment. It refuses nothing: a
+lane opens and merges as before (a user ruling forbids limits on opening work).
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from dev_lab.dev.forgealarm import INTEGRATION, Alarm
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgenotice import duration
 from dev_lab.dev.forgework import Client
-from dev_lab.dev.integrate import IntegrateRefused, Promotion, newest
+from dev_lab.dev.integrate import IntegrateRefused, Promotion, decide
 from dev_lab.dev.lanepolicy import Policy, load_policy
 
 GIT: Final = shutil.which('git') or 'git'
@@ -58,7 +59,7 @@ def behind(root: Path, policy: Policy, now: datetime) -> tuple[int, float]:
 
 
 def alarm_of(
-    root: Path, client: Client, policy: Policy, repo: str, *, now: datetime, decide: Decide = newest
+    root: Path, client: Client, policy: Policy, repo: str, *, now: datetime, judge: Decide = decide
 ) -> Alarm | None:
     """The alarm when the trunk is past either bound of *policy*, naming what the promotion still lacks; else None."""
     commits, seconds = behind(root, policy, now)
@@ -69,9 +70,9 @@ def alarm_of(
     if not why:
         return None
     try:
-        found = decide(root, client, policy, f'origin/{policy.integration}')
+        found = judge(root, client, policy, f'origin/{policy.integration}')
         reasons = [f'{found.action} {found.sha[:12]}', *found.reasons]
-    except (IntegrateRefused, ForgeCallFailed, subprocess.SubprocessError, OSError) as failed:
+    except (IntegrateRefused, ForgeCallFailed, subprocess.SubprocessError, OSError, LookupError) as failed:
         reasons = [f'integrate promote could not decide: {failed}']
     subject = f'{policy.trunk} is behind {policy.integration}: {"; ".join(why)}'
     body = '\n'.join([*reasons, 'python -m dev_lab.dev.integrate promote --newest origin/' + policy.integration])

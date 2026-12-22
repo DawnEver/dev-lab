@@ -14,8 +14,10 @@ one toolchain is 45-65 k files, so each toolchain no commit asks for is a quarte
   and the plan says which.
 * EXTRACTED CRATE SOURCES (``~/.cargo/registry/src/<index>/<crate>``) are a cache of a cache: cargo re-extracts each
   from its ``registry/cache/<index>/<crate>.crate`` on the next build that needs it, with no network. They go as
-  ``cargo-registry-src`` once untouched for ``min_age`` (a build extracting now keeps them); the ``.crate``
-  files stay.
+  ``cargo-registry-src`` once extracted ``min_age`` ago and ONLY WHILE NO JOB OF THE ACCOUNT IS QUEUED OR RUNNING; the
+  ``.crate`` files stay. A build only READS its sources, so their mtime stays at the extraction however often they are
+  used: by age alone the rule deleted sources under running builds, and ``tests/cargo`` failed in another
+  third-party crate each time (measured 2026-12-22).
 """
 
 from __future__ import annotations
@@ -99,7 +101,10 @@ def rustup_uninstall(home: Path, names: list[str]) -> tuple[str, ...] | None:
 
 
 def registry_sources(cargo: Path, now: datetime, young: timedelta) -> list[Path]:
-    """Every extracted crate under ``registry/src`` untouched for *young*; the ``.crate`` cache is never named."""
+    """Every crate extracted under ``registry/src`` at least *young* ago, in use or not: the caller proves idle.
+
+    The ``.crate`` cache is never named.
+    """
     src = cargo / 'registry' / 'src'
     indexes = [i for i in sorted(src.iterdir()) if i.is_dir()] if src.is_dir() else []
     crates = [crate for index in indexes for crate in sorted(index.iterdir())]

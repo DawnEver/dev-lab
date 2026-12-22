@@ -424,7 +424,7 @@ def cluster_plan(
     doomed += unreferenced_builds(ci, [builds for _, builds in needed], now, policy)
     doomed += _collect_over_budget(ci / 'cache' / 'collect', policy, now)
     doomed += [Doomed(p, 'pack-not-in-flight') for p in entries(ci / 'cache' / 'packs') if p.stem not in flying]
-    doomed += [*home_rules(home, ci, policy, now), *registry_rule(home, policy, now)]
+    doomed += [*home_rules(home, ci, policy, now), *(registry_rule(home, policy, now) if idle else ())]
     pinned_out, toolchain_note = toolchains(home, ci, live=set(live), checkouts=checkouts, idle=idle)
     hard = tuple(Doomed(part, 'quota-pressure') for _, sha in sorted(harder) for part in _parts(ci / 'runs' / sha))
     commands = [(_GIT, '--git-dir', str(c), 'worktree', 'prune') for c in entries(ci / 'cache' / 'git') if c.is_dir()]

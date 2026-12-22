@@ -120,7 +120,7 @@ def test_what_something_references_is_kept_by_name(tmp_path: Path) -> None:
     assert f'[retention] kept (old-copy): {(home / "ci").as_posix()} -- a crontab line still names it' in said
     assert f'[retention] kept (venv-not-current): {in_use.as_posix()} -- a live process still uses it: pid 7' in said
     tmp = (root / 'cache' / 'uv' / '.tmpAb12').as_posix()
-    assert f'[retention] kept (uv-cache-tmp): {tmp} -- a uv process is running: its cache is in use' in said
+    assert f'[retention] kept (uv-cache-tmp): {tmp} -- a uv process or a job of the account runs' in '\n'.join(said)
     assert in_use.is_dir()
     assert (home / 'ci').is_dir()
     assert not (root / 'repos/r/.venvs/half-built').exists(), 'the unreferenced one beside them went'
@@ -132,7 +132,7 @@ def test_an_unreadable_crontab_or_process_table_keeps_everything(tmp_path: Path)
     for unread in ({'cron': None}, {'live': None}):
         said = _sweep(home, root, spec | {'apply': True}, **unread)
         assert said[-1] == '[retention] deleted 0 paths, 0.0 MB, 0 files'
-        assert sum('cannot be read' in line or 'a uv process is running' in line for line in said) == 5
+        assert sum('cannot be read' in line or 'a uv process or a job' in line for line in said) == 5
 
 
 def test_an_unremovable_entry_is_named_and_kept_and_the_pass_ends_with_its_summary(
@@ -175,6 +175,21 @@ def test_stale_cargo_registry_sources_go_and_a_fresh_crate_stays(tmp_path: Path)
     _sweep(home, root, spec | {'apply': True})
     assert sorted(p.name for p in src.iterdir()) == ['fresh-2.0']
     assert (home / '.cargo' / 'registry' / 'cache').is_dir()
+
+
+@pytest.mark.parametrize('jobs', ['7683032 envprep-abc /lab x\n', None])
+def test_a_cache_a_build_may_read_stays_while_a_job_is_queued_or_the_queue_is_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, jobs: str | None
+) -> None:
+    """Measured 2026-12-22: crate sources went under running builds; a build reads them and never touches them."""
+    home, root, spec = _account(tmp_path)
+    old = home / '.cargo' / 'registry' / 'src' / 'index-1' / 'syn-3.0.9'
+    old.mkdir(parents=True)
+    os.utime(old, (0, 0))
+    monkeypatch.setattr(accountsweep, 'queue', lambda: jobs)
+    _sweep(home, root, spec | {'apply': True})
+    assert old.is_dir()
+    assert (root / 'cache' / 'uv' / '.tmpAb12').is_dir()
 
 
 def _locked(monkeypatch: pytest.MonkeyPatch) -> None:

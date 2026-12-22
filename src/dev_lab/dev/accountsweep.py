@@ -15,7 +15,8 @@ THE RULES THAT RUN IN THIS MODE -- the ones that matter on a full account:
 * ``old-copy``: each declared old copy of the layout before the declared root;
 * ``venv-not-current``: a ``<root>/repos/<repo>/.venvs/<name>`` the repo's ``.venv`` pointer does not name -- a
   half-built or superseded environment;
-* ``uv-cache-tmp``: a ``.tmp*`` entry of ``<root>/cache/uv``, what an interrupted install left;
+* ``uv-cache-tmp``: a ``.tmp*`` entry of ``<root>/cache/uv``, what an interrupted install left, only while no job of
+  the account is queued or running (a compute node's install is in no process table read here);
 * the spec's ``runs_rule`` (user ruling 2026-12-05, "no approval -- build the mechanism, run it automatically"): the
   tree ``<root>/runs/<sha>/tree`` of a FINISHED run -- every part's ``state.json`` holds ``record`` -- untouched for
   the spec's ``keep_hours`` (with ``full``, the account at its refuse line: whatever its age). Measured 2026-12-05:
@@ -24,7 +25,8 @@ THE RULES THAT RUN IN THIS MODE -- the ones that matter on a full account:
   ``tree_caches`` (``rust/target``, ``.lab-native``, ``output``), every ``__pycache__`` and every ``.venvs/<name>``
   the tree's ``.venv`` pointer does not name;
 * the spec's ``cargo_rule``: an extracted crate under ``~/.cargo/registry/src/<index>/`` untouched for the spec's
-  ``cargo_hours`` (the ``.crate`` download cache is never named; cargo re-extracts what a build needs).
+  ``cargo_hours`` (the ``.crate`` download cache is never named; cargo re-extracts what a build needs), under the same
+  condition: a build only reads its sources, so their age says nothing of their use.
 
 A PASS IS BOUNDED AND PACED (PROPOSED 2026-12-08: Ada's GPFS slowed for every user while ezxmw9 held ~943 k files
 under ``~/lab/runs`` and each tick removed finished trees as one mass delete, after a measuring walk of each): it
@@ -246,15 +248,15 @@ def candidates(
             for env in sorted(envs.iterdir())
             if env.is_dir() and _real(env) != current
         ]
-    installing = live is None or any(Path(one['exe']).name == 'uv' for one in live)
-    busy = 'a uv process is running: its cache is in use' if installing else ''
+    building = live is None or queue() != '' or any(Path(one['exe']).name == 'uv' for one in live)
+    busy = 'a uv process or a job of the account runs (or one was unread): a build may use it' if building else ''
     found += [(tmp, UV_TMP, busy) for tmp in sorted((root / 'cache' / 'uv').glob('.tmp*'))]
     if rule := spec.get('runs_rule'):
         found += _finished(spec, root, rule)
     if rule := spec.get('cargo_rule'):
         stale = time.time() - float(spec['cargo_hours']) * 3600
         crates = sorted((home / '.cargo' / 'registry' / 'src').glob('*/*'))
-        found += [(crate, rule, '') for crate in crates if crate.lstat().st_mtime <= stale]
+        found += [(crate, rule, busy) for crate in crates if crate.lstat().st_mtime <= stale]
     return [(path, rule, why) for path, rule, why in found if path.exists() or path.is_symlink()]
 
 
