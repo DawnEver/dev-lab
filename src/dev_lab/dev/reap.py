@@ -60,6 +60,7 @@ from lab_commons.quantity import parse
 from dev_lab.dev import forgefeedstatus, indexlock, sessionworktrees
 from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
 from dev_lab.dev.harness import context
+from dev_lab.dev.msystree import msys_parents, rejoined
 from dev_lab.dev.sessionowner import owner
 from dev_lab.dev.sessionwake import DEFAULT_TIMEOUT_S as AWAIT_DEFAULT_S
 from dev_lab.dev.venvpath import running_interpreter
@@ -138,7 +139,10 @@ def _ancestors(table: Mapping[int, Process], me: int) -> list[int]:
 
 
 def _is_session(one: Process) -> bool:
-    return re.split(r'[\\/]', one.executable)[-1].lower() in {'claude', 'claude.exe'}
+    # an update renames a running client's file to ``claude.exe.old.<stamp>`` (measured 2026-12-22): its command line
+    # still names what it was started as
+    named = (one.executable, re.sub(r'^"([^"]*)".*|^(\S*).*', r'\1\2', one.command_line, flags=re.DOTALL))
+    return any(re.split(r'[\\/]', name)[-1].lower() in {'claude', 'claude.exe'} for name in named)
 
 
 def _parent_gone(table: Mapping[int, Process], one: Process) -> str | None:
@@ -389,7 +393,7 @@ def _transcripts() -> Path:
 
 def _found() -> tuple[list[Finding], int] | None:
     """The findings and how many processes were scanned; ``None`` when the table could not be read."""
-    census = processes()
+    census = rejoined(processes(), msys_parents())
     if not census:
         emit('reap: the process table could not be read; nothing was judged', err=True)
         return None
