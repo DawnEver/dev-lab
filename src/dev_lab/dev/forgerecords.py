@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import gzip
 import json
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -359,8 +360,25 @@ def _parser() -> argparse.ArgumentParser:
     pruned.add_argument('--dry-run', action='store_true', help='name what would be deleted; delete nothing')
     for verb, says in (('get', 'print it; nothing when absent'), ('put', 'replace it with stdin'), ('rm', 'delete it')):
         named = verbs.add_parser(verb, help=f'one mutable named file on the records home: {says}')
-        named.add_argument('name', help='the file name, e.g. hpc-allocation.json')
+        named.add_argument('name', help='the file name, e.g. hpc-allocation.json (a .json.gz prints decompressed)')
     return parser
+
+
+#: The two bytes every gzip stream opens with: a run record (``.json.gz``) is stored compressed.
+_GZIP_MAGIC: Final = b'\x1f\x8b'
+
+
+def _text(name: str, held: bytes) -> str:
+    """*held* as text, a gzip stream decompressed first; a refusal naming *name* when it is no text."""
+    raw = gzip.decompress(held) if held.startswith(_GZIP_MAGIC) else held
+    try:
+        return raw.decode('utf-8')
+    except UnicodeDecodeError:
+        msg = (
+            f'{name} is binary ({len(raw)} bytes), not text, so `records get` cannot print it; '
+            'its url is in `python -m dev_lab.dev.forge records list`'
+        )
+        raise ValueError(msg) from None
 
 
 def _named(client: Client, verb: str, name: str) -> None:
@@ -368,7 +386,7 @@ def _named(client: Client, verb: str, name: str) -> None:
     if verb == 'get':
         held = read_named(client, name)
         if held is not None:
-            emit(held.decode('utf-8'))
+            emit(_text(name, held))
     elif verb == 'put':
         replace_named(client, name, sys.stdin.read().encode('utf-8'))
     else:

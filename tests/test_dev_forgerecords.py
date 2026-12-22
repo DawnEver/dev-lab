@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import gzip
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
@@ -252,6 +253,20 @@ def test_a_full_records_home_whose_every_record_is_live_refuses_by_name_and_send
     with pytest.raises(forgerecords.RecordsHomeFull, match='every record on it is live'):
         attach(built, record)
     assert not [r for r in Recorder.received if r['method'] in {'POST', 'DELETE'}], 'nothing is sent to a full home'
+
+
+def test_get_prints_a_gzipped_record_decompressed_and_refuses_binary_by_name(monkeypatch, capsys) -> None:
+    """2026-12-22: ``records get <name>.json.gz`` printed ``'utf-8' codec can't decode byte 0x8b``."""
+    name = f'run-{LIVE}-cargo-cargo-1.json.gz'
+    stored = {name: gzip.compress(b'{"cells": {}}'), 'plain.json': b'{}', 'unit.tar.zst': b'\x28\xb5\x2f\xfd\xff'}
+    monkeypatch.setattr(forgerecords, 'client_for', lambda *_a, **_k: object())
+    monkeypatch.setattr(forgerecords, 'read_named', lambda _client, held: stored.get(held))
+    assert forgerecords.main(['get', name]) == 0
+    assert capsys.readouterr().out.strip() == '{"cells": {}}'
+    assert forgerecords.main(['get', 'plain.json']) == 0
+    assert capsys.readouterr().out.strip() == '{}'
+    assert forgerecords.main(['get', 'unit.tar.zst']) == 1
+    assert 'unit.tar.zst is binary' in capsys.readouterr().err
 
 
 def test_a_record_of_an_os_row_carries_its_sha_so_prune_sees_it() -> None:
