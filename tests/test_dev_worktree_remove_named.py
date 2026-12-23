@@ -43,13 +43,13 @@ def _idle() -> tuple[Process, ...]:
 
 @pytest.fixture
 def bare(tmp_path: Path) -> Path:
-    """A repository with NO remote, ignoring ``.claude/`` and ``.venv/``, one commit on ``main``."""
+    """A repository with NO remote, ignoring ``.claude/`` and ``.venv`` (a link when lent), one commit on ``main``."""
     root = tmp_path / 'repo'
     root.mkdir()
     _run(root, 'init', '-q', '-b', 'main')
     _run(root, 'config', 'user.email', 'a@b.c')
     _run(root, 'config', 'user.name', 'a')
-    (root / '.gitignore').write_text('.claude/\n.venv/\n', encoding='utf-8')
+    (root / '.gitignore').write_text('.claude/\n.venv\n', encoding='utf-8')
     _run(root, 'add', '.gitignore')
     _run(root, 'commit', '-q', '-m', 'init')
     return root
@@ -115,7 +115,7 @@ def test_discard_finds_a_scratch_tree_nested_under_another_tree(bare: Path) -> N
     outer = bare / '.claude' / 'worktrees' / 'outer'
     _run(bare, 'worktree', 'add', '-q', '--detach', str(outer), 'HEAD')
     sha = subprocess.run(
-        [_GIT, 'rev-parse', 'HEAD'], cwd=bare, check=True, capture_output=True, text=True, timeout=60
+        [_GIT, 'rev-parse', 'HEAD'], cwd=bare, check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
     ).stdout.strip()
     assert main(['--root', str(outer), '--scratch', 'base-for-diff', sha]) == 0
     made = outer / '.claude' / 'worktrees' / 'base-for-diff'

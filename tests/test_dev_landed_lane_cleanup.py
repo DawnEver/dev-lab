@@ -27,7 +27,9 @@ _RECORD = 'scratch/vo/output/logs/26/12/14/call/ledger.jsonl'
 
 
 def _run(cwd: Path, *args: str) -> str:
-    done = subprocess.run([_GIT, *args], cwd=cwd, check=True, capture_output=True, text=True, timeout=60)
+    done = subprocess.run(
+        [_GIT, *args], cwd=cwd, check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
+    )
     return done.stdout.strip()
 
 
@@ -88,7 +90,7 @@ def test_a_lane_its_task_integration_holds_is_deleted_without_words(repo: Path) 
     assert not _run(repo, 'branch', '--list', 'pr/t/fixes')
 
 
-def test_the_landed_lane_and_its_spent_tree_go_with_the_run_record_promoted(repo: Path) -> None:
+def test_the_landed_lane_and_its_spent_tree_go_and_the_run_record_moves_home(repo: Path) -> None:
     tree = repo / '.claude' / 'worktrees' / 'fixes'
     _spent_scratch(tree)
     lines = settle(repo, ('main',), frozenset({'main'}), occupied=lambda _: False, quiet_s=0)

@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons import launch
+from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev._scratch_verdict import DISCARD_DOOR, file_misfits, misfits
 from dev_lab.dev.codeplace import PlacementNotDeclared, scratch_placement
@@ -295,7 +296,7 @@ def _held(tree: Path, path: str, side: bytes, blobs: frozenset[str], since: str)
     if side_id in held or not since:
         return side_id in held
     base = _blob(tree, f'{since}:{path}')
-    with tempfile.TemporaryDirectory() as scratch:
+    with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         root = Path(scratch)
         (root / 'base').write_bytes(base)
         (root / 'side').write_bytes(side)
