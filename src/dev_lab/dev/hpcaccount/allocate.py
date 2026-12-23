@@ -6,7 +6,7 @@ This is only its WRITER: the verb deciding shares -- and the ONLY cross-borrow b
 ``--borrow research->verify|verify->research`` (user ruling 2026-10-30: none by default) -- the research
 accounts each task's pinned requests run on, ``--assign|--unassign <account>=<task>`` (user ruling 2026-12-03, #705;
 many-to-many with no required expiry, user ruling 2026-12-20), the branches a verify account claims for a while,
-``--until <iso> --claims [<account>=]<branch|#PR> ...`` (user ruling 2026-12-23) -- and
+``--until <iso> --claims [<account>][/<repo>]=<branch>|#<PR>|none ...`` (user ruling 2026-12-23) -- and
 the store it lives
 in (the forge's records home).
 """
@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Protocol
 import lab_commons.launch as _door
 from lab_commons.hpc.allocation import (
     BORROWS,
+    EVERY_ACCOUNT,
     RECORD,
     Allocation,
     parse,
@@ -34,6 +35,7 @@ from lab_commons.hpc.allocation import (
 from lab_commons.hpc.grants import Session
 from lab_commons.log import emit
 
+from dev_lab.dev.forgeaffinity import repo_key
 from dev_lab.dev.forgeclient import client_for
 
 if TYPE_CHECKING:
@@ -116,27 +118,42 @@ def _in_force(store: Store) -> Allocation | None:
     return Allocation(None, {}, claims=held.claims, claims_until=held.claims_until) if held.claims else None
 
 
-def branch_of(number: int) -> str:
-    """The head branch of PR *number* on the forge of the checkout this runs in."""
-    return client_for(Path.cwd()).pr_view(number).head
+def _claim(key: str, ref: str) -> str:
+    """The claim *key* = *ref* as the record holds it: its repo by :func:`repo_key`, ``#N`` as that PR's branch.
+
+    A PR is read in the repo *key* names, else in this checkout's, and which one is said. A repo the family catalogue
+    does not name, or a PR that cannot be read, raises :class:`OSError`.
+    """
+    account, slash, repo = key.partition('/')
+    number = int(ref[1:]) if ref[:1] == '#' and ref[1:].isdigit() else None
+    if not repo and number is None:
+        return f'{key}={ref}'
+    client = client_for(Path.cwd(), repo=repo)
+    if number is not None:
+        try:
+            branch = client.pr_view(number).head
+        except OSError as bad:
+            where = '' if key == EVERY_ACCOUNT else f'{account if account != EVERY_ACCOUNT else ""}{slash}{repo}='
+            msg = f'{ref} cannot be read in {client.forge.identity} ({bad}); name its branch: --claims {where}<branch>'
+            raise OSError(msg) from bad
+        emit(f'[allocate] {ref} is {branch} of {client.forge.owner}/{client.forge.repo}', err=True)
+        ref = branch
+    return f'{account}{slash}{repo_key(client.forge.repo) if repo else ""}={ref}'
 
 
 def _claims(
     parser: argparse.ArgumentParser, words: Sequence[str], until: datetime | None
 ) -> tuple[dict[str, frozenset[str]], datetime | None]:
-    """``--claims``' words as the record's table and its end, ``#N`` read as that PR's branch; no word ends it now."""
+    """``--claims``' words as the record's table and its end, each read by :func:`_claim`; no word ends it now."""
     if not words:
         return {}, None
     if until is None:
         parser.error('--claims holds a verify account back from every other branch: name its end with --until <utc>')
     try:
         named = parse_claims(words)
-    except ValueError as bad:
-        parser.error(str(bad))
-    return {
-        account: frozenset(branch_of(int(ref[1:])) if ref[:1] == '#' and ref[1:].isdigit() else ref for ref in refs)
-        for account, refs in named.items()
-    }, until
+        return parse_claims([_claim(key, ref) for key, refs in named.items() for ref in sorted(refs)]), until
+    except (OSError, ValueError) as bad:
+        parser.error(f'--claims: {bad}')
 
 
 def _accounts(
@@ -159,8 +176,9 @@ def _accounts(
 def allocate(argv: list[str]) -> int:
     """``allocate [--until <iso>] [name=cpus/mem_gb ...] [--borrow D] [--assign|--unassign <acct>=<task>] | --show``.
 
-    ``allocate --until <iso> --claims [<acct>=]<branch|#PR> ...`` is a write of its own: its ``--until`` ends the
-    claims alone, never the shares and assignments beside them; ``--claims`` with no word ends them now.
+    ``allocate --until <iso> --claims [<acct>][/<repo>]=<branch>|#<PR>|none ...`` (or a bare value: every account and
+    repo) is a write of its own: it replaces every claim, and its ``--until`` ends the claims alone, never the shares
+    and assignments beside them; ``--claims`` with no word ends them now.
 
     A write keeps what it does not name of the record in force: its shares unless shares are named, its borrow unless
     ``--borrow`` is, its account assignments plus ``--assign`` less ``--unassign``. Its expiry is ``--until``, or none
@@ -193,9 +211,10 @@ def allocate(argv: list[str]) -> int:
     parser.add_argument(
         '--claims',
         nargs='*',
-        metavar='[ACCOUNT=]BRANCH|#PR',
-        help='until --until, the verify accounts (or ACCOUNT alone) start tests of these branches only; runs under way '
-        'finish; with no word: end it now',
+        metavar='[[ACCOUNT][/REPO]=]BRANCH|#PR|none',
+        help='until --until, the verify accounts (or ACCOUNT alone, or for REPO alone) start tests of these branches '
+        'only, or of none; ACCOUNT/REPO decides before ACCOUNT, then /REPO, then a bare value; runs under way finish; '
+        'the words replace every claim before them; with no word: end it now',
     )
     args = parser.parse_args(argv)
     store = allocation_store()

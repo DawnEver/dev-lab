@@ -165,20 +165,35 @@ def test_an_account_held_to_branches_claims_no_other_until_it_lapses() -> None:
     record = render(Allocation(None, {}, claims=parse_claims(['integrate/main', 'v2=pr/x']), claims_until=until))
     tip = _part('a' * 40, age_min=1)
     head = Candidate('o/r', 'pr/x', 'b' * 40, 'base', INTEGRATION, NOW, FULL)
-    held = holds(record, 'v1', NOW)
+    held = holds(record, 'v1', 'o/r', NOW)
     assert held(tip) == ''
     assert held(head).startswith(HELD)
     assert 'pr/x' in held(head)
     assert until.isoformat() in held(head), 'the reason names the end, so nobody hunts for who stopped it'
-    assert holds(record, 'v2', NOW)(head) == '', 'an account the table names is held to its own branches'
-    assert holds(record, 'v2', NOW)(tip).startswith(HELD)
-    for free in (holds(record, 'v1', until), holds(None, 'v1', NOW), holds('{"claims": 3}', 'v1', NOW)):
+    assert holds(record, 'v2', 'o/r', NOW)(head) == '', 'an account the table names is held to its own branches'
+    assert holds(record, 'v2', 'o/r', NOW)(tip).startswith(HELD)
+    unread = '{"claims": 3}'
+    for free in (holds(record, 'v1', 'o/r', until), holds(None, 'v1', 'o/r', NOW), holds(unread, 'v1', 'o/r', NOW)):
         assert free(head) == '', 'PLANTED CONTROL: lapsed, absent or unreadable, it holds nothing back'
+
+
+def test_a_held_part_names_the_key_that_holds_it_and_none_starts_nothing() -> None:
+    """A key may name one repo, whatever its owner or case on the forge; ``none`` holds every branch of it."""
+    until = NOW + timedelta(hours=9)
+    claims = parse_claims(['v1/repo-a=none', '/repo-b=pr/x', 'v2=integrate/main'])
+    record = render(Allocation(None, {}, claims=claims, claims_until=until))
+    tip = _part('a' * 40, age_min=1)
+    end = until.isoformat()
+    assert holds(record, 'v1', 'o/Repo-A', NOW)(tip) == f'{HELD} v1/repo-a to no branch until {end} ({tip.ref})'
+    assert holds(record, 'v1', 'o/repo-b', NOW)(tip) == f'{HELD} */repo-b to pr/x until {end} ({tip.ref})'
+    assert holds(record, 'v2', 'o/repo-b', NOW)(tip) == '', 'the account key is more specific than */REPO'
+    assert holds(record, 'v1', 'o/repo-c', NOW)(tip) == '', 'PLANTED CONTROL: a repo no key names is free'
 
 
 def test_the_retired_claims_key_is_refused_naming_the_verb(tmp_path: Path) -> None:
     path = tmp_path / 'config.toml'
     good = spec.render(spec.Deployment('h', '/scratch/h', '3.13', (spec.Repo('r', 'https://f.example/o/r', 'main'),)))
     path.write_text(good.replace('ref = "main"', 'ref = "main", claims = "integration"'), encoding='utf-8')
-    with pytest.raises(ValueError, match='allocate --until <utc> --claims'):
+    with pytest.raises(ValueError, match='allocate --until <utc> --claims') as refused:
         spec.load(path)
+    assert '[<account>][/<repo>]=<branch>|#<PR>|none' in str(refused.value)
