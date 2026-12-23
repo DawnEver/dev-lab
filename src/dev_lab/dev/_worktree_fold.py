@@ -33,7 +33,7 @@ def _unheld(tree: Path, lane_head: str, since: str, changed: tuple[str, ...]) ->
     """The changed paths neither proven held nor touched by a holder commit (or the lane) since *since*."""
     holders = (lane_head,)
     refs = holder_refs(tree, holders)
-    left = []
+    left: list[str] = []
     for path in changed:
         if not superseded_proof(tree, (path,), holders, since=since):
             continue

@@ -20,6 +20,9 @@ from lab_commons.census import Process
 from dev_lab.dev._worktree_remove import remove
 from dev_lab.dev.worktrees import main
 
+if sys.platform == 'win32':
+    import _winapi  # a junction, as a borrowed venv is
+
 _GIT = shutil.which('git') or 'git'
 
 
@@ -28,9 +31,7 @@ def _run(cwd: Path, *args: str) -> None:
 
 
 def _junction(link: Path, target: Path) -> None:
-    if os.name == 'nt':
-        import _winapi  # noqa: PLC0415 -- Windows only: a junction, as a borrowed venv is
-
+    if sys.platform == 'win32':
         _winapi.CreateJunction(str(target), str(link))
     else:
         link.symlink_to(target, target_is_directory=True)

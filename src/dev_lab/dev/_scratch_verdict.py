@@ -291,7 +291,7 @@ def landed_misfits(entry: Path) -> list[str]:
         encoding='utf-8',
         check=False,
     )
-    reachable = frozenset(listed.stdout.split()) if listed.returncode == 0 else frozenset()
+    reachable = frozenset(listed.stdout.split()) if listed.returncode == 0 else frozenset[str]()
     ids = _blobs(files, repo)
     copies = {path for path, blob in zip(files, ids, strict=True) if blob and blob in reachable}
     where = ', '.join(ref.removeprefix('refs/heads/').removeprefix('refs/remotes/') for ref in refs)
