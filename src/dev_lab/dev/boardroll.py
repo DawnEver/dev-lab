@@ -87,6 +87,8 @@ _REMEMBERED: Final = 'board.live'
 #: How many predecessors the chain walk reads at most: a bound, never reached by a real board.
 _CHAIN: Final = 64
 _SUCCESSOR_OF: Final = re.compile(r'<!-- dev_lab\.dev\.boardroll successor-of #(\d+) -->')
+#: A successor rolled by hand before :func:`marker` existed opens ``Continues #N`` (v1 #3408 of #705, 2026-12-07).
+_CONTINUES: Final = re.compile(r'\A\s*Continues #(\d+)\b')
 
 
 class BoardRefused(ValueError):
@@ -169,21 +171,29 @@ def door(client_of: Callable[[], Client], ref: int | str, *, posts: bool) -> int
 
 
 def predecessors(client: Client, board: Issue) -> tuple[int, ...]:
-    """Every board *board* continues, newest first: each successor's :func:`marker` names its predecessor."""
+    """Every board *board* continues, newest first, each named by its successor.
+
+    A successor names its predecessor by :func:`marker`, or -- rolled by hand -- by the ``Continues #N`` it opens with.
+    """
     chain: list[int] = []
     body = board.body
-    while (found := _SUCCESSOR_OF.search(body)) and int(found[1]) not in chain and len(chain) < _CHAIN:
+    while (
+        (found := _SUCCESSOR_OF.search(body) or _CONTINUES.match(body))
+        and int(found[1]) not in chain
+        and len(chain) < _CHAIN
+    ):
         chain.append(int(found[1]))
         body = str(_raw(client, chain[-1]).get('body') or '')
     return tuple(chain)
 
 
 def post_refusal(client: Client, number: int) -> str | None:
-    """Why a post on issue *number* is refused: a closed predecessor of the live board; ``None`` admits.
+    """Why a post on issue *number* is refused: a predecessor of the live board, whatever its state; ``None`` admits.
 
-    An open issue costs one read; the board unresolved (no label, or several) admits.
+    A predecessor left open is still retired (v1 #705: never closed, 6964 unread posts in 16 days); the board
+    unresolved (no label, or several) admits.
     """
-    if client.issue_view(number).state != 'closed' or (board := live(client)) is None:
+    if (board := live(client)) is None or number == board.number:
         return None
     if number not in predecessors(client, board):
         return None
