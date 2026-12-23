@@ -151,9 +151,9 @@ def test_the_check_is_priced_as_a_check_never_as_the_linked_test_binaries(
     monkeypatch.setattr(learned, 'run_of', lambda _repo, _who, needs: linked if set(needs) == {MANIFEST} else None)
     monkeypatch.setattr(mergecompiles.heavybox, 'refused', lambda _record: ())
     assert compiled(repo, repo, MANIFEST) == ''
-    assert [one['mem_gb'] for one in boxed] == [pytest.approx(mergecompiles.heavybox.CARGO_CHECK_MEM_GB)]
+    assert [one['mem_gb'] for one in boxed] == [pytest.approx(mergecompiles.heavybox.CARGO_CHECK_MEM_GB, abs=1e-9)]
     linked_price = mergecompiles.heavybox.cargo_cost(repo='r', crate=MANIFEST, source='s', cap_gb=99)['mem_gb']
-    assert linked_price == pytest.approx(13.5), 'PLANTED CONTROL: the price it asked before'
+    assert linked_price == pytest.approx(13.5, abs=1e-9), 'PLANTED CONTROL: the price it asked before'
 
 
 def test_a_refusal_out_of_reach_is_answered_by_fewer_jobs_once(
