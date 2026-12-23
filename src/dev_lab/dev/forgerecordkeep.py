@@ -2,7 +2,8 @@
 
 A run record is named ``run-<sha>-<row>-<req>.json.gz`` and a compute unit result
 ``unit-<unit>-g<generation>-<result>.tar.<ext>``; :func:`doomed_of` reads only those names. A record stays while
-its sha is live (:func:`kept_shas`: every ``origin`` tip and the newest first-parent trunk commits) and it is among
+its sha is live (:func:`kept_shas`: every ``origin`` tip and the newest first-parent commits of trunk and of
+integration) and it is among
 the newest :data:`RECORDS_PER_ROW` of its row; a unit result stays while it is among the newest
 ``unit_results``. :mod:`dev_lab.dev.forgerecords` lists the home and deletes what this names.
 """
@@ -34,7 +35,7 @@ __all__ = [
     'sha_row',
 ]
 
-#: How many first-parent trunk commits keep their records by default.
+#: How many first-parent commits of each long-lived line keep their records by default.
 DEFAULT_KEEP_TRUNK: Final = 20
 
 #: How many records one sha's row keeps, newest first: a re-run or a local verify supersedes the older one, so
@@ -77,16 +78,20 @@ def _git(root: Path, *args: str) -> str:
     ).stdout
 
 
-def kept_shas(root: Path, *, trunk: str, keep_trunk: int) -> frozenset[str]:
-    """Every ``origin`` branch tip, plus the newest *keep_trunk* first-parent commits of ``origin/<trunk>``.
+def kept_shas(root: Path, *, lines: Collection[str], keep_trunk: int) -> frozenset[str]:
+    """Every ``origin`` branch tip, plus the newest *keep_trunk* first-parent commits of each of *lines*.
+
+    *lines* are the repo's long-lived branches, trunk and integration both: integration moves many times a day and is
+    where the full runs are made (measured 2026-12-23: only main's history was kept, and a run of five hours lost its
+    record minutes after it was published, for integration had moved on).
 
     Read from the remote-tracking refs, so the caller fetches first; nothing here touches the network.
     """
     tips = _git(root, 'for-each-ref', '--format=%(objectname)', _TRACKING).split()
-    trunk_ref = f'{_TRACKING}{trunk}'
-    known = _git(root, 'for-each-ref', '--format=%(refname)', trunk_ref).split()
-    history = _git(root, 'rev-list', '--first-parent', f'-{keep_trunk}', trunk_ref).split() if known else []
-    return frozenset(tips) | frozenset(history)
+    refs = [f'{_TRACKING}{line}' for line in sorted(set(lines))]
+    known = _git(root, 'for-each-ref', '--format=%(refname)', *refs).split() if refs else []
+    history = [_git(root, 'rev-list', '--first-parent', f'-{keep_trunk}', ref).split() for ref in known if ref in refs]
+    return frozenset(tips).union(*history)
 
 
 def doomed_of(
