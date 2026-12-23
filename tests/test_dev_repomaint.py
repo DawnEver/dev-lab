@@ -158,3 +158,18 @@ def test_a_run_that_changes_nothing_while_due_fails_loud(tmp_path: Path, monkeyp
     monkeypatch.setattr(repomaint._door, 'run', _skips)
     lines = repomaint.maintain(root, max_loose=1, census=list)
     assert any(line.startswith('FAILED') and 'changed nothing' in line for line in lines), lines
+
+
+def test_the_ledger_clone_is_maintained_though_no_session_opens_in_it(tmp_path: Path, monkeypatch) -> None:
+    root = _repo(tmp_path)
+    monkeypatch.setattr(repomaint, 'MAX_LOOSE', 1)
+    monkeypatch.setattr(repomaint, 'ledger', lambda: root)
+    assert repomaint.ledger_tick(), 'over the threshold and never stamped: it runs'
+    assert _measured(root).loose == 0
+
+    def none() -> Path:
+        msg = 'no clone'
+        raise repomaint.LedgerUnresolvedError(msg)
+
+    monkeypatch.setattr(repomaint, 'ledger', none)
+    assert repomaint.ledger_tick() == ()

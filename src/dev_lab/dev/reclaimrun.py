@@ -27,10 +27,10 @@ being too slow to run inline. So this module decides nothing; it RUNS that owner
   took a donor's environment unsaid on 2026-12-16, :mod:`dev_lab.dev.machinereclaim`), and a run spares every
   worktree at a sha an open PR holds -- the head it asks a review for (:func:`gates`);
   a forge that cannot be read removes no tree that run;
-* the same run is the repository's maintenance tick (:func:`dev_lab.dev.repomaint.tick`: over a threshold, once a
-  day per common dir), and an origin run is the board's rollover tick (:func:`dev_lab.dev.boardroll.tick`): a
-  retired board it could not lock is said at the next session start, which also names the live board
-  (:func:`dev_lab.dev.boardroll.banner`).
+* the same run is the repository's maintenance tick (:func:`dev_lab.dev.repomaint.tick`: over a threshold, once a day
+  per common dir) and the task ledger's (:func:`dev_lab.dev.repomaint.ledger_tick`), and an origin run is the board's
+  rollover tick (:func:`dev_lab.dev.boardroll.tick`): a retired board it could not lock is said at the next session
+  start, which also names the live board (:func:`dev_lab.dev.boardroll.banner`).
 
 ``python -m dev_lab.dev.reclaimrun [--root R] [--batch N] [--background | --session-start]``; always exits 0.
 """
@@ -84,6 +84,10 @@ _CAUSES: Final = {
             'overlay, and nothing executed from it'
         ),
     ),
+    f'{boardroll.PROBLEM} ': (
+        'coordination board',
+        'the board tick could not mend it; every reclaim tick retries -- door: python -m dev_lab.dev.boardroll --apply',
+    ),
     f'{boardroll.NOT_LOCKED} ': (
         f'retired board {boardroll.NOT_LOCKED}',
         (
@@ -136,7 +140,7 @@ def run(
                     _origin(root, say, budget_s)
                     for line in boardroll.tick(root):
                         say(line)
-                for line in (*_envs(root), *repomaint.tick(root)):
+                for line in (*_envs(root), *repomaint.tick(root), *repomaint.ledger_tick()):
                     say(line)
         return log
 

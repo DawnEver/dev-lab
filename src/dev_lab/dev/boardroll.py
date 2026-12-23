@@ -13,13 +13,22 @@ thread that long is unreadable and every listing of it pages for minutes. The bo
 4. the label moves: put on the successor, taken off the predecessor;
 5. the predecessor gets a final ``continued at #N`` comment and is RETIRED (:func:`retire`): closed and locked.
 
+ONE OPEN BOARD, CHECKED ON THE FORGE EACH TICK (:func:`strays`; the user's finding, 2026-12-23). The steps above ran
+and nothing looked at what they left: #705 stood open at 11662 comments, because its successor had been opened by hand
+and named no predecessor, so no chain led to it. Now every open issue is read, and each that was ever a board and is not
+the live one is retired in that tick: it carries the board's title (:func:`stem`), the label moved off it (its timeline
+says so, asked only of an issue past the limit), or the label still (a successor opened by hand keeps the highest
+number). Any OTHER open issue past the limit is said. What a tick could not mend is a :data:`PROBLEM` line: said at the
+next session start and, the first time a host meets it, on the live board, which every seat hears (:func:`_tell`).
+
 A RETIRED BOARD STAYS RETIRED (measured 2026-12-17 on a consumer: its predecessor stood closed but NOT locked -- the
 lock's failure only reached a reclaim log -- and held 11002 comments, 494 that day from every seat):
 
 * the predecessors are a CHAIN, each successor's body naming its own (:func:`marker`), walked from the live board
   (:func:`predecessors`); every :func:`roll` re-checks each and retires the one still open or unlocked, idempotently;
-* :func:`lock` is the ONE lock call; a lock refused is a ``NOT LOCKED`` line, which the next session start says
-  (:func:`dev_lab.dev.reclaimrun.unreported`) and every tick retries;
+* :func:`lock` is the ONE lock call, made only where the forge lets this login lock (:func:`_may_lock`: a repository
+  admin); elsewhere the refusal of a post carries it alone. A lock refused all the same is a ``NOT LOCKED`` line,
+  which the next session start says (:func:`dev_lab.dev.reclaimrun.unreported`) and every tick retries;
 * ``forge issue comment`` (and ``reopen``) on a retired board is refused before any write, naming the live board
   (``BOARD-IS-RETIRED``, forum PASS 2026-12-17, D656; :func:`post_refusal`);
 * ``board`` is accepted wherever ``forge issue comment|view|lock`` takes a number (:func:`issue_ref`), resolved to
@@ -51,6 +60,7 @@ __all__ = [
     'AT',
     'BOARD',
     'NOT_LOCKED',
+    'PROBLEM',
     'RETIRED',
     'SUFFIX',
     'BoardRefused',
@@ -68,6 +78,8 @@ __all__ = [
     'remember',
     'retire',
     'roll',
+    'stem',
+    'strays',
     'tick',
 ]
 
@@ -82,6 +94,12 @@ _CONTINUED: Final = 'continued at #'
 RETIRED: Final = 'BOARD-IS-RETIRED'
 #: How a line says a retired board's lock was refused: the head the session start reports.
 NOT_LOCKED: Final = 'NOT LOCKED'
+#: How a line says a tick left the board wrong and could not mend it.
+PROBLEM: Final = 'BOARD PROBLEM:'
+#: The file beside the reclaim logs holding the problems this host already told the board.
+_TOLD: Final = 'board.told'
+#: How many open issues one listing request asks.
+_PAGE: Final = 50
 #: The file beside the reclaim logs that remembers the live board's number for the session start.
 _REMEMBERED: Final = 'board.live'
 #: How many predecessors the chain walk reads at most: a bound, never reached by a real board.
@@ -121,9 +139,57 @@ def _not_one(boards: tuple[Issue, ...]) -> str:
 
 
 def live(client: Client) -> Issue | None:
-    """The board: the ONE open issue labeled :data:`BOARD`; ``None`` when none or several carry it."""
+    """The board: the ONE open issue labeled :data:`BOARD`; ``None`` when none carries it, or several of two lines.
+
+    Several of ONE line (:func:`stem`) are a successor opened by hand beside its predecessor: the newest is the board.
+    """
     boards = _boards(client)
-    return boards[0] if len(boards) == 1 else None
+    return max(boards, key=lambda one: one.number) if len({stem(one.title) for one in boards}) == 1 else None
+
+
+def stem(title: str) -> str:
+    """*title* without what each successor added: every board of one line shares it."""
+    while title.endswith(SUFFIX):
+        title = title.removesuffix(SUFFIX)
+    return title
+
+
+def _open(client: Client) -> list[dict[str, object]]:
+    """Every open issue as the forge says it, pull requests left out."""
+    found: list[dict[str, object]] = []
+    for page in range(1, 1000):
+        query = f'state=open&type=issues&limit={_PAGE}&per_page={_PAGE}&page={page}'
+        rows = cast('list[dict[str, object]]', client.call('GET', f'{client.repo}/issues?{query}') or [])
+        found += [row for row in rows if not row.get('pull_request')]
+        if len(rows) < _PAGE:
+            break
+    return found
+
+
+def _was_labeled(client: Client, number: int) -> bool:
+    """Whether issue *number*'s timeline opens with the board's label put on it."""
+    path = f'{client.repo}/issues/{number}/timeline?limit={_PAGE}&per_page={_PAGE}'
+    rows = cast('list[dict[str, object]]', client.call('GET', path) or [])
+    labels = [cast('dict[str, object]', row.get('label') or {}) for row in rows]
+    return any(one.get('name') == BOARD for one in labels)
+
+
+def strays(client: Client, board: Issue, *, at: int = AT) -> tuple[tuple[int, ...], tuple[str, ...]]:
+    """``(open issues that were a board and are not *board*, a PROBLEM line per other open issue past *at*)``."""
+    old: list[int] = []
+    long: list[str] = []
+    for row in _open(client):
+        number, count = int(cast('int', row['number'])), int(cast('int', row.get('comments', 0)))
+        if number == board.number:
+            continue
+        labels = {str(one.get('name')) for one in cast('list[dict[str, object]]', row.get('labels') or [])}
+        named = stem(str(row.get('title', ''))) == stem(board.title) or BOARD in labels
+        if named or (count > at and _was_labeled(client, number)):
+            old.append(number)
+        elif count > at:
+            long.append(f'{PROBLEM} #{number} holds {count} comments, past {at}, and is no board: its owner opens a '
+                        'successor and closes it')  # fmt: skip
+    return tuple(sorted(old, reverse=True)), tuple(long)
 
 
 def issue_ref(text: str) -> int | str:
@@ -141,10 +207,10 @@ def _resolved(client_of: Callable[[], Client], ref: int | str, *, posts: bool) -
     """``(number, refusal)``; the number is ``None`` when the forge cannot say (a number then admits)."""
     try:
         client = client_of()
-        boards = _boards(client) if ref == BOARD else ()
-        if ref == BOARD and len(boards) != 1:
-            return None, _not_one(boards)
-        number = boards[0].number if boards else int(ref)
+        board = live(client) if ref == BOARD else None
+        if ref == BOARD and board is None:
+            return None, _not_one(_boards(client))
+        number = board.number if board else int(ref)
         return number, post_refusal(client, number) if posts else None
     except (OSError, LookupError, TypeError, ValueError) as failed:
         return None, f'`{BOARD}` names no issue: the forge could not say ({failed})' if ref == BOARD else None
@@ -179,13 +245,14 @@ def predecessors(client: Client, board: Issue) -> tuple[int, ...]:
 
 
 def post_refusal(client: Client, number: int) -> str | None:
-    """Why a post on issue *number* is refused: a closed predecessor of the live board; ``None`` admits.
+    """Why a post on issue *number* is refused: it was a board and is not the live one, OPEN or closed; ``None`` admits.
 
-    An open issue costs one read; the board unresolved (no label, or several) admits.
+    It was one when it carries the board's title, or the live board's chain names it. The board unresolved admits.
     """
-    if client.issue_view(number).state != 'closed' or (board := live(client)) is None:
+    issue = client.issue_view(number)
+    if (board := live(client)) is None or number == board.number:
         return None
-    if number not in predecessors(client, board):
+    if stem(issue.title) != stem(board.title) and number not in predecessors(client, board):
         return None
     return (
         f'{RETIRED}: #{number} is a retired board; the board continues at #{board.number}, the ONE open issue '
@@ -209,8 +276,18 @@ def locked(client: Client, number: int) -> str:
     return f'locked   #{number}'
 
 
+def _may_lock(client: Client) -> bool:
+    """Whether this login may lock an issue: a repository admin; a forge that does not say is asked by the lock."""
+    found = client.call('GET', client.repo)
+    allowed = cast('dict[str, object]', found).get('permissions') if isinstance(found, dict) else None
+    return bool(cast('dict[str, object]', allowed).get('admin')) if isinstance(allowed, dict) else True
+
+
 def retire(client: Client, number: int, *, apply: bool = True) -> tuple[str, ...]:
-    """Close and lock board *number*, each step only when not yet done; a refused lock is a NOT LOCKED line."""
+    """Close and lock board *number*, each step only when not yet done; a refused lock is a NOT LOCKED line.
+
+    A login that may not lock does not try (:func:`_may_lock`): it was refused on every tick, said where no one read.
+    """
     raw = _raw(client, number)
     lines: list[str] = []
     if raw.get('state') != 'closed':
@@ -218,6 +295,8 @@ def retire(client: Client, number: int, *, apply: bool = True) -> tuple[str, ...
             client.issue_close(number)
         lines.append(f'closed   #{number}' if apply else f'#{number} is a retired board still open')
     if raw.get('is_locked') or raw.get('locked'):  # Gitea says is_locked, GitHub locked
+        return tuple(lines)
+    if not _may_lock(client):
         return tuple(lines)
     if not apply:
         return (*lines, f'#{number} is a retired board not locked; locks with --apply')
@@ -236,13 +315,23 @@ def _body(old: Issue) -> str:
 
 
 def roll(client: Client, *, at: int = AT, apply: bool = False) -> tuple[str, ...]:
-    """Re-retire every predecessor, then roll the board over past *at* comments; each line says what was done."""
-    boards = _boards(client)
-    if len(boards) != 1:
-        return (_not_one(boards),)
-    old = boards[0]
-    held = tuple(line for one in predecessors(client, old) for line in retire(client, one, apply=apply))
-    return (*held, *_rolled(client, old, at=at, apply=apply))
+    """Retire every board but the live one (:func:`strays`), then roll it over past *at* comments; each line says what.
+
+    The forge is read AGAIN after the writes: another open board then is a :data:`PROBLEM`, whatever each step said.
+    """
+    if (board := live(client)) is None:
+        return (f'{PROBLEM} {_not_one(_boards(client))}',)
+    open_, long = strays(client, board, at=at)
+    lines: list[str] = []
+    for one in dict.fromkeys((*open_, *predecessors(client, board))):
+        if apply and one in open_ and BOARD in client.issue_view(one).labels:
+            remove_label(client, one, BOARD)
+            lines.append(f'unlabeled #{one}')
+        lines += retire(client, one, apply=apply)
+    lines += _rolled(client, board, at=at, apply=apply)
+    if apply and lines and (after := live(client)) is not None:
+        lines += [f'{PROBLEM} #{one} was a board and is still open' for one in strays(client, after, at=at)[0]]
+    return (*lines, *long)
 
 
 def _rolled(client: Client, old: Issue, *, at: int, apply: bool) -> tuple[str, ...]:
@@ -258,7 +347,7 @@ def _rolled(client: Client, old: Issue, *, at: int, apply: bool) -> tuple[str, .
         lines.append(f'opened   #{made.number}')
     found = _successors(client, old.number)
     if not found:
-        return (*lines, f'FAILED   no successor of #{old.number} reads back')
+        return (*lines, f'{PROBLEM} no successor of #{old.number} reads back')
     new, *losers = found
     for loser in losers:
         client.issue_comment(loser.number, f'Duplicate successor; the board continues at #{new.number}.')
@@ -292,6 +381,21 @@ def banner(root: Path) -> str | None:
     return f'[board] the board is #{number} -- post with: forge issue comment {BOARD} --body "<text>"'
 
 
+def _tell(root: Path, client: Client, board: Issue | None, lines: tuple[str, ...]) -> None:
+    """Post each PROBLEM or NOT LOCKED line on the live *board* the first time this host meets it."""
+    path = root / 'output' / 'logs' / _TOLD
+    told = path.read_text(encoding='utf-8').splitlines() if path.is_file() else []
+    now = [line for line in lines if line.startswith((PROBLEM, NOT_LOCKED))]
+    fresh = [line for line in now if re.sub(r'\d+ comments', '', line) not in told]
+    if fresh and board is not None:
+        client.issue_comment(board.number, '**[boardroll]** the board tick could not mend this:\n' +
+                             '\n'.join(f'- {line}' for line in fresh))  # fmt: skip
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            '\n'.join([*told, *(re.sub(r'\d+ comments', '', line) for line in fresh)]) + '\n', encoding='utf-8'
+        )
+
+
 def tick(root: Path, client_of: Callable[[Path], Client] | None = None, *, at: int = AT) -> tuple[str, ...]:
     """The scheduled run inside the reclaim's origin phase: :func:`roll` with apply, the live board remembered."""
     if client_of is None:
@@ -299,9 +403,11 @@ def tick(root: Path, client_of: Callable[[Path], Client] | None = None, *, at: i
     try:
         client = client_of(root)
         lines = roll(client, at=at, apply=True)
-        remember(root, live(client))
+        board = live(client)
+        remember(root, board)
+        _tell(root, client, board, lines)
     except Exception as failed:  # noqa: BLE001 -- the reclaim run never crashes on the board
-        return (f'board not rolled: {failed}',)
+        return (f'{PROBLEM} not rolled: {failed}',)
     return lines
 
 
@@ -317,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
     lines = roll(client_for(args.repo), at=args.at, apply=args.apply)
     for line in lines or (f'board within {args.at} comments',):
         emit(line)
-    return 1 if any(re.match(rf'(FAILED|board: |{NOT_LOCKED})', line) for line in lines) else 0
+    return 1 if any(line.startswith((PROBLEM, NOT_LOCKED)) for line in lines) else 0
 
 
 if __name__ == '__main__':

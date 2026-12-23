@@ -31,6 +31,10 @@ class _Forge:
         self.count, self.comments, self.locked = count, {}, []
         self.racer: Issue | None = None
         self.lock_refused = ''
+        self.counts: dict[int, int] = {}  # an issue's own count, else *count*
+        self.labeled: set[int] = set()  # issues whose timeline puts the board's label on them
+        self.admin = True
+        self.closes = True
 
     def issue_list(self, *, state: str = 'open', limit: int = 30, labels: tuple[str, ...] = ()) -> tuple[Issue, ...]:
         del limit
@@ -47,6 +51,8 @@ class _Forge:
         self.comments.setdefault(number, []).append(body)
 
     def issue_close(self, number: int) -> None:
+        if not self.closes:  # the forge answers and leaves it open
+            return
         self.issues[number] = replace(self.issues[number], state='closed')
 
     def issue_view(self, number: int) -> Issue:
@@ -54,10 +60,35 @@ class _Forge:
 
     def call(self, method: str, path: str, payload: Any = None) -> Any:  # noqa: ANN401
         del payload
+        if method == 'GET' and path == self.repo:
+            return {'permissions': {'admin': self.admin}}
+        if method == 'GET' and '/timeline' in path:
+            number = int(path.split('/')[-2])
+            return [
+                {'type': 'comment'},
+                *([{'type': 'label', 'label': {'name': 'board'}}] if number in self.labeled else []),
+            ]
+        if method == 'GET' and '?' in path:
+            page = int(path.rsplit('=', maxsplit=1)[-1])
+            opened = [one for one in self.issues.values() if one.state == 'open']
+            return [
+                {
+                    'number': one.number,
+                    'title': one.title,
+                    'comments': self.counts.get(one.number, self.count),
+                    'labels': [{'name': name} for name in one.labels],
+                }
+                for one in opened[(page - 1) * 50 : page * 50]
+            ]
         if method == 'GET':
             one = self.issues[int(path.rsplit('/', maxsplit=1)[-1])]
             locked = one.number in self.locked
-            return {'comments': self.count, 'state': one.state, 'body': one.body, 'is_locked': locked}
+            return {
+                'comments': self.counts.get(one.number, self.count),
+                'state': one.state,
+                'body': one.body,
+                'is_locked': locked,
+            }
         if path.endswith('/lock'):
             if self.lock_refused:
                 raise OSError(self.lock_refused)
@@ -285,3 +316,96 @@ def test_the_tick_remembers_the_live_board_for_the_session_start(tmp_path: Path)
     forge.issues[707] = replace(forge.issues[707], labels=())
     boardroll.tick(tmp_path, lambda _root: _client(forge))
     assert boardroll.banner(tmp_path) is None, 'PLANTED CONTROL: no board label, no banner line and no error'
+
+
+def _measured() -> _Forge:
+    """The consumer's forge of 2026-12-22: #3408 opened by hand names no predecessor, so no chain reaches #705."""
+    forge = _Forge(3)
+    forge.issues = {
+        8: Issue(8, 'A task', 'open', 'work', 'u/8', 'a'),
+        705: Issue(705, 'Board', 'open', 'standing header', 'u/705', 'a'),
+        3408: Issue(3408, 'Board (continued)', 'open', 'by hand, no marker', 'u/3408', 'a'),
+        3906: Issue(3906, 'Board (continued)', 'open', boardroll.marker(3408), 'u/3906', 'a', ('board',)),
+    }
+    forge.counts = {705: 11662, 3408: 1061, 3906: 184}
+    return forge
+
+
+def _open_boards(forge: _Forge) -> list[int]:
+    return [n for n, one in forge.issues.items() if one.state == 'open' and n != 8]
+
+
+@pytest.mark.parametrize('admin', [True, False], ids=['may-lock', 'may-not-lock'])
+def test_one_tick_leaves_one_open_board_and_every_old_one_refuses_a_post(tmp_path: Path, *, admin: bool) -> None:
+    """The whole failure, end to end: a board without a marker, one still open past the limit, no right to lock."""
+    forge = _measured()
+    forge.admin, forge.lock_refused = admin, '' if admin else 'HTTP 403 permission-refused'
+    said = boardroll.tick(tmp_path, lambda _root: _client(forge))
+    assert _open_boards(forge) == [3906]
+    assert [line for line in said if line.startswith((boardroll.PROBLEM, boardroll.NOT_LOCKED))] == [], said
+    assert sorted(forge.locked) == ([705, 3408] if admin else []), 'a login that may not lock does not try'
+    for old in (705, 3408):
+        refusal = boardroll.post_refusal(_client(forge), old)
+        assert refusal is not None
+        assert refusal.startswith(boardroll.RETIRED)
+        assert '#3906' in refusal
+    assert boardroll.post_refusal(_client(forge), 3906) is None, 'PLANTED CONTROL: the live board takes a post'
+    assert boardroll.post_refusal(_client(forge), 8) is None, 'PLANTED CONTROL: so does any other issue'
+    assert forge.issues[8].state == 'open'
+    assert boardroll.tick(tmp_path, lambda _root: _client(forge)) == (), 'the second tick has nothing to do'
+
+
+def test_a_reopened_board_refuses_a_post_at_once_and_is_closed_by_the_next_tick(tmp_path: Path) -> None:
+    """No tick lies between the reopening and the post: the refusal reads the title, not the state."""
+    forge = _measured()
+    boardroll.tick(tmp_path, lambda _root: _client(forge))
+    forge.issues[705] = replace(forge.issues[705], state='open')
+    assert boardroll.post_refusal(_client(forge), 705) is not None
+    boardroll.tick(tmp_path, lambda _root: _client(forge))
+    assert _open_boards(forge) == [3906]
+
+
+def test_a_successor_opened_by_hand_with_the_label_still_on_both_is_the_board(tmp_path: Path) -> None:
+    forge = _measured()
+    forge.issues[3408] = replace(forge.issues[3408], labels=('board',))
+    boardroll.tick(tmp_path, lambda _root: _client(forge))
+    assert _open_boards(forge) == [3906], 'the newest of one line'
+    assert forge.issues[3408].labels == ()
+    forge.issues[9] = Issue(9, 'Another thing', 'open', '', 'u/9', 'a', ('board',))
+    (line, *_) = boardroll.roll(_client(forge), apply=True)
+    assert line.startswith(boardroll.PROBLEM), 'two different lines: which is the board is not guessed'
+    assert forge.issues[9].state == 'open'
+
+
+def test_a_renamed_board_past_the_limit_is_known_by_its_timeline() -> None:
+    forge = _measured()
+    forge.issues[705] = replace(forge.issues[705], title='Old coordination')
+    forge.labeled = {705}
+    boardroll.roll(_client(forge), apply=True)
+    assert forge.issues[705].state == 'closed'
+
+
+def test_what_a_tick_cannot_mend_reaches_the_live_board_once(tmp_path: Path) -> None:
+    """A long thread that is no board, and a close the forge answers and does not do."""
+    forge = _measured()
+    forge.counts[8], forge.closes = 1500, False
+    said = boardroll.tick(tmp_path, lambda _root: _client(forge))
+    assert f'{boardroll.PROBLEM} #705 was a board and is still open' in said
+    assert any(line.startswith(f'{boardroll.PROBLEM} #8 holds 1500 comments') for line in said)
+    (told,) = forge.comments[3906]
+    assert '#705 was a board' in told
+    assert '#8 holds' in told
+    forge.counts[8] = 1501
+    boardroll.tick(tmp_path, lambda _root: _client(forge))
+    assert len(forge.comments[3906]) == 1, 'said once by a host, however often it ticks'
+    assert forge.issues[8].state == 'open', 'a thread that is no board is said, never closed'
+
+
+def test_two_hosts_ticking_at_once_leave_one_open_board(tmp_path: Path) -> None:
+    forge = _measured()
+    forge.counts[3906] = 1001
+    forge.racer = Issue(3907, 'Board (continued)', 'open', boardroll.marker(3906), 'u', 'a')
+    boardroll.tick(tmp_path, lambda _root: _client(forge))
+    boardroll.tick(tmp_path / 'other', lambda _root: _client(forge))
+    assert _open_boards(forge) == [3907]
+    assert forge.issues[3907].labels == ('board',)
