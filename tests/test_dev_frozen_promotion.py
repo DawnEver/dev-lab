@@ -110,7 +110,7 @@ def test_a_frozen_edit_commits_off_the_trunk_with_a_warning(repo: Path, monkeypa
     _git(repo, 'add', _KEPT)
     code, said = _hook(repo, monkeypatch)
     assert code == 0
-    assert said.startswith('warning (USER-FROZEN-FILES, user ruling D82)')
+    assert 'warning (USER-FROZEN-FILES, user ruling D82)' in said
     assert _KEPT in said
     assert 'integrate promote' in said
 

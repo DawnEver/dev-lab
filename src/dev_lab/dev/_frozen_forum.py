@@ -234,7 +234,7 @@ def unreceipted(root: Path, trunk: str | None, sha: str, journal: Callable[[str]
     seen = _frozen_unreceipted.ruled(repo, receipt, before, key)
     entries = _frozen_unreceipted.entries(root, held, before, freeze, seen)
     problems = [f'{frozen.FREEZE_FILE} at {sha[:12]}: {line}' for line in [*entries, *(unread if entries else ())]]
-    cited = _frozen_unreceipted.rows_seen(root, base, seen) if base and freeze.rows else set[Row]()
+    cited: set[Row] = _frozen_unreceipted.rows_seen(root, base, seen) if base and freeze.rows else set()
     for commit, message in _touching(root, trunk, sha, freeze.rows):
         found = grants([message])
         if not found and not _frozen_rows.citations([message]):
