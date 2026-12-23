@@ -925,6 +925,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'import pytest',
     ): "mark_heavy_tests runs inside pytest; the guard's --admit hook path imports this module and never loads pytest",
     (
+        'src/dev_lab/dev/heavyguard.py',
+        'PLC0415',
+        'from dev_lab.dev import hostclass',
+    ): "the hosts-config read, only on a refusal: the guard's --admit hook path stays light when it admits",
+    (
         'src/dev_lab/dev/vendorrow.py',
         'no-cover',
         "if (row.get('version'), row.get('home')) != (proposal.version, proposal.home):",
@@ -1728,7 +1733,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.devdeclared import this_machine',
     ): 'the machine file, only when diagnosing',
     (
-        'src/dev_lab/dev/hoststrength.py',
+        'src/dev_lab/dev/hostclass.py',
         'PLC0415',
         'from dev_lab.dev.native_session import machine_name',
     ): 'the machine file, only for this check',
@@ -2816,10 +2821,10 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'tests/test_dev_nativelane.py',
         'PLC0415',
-        'from dev_lab.dev import hoststrength, native_session',
+        'from dev_lab.dev import hostclass, native_session',
     ): (
         'the test imports dev_lab.dev inside '
-        'test_a_weak_host_holds_the_native_back_before_the_box_claim_and_names_the_forge_door, after its '
+        'test_a_light_host_holds_the_native_back_before_the_box_claim_and_names_the_forge_door, after its '
         'environment and monkeypatches are in place'
     ),
     (
@@ -2964,8 +2969,8 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'tests/test_dev_taskbacklog.py',
         'PLC0415',
-        'from dev_lab.dev import hoststrength, native_session',
-    ): 'the test imports dev_lab.dev inside _weak_here, after its environment and monkeypatches are in place',
+        'from dev_lab.dev import hostclass, native_session',
+    ): 'the test imports dev_lab.dev inside _light_here, after its environment and monkeypatches are in place',
     (
         'tests/test_dev_taskbatch.py',
         'PLC0415',

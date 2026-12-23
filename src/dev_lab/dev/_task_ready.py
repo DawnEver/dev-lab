@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from lab_commons.log import emit
 
-from dev_lab.dev import ephemeralbox, hoststrength, native_session, taskbacklog, taskjournal, taskmodules
+from dev_lab.dev import ephemeralbox, hostclass, native_session, taskbacklog, taskjournal, taskmodules
 from dev_lab.dev._task_io import TaskRefused
 
 if TYPE_CHECKING:
@@ -91,14 +91,14 @@ def alarm(root: Path, slug: str, seat: str) -> str:
 
 
 def claim(
-    root: Path, slug: str, cwd: Path, weak: tuple[Callable[[taskbacklog.Item], bool] | None, str], *, seat: str,
+    root: Path, slug: str, cwd: Path, light: tuple[Callable[[taskbacklog.Item], bool] | None, str], *, seat: str,
     defer: tuple[str, ...], reason: str, dry_run: bool, scoped: bool = False,
 ) -> tuple[taskbacklog.Served, list[str]]:  # fmt: skip
-    """:func:`taskbacklog.claim` over only ready items (*weak*: a weak host's skip and door); its skipped lines.
+    """:func:`taskbacklog.claim` over only ready items (*light*: a light host's skip and door); its skipped lines.
 
     A refusal leads with :func:`homeless`: a seat holding no task is the cause before an empty queue is.
     """
-    skip, skipped, waits = skip_waiting(root, slug, *weak)
+    skip, skipped, waits = skip_waiting(root, slug, *light)
     try:
         served = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd), skip=skip,
                                    skipped=skipped, seat=seat, defer=defer, reason=reason,
@@ -130,17 +130,17 @@ def short(root: Path, slug: str, seat: str) -> str:
     )
 
 
-def weak_skip(root: Path, fields: dict[str, str]) -> tuple[Callable[[taskbacklog.Item], bool] | None, str]:
-    """On a weak host, ``task next``'s skip of native-heavy items (goal or title, :mod:`hoststrength`) and its door."""
-    if not hoststrength.weak_here(machine := native_session.machine_name()):
+def light_skip(root: Path, fields: dict[str, str]) -> tuple[Callable[[taskbacklog.Item], bool] | None, str]:
+    """On a light host, ``task next``'s skip of native-heavy items (goal or title, :mod:`hostclass`) and its door."""
+    if not hostclass.light_here(machine := native_session.machine_name()):
         return None, ''
-    goal = hoststrength.heavy_work(fields.get('description', ''))
+    goal = hostclass.heavy_work(fields.get('description', ''))
     skipped = (
-        f'weak host: {machine} ({hoststrength.strength(machine)}) takes no native-heavy item (a goal or title naming '
-        f'{hoststrength.HEAVY_WORK.pattern}).\nDoor: reassign to a strong host -- strong seats: '
-        f'{hoststrength.strong_seats(taskmodules.seats(root))}'
+        f'light host: {machine} ({hostclass.describe(machine)}) takes no native-heavy item (a goal or title naming '
+        f'{hostclass.HEAVY_WORK.pattern}).\nDoor: reassign to a strong host -- strong seats: '
+        f'{hostclass.strong_seats(taskmodules.seats(root))}'
     )
-    return (lambda item: goal or hoststrength.heavy_work(item.title)), skipped
+    return (lambda item: goal or hostclass.heavy_work(item.title)), skipped
 
 
 def precheck(parser: argparse.ArgumentParser, args: argparse.Namespace, cwd: Path | None) -> int | None:

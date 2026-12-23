@@ -135,9 +135,19 @@ def _history(tmp_path: Path) -> tuple[Path, list[str]]:
 
 def test_kept_shas_are_every_origin_tip_and_the_newest_trunk_commits(tmp_path: Path) -> None:
     repo, shas = _history(tmp_path)
-    assert kept_shas(repo, trunk='main', keep_trunk=1) == {shas[2], shas[0]}
-    assert kept_shas(repo, trunk='main', keep_trunk=3) == set(shas)
-    assert kept_shas(repo, trunk='absent', keep_trunk=3) == {shas[2], shas[0]}
+    assert kept_shas(repo, lines=('main',), keep_trunk=1) == {shas[2], shas[0]}
+    assert kept_shas(repo, lines=('main',), keep_trunk=3) == set(shas)
+    assert kept_shas(repo, lines=('absent',), keep_trunk=3) == {shas[2], shas[0]}
+
+
+def test_a_superseded_integration_commit_keeps_its_record_while_main_stands_far_behind(tmp_path: Path) -> None:
+    """2026-12-23: a five-hour run's record was deleted minutes after it was published: integration had moved on."""
+    repo, shas = _history(tmp_path)
+    run_git(repo, 'update-ref', 'refs/remotes/origin/main', shas[0])
+    run_git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', shas[2])
+    run_git(repo, 'update-ref', '-d', 'refs/remotes/origin/lane/x')
+    assert kept_shas(repo, lines=('main', 'integrate/main'), keep_trunk=2) >= {shas[2], shas[1]}
+    assert shas[1] not in kept_shas(repo, lines=('main',), keep_trunk=2), 'PLANTED CONTROL: main alone loses it'
 
 
 def test_the_prune_cli_fetches_then_keeps_live_tips(server, tmp_path: Path, capsys) -> None:
@@ -178,7 +188,7 @@ def test_the_serve_prune_runs_at_most_once_per_interval_with_the_retention_budge
     stamp, now = tmp_path / 'stamp', datetime(2026, 10, 17, tzinfo=UTC)
     run = functools.partial(
         forgerecords.serve_prune, tmp_path, SimpleNamespace(forge=FORGE, backend=None), stamp=stamp,
-        table={'unit_results': 3}, say=lambda _l: None, alarm=alarms.append, trunk='main',
+        table={'unit_results': 3}, say=lambda _l: None, alarm=alarms.append, lines=('main',),
     )  # fmt: skip
     run(now=now)
     run(now=now + forgerecords.PRUNE_EVERY / 2)
@@ -300,7 +310,9 @@ def test_attach_to_a_full_home_prunes_the_dead_and_superseded_records_then_uploa
     monkeypatch.setattr(forgerecords, '_budget', lambda _t: 10)
     monkeypatch.setattr(forgerecords, 'fetch_origin', lambda _root: None)
     monkeypatch.setattr(forgerecords, 'kept_shas', lambda _root, **_k: frozenset({LIVE}))
-    monkeypatch.setattr(forgerecords, 'load_policy', lambda _root: SimpleNamespace(trunk='main'))
+    monkeypatch.setattr(
+        forgerecords, 'load_policy', lambda _root: SimpleNamespace(trunk='main', integration='integrate/main')
+    )
     cap = forgerecords.GITHUB_ASSET_CAP
     _full_github([f'run-{DEAD}-base@windows-verify-{i}.json.gz' for i in range(cap - 3)] + [
         f'run-{LIVE}-base@windows-verify-{i}.json.gz' for i in range(3)
@@ -343,7 +355,7 @@ def test_the_serve_prune_alarms_storage_well_before_the_cap(monkeypatch, tmp_pat
         monkeypatch.setattr(forgerecords, 'listing', lambda _c, n=held: tuple(range(n)))
         forgerecords.serve_prune(
             tmp_path, built, now=datetime(2026, 11, 15, tzinfo=UTC), stamp=tmp_path / stamp,
-            table={'unit_results': 3}, say=lambda _l: None, alarm=alarms.append, trunk='main',
+            table={'unit_results': 3}, say=lambda _l: None, alarm=alarms.append, lines=('main',),
         )  # fmt: skip
     assert [(a.kind, a.subject) for a in alarms] == [(STORAGE, f'the records home holds {line} of {cap} assets')]
 

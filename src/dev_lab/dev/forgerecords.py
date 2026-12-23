@@ -213,7 +213,7 @@ def _make_room(
     if root is not None:
         try:
             fetch_origin(root)
-            keep = set(kept_shas(root, trunk=load_policy(root).trunk, keep_trunk=DEFAULT_KEEP_TRUNK))
+            keep = set(kept_shas(root, lines=_lines(root), keep_trunk=DEFAULT_KEEP_TRUNK))
         except (OSError, ValueError) as failed:
             emit(f'[records] liveness unread ({failed}); pruning only superseded records', err=True)
     keep |= {sha} if (sha := sha_of(path.name)) is not None else set()
@@ -294,6 +294,12 @@ def prune(
     return doomed
 
 
+def _lines(root: Path) -> tuple[str, str]:
+    """The long-lived branches of *root* whose history keeps its records: trunk and integration."""
+    policy = load_policy(root)
+    return policy.trunk, policy.integration
+
+
 def _budget(table: Mapping[str, Any]) -> int:
     from dev_lab.dev.retentionplan import load_policy as retention  # noqa: PLC0415 -- it imports this module
 
@@ -309,7 +315,7 @@ def serve_prune(
     alarm: Callable[[Alarm], object],
     stamp: Path | None = None,
     table: Mapping[str, Any] | None = None,
-    trunk: str | None = None,
+    lines: Collection[str] = (),
 ) -> tuple[Attachment, ...]:
     """The serve tick's step: :func:`prune` once per :data:`PRUNE_EVERY`, read from the already-fetched refs.
 
@@ -326,7 +332,7 @@ def serve_prune(
     stamp.parent.mkdir(parents=True, exist_ok=True)
     stamp.write_text(now.isoformat(), encoding='utf-8')
     try:
-        keep = kept_shas(root, trunk=trunk or load_policy(root).trunk, keep_trunk=DEFAULT_KEEP_TRUNK)
+        keep = kept_shas(root, lines=lines or _lines(root), keep_trunk=DEFAULT_KEEP_TRUNK)
         doomed = prune(client, keep, unit_results=_budget(section('retention') if table is None else table))
         cap = _cap(client)
         held = len(listing(client)) if cap is not None else 0
@@ -417,7 +423,7 @@ def main(
             _named(client, args.verb, args.name)
             return 0
         fetch(root)
-        keep = kept_shas(root, trunk=load_policy(root).trunk, keep_trunk=args.keep_trunk)
+        keep = kept_shas(root, lines=_lines(root), keep_trunk=args.keep_trunk)
         doomed = prune(
             client, keep, unit_results=_budget(section('retention')), per_row=args.keep_per_row, dry_run=args.dry_run
         )

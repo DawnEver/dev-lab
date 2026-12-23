@@ -1,8 +1,8 @@
 """MACHINES-MEET-ONLY-THROUGH-THE-FORGE: no development machine's host file declares a route to another one.
 
-WHY. Development machines (host files with a ``[dev]`` table) share work through origin and the forge only: an
-author pushes, a producer verifies pushed shas and posts statuses, the forge merges. A host that reaches another
-development machine directly (ssh, a jump through it, a pinned host key for it) has made that machine a channel
+WHY. Development machines (:func:`dev_lab.dev.accounthost.is_dev_machine`) share work through origin and the forge
+only: an author pushes, a producer verifies pushed shas and posts statuses, the forge merges. A host that reaches
+another development machine directly (ssh, a jump through it, a pinned host key for it) has made that machine a channel
 -- work handed over outside every record the forge keeps. One family repo's user ruled it after a session probed
 the workstations over ssh to hand them a workload.
 
@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from typing import Any, Final
+
+from dev_lab.dev import accounthost
 
 __all__ = ['RULE', 'identities', 'route_defects', 'routes']
 
@@ -58,7 +60,7 @@ def routes(card: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
 
 def route_defects(cards: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """Each declared route from a development machine to ANOTHER development machine, named; host = file stem."""
-    machines = {name: identities(name, card) for name, card in cards.items() if 'dev' in card}
+    machines = {name: identities(name, card) for name, card in cards.items() if accounthost.is_dev_machine(card)}
     found = []
     for name in machines:
         for where, address in routes(cards[name]):

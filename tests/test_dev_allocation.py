@@ -85,6 +85,17 @@ def test_reach_is_what_hosts_config_records(clone: Path) -> None:
     assert allocation.reach_refusal(clone, 'WS', 'ada-u1') is None
 
 
+def test_a_vendor_sub_feature_and_an_accounts_vendor_seats_are_reached(clone: Path) -> None:
+    """D243, D249: software seats moved under ``[dev.vendors]``; each stays allocatable by its capability name."""
+    seats = '\n[dev.vendors.ansys]\nhome = "C:/A"\n\n[dev.vendors.ansys.mapdl]\nseats = 1\n'
+    for host in ('WS', 'ada-u1'):
+        file = clone / 'hosts' / f'{host}.toml'
+        assert allocation.reach_refusal(clone, host, 'mapdl'), 'PLANTED CONTROL: undeclared, it is refused'
+        file.write_text(file.read_text(encoding='utf-8') + seats, encoding='utf-8')
+        assert allocation.reach_refusal(clone, host, 'mapdl') is None
+        assert 'ansys' not in allocation.reachable(clone, host), 'a vendor with no seats of its own'
+
+
 def test_an_unreached_account_or_software_is_refused_naming_the_reach_row(clone: Path) -> None:
     account = allocation.reach_refusal(clone, 'WS', 'ada-u2')
     assert account is not None

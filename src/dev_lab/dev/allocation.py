@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons.log import emit
 
+from dev_lab.dev.vendorseats import seat_rows
+
 if TYPE_CHECKING:
     from typing import TextIO
 
@@ -151,9 +153,11 @@ def _grants(family: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 def reachable(clone: Path, host: str) -> set[str]:
     """Every account and software *host* reaches by its hosts-config file: accounts, forge logins, vendors, tables.
 
-    An HPC account file reaches itself and its ``[capabilities]``; a development machine reaches each ``[[hpc.grant]]``
-    account (``<cluster>-<user>``) whose role is in its ``[dev] hpc`` and whose cluster is in its ``[dev] hpc_reach``,
-    each forge login (``<login>`` and ``<forge>/<login>``), each vendor with seats, and each ``[capabilities]`` row.
+    An HPC account file reaches itself, its ``[capabilities]`` and its software with seats; a development machine
+    reaches each ``[[hpc.grant]]`` account (``<cluster>-<user>``) whose role is in its ``[dev] hpc`` and whose cluster
+    is in its ``[dev] hpc_reach``, each forge login (``<login>`` and ``<forge>/<login>``), each vendor or vendor
+    sub-feature with seats (:func:`dev_lab.dev.vendorseats.seat_rows`, the rows the render writes), and each
+    ``[capabilities]`` row.
     """
     from dev_lab.dev import accounthost  # noqa: PLC0415
     from dev_lab.dev.devdeclared import declared  # noqa: PLC0415
@@ -162,7 +166,7 @@ def reachable(clone: Path, host: str) -> set[str]:
     parsed, family = _read(file), _read(family_file)
     found = set(parsed.get('capabilities', {}))
     if accounthost.is_account(parsed):
-        return found | {host}
+        return found | {host} | set(seat_rows(parsed.get('dev', {}).get('vendors', {})))
     dev = declared(file, family_file)
     roles, clusters = set(dev.get('hpc', [])), set(dev.get('hpc_reach', {}))
     found |= {f'{g.get("cluster")}-{g.get("user")}' for g in _grants(family)
@@ -170,10 +174,7 @@ def reachable(clone: Path, host: str) -> set[str]:
     forges = cast('Mapping[str, list[object]]', dev.get('forges') or {})
     for forge, logins in forges.items():
         found |= {str(login) for login in logins} | {f'{forge}/{login}' for login in logins}
-    vendors = cast('Mapping[str, object]', dev.get('vendors') or {})
-    found |= {name for name, row in vendors.items()
-              if isinstance(row, Mapping) and cast('Mapping[str, Any]', row).get('seats', 0) != 0}  # fmt: skip
-    return found
+    return found | set(seat_rows(dev.get('vendors') or {}))
 
 
 def reach_refusal(clone: Path, host: str, what: str) -> str | None:

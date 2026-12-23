@@ -39,7 +39,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, cast
 
-from dev_lab.dev import allocation, hoststrength, taskauthority, taskgrantstore, taskmodules, taskroles
+from dev_lab.dev import allocation, hostclass, taskauthority, taskgrantstore, taskmodules, taskroles
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, locked
 from dev_lab.dev._task_record import check_seat, check_text, land_field, landed, open_record, slug_of
 from dev_lab.dev.taskledger import ledger
@@ -121,7 +121,7 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
     if verb == 'modules' or item.get('modules'):
         taskmodules.check_modules(root, slug, _modules(item))
     fields = {} if verb == 'open' else taskmodules.fields_of(root, slug)
-    _refuse_weak(root, item.get('seat') or fields.get('seat', ''),
+    _refuse_light(root, item.get('seat') or fields.get('seat', ''),
                  _modules(item) if verb in {'open', 'modules'} else taskmodules.modules_of(fields))  # fmt: skip
     _check_grant_fields(root, slug, verb, item)
 
@@ -134,9 +134,9 @@ def _check_grant_fields(root: Path, slug: str, verb: str, item: dict[str, str]) 
         taskroles.check_roles(taskroles.roles_of_item(item))
 
 
-def _refuse_weak(root: Path, seat: str, modules: Sequence[str]) -> None:
-    """A weak-host *seat* given native-heavy *modules* is refused (:mod:`dev_lab.dev.hoststrength`)."""
-    hoststrength.refuse_weak_heavy(seat.strip(), modules, taskmodules.seats(root))
+def _refuse_light(root: Path, seat: str, modules: Sequence[str]) -> None:
+    """A light-host *seat* given native-heavy *modules* is refused (:mod:`dev_lab.dev.hostclass`)."""
+    hostclass.refuse_light_heavy(seat.strip(), modules, taskmodules.seats(root))
 
 
 def allocations_of(head: str) -> list[str]:
@@ -278,7 +278,7 @@ def set_modules(
     with locked(root):
         found = open_record(root, slug)
         taskmodules.check_modules(root, slug, modules)
-        _refuse_weak(root, taskmodules.fields_of(root, slug).get('seat', ''), modules)
+        _refuse_light(root, taskmodules.fields_of(root, slug).get('seat', ''), modules)
         return land_field(root, found, 'modules',
                           said=lambda grant: f'modules: {", ".join(modules)} (authority {grant})',
                           rewrite=lambda text: _front(text, 'modules', modules_field(modules)),
