@@ -137,6 +137,7 @@ def boxed(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, float]]:
     monkeypatch.setattr(mergecompiles, '_origin', lambda _root: 'https://forge/o/r.git')
     monkeypatch.setattr(mergecompiles.heavybox, 'reach_mem_gb', lambda: 10.3)
     monkeypatch.setattr(mergecompiles.heavybox, 'boxed', box)
+    monkeypatch.setattr(mergecompiles.heavybox, 'unboxed', lambda _command: False)
     monkeypatch.setattr(mergecompiles.heavybox, 'learn_cargo', lambda *_a, **_k: None)
     monkeypatch.setattr(mergecompiles._door, 'run', lambda argv, **_k: subprocess.CompletedProcess(argv, 0, '', None))
     return asked
@@ -181,6 +182,10 @@ def test_a_box_that_cannot_reach_even_one_job_is_said_at_once(
     monkeypatch.setattr(mergecompiles.heavybox, 'reach_mem_gb', lambda: 0.5)
     assert 'even -j 1' in compiled(repo, repo, MANIFEST)
     assert boxed == []
+    monkeypatch.setattr(mergecompiles.heavybox, 'unboxed', lambda _command: True)
+    monkeypatch.setattr(mergecompiles.heavybox, 'refused', lambda _record: ())
+    assert compiled(repo, repo, MANIFEST) == '', 'no box here (macOS, a held claim): its reach refuses nothing'
+    assert len(boxed) == 1
 
 
 def test_the_first_error_carries_its_place() -> None:

@@ -94,9 +94,8 @@ def compiled(root: Path, tree: Path, manifest: str) -> str:
         return 'NOT judged: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup)'
     repo, source = _origin(root), buildidentity.identity((tree / manifest).parent)
     key = cargobox.priced_as(_CHECK, manifest)
-    cost, said = cargobox.fitted(
-        cargobox.priced(key, manifest, repo=repo, source=source), None, heavybox.reach_mem_gb()
-    )
+    reach = float('inf') if heavybox.unboxed(_CHECK[0]) else heavybox.reach_mem_gb()
+    cost, said = cargobox.fitted(cargobox.priced(key, manifest, repo=repo, source=source), None, reach)
     argv = [cargo, _CHECK[0], '--manifest-path', manifest, *_CHECK[1:]]
     cut: tuple[str, ...] = ()
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:

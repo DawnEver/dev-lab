@@ -99,7 +99,7 @@ still refuses an undeclared tree, a main checkout, a lock, a tracked change, a H
 
 ## Removing one named tree
 
-`python -m dev_lab.dev.worktrees --remove <name>` (`dev_lab.dev.worktrees.remove`) is the one door for a named
+`python -m dev_lab.dev.worktrees --remove <name>` (`dev_lab.dev._worktree_remove.remove`) is the one door for a named
 tree on a branch or detached -- never the raw git removal, which `RECURSIVE-DELETE` refuses. It refuses a tree
 holding unlanded work (a tracked change or an untracked, not-ignored file, named with its doors), a detached
 commit no ref contains, a holding process, a live session and the main checkout; otherwise it removes it, its

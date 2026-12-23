@@ -21,7 +21,7 @@ from lab_commons.proc import kill_process_tree
 
 from dev_lab.dev import heavybox, nativelane, sessionworktrees, venvcurrent, venvfollow, venvshare
 from dev_lab.dev._git_config import ConfigWriteError
-from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
+from dev_lab.dev.checkout import git_answer, git_out, linked, locked_trees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
 from dev_lab.dev.hook_install import HookInstallError, install
 from dev_lab.dev.native_session import session_of
@@ -274,12 +274,11 @@ def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callab
     if isinstance(place, str):
         return place
     locked = locked_trees(root)
-    trees = worktrees(root)
-    if locked is None or trees is None:
+    if locked is None:
         return f'refused: git cannot read the worktrees of {root} -- run from the repository or pass --root <checkout>'
-    main, tree = place[0], place[1].resolve()
-    if tree not in {path.resolve() for path, _ in trees[1:]}:
-        return f'refused: {tree} is not a linked worktree of {main}'
+    main, tree = place[0], linked(place[0], name)  # by name wherever it sits: nested under another tree's home too
+    if isinstance(tree, str):
+        return f'refused: {tree}'
     base = disposable_base(tree)
     reason = (
         repository_at(main, tree)

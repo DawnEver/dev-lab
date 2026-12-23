@@ -200,7 +200,7 @@ def sync(root: Path, policy: Policy, refs: Sequence[str] | None = None) -> tuple
                 _adopt(root, ref, shadowed)
                 done = _hooked(root, 'merge', '--no-ff', '--no-commit', ref)
             if done.returncode == 0:
-                done = _hooked(root, 'commit', '-q', '--no-edit', *_trailer_args())
+                done = _hooked(root, 'commit', '-q', '-m', _merge_subject(ref), *_trailer_args())
         except subprocess.SubprocessError as exc:
             raise OSError(_failed_merge(root, ref, merged, ' '.join(str(exc).split()), 'timed out')) from exc
         if done.returncode != 0:
@@ -276,6 +276,15 @@ def relock(
 def _staged(root: Path) -> tuple[str, ...]:
     """The paths *root*'s index holds against HEAD."""
     return tuple(_git(root, 'diff', '--cached', '--name-only').stdout.split('\n')[:-1])
+
+
+def _merge_subject(ref: str) -> str:
+    """A sync merge's subject, naming the merged *ref* only.
+
+    git's default names the branch merged INTO, and a branch name may carry a private marker the commit-msg hook
+    refuses: the sync could not commit at all.
+    """
+    return f'chore(merge): sync {ref} into this branch'
 
 
 def _commit(root: Path, paths: Sequence[str], *message: str) -> subprocess.CompletedProcess[str]:
