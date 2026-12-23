@@ -223,9 +223,10 @@ env = { GITHUB_TOKEN = "${{ github.token }}", MATRIX = "${{ needs.parts.outputs.
 needs = ["parts", "part"]
 if = "${{ always() && needs.parts.result == 'success' && needs.parts.outputs.matrix != '' }}"
 runs-on = "ubuntu-latest"
+# A directory per shard (never merge-multiple): two shards that end in one second write one file name.
 steps = [
     { use-steps = "setup" },
-    { name = "Fetch the shard records", uses = "actions/download-artifact@v4", with = { pattern = "shard-*", path = "${{ runner.temp }}/shard-records", merge-multiple = true } },
+    { name = "Fetch the shard records", uses = "actions/download-artifact@v4", with = { pattern = "shard-*", path = "${{ runner.temp }}/shard-records" } },
     { name = "Compose each sharded part", run = 'uv run --no-sync python -m dev_lab.dev.partshards gather "$HEAD_SHA" --matrix "$MATRIX" --records "${{ runner.temp }}/shard-records"' },
     { name = "Post every part no job settled", run = 'uv run --no-sync python -m dev_lab.dev.jobparts absent "$HEAD_SHA" --matrix "$MATRIX"' },
 ]
