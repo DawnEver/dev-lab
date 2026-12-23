@@ -1040,6 +1040,8 @@ def test_an_index_lock_refusal_is_classified_and_names_the_lane_door(tmp_path: P
     """v1 #1556: a network verb surfacing a stale index.lock names indexlock's lane door, not 'looks transient'."""
     assert classify(INDEX_LOCK_REFUSAL) is Diagnosis.INDEX_LOCK
     assert classify("fatal: Unable to create 'D:/r/.git/config.lock': File exists.") is not Diagnosis.INDEX_LOCK
+    packed = "error: cannot lock ref 'refs/x': Unable to create 'D:/r/.git/packed-refs.lock': File exists."
+    assert classify(packed) is Diagnosis.INDEX_LOCK, 'its door, not the ref race a rerun settles'
     script = tmp_path / 'locked.py'
     script.write_text(f'import sys\nsys.stderr.write({INDEX_LOCK_REFUSAL!r})\nsys.exit(128)\n', 'utf-8')
     report = run_network_verb([sys.executable, str(script)], attempts=2, backoff_s=0.0, sleep=_Clock())

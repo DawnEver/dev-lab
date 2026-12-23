@@ -2,7 +2,8 @@
 
 A hook killed at its deadline can leave ``.git/index.lock`` (or a worktree's ``.git/worktrees/<name>/index.lock``)
 behind with no git process holding it, and every later git change in that tree refuses on it ("Unable to create
-... index.lock: File exists"). :func:`clear` removes such a lock of a repository and every worktree of it when it is
+... index.lock: File exists"). A ``packed-refs.lock`` left the same way refuses every branch deletion and pruning
+fetch of the repository. :func:`clear` removes such locks of a repository and every worktree of it when it is
 older than :data:`BOUND_S` (a live git verb writes and renames it within seconds) AND no git process runs in the
 repository (a git process whose working directory the census cannot read counts as running there). The reaper
 (:mod:`dev_lab.dev.reap`) runs it for its checkout.
@@ -37,7 +38,7 @@ __all__ = ['BOUND_S', 'DOOR', 'LANE_DOOR', 'clear', 'git_running', 'lane_locks',
 BOUND_S: Final = 300.0
 DOOR: Final = 'python -m dev_lab.dev.indexlock --root <checkout>'
 LANE_DOOR: Final = 'python -m dev_lab.dev.indexlock reap --lane <worktree>'
-_REFUSAL: Final = re.compile(r"Unable to create '[^']*index\.lock': File exists")
+_REFUSAL: Final = re.compile(r"Unable to create '[^']*(index|packed-refs)\.lock': File exists")
 
 
 def _common(root: Path) -> Path | None:
@@ -46,8 +47,8 @@ def _common(root: Path) -> Path | None:
 
 
 def locks(common: Path) -> tuple[tuple[Path, Path], ...]:
-    """Every (index lock path, its working tree) of the repository whose common git dir is *common*."""
-    found = [(common / 'index.lock', common.parent)]
+    """Every (index or packed-refs lock, its working tree) of the repository whose common git dir is *common*."""
+    found = [(common / name, common.parent) for name in ('index.lock', 'packed-refs.lock')]
     for admin in sorted((common / 'worktrees').glob('*')) if (common / 'worktrees').is_dir() else ():
         try:
             tree = Path((admin / 'gitdir').read_text(encoding='utf-8').strip()).parent
@@ -77,7 +78,7 @@ def git_running(trees: Iterable[Path], census: Callable[[], Iterable[Process]] =
 def clear(
     root: Path, *, census: Callable[[], Iterable[Process]] = processes, now: float | None = None
 ) -> tuple[str, ...]:
-    """Remove each index lock of *root*'s repository past :data:`BOUND_S` no git process may hold; what was done."""
+    """Remove each lock of *root*'s repository past :data:`BOUND_S` that no git process may hold; what was done."""
     common = _common(root)
     if common is None:
         return ()
@@ -186,9 +187,15 @@ def reap(
 
 
 def remedy(text: str) -> str:
-    """The door for git's refusal on a left-behind index lock in *text*; ``''`` when *text* is no such refusal."""
-    if not _REFUSAL.search(text):
+    """The door for git's refusal on a left-behind index or packed-refs lock in *text*; ``''`` when it is neither."""
+    found = _REFUSAL.search(text)
+    if found is None:
         return ''
+    if found[1] == 'packed-refs':
+        return (
+            f'INDEX-LOCK: git refused on the packed-refs.lock of the whole repository. One a killed git left behind '
+            f'(older than {BOUND_S:g} s, no git process in the repository) is cleared by: {DOOR}'
+        )
     return (
         f'INDEX-LOCK: git refused on an index.lock. One a killed hook left behind (zero-byte or older than '
         f'{BOUND_S:g} s, no live process in the worktree) is cleared for that worktree alone by: {LANE_DOOR}'

@@ -65,6 +65,23 @@ def test_a_young_lock_or_one_a_git_process_may_hold_is_kept(tmp_path: Path) -> N
     assert main.exists()
 
 
+def test_a_stale_packed_refs_lock_is_cleared_and_a_live_git_keeps_it(tmp_path: Path) -> None:
+    """2026-12-23: one left behind refused every branch deletion of a repository for two hours."""
+    root, _main, _side = _repo(tmp_path)
+    lock = root / '.git' / 'packed-refs.lock'
+    lock.write_bytes(b'')
+    assert indexlock.clear(root, census=lambda: ()) == (), 'younger than the bound'
+    _age(lock, 3600.0)
+    git = Process(5, 1, 'C:/git/bin/git.exe', 'git pack-refs', 10.0, str(root))
+    indexlock.clear(root, census=lambda: (git,))
+    assert lock.exists()
+    (line,) = indexlock.clear(root, census=lambda: ())
+    assert line.startswith('cleared')
+    assert not lock.exists()
+    said = "error: could not delete references: Unable to create 'D:/r/.git/packed-refs.lock': File exists."
+    assert indexlock.DOOR in indexlock.remedy(said), "the lock is the repository's, no lane owns it"
+
+
 def test_gits_refusal_on_a_lock_names_the_door() -> None:
     said = "fatal: Unable to create 'D:/r/.git/index.lock': File exists.\n\nAnother git process seems to be running"
     assert indexlock.LANE_DOOR in indexlock.remedy(said)
