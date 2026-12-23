@@ -34,6 +34,7 @@ __all__ = [
     'current_interpreter',
     'env_checkout',
     'home',
+    'homes',
     'is_link',
     'lock_digest',
     'named',
@@ -69,6 +70,16 @@ def home(root: Path) -> Path:
     root = Path(root)
     bound = bound_root('venvs', root)
     return root / HOME if bound is None else bound / root.name / HOME
+
+
+def homes(root: Path) -> tuple[Path, ...]:
+    """Every directory that may hold *root*'s environments: :func:`home`, and ``ROOT/.venvs`` from before a binding.
+
+    A reader that decides what may be REMOVED asks this: on a host that binds ``venvs`` elsewhere, one that looked in
+    the checkout alone found no borrower and took environments other lanes ran from (2026-12-23).
+    """
+    root = Path(root)
+    return tuple(one for one in dict.fromkeys((home(root), root / HOME)) if one.is_dir())
 
 
 def is_link(path: Path) -> bool:
