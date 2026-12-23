@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import _frozen_forum, _frozen_receipts, forgelanding, frozen, integrate
+from dev_lab.dev import _frozen_forum, _frozen_receipts, _frozen_unreceipted, forgelanding, frozen, integrate
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.ops.consent.credential import params_hash, sign
@@ -183,7 +183,21 @@ def test_a_span_touching_nothing_frozen_passes(repo: Path) -> None:
 
 def test_an_undeclared_repo_is_unaffected(repo: Path) -> None:
     (repo / 'pyproject.toml').write_text('[project]\nname = "x"\n', encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'opt out')
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
     assert _problems(repo, _commit(repo, _KEPT, '[layout]\nnew = 1\n')) == []
+
+
+@pytest.mark.parametrize('gone', ['the freeze file', 'the declaration'])
+def test_a_span_that_ends_the_freeze_itself_is_refused(repo: Path, gone: str) -> None:
+    """The promotion holds the whole control, so nothing in the span may switch it off."""
+    if gone == 'the freeze file':
+        _git(repo, 'rm', '-q', frozen.FREEZE_FILE)
+    else:
+        (repo / 'pyproject.toml').write_text('[project]\nname = "x"\n', encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'end it')
+    (problem,) = _problems(repo, _git(repo, 'rev-parse', 'HEAD'))
+    assert _frozen_unreceipted.REMOVES in problem
 
 
 # ---- the always-on family check: defers off the trunk too ---------------------------------------------------------
@@ -285,3 +299,155 @@ def test_the_dependency_hold_reads_changed_paths_never_problem_text(
     monkeypatch.setattr(integrate, 'unreceipted', lambda *_a: ['a row of freeze.toml lacks its receipt'])
     held = integrate.dependency_held(locked, moved)
     assert 'uv.lock' in held[0]
+
+
+# ---- the tool moves the pin, the promotion lists what the user has not seen (user ruling 2026-12-23) ---------------
+
+
+def _pinned(root: Path, rev: str) -> str:
+    return frozen.parse(_git(root, 'show', f'{rev}:{frozen.FREEZE_FILE}')).frozen[_KEPT]
+
+
+def test_a_commit_carries_the_moved_pin_in_the_index_and_the_working_tree(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / _KEPT).write_text('[layout]\nnew = 1\n', encoding='utf-8')
+    _git(repo, 'add', _KEPT)
+    code, said = _hook(repo, monkeypatch)
+    assert code == 0
+    assert f'pin moved to the committed {_KEPT}' in said
+    assert _git(repo, 'diff', '--name-only') == '', 'the index and the working tree agree: the runner sees no rewrite'
+    _git(repo, 'commit', '-qm', 'change')
+    assert _pinned(repo, 'HEAD') == _git(repo, 'rev-parse', f'HEAD:{_KEPT}')
+    (problem,) = _problems(repo, _git(repo, 'rev-parse', 'HEAD'))
+    assert _frozen_unreceipted.REPLACES in problem
+    assert _hook(repo, monkeypatch)[1].count('pin moved') == 0, 'a pin that holds is not touched'
+
+
+def test_a_deleted_frozen_file_takes_its_row_along_and_is_listed_as_removed(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git(repo, 'rm', '-q', _KEPT)
+    assert _hook(repo, monkeypatch)[0] == 0
+    _git(repo, 'commit', '-qm', 'gone')
+    assert f'"{_KEPT}"' not in _git(repo, 'show', f'HEAD:{frozen.FREEZE_FILE}')
+    (problem,) = _problems(repo, _git(repo, 'rev-parse', 'HEAD'))
+    assert _frozen_unreceipted.REMOVES in problem
+
+
+def test_a_pathspec_commit_says_the_lag_and_moves_nothing(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = _pinned(repo, 'HEAD')
+    (repo / _KEPT).write_text('[layout]\nnew = 1\n', encoding='utf-8')
+    _git(repo, 'add', _KEPT)
+    index = repo / '.git' / 'next-index-7.lock'
+    shutil.copyfile(repo / '.git' / 'index', index)
+    monkeypatch.setenv('GIT_INDEX_FILE', str(index))
+    code, said = _hook(repo, monkeypatch)
+    monkeypatch.delenv('GIT_INDEX_FILE')
+    assert code == 0
+    assert 'the next plain commit does' in said
+    assert _pinned(repo, '') == before
+
+
+def test_the_trunk_itself_moves_no_pin(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PLANTED CONTROL: a commit on the trunk passes no promotion, so there the pin still refuses."""
+    _git(repo, 'switch', '-q', 'main')
+    before = _pinned(repo, 'HEAD')
+    (repo / _KEPT).write_text('[layout]\nnew = 1\n', encoding='utf-8')
+    _git(repo, 'add', _KEPT)
+    assert _hook(repo, monkeypatch)[0] == 1
+    assert _pinned(repo, '') == before
+
+
+def test_the_list_puts_a_replaced_ruled_row_before_an_addition_and_names_it_inside_the_file(repo: Path) -> None:
+    """A new pin alone hides that a RULED row inside the file changed (missed once, 2026-12-23)."""
+    (repo / _KEPT).write_text('[a]  # RULED D1\nx = 1\n\n[b]\ny = 1\n', encoding='utf-8')
+    _pin(repo)
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    (repo / _KEPT).write_text('[a]  # RULED D1\nx = 2\n\n[b]\ny = 2\n', encoding='utf-8')
+    (repo / 'an.txt').write_text('new\n', encoding='utf-8')
+    _git(repo, 'add', '.')
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8')
+    text = text.replace('[frozen]\n', f'[frozen]\n"an.txt" = "{_git(repo, "rev-parse", ":an.txt")}"\n')
+    text = text.replace(_pinned(repo, 'HEAD'), _git(repo, 'rev-parse', f':{_KEPT}'))
+    (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'both')
+    first, second = _problems(repo, _git(repo, 'rev-parse', 'HEAD'))
+    assert _frozen_unreceipted.REPLACES in first
+    assert '[a]' in first
+    assert 'was changed' in first
+    assert '[b]' not in first, 'a row nobody ruled is no replaced ruling'
+    assert _frozen_unreceipted.ADDS in second
+
+
+def test_a_row_receipted_after_the_trunk_and_then_replaced_is_a_replacement(repo: Path) -> None:
+    (repo / 'late.txt').write_text('1\n', encoding='utf-8')
+    _git(repo, 'add', '.')
+    pin = _git(repo, 'rev-parse', ':late.txt')
+    text = _git(repo, 'show', f'HEAD:{frozen.FREEZE_FILE}').replace('[frozen]\n', f'[frozen]\n"late.txt" = "{pin}"\n')
+    (repo / frozen.FREEZE_FILE).write_text(text + '\n', encoding='utf-8')
+    credential = json.loads(_credential(frozen.subject(_REPO, (text + '\n').encode())))
+    receipt = repo / frozen.RECEIPT_FILE
+    receipt.write_bytes(_frozen_receipts.add(receipt.read_bytes(), {'freeze': text + '\n', 'credential': credential}))
+    _git(repo, 'commit', '-qam', 'ruled')
+    assert _problems(repo, _git(repo, 'rev-parse', 'HEAD')) == []
+    (repo / frozen.FREEZE_FILE).write_text(text.replace(f'"late.txt" = "{pin}"\n', ''), encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'dropped')
+    (problem,) = _problems(repo, _git(repo, 'rev-parse', 'HEAD'))
+    assert _frozen_unreceipted.REMOVES in problem
+    assert 'late.txt' in problem
+
+
+def test_one_citation_in_the_span_settles_no_other_commits_ruled_row(repo: Path) -> None:
+    """The gate once read every ruled row as settled when ANY commit of the span cited a ruling."""
+    (repo / 'schema').mkdir()
+    rows = repo / 'schema' / 'a.toml'
+    rows.write_text('[a]  # RULED D1\nx = 1\n\n[b]  # RULED D1\ny = 1\n', encoding='utf-8')
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') + '"schema" = { mode = "rows" }\n'
+    (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    credential = json.loads(_credential(frozen.subject(_REPO, text.encode())))
+    (repo / frozen.RECEIPT_FILE).write_bytes(_frozen_receipts.add(None, {'freeze': text, 'credential': credential}))
+    _git(repo, 'add', '.')
+    _git(repo, 'commit', '-qm', 'rows')
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    rows.write_text(rows.read_text(encoding='utf-8').replace('x = 1', 'x = 2'), encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'cited\n\nUser-Ruling: toolchain/D1')
+    assert _problems(repo, _git(repo, 'rev-parse', 'HEAD')) == []
+    rows.write_text(rows.read_text(encoding='utf-8').replace('y = 1', 'y = 2'), encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'not cited')
+    (problem,) = _problems(repo, _git(repo, 'rev-parse', 'HEAD'))
+    assert '[b]' in problem
+
+
+def test_a_receipt_of_the_whole_file_settles_the_ruled_rows_it_holds(repo: Path) -> None:
+    """A file pinned whole inside a rows-mode directory: approving its new version approves the rows in it."""
+    (repo / 'schema').mkdir()
+    rows = repo / 'schema' / 'a.toml'
+    rows.write_text('[a]  # RULED D1\nx = 1\n', encoding='utf-8')
+    plain = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') + '"schema" = { mode = "rows" }\n'
+
+    def ruled(value: str) -> None:
+        rows.write_text(f'[a]  # RULED D1\nx = {value}\n', encoding='utf-8')
+        _git(repo, 'add', '.')
+        text = plain + f'"schema/a.toml" = "{_git(repo, "rev-parse", ":schema/a.toml")}"\n'
+        (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+        entry = {'freeze': text, 'credential': json.loads(_credential(frozen.subject(_REPO, text.encode())))}
+        (repo / frozen.RECEIPT_FILE).write_bytes(_frozen_receipts.add(None, entry))
+        _git(repo, 'add', '.')
+        _git(repo, 'commit', '-qm', f'ruled {value}')
+
+    ruled('1')
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    ruled('2')
+    assert _problems(repo, _git(repo, 'rev-parse', 'HEAD')) == []
+    rows.write_text('[a]  # RULED D1\nx = 3\n', encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'past the receipt')
+    assert any('[a]' in problem for problem in _problems(repo, _git(repo, 'rev-parse', 'HEAD')))
+
+
+def test_the_verb_prints_the_promotions_list(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _commit(repo, _KEPT, '[layout]\nnew = 1\n')
+    monkeypatch.chdir(repo)
+    out = io.BytesIO()
+    assert frozen.main(['unreceipted'], stdout=out) == 0
+    assert _KEPT in out.getvalue().decode('utf-8')

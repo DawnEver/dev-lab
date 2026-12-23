@@ -26,7 +26,7 @@ per-feature branch, lane write-back or `train/<module>` exists.
 
    LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (no local train): the merge decision and
    break-glass (`forge pr breakglass N [--queue]`) ask ONE gate, `dev_lab.dev.forgelanding.landing_walls` --
-   admission passed, no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
+   admission passed, the repo's `tests` bound to an HPC producer (its parts PASS are the
    decision's own reading), a `tests/review` success on an admission-substantive head, and no security finding in
    the judge's verdict (its design and correctness findings become backlog rows of the PR's task, D173). Break-glass
    waives every gate but the security finding and a merge conflict (D172); at promotion it waives every frozen
@@ -425,7 +425,7 @@ D103; first a consumer ruling, D97, `dev_lab.dev.prheads`): `forge pr create` an
 head but `pr/<task>/integration` of an open ledger task, the door being `git merge <feature>` in that branch's
 worktree, a push, and that task's one PR. The exceptions are the repo's `derived` branches and `pr/relock`; the
 integrator's own openers (train, lanes, `pr continue`, the task claim) call the client and never pass the door.
-Frozen rows ride that one PR -- no separate frozen-row PR -- and landing checks their receipt. Only a repo
+Frozen rows ride that one PR -- no separate frozen-row PR -- and promotion checks their receipt. Only a repo
 declaring `pr_heads = "any"` opens a PR from any head.
 
 `ONE-BRANCH-ONE-OWNER` (user design 2026-11-29, D558): one task, one branch, one PR -- the claim IS the task's

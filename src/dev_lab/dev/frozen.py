@@ -37,7 +37,8 @@ read this module (no server-side protection):
 2. the pre-commit row ``frozen-files`` (``main commit``) and the ``commit-msg`` row judge the INDEX, REFUSING only
    a commit on the registered trunk: on any other branch (each lands into integration) they SAY what they found and
    exit 0, since frozen receipts act at promotion, never at landing (user ruling D82, :data:`PROMOTION_NOTICE`;
-   ``integrate promote`` refuses through :func:`dev_lab.dev._frozen_forum.unreceipted`);
+   ``integrate promote`` refuses through :func:`dev_lab.dev._frozen_forum.unreceipted`), and the pre-commit row
+   first moves each lagging pin itself (user ruling 2026-12-23, :mod:`dev_lab.dev._frozen_pins`);
 3. the always-on family check :func:`check` judges the same index -- a CI checkout's index IS the pushed commit --
    and, like the hooks, reds only on the registered trunk; off it the finding is said and passes (D82).
 
@@ -60,6 +61,9 @@ PROVISIONAL GRANTS (user ruling v1-migration D656, :mod:`dev_lab.dev._frozen_for
 a forum pass journaled in the task ledger stands in for the receipt -- ``apply --forum-pass <task>/D<n>`` writes the
 draft, the commit carries ``Forum-Pass: <task>/D<n>`` -- and the user's receipt, collected afterwards in one batch,
 gates only ``integrate promote``. Every layer still requires the freeze file to pin the changed bytes.
+
+``python -m dev_lab.dev.frozen unreceipted [--at <commit>]`` lists what the user has not consented to yet past the
+trunk, what replaces or removes a ruled row first (:mod:`dev_lab.dev._frozen_unreceipted`): the promotion's list.
 """
 
 from __future__ import annotations
@@ -79,7 +83,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 import lab_commons.launch as _launch
 from lab_commons.log import emit
 
-from dev_lab.dev import _frozen_apply, _frozen_forum, _frozen_receipts, _frozen_resolve, _frozen_rows
+from dev_lab.dev import _frozen_apply, _frozen_forum, _frozen_pins, _frozen_receipts, _frozen_resolve, _frozen_rows
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
 from dev_lab.dev._frozen_manifest import RULE_ID, TABLE, UnnamedRepoError, declared, repo_name
 from dev_lab.dev._frozen_shell import shell_targets
@@ -94,6 +98,7 @@ from dev_lab.dev._frozen_since import (
     row_problems,
     rows_parse,
 )
+from dev_lab.dev._frozen_unreceipted import report
 from dev_lab.dev._frozen_withdraw import Drafting, withdraw
 from dev_lab.dev.datedlog import CONSENT_BASE, CONSENT_KIND, dated_found, dated_log
 
@@ -120,6 +125,7 @@ __all__ = [
     'declared',
     'drafted',
     'frozen_paths',
+    'git_with',
     'index_object',
     'issuer_key',
     'judge',
@@ -527,7 +533,7 @@ def drop_draft(root: Path, name: str = DRAFT_NAME) -> None:
         found.unlink(missing_ok=True)
 
 
-def _git_with(root: Path, data: bytes, *args: str, index: Path | None = None) -> str:
+def git_with(root: Path, data: bytes, *args: str, index: Path | None = None) -> str:
     """Git *args* in *root* fed *data* on stdin (against the scratch *index* when given); its stripped stdout."""
     from dev_lab.dev.harness import child_env  # noqa: PLC0415 -- only a draft pays for it
 
@@ -554,16 +560,16 @@ def _pin(root: Path, text: str, path: str, data: bytes) -> tuple[str, str, str]:
     if rows.get(row) == SELF:
         msg = f'{FREEZE_FILE} is drafted by editing it, not through `draft`'
         raise ValueError(msg)
-    blob = _git_with(root, data, 'hash-object', '-w', '--stdin', '--path', path)
+    blob = git_with(root, data, 'hash-object', '-w', '--stdin', '--path', path)
     if row == path:
         oid = blob
     else:  # a file inside a frozen directory: the directory's new tree id, built in a scratch index under .git
-        index = Path(_git_with(root, b'', 'rev-parse', '--absolute-git-dir')) / 'frozen-draft.index'
+        index = Path(git_with(root, b'', 'rev-parse', '--absolute-git-dir')) / 'frozen-draft.index'
         index.unlink(missing_ok=True)
-        _git_with(root, b'', 'read-tree', rows[row], index=index)
+        git_with(root, b'', 'read-tree', rows[row], index=index)
         entry = f'100644,{blob},{path[len(row) + 1 :]}'
-        _git_with(root, b'', 'update-index', '--add', '--cacheinfo', entry, index=index)
-        oid = _git_with(root, b'', 'write-tree', index=index)
+        git_with(root, b'', 'update-index', '--add', '--cacheinfo', entry, index=index)
+        oid = git_with(root, b'', 'write-tree', index=index)
         index.unlink()
     text = _frozen_apply.set_row(text, row, f'"{oid}"')
     parse(text)
@@ -704,8 +710,11 @@ def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str
     """``draft`` *file* from *source*, ``withdraw`` *file*, else ``apply``/``resolve`` here; the refusal or none."""
     root = Path.cwd()
     if file is None:
-        resolving = mode == 'resolve'
-        problems = _frozen_resolve.resolve(_FREEZING, root) if resolving else _frozen_apply.apply(root, forum_pass)
+        if mode == 'resolve':
+            problems, left = _frozen_resolve.resolve(_FREEZING, root)
+            out.write(''.join(f'{line}\n' for line in left).encode('utf-8'))
+        else:
+            problems = _frozen_apply.apply(root, forum_pass)
         return _refusal('; '.join(problems)) if problems else None
     try:
         said = _draft(root, file.as_posix(), source) if source else withdraw(_DRAFTING, root, str(file))
@@ -713,6 +722,12 @@ def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str
     except (ValueError, RuntimeError, OSError) as exc:
         return _refusal(f'cannot {mode} {file.as_posix()}: {exc}')
     return None
+
+
+_MODES: Final = (
+    *('commit', 'commit-msg', 'draft', 'withdraw', 'request', 'receipt'),
+    *('apply', 'repair', 'resolve', 'unreceipted'),
+)
 
 
 def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
@@ -724,25 +739,29 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
     granted credential as the receipt. ``withdraw <file>``: drop *file*'s draft (:mod:`dev_lab.dev._frozen_withdraw`).
     ``apply``: write the draft the receipt approves, re-pinning only its rows. ``repair [--at <commit>]`` (PROPOSED):
     restore every row an apply commit did not name (:mod:`dev_lab.dev._frozen_apply`). ``resolve``: mid-merge,
-    settle the freeze file from pins a parent receipted (:mod:`dev_lab.dev._frozen_resolve`). ``--admit``: judge a
+    settle the freeze file, every pin at the merged object (:mod:`dev_lab.dev._frozen_resolve`). ``unreceipted
+    [--at <commit>]``: list the changes past the trunk the user has not consented to. ``--admit``: judge a
     shell hook payload on stdin. A refusal exits 1 with its reason on stdout.
     """
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.frozen', description=main.__doc__)
     parser.add_argument(
         'mode',
         nargs='?',
-        choices=('commit', 'commit-msg', 'draft', 'withdraw', 'request', 'receipt', 'apply', 'repair', 'resolve'),
+        choices=_MODES,
     )
     parser.add_argument('file', nargs='?', type=Path, help='the credential, message file or drafted file')
     parser.add_argument('--from', dest='source', type=Path, help='draft: the file holding the proposed bytes')
     parser.add_argument('--forum-pass', help='apply: the forum pass <task>/D<n> granting provisionally (D656)')
-    parser.add_argument('--at', help='repair (PROPOSED): the apply commit (default: the last changing freeze.toml)')
+    parser.add_argument('--at', help='repair: the apply commit (default: the last changing it); unreceipted: HEAD')
     parser.add_argument('--row', action='append', help='request: only the changed rows of this path (repeatable)')
     parser.add_argument('--whole-file', action='store_true', help='request: approve the drafted freeze file whole')
     parser.add_argument('--admit', action='store_true')
     args = parser.parse_args(argv)
     out = stdout or sys.stdout.buffer
     try:
+        if args.mode == 'unreceipted':
+            out.write(report(Path.cwd(), args.at or 'HEAD').encode('utf-8'))
+            return 0
         reason = _judged(parser, args, stdin, out)
     except GitTimedOut as exc:
         reason = _timed_out(exc)
@@ -791,6 +810,15 @@ def _commit_msg(root: Path, message: str) -> str | None:
     return _refusal('; '.join(problems)) if problems else None
 
 
+def _committed(root: Path, out: BinaryIO) -> str | None:
+    """The pre-commit judgment; off the trunk the tool first moves each lagging pin (user ruling 2026-12-23)."""
+    if _deferred_to(root) is not None:
+        out.write(''.join(f'{line}\n' for line in _frozen_pins.settle(root)).encode('utf-8'))
+    # on pr/<task>/integration the receipt is judged at commit-msg, where a Forum-Pass is seen
+    problems = _problems(root, granted=lambda: _frozen_forum.integration_task(root) is not None)
+    return _refusal('; '.join(problems)) if problems else None
+
+
 def _requested(root: Path, args: argparse.Namespace, out: BinaryIO) -> str | None:
     """``request`` in *root*: the refusal, else ``None`` once the request is written."""
     if drafted(root) is None:  # a door draft pins its own bytes; the root's freeze must pin the tree's
@@ -818,9 +846,7 @@ def _judged(
         except ValueError, OSError, RuntimeError:
             return None
     elif args.mode == 'commit':
-        root = Path.cwd()  # on pr/<task>/integration the receipt is judged at commit-msg, where a Forum-Pass is seen
-        problems = _problems(root, granted=lambda: _frozen_forum.integration_task(root) is not None)
-        reason = _refusal('; '.join(problems)) if problems else None
+        reason = _committed(Path.cwd(), out)
     elif args.mode == 'request':
         reason = _requested(Path.cwd(), args, out)
     elif args.mode == 'commit-msg' and args.file is not None:
