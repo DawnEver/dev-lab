@@ -429,10 +429,10 @@ repos = [
 ]
 ```
 
-A row may also narrow what the account claims of that repo while the integrator reopens it step by step (a returning verification account first verifies each repo's integration tip, one repo at a time):
-`claims = "none"` claims nothing, `claims = "integration"` only the integration branch's tip; with no `claims` the
-account claims everything. A held part waits, named `held by this seat's [deploy] claims`; widening is the
-integrator's edit of the account file.
+To hold the verify accounts to some branches for a while, say so in the allocation record, never in the account file:
+`python -m dev_lab.dev.hpcaccount allocate --until <utc> --claims [<account>=]<branch|#PR> ...`. Until that time they
+start tests of these branches only; runs under way finish, every other part waits and names the end, and the narrowing
+lapses by itself. The shares and assignments of the record stay. `--claims` with no word ends it now.
 
 Its tick reads the row and publishes `verify` on its host card (`verify first: tests/*`), so every other seat learns
 the affined accounts from the cards it already reads. No account name is written in dev-lab.

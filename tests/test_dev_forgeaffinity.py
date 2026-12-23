@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from lab_commons.compute.model import INTEGRATION, REQUEST, Candidate
 from lab_commons.hpc.affinity import READER
+from lab_commons.hpc.allocation import Allocation, parse_claims, render
 from lab_commons.hpc.grants import Affinity
 from lab_commons.hpc.shell import FULL
 
@@ -20,7 +21,6 @@ from dev_lab.dev.forgeaffinity import (
     HELD,
     NO_VERIFY_SEAT,
     ROOMIER,
-    claims_of,
     covers,
     declared,
     deferral,
@@ -159,36 +159,26 @@ def test_the_reader_is_installed_where_lab_commons_looks_for_it() -> None:
     assert point.load() is forgeaffinity.research_affinity
 
 
-def test_a_seat_reads_its_claims_off_its_own_deploy_row(tmp_path: Path) -> None:
-    """User ruling 2026-11-20: a returning verification account opens one repo's integration tip at a time."""
-    rows = (
-        spec.Repo('r', 'https://forge.example.org/o/r.git', 'main', claims='integration'),
-        spec.Repo('q', 'https://forge.example.org/o/q', 'main', claims='none'),
-        spec.Repo('s', 'https://forge.example.org/o/s', 'main'),
-    )
-    path = tmp_path / 'config.toml'
-    path.write_text(spec.render(spec.Deployment('h', '/scratch/h', '3.13', rows)), encoding='utf-8')
-    assert claims_of(path, 'https://forge.example.org/o/r') == 'integration'
-    assert claims_of(path, 'https://forge.example.org/o/q.git') == 'none'
-    assert claims_of(path, 'https://forge.example.org/o/s') == '', 'PLANTED CONTROL: undeclared claims everything'
-    assert claims_of(tmp_path / 'absent.toml', 'https://forge.example.org/o/r') == '', 'a workstation has no [deploy]'
-
-
-def test_claims_integration_holds_every_part_but_the_integration_tips() -> None:
+def test_an_account_held_to_branches_claims_no_other_until_it_lapses() -> None:
+    """User ruling 2026-12-23: the narrowing is the allocation record's, and it ends by itself."""
+    until = NOW + timedelta(hours=9)
+    record = render(Allocation(None, {}, claims=parse_claims(['integrate/main', 'v2=pr/x']), claims_until=until))
     tip = _part('a' * 40, age_min=1)
     head = Candidate('o/r', 'pr/x', 'b' * 40, 'base', INTEGRATION, NOW, FULL)
-    held = holds('integration', 'integrate/main')
+    held = holds(record, 'v1', NOW)
     assert held(tip) == ''
     assert held(head).startswith(HELD)
     assert 'pr/x' in held(head)
-    assert holds('none', 'integrate/main')(tip).startswith(HELD), 'none holds even the tip'
-    assert holds('', 'integrate/main')(head) == '', 'PLANTED CONTROL: undeclared holds nothing'
+    assert until.isoformat() in held(head), 'the reason names the end, so nobody hunts for who stopped it'
+    assert holds(record, 'v2', NOW)(head) == '', 'an account the table names is held to its own branches'
+    assert holds(record, 'v2', NOW)(tip).startswith(HELD)
+    for free in (holds(record, 'v1', until), holds(None, 'v1', NOW), holds('{"claims": 3}', 'v1', NOW)):
+        assert free(head) == '', 'PLANTED CONTROL: lapsed, absent or unreadable, it holds nothing back'
 
 
-def test_an_unknown_claims_value_is_refused_naming_the_choices(tmp_path: Path) -> None:
+def test_the_retired_claims_key_is_refused_naming_the_verb(tmp_path: Path) -> None:
     path = tmp_path / 'config.toml'
     good = spec.render(spec.Deployment('h', '/scratch/h', '3.13', (spec.Repo('r', 'https://f.example/o/r', 'main'),)))
-    path.write_text(good.replace('ref = "main"', 'ref = "main", claims = "tip"'), encoding='utf-8')
-    with pytest.raises(ValueError, match='claims') as refused:
+    path.write_text(good.replace('ref = "main"', 'ref = "main", claims = "integration"'), encoding='utf-8')
+    with pytest.raises(ValueError, match='allocate --until <utc> --claims'):
         spec.load(path)
-    assert 'integration' in str(refused.value)

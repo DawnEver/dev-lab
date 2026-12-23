@@ -36,7 +36,6 @@ from dev_lab.dev.roles import HPC, ROLES, Roles, Unbound, roles_at, roles_of_url
 from dev_lab.dev.venvpointer import shell_interpreter
 
 __all__ = [
-    'CLAIMS',
     'DEFAULT_PYTHON',
     'DEFAULT_TICK',
     'DEFAULT_TICK_WALL',
@@ -117,10 +116,6 @@ RESEARCH: Final = 'research'
 _ROLE_NAME: Final = re.compile(r'[a-z][a-z0-9-]*')
 
 
-#: What a ``[deploy] repos`` row may narrow its claims to; undeclared claims everything.
-CLAIMS: Final = ('integration', 'none')
-
-
 @dataclass(frozen=True)
 class Repo:
     """One declared repository: checkout name, HTTPS remote, followed branch.
@@ -129,17 +124,14 @@ class Repo:
     (:func:`serves_here`, D73) -- a repo with no role bound to this grant role is checked out, installed and never
     served; the kit's own tick still refreshes the kit (the one writer of that checkout). ``verify`` names
     the status contexts of this repo the account is the DEFAULT producer of (HPC account affinity,
-    :mod:`dev_lab.dev.forgeaffinity`): ``verify = ["tests/*"]`` on a verify account's row. ``claims`` narrows what
-    this account claims of the repo's queue while the integrator widens it step by step (user ruling 2026-11-20: a
-    returning verification account first verifies each repo's integration tip, one repo at a time): ``"none"``
-    claims nothing, ``"integration"`` only the integration branch's tip; undeclared claims everything.
+    :mod:`dev_lab.dev.forgeaffinity`): ``verify = ["tests/*"]`` on a verify account's row. Which branches it claims
+    for a while is no fact of the account: the allocation record holds it (``hpcaccount allocate --claims``).
     """
 
     name: str
     url: str
     ref: str
     verify: tuple[str, ...] = ()
-    claims: str = ''
 
 
 #: ``[schedule] slow_stat``/``slow_load`` when undeclared (:mod:`dev_lab.dev.hpcaccount.tickload`).
@@ -198,8 +190,7 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
             root=_root(path, raw, root or granted_root(table.get('hpc'), table.get('devhost', {}).get('host', ''))),
             python=raw.get('python', DEFAULT_PYTHON),
             repos=tuple(
-                Repo(r['name'], r['url'], r['ref'], tuple(r.get('verify', ())), _claims(path, r))
-                for r in _repo_rows(path, raw['repos'])
+                Repo(r['name'], r['url'], r['ref'], tuple(r.get('verify', ()))) for r in _repo_rows(path, raw['repos'])
             ),
             slurm_account=raw.get('slurm_account', ''),
             partitions=tuple(raw.get('partitions', ())),
@@ -332,29 +323,25 @@ def tick_wall_of(path: Path, schedule: Mapping[str, Any]) -> int:
 
 
 def _repo_rows(path: Path, rows: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, Any]]:
-    """*rows*, refused naming *path* when one still declares the retired ``serve`` flag."""
+    """*rows*, refused naming *path* when one still declares a retired key: ``serve``, or ``claims``."""
     if named := [str(row.get('name', '?')) for row in rows if 'serve' in row]:
         msg = (
             f'{path}: [deploy] repos {", ".join(named)} declare serve, which is retired: a repo is served where the '
             'family binds one of its roles to the grant role of this account (dev_lab.dev.roles, D73) -- delete the key'
         )
         raise ValueError(msg)
+    if named := [str(row.get('name', '?')) for row in rows if 'claims' in row]:
+        msg = (
+            f'{path}: [deploy] repos {", ".join(named)} declare claims, which is retired: who uses what is the '
+            "allocation record's (user ruling 2026-12-23) -- delete the key; to hold an account to branches for a "
+            'while: python -m dev_lab.dev.hpcaccount allocate --until <utc> --claims [<account>=]<branch|#PR> ...'
+        )
+        raise ValueError(msg)
     return rows
 
 
-def _claims(path: Path, row: Mapping[str, Any]) -> str:
-    """A row's ``claims``: one of :data:`CLAIMS`, ``''`` when undeclared; anything else refused naming the choices."""
-    claims = row.get('claims', '')
-    if claims != '' and claims not in CLAIMS:
-        name = row.get('name', '?')
-        msg = f'{path}: [deploy] repos {name} claims = {claims!r}: declare one of {list(CLAIMS)} or omit it'
-        raise ValueError(msg)
-    return str(claims)
-
-
 def _unserved(repo: Repo) -> str:
-    claims = f', claims = {_toml(repo.claims)}' if repo.claims else ''
-    return (f', verify = {_list(repo.verify)}' if repo.verify else '') + claims
+    return f', verify = {_list(repo.verify)}' if repo.verify else ''
 
 
 def _toml(value: str) -> str:
