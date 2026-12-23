@@ -194,6 +194,8 @@ def _verb(account: _Account, monkeypatch: pytest.MonkeyPatch) -> tuple[int, list
     monkeypatch.setattr(tick, 'refresh_kit', lambda *_a, **_kw: ran.append('kit') or 0)
     monkeypatch.setattr(tick, 'tick', lambda name, **_kw: ran.append(name) or 0)
     monkeypatch.setattr(tickrender, 'sound', account.alarms.append)
+    # Windows starts System32's bash for a bare name; the account's own tick runs where `bash` is the shell.
+    monkeypatch.setattr(tickrender, 'Tools', lambda: Tools(sh=(_BASH, '-lc')))
     return hpcaccount.main(['tick', 'app']), ran
 
 
