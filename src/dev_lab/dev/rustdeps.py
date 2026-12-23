@@ -15,13 +15,18 @@ with the workspace's features. Refused, by manifest and name:
 * a stage crate named other than its path, or lying under no ``[python.owners]`` row;
 * an external crate no ``[rust.external]`` row names, one the row does not allow in this crate, one of another
   kind (a ``normal`` row grants ``[dependencies]`` and ``[dev-dependencies]``, its ``dev_crates`` only the
-  latter; ``build`` and ``dev`` only their own), or one missing a feature the row requires;
+  latter; ``build`` and ``dev`` only their own; a normal or dev row's ``build_crates`` grant ``[build-dependencies]``
+  in exactly those crates), or one missing a feature the row requires;
 * in the crate's ``src/`` (``#[cfg(test)]`` items, ``tests/`` and ``benches/`` are not judged), a restricted
   ``[rust.std]`` path -- ``use`` trees expanded, ``core``/``alloc`` read as ``std``, the longest row wins -- or token
   (``unsafe``, ``extern "C"``) outside the row's crates; a ``kind = "build"`` row judges the crate's ``build.rs``
   (Cargo's default name; a custom ``build =`` path is not seen) instead, and a normal row never does;
-* a holder naming a crate neither in the tree nor declared by a layout.toml ``<crate dir>/Cargo.toml`` row (a crate
-  not created yet is allowed, and named for its declared path like one that exists).
+* a holder or ``build_crates`` entry naming a crate neither in the tree nor declared by a layout.toml
+  ``<crate dir>/Cargo.toml`` row (a crate not created yet is allowed, and named for its declared path like one that
+  exists), and a ``build_crates`` entry naming a crate in the tree without a ``build.rs``.
+
+``build_crates`` is an external-crate grant only: ``[rust.std]`` judging of ``build.rs`` stays with the std rows of
+kind ``build``.
 
 Source reading is :mod:`dev_lab.dev.rustsource`'s.
 """
@@ -136,8 +141,12 @@ def _features(key: str, spec: object, workspace: Mapping[str, Any]) -> set[str]:
     return own | (set(inherited.get('features', [])) if isinstance(inherited, dict) else set())
 
 
+def _holds(holders: tuple[str, ...], crate: str) -> bool:
+    return ALL in holders or crate_key(crate) in {crate_key(h) for h in holders}
+
+
 def _allowed(grant: Grant, crate: str) -> bool:
-    return ALL in grant.holders or crate_key(crate) in {crate_key(h) for h in grant.holders}
+    return _holds(grant.holders, crate)
 
 
 def _only(grant: Grant) -> str:
@@ -150,11 +159,14 @@ def _external(crate: Crate, kind: str, real: str, have: set[str], decl: Declared
     if row is None:
         return f'{head}, which no [rust.external] row names'
     grant = decl.external[row]
-    if kind not in _GRANTS[grant.kind]:
-        return f'{head}, but [rust.external] {row} is kind {grant.kind}'
-    tests_only = kind == 'dev' and (ALL in grant.dev_holders or crate.name in {crate_key(h) for h in grant.dev_holders})
-    if not tests_only and not _allowed(grant, crate.name):
-        return f'{head}, but [rust.external] {row} allows it only in {_only(grant)}'
+    extra = {'dev': grant.dev_holders, 'build': grant.build_holders}.get(kind, ())
+    if not _holds(extra, crate.name):
+        if kind == 'build' and grant.build_holders:
+            return f'{head}, but [rust.external] {row} build_crates allows it only in {", ".join(grant.build_holders)}'
+        if kind not in _GRANTS[grant.kind]:
+            return f'{head}, but [rust.external] {row} is kind {grant.kind}'
+        if not _allowed(grant, crate.name):
+            return f'{head}, but [rust.external] {row} allows it only in {_only(grant)}'
     if missing := sorted(set(grant.features) - have):
         return f'{head} without the required feature(s) {missing} ({grant.reason})'
     return None
@@ -197,8 +209,13 @@ def _std_hits(root: Path, decl: Declared, crate: Crate, files: Iterable[str], ki
     return out
 
 
-def _stale_rows(decl: Declared, found: Mapping[str, Crate], layout: Layout | None) -> list[str]:
-    """Holders naming a crate neither in the tree nor declared by a layout.toml ``<crate dir>/Cargo.toml`` row."""
+def _holder_problems(
+    decl: Declared, found: Mapping[str, Crate], layout: Layout | None, files: Iterable[str]
+) -> list[str]:
+    """Holders naming a crate neither in the tree nor declared by a layout.toml ``<crate dir>/Cargo.toml`` row.
+
+    A ``build_crates`` entry is a holder too, and one naming a crate in the tree must name one holding a ``build.rs``.
+    """
     planned = _planned(layout)
     nowhere = 'which is no crate in the tree and which no layout.toml <crate dir>/Cargo.toml row declares'
     named = [
@@ -207,11 +224,23 @@ def _stale_rows(decl: Declared, found: Mapping[str, Crate], layout: Layout | Non
         for k, g in rows.items()
         for h in g.holders
     ]
-    return [
+    named += [('external', f'{k} build_crates', h) for k, g in decl.external.items() for h in g.build_holders]
+    out = [
         f'dependencies.toml [rust.{table}] {key} names crate {name}, {nowhere}'
         for table, key, name in named
         if name != ALL and crate_key(name) not in found and crate_key(name) not in planned
     ]
+    scripts = set(files)
+    for key, grant in decl.external.items():
+        for name in grant.build_holders:
+            crate = found.get(crate_key(name))
+            script = f'{crate.directory}/build.rs' if crate is not None and crate.directory else 'build.rs'
+            if crate is not None and script not in scripts:
+                out.append(
+                    f'dependencies.toml [rust.external] {key} build_crates names crate {name}, which has no build.rs '
+                    f'({script}) -- add the build.rs or drop the crate from build_crates'
+                )
+    return out
 
 
 def _placement(crate: Crate, decl: Declared) -> str | None:
@@ -261,7 +290,7 @@ def problems(root: Path, decl: Declared, files: Iterable[str], *, layout: Layout
         if isinstance(data, dict):
             workspace.update(data.get('workspace', {}).get('dependencies', {}))
     out += [why for c in found.values() if (why := _placement(c, decl))]
-    out += _stale_rows(decl, found, layout)
+    out += _holder_problems(decl, found, layout, files)
     for crate in sorted(found.values(), key=lambda c: c.name):
         for kind, key, spec in _dependencies(crate.manifest):
             real = _real_name(key, spec, workspace)

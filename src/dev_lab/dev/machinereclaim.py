@@ -335,9 +335,19 @@ def reclaim_pass(
     return census
 
 
-def _state_dir() -> Path:
+def _output() -> Path:
     main = home.repos().get('dev-lab')
     return Path(main) / 'output' if main else Path.home()
+
+
+def _state_dir() -> Path:
+    """The lock, stamp, cursor and memo: ``output/cache/machinereclaim/``, a directory dev-lab's layout declares."""
+    return _output() / 'cache' / 'machinereclaim'
+
+
+def _log_root() -> Path:
+    """Where the pass's dated log goes: the family ``output/logs/<yy>/<mm>/<dd>/reclaim-machine/``."""
+    return _output() / 'logs'
 
 
 def _under_floor(repos: Mapping[str, Path]) -> bool:
@@ -379,7 +389,7 @@ def _run(budget_s: float) -> str | None:
             start = None
         cursor.unlink(missing_ok=True)
         stamp = datetime.now().astimezone()
-        log = where / 'logs' / stamp.strftime('%y/%m/%d') / 'reclaim-machine' / f'{stamp:%H%M%S}-{os.getpid()}.log'
+        log = _log_root() / stamp.strftime('%y/%m/%d') / 'reclaim-machine' / f'{stamp:%H%M%S}-{os.getpid()}.log'
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open('w', encoding='utf-8') as sink:
 
