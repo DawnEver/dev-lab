@@ -270,8 +270,6 @@ PROFILED = (
 [profiles.strong.dev.vendors.jmag]
 seats = 4
 version = "25.2"
-
-[profiles.strong.capabilities.jmag]
 in_use = { process = ["jam.exe"] }
 
 [profiles.strong.capabilities.workstation]
@@ -285,7 +283,9 @@ allow = ["{repos}"]
 def test_a_host_names_its_profile_and_renders_its_tables_under_its_own(tmp_path: Path) -> None:
     clone = _clone(tmp_path, PROFILED)
     (clone / 'hosts' / 'ws.toml').write_text(
-        'profile = "strong"\n' + HOST + '[dev.vendors.jmag]\nhome = "C:/JMAG"\n\n[capabilities.plecs]\nseats = 1\n',
+        'profile = "strong"\n'
+        + HOST
+        + '[dev.vendors.jmag]\nhome = "C:/JMAG"\n\n[dev.vendors.plecs]\nseats = 1\nhome = "C:/plecs"\n',
         encoding='utf-8',
     )
     rendered = tomllib.loads(devhost.render(clone, 'ws', LIVE))
@@ -296,7 +296,9 @@ def test_a_host_names_its_profile_and_renders_its_tables_under_its_own(tmp_path:
     assert 'profile' not in rendered, 'the profile is a source, never a machine fact'
     assert 'profiles' not in rendered
     dev = devdeclared.declared(clone / 'hosts' / 'ws.toml', clone / 'family.toml')
-    assert dev['vendors']['jmag'] == {'seats': 4, 'version': '25.2', 'home': 'C:/JMAG'}
+    assert dev['vendors']['jmag'] == {
+        'seats': 4, 'version': '25.2', 'in_use': {'process': ['jam.exe']}, 'home': 'C:/JMAG',
+    }  # fmt: skip
     assert check_family(clone / 'family.toml') == []
     assert check_host(clone / 'hosts' / 'ws.toml', clone / 'family.toml') == []
 
@@ -312,14 +314,14 @@ def test_a_host_restating_its_profile_or_naming_none_is_refused(tmp_path: Path) 
         devhost.render(clone, 'ws', LIVE)
     host.write_text('profile = "weak"\n' + HOST, encoding='utf-8')
     (line,) = check_host(host, clone / 'family.toml')
-    assert 'profile = "weak" names no family.toml [profiles.weak] (declared: strong)' in line, line
+    assert 'profile names "weak", no family.toml [profiles.weak] (declared: strong)' in line, line
 
 
 def test_a_profile_holds_only_the_tables_a_host_class_shares(tmp_path: Path) -> None:
     clone = _clone(tmp_path, PROFILED + '\n[profiles.strong.dev]\nhpc = ["research"]\n')
     (line,) = check_family(clone / 'family.toml')
     assert '[profiles.strong] dev.hpc is not a profile table' in line, line
-    assert 'a profile holds dev.vendors, dev.channels, capabilities, writeroots' in line, line
+    assert 'a profile holds dev.vendors, dev.channels, dev.native_build_env, capabilities, writeroots' in line, line
 
 
 #: D234: the user's channel on the workstations only -- the workstation profile carries it, a server names none.
@@ -359,3 +361,111 @@ def test_a_profile_channel_of_a_bad_shape_is_refused(tmp_path: Path, channels: s
     clone = _clone(tmp_path, PROFILED + f'\n[profiles.strong.dev]\nchannels = {channels}\n')
     found = check_family(clone / 'family.toml')
     assert any('[profiles.strong] dev.channels' in line for line in found), found
+
+
+def test_a_profile_holds_the_native_build_env_of_its_class(tmp_path: Path) -> None:
+    """D243: native_build_env lives once in a profile; its host renders it and may not restate it."""
+    clone = _clone(tmp_path, PROFILED + '\n[profiles.strong.dev]\nnative_build_env = { CARGO_BUILD_JOBS = "1" }\n')
+    host = clone / 'hosts' / 'ws.toml'
+    host.write_text('profile = "strong"\n' + HOST, encoding='utf-8')
+    assert check_family(clone / 'family.toml') == []
+    assert check_host(host, clone / 'family.toml') == []
+    rendered = tomllib.loads(devhost.render(clone, 'ws', LIVE))
+    assert rendered['devhost']['native_build_env'] == {'CARGO_BUILD_JOBS': '1'}
+    host.write_text('profile = "strong"\n' + HOST + 'native_build_env = { CARGO_BUILD_JOBS = "1" }\n', encoding='utf-8')
+    (line,) = check_host(host, clone / 'family.toml')
+    assert 'dev.native_build_env.CARGO_BUILD_JOBS restates profile "strong"' in line, line
+
+
+def test_a_capabilities_seat_is_refused_naming_its_move_to_dev_vendors(tmp_path: Path) -> None:
+    """D243: a software seat is read from [dev.vendors.<v>] only; a host's [capabilities.<v>] seats is refused."""
+    clone = _clone(tmp_path)
+    host = clone / 'hosts' / 'ws.toml'
+    host.write_text(HOST + '\n[capabilities.mapdl]\nseats = 1\n\n[capabilities.workstation]\n', encoding='utf-8')
+    (line,) = check_host(host, clone / 'family.toml')
+    assert '[capabilities.mapdl] seats is a software seat' in line, line
+    assert 'D243' in line
+    assert '[dev.vendors.<vendor>.mapdl] seats' in line
+
+
+def test_a_vendor_sub_feature_renders_its_own_capability_row(tmp_path: Path) -> None:
+    """D243: [dev.vendors.<v>.<feature>] seats and in_use render as [capabilities.<feature>]."""
+    clone = _clone(tmp_path)
+    host = clone / 'hosts' / 'ws.toml'
+    host.write_text(
+        HOST + '\n[dev.vendors.ansys]\nhome = "C:/ANSYS"\n\n[dev.vendors.ansys.mapdl]\nseats = 1\n'
+        'in_use = { process = ["MAPDL.exe"] }\n',
+        encoding='utf-8',
+    )
+    assert check_host(host, clone / 'family.toml') == []
+    rendered = tomllib.loads(devhost.render(clone, 'ws', LIVE))
+    assert rendered['capabilities']['mapdl'] == {'seats': 1, 'in_use': {'process': ['MAPDL.exe']}}
+    assert 'ansys' not in rendered['capabilities'], 'a vendor without its own seats renders no row'
+    host.write_text(HOST + '\n[dev.vendors.ansys.mapdl]\nseats = "many"\n', encoding='utf-8')
+    assert any('vendors.ansys.mapdl.seats' in line for line in check_host(host, clone / 'family.toml'))
+
+
+#: D249 (2c): a second profile a host stacks on the first; its channel is OVERRIDABLE, its build env is not shared.
+STACKED = (
+    PROFILED
+    + """
+[profiles.strong.dev.channels]
+"bridge-x" = "111"
+
+[profiles.light.dev]
+native_build_env = { CARGO_BUILD_JOBS = "1" }
+
+[profiles.light.dev.channels]
+"bridge-x" = "222"
+"""
+)
+
+
+def test_a_host_stacks_its_profiles_in_order_under_its_own_file(tmp_path: Path) -> None:
+    """D249: ``profile = [a, b]`` lays b over a and the host over both; one string is the one-element list."""
+    clone = _clone(tmp_path, STACKED)
+    family = tomllib.loads((clone / 'family.toml').read_text(encoding='utf-8'))
+    host = tomllib.loads('profile = ["strong", "light"]\n' + HOST)
+    merged = devprofile.with_profile(host, family)
+    assert merged['dev']['vendors']['jmag']['seats'] == 4, 'the first profile renders'
+    assert merged['dev']['native_build_env'] == {'CARGO_BUILD_JOBS': '1'}, 'the second profile renders'
+    assert merged['dev']['channels'] == {'bridge-x': '222'}, 'a later profile overlays an OVERRIDABLE leaf'
+    assert devprofile.profile_defects(host, family) == []
+    single = devprofile.with_profile(tomllib.loads('profile = "strong"\n' + HOST), family)
+    assert single == devprofile.with_profile(tomllib.loads('profile = ["strong"]\n' + HOST), family)
+
+
+def test_two_stacked_profiles_sharing_a_leaf_or_a_host_restating_either_is_refused(tmp_path: Path) -> None:
+    """PLANTED CONTROL (D249): a non-OVERRIDABLE leaf in two profiles names both; a restated leaf names its owner."""
+    clone = _clone(tmp_path, STACKED + '\n[profiles.light.dev.vendors.jmag]\nseats = 2\n')
+    family = tomllib.loads((clone / 'family.toml').read_text(encoding='utf-8'))
+    (line,) = devprofile.profile_defects(tomllib.loads('profile = ["strong", "light"]\n' + HOST), family)
+    assert 'dev.vendors.jmag.seats is set by both profile "strong" and profile "light"' in line, line
+    with pytest.raises(ValueError, match='set by both'):
+        devprofile.with_profile(tomllib.loads('profile = ["strong", "light"]\n' + HOST), family)
+    clone = _clone(tmp_path / 'b', STACKED)
+    family = tomllib.loads((clone / 'family.toml').read_text(encoding='utf-8'))
+    restated = 'profile = ["strong", "light"]\n' + HOST + 'native_build_env = { CARGO_BUILD_JOBS = "1" }\n'
+    (line,) = devprofile.profile_defects(tomllib.loads(restated), family)
+    assert 'dev.native_build_env.CARGO_BUILD_JOBS restates profile "light"' in line, line
+    (line,) = devprofile.profile_defects(tomllib.loads('profile = ["strong", "nope"]\n' + HOST), family)
+    assert 'profile names "nope", no family.toml [profiles.nope]' in line, line
+
+
+@pytest.mark.parametrize(
+    ('resources', 'heavy'),
+    [('cores = 24\nmemory = "64 GiB"\n', {'heavy_compute'}), ('cores = 4\n', set()), ('', set())],
+)
+def test_the_render_writes_heavy_compute_for_a_strong_host_only(
+    tmp_path: Path, resources: str, heavy: set[str]
+) -> None:
+    """D249 (3): a strong host (from a declared figure) renders [capabilities.heavy_compute]; light or unknown none.
+
+    The runtime refusal (lab_commons.box.heavy) reads exactly that machine fact, so the class decides it.
+    """
+    clone = _clone(tmp_path, PROFILED)
+    body = 'profile = "strong"\n' + HOST + (f'\n[dev.resources]\n{resources}' if resources else '')
+    (clone / 'hosts' / 'ws.toml').write_text(body, encoding='utf-8')
+    rendered = tomllib.loads(devhost.render(clone, 'ws', LIVE))
+    assert set(rendered['capabilities']) & {'heavy_compute'} == heavy, rendered['capabilities']
+    assert rendered['capabilities']['workstation'] == {}

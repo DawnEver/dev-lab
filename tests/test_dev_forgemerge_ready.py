@@ -12,7 +12,7 @@ from _forge_state import StateForge
 from _roles_fixtures import EVERY_CI, HPC_REVIEWED, carry
 from test_dev_forgemerge import _MANIFEST, _work
 
-from dev_lab.dev import forgecli, forgemergecall, forgemergeready
+from dev_lab.dev import forgecli, forgemerge, forgemergecall, forgemergeready
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT, NOT_PARTS
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -558,6 +558,31 @@ def test_the_machine_relock_pr_merges_by_merge_ready_and_nothing_else_by_a_non_w
     forge.files[number] = files
     found = judged(work, forge, load_policy(work), branch=branch, number=number, head=head)
     assert (EXTERNAL in found.missing) is external
+
+
+@pytest.mark.parametrize(
+    ('branch', 'inherited', 'base', 'waits'),
+    [
+        ('pr/relock', False, 'success', True),
+        ('pr/relock', True, 'failure', False),  # the trunk fails it already
+        ('pr/relock', False, 'failure', False),  # the trunk's own failures cannot be read: nothing is proven new
+        ('pr/x', False, 'success', False),  # a task's head lands red and says so (D166)
+    ],
+)
+def test_the_relock_alone_waits_on_a_failure_it_adds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, branch: str, *, inherited: bool, base: str, waits: bool
+) -> None:
+    """2026-12-23: a relock landed with 14 new failures it had named, and the accounts that took it crashed."""
+    work, forge, number, head = _hub_pr(tmp_path)
+    forge.pulls[number]['head']['ref'] = branch
+    forge.files[number] = ['uv.lock']
+    at = git_out(work, 'merge-base', 'refs/remotes/origin/integrate/main', head)
+    status_post(forge, at, context='tests/base', state=base, description='scope=full ran=3 hands=-')
+    red = {'tests/base': frozenset({'tests/test_a.py::test_a'})}
+    monkeypatch.setattr(forgemerge, 'known_reds', lambda _c, sha: red if sha == head or inherited else {})
+    found = judged(work, forge, load_policy(work), branch=branch, number=number, head=head)
+    assert any('a relock that adds no failure: tests/base' in one for one in found.missing) is waits
+    assert any('tests/base against the base' in one for one in found.notes), 'said either way'
 
 
 @pytest.mark.parametrize('how', ['non-writer', 'fork'])

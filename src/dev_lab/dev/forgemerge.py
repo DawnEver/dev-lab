@@ -73,6 +73,10 @@ fifth conditions, which a serve host posts):
   (:func:`dev_lab.dev.mergeresolution.unresolved`, MERGE-RESOLUTION-DECLARED) -- the one place no client and no
   web-UI merge can skip it.
 
+THE MACHINE RELOCK ALONE WAITS ON A FAILURE IT ADDS (:func:`relock_waits`; "it merges like every other once its parts
+pass"): nobody reads what is said beside its landing (2026-12-23: one landed with 14 new failures it had named, and
+every verification account that took it crashed). A pin that needs a change here lands with it, on a task's branch.
+
 A red integrate/main tip is never a condition (user ruling D167): it is said as a trunk-debt note
 (:func:`dev_lab.dev.forgetipred.tip_red`) and ``integrate promote`` keeps it off main.
 
@@ -87,7 +91,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 import lab_commons.launch as _door
 
@@ -374,8 +378,34 @@ def hidden_reds(
         return f'its failure fingerprints against {base} cannot be read ({failed}); the forge must answer first'
 
 
-def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple[str, ...]:
-    """One note per red part of *head* naming its NEW and inherited ids -- said, never waited on (D166).
+class Compared(NamedTuple):
+    """A red *part* against *base*: its failing ids the base lacks and holds, and whether the base's are known."""
+
+    part: str
+    base: str
+    new: frozenset[str]
+    inherited: frozenset[str]
+    known: bool
+
+    def __str__(self) -> str:
+        """The note a decision carries."""
+        new, inherited = (', '.join(sorted(ids)) or 'none' for ids in (self.new, self.inherited))
+        return f'{self.part} against the base {self.base[:12]}: NEW {new}; inherited {inherited}'
+
+
+def relock_waits(pull: PullRequest, compared: Sequence[Compared]) -> tuple[str, ...]:
+    """What the rolling relock *pull* waits on: each part whose base is known and lacks a failure it adds."""
+    if pull.head != RELOCK_BRANCH:
+        return ()
+    return tuple(
+        f'a relock that adds no failure: {one} -- repair the sibling, or land its pin with the change it needs on a '
+        "task's branch; the next relock then finds nothing to add"
+        for one in compared if one.new and one.known
+    )  # fmt: skip
+
+
+def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple[Compared, ...]:
+    """Each red part of *head* with its NEW and inherited ids -- said, and waited on by the relock alone (D166).
 
     Judged against its merge base with the integration branch (user ruling D141); a base git or the forge cannot
     name says nothing.
@@ -390,14 +420,14 @@ def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple
         )  # fmt: skip
         base = found.stdout.strip() if found.returncode == 0 else ''
         theirs = known_reds(client, base) if base else {}
+        green = {one.context for one in status_list(client, base) if one.state == 'success'} if base else set[str]()
     except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
         return ()
     return tuple(
-        f'{part} against the base {base[:12]}: NEW {", ".join(sorted(new)) or "none"}; '
-        f'inherited {", ".join(sorted(nodes - new)) or "none"}'
+        Compared(part, base, nodes - held, nodes & held, known=bool(held) or part in green)
         for part, nodes in sorted(mine.items())
         if nodes
-        for new in (nodes - theirs.get(part, frozenset[str]()),)
+        for held in (theirs.get(part, frozenset[str]()),)
     )
 
 
@@ -424,7 +454,7 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
         reviewed=reviewed,
         waiver=waiver,
     )
-    others = found.others
+    others = (*relock_waits(pull, compared), *found.others)
     if external(client, pull):  # INTERNAL-ONLY (2026-11-05): never merged by the forge, whatever else is green
         others = (EXTERNAL, *others)
     independent = independence(root, client, number, base=f'refs/remotes/origin/{policy.integration}', head=head)
@@ -440,7 +470,7 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
         others = (HELD.format(n=number), *others)
     waiting = found.waiting and len(others) == len(found.others)
     debt = tip_red(root, client, policy)  # a red integrate/main tip: reported, never a wait (D167)
-    notes = (*found.notes, *compared, *independent.notes, *filter(None, [debt]))
+    notes = (*found.notes, *map(str, compared), *independent.notes, *filter(None, [debt]))
     return Decision(others, found.message, review, found.unreviewed, notes, waiting)
 
 

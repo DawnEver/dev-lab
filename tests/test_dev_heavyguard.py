@@ -16,7 +16,7 @@ from lab_commons.box.heavy import CAPABILITY, RULE, WORKSTATION
 from lab_commons.config import CONFIG_ENV
 from lab_commons.hostenv import HEAVY_APPROVED_ENV
 
-from dev_lab.dev import heavyguard
+from dev_lab.dev import heavyguard, hostclass
 from dev_lab.dev.agenthooks import engine_path, run_engine
 from dev_lab.dev.disclosure import details_for, problems
 from dev_lab.dev.heavyguard import Heavy, declared, heavy_rules, mark_heavy_tests
@@ -149,6 +149,20 @@ def test_the_judge_refuses_on_a_workstation_and_admits_on_a_compute_host(
     assert _admit('python -m pkg.campaign_driver run s.toml') == (0, '')
     _machine(tmp_path, monkeypatch, CAPABILITY)
     assert _admit('python -m pkg.campaign_driver run s.toml') == (0, '')
+
+
+def test_the_judges_refusal_reads_the_host_class_and_names_the_strong_hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D247: on a LIGHT workstation the refusal names its class and the strong hosts the work moves to."""
+    _machine(tmp_path, monkeypatch, WORKSTATION)
+    monkeypatch.setattr(hostclass, 'light_here', lambda *_a: 'light host: ws (4 cores) is light\nDoor: ...')
+    monkeypatch.setattr(hostclass, 'strong_hosts', lambda: ['bighost'])
+    code, said = _admit('python -m pkg.campaign_driver run s.toml')
+    assert code == 1
+    assert 'light host: ws (4 cores) is light Strong hosts: bighost.' in said
+    monkeypatch.setattr(hostclass, 'light_here', lambda *_a: '')
+    assert 'Strong hosts' not in _admit('python -m pkg.campaign_driver run s.toml')[1]
 
 
 def test_the_users_words_on_the_line_admit_one_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

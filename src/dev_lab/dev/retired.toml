@@ -2859,3 +2859,23 @@ door = "no verdict line is written since D173; a push onto pr/<task>/integration
 ruling = "user ruling integrator D178: nothing writes the LAND/FIX line since D173"
 since = "2026-12-20"
 scope = "dev_lab.dev.githooks"
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.hoststrength"
+class = "renamed"
+new = "dev_lab.dev.hostclass"
+door = "dev_lab.dev.hostclass.host_class: light or strong, derived from [dev.resources] cores and memory"
+ruling = "D243, D247 (toolchain): the host class is derived from declared resources; light below 10 cores or 12 GB"
+since = "2026-12-16"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "capabilities.<vendor>.seats"
+class = "renamed"
+new = "dev.vendors.<vendor>.seats"
+door = "declare the seat as [dev.vendors.<vendor>] seats, or a sub-feature's as [dev.vendors.<vendor>.<feature>] seats (with its in_use); the render writes [capabilities.<name>]"
+ruling = "D243 (toolchain): every software seat lives under [dev.vendors.<v>], no compatibility path"
+since = "2026-12-16"
+scope = "hosts-config host file"

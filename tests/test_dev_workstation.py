@@ -23,7 +23,7 @@ from _roles_fixtures import HPC_REPO, carry
 from lab_commons.config import CONFIG_ENV
 from lab_commons.hpc.retired import RETIRED
 
-from dev_lab.dev import hostrefresh, venvfollow, workstation, workstationfile, workstationregistry
+from dev_lab.dev import hostclass, hostrefresh, venvfollow, workstation, workstationfile, workstationregistry
 from dev_lab.dev.forgealarm import Alarm
 from dev_lab.dev.rolecheck import host_refusals
 from dev_lab.dev.venvpath import venv_interpreter
@@ -497,6 +497,37 @@ def test_the_light_role_refuses_a_heavy_capability(box: Box, heavy: str, capsys:
     assert heavy.split(':', maxsplit=1)[0] in capsys.readouterr().err
     assert not box.machine.exists() or 'capabilities.jmag' not in box.machine.read_text(encoding='utf-8')
     assert workstation.deploy([*LIGHT, '--capabilities', 'workstation'], programs=box.programs) == 0, 'PLANTED CONTROL'
+
+
+def test_a_light_host_refuses_a_heavy_capability_whatever_its_role(
+    box: Box, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D247: workstations are not alike -- a LIGHT host (derived class) deploys as the light role with no --role."""
+    bare = ('--repos', REPOS, '--forge', FORGE)
+    monkeypatch.setattr(hostclass, 'light_here', lambda *_a: 'light host: ws (4 cores) is light (D247)')
+    with pytest.raises(SystemExit):
+        workstation.deploy([*bare, '--capabilities', 'workstation,jmag:4'], programs=box.programs)
+    assert 'light host: ws (4 cores)' in capsys.readouterr().err
+    monkeypatch.setattr(hostclass, 'light_here', lambda *_a: '')
+    assert workstation.deploy([*bare, '--capabilities', 'workstation,jmag:4'], programs=box.programs) == 0
+
+
+def test_a_strong_host_deploys_heavy_compute_and_a_light_one_refuses_it(
+    box: Box, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D249: a STRONG host's deploy writes [capabilities.heavy_compute]; a light one refuses it by name.
+
+    PLANTED CONTROL: before the ruling no workstation deploy wrote heavy_compute, and a light one admitted it.
+    """
+    bare = ('--repos', REPOS, '--forge', FORGE, '--capabilities', 'workstation')
+    monkeypatch.setattr(hostclass, 'light_here', lambda *_a: '')
+    monkeypatch.setattr(hostclass, 'runs_heavy', lambda _host: True)
+    assert workstation.deploy(list(bare), programs=box.programs) == 0
+    assert 'heavy_compute' in tomllib.loads(box.machine.read_text(encoding='utf-8'))['capabilities']
+    monkeypatch.setattr(hostclass, 'light_here', lambda *_a: 'light host: ws (4 cores) is light (D247)')
+    with pytest.raises(SystemExit):
+        workstation.deploy([*bare[:-1], 'workstation,heavy_compute'], programs=box.programs)
+    assert 'drop heavy_compute' in capsys.readouterr().err
 
 
 def test_deploy_drops_every_retired_capability_table_and_moves_a_runtime_path(
