@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-import shutil
+import subprocess
 import time
 from pathlib import Path
+from typing import cast
 
 import pytest
 from _branch_repos import commit
+from _cargo_probe import usable_cargo
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
@@ -143,8 +145,9 @@ def test_the_verb_that_compiles_is_not_cut_by_the_forge_verb_deadline() -> None:
     assert stopped == [1]
 
 
-@pytest.mark.skipif(shutil.which('cargo') is None, reason='no cargo on this host')
 def test_the_real_cargo_names_a_broken_merge(repo: Path) -> None:
+    if (missing := usable_cargo())[0] is None:
+        pytest.xfail(f'{missing[1]}: the Rust half cannot be built on this host')
     tree = repo / 'crate'
     (tree / 'src').mkdir(parents=True)
     (tree / 'Cargo.toml').write_text('[package]\nname = "a"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n')
@@ -156,3 +159,27 @@ def test_the_real_cargo_names_a_broken_merge(repo: Path) -> None:
     said = compiled(repo, tree, 'Cargo.toml')
     assert 'E0425' in said, said
     assert 'lib.rs:3' in said
+
+
+def test_a_checkout_cut_off_is_named_as_such_and_leaves_no_tree(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-23: the refusal said "Updating files 8%", and each attempt left a locked worktree behind."""
+    from dev_lab.dev import relock  # noqa: PLC0415
+
+    real = relock._door.run
+    walls: list[float] = []
+
+    def cut(argv: list[str], **kwargs: object) -> object:
+        if 'worktree' in argv and 'add' in argv:
+            real(argv, **kwargs)
+            walls.append(cast('float', kwargs['timeout']))
+            raise subprocess.TimeoutExpired(argv, walls[-1], stderr='Updating files:   8% (187/2322)')
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(relock._door, 'run', cut)
+    said = _problem(repo, 'lane')
+    assert said.startswith('NOT judged: TimeoutExpired, cut off after 1800 s: '), said
+    assert 'worktree add' in said
+    assert 'Updating files' not in said
+    assert walls == [relock.TREE_WALL_S]
+    assert not list((repo / '.git' / 'relock').iterdir())
+    assert git_out(repo, 'worktree', 'list').count('\n') == 0

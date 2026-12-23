@@ -98,15 +98,12 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'BREAK-GLASS-NEEDS-EVIDENCE',
         (
             # Why: audit 2026-11-30 (v1 #442); OPT-IN because break-glass bypasses tests (user ruling 2026-11-30).
-            'Break-glass bypasses tests unless a repo opts in: declaring `breakglass_evidence = true` in '
-            '`[tool.dev_lab.ready]` refuses `forge pr breakglass <N>`, sending nothing, unless the head carries a '
-            '`success` verdict (an `evidence/` status or a `tests/<part>`; '
-            'the review is none) and, when it changes a guarded path, a forge review approving that head '
-            '(`forgegates`). User ruling D177 waives that opt-in at break-glass with every other landing gate: '
-            'break-glass meets only a security finding of the judge (D172), a merge conflict, the owner-DAG '
-            'check (D177) and a trunk test a merge dropped unnamed (D269), and at promotion every frozen receipt but '
-            'a dependency-bearing file`s (D174: '
-            '`dependencies.toml`, `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock`).'
+            'Break-glass bypasses tests unless a repo opts in: `breakglass_evidence = true` in `[tool.dev_lab.ready]` '
+            'refuses `forge pr breakglass <N>` unless the head carries a `success` verdict (an `evidence/` status or a '
+            '`tests/<part>`) and, when it changes a guarded path, a forge review approving it (`forgegates`). User '
+            'ruling D177 waives that opt-in and every other landing gate but these: a security finding of the judge '
+            '(D172), a merge conflict, the owner-DAG check, a trunk test a merge dropped unnamed (D269), and a merged '
+            'result that does not compile (mesh-discretization D60). Receipts of frozen files act at promotion.'
         ),
         (
             'tests/test_dev_forgegates.py',

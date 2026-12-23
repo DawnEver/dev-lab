@@ -241,7 +241,7 @@ def test_an_offered_unit_is_served_by_the_same_executor_and_its_result_comes_bac
     assert RAN_HERE == ['square', 'square']  # the serve host's get answered the tombstone: a miss, so it ran
     fresh = box.run(Graph({'sq': unit}))['sq']
     assert fresh.state == 'cached'  # generation 1 came back through the shared tier
-    assert box.store.history(offered.unit_hash)[0][0] == tombstone
+    assert box.store.history(offered.unit_hash)[0] == tombstone
 
 
 def test_a_bundle_that_is_not_its_jobs_unit_is_refused(

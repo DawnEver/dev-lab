@@ -72,10 +72,10 @@ def test_requeue_opens_a_part_that_was_only_ever_released(server, tmp_path: Path
     _, repo = clone_pair(tmp_path)
     tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
     built = client(GITEA, Loopback(server))
-    given_back = 'released: inconclusive (exit 3) -- no part class=environment'
+    released = 'released: inconclusive (exit 3) -- no part class=environment'
     answer('GET', '/api/v1/user', (200, {'login': 'integrator'}))
     answer('GET', f'{GAPI}/statuses/{tip}', (200, [
-        {'id': 1, 'context': 'tests/cargo', 'status': 'error', 'description': given_back},
+        {'id': 1, 'context': 'tests/cargo', 'status': 'error', 'description': released},
         {'id': 2, 'context': 'tests/review', 'status': 'error', 'description': 'no answer'},
         {'id': 4, 'context': 'tests/security', 'status': 'success', 'description': 'clean'},
     ]))  # fmt: skip
