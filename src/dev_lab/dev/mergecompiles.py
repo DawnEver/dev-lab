@@ -9,6 +9,10 @@ merge cleanly into a tree that does not (one renames a function the other newly 
 tracks. Asked per PR right before it lands, so in a queue each merge is judged on the base the one before it made. It
 FAILS CLOSED: no cargo here, a refusal of the box or a spent bound refuses too, saying the result was NOT judged.
 
+PYTHON FIRST, for it costs seconds: a name the merged tree imports from its own Python that nothing there binds
+(:func:`dev_lab.dev.mergedimports.unbound`) refuses the landing under the same rule. Only what the merge ADDS: a
+name the base lacks already holds no other landing, its repair above all.
+
 WHAT IS NOT COMPILED: a merge that changes only what no Rust build reads (:func:`unread`). The list names what is safe
 to skip, never what is Rust: a build script generates code from TOML schemas, and a crate may include any file.
 
@@ -37,6 +41,7 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev import buildidentity, cargobox, cargostep, heavybox
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.harness import child_env
+from dev_lab.dev.mergedimports import unbound
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trialmerge import trial
@@ -146,6 +151,18 @@ def _commit(root: Path, tree: str, parents: Iterable[str]) -> str:
     return done.stdout.strip()
 
 
+def _unimportable(root: Path, base: str, tree: str) -> str:
+    """The first import *tree* breaks that *base* does not, with its place and how many more; else ``''``."""
+    if not (missing := unbound(root, tree)):
+        return ''
+    held = unbound(root, base)
+    if not (added := [(said, at) for said, at in missing.items() if said not in held]):
+        return ''
+    said, at = added[0]
+    more = f' (and {len(added) - 1} more)' if len(added) > 1 else ''
+    return f'python import: {said}, asked at {at}{more}'
+
+
 def _cause(failed: Exception) -> str:
     """What stopped the judging, in one line: a command cut off is named with its bound, never by git's progress."""
     if isinstance(failed, subprocess.TimeoutExpired):
@@ -170,8 +187,11 @@ def problem(
         merged = trial(root, ref, head)
         if not merged.clean:
             return f'NOT judged: the merge conflicts in {", ".join(merged.conflicts)}'
-        if all(unread(path) for path in _changed(root, ref, merged.tree)):
-            return ''
+        changed = _changed(root, ref, merged.tree)
+        python = any(path.endswith(('.py', '.pyi')) for path in changed)
+        why = _unimportable(root, ref, merged.tree) if python else ''
+        if why or all(unread(path) for path in changed):
+            return why
         commit = _commit(root, merged.tree, (ref, head))
         if not (manifests := cargostep.workspaces_at(root, commit)):
             return ''

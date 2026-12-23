@@ -117,6 +117,38 @@ def test_present_renders_one_batch_and_marks_each_presented(ledger: Path) -> Non
     assert 'presented' in taskasks.listed(ledger, now=_NOW)
 
 
+@pytest.mark.parametrize(
+    ('here', 'text'),
+    [
+        ('toolchain', 'Q1: the flag goes'),
+        ('docs', 'toolchain Q1 (1): the flag goes'),
+        ('docs', 'the flag goes, toolchain:Q1'),
+    ],
+)
+def test_a_question_a_later_decision_names_shows_no_recommendation(ledger: Path, here: str, text: str) -> None:
+    """2026-12-23: 22 answered questions stood open beside the recommendation their answer had overturned."""
+    _ask('toolchain')
+    _ask('docs')
+    said: list[str] = []
+    task.decide(here, text, say=said.append)
+    assert 'toolchain:Q1 and does not close it' in ''.join(said)
+    named, other = sorted(taskasks.listed(ledger, now=_NOW).splitlines(), key=lambda line: 'docs:Q1  ' in line)
+    assert f'recommend (none: {here}:D1 names it' in named
+    assert 'recommend (a) keep it' in other
+    batch = taskasks.present(ledger, now=_NOW)
+    assert batch.count('<- recommended') == 1
+    assert f'recommended: (none: {here}:D1 names it' in batch
+    taskasks.withdraw('toolchain:Q1', f'answered by {here}:D1')
+    assert 'toolchain:Q1' not in taskasks.listed(ledger, now=_NOW)
+
+
+def test_a_decision_before_the_question_or_of_another_tasks_own_question_names_nothing(ledger: Path) -> None:
+    task.decide('toolchain', 'Q1: an older question of that number', date='2026-12-01')
+    _ask('toolchain')
+    task.decide('docs', 'Q1: our own question')
+    assert 'recommend (a) keep it' in taskasks.listed(ledger, now=_NOW)
+
+
 def test_withdraw_closes_a_question_and_refuses_a_closed_one(ledger: Path) -> None:
     _ask()
     taskasks.withdraw('toolchain:Q1', 'answered by D4')

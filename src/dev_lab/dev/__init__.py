@@ -659,6 +659,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.cargoshared` -- a cluster run's crates are unpacked once, before its cargo tasks start.
 * :mod:`dev_lab.dev.msystree` -- the parent Git Bash knows of a process whose Windows parent is gone.
 * :mod:`dev_lab.dev.mergecompiles` -- break-glass lands no PR whose merge into its base does not compile.
+* :mod:`dev_lab.dev.mergedimports` -- the names a tree imports from its own Python that nothing there binds.
 * :mod:`dev_lab.dev.mergeloss` -- the landing asks it again: a test the trunk loses to a merge that names it nowhere.
 * :mod:`dev_lab.dev.testsource` -- the tests a Python or Rust file defines, by name and fingerprint.
 * :mod:`dev_lab.dev.rangebase` -- the family's one answer to where *head*'s range starts, for every range-reading check.

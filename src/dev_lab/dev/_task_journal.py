@@ -25,7 +25,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import taskasks, taskdecider, taskjournal, taskproof, taskpublish
+from dev_lab.dev import taskasks, taskdecider, taskjournal, taskproof, taskpublish, taskroute
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
 from dev_lab.dev.lazymodule import lazy
@@ -134,6 +134,15 @@ def _cited(found: taskjournal.Record, cited: str) -> str:
     return cited
 
 
+def _say_left_open(slug: str, text: str, answers: Sequence[str], say: Callable[[str], None]) -> None:
+    """Say each open question that decision *text* of *slug* names and *answers* does not close."""
+    named = taskroute.names(text, slug, ledger())
+    for where, one in taskroute.open_questions(ledger()) if named else ():
+        if (where, one.n) in named and f'{where}:Q{one.n}' not in answers:
+            say(f'[task] this decision names the open question {where}:Q{one.n} and does not close it: when it is the '
+                f'answer, --answers {where}:Q{one.n} closes it in the same step, else {taskroute.CLOSE}')  # fmt: skip
+
+
 def decide(
     slug: str, text: str, *, supersedes: Sequence[str] = (), standing: bool = False,
     broadcast: _task_broadcast.Broadcast | None = None, replace_hand_edit: bool = False,
@@ -185,6 +194,7 @@ def decide(
                 )
                 raise TaskRefused(msg) from why
             say(f'[task] recorded as an AGENT decision, without the user marker: {why}. Door: {_DOORS}')
+    _say_left_open(slug, text, questions, say)
     line = append(slug, 'decide', text, date=date, dry_run=dry_run, mark=mark, seat=seat, said=said)
     if questions and not dry_run and (minted := LINE.match(line)) is not None:
         taskasks.rule(questions, f'{slug}:D{minted[3]}', text, date=date)

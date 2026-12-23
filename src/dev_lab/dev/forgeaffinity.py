@@ -21,7 +21,8 @@ The one way past it is the user's opt-in: ``verify->research`` in the expiring a
 (:data:`lab_commons.hpc.allocation.VERIFY_BORROWS_RESEARCH`, written by ``python -m dev_lab.dev.hpcaccount allocate
 --until <iso> --borrow verify->research``). While it is unexpired a research seat claims any part as any seat.
 
-A VERIFY ACCOUNT CAN BE HELD TO NAMED BRANCHES FOR A WHILE (:func:`holds`): the record's ``claims``, which lapse alone.
+A VERIFY ACCOUNT CAN BE HELD TO NAMED BRANCHES, OR TO NONE, FOR A WHILE, in one repo or in all (:func:`holds`): the
+record's ``claims``, which lapse alone.
 
 AMONG THE VERIFY ACCOUNTS, A PART GOES TO THE ONE WITH ROOM (:func:`roomier`): each claims alone, so the one whose
 tick comes round first took everything (measured 2026-12-22: one account at 84 % of its file quota held 25 parts, the
@@ -73,6 +74,7 @@ __all__ = [
     'holds',
     'opened',
     'opted_in',
+    'repo_key',
     'research_affinity',
     'research_affinity_of',
     'roomier',
@@ -82,8 +84,9 @@ __all__ = [
 DEFERRED: Final = 'deferred to the verify accounts'
 #: Why a part waits that no live affined card covers: a research seat still never claims it (user ruling 2026-12-03).
 NO_VERIFY_SEAT: Final = 'no verification seat live for'
-#: How a candidate waits while the allocation record holds this account to other branches (:func:`holds`).
-HELD: Final = 'the allocation holds this account to'
+#: How a candidate waits while the allocation record holds this account to other branches (:func:`holds`); the
+#: record's key that holds it follows.
+HELD: Final = 'the allocation holds'
 
 
 #: How a part waits that a live verify account with more free files covers.
@@ -118,22 +121,28 @@ def declared(path: Path, repo_url: str) -> tuple[str, ...]:
     return next((repo.verify for repo in spec.repos if _bare(repo.url) == want), ()) if spec else ()
 
 
-def holds(record: str | None, account: str, now: datetime) -> Callable[[Candidate], str]:
-    """Why verify *account* does not claim a candidate while *record* holds it to named branches; ``''``: it may.
+def repo_key(name: str) -> str:
+    """How the record's ``claims`` name the repository ``<owner>/<name>`` or ``<name>``: bare, lower case."""
+    return name.rpartition('/')[2].lower()
+
+
+def holds(record: str | None, account: str, repo: str, now: datetime) -> Callable[[Candidate], str]:
+    """Why verify *account* does not claim a candidate of *repo* while *record* holds it to branches; ``''``: it may.
 
     The allocation record's ``claims`` (:func:`lab_commons.hpc.allocation.claiming`, written by ``hpcaccount allocate
     --claims``, user ruling 2026-12-23) narrows until its own end and then lapses. A record no one can read narrows
     nothing: a broken narrowing must never stop the verification.
     """
     try:
-        narrowed = claiming(record, account, now=now)
+        narrowed = claiming(record, account, repo_key(repo), now=now)
     except ValueError:
         narrowed = None
 
     def held(one: Candidate) -> str:
-        if narrowed is None or one.ref in narrowed[0]:
+        if narrowed is None or one.ref in narrowed.branches:
             return ''
-        return f'{HELD} {", ".join(sorted(narrowed[0]))} until {narrowed[1].isoformat()} ({one.ref})'
+        to = ', '.join(sorted(narrowed.branches)) or 'no branch'
+        return f'{HELD} {narrowed.key} to {to} until {narrowed.until.isoformat()} ({one.ref})'
 
     return held
 

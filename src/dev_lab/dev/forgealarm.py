@@ -265,7 +265,10 @@ def sound(
     delivered: tuple[str, ...] = ()
     if due and alarm.kind not in PROMPTS:
         where = running_checkout() if root is None else root
-        metrics.record(metrics.HOST_FAILURE, root=where, repo=alarm.repo, rule=alarm.kind, reason=alarm.kind)
+        try:
+            metrics.record(metrics.HOST_FAILURE, root=where, repo=alarm.repo, rule=alarm.kind, reason=alarm.kind)
+        except (OSError, RuntimeError, TypeError, ValueError) as lost:  # its path is read from the machine file
+            emit(f'[alarm] no metrics line for this alarm, which is still raised: {lost}', err=True)
     if due:
         results = router.alert(alarm.kind, alarm.as_notice(), now=now)  # pages, or waits for the daily digest
         delivered = tuple(d.channel for d in results if d.ok)

@@ -7,12 +7,17 @@ question's route from its journal facts, so nothing is stored twice; a question 
 conservatively by :func:`kind_of` -- only a record proving a PROPOSED row or a method option goes to the forum,
 everything else to the user -- its forum bound counted from :data:`COLLECTED`
 (the day the forum collected them, D106 (2)). :func:`forum_rows` is the forum's batch, a section of the queue
-index every seat reads (:func:`dev_lab.dev.taskindex.render_index`). The register that files and presents questions is
+index every seat reads (:func:`dev_lab.dev.taskindex.render_index`).
+
+A QUESTION A LATER DECISION NAMES SHOWS NO RECOMMENDATION (:func:`recommended`): it is probably answered, only not
+closed, and its old recommendation may be the opposite of the answer (measured 2026-12-23: 22 of 129 open questions).
+The register that files and presents questions is
 :mod:`dev_lab.dev.taskasks`.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
@@ -29,6 +34,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.taskjournal import Ask
 
 __all__ = [
+    'CLOSE',
     'COLLECTED',
     'ESCALATE_DOOR',
     'FORUM',
@@ -45,6 +51,7 @@ __all__ = [
     'forum_bound',
     'forum_rows',
     'kind_of',
+    'names',
     'open_questions',
     'recommended',
     'route_of',
@@ -53,6 +60,10 @@ __all__ = [
     'utc',
 ]
 
+#: How a question an existing decision answers is closed.
+CLOSE: Final = 'if it is the answer: task withdraw <slug>:Q<n> "answered by <slug>:D<n>"'
+#: A question named in prose, with the word before it: a task's slug, or any other word.
+_NAMED: Final = re.compile(r'(?:\b([a-z0-9]+(?:-[a-z0-9]+)*)[: ])?\bQ(\d+)\b')
 #: The two routes a question takes.
 FORUM: Final = 'forum'
 USER: Final = 'user'
@@ -172,14 +183,30 @@ def _records(root: Path) -> list[taskjournal.Record]:
     return [r for d in folders if (r := taskjournal.record(d, strict=False)) is not None and r.status == 'open']
 
 
+def names(text: str, here: str, root: Path) -> frozenset[tuple[str, int]]:
+    """The questions ``(slug, n)`` a decision *text* of task *here* names: ``<slug>:Q3``, ``<slug> Q3``, ``Q3``."""
+    return frozenset((m[1] if m[1] and (root / m[1]).is_dir() else here, int(m[2])) for m in _NAMED.finditer(text))
+
+
 def open_questions(root: Path, slug: str | None = None) -> list[tuple[str, Ask]]:
-    """Every open question ``(slug, ask)`` of the ledger (or of *slug*), oldest first."""
-    found = [(r.slug, a) for r in _records(root) if slug in {None, r.slug} for a in r.journal.asks if a.open]
+    """Every open question ``(slug, ask)`` of the ledger (or of *slug*), oldest first, each with who named it since."""
+    records = _records(root)
+    later: dict[tuple[str, int], list[tuple[str, str]]] = {}
+    for r in records:
+        for n, day, text in r.journal.decisions:
+            for one in names(text, r.slug, root):
+                later.setdefault(one, []).append((day, f'{r.slug}:D{n}'))
+    found = [
+        (r.slug, dataclasses.replace(a, named=tuple(d for day, d in later.get((r.slug, a.n), ()) if day >= a.date)))
+        for r in records if slug in {None, r.slug} for a in r.journal.asks if a.open
+    ]  # fmt: skip
     return sorted(found, key=lambda pair: (since(pair[1]), pair[0], pair[1].n))
 
 
 def recommended(one: Ask) -> str:
-    """*one*'s recommended option as ``(<letter>) <option>``, ``(none)`` without one."""
+    """*one*'s recommended option as ``(<letter>) <option>``, ``(none)`` without one or once a decision names it."""
+    if one.named:
+        return f'(none: {", ".join(one.named)} names it -- read that first; {CLOSE})'
     at = LETTERS.find(one.recommend) if one.recommend else -1
     return f'({one.recommend}) {one.options[at]}' if 0 <= at < len(one.options) else '(none)'
 

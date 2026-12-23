@@ -155,6 +155,8 @@ class Ask:
     closed_by: str = ''
     kind: str = ''
     escalated: str = ''
+    #: The decisions of the ledger that name it and leave it open (:func:`dev_lab.dev.taskroute.open_questions`).
+    named: tuple[str, ...] = ()
 
     @property
     def open(self) -> bool:

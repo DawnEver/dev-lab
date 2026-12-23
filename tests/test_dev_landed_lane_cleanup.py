@@ -27,7 +27,9 @@ _RECORD = 'scratch/vo/output/logs/26/12/14/call/ledger.jsonl'
 
 
 def _run(cwd: Path, *args: str) -> str:
-    done = subprocess.run([_GIT, *args], cwd=cwd, check=True, capture_output=True, text=True, timeout=60)
+    done = subprocess.run(
+        [_GIT, *args], cwd=cwd, check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
+    )
     return done.stdout.strip()
 
 
@@ -88,7 +90,7 @@ def test_a_lane_its_task_integration_holds_is_deleted_without_words(repo: Path) 
     assert not _run(repo, 'branch', '--list', 'pr/t/fixes')
 
 
-def test_the_landed_lane_and_its_spent_tree_go_with_the_run_record_promoted(repo: Path) -> None:
+def test_the_landed_lane_and_its_spent_tree_go_and_the_run_record_moves_home(repo: Path) -> None:
     tree = repo / '.claude' / 'worktrees' / 'fixes'
     _spent_scratch(tree)
     lines = settle(repo, ('main',), frozenset({'main'}), occupied=lambda _: False, quiet_s=0)
@@ -352,6 +354,23 @@ def test_record_settles_work_folded_by_hand_then_rewritten(repo: Path) -> None:
     code, line = _discard_side(repo)
     assert code == 0, line
     assert not tree.exists()
+
+
+def test_an_edit_nobody_folded_in_a_file_another_commit_touched_stays_in_the_history(repo: Path) -> None:
+    """Review of #2236: a touched path is no proof, so the record keeps the edit; the lane's own files do not move."""
+    tree = _side(repo, 'one\ntwo\nthree\nnever folded\n')
+    _commit(repo, 'base.txt', 'ONE, by somebody else\ntwo\nthree\n')
+    index = _run(tree, 'ls-files', '--stage')
+    ok, line = fold(repo, tree, record=True)
+    assert ok, line
+    kept = line.split('its edits kept at ')[1].split()[0]
+    assert 'never folded' in _run(repo, 'show', f'{kept}:base.txt')
+    assert _run(repo, 'merge-base', '--is-ancestor', kept, 'HEAD') == ''
+    assert (repo / 'base.txt').read_text(encoding='utf-8') == 'ONE, by somebody else\ntwo\nthree\n'
+    assert _run(tree, 'ls-files', '--stage') == index, 'the side tree is only read'
+    code, line = _discard_side(repo)
+    assert code == 0, line
+    assert 'never folded' in _run(repo, 'show', f'{kept}:base.txt'), 'and it outlives the tree'
 
 
 def test_record_on_a_path_no_holder_touched_is_refused_naming_it(repo: Path) -> None:

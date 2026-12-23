@@ -289,8 +289,8 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/hpcaccount/__init__.py',
         'PLC0415',
-        'from dev_lab.dev.hpcaccount import tick, tickwall',
-    ): 'the package imports no verb: tick and tickwall import the package, so a top-level import would be a cycle',
+        'from dev_lab.dev.hpcaccount import tick, tickrender, tickwall',
+    ): 'the package imports no verb: each of the three imports the package, so a top-level import would be a cycle',
     (
         'src/dev_lab/dev/hpcaccount/__init__.py',
         'PLC0415',

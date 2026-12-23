@@ -1464,8 +1464,20 @@ def _hpc_repo(monkeypatch: pytest.MonkeyPatch) -> None:
         (['alice=pr/x/integration'], ('tests/*',), False),
         (['bob=pr/x/integration'], ('tests/*',), True),
         ([], ('tests/*',), True),
+        (['alice/r=none', 'integrate/main'], ('tests/*',), False),
+        (['alice/other=none'], ('tests/*',), True),
+        (['/r=integrate/main', 'none'], ('tests/*',), True),
     ],
-    ids=['another-branch', 'this-branch', 'this-account', 'another-account', 'none'],
+    ids=[
+        'another-branch',
+        'this-branch',
+        'this-account',
+        'another-account',
+        'no-claims',
+        'none-here',
+        'another-repo',
+        'this-repo',
+    ],
 )
 def test_a_verify_seat_starts_only_the_branches_the_allocation_holds_it_to(
     server, tmp_path: Path, *, claims: list[str], verify: tuple[str, ...], claimed: bool
