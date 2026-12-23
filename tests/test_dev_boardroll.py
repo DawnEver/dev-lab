@@ -189,6 +189,26 @@ def test_a_post_on_a_retired_board_is_refused_naming_the_live_board() -> None:
     assert boardroll.post_refusal(_client(forge), 706) is None, 'no board label: nothing to name, so it admits'
 
 
+def test_a_hand_rolled_board_left_open_is_still_retired() -> None:
+    """v1 2026-12-23: #705 rolled by hand (its successor opens `Continues #705`, no marker) and was never closed.
+
+    A post on it was admitted for 16 days -- 6964 comments no seat read: the chain stopped at the unmarked successor
+    and an open predecessor was let through. A predecessor is retired whatever its state; a roll closes and locks it.
+    """
+    forge = _retired(locked=False)
+    forge.issues[705] = replace(forge.issues[705], state='open')
+    forge.issues[706] = replace(forge.issues[706], body='Continues #705 (https://forge/o/r/issues/705), which passed.')
+    assert boardroll.predecessors(_client(forge), forge.issues[707]) == (706, 705)
+    said = boardroll.post_refusal(_client(forge), 705)
+    assert said is not None
+    assert said.startswith(f'{boardroll.RETIRED}: #705 is a retired board; the board continues at #707')
+    for number in (707, 8, 9):
+        assert boardroll.post_refusal(_client(forge), number) is None, f'PLANTED CONTROL: #{number} posts as today'
+    boardroll.roll(_client(forge), apply=True)
+    assert forge.issues[705].state == 'closed'
+    assert 705 in forge.locked
+
+
 def test_board_names_the_one_open_issue_labeled_board() -> None:
     """D656: `board` stands for the number; a number still works and builds no client for a read."""
     forge = _retired()
