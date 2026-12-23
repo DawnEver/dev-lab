@@ -55,6 +55,7 @@ __all__ = [
     'findings',
     'item_result',
     'shown',
+    'slowest',
     'spawn_captured',
     'step_report',
 ]
@@ -73,12 +74,17 @@ REASON_CHARS: Final = 300
 EXCERPT: Final = 60
 EXCERPT_CHARS: Final = 4000
 SCRIPT_LINES: Final = 8
-#: ``Running tests/x.rs (<target dir>/deps/<binary>-<hash>)`` -- the test binary the next results belong to.
-_RUNNING: Final = re.compile(r'^\s*Running \S+ \((?:.*[/\\])?(?P<binary>[^/\\]+?)-[0-9a-f]+(?:\.exe)?\)\s*$')
+#: ``Running tests/x.rs (<target dir>/deps/<binary>-<hash>)``, or ``Running unittests src/lib.rs (...)`` -- the test
+#: binary the next results belong to.
+_RUNNING: Final = re.compile(
+    r'^\s*Running (?:unittests )?\S+ \((?:.*[/\\])?(?P<binary>[^/\\]+?)-[0-9a-f]+(?:\.exe)?\)\s*$'
+)
 #: ``Doc-tests numerics`` -- the doctest binary of a crate.
 _DOC_TESTS: Final = re.compile(r'^\s*Doc-tests (?P<crate>\S+)\s*$')
 #: ``test path::to::name ... FAILED``.
 _FAILED_TEST: Final = re.compile(r'^test (?P<test>.+?) \.\.\. FAILED\s*$')
+#: ``test result: ok. 3 passed; ...; finished in 12.34s`` -- how long one binary's tests ran.
+_FINISHED: Final = re.compile(r'^test result: .*; finished in (?P<seconds>[\d.]+)s\s*$')
 #: ``---- path::to::name stdout ----`` opens one failure's captured output.
 _STDOUT_BLOCK: Final = re.compile(r'^---- (?P<test>.+?) stdout ----\s*$')
 #: ``thread 'name' panicked at file:line:col:`` (the message follows on the next line).
@@ -133,6 +139,19 @@ def failures(output: str) -> tuple[list[tuple[str, str]], str]:
     if ran or named:
         return named, ''
     return [], _first_error(output)
+
+
+def slowest(output: str, keep: int = 8) -> str:
+    """The *keep* test binaries of one ``cargo test`` *output* that ran longest: what a split or more CPUs gain."""
+    binary, took = '', list[tuple[float, str]]()
+    for line in output.splitlines():
+        if found := _RUNNING.match(line):
+            binary = found['binary']
+        elif found := _DOC_TESTS.match(line):
+            binary = f'{found["crate"]}-doctests'
+        elif found := _FINISHED.match(line):
+            took.append((float(found['seconds']), binary))
+    return ', '.join(f'{name} {seconds:.0f} s' for seconds, name in sorted(took, reverse=True)[:keep])
 
 
 def _first_error(output: str) -> str:
@@ -278,6 +297,8 @@ def item_result(name: str, command: str, code: int, output: str) -> dict[str, An
 
     The ``reason`` is the parent cell's (:func:`cells`). Of a run that broke before it judged anything it also holds
     what cargo said there (:func:`_excerpt`): the task's output is gone with the task, and its first line alone misled.
+    A judged red lists EVERY failing test or finding below its first line, one a line, and the slowest test binaries:
+    the cluster records this one cell, and its first line, cut at :data:`REASON_CHARS`, named 3 of 14 (2026-12-22).
     ``failures`` maps each failing test's cell id to its reason.
 
     RETURNED, never raised: the entry runner records a returned non-zero exit as REJECTED (a decided red, the part a
@@ -288,8 +309,11 @@ def item_result(name: str, command: str, code: int, output: str) -> dict[str, An
         return {'exit': 0, 'node': name}
     found = cells(name, command, code, output)
     reason = found[name].cell.reason or Reason('exit', f'{name} exited {code}')
-    text = f'{reason.text}\n{_excerpt(output)}' if reason.kind in {COMPILE, ENVIRONMENT} else reason.text
     named = {one: (cell.cell.reason.text if cell.cell.reason else '') for one, cell in found.items() if one != name}
+    said = [f'{one.removeprefix(f"{name}::")} -- {" ".join(why.split())}' for one, why in named.items()]
+    said += [f'slowest test binaries: {took}'] if command == 'test' and (took := slowest(output)) else []
+    broke = reason.kind in {COMPILE, ENVIRONMENT}
+    text = '\n'.join([reason.text, *([_excerpt(output)] if broke else said)])
     return {'exit': code, 'node': name, 'reason': {'kind': reason.kind, 'text': text}, 'failures': named}
 
 

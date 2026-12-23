@@ -24,8 +24,9 @@ if TYPE_CHECKING:
 __all__ = ['COLD_WALL_S', 'cold_priced']
 
 #: Each command's wall on a COLD target, raw seconds with no margin (the plan applies its one safety, user ruling
-#: 2026-10-31). Not yet measured cold on the cluster: the first cold run's learned wall replaces it upward.
-COLD_WALL_S: Final = {'fmt': 120.0, 'clippy': 3600.0, 'doc': 2400.0, 'test': 3600.0}
+#: 2026-10-31). ``test`` on Ada, 1 CPU, 2026-12-22: 4465 s to its first failing binary, where it then stopped; the whole
+#: suite is not measured yet, so it is given 4 h. A larger learned wall replaces any of them.
+COLD_WALL_S: Final = {'fmt': 120.0, 'clippy': 3600.0, 'doc': 2400.0, 'test': 14400.0}
 
 
 def cold_priced(part: str, builds: Builds, root: Path, sha: str) -> Builds:

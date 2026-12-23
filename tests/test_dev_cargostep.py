@@ -148,7 +148,9 @@ def test_a_failing_cargo_run_is_its_own_named_red_and_a_passing_one_its_own_gree
     assert (green.reported, green.failures) == ((green.name,), ())
     assert (red.reported, red.failures) == ((red.name,), (red.name,))
     assert argv_seen[0][:2] == ['cargo', 'test']
-    assert argv_seen[0][-4:] == ['--manifest-path', 'rust/Cargo.toml', '--workspace', '--locked']
+    assert argv_seen[0][-4:] == ['rust/Cargo.toml', '--workspace', '--locked', '--no-fail-fast']
+    for command in ('clippy', 'doc'):
+        assert '--keep-going' in cargostep.argv('cargo', 'm', command), 'one broken crate hides no finding of another'
 
 
 def test_rustfmt_and_clippy_are_steps_of_their_own_beside_cargo_test() -> None:
@@ -158,11 +160,11 @@ def test_rustfmt_and_clippy_are_steps_of_their_own_beside_cargo_test() -> None:
         'cargo', 'fmt', '--manifest-path', 'Cargo.toml', '--all', '--', '--check'
     ]  # fmt: skip
     clippy = cargostep.argv('cargo', 'Cargo.toml', 'clippy')
-    assert clippy[:9] == [
+    assert clippy[:10] == [
         'cargo', 'clippy', '--manifest-path', 'Cargo.toml', '--workspace', '--all-targets', '--locked',
-        '--message-format=json', '--',
+        '--keep-going', '--message-format=json', '--',
     ]  # fmt: skip
-    assert clippy[9:] == clippy_flags()
+    assert clippy[10:] == clippy_flags()
 
 
 def test_clippy_denies_exactly_the_rows_default_groups_and_named_pedantic_lints() -> None:
@@ -205,7 +207,7 @@ def test_rustdoc_is_a_step_of_its_own_denying_warnings() -> None:
     assert cargostep.node('Cargo.toml', 'doc') == 'cargo doc Cargo.toml'
     assert cargostep.argv('cargo', 'Cargo.toml', 'doc') == [
         'cargo', 'doc', '--manifest-path', 'Cargo.toml', '--workspace', '--no-deps', '--locked',
-        '--message-format=json',
+        '--keep-going', '--message-format=json',
         '--config', 'build.rustdocflags=["-D", "warnings"]',
     ]  # fmt: skip
 
@@ -335,7 +337,7 @@ def test_a_selected_crate_runs_cargo_test_through_the_verify_native_steps(tmp_pa
     crate = 'rust/crates/a/Cargo.toml'
     red = cargostep.crate_step(tmp_path, crate, handle=io.StringIO(), tee=tee, cargo='cargo')
     assert [child[:2] + child[4:] if child[2:3] == ['-j'] else child for child in seen] == [
-        ['cargo', 'test', '--manifest-path', crate, '--locked']
+        ['cargo', 'test', '--manifest-path', crate, '--locked', '--no-fail-fast']
     ], 'the Box may only add its job bound'
     assert '--outcome' in boxes[0], 'v1 #1: the targeted crate run goes through the Box, as the workspace step does'
     assert (red.name, red.failures) == (f'cargo test {crate}', (f'cargo test {crate}',))
@@ -347,7 +349,7 @@ def test_a_selected_crate_runs_cargo_test_through_the_verify_native_steps(tmp_pa
     assert seen == []
     stepped = native_steps(tmp_path, (), (), (crate,), handle=io.StringIO(), cargo=False, tee=tee)
     assert [one.name for one in stepped] == [f'cargo test {crate}']
-    assert [argv[-3:] for argv in seen] == [['--manifest-path', crate, '--locked']]
+    assert [argv[-3:] for argv in seen] == [[crate, '--locked', '--no-fail-fast']]
 
 
 def test_a_claim_larger_than_the_box_is_an_environment_outage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -478,7 +480,11 @@ def test_a_red_cluster_item_carries_its_failing_tests_back_in_its_record(
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(101, planted))
     item = {'manifest': 'rust/Cargo.toml', 'command': 'test', 'node': _PARENT}
     failed = cargostep.run_item(item)
-    assert str(failed['reason']['text']).endswith('exited 101: 1 failing test(s): expm_is_scipy::every_fixture')
+    first, *below = str(failed['reason']['text']).splitlines()
+    assert first.endswith('exited 101: 1 failing test(s): expm_is_scipy::every_fixture')
+    assert below == [
+        'expm_is_scipy::every_fixture -- panicked at tests/expm_is_scipy.rs:98:5: every_fixture diverged from scipy'
+    ]
     assert {k: failed[k] for k in ('exit', 'node', 'failures')} == {
         'exit': 101,
         'node': _PARENT,
@@ -492,6 +498,22 @@ def test_a_red_cluster_item_carries_its_failing_tests_back_in_its_record(
     assert broken['reason']['kind'] == _cargo_failures.COMPILE
     monkeypatch.setattr(cargostep, 'spawn_captured', _spawned(0, planted))
     assert cargostep.run_item(item) == {'exit': 0, 'node': _PARENT}
+
+
+def test_the_record_lists_every_failing_test_under_its_own_binary_and_the_slowest_binaries() -> None:
+    """The first full cluster run, 2026-12-22: unit tests read under the binary before theirs, and the list was cut."""
+    many = [(f'kernels::a_rather_long_module_name::case_{n}', f'src/k.rs:{n}:1') for n in range(1, 31)]
+    unit = '     Running unittests src/lib.rs (target/debug/deps/compile_assemble-0a1b2c3d)'
+    output = (
+        _cargo_output([('a', '')]).rstrip() + '; finished in 2.10s\n'
+        + _cargo_output(many).replace(_RUNNING, unit).rstrip() + '; finished in 900.40s\n'
+    )  # fmt: skip
+    said = _cargo_failures.item_result(_PARENT, 'test', 101, output)
+    first, *below = said['reason']['text'].splitlines()
+    assert len(first) <= _cargo_failures.REASON_CHARS
+    named = [line.split(' -- ')[0] for line in below[:-1]]
+    assert named == [f'compile_assemble::{name}' for name, _ in many], 'all of them, none under expm_is_scipy'
+    assert below[-1] == 'slowest test binaries: compile_assemble 900 s, expm_is_scipy 2 s'
 
 
 def test_a_cargo_refusal_with_no_diagnostic_names_its_error_line_in_the_record(
