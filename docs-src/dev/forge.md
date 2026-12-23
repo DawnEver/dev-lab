@@ -430,9 +430,22 @@ repos = [
 ```
 
 To hold the verify accounts to some branches for a while, say so in the allocation record, never in the account file:
-`python -m dev_lab.dev.hpcaccount allocate --until <utc> --claims [<account>=]<branch|#PR> ...`. Until that time they
-start tests of these branches only; runs under way finish, every other part waits and names the end, and the narrowing
-lapses by itself. The shares and assignments of the record stay. `--claims` with no word ends it now.
+`python -m dev_lab.dev.hpcaccount allocate --until <utc> --claims <word> ...`. Until that time they start tests of
+these branches only; runs under way finish, every other part waits and names the key that holds it and the end, and the
+narrowing lapses by itself. The shares and assignments of the record stay. The words replace every claim before them;
+`--claims` with no word ends them now, and `allocate --show` prints those in force with their end.
+
+| Word | Record key | Holds |
+|---|---|---|
+| `<account>/<repo>=<branch>` | `<account>/<repo>` | that account, in that repo |
+| `<account>=<branch>` | `<account>` | that account, in every repo |
+| `/<repo>=<branch>` or `*/<repo>=<branch>` | `*/<repo>` | every verify account, in that repo |
+| `<branch>` | `*` | every verify account, in every repo |
+
+The first row that names an account and repo decides alone. Repeat a key to give it several branches. For `<branch>`
+write `#<PR>` to name a pull request's branch (read in `<repo>`, else in the checkout the command runs in, which it
+says), or `none` to start no test at all. `<repo>` is a `[family_repos]` name. Git Bash rewrites a leading `/` into a
+Windows path: write `'*/<repo>=<branch>'` there.
 
 Its tick reads the row and publishes `verify` on its host card (`verify first: tests/*`), so every other seat learns
 the affined accounts from the cards it already reads. No account name is written in dev-lab.

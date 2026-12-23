@@ -103,7 +103,8 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             '`tests/<part>`) and, when it changes a guarded path, a forge review approving it (`forgegates`). User '
             'ruling D177 waives that opt-in and every other landing gate but these: a security finding of the judge '
             '(D172), a merge conflict, the owner-DAG check, a trunk test a merge dropped unnamed (D269), and a merged '
-            'result that does not compile (mesh-discretization D60). Receipts of frozen files act at promotion.'
+            'result that does not compile or import (mesh-discretization D60). Receipts of frozen files act at '
+            'promotion.'
         ),
         (
             'tests/test_dev_forgegates.py',

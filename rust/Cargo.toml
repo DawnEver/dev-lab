@@ -20,8 +20,554 @@ trybuild = "1"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
-unused_must_use = "deny"
 
+[workspace.lints.rust.unused_must_use]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.ambiguous_derive_helpers]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.ambiguous_glob_imported_traits]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.ambiguous_glob_reexports]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.ambiguous_import_visibilities]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.ambiguous_panic_imports]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.ambiguous_wide_pointer_comparisons]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.anonymous_parameters]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.array_into_iter]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.asm_sub_register]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.async_fn_in_trait]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.bad_asm_style]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.bare_trait_objects]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.boxed_slice_into_iter]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.break_with_label_and_loop]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.c_void_returns]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.clashing_extern_declarations]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.coherence_leak_check]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.confusable_idents]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.const_evaluatable_unchecked]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.const_item_interior_mutations]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.const_item_mutation]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.dangling_pointers_from_locals]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.dangling_pointers_from_temporaries]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.dead_code]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.deprecated]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.deprecated_where_clause_location]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.double_negations]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.drop_bounds]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.dropping_copy_types]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.dropping_references]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.duplicate_macro_attributes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.dyn_drop]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.ellipsis_inclusive_range_patterns]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.exported_private_dependencies]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.float_literal_f32_fallback]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.for_loops_over_fallibles]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.forbidden_lint_groups]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.forgetting_copy_types]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.forgetting_references]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.function_casts_as_integer]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.function_item_references]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.hidden_glob_reexports]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.improper_ctypes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.improper_ctypes_definitions]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.improper_gpu_kernel_arg]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.incomplete_features]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.inline_no_sanitize]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.integer_to_ptr_transmutes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.internal_eq_trait_method_impls]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.internal_features]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.invalid_doc_attributes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.invalid_from_utf8]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.invalid_nan_comparisons]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.invalid_value]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.irrefutable_let_patterns]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.large_assignments]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.late_bound_lifetime_arguments]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.linker_messages]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.malformed_diagnostic_attributes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.malformed_diagnostic_format_literals]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.map_unit_fn]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.method_call_on_diverging_infer_var]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.mismatched_lifetime_syntaxes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.misplaced_diagnostic_attributes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.missing_abi]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.missing_gpu_kernel_export_name]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.mixed_script_confusables]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.named_arguments_used_positionally]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.non_camel_case_types]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.non_contiguous_range_endpoints]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.non_fmt_panics]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.non_local_definitions]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.non_shorthand_field_patterns]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.non_snake_case]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.non_upper_case_globals]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.noop_method_call]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.opaque_hidden_inferred_bound]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.overlapping_range_endpoints]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.path_statements]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.private_bounds]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.private_interfaces]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.ptr_to_integer_transmute_in_consts]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.recursion_depth_exceeding_limit]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.redundant_semicolons]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.refining_impl_trait_internal]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.refining_impl_trait_reachable]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.renamed_and_removed_lints]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.repeated_reprs]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.repr_c_enums_larger_than_int]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.rtsan_nonblocking_async]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.self_constructor_from_outer_item]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.semicolon_in_expressions_from_non_local_macros]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.special_module_name]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.stable_features]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.static_mut_refs]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.suspicious_double_ref_op]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.suspicious_runtime_symbol_definitions]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.trivial_bounds]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.type_alias_bounds]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.tyvar_behind_raw_pointer]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.uncommon_codepoints]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unconditional_recursion]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.uncovered_param_in_projection]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unexpected_cfgs]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unfulfilled_lint_expectations]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.ungated_async_fn_track_caller]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unknown_diagnostic_attributes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unknown_lints]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unnameable_test_items]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unnecessary_transmutes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unpredictable_function_pointer_comparisons]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unreachable_cfg_select_predicates]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unreachable_code]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unreachable_patterns]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unstable_name_collisions]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unstable_syntax_pre_expansion]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unsupported_calling_conventions]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_allocation]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_assignments]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_associated_type_bounds]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_attributes]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_braces]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_comparisons]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_doc_comments]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_features]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_imports]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_labels]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_macros]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_mut]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_parens]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_unsafe]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_variables]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.unused_visibilities]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.useless_ptr_null_checks]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.uses_power_alignment]
+level = "deny"
+priority = -1
+
+[workspace.lints.rust.while_true]
+level = "deny"
+priority = -1
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"

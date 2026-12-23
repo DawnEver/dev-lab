@@ -392,7 +392,7 @@ def tick(
     )
     if serve.hpc:  # A RETURNING VERIFY SEAT OPENS STEP BY STEP, THEN HPC ACCOUNT AFFINITY: a workstation is never gated
         if mine and seat is not None:  # the narrowing is of verify accounts; a research seat runs its assigned pins
-            ranked = opened(ranked, holds(record, seat.account, now), lines)
+            ranked = opened(ranked, holds(record, seat.account, repo, now), lines)
         opted = (not mine and opted_in(built, now)) if borrow is None else borrow
         taken.defer = deferral(cards, now=now, borrow=opted, mine=mine, here=taken, me=card_host(machine, seat))
     consider(taken, ranked, slice_s, lambda: clock() - began)

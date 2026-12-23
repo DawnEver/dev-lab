@@ -334,7 +334,8 @@ def _repo_rows(path: Path, rows: Sequence[Mapping[str, Any]]) -> Sequence[Mappin
         msg = (
             f'{path}: [deploy] repos {", ".join(named)} declare claims, which is retired: who uses what is the '
             "allocation record's (user ruling 2026-12-23) -- delete the key; to hold an account to branches for a "
-            'while: python -m dev_lab.dev.hpcaccount allocate --until <utc> --claims [<account>=]<branch|#PR> ...'
+            'while: python -m dev_lab.dev.hpcaccount allocate --until <utc> --claims '
+            '[<account>][/<repo>]=<branch>|#<PR>|none ... (none: it starts no test)'
         )
         raise ValueError(msg)
     return rows

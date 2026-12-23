@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -231,7 +232,7 @@ def test_the_real_cargo_names_a_broken_merge(repo: Path) -> None:
 
 def test_a_checkout_cut_off_is_named_as_such_and_leaves_no_tree(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """2026-12-23: the refusal said "Updating files 8%", and each attempt left a locked worktree behind."""
-    real = throwawaytree._door.run
+    real = cast('Callable[..., object]', throwawaytree._door.run)
     walls: list[float] = []
 
     def cut(argv: list[str], **kwargs: object) -> object:

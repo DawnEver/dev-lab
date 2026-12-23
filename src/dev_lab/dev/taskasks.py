@@ -191,7 +191,9 @@ def _rendered(batch: Sequence[tuple[str, Ask]], at: datetime, bound: timedelta) 
         lines.append(f'{number}. {where}:Q{one.n} ({"; ".join(about)}) {one.question}')
         lines += [f'   why: {one.why}'] if one.why else []
         for letter, option in zip(LETTERS, one.options, strict=False):
-            lines.append(f'   ({letter}) {option}' + ('  <- recommended' if letter == one.recommend else ''))
+            advised = letter == one.recommend and not one.named
+            lines.append(f'   ({letter}) {option}' + ('  <- recommended' if advised else ''))
+        lines += [f'   recommended: {recommended(one)}'] if one.named else []
     lines.append(f'Each ruling lands as: {_ANSWER}')
     return '\n'.join(lines)
 
