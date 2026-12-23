@@ -401,7 +401,7 @@ def claim(
     item or row is claimed by entering it into its task's backlog with that source, so ``task backlog done`` retires
     it and no second session takes it. *defer* names *slug* items *session* cannot take, journaled with *reason*: a
     claim on one is released and it is skipped while its deferral lives (:func:`deferrals`). *dry_run* writes nothing.
-    An item *skip* passes over (a weak host's native-heavy item) is never claimed; when nothing is served and *skip*
+    An item *skip* passes over (a light host's native-heavy item) is never claimed; when nothing is served and *skip*
     passed one over, the refusal lists them and ends with *skipped*, the caller's cause and door. *scoped* (``task next
     --task X``) serves only *slug*: its claims, backlog, journal items and rows, in its own order; unscoped, the
     seat's unfinished claim in ANY open task (an integrator's assign included) is served first.
@@ -451,10 +451,10 @@ def claim(
             served = Served(*taken, skipped=tuple(passed))
         if served is None:
             listed_ = ''.join(f'\n  {_deferred_line(d)}' for d in mine_now)
-            weak = f'every open item for {slug} is skipped here ({", ".join(heavy)}): {skipped}' if heavy else ''
+            held = f'every open item for {slug} is skipped here ({", ".join(heavy)}): {skipped}' if heavy else ''
             empty = _scoped_nothing(slug, seat, passed) if scoped else _nothing(root, slug, seat, fields, rows,
                                                                                  skipped=passed)  # fmt: skip
-            raise TaskRefused(weak or empty + listed_)
+            raise TaskRefused(held or empty + listed_)
     if not dry_run:
         _journal_deferrals(slug, session, reason, [named for named in queue if named.id in wanted])
     return served

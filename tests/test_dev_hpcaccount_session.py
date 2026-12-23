@@ -20,7 +20,7 @@ from _task_ledger import on_branch, open_task, plant_ledger
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from lab_commons.hpc.grants import ACCESS_RULE, AccessRefused, load_grants
 
-from dev_lab.dev import hoststrength, taskledger
+from dev_lab.dev import hostclass, taskledger
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.hpcaccount import session as hpcsession
 from dev_lab.dev.hpcaccount.division import granted
@@ -305,11 +305,11 @@ def test_an_unreached_account_refusal_names_the_machines_reaching_its_role(
     hosts.mkdir(parents=True)
     (hosts / 'G.toml').write_text('[dev]\nhpc = ["research"]\n', encoding='utf-8')
     (hosts / 'V1.toml').write_text('[dev]\nhpc = ["verification", "research"]\n', encoding='utf-8')
-    monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: hosts.parent)
+    monkeypatch.setattr(hostclass, 'hosts_clone', lambda: hosts.parent)
     with pytest.raises(AccessRefused) as refused:
         granted(load_grants(_declared(['research'])), 'ver')
     assert "to role 'verification' (run the read there): V1" in str(refused.value)
-    monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: None)
+    monkeypatch.setattr(hostclass, 'hosts_clone', lambda: None)
     with pytest.raises(AccessRefused) as unread:
         granted(load_grants(_declared(['research'])), 'ver')
     assert 'names no hosts-config clone' in str(unread.value)

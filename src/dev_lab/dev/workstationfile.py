@@ -18,6 +18,7 @@ import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from lab_commons.box.heavy import CAPABILITY
 from lab_commons.box.machine import provided, withheld
 from lab_commons.compute.durable import durable_text
 from lab_commons.compute.serves import SERVE_TABLE
@@ -75,8 +76,8 @@ class Role:
 
 
 #: THE ONE PLACE a workstation role is declared. ``light`` (user ruling 2026-10-28): never heavy compute -- a heavy
-#: capability is refused at deploy.
-ROLES: Final = {'light': Role(capabilities=(WORKSTATION,), refuses=HEAVY)}
+#: capability, and ``heavy_compute`` itself (D249: only a strong host runs it), is refused at deploy.
+ROLES: Final = {'light': Role(capabilities=(WORKSTATION,), refuses=(*HEAVY, CAPABILITY))}
 
 
 def capabilities(text: str) -> dict[str, dict[str, Any]]:

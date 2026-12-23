@@ -14,6 +14,7 @@ from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
 from dev_lab.dev import allocation, devservers, remote
 from dev_lab.dev.retired import family
+from dev_lab.dev.vendorseats import capability_seat_refusals
 from dev_lab.ops import clientkeys
 
 __all__ = [
@@ -36,6 +37,7 @@ __all__ = [
     'SSH',
     'SSH_HOLD',
     'VENDOR',
+    'VENDOR_FEATURE',
     'app_tables',
     'channel_defects',
     'check',
@@ -48,7 +50,14 @@ __all__ = [
 
 #: One vendor install's keys. ``seats`` (a positive int or "unlimited") is parsed by lab-commons ``seat_count`` in
 #: :func:`dev_lab.ops.configcheck.vendor_seat_defects`, not here: this module is on the hook path, the box is not.
-VENDOR: Final = {'seats': object, 'version': str, 'home': str, 'license_server': str, 'license_feature': str}
+#: ``in_use`` -- the live processes that mean a seat is taken (``{ process = [...] }``); every TABLE-valued key is a
+#: SUB-FEATURE of the vendor's license (``[dev.vendors.ansys.mapdl]``), its keys :data:`VENDOR_FEATURE` (D243: every
+#: software seat lives under ``[dev.vendors.<v>]``).
+VENDOR: Final = {
+    'seats': object, 'version': str, 'home': str, 'license_server': str, 'license_feature': str, 'in_use': dict,
+}  # fmt: skip
+#: A vendor sub-feature's keys: its own seats, what marks one taken, and its license feature name.
+VENDOR_FEATURE: Final = {'seats': object, 'in_use': dict, 'license_feature': str}
 #: Every ``[dev]`` key and its type; ``vendors`` and ``forges`` are tables of named entries.
 SCHEMA: Final = {
     'hpc': list, 'ref': str, 'os': str, 'forges': dict, 'vendors': dict, 'resources': dict, 'detect': dict,
@@ -97,7 +106,7 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: checkout); ``uv_python`` -- the ``UV_PYTHON`` this seat's user environment sets ON PURPOSE, rendered as
 #: ``[devhost] uv_python``, which silences the session-start notice of a pin the repo refuses
 #: (:mod:`dev_lab.dev.uvpin`); ``native_build_env`` -- the env overrides this machine's native builds run under (a
-#: weak host's low-memory profile), rendered as ``[devhost] native_build_env``
+#: light host's low-memory profile), rendered as ``[devhost] native_build_env``
 #: (:func:`dev_lab.dev.devdeclared.native_build_env`); ``persist`` -- the absolute root an EPHEMERAL box keeps across
 #: a reboot, rendered as ``[devhost] persist``: every tool home derives under it and session start rebuilds the rest
 #: (:func:`dev_lab.dev.devdeclared.persisted`, :mod:`dev_lab.dev.ephemeralbox`).
@@ -128,10 +137,12 @@ CHANNELS_TABLE: Final = 'agent'
 #: ``~/.git-credentials`` (a narrowly scoped bot token), every other host keeps the machine's own helper.
 HELPERS: Final = ('store',)
 #: The box's hardware; a SHARED box also declares the part this user holds (``allotted_*``), read before the total.
+#: ``class`` demotes a strong host to light, its one value ``"light"`` (D247; judged by
+#: :func:`dev_lab.dev.hostclass.class_defects`).
 #: ``memory`` and ``allotted_memory`` are sizes in GiB (``memory = "32 GiB"``, :mod:`lab_commons.quantity`).
 RESOURCES: Final = {
     'cpu': str, 'cores': int, 'logical_cores': int, 'memory': 'size', 'gpu': str, 'shared': bool,
-    'allotted_cores': int, 'allotted_memory': 'size', 'cpu_share': str,
+    'allotted_cores': int, 'allotted_memory': 'size', 'cpu_share': str, 'class': str,
 }  # fmt: skip
 #: How a shared box splits its CPU: ``session-fair`` -- evenly among the ACTIVE login sessions (all of it when alone).
 CPU_SHARES: Final = ('session-fair',)
@@ -309,7 +320,10 @@ def _shape(table: Mapping[str, Any], where: str) -> list[str]:
     vendors = table.get('vendors') if isinstance(table.get('vendors'), dict) else {}
     for name, vendor in vendors.items():
         if isinstance(vendor, dict):
-            found += _typed(vendor, VENDOR, f'{where}.vendors.{name}')
+            features = {k: v for k, v in vendor.items() if isinstance(v, dict) and k != 'in_use'}
+            found += _typed({k: v for k, v in vendor.items() if k not in features}, VENDOR, f'{where}.vendors.{name}')
+            found += [line for feature, row in features.items()
+                      for line in _typed(row, VENDOR_FEATURE, f'{where}.vendors.{name}.{feature}')]  # fmt: skip
         else:
             found.append(f'{where}.vendors.{name} must be a table')
     return found
@@ -356,6 +370,7 @@ def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> l
     found += [f'[dev].hpc_reach.{name} names no family [hpc.clusters] cluster; declared: {sorted(clusters)}'
               for name in _table(host.get('dev', {}), 'hpc_reach') if name not in clusters]  # fmt: skip
     found += [f'[dev].{key} is required (host or family file)' for key in REQUIRED if key not in merged]
+    found += capability_seat_refusals(host)
     return found + allocation.key_refusals(host)
 
 

@@ -210,8 +210,8 @@ def hardlink_notice(output: str, env: Mapping[str, str]) -> str | None:
     )
 
 
-#: The host file's ``[dev]`` key naming the environment this machine's native builds run under (a weak host's
-#: low-memory profile, e.g. thin LTO and one job), rendered under :data:`OWN_TABLE`.
+#: The ``[dev]`` key naming the environment this machine's native builds run under (a light host's low-memory
+#: profile, e.g. thin LTO and one job), in its host file or its profile (D243), rendered under :data:`OWN_TABLE`.
 NATIVE_BUILD_ENV: Final = 'native_build_env'
 
 

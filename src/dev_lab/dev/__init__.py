@@ -1009,7 +1009,10 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgetipred` -- a red integrate/main tip (``tests/cargo`` not PASS) is reported on every merge
   decision as trunk debt, never a wait (D167).
 * :mod:`dev_lab.dev.hookslive` -- HOOKS-LIVE-OR-LOUD: a session whose hooks do not run says so at its start.
-* :mod:`dev_lab.dev.hoststrength` -- a weak host (fewer than 8 declared physical cores) takes no native-heavy item.
+* :mod:`dev_lab.dev.hostclass` -- a host is light or strong, derived from its declared cores and memory (D243, D247);
+  a light host takes light work only.
+* :mod:`dev_lab.dev.vendorseats` -- software seats live under ``[dev.vendors.<v>]`` (D243); a host file's
+  ``[capabilities.<v>] seats`` is refused.
 * :mod:`dev_lab.dev.increment` -- an integration tip is verified incrementally: its nearest PASS ancestor plus what
   changed since.
 * :mod:`dev_lab.dev.indextree` -- the tree a checkout's index records, read without taking ``index.lock``.

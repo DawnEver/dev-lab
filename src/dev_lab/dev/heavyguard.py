@@ -1,7 +1,9 @@
 """NO-LOCAL-HEAVY, the agent's half: a command launching a repo's DECLARED heavy entry is refused on a workstation.
 
 User ruling 2026-11-26: a repo's core optimization programs never run on a workstation -- one froze the whole box and
-the user had to kill it. They run on the forge, an HPC executor or a declared compute host. The RUNTIME refusal is
+the user had to kill it. They run on the forge, an HPC executor or a declared compute host -- and, by D249, a STRONG
+workstation, whose render declares ``[capabilities.heavy_compute]`` from its class
+(:func:`dev_lab.dev.hostclass.runs_heavy_resources`); a light one stays refused. The RUNTIME refusal is
 the entry's own (:func:`lab_commons.box.heavy.require`, called first in its ``main``); this row names the door
 before the command is ever started, and a heavy test is never run where the capability is absent
 (:func:`mark_heavy_tests`, the family pytest plugin).
@@ -17,7 +19,8 @@ THE ENTRIES ARE THE REPO'S DATA, never this kit's. A repo declares them in its `
 ``LOCAL_RULES``); a pytest selection of the heavy need marker (:data:`lab_commons.box.heavy.CAPABILITY`) is part of
 every such row. The pattern is a PREFILTER: the host is judged by ``asks`` (:func:`main` ``--admit``), so the same row
 admits the command on a compute host, and the user's approval words on the line
-(:data:`lab_commons.hostenv.HEAVY_APPROVED_ENV`) admit it for that run.
+(:data:`lab_commons.hostenv.HEAVY_APPROVED_ENV`) admit it for that run. A refusal reads the host's CLASS
+(:mod:`dev_lab.dev.hostclass`, D247): on a light host it names the strong hosts the work moves to.
 """
 
 from __future__ import annotations
@@ -179,7 +182,19 @@ def _admit_refusal(payload: Mapping[str, object]) -> str | None:
     if not command or _APPROVED.search(command):
         return None
     why = refusal(command.strip().splitlines()[0])
-    return None if why is None else f'{why}\n{details_for(RULE)}'
+    return None if why is None else f'{why}\n{_class_line()}{details_for(RULE)}'
+
+
+def _class_line() -> str:
+    """The host's class line: on a light host the strong hosts heavy work moves to (:mod:`dev_lab.dev.hostclass`)."""
+    from dev_lab.dev import hostclass  # noqa: PLC0415 -- the hosts-config read, only on a refusal
+
+    try:
+        light = hostclass.light_here()
+    except ValueError as bad:  # a refused promotion names its own door
+        return f'{bad}\n'
+    strong = ', '.join(hostclass.strong_hosts()) or '(none declared)'
+    return f'{light.splitlines()[0]} Strong hosts: {strong}.\n' if light else ''
 
 
 def mark_heavy_tests(items: Sequence[pytest.Item], *, why: str | None) -> int:

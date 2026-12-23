@@ -32,7 +32,7 @@ from typing import Any, Final
 from lab_commons import config
 from lab_commons.hpc.grants import AccessRefused, Grant, Machine, load_grants
 
-from dev_lab.dev import devprofile, hoststrength
+from dev_lab.dev import devprofile, hostclass
 from dev_lab.dev.devschema import hpc_reach
 
 __all__ = [
@@ -180,7 +180,7 @@ def reaching_hosts(role: str) -> str:
     Measured 2026-12-12: ``look --account`` refused an account whose role this machine does not reach and named no
     machine that does, so the session could not tell where to run it.
     """
-    clone = hoststrength.hosts_clone()
+    clone = hostclass.hosts_clone()
     if clone is None or not (clone / 'hosts').is_dir():
         return f'Which machines reach role {role!r} is unread: this machine file names no hosts-config clone'
     found = []

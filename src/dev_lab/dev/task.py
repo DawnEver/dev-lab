@@ -46,7 +46,7 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
-    hoststrength,
+    hostclass,
     taskauthority,
     taskbatch,
     taskjournal,
@@ -504,8 +504,8 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
 
 
 def _seat_shown(seat: str) -> str:
-    """*seat* with its host's strength (:mod:`dev_lab.dev.hoststrength`), or ``(none)``."""
-    return f'{seat} [{hoststrength.strength(seat)}]' if seat else '(none)'
+    """*seat* with its host's class (:mod:`dev_lab.dev.hostclass`), or ``(none)``."""
+    return f'{seat} [{hostclass.describe(seat)}]' if seat else '(none)'
 
 
 def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
@@ -513,7 +513,7 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     words, dry = args.words, args.dry_run
     if args.verb == 'next':
         fields = taskmodules.fields_of(root, slug)
-        served, waits = _task_ready.claim(root, slug, cwd, _task_ready.weak_skip(root, fields), seat=args.seat or '',
+        served, waits = _task_ready.claim(root, slug, cwd, _task_ready.light_skip(root, fields), seat=args.seat or '',
                                           defer=tuple(args.defer or ()), reason=args.reason or '',
                                           dry_run=dry, scoped=bool(args.task))  # fmt: skip
         item = served.item

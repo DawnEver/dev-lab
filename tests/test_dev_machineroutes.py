@@ -26,6 +26,14 @@ def test_a_route_to_a_server_or_to_itself_is_no_defect() -> None:
     assert route_defects({'A': {**_A, 'ssh': {'host_keys': {'alpha-box': 'k'}}}, 'B': _B}) == []
 
 
+def test_an_account_declaring_its_vendor_seats_is_no_development_machine() -> None:
+    """D249: an account's ``[dev.vendors]`` holds its seats; a route naming it is no machine-to-machine route."""
+    account = {'deploy': {'host': 'login01'}, 'dev': {'vendors': {'solverx': {'seats': 2}}}}
+    a = {**_A, 'ssh': {'host_keys': {'c-u1': 'k'}}}
+    assert route_defects({'A': a, 'c-u1': account}) == []
+    assert route_defects({'A': a, 'c-u1': _B}), 'PLANTED CONTROL: a development machine of that name is refused'
+
+
 def test_every_route_kind_to_another_development_machine_is_refused_naming_both() -> None:
     cases = {
         'jump destination': {'jump': {'me@beta-box.lab.example.org': 'ops@server'}},

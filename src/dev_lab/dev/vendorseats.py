@@ -1,0 +1,56 @@
+"""SOFTWARE SEATS LIVE UNDER ``[dev.vendors.<v>]`` (D243): their render rows, and the refusal of any other spelling.
+
+A vendor's ``seats`` and each sub-feature's (``[dev.vendors.<vendor>.<name>]``, a table under the vendor) render as
+the machine file's ``[capabilities.<name>]`` (:func:`seat_rows`); a host file's own ``[capabilities.<name>] seats``
+(a development host's or, D249, an HPC account's) is refused naming the move, with no compatibility path
+(:func:`capability_seat_refusals`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, cast
+
+__all__ = ['capability_seat_refusals', 'seat_rows']
+
+
+def seat_rows(vendors: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """The ``[capabilities.<name>]`` rows *vendors* render: each vendor and sub-feature with ``seats > 0`` (D243).
+
+    A row carries ``seats`` and, when declared, ``in_use``; a sub-feature (a table under the vendor) is named alone.
+    """
+    rows: dict[str, dict[str, Any]] = {}
+    for name, vendor in vendors.items():
+        if not isinstance(vendor, Mapping):
+            continue
+        table = cast('Mapping[str, Any]', vendor)
+        tables: dict[str, Mapping[str, Any]] = {name: table}
+        tables.update(
+            {key: cast('Mapping[str, Any]', value) for key, value in table.items()
+             if isinstance(value, Mapping) and key != 'in_use'}
+        )  # fmt: skip
+        for row_name, row in tables.items():
+            if row.get('seats'):
+                rows[row_name] = {'seats': row['seats']} | ({'in_use': row['in_use']} if 'in_use' in row else {})
+    return rows
+
+
+def capability_seat_refusals(host: Mapping[str, Any]) -> list[str]:
+    """Each ``[capabilities.<name>] seats`` of a host file, refused with its move (D243, D249, no compatibility).
+
+    A software seat lives under ``[dev.vendors.<vendor>]`` (a sub-feature as ``[dev.vendors.<vendor>.<name>]``); the
+    render writes its ``[capabilities.<name>]`` row. A capability without seats (a marker) is not a seat.
+    """
+    held: object = host.get('capabilities')
+    table: Mapping[str, object] = cast('Mapping[str, object]', held) if isinstance(held, Mapping) else {}
+    return [
+        f'[capabilities.{name}] seats is a software seat read from [dev.vendors.<vendor>] only (D243, D249, no '
+        f'compatibility path).\nDoor: move it to [dev.vendors.{name}] seats, or to its vendor sub-feature '
+        f'[dev.vendors.<vendor>.{name}] seats (with its in_use), and drop the [capabilities.{name}] table'
+        for name, row in table.items()
+        if isinstance(row, Mapping) and 'seats' in row
+    ]
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)
