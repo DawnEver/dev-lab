@@ -20,6 +20,7 @@ from typing import Final
 
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.sessionworktrees import foreign
+from dev_lab.dev.taskhead import task_of
 
 __all__ = ['LIVE_SESSION', 'ROLE_CHECKOUT', 'live_session', 'moved_age_s']
 
@@ -49,8 +50,6 @@ def moved_age_s(tree: Path) -> float | None:
 
 def _on_integration(tree: Path) -> bool:
     """Whether *tree* works on a task's integration head, or on no branch that can be read."""
-    from dev_lab.dev.taskhead import task_of  # noqa: PLC0415 -- as role_checkout below
-
     branch = (git_out(tree, 'rev-parse', '--abbrev-ref', 'HEAD') or '').strip()
     return not branch or bool(task_of(branch))
 

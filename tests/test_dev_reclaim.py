@@ -395,6 +395,7 @@ def test_a_role_checkout_is_never_reclaimed_and_its_line_says_so(tmp_path: Path,
     home = work / '.claude' / 'worktrees'
     _run(home / 'landed', 'branch', '-m', 'pr/integrator/integration')
     _run(home / 'squashed', 'branch', '-m', 'pr/integrator/side')
+    _settled(work)  # a rename writes the reflog
 
     def bound(tree: Path) -> str:
         return 'task integrator@a1' if tree.name in {'landed', 'squashed'} else ''

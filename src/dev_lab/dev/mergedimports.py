@@ -125,8 +125,9 @@ def _imports(node: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
 def _exported(tree: ast.Module) -> Iterator[ast.Constant]:
     """Each name *tree*'s ``__all__`` states as a literal, wherever a statement of the module sets or extends it."""
     for node in tree.body:
-        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, 'target', None)]
-        value = getattr(node, 'value', None)
+        if not isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign):
+            continue
+        targets, value = node.targets if isinstance(node, ast.Assign) else [node.target], node.value
         if any(isinstance(one, ast.Name) and one.id == '__all__' for one in targets) and value is not None:
             yield from (
                 item
