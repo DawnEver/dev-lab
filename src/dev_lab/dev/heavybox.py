@@ -401,6 +401,11 @@ def build_env(cost: dict[str, float]) -> dict[str, str]:
     return {JOBS_ENV: str(int(cost['cpu']))} if cost else {}
 
 
+def unboxed(cargo_command: str) -> bool:
+    """Whether ``cargo <cargo_command>`` runs as is: it compiles nothing, a claim holds the tree, or no enforcer."""
+    return cargo_command in LIGHT or inside_a_claim() or sys.platform in UNENFORCED_PLATFORMS
+
+
 def boxed(
     argv: Sequence[str],
     cargo_command: str,
@@ -412,10 +417,10 @@ def boxed(
 ) -> tuple[list[str], Path | None]:
     """*argv* (``cargo <cargo_command> ...``) run in the box at *cost* (:func:`cargo_cost`), and the record to read.
 
-    A :data:`LIGHT` command, a tree the box already holds, or an unenforced platform runs *argv* as is (record
-    ``None``); otherwise ``-j`` is *cost*'s cores -- the claim, never more (v1 #1278) -- admitted within *queue_s*.
+    An :func:`unboxed` command runs *argv* as is (record ``None``); otherwise ``-j`` is *cost*'s cores -- the claim,
+    never more (v1 #1278) -- admitted within *queue_s*.
     """
-    if cargo_command in LIGHT or inside_a_claim() or sys.platform in UNENFORCED_PLATFORMS:
+    if unboxed(cargo_command):
         return list(argv), None
     at = list(argv).index(cargo_command) + 1
     run = [*argv[:at], '-j', str(int(cost['cpu'])), *argv[at:]]
