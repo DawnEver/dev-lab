@@ -231,12 +231,14 @@ def test_the_door_runs_the_ws5_case_at_the_callers_j1(monkeypatch: pytest.Monkey
         (['check', '-p', 'native_core', '--tests'], 'Cargo.toml#check -p native_core'),
         (['test', '--package=b', '-p', 'a', '--', '-p', 'x'], 'Cargo.toml#test -p a -p b'),
         (['check', '-pa'], 'Cargo.toml#check -p a'),
-        (['check', '--workspace', '-p', 'a'], 'Cargo.toml'),
-        (['check', '--tests'], 'Cargo.toml'),
+        (['test', '--workspace', '-p', 'a'], 'Cargo.toml'),
+        (['test', '--tests'], 'Cargo.toml'),
+        (['check', '--workspace', '-p', 'a'], 'Cargo.toml#check'),
+        (['clippy'], 'Cargo.toml#clippy'),
     ],
 )
 def test_a_package_selection_is_learned_under_its_own_key(args: list[str], key: str) -> None:
-    """v1 c165803: the key names the selected packages and the verb; the whole workspace keeps the manifest."""
+    """v1 c165803: the key names the selected packages and the verb; a whole linked build keeps the manifest."""
     assert cargobox.priced_as(args, 'Cargo.toml') == key
 
 
