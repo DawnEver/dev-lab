@@ -238,15 +238,20 @@ def workspaces(root: Path, tracked: Iterable[str]) -> tuple[str, ...]:
 
 
 def argv(cargo: str, manifest: str, command: str) -> list[str]:
-    """The cargo argv of one :data:`COMMANDS` entry -- or ``check``, ``forge land``'s compile gate -- for *manifest*."""
+    """The cargo argv of one :data:`COMMANDS` entry -- or ``check``, ``forge land``'s compile gate -- for *manifest*.
+
+    A judged command names EVERY failure: cargo stops at the first failing test binary or crate otherwise, and a head
+    with new failures behind that point read equal to its base (measured 2026-12-22 on the first full cluster run).
+    """
     tail = {
         'check': ['--workspace', '--all-targets', '--locked'],
         'fmt': ['--all', '--', '--check'],
-        'clippy': ['--workspace', '--all-targets', '--locked', JSON, '--', *clippy_flags()],  # JSON: findings
+        'clippy': ['--workspace', '--all-targets', '--locked', '--keep-going', JSON, '--', *clippy_flags()],
         # rustdoc's own flags as a --config, so the deny rides the argv on every host, not an env to forget.
-        'doc': ['--workspace', '--no-deps', '--locked', JSON, '--config', 'build.rustdocflags=["-D", "warnings"]'],
-        'test': ['--workspace', '--locked'],
-    }[command]
+        'doc': ['--workspace', '--no-deps', '--locked', '--keep-going', JSON,
+                '--config', 'build.rustdocflags=["-D", "warnings"]'],
+        'test': ['--workspace', '--locked', '--no-fail-fast'],
+    }[command]  # fmt: skip
     return [cargo, command, '--manifest-path', manifest, *tail]
 
 
@@ -287,9 +292,8 @@ def crate_step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    return _boxed_tee(
-        root, name, [cargo, 'test', '--manifest-path', manifest, '--locked'], 'test', handle=handle, tee=tee
-    )
+    child = [cargo, 'test', '--manifest-path', manifest, '--locked', '--no-fail-fast']
+    return _boxed_tee(root, name, child, 'test', handle=handle, tee=tee)
 
 
 def items(root: Path, sha: str, collect: str = '') -> list[dict[str, str]]:

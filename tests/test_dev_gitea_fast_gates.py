@@ -170,7 +170,10 @@ def test_the_cargo_item_runs_one_command_and_a_red_returns_naming_it(monkeypatch
     monkeypatch.setattr(cargostep, 'spawn_captured', spawn)
     failed = cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'clippy'})
     node = 'cargo clippy rust/Cargo.toml'
-    said = f'{node} exited 101: 1 finding(s): clippy::unwrap_used@src/lib.rs'
+    said = (
+        f'{node} exited 101: 1 finding(s): clippy::unwrap_used@src/lib.rs\n'
+        'clippy::unwrap_used@src/lib.rs -- error: used `unwrap()`'
+    )
     failures = {f'{node}::clippy::unwrap_used@src/lib.rs': 'error: used `unwrap()`'}
     reason = {'kind': 'finding', 'text': said}
     assert failed == {
