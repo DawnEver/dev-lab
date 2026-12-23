@@ -6,12 +6,14 @@ PLANTED CONTROL: a record written without ``--assign`` carries no ``accounts``; 
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from dev_lab.dev.forge import Forge, UnreadableRemote
+from dev_lab.dev.forge import Forge
+from dev_lab.dev.forgehome import home
 from dev_lab.dev.hpcaccount import allocate as allocating
 
 
@@ -32,8 +34,8 @@ class _Store:
 class _Client:
     """One repo's forge: PR ``n`` there has the head ``pr/<repo>-<n>``; PR 404 is unreadable."""
 
-    def __init__(self, repo: str) -> None:
-        self.forge = Forge('forge.example.org', 'o', repo)
+    def __init__(self, forge: Forge) -> None:
+        self.forge = forge
 
     def pr_view(self, number: int) -> SimpleNamespace:
         if number == 404:
@@ -42,12 +44,18 @@ class _Client:
         return SimpleNamespace(head=f'pr/{self.forge.repo}-{number}')
 
 
-def _client_for(_root: Path, *, repo: str = '') -> _Client:
-    """The checkout is repo-a; ``alias`` is the catalogue's name of Repo-B, and ``typo`` names nothing."""
-    if repo == 'typo':
-        msg = "--repo 'typo' names no family repo"
-        raise UnreadableRemote(msg)
-    return _Client({'': 'repo-a', 'alias': 'Repo-B'}.get(repo, repo))
+#: The family layer's catalogue: ``alias`` is its name of Repo-B, and it names no ``typo``.
+CATALOGUE = {
+    'family_repos': {
+        'alias': {'remote': 'https://forge.example.org/o/Repo-B.git'},
+        'repo-c': {'remote': 'https://forge.example.org/o/repo-c.git'},
+    }
+}
+
+
+def _client_for(root: Path, *, repo: str = '', live: Mapping[str, object] | None = None) -> _Client:
+    """The checkout is repo-a; with no *live* the machine file alone is read, which holds no catalogue."""
+    return _Client(home(root, Forge('forge.example.org', 'o', 'repo-a'), live or {}, repo=repo).forge)
 
 
 @pytest.fixture
@@ -55,6 +63,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> _Store:
     held = _Store()
     monkeypatch.setattr(allocating, 'allocation_store', lambda: held)
     monkeypatch.setattr(allocating, 'client_for', _client_for)
+    monkeypatch.setattr(allocating, 'section', lambda name: CATALOGUE[name])
     return held
 
 
@@ -90,8 +99,8 @@ def test_show_prints_the_claims_in_force_with_their_end(store: _Store, capsys: p
 @pytest.mark.parametrize(
     ('words', 'why'),
     [
-        (['/typo=none'], 'names no family repo'),
-        (['/typo=#7'], 'names no family repo'),
+        (['/typo=none'], 'name one of alias, repo-c'),
+        (['/typo=#7'], 'name one of alias, repo-c'),
         (['/repo-c=#404'], '/repo-c=<branch>'),
         (['#404'], 'no such pull request'),
         (['acct1=none', 'acct1=main'], 'stands alone'),

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import lab_commons.launch as _door
+from lab_commons.config import section
 from lab_commons.hpc.allocation import (
     BORROWS,
     EVERY_ACCOUNT,
@@ -35,6 +36,8 @@ from lab_commons.hpc.allocation import (
 from lab_commons.hpc.grants import Session
 from lab_commons.log import emit
 
+from dev_lab.dev.familymanifest import FAMILY_TABLE
+from dev_lab.dev.forge import UnreadableRemote
 from dev_lab.dev.forgeaffinity import repo_key
 from dev_lab.dev.forgeclient import client_for
 
@@ -128,7 +131,15 @@ def _claim(key: str, ref: str) -> str:
     number = int(ref[1:]) if ref[:1] == '#' and ref[1:].isdigit() else None
     if not repo and number is None:
         return f'{key}={ref}'
-    client = client_for(Path.cwd(), repo=repo)
+    # a repo is named by the family layer's catalogue, which the machine file alone does not hold
+    rows = section(FAMILY_TABLE) if repo else {}
+    try:
+        client = client_for(Path.cwd(), repo=repo, live={FAMILY_TABLE: rows} if repo else None)
+    except UnreadableRemote as bad:
+        if not repo:
+            raise
+        msg = f'no [{FAMILY_TABLE}] row is the repo {repo!r} of {key!r}: name one of {", ".join(sorted(rows))}'
+        raise OSError(msg) from bad
     if number is not None:
         try:
             branch = client.pr_view(number).head
