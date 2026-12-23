@@ -36,7 +36,8 @@ block", user, translated; D174) waives every landing gate but a security finding
 :data:`PRODUCER`, :data:`REVIEW`, :data:`HAND_EDITED`, :data:`PROPOSED`
 and admission's body test-evidence clause are not asked. :data:`JUDGE_SECURITY` is always asked. What break-glass
 still meets (user ruling D177) is admission's merge-conflict clause (git cannot merge it) and the owner-DAG check
-(:data:`OWNER_DAG`); the side-head refusal (D219), the layout check and the opt-in
+(:data:`OWNER_DAG`), and the merged result compiles (:mod:`dev_lab.dev.mergecompiles`, user ruling D60 of
+mesh-discretization); the side-head refusal (D219), the layout check and the opt-in
 :func:`~dev_lab.dev.forgegates.breakglass_walls` are waived with the rest. The frozen-file receipt is promotion's,
 where break-glass waives
 it for every frozen file but the dependency-bearing ones (:mod:`dev_lab.dev.breakglasswaiver`, D174).
@@ -48,7 +49,7 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import seatreview
+from dev_lab.dev import mergecompiles, seatreview
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgegates import Wall, static_walls
@@ -162,6 +163,9 @@ def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wa
 
     A trunk test a merge of the PR dropped unnamed (:mod:`dev_lab.dev.mergeloss`) holds here too (D269), asked last:
     it reads every merge the PR adds. An audit that could not read is said and holds nothing.
+
+    Then, with nothing else against it, the MERGED RESULT is compiled (:mod:`dev_lab.dev.mergecompiles`): the dearest
+    question, minutes long, is put only to a PR that would land.
     """
     walls = landing_walls(root, client, pull, breakglass=True)
     if not walls:
@@ -169,6 +173,9 @@ def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wa
         walls = [Wall(LOST_TEST, f'#{pull.number} head {pull.head_sha[:12]}: {line}', LOST_DOOR) for line in lost]
         if unread:
             emit(f'[breakglass] #{pull.number} {LOST_TEST} (said, not held): {unread}', err=True)
+    if not walls and (why := mergecompiles.problem(root, pull.base, pull.head_sha)):
+        said = f'#{pull.number} head {pull.head_sha[:12]} merged into {pull.base}: {why}'
+        walls = [Wall(mergecompiles.RULE_ID, said, mergecompiles.DOOR)]
     if any(wall.rule == REVIEW for wall in walls):
         ask_now(client, pull.number, pull.head_sha)
     return walls
