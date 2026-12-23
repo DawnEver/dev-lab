@@ -157,13 +157,13 @@ def _union(root: Path, path: str, pins: dict[str, str | None]) -> tuple[bytes | 
 
 
 def _unions(
-    root: Path, sides: tuple[dict[str, str], dict[str, str], dict[str, str]]
+    spec: Freezing, root: Path, sides: tuple[dict[str, str], dict[str, str], dict[str, str]]
 ) -> tuple[dict[str, bytes], list[str]]:
     """Each pinned file git left conflicted: its composed bytes, or a line naming why the seat resolves it."""
     ours, theirs, base = sides
     unions: dict[str, bytes] = {}
     left: list[str] = []
-    for path in sorted(set(ours) | set(theirs)):
+    for path in sorted((set(ours) | set(theirs)) - {spec.file}):
         if not git(root, 'ls-files', '--unmerged', '--', path):
             continue
         pins = {'HEAD': ours.get(path), 'MERGE_HEAD': theirs.get(path), 'the base': base.get(path)}
@@ -198,7 +198,7 @@ def resolve(spec: Freezing, root: Path) -> tuple[list[str], list[str]]:
         theirs_text, theirs, theirs_rows = _freeze_at(spec, root, 'MERGE_HEAD')
     except (RuntimeError, ValueError) as exc:
         return [f'a parent`s {spec.file} cannot be read: {exc}'], []
-    unions, left = _unions(root, (ours, theirs, _base_pins(spec, root)))
+    unions, left = _unions(spec, root, (ours, theirs, _base_pins(spec, root)))
     for path, data in unions.items():
         (root / path).write_bytes(data)
     if unions:

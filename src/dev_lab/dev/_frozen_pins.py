@@ -12,7 +12,6 @@ freeze file and later revert the moved pin, so there the lag is said and the nex
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING
 
 from dev_lab.dev._frozen_apply import set_row
@@ -71,7 +70,8 @@ def settle(root: Path) -> list[str]:
     if not pins:
         return []
     said = [f'{path}: {oid[:12] if oid else "deleted, its row removed"}' for path, oid in sorted(pins.items())]
-    if pathspec_commit(os.environ):
+    index = git(root, 'rev-parse', '--git-path', 'index').decode('utf-8').strip()  # the one this commit is built in
+    if pathspec_commit({'GIT_INDEX_FILE': index}):
         return [
             f'{name} lags behind {line} -- a pathspec commit cannot move it, the next plain commit does'
             for line in said

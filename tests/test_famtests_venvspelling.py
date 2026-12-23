@@ -139,7 +139,9 @@ SOURCE = Path(__file__).resolve().parent.parent / 'src'
 #: promote; measured by CI's walk on #1986 6d951169): floor 1093 (1118 - 1074 = 44 outgrew the 40 margin).
 #: RE-TAKEN 2026-12-19 AT 1134 (the walk on #2090 b72a40a28 after taskroles and cargowall): floor 1109 (1134 - 1093 =
 #: 41 outgrew the 40 margin).
-FILE_FLOOR = 1109
+#: RE-TAKEN 2026-12-23 AT 1151 (the walk on #2227 after _frozen_pins and _frozen_unreceipted): floor 1126 (1151 - 1109
+#: = 42 outgrew the 40 margin).
+FILE_FLOOR = 1126
 
 
 def _tree() -> dict[str, str]:

@@ -270,7 +270,7 @@ def tick(
     cards: Sequence[HostCard] = (),
     verify: Sequence[str] | None = None,
     borrow: bool | None = None,
-    allocation: Callable[[Client], str | None] | None = None,
+    allocation: Callable[[Client], str | None] = _allocation,
     runs_tests: bool | None = None,
     yields: Callable[[Candidate], str] | None = None,
     slice_s: float | None = None,
@@ -367,7 +367,6 @@ def tick(
     cost = expected_cost(learned_now, schedule.prior_cost_h, cores=cores)
     room = supply or whole(machine or 'this host', cluster=bool(serve.hpc))
     sized = demand or demand_of(root, cluster=bool(serve.hpc), history=history, room=room)
-    record = (allocation or _allocation)(built) if serve.hpc else None
     taken = ClaimPass(
         root, built, serve, me, now, schedule, usage, dry_run, repo=repo, supply=room,
         size=sized, unsubmitted_held=unsubmitted_held,
@@ -379,7 +378,7 @@ def tick(
         files_held=account_files_held if serve.hpc else lambda: '', seat_role=role,
         request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
         seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
-        cores_held=cores_held, request_cap=request_cap, allocation=record,
+        cores_held=cores_held, request_cap=request_cap, allocation=(record := allocation(built) if serve.hpc else None),
         runs_tests=bool(serve.hpc) and (seat_runs_tests(root) if runs_tests is None else runs_tests),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches
