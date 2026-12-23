@@ -8,6 +8,9 @@ nothing said it of Python before the tests ran.
 runs. Its own packages are what stands directly under ``src/``, and ``tests``. It sees names, not errors raised while
 importing.
 
+A NAME A MODULE EXPORTS IS ASKED OF THE MODULE ITSELF: a merge that keeps an old ``__all__`` beside its renamed names
+exports what is not there, and no import says so until somebody asks for it.
+
 WHAT IS NOT JUDGED, because the reading cannot know: a module that binds names at run time (a star import, a module
 ``__getattr__``, ``globals()``); an import under ``try`` with a handler, which states its own way on; a module the
 tree's ignore rules leave out, which a build makes.
@@ -119,8 +122,24 @@ def _imports(node: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
             yield from _imports(below)
 
 
+def _exported(tree: ast.Module) -> Iterator[ast.Constant]:
+    """Each name *tree*'s ``__all__`` states as a literal, wherever a statement of the module sets or extends it."""
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, 'target', None)]
+        value = getattr(node, 'value', None)
+        if any(isinstance(one, ast.Name) and one.id == '__all__' for one in targets) and value is not None:
+            yield from (
+                item
+                for held in ast.walk(value)
+                if isinstance(held, ast.List | ast.Tuple)
+                for item in held.elts
+                if isinstance(item, ast.Constant) and isinstance(item.value, str)
+            )
+
+
 def _wanted(path: str, tree: ast.Module) -> Iterator[_Wanted]:
     here, package = _dotted(path)
+    yield from (_Wanted(f'{path}:{one.lineno}', here, str(one.value)) for one in _exported(tree))
     for node in _imports(tree):
         at = f'{path}:{node.lineno}'
         if isinstance(node, ast.Import):
@@ -157,7 +176,7 @@ def _missing(want: _Wanted, modules: Mapping[str, _Module], packages: set[str]) 
 
 
 def unbound(root: Path, tree: str) -> dict[str, str]:
-    """Each import of *tree*'s own Python that names nothing there: what is missing -> the first place asking it.
+    """Each import and export of *tree*'s own Python that names nothing: what is missing -> the first place asking it.
 
     A file that is no Python is named with its own error. Keyed by what is missing, not by line, so two trees compare.
     """
