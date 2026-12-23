@@ -65,7 +65,8 @@ pass_files = true
 # USER-FROZEN-FILES (dev_lab.dev.frozen, user ruling 2026-11-24): in a repo declaring [tool.dev_lab.freeze], a
 # commit changing a frozen file's bytes, deleting it, or adding a path outside freeze.toml's `tracked` is refused ON
 # THE REGISTERED TRUNK only; on every other branch it is said and admitted (user ruling D82: receipts gate
-# `integrate promote`, never landing on integration).
+# `integrate promote`, never landing on integration), after the row itself moved the pin of each changed frozen path
+# (user ruling 2026-12-23, dev_lab.dev._frozen_pins).
 # Opt-in; a repo that does not declare it is never judged. The always-on family check is the CI half.
 [[pre-commit]]
 id = "frozen-files"

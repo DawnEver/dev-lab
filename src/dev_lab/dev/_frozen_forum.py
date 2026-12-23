@@ -207,50 +207,70 @@ def unreceipted(root: Path, trunk: str | None, sha: str, journal: Callable[[str]
     :mod:`dev_lab.dev._frozen_receipts`), so several small receipts settle one promotion; a rows-mode change under a
     ``Forum-Pass`` is settled by the user's ratification of its forum row or by a receipt covering its rows.
     """
-    from dev_lab.dev import _frozen_receipts, frozen  # noqa: PLC0415 -- the freeze judgment
+    from dev_lab.dev import _frozen_receipts, _frozen_rows, _frozen_unreceipted, frozen  # noqa: PLC0415 -- the judgment
     from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
 
-    repo = _repo_at(root, sha)
-    text = _at(root, sha, frozen.FREEZE_FILE)
+    fork = git_or_none(root, 'merge-base', trunk, sha) if trunk else None
+    base = fork.decode().strip() if fork else None
+    repo, text = _repo_at(root, sha), _at(root, sha, frozen.FREEZE_FILE)
+    was = _at(root, base, frozen.FREEZE_FILE) if base and _repo_at(root, base) is not None else None
     if repo is None or text is None:
-        return []
+        if was is None:
+            return []
+        gone = f'{frozen.FREEZE_FILE} is deleted' if text is None else '[tool.dev_lab.freeze] is no longer declared'
+        return [f'{_frozen_unreceipted.REMOVES}: {gone} at {sha[:12]}, so nothing the user froze is judged any more']
     try:
         freeze = frozen.parse(text.decode('utf-8'))
     except ValueError as exc:
         return [f'{frozen.FREEZE_FILE} at {sha[:12]} cannot be read: {exc}']
-    fork = git_or_none(root, 'merge-base', trunk, sha) if trunk else None
-    base = _at(root, fork.decode().strip(), frozen.FREEZE_FILE) if fork else None
     try:
-        before = frozen.parse(base.decode('utf-8')) if base is not None else None
+        before = frozen.parse(was.decode('utf-8')) if was is not None else None
     except ValueError:
         before = None
-    receipt = _at(root, sha, frozen.RECEIPT_FILE)
-    problems = [
-        f'{frozen.FREEZE_FILE} at {sha[:12]}: {problem}'
-        for problem in frozen.consent_problems(repo, before, freeze, receipt)
-    ]
-    held, _ = _frozen_receipts.covered(repo, receipt, frozen.issuer_key())
-    listed = git_or_none(root, 'log', '--format=%H%x01%B%x00', sha, *([f'^{trunk}'] if trunk else []))
-    messages: list[str] = []
-    for entry in filter(None, (listed or b'').decode('utf-8').split('\0')):
+    receipt, key = _at(root, sha, frozen.RECEIPT_FILE), frozen.issuer_key()
+    if _frozen_receipts.is_retired_format(receipt) and _frozen_receipts.freeze_changes(before, freeze):
+        return [_frozen_receipts.retired_format_refusal()]
+    held, unread = _frozen_receipts.covered(repo, receipt, key)
+    seen = _frozen_unreceipted.ruled(repo, receipt, before, key)
+    entries = _frozen_unreceipted.entries(root, held, before, freeze, seen)
+    problems = [f'{frozen.FREEZE_FILE} at {sha[:12]}: {line}' for line in [*entries, *(unread if entries else ())]]
+    cited: set[Row] = _frozen_unreceipted.rows_seen(root, base, seen) if base and freeze.rows else set()
+    for commit, message in _touching(root, trunk, sha, freeze.rows):
+        found = grants([message])
+        if not found and not _frozen_rows.citations([message]):
+            continue
+        changed = _rows_changed(root, commit, freeze.rows)
+        cited |= changed
+        if found:
+            problems += _unratified(commit, found, changed=changed, held=held, journal=journal)
+    return problems + _span_problems(root, (base, sha), (before, freeze), held, cited)
+
+
+def _touching(root: Path, trunk: str | None, sha: str, rows: frozenset[str]) -> list[tuple[str, str]]:
+    """Each commit of ``trunk..sha`` touching a rows-mode path, with its message: only those can settle a row."""
+    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
+
+    if not rows:
+        return []
+    span = [sha, *([f'^{trunk}'] if trunk else [])]
+    listed = git_or_none(root, 'log', '--full-history', '--format=%H%x01%B%x00', *span, '--', *sorted(rows))
+    found: list[tuple[str, str]] = []
+    for entry in filter(str.strip, (listed or b'').decode('utf-8').split('\0')):
         commit, _, message = entry.strip().partition('\x01')
-        messages.append(message)
-        if found := grants([message]):
-            problems += _unratified(root, commit, found, rows=freeze.rows, held=held, journal=journal)
-    base = fork.decode().strip() if fork else None
-    return problems + _span_problems(root, (base, sha), (before, freeze), held, messages)
+        found.append((commit, message))
+    return found
 
 
 def _span_problems(
-    root: Path, span: tuple[str | None, str], freezes: tuple[Freeze | None, Freeze], held: set[Row], messages: list[str]
+    root: Path, span: tuple[str | None, str], freezes: tuple[Freeze | None, Freeze], held: set[Row], cited: set[Row]
 ) -> list[str]:
     """What the commit gates judged at landing before user ruling D82, judged once over the promoted span instead.
 
     A pinned path the span touches must match its pin at the tip (:func:`dev_lab.dev.frozen.judge`); a RULED
-    rows-mode row it changes, uncovered by a receipt, must be cited by a ``User-Ruling`` or ``Forum-Pass`` trailer
-    of the span (a forum grant is then judged by :func:`_unratified`).
+    rows-mode row it changes, uncovered by a receipt, must be in *cited*: the rows, as they now stand, that commits
+    carrying a ``User-Ruling`` or ``Forum-Pass`` changed. One citation in the span settles no other commit's row.
     """
-    from dev_lab.dev import _frozen_rows, frozen  # noqa: PLC0415 -- the freeze judgment
+    from dev_lab.dev import _frozen_rows, _frozen_unreceipted, frozen  # noqa: PLC0415 -- the freeze judgment
     from dev_lab.dev._frozen_receipts import Row  # noqa: PLC0415 -- the freeze modules import this one
     from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
 
@@ -261,17 +281,15 @@ def _span_problems(
     problems: list[str] = []
     if any(_covers(pinned, n) for n in names):
         problems += [f'{sha[:12]}: {p}' for p in frozen.judge(freeze, lambda p: _object(root, sha, p))]
-    if not (base and freeze.rows) or _frozen_rows.citations(messages) or grants(messages):
+    if not (base and freeze.rows):
         return problems
+    changed: dict[Row, str] = {}
     for name in sorted(n for n in names if n.endswith('.toml') and _covers(freeze.rows, n)):
         old, new = _at(root, base, name), _at(root, sha, name)
         texts = (old.decode('utf-8') if old else None, new.decode('utf-8') if new else None)
-        problems += [
-            f'{sha[:12]}: {need} -- {_frozen_rows.DOOR}'
-            for need, key, digest in _frozen_rows.changes(name, *texts)
-            if Row(name, key, digest) not in held
-        ]
-    return problems
+        changed |= {Row(name, key, digest): need for need, key, digest in _frozen_rows.changes(name, *texts)}
+    needs = _frozen_unreceipted.uncited(changed, held, cited)
+    return problems + [f'{sha[:12]}: {need} -- {_frozen_rows.DOOR}' for need in needs]
 
 
 #: git's empty tree: the base of a span with no trunk.
@@ -309,18 +327,16 @@ def _rows_changed(root: Path, commit: str, rows: frozenset[str]) -> set[Row]:
 
 
 def _unratified(
-    root: Path,
     commit: str,
     found: list[Grant],
     *,
-    rows: frozenset[str],
+    changed: set[Row],
     held: set[Row],
     journal: Callable[[str], str],
 ) -> list[str]:
     """The rows grants of one *commit* still unsettled: neither ratified by the user nor covered by a receipt."""
     from dev_lab.dev.taskjournal import USER_RULING  # noqa: PLC0415
 
-    changed: set[Row] = _rows_changed(root, commit, rows) if rows else set()
     if not changed or changed <= held:
         return []
     problems: list[str] = []

@@ -162,7 +162,7 @@ class Diagnosis(StrEnum):
     DIVERGED = 'diverged'
     #: Another local process moved the ref between this command's read and its write: a later attempt can land.
     REF_LOCK_CONTENTION = 'ref-lock-contention'
-    #: git found an index.lock: a live git finishes; one left behind is cleared by ``dev_lab.dev.indexlock``.
+    #: git found an index.lock or packed-refs.lock: a live git finishes; ``indexlock`` clears a stale one.
     INDEX_LOCK = 'index-lock'
     STOPPED_BY_CALLER = 'stopped-by-caller'
     #: Every allowed attempt failed retryably with the SAME output: whatever each was classified, a retry has been

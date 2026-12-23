@@ -1259,7 +1259,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_forum.py',
         'PLC0415',
-        'from dev_lab.dev import _frozen_receipts, frozen',
+        'from dev_lab.dev import _frozen_receipts, _frozen_rows, _frozen_unreceipted, frozen',
     ): 'the freeze judgment',
     (
         'src/dev_lab/dev/_frozen_forum.py',
@@ -1277,8 +1277,18 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_forum.py',
         'PLC0415',
-        'from dev_lab.dev import _frozen_rows, frozen',
+        'from dev_lab.dev import _frozen_rows, _frozen_unreceipted, frozen',
     ): 'the freeze judgment',
+    (
+        'src/dev_lab/dev/_frozen_pins.py',
+        'PLC0415',
+        'from dev_lab.dev import frozen',
+    ): 'the freeze module imports this one',
+    (
+        'src/dev_lab/dev/_frozen_pins.py',
+        'PLC0415',
+        'from dev_lab.dev.githooks.runner import pathspec_commit',
+    ): 'the freeze check runs on every commit; only one whose pin lags asks how its index was built',
     (
         'src/dev_lab/dev/_frozen_forum.py',
         'PLC0415',

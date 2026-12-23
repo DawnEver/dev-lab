@@ -322,8 +322,7 @@
           "uses": "actions/download-artifact@v4",
           "with": {
             "pattern": "shard-*",
-            "path": "${{ runner.temp }}/shard-records",
-            "merge-multiple": true
+            "path": "${{ runner.temp }}/shard-records"
           }
         },
         {

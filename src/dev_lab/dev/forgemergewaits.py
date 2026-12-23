@@ -204,13 +204,22 @@ def green_waits(
 ) -> list[str]:
     """Why *head* is not green as *tests* (its ``tests`` kind) posts it; break-glass reads green through this alone.
 
-    :func:`actions_wait` for ``ci``, else the security check and the test parts a serve host posts.
+    :func:`actions_wait` for ``ci``, else the security check and the test parts a serve host posts. A GATING PART
+    WITHOUT A VERDICT IS NEVER GREEN (:func:`_unsettled`): a part the environment lost is no fault of the author's, so
+    :func:`parts_wait` does not hold it against them, but nothing passed either. 2026-12-23: the open wave landed a
+    head whose ``tests/base`` stood ``error: inconclusive``, under the words "its test parts stand green".
     """
     if tests == CI:
         waits = [actions_wait(head, statuses, systems=systems, hosted=hosted)]
     else:
         waits = [security_wait(statuses), parts_wait(head, statuses, systems=systems, hosted=hosted)]
-    return [wait for wait in waits if wait is not None]
+    return [wait for wait in (*waits, _unsettled(statuses, systems=systems, hosted=hosted)) if wait is not None]
+
+
+def _unsettled(statuses: Sequence[CommitStatus], *, systems: Collection[str], hosted: Collection[str]) -> str | None:
+    """The gating parts that ended without a verdict (:func:`requeued_parts`), each by name; ``None`` when none did."""
+    lost = [name for name in sorted(requeued_parts(statuses)) if gates(name, systems=systems, hosted=hosted)]
+    return f'no verdict of {", ".join(part_context(name) for name in lost)}: it did not pass' if lost else None
 
 
 def status_waits(

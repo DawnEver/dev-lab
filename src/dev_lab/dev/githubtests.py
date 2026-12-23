@@ -6,7 +6,7 @@ workstation -- ever produces a test part of a GitHub repo. Every place that coul
 * the family's roles binding (:func:`family_refusals`): ``[roles.github] tests``, or a GitHub repo's
   ``[roles.repos."<owner>/<repo>"] tests``, bound to anything but ``"ci"``;
 * an HPC account's ``[deploy] repos`` row (:func:`account_refusals`): a GitHub repo (its remote read from the row,
-  else its ``[family_repos]`` row) that declares ``verify`` or ``claims`` -- an account may deploy one as the kit,
+  else its ``[family_repos]`` row) that declares ``verify`` -- an account may deploy one as the kit,
   never verify it (user ruling 2026-12-06) -- or that the family binds a role of to THIS account's grant;
 * a cluster seat's ``forge serve`` on a GitHub repo (:func:`github_serve_refusal`): refused before it reads a part;
 * the repo itself (:func:`dev_lab.dev.rolecheck.repo_refusals`): a required part GitHub Actions does not post.
@@ -44,8 +44,8 @@ FORGE: Final = 'github'
 DOOR: Final = 'its parts come from GitHub Actions: declare them in [tool.dev_lab.parts] hosted'
 #: Why an account never verifies a GitHub repo, and the door: who verifies it instead.
 VERIFIER: Final = 'GitHub CI is its verifier'
-#: The ``[deploy] repos`` keys that make an account verify a repo (its parts, its claims).
-VERIFYING_KEYS: Final = ('verify', 'claims')
+#: The ``[deploy] repos`` keys that make an account verify a repo (its parts).
+VERIFYING_KEYS: Final = ('verify',)
 
 
 def _slug(url: str) -> str | None:
@@ -139,5 +139,5 @@ def github_serve_refusal(repo_url: str) -> str | None:
         return None
     return (
         f'{repo_url} is on github.com: a cluster account never verifies a GitHub repo ({RULE}) -- {VERIFIER}; '
-        'serve it nowhere here, and drop any verify or claims on its [deploy] repos row'
+        'serve it nowhere here, and drop any verify on its [deploy] repos row'
     )

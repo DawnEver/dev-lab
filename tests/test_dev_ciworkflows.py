@@ -373,6 +373,9 @@ def test_a_shard_job_is_named_for_its_row_keeps_its_record_and_absent_parts_comp
     assert kept['if'] == '${{ always() && matrix.shard }}'
     runs = [step.get('run', '') + step.get('uses', '') for step in jobs['absent-parts']['steps']]
     fetch = next(i for i, run in enumerate(runs) if 'download-artifact' in run)
+    assert 'merge-multiple' not in jobs['absent-parts']['steps'][fetch]['with'], (
+        'each shard keeps its directory: two that end in one second write one file name'
+    )
     gather = next(i for i, run in enumerate(runs) if 'dev_lab.dev.partshards gather' in run)
     absent = next(i for i, run in enumerate(runs) if 'dev_lab.dev.jobparts absent' in run)
     assert fetch < gather < absent, 'a sharded row is composed before anything is called absent'
