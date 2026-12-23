@@ -1,0 +1,158 @@
+"""Break-glass compiles the merged result (:mod:`dev_lab.dev.mergecompiles`, user ruling mesh-discretization D60)."""
+
+from __future__ import annotations
+
+import shutil
+import time
+from pathlib import Path
+
+import pytest
+from _branch_repos import commit
+from _forge_fake import git_out, run_git
+from _forge_state import StateForge
+
+from dev_lab.dev import forgedeadline, forgelanding, mergecompiles
+from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
+from dev_lab.dev.mergecompiles import CACHE, RULE_ID, compiled, first_error, problem, unread
+
+BASE = 'integrate/main'
+MANIFEST = 'rust/Cargo.toml'
+CALLER = 'rust/src/caller.rs'
+CALLEE = 'rust/src/callee.rs'
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """The trunk renamed ``old`` to ``new``; the lane, cut before, adds a call of ``old``: each compiles, not both."""
+    root = tmp_path / 'repo'
+    root.mkdir()
+    run_git(root, 'init', '-q', '-b', 'main')
+    run_git(root, 'config', 'user.email', 't@t')
+    run_git(root, 'config', 'user.name', 't')
+    (root / 'rust' / 'src').mkdir(parents=True)
+    commit(root, MANIFEST, '[workspace]\nmembers = []\n')
+    commit(root, CALLEE, 'pub fn old() {}\n')
+    run_git(root, 'checkout', '-q', '-b', 'lane')
+    commit(root, CALLER, 'old();\n')
+    run_git(root, 'checkout', '-q', 'main')
+    commit(root, CALLEE, 'pub fn new() {}\n')
+    run_git(root, 'update-ref', f'refs/remotes/origin/{BASE}', 'main')
+    return root
+
+
+def _fake(_root: Path, tree: Path, manifest: str) -> str:
+    """Compiles when every function called is defined in the tree it is given."""
+    assert manifest == MANIFEST
+    calls = (tree / CALLER).read_text(encoding='utf-8') if (tree / CALLER).is_file() else ''
+    broken = 'old()' in calls and 'fn old' not in (tree / CALLEE).read_text(encoding='utf-8')
+    return 'cargo check: error[E0425]: cannot find function `old`' if broken else ''
+
+
+def _problem(root: Path, head: str) -> str:
+    return problem(root, BASE, head, fetch=lambda _root: None, compile_=_fake)
+
+
+def test_a_clean_merge_that_does_not_compile_is_refused_by_its_first_error(repo: Path) -> None:
+    """PLANTED CONTROL: the same head lands once it calls the new name; the checkout itself is never touched."""
+    before = git_out(repo, 'rev-parse', 'HEAD')
+    assert 'E0425' in _problem(repo, 'lane')
+    run_git(repo, 'checkout', '-q', 'lane')
+    commit(repo, CALLER, 'new();\n')
+    assert _problem(repo, 'lane') == ''
+    run_git(repo, 'checkout', '-q', 'main')
+    assert git_out(repo, 'rev-parse', 'HEAD') == before
+    assert git_out(repo, 'worktree', 'list').count('\n') == 0, 'its worktree is gone'
+
+
+def test_each_merge_of_a_queue_is_judged_on_the_base_the_one_before_made(repo: Path) -> None:
+    """The fetch is asked every time: the lane compiled against the old trunk and does not on the moved one."""
+    moved = git_out(repo, 'rev-parse', 'main')
+    run_git(repo, 'update-ref', f'refs/remotes/origin/{BASE}', 'main~1')
+    assert _problem(repo, 'lane') == ''
+
+    def fetch(root: Path) -> None:
+        run_git(root, 'update-ref', f'refs/remotes/origin/{BASE}', moved)
+
+    assert 'E0425' in problem(repo, BASE, 'lane', fetch=fetch, compile_=_fake)
+
+
+def test_only_a_merge_of_files_no_rust_build_reads_is_not_compiled(repo: Path) -> None:
+    def never(*_a: object) -> str:
+        pytest.fail('compiled')
+
+    run_git(repo, 'checkout', '-q', '-b', 'prose', 'main')
+    commit(repo, 'README.md', 'x\n')
+    assert problem(repo, BASE, 'prose', fetch=lambda _root: None, compile_=never) == ''
+    skipped = ('README.md', 'rust/m/README.md', 'docs-src/a.html', '.claude/rules/x.toml', 'tests/unit/test_a.py')
+    assert all(unread(path) for path in skipped)
+    read = ('rust/m/src/a.rs', 'rust/Cargo.lock', 'src/p/schema/case.toml', 'src/p/bars.py', 'pyproject.toml',
+            'uv.lock', 'tests/data/mesh.json', 'rust-toolchain.toml')  # fmt: skip
+    assert not any(unread(path) for path in read), 'a build script or an include may read any of them'
+
+
+def test_what_could_not_be_judged_is_refused_and_says_so(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(_root: Path) -> None:
+        msg = 'the forge did not answer'
+        raise OSError(msg)
+
+    assert _problem(repo, 'f' * 40).startswith('NOT judged')
+    said = problem(repo, BASE, 'lane', fetch=down, compile_=_fake)
+    assert said == 'NOT judged: the forge did not answer'
+    monkeypatch.setattr(mergecompiles.shutil, 'which', lambda _name: None)
+    assert compiled(repo, repo, MANIFEST).startswith('NOT judged: no cargo')
+
+
+def test_break_glass_asks_it_last_and_refuses_by_its_rule(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A PR another wall holds is not compiled: minutes spent on a head that cannot land."""
+    asked: list[str] = []
+    monkeypatch.setattr(mergecompiles, 'problem', lambda _r, _b, head: asked.append(head) or 'cargo check: error: x')
+    monkeypatch.setattr(forgelanding, 'landing_losses', lambda *_a: ((), ''))
+    monkeypatch.setattr(forgelanding, 'landing_walls', lambda *_a, **_k: [])
+    forge = StateForge()
+    pull = forge.pr_view(forge.add_pull('pr/t/integration', BASE, sha=git_out(repo, 'rev-parse', 'lane')))
+    (wall,) = breakglass_landing(repo, forge, pull)
+    assert wall.rule == RULE_ID
+    assert 'error: x' in wall.cause
+    monkeypatch.setattr(forgelanding, 'landing_walls', lambda *_a, **_k: [forgelanding.Wall('OTHER', 'held', 'door')])
+    assert [one.rule for one in breakglass_landing(repo, forge, pull)] == ['OTHER']
+    assert len(asked) == 1
+
+
+def test_the_first_error_carries_its_place() -> None:
+    output = (
+        '   Compiling a v0.1.0\nwarning: unused\n  --> src/w.rs:1:1\n'
+        'error[E0425]: cannot find function `old` in this scope\n --> crates/a/src/b.rs:7:5\n  |\n'
+        'error: could not compile `a` (lib) due to 1 previous error\n'
+    )
+    assert first_error(output) == 'error[E0425]: cannot find function `old` in this scope at crates/a/src/b.rs:7:5'
+    assert first_error('x\nKilled\n') == 'Killed'
+
+
+def test_the_verb_that_compiles_is_not_cut_by_the_forge_verb_deadline() -> None:
+    """PLANTED CONTROL: another verb of the same noun still is."""
+    stopped: list[int] = []
+
+    def verb() -> int:
+
+        time.sleep(0.3)
+        return 0
+
+    assert forgedeadline.bounded(verb, ['pr', 'breakglass', '7'], deadline_s=0.05, stop=stopped.append) == 0
+    assert stopped == []
+    forgedeadline.bounded(verb, ['pr', 'view', '7'], deadline_s=0.05, stop=stopped.append)
+    assert stopped == [1]
+
+
+@pytest.mark.skipif(shutil.which('cargo') is None, reason='no cargo on this host')
+def test_the_real_cargo_names_a_broken_merge(repo: Path) -> None:
+    tree = repo / 'crate'
+    (tree / 'src').mkdir(parents=True)
+    (tree / 'Cargo.toml').write_text('[package]\nname = "a"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n')
+    (tree / 'Cargo.lock').write_text('version = 3\n\n[[package]]\nname = "a"\nversion = "0.1.0"\n')
+    (tree / 'src' / 'lib.rs').write_text('pub fn new() {}\n')
+    assert compiled(repo, tree, 'Cargo.toml') == ''
+    assert (repo / CACHE).is_dir(), 'the cache is the checkout`s'
+    (tree / 'src' / 'lib.rs').write_text('pub fn new() {}\n#[test]\nfn t() { old(); }\n')
+    said = compiled(repo, tree, 'Cargo.toml')
+    assert 'E0425' in said, said
+    assert 'lib.rs:3' in said

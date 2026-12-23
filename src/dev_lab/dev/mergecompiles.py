@@ -1,0 +1,157 @@
+"""MERGED-RESULT-COMPILES: break-glass lands no PR whose merge into its base does not compile.
+
+User ruling mesh-discretization D60 (2026-12-23): the emergency lane stays, but the machine compiles the MERGED result
+(``cargo check --workspace --tests --locked``) and refuses the landing when it fails. Two heads that each compile can
+merge cleanly into a tree that does not (one renames a function the other newly calls), and break-glass asks no test.
+
+:func:`problem` merges the head into the FRESHLY FETCHED base in the object store
+(:func:`dev_lab.dev.trialmerge.trial`), checks that tree out detached and runs the command on every cargo workspace it
+tracks. Asked per PR right before it lands, so in a queue each merge is judged on the base the one before it made. It
+FAILS CLOSED: no cargo here, a refusal of the box or a spent bound refuses too, saying the result was NOT judged.
+
+WHAT IS NOT COMPILED: a merge that changes only what no Rust build reads (:func:`unread`). The list names what is safe
+to skip, never what is Rust: a build script generates code from TOML schemas, and a crate may include any file.
+
+THE BUILD CACHE is the checkout's own (:data:`CACHE`, among its tool caches), so the dependencies compile once and a
+landing recompiles the workspace alone.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Iterable
+from pathlib import Path, PurePosixPath
+from typing import Final
+
+import lab_commons.launch as _door
+from lab_commons.log import emit
+from lab_commons.temp import TEMP_PREFIX
+
+from dev_lab.dev import buildidentity, cargostep, heavybox
+from dev_lab.dev.forge import fetch_origin
+from dev_lab.dev.harness import child_env
+from dev_lab.dev.platformparts import origin_url
+from dev_lab.dev.relock import detached_worktree
+from dev_lab.dev.trialmerge import trial
+
+__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'first_error', 'problem', 'unread']
+
+RULE_ID: Final = 'MERGED-RESULT-COMPILES'
+DOOR: Final = (
+    'sync the PR branch with its base (`python -m dev_lab.dev.forge sync` in its checkout), fix what it names, push, '
+    'then rerun break-glass; a result that was NOT judged needs its cause removed, then a rerun'
+)
+#: One workspace's bound, seconds: a cold build of the largest consumer's dependencies fits several times over.
+WALL_S: Final = 3600.0
+#: The build cache under the checkout, beside its other tool caches.
+CACHE: Final = 'output/cache/cargo/landing'
+#: The command of the ruling, after ``cargo``.
+_CHECK: Final = ('check', '--workspace', '--tests', '--locked')
+_ERROR: Final = re.compile(r'^error(?:\[\w+\])?: .+')
+_AT: Final = re.compile(r'^\s*--> (?P<at>\S+)')
+#: Directories holding agent, editor and CI configuration or prose: no build reads them.
+_UNREAD_ROOTS: Final = frozenset({'.claude', '.codex', '.gitea', '.github', '.vscode', 'docs-src'})
+
+
+def unread(path: str) -> bool:
+    """Whether no Rust build can read *path*: prose, tool configuration, or a Python test."""
+    where = PurePosixPath(path)
+    return (
+        where.suffix == '.md' or where.parts[0] in _UNREAD_ROOTS or (where.parts[0], where.suffix) == ('tests', '.py')
+    )
+
+
+def first_error(output: str) -> str:
+    """The first compiler error of cargo's *output* with its place; its last line when it names none."""
+    lines = output.splitlines()
+    for n, line in enumerate(lines):
+        if _ERROR.match(line):
+            place = next((found['at'] for one in lines[n + 1 : n + 6] if (found := _AT.match(one))), '')
+            return f'{line.strip()} at {place}' if place else line.strip()
+    return next((line.strip() for line in reversed(lines) if line.strip()), 'cargo said nothing')
+
+
+def _origin(root: Path) -> str:
+    try:
+        return origin_url(root)
+    except OSError, ValueError:
+        return ''
+
+
+def compiled(root: Path, tree: Path, manifest: str) -> str:
+    """Why workspace *manifest* of *tree* does not compile, or was not judged; ``''`` when it does. Through the box."""
+    if (cargo := shutil.which('cargo')) is None:
+        return 'NOT judged: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup)'
+    repo, source = _origin(root), buildidentity.identity((tree / manifest).parent)
+    argv = [cargo, _CHECK[0], '--manifest-path', manifest, *_CHECK[1:]]
+    with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
+        run, record = heavybox.boxed(
+            argv, _CHECK[0], root=tree, queue_s=heavybox.WAIT_S, outcome=Path(scratch) / 'outcome.json',
+            cost=heavybox.cargo_cost(repo=repo, crate=manifest, source=source),
+        )  # fmt: skip
+        try:
+            done = _door.run(
+                run, cwd=tree, input='', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+                errors='replace', timeout=heavybox.WAIT_S + WALL_S, check=False,
+                env=child_env({'PYO3_PYTHON': sys.executable, 'CARGO_TARGET_DIR': str(root / CACHE)}),
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            return f'NOT judged: cargo check {manifest} did not end in {(heavybox.WAIT_S + WALL_S) / 60:.0f} min'
+        if record is not None:
+            heavybox.learn_cargo(repo, record, manifest, source)
+            if cut := heavybox.refused(record):
+                return f'NOT judged: {"; ".join(cut)}'
+    return f'cargo check {manifest}: {first_error(done.stdout)}' if done.returncode else ''
+
+
+def _changed(root: Path, base: str, tree: str) -> list[str]:
+    done = _door.run(['git', '-c', 'core.quotepath=off', 'diff', '--name-only', '-z', base, tree], cwd=root,
+                     capture_output=True, text=True, encoding='utf-8', timeout=120, check=True)  # fmt: skip
+    return [path for path in done.stdout.split('\0') if path]
+
+
+def _commit(root: Path, tree: str, parents: Iterable[str]) -> str:
+    """*tree* as a loose, unreferenced commit: a worktree is added at a commit, never at a tree."""
+    argv = ['git', '-c', 'user.name=landing', '-c', 'user.email=landing@localhost', 'commit-tree', tree, '-m', RULE_ID]
+    argv += [word for one in parents for word in ('-p', one)]
+    done = _door.run(argv, cwd=root, capture_output=True, text=True, encoding='utf-8', timeout=120, check=True)
+    return done.stdout.strip()
+
+
+def problem(
+    root: Path,
+    base: str,
+    head: str,
+    *,
+    fetch: Callable[[Path], None] = fetch_origin,
+    compile_: Callable[[Path, Path, str], str] = compiled,
+) -> str:
+    """Why *head* merged into ``origin/<base>`` may not land: its first compiler error, or that it was not judged."""
+    ref = f'refs/remotes/origin/{base}'
+    try:
+        fetch(root)
+        merged = trial(root, ref, head)
+        if not merged.clean:
+            return f'NOT judged: the merge conflicts in {", ".join(merged.conflicts)}'
+        if all(unread(path) for path in _changed(root, ref, merged.tree)):
+            return ''
+        commit = _commit(root, merged.tree, (ref, head))
+        if not (manifests := cargostep.workspaces_at(root, commit)):
+            return ''
+        with detached_worktree(root, commit) as tree:
+            for manifest in manifests:
+                emit(f'[breakglass] {RULE_ID}: compiling {head[:12]} merged into {base} ({manifest})', flush=True)
+                if why := compile_(root, tree, manifest):
+                    return why
+    except (OSError, ValueError, subprocess.SubprocessError) as failed:
+        said = getattr(failed, 'stderr', '') or failed
+        return f'NOT judged: {" ".join(str(said).split())[:300]}'
+    return ''
+
+
+# ORIGINAL: 2026-12-23, user ruling mesh-discretization D60
+__provenance__ = ('original',)
