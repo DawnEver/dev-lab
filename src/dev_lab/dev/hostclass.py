@@ -11,8 +11,9 @@ value -- a promotion -- is refused (:func:`class_defects`, :class:`PromotionRefu
 declared resources, or drop the key.
 
 NOT LIGHT WHEN UNKNOWN: a host declaring neither figure, a seat with no host file and a machine with no hosts-config
-clone count as strong; one declared figure below its threshold is enough for light. A task seat ``<host>-<n>``
-(``box-1``) runs on ``<host>`` (:func:`host_of`).
+clone count as strong; one declared figure below its threshold is enough for light. A host file that EXISTS and cannot
+be read counts as light, named with its fault: a typo in it never lifts the limits its figures set. A task seat
+``<host>-<n>`` (``box-1``) runs on ``<host>`` (:func:`host_of`).
 
 CONSUMERS (the integrator's ruling: light hosts take light work only; heavy lanes go to strong hosts; a light host may
 build native, never a heavy build): ``task next`` serves a light host the next light item and refuses, naming the
@@ -62,6 +63,8 @@ __all__ = ['CLASS_KEY', 'HEAVY_WORK', 'LIGHT', 'LIGHT_BELOW_CORES', 'LIGHT_BELOW
 LIGHT_BELOW_CORES: Final = 10
 #: A host declaring less memory than this is light (D247), a size in the schema's unit.
 LIGHT_BELOW_MEMORY: Final = '12 GiB'
+#: How :func:`_declaration` opens its reason for a host file that exists and cannot be read.
+_UNREADABLE: Final = 'unreadable host file'
 #: The two classes.
 LIGHT: Final = 'light'
 STRONG: Final = 'strong'
@@ -173,12 +176,12 @@ def _declaration(host: str) -> tuple[dict[str, Any] | None, str]:
     try:
         parsed, _ = devprofile.host_declaration(clone, host)
     except (OSError, tomllib.TOMLDecodeError, LookupError, TypeError) as bad:
-        return None, f'unreadable host file: {bad}'
+        return None, f'{_UNREADABLE}: {bad}'
     return parsed, ''
 
 
 def class_of(host: str) -> tuple[str, str]:
-    """*host*'s class and why; strong when its declaration is unknown.
+    """*host*'s class and why; strong when it declares nothing, light when its file cannot be read.
 
     Raises:
         PromotionRefused: its host file promotes it (:func:`derive`).
@@ -187,7 +190,7 @@ def class_of(host: str) -> tuple[str, str]:
     """
     parsed, why = _declaration(host)
     if parsed is None:
-        return STRONG, why
+        return LIGHT if why.startswith(_UNREADABLE) else STRONG, why
     return derive(parsed.get('dev', {}).get('resources', {}))
 
 

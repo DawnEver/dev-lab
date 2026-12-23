@@ -52,12 +52,13 @@ __all__ = [
 #: :func:`dev_lab.ops.configcheck.vendor_seat_defects`, not here: this module is on the hook path, the box is not.
 #: ``in_use`` -- the live processes that mean a seat is taken (``{ process = [...] }``); every TABLE-valued key is a
 #: SUB-FEATURE of the vendor's license (``[dev.vendors.ansys.mapdl]``), its keys :data:`VENDOR_FEATURE` (D243: every
-#: software seat lives under ``[dev.vendors.<v>]``).
+#: software seat lives under ``[dev.vendors.<v>]``). ``max_parallel`` -- the most of it one job may run at once.
 VENDOR: Final = {
     'seats': object, 'version': str, 'home': str, 'license_server': str, 'license_feature': str, 'in_use': dict,
+    'max_parallel': int,
 }  # fmt: skip
 #: A vendor sub-feature's keys: its own seats, what marks one taken, and its license feature name.
-VENDOR_FEATURE: Final = {'seats': object, 'in_use': dict, 'license_feature': str}
+VENDOR_FEATURE: Final = {'seats': object, 'in_use': dict, 'max_parallel': int, 'license_feature': str}
 #: Every ``[dev]`` key and its type; ``vendors`` and ``forges`` are tables of named entries.
 SCHEMA: Final = {
     'hpc': list, 'ref': str, 'os': str, 'forges': dict, 'vendors': dict, 'resources': dict, 'detect': dict,

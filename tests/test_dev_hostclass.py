@@ -83,6 +83,24 @@ def test_a_host_file_derives_its_class_and_an_unknown_one_is_strong() -> None:
     assert hostclass.describe('nohost-1') == 'strong (no host file)'
 
 
+def test_a_host_file_that_cannot_be_read_is_light_and_says_why(hosts: Path) -> None:
+    """A second ``profile =`` line is no TOML; read as strong it lifted the limits its four cores set (2026-12-23)."""
+    (hosts / 'hosts' / 'lighthost.toml').write_text(
+        'profile = "slim"\nprofile = "slim"\n[dev.resources]\ncores = 4\n', encoding='utf-8'
+    )
+    cls, why = hostclass.class_of('lighthost')
+    assert cls == 'light'
+    assert why.startswith('unreadable host file')
+    assert hostclass.class_of('nosuchhost')[0] == 'strong', 'PLANTED CONTROL: no file at all stays unknown'
+
+
+def test_a_seat_row_keeps_how_many_one_job_may_run_at_once() -> None:
+    dev = {'vendors': {'ansys': {'fluent': {'seats': 1, 'max_parallel': 4}, 'mapdl': {'seats': 1}}}}
+    rows = hostclass.capability_rows(dev)
+    assert rows['fluent'] == {'seats': 1, 'max_parallel': 4}
+    assert rows['mapdl'] == {'seats': 1}
+
+
 def test_native_heavy_modules_are_rust_crates_and_vendor_runs() -> None:
     assert hostclass.heavy(['rust/crates/solve/fem', 'src/x']) == ['rust/crates/solve/fem']
     assert hostclass.heavy(['src/app/runtime/vendor/jmag']) == ['src/app/runtime/vendor/jmag']

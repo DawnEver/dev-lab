@@ -9,7 +9,11 @@ the machine file's ``[capabilities.<name>]`` (:func:`seat_rows`); a host file's 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any, Final, cast
+
+#: What a ``[capabilities.<name>]`` row carries beside its ``seats``, when declared: what holds a seat, and the most
+#: of it one job may run at once (:mod:`lab_commons.box.machine`).
+_CARRIED: Final = ('in_use', 'max_parallel')
 
 __all__ = ['capability_seat_refusals', 'features_of', 'seat_rows']
 
@@ -26,7 +30,8 @@ def features_of(vendor: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
 def seat_rows(vendors: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     """The ``[capabilities.<name>]`` rows *vendors* render: each vendor and sub-feature with ``seats > 0`` (D243).
 
-    A row carries ``seats`` and, when declared, ``in_use``; a sub-feature (a table under the vendor) is named alone.
+    A row carries ``seats`` and each declared one of :data:`_CARRIED`; a sub-feature (a table under the vendor) is named
+    alone.
     """
     rows: dict[str, dict[str, Any]] = {}
     for name, vendor in vendors.items():
@@ -35,7 +40,7 @@ def seat_rows(vendors: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         table = cast('Mapping[str, Any]', vendor)
         for row_name, row in {name: table, **features_of(table)}.items():
             if row.get('seats'):
-                rows[row_name] = {'seats': row['seats']} | ({'in_use': row['in_use']} if 'in_use' in row else {})
+                rows[row_name] = {'seats': row['seats']} | {key: row[key] for key in _CARRIED if key in row}
     return rows
 
 
