@@ -126,9 +126,13 @@ class Notice:
 def host_label(table: Mapping[str, object] | None = None, *, default: str = '') -> str:
     """The host as a person names it: ``[notify] host_label`` of *table* (default the machine file).
 
-    Absent, *default* (the name a caller already knows the host by), else the hostname.
+    Absent, *default* (the name a caller already knows the host by), else the hostname. A machine file that cannot be
+    read gives no label and never stops the notice: that file may be what the notice is about.
     """
-    notify = section('notify') if table is None else table
+    try:
+        notify = section('notify') if table is None else table
+    except OSError, TypeError, ValueError:
+        notify = {}
     return str(notify.get('host_label') or default or socket.gethostname())
 
 

@@ -100,6 +100,11 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
   cheap readings and SKIPS ITSELF, exit 0, one `[tick] skipped ...` line in its log naming the reading and its key,
   when a `stat` of the home and root takes longer than `[schedule] slow_stat` (default `"2 s"`) or the login node's
   load per CPU exceeds `[schedule] slow_load` (default `2.0`; `0` reads none) (`dev_lab.dev.hpcaccount.tickload`).
+  **A tick heals a machine file its own kit refuses.** The kit moves itself; the machine file is a render. When the
+  running kit refuses it (a retired key), the tick fetches the account's config-source clone, renders the file again
+  with a backup under `~/.cache/dev-lab/<yy>/<mm>/<dd>/devhost`, and goes on; a file it reads is never rendered, so
+  a config change still arrives through `deploy-fleet`. Not cured, or not a render: a `fleet` alarm naming the
+  refused key, and exit 2 (`dev_lab.dev.hpcaccount.tickrender`).
   Its every-tick sweep of finished run trees removes at most `[retention] sweep_files` entries (default 50000; `0`
   unbounded) and sleeps `sweep_pause` (`"1 s"`) after every `sweep_batch` (1000), never one mass delete; a tree the
   budget cut short is marked and finished by the next passes, and a tree whose build caches are gone is not walked
