@@ -6,26 +6,33 @@ HEAD (``git apply -3 --index``) and commits it with the trailer ``Folds: <side b
 names the trailer its commit carries. :func:`dev_lab.dev._worktree_spent.spent` then takes the side tree as spent
 on that exact identity, whatever the holder did to the lines afterwards; an edit after the fold changes the hash.
 
-``--fold NAME --record`` (work folded by hand before the door existed): an EMPTY commit carrying the trailer, only
-when every changed path is proven held -- its content, or a clean merge-contains, by
-:func:`dev_lab.dev._worktree_spent.superseded_proof` -- or touched by a holder commit since the side's base. A path
-nothing on a holder touched since the base is refused by name.
+``--fold NAME --record`` (work folded by hand before the door existed): the side's edits become a commit of their own
+(:func:`_kept`) and the lane takes it by a merge that changes none of its files (``-s ours``), carrying the trailer.
+THE EDITS STAY IN THE HISTORY, since a path another commit merely touched proves nothing: on a trunk that moves by
+hundreds of files a day an edit nobody folded looks folded (review of #2236, 2026-12-23), and a saved patch is no way
+out (NO-BACKUP-COPIES). A path neither proven held (:func:`dev_lab.dev._worktree_spent.superseded_proof`) nor touched
+by a holder commit since the side's base is still refused by name: that work is not folded at all.
 """
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from pathlib import Path
 
 from lab_commons import launch
+from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev._worktree_spent import FOLDS, diff_hash, holder_refs, superseded_proof, tracked_diff
+from dev_lab.dev.harness import child_env
 from dev_lab.dev.reclaim import blockers
 
 __all__ = ['fold']
 
 
-def _git(cwd: Path, *args: str, stdin: bytes | None = None) -> tuple[int, str]:
-    done = launch.run(['git', '-C', str(cwd), *args], input=stdin, capture_output=True, check=False)
+def _git(cwd: Path, *args: str, stdin: bytes | None = None, index: Path | None = None) -> tuple[int, str]:
+    env = None if index is None else child_env({'GIT_INDEX_FILE': str(index)})
+    done = launch.run(['git', '-C', str(cwd), *args], input=stdin, capture_output=True, check=False, env=env)
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace').strip()
 
 
@@ -57,9 +64,44 @@ def _side(lane: Path, tree: Path) -> tuple[str, str, str, bytes] | str:
     return branch, since, head, diff
 
 
-def _commit(lane: Path, message: str, *flags: str) -> str:
-    code, out = _git(lane, 'commit', '-q', *flags, '-F', '-', stdin=message.encode())
+def _commit(lane: Path, message: str) -> str:
+    code, out = _git(lane, 'commit', '-q', '-F', '-', stdin=message.encode())
     return f'the commit failed: {out}' if code else ''
+
+
+def _kept(tree: Path, branch: str, since: str) -> tuple[str, str]:
+    """``(the commit holding side *tree*'s tracked edits on its base *since*, '')``, else ``('', why)``.
+
+    Written through a copy of the tree's index, so the side tree, its index and its branch stay as they are.
+    """
+    held = Path(_git(tree, 'rev-parse', '--path-format=absolute', '--git-path', 'index')[1])
+    with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
+        index = Path(scratch) / 'index'
+        shutil.copyfile(held, index)
+        code, out = _git(tree, 'add', '-u', '--', ':/', index=index)
+        if not code:
+            code, out = _git(tree, 'write-tree', index=index)
+    if not code:
+        code, out = _git(tree, 'commit-tree', out, '-p', since, '-m', f'chore(fold): the uncommitted edits of {branch}')
+    return ('', f'its edits could not be kept as a commit: {out}') if code else (out, '')
+
+
+def _recorded(lane: Path, tree: Path, side: tuple[str, str, str], trailer: str) -> tuple[bool, str]:
+    """Record *side* (its branch, base and the lane's head) as folded by an ``ours`` merge of its edits' own commit."""
+    branch, since, head = side
+    if left := _unheld(tree, head, since, blockers(tree) or ()):
+        return False, (
+            f'refused  {branch}: no holder commit since {since[:10]} touched {", ".join(left)} -- that work is not '
+            f'folded; fold it: python -m dev_lab.dev.worktrees --fold {tree.name}'
+        )
+    kept, why = _kept(tree, branch, since)
+    if why:
+        return False, f'refused  {branch}: {why}'
+    message = f'chore(fold): record {branch} as folded\n\nIts edits as they stood: {kept}\n\n{trailer}'
+    code, out = _git(lane, 'merge', '-q', '--no-ff', '-s', 'ours', '-m', message, kept)
+    if code:
+        return False, f'refused  {branch}: the record merge failed: {out}'
+    return True, f'recorded {branch} as folded, its edits kept at {kept} -- {trailer}'
 
 
 def fold(lane: Path, tree: Path, *, record: bool = False) -> tuple[bool, str]:
@@ -70,14 +112,7 @@ def fold(lane: Path, tree: Path, *, record: bool = False) -> tuple[bool, str]:
     branch, since, head, diff = side
     trailer = f'{FOLDS}: {branch} {diff_hash(diff)}'
     if record:
-        if left := _unheld(tree, head, since, blockers(tree) or ()):
-            why = (
-                f'no holder commit since {since[:10]} touched {", ".join(left)} -- that work is not folded; fold '
-                f'it: python -m dev_lab.dev.worktrees --fold {tree.name}'
-            )
-        else:
-            why = _commit(lane, f'chore(fold): record {branch} as folded\n\n{trailer}\n', '--allow-empty')
-        return (False, f'refused  {branch}: {why}') if why else (True, f'recorded {branch} as folded -- {trailer}')
+        return _recorded(lane, tree, (branch, since, head), trailer)
     if blockers(lane):
         return False, f'refused  {branch}: {lane} has tracked changes; commit them first, the fold is its own commit'
     code, out = _git(lane, 'apply', '-3', '--index', stdin=diff)
