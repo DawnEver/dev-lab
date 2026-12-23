@@ -51,7 +51,6 @@ tries afresh.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import os
 import re
 import shutil
@@ -59,7 +58,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -69,7 +68,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev._dep_project import OtherUvRefused, lock_writer, pin_file, uv_remedy
-from dev_lab.dev._famfiles_registry import GENERATED
+from dev_lab.dev._famfiles_registry import RENDERED
 from dev_lab.dev._relock_lockfile import canon, dist_of, in_house
 from dev_lab.dev.famfiles import due_renderers, render_repo
 from dev_lab.dev.family import declared_table
@@ -81,15 +80,14 @@ from dev_lab.dev.lockcheck import (
     FRESHENED,
     LOCK,
     UV_PIN,
-    mount_submodules,
     newest_stable,
     newest_uv,
     refreshable,
     stale,
     uv_version,
 )
-from dev_lab.dev.nativelane import SCRATCH_KEY
 from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trackedrender import RenderRefused
 from dev_lab.dev.venvpointer import current
 
@@ -111,7 +109,6 @@ __all__ = [
     'carried',
     'carry',
     'chosen',
-    'detached_worktree',
     'door_upgrade',
     'failure_line',
     'kit_spec',
@@ -126,10 +123,10 @@ __all__ = [
 
 #: THE one relock branch of a repository, inside the declared ephemeral ``pr/*`` namespace; no sha in its name.
 BRANCH: Final = 'pr/relock'
-#: Every path a relock commit may change: the pins it moves (``Cargo.lock`` with ``uv.lock``) and the generated
-#: files it re-renders. A ``pr/relock`` changing only these is the machine's, merged by merge-ready
-#: (:func:`dev_lab.dev.forgemerge.external`).
-WRITES: Final = frozenset((*FRESHENED, 'Cargo.lock')) | GENERATED
+#: Every path a relock commit may change: the pins it moves (``Cargo.lock`` with ``uv.lock``) and the files its
+#: renderers write, whole or in part (``AGENTS.md``'s family section). A ``pr/relock`` changing only these is the
+#: machine's, merged by merge-ready (:func:`dev_lab.dev.forgemerge.external`).
+WRITES: Final = frozenset((*FRESHENED, 'Cargo.lock')) | RENDERED
 #: The title of every relock commit and pull request; what it carries is in its body.
 TITLE: Final = 'build(deps): relock to the newest resolution'
 #: The trailer a relock commit names its scope by: :data:`FULL` (every move) or :data:`IN_HOUSE` (siblings only).
@@ -225,23 +222,6 @@ def carried(root: Path, head: str, tip: str, lines: Sequence[str]) -> bool:
         return False
     body = _git(root, 'log', '-1', '--format=%B', head)[1].split('\n\nThird-party moves held', 1)[0]
     return sorted(line[2:] for line in body.splitlines() if line.startswith('- ')) == sorted(lines)
-
-
-@contextlib.contextmanager
-def detached_worktree(root: Path, sha: str) -> Iterator[Path]:
-    """A detached worktree of *root* at *sha* under its git directory, with its submodules; removed after."""
-    common = Path(_must(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
-    tree = common / 'relock' / sha[:SHORT]
-    _git(root, 'worktree', 'remove', '--force', '--force', str(tree))  # twice: a killed run's lock too
-    shutil.rmtree(tree, ignore_errors=True)  # files a pruned registration left behind
-    _git(root, 'worktree', 'prune')
-    # Its caller bootstraps it: no post-checkout follow may race that bootstrap for the build lock (2026-12-09).
-    _must(root, '-c', f'{SCRATCH_KEY}=false', 'worktree', 'add', '--detach', str(tree), sha)
-    try:
-        mount_submodules(root, tree)
-        yield tree
-    finally:
-        _git(root, 'worktree', 'remove', '--force', '--force', str(tree))  # twice: a killed run's lock too
 
 
 def door_upgrade(

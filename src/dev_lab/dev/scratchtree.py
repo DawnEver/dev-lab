@@ -35,7 +35,7 @@ from dev_lab.dev.reclaim import (
 )
 from dev_lab.dev.sessioncheck import integration_wall
 from dev_lab.dev.venvpath import running_interpreter
-from dev_lab.dev.venvpointer import HOME, named
+from dev_lab.dev.venvpointer import homes, named
 from dev_lab.dev.worktreeplace import home as worktree_home
 from dev_lab.dev.worktreeunbare import unbare
 
@@ -182,7 +182,8 @@ def _timed_out(tree: Path, branch: str, base: str) -> str:
     current = env is not None and venvfollow.stale(tree) is None
     builds = sorted(
         str(mark.with_name(mark.name.removesuffix(venvcurrent.BUILDING)))
-        for mark in (tree / HOME).glob(f'*{venvcurrent.BUILDING}')
+        for home in homes(tree)
+        for mark in home.glob(f'*{venvcurrent.BUILDING}')
         if venvcurrent.building(mark.with_name(mark.name.removesuffix(venvcurrent.BUILDING)))
     )
     holder = venvcurrent.build_holder(tree)

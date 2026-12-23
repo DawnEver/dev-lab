@@ -6,8 +6,8 @@ landing never leaves integration refusing every verify (consumer #2102, #2138). 
 pytest -- OWNER-DAG (:mod:`dev_lab.dev.ownerdag`) and each :data:`~dev_lab.dev.verifysteps.LINT_STEPS` step -- plus
 ``cargo check`` of every workspace (:func:`dev_lab.dev.cargostep.argv`) when the change touches Rust (consumer #2227:
 a removed fn still called). The tests stay the forge's (VERDICTS-FROM-THE-FORGE). Nothing runs in the caller's
-checkout: the tree is :func:`dev_lab.dev.relock.detached_worktree`'s, removed after. Every check is bounded by what
-is left of the PR's deadline; past it :class:`DeadlineSpent` names the check.
+checkout: the tree is :func:`dev_lab.dev.throwawaytree.detached_worktree`'s, removed after. Every check is bounded
+by what is left of the PR's deadline; past it :class:`DeadlineSpent` names the check.
 
 JUDGED BY WHAT IT ADDS (user ruling D13). A red check is kept as its FINDINGS, each a fingerprint (:func:`findings`):
 for a line-oriented linter ``file: message`` WITHOUT the line and column, so an unrelated shift is no new red; for an
@@ -43,7 +43,7 @@ from dev_lab.dev import cargostep
 from dev_lab.dev.codeplace import scratch_placement
 from dev_lab.dev.failprint import new_subjects, subjects_of
 from dev_lab.dev.harness import child_env
-from dev_lab.dev.relock import detached_worktree
+from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.typedrefusal import TypedRefusal
 from dev_lab.dev.verifysteps import LINT_STEPS, lint_arguments
 

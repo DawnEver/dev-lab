@@ -14,7 +14,7 @@ import pytest
 from _venv_fake import built_env
 from lab_commons.config import CONFIG_ENV
 
-from dev_lab.dev import cargobox, diskfull, venvcurrent, venvpointer, venvprune
+from dev_lab.dev import cargobox, diskfull, machinereclaim, venvcurrent, venvpointer, venvprune, venvshare
 
 
 def _bind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **roots: str) -> None:
@@ -90,3 +90,27 @@ def test_the_disk_full_refusal_names_the_host_key_that_moves_the_caches(tmp_path
     assert 'venvs = ' in said
     assert 'build = ' in said
     assert 'dev_lab.dev.venvprune --apply' in said, 'the existing gc door is named'
+
+
+def test_a_lent_environment_in_a_bound_home_is_kept_by_every_reclaim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-23: the environments lay outside the worktrees, the loan was looked for inside, and none was found."""
+    _bind(tmp_path, monkeypatch, venvs=f'{(tmp_path / "big").as_posix()}/{{repo}}')
+    lender, borrower = tmp_path / 'lender', tmp_path / 'borrower'
+    names = ('a-20261101T000000Z', 'a-20261102T000000Z')
+    for tree in (lender, borrower):
+        tree.mkdir()
+        for name in names:
+            built_env(venvpointer.home(tree) / name)
+        (venvpointer.home(tree) / venvpointer.CHECKOUT_MARK).write_text(str(tree), encoding='utf-8')
+        venvcurrent.publish(tree, venvpointer.home(tree) / names[1], census=list)
+    lent, overlay = venvpointer.home(lender) / names[0], venvpointer.home(borrower) / names[1]
+    trees = (lender, borrower)
+    assert venvshare.borrowers(lent, checkouts=trees) == (), 'PLANTED CONTROL: nothing is lent yet'
+    assert venvshare.lends(lender, checkouts=trees) == ''
+    (overlay / venvpointer.BORROWED).write_text(str(lent.resolve()), encoding='utf-8')
+    assert venvshare.borrowers(lent, checkouts=trees) == (overlay,)
+    assert str(lent) in venvshare.lends(lender, checkouts=trees)
+    assert venvshare.lends(borrower, checkouts=trees) == '', 'a borrower lends nothing'
+    assert set(machinereclaim._env_dirs(lender)) == {venvpointer.home(lender) / name for name in names}

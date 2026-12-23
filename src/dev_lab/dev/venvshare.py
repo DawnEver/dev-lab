@@ -59,7 +59,7 @@ import lab_commons.launch as _door
 from dev_lab.dev import lockpins
 from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.venvpath import VENV_LAYOUTS
-from dev_lab.dev.venvpointer import BORROWED, HOME, env_checkout, named
+from dev_lab.dev.venvpointer import BORROWED, env_checkout, homes, named
 
 __all__ = ['BORROW_PTH', 'borrowers', 'donor', 'lay_overlay', 'lends', 'site_packages', 'unpinned']
 
@@ -202,14 +202,13 @@ def lay_overlay(root: Path, prefix: Path, donor_root: Path, env: Path) -> None:
 
 def borrowers(env: Path, *, checkouts: tuple[Path, ...] | None = None) -> tuple[Path, ...]:
     """Every overlay, in any worktree of *env*'s repository, that borrows *env*."""
-    root = env.parent.parent
+    root = env_checkout(env) or env.parent.parent
     if checkouts is None:
         checkouts = tuple(path for path, _ in worktrees(root) or ())
     target = str(env.resolve())
     found = []
     for checkout in checkouts:
-        home = Path(checkout) / HOME
-        for overlay in sorted(home.iterdir()) if home.is_dir() else ():
+        for overlay in sorted(one for home in homes(Path(checkout)) for one in home.iterdir()):
             mark = overlay / BORROWED
             if mark.is_file() and os.path.normcase(mark.read_text(encoding='utf-8').strip()) == os.path.normcase(
                 target
@@ -224,10 +223,11 @@ def lends(tree: Path, *, checkouts: tuple[Path, ...] | None = None) -> str:
     *checkouts* are the worktrees of *tree*'s repository when the caller already listed them; an overlay in *tree*
     itself goes with it and never counts.
     """
-    home = Path(tree) / HOME
+    mine = homes(Path(tree))
     others = None if checkouts is None else tuple(c for c in checkouts if Path(c).resolve() != Path(tree).resolve())
-    for env in sorted(home.iterdir()) if home.is_dir() else ():
-        if env.is_dir() and (users := [u for u in borrowers(env, checkouts=others) if not u.is_relative_to(tree)]):
+    for env in sorted(one for home in mine for one in home.iterdir()):
+        users = [u for u in borrowers(env, checkouts=others) if u.parent not in mine] if env.is_dir() else []
+        if users:
             borrower = env_checkout(users[0]) or users[0]
             return (
                 f'lends {env} to {len(users)} overlay(s), first {users[0]} -- give that borrower its own '

@@ -68,8 +68,8 @@ from dev_lab.dev.lockcheck import LOCK, NOT_RENDERED, RESOLVE_TIMEOUT_S, UNRESOL
 from dev_lab.dev.locklag import LAG_WINDOW, floating_lag, hours
 from dev_lab.dev.locklag import relock_door as named_door
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
-from dev_lab.dev.relock import detached_worktree
 from dev_lab.dev.reviewgate import DeclarationUnread, file_at
+from dev_lab.dev.throwawaytree import detached_worktree
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

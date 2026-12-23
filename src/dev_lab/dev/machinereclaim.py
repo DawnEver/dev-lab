@@ -76,7 +76,7 @@ from dev_lab.dev.livesession import live_session
 from dev_lab.dev.reclaim import QUIET_S, declared_generated, occupancy, unlanded_work
 from dev_lab.dev.reclaimmemo import Memo, branch_tips, key
 from dev_lab.dev.venvcurrent import RECLAIMING, reclaimed
-from dev_lab.dev.venvpointer import HOME, POINTER, is_link
+from dev_lab.dev.venvpointer import POINTER, homes, is_link
 from dev_lab.dev.venvprune import sweep
 from dev_lab.dev.venvshare import lends
 
@@ -138,9 +138,9 @@ Phase = Callable[[Path, Pass], Sequence[str]]
 
 
 def _env_dirs(tree: Path) -> list[Path]:
-    homes = sorted(p for p in (tree / HOME).iterdir() if p.is_dir()) if (tree / HOME).is_dir() else []
+    envs = sorted(p for home in homes(tree) for p in home.iterdir() if p.is_dir())
     pointer = tree / POINTER
-    return [*homes, pointer] if pointer.is_dir() and not is_link(pointer) else homes
+    return [*envs, pointer] if pointer.is_dir() and not is_link(pointer) else envs
 
 
 def lane_envs(

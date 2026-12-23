@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import pytest
 from _ops_fixtures import GLASS, config, family_of
 from _roles_fixtures import HPC_REPO, carry
 from test_ops_breakglass import GREEN, HEAD, FakeForge, Host
@@ -233,6 +234,28 @@ def test_a_pending_test_part_is_not_merged(tmp_path) -> None:  # PLANTED CONTROL
     host.open(max_merges=5)
     host.server.tick()
     assert _merged(host) == [], 'a part still running waits (forgemergewaits.parts_wait), never lands'
+
+
+@pytest.mark.parametrize('lost', [
+    'released: inconclusive (exit 3) -- no part class=environment',
+    'shards unsettled: 2 of 4 shard verdicts did not arrive -- an incomplete set is not a verdict class=environment',
+    'released: no grant had room class=schedule',
+], ids=['inconclusive', 'shards-missing', 'no-room'])  # fmt: skip
+def test_a_part_that_ended_without_a_verdict_is_never_green(tmp_path, lost: str) -> None:
+    """2026-12-23: an open wave landed a head whose tests/base was inconclusive, saying its parts stand green.
+
+    A part the environment lost is not the author's fault, so the normal decision waives it as a cause; the sweep
+    read that waiver as a pass.
+    """
+    head = 'c' * 40
+    base = [one for one in CURRENT if one.context == 'tests/base']
+    assert base, 'PLANTED CONTROL: the green head of these tests has a tests/base'
+    rest = tuple(one for one in CURRENT if one.context != 'tests/base')
+    host = _host(tmp_path, [Pull(7, 'integrate/main', head, draft=False), Pull(8, 'integrate/main', HEAD, draft=False)],
+                 {head: (*rest, CommitStatus('tests/base', 'error', lost, ''))})  # fmt: skip
+    host.open(max_merges=5)
+    host.server.tick()
+    assert _merged(host) == [8]
 
 
 def test_a_head_without_its_security_check_is_not_merged(tmp_path, monkeypatch) -> None:  # PLANTED CONTROL

@@ -18,9 +18,12 @@ SAFE FOR A SHARED CHECKOUT with concurrent agents:
   verb just wrote and has not yet referenced survives; nothing here passes ``--prune=now`` or ``--aggressive``.
 
 SCHEDULED, BOUNDED: :func:`tick` runs inside the SessionStart background reclaim (:mod:`dev_lab.dev.reclaimrun`,
-detached and per-repo locked) only when the reading is over a threshold (:data:`MAX_PACKS`, :data:`MAX_LOOSE`) and
-the common dir's stamp is older than :data:`CADENCE_S`. The session-start check (:mod:`dev_lab.dev.sessioncheck`)
-says :func:`wall` -- the counts over threshold and this door -- so a degraded store is never silent.
+detached and per-repo locked) only when the reading is over a threshold (:data:`MAX_PACKS`, :data:`MAX_LOOSE`) and the
+common dir's stamp is older than :data:`CADENCE_S`. The same run keeps the task ledger (:func:`ledger_tick`): no
+session ever opens in that clone, so nothing maintained it, and on 2026-12-23 its 42,218 loose objects made one
+``merge-base --is-ancestor`` outlast its 60 s bound, so every publish lost the race. The session-start check
+(:mod:`dev_lab.dev.sessioncheck`) says :func:`wall` -- the counts over threshold and this door -- so a degraded store
+is never silent.
 """
 
 from __future__ import annotations
@@ -40,10 +43,11 @@ from lab_commons.log import emit
 from dev_lab.dev.backgroundrun import common_dir
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.indexlock import git_running, locks
+from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger
 from dev_lab.dev.venvpath import running_interpreter
 
-__all__ = ['CADENCE_S', 'MAX_LOOSE', 'MAX_PACKS', 'STAMP', 'TASKS', 'Reading', 'main', 'maintain', 'measure', 'tick',
-           'wall']  # fmt: skip
+__all__ = ['CADENCE_S', 'MAX_LOOSE', 'MAX_PACKS', 'STAMP', 'TASKS', 'Reading', 'ledger_tick', 'main', 'maintain',
+           'measure', 'tick', 'wall']  # fmt: skip
 
 #: More packs than this and every object lookup walks them all: maintenance is due.
 MAX_PACKS: Final = 50
@@ -174,6 +178,14 @@ def tick(
     except OSError:
         age = CADENCE_S + 1
     return maintain(root, max_packs=max_packs, max_loose=max_loose) if age > CADENCE_S else ()
+
+
+def ledger_tick() -> tuple[str, ...]:
+    """The scheduled run of this machine's task ledger; ``()`` where it has none."""
+    try:
+        return tick(ledger())
+    except LedgerUnresolvedError:
+        return ()
 
 
 def wall(root: Path, *, max_packs: int | None = None, max_loose: int | None = None) -> str | None:

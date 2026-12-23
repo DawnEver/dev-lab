@@ -11,6 +11,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -238,8 +239,6 @@ def test_the_pass_keeps_its_state_in_a_declared_cache_and_logs_under_output_logs
     Written straight under output/ they were undeclared files, so DECLARED-LAYOUT refused every verify in the
     checkout the pass belongs to, and the next pass wrote them again.
     """
-    import tomllib  # noqa: PLC0415
-
     monkeypatch.setattr(machinereclaim.home, 'repos', lambda: {'dev-lab': tmp_path})
     assert machinereclaim._state_dir() == tmp_path / 'output' / 'cache' / 'machinereclaim'
     assert machinereclaim._log_root() == tmp_path / 'output' / 'logs'

@@ -35,7 +35,7 @@ from dev_lab.dev import buildidentity, cargostep, heavybox
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url
-from dev_lab.dev.relock import detached_worktree
+from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trialmerge import trial
 
 __all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'first_error', 'problem', 'unread']
@@ -122,6 +122,15 @@ def _commit(root: Path, tree: str, parents: Iterable[str]) -> str:
     return done.stdout.strip()
 
 
+def _cause(failed: Exception) -> str:
+    """What stopped the judging, in one line: a command cut off is named with its bound, never by git's progress."""
+    if isinstance(failed, subprocess.TimeoutExpired):
+        asked = failed.cmd if isinstance(failed.cmd, str) else ' '.join(map(str, failed.cmd))
+        return f'TimeoutExpired, cut off after {failed.timeout:.0f} s: {asked[:200]}'
+    said = failed.stderr if isinstance(failed, subprocess.CalledProcessError) else ''
+    return ' '.join(str(said or failed).split())[:300]
+
+
 def problem(
     root: Path,
     base: str,
@@ -148,8 +157,7 @@ def problem(
                 if why := compile_(root, tree, manifest):
                     return why
     except (OSError, ValueError, subprocess.SubprocessError) as failed:
-        said = getattr(failed, 'stderr', '') or failed
-        return f'NOT judged: {" ".join(str(said).split())[:300]}'
+        return f'NOT judged: {_cause(failed)}'
     return ''
 
 
