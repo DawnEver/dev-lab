@@ -69,6 +69,7 @@ __all__ = [
     'orphan_reason',
     'reclaim',
     'reclaimable',
+    'removal_refusal',
     'remove_tree',
     'removed_approved',
     'repository_at',
@@ -244,7 +245,8 @@ class _Judge:
 
 #: The doors of a tree holding unlanded work (D31): it is merged, or the user discards it -- never parked.
 UNLANDED_DOORS: Final = (
-    'commit it on its branch and land it through a PR; or the user discards it: '
+    'commit it on its branch and land it through a PR; or fold it into the receiving lane, run from there: '
+    'python -m dev_lab.dev.worktrees --fold <name> (--record when already folded by hand); or the user discards it: '
     'python -m dev_lab.dev.branchset --discard <branch> --approved "<the user words>" '
     '(a detached tree: python -m dev_lab.dev.worktrees --remove <name> --approved "<the user words>")'
 )
@@ -497,17 +499,23 @@ def _taken(root: Path, tree: Path, label: str) -> tuple[str, str]:
     return f'removed  {label}', 'removed'
 
 
+def removal_refusal(root: Path, tree: Path, quiet_s: float) -> str:
+    """Why *tree* may not be removed whatever its content; ``''`` when it may.
+
+    It is the main checkout or a repository, a live session (a HEAD moved within *quiet_s*,
+    :func:`dev_lab.dev.livesession.live_session`), or a LENDER: another worktree's overlay borrows one of its
+    environments (:func:`dev_lab.dev.venvshare.lends`, its doors named).
+    """
+    return repository_at(root, tree) or live_session(tree, quiet_s) or lends(tree)
+
+
 def removed_approved(root: Path, tree: Path, *, quiet_s: float = QUIET_S) -> str:
     """Remove ONE linked worktree a user approved discarding, unlanded work included; ``''`` when gone, else why not.
 
-    The approval replaces only the landed-and-clean judgment: the main checkout or a repository, a live session
-    (a HEAD moved within *quiet_s*, :func:`dev_lab.dev.livesession.live_session`) and a LENDER (another worktree's
-    overlay borrows one of its environments, :func:`dev_lab.dev.venvshare.lends`, its doors named) still refuse,
-    and the delete is the same all-or-nothing :func:`delete_whole`.
+    The approval replaces only the landed-and-clean judgment: :func:`removal_refusal` still refuses, and the delete
+    is the same all-or-nothing :func:`delete_whole`.
     """
-    if refused := repository_at(root, tree) or live_session(tree, quiet_s) or lends(tree):
-        return refused
-    if refused := delete_whole(tree):
+    if refused := removal_refusal(root, tree, quiet_s) or delete_whole(tree):
         return refused.replace('{label}', str(tree))
     git_out(root, 'worktree', 'prune')
     return ''

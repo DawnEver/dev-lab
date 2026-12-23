@@ -100,6 +100,7 @@ def test_discard_names_one_entry_and_its_reason_and_judges_derived_classes(tmp_p
         'regenerable-forge-dump',
         'run-output',
         'empty',
+        'landed',
         'spent-helper',
         'regenerable',
         'repro-repo',
@@ -251,6 +252,12 @@ def test_a_spent_repro_repo_is_discarded_and_one_with_a_remote_or_stash_is_refus
     assert (tmp_path / 'scratch/stashed').exists()
 
 
+def _commit(root, rel: str, text: str) -> None:
+    _plant(root, rel, text)
+    _git('-C', str(root), 'add', rel)
+    _git('-C', str(root), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', rel)
+
+
 def _aged(root) -> None:
     old = time.time() - 7200
     for path in (root / 'scratch').rglob('*'):
@@ -384,3 +391,53 @@ def test_a_copy_named_by_a_relative_path_is_regenerable_and_its_door_says_so(tmp
     assert _scratch_verdict.misfits(Path('scratch/edited'), 'regenerable')  # PLANTED CONTROL: an edited copy
     assert '--as regenerable' in _scratch_verdict.copy_door('scratch/snap', Path('scratch/snap'), deep=False)
     assert '--as regenerable' not in _scratch_verdict.copy_door('scratch/edited', Path('scratch/edited'), deep=False)
+
+
+def test_a_zero_byte_file_is_discarded_as_empty_and_a_file_with_bytes_is_not(tmp_path, monkeypatch, capsys) -> None:
+    """2026-12-13: a zero-byte file fitted no reason; ``empty`` now admits it, and still refuses a byte."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/blank.txt', '')
+    _plant(tmp_path, 'scratch/one.txt', 'x')
+    _aged(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/one.txt', '--as', 'empty']) == 2  # PLANTED CONTROL: it holds a byte
+    assert 'one.txt' in capsys.readouterr().out
+    assert main(['discard', 'scratch/blank.txt', '--as', 'empty']) == 0
+    assert not (tmp_path / 'scratch/blank.txt').exists()
+    assert (tmp_path / 'scratch/one.txt').exists()
+
+
+def test_landed_copies_are_discarded_only_on_the_tools_own_proof(tmp_path, monkeypatch, capsys) -> None:
+    """2026-12-13 (user: a seat discards its own spent leftovers): merge-union copies had no reason.
+
+    ``landed`` admits an entry only when every file hashes to a blob in HEAD's history -- an OLDER state
+    counts -- beside agent-written helpers; the refusal names the exact file that fails the proof.
+    """
+    _repo(tmp_path)
+    _commit(tmp_path, 'src/a.py', 'old state\n')
+    _commit(tmp_path, 'src/a.py', 'landed state\n')
+    _plant(tmp_path, 'scratch/union/a.ours.py', 'old state\n')
+    _plant(tmp_path, 'scratch/union/a.theirs.py', 'landed state\n')
+    _plant(tmp_path, 'scratch/union/fix.sed', 's/a/b/\n')
+    _plant(tmp_path, 'scratch/union/run.txt', 'notes\n')
+    _plant(tmp_path, 'scratch/mixed/a.py', 'landed state\n')
+    _plant(tmp_path, 'scratch/mixed/plan.md', 'unlanded thought\n')
+    _plant(tmp_path, 'scratch/helpers/fix.py', 'print(1)\n')
+    _plant(tmp_path, 'scratch/copy.py', 'old state\n')
+    _plant(tmp_path, 'scratch/stray.py', 'never committed\n')
+    _aged(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/mixed', '--as', 'landed']) == 2  # PLANTED CONTROL: a file not in history
+    said = capsys.readouterr().out
+    assert 'mixed/plan.md (byte-identical to no blob' in said
+    assert 'mixed/a.py' not in said
+    assert main(['discard', 'scratch/helpers', '--as', 'landed']) == 2  # PLANTED CONTROL: helpers beside no copy
+    assert 'helpers/fix.py' in capsys.readouterr().out
+    assert main(['discard', 'scratch/stray.py', '--as', 'landed']) == 2  # PLANTED CONTROL: a lone helper is no copy
+    assert main(['discard', 'scratch/union', '--as', 'landed']) == 0
+    assert main(['discard', 'scratch/copy.py', '--as', 'landed']) == 0
+    assert not (tmp_path / 'scratch/union').exists()
+    assert not (tmp_path / 'scratch/copy.py').exists()
+    assert (tmp_path / 'scratch/mixed/plan.md').exists()
+    assert (tmp_path / 'scratch/helpers/fix.py').exists()
+    assert (tmp_path / 'scratch/stray.py').exists()

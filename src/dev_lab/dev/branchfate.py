@@ -15,8 +15,11 @@ bundle, patch or file copy is written anywhere; what is not landed is LISTED wit
   (reclaim's live-session hour) for MERGED work, :data:`ABANDONED_S` for UNMERGED work -- or, unlanded, origin
   carries the branch: its open PR or pushed lane is origin's to judge (:mod:`dev_lab.dev.branchprune` deletes it
   once the PR is gone, and the next run here finds it ownerless);
-* ``merged``: no owner, its tip is on a holder and its tree (if any) holds no tracked change and no untracked,
-  not-ignored file (:func:`dev_lab.dev.reclaim.unlanded_work`). CLEANED: the tree is removed
+* ``merged``: no owner, its tip is on a holder -- or, for a lane ``pr/<task>/<feature>``, every commit is on its
+  task's integration branch, an ancestor or patch-equivalent (:func:`task_holder`) -- and its tree (if any) holds no
+  tracked change and no untracked, not-ignored file (:func:`dev_lab.dev.reclaim.unlanded_work`) but leftovers the
+  tool proves spent (:func:`dev_lab.dev._worktree_spent.spent`, its run records promoted to the main checkout's
+  ``output/logs`` first; user ruling 2026-12-14: cleaning a landed lane needs no words). CLEANED: the tree is removed
   (:func:`dev_lab.dev.reclaim.removed_approved`: its output/ deleted with it, all or nothing) and the branch
   deleted, pinned to the judged sha. A step that fails keeps the rest and is a ``FAILED`` line naming why; the next
   run retries it.
@@ -37,7 +40,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from dev_lab.dev.checkout import Ancestry, ancestry, git_out, locked_trees, worktrees
+from dev_lab.dev._worktree_spent import promote, spent
+from dev_lab.dev.checkout import Ancestry, ancestry, git_out, locked_trees, unmerged_changes, worktrees
 from dev_lab.dev.forgereview_runtimes import host_runtimes
 from dev_lab.dev.livesession import moved_age_s
 from dev_lab.dev.reclaim import (
@@ -49,11 +53,12 @@ from dev_lab.dev.reclaim import (
     runtime_of,
     unlanded_work,
 )
+from dev_lab.dev.taskhead import task_of, task_refs
 
 if TYPE_CHECKING:
     from dev_lab.dev.branchset import BranchSet
 
-__all__ = ['ABANDONED_S', 'Fate', 'discard', 'judge', 'settle']
+__all__ = ['ABANDONED_S', 'Fate', 'discard', 'judge', 'settle', 'task_holder']
 
 #: How long UNMERGED work must sit untouched (index and tip) before it counts as abandoned: sessions pause
 #: overnight and lanes wait on long forge runs, so the 1 h live-session window that suffices for MERGED trees is
@@ -84,6 +89,23 @@ class Fate:
 
 def _sha(root: Path, rev: str) -> str:
     return (git_out(root, 'rev-parse', '--verify', '--quiet', f'{rev}^{{commit}}') or '').strip()
+
+
+def task_holder(root: Path, branch: str, sha: str) -> str:
+    """The ref of *branch*'s task integration branch holding every commit of *sha*; ``''`` when none does.
+
+    MERGE-OR-DELETE (user ruling 2026-12-14: cleaning a landed lane needs no words): a lane ``pr/<task>/<feature>``
+    whose commits ``pr/<task>/integration`` (local or origin) holds -- an ancestor, or each patch-equivalent
+    (``git cherry``: a cherry-picked or rebased lane) -- is MERGED. The integration branch itself is never its own.
+    """
+    if task_of(branch):
+        return ''
+    for ref in task_refs(branch):
+        if not _sha(root, ref):
+            continue
+        if git_out(root, 'merge-base', '--is-ancestor', sha, ref) is not None or unmerged_changes(root, ref, sha) == 0:
+            return ref
+    return ''
 
 
 def _tip_age_s(root: Path, sha: str) -> float | None:
@@ -151,7 +173,8 @@ def judge(
             sha = _sha(tree, 'HEAD') if tree is not None else known.commits.get(f'refs/heads/{branch}', '')
             if not sha:
                 continue
-            fate = Fate(branch, sha, tree, '', known.held(sha))
+            merged = known.held(sha) or bool(branch != _DETACHED and task_holder(root, branch, sha))
+            fate = Fate(branch, sha, tree, '', merged)
             owner = _owner(
                 root, fate, occupied=is_occupied, quiet_s=quiet_s, abandoned_s=abandoned_s, locked=locked,
                 runtimes=hosts,
@@ -161,15 +184,34 @@ def judge(
     return fates()
 
 
-def _unlanded(fate: Fate) -> str:
-    """What of *fate* is landed nowhere, in words; ``''`` when it is merged and its tree holds nothing else."""
+Records = tuple[tuple[Path, Path], ...]
+
+
+def _tree_left(owner: Path, tree: Path, holders: tuple[str, ...], quiet_s: float) -> tuple[str, Records]:
+    """What of *tree* is unlanded, in words, and ``()``; or ``''`` and the run records its spent leftovers promote.
+
+    The leftovers are judged by :func:`dev_lab.dev._worktree_spent.spent`, the one judgment ``worktrees --remove``
+    uses: a refusal names the entry and the reason that failed.
+    """
+    if not (work := unlanded_work(tree)):
+        return '', ()
+    left = spent(owner, tree, holders, quiet_s=quiet_s)
+    if not left.said:
+        return work + (f'; {left.why}' if left.why else ''), ()
+    return '', left.records
+
+
+def _unlanded(owner: Path, fate: Fate, holders: tuple[str, ...], quiet_s: float) -> tuple[str, Records]:
+    """What of *fate* is landed nowhere, in words; ``''`` (with the records to promote) when it may be cleaned."""
     if not fate.merged:
-        return f'commits on no holder -- {UNLANDED_DOORS}'
-    return unlanded_work(fate.tree) if fate.tree is not None else ''
+        return f'commits on no holder -- {UNLANDED_DOORS}', ()
+    return _tree_left(owner, fate.tree, holders, quiet_s) if fate.tree is not None else ('', ())
 
 
-def _cleaned(root: Path, fate: Fate, quiet_s: float) -> str:
-    """Remove *fate*'s tree, then delete its branch pinned to the judged sha; ``''`` when both are done."""
+def _cleaned(root: Path, fate: Fate, quiet_s: float, records: Records = ()) -> str:
+    """Promote *records*, remove *fate*'s tree, then delete its branch pinned to the judged sha; ``''`` when done."""
+    if fate.tree is not None and (refused := promote(root, fate.tree, records, quiet_s=quiet_s)):
+        return refused
     if fate.tree is not None and (refused := removed_approved(root, fate.tree, quiet_s=quiet_s)):
         return refused
     if fate.branch == _DETACHED:
@@ -201,8 +243,10 @@ def settle(
         root, holders, declared, occupied=occupied, quiet_s=quiet_s, abandoned_s=abandoned_s, runtimes=runtimes,
         deadline=deadline,
     )  # fmt: skip
-    if fates is None:
+    trees = worktrees(root)
+    if fates is None or not trees:
         return None
+    owner = trees[0][0]
     out: list[str] = []
 
     def add(line: str) -> None:
@@ -219,7 +263,8 @@ def settle(
         if fate.owner:
             add(f'{_OWNED} {fate.label}{where}  ({fate.owner})')
             continue
-        if kept := _unlanded(fate):
+        kept, records = _unlanded(owner, fate, holders, quiet_s)
+        if kept:
             named = fate.branch if fate.branch != _DETACHED else '<a branch made at its HEAD>'
             doors = kept.replace('<branch>', named).replace('<name>', fate.tree.name if fate.tree else '<name>')
             add(f'unlanded  {fate.label}{where}  ({doors})')
@@ -227,7 +272,7 @@ def settle(
         if limit is not None and done >= limit:
             add(f'deferred  {fate.label}{where}  (batch of {limit} reached)')
             continue
-        if why := _cleaned(root, fate, quiet_s):
+        if why := _cleaned(root, fate, quiet_s, records):
             add(f'FAILED    {fate.label}{where}  ({why})')
             continue
         done += 1
@@ -236,32 +281,70 @@ def settle(
 
 
 def discard(
-    root: Path, branchset: BranchSet, branch: str, approved: str, *, quiet_s: float = QUIET_S
+    root: Path,
+    branchset: BranchSet,
+    branch: str,
+    approved: str,
+    *,
+    quiet_s: float = QUIET_S,
+    holders: tuple[str, ...] = (),
 ) -> tuple[int, str]:
-    """Drop ONE lane the user approved: its worktree, then its local branch; ``(exit code, the one line)``.
+    """Drop ONE lane: its worktree, then its local branch; ``(exit code, the one line)``.
 
-    *approved* is the user's own words, echoed into the line so the record says who decided. A COMMIT-FREE lane
-    (origin holds every commit, every worktree of it clean) loses nothing, so it needs none (O26: the narrow door
-    for ONE unused worktree). Refused (exit 1, nothing touched): no approval where one is needed, a declared
-    branch (trunk or session), no local branch of that name, the main checkout's branch,
-    a live session (:func:`dev_lab.dev.reclaim.removed_approved`).
+    *approved* is the user's own words, echoed into the line so the record says who decided. A lane that loses
+    nothing needs none: COMMIT-FREE (origin holds every commit, every worktree of it clean; O26), or LANDED (user
+    ruling 2026-12-14: MERGE-OR-DELETE makes it merged) -- a ref of *holders* or its task integration branch
+    (:func:`task_holder`) holds every commit, and each of its worktrees is clean or holds only leftovers
+    :func:`dev_lab.dev._worktree_spent.spent` proves spent, its run records promoted to the main checkout first.
+    Refused (exit 1, nothing touched): no approval where one is needed (naming what is unlanded), a declared branch
+    (trunk or session), no local branch of that name, the main checkout's branch, a live session
+    (:func:`dev_lab.dev.reclaim.removed_approved`).
     """
     ref = f'refs/heads/{branch}'
     sha = (git_out(root, 'rev-parse', '--verify', '--quiet', ref) or '').strip()
     trees = worktrees(root)
     held = [path for path, name in trees or () if name == branch]
     free = bool(sha) and _commit_free(root, sha, held)
-    if why := _discard_refusal(root, branchset, branch, approved, sha=sha, trees=trees, free=free):
+    landed, records, left = '', {}, ''
+    if sha and not free and not approved.strip() and trees:
+        landed, records, left = _landed_lane(trees[0][0], branch, sha, held, holders, quiet_s=quiet_s)
+    free = free or bool(landed)
+    if why := f'landed: {left}' if left else _discard_refusal(root, branchset, branch, approved, sha=sha, trees=trees,
+                                                               free=free):  # fmt: skip
         return 1, f'refused  {branch}  ({why})'
     for tree in held:
-        if why := removed_approved(root, tree, quiet_s=quiet_s):
+        if why := promote(root, tree, records.get(tree, ()), quiet_s=quiet_s) or removed_approved(
+            root, tree, quiet_s=quiet_s
+        ):
             return 1, f'refused  {branch}  ({tree}: {why})'
     if git_out(root, 'update-ref', '-d', ref, sha) is None:
         return 1, f'FAILED   {branch}  (its worktree is gone; the branch delete at {sha[:10]} failed)'
     where = f'worktree {held[0]} and ' if held else ''
+    if landed:
+        return 0, f'discarded {where}local {branch} ({sha[:10]}) -- landed: {landed}'
     if not approved.strip():
         return 0, f'discarded {where}local {branch} ({sha[:10]}) -- commit-free: origin holds every commit'
     return 0, f'discarded {where}local {branch} ({sha[:10]}) -- approved: "{approved.strip()}"'
+
+
+def _landed_lane(
+    owner: Path, branch: str, sha: str, held: Sequence[Path], holders: tuple[str, ...], *, quiet_s: float
+) -> tuple[str, dict[Path, Records], str]:
+    """Whether discarding lane *branch* at *sha* loses nothing.
+
+    ``(what holds the lane, each tree's records to promote, '')`` when so; else ``('', {}, what is unlanded)``.
+    """
+    holder = next((h for h in holders if git_out(owner, 'merge-base', '--is-ancestor', sha, h) is not None), '')
+    task = '' if holder else task_holder(owner, branch, sha)
+    if not holder and not task:
+        return '', {}, ''
+    said = f'its task integration holds every commit ({task})' if task else f'{holder} holds every commit'
+    records: dict[Path, Records] = {}
+    for tree in held:
+        kept, records[tree] = _tree_left(owner, tree, holders, quiet_s)
+        if kept:
+            return '', {}, f'{said}, but {tree} is not proven spent: {kept}'
+    return said, records, ''
 
 
 def _commit_free(root: Path, sha: str, held: Sequence[Path]) -> bool:

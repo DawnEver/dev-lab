@@ -150,3 +150,25 @@ def test_ancestry_is_one_batched_read_where_any_holder_holds(tmp_path: Path) -> 
     open_sha = _run(work, 'rev-parse', 'open').strip()
     assert not tips.held(open_sha)
     assert tips.held(_run(work, 'rev-parse', 'side~1').strip()), 'a sha no ref names falls back to merge-base'
+
+
+def test_apply_in_a_repo_without_a_remote_deletes_local_branches_merged_into_integration(tmp_path: Path) -> None:
+    """WALL: with no origin and no local trunk, ``--apply`` said "could not read the branches"; it judges locally."""
+    work = tmp_path / 'solo'
+    work.mkdir()
+    _run(work, 'init', '-q', '-b', 'main')
+    _run(work, 'config', 'user.email', 'a@b.c')
+    _run(work, 'config', 'user.name', 'a')
+    commit(work, 'base.txt')
+    _run(work, 'branch', 'feat/session')
+    _run(work, 'branch', 'landed')
+    _run(work, 'switch', '-q', '-c', 'open')
+    commit(work, 'open.txt')
+    _run(work, 'switch', '-q', 'main')
+
+    lines = apply_local(work, BranchSet(trunk='integrate/main', sessions=frozenset({'feat/session'})))
+
+    assert lines is not None, 'an absent trunk is no holder, never an unread repository'
+    assert any(line.startswith('deleted  local   landed') for line in lines), lines
+    assert any(line.startswith('kept     local   open') for line in lines), lines
+    assert set(_run(work, 'branch', '--format=%(refname:short)').split()) == {'main', 'open', 'feat/session'}

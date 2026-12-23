@@ -16,9 +16,9 @@ from pathlib import Path
 import pytest
 from lab_commons.census import Process
 
+from dev_lab.dev._worktree_remove import PROBE_NAME, remove
 from dev_lab.dev.famtests.visibility import plant_checkout
 from dev_lab.dev.salvage import salvage
-from dev_lab.dev.worktrees import PROBE_NAME, remove
 
 _GIT = shutil.which('git') or 'git'
 _ID = ('-c', 'user.name=t', '-c', 'user.email=t@t')

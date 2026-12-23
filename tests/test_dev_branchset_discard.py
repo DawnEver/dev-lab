@@ -146,7 +146,9 @@ def test_cjk_approval_words_round_trip_byte_exact_through_a_cp1252_pipe(
     pipe = io.TextIOWrapper(raw, encoding='cp1252', write_through=True)
     monkeypatch.setattr(sys, 'stdout', pipe)
     monkeypatch.setattr(branchset, 'declared_branchset', lambda _root: _DECLARED)
-    monkeypatch.setattr(branchset, 'discard', lambda _r, _b, name, said: (0, f'discarded {name} -- approved: "{said}"'))
+    monkeypatch.setattr(
+        branchset, 'discard', lambda _r, _b, name, said, **_: (0, f'discarded {name} -- approved: "{said}"')
+    )
     assert branchset.main(['--root', str(lane), '--discard', 'lane/x', '--approved', words]) == 0
     pipe.flush()
     assert f'approved: "{words}"'.encode() in raw.getvalue(), raw.getvalue()
@@ -160,7 +162,7 @@ def test_words_lost_on_the_argv_are_refused_and_a_utf8_file_carries_them(
 
     got: list[str] = []
     monkeypatch.setattr(branchset, 'declared_branchset', lambda _root: _DECLARED)
-    monkeypatch.setattr(branchset, 'discard', lambda _r, _b, _name, said: (got.append(said), (0, 'ok'))[1])
+    monkeypatch.setattr(branchset, 'discard', lambda _r, _b, _name, said, **_: (got.append(said), (0, 'ok'))[1])
     assert branchset.main(['--root', str(lane), '--discard', 'lane/x', '--approved', '????']) == 2
     assert '--approved-file' in capsys.readouterr().err
     words = tmp_path / 'words.txt'
