@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 import time
 from pathlib import Path
-from typing import cast
+from typing import Any
 
 import pytest
 from _branch_repos import commit
@@ -234,10 +234,10 @@ def test_a_checkout_cut_off_is_named_as_such_and_leaves_no_tree(repo: Path, monk
     real = throwawaytree._door.run
     walls: list[float] = []
 
-    def cut(argv: list[str], **kwargs: object) -> object:
+    def cut(argv: list[str], **kwargs: Any) -> object:  # noqa: ANN401 -- the door's own keywords, passed on
         if 'worktree' in argv and 'add' in argv:
             real(argv, **kwargs)
-            walls.append(cast('float', kwargs['timeout']))
+            walls.append(kwargs['timeout'])
             raise subprocess.TimeoutExpired(argv, walls[-1], stderr='Updating files:   8% (187/2322)')
         return real(argv, **kwargs)
 

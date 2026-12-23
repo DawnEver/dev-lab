@@ -7,7 +7,7 @@ every consent subject.
 from __future__ import annotations
 
 import tomllib
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from dev_lab.dev.family import declared_table
 
@@ -39,7 +39,7 @@ class UnnamedRepoError(ValueError):
 
 def repo_name(root: Path) -> str:
     """The repo name *root* declares in `[tool.dev_lab.freeze]`: half the consent subject; raises when unnamed."""
-    table = declared_table(_manifest(root) or {}, TABLE) or {}
+    table = cast('dict[str, object]', declared_table(_manifest(root) or {}, TABLE) or {})
     repo = table.get('repo')
     if not isinstance(repo, str) or not repo:
         msg = (

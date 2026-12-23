@@ -75,13 +75,14 @@ def set_config(repo: Path, *args: str) -> None:
     which = '--absolute-git-dir' if '--worktree' in scope else '--git-common-dir'
     git_dir = run_git(repo, 'rev-parse', '--path-format=absolute', which, check=True).stdout.strip()
     lock = Path(git_dir) / ('config.worktree.lock' if '--worktree' in scope else 'config.lock')
-    for _ in range(_CONFIG_LOCK_TRIES):
-        done = run_git(repo, 'config', *args, check=False)
-        if done.returncode == 0:
-            return
-        if 'could not lock' not in done.stderr:
+    done = run_git(repo, 'config', *args, check=False)
+    for _ in range(_CONFIG_LOCK_TRIES - 1):
+        if done.returncode == 0 or 'could not lock' not in done.stderr:
             break
         _sleep(_CONFIG_LOCK_WAIT_S)
+        done = run_git(repo, 'config', *args, check=False)
+    if done.returncode == 0:
+        return
     held = (
         f' {lock} is held (age {time.time() - lock.stat().st_mtime:.0f}s): another git process is writing it, or '
         f'one crashed and left it. If no git process runs, delete {lock};'
