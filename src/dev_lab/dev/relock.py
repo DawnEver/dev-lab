@@ -68,7 +68,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev._dep_project import OtherUvRefused, lock_writer, pin_file, uv_remedy
-from dev_lab.dev._famfiles_registry import GENERATED
+from dev_lab.dev._famfiles_registry import RENDERED
 from dev_lab.dev._relock_lockfile import canon, dist_of, in_house
 from dev_lab.dev.famfiles import due_renderers, render_repo
 from dev_lab.dev.family import declared_table
@@ -123,10 +123,10 @@ __all__ = [
 
 #: THE one relock branch of a repository, inside the declared ephemeral ``pr/*`` namespace; no sha in its name.
 BRANCH: Final = 'pr/relock'
-#: Every path a relock commit may change: the pins it moves (``Cargo.lock`` with ``uv.lock``) and the generated
-#: files it re-renders. A ``pr/relock`` changing only these is the machine's, merged by merge-ready
-#: (:func:`dev_lab.dev.forgemerge.external`).
-WRITES: Final = frozenset((*FRESHENED, 'Cargo.lock')) | GENERATED
+#: Every path a relock commit may change: the pins it moves (``Cargo.lock`` with ``uv.lock``) and the files its
+#: renderers write, whole or in part (``AGENTS.md``'s family section). A ``pr/relock`` changing only these is the
+#: machine's, merged by merge-ready (:func:`dev_lab.dev.forgemerge.external`).
+WRITES: Final = frozenset((*FRESHENED, 'Cargo.lock')) | RENDERED
 #: The title of every relock commit and pull request; what it carries is in its body.
 TITLE: Final = 'build(deps): relock to the newest resolution'
 #: The trailer a relock commit names its scope by: :data:`FULL` (every move) or :data:`IN_HOUSE` (siblings only).

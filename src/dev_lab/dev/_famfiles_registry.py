@@ -147,6 +147,7 @@ PROJECT_FILES: Final[dict[str, ProjectFile]] = {
         ),
         _g('.claude/hooks/deny-commands.cjs', 'agent_guard install: the shipped engine, byte for byte', AGENT_GUARD),
         _g('.claude/hooks/venv_resolver.cjs', 'agent_guard install: the one environment resolver', AGENT_GUARD),
+        _g('.claude/hooks/py.cjs', 'agent_guard install: the interpreter launcher of the hooks', AGENT_GUARD),
         _g('.claude/hooks/deny-rules.json', 'hook_adoption: the deny registry plus the repo remedies', HOOK_ADOPTION),
         _g('.codex/rules/family-doors.rules', 'autodoors --write: the family doors plus the repo`s', AUTODOORS),
         _g('.codex/rules/family-denies.rules', 'autodoors --write: the deny registry as Codex rules', AUTODOORS),
@@ -204,6 +205,9 @@ WORKFLOW_FILES: Final = frozenset(
 
 
 GENERATED: Final = frozenset(row.path for row in PROJECT_FILES.values() if row.generated) | WORKFLOW_FILES
+
+#: Every file a renderer writes, whole or in part: what a relock may leave changed beside the locks.
+RENDERED: Final = GENERATED | frozenset(row.path for row in PROJECT_FILES.values() if row.renderer)
 
 
 #: Every renderer, read off :data:`PROJECT_FILES` in row order: the one list a relock re-runs (user ruling

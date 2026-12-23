@@ -535,6 +535,8 @@ def test_an_external_green_pr_is_never_merged_and_waits_on_a_maintainer(tmp_path
     [
         ('pr/relock', ['uv.lock'], False, False),
         ('pr/relock', ['uv.lock', 'Cargo.lock', 'rust-toolchain.toml'], False, False),
+        # 2026-12-23: three relocks waited nine days on a maintainer for what their own renderers wrote
+        ('pr/relock', ['uv.lock', 'AGENTS.md', '.vscode/settings.json', '.claude/hooks/py.cjs'], False, False),
         ('pr/relock', ['uv.lock', 'src/x.py'], False, True),  # a relock head carrying code is a stranger's PR
         ('pr/relock', ['uv.lock'], True, True),  # a fork's pr/relock is not the machine's
         ('pr/x', ['uv.lock'], False, True),  # a lock-only PR on any other head is a stranger's PR
