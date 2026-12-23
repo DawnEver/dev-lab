@@ -19,8 +19,9 @@ keys to the tables, never to an owner's name, so a repo renames its owners freel
     [python.stdlib]              # restricted standard-library names (dotted prefix); unlisted = allowed
     "os.environ" = { owners = [], reason = "..." }   # [] = nowhere
     [rust.external]              # external crate -> crates; kind normal (default) | build | dev; features required;
-    rayon = { crates = ["assemble"], reason = "..." }   # dev_crates: crates granted it for tests only
-    serde_json = { crates = ["contracts"], dev_crates = ["*"], reason = "..." }
+    rayon = { crates = ["assemble"], reason = "..." }   # dev_crates: crates granted it for tests only;
+    serde_json = { crates = ["contracts"], dev_crates = ["*"], reason = "..." }   # build_crates: for build.rs only
+    toml = { crates = [], build_crates = ["contracts"], dev_crates = ["contracts"], reason = "..." }
     [rust.std]                   # restricted std paths or tokens (unsafe, extern "C") -> crates; unlisted = allowed;
     "std::env" = { crates = [], reason = "..." }     # kind normal (default) judges src/, build judges build.rs only
     "std::fs" = { crates = ["contracts"], kind = "build", reason = "the build writes OUT_DIR" }
@@ -112,6 +113,8 @@ class Grant:
     features: tuple[str, ...] = ()
     #: ``[rust.external]`` only: crates granted it as a ``[dev-dependencies]`` (tests) beyond *holders*.
     dev_holders: tuple[str, ...] = ()
+    #: ``[rust.external]`` only: crates granted it as a ``[build-dependencies]`` (their ``build.rs``) beyond *holders*.
+    build_holders: tuple[str, ...] = ()
     #: ``[python.*]`` only: ``deferred`` -- imported only inside a function (:data:`LOADS`).
     load: str = 'eager'
 
@@ -248,10 +251,37 @@ def _grant(table: str, name: str, row: object, holder: str, allowed: set[str]) -
         _refuse(f'[{table}] {name}: kind {kind!r}, not one of {sorted(kinds)}')
     if features is None:
         _refuse(f'[{table}] {name} features must be a list of feature names, not {spec.get("features")!r}')
-    dev = _dev_crates(table, name, spec.get('dev_crates', []))
+    dev, build = _extra_holders(table, name, spec, kind, holders)
+    return Grant(
+        tuple(h.strip('/') if h != ALL else h for h in holders),
+        reason,
+        kind,
+        features,
+        dev_holders=dev,
+        build_holders=build,
+        load=load,
+    )
+
+
+def _extra_holders(
+    table: str, name: str, spec: Mapping[str, object], kind: str, holders: tuple[str, ...]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """A ``[rust.external]`` row's ``dev_crates`` (tests only) and ``build_crates`` (build.rs only), each checked."""
+    dev = _crate_names(table, name, 'dev_crates', spec.get('dev_crates', []))
     if dev and (kind != 'normal' or ALL in holders):
         _refuse(f'[{table}] {name}: dev_crates adds test-only crates to a normal row; this row already grants them')
-    return Grant(tuple(h.strip('/') if h != ALL else h for h in holders), reason, kind, features, dev, load)
+    build = _crate_names(table, name, 'build_crates', spec.get('build_crates', []))
+    if ALL in build:
+        _refuse(
+            f'[{table}] {name} build_crates names "*", but a build grant names each crate whose build.rs uses it; '
+            'a build dependency of every crate is its own kind = "build" row with crates = ["*"]'
+        )
+    if build and kind == 'build':
+        _refuse(
+            f'[{table}] {name}: build_crates adds build-script-only crates to a normal or dev row; this kind = "build" '
+            'row already grants its crates -- list them in crates and drop build_crates'
+        )
+    return dev, build
 
 
 def _names(value: object) -> tuple[str, ...] | None:
@@ -263,17 +293,19 @@ def _names(value: object) -> tuple[str, ...] | None:
     return names if len(names) == len(items) else None
 
 
-def _dev_crates(table: str, name: str, value: object) -> tuple[str, ...]:
+def _crate_names(table: str, name: str, key: str, value: object) -> tuple[str, ...]:
+    """*value* of the *key* (``dev_crates`` / ``build_crates``) of row *name* as crate names; refused unless a list."""
     names: list[str] = []
     for item in value if isinstance(value, list) else [None]:  # pyright: ignore[reportUnknownVariableType]
         if not isinstance(item, str) or not item:
-            _refuse(f'[{table}] {name} dev_crates must be a list of crate names ("*" = every one), not {value!r}')
+            every = ' ("*" = every one)' if key == 'dev_crates' else ''
+            _refuse(f'[{table}] {name} {key} must be a list of crate names{every}, not {value!r}')
         names.append(item)
     return tuple(names)
 
 
 def _grants(table: str, rows: Mapping[str, Any], holder: str, *, rust_external: bool = False) -> dict[str, Grant]:
-    allowed = {holder, 'reason', *(('kind', 'features', 'dev_crates') if rust_external else ())}
+    allowed = {holder, 'reason', *(('kind', 'features', 'dev_crates', 'build_crates') if rust_external else ())}
     if table == 'rust.std':
         allowed.add('kind')
     if table.startswith('python.'):

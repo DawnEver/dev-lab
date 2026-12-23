@@ -230,6 +230,25 @@ def test_an_unchanged_unlanded_tree_is_not_judged_landed_again(repo: Path, monke
     assert any('unlanded' in line and 'not landed' in line for line in again), again
 
 
+def test_the_pass_keeps_its_state_in_a_declared_cache_and_logs_under_output_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock, stamp, cursor and memo live in output/cache/machinereclaim/, a directory dev-lab's layout declares.
+
+    Written straight under output/ they were undeclared files, so DECLARED-LAYOUT refused every verify in the
+    checkout the pass belongs to, and the next pass wrote them again.
+    """
+    import tomllib  # noqa: PLC0415
+
+    monkeypatch.setattr(machinereclaim.home, 'repos', lambda: {'dev-lab': tmp_path})
+    assert machinereclaim._state_dir() == tmp_path / 'output' / 'cache' / 'machinereclaim'
+    assert machinereclaim._log_root() == tmp_path / 'output' / 'logs'
+    layout = tomllib.loads((Path(__file__).parents[1] / 'layout.toml').read_text(encoding='utf-8'))['layout']
+    allowed = layout['output/cache/machinereclaim']
+    names = (machinereclaim._LOCK, machinereclaim._STAMP, machinereclaim._CURSOR, machinereclaim._MEMO)
+    assert all(Path(name).suffix in allowed for name in names), (allowed, names)
+
+
 def test_a_merged_lane_whose_environment_an_overlay_borrows_keeps_it_and_its_pointer(repo: Path) -> None:
     """Incident 2026-12-16: a merged idle donor lost its env; every overlay borrowing it lost its packages mid-run."""
     home = repo / '.claude' / 'worktrees'

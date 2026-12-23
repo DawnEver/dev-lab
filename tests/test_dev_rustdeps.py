@@ -313,3 +313,81 @@ def test_one_spelling_rule_judges_the_row_its_holders_and_a_planned_crate(tmp_pa
     found = _problems(tmp_path, extra, declared=declared, layout=declared_layout(tmp_path))
     refused = 'crate middle depends on num_integer (normal), which no [rust.external] row names'
     assert found == [f'rust/crates/middle/Cargo.toml: {refused}']
+
+
+#: One crate, a BUILD dependency of some crates' build.rs and a DEV dependency of others: no normal holder at all.
+BUILD_SPLIT = DECLARED.replace(
+    '[rust.external]\n',
+    '[rust.external]\n'
+    'toml = { crates = [], build_crates = ["base"], dev_crates = ["middle", "base"], features = ["parse"], '
+    'reason = "the build reads its schema" }\n'
+    'sha2 = { crates = [], build_crates = ["base"], dev_crates = ["base"], reason = "the build hashes it" }\n'
+    'bindgen = { crates = [], build_crates = ["base"], reason = "the build binds the C header" }\n',
+)
+TOML_DEP = 'toml = { version = "0.8", features = ["parse", "preserve_order"] }'
+MIDDLE_DEPS = 'base = { path = "../base" }\nrayon = "1"'
+DEV_BASE = 'serde_json = { workspace = true, features = ["float_roundtrip"] }\nmiddle = { path = "../middle" }'
+
+
+def test_a_build_crates_grant_admits_build_scripts_and_tests_but_no_normal_dependency(tmp_path: Path) -> None:
+    """THE PLANTED CONTROL: base builds and tests with toml/sha2, middle tests with toml -- no normal holder."""
+    extra = {
+        'rust/crates/base/Cargo.toml': _crate(
+            'base', dev=f'{DEV_BASE}\n{TOML_DEP}\nsha2 = "0.10"', build=f'{TOML_DEP}\nsha2 = "0.10"\nbindgen = "0.70"'
+        ),
+        'rust/crates/middle/Cargo.toml': _crate('middle', deps=MIDDLE_DEPS, dev=TOML_DEP, build='cc = "1"'),
+    }
+    assert _problems(tmp_path, extra, declared=BUILD_SPLIT) == []
+    decl = deptable.load(tmp_path)
+    assert decl is not None
+    assert decl.external['toml'].build_holders == ('base',)
+    assert decl.external['toml'].dev_holders == ('middle', 'base')
+
+
+@pytest.mark.parametrize(
+    ('extra', 'named'),
+    [
+        (
+            {'rust/crates/base/Cargo.toml': _crate('base', deps=TOML_DEP, dev=DEV_BASE)},
+            'crate base depends on toml (normal), but [rust.external] toml allows it only in nowhere',
+        ),
+        (
+            {'rust/crates/base/Cargo.toml': _crate('base', dev=f'{DEV_BASE}\nbindgen = "0.70"')},
+            'crate base depends on bindgen (dev), but [rust.external] bindgen allows it only in nowhere',
+        ),
+        (
+            {'rust/crates/middle/Cargo.toml': _crate('middle', deps=MIDDLE_DEPS, build=f'cc = "1"\n{TOML_DEP}')},
+            'crate middle depends on toml (build), but [rust.external] toml build_crates allows it only in base',
+        ),
+        (
+            {'rust/crates/base/Cargo.toml': _crate('base', dev=DEV_BASE, build='toml = "0.8"')},
+            "crate base depends on toml (build) without the required feature(s) ['parse']",
+        ),
+    ],
+)
+def test_build_crates_grants_only_build_dependencies_and_only_in_its_crates(
+    tmp_path: Path, extra: dict[str, str], named: str
+) -> None:
+    found = _problems(tmp_path, extra, declared=BUILD_SPLIT)
+    assert len(found) == 1, found
+    assert named in found[0]
+    assert found[0].startswith(next(iter(extra)))
+
+
+def test_build_crates_naming_a_crate_without_a_build_script_is_refused(tmp_path: Path) -> None:
+    """PLANTED CONTROL: a planned crate (not created yet) passes; middle (no build.rs) and a ghost are refused."""
+    declared = BUILD_SPLIT.replace(
+        'build_crates = ["base"], dev_crates = ["base"]', 'build_crates = ["middle", "planned_kernel", "ghost"]'
+    )
+    (tmp_path / 'layout.toml').write_text(LAYOUT, encoding='utf-8')
+    found = _problems(tmp_path, declared=declared, layout=declared_layout(tmp_path))
+    assert found == [
+        (
+            'dependencies.toml [rust.external] sha2 build_crates names crate ghost, which is no crate in the tree and '
+            'which no layout.toml <crate dir>/Cargo.toml row declares'
+        ),
+        (
+            'dependencies.toml [rust.external] sha2 build_crates names crate middle, which has no build.rs '
+            '(rust/crates/middle/build.rs) -- add the build.rs or drop the crate from build_crates'
+        ),
+    ]
