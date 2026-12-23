@@ -7,7 +7,9 @@ or its reflog ``logs/HEAD``; nothing read-only does. Split from :mod:`dev_lab.de
 marked is live whatever its HEAD (:func:`dev_lab.dev.sessionworktrees.foreign`, user ruling 2026-12-10: one seat's
 cleanup deleted another's worktrees). A ROLE CHECKOUT is live whatever its HEAD: every session started there holds
 the role its branch's task was granted (:func:`dev_lab.dev.hpcaccount.session.role_checkout`; issue 2026-12-11:
-``reclaim`` took the integrator's landed, quiet checkout twice and its session lost the role).
+``reclaim`` took the integrator's landed, quiet checkout twice and its session lost the role). It is the task's
+INTEGRATION checkout alone (D558: a task has one): every side branch of a granted task was kept with it, so no landed
+worktree of the task could ever be removed (2026-12-23: six of them).
 """
 
 from __future__ import annotations
@@ -45,6 +47,14 @@ def moved_age_s(tree: Path) -> float | None:
     return time.time() - max(stamps) if stamps else None
 
 
+def _on_integration(tree: Path) -> bool:
+    """Whether *tree* works on a task's integration head, or on no branch that can be read."""
+    from dev_lab.dev.taskhead import task_of  # noqa: PLC0415 -- as role_checkout below
+
+    branch = (git_out(tree, 'rev-parse', '--abbrev-ref', 'HEAD') or '').strip()
+    return not branch or bool(task_of(branch))
+
+
 def live_session(tree: Path, quiet_s: float) -> str:
     """Why *tree* is a LIVE SESSION -- a role checkout, another live session's, or its HEAD moved within *quiet_s*.
 
@@ -53,7 +63,7 @@ def live_session(tree: Path, quiet_s: float) -> str:
     # The role's credential check pulls the consent stack; the light merge door imports this module without it.
     from dev_lab.dev.hpcaccount.session import role_checkout  # noqa: PLC0415
 
-    if task := role_checkout(tree):
+    if (task := role_checkout(tree)) and _on_integration(tree):
         return f'{ROLE_CHECKOUT} -- {task} holds a granted role, held by every session there; never reclaimed'
     if held := foreign(tree):
         return f'{LIVE_SESSION}: {held}'
