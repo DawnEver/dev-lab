@@ -100,6 +100,11 @@ CARGO_MEM_GB: Final = 8.0
 #: The declared cold cost in GB of a cargo command on SELECTED packages (``-p``) never measured: one crate and its
 #: dependencies, not the workspace's test binaries (v1 c165803: ``check -p <crate>`` asked the workspace's 10.7 GB).
 CARGO_PACKAGE_MEM_GB: Final = 4.0
+#: The declared cold cost in GB of a cargo command that LINKS NOTHING (:data:`UNLINKED`) on a whole workspace never
+#: measured: measured 3.4 GB on three crates of a consumer whose linked test binaries take 15.6 (2026-12-23).
+CARGO_CHECK_MEM_GB: Final = 5.0
+#: The cargo commands that link no binary of the workspace: their memory is no measure of a linked build, nor it theirs.
+UNLINKED: Final = frozenset({'check', 'clippy', 'doc'})
 #: The wall a cargo command declares, in seconds: killed past it.
 CARGO_WALL_S: Final = 3600
 #: The cargo commands that compile nothing, run unboxed: ``clean`` also rejects the ``-j`` a box inserts.
