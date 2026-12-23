@@ -13,7 +13,8 @@ The three ``lab_commons.hpc`` verbs that launched the forge, moved here with it 
   cron tick: the host refreshes each repo, then the kit's ``forge serve`` runs in the repo's checkout -- under the
   lock and within the wall the cron line names (:mod:`~dev_lab.dev.hpcaccount.tickwall`), the repos LEAST RECENTLY
   SERVED FIRST, and a repo the spent wall skips is published on its host card naming what the wall went to. It never
-  builds: a repo whose environment is not current is asked of a Slurm prep job.
+  builds: a repo whose environment is not current is asked of a Slurm prep job. A machine file the running kit
+  refuses is first rendered again from its config source, else alarmed (:mod:`~dev_lab.dev.hpcaccount.tickrender`).
 * ``prep-build <repo>`` (:func:`~dev_lab.dev.hpcaccount.tick.prep_build`) is that prep job's body, run ON A
   COMPUTE NODE: uv to its pin, the repo's ``needs`` probed, its environment built and published.
 * ``femm-build`` (:func:`~dev_lab.dev.hpcaccount.deploy.femm_in_job`) is the FEMM 5 build job's body, run ON A
@@ -215,7 +216,7 @@ def _transport_door(failed: BaseException) -> str:
 def _tick(argv: list[str]) -> int:
     """``tick <repo>... [--lock <path> --wall-minutes <m>]``: unlocked and unbounded without ``--lock``."""
     from dev_lab.dev import tickholder  # noqa: PLC0415 -- the package imports no verb
-    from dev_lab.dev.hpcaccount import tick, tickwall  # noqa: PLC0415 -- the package imports no verb
+    from dev_lab.dev.hpcaccount import tick, tickrender, tickwall  # noqa: PLC0415 -- the package imports no verb
     from dev_lab.dev.hpcaccount.spec import DEFAULT_TICK_WALL  # noqa: PLC0415 -- the tick verb's default
 
     parser = argparse.ArgumentParser(prog='dev_lab.dev.hpcaccount tick')
@@ -226,6 +227,8 @@ def _tick(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     def body(wall: tickwall.Wall | None) -> int:
+        if not tickrender.readable(home=Path.home(), who=tick.account()):
+            return 2  # alarmed: no repo's tick could read it either
         if tick.skipped(args.repos, home=Path.home()):
             return 0  # the reason is in the tick log; the cluster is slow, so this tick adds no load
         if wall is not None:

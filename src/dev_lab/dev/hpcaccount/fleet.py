@@ -66,7 +66,7 @@ from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant
 
 from dev_lab.dev import accounthost
-from dev_lab.dev.credstore import READER_STORE, STORE, move_reader_command, reader_git, valid_host
+from dev_lab.dev.credstore import valid_host
 from dev_lab.dev.datedlog import dated_log
 from dev_lab.dev.devdeclared import OWN_TABLE
 from dev_lab.dev.devhost import host_file
@@ -78,6 +78,7 @@ from dev_lab.dev.hpcaccount.cimark import paused_guard
 from dev_lab.dev.hpcaccount.division import Division, division_of, reached_machine
 from dev_lab.dev.hpcaccount.fleetguard import deploy_root, serving_twice_refusal, stale_render
 from dev_lab.dev.hpcaccount.grantslice import grant_slice
+from dev_lab.dev.hpcaccount.sourcefetch import fetch_steps
 from dev_lab.dev.hpcaccount.spec import DEFAULT_TICK_WALL, KIT, paths_of_root, tick_wall_of
 from dev_lab.dev.hpcaccount.stayedbehind import Row, settled
 from dev_lab.dev.hpcaccount.transport import PROBE_S, Started, describe, live_host, outcomes, start
@@ -275,42 +276,17 @@ def render_command(grant: Grant, target: Target, source: ConfigSource, *, reader
     The clone is ``<root>/repos/<config repo>``, fetched with the account's stored credential (refused, naming the door
     that places one, when none is stored for the forge); ``devhost drift`` prints what the render changes, then
     ``devhost render --write`` replaces the file, its old copy backed up. In the grant's ``setup`` environment.
-    With *reader* (the login the role reads the config source as) the url names that login. *named* (a
-    ``config_reader`` that is not the login the store's unnamed request is for,
-    :meth:`~dev_lab.dev.hpcaccount.division.Division.named_reader`): its token is read from its OWN file through a
-    get-only helper on these git calls alone (:func:`~dev_lab.dev.credstore.reader_git`), so nothing the fetch
-    authenticates can write or reorder the shared store (measured 2026-11-22: git approved the reader after each
-    pull and the ``store`` helper moved its line first, so the deploy's own check was answered by the read-only
-    login). An account still holding the reader's line in the shared store has it MOVED first
-    (:func:`~dev_lab.dev.credstore.move_reader_command`, once).
+    *reader* and *named* say which stored credential fetches it, and how
+    (:func:`~dev_lab.dev.hpcaccount.sourcefetch.fetch_steps`, the account's own tick fetches it the same way).
     """
-    split = urlsplit(source.url)
-    forge = split.hostname or ''
-    url = split._replace(netloc=f'{reader}@{split.netloc}').geturl() if reader else source.url
-    clone = shlex.quote(account_clone(target, source).as_posix())
+    clone = account_clone(target, source).as_posix()
     backups = f'"$HOME/{_BASE}/$(date -u +%y/%m/%d)/devhost"'
-    held, store, git = f'@{forge}', STORE, 'git'
-    if reader:
-        held = f'://{reader}:[^@/]*@{forge}'
-    if reader and named:
-        store, git = READER_STORE, f'git {reader_git(forge)}'
-    credential = (
-        f"grep -qs '{held}' ~/{store} || {{ echo '[render] refused -- no stored reader credential for {forge} in "
-        f'~/{store}: place one with python -m dev_lab.dev.hpcaccount credential {grant.user}@{target.host} --login '
-        f"{reader or '<reader>'} --host-config <config source clone>'; exit 2; }}"
-    )
-    quoted = shlex.quote(url)
-    fetch = (
-        f'if [ -d {clone}/.git ]; then git -C {clone} remote set-url origin {quoted} '
-        f'&& {git} -C {clone} pull -q --ff-only; '
-        f'else {git} clone -q {quoted} {clone}; fi'
-    )
-    moved = [move_reader_command(forge, reader)] if reader and named else []
-    name = account_host(grant)
+    fetch = fetch_steps(source.url, clone, account=f'{grant.user}@{target.host}', reader=reader, named=named)
+    clone, name = shlex.quote(clone), account_host(grant)
     drift = in_checkout(target, ['-m', 'dev_lab.dev.devhost', 'drift'])
     render = in_checkout(target, ['-m', 'dev_lab.dev.devhost', 'render', '--host', name, '--write'])
     steps = [
-        'export GIT_TERMINAL_PROMPT=0', *moved, credential, fetch, f'echo "[render] {name}: what the render changes"',
+        *fetch, f'echo "[render] {name}: what the render changes"',
         f'{{ {drift} --from {clone} ; true; }}', f'{render} --from {clone} --backups {backups}',
     ]  # fmt: skip
     return f'( {" && ".join([*grant.setup, *steps])} )'
