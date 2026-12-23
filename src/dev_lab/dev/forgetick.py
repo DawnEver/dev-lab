@@ -92,7 +92,7 @@ from dev_lab.dev.forge import (
     fetch_origin,
     forge_transport,
 )
-from dev_lab.dev.forgeaffinity import claims_of, context_of, covers, declared, deferral, holds, opened, opted_in
+from dev_lab.dev.forgeaffinity import context_of, covers, declared, deferral, holds, opened, opted_in
 from dev_lab.dev.forgeclaim import (
     DEFAULT_LEASE,
     Claim,
@@ -270,7 +270,7 @@ def tick(
     cards: Sequence[HostCard] = (),
     verify: Sequence[str] | None = None,
     borrow: bool | None = None,
-    claims: str | None = None,
+    allocation: Callable[[Client], str | None] = _allocation,
     runs_tests: bool | None = None,
     yields: Callable[[Candidate], str] | None = None,
     slice_s: float | None = None,
@@ -309,9 +309,9 @@ def tick(
     produces first (default: its ``[deploy]`` row for this repo, :func:`dev_lab.dev.forgeaffinity.declared`); on a
     cluster seat a covered part is ordered first, and a part another live card covers is deferred
     (:mod:`dev_lab.dev.forgeaffinity`). *borrow* is the user's unexpired ``verify->research`` opt-in (default: the
-    allocation record on the forge, read only when a live affined card could defer something). *claims* narrows what
-    a cluster seat claims (default: its ``[deploy]`` row's ``claims``, :func:`dev_lab.dev.forgeaffinity.claims_of`):
-    a held part is never considered here and waits, named (user ruling 2026-11-20). *runs_tests* says this cluster
+    allocation record on the forge, read only when a live affined card could defer something). *allocation* reads the
+    allocation record (default: the forge's, :func:`_allocation`): a verify seat it holds to named branches considers
+    no other candidate, which waits, named (:func:`dev_lab.dev.forgeaffinity.holds`). *runs_tests* says this cluster
     seat executes the repo's test requests (default: :func:`seat_runs_tests`). *yields* is why this seat
     claims no part while its integration run waits queued (:mod:`dev_lab.dev.forgeyield`, user ruling 2026-12-02);
     a part it holds waits, named. ``None`` holds nothing. *slice_s* is the pass's TIME SLICE, counted on *clock* from
@@ -378,7 +378,7 @@ def tick(
         files_held=account_files_held if serve.hpc else lambda: '', seat_role=role,
         request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
         seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
-        cores_held=cores_held, request_cap=request_cap, allocation=_allocation(built) if serve.hpc else None,
+        cores_held=cores_held, request_cap=request_cap, allocation=(record := allocation(built) if serve.hpc else None),
         runs_tests=bool(serve.hpc) and (seat_runs_tests(root) if runs_tests is None else runs_tests),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches
@@ -391,8 +391,8 @@ def tick(
         tip_first(_parts_first(ranked, seat=bool(serve.hpc)), policy.integration), yields or (lambda _one: ''), lines
     )
     if serve.hpc:  # A RETURNING VERIFY SEAT OPENS STEP BY STEP, THEN HPC ACCOUNT AFFINITY: a workstation is never gated
-        held = holds(claims_of(config_path(), origin_url(root)) if claims is None else claims, policy.integration)
-        ranked = opened(ranked, held, lines)
+        if mine and seat is not None:  # the narrowing is of verify accounts; a research seat runs its assigned pins
+            ranked = opened(ranked, holds(record, seat.account, now), lines)
         opted = (not mine and opted_in(built, now)) if borrow is None else borrow
         taken.defer = deferral(cards, now=now, borrow=opted, mine=mine, here=taken, me=card_host(machine, seat))
     consider(taken, ranked, slice_s, lambda: clock() - began)

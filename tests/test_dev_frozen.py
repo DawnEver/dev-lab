@@ -20,9 +20,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from dev_lab.dev import (
+    _frozen_forum,
+    _frozen_pins,
     _frozen_receipts,
-    _frozen_resolve,
     _frozen_since,
+    _frozen_unreceipted,
     codeplace,
     frozen,
     indextree,
@@ -957,15 +959,27 @@ def test_resolve_settles_a_merge_of_rows_each_side_receipted(sync_merge: Path) -
     assert not mergeresolution.undeclared(mergeresolution.conflicted(sync_merge, ['HEAD', 'MERGE_HEAD']), message)
 
 
-def test_resolve_refuses_merged_bytes_no_parent_receipted(sync_merge: Path) -> None:
+def test_resolve_pins_merged_bytes_no_parent_receipted_and_the_list_names_them(sync_merge: Path) -> None:
     (sync_merge / _SETTINGS).write_bytes(b'{"new": 1}\n')
     _git(sync_merge, 'add', _SETTINGS)
     code, said = _resolve()
-    assert code == 1
-    assert _SETTINGS in said
-    assert 'no parent`s receipted pin' in said
-    assert _frozen_resolve.REFUSED in said
-    assert 'consent grant' in said  # the user's receipt door
+    assert (code, said) == (0, '')
+    pins = frozen.parse((sync_merge / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    assert pins[_SETTINGS] == _oid(sync_merge, _SETTINGS)
+    assert _EXTRA in pins, 'the rows of both sides stay'
+    _commit_unhooked(sync_merge, 'merge')
+    head = _frozen_since.git(sync_merge, 'rev-parse', 'HEAD').decode().strip()
+    (line,) = _frozen_forum.unreceipted(sync_merge, 'main', head)
+    assert _frozen_unreceipted.REPLACES in line
+    assert _SETTINGS in line
+
+
+def test_resolve_drops_the_row_of_a_path_the_merge_deletes(sync_merge: Path) -> None:
+    _git(sync_merge, 'rm', '-qf', _SETTINGS)
+    assert _resolve() == (0, '')
+    pins = frozen.parse((sync_merge / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    assert _SETTINGS not in pins
+    assert _DOCS in pins
 
 
 def test_resolve_refuses_outside_a_merge(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1037,11 +1051,7 @@ def test_resolve_repins_a_clean_union_of_two_receipted_rows(repo: Path, monkeypa
     code, said = _resolve()
     assert code == 0, said
     assert (root / _TABLE).read_text(encoding='utf-8').count('x = ') == 3  # git merged it; resolve re-pinned it
-    message = _settled(root)
-    heads = [_frozen_since.git(root, 'rev-parse', '--short=12', r).decode().strip() for r in ('HEAD', 'MERGE_HEAD')]
-    (record,) = [line for line in message.splitlines() if line.startswith('Frozen-Row-Union:')]
-    assert _TABLE in record
-    assert all(head in record for head in heads)  # the recorded reason names both parents
+    _settled(root)
 
 
 def test_resolve_composes_two_appended_receipted_rows_git_left_conflicted(
@@ -1057,28 +1067,33 @@ def test_resolve_composes_two_appended_receipted_rows_git_left_conflicted(
     assert '<<<<<<<' not in merged
     message = _settled(root)
     assert f'{_TABLE}: both-needed' in message
+    heads = [_frozen_since.git(root, 'rev-parse', '--short=12', r).decode().strip() for r in ('HEAD', 'MERGE_HEAD')]
+    (record,) = [line for line in message.splitlines() if line.startswith('Frozen-Row-Union:')]
+    assert all(head in record for head in heads), 'the recorded reason names both parents'
 
 
-def test_resolve_refuses_a_row_changed_differently_on_both_sides_naming_it(
+def test_resolve_leaves_a_true_conflict_to_the_seat_and_settles_the_freeze_file(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _table_merge(repo, monkeypatch, _TABLE_BASE.replace('k = 0', 'k = 1'), _TABLE_BASE.replace('k = 0', 'k = 2'))
     code, said = _resolve()
-    assert code == 1
+    assert code == 0, said
     assert f'{_TABLE} row [m]: HEAD and MERGE_HEAD each changed it' in said
-    assert _frozen_resolve.REFUSED in said
-    assert 'forum-pass' in said  # the door: a forum pass, else the user's receipt
-    assert _frozen_since.git(root, 'ls-files', '-u', '--', _TABLE)  # nothing written
+    assert 'resolve it and `git add` it' in said
+    assert _frozen_since.git(root, 'ls-files', '-u', '--', _TABLE), 'no side is chosen for the seat'
+    assert not _frozen_since.git(root, 'ls-files', '-u', '--', frozen.FREEZE_FILE)
+    (root / _TABLE).write_bytes(_TABLE_BASE.replace('k = 0', 'k = 3').encode())
+    _git(root, 'add', _TABLE)
+    _frozen_pins.settle(root)  # what the commit does
+    assert frozen.parse((root / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen[_TABLE] == _oid(root, _TABLE)
 
 
-def test_resolve_refuses_a_row_receipted_on_neither_side_naming_it(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resolve_pins_a_row_receipted_on_neither_side(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     task = _TABLE_BASE.replace('[m]', '[b]\nx = 2\n\n[m]')
     main = _TABLE_BASE.replace('[z]', '[c]\nx = 3\n\n[z]')
-    _table_merge(repo, monkeypatch, task, main, task_pins=False)
-    code, said = _resolve()
-    assert code == 1
-    assert f'{_TABLE} row [b]: receipted on neither side' in said
-    assert 'row [c]' not in said  # main's row is receipted on main
+    root = _table_merge(repo, monkeypatch, task, main, task_pins=False)
+    assert _resolve() == (0, '')
+    _settled(root)
 
 
 def test_resolve_admits_comment_only_differences_per_row_semantics(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

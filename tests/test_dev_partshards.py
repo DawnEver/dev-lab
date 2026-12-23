@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 from pathlib import Path
 from typing import Any
 
@@ -201,3 +203,13 @@ def test_a_shard_jobs_slice_never_reaches_a_test() -> None:
     assert _CI_JOB_ENV.fullmatch(SHARD_VAR)
     assert _CI_JOB_ENV.fullmatch(RECORDS_VAR)
     assert not _CI_JOB_ENV.fullmatch('DEV_LAB_SHARDS'), 'PLANTED CONTROL: only the two names'
+
+
+def test_shards_whose_records_share_one_file_name_are_each_read_from_their_own_directory(tmp_path: Path) -> None:
+    """A record is named to the second, so two shards that end together write one name (seen 2026-12-23)."""
+    for index in (1, 2):
+        path = tmp_path / f'shard-windows-{index}' / f'run-{SHA}-base@windows-verify-20261223T060123Z.json.gz'
+        path.parent.mkdir()
+        path.write_bytes(gzip.compress(json.dumps(_shard_record(Shard(index, 2))).encode()))
+    found = partshards._shard_records(tmp_path, SHA, 'base@windows')
+    assert sorted(found) == [1, 2]
