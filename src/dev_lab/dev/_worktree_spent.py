@@ -13,8 +13,8 @@ judgment, :func:`spent`:
     PROMOTED to the owning checkout's ``output/logs/`` at the same place (its one owner: moved there, a ``.jsonl``
     ledger already there taking the lines it lacks, an identical file already there taking nothing) -- or a
     ``spent-helper`` input: not owned-shaped (a test, a package, a manifest, a ``.git``), at most
-    :data:`HELPER_BYTES`, untouched for the quiet window, and named by no tracked file (``git grep -F`` of its path
-    under scratch).
+    :data:`HELPER_BYTES`, untouched for the quiet window, named by no tracked file (``git grep -F`` of its path
+    under scratch), and no NOTE (``.md``: what a seat wrote down is read later; its author promotes or discards it).
 
   An entry nothing settles is named with the file and the reason that failed, and its own scratch door. Nothing
   moves until every entry settles and the tree is judged free: :func:`promote` runs the moves after that.
@@ -122,6 +122,8 @@ def _helper_misfit(tree: Path, path: Path, scratch: Path, owned: dict[Path, str]
         return f'{size} bytes, over the {HELPER_BYTES} a spent input may hold'
     if (age := time.time() - path.stat().st_mtime) < quiet_s:
         return f'written {age / 60:.0f} min ago, within the {quiet_s / 60:g} min quiet window'
+    if path.suffix.casefold() == '.md':
+        return 'a note: promote it to .claude/memory/<yyyy>/<mm>/<dd>/, or discard it as read'
     named = _git(tree, 'grep', '-l', '-F', '-e', path.relative_to(scratch).as_posix()) or ''
     if first := next(iter(named.split()), ''):
         return f'named by tracked {first}: it has an owner'

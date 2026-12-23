@@ -87,6 +87,16 @@ def test_unlanded_scratch_is_refused_naming_the_entry_and_its_door(repo: Path) -
     assert tree.is_dir()
 
 
+def test_a_note_is_never_spent_however_quiet(repo: Path) -> None:
+    """What a seat wrote down is read by the next one (review of #2236): its author promotes or discards it."""
+    tree = _tree(repo, 'merge')
+    _plant(tree, 'scratch/merge-record.md', 'why each conflict ended as it did\n')
+    ok, line = remove(repo, 'merge', census=_idle, quiet_s=0)
+    assert not ok
+    assert 'scratch/merge-record.md: a note: promote it to .claude/memory/' in line
+    assert tree.is_dir()
+
+
 def test_a_detached_tree_whose_edits_are_an_older_landed_state_is_removed(repo: Path) -> None:
     tree = _tree(repo, 'older')
     _plant(tree, 'base.txt', 'v1\n')
