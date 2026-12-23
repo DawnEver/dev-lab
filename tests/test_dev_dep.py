@@ -592,3 +592,98 @@ def test_bootstrap_asks_native_unless_the_native_build_is_held(monkeypatch: pyte
     assert not nativelane.asks_native(tmp_path, ['example-native'])
     monkeypatch.setattr(hoststrength, 'native_build_held', lambda *_a: '')
     assert not nativelane.asks_native(tmp_path, [])
+
+
+_REPO: Final = 'https://g/native.git'
+
+
+@pytest.fixture
+def a_boxed_native(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A tree whose sync builds a native in the box, learned under a repo of the test's own table."""
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())
+    monkeypatch.setattr(heavybox, 'reach_mem_gb', lambda: 64.0)
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: _REPO)
+    monkeypatch.setattr(_dep_build.nativelock, 'refusal', lambda _root, _sha='HEAD': None)
+    monkeypatch.setattr(_dep_build.learned, 'directory', lambda: tmp_path / 'learned')
+
+
+def _wall(build: _dep_build.NativeBuild) -> int:
+    return int(build.argv[build.argv.index('--wall') + 1])
+
+
+@pytest.mark.usefixtures('a_boxed_native')
+def test_a_native_build_its_box_wall_stopped_is_named_and_the_next_claim_asks_a_longer_wall() -> None:
+    """LIVE 2026-12-17: a 1-CPU release compile outlived its 1800 s wall and only cargo's 101 was said.
+
+    rustc died 143 and every retry was stopped the same way. The wall is named with its seconds and cores, and learned.
+    """
+    built = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    assert _wall(built) == heavybox.BUILD_WALL_S
+    cpu = float(built.argv[built.argv.index('--cpu') + 1])
+    record(built.argv, ProcessEnd(101, 'wall', 2 * GB, 1790.0, 1800.4, 'fake', 'k', None))
+    why = built.refusal()
+    assert why is not None
+    assert 'stopped by its box wall after 1800 s' in why
+    assert f'on {cpu:g} CPU' in why
+    assert str(Path.cwd()) in why
+    assert 'not a compile error' in why
+    again = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    assert _wall(again) > heavybox.BUILD_WALL_S, 'the retry asked the wall that stopped it'
+    assert f'{_wall(again)} s wall' in why
+    assert again.bound(1800.0) > _wall(again) + heavybox.BUILD_WAIT_S, 'the caller would stop it before its box wall'
+
+
+@pytest.mark.usefixtures('a_boxed_native')
+def test_a_native_build_that_fails_to_compile_keeps_cargos_own_report_and_its_wall() -> None:
+    """PLANTED CONTROL: exit 101 with no wall kill is a compile error -- the box names nothing and learns no wall."""
+    built = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    record(built.argv, ProcessEnd(101, 'exit', 2 * GB, 90.0, 60.0, 'fake', 'k', None))
+    assert built.refusal() is None
+    assert _wall(_dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())) == heavybox.BUILD_WALL_S
+
+
+@pytest.mark.usefixtures('a_boxed_native')
+def test_a_native_build_whose_learned_wall_outlives_its_environment_build_is_refused_up_front() -> None:
+    """A wall past what an environment build may run (venvcurrent.BUILD_WALL_S) is refused before it runs.
+
+    The refusal names the wall, the cores and the door (the forge-published wheel); re-issuing cannot help.
+    """
+    for _ in range(8):
+        try:
+            built = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+        except _dep_build.NoNativeHere as refused:
+            said = str(refused)
+            break
+        stopped = float(_wall(built))
+        record(built.argv, ProcessEnd(-9, 'wall', GB, stopped, stopped, 'fake', 'k', None))
+        assert built.refusal() is not None
+    else:
+        pytest.fail('a build stopped at every wall it was given was never refused')
+    assert 's wall on' in said
+    assert 'prebuilt = true' in said
+    assert 'tests/rust' in said
+
+
+@pytest.mark.usefixtures('a_boxed_native')
+def test_the_door_bounds_a_boxed_native_build_past_its_box_wall() -> None:
+    """The caller's 1800 s bound equaled the box's wall and counted the queue, so it fired first.
+
+    The box then never recorded the wall kill. The door now bounds the run past the box's queue and wall.
+    """
+    bounds: list[tuple[object, int]] = []
+
+    class _Built(_Run):
+        def __call__(self, argv: list[str], **kwargs: object) -> _Run:
+            bounds.append((kwargs.get('timeout'), int(argv[argv.index('--wall') + 1])))
+            record(argv, ProcessEnd(0, 'exit', GB, 1.0, 1.0, 'fake', 'k', None))
+            return super().__call__(argv, **kwargs)
+
+    dep_module._change(
+        ['uv', 'sync'], port=Port(name='x', key=_keys('same')), prefix=sys.prefix, python=None, run=_Built(),
+        dry_run=False, cwd=Path.cwd(),
+    )  # fmt: skip
+    (timeout, wall), *_ = bounds
+    assert isinstance(timeout, float)
+    assert timeout > wall + heavybox.BUILD_WAIT_S

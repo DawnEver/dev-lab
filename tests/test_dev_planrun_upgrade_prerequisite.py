@@ -41,7 +41,7 @@ def _old_host() -> FakeHost:
 
 
 def test_the_registry_declares_which_actions_change_what_a_host_derives() -> None:
-    assert {name for name, row in ACTIONS.items() if row.rederives} == {'ops.config', 'ops.upgrade'}
+    assert {name for name, row in ACTIONS.items() if row.rederives} == {'ops.config', 'ops.install', 'ops.upgrade'}
 
 
 def test_a_step_after_an_upgrade_is_deferred_and_listed_unchecked_never_blocked() -> None:

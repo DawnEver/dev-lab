@@ -1,6 +1,7 @@
 """The ``pytest11`` entry point that runs dev-lab's always-on family rows in every repo installing it.
 
-It also puts every test temp dir in a swept system-temp entry (:mod:`dev_lab.dev.testtemp`).
+It also puts every test temp dir in a swept system-temp entry (:mod:`dev_lab.dev.testtemp`), and writes a root's
+declared IR before collection imports it (:func:`pytest_load_initial_conftests`).
 
 A SHIM OUTSIDE ``dev_lab.dev`` ON PURPOSE, and it imports nothing from dev_lab at load. pytest
 loads a ``pytest11`` plugin BEFORE pytest-cov starts measuring, so a module imported at plugin load
@@ -13,6 +14,7 @@ dev-lab's own runs. So this module defers the import to the collection hook, aft
 from __future__ import annotations
 
 import importlib
+import tomllib
 from typing import Final
 
 import pytest
@@ -34,12 +36,31 @@ __all__ = [
     'pytest_collection_modifyitems',
     'pytest_configure',
     'pytest_fixture_setup',
+    'pytest_load_initial_conftests',
     'pytest_runtest_call',
     'pytest_sessionfinish',
 ]
 
 #: The base temp entry this session made, which :func:`pytest_sessionfinish` reclaims.
 _MADE: pytest.StashKey[object] = pytest.StashKey()
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_load_initial_conftests(early_config: pytest.Config) -> None:
+    """Write the root's declared IR before any conftest imports its package (:func:`dev_lab.dev.irschema.generated`).
+
+    The generated modules are git-ignored, so a fresh tree -- a worktree, a serve host's run tree -- has none, and
+    its collection died on ``No module named '<pkg>.generated'`` (2026-12-17). Only a root declaring
+    ``[tool.dev_lab.ir_schema]`` imports anything of dev_lab here; a malformed one stops pytest naming its door.
+    """
+    root = early_config.rootpath
+    try:
+        manifest = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
+    except OSError, tomllib.TOMLDecodeError:
+        return
+    declared = 'ir_schema' in manifest.get('tool', {}).get('dev_lab', {})
+    if declared and (why := importlib.import_module('dev_lab.dev.irschema').generated(root)):
+        raise pytest.UsageError(why)
 
 
 @pytest.hookimpl(tryfirst=True)

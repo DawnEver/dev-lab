@@ -24,10 +24,13 @@ starves a large one.
 
 ON A CLUSTER SEAT ``cpu`` IS THE CONCURRENT-CORE CEILING (U-HPC-CONCURRENT, user rulings 2026-12-03: "not a 24 h
 total -- at most 16 cores at once", and 2026-12-04: 16 because verification's main job is testing, no cap on a
-research account): the supply's ``cpu`` is each ceilinged grant's ``concurrent_cores`` (16 by default on a
-``verification`` grant, none on research unless declared) less what its pending and running tasks hold
+research account): the supply's ``cpu`` is each ceilinged grant's ``concurrent_cores`` -- a grant override, else
+its Slurm account's MEASURED ``GrpTRES`` cpu (user 2026-12-10), else its declared ``cores``, else 16 on
+``verification`` -- less what its pending and running tasks hold
 (:func:`lab_commons.hpc.plan.headroom`), and a ``cpu`` refusal names the ceiling, the use
-(:attr:`ClaimPass.cores_held`) and the door (:data:`CORES_DOOR`).
+(:attr:`ClaimPass.cores_held`) and the door (:data:`CORES_DOOR`). A test REQUEST (outside CI) is held to its own
+field, the seat grant's ``request_cores`` (:attr:`ClaimPass.request_cap`,
+:func:`dev_lab.dev.forgeseatrequest.seat_refusal`).
 """
 
 from __future__ import annotations
@@ -45,7 +48,6 @@ from lab_commons.box import release
 from lab_commons.compute.admission import Admission
 from lab_commons.compute.learned import BOX_WALL_S
 from lab_commons.compute.model import REQUEST, Candidate, Job, Ranked, Resources, Schedule, Supply
-from lab_commons.compute.probe import OS_NAMES
 from lab_commons.compute.serves import EVERY, Serves
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
@@ -67,8 +69,8 @@ from dev_lab.dev.forgeclaim import (
 )
 from dev_lab.dev.forgecoalesce import behind
 from dev_lab.dev.forgerequest import (
+    CASE,
     CONTEXT_PREFIX,
-    TESTS,
     Declared,
     UndeclaredRequest,
     declared_request,
@@ -85,22 +87,23 @@ from dev_lab.dev.forgeseatrequest import (
     role_refusal,
     seat_collect,
     seat_refusal,
+    seat_runs,
 )
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgewait import RESEARCH_SEAT_DOOR, Box, Outlook
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.hpcaccount.spec import RESEARCH
+from dev_lab.dev.partproducer import work_producer
 from dev_lab.dev.partrows import needs_of_row
-from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context, producer_argv
+from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
 
-__all__ = ['CORES_DOOR', 'ClaimPass', 'seat_runs', 'skips']
+__all__ = ['CORES_DOOR', 'ClaimPass', 'skips']
 
 #: What a part refused ``cpu`` under a grant's concurrent-core ceiling may do: wait, or raise the declared ceiling.
 CORES_DOOR: Final = (
-    "it starts as held cores end; to run more at once, raise concurrent_cores on that account's [[hpc.grant]] "
-    'in the family declaration (hosts-config family.toml; a verification grant defaults to 16, U-HPC-CONCURRENT '
-    '2026-12-04)'
+    "it starts as held cores end; the ceiling is the account's MEASURED GrpTRES cpu (sacctmgr, user 2026-12-10) -- "
+    'only the cluster raises it; a lower one is a [[hpc.grant]] concurrent_cores override in hosts-config family.toml'
 )
 
 
@@ -169,14 +172,18 @@ class ClaimPass:
     #: Each grant's concurrent-core ceiling against its pending and running cores
     #: (:func:`dev_lab.dev.forgeslurm.cores_held`), said with its door on a cluster ``cpu`` refusal (U-HPC-CONCURRENT).
     cores_held: str = ''
+    #: The unsubmitted runs admission charges (:mod:`.forgerounds`), said on a ``files``/``submits`` refusal.
+    unsubmitted_held: str = ''
     #: Whether the family's roles binding names THIS cluster seat's grant role as the repo's ``tests`` executor
     #: (:func:`dev_lab.dev.roles.performs_on`, D73): only then does the seat run the repo's test requests.
     runs_tests: bool = False
-    _held: str | None = None
     #: A cluster seat's ``[deploy] role``: only a verification seat claims a request (ruling 2026-12-03).
     seat_role: str = ''
     #: A cluster seat's ``[serve.requests]`` bound (:mod:`dev_lab.dev.forgeseatrequest`); None: it runs no request.
     request_bound: RequestBound | None = None
+    #: The seat grant's request cap and its source (:attr:`lab_commons.hpc.grants.Grant.request_cores`): what every
+    #: running request may hold together (user 2026-12-10: 16 outside CI); ``None``: no cap (a box).
+    request_cap: tuple[float, str] | None = None
     #: Every run this cluster seat holds, sha -> its status context, kept current as the pass claims.
     seat_runs: dict[str, str] = dataclasses.field(default_factory=dict[str, str])
     #: The key of a part this pass left waiting for room on the cluster seat ('': none): requests then wait.
@@ -295,10 +302,10 @@ class ClaimPass:
         if self.declarations[one.sha]:
             return one, f'{REFUSED_AT_COMMIT} {self.declarations[one.sha]}'
         try:
-            return _part_producer(self.root, one, hpc=bool(self.serve.hpc)), ''
+            return work_producer(self.root, one, hpc=bool(self.serve.hpc)), ''
         except (UndeclaredPart, FileNotFoundError) as here:
             try:
-                _part_producer(self.root, one, hpc=not self.serve.hpc)
+                work_producer(self.root, one, hpc=not self.serve.hpc)
             except (UndeclaredPart, FileNotFoundError) as there:
                 return one, f'{REFUSED_AT_COMMIT} {NO_HOST} can produce {one.context}: {here}; {there}'
             self.unservable.add(wanted.key)
@@ -326,22 +333,25 @@ class ClaimPass:
         one = dataclasses.replace(one, argv=declared.argv, producer=declared.name, wall_s=round(declared.wall))
         if self.serve.hpc:  # a Slurm run on the part path, its selection the collect (dev_lab.dev.forgeseatrequest)
             part = cluster_part(self.root, one.sha)
-            one = dataclasses.replace(one, cluster=dataclasses.replace(part, collect=seat_collect(wanted.paths)))
+            outputs = declared.outputs if declared.name == CASE else part.outputs  # a case ships its own (D9)
+            part = dataclasses.replace(part, collect=seat_collect(wanted.paths), outputs=outputs)
+            one = dataclasses.replace(one, cluster=part)
         return one, ''
 
     def _not_here(self, one: Work, wanted: Candidate, declared: Declared) -> str:
         """Why THIS host does not run the request *one* (producing *declared*), ``''`` when it does.
 
-        A cluster seat runs ONE kind of request: the repository's own test producer (:data:`TESTS`) over a linux
-        need-set, and only when the family's roles binding names the seat's grant role as the repo's ``tests``
-        executor (:attr:`runs_tests`) -- or, on a research seat, when the request is pinned to it (``forge request
-        tests --seat <account>``, user ruling 2026-12-03, #705). Every other request waits for a host off the
-        cluster. The seat's role, the allocation record and its ``[serve.requests]`` bound then decide
-        (:meth:`_seat_refusal`); trust and reachability apply alike (its sources probed once a tick).
+        A cluster seat runs the repository's own test producer (:data:`TESTS`) over a linux need-set, and only
+        when the family's roles binding names the seat's grant role as the repo's ``tests`` executor
+        (:attr:`runs_tests`) -- or, on a research seat, when the request is pinned to it (``forge request
+        tests --seat <account>``, user ruling 2026-12-03, #705). A research seat pinned so also runs the declared
+        case entry (:data:`CASE`, ``forge request case --seat <account>``, PROPOSED D9). Every other request waits
+        for a host off the cluster. The seat's role, the allocation record and its ``[serve.requests]`` bound then
+        decide (:meth:`_seat_refusal`); trust and reachability apply alike (its sources probed once a tick).
         """
         if self.serve.hpc:
             pinned_here = self.seat_role == RESEARCH and bool(pinned_seat(wanted.labels))
-            if not seat_runs(declared, runs_tests=self.runs_tests or pinned_here):
+            if not seat_runs(declared, runs_tests=self.runs_tests or pinned_here, pinned_here=pinned_here):
                 return f'{NO_HOST} on a cluster seat runs a request'
             if why := self._seat_refusal(wanted, declared):
                 return why
@@ -363,7 +373,7 @@ class ClaimPass:
             return why
         return seat_refusal(
             self.request_bound, declared or self._declared(wanted), sha=wanted.sha, runs=self.seat_runs,
-            parts_waiting=self.parts_waiting, held_cores=self.request_cores,
+            parts_waiting=self.parts_waiting, held_cores=self.request_cores, cap=self.request_cap,
         )  # fmt: skip
 
     def _blocked(self, wanted: Candidate) -> tuple[str, frozenset[str]]:
@@ -410,12 +420,12 @@ class ClaimPass:
         if self.box is None:
             if self.serve.hpc and wanted.kind != REQUEST:
                 self.parts_waiting = self.parts_waiting or wanted.key  # parts keep the seat ahead of requests
-            if 'cpu' in verdict.lacking and self.cores_held:
-                return f'{NOT_ADMITTED}: {verdict.why}; {self.cores_held}; {CORES_DOOR}'
-            if 'files' not in verdict.lacking:
-                return f'{NOT_ADMITTED}: {verdict.why}'
-            self._held = self.files_held() if self._held is None else self._held
-            return f'{NOT_ADMITTED}: {verdict.why}' + (f'; {self._held}' if self._held else '')
+            said = [f'{self.cores_held}; {CORES_DOOR}'] if 'cpu' in verdict.lacking and self.cores_held else []
+            if 'files' in verdict.lacking:
+                said.append(held := self.files_held())
+                self.files_held = lambda: held  # counted once per pass
+            said += [self.unsubmitted_held] if {'files', 'submits'} & set(verdict.lacking) else []
+            return '; '.join([f'{NOT_ADMITTED}: {verdict.why}', *filter(None, said)])
         seen = self.box.outlook(demand)
         if seen.over:
             self.over[wanted.key] = (wanted, demand, seen)
@@ -471,27 +481,6 @@ class ClaimPass:
         elif one.box:
             release(BoxClaim(one.box, 0.0))  # another host holds the part: its box claim is not ours to keep
         return one, ''
-
-
-def seat_runs(declared: Declared, *, runs_tests: bool) -> bool:
-    """Whether a cluster seat runs the request producing *declared*.
-
-    Only :data:`TESTS` over a linux need-set, on a seat the roles binding names as the repo's ``tests`` executor
-    (*runs_tests*, :func:`dev_lab.dev.roles.performs_on`).
-    """
-    return runs_tests and declared.name == TESTS and _linux(declared.needs)
-
-
-def _linux(needs: frozenset[str]) -> bool:
-    """Whether *needs* names no OS but linux: what a cluster seat can satisfy."""
-    return not (needs & (set(OS_NAMES.values()) - {OS_NAMES['linux']}))
-
-
-def _part_producer(root: Path, work: Work, *, hpc: bool) -> Work:
-    """*work* carrying what produces its part: a cluster part on a cluster seat, else the sha's producer argv."""
-    if hpc:
-        return dataclasses.replace(work, cluster=cluster_part(root, work.sha))
-    return dataclasses.replace(work, argv=tuple(producer_argv(root, work.platform, sha=work.sha)))
 
 
 # ORIGINAL: split out of forgetick/forgeserve inside the kit; no consumer held them.

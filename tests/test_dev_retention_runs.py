@@ -43,9 +43,15 @@ def _run(home: Path, sha: str, when: datetime, *, failed: bool = False, done: bo
 
 
 def _plan(
-    home: Path, policy: Policy, *, live: frozenset[str] = frozenset(), occupied: frozenset[str] | None = frozenset()
+    home: Path,
+    policy: Policy,
+    *,
+    live: frozenset[str] = frozenset(),
+    occupied: frozenset[str] | None = frozenset(),
+    stale_run_files: tuple[Path, ...] = (),
 ) -> Plan:
-    return cluster_plan(home, policy, root=home / 'lab', now=NOW, live=live, repo='r', sources=(), occupied=occupied)
+    return cluster_plan(home, policy, root=home / 'lab', now=NOW, live=live, repo='r', sources=(), occupied=occupied,
+                        stale_run_files=stale_run_files)  # fmt: skip
 
 
 def _rules(plan: Plan, home: Path) -> dict[str, str]:
@@ -210,3 +216,32 @@ def test_a_pass_says_why_its_runs_are_kept(tmp_path: Path) -> None:
         'runs kept: 1 of 2 in flight (live run file 0, queued or running job 1, active within min_age 0); '
         '1 failed within failed_keep'
     )
+
+
+def test_an_unrecorded_run_waiting_for_room_keeps_its_tree_until_abandon(tmp_path: Path) -> None:
+    """B125: its run file names it and no job is queued -- the forge still counts it running."""
+    young, stale = 'a' * 40, 'b' * 40
+    _run(tmp_path, young, NOW - timedelta(days=3), done=False)
+    _run(tmp_path, stale, NOW - timedelta(days=40), done=False)
+    files = tuple(tmp_path / 'lab' / 'forge-runs' / f'0123456789ab-{sha}-base-full.json' for sha in (young, stale))
+    files[0].parent.mkdir(parents=True)
+    for file in files:
+        file.write_text('{}', encoding='utf-8')
+    rules = _rules(_plan(tmp_path, POLICY, stale_run_files=files), tmp_path)
+    assert not any(young in path for path in rules), 'neither its tree nor its run file goes'
+    assert rules[f'runs/{stale}/tree'] == 'tree-not-in-flight', 'past abandon it is reclaimed'
+    assert rules[f'runs/{stale}/base'] == 'run-abandoned'
+    assert rules[f'forge-runs/{files[1].name}'] == 'run-file-stale'
+
+
+def test_a_superseded_run_that_never_got_a_round_loses_its_tree_past_min_age(tmp_path: Path) -> None:
+    """2026-12-22: 49 such trees, 6 h to days old, held an account at 88 % of its files; nothing named them any more.
+
+    PLANTED CONTROL: one touched within ``min_age`` stays.
+    """
+    _run(tmp_path, 'dropped', NOW - timedelta(hours=7), done=False)
+    _run(tmp_path, 'fresh', NOW - timedelta(hours=5), done=False)
+    rules = _rules(_plan(tmp_path, POLICY), tmp_path)
+    assert rules['runs/dropped/tree'] == 'tree-not-in-flight'
+    assert 'runs/dropped/base' not in rules, 'its small state stays until abandon'
+    assert not any(path.startswith('runs/fresh/') for path in rules)

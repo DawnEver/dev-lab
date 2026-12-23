@@ -17,12 +17,19 @@ from dev_lab.dev.forgelanding import (
     ADMISSION,
     CLAIM_ONLY,
     HAND_EDITED,
+    JUDGE_SECURITY,
     PRODUCER,
+    PROPOSED,
     REVIEW,
     breakglass_landing,
     landing_walls,
 )
-from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.forgemerge import Decision
+from dev_lab.dev.forgereview_claim import CLAIMED, DUE
+from dev_lab.dev.forgereview_stands import asked_again
+from dev_lab.dev.forgestatus import status_list, status_post
+from dev_lab.dev.judgefindings import ADVICE_HEADING, SECURITY_HEADING
+from dev_lab.dev.reviewturn import REVIEW_DUE_SAID, review_turn
 from dev_lab.dev.roles import CI, HPC, Roles
 
 HEAD = 'b' * 40
@@ -43,8 +50,10 @@ def _repo(root: Path) -> None:
     )
 
 
-def _pull(forge: StateForge, *, body: str = VERDICT, paths: tuple[str, ...] = ('src/pkg/x.py',)) -> int:
-    number = forge.add_pull('pr/t/x', 'integrate/main', sha=HEAD, body=body)
+def _pull(
+    forge: StateForge, *, body: str = VERDICT, paths: tuple[str, ...] = ('src/pkg/x.py',), sha: str = HEAD
+) -> int:
+    number = forge.add_pull('pr/t/integration', 'integrate/main', sha=sha, body=body)
     forge.files[number] = list(paths)
     return number
 
@@ -60,31 +69,35 @@ def test_an_admitted_head_with_hpc_verdicts_meets_no_wall(tmp_path: Path, monkey
     assert _rules(tmp_path, forge, _pull(forge)) == []
 
 
-@pytest.mark.parametrize('breakglass', [False, True])
-def test_a_claim_only_head_is_refused_naming_the_door(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, breakglass: bool
+def test_a_claim_only_head_is_refused_naming_the_door_and_break_glass_waives_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A head that is only ``task start``'s empty claim commit changes no path: nothing lands, not even by a wave."""
+    """A head that is only ``task start``'s empty claim commit changes no path: nothing lands -- but a wave (D172)."""
     _repo(tmp_path)
     _bound(monkeypatch, HPC)
     forge = StateForge()
     number = _pull(forge, paths=())
-    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=breakglass)
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
     assert wall.rule == CLAIM_ONLY == 'CLAIM-ONLY-HEAD'
     assert 'nothing to land yet' in wall.cause
     assert 'push the feature commits' in wall.door
+    assert _rules(tmp_path, forge, number, breakglass=True) == []
 
 
 def test_a_head_without_its_evidence_is_refused_naming_admission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The head is a real commit of the judging checkout: its declaration reads, and the missing parts are named."""
     _repo(tmp_path)
+    run_git(tmp_path, 'init', '-q', '-b', 'integrate/main')
+    head = commit(tmp_path, 'pyproject.toml', (tmp_path / 'pyproject.toml').read_text(encoding='utf-8'))
     _bound(monkeypatch, HPC)
     forge = StateForge()
-    number = _pull(forge, body='trust me')
+    number = _pull(forge, body='trust me', sha=head)
     (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
     assert wall.rule == ADMISSION
-    assert 'needs-evidence: the forge tests/<part> verdict' in wall.cause  # VERDICTS-FROM-THE-FORGE
+    assert f'needs-evidence: VERDICTS-FROM-THE-FORGE: the tests/<part> verdict at head {head[:12]}' in wall.cause
+    assert 'unreadable' not in wall.cause
     assert f'forge admission {number}' in wall.door
 
 
@@ -161,8 +174,10 @@ def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkey
     assert wall.rule == REVIEW
     assert SCHEMA in wall.cause
     status_post(forge, HEAD, context=REVIEW_CONTEXT, state='failure', description='red')
-    assert _rules(tmp_path, forge, number) == [REVIEW]
+    assert _rules(tmp_path, forge, number) == [REVIEW], 'one cause, said once'
     status_post(forge, HEAD, context=REVIEW_CONTEXT, state='success', description='reviewed')
+    assert _rules(tmp_path, forge, number) == [REVIEW]  # no judge verdict: held open (#2116 review)
+    forge.add_review(number, login='judge', state='APPROVED', commit=HEAD)
     assert _rules(tmp_path, forge, number) == []
 
 
@@ -172,7 +187,42 @@ def test_break_glass_waives_tests_evidence_and_review(tmp_path: Path, monkeypatc
     _bound(monkeypatch, CI)
     forge = StateForge()
     substantive = _pull(forge, body='', paths=(SCHEMA,))
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(substantive))
+    assert wall.rule == REVIEW  # a head needing review with no judge verdict is held open, even here
+    assert 'not reviewed yet' in wall.cause, 'nothing was found: it never reads as a security finding'
+    forge.add_review(substantive, login='judge', state='APPROVED', commit=HEAD)
     assert breakglass_landing(tmp_path, forge, forge.pr_view(substantive)) == []
+
+
+def test_a_break_glass_attempt_on_an_unreviewed_head_asks_the_judge_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured 2026-12-22: a wave waited for the judge, who waits for the tests the wave exists to go past.
+
+    The call survives the next merge decision, which still misses the tests. PLANTED CONTROLS: a head that needs no
+    review, and one a host is reviewing now, ask nothing.
+    """
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    plain = _pull(forge, sha='c' * 40)
+    assert breakglass_landing(tmp_path, forge, forge.pr_view(plain)) == []
+    assert status_list(forge, 'c' * 40) == ()
+    number = _pull(forge, body='', paths=(SCHEMA,))
+
+    def review() -> str:
+        return next(one.description for one in status_list(forge, HEAD) if one.context == REVIEW_CONTEXT)
+
+    breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert review() == DUE
+    assert asked_again(forge, number, HEAD)
+    missing = 'its review is missing'
+    waiting = Decision(others=(missing, 'tests/base pending'), message='m', review=missing)
+    assert review_turn(forge, number, HEAD, waiting, env={}) == REVIEW_DUE_SAID
+    assert review() == DUE, 'the merge decision does not take the call back'
+    status_post(forge, HEAD, context=REVIEW_CONTEXT, state='pending', description=f'{CLAIMED} h at t, reviewing')
+    breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert review().startswith(CLAIMED), 'a review running now is left alone'
 
 
 def test_break_glass_never_waives_a_merge_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -227,7 +277,7 @@ def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkey
     _repo(work)
     _bound(monkeypatch, CI)
     forge = StateForge()
-    number = forge.add_pull('pr/t/x', 'integrate/main', sha=head, body='')
+    number = forge.add_pull('pr/t/integration', 'integrate/main', sha=head, body='')
     forge.files[number] = ['base.txt']
     forge.pulls[number]['mergeable'] = False
     forge.pulls[number]['base']['sha'] = moved
@@ -237,10 +287,10 @@ def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkey
 
 
 @pytest.mark.parametrize('breakglass', [False, True])
-def test_a_hand_edited_ir_version_is_refused_and_break_glass_does_not_waive_it(
+def test_a_hand_edited_ir_version_is_refused_and_break_glass_waives_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, breakglass: bool
 ) -> None:
-    """IR-VERSION-HAND-EDITED (D220): the landing gate asks the wall at both doors, judged at the landed head."""
+    """IR-VERSION-HAND-EDITED (D220): the merge decision asks the wall at the landed head; a wave waives it (D172)."""
     _repo(tmp_path)
     _bound(monkeypatch, HPC)
     asked: list[str] = []
@@ -252,5 +302,56 @@ def test_a_hand_edited_ir_version_is_refused_and_break_glass_does_not_waive_it(
     monkeypatch.setattr(forgelanding, 'hand_edit_walls', wall)
     forge = StateForge()
     rules = _rules(tmp_path, forge, _pull(forge), breakglass=breakglass)
-    assert HAND_EDITED in rules
-    assert asked == [HEAD]
+    assert (HAND_EDITED in rules) is not breakglass
+    assert asked == ([] if breakglass else [HEAD])
+
+
+# ---- D172/D174: break-glass waives every landing gate but a security finding ---------------------------------------
+
+
+def _security(forge: StateForge, number: int) -> None:
+    """The judge's standing verdict at *number*'s head names one security finding."""
+    forge.add_review(number, login='judge', state='REQUEST_CHANGES', commit=forge.pr_view(number).head_sha)
+    forge.reviews[number][-1]['body'] = (
+        f'### {SECURITY_HEADING}\n- `F-sec` **HIGH** src/pkg/x.py:4 [injection] a shell string built from input'
+    )
+
+
+def test_break_glass_waives_the_proposed_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    monkeypatch.setattr(forgelanding, 'proposed_walls', lambda *_a: [Wall(PROPOSED, 'adds verb x', 'a receipt')])
+    forge = StateForge()
+    number = _pull(forge)
+    assert _rules(tmp_path, forge, number) == [PROPOSED]
+    assert _rules(tmp_path, forge, number, breakglass=True) == []
+
+
+@pytest.mark.parametrize('breakglass', [False, True])
+def test_a_security_finding_holds_every_door_break_glass_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, breakglass: bool
+) -> None:
+    """PLANTED CONTROL for every waiver above: the one finding a wave never waives (D172)."""
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    forge = StateForge()
+    number = _pull(forge, paths=())  # a claim-only head too: break-glass waives that, never the security finding
+    _security(forge, number)
+    rules = _rules(tmp_path, forge, number, breakglass=breakglass)
+    assert rules == ([JUDGE_SECURITY] if breakglass else [CLAIM_ONLY])
+    full = _pull(forge, sha='f' * 40)
+    _security(forge, full)
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(full), breakglass=breakglass)
+    assert wall.rule == JUDGE_SECURITY
+    assert 'F-sec' in wall.cause
+
+
+def test_a_design_finding_holds_no_door(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D173: a design or correctness finding is filed as work at landing, never a wall."""
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    forge = StateForge()
+    number = _pull(forge)
+    forge.add_review(number, login='judge', state='APPROVED', commit=HEAD)
+    forge.reviews[number][-1]['body'] = f'### {ADVICE_HEADING}\n- `F-d` **HIGH** src/pkg/x.py:4 [design] a second path'
+    assert _rules(tmp_path, forge, number) == []

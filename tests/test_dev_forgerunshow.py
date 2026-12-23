@@ -17,7 +17,7 @@ from typing import Any, NoReturn
 
 import pytest
 
-from dev_lab.dev import forgerun, forgerunpost, forgerunshow, forgerunstate
+from dev_lab.dev import forgerunpost, forgerunshow, forgerunstate
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecli import NOUNS, Door
 from dev_lab.dev.forgerecordkeep import sha_of
@@ -81,7 +81,7 @@ def _run() -> forgerunstate.Run:
 
 def _publish(home: _Home, monkeypatch: pytest.MonkeyPatch, rounds: list[dict[str, Any]]) -> tuple[Any, int, int]:
     monkeypatch.setattr(forgerunpost, 'step', dataclasses.replace)
-    return forgerun._publish_rounds(home.client(), _run(), _Cluster(rounds), lambda _l: None, 'tag')
+    return forgerunshow.publish_rounds(home.client(), _run(), _Cluster(rounds), lambda _l: None, 'tag')
 
 
 @pytest.mark.usefixtures('no_shell')
@@ -91,8 +91,8 @@ def test_a_round_with_an_oom_a_timeout_and_a_failure_publishes_all_three(
     rounds = [{'job_ids': ['11'], 'lost': [OOM, SLOW, BAD]}, {'job_ids': ['12']}]  # round 1 still running
     run, lost, folded = _publish(home, monkeypatch, rounds)
     assert (run.rounds_posted, lost, folded) == (1, 3, 1)
-    assert forgerunshow.lost_words(lost, folded) == '3 ids lost over 1 round'
-    assert forgerunshow.LOST.search(f'running 1/2; {forgerunshow.lost_words(lost, folded)}')
+    assert forgerunshow.rerun_words(lost, folded) == '3 ids run again over 1 round'
+    assert forgerunshow.RERUN.search(f'running 1/2; {forgerunshow.rerun_words(lost, folded)}')
     shown = '\n'.join(forgerunshow.show(home.client(), SHA))
     assert 'base: in flight' in shown
     assert 'round 0: 3 lost' in shown
@@ -107,7 +107,7 @@ def test_a_clean_round_publishes_no_failure(home: _Home, monkeypatch: pytest.Mon
     """PLANTED CONTROL: the same path over a clean round names no id."""
     run, lost, _ = _publish(home, monkeypatch, [{'job_ids': ['11'], 'lost': []}])
     assert (run.rounds_posted, lost) == (1, 0)
-    assert not forgerunshow.LOST.search('running 1/1 done 0/1')
+    assert not forgerunshow.RERUN.search('running 1/1 done 0/1')
     assert forgerunshow.show(home.client(), SHA) == [f'{SHA[:12]}:', 'base: in flight', '  round 0: clean']
 
 
@@ -115,7 +115,7 @@ def test_a_round_is_published_once(home: _Home, monkeypatch: pytest.MonkeyPatch)
     rounds = [{'job_ids': ['11'], 'lost': [OOM]}]
     run, _, _ = _publish(home, monkeypatch, rounds)
     home.files.clear()
-    again, _, _ = forgerun._publish_rounds(home.client(), run, _Cluster(rounds), lambda _l: None, 'tag')
+    again, _, _ = forgerunshow.publish_rounds(home.client(), run, _Cluster(rounds), lambda _l: None, 'tag')
     assert (again.rounds_posted, home.files) == (1, {}), 'an unchanged round count posts nothing'
 
 

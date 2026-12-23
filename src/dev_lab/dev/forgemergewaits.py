@@ -17,8 +17,7 @@ posted, no grant had room, a QOS refusal is the environment's or the schedule's,
 from __future__ import annotations
 
 import dataclasses
-import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.hpc.needsets import BASE
@@ -37,17 +36,15 @@ if TYPE_CHECKING:
     from dev_lab.dev.lanepolicy import Policy
 
 __all__ = [
-    'RECORD_LINE',
     'RED',
     'actions_wait',
     'checks_wait',
+    'decided_as_ran',
     'gates',
     'green_waits',
     'hand_note',
     'hand_parts',
-    'off_record',
     'parts_wait',
-    'recorded_as_ran',
     'red_checks',
     'requeued_parts',
     'status_waits',
@@ -55,9 +52,6 @@ __all__ = [
 
 #: The terminal red states of a status, on both forges: the check FAILED, it is not waiting.
 RED: Final = frozenset({'failure', 'error'})
-#: RED-INTEGRATION-MERGES: the PR line that puts one red part ON RECORD, its residual named after ``--``.
-RECORD_LINE: Final = 'Red-On-Record: <part> -- <residual>'
-_RECORD: Final = re.compile(r'^Red-On-Record:\s*(?P<part>\S+)\s+--\s*(?P<residual>\S.*)$', re.MULTILINE)
 _PART_PREFIX: Final = 'tests/'
 
 
@@ -96,51 +90,19 @@ def _ran_red(
     }
 
 
-def _recorded(record: str) -> frozenset[str]:
-    return frozenset(found.group('part') for found in _RECORD.finditer(record))
-
-
-def inherited_parts(head: Mapping[str, frozenset[str]], base: Mapping[str, frozenset[str]]) -> frozenset[str]:
-    """The part contexts whose every not-ok id at *head* is not ok at *base* too: no new failure (user ruling D141).
-
-    *head* and *base* are :func:`dev_lab.dev.forgestatus.known_reds` of the PR head and of its merge base with the
-    integration branch. A part with no id read (an unreadable record) is never inherited.
-    """
-    return frozenset(part for part, nodes in head.items() if nodes and nodes <= base.get(part, frozenset()))
-
-
-def off_record(
-    statuses: Sequence[CommitStatus],
-    record: str,
-    *,
-    systems: Collection[str],
-    hosted: Collection[str],
-    inherited: Collection[str] = (),
-) -> list[str]:
-    """The wait for the test parts standing red in *statuses* that *record* (the PR body) does not put on record.
-
-    An *inherited* part (:func:`inherited_parts`) fails only where its base fails: no wait.
-    """
-    if off := sorted(set(_ran_red(statuses, systems=systems, hosted=hosted)) - _recorded(record) - set(inherited)):
-        return [f'its red parts on record: add `{RECORD_LINE}` to the PR for {", ".join(off)}']
-    return []
-
-
-def recorded_as_ran(
-    statuses: Sequence[CommitStatus],
-    record: str,
-    *,
-    systems: Collection[str],
-    hosted: Collection[str],
-    inherited: Collection[str] = (),
+def decided_as_ran(
+    statuses: Sequence[CommitStatus], *, systems: Collection[str], hosted: Collection[str]
 ) -> tuple[CommitStatus, ...]:
-    """*statuses* with every red test part ON RECORD in *record* read as ran (``success``) -- integration only.
+    """*statuses* with every gating test part that RAN and failed read as ran (``success``) -- integration only.
 
-    User ruling RED-INTEGRATION-MERGES: integration MAY be red, so a part that RAN and failed is no wait once its
-    residual is named. A pending or absent part is untouched and still waits; promote to the trunk never reads this.
+    User rulings D166, D167 (integrate/main needs its tests run, not all green; main all green): a decided red
+    is no wait, nothing to put on record. A pending, absent or unsettled part is untouched and still waits; promote
+    to main (:func:`dev_lab.dev.integrate.promote`) never reads this and still demands every part PASS.
     """
-    on = _ran_red(statuses, systems=systems, hosted=hosted).keys() & (_recorded(record) | set(inherited))
-    return tuple(dataclasses.replace(s, state='success') if s.context in on and s.state in RED else s for s in statuses)
+    ran = _ran_red(statuses, systems=systems, hosted=hosted).keys()
+    return tuple(
+        dataclasses.replace(s, state='success') if s.context in ran and s.state in RED else s for s in statuses
+    )
 
 
 def hand_parts(

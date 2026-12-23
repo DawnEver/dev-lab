@@ -133,6 +133,7 @@ class FakeForge:
             answers[f'{self.repo}/commits/{one.head_sha}/check-runs'] = {
                 'check_runs': self.checks.get(one.head_sha, [])
             }
+        answers[f'{self.repo}/issues/comments'] = []  # the judge's missed lenses (D171): none recorded
         return answers[path]
 
     def verdicts(self, number: int = 7) -> list[dict[str, Any]]:
@@ -263,7 +264,7 @@ def test_a_high_finding_is_advice_and_a_security_finding_requests_changes(
     (review,) = prepared.forge.verdicts()
     assert review['state'] == event
     assert 'F-0123456789ab' in review['body']
-    assert ('Advice' in review['body']) is not security
+    assert ('Design and correctness' in review['body']) is not security
 
 
 @pytest.mark.parametrize('statuses', [('ok', 'timeout'), ('skipped',), ('exhausted',)])

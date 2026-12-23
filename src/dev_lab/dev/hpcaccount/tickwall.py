@@ -2,7 +2,7 @@
 
 Measured 2026-11-23 on a verification account: one tick gathering a run in its tenth retry round held the serve
 lock for hours; every cron tick after it found the lock held and exited 1 with nothing named, so one long tick
-silenced the host. Three facts close that:
+silenced the host. Three facts close that, and a fourth shares the wall:
 
 * THE TICK TAKES ITS OWN LOCK (:func:`locked`, the OS lock of :func:`dev_lab.dev.servelock.held` -- the same
   ``flock`` the cron line's ``flock -n`` took, so the deploy's kit refresh, ``flock -w`` on the kit's lock, still
@@ -14,22 +14,30 @@ silenced the host. Three facts close that:
   advances by persisted steps (:func:`dev_lab.dev.forgerunstate.touch` after each), so the next tick resumes it from
   its last saved step and re-reads every round's job id (:mod:`dev_lab.dev.forgerun`).
 * A TICK IS STOPPABLE: SIGTERM to the tick (``hpcaccount tick-stop``) ends it the same way, ``tick: stopped``.
+* THE WALL IS SHARED FAIRLY (Ada 2026-11-28..12-16: the first repo's serve spent every tick's wall, and the second
+  was not served for 18 days, said only in the cron log). One tick serves its repos under ONE wall, so it serves them
+  LEAST RECENTLY SERVED FIRST (:func:`order`): when each repo's serve pass last started is stamped in
+  ``<lock>.served`` (:meth:`Wall.serving`), a repo never served goes first and ties keep the declared order. A repo
+  the spent wall skips is published on its host card, phase ``not served: the wall went to <repo>``
+  (:meth:`Wall.unserved`), so ``forge queue`` in that repo says why; it goes first next tick.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import signal
 import subprocess
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import lab_commons.launch as _door
+from lab_commons.compute.durable import durable_text
 from lab_commons.liveness import creation_stamp
 from lab_commons.log import emit
 
@@ -37,7 +45,7 @@ from dev_lab.dev import tickholder
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.servelock import held
 
-__all__ = ['GRACE_S', 'HELD', 'STOPPED', 'WALL', 'TickStopped', 'Wall', 'locked', 'within']
+__all__ = ['GRACE_S', 'HELD', 'STOPPED', 'WALL', 'TickStopped', 'Wall', 'locked', 'order', 'within']
 
 #: A tick that found its lock held: try again at the next period (``EX_TEMPFAIL``).
 HELD: Final = 75
@@ -53,13 +61,29 @@ class TickStopped(Exception):
     """The tick received SIGTERM: stop the serve and let go of the lock."""
 
 
+def _served_of(record: Path) -> Path:
+    """Beside the holder *record*, when each repo's serve pass last started: ``<lock>.served``, repo -> ISO UTC."""
+    return record.with_suffix('.served')
+
+
+def _last_served(record: Path) -> dict[str, str]:
+    """The stamps :func:`_served_of` names; none when absent or torn (every repo then reads never served)."""
+    try:
+        raw: object = json.loads(_served_of(record).read_text(encoding='utf-8'))
+    except OSError, ValueError:
+        return {}
+    stamps = cast('dict[object, object]', raw) if isinstance(raw, dict) else {}
+    return {str(name): str(at) for name, at in stamps.items()}
+
+
 @dataclass
 class Wall:
-    """One tick's bound: its holder *record*, its *wall_s*, and when (monotonic) it started."""
+    """One tick's bound: its holder *record*, its *wall_s*, its start (monotonic) and the repos *served* in it."""
 
     record: Path
     wall_s: float
     start: float = field(default_factory=time.monotonic)
+    served: list[str] = field(default_factory=list[str])
 
     def elapsed(self) -> float:
         """Seconds since the tick took its lock."""
@@ -72,6 +96,20 @@ class Wall:
     def phase(self, text: str) -> None:
         """Name the phase the tick is in now (its holder record)."""
         tickholder.phase(text, env={tickholder.ENV: str(self.record)})
+
+    def serving(self, name: str, now: datetime | None = None) -> None:
+        """Name the phase ``serving <name>`` and stamp that its serve pass started *now* (what :func:`order` reads)."""
+        self.phase(f'serving {name}')
+        self.served.append(name)
+        stamps = {**_last_served(self.record), name: (now or datetime.now(UTC)).isoformat()}
+        with contextlib.suppress(OSError):  # a stamp that cannot be written never stops the serve it names
+            durable_text(_served_of(self.record), json.dumps(stamps))
+
+    def unserved(self) -> tickholder.Holder | None:
+        """The tick's holder, its phase naming what the spent wall went to: what a skipped repo's card publishes."""
+        if (holder := tickholder.read(self.record)) is None:
+            return None
+        return replace(holder, phase=f'not served: the wall went to {", ".join(self.served) or self.doing()}')
 
     def doing(self) -> str:
         """The phase the record names now: the tick's own, or the one its serve named last."""
@@ -92,6 +130,17 @@ class Ran:
     """What :func:`within` returns: the serve's exit code, or :data:`WALL` / :data:`STOPPED`."""
 
     returncode: int
+
+
+def order(repos: Sequence[str], wall: Wall | None) -> list[str]:
+    """*repos* least recently served first under *wall* (never served first, ties as declared); without one, as given.
+
+    Without a wall nothing is skipped, so the order decides nothing.
+    """
+    if wall is None:
+        return list(repos)
+    last = _last_served(wall.record)
+    return sorted(repos, key=lambda name: last.get(name, ''))  # stable: equal stamps keep the declared order
 
 
 def _end(proc: subprocess.Popen[Any], grace_s: float) -> None:

@@ -21,6 +21,13 @@ The one way past it is the user's opt-in: ``verify->research`` in the expiring a
 (:data:`lab_commons.hpc.allocation.VERIFY_BORROWS_RESEARCH`, written by ``python -m dev_lab.dev.hpcaccount allocate
 --until <iso> --borrow verify->research``). While it is unexpired a research seat claims any part as any seat.
 
+AMONG THE VERIFY ACCOUNTS, A PART GOES TO THE ONE WITH ROOM (:func:`roomier`): each claims alone, so the one whose
+tick comes round first took everything (measured 2026-12-22: one account at 84 % of its file quota held 25 parts, the
+other at 57 % held 5). A seat waits, named :data:`ROOMIER`, while another live card covering the part shows
+:data:`TIMES_THE_ROOM` times its own free files and has cores and submits left. It never waits for a card whose tick
+is held (:meth:`~dev_lab.dev.forgehosts.HostCard.held_only`), nor for a head it already runs a part of: a second
+account would build the same tree again.
+
 An affined seat's own uncovered work -- another repo, research -- is never deferred. Nothing is reserved or
 preempted.
 
@@ -31,13 +38,13 @@ THE RESEARCH SIDE reads the same cards. A workstation's ``python -m lab_commons.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Final, Protocol
 
-from lab_commons.compute.model import REQUEST, Candidate
+from lab_commons.compute.model import REQUEST, Candidate, Supply
 from lab_commons.hpc.allocation import RECORD as ALLOCATION
 from lab_commons.hpc.allocation import VERIFY_BORROWS_RESEARCH, borrowing
 from lab_commons.hpc.grants import Affinity
@@ -54,6 +61,8 @@ __all__ = [
     'DEFERRED',
     'HELD',
     'NO_VERIFY_SEAT',
+    'ROOMIER',
+    'TIMES_THE_ROOM',
     'claims_of',
     'context_of',
     'covers',
@@ -65,6 +74,7 @@ __all__ = [
     'opted_in',
     'research_affinity',
     'research_affinity_of',
+    'roomier',
 ]
 
 #: How a covered part a non-affined seat waits on is blocked: on its queue row and its host card.
@@ -73,6 +83,21 @@ DEFERRED: Final = 'deferred to the verify accounts'
 NO_VERIFY_SEAT: Final = 'no verification seat live for'
 #: How a part this seat's ``[deploy]`` row narrows its claims away from waits (user ruling 2026-11-20).
 HELD: Final = "held by this seat's [deploy] claims"
+
+
+#: How a part waits that a live verify account with more free files covers.
+ROOMIER: Final = 'left to the account with more free files'
+#: How many times this seat's free files another card must show: twice, so two accounts of like room both claim.
+TIMES_THE_ROOM: Final = 2.0
+
+
+class Here(Protocol):
+    """What :func:`roomier` reads of this seat's claim pass: its room and the runs it holds, by sha."""
+
+    @property
+    def supply(self) -> Supply: ...
+    @property
+    def seat_runs(self) -> Mapping[str, str]: ...
 
 
 def covers(patterns: Sequence[str], context: str) -> bool:
@@ -136,21 +161,64 @@ def defers(context: str, *, hosts: Sequence[str], borrow: bool) -> str:
 
 
 def deferral(
-    cards: Sequence[HostCard], *, now: datetime, borrow: bool, mine: Sequence[str] = ()
+    cards: Sequence[HostCard],
+    *,
+    now: datetime,
+    borrow: bool,
+    mine: Sequence[str] = (),
+    here: Here | None = None,
+    me: str = '',
 ) -> Callable[[Candidate], str]:
     """Why this seat defers a candidate (:func:`defers`), the live affined cards read once.
 
-    *mine* is this seat's own affinity: an affined seat defers nothing, and a request is never deferred.
+    *mine* is this seat's own affinity: an affined seat defers only what :func:`roomier` leaves to another affined
+    one, reading its own room off *here* under the card name *me*. A request is never deferred.
     """
     live = [card for card in cards if card.verify and not card.stale(now)]
+    leave = None if here is None else roomier(
+        cards, me=me, files=here.supply.resources.get('files'), runs=here.seat_runs, now=now)  # fmt: skip
 
     def defer(wanted: Candidate) -> str:
         context = context_of(wanted)
-        if not context or mine:
+        if not context:
             return ''
+        if mine:
+            return leave(wanted) if leave else ''
         return defers(context, hosts=[card.host for card in live if covers(card.verify, context)], borrow=borrow)
 
     return defer
+
+
+def roomier(
+    cards: Sequence[HostCard], *, me: str, files: float | None, runs: Collection[str], now: datetime
+) -> Callable[[Candidate], str]:
+    """Why this seat leaves a part to a verify account with more room; ``''`` when it may claim it.
+
+    *me* is this seat's card name, *files* the files it may still write (``None``: no quota was read, so it leaves
+    nothing), *runs* the shas it already holds a run of.
+    """
+    better = [
+        card
+        for card in cards
+        if files is not None
+        and card.host != me
+        and card.verify
+        and not card.stale(now)
+        and not card.held_only(now)
+        and float(card.supply.get('files', 0.0)) >= max(1.0, TIMES_THE_ROOM * files)
+        and all(float(card.supply.get(name, 0.0)) >= 1 for name in ('cpu', 'submits'))
+    ]
+
+    def leave(wanted: Candidate) -> str:
+        context = context_of(wanted)
+        if not context or wanted.sha in runs:
+            return ''
+        host = next((card for card in better if covers(card.verify, context)), None)
+        if host is None:
+            return ''
+        return f'{ROOMIER} ({host.host}: {float(host.supply["files"]):.0f} against {files:.0f} here)'
+
+    return leave
 
 
 def research_affinity_of(cards: Sequence[HostCard]) -> Affinity | None:

@@ -179,7 +179,8 @@ def test_an_optional_need_part_is_never_a_forge_candidate(tmp_path: Path, monkey
     """
     repo = _repo(tmp_path)
     head = _commit(repo, {'pyproject.toml': _PYPROJECT + 'optional_needs = ["jmag"]\n'}, 'optional jmag')
-    refs = [('pr/x', head, PR, (), 7, 'bob'), ('integrate/main', head, BRANCH, (), 0, '')]
+    ahead = _commit(repo, {'x.py': 'X = 1\n'}, 'a head that changes something')
+    refs = [('pr/x', ahead, PR, (), 7, 'bob'), ('integrate/main', head, BRANCH, (), 0, '')]
     monkeypatch.setattr(forgeschedule, 'served_refs', lambda *_a, **_k: refs)
     monkeypatch.setattr(forgeschedule, 'head_login', lambda *_a: 'bob')
     monkeypatch.setattr(forgeschedule, 'request_candidates', lambda *_a, **_k: [])

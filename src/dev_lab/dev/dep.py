@@ -106,7 +106,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         venvprune,
     )
     from dev_lab.dev._dep_aftersync import retire_anchors
-    from dev_lab.dev._dep_build import NativeBuild
+    from dev_lab.dev._dep_build import NativeBuild, NoNativeHere
     from dev_lab.dev._dep_network import CHILD_WALL_S, init_submodules, run_change
     from dev_lab.dev._dep_pip import Mode, Version, pip_argv
     from dev_lab.dev._dep_report import Report
@@ -287,7 +287,7 @@ def _change(
             returncode = None
             try:
                 returncode = run_change(
-                    build.argv, verb=argv, run=run, timeout=timeout, cwd=cwd, environment=environment
+                    build.argv, verb=argv, run=run, timeout=build.bound(timeout), cwd=cwd, environment=environment
                 )
                 if why := build.refusal():
                     why = f'{port.name}: {why}'
@@ -353,10 +353,10 @@ def main(
 
 
 def _published(args: argparse.Namespace, root: Path, change: Callable[[], int]) -> int:
-    """*change*'s exit, refused when it is a bootstrap that ended 0 with no environment published."""
+    """*change*'s exit, refused when a bootstrap ended 0 with no environment published; a published one wires hooks."""
     before = venvpointer.current(root)
     code = change()
-    if code or args.bootstrap is None or venvpointer.current(root) != before:
+    if code or args.bootstrap is None or (venvpointer.current(root) != before and _dep_bootstrap.hooks_wired(root)):
         return code
     emit(_dep_bootstrap.unpublished(root, before))
     return 1
@@ -372,13 +372,13 @@ def _run(
 ) -> int:
     """One ``dep`` run on *root*; a building one runs under :func:`venvcurrent.exclusive_build`."""
     requested = [*(args.extra or depneeds.task_extras(root) or ()), *depneeds.host_vendor_extras(root)]
-    base, selected, paths = _dep_project.read_project(root, requested)
+    base, selected, paths = _dep_project.read_project(root, requested, dry_run=args.dry_run)
     live = Path(base).parent.parent
     if Path(base).is_file() and Path(_snapshot(base)[0]).resolve() != live.resolve():
         msg = f'{base} does not execute in its own environment {live}'
         raise ValueError(msg)
-    environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
-    environment = _dep_python.declared_env(root, environment)  # the repo's interpreter, never an ambient UV_PYTHON
+    # The declared uv cache (else uv's) and the repo's interpreter, never an ambient UV_PYTHON.
+    environment = _dep_python.declared_env(root, devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep'))
     if why := (
         init_submodules(root, dry_run=args.dry_run)
         or (None if args.lock_only else _dep_bootstrap.unbuildable(root, environment, dry_run=args.dry_run))
@@ -404,6 +404,7 @@ def _run(
                 natives=_native_build(root, natives, environment=environment, run=run, census=census)
                 if nativelane.asks_native(root, natives) and not args.no_native
                 else None,  # a source-only lane or a held native build never asks the box for the native price
+                environment=environment,
             )
         )
         is not None
@@ -462,7 +463,7 @@ def _native_build(
                 census=census,
                 then=buildidentity.stamped(lambda: 0, prefix, natives),
             )
-        except (HeldEnvironmentError, UnlockedNative) as exc:
+        except (HeldEnvironmentError, UnlockedNative, NoNativeHere) as exc:
             emit(f'REFUSED: {exc}')
             return 1
         emit(result.render())
@@ -531,7 +532,7 @@ def _sync(
                 then=buildidentity.stamped(overlay, prefix, natives),
                 builds=any(flag.startswith('--reinstall-package') for flag in flags),  # unmoved: no claim
             )
-        except (HeldEnvironmentError, UnlockedNative) as exc:
+        except (HeldEnvironmentError, UnlockedNative, NoNativeHere) as exc:
             emit(f'REFUSED: {exc}')
             return 1
         emit(result.render())

@@ -116,6 +116,29 @@ def test_a_host_session_worktree_cap_passes_and_is_declared(tmp_path: Path) -> N
     assert devhost.declared(clone / 'hosts/ws.toml', clone / 'family.toml')['session_worktrees'] == 1
 
 
+def _capped(tmp_path: Path, cap: int) -> list[str]:
+    """A host declaring ``session_worktrees = cap`` under a family capping it at 10."""
+    clone = _clone(tmp_path, HOST.replace('[dev]\n', f'[dev]\nsession_worktrees = {cap}\n', 1))
+    family = clone / 'family.toml'
+    text = family.read_text(encoding='utf-8').replace('[dev]\n', '[dev]\nsession_worktrees = 10\n', 1)
+    family.write_text(text, encoding='utf-8')
+    return check_host(clone / 'hosts/ws.toml', family)
+
+
+def test_a_host_session_worktree_cap_equal_to_the_family_one_restates(tmp_path: Path) -> None:
+    found = _capped(tmp_path, 10)
+    assert [line for line in found if 'session_worktrees restates' in line], found
+
+
+def test_a_host_may_lower_the_family_session_worktree_cap(tmp_path: Path) -> None:
+    assert _capped(tmp_path, 1) == []
+
+
+def test_a_host_may_not_raise_the_family_session_worktree_cap(tmp_path: Path) -> None:
+    found = _capped(tmp_path, 11)
+    assert [line for line in found if 'session_worktrees = 11' in line and 'cap 10' in line], found
+
+
 def test_a_host_forge_login_equal_to_the_family_one_is_refused(tmp_path: Path) -> None:
     """The family declares the workstation login once; a host copying it is a second source (planted control)."""
     host = HOST.replace('os = "windows"', 'os = "windows"\nforges = { "forge.example" = ["dev-user"] }')
@@ -552,7 +575,8 @@ def test_the_channels_verb_refuses_loud_when_nothing_is_declared(
         captured = capsys.readouterr()
         assert captured.out == ''
         assert 'declares no session channel' in captured.err
-        assert 'family.toml [dev] channels' in captured.err
+        assert 'family.toml [profiles.<name>.dev.channels]' in captured.err, 'D234: the workstation profile'
+        assert '[dev] channels' in captured.err
         assert 'devhost render' in captured.err
 
 
@@ -835,6 +859,24 @@ def test_report_prints_the_row_or_names_the_searched_paths(
     (tmp_path / 'SolverX-1').mkdir()
     assert vendordetect.report(tmp_path) == 0
     assert '[dev.vendors.solverx]' in capsys.readouterr().out
+
+
+def test_report_names_each_vendor_it_did_not_find_beside_the_ones_it_did(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One vendor found must not hide another one missing: each miss is named with the paths searched for it.
+
+    PLANTED CONTROL: solverx is installed and reported; solvery has no install and is named as not found.
+    """
+    monkeypatch.setattr(vendordetect, 'LAYOUTS', {})
+    found_at = (tmp_path / 'SolverX*').as_posix()
+    missed_at = (tmp_path / 'SolverY*').as_posix()
+    (tmp_path / 'SolverX-1').mkdir()
+    _write(tmp_path, 'family.toml', f'[dev]\ndetect = {{ solverx = ["{found_at}"], solvery = ["{missed_at}"] }}\n')
+    assert vendordetect.report(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert '[dev.vendors.solverx]' in out
+    assert f'# solvery: NOT FOUND on this machine; searched: {missed_at}' in out
 
 
 def test_an_account_repo_row_renders_its_family_remote_and_branch(tmp_path: Path) -> None:

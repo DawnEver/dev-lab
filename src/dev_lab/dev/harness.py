@@ -34,14 +34,18 @@ __all__ = [
     'PYTHON_ENV',
     'ROLE_CHECKOUT_ENV',
     'SEAT_ENV',
+    'SHARD_ENV',
     'SUDO_USER_ENV',
     'USER_ENVS',
     'UV_PYTHON_ENV',
     'ActionsRun',
     'Harness',
     'actions_run',
+    'cargo_jobs',
     'child_env',
     'context',
+    'enter_project',
+    'shard',
 ]
 
 #: The agent harness's project directory (Claude Code sets it for every hook).
@@ -53,6 +57,8 @@ CODEX_HOME_ENV: Final = 'CODEX_HOME'
 MACHINE_ENV: Final = 'HARNESS_MACHINE'
 #: The seat of the task ledger a shell speaks as (``mail send`` / ``inbox`` without ``--from`` / ``--seat``).
 SEAT_ENV: Final = 'LAB_SEAT'
+#: The producer's shard of a part split across runners, ``<i>/<N>`` (D179, :mod:`dev_lab.dev.partshards`).
+SHARD_ENV: Final = 'DEV_LAB_SHARD'
 #: The account that ran a door under ``sudo``.
 SUDO_USER_ENV: Final = 'SUDO_USER'
 #: The interpreter request every uv this process starts inherits (:mod:`dev_lab.dev.uvpin` judges it).
@@ -95,6 +101,17 @@ def actions_run(env: Mapping[str, str] | None = None) -> ActionsRun:
     """The :class:`ActionsRun` record of *env* (default: this process's environment, read now)."""
     env = os.environ if env is None else env
     return ActionsRun(*(env.get(name, '') for name in ACTIONS_RUN_ENVS))
+
+
+def cargo_jobs(env: Mapping[str, str] | None = None) -> int | None:
+    """The job count ``CARGO_BUILD_JOBS`` names in *env* (default: this process's), or ``None`` when no positive one."""
+    named = (os.environ if env is None else env).get('CARGO_BUILD_JOBS', '')
+    return int(named) if named.isdigit() and int(named) > 0 else None
+
+
+def shard(env: Mapping[str, str] | None = None) -> str:
+    """The ``<i>/<N>`` shard *env* (default: this process's) names, ``''`` outside a sharded part."""
+    return (os.environ if env is None else env).get(SHARD_ENV, '')
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +159,15 @@ def agent_of(env: Mapping[str, str]) -> str:
     if any(k.startswith(('ANTIGRAVITY', 'AGY_')) for k in env):
         return 'agy'
     return 'shell'
+
+
+def enter_project(root: str) -> None:
+    """Make *root* this process's session checkout (:attr:`Harness.project_dir`).
+
+    The resident hook service, one process serving every checkout, names each call's checkout here before the
+    dispatcher and its rows read it.
+    """
+    os.environ[PROJECT_DIR_ENV] = root
 
 
 def child_env(*overlays: Mapping[str, str], drop: Iterable[str] = ()) -> dict[str, str]:

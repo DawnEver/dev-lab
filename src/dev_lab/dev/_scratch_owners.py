@@ -45,6 +45,7 @@ __all__ = [
     'owners',
     'record',
     'release',
+    'spelled',
     'touched',
 ]
 
@@ -180,8 +181,27 @@ def touched(path: Path) -> float:
     return newest
 
 
+def spelled(command: str, scratch: str) -> set[tuple[str, str]]:
+    """``(prefix, name)`` of each ``[<prefix>/]<scratch>/<name>`` *command* spells; *prefix* is ``''`` when relative.
+
+    An absolute prefix names the checkout the entry lives in (#2001: ``git -C <lane> ...`` from the main checkout's
+    shell made a lane's entry, and a claim keyed by the shell's cwd never reached it). A Git Bash ``/c/...`` prefix is
+    read as ``C:/...`` on Windows.
+    """
+    parts = r'[/\\]+'.join(re.escape(part) for part in scratch.strip('/').split('/'))
+    word = r'[^\s\'"`;|&<>()*?$,]'
+    name = r'[^\s\'"`/\\;|&<>()*?$,]+'
+    pattern = rf'(?<![\w.-])(?P<pre>(?:[A-Za-z]:)?[/\\](?:{word}*[/\\])?)?{parts}[/\\]+(?P<name>{name})'
+    found: set[tuple[str, str]] = set()
+    for match in re.finditer(pattern, command):
+        pre, name = match['pre'] or '', match['name']
+        if sys.platform == 'win32' and (bash := re.match(r'^/([A-Za-z])/', pre)):
+            pre = f'{bash[1].upper()}:/{pre[3:]}'
+        if name not in {'.', '..'}:
+            found.add((pre, name))
+    return found
+
+
 def named(command: str, scratch: str) -> set[str]:
     """The top-level entry names *command* spells as ``<scratch>/<name>`` (either slash, any absolute prefix)."""
-    parts = r'[/\\]+'.join(re.escape(part) for part in scratch.strip('/').split('/'))
-    pattern = rf'(?<![\w.-]){parts}[/\\]+([^\s\'"`/\\;|&<>()*?$,]+)'
-    return {name for name in re.findall(pattern, command) if name not in {'.', '..'}}
+    return {name for _, name in spelled(command, scratch)}

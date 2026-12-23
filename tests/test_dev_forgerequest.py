@@ -31,7 +31,7 @@ from test_dev_forgetick import (  # the autouse fixture applies here too: a requ
     _tick,
 )
 
-from dev_lab.dev import _forgeproduce_box, forgeclaim, forgeproduce, forgerequesthost
+from dev_lab.dev import _forgeproduce_box, forgeclaim, forgeproduce, forgepublish, forgerequesthost
 from dev_lab.dev._forgebackends import GITEA, GITHUB
 from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev._forgeschedule_requests import requests_on
@@ -39,17 +39,19 @@ from dev_lab.dev.forgeclaim import MINE, REFUSED_AT_COMMIT, Claim, Work
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import (
+    CASE,
     TESTS,
     UndeclaredRequest,
+    case_of,
+    case_paths,
     declared_request,
     git_sources,
-    parse_line,
     request_context,
-    request_line,
     unreachable_source,
     unserved,
 )
 from dev_lab.dev.forgerequesthost import UNADMITTED, remind
+from dev_lab.dev.forgerequestline import parse_line, request_line
 from dev_lab.dev.forgeschedule import NOT_ADMITTED, SLICE_SPENT
 from dev_lab.dev.forgestatus import CommitStatus, _status, status_post
 from dev_lab.dev.platformparts import origin_url
@@ -307,6 +309,7 @@ def _produce(monkeypatch, tmp_path: Path, code: int, kept: tuple = ()) -> tuple[
     monkeypatch.setattr(forgeproduce, 'open_tree', lambda _r, _s, _c: SimpleNamespace(path=tmp_path, python='py'))
     monkeypatch.setattr(forgeproduce, 'close_tree', lambda _r, _s, _c, **_kw: 'removed')
     monkeypatch.setattr(forgeproduce, 'record_manifest', lambda _r, _s, _c: kept or (KEPT, (('goldens.csv', DIGEST),)))
+    monkeypatch.setattr(forgeproduce, 'record_files', lambda _r, _s, _c: () if kept else (tmp_path / 'goldens.csv',))
     item = Work(_GOLDENS_CONTEXT, sha, 'femm+windows', MINE, ME, argv=ARGV, request=_GOLDENS_CONTEXT)
     forgeproduce.produce(
         tmp_path, item, client=lambda _r: client, spawn=lambda argv, **_k: record(argv, ended(code)) or _Proc(code),
@@ -760,3 +763,97 @@ def test_a_part_asked_as_a_producer_names_the_requeue_door(tmp_path: Path) -> No
     said = str(refused.value)
     assert 'tests/base is a part, not a producer' in said
     assert 'forge request full --pr <N>' in said
+
+
+#: A repository's declared case entry (its console entry through the tree python), D9 PROPOSED.
+CASE_ENTRY = ('-c', 'import sys; from solver.cli import main; sys.exit(main())', 'case', 'run')
+CASES = (
+    PRODUCE
+    + '[tool.dev_lab.requests.case]\n'
+    + 'argv = ["-c", "import sys; from solver.cli import main; sys.exit(main())", "case", "run"]\n'
+    + 'needs = ["linux"]\n'
+    + 'cpu = 4\n'
+    + 'mem = "16 GiB"\n'
+    + 'wall = "2 h"\n'
+    + 'outputs = ["output/logs/**/*.jsonl", "output/store/**"]\n'
+)
+
+
+def test_a_case_request_runs_the_declared_case_entry_over_its_case_and_selection(tmp_path: Path) -> None:
+    """D9: ``forge request case --case <id> --select <s>`` runs the repo's OWN declared entry, the case appended."""
+    repo, tips = _origin(tmp_path)
+    sha = _declare(repo, tips, CASES)
+    found = declared_request(repo, sha, CASE, case_paths('machines/ipm_48v', 'fea,quad'))
+    assert found.name == CASE
+    assert found.argv == (*CASE_ENTRY, 'machines/ipm_48v', '--select', 'fea,quad')
+    assert (found.needs, found.cpu) == (frozenset({'linux'}), 4.0)
+    assert found.outputs == ('output/logs/**/*.jsonl', 'output/store/**'), 'its records and store ship as artifacts'
+    bare = declared_request(repo, sha, CASE, case_paths('machines/ipm_48v'))
+    assert bare.argv == (*CASE_ENTRY, 'machines/ipm_48v'), 'no selection: the entry chooses its own'
+
+
+def test_a_case_request_says_its_case_and_selection_in_the_asker_line_and_reads_back() -> None:
+    paths = case_paths('machines/ipm_48v', 'fea,quad')
+    asked = parse_line(request_line('alice', paths, seat='ezzls2', task='system-level'))
+    assert asked is not None
+    assert case_of(asked.paths) == ('machines/ipm_48v', 'fea,quad')
+
+
+@pytest.mark.parametrize(
+    ('case', 'select', 'said'),
+    [
+        ('', '', r'names one case'),
+        ('-rf', '', r'case id'),
+        ('machines/../secrets', '', r'case id'),
+        ('machines/ipm 48v', '', r'case id'),
+        ('machines/ipm_48v', '--all', r'selection'),
+        ('machines/ipm_48v', 'fea,,quad', r'selection'),
+    ],
+)
+def test_planted_a_case_id_or_selection_is_refused(tmp_path: Path, case: str, select: str, said: str) -> None:
+    """PLANTED CONTROL: a case id or selection that could steer the entry is refused by name, never run."""
+    repo, tips = _origin(tmp_path)
+    sha = _declare(repo, tips, CASES)
+    with pytest.raises(UndeclaredRequest, match=said):
+        declared_request(repo, sha, CASE, (case, *select.split(',')) if select else ((case,) if case else ()))
+
+
+def test_a_repo_declaring_no_case_entry_is_refused_with_the_row_to_add(tmp_path: Path) -> None:
+    repo, tips = _origin(tmp_path)
+    sha = _declare(repo, tips, PRODUCE)
+    with pytest.raises(UndeclaredRequest, match=r'declares no \[tool\.dev_lab\.requests\.case\][\s\S]*argv'):
+        declared_request(repo, sha, CASE, case_paths('machines/ipm_48v'))
+
+
+def test_planted_a_declared_producer_other_than_case_still_takes_no_paths(tmp_path: Path) -> None:
+    repo, tips = _origin(tmp_path)
+    sha = _declare(repo, tips, GOLDENS)
+    with pytest.raises(UndeclaredRequest, match=r'take paths'):
+        declared_request(repo, sha, 'femm_goldens', ('x',))
+
+
+def test_a_case_request_is_published_as_one_status_whose_line_names_its_case(tmp_path: Path) -> None:
+    """D9: ``forge request case`` posts ONE ``request/case`` status; the line carries the case, never a command."""
+    repo, tips = _origin(tmp_path)
+    _locked(repo)
+    head = _declare(repo, tips, CASES)
+    forge = _Publisher()
+    posted = publish(repo, forge, CASE, head, paths=case_paths('machines/ipm_48v', 'fea,quad'))
+    assert posted.context == 'request/case'
+    (only,) = [call for call in forge.calls if call[0] == 'POST']
+    assert only[2]['description'] == 'asked by alice; paths machines/ipm_48v,fea,quad'
+
+
+@pytest.mark.parametrize(
+    'argv',
+    [
+        ['case', '--sha', 'a' * 40],
+        ['case', '--sha', 'a' * 40, '--case', 'x', '--paths', 'tests/test_a.py'],
+        ['femm_goldens', '--sha', 'a' * 40, '--case', 'x'],
+        ['tests', '--sha', 'a' * 40, '--select', 'fea'],
+    ],
+)
+def test_planted_case_flags_belong_to_the_case_producer_alone(argv: list[str], tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as refused:
+        forgepublish.main(argv, cwd=tmp_path, fetch=lambda _r: pytest.fail('a refused line fetches nothing'))
+    assert refused.value.code == 2

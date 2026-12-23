@@ -191,8 +191,9 @@ def role_refusal(accounts: Sequence[str], *, reach: Callable[[Sequence[str]], ob
     except AccessRefused as refused:
         return (
             f'deploy-fleet: refused before the worktree -- {refused}. Door: python -m dev_lab.dev.hpcaccount.session '
-            'status; ask the user for `python -m dev_lab.dev.hpcaccount.session request --task <slug>` (or '
-            '`request` for this session) and grant it, then rerun from a checkout on that task'
+            'status; ask the user to approve `python -m dev_lab.dev.task request roles <task> integrator` (or to '
+            'grant `python -m dev_lab.dev.hpcaccount.session request` to this session), then rerun from a checkout on '
+            'that task'
         )
     except LookupError, ValueError, PermissionError:
         return None

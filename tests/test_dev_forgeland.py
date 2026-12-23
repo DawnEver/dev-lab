@@ -1,7 +1,7 @@
 """``forge land N...``: each PR gated, checked, merged and re-checked, one outcome line each, resumable and bounded.
 
 The reference is the integrator's landing script (consumer, 2026-12-04): the pass skips the same PRs for the same
-reasons -- hold, a latest first-review verdict other than ``land``, closed, a conflict, the L7/L10 lenses (declared
+reasons -- hold, closed, a conflict, the L7/L10 lenses (declared
 here as skip rules), frozen files, a red pre-merge check -- merges the rest one at a time, and stops when a landing
 breaks integration.
 """
@@ -10,15 +10,27 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
+import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _forge_state import StateForge
 
-from dev_lab.dev import forgecli, forgedeadline, forgeland
-from dev_lab.dev._forgeland_checks import OWNER_DAG, Checked, DeadlineSpent, commands, rust_touched
+from dev_lab.dev import _forgeland_checks, forgecli, forgedeadline, forgeland
+from dev_lab.dev._forgeland_checks import (
+    OWNER_DAG,
+    Checked,
+    DeadlineSpent,
+    commands,
+    findings,
+    run_checks,
+    rust_touched,
+)
+from dev_lab.dev.codeplace import PlacementNotDeclared
 from dev_lab.dev.forgegates import Wall
 from dev_lab.dev.forgehold import hold
 from dev_lab.dev.forgeland import Doors, land, main
@@ -43,6 +55,15 @@ rule = "L10-started"
 added = '^status = "started"'
 door = "no invented inventory status: keep the row open with a progress note"
 """
+
+
+def _reds(*said: str) -> Checked:
+    """A red :class:`Checked` from ``name (finding)`` lines, one check's findings joined."""
+    reds: dict[str, frozenset[str]] = {}
+    for one in said:
+        name, _, finding = one.partition(' (')
+        reds[name] = reds.get(name, frozenset()) | {finding.removesuffix(')')}
+    return Checked(reds)
 
 
 def _diff(path: str, *lines: str) -> str:
@@ -70,6 +91,8 @@ class Fake:
     clash: set[frozenset[str]] = field(default_factory=set)
     poison: dict[str, str] = field(default_factory=dict)  # merge sha -> the check it fails
     folds: int = 0
+    found: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict)  # sha -> its findings by check
+    refused: dict[str, PlacementNotDeclared] = field(default_factory=dict)  # sha -> what its check setup raises
 
     def merge_sha(self, pull: PullRequest) -> str:
         return f'm{pull.number:039d}'
@@ -84,14 +107,18 @@ class Fake:
             return [Wall('USER-FROZEN-FILES', f'#{pull.number}: layout.toml changed unreceipted', 'cite the receipt')]
         return []
 
-    def check(self, _root: Path, sha: str, paths: tuple[str, ...], _until: float) -> Checked:
+    def check(self, _root: Path, sha: str, paths: tuple[str, ...], _until: float, _scratch: str | None) -> Checked:
         self.checked.append((sha, paths))
+        if sha in self.refused:
+            raise self.refused[sha]
         if sha in self.slow:
             msg = f'in the check `pyright` of {sha[:12]}'
             raise DeadlineSpent(msg)
+        if sha in self.found:
+            return Checked(self.found[sha])
         if failed := sorted(self.poison[one] for one in self.holds.get(sha, ()) if one in self.poison):
-            return Checked(tuple(failed))
-        return Checked(('pyright (1 regression)',)) if sha in self.red else Checked()
+            return _reds(*failed)
+        return _reds('pyright (1 regression)') if sha in self.red else Checked()
 
     def fold(self, _root: Path, onto: str, head: str) -> CatchUp:
         held = self.holds.get(onto, frozenset())
@@ -125,13 +152,9 @@ class Fake:
             now=lambda: 0.0,
         )
 
-    def pull(self, name: str, *, verdict: str = 'land', **raw: object) -> int:
+    def pull(self, name: str, **raw: object) -> int:
         number = self.forge.add_pull(f'pr/t/{name}', 'integrate/main', title=name, sha=f'{name[:1]}' * 40)
         self.forge.pulls[number] |= raw
-        if verdict:
-            self.forge.comments[number].append(
-                {'id': number, 'body': f'[seat-2]\nFIRST-REVIEW: {verdict}', 'html_url': 'c', 'user': {'login': 'a'}}
-            )
         return number
 
 
@@ -157,8 +180,6 @@ def test_the_pass_skips_what_the_script_skipped_and_lands_the_rest(
     fake = Fake()
     planted = {
         'held': fake.pull('held'),
-        'fix': fake.pull('fix', verdict='fix'),
-        'none': fake.pull('none', verdict=''),
         'gone': fake.pull('gone', state='closed'),
         'draft': fake.pull('draft', draft=True),
         'conflict': fake.pull('conflict'),
@@ -179,8 +200,7 @@ def test_the_pass_skips_what_the_script_skipped_and_lands_the_rest(
 
     lines = _lines(capsys)
     expected = {
-        'held': 'SKIPPED held', 'fix': 'SKIPPED first review: the latest verdict is `fix`',
-        'none': 'SKIPPED first review: no verdict', 'gone': 'SKIPPED closed unmerged', 'draft': 'SKIPPED a draft',
+        'held': 'SKIPPED held', 'gone': 'SKIPPED closed unmerged', 'draft': 'SKIPPED a draft',
         'conflict': 'SKIPPED conflict with integrate/main on src/a.py', 'l7': 'SKIPPED L7-pyfunction: rust/pybind',
         'l10': 'SKIPPED L10-started: migration/maps/inventory.toml:1', 'frozen': 'SKIPPED USER-FROZEN-FILES',
         'red': 'SKIPPED pre-merge check red: pyright', 'ok': f'LANDED {planted["ok"]:040d}'[:19],
@@ -233,7 +253,9 @@ def test_a_landing_that_breaks_integration_stops_the_pass(root: Path, capsys: py
     assert f'#{second} SKIPPED the pass stopped: #{first} broke integration' in captured.out
     assert f'#{first} BROKE integrate/main' in captured.err
     assert fake.merged_now == [first]
-    assert fake.checked[-1] == (f'{first:040d}', ('rust/crates/a/src/lib.rs',))  # the paths decide the cargo check
+    after, before = fake.checked[-2:]  # the red tip, then the tip it merged onto: is the red one it added?
+    assert after == (f'{first:040d}', ('rust/crates/a/src/lib.rs',))  # the paths decide the cargo check
+    assert before == (TIP, ('rust/crates/a/src/lib.rs',))
 
 
 def test_a_refused_merge_is_said_with_its_door(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -266,6 +288,186 @@ def test_the_check_set_is_verify_static_judges_and_cargo_only_for_rust(tmp_path:
     assert rust_touched(['rust/Cargo.toml'])
     assert rust_touched(['a/b.rs'])
     assert not rust_touched(['a.py'])
+
+
+# JUDGED BY WHAT IT ADDS (user ruling D13): a red the trunk already carries skips no PR; it is said as carried, and only
+# a finding new to the merge tree skips it. Live: a TOML-table move was skipped for a typo already on the trunk.
+OLD_TYPO = 'hosts/forge-a1.toml: `alpha` should be `beta`'
+
+
+def test_a_red_the_base_already_carries_skips_no_pr_and_is_said_as_carried(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    number = fake.pull('move')
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[fake.merge_sha(fake.forge.pr_view(number))] = {'typos': frozenset({OLD_TYPO})}
+    assert land(root, [number], fake.doors(), dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert f'#{number} WOULD-LAND' in out
+    (carried,) = [line for line in out.splitlines() if 'carried' in line]
+    assert OLD_TYPO in carried
+    assert TIP[:12] in carried
+    assert [sha for sha, _ in fake.checked] == [fake.merge_sha(fake.forge.pr_view(number)), TIP]
+
+
+def test_a_new_finding_inside_a_carried_red_skips_the_pr_naming_only_the_new_one(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    adds, fails = fake.pull('adds'), fake.pull('fails')
+    new_typo = 'hosts/forge-b2.toml: `gamma` should be `delta`'
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[fake.merge_sha(fake.forge.pr_view(adds))] = {'typos': frozenset({OLD_TYPO, new_typo})}
+    fails_with = {'typos': frozenset({OLD_TYPO}), OWNER_DAG: frozenset({'x'})}
+    fake.found[fake.merge_sha(fake.forge.pr_view(fails))] = fails_with
+    assert land(root, [adds, fails], fake.doors(), dry_run=True) == 0
+    lines = _lines(capsys)
+    assert lines[adds].startswith(f'#{adds} SKIPPED pre-merge check red: typos ({new_typo})')
+    assert 'alpha' not in lines[adds]
+    assert lines[fails].startswith(f'#{fails} SKIPPED pre-merge check red: {OWNER_DAG} (x)')
+
+
+# THE SAME RULE AFTER THE MERGE. Live (2026-12-17): a config repo's `forge land 207` merged a PR whose pre-merge check
+# carried 18 typos findings, then the post-merge check said `#207 BROKE main` for those same findings and stopped.
+def test_a_landing_that_adds_no_red_to_a_carried_one_does_not_stop_the_pass(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    first, second = fake.pull('first'), fake.pull('second')
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[fake.merge_sha(fake.forge.pr_view(first))] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[f'{first:040d}'] = {'typos': frozenset({OLD_TYPO})}  # integration's tip once the first landed
+    assert land(root, [first, second], fake.doors()) == 0
+    captured = capsys.readouterr()
+    assert 'BROKE' not in captured.err
+    assert fake.merged_now == [first, second]
+    (after,) = [line for line in captured.out.splitlines() if 'post-merge check' in line and 'carried' in line]
+    assert after.startswith(f'[land] post-merge check of {f"{first:040d}"[:12]}: carried red, already on {TIP[:12]}')
+    assert OLD_TYPO in after
+
+
+def test_a_landing_that_adds_a_red_to_a_carried_one_breaks_integration_naming_only_the_new_one(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    first, second = fake.pull('first'), fake.pull('second')
+    new_typo = 'hosts/forge-b2.toml: `gamma` should be `delta`'
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[f'{first:040d}'] = {'typos': frozenset({OLD_TYPO, new_typo})}
+    assert land(root, [first, second], fake.doors()) == 3
+    captured = capsys.readouterr()
+    (broke,) = [line for line in captured.err.splitlines() if 'BROKE' in line]
+    assert broke.startswith(
+        f'#{first} BROKE integrate/main at {f"{first:040d}"[:12]}: typos ({new_typo}) -- door: fix '
+    )
+    assert f'#{second} SKIPPED the pass stopped: #{first} broke integration' in captured.out
+    assert fake.merged_now == [first]
+
+
+def test_a_batch_that_adds_no_red_to_a_carried_one_does_not_break_the_trunk(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    numbers = _batch(fake, 2)
+    fake.found[TIP] = {'typos': frozenset({OLD_TYPO})}
+    fake.found[f'{numbers[-1]:040d}'] = {'typos': frozenset({OLD_TYPO})}  # the trunk once the batch landed
+    assert land(root, numbers, fake.doors(), batch=True) == 0
+    captured = capsys.readouterr()
+    assert 'BROKE' not in captured.err
+    assert fake.merged_now == numbers
+    assert (
+        f'[land] post-merge check of {f"{numbers[-1]:040d}"[:12]}: carried red, already on {TIP[:12]}' in captured.out
+    )
+
+
+# A BASE MEASURED WITH THE MERGE'S CONFIGURATION. Live (#2068): a config repo's PR migrating [tool.dev_lab.placement]
+# to layout.toml could never land -- the base run read the base's retired placement and refused the whole land.
+_GIT = shutil.which('git') or 'git'
+_RETIRED_PLACEMENT = "[tool.dev_lab.placement]\nscratch = 'work/sink/'\n"
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        [_GIT, '-C', str(repo), *args], check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
+    ).stdout.strip()
+
+
+def _commit(repo: Path, files: dict[str, str]) -> str:
+    for rel, text in files.items():
+        (repo / rel).write_text(text, encoding='utf-8')
+    _git(repo, 'add', '-A')
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--no-verify', '-m', 'c')
+    return _git(repo, 'rev-parse', 'HEAD')
+
+
+@pytest.mark.parametrize('adds', [False, True], ids=['migrates', 'migrates-and-adds-a-typo'])
+def test_a_base_still_on_the_retired_placement_is_checked_with_the_merge_trees_sink(
+    root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, *, adds: bool
+) -> None:
+    repo = root / 'repo'
+    repo.mkdir()
+    _git(repo, 'init', '-q')
+    base = _commit(repo, {'pyproject.toml': _RETIRED_PLACEMENT, 'notes.txt': 'alpha\n'})
+    migrated = {'pyproject.toml': '', 'layout.toml': "scratch = 'work/sink/'\n"}
+    merge = _commit(repo, migrated | ({'more.txt': 'gamma\n'} if adds else {}))
+    ran: list[tuple[Path, list[str]]] = []
+
+    def run(argv: list[str], *, cwd: Path, **_: object) -> subprocess.CompletedProcess[str]:
+        ran.append((Path(cwd), argv))
+        said = ''
+        if 'dev_lab.dev.spelling' in argv:
+            typos = sorted(Path(cwd).glob('*.txt'))
+            said = '\n'.join(f'{one.name}:1:1: `{one.read_text().strip()}` should be `beta`' for one in typos)
+        return subprocess.CompletedProcess(argv, 1 if said else 0, said, '')
+
+    monkeypatch.setattr(_forgeland_checks, '_door', SimpleNamespace(run=run))
+    fake = Fake()
+    number = fake.pull('migrate')
+    doors = dataclasses.replace(
+        fake.doors(),
+        merged=lambda _root, _pull: CatchUp(merge),
+        tip=lambda _root, _branch: base,
+        check=lambda _root, sha, _paths, until, scratch: run_checks(
+            repo, sha, rust=False, until=until, now=lambda: 0.0, scratch=scratch
+        ),
+    )
+    assert land(root, [number], doors, dry_run=True) == 0
+    out = capsys.readouterr().out
+    (carried,) = [line for line in out.splitlines() if 'carried' in line]
+    assert '`alpha`' in carried
+    if adds:  # PLANTED CONTROL: a typo the PR adds is still the red
+        assert f'#{number} SKIPPED pre-merge check red: typos (more.txt: `gamma` should be `beta`)' in out
+    else:
+        assert f'#{number} WOULD-LAND' in out
+    excluded = {argv[-1] for cwd, argv in ran if cwd.name == base[:12] and 'ruff' in argv}
+    assert excluded == {(repo / '.git' / 'relock' / base[:12] / 'work' / 'sink').resolve().as_posix()}
+
+
+def test_a_base_whose_check_setup_refuses_is_said_in_one_line_and_the_merge_tree_judged_whole(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    number = fake.pull('migrate')
+    fake.found[fake.merge_sha(fake.forge.pr_view(number))] = {'typos': frozenset({OLD_TYPO})}
+    fake.refused[TIP] = PlacementNotDeclared('pyproject.toml still holds [tool.dev_lab.placement]\nmigrate it once')
+    assert land(root, [number], fake.doors(), dry_run=True) == 0
+    out = capsys.readouterr().out
+    (said,) = [line for line in out.splitlines() if 'cannot be checked' in line]
+    assert said.endswith(
+        f'base {TIP[:12]} cannot be checked: PLACEMENT-NOT-DECLARED: pyproject.toml still holds '
+        '[tool.dev_lab.placement]; judging the merge tree whole'
+    )
+    assert f'#{number} SKIPPED pre-merge check red: typos ({OLD_TYPO})' in out
+
+
+def test_a_finding_is_fingerprinted_without_its_line_so_a_shift_is_no_new_red() -> None:
+    old = findings('hosts/forge-a1.toml:169:55: `alpha` should be `beta`\n')
+    assert old == findings('hosts/forge-a1.toml:171:55: `alpha` should be `beta`\n') == {OLD_TYPO}
+    ruff = 'F401 [*] `os` imported but unused\n --> src/a.py:1:8\n  |\n1 | import os\n  |\nFound 1 error.\n'
+    assert findings(ruff) == {'src/a.py: F401 [*] `os` imported but unused'}
+    assert findings('the owner graph has a cycle: a -> b -> a\n') == {'the owner graph has a cycle: a -> b -> a'}
+    assert findings('E   failure-subject: src/big.py\nother text') == {'src/big.py'}
 
 
 def test_added_lines_reads_only_the_added_side() -> None:
@@ -312,7 +514,7 @@ def test_a_red_batch_is_bisected_to_the_culprit_with_its_evidence_and_the_rest_l
     landed_in = {row['combined'] for row in _records(root) if row['kind'] == 'LANDED'}
     assert len(landed_in) == 1
     assert {sha for sha, _ in fake.checked[:-1]} >= landed_in, 'the landed set was itself checked green'
-    assert not fake.check(root, landed_in.pop(), (), 0.0).failed
+    assert not fake.check(root, landed_in.pop(), (), 0.0, None).failed
 
 
 def test_two_culprits_are_both_named_and_no_green_pr_is_blamed(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -369,75 +571,43 @@ def test_a_spent_batch_deadline_refuses_every_undecided_pr(root: Path, capsys: p
     assert fake.merged_now == []
 
 
-# LAND RESOLVED BY HEAD: a task PR that merges continues under a new number with the same head branch; a reviewer's
-# LAND citing the merged, dead number and the live head sha still lands the open PR, and the misdirection is said.
+# THE JUDGE'S FINDINGS (user ruling D173): the seat first review is retired; a security finding holds the PR at the
+# landing gate, and every design or correctness finding is filed into the PR's task backlog, never holding it.
 
 
-def _say(fake: Fake, number: int, body: str) -> None:
-    fake.forge.comments[number].append(
-        {'id': 5000 + len(fake.forge.comments[number]) + number * 10, 'body': body, 'html_url': 'c',
-         'user': {'login': 'a'}}
-    )  # fmt: skip
-
-
-def _at(fake: Fake, number: int, sha: str) -> str:
-    fake.forge.pulls[number]['head']['sha'] = sha
-    return sha
-
-
-def test_a_land_citing_the_merged_number_lands_the_open_pr_with_that_head(
+def test_a_pr_with_no_seat_verdict_lands_and_its_judge_findings_are_filed(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake = Fake()
-    dead = fake.pull('task', verdict='', state='closed', merged=True)
-    live = fake.pull('task', verdict='')
-    _at(fake, dead, 'c0ffee' * 6 + 'c0ff')
-    head = _at(fake, live, '5eed' * 10)
-    _say(fake, dead, f'[seat-2]\nLAND #{dead} at {head[:12]}')
+    number = fake.pull('task')
+    asked: list[tuple[int, ...]] = []
 
-    assert land(root, [live], fake.doors(), dry_run=True) == 0
+    def filed(pull: PullRequest, *flags: bool) -> list[str]:
+        asked.append((pull.number, *flags))
+        return [f'#{pull.number}: judge finding F-1 filed as t B1']
 
+    doors = dataclasses.replace(fake.doors(), filed=filed)
+    assert land(root, [number], doors, dry_run=True) == 0
     out = capsys.readouterr().out
-    assert f'#{live} WOULD-LAND' in out
-    assert f'LAND for {head[:12]} cites merged PR #{dead}; the open PR with that head is #{live}' in out
+    assert f'#{number} WOULD-LAND' in out
+    assert f'[land] #{number}: judge finding F-1 filed as t B1' in out
+    assert land(root, [number], doors) == 0
+    assert asked == [(number, True), (number, False)]  # a dry run files nothing; the real pass files
+    assert fake.merged_now == [number]
 
 
-def test_a_first_review_land_on_the_board_naming_the_head_counts(
+def test_a_judge_security_finding_holds_the_pr_and_files_nothing(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """PLANTED CONTROL: the landing gate's security wall is the one finding that holds the PR."""
     fake = Fake()
-    board = fake.forge.add_issue('landing board')
-    live = fake.pull('task', verdict='')
-    head = _at(fake, live, '5eed' * 10)
-    _say(fake, board, f'FIRST-REVIEW: land #{live} head {head}')
-    doors = fake.doors()
-
-    land(root, [live], doors, dry_run=True)  # the board unread: no verdict
-    assert 'SKIPPED first review: no verdict' in capsys.readouterr().out
-    assert land(root, [live], dataclasses.replace(doors, boards=(board,)), dry_run=True) == 0
-    assert f'#{live} WOULD-LAND' in capsys.readouterr().out
-
-
-def test_a_land_naming_a_moved_head_does_not_count_and_says_so(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    fake = Fake()
-    live = fake.pull('task', verdict='')
-    _at(fake, live, '5eed' * 10)
-    _say(fake, live, f'LAND #{live} at {"1234abc" * 2}')
-
-    land(root, [live], fake.doors(), dry_run=True)
-
-    out = capsys.readouterr().out
-    assert f'#{live} SKIPPED first review: no verdict' in out
-    assert f'LAND for 1234abc1234a cites PR #{live}; no open PR has that head' in out
-
-
-def test_a_land_for_another_open_head_does_not_land_this_pr(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    fake = Fake()
-    other = fake.pull('other', verdict='')
-    live = fake.pull('task', verdict='')
-    _at(fake, live, '5eed' * 10)
-    _say(fake, live, f'LAND #{live} at {_at(fake, other, "0123456789" * 4)[:10]}')
-
-    land(root, [live], fake.doors(), dry_run=True)
-
-    assert f'#{live} SKIPPED first review: no verdict' in capsys.readouterr().out
+    number = fake.pull('task')
+    asked: list[int] = []
+    wall = Wall('LANDING-HELD-BY-SECURITY-FINDING', f'#{number}: the judge found a security finding', 'fix it')
+    doors = dataclasses.replace(
+        fake.doors(), walls=lambda *_a: [wall], filed=lambda pull, _dry: asked.append(pull.number) or []
+    )
+    assert land(root, [number], doors) == 0
+    assert f'#{number} SKIPPED LANDING-HELD-BY-SECURITY-FINDING' in capsys.readouterr().out
+    assert asked == []
+    assert fake.merged_now == []

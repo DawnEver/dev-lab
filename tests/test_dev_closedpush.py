@@ -285,14 +285,16 @@ def test_pr_by_head_answers_the_newest_pr_of_a_head_into_a_base_on_both_forges(h
     assert pr_by_head(forge, 'pr/none', _BASE) is None
 
 
-def test_a_closed_task_head_names_the_rescue_push_and_its_fold_into_the_task_branch() -> None:
-    """The rescue door: the work goes up under a NEW name and folds into the task's integration branch (D558)."""
+def test_a_closed_feature_head_folds_into_the_task_branch_and_pushes_no_new_name() -> None:
+    """D103: the work is merged into the task's integration branch, the only branch pushed; no rescue head."""
     forge = StateForge()
     _close(forge, forge.add_pull('pr/t/feat', _BASE))
     found = _judged(forge, 'pr/t/feat')
     assert len(found) == 1
-    assert '`git branch pr/t/feat-2 pr/t/feat` then `git push origin pr/t/feat-2`' in found[0], found[0]
     assert 'fold it into pr/t/integration' in found[0], found[0]
+    assert '`git merge pr/t/feat`' in found[0], found[0]
+    assert 'git push origin pr/t/integration' in found[0], found[0]
+    assert 'feat-2' not in found[0], found[0]
 
 
 def _down() -> StateForge:
@@ -431,14 +433,20 @@ def test_another_unreadable_forge_still_refuses_and_records_nothing(tmp_path) ->
     assert refusals(tmp_path, _line('pr/x'), integration=_BASE, record=tmp_path / 'closed.json', client=down)
 
 
-def test_a_closed_task_integration_head_names_the_door_to_a_new_integration_n() -> None:
-    """The task's own head closed unmerged: the door continues the task on pr/<task>/integration-<n> (taskhead)."""
+def test_a_closed_task_integration_head_names_a_new_pr_on_the_same_head() -> None:
+    """D103: a closed task PR never strands pr/<task>/integration: a new PR on the SAME head (or a reopen) carries it.
+
+    PLANTED CONTROL: with no new open PR the push is refused naming that door; once one heads it, it passes.
+    """
     forge = StateForge()
-    _close(forge, forge.add_pull('pr/t/integration', _BASE))
-    found = _judged(forge, 'pr/t/integration')
-    assert len(found) == 1
-    assert 'git branch pr/t/integration-2 pr/t/integration' in found[0], found[0]
-    assert f'forge pr create --head pr/t/integration-2 --base {_BASE}' in found[0], found[0]
+    number = forge.add_pull('pr/t/integration', _BASE)
+    _close(forge, number)
+    [found] = _judged(forge, 'pr/t/integration')
+    assert f'forge pr create --head pr/t/integration --base {_BASE}' in found, found
+    assert f'reopen #{number}' in found, found
+    assert 'integration-2' not in found, found
+    forge.add_pull('pr/t/integration', _BASE)
+    assert _judged(forge, 'pr/t/integration') == []
 
 
 _LANDED = 'origin/integrate/main'

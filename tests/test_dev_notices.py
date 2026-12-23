@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -106,6 +107,8 @@ def _link(target: Path, link: Path) -> None:
     try:
         link.symlink_to(target, target_is_directory=True)
     except OSError:
+        if sys.platform != 'win32':  # only Windows refuses an unprivileged symlink; elsewhere the error is real
+            raise
         import _winapi  # noqa: PLC0415 -- Windows only, where an unprivileged symlink fails
 
         _winapi.CreateJunction(str(target), str(link))

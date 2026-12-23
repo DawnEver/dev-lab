@@ -20,6 +20,8 @@ from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.forgeschedule import coalesced, load_schedule, served_refs
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
+from dev_lab.dev.relock import TITLE as RELOCK_TITLE
 
 _GIT = 'git'
 _INTEGRATION = 'integrate/main'
@@ -151,3 +153,21 @@ def test_task_integration_tips_are_pr_heads_and_a_per_feature_head_is_no_candida
     assert 'pr/v1/old-feature' not in served
     assert 'pr/v1/orphan-feature' not in served
     assert served[_INTEGRATION] == INTEGRATION
+
+
+def test_the_rolling_relock_pr_is_served_and_its_branch_alone_is_not(tmp_path, monkeypatch) -> None:
+    """The rolling relock lands as its own PR, so its head is served: else no serve host produces its scarce parts.
+
+    Measured 2026-12-19 (lab-commons #387): the relock head had tests/base and tests/linux, never the macos and windows
+    parts a serve host produces; `forge landing board` ranked it first (OVER 24 h) and refused it on those missing
+    parts, and `forge request full` refused it as 'not a served head'. PLANTED CONTROL: the relock branch with no
+    open PR is still no candidate, as any per-feature head.
+    """
+    repo = _repo(tmp_path)
+    _publish(repo)
+    tip = _commit(repo, 'tip', '2026-11-30T12:00:00+00:00')
+    _git(repo, 'update-ref', f'refs/remotes/origin/{RELOCK_BRANCH}', tip)
+    assert RELOCK_BRANCH not in {ref for ref, *_ in _served(repo, monkeypatch)}
+    relock = PullRequest(387, RELOCK_TITLE, 'open', '', 'u', 'bot', RELOCK_BRANCH, _INTEGRATION, tip)
+    served = {ref: kind for ref, _sha, kind, *_ in _served(repo, monkeypatch, (relock,))}
+    assert served[RELOCK_BRANCH] == PR

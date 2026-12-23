@@ -247,3 +247,15 @@ def test_the_pass_keeps_its_state_in_a_declared_cache_and_logs_under_output_logs
     allowed = layout['output/cache/machinereclaim']
     names = (machinereclaim._LOCK, machinereclaim._STAMP, machinereclaim._CURSOR, machinereclaim._MEMO)
     assert all(Path(name).suffix in allowed for name in names), (allowed, names)
+
+
+def test_a_merged_lane_whose_environment_an_overlay_borrows_keeps_it_and_its_pointer(repo: Path) -> None:
+    """Incident 2026-12-16: a merged idle donor lost its env; every overlay borrowing it lost its packages mid-run."""
+    home = repo / '.claude' / 'worktrees'
+    lent = home / 'merged' / '.venvs' / 'dev-lab-20261201T000000Z'
+    overlay = home / 'live' / '.venvs' / 'dev-lab-20261202T000000Z'
+    overlay.mkdir(parents=True)
+    (overlay / 'borrowed-env.txt').write_text(str(lent.resolve()), encoding='utf-8')
+    said = machinereclaim.lane_envs(repo, occupied=lambda path: path.name == 'live', quiet_s=0.0)
+    assert lent.is_dir(), said
+    assert any(str(home / 'merged') in line and 'lends' in line for line in said), said

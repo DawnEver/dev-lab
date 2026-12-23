@@ -37,7 +37,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from lab_commons.temp import TEMP_PREFIX
 
@@ -306,7 +306,7 @@ def code_bytes(root: Path, target: str, head: str, budget: Budget, since: str = 
 
 def gather(
     reviewed: str, argvs: Sequence[Sequence[str]], synthesis: Sequence[str], run: Callable[..., str], root: Path, *,
-    pr_body: str, disposed: Sequence[tuple[str, str]] = (),
+    pr_body: str, disposed: Sequence[tuple[str, str]] = (), principles: Mapping[str, Any] | None = None,
 ) -> str:  # fmt: skip
     """The slices' outputs merged over *reviewed*; with several, the *synthesis* command's reading of them merged in.
 
@@ -315,11 +315,13 @@ def gather(
     carried findings already resolved or deferred, none otherwise -- as :data:`DISPOSED_FIELD`; the first
     slice alone is handed *pr_body* through :data:`SUMMARY_FIELD`, every other call ``--no-summary``. A slice whose
     batch is still running (:class:`~dev_lab.dev.forgereview_command.ReviewPending`) does not stop the slices after
-    it: each submits its own, and the first pending is raised once all have run.
+    it: each submits its own, and the first pending is raised once all have run. *principles* is the payload the
+    principles file holds: the family's (:func:`dev_lab.dev.principles.payload`) unless the caller hands its own --
+    the judge's carries the review lenses and the lenses it missed (:func:`dev_lab.dev.reviewlenses.judge_payload`).
     """
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         given = Path(scratch) / 'principles.json'
-        given.write_text(json.dumps(payload()), encoding='utf-8')
+        given.write_text(json.dumps(payload() if principles is None else principles), encoding='utf-8')
         body = Path(scratch) / 'pr-body.md'
         body.write_text(pr_body, encoding='utf-8')
         gone = Path(scratch) / 'disposed.json'

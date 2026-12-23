@@ -215,6 +215,18 @@ def test_a_deploys_progress_lines_are_said_as_they_land(tmp_path: Path) -> None:
     assert said.count('  [deploy] alice: queued in Slurm: job 1 PENDING (Resources)') == 2, 'once live, once in tail'
 
 
+def test_the_tail_of_a_deploy_holds_no_line_of_an_earlier_run_of_the_day(tmp_path: Path) -> None:
+    """Measured 2026-12-22: 'kit NOT moved' of 01:51 was printed under a deploy of 12:48 that had succeeded."""
+    log = tmp_path / 'alice.log'
+    began = '[deploy-fleet] alice (verification): started ssh'
+    log.write_text(f'{began}\n[deploy] alice: kit NOT moved\n{began}\nkit at abc\n', encoding='utf-8')
+    said: list[str] = []
+    assert outcomes([('alice', log, 0)], said.append, kind='deploy-fleet') == 0
+    after = said[said.index('alice: exit 0') :]
+    assert '  kit at abc' in after
+    assert not any('NOT moved' in line for line in after), after
+
+
 def test_a_kit_job_may_start_on_any_cpu_partition_and_names_the_move_door() -> None:
     """Measured 2026-12-06 on Ada: every shortq node drained (GPFS restart), defq idle, the prep jobs PENDING for hours.
 

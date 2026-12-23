@@ -30,7 +30,9 @@ promotion -- and says ``promotable`` with when the job runs. On Gitea the host's
 * ``promote <sha> --breakglass --reason <why>`` -- the USER's EMERGENCY door (user ruling D105): the break-glass
   server fast-forwards the trunk inside the wave the user opened, past the parts, still only to an integration commit
   the trunk fast-forwards to; counted and audited by the wave, no status posted
-  (:func:`dev_lab.dev.forgebreakglass.promote_trunk`).
+  (:func:`dev_lab.dev.forgebreakglass.promote_trunk`). It waives every frozen receipt but a dependency-bearing
+  file's (user rulings D172, D174, :mod:`dev_lab.dev.breakglasswaiver`): one changed in the span without the user's
+  receipt is refused here, before the wave is asked.
 * ``pending <sha>`` -- print ``pending=true`` while the trunk does not hold *sha*, else ``pending=false`` (a
   ``$GITHUB_OUTPUT`` line): the nightly promotion run (D48-1A) tests and promotes integration's tip only while it is
   pending, so a tip already promoted runs nothing.
@@ -60,6 +62,7 @@ from lab_commons.outcomes import Conclusion
 from dev_lab.dev import metrics
 from dev_lab.dev._forgebackends import GITHUB, actions_token, backend_for
 from dev_lab.dev._frozen_forum import BATCH_DOOR, unreceipted
+from dev_lab.dev.breakglasswaiver import DEPENDENCY_FILES, dependency_paths
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgebreakglass import promote_trunk
 from dev_lab.dev.forgeclient import client_for
@@ -71,9 +74,20 @@ from dev_lab.dev.irstamp import replay
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
-from dev_lab.dev.trialmerge import contains, rev
+from dev_lab.dev.trialmerge import contains, rev, touched
 
-__all__ = ['DEPTH', 'EMERGENCY', 'IntegrateRefused', 'Promotion', 'decide', 'main', 'newest', 'pending', 'promote']
+__all__ = [
+    'DEPTH',
+    'EMERGENCY',
+    'IntegrateRefused',
+    'Promotion',
+    'decide',
+    'dependency_held',
+    'main',
+    'newest',
+    'pending',
+    'promote',
+]
 
 _GIT: Final = shutil.which('git') or 'git'
 
@@ -240,10 +254,43 @@ def _quiet(_line: str) -> None:
     """No one else hears the alarms."""
 
 
-def _breakglass(args: argparse.Namespace, root: Path, run: Callable[[Path, str, str], int]) -> int:
-    """``promote <sha> --breakglass --reason R``: ONE sha and a reason, else refused; the wave's server moves it."""
+def dependency_held(root: Path, sha: str) -> tuple[str, ...]:
+    """Why break-glass may not promote *sha*: a dependency-bearing file changed unreceipted (D174); ``()`` when none.
+
+    Judged over origin's trunk..*sha* as fetched; a *sha* this checkout does not hold is refused, never waved through.
+    """
+    found = rev(root, sha)
+    if found is None:
+        return (f'{sha} is no commit here: fetch it (python -m dev_lab.dev.netverb -- git fetch origin), then rerun',)
+    trunk = _trunk(root, _policy(root, found))
+    try:
+        changed = touched(root, trunk, found) if trunk else ()
+    except ValueError as unread:
+        return (f'the span to {found[:12]} cannot be diffed ({unread}): held, never waved through',)
+    paths = dependency_paths(changed) if trunk else list(DEPENDENCY_FILES)  # no trunk: every one may be new
+    if paths and (problems := unreceipted(root, trunk, found)):
+        why = f'{found[:12]} changes {", ".join(paths)} while the span lacks the user`s frozen receipts (D174)'
+        return (why, *problems, f'Door: {BATCH_DOOR}')
+    return ()
+
+
+def _breakglass(
+    args: argparse.Namespace, root: Path, run: Callable[[Path, str, str], int], fetch: Callable[[Path], None]
+) -> int:
+    """``promote <sha> --breakglass --reason R``: ONE sha and a reason, else refused; the wave's server moves it.
+
+    Every frozen receipt but a dependency-bearing file's is waived (D172/D174): :func:`dependency_held` is asked first.
+    """
     if args.newest or not args.reason.strip():
         emit('[integrate] REFUSED: --breakglass promotes ONE named <sha> and needs --reason "<why>"', err=True)
+        return 2
+    try:
+        fetch(root)
+        held = dependency_held(root, args.sha)
+    except IntegrateRefused as refused:
+        held = (str(refused),)
+    if held:
+        emit('[integrate] REFUSED: ' + '\n'.join(held), err=True)
         return 2
     return run(root, args.sha, args.reason.strip())
 
@@ -276,7 +323,7 @@ def main(
     args = parser.parse_args(argv)
     root = Path.cwd() if cwd is None else cwd
     if args.verb == 'promote' and args.breakglass:
-        return _breakglass(args, root, breakglass)
+        return _breakglass(args, root, breakglass, fetch)
     try:
         fetch(root)
         if args.verb == 'pending':

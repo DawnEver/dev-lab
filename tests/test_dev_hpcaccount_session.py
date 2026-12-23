@@ -60,15 +60,9 @@ def _task_checkout(root: Path, slug: str = _TASK, *, authority: str = 'a1b2c3', 
     return open_task(plant_ledger(), slug, authority=authority, status=status)
 
 
-def _task_credential(home: Path, task: str, *, expires: float = _NOW + 3600) -> None:
-    fields = {
-        'id': str(uuid.uuid4()), 'action': hpcsession.TASK_ACTION, 'subject': task, 'params': {},
-        'params_hash': params_hash({}), 'scope': ACTIONS[hpcsession.TASK_ACTION].scope, 'cap': None, 'plan': None,
-        'issued': expires - 3600, 'expires': expires, 'issuer': 'test',
-    }  # fmt: skip
-    target = state_dir(home)
-    target.mkdir(parents=True, exist_ok=True)
-    (target / f'{fields["id"]}.json').write_text(json.dumps(sign(fields, _KEY)), encoding='utf-8')
+def _allocate(task: str) -> None:
+    """Task *task* (``<slug>@<authority>``) holds the integrator role as its standing allocation (D207, D256)."""
+    _roles(task.split('@', 1)[0], 'roles: ["integrator"]')
 
 
 def _on_task(root: Path, slug: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,26 +77,49 @@ def _holder(home: Path, session: str = _SESSION) -> str | None:
 
 def test_a_session_on_a_granted_tasks_branch_holds_the_role(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     task = _task_checkout(tmp_path / 'repo')
-    _task_credential(tmp_path, task)
+    _allocate(task)
     _on_task(tmp_path / 'repo', 'elsewhere', monkeypatch)
     assert _held(tmp_path) == frozenset(), 'planted control: a granted task gives a session on no open task nothing'
     _on_task(tmp_path / 'repo', _TASK, monkeypatch)
     assert _held(tmp_path) == {hpcsession.INTEGRATOR}
-    assert _holder(tmp_path) == f'task {task}', 'status names the identity that holds it'
+    assert _holder(tmp_path) == f'task {task} (roles)', 'status names the identity that holds it'
 
 
-def test_another_tasks_or_an_expired_task_credential_grants_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _roles(slug: str, line: str) -> None:
+    """Task *slug*'s TASK.md gains *line* in its front matter, as ``task roles`` writes it under the user's grant."""
+    head = taskledger.ledger() / slug / 'TASK.md'
+    front, sep, body = head.read_text(encoding='utf-8').partition('\n---\n')
+    head.write_text(f'{front}\n{line}{sep}{body}', encoding='utf-8')
+
+
+def test_a_task_allocated_the_role_holds_it_with_no_credential(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D207: the integrator and toolchain tasks hold the role as a STANDING allocation, never a weekly credential.
+
+    Measured 2026-12-18: the serving workstation went offline, its sessions' credentials expired, and both tasks on
+    the remaining one were refused the verification accounts although the user had allocated the role to them.
+    """
     task = _task_checkout(tmp_path / 'repo')
     other = _task_checkout(tmp_path / 'repo', 'other-task')
     _on_task(tmp_path / 'repo', _TASK, monkeypatch)
-    _task_credential(tmp_path, other)
-    _task_credential(tmp_path, task, expires=_NOW - 3600)
-    _task_credential(tmp_path, f'{_TASK}@an-older-authority')  # the same slug, closed and reopened since
-    assert _held(tmp_path) == frozenset()
-    _task_credential(tmp_path, task)  # planted control: the valid one beside them
+    assert _held(tmp_path) == frozenset(), 'planted control: no credential and no roles field, no role'
+    _roles('other-task', 'roles: ["integrator"]')
+    assert _held(tmp_path) == frozenset(), "another task's allocation grants nothing here"
+    _roles(_TASK, 'roles: ["reader"]')
+    assert _held(tmp_path) == frozenset(), 'a role word that is not the integrator grants nothing'
+    _roles(_TASK, 'roles: ["integrator"]')
     assert _held(tmp_path) == {hpcsession.INTEGRATOR}
+    assert _holder(tmp_path) == f'task {task} (roles)', 'status names the allocation that holds it'
+    checkout = on_branch(tmp_path / 'repo', f'pr/{_TASK}/landing')
+    assert hpcsession.role_checkout(checkout) == f'task {task} (roles)'
+    assert other
+
+
+def test_a_closed_tasks_allocation_grants_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _task_checkout(tmp_path / 'repo', status='closed')
+    _roles(_TASK, 'roles: ["integrator"]')
+    _on_task(tmp_path / 'repo', _TASK, monkeypatch)
+    assert _held(tmp_path) == frozenset()
+    assert taskledger.roles_of(taskledger.ledger(), f'{_TASK}@a1b2c3') == frozenset()
 
 
 def test_a_session_credential_still_names_the_session(tmp_path: Path) -> None:
@@ -110,16 +127,14 @@ def test_a_session_credential_still_names_the_session(tmp_path: Path) -> None:
     assert _holder(tmp_path) == f'session {_SESSION}'
 
 
-def test_the_task_action_is_bounded_to_a_week_and_requested_by_task_id(tmp_path: Path) -> None:
-    row = ACTIONS[hpcsession.TASK_ACTION]
-    assert ACTIONS[hpcsession.ACTION].max_ttl < row.max_ttl <= 7 * 24 * 3600
-    task = _task_checkout(tmp_path / 'repo')
-    assert taskledger.task_in(taskledger.ledger(), _TASK) == task
-    asked = hpcsession.request('', task=task)
-    assert (asked['action'], asked['subject'], asked['ttl']) == (hpcsession.TASK_ACTION, task, row.default_ttl)
-    _task_checkout(tmp_path / 'repo', 'shut', status='closed')
-    with pytest.raises(ValueError, match='not open'):
-        taskledger.task_in(taskledger.ledger(), 'shut')
+def test_a_task_credential_is_retired_and_a_request_without_a_session_names_the_task_door() -> None:
+    """D256: a task's standing role is granted only through ``task roles``; no consent action grants it."""
+    assert 'TASK_ACTION' not in hpcsession.__all__
+    with pytest.raises(ValueError, match='request roles <task> integrator'):
+        hpcsession.request('')
+    with pytest.raises(SystemExit):
+        hpcsession.main(['request', '--task', _TASK])
+    assert hpcsession.request(_SESSION)['action'] == hpcsession.ACTION  # planted control
 
 
 def test_the_role_is_held_only_by_a_valid_credential_for_this_session(tmp_path: Path) -> None:
@@ -143,7 +158,7 @@ def test_the_action_is_registered_with_a_bounded_lifetime() -> None:
     row = ACTIONS[hpcsession.ACTION]
     assert row.max_ttl <= 24 * 3600, 'a session role is never a standing grant'
     assert hpcsession.request(_SESSION)['subject'] == _SESSION
-    with pytest.raises(ValueError, match='one session or task'):
+    with pytest.raises(ValueError, match='one session, never a machine'):
         hpcsession.request('')
 
 
@@ -225,17 +240,17 @@ def test_the_role_request_uses_the_actual_codex_thread_without_creating_a_creden
 def test_a_child_proves_the_task_by_the_parents_checkout_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A child in a detached worktree naming no task holds the role by the checkout its parent passed, nothing else."""
     task = _task_checkout(tmp_path / 'repo')
-    _task_credential(tmp_path, task)
+    _allocate(task)
     on_branch(tmp_path / 'repo', f'pr/{_TASK}/x')
     detached = tmp_path / 'detached'
     detached.mkdir()
     monkeypatch.chdir(detached)
     monkeypatch.delenv(hpcsession.CHECKOUT_ENV, raising=False)
     assert _held(tmp_path) == frozenset(), 'planted control: a detached worktree names no task'
-    assert 'no parent' in hpcsession.looked_for(_SESSION)
+    assert 'no role checkout was passed' in hpcsession.looked_for(_SESSION)
     monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(tmp_path / 'repo'))
-    assert _holder(tmp_path) == f'task {task}'
-    assert "the parent's checkout" in hpcsession.looked_for(_SESSION)
+    assert _holder(tmp_path) == f'task {task} (roles)'
+    assert 'the role checkout' in hpcsession.looked_for(_SESSION)
     elsewhere = tmp_path / 'elsewhere'
     on_branch(elsewhere, 'pr/no-such-task/x')
     monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(elsewhere))
@@ -247,9 +262,8 @@ def test_a_passed_checkout_still_needs_a_valid_grant(tmp_path: Path, monkeypatch
     on_branch(tmp_path / 'repo', f'pr/{_TASK}/x')
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(tmp_path / 'repo'))
-    _task_credential(tmp_path, task, expires=_NOW - 3600)
-    assert _held(tmp_path) == frozenset(), 'expired: the child cannot self-claim by naming a path'
-    _task_credential(tmp_path, task)
+    assert _held(tmp_path) == frozenset(), 'no allocation: the child cannot self-claim by naming a path'
+    _allocate(task)
     assert _held(tmp_path) == {hpcsession.INTEGRATOR}
 
 
@@ -275,14 +289,12 @@ def test_a_checkout_on_a_granted_tasks_branch_is_a_role_checkout(tmp_path: Path)
     checkout = on_branch(tmp_path / 'repo', f'pr/{_TASK}/landing')
 
     def bound() -> str:
-        return hpcsession.role_checkout(checkout, home=tmp_path, now=_NOW, table=_TABLE)
+        return hpcsession.role_checkout(checkout)
 
     assert bound() == '', 'planted control: no grant, no role checkout'
-    _task_credential(tmp_path, task, expires=_NOW - 3600)
-    assert bound() == '', 'an expired grant binds nothing'
-    _task_credential(tmp_path, task)
-    assert bound() == f'task {task}'
-    assert hpcsession.role_checkout(tmp_path / 'absent', home=tmp_path, now=_NOW, table=_TABLE) == ''
+    _allocate(task)
+    assert bound() == f'task {task} (roles)'
+    assert hpcsession.role_checkout(tmp_path / 'absent') == ''
 
 
 def test_an_unreached_account_refusal_names_the_machines_reaching_its_role(
@@ -309,11 +321,81 @@ def test_a_session_on_the_declared_integration_branch_works_on_the_integrator_ta
 ) -> None:
     """The integrator task maintains the integration branch, so a checkout on it inherits that task's grant (D207)."""
     task = _task_checkout(tmp_path / 'repo')
-    _task_credential(tmp_path, task)
+    _allocate(task)
     repo = on_branch(tmp_path / 'repo', 'integrate/main')
     monkeypatch.chdir(repo)
     assert _held(tmp_path) == frozenset(), 'planted control: a repo declaring no integration branch names no task'
     (repo / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', 'utf-8')
-    assert _holder(tmp_path) == f'task {task}'
+    assert _holder(tmp_path) == f'task {task} (roles)'
     on_branch(repo, 'main')
     assert _held(tmp_path) == frozenset(), 'planted control: another branch is not the integration branch'
+
+
+def test_a_role_checkout_on_another_tasks_branch_is_named_with_its_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A role checkout on another task's branch is named: where, its branch, its task, and the door.
+
+    The 2026-12-17 wall: DEV_LAB_ROLE_CHECKOUT named an old worktree on another task's branch, and the refusal said
+    neither where the role was read nor that the checkout's branch is not the integrator's.
+
+    PLANTED control: the same role checkout moved onto the integration branch proves the integrator task as before.
+    """
+    task = _task_checkout(tmp_path / 'repo')
+    _allocate(task)
+    other = _task_checkout(tmp_path / 'repo', 'other-task')
+    stale = on_branch(tmp_path / 'stale', 'pr/other-task/x')
+    (stale / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', 'utf-8')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(stale))
+    assert _held(tmp_path) == frozenset()
+    said = hpcsession.looked_for(_SESSION)
+    assert str(stale) in said, 'where the role was read'
+    assert 'pr/other-task/x' in said, 'the branch it is on'
+    assert f'{other}, not the integrator task {task}' in said, 'the task it resolved, said to be the wrong one'
+    assert f'Door: point {hpcsession.CHECKOUT_ENV} at a checkout of integrate/main' in said
+    assert f'or unset {hpcsession.CHECKOUT_ENV}' in said
+    on_branch(stale, 'integrate/main')
+    assert _holder(tmp_path) == f'task {task} (roles)', (
+        'planted control: a role checkout on the integration branch proves it'
+    )
+    assert 'not the integrator task' not in hpcsession.looked_for(_SESSION)
+
+
+def test_the_role_belongs_to_the_session_across_family_repos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """B159: the ledger is global, so the integrator task's allocation holds in EVERY family repo, not one checkout's.
+
+    PLANTED control: the same two repos with the allocation absent grant nothing in either.
+    """
+    task = _task_checkout(tmp_path / 'a')
+    repo_a = on_branch(tmp_path / 'a', f'pr/{_TASK}/integration')
+    repo_b = on_branch(tmp_path / 'b', 'integrate/main')
+    (repo_b / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', 'utf-8')
+    for repo in (repo_a, repo_b):
+        monkeypatch.chdir(repo)
+        assert _held(tmp_path) == frozenset(), f'planted control: no allocation, no role in {repo.name}'
+    _allocate(task)
+    for repo in (repo_a, repo_b):
+        monkeypatch.chdir(repo)
+        assert _holder(tmp_path) == f'task {task} (roles)', f'the allocation holds in {repo.name}'
+
+
+def test_an_integrator_task_without_its_allocation_is_refused_with_the_roles_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B159: an integrator task without ``roles:`` is refused naming the cause and the allocation's door.
+
+    Its TASK.md lacked ``roles:`` (the retired weekly credential was its only grant), and the refusal named the task as
+    if it were looked for and found, with no door to the allocation.
+
+    PLANTED control: once allocated, the refusal text carries no door.
+    """
+    task = _task_checkout(tmp_path / 'repo')
+    _on_task(tmp_path / 'repo', _TASK, monkeypatch)
+    assert _held(tmp_path) == frozenset()
+    said = hpcsession.looked_for(_SESSION)
+    assert f'task {task} holds no roles: field' in said, 'the cause: the allocation is absent'
+    assert f'Door: python -m dev_lab.dev.task request roles {_TASK} integrator' in said, 'the door to the allocation'
+    assert 'python -m dev_lab.dev.hpcaccount.session request' in said, 'or the session door'
+    _allocate(task)
+    assert 'Door:' not in hpcsession.looked_for(_SESSION)

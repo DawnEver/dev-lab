@@ -36,6 +36,7 @@ from dev_lab.dev.forgecred import (
     refresh_credential,
     token_for,
 )
+from dev_lab.dev.typedrefusal import TypedRefusal
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -77,8 +78,11 @@ _HTTP_ERROR_FLOOR = 400
 _SCP_REMOTE = re.compile(r'^(?:(?P<user>[^@/]+)@)?(?P<host>[^:/]+):(?P<path>.+)$')
 
 
-class UnreadableRemote(OSError):
+class UnreadableRemote(TypedRefusal, OSError):
     """``origin`` is absent, or names no owner and repository. Not an empty answer: there is no forge."""
+
+    wall = 'UNREADABLE-REMOTE'
+    door = 'pass --repo <owner>/<name> or a [family_repos] name, or point origin at the repository (git remote -v)'
 
 
 class Connection(Protocol):

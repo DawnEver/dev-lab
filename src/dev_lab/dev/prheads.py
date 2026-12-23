@@ -1,13 +1,13 @@
 """``[tool.dev_lab.integrator] pr_heads``: which heads ``forge pr create`` and ``pr ready`` accept, per repo.
 
-A repo declaring ``pr_heads = "integration"`` (a consumer ruling, D97: one PR per task) opens or readies a
-pull request only from its task's integration head (:mod:`dev_lab.dev.taskhead`: ``pr/<task>/integration`` or
-``pr/<task>/integration-<n>``, admitted while no OTHER open PR heads that task's integration branches) where
-``<task>`` is an open task of the ledger; a feature branch
+Under ``pr_heads = "integration"`` -- the family default (user ruling D103; first a consumer ruling, D97: one PR
+per task) -- a repo opens or readies a pull request only from its task's integration head
+(:mod:`dev_lab.dev.taskhead`: ``pr/<task>/integration`` or ``pr/<task>/integration-<n>``, admitted while no OTHER
+open PR heads that task's integration branches) where ``<task>`` is an open task of the ledger; a feature branch
 is merged into that branch, never opened as a PR. The one exception set is the repo's DERIVED machine branches
 (``derived``) plus the relock bot's ``pr/relock``: each is regenerated whole by its producer and belongs to no task.
 The integrator's own PR openers (the train, lanes, ``pr continue``, the task claim) call the client directly and
-never pass this door. A repo declaring nothing (``"any"``) opens any head, as before.
+never pass this door. Only a repo declaring ``pr_heads = "any"`` opens any head.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def head_refusal(
     try:
         policy = load_policy(root)
     except IntegrationNotDeclared:
-        return ''  # a checkout declaring no integrator table declares no pr_heads: the default, any head
+        return ''  # no integrator table is no family repo (refused by name elsewhere): nothing to narrow
     if policy.pr_heads != 'integration' or head in {RELOCK_BRANCH, *(row.branch for row in policy.derived)}:
         return ''
     task = taskhead.task_of(head)

@@ -1,12 +1,12 @@
 """A DETACHED tree at a commit no ref contains: how it is kept, and how the user's words drop it.
 
 Wall 2026-12-13: an old relock's detached tree had no door -- ``worktrees --remove`` asked for salvage,
-``--discard`` took only scratch trees, and ``--salvage`` would publish a ``salvage/*`` side head a repo declaring
-``pr_heads = "integration"`` forbids. :func:`keep_door` names the keeping door that repo allows (the fold onto
-``pr/<task>/integration``, else salvage); :func:`discard_detached` is ``worktrees --discard NAME --approved
-"<the user words>"``, the evidence bar ``branchprune discard`` sets for an unmerged branch, its sha, subject and
-files recorded as one dated :data:`PRUNE_LOG_KIND` record (:func:`write_prune_log`, shared with ``branchprune
-sweep --log``). The commit stays recoverable by sha from the object store until git gc prunes it.
+``--discard`` took only scratch trees, and ``--salvage`` would publish a ``salvage/*`` side head
+``pr_heads = "integration"`` (the family default, D103) forbids. :func:`keep_door` names the keeping door that
+repo allows (the fold onto ``pr/<task>/integration``, else salvage); :func:`discard_detached` is ``worktrees
+--discard NAME --approved "<the user words>"``, the evidence bar ``branchprune discard`` sets for an unmerged branch,
+its sha, subject and files recorded as one dated :data:`PRUNE_LOG_KIND` record (:func:`write_prune_log`, shared with
+``branchprune sweep --log``). The commit stays recoverable by sha from the object store until git gc prunes it.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def write_prune_log(root: Path, lines: Sequence[str]) -> Path:
 
 
 def _folds(main: Path) -> bool:
-    """Whether *main* declares ``pr_heads = "integration"``; a repo declaring no integration allows side heads."""
+    """Whether *main*'s ``pr_heads`` is ``"integration"`` (the default); only ``"any"`` allows side heads."""
     try:
         return load_policy(main).pr_heads == 'integration'
     except IntegrationNotDeclared:

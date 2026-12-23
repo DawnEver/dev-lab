@@ -9,7 +9,7 @@ and read by :func:`declared_branchset`::
     trunk = 'main'                 # no default: a guessed trunk finds nothing and reads clean
     sessions = ['integrate/main']  # one branch per declared session or lane owner; [] when none
     ephemeral = ['pr/*']           # the DEFAULT, so omit it; PR-head globs, deleted once the PR goes; [] opts out
-    task_heads = 'pr/<task>/<feature>'  # the DEFAULT: the head an agent session bound to a task pushes; '' opts out
+    task_heads = 'pr/<task>/integration'  # the DEFAULT: the ONE head an agent session pushes (D103); '' opts out
     prune_merged = true            # the ``prune`` role's executor DELETES merged idle origin branches (idempotent)
     max_idle = "24 h"              # how long a branch's tip sits idle before it is pruned (merged) or STALE (unmerged)
     max_ahead = 10                 # how many unlanded commits a branch may hold before it is OVER_AHEAD
@@ -98,10 +98,13 @@ DEFAULT_MAX_IDLE: Final = 24 * 3600.0
 #: The family's PR-head namespace (user ruling 2026-10-19, made the default 2026-10-23): ruled ONCE here, so a
 #: manifest that omits ``ephemeral`` carries it and one that means none writes ``ephemeral = []``.
 FAMILY_EPHEMERAL: Final[tuple[str, ...]] = ('pr/*',)
-#: The shape of a pushed PR head (user ruling D25, 2026-11-17): branch names follow the task, one feature per PR.
-#: Only the namespace before ``<task>`` is a choice; ``<task>/<feature>`` is the shape itself.
-FAMILY_TASK_HEADS: Final = 'pr/<task>/<feature>'
-_TASK_TAIL: Final = '<task>/<feature>'
+#: The shape of the ONE head an agent session pushes (user rulings D25 2026-11-17, D558, D103 2026-12-13): branch
+#: names follow the task, and a task publishes only its integration branch -- a feature stays a local lane folded
+#: into it. Only the namespace before ``<task>`` is a choice; ``<task>/integration`` is the shape itself.
+FAMILY_TASK_HEADS: Final = 'pr/<task>/integration'
+_TASK_TAIL: Final = '<task>/integration'
+#: The per-feature shape D103 retired: refused by name, never read.
+_FEATURE_TAIL: Final = '<task>/<feature>'
 #: What a manifest that turned the namespace off is told, by every assertion that reads it.
 EPHEMERAL_OFF: Final = '[tool.dev_lab.branchset] ephemeral = [] turns off the family pr/* namespace -- delete the line'
 
@@ -143,7 +146,7 @@ class BranchSet:
     #: Glob namespaces (``pr/*``) of SHORT-LIVED branches: pushable undeclared, each the head of one pull
     #: request, deleted by the forge once no open PR has it as head (:mod:`dev_lab.dev.branchprune`).
     ephemeral: tuple[str, ...] = ()
-    #: The head shape an agent session bound to a task pushes (:data:`FAMILY_TASK_HEADS`); ``''``: not judged.
+    #: The ONE head shape an agent session pushes (:data:`FAMILY_TASK_HEADS`); ``''``: not judged.
     task_heads: str = FAMILY_TASK_HEADS
 
     @property
@@ -151,14 +154,9 @@ class BranchSet:
         """The namespace every task's heads live under (``pr/``), or ``''`` when task heads are not judged."""
         return self.task_heads.removesuffix(_TASK_TAIL)
 
-    def task_head(self, slug: str, feature: str) -> str:
-        """The head task *slug* publishes *feature* on."""
-        return self.task_heads.replace('<task>', slug).replace('<feature>', feature)
-
-    def carries_task(self, name: str, slug: str) -> bool:
-        """Whether *name* is one of task *slug*'s heads -- never the bare ``pr/<slug>``."""
-        prefix = self.task_head(slug, '')
-        return name.startswith(prefix) and len(name) > len(prefix)
+    def task_head(self, slug: str, leaf: str = 'integration') -> str:
+        """The head task *slug* publishes: its integration branch, or its ``integration-<n>`` *leaf* (taskhead)."""
+        return f'{self.task_namespace}{slug}/{leaf}'
 
     @property
     def declared(self) -> frozenset[str]:
@@ -247,8 +245,10 @@ def branchset_from(text: str, manifest: str) -> BranchSet:
         raise BranchSetNotDeclared(msg)
     heads = table.get('task_heads', FAMILY_TASK_HEADS)
     if not isinstance(heads, str) or (heads and (not heads.endswith(_TASK_TAIL) or heads == _TASK_TAIL)):
+        feature = str(heads).endswith(_FEATURE_TAIL)
+        retired = ' (a per-feature head is retired by D103: a feature is a local lane)' if feature else ''
         msg = (
-            f'{TABLE} task_heads in {manifest} is {heads!r}; it must be <namespace>{_TASK_TAIL} '
+            f'{TABLE} task_heads in {manifest} is {heads!r}{retired}; it must be <namespace>{_TASK_TAIL} '
             f"(the default {FAMILY_TASK_HEADS!r}), or '' to judge no task head"
         )
         raise BranchSetNotDeclared(msg)
@@ -362,6 +362,7 @@ def apply_local(
     say: Callable[[str], None] | None = None,
     budget_s: float | None = None,
     memo: Memo | None = None,
+    gate: Callable[[Path], str] = lambda _tree: '',
 ) -> tuple[str, ...] | None:
     """THE LOCAL CLEANUP DOOR: delete every deletable LOCAL candidate; one line per branch. ``None``: unread.
 
@@ -383,19 +384,20 @@ def apply_local(
     the branch verdicts (:func:`branch_summary`). *budget_s* bounds the run's time: past it, every tree and branch
     not yet judged is said ``deferred`` and a last line names the door that continues (measured 2026-12-06, v1: an
     unbounded run over 175 trees decided nothing in 40 min). *memo* lets a tree whose HEAD, index and holder tips
-    are unchanged keep its remembered keep verdict unjudged (:mod:`dev_lab.dev.reclaimmemo`).
+    are unchanged keep its remembered keep verdict unjudged (:mod:`dev_lab.dev.reclaimmemo`). *gate* names why a tree
+    is a named gate, kept (:func:`dev_lab.dev.reclaimrun.gate_of`).
     """
     deadline = None if budget_s is None else time.monotonic() + budget_s
     held_by = holders(root, branchset)
     trees = reclaim(
-        root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s, say=say, deadline=deadline, memo=memo
-    )
+        root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s, say=say, deadline=deadline, memo=memo,
+        gate=gate,
+    )  # fmt: skip
     rows = merge_candidates(root, branchset)
     if rows is None or trees is None:
         return None
     busy = checked_out(root)
-    out: list[str] = list(trees)
-    branch_lines = BranchLines(out, say)
+    branch_lines = BranchLines(out := list(trees), say)
     for row in rows:
         if row.where == 'origin':
             hint = f'(agent: {ORIGIN_DOOR} {row.name})' if row.deletable else '(merge first)'
@@ -416,9 +418,8 @@ def apply_local(
     tail = [branch_summary((*branch_lines.said, *fates))]
     if deadline is not None and time.monotonic() > deadline:
         tail.append(f'budget   {budget_s:g} s reached: what is said deferred was not judged; {CONTINUE_DOOR} continues')
-    for line in tail:
-        if say:
-            say(line)
+    for line in tail if say else ():
+        say(line)
     return (*out, *fates, *tail)
 
 

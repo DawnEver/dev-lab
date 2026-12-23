@@ -1,11 +1,16 @@
-"""THE IR SCHEMA DOOR: ``python -m dev_lab.dev.irschema {generate,check,rust,migrate,affected} [--root ROOT]``.
+"""THE IR SCHEMA DOOR: ``python -m dev_lab.dev.irschema {generate,check,rust,migrate,affected,settle} [--root ROOT]``.
 
 The format is ``docs-src/dev/ir-schema.md``. ``generate`` writes the Python (git-ignored; the IR version is read
 from the declared ``version_file``, which only a landing stamps, D220); ``check`` refuses a missing or stale
 generated file by name, and :func:`stale_refusal` is the same check as ``verify`` runs it; ``rust --out DIR`` is
 what a ``build.rs`` calls; ``migrate`` is the one migrate door; ``affected`` names the modules consuming the
-records a change touched.
+records a change touched; ``settle SHA`` (PROPOSED) is the catch-up door for a landing that skipped its stamp: it
+writes the version that landing was due and prints the trailers the catch-up commit carries
+(:func:`dev_lab.dev.irstamp.catch_up`).
 :func:`changed_reach` is how ``verify --changed`` widens or narrows a selection by the change's class.
+:func:`generated` is the one IR writer (``generate``, ``verify`` and the family pytest plugin before a run, the hatch
+hook), so a fresh tree (a worktree, a serve host's run tree) imports its package; ``dep`` and the HPC prep job run
+``generate`` under the environment they publish.
 
 EXIT CODES: 0 done or nothing to do; 1 refused (each refusal printed with its door).
 """
@@ -25,6 +30,7 @@ from dev_lab.dev import irmigrate, irpython, irrust
 from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev._irrust_buildrs import build_rs
 from dev_lab.dev.ircheck import load
+from dev_lab.dev.irstamp import catch_up
 from dev_lab.dev.irversion import Level, at_revision, classify
 
 if TYPE_CHECKING:
@@ -32,7 +38,7 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.irmodel import IR
 
-__all__ = ['changed_reach', 'consumers', 'main', 'not_ignored', 'stale', 'stale_refusal']
+__all__ = ['changed_reach', 'consumers', 'generated', 'main', 'not_ignored', 'stale', 'stale_refusal']
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 60.0
@@ -94,6 +100,25 @@ def stale_refusal(root: Path) -> str | None:
     if ir is None:
         return None
     return '\n'.join(stale(ir) + not_ignored(ir)) or None
+
+
+def generated(root: Path) -> str:
+    """THE ONE IR WRITER: *root*'s declared IR where missing or stale, each file written named; why not, else ``''``.
+
+    Every path that renders the IR calls it: the ``generate`` verb (so ``dep`` and the HPC prep job, which run that
+    verb under the environment they published), ``verify`` before its stale check, the family pytest plugin and the
+    hatch build hook. The writer rewrites only a file whose content differs, so a current tree is left untouched; a
+    root declaring no ``[tool.dev_lab.ir_schema]`` (or with no ``pyproject.toml``) writes nothing.
+    """
+    if not (root / 'pyproject.toml').is_file():
+        return ''
+    try:
+        ir = load(root)
+    except IRSchemaError as error:
+        return f'{error} -- fix it, then run python -m dev_lab.dev.irschema --root {root} generate'
+    for path in irpython.write(ir) if ir is not None else ():
+        emit(f'irschema: wrote {path}')
+    return ''
 
 
 def _tracked_python(root: Path) -> list[str]:
@@ -187,6 +212,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )  # fmt: skip
     affected = verbs.add_parser('affected', help='the change class and the modules consuming the touched records')
     affected.add_argument('--revision', default='HEAD')
+    settle = verbs.add_parser('settle', help='PROPOSED: write the version an unstamped landing was due, print trailers')
+    settle.add_argument('sha', help='the first-parent landing integrate promote names IR-VERSION-UNSTAMPED')
     parsed = parser.parse_args(argv)
     root = parsed.root.resolve()
     if parsed.verb == 'check':
@@ -207,10 +234,8 @@ def _report(refusals: list[str | None]) -> int:
     return 1 if lines else 0
 
 
-def _generate(_root: Path, ir: IR, _parsed: argparse.Namespace) -> int:
-    for path in irpython.write(ir):
-        emit(f'irschema: wrote {path}')
-    return 0
+def _generate(root: Path, _ir: IR, _parsed: argparse.Namespace) -> int:
+    return _report([generated(root)])
 
 
 def _rust(_root: Path, ir: IR, parsed: argparse.Namespace) -> int:
@@ -230,7 +255,20 @@ def _affected(root: Path, ir: IR, parsed: argparse.Namespace) -> int:
     return 0
 
 
-_VERBS: Final = {'generate': _generate, 'rust': _rust, 'migrate': _migrate, 'affected': _affected}
+def _settle(root: Path, ir: IR, parsed: argparse.Namespace) -> int:
+    try:
+        due, trailers = catch_up(root, parsed.sha)
+    except ValueError as refused:
+        return _report([f'{refused}. Door: run integrate promote to name the unstamped landing, then settle it'])
+    path = ir.declaration.root / due.path
+    path.write_text(f'{due.version}\n', encoding='utf-8', newline='\n')
+    emit(f'irschema: wrote {due.path} = {due.version}; commit it alone, the message ending with:\n\n{trailers}')
+    return 0
+
+
+_VERBS: Final = {
+    'generate': _generate, 'rust': _rust, 'migrate': _migrate, 'affected': _affected, 'settle': _settle,
+}  # fmt: skip
 
 if __name__ == '__main__':
     raise SystemExit(main())

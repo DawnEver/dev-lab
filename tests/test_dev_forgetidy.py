@@ -150,12 +150,13 @@ def test_the_declaration_is_read_from_pyproject_and_an_unknown_key_refused(tmp_p
         load_hygiene(tmp_path)
 
 
-def test_a_home_too_long_to_list_skips_only_its_scan_and_its_summary_and_says_so() -> None:
-    """A consumer's hosts home held past 5000 comments: the bounded listing refused, and every rule with it."""
+def test_a_home_past_a_hundred_pages_is_read_whole_and_its_summary_said() -> None:
+    """A consumer's hosts home held past 5000 comments: a comment thread is read unbounded, so nothing is skipped."""
     forge, named = _flooded()
     home = forge.comments[named['home']]
     home += [{'id': 100 + n, 'body': 'card', 'html_url': 'c', 'user': {'login': 'a'}} for n in range(50 * 100)]
     lines = tidy(forge, ALL)
     assert _states(forge, named)['idle'] == 'closed', 'every other rule still ran'
-    assert any(line.startswith(f'retired markers on #{named["home"]} not scanned: ') for line in lines)
-    assert lines[-1].startswith(f'summary not said on #{named["home"]}: ')
+    assert not any('not scanned' in line for line in lines)
+    assert lines[-1].startswith('summary ')
+    assert lines[-1].endswith(f' on #{named["home"]}')

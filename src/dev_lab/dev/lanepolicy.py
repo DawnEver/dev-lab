@@ -32,6 +32,7 @@ __all__ = [
     'UNDECLARED_INTEGRATION',
     'Derived',
     'IntegrationNotDeclared',
+    'KitOlderThanDeclaration',
     'Policy',
     'declares_no_test_roots',
     'load_policy',
@@ -45,7 +46,8 @@ _TABLE: Final = 'integrator'
 #: PR base a checkout without the table is still judged against (:mod:`dev_lab.dev.forgemergeready`).
 FAMILY_INTEGRATION: Final = 'integrate/main'
 
-#: The values of ``pr_heads``: ``any`` (the default) or ``integration`` (one PR per task).
+#: The values of ``pr_heads``: ``integration`` (the family default, D103: one PR per task) or ``any`` (the opt-out
+#: a repo declares).
 PR_HEADS: Final[tuple[str, ...]] = ('any', 'integration')
 
 #: The hosted OSes whose parts gate a merge beside ``base`` (``tests/windows``, ``tests/base@windows``), when a repo
@@ -59,6 +61,14 @@ UNDECLARED_INTEGRATION: Final = f'no [tool.dev_lab.{_TABLE}]: judged into {FAMIL
 
 class IntegrationNotDeclared(ValueError):
     """The manifest names no ``integration`` branch; the message names the declaration that is the exit."""
+
+
+class KitOlderThanDeclaration(ValueError):
+    """The table carries a key this INSTALLED dev_lab does not know: the venv is older than the declaration.
+
+    Not a malformed declaration -- most often a newer one (as :class:`dev_lab.dev.branchset.KitOlderThanCheckout`
+    for the branch set): the remedy is to rebuild the venv, unless the key is misspelled.
+    """
 
 
 @dataclass(frozen=True)
@@ -125,10 +135,11 @@ class Policy:
     #: The DERIVED machine branches (:class:`Derived`): each regenerated whole by its producer, so LOSSLESS-DELETE
     #: deletes it whatever it carries. ``()``: every branch is judged by its content.
     derived: tuple[Derived, ...] = ()
-    #: Which heads ``forge pr create`` / ``pr ready`` accept (:mod:`dev_lab.dev.prheads`, PROPOSED): ``"any"``
-    #: opens a PR from any branch; ``"integration"`` only from ``pr/<task>/integration`` of an open task, one PR per
-    #: task, feature branches merged into it (a consumer ruling, D97) -- ``derived`` branches excepted.
-    pr_heads: str = 'any'
+    #: Which heads ``forge pr create`` / ``pr ready`` accept and origin holds (:mod:`dev_lab.dev.prheads`, P6 of
+    #: :mod:`dev_lab.dev.sessionbranch`): ``"integration"``, the FAMILY DEFAULT (user ruling D103), only
+    #: ``pr/<task>/integration`` of an open task, one PR per task, feature work merged into it -- ``derived``
+    #: branches and ``pr/relock`` excepted; ``"any"``, which a repo must declare, any branch.
+    pr_heads: str = 'integration'
 
 
 def load_policy(root: Path) -> Policy:
@@ -157,7 +168,11 @@ def policy_from(text: str, origin: str) -> Policy:
 
     ``integration`` is never defaulted: an absent table, or one naming no branch, is refused naming *origin*.
     """
-    declared = declared_table(tomllib.loads(text), _TABLE, {})
+    try:
+        declared = declared_table(tomllib.loads(text), _TABLE, {})
+    except tomllib.TOMLDecodeError as exc:
+        msg = f'{origin} does not parse as TOML: {exc}'
+        raise ValueError(msg) from exc
     spelled = {key: f'{_TABLE}.{key}' if f'{_TABLE}.{key}' in RETIRED else key for key in declared}
     if retired := [f'{key} is retired: {RETIRED[name]}' for key, name in spelled.items() if name in RETIRED]:
         msg = f'[tool.dev_lab.{_TABLE}] in {origin}: ' + '; '.join(retired)
@@ -165,8 +180,11 @@ def policy_from(text: str, origin: str) -> Policy:
     known = {field.name for field in dataclasses.fields(Policy)}
     unknown = sorted(set(declared) - known)
     if unknown:
-        msg = f'[tool.dev_lab.{_TABLE}] in {origin} has unknown key(s) {unknown}; the keys are {sorted(known)}'
-        raise ValueError(msg)
+        msg = (
+            f'your kit is older than this declaration, or a key is misspelled: [tool.dev_lab.{_TABLE}] in {origin} '
+            f'has key(s) {unknown} this installed dev_lab does not know; the keys are {sorted(known)}'
+        )
+        raise KitOlderThanDeclaration(msg)
     if not declared.get('integration'):
         # The exit leads: a forge status description is cut at its limit, and the origin path is the longest part.
         msg = (
@@ -183,7 +201,7 @@ def policy_from(text: str, origin: str) -> Policy:
             f'the OS names are {sorted(OS_NAMES.values())}'
         )
         raise ValueError(msg)
-    if declared.get('pr_heads', 'any') not in PR_HEADS:
+    if declared.get('pr_heads', Policy.pr_heads) not in PR_HEADS:
         msg = f'[tool.dev_lab.{_TABLE}] pr_heads in {origin} is {declared["pr_heads"]!r}; the values are {PR_HEADS}'
         raise ValueError(msg)
     if 'derived' in declared:

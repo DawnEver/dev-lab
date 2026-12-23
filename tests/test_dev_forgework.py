@@ -678,6 +678,26 @@ def test_download_follows_a_redirect_without_the_credential(server) -> None:
     assert transport.asked[-2:] == ['api.github.com', 'blob.example.net']
 
 
+def test_the_credential_never_leaves_the_forges_own_hosts(server) -> None:
+    """Review of #2079: a URL naming another host carried the forge token to it on the first hop.
+
+    PLANTED CONTROL: the forge's own hosts -- Gitea's one host; GitHub's web, API and upload hosts -- still carry it.
+    """
+    transport = _Loopback(server)
+    _answer('GET', '/x.json.gz', (200, {'k': 1}))
+    _client(Forge('forge.example.org', 'o', 'r'), transport).download('https://attacker.example/x.json.gz')
+    assert 'Authorization' not in _Recorder.received[-1]['headers']
+    assert transport.asked[-1] == 'attacker.example'
+    for own, url, auth in (
+        (Forge('forge.example.org', 'o', 'r'), 'https://forge.example.org/x.json.gz', 'token T'),
+        (Forge('github.com', 'o', 'r'), 'https://github.com/x.json.gz', 'Bearer T'),
+        (Forge('github.com', 'o', 'r'), 'https://api.github.com/x.json.gz', 'Bearer T'),
+        (Forge('github.com', 'o', 'r'), 'https://uploads.github.com/x.json.gz', 'Bearer T'),
+    ):
+        _client(own, transport).download(url)
+        assert _Recorder.received[-1]['headers']['Authorization'] == auth, url
+
+
 def test_download_refuses_an_endless_redirect(server) -> None:
     _answer('GET', '/loop', (302, '/loop'))
     with pytest.raises(ForgeCallFailed):

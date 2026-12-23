@@ -7,8 +7,9 @@ selection holding a ``jmag`` test.
 
 ROOM IS READ, NOT WAITED FOR. The hosts' cards (:mod:`dev_lab.dev.forgehosts`) say what each host admitted against
 on its last tick; a try is published only when some fresh card that RUNS it -- a cluster seat runs one only as the
-repo's ``tests`` executor the roles bind, over a linux need-set (:func:`dev_lab.dev.forgetake.seat_runs`, #1480), and
-only when it is a verification seat and the try fits the request bound its card carries
+repo's ``tests`` executor the roles bind, over a linux need-set
+(:func:`dev_lab.dev.forgeseatrequest.seat_runs`, #1480), and only when it is a verification seat and the try fits
+the request bound its card carries
 (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03) -- admits its need-set and size now
 (:func:`lab_commons.resources.admits`, the claim pass's own rule). None does: it prints ``no room``,
 publishes nothing and exits 3. A published try carries a ``deadline`` (``--deadline``, default 15 min): a host
@@ -39,8 +40,7 @@ from dev_lab.dev.forgehosts import HostCard, read_cards
 from dev_lab.dev.forgenotice import duration
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import TESTS, Declared, UndeclaredRequest, declared_request
-from dev_lab.dev.forgeseatrequest import RequestBound
-from dev_lab.dev.forgetake import seat_runs
+from dev_lab.dev.forgeseatrequest import RequestBound, seat_runs
 from dev_lab.dev.hpcaccount.spec import RESEARCH
 from dev_lab.dev.roles import TESTS as TESTS_ROLE
 from dev_lab.dev.roles import Roles, performs_on, roles_at

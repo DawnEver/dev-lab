@@ -25,7 +25,8 @@ THE STABLE PYTHON API (other tools rely on exactly these):
 * :func:`rulings` ``(slug, words) -> str`` -- the decisions on a topic, the live one first, a superseded one marked.
 
 A question awaiting the user's ruling is ONE journal record ``Q<n>`` (PROPOSED): ``ask``, ``asks``, ``present``,
-``withdraw`` and ``decide --answers`` are :mod:`dev_lab.dev.taskasks`.
+``escalate``, ``withdraw`` and ``decide --answers`` are :mod:`dev_lab.dev.taskasks`; its kind routes it forum-first
+or to the user.
 
 Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger resolver) naming its cause and door.
 """
@@ -46,7 +47,6 @@ from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
     hoststrength,
-    openfix,
     taskauthority,
     taskbatch,
     taskjournal,
@@ -87,6 +87,7 @@ from dev_lab.dev.taskmigrate import migrate
 # verb that never touches them never imports the forge or consent clients (VERBS-IN-SECONDS budget).
 _task_broadcast = lazy('dev_lab.dev._task_broadcast')
 taskasks = lazy('dev_lab.dev.taskasks')
+taskroute = lazy('dev_lab.dev.taskroute')
 taskbacklog = lazy('dev_lab.dev.taskbacklog')
 _task_ready = lazy('dev_lab.dev._task_ready')
 _task_assign = lazy('dev_lab.dev._task_assign')
@@ -113,6 +114,7 @@ VERBS: Final = (
         "open a task and its task:<slug> issue (spends the user's /task open grant)",
     ),
     ('seat', 'user', '<slug> <seat>', "change the task's seat (spends the user's /task seat grant)"),
+    ('roles', 'user', '<slug> <role>...', "set the task's standing session roles (D207) under the user's grant"),
     (
         'close',
         'user',
@@ -123,7 +125,7 @@ VERBS: Final = (
         'start',
         'agent',
         '[--take | --source-only] <slug>/<feature>',
-        'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR; no slug: refused listing the module tasks',
+        '<slug>/integration: claim it (ref, worktree, draft PR); <slug>/<feature>: a local lane; no slug: refused',
     ),
     (
         'request',
@@ -183,10 +185,14 @@ VERBS: Final = (
         'ask',
         'agent',
         (
-            '"<question>" --option "<a>" [--option "<b>"]... --recommend <letter> [--blocks <#pr|#issue|row>]... '
-            '[--frozen <path>]... [--why "<one line>"]'
+            '"<question>" --kind <kind> --option "<a>" [--option "<b>"]... --recommend <letter> '
+            '[--blocks <#pr|#issue|row>]... [--frozen <path>]... [--why "<one line>"]'
         ),
-        "a question awaiting the user's ruling, numbered Q<n> (state asked); one tap answers it (PROPOSED)",
+        (
+            'a question awaiting a ruling, numbered Q<n> (state asked); one tap answers it; its kind routes it: '
+            'proposed-row, method-option forum-first; capability-drop, frozen-receipt, account, budget to the user '
+            '(PROPOSED)'
+        ),
     ),
     (
         'asks',
@@ -194,11 +200,12 @@ VERBS: Final = (
         '[--older <age>] [<slug>]',
         'every open question of the ledger, oldest first: age, state, recommendation, what it blocks (PROPOSED)',
     ),
+    ('present', 'agent', '', 'every asked user-route question as ONE numbered batch, each marked presented (PROPOSED)'),
     (
-        'present',
+        'escalate',
         'agent',
-        '',
-        'every asked question as ONE numbered batch for the user, each marked presented (PROPOSED)',
+        '<slug>:Q<n> "<why>"',
+        'send a forum-first question on to the user, naming why the forum cannot settle it (PROPOSED)',
     ),
     (
         'withdraw',
@@ -368,7 +375,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         return _dry(line, dry=dry)
     if verb in {'ratify', 'rulings'}:
         return _ruling_verbs(args, cwd)
-    if verb in {'ask', 'asks', 'present', 'withdraw'}:
+    if verb in {'ask', 'asks', 'present', 'escalate', 'withdraw'}:
         return _ask_verbs(args, cwd)
     if verb in JOURNAL_VERBS:
         slug = bound(cwd, args.task)
@@ -397,7 +404,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if dry:
             return _dry(f'[task] would close {words[0]} and archive it to {where.as_posix()}', dry=dry)
         return f'[task] closed {words[0]}; archived to {where.as_posix()}'
-    if verb in {'request', 'apply', 'seat', 'modules', 'allocate'}:
+    if verb in {'request', 'apply', 'seat', 'modules', 'allocate', 'roles'}:
         try:
             return _dry(taskbatch.run(verb, words, cwd=cwd, seat=args.seat or '', dry_run=dry), dry=dry)
         except taskbatch.UsageError:
@@ -447,10 +454,10 @@ def _ask_verbs(args: argparse.Namespace, cwd: Path) -> str:
     if verb == 'ask':
         if not words:
             raise _usage(verb)
-        line = taskasks.ask(bound(cwd, args.task), ' '.join(words), options=args.option or (),
+        line = taskasks.ask(bound(cwd, args.task), ' '.join(words), kind=args.kind or '', options=args.option or (),
                             recommend=args.recommend or '', blocks=args.blocks or (), frozen=args.frozen or (),
                             why=args.why or '', dry_run=dry)  # fmt: skip
-        return _dry(line, dry=dry)
+        return _dry(f'{line}\n{taskroute.routed(args.kind)}', dry=dry)
     if verb == 'asks':
         older = dt.timedelta(seconds=parse('--older', args.older, 'duration', positive=True)) if args.older else None
         slug = slug_of(words[0]) if words else None
@@ -460,6 +467,8 @@ def _ask_verbs(args: argparse.Namespace, cwd: Path) -> str:
     if len(words) < _REF_AND_WHY:
         raise _usage(verb)
     here = None if ':' in words[0] else bound(cwd, args.task)
+    if verb == 'escalate':
+        return _dry(taskasks.escalate(words[0], ' '.join(words[1:]), here=here, dry_run=dry), dry=dry)
     return _dry(taskasks.withdraw(words[0], ' '.join(words[1:]), here=here, dry_run=dry), dry=dry)
 
 
@@ -500,7 +509,7 @@ def _seat_shown(seat: str) -> str:
 
 
 def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
-    """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
+    """The work-queue verb on task *slug*."""
     words, dry = args.words, args.dry_run
     if args.verb == 'next':
         fields = taskmodules.fields_of(root, slug)
@@ -517,7 +526,7 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
             f'{passed}[task] next for {slug} (seat {seat}) (from {served.task} {item.source}): {item.line}\n'
             f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served.task}'
         )
-        return _task_ready.joined(said, _task_ready.alarm(root, slug, args.seat or ''), openfix.task_line(cwd, slug))
+        return _task_ready.joined(said, _task_ready.alarm(root, slug, args.seat or ''))
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
                                dry_run=dry)  # fmt: skip
@@ -577,6 +586,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--estimate')
     parser.add_argument('--option', action='append')
     parser.add_argument('--recommend')
+    parser.add_argument('--kind')
     parser.add_argument('--blocks', action='append')
     parser.add_argument('--frozen', action='append')
     parser.add_argument('--why')

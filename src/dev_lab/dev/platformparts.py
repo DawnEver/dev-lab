@@ -294,13 +294,16 @@ def cluster_part(root: Path, head: str) -> ClusterPart:
 def part_of(record: Mapping[str, Any]) -> Part:
     """The part a run record proves, by the strict rule in the module docstring.
 
+    Each refusal LEADS WITH ITS CAUSE, the record's part and short sha after: a forge status keeps ~139 characters
+    behind its own prefix, and three releases of 2026-12-19 were cut before saying why.
+
     The part, scope, env key and policy are the record's own -- read, never re-declared. Its ``handed`` maps every id it
     did not cover to the part that id belongs to.
     """
     platform, scope, sha = str(record['platform']), str(record['scope']), str(record['sha'])
     covered = cells_of(dict(record))
     if not covered:
-        msg = f'the {platform} record for {sha} covers no test -- an empty part is not a pass'
+        msg = f'covers no test: the {platform} record of {sha[:12]} -- an empty part is not a pass'
         raise PartRefusal(msg)
     if why := fault(record):
         raise PartRefusal(why)  # the host's, released class=environment (forgerunpost)
@@ -309,8 +312,8 @@ def part_of(record: Mapping[str, Any]) -> Part:
     if result is Conclusion.INCONCLUSIVE:
         unanswered = sorted(node for node, one in covered.items() if one.met is None)
         msg = (
-            f'the {platform} record for {sha} is INCONCLUSIVE: {len(unanswered)} of {len(covered)} covered test(s) '
-            f'gave no answer ({elided(unanswered)})'
+            f'INCONCLUSIVE: {len(unanswered)} of {len(covered)} covered test(s) gave no answer ({elided(unanswered)}) '
+            f'in the {platform} record of {sha[:12]}'
             + (f' and {len(flaky)} were decided both ways ({elided(flaky)})' if flaky else '')
             + ' -- gather again or re-submit; it is not posted, so no admission can cite it'
         )
@@ -318,11 +321,11 @@ def part_of(record: Mapping[str, Any]) -> Part:
     handed = {node: str(owner) for node, owner in record['handed'].items()}
     disowned = sorted(node for node, owner in handed.items() if owner == row_part(platform))
     if disowned:
-        msg = f'the {platform} record for {sha} hands off {len(disowned)} test(s) of its own part: {elided(disowned)}'
+        msg = f'hands off {len(disowned)} test(s) of its own part: {elided(disowned)} ({platform} record {sha[:12]})'
         raise PartRefusal(msg)
     unowned = sorted(node for node, owner in handed.items() if not PART_NAME.match(owner))
     if unowned:
-        msg = f'the {platform} record for {sha} hands {len(unowned)} test(s) to no part: {elided(unowned)}'
+        msg = f'hands {len(unowned)} test(s) to no part: {elided(unowned)} (the {platform} record of {sha[:12]})'
         raise PartRefusal(msg)
     kept = dict(Counter(origin[:12] for node, origin in record.get('carried', {}).items() if node in covered))
     return Part(

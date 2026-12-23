@@ -31,7 +31,13 @@ so ``dep --bootstrap`` died on a traceback deep in a seat claim. :func:`schema_r
 installed and locked lab-commons, lab-commons' own words) and the door: the same bootstrap run by a sibling
 interpreter that both imports ``dep`` AND reads the family file (:func:`_reads_family`).
 
-IMPORTS ONLY THE STANDARD LIBRARY, so it loads against any lab-commons.
+AN OVERLAY WHOSE LENDER IS GONE IS A FIFTH (live 2026-12-17). An overlay borrows another worktree's environment
+(:mod:`dev_lab.dev.venvshare`); its lender's tree was removed, and ``verify`` died on a bare ``No module named
+'lab_commons'`` -- nothing is below a floor, every borrowed package is gone at once. :func:`lender_gone` names the
+missing lender and the door, a fresh bootstrap of this checkout (it borrows a living environment or builds its own).
+
+IMPORTS ONLY THE STANDARD LIBRARY and the dependency-free :mod:`dev_lab.dev.venvpointer`, so it loads against any
+lab-commons.
 """
 
 from __future__ import annotations
@@ -46,6 +52,8 @@ from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
 
+from dev_lab.dev.venvpointer import BORROWED, env_checkout
+
 __all__ = [
     'CommonsBelowFloor',
     'family_unreadable',
@@ -53,6 +61,7 @@ __all__ = [
     'heal',
     'healthy_interpreter',
     'importing',
+    'lender_gone',
     'locked_commons',
     'schema_refusal',
     'sync_door',
@@ -193,7 +202,26 @@ def _own_checkout() -> Path | None:
     return next((up for up in Path(__file__).resolve().parents if (up / 'uv.lock').is_file()), None)
 
 
+def lender_gone(prefix: Path) -> str:
+    """The wall for an overlay at *prefix* whose borrowed environment is gone (module docstring); ``''`` otherwise."""
+    try:
+        lent = Path((prefix / BORROWED).read_text(encoding='utf-8').strip())
+    except OSError:
+        return ''
+    if lent.is_dir():
+        return ''
+    checkout = env_checkout(prefix) or prefix
+    return (
+        f'{RULE}: {prefix} is an overlay borrowing {lent}, which is gone (its worktree removed or that environment '
+        f'reclaimed), so every package it lent -- lab_commons first -- is missing. Bootstrap this checkout again (it '
+        f'borrows a living environment or builds its own), then run this again:\n'
+        f'{_door_python(checkout)} -m dev_lab.dev.dep --bootstrap {checkout}'
+    )
+
+
 def _refusal(name: str, root: Path | None) -> str:
+    if gone := lender_gone(Path(sys.prefix)):
+        return gone
     checkout, installed = _own_checkout(), _installed_commons()
     locked = locked_commons(checkout) if checkout else None
     if checkout is not None and locked and installed != locked:

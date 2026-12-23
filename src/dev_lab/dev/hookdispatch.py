@@ -32,18 +32,18 @@ from __future__ import annotations
 import contextlib
 import importlib
 import io
+import os
 import sys
 import threading
 import time
-import traceback
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Final, TextIO, cast
 
 from lab_commons.log import emit
 
 from dev_lab.dev import harness, hookhandoff
-from dev_lab.dev._hookanswer import CONTEXT_EVENTS, Outcome, answer, deferred_text, parsed
+from dev_lab.dev._hookanswer import CONTEXT_EVENTS, Outcome, answer, capped, deferred_text, parsed
 from dev_lab.dev._hookonce import first_runs
 from dev_lab.dev.agent_wiring import (
     DISPATCH_BUDGET_S,
@@ -54,10 +54,9 @@ from dev_lab.dev.agent_wiring import (
     declared,
     import_root,
 )
-from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.gitdirs import git_dir
 
-__all__ = ['Outcome', 'answer', 'main', 'run_row', 'selected']
+__all__ = ['Outcome', 'answer', 'dispatch', 'main', 'run_row', 'selected']
 
 _RULE: Final = 'HOOK-UNDER-FIVE-SECONDS'
 
@@ -127,10 +126,10 @@ def _repo_wires(root: Path) -> tuple[tuple[Wire, ...], str]:
         return (), f"[hook] the repo's declared wires did not run: {refused}"
 
 
-def _call(wire: Wire) -> int:
-    module = importlib.import_module(wire.module)
+def _call(name: str, argv: Sequence[str]) -> int:
+    module = importlib.import_module(name)
     try:
-        code = module.main(list(wire.argv))
+        code = module.main(list(argv))
     except SystemExit as exit_:
         code = exit_.code
     if code is None:
@@ -143,27 +142,51 @@ def _call(wire: Wire) -> int:
 
 def run_row(wire: Wire, text: str, *, timeout: float | None = None) -> Outcome:
     """Run *wire* on payload *text* in a thread of its own, bounded by *timeout* (default its inline bound)."""
+    began = time.monotonic()
+    code, out, err = run_module(wire.module, wire.argv, text, wire.inline_bound if timeout is None else timeout)
+    return Outcome(wire, code, out, err, time.monotonic() - began)
+
+
+def run_module(module: str, argv: Sequence[str], text: str, timeout: float) -> tuple[int | None, str, str]:
+    """``python -m <module> <argv>`` in-process on stdin *text*, in a thread bounded by *timeout*.
+
+    Its exit code (``None`` past the bound), stdout and stderr. Needs the routed streams :func:`routed` installs.
+    """
     out, err = io.StringIO(), io.StringIO()
     done: list[int] = []
     stdin, stdout, stderr = sys.stdin, sys.stdout, sys.stderr
     if not (isinstance(stdin, _Routed) and isinstance(stdout, _Routed) and isinstance(stderr, _Routed)):
-        msg = 'run_row needs the routed streams main() installs'
+        msg = 'run_module needs the routed streams routed() installs'
         raise TypeError(msg)
 
     def body() -> None:
         with stdin.bound(io.StringIO(text)), stdout.bound(out), stderr.bound(err):
             try:
-                done.append(_call(wire))
+                done.append(_call(module, argv))
             except Exception:  # noqa: BLE001 -- a crashed handler is one line, never the dispatcher's crash
+                import traceback  # noqa: PLC0415 -- 0.2 s of imports, only for a crash
+
                 err.write(traceback.format_exc())
                 done.append(1)
 
-    began = time.monotonic()
-    worker = threading.Thread(target=body, name=wire.name, daemon=True)
+    worker = threading.Thread(target=body, name=module, daemon=True)
     worker.start()
-    worker.join(wire.inline_bound if timeout is None else timeout)
-    elapsed = time.monotonic() - began
-    return Outcome(wire, done[0] if done else None, out.getvalue(), err.getvalue(), elapsed)
+    worker.join(timeout)
+    return (done[0] if done else None), out.getvalue(), err.getvalue()
+
+
+@contextlib.contextmanager
+def routed() -> Generator[None]:
+    """Route the process's streams per thread for the block (already routed: as they are)."""
+    streams = (sys.stdin, sys.stdout, sys.stderr)
+    if all(isinstance(stream, _Routed) for stream in streams):
+        yield
+        return
+    sys.stdin, sys.stdout, sys.stderr = (_Routed(stream) for stream in streams)
+    try:
+        yield
+    finally:
+        sys.stdin, sys.stdout, sys.stderr = streams
 
 
 def _inline(wires: Sequence[Wire], text: str, started: float) -> tuple[list[Outcome], list[Wire]]:
@@ -180,6 +203,12 @@ def _inline(wires: Sequence[Wire], text: str, started: float) -> tuple[list[Outc
         else:
             outcomes.append(one)
     return outcomes, late
+
+
+def details_for(rule: str) -> str:
+    from dev_lab.dev.disclosure import details_for as said  # noqa: PLC0415 -- only a hand-off says it
+
+    return said(rule)
 
 
 def _failed(wires: Sequence[Wire], failed: OSError, *, then: str = 'they did not run') -> str:
@@ -254,7 +283,29 @@ def _timing(event: str, outcomes: Sequence[Outcome], late: Sequence[Wire], start
     return '\n'.join([*rows, f'[hook-timing] {event} total {(time.monotonic() - started) * 1000:.0f} ms'])
 
 
+def _spill(root: Path, event: str) -> Path:
+    """Where an answer past the cap goes whole: ``output/logs/<yy>/<mm>/<dd>/hook/<event>-<time>.log`` of *root*."""
+    now = time.localtime()
+    day = time.strftime('%y/%m/%d', now)
+    return (
+        root / 'output' / 'logs' / day / 'hook' / f'{event}-{time.strftime("%H%M%S", now)}-{time.time_ns() % 10**9}.log'
+    )
+
+
+def _lower_priority() -> None:
+    """The runner yields the box to the session it serves: below-normal priority (Windows), nice 10 elsewhere."""
+    with contextlib.suppress(OSError, AttributeError):
+        if sys.platform == 'win32':
+            import ctypes  # noqa: PLC0415 -- the background runner only
+
+            kernel = ctypes.windll.kernel32
+            kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(10)
+
+
 def _background(job: Path) -> int:
+    _lower_priority()
     streams = (sys.stdin, sys.stdout, sys.stderr)
     sys.stdin, sys.stdout, sys.stderr = (_Routed(stream) for stream in streams)
     try:
@@ -281,31 +332,46 @@ def main(argv: list[str] | None = None) -> int:
         case _:
             emit('usage: python -m dev_lab.dev.hookdispatch [--timing] <Event> | --background <job>', err=True)
             return 0
-    text = sys.stdin.read()
+    said, notes = dispatch(event, sys.stdin.read(), started=started, timing=timing)
+    if notes:
+        emit(notes, err=True)
+    if said:
+        emit(said)
+    return 0
+
+
+def dispatch(event: str, text: str, *, started: float | None = None, timing: bool = False) -> tuple[str, str]:
+    """Run *event*'s rows on payload *text*: the answer the tool reads and the notes for stderr (``''`` for none).
+
+    The one body both transports share: :func:`main` (a hook process per call) and the resident service
+    (:mod:`dev_lab.dev.hookserve`, one process for every call), so a row answers the same over either. The budget
+    counts from *started* (default now). Streams already routed (the service's, or a late row's) are reused.
+    """
+    started = time.monotonic() if started is None else started
     payload = parsed(text) or {}
     root = _repo_root(payload)
     mine, refused = _repo_wires(root)
     wires = first_runs(selected(event, payload, (*WIRING, *mine)), payload, git_dir(_cwd(payload)))
+    if not wires and not refused and event not in CONTEXT_EVENTS:
+        return '', ''  # no row applies and no deferred answer can be delivered: nothing to queue, run or say
     session = str(payload.get('session_id') or '')
     before = time.monotonic()
     record, handed = _queue_first(event, text, payload, wires)
     queued = time.monotonic() - before
     deferred = hookhandoff.take_deferred(_cwd(payload), session) if event in CONTEXT_EVENTS else []
     streams = (sys.stdin, sys.stdout, sys.stderr)
-    sys.stdin, sys.stdout, sys.stderr = (_Routed(stream) for stream in streams)
+    routed = all(isinstance(stream, _Routed) for stream in streams)
+    if not routed:
+        sys.stdin, sys.stdout, sys.stderr = (_Routed(stream) for stream in streams)
     with import_root(root) if mine else contextlib.nullcontext():
         outcomes, late = _inline([wire for wire in wires if not wire.detached], text, started)
-    if not late:  # a row still running keeps writing into its own buffer
+    if not late and not routed:  # a row still running keeps writing into its own buffer
         sys.stdin, sys.stdout, sys.stderr = streams
     handed += _settle(event, text, payload, record, late)
     said, notes = answer(event, outcomes, contexts=deferred, messages=handed)
     timed = _timing(event, outcomes, late, started, queued) if timing else ''
     notes = '\n'.join(line for line in (refused, notes, timed) if line)
-    if notes:
-        emit(notes, err=True)
-    if said:
-        emit(said)
-    return 0
+    return capped(said, notes, _spill(root, event))
 
 
 if __name__ == '__main__':

@@ -39,7 +39,7 @@ def _pass(
 
 
 def test_each_named_pr_gets_one_pass_when_the_record_assigns_the_seat(monkeypatch: pytest.MonkeyPatch) -> None:
-    record = render(Allocation(NOW + timedelta(hours=1), {}, accounts={'rsa1': 'tc'}))
+    record = render(Allocation(NOW + timedelta(hours=1), {}, accounts={'rsa1': frozenset({'tc'})}))
     argv = ['--account', 'rsa1', '--repo', 'alpha', '--request', '7', '--request', '9']
     code, ran = _pass(monkeypatch, argv, roles=frozenset(), record=record)
     assert ran == [('rsa1', 'alpha', 7), ('rsa1', 'alpha', 9)]

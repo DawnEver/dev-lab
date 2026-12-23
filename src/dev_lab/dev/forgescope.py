@@ -2,19 +2,28 @@
 
 One PR's tests finish within an hour. :func:`scope_of` is the scope a candidate is claimed at
 (:mod:`dev_lab.dev.forgeschedule`); an INCREMENTAL cluster run submits :class:`ReachedFiles` as
-``RunSpec.only`` (:func:`dev_lab.dev.forgeslurm.scoped_files`), the files
+``RunSpec.only`` (:func:`scoped_files`), the files
 :func:`dev_lab.dev.forgecarry.reached_tests` selects.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from lab_commons.compute.model import INTEGRATION, REQUEST
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
-__all__ = ['FULL_SUITE_LABEL', 'ReachedFiles', 'scope_of']
+from dev_lab.dev.forgecarry import reached_tests
+from dev_lab.dev.increment import affected
+from dev_lab.dev.lanepolicy import load_policy
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from dev_lab.dev.forgerunstate import Run
+
+__all__ = ['FULL_SUITE_LABEL', 'ReachedFiles', 'scope_of', 'scoped_files']
 
 #: The label that asks a PR head for the FULL suite instead of what its diff reaches (:func:`scope_of`).
 FULL_SUITE_LABEL: Final = 'forge:full'
@@ -46,6 +55,22 @@ class ReachedFiles(frozenset[str]):
     def __contains__(self, node: object) -> bool:
         """Whether *node* (an id or a path) lies in one of these files."""
         return isinstance(node, str) and frozenset.__contains__(self, node.split('::', 1)[0])
+
+
+def scoped_files(root: Path, run: Run) -> ReachedFiles | None:
+    """What an INCREMENTAL *run* submits: the test files its diff reaches; ``None`` -- everything -- otherwise.
+
+    A FULL run, a reach in doubt and a reach of nothing all run everything
+    (:func:`dev_lab.dev.forgecarry.reached_tests`). An integration run naming a base runs what ``git diff base sha``
+    reaches (:func:`dev_lab.dev.increment.affected`, D141).
+    """
+    if run.base:
+        tests = affected(root, run.base, run.sha)
+        return ReachedFiles(tests) if tests else None
+    if run.scope != INCREMENTAL:
+        return None
+    reached = reached_tests(root, load_policy(root).integration, run.sha)
+    return ReachedFiles(reached) if reached else None
 
 
 __provenance__ = ('original',)

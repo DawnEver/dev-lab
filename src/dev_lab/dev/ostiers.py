@@ -28,6 +28,7 @@ import lab_commons.launch as _door
 from lab_commons.compute.probe import OS_NAMES
 
 from dev_lab.dev.family import declared_in
+from dev_lab.dev.harness import SHARD_ENV
 
 __all__ = [
     'FAMILY_PLATFORM_PATHS',
@@ -78,7 +79,7 @@ FAMILY_PLATFORM_PATHS: Final[tuple[str, ...]] = (
 FAMILY_SHARDS: Final[Mapping[str, int]] = {'linux': 1, 'macos': 4, 'windows': 4}
 
 #: The producer's environment naming its shard (``<i>/<N>``) and where its record goes (:mod:`dev_lab.dev.partshards`).
-SHARD_VAR: Final = 'DEV_LAB_SHARD'
+SHARD_VAR: Final = SHARD_ENV
 RECORDS_VAR: Final = 'DEV_LAB_SHARD_RECORDS'
 #: What a shard's job name adds to its row's context (``ci_base.toml`` ``jobs.part.name``), and the template
 #: spelling of that suffix and of the produce step's shard arguments, which a hosted part's own job drops.

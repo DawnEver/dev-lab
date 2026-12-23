@@ -18,10 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import netverb, task, taskclaim, taskremind
+from dev_lab.dev import native_session, netverb, task, taskclaim, taskledger, taskremind
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.hook_install import PROTECTED, hook_installation
-from dev_lab.dev.labsession import holder
+from dev_lab.dev.labsession import ORIGIN_HOST, holder
 from dev_lab.dev.nativelane import KEY
 
 _GIT = shutil.which('git') or 'git'
@@ -256,7 +256,20 @@ def test_the_stop_row_says_the_reminder_as_a_system_message_never_a_block(
     said = json.loads(capsys.readouterr().out)
     assert 'decision' not in said
     assert 'never been pushed' in said['systemMessage']
-    assert 'netverb -- git push -u origin pr/demo/local' in said['systemMessage']
+    assert 'git merge pr/demo/local' in said['systemMessage']
+    assert 'netverb -- git push origin pr/demo/integration' in said['systemMessage']
+    assert 'origin pr/demo/local' not in said['systemMessage'], 'D103: a feature head is folded, never pushed'
+
+
+def test_the_reminder_pushes_only_the_tasks_integration_branch(forge: Path, tmp_path: Path) -> None:
+    """D103: the integration branch itself is the one head its door pushes (the control of the fold above)."""
+    one = _clone(forge, tmp_path / 'one')
+    _git(one, 'switch', '-q', '-c', 'pr/demo/integration')
+    (one / 'a.txt').write_text('local\n', encoding='utf-8')
+    _git(one, 'commit', '-q', '-am', 'local')
+    said = taskremind.reminder(one) or ''
+    assert 'netverb -- git push -u origin pr/demo/integration' in said
+    assert 'git merge' not in said
 
 
 def test_a_stalled_git_skips_the_reminder_with_one_line_never_stalling_the_stop_row(
@@ -293,8 +306,8 @@ def test_a_claim_needs_an_open_task_and_a_slug_feature_target(
     (tasks / 'demo' / 'TASK.md').write_text('---\nstatus: open\nauthority: a1\n---\n', encoding='utf-8')
     monkeypatch.setattr(taskclaim, 'integration', lambda _cwd: _BASE)
     opener = _Opener()
-    assert 'claimed pr/demo/feat' in taskclaim.claim(one, 'demo/feat', take=False, opener=opener)
-    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+    assert 'claimed pr/demo/integration' in taskclaim.claim(one, 'demo/integration', take=False, opener=opener)
+    assert opener.opened == [('pr/demo/integration', _BASE, 'demo: integration')]
 
 
 _AS_ITSELF = """#!/bin/sh
@@ -510,13 +523,13 @@ def test_a_dry_run_start_validates_and_makes_no_branch_worktree_ref_or_pr(
     _open_ledger(tmp_path, monkeypatch)
     monkeypatch.setattr(taskclaim, 'client_for', _no_forge)
     one = _clone(forge, tmp_path / 'one')
-    assert task.main(['start', 'demo/feat', '--dry-run'], cwd=one) == 0
+    assert task.main(['start', 'demo/integration', '--dry-run'], cwd=one) == 0
     out = capsys.readouterr().out
     assert 'dry-run, nothing written' in out
-    assert 'would claim pr/demo/feat' in out
+    assert 'would claim pr/demo/integration' in out
     _nothing_made(one, forge)
     opener = _Opener()
-    assert 'claimed pr/demo/feat' in taskclaim.claim(one, 'demo/feat', take=False, opener=opener)
+    assert 'claimed pr/demo/integration' in taskclaim.claim(one, 'demo/integration', take=False, opener=opener)
     assert _git(forge, 'for-each-ref', 'refs/heads/pr/')
 
 
@@ -524,18 +537,20 @@ def test_a_dry_run_start_still_refuses_what_the_claim_would_refuse(
     forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A claimed branch, a local branch of the name and an umbrella feature outside its prefixes are each refused."""
-    _open_ledger(tmp_path, monkeypatch, 'status: open\numbrella: true\numbrella_features: ["frozen-"]')
+    _open_ledger(tmp_path, monkeypatch, 'status: open\numbrella: true\numbrella_features: ["frozen-", "integration"]')
     one = _clone(forge, tmp_path / 'one')
     with pytest.raises(TaskRefused, match='umbrella task'):
         taskclaim.claim(one, 'demo/feat', take=False, dry_run=True)
-    assert 'would claim pr/demo/frozen-x' in taskclaim.claim(one, 'demo/frozen-x', take=False, dry_run=True)
-    _git(one, 'branch', 'pr/demo/frozen-x')
+    assert 'would claim pr/demo/integration' in taskclaim.claim(one, 'demo/integration', take=False, dry_run=True)
+    _git(one, 'checkout', '-q', '-b', 'pr/demo/integration')
+    _git(one, 'commit', '-q', '--allow-empty', '-m', 'unlanded')  # work the integration branch lacks
+    _git(one, 'checkout', '-q', _BASE)
     with pytest.raises(TaskRefused, match='local branch'):
-        taskclaim.claim(one, 'demo/frozen-x', take=False, dry_run=True)
-    _git(one, 'push', '-q', 'origin', 'pr/demo/frozen-x')
-    _git(one, 'branch', '-q', '-D', 'pr/demo/frozen-x')
+        taskclaim.claim(one, 'demo/integration', take=False, dry_run=True)
+    _git(one, 'push', '-q', 'origin', 'pr/demo/integration')
+    _git(one, 'branch', '-q', '-D', 'pr/demo/integration')
     with pytest.raises(TaskRefused, match='already on origin'):
-        taskclaim.claim(one, 'demo/frozen-x', take=False, dry_run=True)
+        taskclaim.claim(one, 'demo/integration', take=False, dry_run=True)
 
 
 def test_a_dry_run_takeover_fetches_and_checks_out_nothing(forge: Path, tmp_path: Path) -> None:
@@ -705,3 +720,159 @@ def test_a_pre_claim_read_that_times_out_names_its_phase_elapsed_time_and_door(
         _claim(one, 'session-one')
     assert 'ls-remote origin refs/heads/pr/demo/feat' in str(refused.value)
     _nothing_made(one, forge)
+
+
+def _opt_in(clone: Path, table: str) -> str:
+    """*clone*'s base opts in to the family hooks with *table* appended to its pyproject; the new base sha."""
+    (clone / 'pyproject.toml').write_text(f'[tool.dev_lab.hooks]\n{table}', encoding='utf-8', newline='\n')
+    _git(clone, 'add', 'pyproject.toml')
+    _git(clone, 'commit', '-q', '-m', 'chore: opt in to the family hooks')
+    _git(clone, 'push', '-q', 'origin', _BASE)
+    return _git(clone, 'rev-parse', 'HEAD')
+
+
+def test_a_claim_commit_runs_the_family_commit_stage_and_carries_its_stamp(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOOKS-ARE-WIRED: the claim carries the ``Forge-Host`` stamp the head gate's ``hooks-wired`` reads.
+
+    ``commit-tree`` runs no hook, so the claim runs the commit-msg stage itself, or every lane ``task start`` opens
+    reads unwired on its claim. The stage runs with no session: the claim stamps its session itself, so a host-shell
+    session neither replaces it nor puts the claim under the task gate of the integration checkout it is cut from (a
+    required repo). PLANTED control: the base commit, made with no stage, carries none.
+    """
+    for key in native_session.harness_keys():
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(_NATIVE, 'session-of-the-host-shell')
+    one = _clone(forge, tmp_path / 'one')
+    base = _opt_in(one, '\n[tool.dev_lab.task]\nrequired = true\n')
+    _claim(one, 'session-one')
+    stamp = f'--format=%(trailers:key={ORIGIN_HOST},valueonly)'
+    assert _git(forge, 'log', '-1', stamp, 'refs/heads/pr/demo/feat'), 'the claim commit names its origin host'
+    assert _git(forge, 'log', '-1', stamp, base) == ''
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
+
+
+def test_a_claim_the_commit_stage_refuses_says_so_and_leaves_nothing(forge: Path, tmp_path: Path) -> None:
+    """A commit-msg row refusing the claim's message refuses the claim before anything is pushed or made."""
+    one = _clone(forge, tmp_path / 'one')
+    _opt_in(one, '[[tool.dev_lab.hooks.commit-msg]]\nid = "refuse"\nrun = ["git", "--no-such-option"]\n')
+    opener = _Opener()
+    with pytest.raises(TaskRefused, match=r'commit-msg stage exited \d+ on `chore\(claim\): demo/feat`') as refused:
+        _claim(one, 'session-one', opener)
+    assert 'Door:' in str(refused.value)
+    assert opener.opened == []
+    _nothing_made(one, forge)
+
+
+# --- D103: a feature is a LOCAL lane off the task's integration branch, never a pushed head ---------------------
+
+
+def _no_pr(head: str, base: str, title: str) -> str:
+    msg = f'a lane opened a PR: {head} -> {base} ({title})'
+    raise AssertionError(msg)
+
+
+def _integration_on(forge: Path, tmp_path: Path) -> str:
+    """Origin holds ``pr/demo/integration`` one commit past the integration branch; its sha."""
+    seed = tmp_path / 'seed'
+    _git(seed, 'checkout', '-q', '-b', 'pr/demo/integration')
+    (seed / 'i.txt').write_text('i\n', encoding='utf-8')
+    _git(seed, 'add', 'i.txt')
+    _git(seed, 'commit', '-q', '-m', 'integration work')
+    _git(seed, 'push', '-q', str(forge), 'pr/demo/integration')
+    return _git(seed, 'rev-parse', 'HEAD')
+
+
+def test_a_feature_start_cuts_a_local_lane_from_the_integration_branch_and_pushes_nothing(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D103: no feature head reaches origin and no PR opens; PLANTED CONTROL: ``<slug>/integration`` still claims."""
+    _open_ledger(tmp_path, monkeypatch)
+    tip = _integration_on(forge, tmp_path)
+    one = _clone(forge, tmp_path / 'one')
+    before = _git(forge, 'for-each-ref', 'refs/heads/')
+    said = taskclaim.claim(one, 'demo/feat', take=False, opener=_no_pr)
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+    assert _git(place, 'symbolic-ref', '--short', 'HEAD') == 'lane/demo/feat'
+    assert _git(place, 'rev-parse', 'HEAD') == tip
+    assert _git(forge, 'for-each-ref', 'refs/heads/') == before, 'nothing was pushed'
+    assert 'D103' in said
+    assert (
+        'Door: in the worktree of pr/demo/integration (git switch pr/demo/integration), git merge lane/demo/feat; '
+        'then python -m dev_lab.dev.netverb -- git push origin pr/demo/integration'
+    ) in said
+    two = _clone(forge, tmp_path / 'two')
+    _git(forge, 'update-ref', '-d', 'refs/heads/pr/demo/integration')
+    opener = _Opener()
+    assert 'claimed pr/demo/integration' in taskclaim.claim(two, 'demo/integration', take=False, opener=opener)
+    assert opener.opened == [('pr/demo/integration', _BASE, 'demo: integration')]
+
+
+def test_a_lane_needs_its_integration_branch_on_origin_and_names_the_claim_door(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _open_ledger(tmp_path, monkeypatch)
+    one = _clone(forge, tmp_path / 'one')
+    with pytest.raises(TaskRefused, match=r'(?s)origin shows no pr/demo/integration.*task start demo/integration'):
+        taskclaim.claim(one, 'demo/feat', take=False, opener=_no_pr)
+    assert not _git(one, 'for-each-ref', 'refs/heads/lane/')
+    assert not (one / '.claude' / 'worktrees' / 'demo-feat').exists()
+
+
+def test_a_lane_dry_run_makes_nothing_and_take_is_refused(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _open_ledger(tmp_path, monkeypatch)
+    _integration_on(forge, tmp_path)
+    one = _clone(forge, tmp_path / 'one')
+    said = taskclaim.claim(one, 'demo/feat', take=False, dry_run=True)
+    assert 'would cut the local lane lane/demo/feat' in said
+    assert not _git(one, 'for-each-ref', 'refs/heads/lane/')
+    assert not (one / '.claude' / 'worktrees' / 'demo-feat').exists()
+    with pytest.raises(TaskRefused, match=r'(?s)local lane.*nothing to take over'):
+        taskclaim.claim(one, 'demo/feat', take=True)
+    taskclaim.claim(one, 'demo/feat', take=False, opener=_no_pr)
+    with pytest.raises(TaskRefused, match=r'(?s)lane/demo/feat or .*demo-feat already exists'):
+        taskclaim.claim(one, 'demo/feat', take=False, opener=_no_pr)
+
+
+def test_a_lane_names_its_task_and_the_push_reminder_skips_it(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lane binds its task (a required repo commits on it); it is never pushed, so no push is reminded."""
+    assert taskledger.slug_on('lane/demo/feat') == 'demo'
+    assert taskledger.slug_on('lane/feat') is None
+    _open_ledger(tmp_path, monkeypatch)
+    _integration_on(forge, tmp_path)
+    one = _clone(forge, tmp_path / 'one')
+    taskclaim.claim(one, 'demo/feat', take=False, opener=_no_pr)
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+    _git(place, 'commit', '-q', '--allow-empty', '-m', 'work')
+    assert taskremind.reminder(place) is None
+
+
+# --- O78: a stale local integration branch the base holds is fast-forwarded, never refused ------------------------
+
+
+@pytest.mark.parametrize('checked_out', [False, True], ids=['bare-branch', 'in-its-worktree'])
+def test_a_stale_local_integration_branch_the_base_holds_is_fast_forwarded(
+    forge: Path, tmp_path: Path, *, checked_out: bool
+) -> None:
+    """A landed task whose origin head is gone leaves its local branch inside the base: the claim continues on it.
+
+    PLANTED CONTROL (in the dry-run refusal test): a local branch holding work the base lacks is still refused.
+    """
+    one = _clone(forge, tmp_path / 'one')
+    _git(one, 'branch', 'pr/demo/integration', f'{_BASE}')
+    place = one / '.claude' / 'worktrees' / 'demo-integration'
+    if checked_out:
+        _git(one, 'worktree', 'add', '-q', str(place), 'pr/demo/integration')
+    opener = _Opener()
+    said = taskclaim.start(one, 'demo', 'integration', base=_BASE, opener=opener, env={_NATIVE: 'session-one'})
+    assert 'claimed pr/demo/integration' in said
+    tip = _git(forge, 'rev-parse', 'pr/demo/integration')
+    assert _git(one, 'rev-parse', 'pr/demo/integration') == tip
+    assert _git(forge, 'rev-parse', f'{tip}^') == _git(forge, 'rev-parse', _BASE), 'a fast-forward onto the base'
+    assert _git(place, 'rev-parse', 'HEAD') == tip
+    assert opener.opened == [('pr/demo/integration', _BASE, 'demo: integration')]

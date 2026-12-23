@@ -28,6 +28,7 @@ from lab_commons.config import CONFIG_ENV
 from lab_commons.hpc import records
 from lab_commons.hpc import run as hpc_run
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.accountcores import recorded
 from lab_commons.hpc.cluster import Unreachable
 from lab_commons.hpc.config import Config
 from lab_commons.hpc.declared import RetiredTable
@@ -39,6 +40,7 @@ from lab_commons.hpc.slurm import FORGE_SESSION, Node, Quota, Snapshot, parse_us
 from lab_commons.hpc.tree import NotSubmitted
 
 from dev_lab.dev import (
+    _forgeserve_advance,
     artifactindex,
     artifactpack,
     artifactrestore,
@@ -48,6 +50,7 @@ from dev_lab.dev import (
     forgerunpost,
     forgerunshow,
     forgerunstate,
+    forgescope,
     forgeship,
     forgeslurm,
     forgesupersede,
@@ -57,7 +60,7 @@ from dev_lab.dev.artifactfolder import FolderStore
 from dev_lab.dev.artifactindex import MemberFact
 from dev_lab.dev.artifactstores import RECORD_ARCHIVES, RECORD_INDEXES, manifest_of, run_id_of
 from dev_lab.dev.forgealarm import LEASE, RUN, Alarm
-from dev_lab.dev.forgeclaim import DONE, OPEN, Claim, Work, assess
+from dev_lab.dev.forgeclaim import DONE, OPEN, REFUSED_AT_COMMIT, Claim, Work, assess
 from dev_lab.dev.forgecoalesce import DRAINING
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, CommitStatus
@@ -133,6 +136,9 @@ class _Slurm:
 
     def submitted(self, _run: forgerunstate.Run) -> list[str]:
         return list(self.recorded)
+
+    def finished(self, _run: forgerunstate.Run) -> bool:
+        return self.done
 
     def orphans(self, _run: forgerunstate.Run) -> list[str]:
         return list(self.queue)
@@ -263,6 +269,42 @@ def test_a_crash_after_sbatch_adopts_the_jobs_slurm_recorded(home: Path) -> None
     after = _tick(store, slurm)
     assert after is not None
     assert (after.phase, after.job_ids, slurm.submits) == (forgerunstate.SUBMITTED, ('777',), 0)
+
+
+@pytest.mark.parametrize(('told', 'submits'), [('failure', 1), ('error', 1), ('pending', 0)])
+def test_a_part_asked_again_after_it_was_told_runs_again_never_reposts_its_record(
+    home: Path, monkeypatch: pytest.MonkeyPatch, told: str, submits: int
+) -> None:
+    """2026-12-22: ``forge request full`` on a red part posted the morning's record again; no job was submitted.
+
+    PLANTED CONTROL: ``pending`` -- a finished run nothing was told of (a crash before its post) is adopted.
+    """
+    store, slurm = _Store(), _Slurm(home / 'r')
+    posted: list[Path] = []
+    monkeypatch.setattr(forgecarry, 'post', lambda _root, path: posted.append(path) or 'posted')
+    slurm.recorded, slurm.done = ['777'], True
+    store.add(told, 'what this part was last told')
+    _start(home, store)
+    assert _tick(store, slurm) is None, 'this cluster ends a run at once: gathered and published in one tick'
+    assert posted == [home / 'r']
+    assert slurm.submits == submits
+
+
+def test_a_part_told_before_still_adopts_a_run_that_is_going(home: Path) -> None:
+    store, slurm = _Store(), _Slurm(home / 'r')
+    slurm.recorded = ['777']
+    store.add('error', 'released retryable')
+    _start(home, store)
+    after = _tick(store, slurm)
+    assert after is not None
+    assert (after.job_ids, slurm.submits) == (('777',), 0)
+
+
+def test_the_cluster_reads_a_run_as_finished_by_its_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run: Any = SimpleNamespace(sha='a' * 40, platform='base')
+    going = {'rounds': [], 'prep_job': {'job_id': 77}}
+    assert not _prep_cluster(tmp_path, monkeypatch, going).finished(run)
+    assert _prep_cluster(tmp_path, monkeypatch, {**going, 'record': {}}).finished(run)
 
 
 def test_orphaned_jobs_raise_an_alarm_and_are_never_resubmitted(home: Path) -> None:
@@ -407,6 +449,29 @@ def test_a_failed_build_is_released_inconclusive_naming_its_log(home: Path) -> N
     assert forgerunstate.live('https://f/o/r.git') == ()
     _start(home, store)
     assert _tick(store, _Slurm(home / 'r')).phase == forgerunstate.SUBMITTED
+
+
+def test_a_part_nothing_was_submitted_for_is_released_naming_the_part_and_the_cause(home: Path) -> None:
+    """Live 2026-11-28 (a consumer's tests/cargo): every release read ``inconclusive (exit 3) -- no part``.
+
+    The prep job collected nothing for the part and said so; the release dropped that sentence because it held no
+    ``log=`` word, so the requeue livelock named neither the part nor its cause (every-wall-teaches).
+
+    PLANTED CONTROL: :func:`test_a_failed_build_is_released_inconclusive_naming_its_log` -- a cause carrying a log
+    keeps naming it.
+    """
+    cause = 'nothing collected under tests in /runs/t: no test id matches the part'
+
+    class _Empty(_Slurm):
+        def submit(self, _run: forgerunstate.Run) -> list[str]:
+            raise NotSubmitted(cause)
+
+    store = _Store()
+    _start(home, store)
+    assert _tick(store, _Empty(home / 'r')) is None, 'released and dropped'
+    description = store.posts[-1]['description']
+    assert 'no part: not submitted -- nothing collected under tests' in description, description
+    assert owner_of('error', description) is Owner.ENVIRONMENT, 'the class field survives the status cut'
 
 
 def test_a_host_with_no_room_releases_the_part_open_never_inconclusive(home: Path) -> None:
@@ -1259,6 +1324,61 @@ def test_a_submitted_run_whose_cluster_state_is_gone_is_released_not_held(
     assert (post['status'], post['description'].startswith(RETRYABLE)) == ('error', True)
 
 
+class _Host(_Client):
+    """The forge as the serve host's login sees it: it also answers who it is."""
+
+    def whoami(self) -> str:
+        return HERE.login
+
+
+def _serve_pass(store: _Store, slurm: _Slurm, alarms: list[Alarm]) -> list[str]:
+    """One serve tick's advance pass over the runs on disk; the shas it still holds in flight."""
+    return _forgeserve_advance.advance_runs(
+        Path(), forgerunstate.live('https://f/o/r.git'), client=lambda _root: cast(Any, _Host(store)),
+        machine=HERE.machine, seat=ClusterAccount('ada', 'alice'), lease=HOURS6, slurm=cast(Any, slurm), why='',
+        say=lambda _line: None, alarm=alarms.append,
+    )  # fmt: skip
+
+
+def test_a_gathered_run_whose_record_is_gone_is_released_retryable_and_never_held_again(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A verification account, 2026-11-14..12-17: two gathered runs alarmed "cannot advance" every tick.
+
+    Their record file was gone (log retention or a quota cleanup), so no tick could ever publish them, yet
+    the host held them ``publishing`` with their claims. One pass releases such a run RETRYABLE -- the part
+    is tested anew, never dropped -- drops it from the host's runs and alarms ONCE naming the file.
+    PLANTED CONTROL: a transient failure -- a missing file that is not the run's record -- waits and alarms.
+    """
+    store, slurm, alarms = _Store(), _Slurm(home / 'logs' / 'run-c-base.json.gz'), list[Alarm]()
+    slurm.done = True
+    _start(home, store)
+
+    def no_git(_root: Path, _sha: str) -> str:
+        raise FileNotFoundError(2, 'No such file or directory', 'git')
+
+    monkeypatch.setattr(forgerun, 'pyproject_at', no_git)
+    assert _serve_pass(store, slurm, alarms) == [SHA], 'a transient failure keeps the run in flight'
+    assert [(a.kind, a.subject) for a in alarms] == [(RUN, f'the cluster run of {SHA[:12]} cannot advance')]
+    (kept,) = forgerunstate.live('https://f/o/r.git')
+    assert (kept.phase, store.posts[-1]['status']) == (forgerunstate.GATHERED, 'pending')
+
+    monkeypatch.setattr(forgerun, 'pyproject_at', lambda _root, _sha: '')
+    monkeypatch.setattr(forgerun, 'read_record', records.read_record)  # the real read: its file is gone
+    alarms.clear()
+    assert _serve_pass(store, slurm, alarms) == [], 'released: not in flight'
+    assert forgerunstate.live('https://f/o/r.git') == (), 'dropped: the next tick has nothing to re-alarm'
+    (alarm,) = alarms
+    assert alarm.kind == RUN
+    assert str(slurm.record) in alarm.body
+    post = store.posts[-1]
+    assert (post['status'], post['description'].startswith(RETRYABLE)) == ('error', True), post['description']
+    released = CommitStatus(context=part_context('tests'), state='error', description=post['description'], url='')
+    assert assess([released], part_context('tests'), me=HERE, now=NOW)[0] == OPEN, 'claimable again'
+    assert _serve_pass(store, slurm, alarms) == []
+    assert len(alarms) == 1, 'one alarm, never one per tick'
+
+
 def test_an_unreachable_cluster_is_never_read_as_nothing_submitted(tmp_path: Path) -> None:
     """``load_state`` raises :class:`Unreachable` (a RuntimeError) when no login host answered; that is not ``[]``."""
 
@@ -1316,7 +1436,7 @@ def test_untagged_counts_only_jobs_that_are_not_the_forges_own(tmp_path: Path, m
     )
     snapshot = dataclasses.replace(_snapshot_untagged(), usage=parse_usage(squeue))
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: snapshot)
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
+    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     assert cluster.standing().facts['untagged'] == 2
 
@@ -1329,7 +1449,7 @@ def test_the_standing_carries_the_most_any_grant_gives(tmp_path: Path, monkeypat
     """
     capped = _snapshot_untagged()
     capped = dataclasses.replace(capped, quota=dataclasses.replace(capped.quota, mem_mb=240 * 1024))
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
+    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: capped)
     assert cluster.standing().ceiling_gb == 240.0
@@ -1346,7 +1466,7 @@ def test_a_cargo_part_is_admitted_once_the_prep_job_stamped_cargo_proven(
     probes none. PLANTED CONTROL: before the stamp, the same part waits ``lacking cargo``.
     """
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot_untagged())
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
+    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     part = Job('repo', 'a' * 40, 'tests/cargo', frozenset({'cargo'}))
     assert admit(part, {}, cluster.standing().supply).why == 'lacking cargo'
@@ -1365,7 +1485,7 @@ def test_a_proven_need_is_counted_as_well_as_listed(tmp_path: Path, monkeypatch:
     PLANTED CONTROL: before the stamp, the same demand waits ``lacking cargo``.
     """
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot_untagged())
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
+    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     needs = frozenset({'cargo'})
     part, demand = Job('repo', 'a' * 40, 'tests/cargo', needs), learned.CLUSTER_PRIOR.demand(needs)
@@ -1375,6 +1495,29 @@ def test_a_proven_need_is_counted_as_well_as_listed(tmp_path: Path, monkeypatch:
     prep.stamp_tools(tmp_path, ['cargo'])
     verdict = admit(part, demand, cluster.standing().supply)
     assert verdict.admitted, verdict.why
+
+
+def test_the_standing_measures_each_accounts_grptres_cpu_and_admits_against_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """User 2026-12-10 (toolchain): uon-free's ceiling is its MEASURED GrpTRES cpu (96), never a declared 90.
+
+    The standing's probe measures it, records it with its time, and the cpu refusal names it. PLANTED CONTROL: a
+    grant's own concurrent_cores still overrides the measurement.
+    """
+    snapshot = _snapshot_untagged()
+    snapshot = dataclasses.replace(snapshot, quota=dataclasses.replace(snapshot.quota, grp_cpus=96))
+    monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: snapshot)
+    grant = Grant(user='alice', hosts=('h',), slurm_account='a', concurrent_cores=90, account_cores=90)
+    machine: Any = SimpleNamespace(grants=[grant])
+    cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
+    held = cluster.standing().cores_held
+    assert 'holds 0 of 96 from a GrpTRES cpu = 96, measured ' in held, held
+    assert 'declared slurm_accounts.a cores = 90 disagrees' in held
+    assert recorded()['a'].cpus == 96, 'the measurement persists with its time for every grant reader'
+    own = dataclasses.replace(grant, concurrent_cores=32, concurrent_cores_source='own', cores_override=32)
+    machine.grants = [own]
+    assert 'holds 0 of 32 from own' in cluster.standing().cores_held
 
 
 def _snapshot_untagged() -> Snapshot:
@@ -1541,11 +1684,11 @@ def test_a_started_task_is_priced_from_the_learned_table_times_the_safety(
 
     def runner(command: str, _stdin: object) -> str:
         if command.startswith('date'):
-            return '5000\n7_0|10:00\n7_1|1-00:00:00\n'
+            return '5000\n7_0|10:00|RUNNING\n7_1|1-00:00:00|COMPLETING\n7_2|0:00|PENDING\n'
         assert command == 'cat /runs/r0/manifest.json', command
         return json.dumps(manifest)
 
-    state = {'rounds': [{'job_ids': ['7'], 'run_dir': '/runs/r0'}]}
+    state = {'rounds': [{'job_ids': ['7'], 'run_dir': '/runs/r0', 'shards': [0, 1, 2]}]}
     monkeypatch.setattr(forgeslurm, 'load_state', lambda *_a: (state, runner))
     monkeypatch.setattr(learned, 'learned', lambda _repo: {'durations': {'t/a.py::x': 30.0, 't/a.py::y': 10.0}})
     config = Config()
@@ -1555,6 +1698,9 @@ def test_a_started_task_is_priced_from_the_learned_table_times_the_safety(
     safety = config.policy.safety
     assert drain.now == 5000.0
     assert [(t.job_id, t.started_at) for t in drain.tasks] == [('7_0', 4400.0), ('7_1', 5000.0 - 86400)]
+    assert (drain.pending, drain.ended) == (1, False), 'one task queued, none ended'
+    state['rounds'][0]['shards'] = [0, 1, 2, 3]
+    assert cluster.started_tasks(run).ended, 'a shard the queue no longer holds has ended'
     assert [t.limit_s for t in drain.tasks] == [
         pytest.approx(40.0 * safety, rel=1e-9, abs=0.0),
         pytest.approx(config.cost.seconds * safety, rel=1e-9, abs=0.0),
@@ -1906,6 +2052,97 @@ def test_forge_run_supersede_settles_a_landed_pr_heads_claim_for_the_integration
     assert (sha, kw['description'].startswith(f'superseded by {integration}')) == (tip, True)
 
 
+def _request_run(tmp_path: Path) -> forgerunstate.Run:
+    """A request run a verification seat holds on a PR head, submitted (job 4242)."""
+    run = forgerunstate.Run(
+        'https://f/o/r.git', SHA, PR_REF, '', str(tmp_path / 'out'), HERE.description(), request='request/tests'
+    )
+    return dataclasses.replace(run, phase=forgerunstate.SUBMITTED, job_ids=('4242',))
+
+
+@pytest.mark.parametrize(
+    ('case', 'superseded'),
+    [
+        ('moved', True),  # its ref's tip moved past it: the stale WIP the seat kept for hours
+        ('gone', True),  # its PR closed or merged and the ref deleted
+        ('landed', True),  # the integration tip already contains its sha
+        ('tip', False),  # PLANTED CONTROL: still its ref's tip -- it runs on
+        ('carries', False),  # PLANTED CONTROL: moved, but its result carries to the tip (P6)
+    ],
+)
+def test_a_request_run_whose_head_moved_landed_or_is_gone_releases_its_seat_saying_why(
+    home: Path, monkeypatch: pytest.MonkeyPatch, case: str, *, superseded: bool
+) -> None:
+    """Toolchain 2026-12-14: request runs were pinned to their sha and never superseded, so they held the seat.
+
+    A superseded request run cancels every job and settles the request REFUSED AT ITS COMMIT (DONE: no host takes it
+    again), naming its tip and the door to ask again there.
+    """
+    newer, integration = 'd' * 40, 'e' * 40
+    tips = {PR_REF: {'moved': newer, 'gone': '', 'carries': newer}.get(case, SHA), INTEGRATION_REF: integration}
+    monkeypatch.setattr(forgesupersede, 'tip_of', lambda _root, ref: tips[ref])
+    monkeypatch.setattr(
+        forgesupersede, 'contained', lambda _root, a, b: case == 'landed' and (a, b) == (SHA, integration)
+    )
+    monkeypatch.setattr(forgesupersede, 'equivalent', lambda _root, _a, _b: case == 'carries')
+    monkeypatch.setattr(forgesupersede, 'data_only', lambda _root, _a, _b: False)
+    monkeypatch.setattr(forgesupersede, 'coalesced', lambda _root, _ref: False)  # a request never needs coalescing
+    run = _request_run(home)
+    tip = forgesupersede.superseding_tip(home, run)
+    if not superseded:
+        assert tip == ''
+        return
+    assert tip == {'moved': newer, 'gone': forgesupersede.REF_GONE, 'landed': integration}[case]
+    store, slurm, alarms = _Store(), _Slurm(home / 'r'), []
+    forgerunstate.save(run)
+    after = forgesupersede.supersede(
+        cast('Any', _Client(store)),
+        run,
+        tip,
+        cluster=cast('Any', slurm),
+        lease=HOURS6,
+        say=lambda _l: None,
+        alarm=alarms.append,
+        tag='t',
+    )
+    assert after is None
+    assert slurm.cancelled == ['4242'], 'a request result carries to no tip: every job goes, started ones too'
+    assert forgerunstate.live('https://f/o/r.git') == ()
+    post = store.posts[-1]
+    assert post['status'] == 'error'
+    assert post['description'].startswith(f'{REFUSED_AT_COMMIT} {forgesupersede.SUPERSEDED_BY} {tip[:12]}')
+    assert 'ask again at the tip' in post['description']
+    assert [a.kind for a in alarms] == [RUN]
+
+
+def test_forge_run_supersede_settles_the_requests_on_earlier_heads_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The door frees a stale request on an earlier head -- waiting, claimed or released retryable -- saying why.
+
+    PLANTED CONTROLS: the tip's own request, a request with a verdict, one already refused, and one publishing stay.
+    """
+    tip, old = 'a' * 40, 'b' * 40
+    held = HERE.description()
+    last = dataclasses.replace(HERE, progress='publishing').description()
+    history = {
+        tip: [CommitStatus('request/tests', 'pending', 'asked by bob', '')],
+        old: [
+            CommitStatus('request/tests', 'pending', 'asked by bob', ''),
+            CommitStatus('request/claimed', 'pending', held, ''),
+            CommitStatus('request/retry', 'error', 'released: retryable', ''),
+            CommitStatus('request/done', 'success', 'request done: exit 0', ''),
+            CommitStatus('request/refused', 'error', f'{REFUSED_AT_COMMIT} no room', ''),
+            CommitStatus('request/last', 'pending', last, ''),
+        ],
+    }
+    posts = _settle_fixture(monkeypatch, history)
+    monkeypatch.setattr(forgesupersede, 'tip_of', lambda _root, ref: tip if ref == PR_REF else 'e' * 40)
+    monkeypatch.setattr(forgesupersede, 'earlier_tips', lambda *_a, **_k: [old])
+    monkeypatch.setattr(forgesupersede, 'contained', lambda _root, _a, _b: False)
+    settled = forgesupersede.settle_superseded(Path(), cast('Any', None), PR_REF)
+    assert settled == [(old, context, tip) for context in ('request/claimed', 'request/retry', 'request/tests')]
+    assert all(kw['description'].startswith(f'{REFUSED_AT_COMMIT} superseded by {tip[:12]}') for _, kw in posts)
+
+
 def test_forge_run_supersede_is_a_door_verb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """``forge run supersede --ref <ref>`` routes to the settlement and names each claim it settled."""
     asked: list[str] = []
@@ -2024,9 +2261,9 @@ def test_an_incremental_run_submits_only_the_test_files_its_diff_reaches(
     monkeypatch.setattr(forgeslurm, 'seat_builds', lambda _root, _sha: None)
     monkeypatch.setattr(forgeslurm, 'submit_run', lambda spec, *_a, **_k: seen.append(spec) or {'rounds': []})
     monkeypatch.setattr(
-        forgeslurm, 'reached_tests', lambda _root, ref, sha: reach if (ref, sha) == ('integ', SHA) else None
+        forgescope, 'reached_tests', lambda _root, ref, sha: reach if (ref, sha) == ('integ', SHA) else None
     )
-    monkeypatch.setattr(forgeslurm, 'load_policy', lambda _root: SimpleNamespace(integration='integ'))
+    monkeypatch.setattr(forgescope, 'load_policy', lambda _root: SimpleNamespace(integration='integ'))
     cluster = forgeslurm.SlurmCluster(tmp_path, cast('Any', SimpleNamespace(grants=[])), Config(), lambda _g: None)
     run = forgerunstate.Run('https://f/o/r.git', SHA, PR_REF, 'tests', str(tmp_path), HERE.description(), scope=scope)
     assert cluster.submit(run) == []

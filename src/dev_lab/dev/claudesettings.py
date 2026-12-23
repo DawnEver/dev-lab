@@ -3,7 +3,7 @@
 The whole file is a render, like ``.gitignore``: a hand edit reds (:func:`drift`). The family base is
 
 * ``hooks`` -- every event's rows from :func:`dev_lab.dev.agent_wiring.rows` (the family's and the repo's declared
-  ``[[tool.dev_lab.agent_hooks]]``), the same rows :func:`dev_lab.dev.agent_guard.wire_settings` wires;
+  ``[[tool.dev_lab.agent_hooks]]``), the same rows :func:`dev_lab.dev.guardrows.wire_settings` wires;
 * ``permissions.allow`` -- the door rows of :func:`dev_lab.dev.autodoors.claude_rows`, the one source that also
   renders ``.codex/rules/family-doors.rules``;
 * ``env.MPLBACKEND = "Agg"`` -- no agent run opens a plot window.

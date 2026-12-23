@@ -1541,7 +1541,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/forgecli.py',
         'PLC0415',
-        'from dev_lab.dev import forgefirstreview_cli, forgereview_bundle, forgetakeover',
+        'from dev_lab.dev import forgereview_bundle, forgetakeover, judgelenses',
     ): (
         'dev_lab.dev is deferred: only _review() needs it, so importing this module stays light '
         '(HOOK-UNDER-FIVE-SECONDS)'
@@ -1621,7 +1621,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/forgegates.py',
         'E731',
-        'parts = lambda: parts_gap(root, client, pull, inherited=inherited)',
+        'parts = lambda: parts_gap(root, client, pull)',
     ): 'gate inputs are deferred thunks evaluated only when the gate that needs them runs',
     (
         'src/dev_lab/dev/forgehttpcache.py',
@@ -1773,11 +1773,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'except Exception as unposted:',
     ): 'a fold that fails to close or post is named in the landing report; the landing does not stop on it',
     (
-        'src/dev_lab/dev/landwait.py',
-        'BLE001',
-        'except Exception as failed:',
-    ): 'a wait that fails is reported with its cause and the landing is left as it stood',
-    (
         'src/dev_lab/dev/lockreach.py',
         'PLR2004',
         'if len(sides) != 2:',
@@ -1824,40 +1819,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'if len(parts) < 5:',
     ): 'a prebuilt name carries at least five dash-separated parts; the count is the naming scheme',
     (
-        'src/dev_lab/dev/openfix.py',
-        'BLE001',
-        'except Exception as exc:',
-    ): '`task next` must never fail because the open-FIX probe failed; the probe reports nothing and next goes on',
-    (
-        'src/dev_lab/dev/openfix.py',
-        'PLC0415',
-        'from dev_lab.dev.forgeclient import client_for',
-    ): 'a network leaf, read only by task next',
-    (
-        'src/dev_lab/dev/openfix.py',
-        'PLC0415',
-        'from dev_lab.dev.forgepulls import pr_list',
-    ): (
-        'dev_lab.dev.forgepulls is deferred: only task_line() needs it, so importing this module stays light '
-        '(HOOK-UNDER-FIVE-SECONDS)'
-    ),
-    (
-        'src/dev_lab/dev/openfix.py',
-        'PLC0415',
-        'from dev_lab.dev.landwait import FIX_WARNING, latest_at',
-    ): (
-        'dev_lab.dev.landwait is deferred: only task_line() needs it, so importing this module stays light '
-        '(HOOK-UNDER-FIVE-SECONDS)'
-    ),
-    (
-        'src/dev_lab/dev/openfix.py',
-        'PLC0415',
-        'from dev_lab.dev.lanepolicy import load_policy',
-    ): (
-        'dev_lab.dev.lanepolicy is deferred: only task_line() needs it, so importing this module stays light '
-        '(HOOK-UNDER-FIVE-SECONDS)'
-    ),
-    (
         'src/dev_lab/dev/platformparts.py',
         'PLC0415',
         'from dev_lab.dev.famtests.alwayson import resource_nodes',
@@ -1901,6 +1862,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'dev_lab.dev.forgefailure is deferred: only _origin() needs it, so importing this module stays light '
         '(HOOK-UNDER-FIVE-SECONDS)'
     ),
+    (
+        'src/dev_lab/dev/reclaimrun.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import pr_list',
+    ): 'the open PRs are listed only for an origin run, so importing this module stays light',
     (
         'src/dev_lab/dev/reclaimrun.py',
         'PLC0415',
@@ -2052,11 +2018,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'from dev_lab.ops.consent.client import public_key',
     ): 'the consent client pulls the ops stack onto the hook path; only a held-role check reads the key',
-    (
-        'src/dev_lab/dev/forgelandverdict.py',
-        'PLC0415',
-        'from dev_lab.dev.forgepulls import comment_list, pr_list',
-    ): 'the walls read only the verdict grammar on the hook path; the forge client loads where sources() reads',
     (
         'src/dev_lab/dev/taskmodules.py',
         'PLC0415',
@@ -2465,15 +2426,6 @@ ALLOWED: Final[dict[Site, str]] = {
     ): (
         'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
         'type checker sees'
-    ),
-    (
-        'tests/test_dev_forgemerge.py',
-        'PLC0415',
-        'from dev_lab.dev.forgemergewaits import inherited_parts',
-    ): (
-        'the test imports dev_lab.dev.forgemergewaits inside '
-        'test_a_red_part_failing_only_where_its_base_fails_is_inherited_and_waits_on_nothing, after its '
-        'environment and monkeypatches are in place'
     ),
     (
         'tests/test_dev_forgereopen.py',
@@ -2890,14 +2842,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'import re',
     ): 'the test imports re inside itself, after its environment and monkeypatches are in place',
     (
-        'tests/test_dev_openfix.py',
-        'arg-type',
-        "return openfix.task_line(Path(), slug, integration='integrate/main', client=object, **kw)",
-    ): (
-        'a test double stands in for the typed collaborator (forge client, runner or record): not a subclass the '
-        'type checker sees'
-    ),
-    (
         'tests/test_dev_reap.py',
         'PLC0415',
         'from dev_lab.dev.hpcaccount.transport import DEPLOY_S',
@@ -3266,6 +3210,74 @@ ALLOWED: Final[dict[Site, str]] = {
         'S105',
         "self.token = 'tok'",
     ): "a fake client's token: no secret",
+    (
+        'src/dev_lab/dev/hookserve.py',
+        'PLC0415',
+        'from dev_lab.dev._hookservice import serve',
+    ): 'the client verbs (start, session-start, health, stop) must not import http.server and the email '
+    'package (0.6 s on a scanned box; test_the_client_verbs_import_no_http_machinery holds it), so only '
+    'the serve verb loads the service',
+    (
+        'src/dev_lab/dev/_hookservice.py',
+        'BLE001',
+        'except Exception as crashed:',
+    ): "the resident service answers every caller: one request's crash becomes a fail-closed deny for "
+    'PreToolUse, never the death of the process every hook call goes through',
+    (
+        'src/dev_lab/dev/family/__init__.py',
+        'PLC0415',
+        'from lab_commons.hpc.declared import RetiredTable',
+    ): 'the hook dispatcher imports family on every hook call; lab_commons.hpc costs 0.3 s and only a '
+    "retired table's refusal needs it",
+    (
+        'src/dev_lab/dev/family/__init__.py',
+        'PLC0415',
+        'from lab_commons.hpc.declared import kit_tables',
+    ): 'the same 0.3 s: declared_table, the per-hook-call reader, never pays it; only declared_in (a '
+    'pyproject read) does',
+    (
+        'src/dev_lab/dev/hookdispatch.py',
+        'PLC0415',
+        'import traceback',
+    ): 'the dispatcher runs per hook call under a five-second budget; traceback costs 0.2 s and is needed '
+    'only when a handler crashed',
+    (
+        'src/dev_lab/dev/hookdispatch.py',
+        'PLC0415',
+        'from dev_lab.dev.disclosure import details_for as said',
+    ): "only a detached hand-off names its details; the dispatcher's common path never loads disclosure",
+    (
+        'src/dev_lab/dev/hookdispatch.py',
+        'PLC0415',
+        'import ctypes',
+    ): "ctypes lowers the background runner's priority on Windows; only the runner process loads it, never a hook call",
+    (
+        'src/dev_lab/dev/hookhandoff.py',
+        'PLC0415',
+        'from lab_commons.liveness import still_the_same_process',
+    ): "the hook's common path (enqueue and read deferred answers) never checks a process; liveness loads "
+    'only where a runner is judged',
+    (
+        'src/dev_lab/dev/hookhandoff.py',
+        'PLC0415',
+        'from dev_lab.dev.backgroundrun import detach_argv',
+    ): 'backgroundrun costs 1 s of imports and is needed only when a job actually starts, not on every hook call',
+    (
+        'src/dev_lab/dev/hookhandoff.py',
+        'PLC0415',
+        'from lab_commons.liveness import creation_stamp',
+    ): "the same: a process stamp is read only where a runner is started or judged, off the hook's common path",
+    (
+        'src/dev_lab/dev/storage.py',
+        'PLC0415',
+        'from lab_commons import objects as _objects',
+    ): 'storage is imported by checkout on every hook call; lab_commons.objects costs 0.4 s and only the '
+    'rclone render and a run store read it',
+    (
+        'src/dev_lab/dev/storage.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.grantslice import read_machine',
+    ): 'only the storage CLI reads the machine grant; the hpcaccount package is never paid by the library callers',
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

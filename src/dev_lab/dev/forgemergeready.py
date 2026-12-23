@@ -35,6 +35,7 @@ from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.irstamp import declares_stamp
+from dev_lab.dev.judgefindings import file_landed, file_recent
 from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import (
     FAMILY_INTEGRATION,
@@ -203,8 +204,13 @@ def _said(line: str) -> None:
 
 
 def _cleaned(root: Path, client: Client, number: int) -> str:
-    """The landing's fold cleanup (:func:`~dev_lab.dev.landingfolds.clean_after_landing`), in the same tick."""
-    return clean_after_landing(
+    """The landing's after-work, in the same tick: the judge's findings filed, then the fold cleanup.
+
+    D173: :func:`~dev_lab.dev.judgefindings.file_landed`, the newest merged PRs caught up too; the cleanup is
+    :func:`~dev_lab.dev.landingfolds.clean_after_landing`.
+    """
+    filed = [*file_landed(client, client.pr_view(number)), *file_recent(client)]
+    return ''.join(f'{line}; ' for line in filed) + clean_after_landing(
         root, client, number, policy=_policy(root)[0], landed_as='',
         ephemeral=declared_branchset(root).is_ephemeral, session='forge-merge',
         say=_said,

@@ -40,6 +40,7 @@ from dev_lab.supervise.alertlevel import (
     level,
 )
 from dev_lab.supervise.component import CheckContext, Component, Registry
+from dev_lab.supervise.config import DEFAULTS
 from dev_lab.supervise.daemon import Loop
 from dev_lab.supervise.loop import run_cycle
 from dev_lab.supervise.notice import Notice
@@ -333,3 +334,7 @@ def test_a_stuck_relock_pages_as_an_event_not_a_condition() -> None:
     """forge-a1: ~10 h of one repo's failed relock reached only the digest."""
     assert level(RELOCK_STUCK, {}) == PAGE
     assert RELOCK_STUCK not in CONDITIONS, 'its reader suppresses the repeat per (repo, cause)'
+
+
+def test_the_digest_default_is_the_supervise_default() -> None:
+    assert digest_at({})[:2] == tuple(map(int, DEFAULTS['alerts']['digest_at'].split()[0].split(':')))

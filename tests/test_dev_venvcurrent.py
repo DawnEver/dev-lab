@@ -18,7 +18,7 @@ import pytest
 from _venv_fake import built_env
 from lab_commons.census import Process, processes
 
-from dev_lab.dev import dep, diskusage, venvcurrent, venvpointer
+from dev_lab.dev import dep, diskusage, venvcurrent, venvpointer, venvprune
 from dev_lab.dev.jsrun import node_path
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
@@ -83,6 +83,24 @@ def test_an_upgrade_under_a_live_holder_completes_and_the_old_env_goes_only_afte
     assert venvcurrent.reclaim(root, census=_census()) == (f'reclaimed {old}',)
     assert not old.exists()
     assert venvpointer.current(root) == new, 'the current env is never reclaimed'
+
+
+def test_a_process_never_reclaims_the_environment_it_runs_in(tmp_path: Path, monkeypatch) -> None:
+    """2026-12-22: a tick published its new kit, reclaimed its own, and its next child found no python.
+
+    PLANTED CONTROL: run from anywhere else, the same superseded environment goes.
+    """
+    root = tmp_path / 'main'
+    old = _project(root)
+    venvcurrent.publish(root, built_env(root / venvpointer.HOME / 'new-20991231T000000Z'), census=list)
+    with monkeypatch.context() as here:
+        here.setattr(venvcurrent.sys, 'executable', str(old.joinpath(*TAIL)))
+        (line,) = venvcurrent.reclaim(root, census=list)
+        assert line.startswith(f'kept     {old}')
+        assert 'this process runs from it' in line
+        assert {row.env: row.keep for row in venvprune.plan(root, census=list)}[old] == 'held by this process'
+    assert old.joinpath(*TAIL).is_file()
+    assert venvcurrent.reclaim(root, census=list) == (f'reclaimed {old}',)
 
 
 def test_an_env_being_built_is_not_reclaimed_and_a_failed_build_is_dropped(tmp_path) -> None:
@@ -394,6 +412,28 @@ def test_planted_a_held_lock_whose_recorded_pid_runs_names_it_as_running(tmp_pat
     assert 'running' in said, said
     assert 'NOT running' not in said, said
     assert 'stoprun --pid 4141' in said
+
+
+def test_a_lock_left_behind_by_an_exited_holder_is_taken_naming_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A hook-started bootstrap died and left ``build.lock`` naming its pid: the next run takes it, naming it.
+
+    The OS lock went with its holder, so the lock is taken at once and records the new pid. A LIVE holder is refused:
+    test_a_second_bootstrap_on_one_worktree_is_refused_naming_the_first.
+    """
+    lock = tmp_path / venvpointer.HOME / venvcurrent.BUILD_LOCK
+    lock.parent.mkdir(parents=True)
+    lock.write_bytes(b'\x004141 2026-12-17T10:00:00Z\n')
+    with venvcurrent.exclusive_build(tmp_path), lock.open('rb') as handle:
+        handle.seek(1)  # byte 0 is the locked region, unreadable on Windows while held
+        assert handle.read().split()[0] == str(os.getpid()).encode()
+    said = capsys.readouterr().out
+    assert 'pid 4141' in said, said
+    assert lock.read_bytes()[1:] == b'', 'released, it names no holder'
+    with venvcurrent.exclusive_build(tmp_path):
+        pass
+    assert 'pid' not in capsys.readouterr().out, 'PLANTED CONTROL: a lock released cleanly names no one'
 
 
 def test_a_held_file_is_found_before_any_removal_and_a_free_tree_has_none(tmp_path: Path) -> None:

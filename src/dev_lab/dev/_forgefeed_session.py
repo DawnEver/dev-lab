@@ -7,8 +7,11 @@ session; the hearer itself (lock, tick, beat) stays in :mod:`dev_lab.dev.forgefe
 from __future__ import annotations
 
 import contextlib
+import io
 import json
+import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
@@ -18,6 +21,7 @@ from dev_lab.dev import (
     _forgefeed_death,
     _forgefeed_hear,
     _forgefeed_inbox,
+    datedlog,
     forgewaves,
     forumthreads,
     native_session,
@@ -33,7 +37,7 @@ from dev_lab.dev.forgeissue import issue_comments
 from dev_lab.dev.forgewatch import clients_at
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from dev_lab.dev.forgeissue import IssueComment
 
@@ -55,11 +59,53 @@ def task_here(root: Path) -> str | None:
     return None
 
 
-def await_events(words: Sequence[str]) -> int:
-    """``await``: the session first hears the task its checkout works on (:func:`hear_task`), then waits."""
-    if said := hear_task(session_named(words), Path.cwd()):
-        emit(said)
-    return sessionwake.cli(words, unread=unread, catch_up=catch_up)
+def await_events(words: Sequence[str], *, root: Path | None = None) -> int:
+    """``await``: the session first hears the task its checkout works on (:func:`hear_task`), then waits.
+
+    What it prints is also its own record, ``output/logs/<yy>/<mm>/<dd>/forgefeed/await-<session>.log`` of *root*
+    (the cwd), so a background await is read in the tree, not from the harness temp dir
+    (HARNESS-OUTPUT-IS-NO-RECORD); a checkout declaring no output root keeps none.
+    """
+    root = Path.cwd() if root is None else root
+    session = session_named(words)
+    with _recorded(root, session):
+        if said := hear_task(session, root):
+            emit(said)
+        return sessionwake.cli(words, unread=unread, catch_up=catch_up)
+
+
+class _Tee(io.TextIOBase):
+    """A stream writing to *console* and, line-flushed, to *record*."""
+
+    def __init__(self, console: TextIO, record: TextIO) -> None:
+        super().__init__()
+        self._console, self._record = console, record
+
+    def write(self, text: str) -> int:
+        self._record.write(text)
+        self._record.flush()
+        return self._console.write(text)
+
+    def flush(self) -> None:
+        self._console.flush()
+
+
+@contextlib.contextmanager
+def _recorded(root: Path, session: str) -> Iterator[None]:
+    """Tee stdout into *root*'s dated ``forgefeed`` record for *session* while the block runs."""
+    try:
+        name = re.sub(r'[^\w.-]', '-', session) or 'unnamed'
+        path = datedlog.output_dir(root, 'forgefeed') / f'await-{name}.log'
+    except datedlog.UndeclaredOutput, OSError, ValueError:
+        yield
+        return
+    with path.open('a', encoding='utf-8') as record:
+        console = sys.stdout
+        sys.stdout = _Tee(console, record)
+        try:
+            yield
+        finally:
+            sys.stdout = console
 
 
 def session_named(words: Sequence[str]) -> str:
@@ -148,7 +194,12 @@ def _comments(session: str, key: str) -> list[str]:
 
 
 def unread(session: str, key: str) -> list[str]:
-    """The comments on thread *key* *session* has not read, its receipt moved; never nothing (v1 #705)."""
+    """The comments on thread *key* *session* has not read, its receipt moved; never nothing (v1 #705).
+
+    Server mail is no forge thread: its event line is the whole message, so nothing is read behind it.
+    """
+    if key == _forgefeed_hear.SERVER_THREAD:
+        return []
     return _comments(session, key) or [sessionreceipt.nothing_new(session, key)]
 
 

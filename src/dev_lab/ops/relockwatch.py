@@ -7,7 +7,9 @@ is a status on a PR, never a channel. Since then every repo relocks on its ops h
 (user rulings D139, 2026-12-09: the ONE relock producer, :mod:`dev_lab.ops.relock`); ``relock.yml`` is retired.
 
 ONE READING PER TICK, ON THE TICK THAT ALREADY SWEEPS EVERY SERVED REPO. :meth:`dev_lab.ops.breakglass.Server.tick`
-calls :func:`watch` over ``[ops.breakglass] repos``. For each repo whose ``relock`` role is bound to a ``host``:
+calls :func:`watch` over ``[ops.breakglass] repos``; it also asks :func:`dev_lab.ops.relockred.stood_red` whether
+the open relock PR has stood red past the window (RELOCK-RED-ALARMS).
+For each repo whose ``relock`` role is bound to a ``host``:
 
 * its ``origin/<integration>:uv.lock`` is judged by THE ``lock/lag`` reading,
   :func:`dev_lab.dev.locklag.floating_lag` at :data:`~dev_lab.dev.locklag.LAG_WINDOW` -- never restated here;
@@ -42,10 +44,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final, Protocol
 
+from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.lockcheck import UNRESOLVED
 from dev_lab.dev.locklag import LAG_WINDOW, floating_lag, hours, relock_door
 from dev_lab.dev.roles import HOST
 from dev_lab.ops.installunits import RELOCK_NOW
+from dev_lab.ops.relockred import stood_red
 
 __all__ = [
     'ESCALATE_AFTER',
@@ -89,6 +93,10 @@ class RelockForge(Protocol):
 
     def relock_pull(self) -> tuple[int, str] | None:
         """The open relock PR's number and head sha (:data:`dev_lab.dev.relock.BRANCH`), else ``None``."""
+        ...
+
+    def statuses(self, head: str) -> Sequence[CommitStatus]:
+        """The commit statuses *head* carries, newest first."""
         ...
 
 
@@ -156,6 +164,12 @@ def watch(
         except (OSError, ValueError) as unread:
             lines.append(f'[relockwatch] {repo.name}: unread: {unread}')
             continue
+        try:  # RELOCK-RED-ALARMS: a relock that runs yet never lands (:mod:`dev_lab.ops.relockred`)
+            red = stood_red(repo.name, repo.forge, integration=integration, pins=found, state=state, now=now,
+                            alert=alert)  # fmt: skip
+        except (OSError, ValueError) as unread:
+            red = f'[relockred] {repo.name}: unread: {unread}'
+        lines += [red] if red else []
         if not found:
             if repo.name in held:
                 del held[repo.name]

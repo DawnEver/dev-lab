@@ -197,7 +197,7 @@ POLICY: Final[tuple[Door, ...]] = (
     Door(
         _forge('pr', 'edit'),
         MAIN,
-        "Replacing a pull request's body from a file, or adding lines after it (a merge-ready Red-On-Record line).",
+        "Replacing a pull request's body from a file, or adding lines after it (a merge-ready record line).",
         _FORGE_WRITE,
     ),
     Door(

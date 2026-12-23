@@ -10,13 +10,14 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'ONE-BRANCH-ONE-OWNER',
         (
             # Why: user design 2026-11-29 (multi-session part C): ownership is per branch, never per session.
-            'One task, one branch, one PR: THE CLAIM IS THE BRANCH, the task`s `pr/<slug>/integration` (D558), which '
-            'every seat on the task shares. `python -m dev_lab.dev.task start <slug>/integration` pushes '
-            '`pr/<slug>/integration` as a NEW ref (the forge refusing an existing ref is the atomic claim), then makes'
-            ' its worktree and draft PR. The owner is the tip`s `Lab-Session: <agent>:<native id>` trailer, the lease '
-            'its time; `start --take` takes over a branch with no push for `[tasks] takeover_after` (default 2 h) in '
-            'its worktree when held here, else after `[tasks] remote_takeover_after` (default twice that), by '
-            'fast-forward. A session may hold several tasks; the Stop row asks an unpushed task branch to push.'
+            'One task, one branch, one PR: THE CLAIM IS THE BRANCH, the task`s `pr/<slug>/integration` (D558), shared '
+            'by every seat on it. `python -m dev_lab.dev.task start <slug>/integration` pushes it as a NEW ref (the '
+            'forge refusing an existing one is the atomic claim) and makes its worktree and draft PR; `start '
+            '<slug>/<feature>` claims nothing (D103): it cuts a LOCAL lane `lane/<slug>/<feature>`, pushes nothing, '
+            'opens no PR and names the door merging it into `pr/<slug>/integration`. The owner is the tip`s '
+            '`Lab-Session` trailer, the lease its time; `start --take` fast-forwards over a branch idle past '
+            '`[tasks] takeover_after`. A session may hold several tasks; the Stop row asks an unpushed task branch '
+            'to push.'
         ),
         ('tests/test_dev_taskclaim.py', 'tests/test_dev_labsession.py', 'tests/test_dev_pradmit.py'),
     ),
@@ -75,9 +76,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'A PR is marked ready only with its evidence at its head: on a repo declaring `[tool.dev_lab.ready] '
             'evidence_at_head = true`, `forge pr ready <N>` is refused unless the head sha carries a `success` '
             "commit status under `evidence/` or its body carries the author's passing `VERDICT` line, plus a cargo "
-            'test or clippy summary line when the diff touches Rust (D394) (`forgegates`).'
+            'test or clippy summary line when the diff touches Rust (D394) (`forgegates`). Its producer: '
+            '`verify --post` posts `evidence/verify` on the commit a clean run measured (`evidencestatus`).'
         ),
-        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py'),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py', 'tests/test_dev_evidencestatus.py'),
     ),
     (
         'D323-REVIEWER',
@@ -100,9 +102,18 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             '`[tool.dev_lab.ready]` refuses `forge pr breakglass <N>`, sending nothing, unless the head carries a '
             '`success` verdict (an `evidence/` status or a `tests/<part>`; '
             'the review is none) and, when it changes a guarded path, a forge review approving that head '
-            '(`forgegates`).'
+            '(`forgegates`). User ruling D177 waives that opt-in at break-glass with every other landing gate: '
+            'break-glass meets only a security finding of the judge (D172), a merge conflict, the owner-DAG '
+            'check (D177) and a trunk test a merge dropped unnamed (D269), and at promotion every frozen receipt but '
+            'a dependency-bearing file`s (D174: '
+            '`dependencies.toml`, `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock`).'
         ),
-        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgebreakglass.py'),
+        (
+            'tests/test_dev_forgegates.py',
+            'tests/test_dev_forgebreakglass.py',
+            'tests/test_dev_forgelanding.py',
+            'tests/test_dev_frozen_promotion.py',
+        ),
     ),
     (
         'FORGE-DOORS-ARE-CONSENT',
@@ -157,25 +168,14 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'RED-INTEGRATION-MERGES',
         (
-            # Why: user rulings 2026-11-06/11-12/11-17 (D18) -- integration may be red; only the trunk must be green.
-            'Integration MAY be red and the trunk may not. The forge merges a PR into integration once every hosted '
-            'part it needs RAN and each FAIL is ON RECORD: a `Red-On-Record: <part> -- <residual>` line in the PR '
-            'names it (absent or pending waits; a red off the record waits naming that line; `forgemerge`). A '
+            # Why: user rulings 2026-11-06/11-12/11-17 (D18), D166, D167 -- integrate/main may be red; main green.
+            'integrate/main MAY be red and main may not. The forge merges a PR into integrate/main once every hosted '
+            'part it needs is DECIDED -- PASS or a FAIL that ran (D166, D167); absent, pending or unsettled waits '
+            '(`forgemerge`). A '
             'break-glass merge records its reds in its comment, audit line and wave summary (`ops.breakglass`). '
-            '`integrate promote` is the one gate to the trunk: a part not posted or not PASS refuses it.'
+            '`integrate promote` is the one gate to main: a part not posted or not PASS refuses it.'
         ),
         ('tests/test_dev_forgemerge.py', 'tests/test_ops_breakglass.py', 'tests/test_dev_integrate.py'),
-    ),
-    (
-        'TIP-RED-STOPS-MERGES',
-        (
-            # Why: user rulings D125 (a) and D163 -- two PRs green at their own heads broke integration together.
-            'A red integration tip stops the merge queue: while the integration tip tracks a Cargo workspace and its '
-            '`tests/cargo` is failing or not yet run, the forge merges NO PR; the wall names the last merged PR (the '
-            "tip's `Forge-Pull:`) and two doors -- revert it through the forge, or a fix PR -- either admitted by one "
-            'PR body line `Fixes-Red: <tip sha>`, which expires when the tip moves (`forgetipred`, `forgemerge`).'
-        ),
-        ('tests/test_dev_forgetipred.py',),
     ),
     (
         'MEASURE-BEFORE-PORTING',

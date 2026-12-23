@@ -14,8 +14,11 @@ before a byte is gone -- and writes one line echoing the user's words, like ``br
 
 A PLAIN DIRECTORY (no ``.git`` at its root) the user approved goes through the same door (2026-12-03: a stray
 ``.claude/worktrees/<name>/.venvs`` a failed bootstrap left had no door). It refuses, naming each cause, while it is a
-filesystem root or outside the user's home, holds any ``.git`` (a checkout or worktree) at any depth, holds files a
-checkout tracks, is or contains a declared ``[repos]`` root, or a live process holds it; the line adds its size.
+filesystem root or outside both the user's home and every storage base the machine file declares (the folder each
+``[storage] roots`` row lives under, e.g. ``C:/lab`` for ``C:/lab/{repo}/venvs``, where regenerable stores and caches
+live; 2026-12-21: a 132 GB store there filled the drive and had no agent door), holds any ``.git`` (a checkout or
+worktree) at any depth, holds files a checkout tracks, is or contains a declared ``[repos]`` root, or a live process
+holds it; the line adds its size.
 
 ``python -m dev_lab.dev.cloneremove <path> --approved "<the user's words>"``; exit 1 with every cause, else 0.
 """
@@ -27,7 +30,7 @@ import json
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, cast
 
 from lab_commons import config as machineconfig
 from lab_commons.census import processes
@@ -37,7 +40,17 @@ from dev_lab.dev.checkout import git_out
 from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.liverun import Census, removal_holders
 
-__all__ = ['EVENT', 'RULE_ID', 'consumers', 'main', 'plain_refusals', 'refusals', 'remove', 'remove_plain']
+__all__ = [
+    'EVENT',
+    'RULE_ID',
+    'consumers',
+    'main',
+    'plain_refusals',
+    'refusals',
+    'remove',
+    'remove_plain',
+    'storage_bases',
+]
 
 RULE_ID: Final = 'CLONE-REMOVE'
 EVENT: Final = 'dev_lab.clone-remove'
@@ -111,15 +124,35 @@ def _size(path: Path) -> int:
     return sum(one.stat().st_size for one in path.rglob('*') if one.is_file() and not one.is_symlink())
 
 
-def plain_refusals(path: Path, *, census: Census, declared: Mapping[str, str], home: Path) -> list[str]:
+def storage_bases(machine: Mapping[str, Any] | None = None) -> list[Path]:
+    """The folder each machine-file ``[storage] roots`` row lives under: its text before ``{``, else its parent."""
+    table: Mapping[str, Any] = machineconfig.machine() if machine is None else machine
+    storage: object = table.get('storage', {})
+    roots: object = cast('Mapping[str, object]', storage).get('roots', {}) if isinstance(storage, Mapping) else {}
+    values = cast('Mapping[str, object]', roots).values() if isinstance(roots, Mapping) else ()
+    texts = [str(one) for one in values]
+    bases: set[Path] = set()
+    for text in texts:
+        base = Path(text.split('{', 1)[0]) if '{' in text else Path(text).parent
+        if base.anchor and base != Path(base.anchor):
+            bases.add(base)
+    return sorted(bases)
+
+
+def plain_refusals(
+    path: Path, *, census: Census, declared: Mapping[str, str], home: Path, bases: list[Path] | None = None
+) -> list[str]:
     """Every reason the plain directory *path* must stay; ``[]`` when it is a removable plain directory."""
     if not path.is_dir():
         return [f'{path} does not exist or is not a directory']
     where = path.resolve()
     if where == Path(where.anchor) or where.parent == where:
         return [f'{where} is a filesystem root: never removed']
-    if where == home.resolve() or not _inside(str(where), home):
-        return [f'{where} is outside the user home {home} or is the home itself: the user removes it']
+    allowed = [home, *(storage_bases() if bases is None else bases)]
+    if any(where == one.resolve() for one in allowed) or not any(_inside(str(where), one) for one in allowed):
+        named = ', '.join(str(one) for one in allowed)
+        why = f'{where} is outside the user home and every declared storage base ({named}) or is one itself'
+        return [f'{why}: the user removes it']
     found = [
         f'{one} is a .git (a checkout or worktree inside): use worktrees --remove or the whole-clone door'
         for one in sorted(where.rglob('.git'))
@@ -146,12 +179,20 @@ def remove_plain(
     census: Census = processes,
     declared: Mapping[str, str] | None = None,
     home: Path | None = None,
+    bases: list[Path] | None = None,
 ) -> tuple[int, str]:
-    """Remove the plain directory *path* the user approved; ``(exit code, the one line)``."""
+    """Remove the plain directory *path* the user approved; ``(exit code, the one line)``.
+
+    *bases* are the storage bases beside the home (``None``: the machine file's, :func:`storage_bases`).
+    """
     if not approved.strip():
         return 1, f'{RULE_ID}: refused -- removing a directory needs the user own words in --approved'
     found = plain_refusals(
-        path, census=census, declared=consumers() if declared is None else declared, home=home or Path.home()
+        path,
+        census=census,
+        declared=consumers() if declared is None else declared,
+        home=home or Path.home(),
+        bases=bases,
     )
     if found:
         return 1, f'{RULE_ID}: {path} stays:\n' + '\n'.join(f'  {why}' for why in found)

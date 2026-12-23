@@ -73,3 +73,14 @@ def test_a_branch_already_gone_is_the_delete_done() -> None:
     number = _merged(forge)
     del forge.branches['pr/t/x']
     assert delete_merged_head(forge, number, head=HEAD) == 'head branch pr/t/x already gone'
+
+
+@pytest.mark.parametrize('branch', ['pr/t/integration', 'pr/t/integration-2'])
+def test_a_task_integration_head_is_kept_after_its_merge(branch: str) -> None:
+    """O78: a task's integration branch outlives its landing (D103, D558); CONTROL: a feature head is deleted above."""
+    forge = StateForge()
+    number = forge.add_pull(branch, 'integrate/main', sha=HEAD)
+    said = merge(forge, number, head=HEAD, message='subject\n\nbody', delete_branch=True)
+    assert said == f"head branch {branch} KEPT: a task's integration branch is long-lived (D103)"
+    assert delete_merged_head(forge, number, head=HEAD) == said
+    assert forge.deleted_refs == []

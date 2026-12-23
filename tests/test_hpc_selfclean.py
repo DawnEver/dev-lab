@@ -128,16 +128,7 @@ def test_a_build_holding_the_cache_lock_keeps_every_uv_temporary(tmp_path: Path)
     assert selfclean.uv_temporaries(cache) == [cache / '.tmpOTHER']
 
 
-def test_the_deploy_prunes_the_cache_only_under_its_exclusive_lock_and_builds_share_it(tmp_path: Path) -> None:
-    """The prep job's prune and installs take lab_commons.hpc.shell's ONE cache lock, as every run's env build does."""
-    calls = tmp_path / 'calls'
-    logger = tmp_path / 'log.py'
-    logger.write_text('import sys\nopen(sys.argv[1], "a").write(repr(sys.argv[2:]) + "\\n")\n', encoding='utf-8')
-    step = Step(Tools(sh=(sys.executable, str(logger), str(calls))), dry=False)
-    spec = steps.Deployment(host='h', root=tmp_path.as_posix(), python='3.13', repos=())
-    assert steps.prune_uv(step, spec) == 0
-    prune = calls.read_text(encoding='utf-8')
+def test_a_deploy_job_installs_under_the_shared_cache_lock() -> None:
+    """The prep job's installs take lab_commons.hpc.shell's ONE cache lock, as every run's env build does."""
     fd = UV_CACHE_LOCK_FD
-    assert f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -xn {fd} ||' in prune
-    assert prune.index('flock -xn') < prune.index('cache prune'), 'never prunes without the lock'
     assert steps.sharing_cache('uv sync').startswith(f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -s {fd}\n')

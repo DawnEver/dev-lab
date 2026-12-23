@@ -29,6 +29,7 @@ from lab_commons.compute.model import Candidate, Ranked, Resources, Supply
 from lab_commons.compute.presence import Evidence, Presence
 from lab_commons.config import CONFIG_ENV
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.records import write_record
 from lab_commons.hpc.shell import FULL
 
 from dev_lab.dev import (
@@ -60,7 +61,16 @@ from dev_lab.dev.forgetick import TickReport
 from dev_lab.dev.forgetidy import Hygiene
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 from dev_lab.dev.platformparts import ClusterPart
-from dev_lab.dev.producer import PRODUCING_VAR, RETRYABLE, Owner, ProducerExit, outage_env, owner_of, release_reason
+from dev_lab.dev.producer import (
+    PRODUCING_VAR,
+    REQUEUES,
+    RETRYABLE,
+    Owner,
+    ProducerExit,
+    outage_env,
+    owner_of,
+    release_reason,
+)
 from dev_lab.dev.shatree import Tree, TreeFailed
 
 _DECLARED = "[tool.dev_lab.integrator]\nintegration = 'integrate/main'\n"  # every repo declares it (D83)
@@ -281,8 +291,12 @@ def _serve(
         ('observe', lambda *_a, **_k: ()),  # tests/test_dev_branchpolicy.py
     ):
         monkeypatch.setattr(branchpolicy, name, stub)  # the prune duty's steps
-    monkeypatch.setattr(forgeservesteps, 'security_step', lambda _root, _client, **_kw: None)  # its own tests
-    monkeypatch.setattr(forgeservesteps, 'issue_tidy', issue_tidy)
+    for name, stub in (
+        ('security_step', lambda _root, _client, **_kw: None),  # its own tests
+        ('trunk_red', lambda *_a: []),  # tests/test_dev_trunkred.py
+        ('issue_tidy', issue_tidy),
+    ):
+        monkeypatch.setattr(forgeservesteps, name, stub)
     monkeypatch.setattr(forgeservesteps, 'labeled_issues', lambda *_a: ())  # requests: test_dev_forgerequest.py
     monkeypatch.setattr(forgeservesteps, 'request_statuses', lambda *_a, **_k: None)  # test_dev_forgerequestreap.py
     monkeypatch.setattr(forgeservesteps, 'forge_queue', lambda *_a, **_k: (list(starving), []))
@@ -341,6 +355,9 @@ class _Slurm:
 
     def stalled(self) -> list[forgerunstate.Stalled]:
         return []
+
+    def tree(self, run: forgerunstate.Run) -> Path:
+        return Path('no-tree-yet') / run.sha
 
 
 def _claimed(*work: Work) -> TickReport:
@@ -663,25 +680,45 @@ def test_inconclusive_and_unreachable_producers_are_released_never_red(monkeypat
         assert forge.posts[-1][2].startswith(reason)
 
 
-@pytest.mark.parametrize('kept', [('', ()), ('output/26/10/20/parts/x', ())])
-def test_an_inconclusive_part_without_its_record_names_the_missing_record(
-    monkeypatch, tmp_path: Path, kept: tuple
-) -> None:
-    """W1.4 (live on Ada): a part ending ``inconclusive (exit 3) -- no part`` gave its author nothing to act on.
-
-    PLANTED CONTROL: the same exit with its record written is released with the bare reason.
-    """
-    monkeypatch.setattr(forgeproduce, 'record_manifest', lambda _r, _s, _c: kept)
+def _inconclusive(monkeypatch, tmp_path: Path, made: tuple[Path, ...]) -> str:
+    """The description an inconclusive local run of ``tests/windows`` is released with, its tree having *made* files."""
+    monkeypatch.setattr(forgeproduce, 'record_files', lambda _r, _s, _c: made)
     forge = _Forge()
     forge.post(None, SHA, context='tests/windows', state='pending', description=ME.description())
     local = Work('integrate/main', SHA, 'windows', 'mine', ME, argv=('verify',))
     _serve(monkeypatch, tmp_path, _claimed(local), {'verify': _Proc(ProducerExit.INCONCLUSIVE)}, forge)
     assert forge.posts[-1][1] == 'error'
-    assert forge.posts[-1][2].startswith(
-        release_reason(ProducerExit.INCONCLUSIVE, outage=None).removesuffix(' class=environment')
-    )
-    assert owner_of('error', forge.posts[-1][2]) is Owner.ENVIRONMENT
-    assert ('the run wrote no record' in forge.posts[-1][2]) is not kept[0]
+    said = forge.posts[-1][2]
+    assert said.startswith(release_reason(ProducerExit.INCONCLUSIVE, outage=None).removesuffix(' class=environment'))
+    assert owner_of('error', said) is Owner.ENVIRONMENT
+    return said
+
+
+def test_an_inconclusive_part_that_wrote_no_record_says_so(monkeypatch, tmp_path: Path) -> None:
+    """W1.4 (live on Ada): a part ending ``inconclusive (exit 3) -- no part`` gave its author nothing to act on.
+
+    Live 2026-12-17: a tree that DECLARED its record directory but wrote nothing there read as written -- the bare
+    reason. PLANTED CONTROL: a written record names its cause instead (the test below).
+    """
+    assert 'the run wrote no record' in _inconclusive(monkeypatch, tmp_path, ())
+
+
+def test_an_inconclusive_part_names_the_cause_its_record_states(monkeypatch, tmp_path: Path) -> None:
+    """Live 2026-12-17: every consumer ``tests/base`` read the bare reason though its record held why."""
+    cells = {
+        'tests/test_a.py::test_a': {'status': 'ok', 'evidence': 'observed'},
+        'tests/test_b.py::test_b': {
+            'status': 'timeout',
+            'evidence': 'observed',
+            'reason': {'kind': 'timeout', 'text': 'timed out after 300 s'},
+        },
+    }
+    plain = {'sha': SHA, 'platform': 'windows', 'scope': 'full', 'req': 'r1', 'cells': cells, 'handed': {}}
+    made = write_record(plain, tmp_path / 'parts')
+    said = _inconclusive(monkeypatch, tmp_path, (tmp_path / 'notes.txt', made))
+    cause = ': 1 of 2 test(s) gave no answer -- timed out after 300 s (tests/test_b.py::test_b)'
+    assert said == release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=cause)
+    assert 'the run wrote no record' not in said
 
 
 @pytest.mark.parametrize('code', [69, 137])
@@ -717,10 +754,10 @@ def test_a_claimed_cluster_part_starts_a_run_and_is_advanced_never_spawned(monke
     assert report.produced == (), 'a cluster part is never a blocking process'
     assert advanced == [(forgerunstate.CLAIMED_PHASE, 'ada/alice')]
     assert report.in_flight == (SHA,)
-    assert 'running=[]' in said
+    assert 'running=()' in said
     report, said, _alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm)
     (line,) = [one for one in said if one.startswith('running=')][-1:]
-    assert line == "running=[Demand({'cpu': 1.0, 'mem_gb': 1.0, 'files': 50000.0, 'submits': 1.0})]", (
+    assert line == "running=(Demand({'cpu': 1.0, 'mem_gb': 1.0, 'files': 50000.0, 'submits': 1.0}),)", (
         'the next tick reads the run back from disk as running demand'
     )
     assert len(advanced) == 2
@@ -742,7 +779,7 @@ def test_a_submitted_cluster_run_is_not_running_demand_again_its_tasks_are_in_th
     _serve(monkeypatch, tmp_path, _claimed(work), seat=SEAT, cluster=_Slurm)
     _report, said, _alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm)
     (line,) = [one for one in said if one.startswith('running=')][-1:]
-    assert line == 'running=[]', (
+    assert line == 'running=()', (
         "a submitted run's pending and running tasks are already held in the account's standing: counting its "
         'demand again starved the integration head on Ada (2026-10-23, 0 free while PR runs were in flight)'
     )
@@ -933,7 +970,7 @@ def test_a_box_admits_against_its_capacity_less_every_box_ledger_claim(monkeypat
     with hold({'cpu': 2, 'mem_gb': 4}, 60, 'verify:r', 1, key='verify', capacity=BOX, read=quiet(BOX)):
         _serve(monkeypatch, tmp_path, TickReport((), (), ()), seen=seen, holding=(verify,), cards=cards)
     assert (seen['supply'].resources['cpu'], seen['supply'].resources['mem_gb']) == (1.0, 20.0)
-    assert seen['running'] == [], 'a ledger claim is in the supply already, never counted twice'
+    assert seen['running'] == (), 'a ledger claim is in the supply already, never counted twice'
     assert cards[-1].running == ('verify:r (pid 1)',)
 
 
@@ -1915,7 +1952,7 @@ def test_a_queued_integration_run_holds_the_seats_claims_and_releases_its_pr_run
         assert callable(seen['yields'])
         assert report.in_flight == (SHA,), 'the PR run is released, never advanced'
         assert slurm.withdrawn == [pr_sha[:2]]
-        assert any(state == 'error' and 'yields to the integration run' in why for _, state, why in forge.posts)
+        assert any(state == 'error' and why.startswith(REQUEUES) and SHA[:12] in why for _, state, why in forge.posts)
     else:
         assert seen['yields'] is None
         assert sorted(report.in_flight) == sorted([SHA, pr_sha])

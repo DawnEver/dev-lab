@@ -19,7 +19,6 @@ from lab_commons.home import part
 from lab_commons.hostenv import HOME_ENV
 
 from dev_lab.dev import agent_wiring, forgetask, taskledger
-from dev_lab.dev._rename_door import rename_remedy
 from dev_lab.dev.branchset import FAMILY_EPHEMERAL, BranchSet
 
 _GIT = shutil.which('git') or 'git'
@@ -83,11 +82,12 @@ def test_a_task_slug_is_read_from_a_nested_head_only() -> None:
     assert taskledger.slug_on(f'pr/vendor-programs/{taskledger.INTEGRATION_FEATURE}') == 'vendor-programs', (
         "a task's one integration branch names its task (D558)"
     )
+    assert taskledger.slug_on('lane/x/y') == 'x', 'a local lane names its task too (D103)'
     for other in (
         'pr/toolchain',
         'pr/toolchain/',
         'main',
-        'lane/x/y',
+        'lane/x',
         None,
         'pr/Bad_Slug/a',
         'train/vendor-programs',
@@ -121,13 +121,6 @@ def test_git_refuses_a_bare_task_branch_beside_its_heads(tmp_path: Path) -> None
     subprocess.run([_GIT, 'branch', 'pr/toolchain/a'], cwd=tmp_path, check=True)
     bare = subprocess.run([_GIT, 'branch', 'pr/toolchain'], cwd=tmp_path, capture_output=True, check=False)
     assert bare.returncode != 0
-
-
-def test_the_rename_remedy_names_the_tasks_head(tmp_path: Path) -> None:
-    assert 'git branch -m fix/x pr/x`' in rename_remedy(tmp_path, 'fix/x'), 'no task: the flat pr/<feature> head'
-    named = rename_remedy(tmp_path, 'fix/x', 'toolchain')
-    assert 'git branch -m fix/x pr/toolchain/x`' in named
-    assert 'push -u origin pr/toolchain/x' in named
 
 
 def test_pr_create_suggests_the_checkouts_task_head(tmp_path: Path) -> None:

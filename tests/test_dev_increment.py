@@ -9,7 +9,7 @@ from _forge_fake import git_out, run_git
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import increment
-from dev_lab.dev.forgeslurm import scoped_files
+from dev_lab.dev.forgescope import scoped_files
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.partfacts import Part, parsed
 

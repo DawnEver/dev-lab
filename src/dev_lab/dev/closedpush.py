@@ -8,9 +8,11 @@ push is carried and passes here.
 So the ``closed-pr`` pre-push row asks the forge ONE question per branch the push creates or updates, the
 integration branch and the trunk aside -- the newest PR of that head into the integration branch
 (:func:`dev_lab.dev.forgepulls.pr_by_head`), never a listing of every closed PR: when it is closed and not merged
-(so no newer OPEN PR of that pair exists) the push is refused, the refusal naming the remedy -- the closed head is
-kept as it stands and the new work goes to a fresh feature branch and its draft PR, never a reopen or a push onto
-the closed head (v1 #1116). A deletion and a tag are not judged.
+(so no newer OPEN PR of that pair exists) the push is refused, the refusal naming the remedy. A task's
+``pr/<task>/integration`` is never stranded (D103: it is the task's only branch): its door is a new PR on that SAME
+head, or the closed one reopened, and once an open PR heads it the push passes. Any other head is kept as it stands
+and its work goes to a fresh branch folded into the task's integration branch, never a push onto the closed head
+(v1 #1116). A deletion and a tag are not judged.
 
 A closed PR governs only the INCARNATION of the branch it was opened on: a head deleted and then recreated
 (the D620/D598 cleanup, D558's task branch) keeps its old closed PR on the pair route, yet that PR's head commit is
@@ -184,27 +186,23 @@ def _from_record(
 
 
 def _refusal(pull: _Close, branch: str, base: str) -> str:
-    """The CONFIRMED close: the head stays as the closed PR left it, the new work goes to its task's head (D558)."""
+    """The CONFIRMED close: a task's integration branch takes a new PR on itself (D103); any other head is kept."""
     head = f'{RULE}: {branch} is the head of PR #{pull.number} into {base}, which the forge closed unmerged, '
-    keep = f'and no open PR has it; this push would reach no integration branch. Keep {branch} as the closed PR left '
-    keep += 'it'
-    if (task := taskhead.task_of(branch)) is not None:
-        fresh = taskhead.next_head(task, [branch])
+    keep = 'and no open PR has it; this push would reach no integration branch'
+    if taskhead.outlives_landing(branch):
         return (
-            f'{head}{keep} (PROPOSED: a closed task head is not reopened).\n'
-            f'  Door: continue the task on a NEW integration head -- `git branch {fresh} {branch}`, '
-            f'`python -m dev_lab.dev.netverb -- git push origin {fresh}`, then '
-            f'`python -m dev_lab.dev.forge pr create --head {fresh} --base {base}`: that open PR makes {fresh} the '
-            f"task's integration head (dev_lab.dev.taskhead), where a forum pass and pr_heads follow it"
+            f'{head}{keep}. The task keeps {branch}, its one branch (D103): a closed PR never strands it.\n'
+            f'  Door: open a new PR on the SAME head -- `python -m dev_lab.dev.forge pr create --head {branch} '
+            f'--base {base}` -- or reopen #{pull.number}; then push again: an open PR heading {branch} carries it'
         )
+    keep += f'. Keep {branch} as the closed PR left it'
     prefix, named, feature = ([*branch.split('/', 2), '', ''])[:3]
     task_branch = taskhead.default_head(named if prefix == 'pr' and named and feature else '<task>')
     return (
         f'{head}{keep} -- never reopen #{pull.number} or push onto its head.\n'
-        f'  Door: rescue the work under a NEW name -- '
-        f'`git branch {branch}-2 {branch}` then `git push origin {branch}-2` -- and fold it into {task_branch} '
-        f"(or the task's open integration-<n> head; D558: the task has ONE branch; `git merge {branch}-2` from where "
-        f'{task_branch} is checked out, then push it normally; its one PR carries it). When the integrator FOLDED it '
+        f'  Door: fold it into {task_branch}, the one branch pushed (D103/D558) -- where {task_branch} is checked '
+        f'out, `git merge {branch}`, then `python -m dev_lab.dev.netverb -- git push origin {task_branch}`; its one '
+        f'PR carries it, and no new name is pushed. When the integrator FOLDED it '
         f'(`git merge-base --is-ancestor {branch} origin/{base}` succeeds), {branch} is spent: continue on '
         f'{task_branch} and `git branch -d {branch}` '
         f'(docs-src/dev/integration.md#a-folded-pr-continues-on-its-task-branch)'

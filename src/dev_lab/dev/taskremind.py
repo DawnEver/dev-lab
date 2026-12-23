@@ -1,9 +1,12 @@
 """THE END-OF-TURN PUSH REMINDER of ONE-BRANCH-ONE-OWNER (:mod:`dev_lab.dev.taskclaim`), a light ``Stop`` row.
 
 A claim's lease is its tip's push time and another session may take a lapsed branch over, so work left
-uncommitted or unpushed on a ``pr/<slug>/<feature>`` branch is invisible to the taker. At the end of each turn the
+uncommitted or unpushed on a ``pr/<slug>/<feature>`` branch is invisible to the taker. Its door
+(:func:`publish_door`) pushes only the task's ``pr/<slug>/integration``; any other branch is merged into that one,
+which is pushed (D103). At the end of each turn the
 row ``python -m dev_lab.dev.taskremind stop`` (detached: three git reads) says so -- a reminder, never a block.
 Split from the claim so the hook path imports no forge client (``tests/test_dev_hook_budget.py``).
+
 """
 
 from __future__ import annotations
@@ -18,20 +21,31 @@ from typing import TYPE_CHECKING, Final, TextIO, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev.taskledger import slug_on
+from dev_lab.dev import taskhead
+from dev_lab.dev.taskledger import PREFIX, slug_on
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-__all__ = ['PUSH_DOOR', 'REMINDER', 'main', 'reminder', 'unpublished']
+__all__ = ['REMINDER', 'main', 'publish_door', 'reminder', 'unpublished']
 
 _GIT: Final = shutil.which('git') or 'git'
 #: A Stop row never stalls the turn: a git read slower than this (a slow object store) skips the reminder.
 _GIT_TIMEOUT_S: Final = 5
 #: What the reminder says after naming the work.
 REMINDER: Final = 'push before ending the turn so another session can take it over'
-#: The one door that publishes a branch: the retry wrapper's push (NETWORK-RETRY-THEN-REPORT).
-PUSH_DOOR: Final = 'python -m dev_lab.dev.netverb -- git push -u origin {branch}'
+
+
+def publish_door(branch: str) -> str:
+    """The door that publishes *branch*'s work, through the retry wrapper's push (NETWORK-RETRY-THEN-REPORT).
+
+    A task's integration branch is pushed; any other branch -- a lane, a ``pr/<task>/<feature>`` head -- is merged
+    into its task's ``pr/<task>/integration`` (``<task>`` left to name where the branch names none) and that is
+    pushed: a feature head is never pushed (D103).
+    """
+    if taskhead.task_of(branch) is not None:
+        return f'python -m dev_lab.dev.netverb -- git push -u origin {branch}'
+    return taskhead.fold(branch, taskhead.default_head(slug_on(branch) or '<task>'))
 
 
 def _git(cwd: Path, *args: str) -> tuple[int, str]:
@@ -64,7 +78,7 @@ def reminder(cwd: Path) -> str | None:
         branch = _branch(cwd)
     except OSError:
         return None
-    if branch is None or slug_on(branch) is None:
+    if branch is None or not branch.startswith(PREFIX) or slug_on(branch) is None:  # a lane is never pushed (D103)
         return None
     try:
         return _said(cwd, branch)
@@ -89,10 +103,11 @@ def unpublished(git: Callable[..., tuple[int, str]], branch: str) -> list[str]:
 
 def _said(cwd: Path, branch: str) -> str | None:
     dirty = bool(_git(cwd, 'status', '--porcelain', '--untracked-files=no')[1])
-    found = (['uncommitted changes'] if dirty else []) + unpublished(lambda *a: _git(cwd, *a), branch)
+    pending = unpublished(lambda *a: _git(cwd, *a), branch)
+    found = (['uncommitted changes'] if dirty else []) + pending
     if not found:
         return None
-    door = ('commit it, then ' if dirty else '') + PUSH_DOOR.format(branch=branch)
+    door = ('commit it, then ' if dirty else '') + publish_door(branch)
     return f'[task] {branch} has {" and ".join(found)}: {REMINDER}. Door: {door}'
 
 

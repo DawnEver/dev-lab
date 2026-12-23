@@ -45,7 +45,7 @@ from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.diskusage import measure
 from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.servelock import held
-from dev_lab.dev.venvcurrent import BUILD_LOCK, BUILDING, RECLAIMING, building, reclaimed
+from dev_lab.dev.venvcurrent import BUILD_LOCK, BUILDING, RECLAIMING, building, is_own, reclaimed
 from dev_lab.dev.venvcurrent import reclaim as reclaim_plain
 from dev_lab.dev.venvpointer import POINTER, is_link, named
 from dev_lab.dev.venvpointer import home as venv_home
@@ -117,6 +117,8 @@ def plan(
             keep = 'newest'
         elif lent := borrowers(env, checkouts=trees):
             keep = f'lent to {len(lent)} overlay(s)'
+        elif is_own(env):
+            keep = 'held by this process'
         elif users := removal_holders(env, census=lambda: table):
             keep = f'held by {len(users)} process(es)'
         else:
@@ -172,6 +174,11 @@ def _abandon(env: Path, *, apply: bool) -> str:
     if line.startswith('reclaimed'):
         env.with_name(env.name + BUILDING).unlink(missing_ok=True)
     return line
+
+
+def _freed(line: str, size: int) -> int:
+    """*size* when *line* says the environment went (or would go), 0 when it says it was kept."""
+    return size if line.startswith(('reclaimed', 'would remove')) else 0
 
 
 def _stale_lock(root: Path) -> str:
@@ -272,8 +279,8 @@ def main(argv: Sequence[str] | None = None, *, census: Census = processes) -> in
             if row.keep:
                 lines.append(f'  keep         {row.env.name}  ({row.keep})')
                 continue
-            total += row.bytes
             line = reclaimed(row.env) if args.apply else f'would remove {row.env.name}'
+            total += _freed(line, row.bytes)
             lines.append(f'  {line}  {_gib(row.bytes)}')
         if half := builds(root, census=lambda: table):
             lines.append('  half-built (.building marker; abandoned builds go: builder dead or marker past the wall):')
@@ -281,8 +288,9 @@ def main(argv: Sequence[str] | None = None, *, census: Census = processes) -> in
             if row.keep:
                 lines.append(f'  keep         {row.env.name}  ({row.keep})')
                 continue
-            total += row.bytes
-            lines.append(f'  {_abandon(row.env, apply=args.apply)}  {_gib(row.bytes)}')
+            line = _abandon(row.env, apply=args.apply)
+            total += _freed(line, row.bytes)
+            lines.append(f'  {line}  {_gib(row.bytes)}')
         if args.apply and (line := _stale_lock(root)):
             lines.append(f'  {line}')
     verb = 'reclaimed' if args.apply else 'reclaimable'

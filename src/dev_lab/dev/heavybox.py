@@ -50,6 +50,7 @@ __all__ = [
     'BUILD_PRODUCER',
     'BUILD_WAIT_S',
     'BUILD_WALL_S',
+    'CAP_CRASH',
     'CARGO_COST',
     'CARGO_CPUS',
     'CARGO_FLOOR_CPUS',
@@ -74,7 +75,6 @@ __all__ = [
     'build_boxed',
     'build_cost',
     'build_env',
-    'build_reach_gb',
     'cargo_cost',
     'fit_build',
     'jobs',
@@ -83,7 +83,9 @@ __all__ = [
     'memory_killed',
     'never_fits',
     'profile_id',
+    'reach_mem_gb',
     'refused',
+    'reserve_mem_gb',
     'usable_cpus',
     'usable_mem_gb',
 ]
@@ -100,8 +102,8 @@ CARGO_MEM_GB: Final = 8.0
 CARGO_PACKAGE_MEM_GB: Final = 4.0
 #: The wall a cargo command declares, in seconds: killed past it.
 CARGO_WALL_S: Final = 3600
-#: The cargo commands that compile nothing, run unboxed.
-LIGHT: Final = frozenset({'fmt'})
+#: The cargo commands that compile nothing, run unboxed: ``clean`` also rejects the ``-j`` a box inserts.
+LIGHT: Final = frozenset({'fmt', 'clean'})
 #: The platforms the box has no enforcer on (it refuses there): the run goes unboxed, as verify's does.
 UNENFORCED_PLATFORMS: Final = frozenset({'darwin'})
 
@@ -124,8 +126,16 @@ def usable_mem_gb() -> float:
     memory = system_memory()
     if memory is None:
         return float('inf')
+    return memory.total_bytes / GB - reserve_mem_gb()
+
+
+def reserve_mem_gb() -> float:
+    """The ``[reserve]`` memory margin the box keeps free here, in GB (``0`` when the machine cannot be read)."""
+    memory = system_memory()
+    if memory is None:
+        return 0.0
     total = memory.total_bytes / GB
-    return total - own_reserve({'mem_gb': total}, reserve_table(section('reserve')))['mem_gb']
+    return own_reserve({'mem_gb': total}, reserve_table(section('reserve')))['mem_gb']
 
 
 def jobs() -> int:
@@ -142,8 +152,30 @@ def jobs() -> int:
 CARGO_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': CARGO_MEM_GB}
 #: The least a measured cargo step claims, in GB: a warm run's tiny peak never prices a claim below it.
 CARGO_FLOOR_GB: Final = 1.0
-#: Under what the learned table keeps a cargo step's runs, keyed by its crate manifest (and source identity).
-CARGO_PRODUCER: Final = 'verify:cargo'
+#: Under what the learned table keeps a cargo step's runs, keyed by its crate manifest (and source identity): each
+#: peak normalized to :data:`CARGO_CPUS` jobs on write (:func:`learn_cargo`), whatever ``-j`` the run used.
+CARGO_PRODUCER: Final = f'verify:cargo@j{CARGO_CPUS}'
+#: Where the code before the normalization kept its peaks, each at the box's :func:`jobs` when it learned them: read
+#: once at this box's own :func:`jobs` (a pure function of its cores and reserve) and rewritten (:func:`_normalized`).
+_AT_BOX_JOBS_PRODUCER: Final = 'verify:cargo'
+
+
+def _rescaled(peak_gb: float, learned_at: float, claimed_at: float) -> float:
+    """*peak_gb* measured at *learned_at* jobs, at *claimed_at* jobs: :data:`CARGO_FLOOR_GB` plus a per-job share."""
+    if peak_gb <= CARGO_FLOOR_GB:
+        return peak_gb  # a warm run's peak below the base has no per-job share to scale
+    return CARGO_FLOOR_GB + (peak_gb - CARGO_FLOOR_GB) * claimed_at / max(1.0, learned_at)
+
+
+def _normalized(repo: str, crate: str, source: str) -> None:
+    """Rewrite *crate*'s runs kept by the old code (at this box's :func:`jobs`) at :data:`CARGO_CPUS`, once."""
+    for needs in ((crate,), (crate, source)):
+        old = learned.run_of(repo, _AT_BOX_JOBS_PRODUCER, needs)
+        if old is None or learned.run_of(repo, CARGO_PRODUCER, needs) is not None:
+            continue
+        peak = _rescaled(old.peak_mem_gb, CARGO_COST['cpu'], CARGO_CPUS)
+        run = learned.Run(peak, old.cpu_s, old.wall_s, old.tree_files, old.env_files)
+        learned.record_run(repo, CARGO_PRODUCER, needs, run, ended=learned.EXITED)
 
 
 def cargo_cost(
@@ -157,14 +189,14 @@ def cargo_cost(
     no *repo* to learn under) claims *cold_gb* (:data:`CARGO_MEM_GB`; :data:`CARGO_PACKAGE_MEM_GB` for a package
     selection, :func:`dev_lab.dev.cargobox.priced_as`). Never above *cap_gb* (default :func:`usable_mem_gb`): a
     claim larger than the box could never be admitted, so it would wait forever (WS5, 2026-12-08: 13.15 GB learned on
-    a 12.1 GB box).
+    a 12.1 GB box). A measure (kept at :data:`CARGO_CPUS` jobs) is claimed at :data:`CARGO_COST`'s cores.
     """
     cap = usable_mem_gb() if cap_gb is None else cap_gb
     if not repo:
         return {**CARGO_COST, 'mem_gb': min(cold_gb, cap)}
-    cold = learned.Run(peak_mem_gb=cold_gb / learned.BOX_HEADROOM, cpu_s=1.0, wall_s=1.0)
-    prior = learned.run_of(repo, CARGO_PRODUCER, (crate,)) or cold
-    peak = learned.demand(repo, CARGO_PRODUCER, (crate, source), prior=prior)['mem_gb']
+    _normalized(repo, crate, source)
+    run = learned.run_of(repo, CARGO_PRODUCER, (crate, source)) or learned.run_of(repo, CARGO_PRODUCER, (crate,))
+    peak = cold_gb / learned.BOX_HEADROOM if run is None else _rescaled(run.peak_mem_gb, CARGO_CPUS, CARGO_COST['cpu'])
     return {**CARGO_COST, 'mem_gb': min(cap, max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3)))}
 
 
@@ -172,16 +204,16 @@ def learn_cargo(repo: str, record: Path, crate: str, source: str, *, jobs: float
     """Keep what the box measured of the cargo step on *crate* at *source* recorded at *record*, if it ran.
 
     The crate's cold measure keeps its largest peak; a memory kill is learned at its peak (the claim it died at), so
-    the retry claims the headroom above it, never the same. A run at *jobs* other than :data:`CARGO_COST`'s cores
-    is learned as its peak at those cores (a base plus a per-job share, as the claim was scaled down): a box
+    the retry claims the headroom above it, never the same. The peak of a run at *jobs* (default
+    :data:`CARGO_COST`'s cores, what an unscaled claim runs at) is kept at :data:`CARGO_CPUS` jobs, a constant (a
+    base plus a per-job share, :func:`_rescaled`), so a box of other cores reads it back at its own width: a box
     2026-12-11 died at -j 1 at 3.0 GB three times, its peak read as a full-width one below the known, never rising.
     """
     ended = read_ended(record)
     if not repo or not isinstance(ended, ProcessEnd) or ended.peak_mem_bytes <= 0:
         return
-    peak = ended.peak_mem_bytes / GB
-    if jobs:
-        peak = CARGO_FLOOR_GB + max(0.0, peak - CARGO_FLOOR_GB) * CARGO_COST['cpu'] / jobs
+    _normalized(repo, crate, source)
+    peak = _rescaled(ended.peak_mem_bytes / GB, jobs or CARGO_COST['cpu'], CARGO_CPUS)
     run = learned.Run(peak, ended.cpu_s, max(ended.wall_s, 1e-3))
     cold = learned.run_of(repo, CARGO_PRODUCER, (crate,))
     if ended.reason == 'memory' or cold is None or run.peak_mem_gb > cold.peak_mem_gb:
@@ -205,7 +237,8 @@ BUILD_COST: Final[dict[str, float]] = {'cpu': SYNC_JOBS, 'mem_gb': BUILD_MEM_GB}
 BUILD_WAIT_S: Final = 900.0
 
 
-#: The wall a native dependency sync's build runs within, in seconds.
+#: The wall a native dependency sync's build runs within, in seconds, until one its wall stopped was learned to need
+#: more (:func:`dev_lab.dev._dep_build.build_wall`).
 BUILD_WALL_S: Final = 30 * 60
 #: Under what the learned table keeps a repo's native build (:mod:`lab_commons.compute.learned`).
 BUILD_PRODUCER: Final = 'dep:native-build'
@@ -262,12 +295,17 @@ LEAN_ENV: Final[dict[str, str]] = {'CARGO_PROFILE_RELEASE_LTO': 'off', 'CARGO_PR
 LEAN_PROFILE: Final = 'lean'
 
 
-def build_reach_gb() -> float:
-    """The most memory a build could ever be admitted at here: free now plus every claim's own use, at most usable."""
+def reach_mem_gb() -> float:
+    """The most memory a claim could ever be admitted at here, in GB: what is free once every box claim ends.
+
+    Free now plus every claim's own use, less the ``[reserve]`` margin, at most :func:`usable_mem_gb`. Memory held
+    OUTSIDE the box ledger (editors, browsers, the OS) is never released by a drain, so a claim past the reach would
+    wait forever (a consumer box 2026-12-11: 36.1 GB asked on a 63.7 GB box with ~22.7 GB held outside the ledger).
+    """
     held = holdings()
     reading = Reading.now([one.pid for one in held])
     released = sum(use.resident_bytes for pid, use in reading.usage.items() if pid in {one.pid for one in held})
-    return min(usable_mem_gb(), (reading.available_bytes + released) / GB)
+    return min(usable_mem_gb(), (reading.available_bytes + released) / GB - reserve_mem_gb())
 
 
 def fit_build(
@@ -305,10 +343,10 @@ def fit_build(
     return claim, LEAN_PROFILE, dict(LEAN_ENV), note
 
 
-def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outcome: Path) -> list[str]:
-    """*argv* (the sync that builds) run in the box at *cost*, admitted within :data:`BUILD_WAIT_S`, recorded."""
+def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outcome: Path, wall_s: int) -> list[str]:
+    """*argv* (the sync that builds) run in the box at *cost* within *wall_s*, admitted within :data:`BUILD_WAIT_S`."""
     what = f'dep build:{run_owner(root)}'
-    return command(argv, cost, BUILD_WALL_S, BUILD_WAIT_S, key=f'dep:{root}', what=what, outcome=outcome)
+    return command(argv, cost, wall_s, BUILD_WAIT_S, key=f'dep:{root}', what=what, outcome=outcome)
 
 
 def build_admitted(root: Path) -> bool:
@@ -321,7 +359,9 @@ def learn_build(repo: str, record: Path, source: str, *, profile: str = '') -> s
     """Keep what the box measured of the build of *source* under *profile*; why it did not build, or ``None``.
 
     The first build of a *source* is the repo's cold measure too. A memory kill is learned at no less than the cold
-    floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445).
+    floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445). A wall
+    kill is its caller's to learn and name (:meth:`dev_lab.dev._dep_build.NativeBuild.refusal`): it knows the tree,
+    the cores and the wall it claimed.
     """
     ended = read_ended(record)
     if isinstance(ended, Refused) and (never_fits(str(ended)) or OUT_OF_REACH in str(ended)):
@@ -347,10 +387,6 @@ def learn_build(repo: str, record: Path, source: str, *, profile: str = '') -> s
         return (
             f'the box killed the native build at its memory claim ({ended.peak_mem_bytes / GB:.1f} GB): the next '
             f'sync claims more (learned); re-issue it.'
-        )
-    if ended.killed:
-        return (
-            f'the box cut the native build at its {BUILD_WALL_S} s wall ({ended.reason}); a stuck build, see its output'
         )
     return None
 
@@ -381,6 +417,15 @@ def boxed(
     what = f'cargo {cargo_command}:{run_owner(root)}'
     return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 
+
+#: What a crash cargo printed as the run died at the claim is: the box's memory cap, never the toolchain's fault.
+#: The job object caps COMMIT, so the child's next allocation, stack growth or page-in fails where it stands and
+#: rustc, a linker or a build script dies of it before the box's kill lands (2026-12-15: ``clippy`` on a pyo3 crate
+#: printed a bus error at its 3.0 GB claim).
+CAP_CRASH: Final = (
+    'any crash cargo printed with it (a bus error, an access violation, STATUS_IN_PAGE_ERROR, "memory allocation '
+    'failed", a build script or linker dying) is that cap refusing a commit, not a toolchain fault'
+)
 
 #: The words of the box's refusal of a claim that cannot start even once every claim ends (memory used outside it).
 OUT_OF_REACH: Final = 'OUT OF REACH'
@@ -438,6 +483,7 @@ def refused(record: Path | None) -> tuple[str, ...]:
     if ended.reason == 'memory':
         why = (
             f'the box killed cargo at its declared memory claim (peak {ended.peak_mem_bytes / GB:.1f} GB); '
+            f'{CAP_CRASH}; '
             f'memory held now: {_memory_holders()}; `python -m lab_commons.box claims` names the '
             f'room -- re-issue when it drains, the next run claims more (learned)'
         )

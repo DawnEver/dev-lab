@@ -8,9 +8,10 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold
+from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold, write_ended
 from lab_commons.box.ledger import BOX_ENV, INSIDE_ENV
 from lab_commons.compute import learned
 
@@ -93,6 +94,15 @@ def test_a_light_cargo_command_is_never_boxed(tmp_path: Path) -> None:
     """PLANTED CONTROL: ``cargo fmt`` compiles nothing, so it claims nothing and runs as spelled."""
     fmt = cargostep.argv('cargo', 'Cargo.toml', 'fmt')
     assert heavybox.boxed(fmt, 'fmt', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json') == (fmt, None)
+
+
+@pytest.mark.usefixtures('outside_a_claim')
+def test_cargo_clean_carries_no_jobs_and_claims_nothing(tmp_path: Path) -> None:
+    """``cargo clean`` rejects ``-j``: boxed, ``cargobox -- cargo clean`` always failed (the disk floor's door)."""
+    clean = ['cargo', 'clean', '--manifest-path', 'Cargo.toml']
+    argv, record = heavybox.boxed(clean, 'clean', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json')
+    assert (argv, record) == (clean, None)
+    assert '-j' not in argv
 
 
 def test_a_tree_the_box_already_holds_is_not_boxed_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -235,7 +245,9 @@ def test_a_build_killed_at_its_claim_retries_at_least_the_cold_floor(tmp_path: P
 def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) -> None:
     """The build is admitted within BUILD_WAIT_S and measured; the measure is what the next claim reads."""
     outcome = tmp_path / 'build.json'
-    argv = heavybox.build_boxed(['uv', 'sync'], {'cpu': 2, 'mem_gb': 4.0}, root=tmp_path, outcome=outcome)
+    argv = heavybox.build_boxed(
+        ['uv', 'sync'], {'cpu': 2, 'mem_gb': 4.0}, root=tmp_path, outcome=outcome, wall_s=heavybox.BUILD_WALL_S
+    )
     assert argv[-3:] == ['--', 'uv', 'sync']
     assert argv[argv.index('--queue-s') + 1] == f'{heavybox.BUILD_WAIT_S:g}'
     record(argv, ProcessEnd(0, 'exit', 3 * GB, 120.0, 60.0, 'fake', 'k', None))
@@ -520,3 +532,66 @@ def test_an_unenforced_platform_runs_cargo_bare(monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setattr(heavybox.sys, 'platform', 'darwin')
     spelled, kept = heavybox.boxed(_CARGO_TEST, 'test', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json')
     assert (spelled, kept) == (_CARGO_TEST, None)
+
+
+def test_the_reach_counts_memory_held_outside_the_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reach is free now plus every claim's own use, less the reserve: 22.7 GB held by editors is not reachable."""
+    reading = SimpleNamespace(available_bytes=int(30.0 * GB), usage={7: SimpleNamespace(resident_bytes=int(11.1 * GB))})
+
+    one = Holding('cargo', 7, 4, int(12 * GB), {}, 0.0)
+    monkeypatch.setattr(heavybox, 'holdings', lambda: [one])
+    monkeypatch.setattr(heavybox.Reading, 'now', staticmethod(lambda _pids: reading))
+    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 57.3)
+    monkeypatch.setattr(heavybox, 'reserve_mem_gb', lambda: 6.4)
+    assert heavybox.reach_mem_gb() == pytest.approx(30.0 + 11.1 - 6.4, abs=1e-6)  # GB: byte rounding of int(x * GB)
+
+
+def test_a_memory_kill_names_the_crash_it_prints_as_the_box_cap(tmp_path: Path) -> None:
+    """2026-12-15: rustc died at the job's commit cap printing a bus error, read as a toolchain crash."""
+    path = tmp_path / 'outcome.json'
+    write_ended(path, ProcessEnd(-1, 'memory', 3 * GB, 1.0, 1.0, 'fake', 'k', None))
+    said = ' '.join(heavybox.refused(path))
+    assert 'bus error' in said
+    assert 'not a toolchain' in said
+
+
+def _learned_at(tmp_path: Path, jobs: float, peak_gb: float) -> None:
+    outcome = tmp_path / 'cargo.json'
+    record(['--outcome', str(outcome)], ProcessEnd(0, 'exit', int(peak_gb * GB), 60.0, 30.0, 'fake', 'k', None))
+    heavybox.learn_cargo(V1, outcome, CRATE, 'a', jobs=jobs)
+
+
+def _claimed_gb() -> float:
+    return heavybox.cargo_cost(repo=V1, crate=CRATE, source='a', cap_gb=float('inf'))['mem_gb'] / learned.BOX_HEADROOM
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_peak_learned_at_two_jobs_is_claimed_at_four_by_the_per_job_share(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 3 GB peak at -j 2 is the 1 GB base plus 1 GB a job: a four-job box claims 5 GB, whatever box learned it."""
+    monkeypatch.setitem(heavybox.CARGO_COST, 'cpu', 2.0)
+    _learned_at(tmp_path, 2.0, 3.0)
+    monkeypatch.setitem(heavybox.CARGO_COST, 'cpu', 4.0)
+    assert _claimed_gb() == pytest.approx(5.0, abs=1e-3)
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_peak_learned_at_four_jobs_is_claimed_at_two_scaled_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(heavybox.CARGO_COST, 'cpu', 4.0)
+    _learned_at(tmp_path, 4.0, 5.0)
+    monkeypatch.setitem(heavybox.CARGO_COST, 'cpu', 2.0)
+    assert _claimed_gb() == pytest.approx(3.0, abs=1e-3)
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_peak_kept_by_the_old_code_is_read_at_this_box_jobs_and_rewritten(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The old code kept a peak at the box's jobs(), a pure function of its cores and reserve: recoverable here."""
+    monkeypatch.setitem(heavybox.CARGO_COST, 'cpu', 2.0)
+    learned.record_run(V1, 'verify:cargo', (CRATE, 'a'), learned.Run(3.0, 1.0, 1.0), ended=learned.EXITED)
+    assert _claimed_gb() == pytest.approx(3.0, abs=1e-3)
+    kept = learned.run_of(V1, heavybox.CARGO_PRODUCER, (CRATE, 'a'))
+    assert kept is not None
+    assert kept.peak_mem_gb == pytest.approx(5.0, abs=1e-3), 'rewritten at CARGO_CPUS jobs'

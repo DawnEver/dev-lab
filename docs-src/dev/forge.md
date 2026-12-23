@@ -356,14 +356,21 @@ newest commit lacks, or a request status on a served head.
   `asked by <user>; paths a,b; until <iso>`, continued past the forge's limit; the producer is declared at that
   sha under `[tool.dev_lab.requests.<name>]` with `argv`, its need-set `needs` and its size `cpu`, `mem`,
   `wall` (an unsized row is refused), admitted like a part, claimed and settled in the same context --
-  `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>` or `forge try <paths>`,
-  which refuse a sha origin does not serve, that commits no `uv.lock`, or that no served ref heads; asking again
-  overwrites the record in place. A host runs a request off origin's integration branch and trunk only for a
+  `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>` or `forge try <paths>`.
+  PROPOSED (consumer system-level D9): `forge request case --sha <sha> --case <id> [--select <a,b>] --seat
+  <account> [--run]` runs the repository's own case entry, declared as `[tool.dev_lab.requests.case]` (its `argv`
+  ending where the case id goes, plus the `outputs` it writes), on the research seat it is pinned to, as one
+  lab-commons array item (`dev_lab.dev.casestep`); its record and packed outputs read back with `forge records`.
+  Each publisher refuses a sha origin does not serve, that commits no `uv.lock`, or that no served ref heads;
+  asking again overwrites the record in place. A host runs a request off origin's integration branch and trunk only for a
   login its machine file lists in `[requests] authors` (the login the forge recorded posting the request); it
   waits, named, while a git source of its lock or submodules is unreachable here, and its PR is told once after
   `request_unadmitted`. Its verdict (`success`, `failure`) overwrites the request status, naming the host and
   its record. When a PR head moves on, the poller carries each request still waiting unclaimed or failed onto
-  the new head, and settles an unclaimed one past its deadline `error` (`dev_lab.dev.forgerequestreap`). A
+  the new head, and settles an unclaimed one past its deadline -- or, undated, past its class's `starve_after` --
+  `error` (`dev_lab.dev.forgerequestreap`). A seat's request run whose head moved on, landed or is gone is cancelled
+  and settled refused at its commit, naming the tip; `forge run supersede --ref <ref>` settles the requests on a
+  ref's earlier heads too (`dev_lab.dev.forgesupersede`). A
   ref's tip is one candidate per
   part it needs (`base`, and every part its posted parts hand to). The same rule names those
   children ([the integration branch](integration.md)).
@@ -622,9 +629,15 @@ newest N identities); (3) `venvfollow` keying its staleness by the native identi
 Agents read and write the forge only through `python -m dev_lab.dev.forge` (`FORGE-THROUGH-THE-DOOR`);
 no `gh` or `tea` binary is needed.
 
-- Verbs: `issue list|view|create|comment|close|label|claim|status|comments`, `issue comments-since ISO8601`,
+- Verbs: `issue list|view|create|comment|close|label|lock|claim|status|comments`, `issue comments-since ISO8601`,
   `issue view N --comments [--since ISO8601|--last K]` (the thread, oldest first, every page), `issue comment-view ID`,
   `pr list [--state open|closed|all] [--head B] [--limit N]` (`#N [state] head -> base  title  url`, every page read), `pr create|view|close N --reason R` (the reason is commented first; no branch is deleted), `status post|list`. Every verb takes `--json` and returns the same shape on either forge.
+- The board (D410) is named, never numbered (forum PASS 2026-12-17, D656): `board` stands for the issue number in
+  `issue comment|view|lock` and `issue view board --comments`, resolved to the ONE open issue labeled `board`; post
+  with `forge issue comment board --body "<text>"`. Zero or two such issues refuse naming the label door, and a post
+  on a retired board is refused naming the live one (`BOARD-IS-RETIRED`). `issue lock <N|board>` locks an issue
+  through the same call the rollover uses (`dev_lab.dev.boardroll.lock`); a refused lock exits 1 with its
+  `NOT LOCKED` line. There is no unlock verb.
 - A raw `client.call` path is absolute (`f'{client.repo}/issues/1/comments?page=2'`); a relative one is refused.
 - The backend is read off `origin`: `github.com` is GitHub REST, any other host is Gitea (`<host>/api/v1`).
 - When `HARNESS_MACHINE` and `HARNESS_AGENT` are set, every created body opens with

@@ -34,6 +34,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
+from dev_lab.dev.buildidentity import built_by_maturin
 from dev_lab.dev.harness import child_env
 
 if TYPE_CHECKING:
@@ -142,14 +143,16 @@ def _table(path: Path) -> dict[str, Any]:
     return tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
 
 
+def _text(path: Path) -> str | None:
+    return path.read_text(encoding='utf-8') if path.is_file() else None
+
+
 def _maturin_builds(root: Path) -> list[Path]:
     """Each directory a sync of *root* runs maturin in: *root* and its ``[tool.uv.sources]`` path projects."""
     sources: dict[str, Any] = _table(root / 'pyproject.toml').get('tool', {}).get('uv', {}).get('sources', {})
     declared = [cast('dict[str, Any]', one).get('path') for one in sources.values() if isinstance(one, dict)]
     paths = [root, *(root / path for path in declared if isinstance(path, str))]
-    return [
-        one for one in paths if _table(one / 'pyproject.toml').get('build-system', {}).get('build-backend') == 'maturin'
-    ]
+    return [one for one in paths if built_by_maturin(_text(one / 'pyproject.toml'))]
 
 
 def _chosen_from(build: Path, overrides: Iterable[str]) -> bool:

@@ -326,14 +326,14 @@ def _unratified(
     problems: list[str] = []
     for grant in found:
         try:
-            said = _decisions(grant.task, journal).get(grant.n, '') if grant.task else ''
-        except OSError as exc:
-            said = f'unreadable ledger: {exc}'
+            said, unread = _decisions(grant.task, journal).get(grant.n, '') if grant.task else '', ''
+        except (OSError, LookupError) as exc:  # LookupError: no ledger clone here, as on every verification account
+            said, unread = '', f' as far as this host can tell (its ledger is unreadable: {exc})'
         if not USER_RULING.match(said):
             rest = ', '.join(sorted(map(str, changed - held)))
             problems.append(
-                f'{commit[:12]} Forum-Pass: {grant} (rows) is not yet ratified by the user, nor does a receipt cover '
-                f'{rest}'
+                f'{commit[:12]} Forum-Pass: {grant} (rows) is not yet ratified by the user{unread}, nor does a receipt '
+                f'cover {rest}'
             )
     return problems
 

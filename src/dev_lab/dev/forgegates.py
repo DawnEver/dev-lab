@@ -26,12 +26,14 @@ refuses ``forge pr breakglass N`` unless the head carries a ``success`` verdict 
 ADMISSION (v1 ruling D394, :func:`admission`): what a PR needs, computed from its diff rather than decided by each
 seat. Evidence is the forge's verdict (VERDICTS-FROM-THE-FORGE, :func:`parts_gap`): the ``tests/<part>`` statuses at
 the exact head standing PASS -- full, or incremental on a standing base (:func:`dev_lab.dev.increment.stands`) -- or
-red only where the merge base is red too; it is the verdict and the cargo evidence alike, so a box that cannot build
-natively is never asked for a line it cannot produce. A body ``VERDICT`` line (the targeted verify's stamp,
-:data:`dev_lab.dev.logref.MARKER`, plus a cargo test or clippy summary line when the diff touches Rust) is optional
-corroboration, never required; a missing part is named with its head, its producer (the ``tests`` role) and its door. A
-review is required only where the diff touches a path matching ``[tool.dev_lab.ready] substantive`` (globs the repo
-declares; dev-lab hard-codes none). Behind never blocks; only a textual conflict with the target sends a PR back.
+DECIDED FAIL, every required part posted and settled with no other problem (user rulings D166, D167: integrate/main only
+needs its tests run, red or green; promote to main still demands PASS); it is the verdict and the cargo evidence
+alike, so a box that cannot build natively is never asked for a line it cannot produce. A body ``VERDICT`` line (the
+targeted verify's stamp, :data:`dev_lab.dev.logref.MARKER`, plus a cargo test or clippy summary line when the diff
+touches Rust) is optional corroboration, never required; a missing part is named with its head, its producer (the
+``tests`` role) and its door. A review is required only where the diff touches a path matching
+``[tool.dev_lab.ready] substantive`` (globs the repo declares; dev-lab hard-codes none).
+Behind never blocks; only a textual conflict with the target sends a PR back.
 ``EVIDENCE-AT-HEAD`` accepts that evidence beside an ``evidence/*`` status, and a repo declaring ``substantive``
 has ``D323-REVIEWER`` fire on those globs instead of the derived guarded set. ``forge admission`` posts the record.
 
@@ -63,9 +65,9 @@ from dev_lab.dev.increment import Verdict, stands
 from dev_lab.dev.issueref import REF_VERBS
 from dev_lab.dev.lockcheck import FRESHENED
 from dev_lab.dev.logref import MARKER
+from dev_lab.dev.partdoor import WAIT_DOOR, by_ci, tests_kind, tests_producer, verdict_door
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.relock import TITLE as RELOCK_TITLE
-from dev_lab.dev.roles import TESTS, roles_at
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -182,22 +184,13 @@ def base_reds(client: Client, pull: PullRequest) -> frozenset[str]:
         raw = cast('dict[str, object]', client.call('GET', f'{client.repo}/pulls/{pull.number}'))
         base = str(raw.get('merge_base') or '')
         if not base:
-            compared = cast(
-                'dict[str, object]', client.call('GET', f'{client.repo}/compare/{pull.base}...{pull.head_sha}')
-            )
+            compare = f'{client.repo}/compare/{pull.base}...{pull.head_sha}'
+            compared = cast('dict[str, object]', client.call('GET', compare))
             base = str(cast('dict[str, object]', compared.get('merge_base_commit') or {}).get('sha') or '')
         reds = known_reds(client, base) if base else {}
     except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
         return frozenset()
     return frozenset(node for nodes in reds.values() for node in nodes)
-
-
-def _producer(root: Path) -> str:
-    """Who produces a ``tests/<part>``: the family's ``tests`` role binding for *root*'s repo."""
-    try:
-        return f'the tests role, {roles_at(root).of(TESTS)}'
-    except (ValueError, OSError) as why:
-        return f'the tests role (its binding unreadable here: {why})'
 
 
 def parts_gap(
@@ -206,31 +199,33 @@ def parts_gap(
     pull: PullRequest,
     *,
     judge: Callable[[str], Verdict] | None = None,
-    inherited: Callable[[], frozenset[str]] | None = None,
     producer: Callable[[], str] | None = None,
+    ci: Callable[[str], bool] | None = None,
 ) -> str:
     """``''`` when the forge's ``tests/<part>`` statuses at *pull*'s exact head stand as its verdict; else why not.
 
     They stand when :func:`dev_lab.dev.increment.stands` (*judge*) says PASS -- every required part full, or
-    incremental on a standing base (D141) -- or when every red id at the head is red on the merge base too
-    (*inherited*, :func:`base_reds`). Otherwise the gap names the missing or red parts at the head, who produces
-    them (*producer*: the ``tests`` role binding) and the door.
+    incremental on a standing base (D141) -- or a DECIDED FAIL: a FAIL with no problem, every required part posted
+    and settled (user rulings D166, D167: integrate/main lands once its tests ran, red or green; only promote to main,
+    :func:`dev_lab.dev.integrate.promote`, demands PASS). Otherwise the gap names the missing parts at the head, who
+    produces them (*producer*: the ``tests`` role binding) and the door (:func:`dev_lab.dev.partdoor.verdict_door`: a
+    part forge Actions -- *ci*, by context -- ran and left unsettled is re-run by ``forge request full --pr <N>``).
     """
     head = pull.head_sha
     try:
         verdict = judge(head) if judge else stands(root, client, head)
-        if verdict.result is Conclusion.PASS:
-            return ''
-        reds = frozenset(node for nodes in known_reds(client, head).values() for node in nodes)
-        if verdict.result is Conclusion.FAIL and reds and reds <= (inherited or (lambda: base_reds(client, pull)))():
-            return ''
-        why = '; '.join(verdict.problems) or verdict.result.name
+        if verdict.result is Conclusion.PASS or (verdict.result is Conclusion.FAIL and not verdict.problems):
+            return ''  # PASS, or a decided FAIL (D166)
+        problems, why = verdict.problems, '; '.join(verdict.problems) or verdict.result.name
+    except subprocess.CalledProcessError as failed:  # this checkout's git read (HeadAbsent), never the forge's verdict
+        return f'head {head[:12]} is unreadable in this checkout: {failed}'
     except (ForgeCallFailed, ValueError, OSError, subprocess.SubprocessError) as failed:
-        why = f'unreadable ({failed})'
-    by = (producer or (lambda: _producer(root)))()
+        problems, why = (), f'the verdict is unreadable ({failed})'
+    ci = ci or by_ci(root, head, tests_kind(root))
+    door = verdict_door(problems, ci, head, pull.number) if problems else WAIT_DOOR
     return (
-        f'the forge tests/<part> verdict at head {head[:12]} does not stand: {why}; produced by {by} -- door: wait '
-        f'for that producer to post it, or python -m dev_lab.dev.forge request full (VERDICTS-FROM-THE-FORGE)'
+        f'VERDICTS-FROM-THE-FORGE: the tests/<part> verdict at head {head[:12]} does not stand: {why}; produced by '
+        f'{(producer or (lambda: tests_producer(root)))()} -- door: {door}'
     )
 
 
@@ -413,7 +408,7 @@ def _evidence(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     if any(one.context.startswith(EVIDENCE_PREFIX) and one.state == 'success' for one in statuses):
         return []
     inherited = lambda: base_reds(client, pull)  # noqa: E731 -- read only for a red
-    parts = lambda: parts_gap(root, client, pull, inherited=inherited)  # noqa: E731 -- the forge's verdict
+    parts = lambda: parts_gap(root, client, pull)  # noqa: E731 -- the forge's verdict
     paths = changed_paths(client, pull.number)
     found = admission(
         paths, pull.body, conflict=False, substantive=(), inherited=inherited, parts=parts, relock=rolling_relock(pull)

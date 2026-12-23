@@ -60,6 +60,7 @@ from dev_lab.dev.prcurrent import ready_refusals
 from dev_lab.dev.producer import ProducerExit
 from dev_lab.dev.roles import HPC, MERGE, PRUNE, REVIEW, roles_at
 from dev_lab.dev.trunkbehind import step as trunk_step
+from dev_lab.dev.trunkred import tick as trunk_red
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgeproduce import Produced
@@ -150,6 +151,8 @@ def prompt(
             say(f'[serve] upper-ready: {line}')
         if not light:
             security_step(root, built, say=say)  # tests/security on each unjudged head: a merge condition
+        for line in trunk_red(root, built, policy.integration):  # D178 (1): each base red to its owner's backlog
+            say(f'[serve] trunk-red: {line}')
         glass = break_glass(root, policy, repo)
         red = scarce_red(root, policy.integration, repo, lambda sha: status_list(built, sha))
         for one in (

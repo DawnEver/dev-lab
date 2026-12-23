@@ -37,6 +37,14 @@ NOT EVERY SHIPPED SCRIPT IS A HOOK, and the distinction is enforced rather than 
 reads exactly like a hook that passed. :data:`KINDS` is the registry, :data:`SCRIPTS` is derived from
 the directory, and :func:`undeclared` is two-sided: a script shipped without a row and a row naming
 no script are both named. :func:`run_hook` refuses a fragment for the same reason the kinds exist.
+
+A COMMIT NO HOOK SEES still passes the commit-msg stage (HOOKS-ARE-WIRED): a family door that commits where git
+runs no stage -- the relock on a CI runner, the claim's ``commit-tree`` -- hands its message to
+:func:`stamped_message`, which runs ``run commit-msg`` on it as the installed shim would and returns what the rows
+stamped (``Forge-Host``, the head gate's ``hooks-wired`` mark), never an exemption keyed on who commits. The stage
+runs as the DOOR, with no session (:func:`dev_lab.dev.labsession.machine_env`): a door stamps a session itself
+(:func:`dev_lab.dev.labsession.trailers`) or carries none, and a session row would judge the checkout's own branch,
+which a door's commit need not be on (the claim is cut from the integration checkout).
 """
 
 from __future__ import annotations
@@ -45,17 +53,20 @@ import argparse
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
 from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
+from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev.githooks import runner
 from dev_lab.dev.githooks.table import STAGES
 from dev_lab.dev.harness import PYTHON_ENV, child_env
+from dev_lab.dev.labsession import machine_env
 
 __all__ = [
     'FRAGMENT',
@@ -65,6 +76,7 @@ __all__ = [
     'KINDS',
     'SCRIPTS',
     'SCRIPT_TIMEOUT_S',
+    'STAGE_TIMEOUT_S',
     'WRAPPER',
     'HookNotShipped',
     'NoBash',
@@ -75,6 +87,7 @@ __all__ = [
     'main',
     'run_hook',
     'scripts_of_kind',
+    'stamped_message',
     'undeclared',
 ]
 
@@ -274,6 +287,37 @@ def run_hook(name: str, args: Sequence[str] = (), *, cwd: Path | None = None) ->
         )
         return 1
     return done.returncode
+
+
+#: The wall on the one commit-msg stage :func:`stamped_message` runs for a door's commit.
+STAGE_TIMEOUT_S: Final = 1800.0
+
+
+def stamped_message(tree: Path, message: str, refused: Callable[[str], Exception]) -> str:
+    """*message* passed through *tree*'s commit-msg stage: the text the rows left, stamps included.
+
+    The stage runs in *tree* as ``python -m dev_lab.dev.githooks run commit-msg <file>`` under this interpreter
+    (every commit-msg row is ``kit_only``), as the installed shim would, with no session (the module docstring says
+    why); a repo declaring no family hooks runs no row and gets *message* back unchanged.
+
+    Raises:
+        Exception: *refused* (the calling door's own refusal) when the stage exits non-zero, naming the exit code and
+            the commit's subject; the rows' own output went to the console.
+
+    """
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}commit-msg-') as held:
+        file = Path(held) / 'COMMIT_EDITMSG'
+        file.write_text(message, encoding='utf-8', newline='\n')
+        stage = [sys.executable, '-m', 'dev_lab.dev.githooks', 'run', 'commit-msg', str(file)]
+        code = _door.run(stage, check=False, timeout=STAGE_TIMEOUT_S, cwd=tree, env=machine_env(tree)).returncode
+        if code:
+            subject = message.partition('\n')[0]
+            msg = (
+                f'the family commit-msg stage exited {code} on `{subject}` in {tree} (its rows said why above).\n'
+                'Door: correct what the rows name, then run the same command again'
+            )
+            raise refused(msg)
+        return file.read_text(encoding='utf-8')
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -64,6 +64,26 @@ def test_requeue_opens_every_unsettled_full_part_and_keeps_a_full_pass(server, t
     assert any(line.startswith('tests/jmag: PASS at scope full, kept') for line in lines)
 
 
+def test_requeue_opens_a_part_that_was_only_ever_released(server, tmp_path: Path) -> None:
+    """Measured 2026-12-22: a PR head's ``tests/cargo``, released four times and never settled, was skipped unsaid.
+
+    PLANTED CONTROL: a context that is no part (the review's status) is never opened.
+    """
+    _, repo = clone_pair(tmp_path)
+    tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
+    built = client(GITEA, Loopback(server))
+    given_back = 'released: inconclusive (exit 3) -- no part class=environment'
+    answer('GET', '/api/v1/user', (200, {'login': 'integrator'}))
+    answer('GET', f'{GAPI}/statuses/{tip}', (200, [
+        {'id': 1, 'context': 'tests/cargo', 'status': 'error', 'description': given_back},
+        {'id': 2, 'context': 'tests/review', 'status': 'error', 'description': 'no answer'},
+        {'id': 4, 'context': 'tests/security', 'status': 'success', 'description': 'clean'},
+    ]))  # fmt: skip
+    answer('POST', f'{GAPI}/statuses/{tip}', (201, {'id': 9, 'context': 'tests/cargo', 'status': 'pending'}))
+    lines = requeue_full(repo, built, tip, now=datetime.now(UTC), served=lambda _sha: 0, tests='hpc')
+    assert _posted() == {'tests/base': 'pending', 'tests/cargo': 'pending'}, lines
+
+
 def test_requeue_leaves_a_live_claim_to_its_holder(server, tmp_path: Path) -> None:
     _, repo = clone_pair(tmp_path)
     tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')

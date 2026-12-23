@@ -118,8 +118,15 @@ def test_a_linked_worktree_is_refused(tmp_path: Path) -> None:
     assert '.git' in line
 
 
-def _plain(path: Path, home: Path, *, approved: str = 'user: drop the stray venv', **declared: str) -> tuple[int, str]:
-    return cloneremove.remove_plain(path, approved, census=tuple, declared=declared, home=home)
+def _plain(
+    path: Path,
+    home: Path,
+    *,
+    approved: str = 'user: drop the stray venv',
+    bases: list[Path] | None = None,
+    **declared: str,
+) -> tuple[int, str]:
+    return cloneremove.remove_plain(path, approved, census=tuple, declared=declared, home=home, bases=bases or [])
 
 
 def test_a_plain_directory_is_removed_with_its_size_and_the_words_recorded(tmp_path: Path) -> None:
@@ -184,6 +191,37 @@ def test_outside_home_and_a_filesystem_root_are_refused(tmp_path: Path) -> None:
     code, line = _plain(root, root)
     assert code == 1
     assert 'filesystem root' in line
+
+
+def test_a_directory_under_a_declared_storage_base_is_removed(tmp_path: Path) -> None:
+    lab = tmp_path / 'lab'
+    store = lab / 'repo' / 'lane-output' / 'lane' / 'store'
+    store.mkdir(parents=True)
+    (store / 'rows.bin').write_bytes(b'x' * 64)
+    code, line = _plain(store, tmp_path / 'home', approved='user: delete the runaway store', bases=[lab])
+    assert code == 0, line
+    assert not store.exists()
+    assert '64 bytes' in line
+
+
+def test_a_storage_base_itself_is_refused(tmp_path: Path) -> None:
+    lab = tmp_path / 'lab'
+    lab.mkdir()
+    code, line = _plain(lab, tmp_path / 'home', bases=[lab])
+    assert code == 1
+    assert lab.is_dir()
+    assert 'storage base' in line
+
+
+def test_storage_bases_read_the_folder_each_root_lives_under(tmp_path: Path) -> None:
+    lab = tmp_path / 'lab'
+    roots = {
+        'venvs': f'{lab.as_posix()}/{{repo}}/venvs',
+        'uv_cache': f'{lab.as_posix()}/uv-cache',
+        'odd': tmp_path.anchor,
+    }
+    assert cloneremove.storage_bases({'storage': {'roots': roots}}) == [lab]
+    assert cloneremove.storage_bases({}) == []
 
 
 def test_no_words_no_plain_removal(tmp_path: Path) -> None:

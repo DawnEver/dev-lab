@@ -20,7 +20,8 @@ from lab_commons.hpc.allocation import Allocation, render
 
 from dev_lab.dev.forgeclaim import Serving
 from dev_lab.dev.forgehosts import HostCard
-from dev_lab.dev.forgerequest import SEAT_LABEL, TASK_LABEL, TESTS, Declared, parse_line, request_line
+from dev_lab.dev.forgerequest import TESTS, Declared
+from dev_lab.dev.forgerequestline import SEAT_LABEL, TASK_LABEL, parse_line, request_line
 from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR, RequestBound, bound_of, seat_collect
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgetry import room
@@ -29,7 +30,9 @@ from dev_lab.dev.roles import HPC, Executor, Roles
 NOW = datetime(2026, 12, 3, 12, tzinfo=UTC)
 SHA = 'a' * 40
 PATHS = ('tests/test_a.py',)
-BOUND = RequestBound(cpu=4.0, mem_gb=16.0, wall_s=7200.0, max_cores=6.0)
+BOUND = RequestBound(cpu=4.0, mem_gb=16.0, wall_s=7200.0)
+#: The seat grant's request cap (user 2026-12-10: 16 outside CI), here 6, named by its source.
+CAP = (6.0, 'uon-free request_cores = 6')
 #: The roles binding the repo's tests to the verification seats of the cluster (#1480).
 _VERIFICATION_TESTS = Roles({'tests': Executor(HPC, cluster='ada', grant_role='verification')})
 REQ = Candidate('r', 'main', SHA, 'linux', REQUEST, NOW, 'slurm:u', number=7, producer=TESTS, paths=PATHS)
@@ -47,7 +50,7 @@ def _seat(
     taken = ClaimPass(
         Path(), none, Serving('linux', 'ada/alice'), none, NOW, none, None, dry_run=True, repo='r',
         supply=Supply('slurm:u', Resources({'cpu': 64.0, 'mem_gb': 256.0})),
-        size=lambda _w, _n: {'cpu': 1.0}, seat_role=role, request_bound=bound,
+        size=lambda _w, _n: {'cpu': 1.0}, seat_role=role, request_bound=bound, request_cap=CAP,
     )  # fmt: skip
     taken.requests[SHA, TESTS, PATHS] = declared or _declared()
     return taken
@@ -64,12 +67,12 @@ def test_a_request_over_the_bound_waits_naming_the_bound() -> None:
     assert 'wall' in _seat(declared=_declared(wall_s=3 * 3600.0))._seat_refusal(REQ)
 
 
-def test_max_cores_holds_a_request_past_the_cores_running_requests_hold() -> None:
+def test_the_request_cap_holds_a_request_past_the_cores_running_requests_hold() -> None:
     taken = _seat()
     taken.seat_runs['c' * 40] = 'request/3'
     taken.request_cores = 5.0
     why = taken._seat_refusal(REQ)
-    assert 'max_cores 6' in why
+    assert 'past the request cap uon-free request_cores = 6' in why
     assert 'hold 5 core(s)' in why
     taken.request_cores = 4.0
     assert taken._seat_refusal(REQ) == '', 'PLANTED CONTROL: 4 held + 2 asked fits 6'
@@ -87,8 +90,9 @@ def _pinned(seat: str, task: str = 'toolchain') -> Candidate:
     return dataclasses.replace(REQ, labels=(f'{SEAT_LABEL}{seat}', f'{TASK_LABEL}{task}'))
 
 
-def _record(accounts: dict[str, str], hours: float = 1.0) -> str:
-    return render(Allocation(NOW + timedelta(hours=hours), {}, accounts=accounts))
+def _record(accounts: dict[str, str], hours: float | None = 1.0) -> str:
+    expires = None if hours is None else NOW + timedelta(hours=hours)
+    return render(Allocation(expires, {}, accounts={a: frozenset(t.split(',')) for a, t in accounts.items()}))
 
 
 def _research(declared: Declared | None = None, record: str | None = None) -> ClaimPass:
@@ -101,7 +105,7 @@ def test_a_research_seat_claims_only_a_request_pinned_for_the_task_the_record_as
     assert _research()._seat_refusal(_pinned('alice')) == ''
     assert 'unpinned request' in _research()._seat_refusal(REQ)
     other = _research()._seat_refusal(_pinned('alice', 'migration'))
-    assert 'assigned to task toolchain, not migration' in other
+    assert 'assigned to task(s) toolchain, not migration' in other
     assert ASSIGN_DOOR in other
     assert 'pinned to seat bob' in _research()._seat_refusal(_pinned('bob'))
     unassigned = _research(record=_record({'carol': 'toolchain'}))._seat_refusal(_pinned('alice'))
@@ -112,11 +116,24 @@ def test_a_research_seat_claims_only_a_request_pinned_for_the_task_the_record_as
     assert 'is unassigned' in none._seat_refusal(_pinned('alice')), 'no record at all: unassigned'
 
 
-def test_a_research_seat_keeps_the_bound_and_max_cores() -> None:
+def test_a_research_seat_serves_every_task_it_is_assigned_with_no_expiry() -> None:
+    """User ruling 2026-12-20: many-to-many, no time limit; the bare slug matches the request's slug@authority."""
+    shared = _research(record=_record({'alice': 'toolchain,migration'}, hours=None))
+    assert shared._seat_refusal(_pinned('alice', 'toolchain@abc123')) == ''
+    assert shared._seat_refusal(_pinned('alice', 'migration@def456')) == ''
+    exact = _research(record=_record({'alice': 'toolchain@abc123'}, hours=None))
+    assert exact._seat_refusal(_pinned('alice', 'toolchain@abc123')) == ''
+    # Planted control: another authority under the same slug is another task.
+    assert 'not toolchain@zzz' in exact._seat_refusal(_pinned('alice', 'toolchain@zzz'))
+    assert '<task slug>' in ASSIGN_DOOR
+    assert '--until' not in ASSIGN_DOOR
+
+
+def test_a_research_seat_keeps_the_bound_and_the_request_cap() -> None:
     assert 'cpu 8 > 4' in _research(_declared(cpu=8.0))._seat_refusal(_pinned('alice'))
     held = _research()
     held.request_cores = 5.0
-    assert 'max_cores 6' in held._seat_refusal(_pinned('alice'))
+    assert 'request_cores = 6' in held._seat_refusal(_pinned('alice'))
 
 
 def test_a_verification_seat_leaves_a_request_pinned_elsewhere() -> None:
@@ -150,19 +167,19 @@ def test_only_the_tests_producer_runs_as_a_cluster_part() -> None:
 
 
 def test_a_request_waits_while_a_run_of_its_commit_holds_the_seat() -> None:
-    taken = _seat(bound=RequestBound(4.0, 16.0, 7200.0, 16.0))
+    taken = _seat(bound=RequestBound(4.0, 16.0, 7200.0))
     taken.seat_runs[SHA] = 'tests/base'
     assert 'run of its commit' in taken._seat_refusal(REQ)
 
 
 def test_bound_of_reads_the_table_and_refuses_a_bad_key() -> None:
-    table = {'requests': {'cpu': 4, 'mem': '16 GiB', 'wall': '2 h', 'max_cores': 6}}
+    table = {'requests': {'cpu': 4, 'mem': '16 GiB', 'wall': '2 h'}}
     assert bound_of(table) == BOUND
     assert bound_of({}) is None
     with pytest.raises(ValueError, match='max_cores'):
-        bound_of({'requests': {'cpu': 4, 'mem': '16 GiB', 'wall': '2 h'}})
-    with pytest.raises(ValueError, match='cpu <= max_cores'):
-        bound_of({'requests': {**table['requests'], 'cpu': 8}})
+        bound_of({'requests': {**table['requests'], 'max_cores': 6}})  # the cap is the grant's request_cores
+    with pytest.raises(ValueError, match='cpu must be a positive'):
+        bound_of({'requests': {**table['requests'], 'cpu': 0}})
     with pytest.raises(ValueError, match='gpu'):
         bound_of({'requests': {**table['requests'], 'gpu': 1}})
 

@@ -28,7 +28,8 @@ from dev_lab.dev.branchactivity import UNKNOWN
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgehosts import HostCard, card_owners, publish, read_cards
-from dev_lab.dev.forgerequest import UndeclaredRequest, request_context, request_line
+from dev_lab.dev.forgerequest import UndeclaredRequest, request_context
+from dev_lab.dev.forgerequestline import request_line
 from dev_lab.dev.hostsissue import HOSTS_TITLE
 from dev_lab.dev.platformparts import Part
 
@@ -211,6 +212,33 @@ def test_the_queue_shows_progress_hosts_and_why_work_waits(server, tmp_path: Pat
     lines = forgequeueshow.render(again)
     assert any('running 40/93 done 12/93' in line for line in lines)
     assert any(line.strip().startswith('pr') and 'box-g lacking cpu' in line for line in lines)
+
+
+def test_a_card_kept_live_only_by_its_held_tick_says_it_is_not_serving_this_repo(
+    server, tmp_path: Path, monkeypatch
+) -> None:
+    """Live 2026-12: a card unticked for 18 days read LIVE with full supply. PLANTED CONTROL: one ticked 1 min ago."""
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'home' / 'config.toml'))
+    repo, tips = _origin(tmp_path)
+    ticked, since, seen = NOW - timedelta(days=18), NOW - timedelta(hours=2), NOW - timedelta(minutes=1)
+    held = {'pid': 4242, 'since': since.isoformat(), 'phase': 'serving other', 'seen': seen.isoformat()}
+    busy = _card('ada/alice', 'linux', ticked, supply={'cpu': 64}, held=held)
+    fresh = _card('box-g', 'windows', NOW - timedelta(minutes=1), supply={'cpu': 8})
+    _forge_of(tips, [busy, fresh])
+    seen_view = forgequeue.view(repo, client(FORGE, Loopback(server)), fetch=lambda _root: None)
+    assert [(h['host'], h['stale'], h['held_only']) for h in seen_view['hosts']] == [
+        ('ada/alice', False, True),
+        ('box-g', False, False),
+    ]
+    lines = forgequeueshow.render(seen_view)
+    alice, g = (next(line for line in lines if line.startswith(f'  {h}')) for h in ('ada/alice', 'box-g'))
+    assert (
+        f'ticked {ticked.isoformat()}  held since {since.isoformat()} in serving other (seen {seen.isoformat()})'
+        in alice
+    )
+    assert 'own tick 432 h 00 min ago: alive, not serving this repo' in alice
+    assert 'STALE' not in alice
+    assert g == f'  {"box-g":<20} {"windows":<8} ticked {fresh.ticked}  supply cpu=8  holds nothing', 'as today'
 
 
 def test_a_candidate_no_host_admits_names_each_host_and_what_it_lacks(server, tmp_path: Path, monkeypatch) -> None:
@@ -530,12 +558,13 @@ def test_an_in_flight_run_that_lost_ids_names_the_whole_command_that_reads_them(
     """
     sha = 'c' * 40
     row = {'candidate': f'integrate/main@{sha[:12]}:base', 'sha': sha, 'owner': 'ada/alice', 'login': 'alice'}
-    lost = row | {'progress': 'running 1/1 done 0/1; 4649 ids lost over 3 rounds'}
+    lost = row | {'progress': 'running 1/1 done 0/1; 4649 ids run again over 3 rounds'}
     clean = row | {'progress': 'running 1/1 done 0/1'}
     view_ = {'now': NOW.isoformat(), 'queue': [], 'in_flight': [lost, clean], 'hosts': [], 'starved': []}
     lines = forgequeueshow.render(view_)
     flying = lines[lines.index('in flight:') + 1 :][:2]
-    assert flying[0].endswith(f'4649 ids lost over 3 rounds -- read them: python -m dev_lab.dev.forge run show {sha}')
+    door = f'python -m dev_lab.dev.forge run show {sha}'
+    assert flying[0].endswith(f'4649 ids run again over 3 rounds -- read them: {door}')
     assert flying[1].endswith('running 1/1 done 0/1')
 
 

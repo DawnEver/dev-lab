@@ -15,11 +15,13 @@ from the donor's base interpreter (seconds, no packages) and lays into its ``sit
 * :data:`BORROW_PTH`, sorted last, which ``site.addsitedir``-s the donor's ``site-packages``: every third-party
   package and the donor's own ``.pth`` files (their donor paths land after ours, so they never win).
 
-The overlay is published like any build (``.venv`` -> ``.venvs/<key>-<stamp>``) and carries :data:`BORROWED`, the
-donor environment's path. Console-script shims (every ``[console_scripts]``/``[gui_scripts]`` entry point) are not
-laid: they embed the donor's interpreter and would run the donor's source. Every OTHER file of the donor's scripts
-directory is a native executable a wheel ships (``ruff``, ``typos``) that the hooks start by name; :func:`_carry`
-links it (a copy across volumes), since an overlay without it fails every commit.
+The overlay is published like any build (``.venv`` -> ``.venvs/<key>-<stamp>``) and carries
+:data:`~dev_lab.dev.venvpointer.BORROWED`, the donor environment's path. Console-script shims (every
+``[console_scripts]``/``[gui_scripts]`` entry point) are not laid: they embed the donor's interpreter and would run
+the donor's source; the project's own are installed over the overlay
+(:func:`dev_lab.dev._dep_bootstrap.own_entry_points`). Every OTHER file of the donor's scripts directory is a
+native executable a wheel ships (``ruff``, ``typos``) that the hooks start by name; :func:`_carry` links it
+(a copy across volumes), since an overlay without it fails every commit.
 A repo that declares natives borrows too (D142): its natives' rewritten editables point at this worktree's source,
 and :func:`dev_lab.dev._dep_bootstrap.borrow` builds only them into the overlay (``uv pip install --no-deps -e``),
 so the dependency layer is shared and only the native module is built per worktree.
@@ -31,7 +33,14 @@ dev-lab, every overlay laid on it imported that kit, and ENV-BEHIND-LOCK refused
 donor with any mismatch is passed over; :func:`dev_lab.dev.venvfollow.stamp` refuses to stamp one.
 
 RECLAIM SPARES A LENT ENVIRONMENT: :func:`borrowers` names every overlay, in any worktree of the repository, that
-reads an environment; :func:`dev_lab.dev.venvcurrent.reclaim` keeps an environment while one does.
+reads an environment; :func:`dev_lab.dev.venvcurrent.reclaim` keeps an environment while one does. A LENDING TREE
+KEEPS ITS ENVIRONMENTS (incident 2026-12-16: the machine pass took a merged, idle donor's env, and two worktrees'
+overlays lost ``lab_commons`` and ``dev_lab`` mid-run): :func:`lends` is the one reason every reclaim of a WHOLE
+tree's environments reads -- :func:`dev_lab.dev.machinereclaim.lane_envs`, :func:`dev_lab.dev.reclaim.leases` and
+every named removal (:func:`dev_lab.dev.reclaim.removed_approved`, the scratch discard: live 2026-12-17, ``worktrees
+--remove`` took a lender and its borrower's verify died on ``No module named 'lab_commons'``). Its line names the
+borrower's two doors: its own environment (``dep --sync --root``: a fresh sync, no borrow), or its removal first.
+An overlay whose lender is gone anyway meets :func:`dev_lab.dev.commonsfloor.lender_gone`, never a bare traceback.
 """
 
 from __future__ import annotations
@@ -39,6 +48,7 @@ from __future__ import annotations
 import configparser
 import os
 import shutil
+import sys
 import tomllib
 from importlib import metadata
 from pathlib import Path
@@ -49,12 +59,10 @@ import lab_commons.launch as _door
 from dev_lab.dev import lockpins
 from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.venvpath import VENV_LAYOUTS
-from dev_lab.dev.venvpointer import HOME, named
+from dev_lab.dev.venvpointer import BORROWED, HOME, env_checkout, named
 
-__all__ = ['BORROWED', 'BORROW_PTH', 'borrowers', 'donor', 'lay_overlay', 'site_packages', 'unpinned']
+__all__ = ['BORROW_PTH', 'borrowers', 'donor', 'lay_overlay', 'lends', 'site_packages', 'unpinned']
 
-#: The file at an overlay's root naming the environment it borrows (one absolute path).
-BORROWED: Final = 'borrowed-env.txt'
 #: The ``.pth`` that adds the donor's ``site-packages``; ``zz`` sorts it after every rewritten editable.
 BORROW_PTH: Final = 'zz_borrowed_env.pth'
 
@@ -105,7 +113,8 @@ def _carry(env: Path, prefix: Path, lent: Path) -> None:
 def unpinned(env: Path, lock: Path) -> str:
     """Each git distribution *env* holds at another commit than *lock* pins, named; ``''`` when all match.
 
-    An overlay is read through to the environment it borrows (:data:`BORROWED`), its own ``site-packages`` first.
+    An overlay is read through to the environment it borrows (:data:`~dev_lab.dev.venvpointer.BORROWED`), its own
+    ``site-packages`` first.
     """
     places = [site_packages(env)]
     if (mark := env / BORROWED).is_file():
@@ -207,6 +216,25 @@ def borrowers(env: Path, *, checkouts: tuple[Path, ...] | None = None) -> tuple[
             ):
                 found.append(overlay)
     return tuple(found)
+
+
+def lends(tree: Path, *, checkouts: tuple[Path, ...] | None = None) -> str:
+    """Why *tree*'s environments stay: ``lends <env> to N overlay(s), first <overlay> -- <doors>``; ``''``: none lent.
+
+    *checkouts* are the worktrees of *tree*'s repository when the caller already listed them; an overlay in *tree*
+    itself goes with it and never counts.
+    """
+    home = Path(tree) / HOME
+    others = None if checkouts is None else tuple(c for c in checkouts if Path(c).resolve() != Path(tree).resolve())
+    for env in sorted(home.iterdir()) if home.is_dir() else ():
+        if env.is_dir() and (users := [u for u in borrowers(env, checkouts=others) if not u.is_relative_to(tree)]):
+            borrower = env_checkout(users[0]) or users[0]
+            return (
+                f'lends {env} to {len(users)} overlay(s), first {users[0]} -- give that borrower its own '
+                f'environment: {sys.executable} -m dev_lab.dev.dep --sync --root {borrower} (a fresh sync, no '
+                f'borrow); or remove it first: {sys.executable} -m dev_lab.dev.worktrees --remove {borrower.name}'
+            )
+    return ''
 
 
 # ORIGINAL: 2026-12-05, a worktree borrows a built environment of its key

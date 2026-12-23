@@ -9,6 +9,7 @@ import ast
 import contextlib
 import io
 import json
+import os
 import re
 import runpy
 import shutil
@@ -43,7 +44,18 @@ from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.jobparts import systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
 from dev_lab.dev.ostiers import SHARD_JOB
-from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, ambient_venvs, family_venv
+from dev_lab.dev.pythontoolchain import (
+    FAMILY_VENV,
+    MACOS_PROVISION,
+    PATCH_ENV,
+    PATCH_GUARD,
+    PATCH_MACOS_PROVISION,
+    PATCH_SYNC_FLAGS,
+    SYNC_FLAGS,
+    ambient_venvs,
+    family_venv,
+)
+from dev_lab.dev.rusttoolchain import CHANNEL
 from dev_lab.dev.taskkeys import REVIEW_TASK, secret_name
 
 #: A repo declares no placement: the roles are the kinds the test carries (_roles_fixtures; EVERY_CI by default).
@@ -152,6 +164,7 @@ def test_the_matrix_is_the_command_s_output_and_merge_ready_decides_before_the_r
         'matrix': '${{ steps.matrix.outputs.matrix }}',
         'event': '${{ env.PARTS_EVENT }}',
         'pending': '${{ steps.pending.outputs.pending }}',
+        'python': '${{ steps.python.outputs.python }}',
     }
     (computed,) = [step for step in jobs['parts']['steps'] if step.get('id') == 'matrix']
     event = '--event "$PARTS_EVENT" --changed-from "$CHANGE_BASE"'
@@ -438,9 +451,12 @@ def test_after_promote_the_nightly_job_sweeps_every_branch_integration_now_conta
 
 def test_a_shared_step_list_is_declared_once_and_expanded_in_every_job(tmp_path: Path) -> None:
     ci = _base_ci(tmp_path)
-    setups = [job['steps'][:3] for name, job in ci['jobs'].items() if name not in ('review', 'measurement')]
+    setups = [job['steps'][:3] for name, job in ci['jobs'].items() if name not in ('review', 'measurement', 'part')]
     assert ci['jobs']['review']['steps'][0] == setups[0][0], 'the review checks the head out as DATA, no setup'
     assert all(steps == setups[0] for steps in setups)
+    part = ci['jobs']['part']['steps']
+    assert part[0]['run'] == PATCH_GUARD, 'a part row checks its resolved patch first (ciworkflowrefusals.pinned)'
+    assert part[1:3] == setups[0][:2], 'then the same setup, its interpreter that exact patch'
     assert setups[0][0]['with'] == {'ref': '${{ env.HEAD_SHA }}', 'fetch-depth': 0}
     measured = ci['jobs']['measurement']['steps'][:3]
     assert measured[1:] == setups[0][1:]
@@ -661,10 +677,11 @@ def test_a_declared_cache_renders_one_cache_step_keyed_on_its_file_just_before_t
         'uses': 'actions/cache@v4',
         'with': {'path': 'output/cache/corpus', 'key': "corpus-${{ runner.os }}-${{ hashFiles('corpus.lock') }}"},
     }
-    assert [step for step in steps if 'actions/cache' in step.get('uses', '')] == [steps[setup - 1]], 'one step'
-    assert not any('actions/cache' in step.get('uses', '') for step in jobs['part-linux']['steps']), (
-        'PLANTED CONTROL: no cache declared, no cache step'
-    )
+    caches = [step for step in steps if 'actions/cache' in step.get('uses', '') and 'if' not in step]
+    assert caches == [steps[setup - 1]], 'one step (the toolchain cache is conditional)'
+    assert not any(
+        'actions/cache' in step.get('uses', '') and 'if' not in step for step in jobs['part-linux']['steps']
+    ), 'PLANTED CONTROL: no cache declared, no cache step'
 
 
 def _forgets_keys(job: dict[str, Any]) -> bool:
@@ -1645,7 +1662,7 @@ def test_both_merge_jobs_sync_through_the_repo_s_setup(tmp_path: Path) -> None:
     """
     base = _base_ci(tmp_path)['jobs']
     for job in ('merge-ready', 'merge-rejudge'):
-        assert any(step.get('run') == f'uv sync --frozen {RUNNER_SYNC_FLAGS}' for step in base[job]['steps']), job
+        assert any(step.get('run') == f'uv sync --frozen {SYNC_FLAGS}' for step in base[job]['steps']), job
     (tmp_path / 'pyproject.toml').write_text(
         ACTIONS_REPO + '[tool.dev_lab.ci."ci.yml"]\n[tool.dev_lab.ci._steps]\n'
         'setup = [{ name = "Brew", run = "@macos-python@" },'
@@ -1655,7 +1672,7 @@ def test_both_merge_jobs_sync_through_the_repo_s_setup(tmp_path: Path) -> None:
     narrowed = workflows(tmp_path)['ci.yml']['jobs']
     for job in ('merge-ready', 'merge-rejudge'):
         runs = [str(step.get('run', '')) for step in narrowed[job]['steps']]
-        assert f'uv sync --frozen {RUNNER_SYNC_FLAGS} --extra dev' in runs, job
+        assert f'uv sync --frozen {SYNC_FLAGS} --extra dev' in runs, job
         assert not any('--all-extras' in run for run in runs), job
 
 
@@ -1779,12 +1796,12 @@ def test_every_job_syncs_only_the_declared_extras_and_a_part_adds_its_own_needs(
     (tmp_path / 'pyproject.toml').write_text(ACTIONS_REPO + _EXTRAS, encoding='utf-8')
     flow = workflows(tmp_path)['ci.yml']
     runs = _sync_runs(flow)
-    assert f'uv sync --frozen {RUNNER_SYNC_FLAGS} --extra dev' in runs
+    assert f'uv sync --frozen {SYNC_FLAGS} --extra dev' in runs
     assert not any('--all-extras' in run for run in runs)
     part = [step['run'] for step in flow['jobs']['part']['steps'] if step.get('name') == "Sync the part's extras"]
     assert part == [
         (
-            f'uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen {RUNNER_SYNC_FLAGS} '
+            f'uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen {PATCH_SYNC_FLAGS} '
             '$(uv run --no-sync python -m dev_lab.dev.depneeds flags --part "${{ matrix.part }}")'
         )
     ]
@@ -1824,18 +1841,102 @@ def test_a_layer_syncing_every_extra_is_refused_by_name() -> None:
 
 
 def test_every_syncing_job_provisions_the_macos_interpreter_before_it_syncs(tmp_path: Path) -> None:
-    """dev-lab #1105: a part on macOS runs on Homebrew's Python and its Tk, installed in the same job, before any sync.
+    """dev-lab #1105: a job on macOS runs on the interpreter installed in the same job, before any sync.
 
-    The rendered sync names that interpreter on macOS and the uv-managed one elsewhere (:data:`RUNNER_SYNC_FLAGS`).
+    A job naming :data:`PATCH_ENV` installs and syncs onto that exact patch; every other job onto the family minor.
     """
     _hosted(tmp_path)
     for name, flow in workflows(tmp_path).items():
         for job_name, job in flow.get('jobs', {}).items():
             runs = [step.get('run', '') for step in job.get('steps', [])]
             syncs = [at for at, run in enumerate(runs) if 'uv sync' in run]
+            pinned = PATCH_ENV in job.get('env', {})
+            flags, provision = (PATCH_SYNC_FLAGS, PATCH_MACOS_PROVISION) if pinned else (SYNC_FLAGS, MACOS_PROVISION)
             if syncs:
-                assert MACOS_PROVISION in runs[: syncs[0]], (name, job_name)
-                assert all(RUNNER_SYNC_FLAGS in runs[at] for at in syncs), (name, job_name)
+                assert provision in runs[: syncs[0]], (name, job_name)
+                assert all(flags in runs[at] for at in syncs), (name, job_name)
+
+
+def test_every_shard_of_a_part_installs_the_one_exact_interpreter_its_parts_job_resolved(tmp_path: Path) -> None:
+    """dev-lab tests/base@macos 2026-12-17: ``shards unsettled: 1,2,3/4 cpython-3.14.10-darwin; 4/4 ...3.14.11``.
+
+    The shards of one run took the runner image's Python, which moved a patch mid-rollout. Now ``parts`` resolves the
+    exact patch ONCE -- the interpreter its own sync installed -- and every row of the matrix names it
+    (:data:`PATCH_ENV`): an empty one fails the row first, by name; it never falls back to the minor. The row installs
+    it uv-managed on macOS, Windows and Linux alike, and on macOS proves its Tk (#1105).
+    """
+    _hosted(tmp_path)
+    jobs = workflows(tmp_path)['ci.yml']['jobs']
+    parts = jobs['parts']
+    runs = [str(step.get('run', '')) for step in parts['steps']]
+    resolve = next(at for at, step in enumerate(parts['steps']) if step.get('id') == 'python')
+    assert any(SYNC_FLAGS in run for run in runs[:resolve]), 'it reads the interpreter its own sync installed'
+    assert 'platform.python_version()' in runs[resolve]
+    assert 'if' not in parts['steps'][resolve], 'every run resolves it, whatever its matrix'
+    assert parts['outputs']['python'] == '${{ steps.python.outputs.python }}'
+    part = jobs['part']
+    assert part['env'][PATCH_ENV] == '${{ needs.parts.outputs.python }}', 'every shard: the one resolved patch'
+    steps = part['steps']
+    assert steps[0]['run'] == PATCH_GUARD, 'an empty patch fails the row before any step reads it'
+    assert steps[0]['shell'] == 'bash'
+    assert f'env.{PATCH_ENV} ||' not in json.dumps(steps), 'no fallback: an empty patch is refused, never guessed'
+    assert SYNC_FLAGS not in json.dumps(steps), 'a row never syncs onto the bare minor'
+    syncs = [at for at, step in enumerate(steps) if 'uv sync' in str(step.get('run', ''))]
+    assert syncs
+    assert all(PATCH_SYNC_FLAGS in str(steps[at]['run']) for at in syncs)
+    install = next(at for at, step in enumerate(steps) if step.get('run') == PATCH_MACOS_PROVISION)
+    assert install < syncs[0]
+    assert steps[install]['if'] == "${{ runner.os == 'macOS' }}"
+    assert 'lacks Tk (#1105)' in steps[install]['run']
+    for name, flow in workflows(tmp_path).items():
+        assert 'brew install python' not in json.dumps(flow), name
+
+
+def _fake_uv_printing(root: Path, said: str) -> Path:
+    """A ``uv`` whose every call prints *said* (and exits 0): the parts job's view of its own interpreter."""
+    root.mkdir(parents=True, exist_ok=True)
+    uv = root / 'uv'
+    uv.write_text(f'#!/usr/bin/env bash\nprintf "{said}"\n', encoding='utf-8', newline='\n')
+    uv.chmod(0o755)
+    return root
+
+
+@pytest.mark.parametrize(('said', 'published'), [('3.14.11', 'python=3.14.11\n'), ('', None)])
+def test_the_parts_job_publishes_its_interpreter_or_fails_by_name(
+    tmp_path: Path, said: str, published: str | None
+) -> None:
+    """The one source every row reads: a version it cannot read fails ``parts``, never an empty output."""
+    _hosted(tmp_path / 'repo')
+    parts = workflows(tmp_path / 'repo')['ci.yml']['jobs']['parts']
+    run = next(step['run'] for step in parts['steps'] if step.get('id') == 'python')
+    output = tmp_path / 'output'
+    output.write_text('', encoding='utf-8')
+    path = _fake_uv_printing(tmp_path / 'bin', said)
+    env = {**unlocated(), 'GITHUB_OUTPUT': str(output), 'PATH': f'{path}{os.pathsep}{os.environ["PATH"]}'}
+    bash = shutil.which('bash') or 'bash'
+    done = subprocess.run(
+        [bash, '-e', '-c', run], env=env, capture_output=True, text=True, encoding='utf-8', check=False
+    )
+    if published is None:
+        assert done.returncode != 0
+        assert 'could not read its own interpreter' in done.stdout + done.stderr
+        assert output.read_text(encoding='utf-8') == ''
+    else:
+        assert done.returncode == 0, done.stderr
+        assert output.read_text(encoding='utf-8') == published
+
+
+def test_the_self_hosted_runners_keep_their_host_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONTROL for the arms above: a runner behind the ACL downloads no interpreter; no job names a resolved patch."""
+    monkeypatch.setattr(ciworkflows, 'repo_forge', lambda _root: 'gitea')
+    flows = workflows(tmp_path)
+    assert set(flows) == _GITEA_BASE
+    for name, flow in flows.items():
+        assert flow['env']['UV_PYTHON'] == 'python3', name
+        assert flow['env']['UV_PYTHON_DOWNLOADS'] == 'never', name
+        text = json.dumps(flow)
+        assert PATCH_ENV not in text, name
+        assert PATCH_GUARD not in text, name
 
 
 @pytest.mark.parametrize(
@@ -1892,7 +1993,7 @@ def test_a_venv_on_the_runner_s_python3_is_refused_at_render_and_the_placeholder
     manifest.write_text(_AMBIENT_CHECK.format(venv=ciworkflowrefusals.VENV_PLACEHOLDER), encoding='utf-8')
     (step,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert step['run'] == FAMILY_VENV + ' "$RUNNER_TEMP/door"'
-    monkeypatch.setattr(ciworkflows, 'FAMILY_VENV', family_venv('3.99'))
+    monkeypatch.setattr(ciworkflowrefusals, 'FAMILY_VENV', family_venv('3.99'))
     (moved,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert '--python 3.99' in moved['run']
 
@@ -1974,3 +2075,21 @@ def test_a_merge_step_dispatches_nothing_on_an_unmerged_line() -> None:
             [sh, '-c', script], env={'said': said}, capture_output=True, text=True, encoding='utf-8', check=True
         )
         assert 'merged=true' not in out.stdout, run
+
+
+def test_the_linux_base_part_installs_the_family_toolchain_with_clippy_before_its_tests(tmp_path: Path) -> None:
+    """dev-lab #2024: the runner's rustup holds only stable, so the clippy control xfailed in CI and never ran.
+
+    The Linux tests/base row installs :data:`CHANNEL` with clippy, cached, before it syncs; no other row pays for it.
+    """
+    _hosted(tmp_path)
+    steps = workflows(tmp_path)['ci.yml']['jobs']['part']['steps']
+    rust = [step for step in steps if CHANNEL in json.dumps(step)]
+    assert [step.get('uses', step.get('run', '')).split(' --')[0] for step in rust] == [
+        'actions/cache@v4', f'rustup toolchain install {CHANNEL}'
+    ]  # fmt: skip
+    assert '--component clippy' in rust[1]['run']
+    assert all(step['if'] == "${{ matrix.part == 'base' && runner.os == 'Linux' }}" for step in rust)
+    assert '@rust-channel@' not in json.dumps(steps), 'the placeholder renders'
+    produce = next(at for at, step in enumerate(steps) if 'jobparts produce' in step.get('run', ''))
+    assert steps.index(rust[1]) < produce

@@ -45,6 +45,7 @@ from lab_commons.compute.measured import Measured
 from lab_commons.compute.presence import cached
 from lab_commons.config import config_path, section
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.accountcores import measured_grants
 from lab_commons.hpc.allocation import resolve
 from lab_commons.hpc.cluster import Runner, Unreachable, probe, scancel, submitter
 from lab_commons.hpc.config import Config
@@ -58,23 +59,21 @@ from lab_commons.hpc.provider import SlurmAccount, unmeasured
 from lab_commons.hpc.records import held_cells, run_shas
 from lab_commons.hpc.run import _STARTED as STARTED  # the one spelling of a started task's squeue states
 from lab_commons.hpc.run import NoRoom, cancel_run, job_name, load_state, submit_run, withdraw_pending
-from lab_commons.hpc.shell import INCREMENTAL, RunSpec
+from lab_commons.hpc.shell import RunSpec
 from lab_commons.hpc.slurm import FORGE_SESSION, Snapshot
 from lab_commons.hpc.watch import PENDING, settle
 from lab_commons.resources import Engine
 
-from dev_lab.dev import cargostep, hpcusage, quotawatch
+from dev_lab.dev import cargostep, cargowall, casestep, hpcusage, quotawatch
 from dev_lab.dev.diskusage import Usage, read_usage
-from dev_lab.dev.forgecarry import carry_from, env_carries, reached_tests, read_by
+from dev_lab.dev.forgecarry import carry_from, env_carries, read_by
 from dev_lab.dev.forgedemand import seat_builds
 from dev_lab.dev.forgeoom import learn_floors, oom_floors, task_files, task_items
 from dev_lab.dev.forgerecords import read_allocation
 from dev_lab.dev.forgerunstate import Cluster, Draining, Killed, Run, Stalled, Standing, Started, Unrecorded
-from dev_lab.dev.forgescope import ReachedFiles
+from dev_lab.dev.forgescope import scoped_files
 from dev_lab.dev.forgestuck import parse_duration, remote_path
 from dev_lab.dev.hpcaccount.prep import proven
-from dev_lab.dev.increment import affected
-from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.slurmkilled import KILLED_FIELDS, killed_jobs
 from dev_lab.dev.slurmstall import FORGE_JOB, stalled_tasks
@@ -82,26 +81,9 @@ from dev_lab.dev.slurmstall import FORGE_JOB, stalled_tasks
 __all__ = [
     'SlurmCluster',
     'progress_text',
-    'scoped_files',
     'slurm_cluster',
     'standing_of',
 ]
-
-
-def scoped_files(root: Path, run: Run) -> ReachedFiles | None:
-    """What an INCREMENTAL *run* submits: the test files its diff reaches; ``None`` -- everything -- otherwise.
-
-    A FULL run, a reach in doubt and a reach of nothing all run everything
-    (:func:`dev_lab.dev.forgecarry.reached_tests`). An integration run naming a base runs what ``git diff base sha``
-    reaches (:func:`dev_lab.dev.increment.affected`, D141).
-    """
-    if run.base:
-        tests = affected(root, run.base, run.sha)
-        return ReachedFiles(tests) if tests else None
-    if run.scope != INCREMENTAL:
-        return None
-    reached = reached_tests(root, load_policy(root).integration, run.sha)
-    return ReachedFiles(reached) if reached else None
 
 
 def progress_text(where_: Progress) -> str:
@@ -144,6 +126,10 @@ class SlurmCluster:
             return []
         return job_ids(state)
 
+    def finished(self, run: Run) -> bool:
+        """Whether the recorded run of *run*'s sha and part ended: its state holds the record it was folded into."""
+        return 'record' in load_state(run.sha, run.platform, self.machine, self._runners())[0]
+
     def orphans(self, run: Run) -> list[str]:
         """Jobs Slurm holds under this account with *run*'s job name (``run-<sha12>-<part>``), one id per array.
 
@@ -165,9 +151,9 @@ class SlurmCluster:
             vocabulary=vocabulary_at(self.root, run.sha),
             part=run.platform,
             pack_from=self.root,
-            builds=seat_builds(self.root, run.sha),
+            builds=cargowall.cold_priced(run.platform, seat_builds(self.root, run.sha), self.root, run.sha),
             only=scoped_files(self.root, run),
-            **entry_of(run.platform),
+            **entry_of(run.platform, run.request),
         )
         state = submit_run(
             spec,
@@ -334,14 +320,17 @@ class SlurmCluster:
         """
         state, shell = load_state(run.sha, run.platform, self.machine, self._runners())
         names = ','.join((job_name(run.sha, run.platform), *run.job_aliases))
-        lines = shell(f"date +%s; squeue -h --me -n {names} -t {STARTED} -o '%i|%M'", None).split()
+        lines = shell(f"date +%s; squeue -h -r --me -n {names} -o '%i|%M|%T'", None).split()
         now = float(lines[0])
         measured = Measured.of(learned.learned(run.repo_url))
         cost, safety = self.config.cost, self.config.policy.safety
         manifests: dict[str, dict[str, Any]] = {}
         tasks: list[Started] = []
-        for row in lines[1:]:
-            job_id, _, elapsed = row.partition('|')
+        rows = [row.split('|') for row in lines[1:]]
+        pending = sum(1 for *_, at in rows if at == 'PENDING')
+        for job_id, elapsed, at in rows:
+            if at not in STARTED.split(','):
+                continue
             base, _, index = job_id.partition('_')
             ids: list[list[str]] = []
             for one in state['rounds']:
@@ -353,7 +342,9 @@ class SlurmCluster:
                     ids = [list(item.get('ids', ())) for item in manifests[run_dir]['items'][start:stop]]
             seconds = sum(measured.estimate(ids, cost)[0]) if ids else cost.seconds
             tasks.append(Started(job_id, now - parse_duration(elapsed), seconds * safety))
-        return Draining(now, tuple(tasks))
+        rounds = state['rounds']
+        ended = len(rounds) > 1 or (bool(rounds) and len(rounds[-1]['shards']) > pending + len(tasks))
+        return Draining(now, tuple(tasks), pending, ended)
 
     def cancel_tasks(self, run: Run, ids: list[str]) -> list[str]:
         """``scancel`` exactly these tasks of *run*, under the account holding its run state."""
@@ -367,12 +358,9 @@ class SlurmCluster:
         The supply also lists AND counts the needs this checkout's prep job proved on a compute node (:func:`proven`):
         a part's demand asks one of each need, and a proven tool is no seat -- every task may run it (``math.inf``).
         """
-        read: list[tuple[Snapshot, str, int | None]] = []
-        probed: list[tuple[Grant, Snapshot]] = []
-        for grant in self.machine.grants:
-            snapshot = probe(self.connect(grant), grant.slurm_account)
-            read.append((snapshot, snapshot.quota.default_qos, grant.concurrent_cores))
-            probed.append((grant, snapshot))
+        grants = self.machine.grants
+        probed = measured_grants([(grant, probe(self.connect(grant), grant.slurm_account)) for grant in grants])
+        read = [(snapshot, snapshot.quota.default_qos, grant.concurrent_cores) for grant, snapshot in probed]
         usage = self.quota()
         left = quotawatch.admitted_files(usage, policy := quotawatch.declared_lines())
         account = SlurmAccount(read, files=math.inf if left is None else left)
@@ -392,8 +380,9 @@ class SlurmCluster:
         }
         day = hpcusage.parse(shell(hpcusage.COMMAND, None))  # the ONE sacct read: the budget's and the card's
         return Standing(
-            supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed), cores_held(probed)
-        )
+            supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed), cores_held(probed),
+            request_cap=(grants[0].request_cores, grants[0].request_cores_source),
+        )  # fmt: skip
 
     @property
     def scope(self) -> str:
@@ -409,23 +398,24 @@ def cores_held(probed: Sequence[tuple[Grant, Snapshot]]) -> str:
     """
     said = [
         f'{grant.user}/{grant.slurm_account} holds {sum(one.cpus for one in snapshot.usage.values()):g} '
-        f'of {grant.concurrent_cores}'
+        f'of {grant.concurrent_cores} from {grant.concurrent_cores_source}'
         for grant, snapshot in probed
         if grant.concurrent_cores is not None
     ]
     return f'concurrent_cores: {", ".join(said)} (pending + running)' if said else ''
 
 
-def entry_of(part: str) -> dict[str, str]:
-    """``RunSpec`` ``entry`` and ``items`` of *part* -- the cargo part's own (:mod:`dev_lab.dev.cargostep`), else none.
+def entry_of(part: str, request: str = '') -> dict[str, str]:
+    """``RunSpec`` ``entry`` and ``items`` of *part* or the request context *request*; none for a pytest part.
+
+    The cargo part's own (:mod:`dev_lab.dev.cargostep`); a case request's (:mod:`dev_lab.dev.casestep`, PROPOSED D9).
 
     A part whose items are not pytest ids runs one ``module:function`` per item, listed in the prep job
     (lab-commons pr/toolchain/arch-part-entry): exit 0 passes, any other exit rejects, a raise is an environment
     error. Every other part is pytest (``{}``).
     """
-    if part == cargostep.PART:
-        return {'entry': cargostep.ITEM_ENTRY, 'items': cargostep.ITEMS_ENTRY}
-    return {}
+    step = casestep if casestep.is_case(request) else cargostep if part == cargostep.PART else None
+    return {'entry': step.ITEM_ENTRY, 'items': step.ITEMS_ENTRY} if step is not None else {}
 
 
 def job_ids(state: dict[str, Any]) -> list[str]:

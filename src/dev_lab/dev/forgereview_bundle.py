@@ -19,11 +19,14 @@ trusts NOTHING the producer wrote that it can read or derive from the forge (D3)
     against the FORGE's merge base, :func:`~dev_lab.dev.reviewforgediff.matches_forge` against the forge's own diff);
   - it reads the declaration FRESH from the forge's integration branch, and hands the reviewer the FORGE's diff,
     never the producer's;
+  - its prompt carries the family review lenses, every lens it was recorded to have MISSED on an earlier PR first
+    (user ruling D171, :mod:`dev_lab.dev.judgelenses`): the loop the retired seat first review ran, now the judge's;
   - a binary change to a path the declaration calls code (:func:`~dev_lab.dev.forgereview_scope.is_code`) is
     ``REQUEST_CHANGES``: no reviewer can read it, so it is never approved unread;
   - it posts its verdict as its own identity: ``APPROVED`` only when every reviewer ran (``ok`` or ``skipped``,
-    at least one ``ok``) and none found a security finding -- every other finding is advice (user ruling 2026-11-06)
-    -- ``REQUEST_CHANGES`` naming them otherwise. A login
+    at least one ``ok``) and none found a security finding -- every other finding is a design or correctness
+    finding that never holds the merge and is filed as a backlog row of the PR's task at landing (user rulings
+    2026-11-06 and D173, :mod:`dev_lab.dev.judgefindings`) -- ``REQUEST_CHANGES`` naming them otherwise. A login
     (Gitea's ``judge_login``) posts a PR REVIEW; a GitHub App (``judge_app``, :mod:`~dev_lab.dev.forgeapp`) posts
     the check run :data:`~dev_lab.dev.forgecontexts.JUDGE_CHECK` on the head, ``success`` or ``failure`` with the
     findings as its output -- the one verdict a ruleset can require from that App alone.
@@ -71,6 +74,8 @@ from dev_lab.dev.forgereview_declared import (
 from dev_lab.dev.forgereview_findings import Findings, FindingsInvalid, parse_findings
 from dev_lab.dev.forgereview_scope import gather, is_code
 from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.judgefindings import ADVICE_HEADING, SECURITY_HEADING, finding_line
+from dev_lab.dev.judgelenses import taught
 from dev_lab.dev.platformparts import REVIEW_CONTEXT
 from dev_lab.dev.reviewbundle import BundleRefused
 from dev_lab.dev.reviewgate import (
@@ -79,6 +84,7 @@ from dev_lab.dev.reviewgate import (
     standing_verdicts,
 )
 from dev_lab.dev.reviewgitauth import hold
+from dev_lab.dev.reviewlenses import judge_payload
 from dev_lab.dev.reviewruntime import review_runtimes
 
 if TYPE_CHECKING:
@@ -161,12 +167,9 @@ def _rendered(found: Findings, bundle: reviewbundle.Bundle) -> Verdict:
         f'**Review** of `{bundle.head_sha[:12]}` over `{bundle.base_sha[:12]}..{bundle.head_sha[:12]}` (bundle)',
         f'Reviewers: {who}',
     ]
-    for title, rows in (('Security (holds the merge)', blocking), ('Advice', rest)):
+    for title, rows in ((SECURITY_HEADING, blocking), (ADVICE_HEADING, rest)):
         if rows:
-            lines = [
-                f'- `{one.id}` **{one.severity}** {one.file}:{one.anchor} [{one.rule}] {one.summary}' for one in rows
-            ]
-            parts.append(f'### {title}\n' + '\n'.join(lines))
+            parts.append(f'### {title}\n' + '\n'.join(finding_line(one) for one in rows))
     if not found.findings:
         parts.append('No findings.')
     return Verdict(_CHANGES if blocking else _APPROVE, '\n\n'.join(parts))
@@ -208,9 +211,13 @@ def fetch_from(url: str) -> Fetch:
 
 def judge_one(
     client: Client, review: Review, pull: PullRequest, *, runtimes: Mapping[str, Mapping[str, Any]], fetch: Fetch,
-    run: Callable[[Sequence[str], Path, Mapping[str, str]], str] = run_command,
+    run: Callable[[Sequence[str], Path, Mapping[str, str]], str] = run_command, taught: Sequence[str] = (),
 ) -> Verdict | str:  # fmt: skip
-    """The verdict on *pull*'s head, built from the head the judge fetched itself; a line when nothing can post yet."""
+    """The verdict on *pull*'s head, built from the head the judge fetched itself; a line when nothing can post yet.
+
+    The judge's prompt carries the family review lenses, the *taught* ones -- the lenses it missed before
+    (:func:`dev_lab.dev.judgelenses.taught`) -- first (user ruling D171).
+    """
     said = f'#{pull.number} {pull.head_sha[:12]}'
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}review-judge-') as scratch:
         where = Path(scratch)
@@ -226,14 +233,15 @@ def judge_one(
             return f'{said}: the bundle or the forge could not be read, retried next run: {failed}'
         if (unread := _unread_code(bundle, review)) is not None:
             return unread
-        out = _reviewed(client, review, pull, bundle, diff=diff, runtimes=runtimes, run=run, where=where)
+        out = _reviewed(client, review, pull, bundle, diff=diff, runtimes=runtimes, run=run, where=where,
+                        taught=taught)  # fmt: skip
     return out if isinstance(out, str) else _verdict_of(out, bundle, said)
 
 
 def _reviewed(
     client: Client, review: Review, pull: PullRequest, bundle: reviewbundle.Bundle, *, diff: str,
     runtimes: Mapping[str, Mapping[str, Any]],
-    run: Callable[[Sequence[str], Path, Mapping[str, str]], str], where: Path,
+    run: Callable[[Sequence[str], Path, Mapping[str, str]], str], where: Path, taught: Sequence[str] = (),
 ) -> Findings | str:  # fmt: skip
     """The bundle command's findings over *bundle*, or the line said when there are none yet (retried next run).
 
@@ -250,7 +258,8 @@ def _reviewed(
             return reviewbundle.judge(bundle, filled, diff=diff, run=lambda final, env: timed(final, where, env))
 
         try:
-            return parse_findings(gather(reviewed, [argv], (), once, where, pr_body=pull.body))
+            return parse_findings(gather(reviewed, [argv], (), once, where, pr_body=pull.body,
+                                         principles=judge_payload(taught)))  # fmt: skip
         except ReviewPending as waiting:
             return f'{said}: {BATCH_PENDING} {waiting}; nothing posted, the next run resumes it'
         except (OSError, FindingsInvalid) as failed:
@@ -294,14 +303,19 @@ def judge_pending(
     me = client.whoami()
     if (other := _not_the_judge(client, review, me)) is not None:
         return [f'{integration} declares {other}: it judges nothing']
-    said = []
+    said: list[str] = []
+    try:  # D171: the lenses this judge missed before lead its prompts; an unread record is retried next run
+        missed = taught(client)
+    except _UNREAD as failed:
+        missed = ()
+        said.append(f'the missed lenses could not be read, judged with the table alone: {failed}')
     for pull in pr_list(client):
         if pull.base != integration or pull.draft or not pull.head_sha:
             continue
         try:
             if not _called_due(client, pull.head_sha) or reviewed_by(client, pull, me):
                 continue
-            outcome = judge_one(client, review, pull, runtimes=runtimes, fetch=fetch, run=run)
+            outcome = judge_one(client, review, pull, runtimes=runtimes, fetch=fetch, run=run, taught=missed)
             if isinstance(outcome, Verdict):
                 post_verdict(client, pull, outcome)
                 said.append(f'#{pull.number} {pull.head_sha[:12]}: {outcome.event}')

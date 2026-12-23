@@ -9,17 +9,23 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
 * ``processes`` -- this user's processes there: pid, parent, elapsed seconds, command line;
 * ``ticks`` -- every tick lock under ``<root>/serve`` and its holder record (pid, start, phase;
   :mod:`dev_lab.dev.tickholder`);
-* ``log`` -- the last :data:`~.lookslurm.LOG_LINES` lines of the account's ONE tick/cron log, ``<root>/serve/tick.log``
-  (:data:`~dev_lab.dev.hpcaccount.spec.TICK_LOG`: one poller per account, ONE-LOGIN-POLLER);
+* ``log [<pattern>]`` -- the last :data:`~.lookslurm.LOG_LINES` lines of the account's ONE tick/cron log,
+  ``<root>/serve/tick.log`` (:data:`~dev_lab.dev.hpcaccount.spec.TICK_LOG`: one poller per account, ONE-LOGIN-POLLER);
+  with an extended regex *pattern*, the last of its lines that match (:func:`~.looktick.log_command`; the pattern
+  is judged here and crosses as one quoted word, :func:`~.lookwords.log_pattern`);
+* ``kit`` -- the dev-lab kit checkout the tick runs: branch, HEAD, commits behind ``origin/<declared ref>`` as the
+  LAST fetch saw it and that fetch's age (it never fetches), the env key the tick computes and whether the venv is
+  built for it, the venv in use and the last ``[tick] kit dev-lab`` line, stamped (:func:`~.looktick.kit_command`);
 * ``crontab`` -- ``crontab -l``, refused (exit 2) when it holds more than the account's one poller, naming each line
   (ONE-LOGIN-POLLER, :func:`~dev_lab.dev.hpcaccount.cronline.crontab_refusal`);
 * ``stuck <path>`` -- why entries under ``~/<path>`` cannot be removed (measured 2026-11-23: 206,412 entries kept
   with "Operation not permitted" and no read could say why): ``id``, the filesystem type, ``ls -ld`` and
   ``lsattr -d`` of every ancestor (GPFS keeps no such flags: ``lsattr`` says so), the owners and modes counted,
   the directories lacking ``u+wx``, and ``stat``/``lsattr``/``getfacl`` of one sample file;
-* ``inventory <path>`` -- what ``~/<path>`` holds before it is archived or cleaned: each entry's files, bytes and
+* ``inventory [<path>]`` -- what ``~/<path>`` holds before it is archived or cleaned: each entry's files, bytes and
   newest change, and every git checkout in it judged pushed or NOT PUSHED (:mod:`~dev_lab.dev.hpcaccount.inventory`,
-  whose rows are printed instead of the raw lines);
+  whose rows are printed instead of the raw lines); no path (or ``.``) is the home root, walked within a wall-clock
+  bound (past it: refused, exit 2) and followed by the account's quota (O75); a name may be hidden (``.cache``);
 * ``failed`` -- the account's Slurm jobs of the last 24 h (``sacct``), failed first: id, name, state, exit, elapsed,
   CPU time against CPUs allocated (a job at 2 % CPU waits on a lock or the network);
 * ``job <id|name>`` -- one job's ``sacct`` rows, then the tail of the log ITS KIND writes, which is never
@@ -61,6 +67,9 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   university seats), each path marked ok or failed with its error (:func:`~.lookmodule.seats_command`): Ansys's own
   ``ansysli_util -printavail`` and ``-liusage``, ``lmstat -a`` against the server's resolved IP, ``lmdiag`` naming
   the failing daemon port; LS-DYNA has no info flag that cannot start a solve, so it is skipped, said;
+* ``locks`` -- whether a ``flock`` held on the login host stops a compute node, on the account's own storage
+  (:mod:`~.looklock`): a control on the same node, then one short compute step, then ONE verdict. Its only write is
+  the probe file under ``<root>/cache``, removed on exit;
 * ``tutorials <module>`` -- on the login host, read-only: after ``module load`` and the OpenFOAM environment
   sourced as ``checkout openfoam`` does (:data:`~.lookmodule.FOAM_ENV`), each case under ``$FOAM_TUTORIALS`` (a dir
   with ``system/controlDict``) as ``<path> TAB <solver>``, bounded (:data:`~.lookmodule.TUTORIALS_WALK`), then a count;
@@ -86,8 +95,8 @@ refused (exit 2, :data:`~.lookproc.OUTSIDE_TICK`) naming
 the door: ``look ... ticks`` gives the holder's pid, ``look ... processes`` its descendants.
 
 There is no free-form command: each read is a fixed shell line whose only inputs are the declared root, a repo
-name of :data:`~.lookwords.REPO_NAME`'s shape and a home-relative path of such names
-(``stuck``, ``inventory``), so the door cannot write. Anything else is refused naming the set. A verification
+name of :data:`~.lookwords.REPO_NAME`'s shape, a home-relative path of such names (``stuck``, ``inventory``) and a
+quoted ``log`` pattern, so the door cannot write. Anything else is refused naming the set. A verification
 account needs this session's integrator role, as every verb (:func:`~dev_lab.dev.hpcaccount.division.reached_machine`).
 """
 
@@ -111,6 +120,7 @@ from dev_lab.dev.hpcaccount.cronline import crontab_refusal
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import config_source_of, declared_target, layer_target
 from dev_lab.dev.hpcaccount.lookcheckout import checkout_command, compute_step
+from dev_lab.dev.hpcaccount.looklock import ASK, holding, lock_rows
 from dev_lab.dev.hpcaccount.lookmodule import (
     find_command,
     license_rows,
@@ -132,16 +142,15 @@ from dev_lab.dev.hpcaccount.lookproc import (
 )
 from dev_lab.dev.hpcaccount.lookslurm import (
     BUILD_LOGS,
-    LOG_LINES,
     build_log_command,
     job_command,
     pending_command,
     preps_command,
     runs_command,
 )
-from dev_lab.dev.hpcaccount.lookwords import home_path, module_and
+from dev_lab.dev.hpcaccount.looktick import kit_command, log_command
+from dev_lab.dev.hpcaccount.lookwords import home_path, listed_path, module_and
 from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND, route
-from dev_lab.dev.hpcaccount.spec import TICK_LOG
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
 
@@ -156,10 +165,11 @@ STALE_KIT_DOOR: Final = (
 READS: Final = {
     'processes': "this user's processes on the declared login host",
     'ticks': 'every tick lock under <root>/serve and who holds it',
-    'log': "the tail of the account's one tick/cron log",
+    'log': "the tail of the account's one tick/cron log; with a pattern, of its matching lines (log [<pattern>])",
+    'kit': 'the kit checkout the tick runs: branch, HEAD, behind its ref at the last fetch, env key, venv, last line',
     'crontab': 'crontab -l',
     'stuck': 'why entries under ~/<path> cannot be removed (stuck <path>)',
-    'inventory': 'what ~/<path> holds: entries, and each git checkout pushed or not (inventory <path>)',
+    'inventory': 'what ~/<path> holds: entries, each git checkout pushed or not; no path: the home and its quota',
     'failed': "the account's Slurm jobs of the last 24 h, failed first",
     'assoc': "this user's Slurm associations: account|partition|qos (sacctmgr)",
     'job': "one Slurm job's sacct rows and the tail of its log (job <id|name>)",
@@ -169,6 +179,7 @@ READS: Final = {
     'licenses': "license seats per feature, total and in use, of a module's license servers (licenses <module>)",
     'seats': 'measured seat counts per feature, every read-only path marked ok or failed (seats <module>)',
     'checkout': 'a tiny deck run on a compute node: license checked out, status, wall (checkout <module> <tool>)',
+    'locks': 'whether a flock held on the login host stops a compute node, measured on the shared storage',
     'tutorials': 'every OpenFOAM tutorial case and its solver, after module load (tutorials <module>)',
     'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
@@ -179,14 +190,15 @@ READS: Final = {
     'proc': "one tick process's state, wait channel and open files (proc <pid>)",
     'stack': "one tick process's Python stack via py-spy, else proc (stack <pid>)",
 }
-#: The reads that take an argument: ``stuck`` and ``inventory`` a home-relative path of such names.
-_TAKES = {'stuck': 'path', 'inventory': 'path', 'job': 'job id or name', 'proc': 'pid', 'stack': 'pid'}
+#: The reads that take an argument: ``stuck`` a home-relative path of such names.
+_TAKES = {'stuck': 'path', 'job': 'job id or name', 'proc': 'pid', 'stack': 'pid'}
 #: Why each read can print nothing: an empty answer says why it is empty (every-wall-teaches).
 EMPTY: Final = {
     'processes': 'no process of this user runs on the declared login host',
     'ticks': 'no tick lock under <root>/serve: no tick runs now (its last output: look ... log)',
-    'log': '<root>/serve/tick.log is empty or absent: the cron poller never wrote it (look ... crontab); '
-    "a job's output is in its own log: look ... failed, then look ... job <id|name>",
+    'log': '<root>/serve/tick.log is empty or absent, or no line matches the pattern: the cron poller never wrote '
+    "it (look ... crontab); a job's output is in its own log: look ... failed, then look ... job <id|name>",
+    'kit': 'the kit read printed nothing: the login shell ran no line',
     'crontab': 'crontab -l printed nothing',
     'stuck': 'the path printed nothing',
     'inventory': 'the path holds nothing',
@@ -199,6 +211,7 @@ EMPTY: Final = {
     'licenses': 'module load, lmstat and lstc_qrun printed nothing',
     'checkout': 'the compute step printed nothing',
     'seats': 'the compute step printed nothing',
+    'locks': 'no probe file could be made under <root>/cache, or its lock was not taken',
     'find': 'module load printed nothing and no install root was found',
     'tutorials': 'module load and the walk printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
@@ -227,12 +240,14 @@ _ROOTED_READS: Final[dict[str, Callable[[str, str], str]]] = {
     'proc': lambda arg, root: in_tick(pid := pid_of(arg), root) + proc_command(pid),
     'stack': lambda arg, root: in_tick(pid := pid_of(arg), root) + stack_command(pid),
     'pending': lambda arg, _root: pending_command(arg),
+    'log': lambda arg, root: log_command(root, arg),
+    'inventory': lambda arg, _root: inventory.command(listed_path(arg)),
     **{read: functools.partial(build_log_command, read) for read in BUILD_LOGS},
 }
 
 
 def command_of(what: str, repo: str, root: str) -> str:
-    """The fixed shell line of read *what* (*repo*: the path of ``stuck`` and ``inventory``) under *root*.
+    """The fixed shell line of read *what* (*repo*: its one argument string) under *root*.
 
     Raises:
         ValueError: not one of :data:`READS`, or a repo that is not a checkout name -- named, nothing run.
@@ -251,8 +266,6 @@ def command_of(what: str, repo: str, root: str) -> str:
         raise ValueError(msg)
     if repo:
         home_path(repo, _TAKES[what])
-    if what == 'inventory':
-        return inventory.command(repo)
     if what == 'job':
         return job_command(repo, root)
     serve = shlex.quote(f'{root}/serve')
@@ -263,10 +276,11 @@ def command_of(what: str, repo: str, root: str) -> str:
             'for f in *.lock; do [ -e "$f" ] || continue; echo "== $f"; '
             'if [ -s "$f.holder" ]; then cat "$f.holder"; echo; else echo "(no holder record)"; fi; done'
         ),
-        'log': f'tail -n {LOG_LINES} {shlex.quote(f"{root}/serve/{TICK_LOG}")}',
+        'kit': kit_command(root),
         'crontab': 'crontab -l 2>&1',
         'runs': runs_command(root),
         'code': code_command(root),
+        'locks': ASK,
         'preps': preps_command(root),
         'assoc': ASSOC_COMMAND,
         'failed': (
@@ -354,8 +368,10 @@ def look(
             return 2
         shell = pin(grant, target.host)
         command = command_of(what, repo, target.root)
-        if on_compute or what in {'checkout', 'seats'}:
+        if on_compute or what in {'checkout', 'locks', 'seats'}:
             command, where = _on_compute(grant, shell, command)
+        if what == 'locks':
+            command = holding(command, target.root)
         out = shell(command, None)
     except subprocess.TimeoutExpired as slow:
         say(f'look: {user}: refused -- the read ran past {slow.timeout:.0f} s')
@@ -370,6 +386,7 @@ def look(
         'modules': module_rows,
         'licenses': license_rows,
         'seats': license_rows,
+        'locks': lock_rows,
     }.get(what, _lines)
     shown = rows(out)
     for line in shown:
@@ -382,7 +399,7 @@ def look(
     if what == 'crontab' and (why := crontab_refusal(out)):
         say(f'look: {user}: refused -- {why}')
         return 2
-    return 0
+    return 2 if what == 'inventory' and any(line.startswith(inventory.REFUSED) for line in shown) else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -393,7 +410,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         'repo',
         nargs='*',
-        help='the path of stuck/inventory, the pattern of modules, <module> <tool> of where, '
+        help='the path of stuck/inventory, the pattern of log/modules, <module> <tool> of where, '
         '<module> of licenses, <module> <name> of find',
     )
     parser.add_argument(

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dev_lab.dev._frozen_rows import DOOR, Citation, citation_problems, row_changes
+from dev_lab.dev._frozen_rows import DOOR, Citation, citation_problems, row_changes, union_problems
 
 #: v1-migration D246 exactly as journaled (#1872): a titled row whose title is followed by ``(user, <date>; ...``.
 D246 = (
@@ -113,3 +113,57 @@ def test_a_ruled_rows_moved_evidence_path_needs_a_ruling_and_the_door_says_how()
     assert 'changed' in need
     for door in ('User-Ruling: <task>/D<n>', 'task decide', 'task ratify', 'git merge', 'cherry-pick', 'task ask'):
         assert door in DOOR, door
+
+
+# ---- row union: a sync merge of a pinned TOML file whose every row a parent receipted (user rulings D70, D78) ------
+
+_BASE = '[a]\nx = 1\n\n[[case]]\nid = "p"\n'
+
+
+def test_a_union_of_two_receipted_additions_is_accepted() -> None:
+    ours = _BASE + '\n[b]\nx = 2\n\n[[case]]\nid = "q"\n'
+    theirs = _BASE + '\n[c]\nx = 3\n\n[[case]]\nid = "r"\n'
+    merged = _BASE + '\n[b]\nx = 2\n\n[[case]]\nid = "q"\n\n[c]\nx = 3\n\n[[case]]\nid = "r"\n'
+    assert union_problems('t.toml', merged, _BASE, ours, theirs) == []
+
+
+def test_a_row_changed_differently_on_both_sides_is_refused_naming_it() -> None:
+    ours, theirs = _BASE.replace('x = 1', 'x = 2'), _BASE.replace('x = 1', 'x = 3')
+    (said,) = union_problems('t.toml', ours, _BASE, ours, theirs)
+    assert said.startswith('t.toml row [a]:')
+    assert 'true conflict' in said
+
+
+def test_a_row_changed_alike_on_both_sides_or_on_one_side_is_accepted() -> None:
+    changed = _BASE.replace('x = 1', 'x = 2')
+    assert union_problems('t.toml', changed, _BASE, changed, changed) == []
+    assert union_problems('t.toml', changed, _BASE, changed, _BASE) == []
+    assert union_problems('t.toml', _BASE, _BASE, changed, _BASE) == []  # the base's row is receipted too
+
+
+def test_a_row_receipted_on_neither_side_is_refused_naming_it() -> None:
+    ours = _BASE + '\n[b]\nx = 2\n'
+    (said,) = union_problems('t.toml', ours + '\n[d]\nx = 4\n', _BASE, ours, _BASE)
+    assert said.startswith('t.toml row [d]:')
+    assert 'receipted on neither side' in said
+
+
+def test_a_row_every_side_holds_is_refused_when_the_merge_drops_it() -> None:
+    (said,) = union_problems('t.toml', '[a]\nx = 1\n', _BASE, _BASE + '[b]\ny = 1\n', _BASE)
+    assert 'row [case] id = "p"' in said
+    assert 'its absence' in said
+
+
+def test_comment_only_lines_are_no_row_but_an_inline_comment_is_part_of_its_row() -> None:
+    """Comment-only and blank lines carry no fact, so they differ freely; a comment ON a row line is that row's."""
+    commented = '# a heading comment\n\n' + _BASE.replace('[[case]]', '# about the case\n[[case]]')
+    assert union_problems('t.toml', commented, _BASE, _BASE, _BASE) == []
+    (said,) = union_problems('t.toml', _BASE.replace('x = 1', 'x = 1  # new'), _BASE, _BASE, _BASE)
+    assert 'row [a]' in said
+
+
+def test_array_rows_match_by_identity_not_position() -> None:
+    """Both sides appending a ``[[case]]`` is two rows, never one row changed differently (#2105's identity)."""
+    ours, theirs = _BASE + '\n[[case]]\nid = "q"\n', _BASE + '\n[[case]]\nid = "r"\n'
+    merged = _BASE + '\n[[case]]\nid = "r"\n\n[[case]]\nid = "q"\n'
+    assert union_problems('t.toml', merged, _BASE, ours, theirs) == []

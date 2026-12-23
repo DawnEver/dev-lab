@@ -70,7 +70,9 @@ def pages(client: Client, path: str, query: Mapping[str, str], *, bound: int | N
     """Every page of the listing at *path*; one still full at *bound* pages is :class:`ListingIncomplete`.
 
     ``bound=None`` reads on to the first short page: a listing that grows without a forge cap (a gitea records home,
-    O20) has no honest bound. A forge that ignores ``page`` would then answer the same full page forever, so a page
+    O20) has no honest bound. A forge that ignores ``page`` would answer the same full page forever, so -- bounded
+    or not (gitea's issue comments page nothing: a PR past 50 comments was refused after 100 identical reads and
+    killed the serve tick's whole integration pass, 2026-12-19) -- a page
     repeating the one before it is never read again -- and what it means is DECIDED BY THE FORGE'S ANSWER, never
     assumed (:func:`_unpaged`): an endpoint that pages nothing answered its whole listing both times, a complete
     read (gitea's issue assets, measured 2026-11-22: a records home past one page killed every tick); one that
@@ -83,9 +85,9 @@ def pages(client: Client, path: str, query: Mapping[str, str], *, bound: int | N
         page += 1
         params = dict(query) | {client.backend.page_param: str(_PAGE), 'page': str(page)}
         listed = client.call('GET', f'{path}?{urllib.parse.urlencode(params)}')
-        if bound is None and listed and listed == previous:
-            if _unpaged(client, path, query, listed):
-                return found
+        if listed and listed == previous:  # bounded or not: else an unpaged listing past one page is 100 calls, refused
+            if (whole := _unpaged(client, path, query)) is not None:
+                return whole
             msg = f'{path} answered page {page} with page {page - 1}: the forge ignores paging; refusing a partial read'
             raise ListingIncomplete(msg)
         found += listed
@@ -96,15 +98,18 @@ def pages(client: Client, path: str, query: Mapping[str, str], *, bound: int | N
     raise ListingIncomplete(msg)
 
 
-def _unpaged(client: Client, path: str, query: Mapping[str, str], whole: list[Any]) -> bool:
-    """Whether the listing at *path* pages nothing, so *whole* -- its answer to page 1 and to page 2 -- is all of it.
+def _unpaged(client: Client, path: str, query: Mapping[str, str]) -> list[Any] | None:
+    """The whole listing at *path* when it pages nothing; ``None`` when it pages.
 
-    Asked for ONE item, a forge that pages answers one; the same *whole* again is a forge applying neither the page
-    size nor the page number to this listing: there is no page to be missing. The count answered against the count
-    asked decides -- the door's JSON read carries no ``Link`` or ``X-Total-Count`` header to ask instead.
+    Asked for ONE item, a forge that pages answers at most one; answering more is a forge applying neither the page
+    size nor the page number to this listing, so that answer is all of it, read once. The count answered against the
+    count asked decides -- the door's JSON read carries no ``Link`` or ``X-Total-Count`` header to ask instead.
+    Measured 2026-12-19: comparing that answer with the repeated page refused a listing that GREW between the reads
+    (runs upload records meanwhile), holding every cluster run in 'publishing'.
     """
     params = dict(query) | {client.backend.page_param: '1', 'page': '1'}
-    return client.call('GET', f'{path}?{urllib.parse.urlencode(params)}') == whole
+    one: list[Any] = client.call('GET', f'{path}?{urllib.parse.urlencode(params)}')
+    return one if len(one) > 1 else None
 
 
 def issues(client: Client, *, state: str = 'all') -> tuple[Mapping[str, Any], ...]:
@@ -205,8 +210,7 @@ class Marker(StrEnum):
     POLLER = 'poller'  #: the hosts issue's one poller lease (:mod:`dev_lab.dev.forgepoller`)
     QUEUE = 'queue-index'  #: the queue issue's one generated index comment (:mod:`dev_lab.dev.taskindex`)
     BRANCH_REVIEW = 'branch-review'  #: a branch's one review record issue, keyed by the branch (branchreview)
-    FIRST_REVIEW = 'first-review'  #: a seat's first-review verdict, keyed by seat and head (forgefirstreview)
-    FIRST_REVIEW_OVERRIDE = 'first-review-override'  #: the integrator's override of a standing changes verdict
+    JUDGE_MISSED_LENS = 'judge-missed-lens'  #: a review lens the judge missed on a PR, keyed by lens (judgelenses)
     LANDING_BOARD = 'landing-board'  #: the integration thread's one D452 overdue list (forgelandingboard)
     REQUEST_FORM = 'request-form'  #: the one reply naming the request form to a malformed ask (forgerequesthost)
     BREAKGLASS_REFUSAL = 'breakglass-refusal'  #: a break-glass NOT MERGED, keyed by head and cause (ops.breakglass)
@@ -312,8 +316,14 @@ def pr_retarget(client: Client, number: int, base: str) -> PullRequest:
 
 
 def comment_list(client: Client, number: int) -> tuple[Comment, ...]:
-    """Every comment on issue or PR *number*, oldest first."""
-    return tuple(comment_of(raw) for raw in pages(client, f'{client.repo}/issues/{number}/comments', {}))
+    """Every comment on issue or PR *number*, oldest first.
+
+    Unbounded (``bound=None``, as a records home, O20): a thread grows without a forge cap, so no page bound is an
+    honest one. A task's one integration PR passed 100 pages of 50 comments (2026-12-21), and the bounded read refused
+    it -- so every ``review verdict`` on that PR died with ListingIncomplete and no landing verdict could be recorded.
+    """
+    listed = pages(client, f'{client.repo}/issues/{number}/comments', {}, bound=None)
+    return tuple(comment_of(raw) for raw in listed)
 
 
 def comment_upsert(

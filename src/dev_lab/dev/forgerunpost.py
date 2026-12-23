@@ -7,6 +7,7 @@ file, and the alarms a run raises when it loses its claim or finds jobs it never
 from __future__ import annotations
 
 import dataclasses
+import re
 import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -22,8 +23,8 @@ from dev_lab.dev.forgealarm import LEASE, RUN, Alarm
 from dev_lab.dev.forgeclaim import Claim, forge_now
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgerequesthost import verdict
-from dev_lab.dev.forgerunstate import Killed, Run, save
-from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_post
+from dev_lab.dev.forgerunstate import Cluster, Killed, Run, save
+from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.hpcaccount.lookslurm import build_log_door
 from dev_lab.dev.partenvironment import CAUSE, DOOR
@@ -35,7 +36,46 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from datetime import timedelta
 
-__all__ = ['killed', 'lost', 'orphaned', 'release', 'release_reason_for', 'report', 'settle_request', 'step']
+__all__ = [
+    'adoptable',
+    'collection_died',
+    'killed',
+    'lost',
+    'orphaned',
+    'release',
+    'release_reason_for',
+    'report',
+    'settle_request',
+    'step',
+]
+
+#: The cluster collector's line for a run that failed AS A WHOLE (``lab_commons.hpc.collect``): pytest's exit and its
+#: last line, quoted by the refusal that nothing was collected.
+_DIED: Final = re.compile(r'collection run failed -- pytest exit \d+: (?:E\s+)?(?P<cause>.+)')
+#: pytest's spelling of a missing module, shortened to the module so the status keeps it whole.
+_NO_MODULE: Final = re.compile(r"No module named '(?P<module>[^']+)'")
+
+
+def collection_died(said: str) -> str:
+    """The cause a collection that died as a whole names in *said* (``ModuleNotFoundError: <module>``); ``''``."""
+    found = _DIED.search(said)
+    return _NO_MODULE.sub(r'\g<module>', found['cause'].strip()) if found else ''
+
+
+def adoptable(client: Client, run: Run, cluster: Cluster) -> list[str]:
+    """The jobs the cluster recorded for *run*'s sha that a new claim takes over; ``[]`` when it must submit anew.
+
+    A FINISHED run whose part was already told -- a verdict or a release stands on the commit -- answers no later
+    claim: that claim exists because the part was asked again (``forge request full``, a retryable release).
+    Measured 2026-12-22: a red part asked again posted the morning's record a second time and ran nothing. A
+    finished run nothing was told of (a crash before its post) is adopted, and so is any run still going.
+    """
+    ids = cluster.submitted(run)
+    if not ids or not cluster.finished(run):
+        return ids
+    told = any(one.context == run.context and one.state != 'pending' for one in status_history(client, run.sha))
+    return [] if told else ids
+
 
 #: A status description is short on every forge.
 
@@ -83,7 +123,14 @@ def settle_request(client: Client, run: Run, say: Callable[[str], None]) -> str:
 
 
 def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None]) -> str:
-    """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms."""
+    """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms.
+
+    A collection that died as a whole is released naming its cause first (:func:`collection_died`). Any other
+    refusal (:class:`~lab_commons.hpc.tree.NotSubmitted`: nothing collected, a failed build, a missing
+    need) is released naming its build log with the door to read it, whole (the forge cuts a status at 140
+    characters; the context names the part), else the part and the whole cause -- never a bare ``no part``, which
+    left a requeue loop of ``tests/cargo`` naming neither (live 2026-11-28, every-wall-teaches).
+    """
     for kind, subject, owner, prefix in _OUTPUT_REFUSALS:
         if isinstance(why, kind):
             alarm(Alarm(RUN, run.repo_url, subject.format(sha=run.sha[:12]), str(why), context=Context(sha=run.sha)))
@@ -103,7 +150,13 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
         return owned(Owner.SCHEDULING, f'{RETRYABLE} -- this host had no room: {why}')
     log = next((word for word in str(why).split() if word.startswith('log=')), '')  # the build log, named
     door = build_log_door(log)  # the log's key is in its path: the door names only the read (a status is cut at 139)
-    detail = f' {log}' + (f' ({door})' if door else '') if log else ''
+    cause = ' '.join(str(why).split()) or type(why).__name__
+    # A log holds the whole cause and its path fills the cut alone: its context names the part, the status its read.
+    detail = (
+        f' {log}' + (f' ({door})' if door else '') if log else f': not submitted -- {cause}'
+    )  # the context names the part
+    if died := collection_died(str(why)):  # the collector's one cause leads: the refusal around it would cut it off
+        detail = f': collection failed: {died}'
     return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=detail)
 
 

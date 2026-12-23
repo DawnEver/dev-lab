@@ -1,9 +1,9 @@
 """GITEA COLLABORATION v2 (user ruling 2026-11-27): the cluster owns tests/cargo, the light runner the fast gates.
 
 (a) A Gitea commit tracking a Cargo workspace NEEDS ``tests/cargo`` -- derived at the candidate source, since no Actions
-job derives it there -- and a cluster seat that cannot produce it yet posts an ``error`` naming the lab-commons gap,
-never leaving it silently absent. (b) forge-a1's light runner posts security and the head gates through ``gates.yml``
-(no pytest, no cargo), and the HPC serve tick then runs neither.
+job derives it there. A cluster seat produces it through the part's own entry and items; a box seat or an Actions job
+runs its own producer, ``verify --part cargo``, never the repo's pytest door. (b) forge-a1's light runner posts
+security and the head gates through ``gates.yml`` (no pytest, no cargo), and the HPC serve tick then runs neither.
 """
 
 from __future__ import annotations
@@ -19,7 +19,17 @@ import pytest
 from _roles_fixtures import EVERY_CI, HPC_REPO, carry
 from lab_commons.hpc.config import Config
 
-from dev_lab.dev import cargostep, ciworkflows, forgeschedule, forgeservesteps, forgeslurm
+from dev_lab.dev import (
+    cargostep,
+    cargowall,
+    ciworkflows,
+    forgeclaim,
+    forgeschedule,
+    forgeservesteps,
+    forgeslurm,
+    jobparts,
+    partproducer,
+)
 from dev_lab.dev._forgebackends import GITEA, GITHUB
 from dev_lab.dev.forgestatus import CommitStatus
 
@@ -118,6 +128,7 @@ def test_the_cluster_submits_the_cargo_part_with_its_own_entry_and_items(
     seen: list[Any] = []
     monkeypatch.setattr(forgeslurm, 'vocabulary_at', lambda _root, _sha: None)
     monkeypatch.setattr(forgeslurm, 'seat_builds', lambda _root, _sha: None)
+    monkeypatch.setattr(cargowall, 'cold_priced', lambda _part, builds, _root, _sha: builds)  # its own test pins it
     monkeypatch.setattr(forgeslurm, 'scoped_files', lambda _root, _run: None)
     # this kit's lab-commons predates RunSpec.entry/items (arch-part-entry): the spec's keywords are what is pinned
     monkeypatch.setattr(forgeslurm, 'RunSpec', lambda **kw: SimpleNamespace(**{'entry': '', 'items': '', **kw}))
@@ -125,7 +136,7 @@ def test_the_cluster_submits_the_cargo_part_with_its_own_entry_and_items(
     cluster = forgeslurm.SlurmCluster(tmp_path, cast('Any', SimpleNamespace(grants=[])), Config(), lambda _g: None)
     for part in (cargostep.PART, 'base'):
         run: Any = SimpleNamespace(
-            sha='a' * 40, repo_url='https://g/o/r.git', collect='', platform=part, scope='', ref='pr/x'
+            sha='a' * 40, repo_url='https://g/o/r.git', collect='', platform=part, scope='', ref='pr/x', request=''
         )
         cluster.submit(run)
     cargo, base = seen
@@ -133,17 +144,100 @@ def test_the_cluster_submits_the_cargo_part_with_its_own_entry_and_items(
     assert (base.entry, base.items) == ('', '')
 
 
-def test_the_cargo_item_runs_one_command_and_reports_its_exit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """PLANTED CONTROL: a red exit rides back as the item's ``exit`` (the array's ERROR); no cargo raises."""
+def test_the_cargo_item_runs_one_command_and_a_red_returns_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PLANTED CONTROL: a red RETURNS its exit and reason (REJECTED, a decided red) naming the run.
+
+    #2003: the item's output is captured (:func:`~dev_lab.dev._cargo_failures.item_result`) so the record names a
+    failing test, not a bare ``exited N``; no cargo raises. #2032: clippy runs ``--message-format=json``, so the
+    red is one JSON finding and the raise names its ``<lint>@<file>`` cell.
+    """
+    finding = {
+        'code': {'code': 'clippy::unwrap_used'},
+        'level': 'error',
+        'message': 'used `unwrap()`',
+        'rendered': 'error: used `unwrap()`',
+        'spans': [{'file_name': 'src/lib.rs', 'is_primary': True}],
+    }
+    output = json.dumps({'reason': 'compiler-message', 'message': finding})
     seen: list[list[str]] = []
     monkeypatch.setattr(cargostep.shutil, 'which', lambda name: f'/bin/{name}')
-    monkeypatch.setattr(cargostep._door, 'run', lambda argv, **_: seen.append(argv) or SimpleNamespace(returncode=101))
-    out = cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'clippy'})
-    assert out == {'exit': 101, 'node': 'cargo clippy rust/Cargo.toml'}
+
+    def spawn(argv: list[str], *, cwd: Path) -> tuple[int, str]:
+        del cwd
+        seen.append(argv)
+        return 101, output
+
+    monkeypatch.setattr(cargostep, 'spawn_captured', spawn)
+    failed = cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'clippy'})
+    node = 'cargo clippy rust/Cargo.toml'
+    said = (
+        f'{node} exited 101: 1 finding(s): clippy::unwrap_used@src/lib.rs\n'
+        'clippy::unwrap_used@src/lib.rs -- error: used `unwrap()`'
+    )
+    failures = {f'{node}::clippy::unwrap_used@src/lib.rs': 'error: used `unwrap()`'}
+    reason = {'kind': 'finding', 'text': said}
+    assert failed == {
+        'exit': 101,
+        'node': node,
+        'reason': reason | {'kind': failed['reason']['kind']},
+        'failures': failures,
+    }
+    assert failed['reason']['text'] == said
     assert seen == [cargostep.argv('/bin/cargo', 'rust/Cargo.toml', 'clippy')]
     monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: None)
     with pytest.raises(FileNotFoundError, match='no cargo'):
         cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'test'})
+
+
+_RUNNER_DOOR = '[tool.lab_commons.tests]\nproduce = ["scripts/gate/runner.py", "measure", "--part", "{part}"]\n'
+
+
+def test_a_box_seat_runs_the_cargo_part_s_own_producer_never_the_repo_s_pytest_door(tmp_path: Path) -> None:
+    """Live 2026-11-28 (a consumer's Gitea forge): ``tests/cargo`` ran the repo's declared pytest door.
+
+    ``runner.py measure --part cargo`` selects pytest need-set ``cargo``, collects nothing and is released
+    ``inconclusive (exit 3) -- no part``; requeued, claimed again: no merge could land. The cargo part is dev-lab's
+    own (T8), so whatever door a repo declares, it runs ``verify --part cargo`` (:func:`cargostep.produce`).
+
+    PLANTED CONTROL: a pytest part on the same seat keeps the declared door.
+    """
+    sha = _commit(tmp_path, {'pyproject.toml': _RUNNER_DOOR, **_RUST})
+
+    def argv_of(part: str) -> tuple[str, ...]:
+        work = forgeclaim.Work(ref='pr/x', sha=sha, platform=part, state=forgeclaim.OPEN)
+        return partproducer.work_producer(tmp_path, work, hpc=False).argv
+
+    assert argv_of(cargostep.PART) == ('-m', 'dev_lab.dev.verify', '--part', cargostep.PART)
+    assert argv_of('base') == ('scripts/gate/runner.py', 'measure', '--part', 'base')
+
+
+def test_an_actions_job_runs_the_cargo_part_s_own_producer_never_the_repo_s_pytest_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hosted cargo row (dev-lab#1033) runs the same producer a box seat does.
+
+    PLANTED CONTROL: a pytest part's job keeps the declared door.
+    """
+    sha = _commit(tmp_path, {'pyproject.toml': _RUNNER_DOOR, **_RUST})
+    ran: list[list[str]] = []
+    real = jobparts._door.run  # one module object: the declaration is read through it with git, at the sha
+
+    def run(argv: list[str], **kwargs: object) -> object:
+        if Path(argv[0]).stem == 'git':
+            return real(argv, **cast('dict[str, Any]', kwargs))
+        ran.append(argv[1:])
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(jobparts, 'head_sha', lambda _root: sha)
+    monkeypatch.setattr(jobparts._door, 'run', run)
+    monkeypatch.setattr(jobparts, 'deliver_unit', lambda *_a: ())
+    monkeypatch.setattr(jobparts, '_settled', lambda *_a: True)
+    for part in (cargostep.PART, 'base'):
+        jobparts.produce(tmp_path, part, cast('Client', None), env={})
+    assert ran == [
+        ['-m', 'dev_lab.dev.verify', '--part', cargostep.PART],
+        ['scripts/gate/runner.py', 'measure', '--part', 'base'],
+    ]
 
 
 def _gitea_repo(root: Path, layer: str = '') -> Path:

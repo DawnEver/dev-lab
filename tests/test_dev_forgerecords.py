@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import gzip
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
@@ -254,6 +255,20 @@ def test_a_full_records_home_whose_every_record_is_live_refuses_by_name_and_send
     assert not [r for r in Recorder.received if r['method'] in {'POST', 'DELETE'}], 'nothing is sent to a full home'
 
 
+def test_get_prints_a_gzipped_record_decompressed_and_refuses_binary_by_name(monkeypatch, capsys) -> None:
+    """2026-12-22: ``records get <name>.json.gz`` printed ``'utf-8' codec can't decode byte 0x8b``."""
+    name = f'run-{LIVE}-cargo-cargo-1.json.gz'
+    stored = {name: gzip.compress(b'{"cells": {}}'), 'plain.json': b'{}', 'unit.tar.zst': b'\x28\xb5\x2f\xfd\xff'}
+    monkeypatch.setattr(forgerecords, 'client_for', lambda *_a, **_k: object())
+    monkeypatch.setattr(forgerecords, 'read_named', lambda _client, held: stored.get(held))
+    assert forgerecords.main(['get', name]) == 0
+    assert capsys.readouterr().out.strip() == '{"cells": {}}'
+    assert forgerecords.main(['get', 'plain.json']) == 0
+    assert capsys.readouterr().out.strip() == '{}'
+    assert forgerecords.main(['get', 'unit.tar.zst']) == 1
+    assert 'unit.tar.zst is binary' in capsys.readouterr().err
+
+
 def test_a_record_of_an_os_row_carries_its_sha_so_prune_sees_it() -> None:
     """2026-11-15: ``run-<sha>-base@windows-verify-...`` matched no record name, so no prune ever deleted one.
 
@@ -372,6 +387,24 @@ def test_a_listing_the_forge_pages_nothing_of_is_read_whole_once(server, count: 
     answer('GET', '/repos/o/r/releases/9/assets', (200, whole))
     built = client(Forge('github.com', 'o', 'r'), Loopback(server))
     assert [a.id for a in listing(built)] == [item['id'] for item in whole]
+
+
+def test_a_listing_the_forge_pages_nothing_of_is_read_whole_while_it_grows(server) -> None:
+    """MEASURED 2026-12-19 on both cluster accounts: a growing unpaged listing was refused as partial.
+
+    ``issues/79/assets answered page 3 with page 2 ... refusing a partial read`` held every cargo run in 'publishing'
+    for hours. The endpoint pages nothing, but runs upload records between the reads: page 1, page 2 and the
+    one-item probe each answered a LONGER whole listing, so the probe never matched the repeated page and the read
+    was refused.
+    Asked for one item, a forge that pages answers at most one; answering more is the whole listing, read once.
+    PLANTED CONTROL: test_a_forge_that_ignores_paging_is_refused_not_read_forever still refuses a truncated page.
+    """
+    answer('GET', '/repos/o/r/releases', (200, [{'id': 9, 'tag_name': forgerecords.RECORDS_TAG}]))
+    held = [_asset(i, f'run-{i:040x}-linux-r1.json.gz') for i in range(1, 53)]
+    answer('GET', '/repos/o/r/releases/9/assets', (200, held[:50]), (200, held[:51]), (200, held[:51]))
+    answer('GET', '/repos/o/r/releases/9/assets?per_page=1&page=1', (200, held))
+    built = client(Forge('github.com', 'o', 'r'), Loopback(server))
+    assert [a.id for a in listing(built)] == [item['id'] for item in held]
 
 
 def _purge(server, tmp_path: Path, mode: str) -> int:

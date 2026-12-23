@@ -28,10 +28,11 @@ Gitea renders no promoter: the host's ``dev_lab.ops`` promote role owns it.
 THE BRANCHES ARE THE REPO'S DECLARATION: :data:`INTEGRATION_PLACEHOLDER` in any string renders as the repo's
 ``[tool.dev_lab.integrator] integration`` (user ruling 2026-11-12: a one-branch repo merges into ``main``).
 THE INTERPRETER IS THE FAMILY'S: :data:`PYTHON_PLACEHOLDER` renders as
-:data:`dev_lab.dev.pythontoolchain.RUNNER_SYNC_FLAGS` (user ruling 2026-11-27), so no workflow types a Python version;
+:data:`dev_lab.dev.pythontoolchain.SYNC_FLAGS` (user ruling 2026-11-27), so no workflow types a Python version;
 :data:`MACOS_PLACEHOLDER` as :data:`~dev_lab.dev.pythontoolchain.MACOS_PROVISION`, the step installing the macOS
-interpreter; :data:`VENV_PLACEHOLDER` as :data:`~dev_lab.dev.pythontoolchain.FAMILY_VENV`, the venv a bare runner's
-door installs into, made on the family interpreter -- a venv on the runner's own ``python3`` is refused at render
+interpreter; in a job naming the exact patch a part row runs, both render as that patch (:func:`pinned`);
+:data:`VENV_PLACEHOLDER` as :data:`~dev_lab.dev.pythontoolchain.FAMILY_VENV`, the venv a bare runner's door installs
+into, made on the family interpreter -- a venv on the runner's own ``python3`` is refused at render
 (:func:`refuse_ambient_venv`). A job that syncs is refused at render unless that step precedes its first sync and
 every sync carries the flags (:func:`refuse_foreign_python`, dev-lab #1105): a macOS part runs on the interpreter
 its setup installed.
@@ -105,9 +106,11 @@ from dev_lab.dev.ciworkflowrefusals import (
     MACOS_PLACEHOLDER,
     PYTHON_PLACEHOLDER,
     VENV_PLACEHOLDER,
+    pinned,
     refuse_ambient_venv,
     refuse_everything,
     refuse_foreign_python,
+    toolchains,
 )
 from dev_lab.dev.ciworkflowshape import (
     BASE_PATH,
@@ -125,7 +128,6 @@ from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, policy_from
 from dev_lab.dev.nightlycron import scheduled
-from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS
 from dev_lab.dev.roles import HOST, REVIEW, ROLES_ENV, Roles, roles_at
 from dev_lab.dev.verifybox import wall_of
 
@@ -311,7 +313,7 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
         forge = hosted_on if hosted_on in placed else placed[0]
         merged = merge(merged, merged.pop(BY_FORGE, {}).get(forge, {}))
         where = f'{origin} {name}'
-        expanded = hostedjobs.hosted_jobs(expand(role_jobs(merged, roles, where), shared), hosted)
+        expanded = pinned(hostedjobs.hosted_jobs(expand(role_jobs(merged, roles, where), shared), hosted))
         workflow = ready_only(measurement_isolated(expanded))
         if 'jobs' in workflow and not workflow['jobs']:
             continue  # no job's role is on its executor here: the forge's CI runs nothing of this workflow
@@ -417,16 +419,15 @@ def _named(value: object, integration: str, timeout: int, extras_words: str = ''
     """*value* with its placeholders rendered (integration branch, part timeout, declared extras, Python). PURE.
 
     :data:`INTEGRATION_PLACEHOLDER` in every string becomes *integration*, :data:`EXTRAS_PLACEHOLDER` the
-    *extras_words*, :data:`PYTHON_PLACEHOLDER` the family :data:`RUNNER_SYNC_FLAGS`, :data:`VENV_PLACEHOLDER`
-    :data:`FAMILY_VENV`, :data:`MACOS_PLACEHOLDER` :data:`MACOS_PROVISION`; a string that IS
+    *extras_words*, the family toolchains' placeholders as :func:`~dev_lab.dev.ciworkflowrefusals.toolchains` renders
+    them; a string that IS
     :data:`PART_TIMEOUT_PLACEHOLDER` becomes the int *timeout*.
     """
     if value == PART_TIMEOUT_PLACEHOLDER:
         return timeout
     if isinstance(value, str):
         named = value.replace(INTEGRATION_PLACEHOLDER, integration).replace(EXTRAS_PLACEHOLDER, extras_words)
-        named = named.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(VENV_PLACEHOLDER, FAMILY_VENV)
-        return named.replace(MACOS_PLACEHOLDER, MACOS_PROVISION)
+        return toolchains(named)
     if isinstance(value, dict):
         return {key: _named(item, integration, timeout, extras_words) for key, item in value.items()}
     if isinstance(value, list):

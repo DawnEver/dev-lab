@@ -31,7 +31,6 @@ from dev_lab.dev.breakglass import reason
 from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR
-from dev_lab.dev.forgelandverdict import Resolved
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import RESUME_DOOR as PAUSE_RESUME_DOOR
@@ -101,10 +100,6 @@ class FakeForge:
 
     def paused(self) -> Pause | None:
         return self.pause
-
-    def review(self, number: int) -> Resolved:
-        del number
-        return Resolved((), ())
 
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:
@@ -776,6 +771,15 @@ def test_a_break_glass_merge_deletes_its_ephemeral_head(loopback: Loopback, url:
     assert _deleted(_merge_head(loopback, url, prefix, verb, head_ref='pr/task/feature'), prefix, 'pr/task/feature')
 
 
+@pytest.mark.parametrize(('url', 'prefix', 'verb'), _BACKENDS)
+def test_a_break_glass_merge_keeps_a_task_integration_head(
+    loopback: Loopback, url: str, prefix: str, verb: str
+) -> None:
+    """O78: a task's integration branch is long-lived (D103); the control above deletes a feature head."""
+    head_ref = 'pr/task/integration'
+    assert not _deleted(_merge_head(loopback, url, prefix, verb, head_ref=head_ref), prefix, head_ref)
+
+
 def test_a_break_glass_merge_on_github_retargets_a_pr_stacked_on_its_head(loopback: Loopback) -> None:
     """#1047: GitHub closes a PR whose base is deleted, so the landing moves a stacked child onto its own base first.
 
@@ -1366,12 +1370,12 @@ def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never
 
 def test_a_grant_about_to_expire_alerts_once(host: Host) -> None:
     """D586 M2: the issuer records each grant's expiry; the tick alerts ONCE in its last quarter, at most 24 h ahead."""
-    request = {'action': 'task.integrator', 'subject': 'toolchain@forge', 'params': {}, 'ttl': 3 * 24 * HOUR}
+    request = {'action': 'session.integrator', 'subject': 'session-a', 'params': {}, 'ttl': 24 * HOUR}
     granted = host.issuer.issue(request, host.code())
     host.later(STEP)
     host.server.tick()
-    assert not [title for title, _ in host.alerts if 'expiring' in title], 'two days left: not yet'
-    host.clock[0] = granted['expires'] - 17 * HOUR  # its window: a quarter of 72 h
+    assert not [title for title, _ in host.alerts if 'expiring' in title], 'most of a day left: not yet'
+    host.clock[0] = granted['expires'] - 5 * HOUR  # its window: a quarter of 24 h
     said = host.server.tick()
     host.server.tick()
     expiring = [body for title, body in host.alerts if 'expiring' in title]

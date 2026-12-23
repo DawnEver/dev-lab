@@ -5,7 +5,8 @@ Verbs: ``install``, ``promote``, ``relock`` (:mod:`.relock`), ``judge``,
 ``probe``, ``breakglass serve|tick``,
 ``consent serve|enroll|keygen|ready`` (:mod:`dev_lab.ops.consentverbs`), ``backup export|pull``,
 ``access enroll|adopt``, ``disk``, ``clean`` (:mod:`dev_lab.ops.disk`), ``config apply|tick``
-(:mod:`dev_lab.ops.configdoor`), ``forge account ensure`` and ``forge token mint`` (:mod:`dev_lab.ops.forgeaccounts`),
+(:mod:`dev_lab.ops.configdoor`; a tick then drains the consented reinstalls, :mod:`.reinstall`),
+``forge account ensure`` and ``forge token mint`` (:mod:`dev_lab.ops.forgeaccounts`),
 ``forge account retire`` (:mod:`dev_lab.ops.forgeretire`),
 ``forge protect plan|apply`` (:mod:`dev_lab.ops.forgeprotection`), ``gitea show [--root <dir>]`` (the declared
 ``[ops.gitea]`` app.ini keys, live against declared, secrets masked: :func:`dev_lab.ops.giteaini.show`),
@@ -32,6 +33,7 @@ from dev_lab.ops import (
     forgeaccounts,
     giteaini,
     githubwho,
+    reinstall,
     secretplace,
     servicerestart,
 )
@@ -138,7 +140,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         'relock': lambda: relock_verb(config),
         'upgrade': lambda: upgrade_verb(config, args),
         'config': lambda: (
-            configverbs.tick(config, alert=alerting(config, 'config'), render=rendered)
+            max(
+                configverbs.tick(config, alert=alerting(config, 'config'), render=rendered),
+                reinstall.drain_verb(config, alert=alerting(config, 'config'), install=rendered),
+            )
             if args.action == 'tick'
             else configverbs.apply(
                 config,

@@ -56,26 +56,29 @@ def test_no_readable_task_admits() -> None:
     assert rulingcomment.comment_refusal(432, 'ruling: D999', (), ()) is None
 
 
-def test_tasks_are_the_branch_task_else_every_open_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_ruling_of_any_task_may_be_cited_open_or_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-22: a review citing another task's D<n> was refused though ``task rulings`` prints it."""
     for slug, status in (('v1-migration', 'open'), ('toolchain', 'open'), ('old', 'closed')):
         (tmp_path / slug).mkdir()
         (tmp_path / slug / 'TASK.md').write_text(f'---\nstatus: {status}\n---\n', encoding='utf-8')
+    (tmp_path / 'old' / 'JOURNAL.md').write_text('- 2026-11-30 D77: keep it\n', encoding='utf-8')
     monkeypatch.setattr(taskledger, 'ledger', lambda: tmp_path)
-    monkeypatch.setattr(taskledger, 'task_of', lambda _root: None)
-    assert [t.slug for t in rulingcomment.tasks_for(tmp_path)] == ['toolchain', 'v1-migration']
     monkeypatch.setattr(taskledger, 'task_of', lambda _root: 'toolchain@abc')
-    assert [t.slug for t in rulingcomment.tasks_for(tmp_path)] == ['toolchain']
+    tasks = rulingcomment.tasks_for()
+    assert [t.slug for t in tasks] == ['old', 'toolchain', 'v1-migration']
+    assert rulingcomment.comment_refusal(432, 'ruling: D77 applies', (), tasks) is None
+    assert rulingcomment.comment_refusal(432, 'ruling: D78 applies', (), tasks) is not None, 'PLANTED CONTROL'
 
     def unresolved() -> Path:
         msg = 'no ledger'
         raise taskledger.LedgerUnresolvedError(msg)
 
     monkeypatch.setattr(taskledger, 'ledger', unresolved)
-    assert rulingcomment.tasks_for(tmp_path) == ()
+    assert rulingcomment.tasks_for() == ()
 
 
 def test_the_forge_comment_door_asks_the_walls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rulingcomment, 'tasks_for', lambda _root: (_task(),))
+    monkeypatch.setattr(rulingcomment, 'tasks_for', lambda: (_task(),))
     labels = {10: ('broadcast',), 11: ()}
     monkeypatch.setattr(rulingcomment, 'labels_of', lambda _root, number, **_kw: labels[number])
     monkeypatch.setattr(_forgecli_args.queuecomment, 'comment_refusal', lambda _root, _n: None)

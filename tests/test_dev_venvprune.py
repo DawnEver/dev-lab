@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from _venv_fake import built_env
 from lab_commons.census import Process
 
@@ -70,6 +71,20 @@ def test_dry_run_removes_nothing_and_apply_removes_only_the_unkept(tmp_path: Pat
     assert not stale.exists()
     assert old.is_dir()
     assert (root / HOME / 'a-20261102T000000Z').is_dir()
+
+
+def test_an_environment_that_could_not_be_removed_counts_no_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Measured 2026-12-22: 'kept (WinError 5 ...)' and 1,058,734,620 bytes reclaimed in one report."""
+    root = _checkout(tmp_path / 'repo', 'a-20261101T000000Z', 'a-20261102T000000Z', current='a-20261102T000000Z')
+    _checkout(tmp_path / 'repo', 'a-20261100T000000Z', current=None)
+    (root / HOME / 'a-20261100T000000Z' / 'big').write_bytes(b'x' * 4096)
+    monkeypatch.setattr(venvprune, 'reclaimed', lambda env: f'kept     {env}  (WinError 5)')
+    assert venvprune.main(['--apply', str(tmp_path)], census=tuple) == 0
+    out = capsys.readouterr().out
+    assert 'WinError 5' in out
+    assert 'reclaimed: 0 bytes' in out
 
 
 def test_worktrees_under_a_root_are_found(tmp_path: Path) -> None:

@@ -11,26 +11,27 @@ per-feature branch, lane write-back or `train/<module>` exists.
    pushed with no row); every seat on the task commits there and pushes it normally, and its one PR into
    `integrate/main` (`forge pr create`) stays open across commits. Sync with `forge sync`, never rebase. A missing
    verdict never blocks a commit or push to it; it gates only the land.
-2. The forge produces its `tests/<part>` parts, and they GATE THE MERGE (RED-INTEGRATION-MERGES): every part it needs RAN at the head and each FAIL is ON RECORD as a
-   `Red-On-Record: <part> -- <residual>` line in the PR; integration may be red, only `main` must be green
+2. The forge produces its `tests/<part>` parts, and they GATE THE MERGE (RED-INTEGRATION-MERGES): every part it needs is DECIDED at the head -- PASS or a FAIL
+   that ran (user rulings D166, D167); absent or pending waits; integration may be red, only `main` must be green
    (`integrate promote` asks every part PASS at scope full, or incremental on a base that stands). Each
    tick (`forge integration`, and every `forge serve`), a PR whose parts, review and `tests/security` stand, whose head merges cleanly into `integrate/main`, and whose merge passes the
    merge audit is MERGED BY THE FORGE: a merge commit carrying `Merged-Branch: <head>` and `Forge-Pull: <N>`
    (`dev_lab.dev.forgemerge`), the `pr/*` head deleted with it. Otherwise its one integration comment says
    what is missing -- on a conflict, "merge `integrate/main` into the branch".
 
-   TIP-RED-STOPS-MERGES (two PRs green at their own heads broke integration
-   together): while the integration tip tracks a Cargo workspace and its `tests/cargo` is failing or NOT YET RUN, the
-   decision merges NO PR (`dev_lab.dev.forgetipred`). The wall names the last merged PR (the tip's `Forge-Pull:`)
-   and two doors -- revert it through the forge (a PR of `git revert -m 1 <tip>`), or a fix PR -- and either is
-   admitted by one PR body line, `Fixes-Red: <tip sha>`. The line names THAT tip, so it expires when the tip moves
-   and never waives the next red.
+   A red integrate/main tip never holds a landing (user ruling D167, superseding D125 (a)/D163): while its
+   `tests/cargo` is failing or NOT YET RUN, every merge decision says it as trunk debt -- the tip, its state and the
+   last merged PR (the tip's `Forge-Pull:`) -- and merges as on a green tip (`dev_lab.dev.forgetipred`);
+   `integrate promote` keeps that commit off main until it stands PASS.
 
    LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (no local train): the merge decision and
    break-glass (`forge pr breakglass N [--queue]`) ask ONE gate, `dev_lab.dev.forgelanding.landing_walls` --
    admission passed, no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
-   decision's own reading), and a `tests/review` success on an admission-substantive head. Break-glass waives the
-   last two, never the first two; a repo with no producer yet is refused by name, its door break-glass `--queue`.
+   decision's own reading), a `tests/review` success on an admission-substantive head, and no security finding in
+   the judge's verdict (its design and correctness findings become backlog rows of the PR's task, D173). Break-glass
+   waives every gate but the security finding and a merge conflict (D172); at promotion it waives every frozen
+   receipt but a dependency-bearing file's (D174). A repo with no producer yet is refused by name, its door
+   break-glass `--queue`.
    Every forge merge, either door, deletes the head branch LOSSLESSLY (`forgemergecall.delete_merged_head`): only
    when the forge holds the PR merged at that head and the branch's tip is still it, never a fork's or a declared
    long-lived branch; a refused delete is said once in the merge's line, never retried.
@@ -390,6 +391,11 @@ onto the folded head is refused by NO-PUSH-ONTO-A-CLOSED-PR, whose door is:
 
 The refusal names both steps (`dev_lab.dev.closedpush`).
 
+A PR closed unmerged on `pr/<task>/integration` itself never strands the branch (D103: it is the task's only one):
+the refusal's door is a new PR on that SAME head (`python -m dev_lab.dev.forge pr create --head
+pr/<task>/integration --base <integration>`) or a reopen, and the push passes once an open PR heads it. No merge,
+landing, fold cleanup or prune deletes a task's integration branch (`dev_lab.dev.taskhead.outlives_landing`).
+
 ## Child branches sync from integration
 
 `DOWNSTREAM-SYNCS-INTEGRATION`: a child merges only integration. Another child's work reaches it once, through
@@ -414,17 +420,18 @@ python -m dev_lab.dev.forge sync --watch origin/<ref>  # opt in to one more upst
 `PRS-TARGET-INTEGRATION`: every pull request targets integration; one opened against the trunk is retargeted
 with a comment saying why. Each task carries ONE PR, from its `pr/<task>/integration`.
 
-A repo that ENFORCES it declares `[tool.dev_lab.integrator] pr_heads = "integration"` (PROPOSED;
-a consumer ruling, D97, `dev_lab.dev.prheads`): `forge pr create` and `forge pr ready` then refuse any
+Every repo ENFORCES it: `[tool.dev_lab.integrator] pr_heads = "integration"` is the family default (user ruling
+D103; first a consumer ruling, D97, `dev_lab.dev.prheads`): `forge pr create` and `forge pr ready` refuse any
 head but `pr/<task>/integration` of an open ledger task, the door being `git merge <feature>` in that branch's
 worktree, a push, and that task's one PR. The exceptions are the repo's `derived` branches and `pr/relock`; the
 integrator's own openers (train, lanes, `pr continue`, the task claim) call the client and never pass the door.
-Frozen rows ride that one PR -- no separate frozen-row PR -- and landing checks their receipt. A repo declaring
-nothing (`"any"`, dev-lab and lab-commons today) opens a PR from any head.
+Frozen rows ride that one PR -- no separate frozen-row PR -- and landing checks their receipt. Only a repo
+declaring `pr_heads = "any"` opens a PR from any head.
 
 `ONE-BRANCH-ONE-OWNER` (user design 2026-11-29, D558): one task, one branch, one PR -- the claim IS the task's
-branch (`python -m dev_lab.dev.task start [--take] <slug>/integration`, `dev_lab.dev.taskclaim`). Its owner is the
-tip commit's `Lab-Session` trailer and its lease the tip's time, with no heartbeat; a takeover waits
+branch (`python -m dev_lab.dev.task start [--take] <slug>/integration`, `dev_lab.dev.taskclaim`); `task start
+<slug>/<feature>` claims nothing (D103): it cuts the local lane `lane/<slug>/<feature>` from that branch. The claim's
+owner is the tip commit's `Lab-Session` trailer and its lease the tip's time, with no heartbeat; a takeover waits
 `[tasks] takeover_after` (default 2 h) for a branch held on this machine, in that machine's worktree, and
 `[tasks] remote_takeover_after` (default twice that) for one held elsewhere. A session's identity is its native
 harness session with its agent, `<agent>:<native id>` (`dev_lab.dev.native_session`, declared once in
@@ -543,7 +550,13 @@ malformed declaration is refused naming the key. The mechanism is `dev_lab.dev.s
 - It runs as the family base's `merge-audit` commit-msg hook, on both `git merge` and the commit that
   concludes a conflicted one, and refuses with the unnamed list and the remedy.
 - Integrate by merge only: a rebase leaves no merge commit to audit.
-- Not seen: a fixture or helper changed under an unchanged test body.
+- A Rust `#[test]` is audited by its presence, wherever its file lives: it is `LOST` or brought back, never
+  `ALTERED`.
+- The merge decision asks again for every merge a PR adds (`dev_lab.dev.mergeloss`): a test the trunk has and the
+  merge result lacks, dropped by a merge nobody named it in, holds the PR. The exit is to restore the test, or to
+  push an ordinary commit whose message carries `Merge-Audit: LOST <test> -- <reason>`. Break-glass
+  holds on it as well (D269); a history the audit cannot read is only said there.
+- Not seen: a fixture or helper changed under an unchanged test body, and a changed Rust test body.
 
 ## Resolving a conflict
 

@@ -17,14 +17,8 @@ from _forge_fake import git_out, run_git
 from lab_commons.hpc.retired import MOVED_TABLES
 
 from dev_lab.dev import forgepublish, forgerequestpaths
-from dev_lab.dev.forgerequest import (
-    TESTS,
-    UndeclaredRequest,
-    declared_request,
-    parse_line,
-    prefetch_requests,
-    request_line,
-)
+from dev_lab.dev.forgerequest import TESTS, UndeclaredRequest, declared_request, prefetch_requests
+from dev_lab.dev.forgerequestline import parse_line, request_line
 from dev_lab.dev.forgerequestpaths import placement
 
 _PYPROJECT = """

@@ -1,8 +1,11 @@
-"""``PUSHED-HEAD-CARRIES-ITS-TASK`` (P7) of :mod:`dev_lab.dev.sessionbranch`: an agent's task head names an open task.
+"""``PUSHED-HEAD-CARRIES-ITS-TASK`` (P7) of :mod:`dev_lab.dev.sessionbranch`: an agent pushes only its task's head.
 
-The head names its task as ``<task>/<feature>`` under the branch set's task namespace, the task OPEN in the
-machine's ledger; a new head on the umbrella task names the module tasks; a task with a public alias is pushed under
-the alias on a public remote and under its slug on a private one. It owns the rule's id and the machine
+User ruling D103 (2026-12-13): only a task's ``pr/<task>/integration`` lives on origin. So an agent session's head
+under the branch set's task namespace is ``<task>/integration`` (or ``<task>/integration-<n>`` after a closed PR,
+:mod:`dev_lab.dev.taskhead`) of a task OPEN in the machine's ledger; any other head there -- a feature head, a flat
+``pr/<feature>``, a ``pr/<number>`` -- and a ``train/*`` head are refused citing D103 with the door that folds it
+into the integration branch. A new head on the umbrella task names the module tasks; a task with a public alias is
+pushed under the alias on a public remote and under its slug on a private one. It owns the rule's id and the machine
 branches it never judges; :mod:`dev_lab.dev.sessionbranch` re-exports both.
 """
 
@@ -10,7 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev import taskmodules
+from dev_lab.dev import taskhead, taskmodules
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.privatemarkers import repo_is_private
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
@@ -28,20 +31,25 @@ P7: Final = 'PUSHED-HEAD-CARRIES-ITS-TASK'
 #: The branches the forge's own pushers publish from a detached tip or a sha (relock): the ONLY
 #: targets a source naming no branch may land on.
 MACHINE_BRANCHES: Final = frozenset({RELOCK_BRANCH})
+#: The retired per-module train heads (D558): never pushed by an agent session (D103).
+_TRAIN: Final = 'train/'
 
 
 def off_task(root: Path, declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
-    """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task.
+    """P7 for a create or update of *branch* by the agent session *env* names: its OPEN task's integration branch.
 
-    A *new* head (none on origin) on the umbrella task is refused naming the module tasks
-    (:func:`dev_lab.dev.taskmodules.umbrella_refusal`); a head already on origin is exempt. A machine branch
+    Any other head in the task namespace, and a ``train/*`` head, is refused citing D103 with the fold door
+    (:func:`dev_lab.dev.taskhead.fold_door`); a namespace of ``''`` judges nothing. A *new* head (none on origin)
+    on the umbrella task is refused naming the module tasks (:func:`dev_lab.dev.taskmodules.umbrella_refusal`); a
+    head already on origin is exempt. A machine branch
     (:data:`MACHINE_BRANCHES`, the rolling relock) is no task head: the lock refusals send a relock there.
     """
     namespace = declared.task_namespace
+    tasked = branch.startswith(namespace)
     try:
         judged = (
             bool(namespace)
-            and branch.startswith(namespace)
+            and (tasked or branch.startswith(_TRAIN))
             and branch not in MACHINE_BRANCHES
             and bool(session_of(env))
         )
@@ -49,12 +57,14 @@ def off_task(root: Path, declared: BranchSet, branch: str, env: Mapping[str, str
         return [f'{P7}: {branch} is a task head and this agent session cannot be read: {unread}']
     if not judged:
         return []
-    name, _, feature = branch[len(namespace) :].partition('/')
-    if not feature:
+    name, _, feature = branch[len(namespace) :].partition('/') if tasked else ('', '', '')
+    if not taskhead.integration_leaf(feature):
+        target = declared.task_head(name if feature else '<task>')
         return [
             (
-                f'{P7}: a pushed head carries its task ({declared.task_heads}), one feature per PR, and {branch} '
-                f'names none.\nDoor: {DOOR}; then push it as {declared.task_head("<task>", name or "<feature>")}.'
+                f'{P7}: an agent session publishes only its task`s integration branch ({declared.task_heads}, ruling '
+                f'D103), never {branch}: a feature stays a local lane folded into it.\n'
+                f'{taskhead.fold_door(branch, target)}'
             )
         ]
     try:

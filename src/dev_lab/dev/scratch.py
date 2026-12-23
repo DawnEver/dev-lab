@@ -73,7 +73,7 @@ from dev_lab.dev._scratch_clear import (
     untracked_scratch,
 )
 from dev_lab.dev._scratch_owners import owners
-from dev_lab.dev._scratch_verdict import DISCARD_DOOR, REASONS, misfits
+from dev_lab.dev._scratch_verdict import DISCARD_DOOR, REASONS, misfits, worktree_misfit
 from dev_lab.dev.codeplace import PRUNED_NAMES, PlacementNotDeclared, checkout_root, scratch_placement
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.scratchrecords import DOOR as RECORDS_DOOR
@@ -263,10 +263,14 @@ def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> 
     entry = path.parent == scratch and path.is_dir()
     if not entry and not (path.is_relative_to(scratch) and path != scratch / SCRATCH_README and path.is_file()):
         raise ValueError(_refusal(raw, path, scratch=scratch, root=root.resolve()))
+    if entry and (said := worktree_misfit(path)):
+        msg = f'{raw}: {said}; nothing deleted'
+        raise ValueError(msg)
     if wrong := misfits(path, reason):
         msg = (
-            f'{raw}: --as {reason} does not fit: it holds {", ".join(wrong[:_SHOWN])}; nothing deleted. '
-            f'The reasons: {", ".join(REASONS)}. {_PROMOTE_DOOR.replace("<entry>", raw)}'
+            f'{raw}: --as {reason} requires {REASONS[reason]}, and it does not fit: {", ".join(wrong[:_SHOWN])}; '
+            f'nothing deleted. A file that fits another reason leaves alone ({DISCARD_DOOR} {raw}/<file> --as '
+            f'<reason>); the reasons: {", ".join(REASONS)}. {_PROMOTE_DOOR.replace("<entry>", raw)}'
         )
         raise ValueError(msg)
     if entry:

@@ -12,6 +12,7 @@ import io
 import json
 import os
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -203,6 +204,35 @@ def test_the_tool_text_is_what_the_sessions_tool_calls_said(tmp_path: Path) -> N
     assert tool_text(str(tmp_path / 'absent.jsonl')) == ''
 
 
+def test_the_tool_text_streams_a_large_transcript_in_bounded_memory(tmp_path: Path) -> None:
+    """2026-12-20: a 250 MB transcript read whole raised MemoryError in the ``strays`` Stop hook, silencing the check.
+
+    The reader streams one line at a time, so its peak is one line, never the file. PLANTED CONTROL: the writes on
+    the first and the last line are both still read, so a bounded TAIL (or head) would red here too.
+    """
+
+    def call(path: str) -> str:
+        item = {'type': 'tool_use', 'name': 'Write', 'input': {'file_path': path, 'content': 'x'}}
+        return json.dumps({'type': 'assistant', 'message': {'content': [item]}})
+
+    result = json.dumps({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'r' * 16_000}]}})
+    transcript = tmp_path / 'big.jsonl'
+    with transcript.open('w', encoding='utf-8', newline='\n') as out:
+        out.write(call('first.py') + '\n')
+        out.writelines(result + '\n' for _ in range(1000))
+        out.write(call('last.py') + '\n')
+    assert transcript.stat().st_size > 16_000_000
+    tracemalloc.start()
+    try:
+        said = tool_text(str(transcript))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert 'first.py' in said
+    assert 'last.py' in said
+    assert peak < 2_000_000, f'a {peak}-byte peak: the transcript was read whole, not streamed'
+
+
 def test_the_stop_hook_rides_the_stray_census_and_blocks_once(
     planted: dict[str, Path], monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -329,4 +359,4 @@ def test_the_session_report_ends_on_a_door_naming_scratch_and_the_stdin_body(pla
     assert 'No door' not in reason
     door = next(line for line in reason.splitlines() if line.startswith('Door: '))
     assert 'scratch/' in door
-    assert 'forge issue create --title <title> --body-file -' in door
+    assert 'issue create|comment N> --body-file -' in door

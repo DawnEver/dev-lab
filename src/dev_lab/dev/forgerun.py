@@ -31,7 +31,11 @@ is released with its reason on record and its file dropped -- one alarm, never o
 released RETRYABLE while its sha is its ref's tip, else settled as superseded. So is a gathered run whose
 OWN TREE refuses to publish (a retired ``[tool.lab_commons]`` table at its sha): no retry changes the sha,
 so it is released inconclusive naming the cause (Ada, 2026-10-30: adb3e21b88e2 held ``publishing`` every
-tick). A transient failure (the forge, the network, an outdated kit on this host) still waits and retries.
+tick). So is a gathered run whose OWN RECORD FILE is gone (log retention or a quota cleanup removed it): nothing
+can publish it, so it is released RETRYABLE while its sha is its ref's tip -- the part is tested anew -- naming the
+file (a verification account, 2026-11-14..12-17: two such runs held ``publishing`` and alarmed every tick). A
+transient failure (the forge, the network, an outdated kit on this host, any other missing file) still waits and
+retries.
 
 INTENT BEFORE ACTION (design D19). The run file says ``submitting`` -- fsynced -- BEFORE ``sbatch`` is
 called, so a crash between the submit and the run state ``hpc`` writes after it is never an orphan: jobs of
@@ -152,6 +156,8 @@ _WAIT: Final = 'wait'
 _GONE: Final = 'gone'
 _SETTLED_SUPERSEDED: Final = 'settled superseded'  # settled on the forge for a newer head: drained, never posted
 _WITHDRAWN: Final = 'withdrawn'  # released by forge run withdraw: drained, never posted
+#: What releases a run no tick can take further (:func:`_release`): it ran no judged test, or its own tree refuses.
+_RELEASED: Final = (MissingOutput, OutputBudgetRefused, OutputIntegrityRefused, NotSubmitted, PartRefusal, RetiredTable)
 
 
 def start(work: Work, owner: Claim) -> Run:
@@ -202,14 +208,30 @@ def advance(
             run = gathered
         if run.phase == GATHERED:
             run = _published(root, run, client=client, cluster=cluster, say=say, tag=tag)
-    except (MissingOutput, OutputBudgetRefused, OutputIntegrityRefused, NotSubmitted, PartRefusal, RetiredTable) as why:
-        say(f'{tag}: {why}')
-        forgerunpost.release(client, run, forgerunpost.release_reason_for(run, why, alarm), say)
-        drop(run)
+    except (*_RELEASED, FileNotFoundError) as why:  # any missing file but its OWN record is transient: it waits
+        _release(root, run, why, client=client, say=say, alarm=alarm)
         return None
     drop(run)
     say(f'{tag}: published and released')
     return None
+
+
+def _release(
+    root: Path, run: Run, why: Exception, *, client: Client, say: Callable[[str], None], alarm: Callable[[Alarm], None]
+) -> None:
+    """Release *run* that no tick can take further, and drop it; *why* a missing file other than its record, raised.
+
+    A run whose OWN record file is gone (retention or a quota cleanup) settles RETRYABLE: the part is tested anew.
+    """
+    if isinstance(why, FileNotFoundError):
+        if not run.record or why.filename is None or Path(why.filename) != Path(run.record):
+            raise why
+        gone = f'its record {run.record} is gone'
+        _settle(root, run, client=client, why=gone, say=say, alarm=alarm, ran=False, lost='its record is gone')
+        return
+    say(f'{run_tag(run.platform, run.sha)}: {why}')
+    forgerunpost.release(client, run, forgerunpost.release_reason_for(run, why, alarm), say)
+    drop(run)
 
 
 def _published(root: Path, run: Run, *, client: Client, cluster: Cluster, say: Callable[[str], None], tag: str) -> Run:
@@ -264,37 +286,15 @@ def _gather(
         # 2026-10-12: the submit's r0 id was still shown while r2 ran).
         run = forgerunpost.step(run, job_ids=tuple(cluster.submitted(run)) or ids or run.job_ids)
         say(f'{tag}: running (job {run.job_ids[-1]}, round {len(run.job_ids)})')
-        run, lost, rounds = _publish_rounds(client, run, cluster, say, tag)
+        run, lost, rounds = forgerunshow.publish_rounds(client, run, cluster, say, tag)
         progress = cluster.progress(run)
-        said = f'{progress}; {forgerunshow.lost_words(lost, rounds)}' if lost else progress  # the queue names the door
+        said = f'{progress}; {forgerunshow.rerun_words(lost, rounds)}' if lost else progress  # the queue names the door
         return forgerunpost.report(client, run, said, lease, say)
     forgerunpost.killed(client, run, cluster.killed(run, record), say, tag)
     if spent := budget_alarm(run.repo_url, run.sha, budget_spent(record)):
         alarm(spent)
     run = forgerunpost.step(run, phase=GATHERED, record=str(record))
     return forgerunpost.report(client, run, PUBLISHING, lease, say)
-
-
-def _publish_rounds(
-    client: Client, run: Run, cluster: Cluster, say: Callable[[str], None], tag: str
-) -> tuple[Run, int, int]:
-    """Post the run's folded rounds as its ledger once a new one folds (user ruling 2026-10-31: readable without ssh).
-
-    Returns the run, how many ids its rounds lost so far and over how many folded rounds. A failed post is retried
-    next tick, never fatal.
-    """
-    rounds = cluster.rounds(run)
-    folded = forgerunshow.posted_rounds(rounds)
-    lost = sum(len(one['lost']) for one in folded)
-    if len(folded) <= run.rounds_posted:
-        return run, lost, len(folded)
-    try:
-        forgerunshow.ledger(client, run.sha, run.platform, rounds)
-    except ForgeCallFailed as failed:
-        say(f'{tag}: could not publish round {len(folded) - 1}: {failed}')
-        return run, lost, len(folded)
-    say(f'{tag}: published round {len(folded) - 1} ({lost} id(s) lost so far)')
-    return forgerunpost.step(run, rounds_posted=len(folded)), lost, len(folded)
 
 
 def _settle(
@@ -306,19 +306,20 @@ def _settle(
     say: Callable[[str], None],
     alarm: Callable[[Alarm], None],
     ran: bool,
+    lost: str = 'never submitted',
 ) -> None:
     """Release a run nothing more will come of, with the reason on record, and drop it: ONE alarm, never one per tick.
 
-    A run that RAN and wrote no record is inconclusive (a human reads its lines). One that never submitted
-    ran no test: it is released RETRYABLE while its sha is still its ref's tip (the candidate any host claims
-    again), else settled as superseded -- the newer tip is the candidate now.
+    A run that RAN and wrote no record is inconclusive (a human reads its lines). One that left no result --
+    *lost* says how: never submitted, or its record gone -- is released RETRYABLE while its sha is still its
+    ref's tip (the candidate any host claims again), else settled as superseded -- the newer tip is the candidate.
     """
     if ran:
         reason = release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=': ended without a record')
     elif newest_head(run.sha, tip := tip_of(root, run.ref)):
-        reason = f'{RETRYABLE} -- never submitted; claimable again'
+        reason = f'{RETRYABLE} -- {lost}; claimable again'
     else:
-        reason = superseded_reason(tip or REF_GONE, f'never submitted, and {run.ref} moved on')
+        reason = superseded_reason(tip or REF_GONE, f'{lost}, and {run.ref} moved on')
     reason = reason[:DESCRIPTION_LIMIT]
     alarm(
         Alarm(
@@ -365,12 +366,12 @@ def _submit(
     alarm: Callable[[Alarm], None],
     tag: str,
 ) -> Run | None:
-    """*run* submitted: Slurm's recorded jobs adopted, else ``submitting`` journaled then sbatch; ``None``: orphans.
+    """*run* submitted: jobs :func:`forgerunpost.adoptable` gives adopted, else journaled then sbatch; ``None``: held.
 
     Jobs of the run's name under a ``claimed`` run alarm and wait (never journaled as ours); under a
     ``submitting`` run they are this run's interrupted submit: cancelled, and the run submitted afresh.
     """
-    ids = cluster.submitted(run)
+    ids = forgerunpost.adoptable(client, run, cluster)
     if not ids:
         orphans = cluster.orphans(run)
         if orphans and run.phase == CLAIMED_PHASE:

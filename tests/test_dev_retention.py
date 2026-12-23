@@ -32,6 +32,7 @@ from dev_lab.dev.retentionplan import (
     workstation_plan,
 )
 from dev_lab.dev.retentionqueue import occupied_shas
+from dev_lab.dev.servelock import held
 
 NOW = datetime(2026, 10, 13, 12, tzinfo=UTC)
 OLD = NOW - timedelta(days=10)
@@ -165,6 +166,37 @@ def test_a_cargo_target_goes_when_no_kept_run_names_its_native_key(home: Path) -
     _dir(targets / 'n8', YOUNG)
     doomed = {d.path.name: d.rule for d in _plan(home).doomed if d.path.parent == targets}
     assert doomed == {'n9': 'cargo-unreferenced', 'n9.lock': 'cargo-unreferenced', 'release': 'cargo-unreferenced'}
+    guards = {d.path.name: d.guard for d in _plan(home).doomed if d.path.parent == targets}
+    assert guards == {'n9': targets / 'n9.lock', 'n9.lock': targets / 'n9.lock', 'release': targets / 'release.lock'}
+
+
+def test_a_cargo_target_a_build_holds_is_kept_and_said(home: Path) -> None:
+    """B92: removal takes the build's lock without waiting (servelock.held); held, the target is kept, said once.
+
+    Measured 2026-12-19: a rebuild reused an old key directory (its mtime never moved), the sweep removed it, and the
+    native link found ``runtime_execution``'s rlib gone. The lock here is a real one, held by a second handle.
+    """
+    targets = home / 'lab' / 'cache' / 'cargo'
+    target = _dir(targets / 'n9', OLD)
+    lock = _touch(targets / 'n9.lock', OLD)
+    plan = Plan(tuple(d for d in _plan(home).doomed if d.path == target))
+    lines: list[str] = []
+    with held(lock) as building:
+        assert building
+        apply(plan, POLICY, usage=None, dry_run=False, say=lines.append, run=_no_run)
+    assert target.is_dir()
+    assert [json.loads(line).get('kept') for line in lines] == [f'a build holds {lock}']
+    apply(plan, POLICY, usage=None, dry_run=False, say=lines.append, run=_no_run)  # planted control: released
+    assert not target.exists()
+
+
+def test_a_target_with_no_lock_beside_it_goes_and_no_lock_is_made(home: Path) -> None:
+    targets = home / 'lab' / 'cache' / 'cargo'
+    target = _dir(targets / 'n9', OLD)
+    plan = Plan(tuple(d for d in _plan(home).doomed if d.path == target))
+    apply(plan, POLICY, usage=None, dry_run=False, say=lambda _: None, run=_no_run)
+    assert not target.exists()
+    assert not (targets / 'n9.lock').exists()
 
 
 def test_harder_is_this_repos_carry_sources_oldest_first_never_in_flight(home: Path) -> None:
@@ -686,8 +718,13 @@ def test_the_uv_cache_is_pruned_every_pass_and_cleaned_once_its_age_passed(home:
     policy = Policy(log_max=1024**2)
 
     def bound() -> str:
-        plan = cluster_plan(home, policy, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES)
+        common = {'root': home / 'lab', 'now': NOW, 'live': {'f1'}, 'repo': 'r', 'sources': SOURCES}
+        assert cluster_plan(home, policy, **common).every == (), 'a job is queued or running: the cache is left'
+        plan = cluster_plan(home, policy, **common, idle=True)
         [(shell, flag, script)] = plan.every
+        # the tick's UV_CACHE_DIR is this same cache, so a bare `uv cache prune` is an UNLOCKED prune of it: one can
+        # remove a live native build's metadata_directory under <cache>/builds-v0 (the 2026-12-22 maturin failure)
+        assert not [c for c in plan.commands if 'cache' in c], 'the locked bound is the one uv command of an account'
         assert (shell, flag) == ('sh', '-c')
         assert f'exec 6> {shlex.quote(f"{cache}.lock")}; flock -xn 6 || ' in script, 'exclusive, non-waiting'
         return script

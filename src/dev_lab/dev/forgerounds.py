@@ -51,7 +51,19 @@ from dev_lab.dev.forgewait import Box
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.tickholder import phase
 
-__all__ = ['WALL_CARD_S', 'Producing', 'Rounds', 'box_now', 'locked_fetch', 'reserve', 'supply_now']
+__all__ = [
+    'UNSUBMITTED_STALE_S',
+    'WALL_CARD_S',
+    'Charges',
+    'Producing',
+    'Rounds',
+    'box_now',
+    'locked_fetch',
+    'reserve',
+    'run_born',
+    'supply_now',
+    'unsubmitted_charges',
+]
 
 #: How long a serve asked to stop may spend on its wall alarm and card, in seconds: well inside the grace the tick
 #: gives it before it is killed (:data:`dev_lab.dev.hpcaccount.tickwall.GRACE_S`).
@@ -67,6 +79,65 @@ def locked_fetch(fetch: Callable[[Path], None]) -> Callable[[Path], None]:
             fetch(here)
 
     return fetched
+
+
+#: How long a run may sit claimed or submitting before admission stops charging it, in seconds: a build window. A run
+#: stuck past it (a fault: :func:`dev_lab.dev.forgerun.advance` keeps it unchanged while its submit returns nothing)
+#: was re-charged every round forever.
+UNSUBMITTED_STALE_S: Final = 2 * 3600.0
+
+
+@dataclass(frozen=True)
+class Charges:
+    """What the unsubmitted cluster runs hold against admission, who holds it, and which runs are past the window."""
+
+    running: tuple[Demand, ...]
+    held: str
+    stale: tuple[str, ...]
+
+
+def run_born(run: forgerunstate.Run) -> float:
+    """When *run*'s file was last written, on this host's clock: the start of its claimed/submitting window."""
+    return (forgerunstate.directory() / f'{forgerunstate.name_of(run)}.json').stat().st_mtime
+
+
+def unsubmitted_charges(
+    runs: Sequence[forgerunstate.Run],
+    sized: Callable[[frozenset[str]], Demand],
+    *,
+    tree: Callable[[forgerunstate.Run], Path | None],
+    born: Callable[[forgerunstate.Run], float],
+    now: float,
+) -> Charges:
+    """Each CLAIMED/SUBMITTING run's charge: its sized demand, less ``files`` once its tree exists on disk.
+
+    A submitted run's tasks are in the cluster's standing already; an unsubmitted one's tree, once created, is in the
+    quota reading already -- charging its files again was a double count. A run past :data:`UNSUBMITTED_STALE_S` is
+    not charged at all and is named in :attr:`Charges.stale`.
+    """
+    unsubmitted = (forgerunstate.CLAIMED_PHASE, forgerunstate.SUBMITTING)
+    running: list[Demand] = []
+    holders: list[str] = []
+    stale: list[str] = []
+    for run in runs:
+        if run.phase not in unsubmitted:
+            continue
+        name = f'{run.sha[:12]}:{run.platform}'
+        try:
+            age = now - born(run)
+        except OSError:
+            age = 0.0  # no file yet: fresh
+        if age > UNSUBMITTED_STALE_S:
+            stale.append(name)
+            continue
+        demand = sized(needs_of_row(run.platform))
+        where = tree(run)
+        if where is not None and where.exists():
+            demand = Demand({key: amount for key, amount in demand.items() if key != 'files'})
+        running.append(demand)
+        holders.append(name)
+    held = f'held by {len(holders)} unsubmitted runs: {" ".join(holders)}' if holders else ''
+    return Charges(tuple(running), held, tuple(stale))
 
 
 @dataclass
@@ -126,12 +197,16 @@ class Rounds:
         held = tuple(self.holding())
         supply = self.supplied(held)
         # a run Slurm holds is in the standing already (every pending and running task): only an unsubmitted one is not
-        unsubmitted = (forgerunstate.CLAIMED_PHASE, forgerunstate.SUBMITTING)
-        running = [self.sized(needs_of_row(run.platform)) for run in self.runs if run.phase in unsubmitted]
+        charges = unsubmitted_charges(
+            self.runs, self.sized, tree=self._tree, born=run_born, now=time.time()
+        )  # fmt: skip
+        for stale in charges.stale:
+            self.say(f'{stale}: unsubmitted past {UNSUBMITTED_STALE_S / 3600:g} h, no longer charged against admission')
         box = self.room(held)
         ticked = _tick(
             self.repo, self.root, self.alarm, **self.ticking,
-            supply=supply, running=running, box=box, cards=self.cards, say=self.say,
+            supply=supply, running=charges.running, unsubmitted_held=charges.held, box=box, cards=self.cards,
+            say=self.say,
         )  # fmt: skip
         self.latest.update(ticked=ticked, supply=supply, held=held, box=box)
         local = [item for item in ticked.claimed if item.cluster is None or item.holder is None]
@@ -143,6 +218,9 @@ class Rounds:
         if self.producing.live():
             phase(f'round {number}: producing {self.producing.live()} part(s)')
         return ticked
+
+    def _tree(self, run: forgerunstate.Run) -> Path | None:
+        return None if self.slurm is None else self.slurm.tree(run)
 
     @contextlib.contextmanager
     def walling(self) -> Generator[None]:

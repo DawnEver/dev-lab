@@ -23,9 +23,16 @@ from dev_lab.ops.consent.client import await_code
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import Send, ssh_send
 from dev_lab.ops.consent.relay import relay_dir
-from dev_lab.ops.request import version_line
+from dev_lab.ops.request import FOLLOW_DOOR, version_line
 
 _TABLE = {'endpoint': 'bg@host'}
+
+
+@pytest.fixture(autouse=True)
+def _nothing_to_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These fakes hold no judge verdict: filing the judge's findings (D173) reads none."""
+    monkeypatch.setattr(forgebreakglass, 'file_landed', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgebreakglass, 'file_recent', lambda *_a, **_k: [])
 
 
 class _Recorder:
@@ -341,6 +348,12 @@ def test_preflight_asks_the_server_to_judge_the_bounds(tmp_path: Path) -> None:
     assert calls[0]['params'] == send.sent[0]['params']  # the receipt's bounds are the bounds judged
 
 
+@pytest.fixture
+def _base_holds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The base branch holds no sha the server named: no fetch, and the forge alone says merged."""
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.close_landed', lambda *_: '')
+
+
 class _AfterMerge:
     """PR 7 open when shown; *merged* says whether the forge holds it merged once the server answered."""
 
@@ -376,6 +389,7 @@ def test_a_merge_says_merged_with_the_sha_the_forge_holds(tmp_path: Path, capsys
     (2, '', 'the server gave no cause'),
     (255, '', 'unreachable'),
 ])  # fmt: skip
+@pytest.mark.usefixtures('_base_holds_nothing')
 def test_a_merge_that_did_not_land_says_refused_with_its_cause(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], status: int, said: str, cause: str
 ) -> None:
@@ -385,6 +399,56 @@ def test_a_merge_that_did_not_land_says_refused_with_its_cause(
     assert code != 0
     assert 'NOT MERGED forge.example/owner/alpha#7' in err
     assert cause in err
+
+
+class _OpenAfterMerge(_AfterMerge):
+    """The forge never records the merge; it records the close and its comment."""
+
+    def __init__(self) -> None:
+        super().__init__(merged=False)
+        self.repo, self.comments, self.patched = 'owner/alpha', [], []
+
+    def issue_comment(self, number: int, body: str) -> None:
+        self.comments.append((number, body))
+
+    def call(self, method: str, path: str, body: dict[str, str]) -> dict[str, object]:
+        self.patched.append((method, path, body))
+        return {'number': 7, 'title': 'fix', 'state': 'closed', 'head': {'ref': 'pr/fix', 'sha': 'c' * 40},
+                'base': {'ref': 'integrate/main'}, 'user': {'login': 'u'}, 'html_url': ''}  # fmt: skip
+
+
+@pytest.mark.parametrize('base', ['holds it', 'lacks it'])  # planted control: a base not holding the sha
+def test_a_server_ok_the_base_branch_holds_is_merged_and_closes_the_pr(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    """The server said merged at a sha the branch holds; the forge still showed the PR open: MERGED, PR closed."""
+    asked: list[tuple[str, str]] = []
+
+    def fetched(_argv: list[str], **_kw: object) -> object:
+        return type('Report', (), {'ok': True})()
+
+    def ancestor(_root: Path, *argv: str) -> object:
+        asked.append((argv[-1], argv[-2]))
+        return type('Done', (), {'returncode': 0 if base == 'holds it' and argv[-2] == 'abcdef1234567' else 1})()
+
+    monkeypatch.setattr('dev_lab.dev.forgepr.run_network_verb', fetched)
+    monkeypatch.setattr('dev_lab.dev.forgepr._git_in', ancestor)
+    client = _OpenAfterMerge()
+    said = 'merged untested (wave W) at abcdef1234567 into integrate/main; folds cleaned'
+    code = _send_merge(tmp_path, client, lambda _t, _r: (0, said))
+    out = capsys.readouterr()
+    assert asked[0] == ('origin/integrate/main', 'abcdef1234567')
+    assert len(asked) == (1 if base == 'holds it' else 2)  # the answered sha first, then the head
+    if base == 'holds it':
+        assert code == 0
+        assert 'MERGED forge.example/owner/alpha#7 as abcdef123456' in out.out
+        assert 'NOT MERGED' not in out.err
+        assert client.patched[0][2] == {'state': 'closed'}
+        assert 'abcdef1234567' in client.comments[0][1]
+    else:
+        assert code != 0
+        assert 'still holds it open' in out.err
+        assert client.patched == []
 
 
 @pytest.mark.parametrize('argv', [['open', '--credential', 'c0ffee'], ['open', '--preflight']])
@@ -572,6 +636,8 @@ def test_preflight_refuses_an_old_server_asked_above_the_old_limits(
     assert '--hours 168 > 24' in err
     assert '--max-merges 1000 > 100' in err
     assert 'ask within them, or upgrade the server' in err
+    assert 'sudo' not in err, 'D231: the door is a seat step, never a host command'
+    assert FOLLOW_DOOR in err
     assert calls == [], 'no receipt is written'
 
 
@@ -770,3 +836,13 @@ def test_open_waits_on_the_bridge_relay_naming_the_wave(monkeypatch: pytest.Monk
                      grant_=_Grant()) == 0  # fmt: skip
     assert seen[0]['relay'] == relay_dir(tmp_path)
     assert seen[0]['about'].startswith('breakglass.wave ')
+
+
+def test_the_integrator_refusal_names_where_the_role_was_looked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A refusal that said only "not integrator" hid a role checkout on another task's branch: it names the lookup."""
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.roles', frozenset)
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.looked_for', lambda: 'LOOKED IN the role checkout X')
+    assert wave_main(['open', '--preflight'], table=_TABLE, send=_Recorder(), home=tmp_path) == 2
+    assert 'LOOKED IN the role checkout X' in capsys.readouterr().err

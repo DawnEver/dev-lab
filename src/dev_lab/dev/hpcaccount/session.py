@@ -6,14 +6,19 @@ declares ``[hpc] session_reach = { integrator = ["verification"] }`` and ``[hpc]
 :func:`roles`, which :func:`lab_commons.hpc.grants.load_grants` calls -- so the ``lab_commons.hpc`` door and every
 ``dev_lab.dev.hpcaccount`` verb (all of which load through it) check the role before they touch an account.
 
-THE ROLE IS NEVER SELF-CLAIMED. It is a consent credential of :mod:`dev_lab.ops.consent` the user grants with one
-TOTP code, held by one of two identities:
+THE ROLE IS NEVER SELF-CLAIMED. The user grants it in one of two ways:
 
-* a SESSION -- :data:`ACTION`, subject = the canonical native harness identity, a day at most;
-* a TASK -- :data:`TASK_ACTION`, subject = the task id ``<slug>@<authority>``, a week at most. A task is a directory
-  ``<slug>/`` of the machine's one task ledger (:func:`dev_lab.dev.taskledger.ledger`) whose ``TASK.md`` the
-  user's own task-open wrote with the ``authority`` minted then: a task closed and reopened under the same slug is a
-  new id, so an old grant never carries over.
+* to a SESSION -- a consent credential of :mod:`dev_lab.ops.consent` (one TOTP code), :data:`ACTION`, subject = the
+  canonical native harness identity, a day at most;
+* to a TASK as its standing allocation -- the task's ``TASK.md`` ``roles:`` field, written only by ``task roles``
+  under the user's ``roles`` grant (:func:`dev_lab.dev.taskledger.roles_of`; toolchain D207, 2026-12-12: the
+  integrator and toolchain tasks hold the integrator role, and a refusal there is a defect -- a credential that
+  expires weekly could not carry a standing ruling). The weekly task credential is retired (toolchain D256: one way
+  to grant a task's standing role); :data:`TASK_DOOR` asks the user for the allocation.
+
+A task is a directory ``<slug>/`` of the machine's one task ledger (:func:`dev_lab.dev.taskledger.ledger`) whose
+``TASK.md`` the user's own task-open wrote with the ``authority`` minted then: a task closed and reopened under the
+same slug is a new id, so an old grant never carries over.
 
 A ROLE CHECKOUT is a checkout whose branch names a task holding the grant (:func:`role_checkout`): every session
 started in it holds the role, so a worktree remover keeps it (issue 2026-12-11: ``reclaim`` took the integrator's
@@ -24,12 +29,12 @@ A SESSION WORKS ON THE TASK ITS BRANCH NAMES: the checkout's ``pr/<slug>/<featur
 integrator task maintains the repo's declared integration branch (``[tool.dev_lab.integrator] integration``), so a
 checkout on THAT branch works on task :data:`INTEGRATOR` (D207: a refusal there was a defect).
 
-:func:`held` verifies OFFLINE on every load -- signature, registry row, expiry, subject, and for a task the
-branch's task -- so an expired credential, another session's or task's, or a branch naming no open task grants nothing.
+:func:`held` verifies OFFLINE on every load -- signature, registry row, expiry, subject -- and reads the allocation
+of the branch's task, so an expired credential, another session's, or a branch naming no open task grants nothing.
 
 Granting it (the code is the USER's, CONSENT-CODE-FROM-THE-USER)::
 
-    python -m dev_lab.dev.hpcaccount.session request [--task SLUG] [--hours H] > <request.json>
+    python -m dev_lab.dev.hpcaccount.session request [--hours H] > <request.json>
     python -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code)
     python -m dev_lab.dev.hpcaccount.session status      # which identity gives this session the role
 """
@@ -50,12 +55,12 @@ from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.harness import ROLE_CHECKOUT_ENV, context
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.native_session import session_of
-from dev_lab.dev.taskledger import branch_of, ledger, task_in, task_on
+from dev_lab.dev.taskledger import branch_of, ledger, roles_of, task_in, task_on
 from dev_lab.ops.consent.actions import ACTIONS
 from dev_lab.ops.consent.credential import ConsentRefused, verify
 
 __all__ = [
-    'ACTION', 'CHECKOUT_ENV', 'INTEGRATOR', 'TASK_ACTION', 'held', 'holder', 'looked_for', 'main', 'proving_checkout',
+    'ACTION', 'CHECKOUT_ENV', 'INTEGRATOR', 'TASK_DOOR', 'held', 'holder', 'looked_for', 'main', 'proving_checkout',
     'request', 'role_checkout', 'roles',
 ]  # fmt: skip
 
@@ -63,8 +68,8 @@ __all__ = [
 INTEGRATOR: Final = 'integrator'
 #: The consent action granting it to one session (:data:`dev_lab.ops.consent.actions.ACTIONS`).
 ACTION: Final = 'session.integrator'
-#: The consent action granting it to one task, inherited by the sessions the user bound to it.
-TASK_ACTION: Final = 'task.integrator'
+#: The door granting it to a task as its standing allocation (:mod:`dev_lab.dev.taskroles`); the user approves it.
+TASK_DOOR: Final = 'python -m dev_lab.dev.task request roles <task> integrator'
 
 
 #: The handshake a parent passes its proving checkout by (:data:`dev_lab.dev.harness.ROLE_CHECKOUT_ENV`).
@@ -100,19 +105,64 @@ def _on_integration(checkout: Path, branch: str | None) -> bool:
 
 
 def looked_for(session: str | None = None) -> str:
-    """Which identities :func:`holder` looks for and where the task came from -- for a refusal that names its cause."""
+    """Which identities :func:`holder` looks for, and the checkout, branch and task it read: a refusal's cause.
+
+    A passed role checkout proving no integrator task is said so, with its door (:func:`_off_role`).
+    """
     session = session_of() if session is None else session
     checkout, passed = proving_checkout()
     task = _task()
-    how = f"the parent's checkout {checkout} ({CHECKOUT_ENV})" if passed else (
-        f"this checkout {checkout} -- no parent's checkout was passed ({CHECKOUT_ENV} unset)"
+    on = f'on branch {branch}' if (branch := branch_of(checkout)) else 'on no branch'
+    how = f'the role checkout {checkout} {on} ({CHECKOUT_ENV})' if passed else (
+        f'this checkout {checkout} {on} -- no role checkout was passed ({CHECKOUT_ENV} unset)'
     )  # fmt: skip
     named = task or (
         f'(none: its branch names no open task -- a pr/<task>/* head, or the declared integration branch for an '
         f'open task {INTEGRATOR!r})'
     )
-    return (
+    said = (
         f'the integrator role was looked for as session {session or "(none)"} or task {named}, the task read from {how}'
+    )
+    off = _off_role(checkout, task) if passed else ''
+    return said + (off or _unallocated(task))
+
+
+def _unallocated(task: str | None) -> str:
+    """Why the open *task* proves no role -- its ``TASK.md`` lacks ``roles:`` -- and the two doors; ``''`` when held.
+
+    Toolchain B159: the integrator task's only grant was the retired weekly task credential, its TASK.md never gained
+    ``roles:``, and the refusal named the task as if found, with no door to the allocation.
+    """
+    if not task or _allocated(task):
+        return ''
+    slug = task.split('@', 1)[0]
+    return (
+        f'. The task {task} holds no roles: field in its TASK.md (the standing allocation, D207).\n'
+        f'Door: {TASK_DOOR.replace("<task>", slug)} (the user approves it), or a one-session grant: '
+        'python -m dev_lab.dev.hpcaccount.session request'
+    )
+
+
+def _off_role(checkout: Path, task: str | None) -> str:
+    """Why the role checkout *checkout* (working on *task*) proves no integrator, and its door; ``''`` when it does.
+
+    Issue 2026-12-17: the role checkout was an old worktree left on another task's branch, so the lookup read that
+    task, and the refusal said neither where it read nor which branch would prove the role.
+    """
+    try:
+        integrator = task_in(ledger(), INTEGRATOR)
+    except ValueError, LookupError, OSError:
+        integrator = f'(none open: no task {INTEGRATOR!r} in the ledger)'
+    if task == integrator or role_checkout(checkout):
+        return ''
+    try:
+        integration = load_policy(checkout).integration
+    except ValueError, OSError:
+        integration = 'the declared integration branch'
+    return (
+        f'. That branch works on {task or "no open task"}, not the integrator task {integrator}.\n'
+        f'Door: point {CHECKOUT_ENV} at a checkout of {integration} (or of a pr/{INTEGRATOR}/* head), or unset '
+        f'{CHECKOUT_ENV} to read the checkout this session runs in'
     )
 
 
@@ -125,15 +175,22 @@ def holder(
 ) -> str | None:
     """Which identity gives *session* (default: this one) the role -- ``session <id>`` or ``task <id>``; fail closed.
 
-    No session id, no issuer key, or no credential verifying for this session or the task the user bound it to: None.
+    No session id, or neither a credential verifying for this session nor its branch's task holding the role: None.
     """
     session = session_of() if session is None else session
     if not session:
         return None
-    wanted = {(ACTION, session): f'session {session}'}
-    if task := _task():
-        wanted[(TASK_ACTION, task)] = f'task {task}'
-    return _granted(wanted, home=home, now=now, table=table)
+    if (task := _task()) and _allocated(task):
+        return f'task {task} (roles)'
+    return _granted({(ACTION, session): f'session {session}'}, home=home, now=now, table=table)
+
+
+def _allocated(task: str) -> bool:
+    """Whether *task* holds the role as its standing allocation (``TASK.md`` ``roles:``, D207); fail closed."""
+    try:
+        return INTEGRATOR in roles_of(ledger(), task)
+    except LookupError, OSError:
+        return False
 
 
 def _granted(
@@ -174,18 +231,10 @@ def held(
     return frozenset({INTEGRATOR}) if found else frozenset()
 
 
-def role_checkout(
-    checkout: Path,
-    *,
-    home: Path | None = None,
-    now: float | None = None,
-    table: Mapping[str, Any] | None = None,
-) -> str:
-    """``task <id>`` when *checkout*'s branch names an open task holding the role, whoever asks; ``''`` otherwise."""
+def role_checkout(checkout: Path) -> str:
+    """``task <id> (roles)`` when *checkout*'s branch names an open task holding the role; ``''`` otherwise."""
     task = _task_at(checkout) if checkout.is_dir() else None
-    if not task:
-        return ''
-    return _granted({(TASK_ACTION, task): f'task {task}'}, home=home, now=now, table=table) or ''
+    return f'task {task} (roles)' if task and _allocated(task) else ''
 
 
 def roles() -> frozenset[str]:
@@ -193,25 +242,23 @@ def roles() -> frozenset[str]:
     return held()
 
 
-def request(session: str, hours: float | None = None, *, task: str | None = None) -> dict[str, Any]:
-    """The consent request granting the role to *task* (a task id) if given, else to *session*, for *hours*."""
-    if task is None and not session:
-        msg = 'no native session id: the integrator role is granted to one session or task, never a machine'
+def request(session: str, hours: float | None = None) -> dict[str, Any]:
+    """The consent request granting the role to *session* for *hours*; a task's role is :data:`TASK_DOOR`'s."""
+    if not session:
+        msg = f'no native session id: the integrator role is granted to one session, never a machine. Door: {TASK_DOOR}'
         raise ValueError(msg)
-    action, subject = (ACTION, session) if task is None else (TASK_ACTION, task)
-    ttl = ACTIONS[action].default_ttl if hours is None else hours * 3600
-    return {'action': action, 'subject': subject, 'ttl': ttl}
+    ttl = ACTIONS[ACTION].default_ttl if hours is None else hours * 3600
+    return {'action': ACTION, 'subject': session, 'ttl': ttl}
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``request [--task SLUG] [--hours H]`` prints a request; ``status`` the holder."""
+    """``request [--hours H]`` prints a request; ``status`` the holder."""
     parser = argparse.ArgumentParser(
         prog='python -m dev_lab.dev.hpcaccount.session', description=__doc__.splitlines()[0]
     )
     verbs = parser.add_subparsers(dest='verb', required=True)
     asking = verbs.add_parser('request')
     asking.add_argument('--hours', type=float, default=None)
-    asking.add_argument('--task', default=None, help='grant the open task SLUG of the task ledger, not this session')
     verbs.add_parser('status')
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     session = session_of()
@@ -222,9 +269,8 @@ def main(argv: list[str] | None = None) -> int:
         emit(f'session {session or "(none)"} (task {task or "none bound"}) holds {role}; {looked_for(session)}')
         return 0
     try:
-        task = task_in(ledger(), args.task) if args.task else None
-        emit(json.dumps(request(session, args.hours, task=task)))
-    except (ValueError, LookupError) as refused:
+        emit(json.dumps(request(session, args.hours)))
+    except ValueError as refused:
         emit(f'hpcsession refused: {refused}', err=True)
         return 2
     return 0

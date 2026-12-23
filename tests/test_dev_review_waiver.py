@@ -1,16 +1,20 @@
-"""REVIEW-WAIVED-FOR-TEST-OR-FORMAT and the side-head refusal of break-glass (user ruling D219)."""
+"""REVIEW-WAIVED-FOR-TEST-OR-FORMAT (D219), and break-glass waiving the side-head refusal (user ruling D177)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from _forge_state import StateForge
 from _ops_fixtures import git
 
+from dev_lab.dev import forgelanding
 from dev_lab.dev._review_waiver import beyond
-from dev_lab.dev.forgegates import BREAKGLASS, breakglass_walls
-from dev_lab.dev.forgelanding import SIDE_HEAD, side_head_walls
+from dev_lab.dev.forgegates import BREAKGLASS, Wall, breakglass_walls
+from dev_lab.dev.forgelanding import breakglass_landing
 from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.layout_table import RULE_ID as LAYOUT_RULE
+from dev_lab.dev.ownerdag import RULE_ID as OWNER_DAG
 
 _COMMIT = ('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--no-verify', '-m')
 _CONTRACT = 'src/pkg/contracts/schema/mesh.toml'
@@ -109,17 +113,15 @@ def _pull(forge: StateForge, head: str) -> int:
     return forge.add_pull(head, 'integrate/main', title='fix', body='Refs #1', sha='b' * 40)
 
 
-def test_breakglass_refuses_a_side_head_where_pr_heads_is_integration(tmp_path: Path) -> None:
+def test_breakglass_lands_a_side_head_now_its_refusal_is_waived(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D177: break-glass waives the side-head refusal (D219); PLANTED CONTROL: an owner-DAG fault still refuses."""
     (tmp_path / 'pyproject.toml').write_text(_INTEGRATOR + 'pr_heads = "integration"\n', encoding='utf-8')
     forge = StateForge()
-    (wall,) = side_head_walls(tmp_path, forge.pr_view(_pull(forge, 'pr/toolchain/small-fix')))
-    assert wall.rule == SIDE_HEAD
-    assert 'pr/toolchain/small-fix' in wall.cause
-    assert 'pr/<task>/integration' in wall.door
-    assert side_head_walls(tmp_path, forge.pr_view(_pull(forge, 'pr/toolchain/integration'))) == []
-
-
-def test_a_repo_without_pr_heads_lands_any_head(tmp_path: Path) -> None:
-    (tmp_path / 'pyproject.toml').write_text(_INTEGRATOR, encoding='utf-8')
-    forge = StateForge()
-    assert side_head_walls(tmp_path, forge.pr_view(_pull(forge, 'pr/toolchain/small-fix'))) == []
+    number = _pull(forge, 'pr/toolchain/small-fix')
+    assert breakglass_landing(tmp_path, forge, forge.pr_view(number)) == []
+    dag = Wall(OWNER_DAG, 'imports upward', 'fix the import')
+    layout = Wall(LAYOUT_RULE, 'a path out of place', 'move it home')
+    monkeypatch.setattr(forgelanding, 'static_walls', lambda *_a: [dag, layout])
+    assert breakglass_landing(tmp_path, forge, forge.pr_view(number)) == [dag]  # the layout check is waived too

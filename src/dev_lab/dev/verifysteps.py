@@ -116,16 +116,18 @@ LINT_STEPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
 _READERS: Final = {'pyright': read_types}
 
 
-def lint_arguments(root: Path, arguments: tuple[str, ...]) -> tuple[str, ...]:
+def lint_arguments(root: Path, arguments: tuple[str, ...], *, scratch: str | None = None) -> tuple[str, ...]:
     """A lint step's module *arguments* for *root*: a ruff step never judges the declared scratch (#1037).
 
     OUTPUT-HOLDS-NO-CODE sends an agent's one-off code to scratch, which is never committed
     (SCRATCH-IS-NEVER-COMMITTED), so a ruff verdict over it judged what is no part of the tree. The sink is read
     from the placement (one source) and excluded by absolute path, so a same-named directory elsewhere is judged.
+    *scratch*, the sink relative to a root, is given instead when another tree's placement is the measure
+    (``forge land``'s base run, :func:`dev_lab.dev._forgeland_checks.reds_added`).
     """
     if arguments[0] != 'ruff':
         return arguments
-    sink = (root / scratch_placement(root).scratch).resolve()
+    sink = (root / (scratch_placement(root).scratch if scratch is None else scratch)).resolve()
     return (*arguments, '--extend-exclude', sink.as_posix())
 
 
@@ -442,7 +444,9 @@ def run_verify(
                 pytest = [*head, *pytest_args]
                 covered = [*head, *coverage_args(root, path), *pytest_args]
                 seen = path.with_suffix('.serial-seen')
-                argv, record = boxed(root, covered, queue_s=wait_s, outcome=path.with_suffix('.outcome.json'))
+                argv, record = boxed(
+                    root, covered, queue_s=wait_s, outcome=path.with_suffix('.outcome.json'), args=pytest_args
+                )
                 (live / 'parallel').mkdir()
                 codes = [
                     _tee(
@@ -464,18 +468,16 @@ def run_verify(
                 if seen.exists():  # the parallel stage deselected a `serial` test: it runs now, alone
                     handle.write(SERIAL_BANNER)
                     appended = [*covered, '--cov-append', *serial_width()]
-                    argv, record = boxed(root, appended, queue_s=wait_s, outcome=seen.with_suffix('.json'))
+                    argv, record = boxed(
+                        root, appended, queue_s=wait_s, outcome=seen.with_suffix('.json'), args=pytest_args
+                    )
                     (live / 'serial').mkdir()
                     codes.append(
                         _tee(
                             argv,
                             cwd=root,
                             handle=handle,
-                            extra_env={
-                                **stamp,
-                                OUTCOMES_DIR_VAR: str(live / 'serial'),
-                                STAGE_ENV: 'serial',
-                            },
+                            extra_env={**stamp, OUTCOMES_DIR_VAR: str(live / 'serial'), STAGE_ENV: 'serial'},
                             stall_s=stall_window(root, pytest_args),
                             queued=_queued(root, record, wait_s),
                         )

@@ -7,9 +7,10 @@ out or lost to the OOM killer -- and why -- lived in the round's streams under `
 ONE SOURCE, TWO STAGES. Each folded round carries its losses (``rounds[n]['lost']``, written by
 :func:`lab_commons.hpc.records.round_losses`): every failed, out-of-memory, timed-out or killed id with its kind,
 peak MB, wall seconds and why. While the run is in flight the owner (:mod:`dev_lab.dev.forgerun`) posts those
-rounds to the records home as ONE mutable ledger, :func:`ledger_name`, each time a new round folds. When the run
-ends its record (``run-<sha>-<part>-<req>.json.gz``) carries the same rounds plus its final cells, and the reader
-takes the record over the ledger. Both names carry the sha, so the records prune keeps and drops them together.
+rounds (:func:`publish_rounds`) to the records home as ONE mutable ledger, :func:`ledger_name`, each time a new
+round folds. When the run ends its record (``run-<sha>-<part>-<req>.json.gz``) carries the same rounds plus its
+final cells, and the reader takes the record over the ledger. Both names carry the sha, so the records prune keeps
+and drops them together.
 
 THE READER (:func:`show`) needs a forge credential and nothing else: no ssh, no cluster, no tree.
 """
@@ -21,29 +22,31 @@ import gzip
 import json
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
 from lab_commons.hpc.pytest_item import badness
 from lab_commons.log import emit
 
-from dev_lab.dev import forgesupersede, forgewithdraw
+from dev_lab.dev import forgerunpost, forgesupersede, forgewithdraw
 from dev_lab.dev.forge import Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgerecords import listing, replace_named
+from dev_lab.dev.forgerunstate import Cluster, Run
 from dev_lab.dev.forgework import Client
 
 __all__ = [
     'LEDGER',
-    'LOST',
+    'RERUN',
     'failing',
     'ledger',
     'ledger_name',
-    'lost_words',
     'main',
     'posted_rounds',
+    'publish_rounds',
+    'rerun_words',
     'show',
     'show_command',
 ]
@@ -60,13 +63,13 @@ _AS_DECLARED: Final = 2
 _NOT_FAILING: Final = frozenset({('unavailable', 'resource')})
 
 
-#: The in-flight progress phrase :func:`lost_words` writes, as a reader finds it (``forge queue``).
-LOST: Final = re.compile(r'\b\d+ ids? lost over \d+ rounds?\b')
+#: The in-flight progress phrase :func:`rerun_words` writes, as a reader finds it (``forge queue``).
+RERUN: Final = re.compile(r'\b\d+ ids? run again over \d+ rounds?\b')
 
 
-def lost_words(lost: int, rounds: int) -> str:
-    """``N ids lost over R rounds``: what a run in flight lost so far, short enough for a status description."""
-    return f'{lost} id{"s" * (lost != 1)} lost over {rounds} round{"s" * (rounds != 1)}'
+def rerun_words(lost: int, rounds: int) -> str:
+    """``N ids run again over R rounds``: what failed or was cut so far, short enough for a status description."""
+    return f'{lost} id{"s" * (lost != 1)} run again over {rounds} round{"s" * (rounds != 1)}'
 
 
 def show_command(sha: str) -> str:
@@ -93,6 +96,28 @@ def ledger(client: Client, sha: str, part: str, rounds: Sequence[Mapping[str, An
     body = {'sha': sha, 'part': part, 'rounds': posted_rounds(rounds)}
     data = gzip.compress(json.dumps(body, sort_keys=True).encode('utf-8'), mtime=0)
     replace_named(client, ledger_name(sha, part), data)
+
+
+def publish_rounds(
+    client: Client, run: Run, cluster: Cluster, say: Callable[[str], None], tag: str
+) -> tuple[Run, int, int]:
+    """Post the run's folded rounds as its ledger once a new one folds (user ruling 2026-10-31: readable without ssh).
+
+    Returns the run, how many ids its rounds lost so far and over how many folded rounds. A failed post is retried
+    next tick, never fatal.
+    """
+    rounds = cluster.rounds(run)
+    folded = posted_rounds(rounds)
+    lost = sum(len(one['lost']) for one in folded)
+    if len(folded) <= run.rounds_posted:
+        return run, lost, len(folded)
+    try:
+        ledger(client, run.sha, run.platform, rounds)
+    except ForgeCallFailed as failed:
+        say(f'{tag}: could not publish round {len(folded) - 1}: {failed}')
+        return run, lost, len(folded)
+    say(f'{tag}: published round {len(folded) - 1} ({lost} id(s) lost so far)')
+    return forgerunpost.step(run, rounds_posted=len(folded)), lost, len(folded)
 
 
 def failing(cells: Mapping[str, Mapping[str, Any]]) -> list[tuple[str, str, str]]:

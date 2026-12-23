@@ -87,21 +87,18 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/branchdelete.py': 319,  # D170 (1): to be split
     'src/dev_lab/dev/branchprune.py': 326,  # D170 (1): to be split
     'src/dev_lab/dev/branchset.py': 334,  # D170 (1): to be split
-    'src/dev_lab/dev/cargostep.py': 310,  # D170 (1): to be split
     'src/dev_lab/dev/dep.py': 381,  # D170 (1): to be split
     'src/dev_lab/dev/devhost.py': 382,  # D170 (1): to be split
     'src/dev_lab/dev/footprint.py': 370,  # D170 (1): to be split
     'src/dev_lab/dev/forgebreakglass.py': 454,  # D170 (1): to be split
     'src/dev_lab/dev/forgecarry.py': 313,  # D170 (1): to be split
     'src/dev_lab/dev/forgefeed.py': 407,  # D170 (1): to be split
-    'src/dev_lab/dev/forgegates.py': 325,  # D170 (1): to be split
+    'src/dev_lab/dev/forgegates.py': 323,  # D170 (1): to be split
     'src/dev_lab/dev/forgeland.py': 461,  # D170 (1): to be split
     'src/dev_lab/dev/forgequeue.py': 341,  # D170 (1): to be split
-    'src/dev_lab/dev/forgerequest.py': 305,  # D170 (1): to be split
     'src/dev_lab/dev/forgerun.py': 326,  # D170 (1): to be split
     'src/dev_lab/dev/forgeschedule.py': 320,  # D170 (1): to be split
-    'src/dev_lab/dev/forgeslurm.py': 302,  # D170 (1): to be split
-    'src/dev_lab/dev/forgetake.py': 344,  # D170 (1): to be split
+    'src/dev_lab/dev/forgetake.py': 339,  # D170 (1): to be split
     'src/dev_lab/dev/forgetick.py': 330,  # D170 (1): to be split
     'src/dev_lab/dev/forgework.py': 306,  # D170 (1): to be split
     'src/dev_lab/dev/forum.py': 324,  # D170 (1): to be split
@@ -114,15 +111,15 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/irmodel.py': 329,  # D170 (1): to be split
     'src/dev_lab/dev/liverun.py': 310,  # D170 (1): to be split
     'src/dev_lab/dev/netverb.py': 357,  # D170 (1): to be split
-    'src/dev_lab/dev/oraclegc.py': 330,  # D170 (1): to be split
+    'src/dev_lab/dev/oraclegc.py': 311,  # D170 (1): to be split
     'src/dev_lab/dev/platformparts.py': 302,  # D170 (1): to be split
     'src/dev_lab/dev/reclaim.py': 367,  # D170 (1): to be split
-    'src/dev_lab/dev/relock.py': 398,  # D170 (1): to be split
+    'src/dev_lab/dev/relock.py': 385,  # D170 (1): to be split
     'src/dev_lab/dev/roles.py': 327,  # D170 (1): to be split
     'src/dev_lab/dev/task.py': 537,  # D170 (1): to be split
     'src/dev_lab/dev/taskauthority.py': 349,  # D170 (1): to be split
     'src/dev_lab/dev/taskbacklog.py': 469,  # D170 (1): to be split
-    'src/dev_lab/dev/taskclaim.py': 371,  # D170 (1): to be split
+    'src/dev_lab/dev/taskclaim.py': 363,  # D170 (1): to be split
     'src/dev_lab/dev/taskpublish.py': 350,  # D170 (1): to be split
     'src/dev_lab/dev/unit_tokens.py': 310,  # 408 raw; a token registry, 10 lines over
     'src/dev_lab/dev/verify.py': 319,  # D170 (1): to be split
@@ -151,7 +148,11 @@ DEBT: dict[str, int] = {
 #: (forgebreakglass +1, ops/breakglass +24, ops/config +1, ops/consent/client +12), re-pinned at their measurement.
 #: 2026-12-11: down, 17689 -> 17379, paid back by the configcheck split (familykeys, forgewrite).
 #: 2026-12-14: down, 17379 -> 17369, paid back by the devchannels split (devhost 392 -> 382).
-DEBT_CEILING = 17369
+#: 2026-12-16: down, 17369 -> 17356, paid back by the commit-msg stage moving to githooks (relock 398 -> 385).
+#: 2026-12-17: down, 17356 -> 17354, paid back by the tests producer moving to partdoor (forgegates 325 -> 323).
+#: 2026-12-17: down, 17354 -> 17335, paid back by the store side moving to oraclegcstore (oraclegc 330 -> 311).
+#: 2026-12-17: down, 17335 -> 17327, paid back by the task worktree moving to _task_worktree (taskclaim 371 -> 363).
+DEBT_CEILING = 16715
 
 
 def oversized(paths: tuple[Path, ...], band: int) -> dict[str, int]:

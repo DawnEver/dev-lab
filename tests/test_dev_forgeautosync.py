@@ -22,7 +22,7 @@ from _forge_state import StateForge
 from dev_lab.dev import forgeautosync
 from dev_lab.dev.forgeautosync import CONTEXT, sync
 from dev_lab.dev.forgeintegration import tick
-from dev_lab.dev.lanepolicy import Policy, policy_from
+from dev_lab.dev.lanepolicy import KitOlderThanDeclaration, Policy, policy_from
 from dev_lab.dev.mergeresolution import judge as resolution_judge
 from dev_lab.dev.sessionbranch import MERGED_BRANCH
 
@@ -313,7 +313,7 @@ def test_auto_sync_has_no_switch_of_its_own_and_its_quiet_period_is_a_duration()
         '[tool.dev_lab.integrator]\nintegration = "integrate/main"\nauto_sync_quiet = "5 min"\n', 't'
     )
     assert forgeautosync.quiet_after(declared) == timedelta(minutes=5)
-    with pytest.raises(ValueError, match='unknown key'):
+    with pytest.raises(KitOlderThanDeclaration, match=r"\['auto_sync'\] this installed dev_lab does not know"):
         policy_from('[tool.dev_lab.integrator]\nauto_sync = true\n', 't')
     with pytest.raises(ValueError, match='is a bare number'):
         forgeautosync.quiet_after(dataclasses.replace(_DECLARED, auto_sync_quiet='10'))

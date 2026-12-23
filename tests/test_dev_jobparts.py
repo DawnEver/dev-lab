@@ -11,7 +11,17 @@ import pytest
 from _forge_fake import make_repo, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgemergewaits, hostedjobs, hostedparts, jobparts, localpart, ostiers, partrows, platformparts
+from dev_lab.dev import (
+    forgemergewaits,
+    hostedjobs,
+    hostedparts,
+    jobparts,
+    localpart,
+    ostiers,
+    partproducer,
+    partrows,
+    platformparts,
+)
 from dev_lab.dev.forge import NoCredential
 from dev_lab.dev.forgeci import FAILED_JOB
 from dev_lab.dev.forgeclient import client_for
@@ -451,7 +461,7 @@ def test_produce_hands_the_row_the_producing_marker_of_its_own_context_at_sha(
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(jobparts._door, 'run', run)
-    monkeypatch.setattr(jobparts, 'producer_argv', lambda _root, part, *, sha: ['-m', 'x', part, sha])
+    monkeypatch.setattr(partproducer, 'producer_argv', lambda _root, part, *, sha: ['-m', 'x', part, sha])
     forge = StateForge()
     status_post(forge, sha, context=platformparts.part_context(row), state='success', description='scope=full')
     assert jobparts.produce(tmp_path, row, forge) == 0
@@ -581,7 +591,7 @@ def test_a_pull_request_merge_gate_never_waits_on_a_hosted_part() -> None:
 def test_merge_ready_requires_a_hosted_part_another_part_hands_to() -> None:
     """dev-lab#1024: document-lab#92 merged with hosted ``tests/corpus`` red because base ``hands=corpus:140``.
 
-    A hosted part a pull request's own job produces is base's peer: red, it holds the merge until put on record.
+    A hosted part a pull request's own job produces is base's peer: it gates, and red it is decided once it ran (D166).
     PLANTED CONTROL: the same statuses with ``corpus`` not hosted (an unproduced part) waive it, as before.
     """
     hosting = 'scope=full ran=3 hands=corpus:140'
@@ -593,13 +603,9 @@ def test_merge_ready_requires_a_hosted_part_another_part_hands_to() -> None:
     assert held is not None
     assert 'FAIL' in held, held
     assert 'corpus' not in forgemergewaits.hand_parts(statuses, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'})
-    assert forgemergewaits.off_record(statuses, '', systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'}), (
-        'its red asks for Red-On-Record'
-    )
-    record = 'Red-On-Record: tests/corpus -- t::x\n'
-    recorded = forgemergewaits.recorded_as_ran(statuses, record, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'})
-    assert forgemergewaits.parts_wait('h', recorded, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'}) is None, (
-        'on record, it is no wait'
+    ran = forgemergewaits.decided_as_ran(statuses, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'})
+    assert forgemergewaits.parts_wait('h', ran, systems=FAMILY_MERGE_SYSTEMS, hosted={'corpus'}) is None, (
+        'a red that ran is decided: no wait for integration (D166)'
     )
     assert forgemergewaits.parts_wait('h', statuses, systems=FAMILY_MERGE_SYSTEMS, hosted=()) is None, (
         'PLANTED CONTROL: unproduced is waived'
@@ -627,7 +633,7 @@ def _producing(monkeypatch, child: object, forge: StateForge | None = None) -> S
         return SimpleNamespace(returncode=child(kwargs['env'], forge))
 
     monkeypatch.setattr(jobparts._door, 'run', run)
-    monkeypatch.setattr(jobparts, 'producer_argv', lambda _root, part, *, sha: ['-m', 'x', part, sha])
+    monkeypatch.setattr(partproducer, 'producer_argv', lambda _root, part, *, sha: ['-m', 'x', part, sha])
     return forge
 
 
@@ -884,7 +890,7 @@ def _rust_repo(root: Path, *, workspace: bool) -> Path:
 
 @pytest.mark.parametrize('event', ['pull_request', 'push'])
 def test_a_rust_workspace_gets_one_hosted_cargo_row_and_a_repo_without_rust_none(tmp_path: Path, event: str) -> None:
-    """dev-lab#1033: the cargo part (fmt --check, clippy -D warnings, test) is produced by an Actions job.
+    """dev-lab#1033: the cargo part (fmt --check, clippy at the lint rows, test) is produced by an Actions job.
 
     PLANTED CONTROL: the same checkout without a tracked workspace derives no cargo row.
     """

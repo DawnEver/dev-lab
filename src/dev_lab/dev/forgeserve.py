@@ -131,7 +131,7 @@ from lab_commons.log import emit
 from dev_lab.dev import forgerunstate, forgesubmit, gpuneeds, retention
 from dev_lab.dev._forgebackends import FORGE_SERVE, NotWired, require_producer
 from dev_lab.dev._forgeserve_advance import advance_runs
-from dev_lab.dev._forgeserve_tidy import tidy_when_due
+from dev_lab.dev._forgeserve_tidy import rested, tidy_when_due
 from dev_lab.dev.forge import NoCredential, Transport, fetch_origin, forge_transport
 from dev_lab.dev.forgealarm import (
     AUTH,
@@ -268,7 +268,9 @@ def serve(
     readable(root, client, host=card_host(machine, seat), seat=seat, serves=serves, say=say)  # told on its heads
     tools = {name: one.row() for name, one in inventory(capable, present(root)).items()}
     phase('guarding the quota (retention when near it)')
-    guard_quota(root, repo, retain, seat=seat, who=card_host(machine, seat), say=say, alarm=alarm)
+    guard_quota(
+        root, repo, rested(root, retain, clock=clock), seat=seat, who=card_host(machine, seat), say=say, alarm=alarm
+    )
     phase('reading the cluster standing')
     slurm, standing, why = _standing(cluster, repo, seat, alarm)
     runs, yields = seat_yields(root, runs, slurm, client=client, lease=lease, say=say, alarm=alarm)
@@ -291,6 +293,7 @@ def serve(
             'client': client, 'machine': machine, 'seat': seat, 'lease': lease, 'fetch': fetched, 'host': host,
             'usage': standing.usage if standing else None, 'weights': host_weights(table),
             'cores_held': standing.cores_held if standing else '',
+            'request_cap': standing.request_cap if standing else None,
             'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify, 'yields': yields,
             'role': role, 'slice_s': beat_s, 'only': only,
             'reserve': None if seat is not None else functools.partial(reserving, root=root),

@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -667,6 +668,22 @@ def test_a_scratch_entry_that_is_its_own_repo_names_the_repro_repo_reason(tmp_pa
     assert 'python -m dev_lab.dev.scratch discard scratch/zhrepro --as repro-repo' in refusal
 
 
+def test_a_scratch_entry_that_is_a_pristine_upstream_clone_names_the_dependency_clone_reason(tmp_path) -> None:
+    """2026-12-12: a build-tool fetch's upstream clone in scratch was pointed at repro-repo, which refused it."""
+    root = _checkout(tmp_path / 'co', _NO_DEEP_SCRATCH)
+    upstream = tmp_path / 'upstream'
+    git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'init.defaultBranch=main']
+    subprocess.run([*git, 'init', '-q', str(upstream)], check=True)
+    _plant(upstream, 'lib.lean')
+    subprocess.run([*git, '-C', str(upstream), 'add', 'lib.lean'], check=True)
+    subprocess.run([*git, '-C', str(upstream), 'commit', '-qm', 'upstream'], check=True)
+    subprocess.run([*git, 'clone', '-q', str(upstream), str(root / 'scratch' / 'mathlib')], check=True)
+    refusal = scan_refusal(root)
+    assert refusal is not None
+    assert 'python -m dev_lab.dev.scratch discard scratch/mathlib --as dependency-clone' in refusal
+    assert '--as repro-repo' not in refusal  # PLANTED CONTROL: its origin refuses repro-repo
+
+
 def test_the_kit_installed_hook_files_pass_whatever_suffix_the_consumer_row_still_spells(tmp_path) -> None:
     """A kit-installed .claude/hooks file passes whatever suffix the consumer's frozen row spells.
 
@@ -722,3 +739,17 @@ def test_a_stale_consent_tree_names_its_door(tmp_path) -> None:
     assert 'output/consent/' in refusal, refusal
     assert 'delete the directory' in refusal
     assert 'frozen draft' in refusal
+
+
+def test_a_linked_worktree_in_scratch_names_the_worktree_removal_door(tmp_path) -> None:
+    """#2001: a session's detached baseline tree under scratch blocked verify naming no door that removes it."""
+    root = _checkout(tmp_path, _NO_DEEP_SCRATCH)
+    _plant(root, 'scratch/base/.git')  # a linked worktree's .git is a FILE naming its admin directory
+    _plant(root, 'scratch/snap/pyproject.toml')
+    _plant(root, 'scratch/snap/src/x.py')
+    refusal = scan_refusal(root)
+    assert refusal is not None
+    assert 'scratch/base/: NO-BACKUP-COPIES' in refusal
+    assert '-m dev_lab.dev.worktrees --remove base (at once for the session that made it' in refusal, refusal
+    assert 'scratch discard scratch/snap --as promoted' in refusal, refusal  # PLANTED CONTROL: a copy is no worktree
+    assert 'worktrees --remove snap' not in refusal

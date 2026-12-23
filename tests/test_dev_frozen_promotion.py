@@ -145,7 +145,7 @@ def test_break_glass_lands_it_with_no_frozen_wall(repo: Path, monkeypatch: pytes
     _git(repo, 'update-ref', f'refs/remotes/origin/{_INTEGRATION}', _INTEGRATION)
     monkeypatch.setattr(forgelanding, 'admitted', lambda *_a, **_k: (head, _Admitted()))
     monkeypatch.setattr(forgelanding, 'static_walls', lambda *_a: [])
-    monkeypatch.setattr(forgelanding, 'breakglass_walls', lambda *_a: [])
+    monkeypatch.setattr(forgelanding, 'security_walls', lambda *_a: [])  # no judge verdict on this head
     pull = PullRequest(7, 'x', 'open', '', 'u', 'a', 'pr/x/y', _INTEGRATION, head_sha=head)
     assert forgelanding.breakglass_landing(repo, object(), pull) == []  # type: ignore[arg-type]
 
@@ -218,3 +218,70 @@ def test_the_family_check_still_fails_detached_on_a_trunk_commit(repo: Path) -> 
     _git(repo, 'switch', '-q', '--detach', tip)
     with pytest.raises(AssertionError, match=frozen.RULE_ID):
         frozen.check(repo)
+
+
+# ---- break-glass promotion: every frozen receipt waived but a dependency-bearing file's (D172, D174) ---------------
+
+
+def _pin_both(root: Path) -> None:
+    """Freeze :data:`_KEPT` and ``uv.lock`` at their current content, with the user's receipt, and commit."""
+    _git(root, 'add', '.')
+    pins = ''.join(f'"{path}" = "{_git(root, "rev-parse", f":{path}")}"\n' for path in (_KEPT, 'uv.lock'))
+    text = f'[frozen]\n{pins}"{frozen.FREEZE_FILE}" = "{frozen.SELF}"\n'
+    (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    credential = json.loads(_credential(frozen.subject(_REPO, text.encode())))
+    (root / frozen.RECEIPT_FILE).write_bytes(_frozen_receipts.add(None, {'freeze': text, 'credential': credential}))
+    _git(root, 'add', '.')
+    _git(root, 'commit', '-qm', 'pin both')
+    _git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+
+
+@pytest.fixture
+def locked(repo: Path) -> Path:
+    (repo / 'uv.lock').write_text('version = 1\n', encoding='utf-8')
+    _pin_both(repo)
+    return repo
+
+
+def test_break_glass_promotion_waives_a_non_dependency_frozen_file(locked: Path) -> None:
+    head = _commit(locked, _KEPT, '[layout]\nnew = 1\n')
+    assert _problems(locked, head)  # the normal promotion refuses it
+    assert integrate.dependency_held(locked, head) == ()
+
+
+def test_break_glass_promotion_refuses_a_dependency_file_without_its_receipt(
+    locked: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PLANTED CONTROL: the one frozen file a wave never waives (D174), refused before the wave is asked."""
+    head = _commit(locked, 'uv.lock', 'version = 2\n')
+    held = integrate.dependency_held(locked, head)
+    assert 'D174' in held[0]
+    assert any('uv.lock' in line for line in held)
+    assert held[-1].startswith('Door:')
+    asked: list[str] = []
+    code = integrate.main(['promote', head, '--breakglass', '--reason', 'CI down'], cwd=locked,
+                          fetch=lambda _root: None, breakglass=lambda _r, sha, _w: asked.append(sha) or 0)  # fmt: skip
+    assert code == 2
+    assert asked == []
+    assert 'uv.lock' in capsys.readouterr().err
+
+
+def test_a_sha_the_checkout_does_not_hold_is_refused_never_waved_through(locked: Path) -> None:
+    (held,) = integrate.dependency_held(locked, '0' * 40)
+    assert 'git fetch origin' in held
+
+
+def test_the_dependency_hold_reads_changed_paths_never_problem_text(
+    locked: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """First review of #2116: problem TEXT naming uv.lock holds nothing when no dependency file changed.
+
+    PLANTED CONTROL: a changed uv.lock holds whatever the problem text says.
+    """
+    head = _commit(locked, _KEPT, '[layout]\nnew = 1\n')
+    monkeypatch.setattr(integrate, 'unreceipted', lambda *_a: ['a line naming uv.lock and Cargo.lock'])
+    assert integrate.dependency_held(locked, head) == ()
+    moved = _commit(locked, 'uv.lock', 'version = 3\n')
+    monkeypatch.setattr(integrate, 'unreceipted', lambda *_a: ['a row of freeze.toml lacks its receipt'])
+    held = integrate.dependency_held(locked, moved)
+    assert 'uv.lock' in held[0]

@@ -12,6 +12,7 @@ import json
 from collections.abc import Callable
 
 from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal, subject_lines, subjects_of
+from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at
 from dev_lab.dev.forgework import GITEA
@@ -52,6 +53,7 @@ class _Forge:
     """The calls the merge's fingerprint reading makes: a branch tip, each sha's statuses, each record."""
 
     backend = GITEA
+    forge = Forge('forge.example.org', 'o', 'r')  # a Client always carries its forge: the credential's hosts
     repo = '/api/v1/repos/o/r'
 
     def __init__(self, subjects: dict[str, set[str]]) -> None:

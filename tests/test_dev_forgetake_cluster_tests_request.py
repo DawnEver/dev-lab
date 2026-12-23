@@ -15,7 +15,8 @@ from lab_commons.compute.model import REQUEST, Candidate
 
 from dev_lab.dev import forgetake
 from dev_lab.dev.forgeclaim import Serving, Work
-from dev_lab.dev.forgerequest import TESTS, Declared
+from dev_lab.dev.forgerequest import CASE, TESTS, Declared
+from dev_lab.dev.forgeseatrequest import seat_runs
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.roles import CI, HPC, ROLES, Executor, Roles, performs_on
 
@@ -79,3 +80,17 @@ def test_performs_on_reads_the_tests_binding_against_the_seat_grant_role() -> No
     assert not performs_on(roles, TESTS, 'research'), 'PLANTED CONTROL: a research seat is not the executor'
     assert not performs_on(roles, TESTS, ''), 'a seat declaring no role is no executor'
     assert not performs_on(roles, 'merge', 'verification'), 'a role bound to CI names no seat'
+
+
+def test_a_research_seat_pinned_to_runs_a_linux_case_request() -> None:
+    """PROPOSED D9: ``forge request case --seat <account>`` is claimed by that research seat alone."""
+    assert seat_runs(_declared(CASE), runs_tests=True, pinned_here=True)
+
+
+def test_planted_control_an_unpinned_case_request_runs_on_no_seat_not_even_the_executor() -> None:
+    assert not seat_runs(_declared(CASE), runs_tests=True)
+    assert _pass(runs_tests=True)._not_here(ONE, WANTED, _declared(CASE)) == REFUSED
+
+
+def test_planted_control_a_windows_case_request_runs_on_no_seat() -> None:
+    assert not seat_runs(_declared(CASE, ('femm', 'windows')), runs_tests=False, pinned_here=True)

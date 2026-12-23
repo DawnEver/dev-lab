@@ -9,7 +9,7 @@ import pytest
 from lab_commons.hpc.testcells import TestCell
 from lab_commons.outcomes import Cell, Conclusion, Status
 
-from dev_lab.dev import verifysteps
+from dev_lab.dev import verifybox, verifysteps
 from dev_lab.dev.commandtests import declared_command, script_paths, selected_command
 from dev_lab.dev.jobparts import command_part
 from dev_lab.dev.test_outcomes import OUTCOMES_DIR_VAR, CellRecorder
@@ -178,3 +178,24 @@ def test_a_node_runner_script_cut_to_several_files_runs_every_one(
     )
     verdict = verifysteps.run_verify(tmp_path, (first, 't/two.test.mjs'), hooks=False)
     assert verdict.result.outcome is Conclusion.FAIL, verdict.result
+
+
+def test_a_long_selection_reaches_pytest_through_an_args_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-16: ``--changed`` over 830 tests overran Windows' command line (WinError 206); the argv stays bounded."""
+    paths = tuple(f'tests/deep/directory/test_module_number_{index:04d}.py' for index in range(5000))
+    sized: list[list[str]] = []
+
+    def boxed(_root: Path, argv: list[str], **_kw: object) -> tuple[list[str], None]:
+        sized.append(argv)
+        return ['python', '-m', 'lab_commons.box', 'run', '--', *argv, '-n', '4'], None
+
+    monkeypatch.setattr(verifybox, '_boxed', boxed)
+    head, outcome = ['python', '-m', 'pytest'], tmp_path / 'v.outcome.json'
+    argv, _ = verifybox.boxed(tmp_path, [*head, *paths], queue_s=1, outcome=outcome, args=paths)
+    assert sized == [[*head, *paths]], 'the box sizes the run from every path'
+    assert len(' '.join(argv)) <= verifybox.ARGV_BOUND
+    listed = outcome.with_suffix('.args.log')
+    assert argv[-3:] == [f'@{listed}', '-n', '4']
+    assert tuple(listed.read_text('utf-8').splitlines()) == paths
+    few, _ = verifybox.boxed(tmp_path, [*head, *paths[:3]], queue_s=1, outcome=outcome, args=paths[:3])
+    assert few[-5:-2] == list(paths[:3]), 'PLANTED CONTROL: a short selection stays on the command line'

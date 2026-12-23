@@ -261,7 +261,7 @@ def test_a_verification_account_without_the_role_is_refused_before_any_worktree(
     assert calls == [], 'refused before the slow worktree and bootstrap'
     assert ACCESS_RULE in said[-1]
     assert 'python -m dev_lab.dev.hpcaccount.session status' in said[-1]
-    assert 'session request --task' in said[-1]
+    assert 'python -m dev_lab.dev.task request roles <task> integrator' in said[-1]
 
 
 def test_a_research_only_deploy_without_the_role_proceeds(tmp_path: Path) -> None:

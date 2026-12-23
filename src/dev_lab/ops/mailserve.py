@@ -8,9 +8,12 @@ routes the allowlisted site's :data:`PATHS` to it beside the consent HTTPS door.
 * ``POST /dev-lab/mail`` ``{to, body, sender, harness, reply_to}`` -> ``{id}``.
 * ``GET /dev-lab/mail?to=<addr>&after=<id>&wait=<s>`` -> ``{messages, cursor}``: whole messages past the cursor,
   long-polled up to ``wait`` (capped at :data:`WAIT_MAX_S`).
-* ``POST /dev-lab/presence`` ``{session, seat, harness, machine}`` -> ``{ok}``: one session's heartbeat.
+* ``POST /dev-lab/presence`` ``{session, seat, harness, machine, hears}`` -> ``{ok}``: one session's heartbeat
+  (``hears = server``: its machine's hearer delivers this mailbox to it unasked).
 * ``GET /dev-lab/presence`` -> ``{presence, addressees, harnesses}``: who is live (:data:`PRESENT_S`), who has mail,
   each recent sender's harness -- what ``mail who`` prints.
+* ``POST /dev-lab/receipts`` ``{id, session, machine}`` -> ``{new}``: a hearer delivered message ``id`` to ``session``.
+* ``GET /dev-lab/receipts?id=<id>`` -> ``{receipts}``: every delivery of one message -- what ``mail status`` prints.
 
 AUTH IS THE FORGE TOKEN THE SESSIONS ALREADY HOLD: ``Authorization: token <t>`` is validated against Gitea's
 ``GET /api/v1/user`` (:class:`GiteaAuth`, answers cached :attr:`Mail.auth_ttl`); no second identity system. A call
@@ -51,7 +54,7 @@ __all__ = ['PATHS', 'PREFIX', 'GiteaAuth', 'Mail', 'handler', 'ingest', 'main', 
 #: The prefix every mailbox path sits under; a client's base URL is ``https://<[ops.mail] site>`` + it.
 PREFIX: Final = '/dev-lab'
 #: The URL paths the server answers, inside the allowlisted Caddy site.
-PATHS: Final = (f'{PREFIX}/mail', f'{PREFIX}/presence')
+PATHS: Final = (f'{PREFIX}/mail', f'{PREFIX}/presence', f'{PREFIX}/receipts')
 #: The longest a ``GET /mail`` holds its answer open waiting for a first message.
 WAIT_MAX_S: Final = 55.0
 #: How recent a heartbeat must be for ``GET /presence`` to list its session.
@@ -159,6 +162,13 @@ def _post(store: MailStore, which: str, data: dict[str, Any], login: str) -> dic
             raise ValueError(msg)
         return {'id': store.append({k: str(data.get(k) or '') for k in ('to', 'body', 'sender', 'harness', 'reply_to')},
                                    login=login)}  # fmt: skip
+    if which == 'receipts':
+        if missing := [k for k in ('id', 'session') if not str(data.get(k) or '').strip()]:
+            msg = f'POST /receipts needs {missing}'
+            raise ValueError(msg)
+        found = store.receipt(int(data['id']), session=str(data['session']), machine=str(data.get('machine') or ''),
+                              login=login)  # fmt: skip
+        return {'new': found}
     if not str(data.get('session') or '').strip():
         msg = 'POST /presence needs session'
         raise ValueError(msg)
@@ -171,6 +181,8 @@ def _get(store: MailStore, which: str, query: dict[str, str]) -> dict[str, Any]:
         now = store.clock()
         return {'presence': store.present(now - PRESENT_S), 'addressees': store.addressees(),
                 'harnesses': store.harnesses(now - HARNESS_S)}  # fmt: skip
+    if which == 'receipts':
+        return {'receipts': store.receipts(int(query.get('id') or 0))}
     if not (to := query.get('to', '').strip()):
         msg = 'GET /mail needs ?to=<addressee>'
         raise ValueError(msg)
@@ -186,7 +198,7 @@ def handler(store: MailStore, auth: GiteaAuth) -> type[BaseHTTPRequestHandler]:
         def _serve(self, method: str) -> None:
             parts = urllib.parse.urlsplit(self.path)
             which = parts.path.rstrip('/').rsplit('/', 1)[-1]
-            if which not in {'mail', 'presence'}:
+            if which not in {'mail', 'presence', 'receipts'}:
                 _answer(self, 404, {'error': f'no such path {parts.path}; known: {list(PATHS)}'})
                 return
             if (login := auth.login(self.headers.get('Authorization') or '')) is None:

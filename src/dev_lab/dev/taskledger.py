@@ -12,9 +12,10 @@
   carry on a repo whose remote is public, ``pr/<alias>/<feature>``, so a public branch never spells a private slug;
   :func:`slug_named` resolves a head's name, slug or alias, to the task's slug;
 * the task a checkout works on, :func:`task_of` -- DERIVED FROM ITS BRANCH and nothing else: the current HEAD of
-  the checkout at a cwd, ``pr/<slug>/<feature>`` (:func:`head_for`), names task ``<slug>``, which must be open in the
-  ledger. There is NO binding store: the retired per-session records under ``<machine home>/state/sessions/`` are
-  never read (the one-time ``python -m dev_lab.dev.task migrate <checkout>`` deletes them).
+  the checkout at a cwd, ``pr/<slug>/<feature>`` (:func:`head_for`) or the local lane ``lane/<slug>/<feature>``,
+  names task ``<slug>``, which must be open in the ledger. There is NO binding store: the retired per-session
+  records under ``<machine home>/state/sessions/`` are never read (the one-time
+  ``python -m dev_lab.dev.task migrate <checkout>`` deletes them).
 
 THE RETIRED STORE, a checkout's own ``.claude`` ``tasks`` directory (:data:`RETIRED_STORE`), is never read as a
 ledger: while one with content is left in the checkout at a cwd (or its main checkout), :func:`task_of` refuses by
@@ -41,6 +42,7 @@ __all__ = [
     'ALIAS_KEY',
     'DOOR',
     'INTEGRATION_FEATURE',
+    'LANE_PREFIX',
     'LEDGER_DIR',
     'LEDGER_TABLE',
     'PREFIX',
@@ -54,6 +56,7 @@ __all__ = [
     'migrate_door',
     'refuse_retired_store',
     'retired_stores',
+    'roles_of',
     'slug_named',
     'slug_of',
     'slug_on',
@@ -69,6 +72,8 @@ LEDGER_DIR: Final = 'tasks'
 _SLUG: Final = r'[a-z0-9]+(?:-[a-z0-9]+)*'
 #: The namespace a task's PR heads live under: ``pr/<slug>/<feature>``.
 PREFIX: Final = 'pr/'
+#: The namespace of a task's LOCAL fan-out lanes, ``lane/<slug>/<feature>``: never pushed (D103), still its task's.
+LANE_PREFIX: Final = 'lane/'
 #: The feature name of a task's ONE integration branch, ``pr/<slug>/integration`` (D558): seats commit there directly.
 INTEGRATION_FEATURE: Final = 'integration'
 #: The one door to working on a task, named by every refusal that finds none.
@@ -153,6 +158,22 @@ def _fields(tasks: Path, slug: str) -> dict[str, str] | None:
     return {key.strip(): value.strip().strip('"\'') for key, value in pairs}
 
 
+def roles_of(tasks: Path, task: str) -> frozenset[str]:
+    """The roles the OPEN task *task* (``<slug>@<authority>``) holds by its TASK.md ``roles:`` field (D207).
+
+    The field is written only by ``task roles`` under the user's ``roles`` grant (:mod:`dev_lab.dev.taskbatch`); a
+    task closed and reopened under its slug is a new id, so a field naming another authority grants nothing.
+    """
+    slug, _, authority = task.partition('@')
+    try:
+        if task_in(tasks, slug) != f'{slug}@{authority}':
+            return frozenset()
+    except ValueError:
+        return frozenset()
+    raw = (_fields(tasks, slug) or {}).get('roles', '')
+    return frozenset(one.strip().strip('"\'') for one in raw.strip('[]').split(',') if one.strip())
+
+
 def task_in(tasks: Path, slug: str) -> str:
     """The id ``<slug>@<authority>`` of the OPEN task *slug* in the ledger directory *tasks*; ValueError otherwise."""
     if not re.fullmatch(_SLUG, slug):
@@ -196,14 +217,15 @@ def slug_of(task: str) -> str:
 
 
 def slug_on(branch: str | None) -> str | None:
-    """The task slug a branch ``pr/<slug>/<feature>`` names, else ``None`` (any other, or detached).
+    """The task slug a branch ``pr/<slug>/<feature>`` or ``lane/<slug>/<feature>`` names, else ``None``.
 
     The task's one integration branch is ``pr/<slug>/integration`` (D558, :data:`INTEGRATION_FEATURE`); another
-    feature head still names its task so the integrator can fold it into that branch.
+    feature head, and a local lane (:data:`LANE_PREFIX`, D103), still names its task so it is folded into that branch.
     """
-    if not branch or not branch.startswith(PREFIX):
+    prefix = next((p for p in (PREFIX, LANE_PREFIX) if branch and branch.startswith(p)), None)
+    if not branch or prefix is None:
         return None
-    slug, _, feature = branch[len(PREFIX) :].partition('/')
+    slug, _, feature = branch[len(prefix) :].partition('/')
     return slug if feature and re.fullmatch(_SLUG, slug) else None
 
 

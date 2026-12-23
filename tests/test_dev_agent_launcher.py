@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import dep
+from dev_lab.dev import dep, venvpointer
 from dev_lab.dev.jsrun import node_path
 
 LAUNCHER = Path(dep.__file__).with_name('agent_launcher.cjs')
@@ -89,3 +89,45 @@ def test_a_lost_interpreter_passes_naming_its_cause_and_the_bootstrap_door(tmp_p
     walls = list((tmp_path / 'output' / 'logs').rglob('walls.jsonl'))
     assert len(walls) == 1
     assert '"rule":"VENV-HAS-ITS-INTERPRETER"' in walls[0].read_text(encoding='utf-8')
+
+
+def _overlay(tmp_path: Path, *, lender_lives: bool) -> tuple[Path, Path]:
+    """A checkout whose ``.venv`` borrows a lender environment (venvshare), and that lender's path."""
+    root = tmp_path / 'consumer'
+    venv.EnvBuilder(with_pip=False).create(root / '.venv')
+    lender = tmp_path / 'lender' / '.venvs' / 'e60f-20261217T000000Z'
+    if lender_lives:
+        lender.mkdir(parents=True)
+    (root / '.venv' / venvpointer.BORROWED).write_text(str(lender), encoding='utf-8')
+    return root, lender
+
+
+_SPAWNED = 'import pathlib; pathlib.Path("spawned").write_text("1")'
+
+
+def test_an_overlay_whose_lender_is_gone_names_the_lender_and_the_door_and_never_spawns(tmp_path: Path) -> None:
+    """O73 (2026-12-17): a lost lender took dev_lab with it, and every hook died on a bare ModuleNotFoundError."""
+    root, lender = _overlay(tmp_path, lender_lives=False)
+    ran = _launch(root, _SPAWNED)
+    assert ran.returncode != 0, ran.stderr
+    assert not (root / 'spawned').exists(), 'the launcher spawned python on an overlay whose lender is gone'
+    assert str(lender) in ran.stderr
+    assert f'-m dev_lab.dev.dep --bootstrap {root}' in ran.stderr
+    assert len(ran.stderr.strip().splitlines()) == 1, ran.stderr
+
+
+def test_an_overlay_whose_lender_lives_runs_as_before(tmp_path: Path) -> None:
+    root, _lender = _overlay(tmp_path, lender_lives=True)
+    ran = _launch(root, _SPAWNED)
+    assert ran.returncode == 0, ran.stderr
+    assert (root / 'spawned').exists()
+
+
+def test_a_venv_that_borrows_nothing_runs_as_before(project: Path) -> None:
+    ran = _launch(project, _SPAWNED)
+    assert ran.returncode == 0, ran.stderr
+    assert (project / 'spawned').exists()
+
+
+def test_the_launcher_reads_the_borrowed_marker_by_its_one_name() -> None:
+    assert f"'{venvpointer.BORROWED}'" in LAUNCHER.read_text(encoding='utf-8')

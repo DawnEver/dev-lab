@@ -3,8 +3,10 @@
 User ruling 2026-10-19: every change is a short-lived branch returning by a PR to the integration branch,
 which takes ONLY server-side merges. THE TEST PARTS GATE THAT MERGE (user ruling 2026-11-04, superseding
 2026-10-29's "parts never gate", after dev-lab#78 merged with ``tests/base`` FAILED and reddened integration): every
-part the head needs stands PASS (:func:`dev_lab.dev.platformparts.standing`, the reading promotion uses at scope full
-in :func:`dev_lab.dev.integrate.promote`); absent or pending waits, FAIL refuses -- every GATING part (``base``,
+part the head needs is DECIDED (:func:`dev_lab.dev.platformparts.standing`): PASS, or a FAIL that RAN, which lands
+(user rulings D166, D167: integrate/main needs its tests run, not all green; main needs all green); absent or pending
+waits, and promotion still asks every part PASS at scope full (:func:`dev_lab.dev.integrate.promote`) -- every
+GATING part (``base``,
 ``cargo``, a pull request's hosted parts, and the parts of each OS ``[tool.dev_lab.integrator] merge_systems`` names,
 Windows by default: user ruling 2026-11-27, :func:`~dev_lab.dev.forgemergewaits.gates`): a hand part
 (:func:`~dev_lab.dev.forgemergewaits.hand_parts`, user ruling 2026-11-10) is named and tested later, never waited on.
@@ -67,11 +69,12 @@ fifth conditions, which a serve host posts):
   merge is the one place no client can skip it; a repo declaring no such row is not judged on messages;
 * a head that adds a crate (a ``Cargo.toml``) carries a measured ``Port-Measured:`` trailer
   (:func:`dev_lab.dev.portmeasure.unmeasured`, MEASURE-BEFORE-PORTING);
-* integration's tip does not stand red: while its ``tests/cargo`` is failing or not yet run, only a fix PR naming
-  that tip (``Fixes-Red: <sha>``) merges (:mod:`dev_lab.dev.forgetipred`, TIP-RED-STOPS-MERGES, D125 (a));
 * every merge commit its head adds over integration declares each file its parents conflict on
   (:func:`dev_lab.dev.mergeresolution.unresolved`, MERGE-RESOLUTION-DECLARED) -- the one place no client and no
   web-UI merge can skip it.
+
+A red integrate/main tip is never a condition (user ruling D167): it is said as a trunk-debt note
+(:func:`dev_lab.dev.forgetipred.tip_red`) and ``integrate promote`` keeps it off main.
 
 Otherwise the PR stays open and the missing conditions are said in its one integration comment. The merge
 is a MERGE COMMIT (``Do: merge``, never squash or rebase), pinned to the judged head (``head_commit_id``: a
@@ -96,12 +99,11 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import changed_paths, merge_walls
 from dev_lab.dev.forgeheadgate import alarms_said
 from dev_lab.dev.forgehold import HELD, is_held
+from dev_lab.dev.forgelanding import REVIEW as NEEDS_REVIEW
 from dev_lab.dev.forgelanding import landing_walls
 from dev_lab.dev.forgemergewaits import (
+    decided_as_ran,
     hand_note,
-    inherited_parts,
-    off_record,
-    recorded_as_ran,
     red_checks,
     status_waits,
 )
@@ -109,18 +111,21 @@ from dev_lab.dev.forgemessages import MESSAGES_NOT_DECLARED, message_row, messag
 from dev_lab.dev.forgereview_declared import load_review
 from dev_lab.dev.forgereview_gate import review_gate
 from dev_lab.dev.forgereview_independent import independence
-from dev_lab.dev.forgestatus import fingerprints_at, known_reds, status_list
+from dev_lab.dev.forgestatus import known_reds, status_list
 from dev_lab.dev.forgetipred import tip_red
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lockcheck import LOCK
-from dev_lab.dev.mergeaudit import MergeAuditError, judge
+from dev_lab.dev.mergeaudit import judge
+from dev_lab.dev.mergeloss import said
 from dev_lab.dev.mergeresolution import unresolved
 from dev_lab.dev.portmeasure import unmeasured
+from dev_lab.dev.prcontinue import continued
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.relock import WRITES as RELOCK_WRITES
 from dev_lab.dev.reviewcap import unreviewed_waiver
 from dev_lab.dev.roles import REVIEW, TESTS, Unbound, roles_at
 from dev_lab.dev.sessionbranch import MERGED_BRANCH
+from dev_lab.dev.testsource import MergeAuditError
 from dev_lab.dev.trialmerge import trial
 
 if TYPE_CHECKING:
@@ -160,7 +165,7 @@ class Decision:
 
     others: tuple[str, ...]  # every missing condition; the review is never one (advisory)
     message: str
-    review: str | None = None  # why the head is not reviewed, REPORTED; ``None``: it is (reviewturn asks for it)
+    review: str | None = None  # why the head is not reviewed (reviewturn asks for it); ``None``: none is needed
     unreviewed: str = ''  # the unreviewed warning (:mod:`dev_lab.dev.reviewcap`) when the review was waived
     notes: tuple[str, ...] = ()
     waiting: bool = False  # every missing condition is a check not yet terminal: posted ``pending``, not ``failure``
@@ -194,21 +199,17 @@ def decide(
     statuses: Sequence[CommitStatus],
     reviewed: Reviewed,
     waiver: str | None = None,
-    record: str = '',
-    inherited: frozenset[str] = frozenset(),
 ) -> Decision:
     """What PR *number* (*branch* at *head*) lacks to be merged into ``origin/<integration>``; writes nothing.
 
     *waiver* (:func:`dev_lab.dev.reviewcap.unreviewed_waiver`) waives the review condition alone, and the message and
-    the decision carry it. *record* is the PR body: a red test part it puts on record (``Red-On-Record:``) reads
-    as ran (RED-INTEGRATION-MERGES); so does an *inherited* part, red only where its base is red
-    (:func:`~dev_lab.dev.forgemergewaits.inherited_parts`, user ruling D141); every other red still waits, named with
-    that door.
+    the decision carry it. A gating test part that RAN and failed reads as ran (RED-INTEGRATION-MERGES, user ruling
+    D166: integration only needs its tests run, red or green; :func:`~dev_lab.dev.forgemergewaits.decided_as_ran`);
+    an absent, pending or unsettled part still waits, and promote to main still demands PASS.
     """
     hosted = _hosted(root)
     systems = policy.merge_systems
-    unrecorded = off_record(statuses, record, systems=systems, hosted=hosted, inherited=inherited)
-    statuses = recorded_as_ran(statuses, record, systems=systems, hosted=hosted, inherited=inherited)
+    statuses = decided_as_ran(statuses, systems=systems, hosted=hosted)
     into = policy.integration
     base = f'refs/remotes/origin/{into}'
     message = merge_message(branch, number, policy)
@@ -226,7 +227,7 @@ def decide(
         waits = status_waits(policy, head, statuses, tests=roles_at(root).kind(TESTS), hosted=hosted)
     except Unbound as undeclared:  # a malformed producer is named, never merged
         waits = [f'its producer: {undeclared}']
-    missing += waits + unrecorded
+    missing += waits
     lock_alone, merging = _merge_waits(root, policy, branch=branch, base=base, head=head, message=message,
                                        number=number)  # fmt: skip
     waits += lock_alone
@@ -249,6 +250,9 @@ def decide(
         f'file and push the redone branch'
         for sha, problems in undeclared
     ]
+    if not missing:  # asked last: it reads every merge the PR adds, minutes on a long branch that lost a test
+        lost = said(root, base, head, roots=policy.test_roots)
+        missing += [f'a merge the audit passes: {one}' for one in lost]
     # the review is never in missing
     waiting = len(missing) == len(waits) and not red_checks(statuses, systems=policy.merge_systems, hosted=hosted)
     notes = _notes(root, statuses, systems=policy.merge_systems, hosted=hosted)
@@ -308,8 +312,9 @@ def external(client: Client, pull: PullRequest) -> bool:
     fork's head, or an author it does not trust (:meth:`~dev_lab.dev.forgework.Client.trusts`). Gitea is private,
     so nothing on it is external (user ruling 2026-11-06). It is still tested and reviewed; a human merges it.
     The machine relock is never external (:func:`_machine_relock`): "it merges like every other once its parts pass".
+    Nor is the continue workflow's continuation of a PR that was not external (:func:`_trusted_continuation`).
     """
-    if not client.backend.vets_authors or _machine_relock(client, pull):
+    if not client.backend.vets_authors or _machine_relock(client, pull) or _trusted_continuation(client, pull):
         return False
     return pull.fork or not client.trusts(pull.author)
 
@@ -328,13 +333,34 @@ def _machine_relock(client: Client, pull: PullRequest) -> bool:
         return False
 
 
+def _trusted_continuation(client: Client, pull: PullRequest) -> bool:
+    """Whether *pull* is LANDED-BRANCH-CONTINUES' continuation of a merged PR that was itself not external.
+
+    The continue workflow's job token opens it (author the backend's Actions login), from this repo's head, titled
+    and bodied as continuing #N (:func:`~dev_lab.dev.prcontinue.continued`); #N must be merged from the SAME head
+    into the same base and not :func:`external` itself (a chain recurses to its first, human-opened PR). Any other
+    bot PR, a fork's, or one the forge cannot answer for is no admission.
+    """
+    if pull.fork or pull.author != client.backend.actions_login or (number := continued(pull)) is None:
+        return False
+    if number >= pull.number:
+        return False
+    try:
+        landed = client.pr_view(number)
+    except ForgeCallFailed:
+        return False
+    same = landed.merged and landed.head == pull.head and landed.base == pull.base
+    return same and not external(client, landed)
+
+
 def hidden_reds(
     read: Callable[[str], Fingerprints], head: str, base: str, statuses: Sequence[CommitStatus]
 ) -> str | None:
     """Why *head*'s reds name subjects *base*'s tip does not carry under the same test (D13), or ``None``.
 
     *read* is a ref's fingerprints (:func:`dev_lab.dev.forgestatus.fingerprints_at`); the break-glass admission
-    asks this too. A head with no red reads no record, and one whose reds name no subject reads no base.
+    asks it; the integration merge no longer does (user ruling D166: a decided red lands).
+    A head with no red reads no record, and one whose reds name no subject reads no base.
     Pass-to-fail is not judged here: a red the base lacks is its own wait.
     """
     if all(status.state == 'success' for status in statuses):
@@ -348,16 +374,16 @@ def hidden_reds(
         return f'its failure fingerprints against {base} cannot be read ({failed}); the forge must answer first'
 
 
-def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple[frozenset[str], tuple[str, ...]]:
-    """``(the inherited part contexts, one note per red part naming its NEW and inherited ids)`` of *head*.
+def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple[str, ...]:
+    """One note per red part of *head* naming its NEW and inherited ids -- said, never waited on (D166).
 
     Judged against its merge base with the integration branch (user ruling D141); a base git or the forge cannot
-    name inherits nothing, so every red stays its own wait.
+    name says nothing.
     """
     try:
         mine = known_reds(client, head)
         if not any(mine.values()):
-            return frozenset(), ()
+            return ()
         found = _door.run(
             ['git', '-C', str(root), 'merge-base', f'refs/remotes/origin/{policy.integration}', head],
             capture_output=True, text=True, encoding='utf-8', check=False, timeout=120,
@@ -365,15 +391,14 @@ def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple
         base = found.stdout.strip() if found.returncode == 0 else ''
         theirs = known_reds(client, base) if base else {}
     except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
-        return frozenset(), ()
-    notes = tuple(
+        return ()
+    return tuple(
         f'{part} against the base {base[:12]}: NEW {", ".join(sorted(new)) or "none"}; '
         f'inherited {", ".join(sorted(nodes - new)) or "none"}'
         for part, nodes in sorted(mine.items())
         if nodes
         for new in (nodes - theirs.get(part, frozenset[str]()),)
     )
-    return inherited_parts(mine, theirs), notes
 
 
 def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: int, head: str) -> Decision:
@@ -388,7 +413,7 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
 
     waiver = unreviewed_waiver(client, number, base=policy.integration)
     pull = client.pr_view(number)
-    inherited, compared = against_base(root, client, policy, head)
+    compared = against_base(root, client, policy, head)
     found = decide(
         root,
         policy,
@@ -398,29 +423,25 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
         statuses=statuses,
         reviewed=reviewed,
         waiver=waiver,
-        record=pull.body,
-        inherited=inherited,
     )
     others = found.others
-    if (
-        hidden := hidden_reds(lambda ref: fingerprints_at(client, ref), head, policy.integration, statuses)
-    ) is not None:
-        others = (hidden, *others)
     if external(client, pull):  # INTERNAL-ONLY (2026-11-05): never merged by the forge, whatever else is green
         others = (EXTERNAL, *others)
     independent = independence(root, client, number, base=f'refs/remotes/origin/{policy.integration}', head=head)
     others = (*independent.refusals, *others)  # REVIEW BY ANOTHER SESSION (2026-11-29, F)
     others = (*map(str, merge_walls(root, client, pull)), *others)  # D323-REVIEWER: contracts tier only (D335 (2))
-    others = (*map(str, landing_walls(root, client, pull, breakglass=False)), *others)  # the landing gate
-    if (red := tip_red(root, client, policy, pull.body)) is not None:  # TIP-RED-STOPS-MERGES (D125 (a))
-        others = (red, *others)
+    walls = landing_walls(root, client, pull, breakglass=False)  # the landing gate
+    others = (*map(str, walls), *others)
+    # THE ONE 'needs a review': the wall that refuses an unreviewed substantive head is what reviewturn asks with
+    review = found.review or next((str(one) for one in walls if one.rule == NEEDS_REVIEW), None)
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too
         others = (HELD.format(n=number), *others)
     waiting = found.waiting and len(others) == len(found.others)
-    notes = (*found.notes, *compared, *independent.notes)
-    return Decision(others, found.message, found.review, found.unreviewed, notes, waiting)
+    debt = tip_red(root, client, policy)  # a red integrate/main tip: reported, never a wait (D167)
+    notes = (*found.notes, *compared, *independent.notes, *filter(None, [debt]))
+    return Decision(others, found.message, review, found.unreviewed, notes, waiting)
 
 
 __provenance__ = ('original',)

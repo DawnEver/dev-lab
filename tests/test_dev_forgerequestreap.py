@@ -7,15 +7,18 @@ that moves on (its waiting and failed requests follow it), a deadline that passe
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from _forge_state import StateForge
 
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT, Claim
-from dev_lab.dev.forgerequest import TESTS, request_context, request_line
+from dev_lab.dev.forgerequest import TESTS, request_context
+from dev_lab.dev.forgerequestline import request_line
 from dev_lab.dev.forgerequestreap import MIGRATED, carry_requests, expire
 from dev_lab.dev.forgestatus import status_history, status_list, status_post
 from dev_lab.dev.forgetidy import Hygiene, tidy
+from dev_lab.dev.forgework import Client
 
 BASE = 'integrate/main'
 FEAT = 'pr/task/feat'
@@ -85,6 +88,32 @@ def test_an_unclaimed_request_past_its_deadline_is_settled_error_once() -> None:
     assert latest[request_context('early')].state == 'pending'
     assert latest[request_context('held')].description == CLAIM.description()
     assert expire(forge, OLD, status_history(forge, OLD), NOW) == [], 'settled once'  # type: ignore[arg-type]
+
+
+def test_an_undated_request_waiting_past_its_class_starve_bound_is_settled_error_once() -> None:
+    """Toolchain 2026-12-14: an ask with no ``until`` waited forever; ``starve_after`` of ``request`` bounds it.
+
+    PLANTED CONTROLS: the same ask within the bound, a claimed one past it, and no bound at all are left alone.
+    """
+    forge = StateForge()
+    client = cast('Client', forge)
+    _post(forge, OLD, 'stale', 'pending', request_line('bob'))
+    _post(forge, OLD, 'held', 'pending', request_line('bob'))
+    _post(forge, OLD, 'held', 'pending', CLAIM.description())
+    asked = status_history(client, OLD)[0].created
+    assert asked is not None
+    bound = timedelta(hours=6)
+    within = expire(client, OLD, status_history(client, OLD), asked + bound, undated=bound)
+    assert within == [], 'within the bound it waits'
+    later = asked + bound + timedelta(minutes=30)
+    assert expire(client, OLD, status_history(client, OLD), later) == [], 'no bound: it waits'
+    lines = expire(client, OLD, status_history(client, OLD), later, undated=bound)
+    assert lines == [f'expired request/stale at {OLD[:12]}: unclaimed 6.5 h, past the 6 h starve_after bound']
+    latest = {one.context: one for one in status_list(client, OLD)}
+    assert latest[request_context('stale')].state == 'error'
+    assert latest[request_context('stale')].description.startswith(f'{REFUSED_AT_COMMIT} no room: unclaimed 6.5 h')
+    assert latest[request_context('held')].description == CLAIM.description()
+    assert expire(client, OLD, status_history(client, OLD), later, undated=bound) == [], 'settled once'
 
 
 def test_the_drain_closes_every_open_request_issue_once_naming_the_migration() -> None:

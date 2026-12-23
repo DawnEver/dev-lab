@@ -146,6 +146,11 @@ env = { GITHUB_TOKEN = "${{ github.token }}" }
 runs-on = "ubuntu-latest"
 steps = [
     { use-steps = "setup" },
+    # THE ONE INTERPRETER OF THE RUN: the exact patch this job's sync installed, which every row's job names
+    # (PARTS_PYTHON, pythontoolchain.PATCH_ENV), so the shards of a part never resolve two (tests/base@macos, 12-17).
+    # A version it cannot read fails this job by name: a row refuses an empty one rather than guess.
+    { id = "python", name = "The interpreter every part runs", run = '''python="$(uv run --no-sync python -I -c "import platform; print(platform.python_version())")" && [ -n "$python" ] || { echo "the parts job could not read its own interpreter's version" >&2; exit 1; }
+echo "python=$python" >> "$GITHUB_OUTPUT"''' },
     { id = "pending", name = "Whether main still lacks the tip", if = "${{ env.PARTS_EVENT != 'pull_request' && github.ref == 'refs/heads/@integration@' }}", run = 'uv run --no-sync python -m dev_lab.dev.integrate pending "$HEAD_SHA" >> "$GITHUB_OUTPUT"' },
     { id = "matrix", name = "The parts and their runners", if = "${{ steps.pending.outputs.pending != 'false' }}", run = 'matrix="$(uv run --no-sync python -m dev_lab.dev.jobparts matrix --runners hosted --event "$PARTS_EVENT" --changed-from "$CHANGE_BASE")"; echo "matrix=$matrix" >> "$GITHUB_OUTPUT"' },
 ]
@@ -159,6 +164,7 @@ statuses = "write"
 ["ci.yml".jobs.parts.outputs]
 matrix = "${{ steps.matrix.outputs.matrix }}"
 event = "${{ env.PARTS_EVENT }}"
+python = "${{ steps.python.outputs.python }}"
 pending = "${{ steps.pending.outputs.pending }}"
 
 ["ci.yml".jobs.part]
@@ -167,7 +173,9 @@ role = "tests"  # ciworkflows renders it only where the family binds this role t
 # default ledger volume (the system drive) had 30 GiB free under the 50 GiB floor, every hold was refused, and the part polled to its
 # job timeout (dev-lab tests/base@windows, 2026-11-21). The runner is ephemeral, so its ledger is too.
 # A sibling `box/` beside the checkout, so no repo (lab-commons included) holds the ledger inside its own tree.
-env = { GITHUB_TOKEN = "${{ github.token }}", LAB_COMMONS_BOX = "${{ github.workspace }}/../box/box.sqlite" }
+# PARTS_PYTHON: the exact interpreter `parts` resolved; naming it, the job checks it is set first and its `@python@`
+# and `@macos-python@` install exactly it, never the minor (ciworkflowrefusals.pinned).
+env = { GITHUB_TOKEN = "${{ github.token }}", LAB_COMMONS_BOX = "${{ github.workspace }}/../box/box.sqlite", PARTS_PYTHON = "${{ needs.parts.outputs.python }}" }
 needs = "parts"
 if = "${{ needs.parts.outputs.matrix != '' }}"
 # A shard's job is its row's, ` shard <i>/<N>` added (jobparts.SHARD_JOB): run_jobs reads a failed one as its row's.
@@ -181,6 +189,11 @@ steps = [
     # The GNU userland the fixed HPC login-host lines are written for (find -printf, stat --printf, timeout): macOS
     # carries BSD's, so its tests ran none of them (dev-lab tests/base@macos, 2026-12-10); the tests put gnubin first.
     { name = "Install the GNU userland on macOS", if = "${{ runner.os == 'macOS' }}", run = "HOMEBREW_NO_AUTO_UPDATE=1 brew install coreutils findutils" },
+    # THE FAMILY TOOLCHAIN'S CLIPPY ON THE LINUX BASE ROW (dev-lab #2024): the runner's rustup carries only stable,
+    # so the planted clippy control and the warn-by-default drift test xfailed and never ran in CI. Linux alone (one
+    # shard, every event): ~20 s installed, a few s from the cache; the macOS/Windows legs keep the named xfail.
+    { name = "Cache the family Rust toolchain", if = "${{ matrix.part == 'base' && runner.os == 'Linux' }}", uses = "actions/cache@v4", with = { path = "~/.rustup/toolchains/@rust-channel@-*\n~/.rustup/update-hashes/@rust-channel@-*", key = "rust-@rust-channel@-clippy-${{ runner.os }}-${{ runner.arch }}" } },
+    { name = "Install the family Rust toolchain with clippy", if = "${{ matrix.part == 'base' && runner.os == 'Linux' }}", run = "rustup toolchain install @rust-channel@ --profile minimal --component clippy --no-self-update" },
     # THE PART'S OWN EXTRAS (user, 2026-11-20: most parts need no torch): the declared extras plus those its need-set
     # maps to, from the repo's one declaration (dev_lab.dev.depneeds flags -> lab_commons.extras); never all of them.
     # Through buildidentity, dep --sync's native half: each stale declared native rebuilt from the tree and stamped,
@@ -478,10 +491,11 @@ setup = [
     # adds its need-set's own. No job syncs every extra: a rendered `--all-extras` is refused (ALL-EXTRAS-REFUSED).
     # THE FAMILY PYTHON on every runner (user ruling 2026-11-27, dev-lab #1045): `@python@` renders as
     # dev_lab.dev.pythontoolchain.RUNNER_SYNC_FLAGS -- never the runner's own, which measured three minors on three
-    # OSes (Ubuntu's system one, Homebrew's newest, an older Windows one). ONE interpreter per OS, the one this setup
-    # provisions (dev-lab #1105): on macOS Homebrew's with its Tk (`@macos-python@`, pythontoolchain.MACOS_PROVISION;
-    # uv's standalone build bundles Tk 8.6), elsewhere uv-managed. A job syncing without both is refused at render.
-    { name = "Install the macOS interpreter and its Tk", if = "${{ runner.os == 'macOS' }}", run = "@macos-python@" },
+    # OSes (Ubuntu's system one, Homebrew's newest, an older Windows one) and, on macOS, two patches in one run's
+    # shards (tests/base@macos 2026-12-17). uv-managed on every OS: the family minor, or in a part row exactly the
+    # PARTS_PYTHON patch (ciworkflowrefusals.pinned); macOS installs it first and proves its Tk (`@macos-python@`,
+    # pythontoolchain.macos_provision, dev-lab #1105). A job syncing without both is refused at render.
+    { name = "Install the macOS interpreter and prove its Tk", if = "${{ runner.os == 'macOS' }}", run = "@macos-python@" },
     { name = "Sync the environment", run = "uv sync --frozen @python@@extras@" },
 ]
 # ci.yml's merge decision on its one PR and the smoke run its merge dispatches; merge-ready and merge-rejudge list
