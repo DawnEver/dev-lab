@@ -21,6 +21,8 @@ The one way past it is the user's opt-in: ``verify->research`` in the expiring a
 (:data:`lab_commons.hpc.allocation.VERIFY_BORROWS_RESEARCH`, written by ``python -m dev_lab.dev.hpcaccount allocate
 --until <iso> --borrow verify->research``). While it is unexpired a research seat claims any part as any seat.
 
+A VERIFY ACCOUNT CAN BE HELD TO NAMED BRANCHES FOR A WHILE (:func:`holds`): the record's ``claims``, which lapse alone.
+
 AMONG THE VERIFY ACCOUNTS, A PART GOES TO THE ONE WITH ROOM (:func:`roomier`): each claims alone, so the one whose
 tick comes round first took everything (measured 2026-12-22: one account at 84 % of its file quota held 25 parts, the
 other at 57 % held 5). A seat waits, named :data:`ROOMIER`, while another live card covering the part shows
@@ -46,7 +48,7 @@ from typing import Final, Protocol
 
 from lab_commons.compute.model import REQUEST, Candidate, Supply
 from lab_commons.hpc.allocation import RECORD as ALLOCATION
-from lab_commons.hpc.allocation import VERIFY_BORROWS_RESEARCH, borrowing
+from lab_commons.hpc.allocation import VERIFY_BORROWS_RESEARCH, borrowing, claiming
 from lab_commons.hpc.grants import Affinity
 
 from dev_lab.dev.forgeclient import client_for
@@ -63,7 +65,6 @@ __all__ = [
     'NO_VERIFY_SEAT',
     'ROOMIER',
     'TIMES_THE_ROOM',
-    'claims_of',
     'context_of',
     'covers',
     'declared',
@@ -81,8 +82,8 @@ __all__ = [
 DEFERRED: Final = 'deferred to the verify accounts'
 #: Why a part waits that no live affined card covers: a research seat still never claims it (user ruling 2026-12-03).
 NO_VERIFY_SEAT: Final = 'no verification seat live for'
-#: How a part this seat's ``[deploy]`` row narrows its claims away from waits (user ruling 2026-11-20).
-HELD: Final = "held by this seat's [deploy] claims"
+#: How a candidate waits while the allocation record holds this account to other branches (:func:`holds`).
+HELD: Final = 'the allocation holds this account to'
 
 
 #: How a part waits that a live verify account with more free files covers.
@@ -117,24 +118,22 @@ def declared(path: Path, repo_url: str) -> tuple[str, ...]:
     return next((repo.verify for repo in spec.repos if _bare(repo.url) == want), ()) if spec else ()
 
 
-def claims_of(path: Path, repo_url: str) -> str:
-    """The ``claims`` this account's ``[deploy]`` row for *repo_url* narrows to; ``''`` (everything) when none."""
-    spec = load(path)
-    want = _bare(repo_url)
-    return next((repo.claims for repo in spec.repos if _bare(repo.url) == want), '') if spec else ''
+def holds(record: str | None, account: str, now: datetime) -> Callable[[Candidate], str]:
+    """Why verify *account* does not claim a candidate while *record* holds it to named branches; ``''``: it may.
 
-
-def holds(claims: str, integration: str) -> Callable[[Candidate], str]:
-    """Why a seat whose row declares *claims* does not claim a candidate; ``''`` when it may.
-
-    ``"none"`` holds every part, ``"integration"`` every part but the *integration* branch's; undeclared holds none.
-    Widening is the integrator's edit of the declaration, never a flag (user ruling 2026-11-20).
+    The allocation record's ``claims`` (:func:`lab_commons.hpc.allocation.claiming`, written by ``hpcaccount allocate
+    --claims``, user ruling 2026-12-23) narrows until its own end and then lapses. A record no one can read narrows
+    nothing: a broken narrowing must never stop the verification.
     """
+    try:
+        narrowed = claiming(record, account, now=now)
+    except ValueError:
+        narrowed = None
 
     def held(one: Candidate) -> str:
-        if claims == 'none' or (claims == 'integration' and one.ref != integration):
-            return f'{HELD} = "{claims}" ({one.ref}): the integrator widens it in the account file'
-        return ''
+        if narrowed is None or one.ref in narrowed[0]:
+            return ''
+        return f'{HELD} {", ".join(sorted(narrowed[0]))} until {narrowed[1].isoformat()} ({one.ref})'
 
     return held
 

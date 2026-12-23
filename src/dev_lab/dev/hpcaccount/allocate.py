@@ -5,7 +5,8 @@ submitter reads (:func:`lab_commons.hpc.allocation.resolve`, through :func:`dev_
 This is only its WRITER: the verb deciding shares -- and the ONLY cross-borrow between research and verify accounts,
 ``--borrow research->verify|verify->research`` (user ruling 2026-10-30: none by default) -- the research
 accounts each task's pinned requests run on, ``--assign|--unassign <account>=<task>`` (user ruling 2026-12-03, #705;
-many-to-many with no required expiry, user ruling 2026-12-20) -- and
+many-to-many with no required expiry, user ruling 2026-12-20), the branches a verify account claims for a while,
+``--until <iso> --claims [<account>=]<branch|#PR> ...`` (user ruling 2026-12-23) -- and
 the store it lives
 in (the forge's records home).
 """
@@ -14,16 +15,29 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import lab_commons.launch as _door
-from lab_commons.hpc.allocation import BORROWS, RECORD, Allocation, parse, parse_assigns, parse_shares, render
+from lab_commons.hpc.allocation import (
+    BORROWS,
+    RECORD,
+    Allocation,
+    parse,
+    parse_assigns,
+    parse_claims,
+    parse_shares,
+    render,
+)
 from lab_commons.hpc.grants import Session
 from lab_commons.log import emit
 
+from dev_lab.dev.forgeclient import client_for
+
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 __all__ = ['Store', 'allocate', 'allocation_store']
 
@@ -86,12 +100,43 @@ def _parse_until(parser: argparse.ArgumentParser, until: str | None) -> datetime
 
 
 def _in_force(store: Store) -> Allocation | None:
-    """The stored record while it is in force; an expired or absent one is ``None`` (nothing of it carries over)."""
+    """What of the stored record is in force; ``None`` when nothing is.
+
+    Its claims end by their own ``until``, whatever the record's: an expired record keeps a narrowing that runs, and a
+    running one drops a narrowing that ended.
+    """
     text = store.read()
     if text is None:
         return None
-    held = parse(text)
-    return held if held.in_force(datetime.now(UTC)) else None
+    held, now = parse(text), datetime.now(UTC)
+    if held.claims_until is not None and held.claims_until <= now:
+        held = replace(held, claims={}, claims_until=None)
+    if held.in_force(now):
+        return held
+    return Allocation(None, {}, claims=held.claims, claims_until=held.claims_until) if held.claims else None
+
+
+def branch_of(number: int) -> str:
+    """The head branch of PR *number* on the forge of the checkout this runs in."""
+    return client_for(Path.cwd()).pr_view(number).head
+
+
+def _claims(
+    parser: argparse.ArgumentParser, words: Sequence[str], until: datetime | None
+) -> tuple[dict[str, frozenset[str]], datetime | None]:
+    """``--claims``' words as the record's table and its end, ``#N`` read as that PR's branch; no word ends it now."""
+    if not words:
+        return {}, None
+    if until is None:
+        parser.error('--claims holds a verify account back from every other branch: name its end with --until <utc>')
+    try:
+        named = parse_claims(words)
+    except ValueError as bad:
+        parser.error(str(bad))
+    return {
+        account: frozenset(branch_of(int(ref[1:])) if ref[:1] == '#' and ref[1:].isdigit() else ref for ref in refs)
+        for account, refs in named.items()
+    }, until
 
 
 def _accounts(
@@ -113,6 +158,9 @@ def _accounts(
 
 def allocate(argv: list[str]) -> int:
     """``allocate [--until <iso>] [name=cpus/mem_gb ...] [--borrow D] [--assign|--unassign <acct>=<task>] | --show``.
+
+    ``allocate --until <iso> --claims [<acct>=]<branch|#PR> ...`` is a write of its own: its ``--until`` ends the
+    claims alone, never the shares and assignments beside them; ``--claims`` with no word ends them now.
 
     A write keeps what it does not name of the record in force: its shares unless shares are named, its borrow unless
     ``--borrow`` is, its account assignments plus ``--assign`` less ``--unassign``. Its expiry is ``--until``, or none
@@ -142,6 +190,13 @@ def allocate(argv: list[str]) -> int:
     parser.add_argument(
         '--unassign', action='append', default=[], help='research account=task: remove the task from the seat'
     )
+    parser.add_argument(
+        '--claims',
+        nargs='*',
+        metavar='[ACCOUNT=]BRANCH|#PR',
+        help='until --until, the verify accounts (or ACCOUNT alone) start tests of these branches only; runs under way '
+        'finish; with no word: end it now',
+    )
     args = parser.parse_args(argv)
     store = allocation_store()
     if args.show:
@@ -158,9 +213,19 @@ def allocate(argv: list[str]) -> int:
         store.clear()
         emit('[allocate] cleared: every session share is derived from Slurm, and nothing is borrowed')
         return 0
-    if not args.shares and not args.borrow and not args.assign and not args.unassign:
+    others = args.shares or args.borrow or args.assign or args.unassign
+    if args.claims is not None:
+        if others:
+            parser.error('--claims is written alone: its --until ends the claims, not the shares or assignments')
+        claims, ends = _claims(parser, args.claims, _parse_until(parser, args.until))
+        text = render(replace(_in_force(store) or Allocation(None, {}), claims=claims, claims_until=ends))
+        store.write(text)
+        emit(text)
+        return 0
+    if not others:
         parser.error(
-            'name at least one share (name=cpus/mem_gb), --borrow direction, --assign or --unassign account=task'
+            'name at least one share (name=cpus/mem_gb), --borrow direction, --assign or --unassign account=task, '
+            'or --claims'
         )
     expires = _parse_until(parser, args.until)
     try:
@@ -169,11 +234,12 @@ def allocate(argv: list[str]) -> int:
         parser.error(str(bad))
     held = _in_force(store) or Allocation(None, {})
     accounts = _accounts(parser, held.accounts, args.assign, args.unassign)
-    allocation = Allocation(
-        expires,
-        shares or held.sessions,
-        frozenset(args.borrow) if args.borrow else held.borrow,
-        accounts,
+    allocation = replace(
+        held,
+        expires=expires,
+        sessions=shares or held.sessions,
+        borrow=frozenset(args.borrow) if args.borrow else held.borrow,
+        accounts=accounts,
     )
     text = render(allocation)
     store.write(text)

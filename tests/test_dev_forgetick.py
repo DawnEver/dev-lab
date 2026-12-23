@@ -37,6 +37,7 @@ from lab_commons.compute.presence import cached
 from lab_commons.compute.priority import Priority
 from lab_commons.compute.serves import SKIPPED_HERE, Serves
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.allocation import Allocation, parse_claims, render
 from lab_commons.hpc.config import Cost
 from lab_commons.hpc.needsets import BASE
 from lab_commons.hpc.retired import RETIRED
@@ -1455,22 +1456,30 @@ def _hpc_repo(monkeypatch: pytest.MonkeyPatch) -> None:
     carry(monkeypatch, HPC_REPO)
 
 
-@pytest.mark.parametrize(('claims', 'claimed'), [('none', False), ('integration', True), ('', True)])
-def test_a_cluster_seat_claims_only_what_its_deploy_row_opens(
-    server, tmp_path: Path, *, claims: str, claimed: bool
+@pytest.mark.parametrize(
+    ('claims', 'verify', 'claimed'),
+    [
+        (['pr/x/integration'], ('tests/*',), False),
+        (['integrate/main'], ('tests/*',), True),
+        (['alice=pr/x/integration'], ('tests/*',), False),
+        (['bob=pr/x/integration'], ('tests/*',), True),
+        ([], ('tests/*',), True),
+    ],
+    ids=['another-branch', 'this-branch', 'this-account', 'another-account', 'none'],
+)
+def test_a_verify_seat_starts_only_the_branches_the_allocation_holds_it_to(
+    server, tmp_path: Path, *, claims: list[str], verify: tuple[str, ...], claimed: bool
 ) -> None:
-    """User ruling 2026-11-20: a returning verify account opens one repo's integration tip first, then widens.
-
-    The part is the integration tip: ``integration`` claims it, ``none`` holds it, named (PLANTED CONTROL: undeclared
-    claims it as before).
-    """
+    """User ruling 2026-12-23: until its end the record holds a verify account to named branches; others wait."""
     repo, tips = _origin(tmp_path)
     sha = _declare(repo, tips, '[tool.lab_commons.hpc]\n[tool.dev_lab.parts]\noutput = "output/logs"\n')
     me = Claim('G', 'alice', LATER, 'ada/alice')
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{sha}', (200, []), (200, [_post(1, me)]))
     answer('POST', f'{API}/statuses/{sha}', (201, {}))
-    report = _tick(repo, server, seat=SEAT, host='linux', verify=('tests/*',), borrow=False, cards=[], claims=claims)
+    record = render(Allocation(None, {}, claims=parse_claims(claims), claims_until=LATER)) if claims else None
+    report = _tick(repo, server, seat=SEAT, host='linux', verify=verify, borrow=False, cards=[],
+                   allocation=lambda _client: record)  # fmt: skip
     assert bool(report.claimed) is claimed
     if not claimed:
         assert any(HELD in line and 'integrate/main' in line for line in report.lines)
