@@ -22,10 +22,11 @@ import pytest
 from lab_commons.census import Process
 
 from dev_lab.dev import agenthooks, sessionworktrees
+from dev_lab.dev._worktree_remove import remove, unheld_head, worktrees_door
 from dev_lab.dev.detachedtree import discard_detached
 from dev_lab.dev.famtests.visibility import plant_checkout
 from dev_lab.dev.hook_adoption import HookAdoption, render
-from dev_lab.dev.worktrees import main, remove, unheld_head, worktrees_door
+from dev_lab.dev.worktrees import main
 
 _GIT = shutil.which('git') or 'git'
 
