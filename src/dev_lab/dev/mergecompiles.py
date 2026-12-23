@@ -35,7 +35,7 @@ from dev_lab.dev import buildidentity, cargostep, heavybox
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url
-from dev_lab.dev.relock import detached_worktree
+from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trialmerge import trial
 
 __all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'first_error', 'problem', 'unread']

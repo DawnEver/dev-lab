@@ -42,7 +42,8 @@ from dev_lab.dev.labsession import trailers
 from dev_lab.dev.lockcheck import LOCK
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.prcurrent import declares
-from dev_lab.dev.relock import IN_HOUSE, SCOPE, TITLE, RelockFailed, detached_worktree, door_upgrade, siblings
+from dev_lab.dev.relock import IN_HOUSE, SCOPE, TITLE, RelockFailed, door_upgrade, siblings
+from dev_lab.dev.throwawaytree import CheckoutFailed, detached_worktree
 
 __all__ = [
     'ONE_SOURCE',
@@ -268,7 +269,7 @@ def relock_merge(root: Path, sha: str) -> str:
             if moved:
                 _git(tree, 'add', '--', LOCK)
                 written = _git(tree, 'write-tree').strip()
-    except (RelockFailed, CatchUpError) as unrun:
+    except (RelockFailed, CheckoutFailed, CatchUpError) as unrun:
         msg = f'{unrun}{door}'
         raise CatchUpError(msg) from unrun
     if failed:

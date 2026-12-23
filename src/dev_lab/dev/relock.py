@@ -51,7 +51,6 @@ tries afresh.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import os
 import re
 import shutil
@@ -59,7 +58,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -81,15 +80,14 @@ from dev_lab.dev.lockcheck import (
     FRESHENED,
     LOCK,
     UV_PIN,
-    mount_submodules,
     newest_stable,
     newest_uv,
     refreshable,
     stale,
     uv_version,
 )
-from dev_lab.dev.nativelane import SCRATCH_KEY
 from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trackedrender import RenderRefused
 from dev_lab.dev.venvpointer import current
 
@@ -111,7 +109,6 @@ __all__ = [
     'carried',
     'carry',
     'chosen',
-    'detached_worktree',
     'door_upgrade',
     'failure_line',
     'kit_spec',
@@ -187,21 +184,16 @@ def third_party_due(root: Path, tip: str, every: timedelta, now: float) -> bool:
     return now - int(stamp) >= every.total_seconds()
 
 
-#: A whole checkout's bound, seconds: writing or deleting every file of the largest consumer on a busy box. The
-#: forge's own bound cut a 52 s checkout off mid-write (2026-12-23), and every landing that needed one was refused.
-TREE_WALL_S: Final = 1800
-
-
-def _git(root: Path, *argv: str, stdin: str | None = None, wall_s: float = _GIT_TIMEOUT_S) -> tuple[int, str]:
+def _git(root: Path, *argv: str, stdin: str | None = None) -> tuple[int, str]:
     done = _door.run(
         [_GIT, '-C', str(root), *argv], input=stdin, capture_output=True, text=True, encoding='utf-8',
-        errors='replace', check=False, timeout=wall_s, env=machine_env(root),  # the forge's, no session's
+        errors='replace', check=False, timeout=_GIT_TIMEOUT_S, env=machine_env(root),  # the forge's, no session's
     )  # fmt: skip
     return done.returncode, (done.stdout + done.stderr).strip()
 
 
-def _must(root: Path, *argv: str, stdin: str | None = None, wall_s: float = _GIT_TIMEOUT_S) -> str:
-    code, out = _git(root, *argv, stdin=stdin, wall_s=wall_s)
+def _must(root: Path, *argv: str, stdin: str | None = None) -> str:
+    code, out = _git(root, *argv, stdin=stdin)
     if code != 0:
         msg = f'git {" ".join(argv[:2])} failed in {root}: {out}'
         raise RelockFailed(msg)
@@ -230,32 +222,6 @@ def carried(root: Path, head: str, tip: str, lines: Sequence[str]) -> bool:
         return False
     body = _git(root, 'log', '-1', '--format=%B', head)[1].split('\n\nThird-party moves held', 1)[0]
     return sorted(line[2:] for line in body.splitlines() if line.startswith('- ')) == sorted(lines)
-
-
-def _drop_tree(root: Path, tree: Path) -> None:
-    """Remove worktree *tree*, its registration and whatever files outlived it."""
-    _git(root, 'worktree', 'remove', '--force', '--force', str(tree), wall_s=TREE_WALL_S)  # twice: a killed run's lock
-    shutil.rmtree(tree, ignore_errors=True)  # files a pruned registration left behind
-    _git(root, 'worktree', 'prune')
-
-
-@contextlib.contextmanager
-def detached_worktree(root: Path, sha: str) -> Iterator[Path]:
-    """A detached worktree of *root* at *sha* under its git directory, with its submodules; removed after.
-
-    Removed too when its creation fails: a git cut off mid-checkout leaves the tree registered and locked.
-    """
-    common = Path(_must(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
-    tree = common / 'relock' / sha[:SHORT]
-    _drop_tree(root, tree)
-    # Its caller bootstraps it: no post-checkout follow may race that bootstrap for the build lock (2026-12-09).
-    add = ('-c', f'{SCRATCH_KEY}=false', 'worktree', 'add', '--quiet', '--detach', str(tree), sha)
-    try:
-        _must(root, *add, wall_s=TREE_WALL_S)
-        mount_submodules(root, tree)
-        yield tree
-    finally:
-        _drop_tree(root, tree)
 
 
 def door_upgrade(

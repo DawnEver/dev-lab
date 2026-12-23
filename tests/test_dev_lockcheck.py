@@ -40,7 +40,7 @@ from dev_lab.dev.lockcheck import (
     uv_version,
 )
 from dev_lab.dev.nativelane import SCRATCH_KEY
-from dev_lab.dev.relock import detached_worktree
+from dev_lab.dev.throwawaytree import detached_worktree
 
 _GIT = shutil.which('git') or 'git'
 _UV = shutil.which('uv') or 'uv'

@@ -13,7 +13,7 @@ from _cargo_probe import usable_cargo
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgedeadline, forgelanding, mergecompiles
+from dev_lab.dev import forgedeadline, forgelanding, mergecompiles, throwawaytree
 from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
 from dev_lab.dev.mergecompiles import CACHE, RULE_ID, compiled, first_error, problem, unread
 
@@ -163,9 +163,7 @@ def test_the_real_cargo_names_a_broken_merge(repo: Path) -> None:
 
 def test_a_checkout_cut_off_is_named_as_such_and_leaves_no_tree(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """2026-12-23: the refusal said "Updating files 8%", and each attempt left a locked worktree behind."""
-    from dev_lab.dev import relock  # noqa: PLC0415
-
-    real = relock._door.run
+    real = throwawaytree._door.run
     walls: list[float] = []
 
     def cut(argv: list[str], **kwargs: object) -> object:
@@ -175,11 +173,11 @@ def test_a_checkout_cut_off_is_named_as_such_and_leaves_no_tree(repo: Path, monk
             raise subprocess.TimeoutExpired(argv, walls[-1], stderr='Updating files:   8% (187/2322)')
         return real(argv, **kwargs)
 
-    monkeypatch.setattr(relock._door, 'run', cut)
+    monkeypatch.setattr(throwawaytree._door, 'run', cut)
     said = _problem(repo, 'lane')
     assert said.startswith('NOT judged: TimeoutExpired, cut off after 1800 s: '), said
     assert 'worktree add' in said
     assert 'Updating files' not in said
-    assert walls == [relock.TREE_WALL_S]
+    assert walls == [throwawaytree.TREE_WALL_S]
     assert not list((repo / '.git' / 'relock').iterdir())
     assert git_out(repo, 'worktree', 'list').count('\n') == 0
