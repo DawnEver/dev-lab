@@ -37,12 +37,15 @@ __all__ = [
     'open_heads',
     'outlives_landing',
     'task_of',
+    'task_refs',
 ]
 
 _SLUG: Final = r'[a-z0-9]+(?:-[a-z0-9]+)*'
 #: The last segment of a task integration branch: ``integration``, or ``integration-<n>`` after a closed PR.
 _LEAF: Final = r'integration(?:-([1-9][0-9]*))?'
 _HEAD: Final = re.compile(rf'^pr/({_SLUG})/{_LEAF}$')
+#: Any branch of a task: its lanes ``pr/<task>/<feature>`` and its integration branch.
+_OF_TASK: Final = re.compile(rf'^pr/({_SLUG})/')
 #: The ref globs a task integration branch matches (then confirmed by :func:`task_of`).
 GLOBS: Final = ('pr/*/integration', 'pr/*/integration-*')
 #: Why a merge, a landing or a prune keeps a task's integration branch (O78, D103, D558).
@@ -107,6 +110,13 @@ def fold_door(branch: str, target: str) -> str:
 def default_head(task: str) -> str:
     """The task's first integration branch, its head while no PR says otherwise."""
     return f'pr/{task}/integration'
+
+
+def task_refs(branch: str) -> tuple[str, ...]:
+    """The integration branch of the task *branch* belongs to, as its local and origin ref; ``()`` for no task's."""
+    found = _OF_TASK.match(branch)
+    head = default_head(found[1]) if found else ''
+    return (f'refs/heads/{head}', f'refs/remotes/origin/{head}') if head else ()
 
 
 def outlives_landing(branch: str) -> bool:

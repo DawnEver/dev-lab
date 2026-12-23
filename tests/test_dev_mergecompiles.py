@@ -12,6 +12,7 @@ from _branch_repos import commit
 from _cargo_probe import usable_cargo
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
+from lab_commons.compute import learned
 
 from dev_lab.dev import forgedeadline, forgelanding, mergecompiles, throwawaytree
 from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
@@ -85,10 +86,12 @@ def test_only_a_merge_of_files_no_rust_build_reads_is_not_compiled(repo: Path) -
     run_git(repo, 'checkout', '-q', '-b', 'prose', 'main')
     commit(repo, 'README.md', 'x\n')
     assert problem(repo, BASE, 'prose', fetch=lambda _root: None, compile_=never) == ''
-    skipped = ('README.md', 'rust/m/README.md', 'docs-src/a.html', '.claude/rules/x.toml', 'tests/unit/test_a.py')
+    skipped = (
+        'README.md', 'rust/m/README.md', 'docs-src/a.html', '.claude/rules/x.toml', 'tests/unit/test_a.py', 'uv.lock',
+    )  # fmt: skip
     assert all(unread(path) for path in skipped)
     read = ('rust/m/src/a.rs', 'rust/Cargo.lock', 'src/p/schema/case.toml', 'src/p/bars.py', 'pyproject.toml',
-            'uv.lock', 'tests/data/mesh.json', 'rust-toolchain.toml')  # fmt: skip
+            'tests/data/mesh.json', 'rust-toolchain.toml')  # fmt: skip
     assert not any(unread(path) for path in read), 'a build script or an include may read any of them'
 
 
@@ -118,6 +121,71 @@ def test_break_glass_asks_it_last_and_refuses_by_its_rule(repo: Path, monkeypatc
     monkeypatch.setattr(forgelanding, 'landing_walls', lambda *_a, **_k: [forgelanding.Wall('OTHER', 'held', 'door')])
     assert [one.rule for one in breakglass_landing(repo, forge, pull)] == ['OTHER']
     assert len(asked) == 1
+
+
+@pytest.fixture
+def boxed(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, float]]:
+    """The box reaches 10.3 GB and records each claim it is asked; cargo itself never runs."""
+    asked: list[dict[str, float]] = []
+
+    def box(argv: list[str], _command: str, *, outcome: Path, cost: dict[str, float], **_k: object) -> tuple:
+        asked.append(cost)
+        return argv, outcome
+
+    monkeypatch.setattr(mergecompiles.shutil, 'which', lambda _name: 'cargo')
+    monkeypatch.setattr(mergecompiles.buildidentity, 'identity', lambda _where: f'merged{len(asked)}')
+    monkeypatch.setattr(mergecompiles, '_origin', lambda _root: 'https://forge/o/r.git')
+    monkeypatch.setattr(mergecompiles.heavybox, 'reach_mem_gb', lambda: 10.3)
+    monkeypatch.setattr(mergecompiles.heavybox, 'boxed', box)
+    monkeypatch.setattr(mergecompiles.heavybox, 'unboxed', lambda _command: False)
+    monkeypatch.setattr(mergecompiles.heavybox, 'learn_cargo', lambda *_a, **_k: None)
+    monkeypatch.setattr(mergecompiles._door, 'run', lambda argv, **_k: subprocess.CompletedProcess(argv, 0, '', None))
+    return asked
+
+
+def test_the_check_is_priced_as_a_check_never_as_the_linked_test_binaries(
+    repo: Path, boxed: list[dict[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-23: a learned ``cargo test`` peak asked 13.5 GB for the landing's check, and no landing got through."""
+    linked = learned.Run(9.0, 60.0, 60.0)
+    monkeypatch.setitem(mergecompiles.heavybox.CARGO_COST, 'cpu', float(mergecompiles.heavybox.CARGO_CPUS))
+    monkeypatch.setattr(learned, 'run_of', lambda _repo, _who, needs: linked if set(needs) == {MANIFEST} else None)
+    monkeypatch.setattr(mergecompiles.heavybox, 'refused', lambda _record: ())
+    assert compiled(repo, repo, MANIFEST) == ''
+    assert [one['mem_gb'] for one in boxed] == [pytest.approx(mergecompiles.heavybox.CARGO_CHECK_MEM_GB, abs=1e-9)]
+    linked_price = mergecompiles.heavybox.cargo_cost(repo='r', crate=MANIFEST, source='s', cap_gb=99)['mem_gb']
+    assert linked_price == pytest.approx(13.5, abs=1e-9), 'PLANTED CONTROL: the price it asked before'
+
+
+def test_a_refusal_out_of_reach_is_answered_by_fewer_jobs_once(
+    repo: Path, boxed: list[dict[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = {'never': False}
+
+    def refused(_record: Path) -> tuple[str, ...]:
+        return ('OUT OF REACH, needs 5 GB',) if said['never'] or len(boxed) == 1 else ()
+
+    lower = {'cpu': 1.0, 'mem_gb': 2.0}
+    monkeypatch.setattr(mergecompiles.heavybox, 'refused', refused)
+    monkeypatch.setattr(mergecompiles.cargobox, 'again', lambda *_a: (lower, 'lowered'))
+    assert compiled(repo, repo, MANIFEST) == ''
+    assert boxed[1] == lower
+    said['never'] = True
+    boxed.clear()
+    assert compiled(repo, repo, MANIFEST).startswith('NOT judged: OUT OF REACH')
+    assert len(boxed) == 2, 'one re-run, then it says so'
+
+
+def test_a_box_that_cannot_reach_even_one_job_is_said_at_once(
+    repo: Path, boxed: list[dict[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mergecompiles.heavybox, 'reach_mem_gb', lambda: 0.5)
+    assert 'even -j 1' in compiled(repo, repo, MANIFEST)
+    assert boxed == []
+    monkeypatch.setattr(mergecompiles.heavybox, 'unboxed', lambda _command: True)
+    monkeypatch.setattr(mergecompiles.heavybox, 'refused', lambda _record: ())
+    assert compiled(repo, repo, MANIFEST) == '', 'no box here (macOS, a held claim): its reach refuses nothing'
+    assert len(boxed) == 1
 
 
 def test_the_first_error_carries_its_place() -> None:

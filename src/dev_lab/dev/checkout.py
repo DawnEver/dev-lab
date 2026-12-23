@@ -42,6 +42,7 @@ question does not.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from collections.abc import Mapping
@@ -235,12 +236,28 @@ def worktrees_or_why(root: Path) -> tuple[tuple[Path, str], ...] | str:
 
 
 def linked(main: Path, name: str) -> Path | str:
-    """The one LINKED worktree of *main* named *name* (never the main checkout), resolved; else why not."""
-    registered = worktrees(main)
+    """The one LINKED worktree *name* names (never a main checkout), resolved; else why not, naming the trees there are.
+
+    *name* is a tree's directory name among *main*'s linked trees -- wherever it sits, nested under another tree's
+    home included -- compared as the filesystem compares names (case-blind on Windows); or a PATH to the tree, which
+    is looked up in the repository the path itself belongs to, so a tree of another repository is found by its path.
+    """
+    given = Path(name)
+    path_like = given.is_absolute() or len(given.parts) > 1
+    where = given.resolve() if path_like else main
+    registered = worktrees(where if where.is_dir() else main)
     if registered is None:
-        return f'git could not list the worktrees of {main}'
-    found = [path.resolve() for path, _ in registered[1:] if path.name == name]
-    return found[0] if len(found) == 1 else f'{len(found)} linked worktrees of {main} are named {name!r}'
+        return f'git could not list the worktrees of {where}'
+    trees = [path.resolve() for path, _ in registered[1:]]
+    key = os.path.normcase(str(given.resolve()) if path_like else name)
+    found = [tree for tree in trees if os.path.normcase(str(tree) if path_like else tree.name) == key]
+    if len(found) == 1:
+        return found[0]
+    listed = ', '.join(sorted(tree.name for tree in trees)) or 'none'
+    return (
+        f'{len(found)} linked worktrees of {registered[0][0]} are named {name!r} (its linked trees: {listed}); '
+        'name the tree by its directory name or its path'
+    )
 
 
 def _has_origin(root: Path, branch: str) -> bool:

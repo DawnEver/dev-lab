@@ -143,11 +143,14 @@ def priced_as(args: Sequence[str], crate: str) -> str:
 
     ``-p``/``--package`` before cargo's ``--`` narrows the build to those packages, so it is priced by its own
     measure, not the workspace's (v1 c165803: ``check -p <crate>`` asked 10.7 GB); ``--workspace``/``--all`` or no
-    selection builds the whole manifest.
+    selection builds the whole manifest, under a key of its own when the verb links nothing
+    (:data:`~dev_lab.dev.heavybox.UNLINKED`: a landing's ``check`` asked the 13.5 GB of the test binaries).
     """
     head = list(args[: list(args).index('--')] if '--' in args else args)
+    command = _command(head)
+    whole = f'{crate}#{command}' if command in heavybox.UNLINKED else crate
     if '--workspace' in head or '--all' in head:
-        return crate
+        return whole
     picked: set[str] = set()
     for at, one in enumerate(head):
         if one in {'-p', '--package'} and at + 1 < len(head):
@@ -157,13 +160,14 @@ def priced_as(args: Sequence[str], crate: str) -> str:
         elif one.startswith('-p') and one != '-p':
             picked.add(one[2:])
     if not picked:
-        return crate
-    return f'{crate}#{_command(head)} ' + ' '.join(f'-p {one}' for one in sorted(picked))
+        return whole
+    return f'{crate}#{command} ' + ' '.join(f'-p {one}' for one in sorted(picked))
 
 
 def priced(key: str, crate: str, *, repo: str, source: str) -> dict[str, float]:
     """The uncapped claim of the run learned under *key* (:func:`priced_as`) on *crate*, cold priced by its scope."""
-    cold = heavybox.CARGO_MEM_GB if key == crate else heavybox.CARGO_PACKAGE_MEM_GB
+    cold = heavybox.CARGO_PACKAGE_MEM_GB if ' -p ' in key else heavybox.CARGO_CHECK_MEM_GB
+    cold = heavybox.CARGO_MEM_GB if key == crate else cold
     return heavybox.cargo_cost(repo=repo, crate=key, source=source, cap_gb=float('inf'), cold_gb=cold)
 
 

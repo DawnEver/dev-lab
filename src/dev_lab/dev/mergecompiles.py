@@ -14,6 +14,9 @@ to skip, never what is Rust: a build script generates code from TOML schemas, an
 
 THE BUILD CACHE is the checkout's own (:data:`CACHE`, among its tool caches), so the dependencies compile once and a
 landing recompiles the workspace alone.
+
+THE PRICE is that of a check, which links nothing (:func:`dev_lab.dev.cargobox.priced_as`), at the ``-j`` this box
+can reach, lowered once more when the box refuses it (:func:`dev_lab.dev.cargobox.again`).
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, cargostep, heavybox
+from dev_lab.dev import buildidentity, cargobox, cargostep, heavybox
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url
@@ -58,10 +61,13 @@ _UNREAD_ROOTS: Final = frozenset({'.claude', '.codex', '.gitea', '.github', '.vs
 
 
 def unread(path: str) -> bool:
-    """Whether no Rust build can read *path*: prose, tool configuration, or a Python test."""
+    """Whether no Rust build can read *path*: prose, tool configuration, the Python lock, or a Python test."""
     where = PurePosixPath(path)
     return (
-        where.suffix == '.md' or where.parts[0] in _UNREAD_ROOTS or (where.parts[0], where.suffix) == ('tests', '.py')
+        where.name == 'uv.lock'
+        or where.suffix == '.md'
+        or where.parts[0] in _UNREAD_ROOTS
+        or (where.parts[0], where.suffix) == ('tests', '.py')
     )
 
 
@@ -87,25 +93,43 @@ def compiled(root: Path, tree: Path, manifest: str) -> str:
     if (cargo := shutil.which('cargo')) is None:
         return 'NOT judged: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup)'
     repo, source = _origin(root), buildidentity.identity((tree / manifest).parent)
+    key = cargobox.priced_as(_CHECK, manifest)
+    reach = float('inf') if heavybox.unboxed(_CHECK[0]) else heavybox.reach_mem_gb()
+    cost, said = cargobox.fitted(cargobox.priced(key, manifest, repo=repo, source=source), None, reach)
     argv = [cargo, _CHECK[0], '--manifest-path', manifest, *_CHECK[1:]]
+    cut: tuple[str, ...] = ()
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
-        run, record = heavybox.boxed(
-            argv, _CHECK[0], root=tree, queue_s=heavybox.WAIT_S, outcome=Path(scratch) / 'outcome.json',
-            cost=heavybox.cargo_cost(repo=repo, crate=manifest, source=source),
-        )  # fmt: skip
-        try:
-            done = _door.run(
-                run, cwd=tree, input='', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
-                errors='replace', timeout=heavybox.WAIT_S + WALL_S, check=False,
-                env=child_env({'PYO3_PYTHON': sys.executable, 'CARGO_TARGET_DIR': str(root / CACHE)}),
-            )  # fmt: skip
-        except subprocess.TimeoutExpired:
-            return f'NOT judged: cargo check {manifest} did not end in {(heavybox.WAIT_S + WALL_S) / 60:.0f} min'
-        if record is not None:
-            heavybox.learn_cargo(repo, record, manifest, source)
-            if cut := heavybox.refused(record):
-                return f'NOT judged: {"; ".join(cut)}'
-    return f'cargo check {manifest}: {first_error(done.stdout)}' if done.returncode else ''
+        for attempt in range(2):  # the box's one re-run: at fewer jobs, or at the memory the first taught it
+            if cost is None:
+                break
+            outcome = Path(scratch) / f'outcome-{attempt}.json'
+            try:
+                code, output, record = _ran(argv, root=root, tree=tree, cost=cost, outcome=outcome)
+            except subprocess.TimeoutExpired:
+                return f'NOT judged: cargo check {manifest} did not end in {(heavybox.WAIT_S + WALL_S) / 60:.0f} min'
+            if record is not None:
+                heavybox.learn_cargo(repo, record, key, source, jobs=cost['cpu'])
+            if not (cut := heavybox.refused(record)):
+                return f'cargo check {manifest}: {first_error(output)}' if code else ''
+            if attempt or record is None:
+                said = ''
+                break
+            price = cargobox.priced(key, manifest, repo=repo, source=source)
+            cost, said = cargobox.again(record, cost, None, price)
+    return f'NOT judged: {"; ".join([*cut, *([said] if said else [])])}'
+
+
+def _ran(
+    argv: list[str], *, root: Path, tree: Path, cost: dict[str, float], outcome: Path
+) -> tuple[int, str, Path | None]:
+    """*argv* run in *tree* through the box at *cost*: its exit code, its output and the box's record (or ``None``)."""
+    run, record = heavybox.boxed(argv, _CHECK[0], root=tree, queue_s=heavybox.WAIT_S, outcome=outcome, cost=cost)
+    done = _door.run(
+        run, cwd=tree, input='', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+        errors='replace', timeout=heavybox.WAIT_S + WALL_S, check=False,
+        env=child_env({'PYO3_PYTHON': sys.executable, 'CARGO_TARGET_DIR': str(root / CACHE)}),
+    )  # fmt: skip
+    return done.returncode, done.stdout, record
 
 
 def _changed(root: Path, base: str, tree: str) -> list[str]:

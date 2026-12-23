@@ -18,10 +18,11 @@ import pytest
 from lab_commons.census import Process
 
 from dev_lab.dev import agenthooks
+from dev_lab.dev._worktree_remove import remove, worktrees_door
 from dev_lab.dev.famtests.visibility import plant_checkout
 from dev_lab.dev.hook_adoption import HookAdoption, render
 from dev_lab.dev.salvage import reap_orphans, salvage
-from dev_lab.dev.worktrees import main, remove, worktrees_door
+from dev_lab.dev.worktrees import main
 
 _GIT = shutil.which('git') or 'git'
 
