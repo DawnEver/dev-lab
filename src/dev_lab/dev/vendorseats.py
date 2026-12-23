@@ -11,7 +11,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
-__all__ = ['capability_seat_refusals', 'seat_rows']
+__all__ = ['capability_seat_refusals', 'features_of', 'seat_rows']
+
+
+def features_of(vendor: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    """*vendor*'s sub-features (``[dev.vendors.<vendor>.<name>]``): each of its tables but ``in_use``."""
+    return {
+        key: cast('Mapping[str, Any]', value)
+        for key, value in vendor.items()
+        if isinstance(value, Mapping) and key != 'in_use'
+    }
 
 
 def seat_rows(vendors: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -24,12 +33,7 @@ def seat_rows(vendors: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         if not isinstance(vendor, Mapping):
             continue
         table = cast('Mapping[str, Any]', vendor)
-        tables: dict[str, Mapping[str, Any]] = {name: table}
-        tables.update(
-            {key: cast('Mapping[str, Any]', value) for key, value in table.items()
-             if isinstance(value, Mapping) and key != 'in_use'}
-        )  # fmt: skip
-        for row_name, row in tables.items():
+        for row_name, row in {name: table, **features_of(table)}.items():
             if row.get('seats'):
                 rows[row_name] = {'seats': row['seats']} | ({'in_use': row['in_use']} if 'in_use' in row else {})
     return rows

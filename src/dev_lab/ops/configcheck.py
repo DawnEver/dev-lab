@@ -72,6 +72,7 @@ from dev_lab.dev import (
     writeallow,
 )
 from dev_lab.dev.machineroutes import route_defects
+from dev_lab.dev.vendorseats import features_of
 from dev_lab.ops import clientkeys, familykeys, forgewrite
 from dev_lab.ops import config as opsconfig
 from dev_lab.ops.configdoor import boundary, changes
@@ -137,7 +138,7 @@ def vendor_seat_defects(dev: object, where: str = '[dev]') -> list[str]:
     found: list[str] = []
     for name, vendor in rows.items():
         table = cast('dict[str, Any]', vendor) if isinstance(vendor, dict) else {}
-        features = {f'{name}.{k}': v for k, v in table.items() if isinstance(v, dict) and k != 'in_use'}
+        features = {f'{name}.{key}': row for key, row in features_of(table).items()}
         for label, row in {name: table, **features}.items():
             seats: Any = row.get('seats', 0)
             if seats != 0:

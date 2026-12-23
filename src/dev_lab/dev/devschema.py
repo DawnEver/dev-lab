@@ -7,14 +7,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from lab_commons import config as machineconfig
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
 from dev_lab.dev import allocation, devservers, remote
 from dev_lab.dev.retired import family
-from dev_lab.dev.vendorseats import capability_seat_refusals
+from dev_lab.dev.vendorseats import capability_seat_refusals, features_of
 from dev_lab.ops import clientkeys
 
 __all__ = [
@@ -320,8 +320,9 @@ def _shape(table: Mapping[str, Any], where: str) -> list[str]:
     vendors = table.get('vendors') if isinstance(table.get('vendors'), dict) else {}
     for name, vendor in vendors.items():
         if isinstance(vendor, dict):
-            features = {k: v for k, v in vendor.items() if isinstance(v, dict) and k != 'in_use'}
-            found += _typed({k: v for k, v in vendor.items() if k not in features}, VENDOR, f'{where}.vendors.{name}')
+            own = cast('dict[str, Any]', vendor)
+            features = features_of(own)
+            found += _typed({k: v for k, v in own.items() if k not in features}, VENDOR, f'{where}.vendors.{name}')
             found += [line for feature, row in features.items()
                       for line in _typed(row, VENDOR_FEATURE, f'{where}.vendors.{name}.{feature}')]  # fmt: skip
         else:
