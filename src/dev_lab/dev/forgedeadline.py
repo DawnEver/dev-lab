@@ -33,9 +33,9 @@ __all__ = ['DEADLINE_S', 'RULE_ID', 'WAITS', 'bounded', 'child_of', 'phase_of', 
 RULE_ID: Final = 'FORGE-VERB-DEADLINE'
 #: The whole time one forge verb may take, in seconds: every wait under it (network, git, lock, stdin) summed.
 DEADLINE_S: Final = 900.0
-#: The nouns whose work IS to wait or to build, each with its own bound (``land``: one per PR): this deadline does not
-#: judge them.
-WAITS: Final = frozenset({'serve', 'tick', 'watch', 'try', 'sync', 'review', 'land'})
+#: The nouns, or noun and verb, whose work IS to wait or to build, each with its own bound (``land``: one per PR;
+#: ``pr breakglass`` compiles each merged result, :mod:`dev_lab.dev.mergecompiles`): this deadline does not judge them.
+WAITS: Final = frozenset({'serve', 'tick', 'watch', 'try', 'sync', 'review', 'land', 'pr breakglass'})
 #: The stdlib files a stack waits in, by phase; the first phase with a file on the stack names it.
 _PHASES: Final = (
     ('git', frozenset({'subprocess.py'})),
@@ -145,7 +145,7 @@ def bounded(
     process at once (``os._exit``): the blocked call cannot be unwound, and every forge write is journaled before it
     is sent.
     """
-    if argv[:1] and argv[0] in WAITS:
+    if WAITS & {' '.join(argv[:1]), ' '.join(argv[:2])}:
         return verb()
     main = threading.get_ident()
 
