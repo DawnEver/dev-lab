@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['CLEAN', 'judge_spoke', 'stands']
+__all__ = ['CLEAN', 'judge_spoke', 'stands', 'uncounted', 'unstamped']
 
 #: The line a clean review carries, with the head it read.
 CLEAN: Final = 'SECURITY-REVIEW: clean at {head}'
@@ -58,6 +58,39 @@ def _reviewed(client: Client, pull: PullRequest) -> bool:
             return False
         clean = clean or (bool(said) and author is not None and _reviewer(comment.body) not in {None, author})
     return clean
+
+
+def unstamped(body: str, branch: str) -> str:
+    """Why a comment *body* written on *branch* must not be posted; ``''`` when it may.
+
+    A review line counts by the task its stamp names, so one written off a task's integration branch counts for
+    nothing and nobody is told (measured 2026-12-24: a landing refused as unreviewed beside its own review).
+    """
+    if not _LINE.search(body) or task_of(branch) is not None:
+        return ''
+    return (
+        f'the SECURITY-REVIEW line would count for nothing: its stamp names {branch or "no branch"}, which is no '
+        "task's integration branch. Nothing was posted. Door: post it from the worktree of your seat's "
+        'pr/<task>/integration'
+    )
+
+
+def uncounted(client: Client, pull: PullRequest) -> str:
+    """Why the clean reviews standing at *pull*'s head do not count, by their stamps; ``''`` when none is there."""
+    try:
+        comments = comment_list(client, pull.number)
+    except ForgeCallFailed:
+        return ''
+    author = task_of(pull.head)
+    said = [
+        f'comment {one.id} by {"a stamp that names no task" if task is None else f"the author task {task}"}'
+        for one in comments
+        if any(line['head'] == pull.head_sha and line['word'] == 'clean' for line in _LINE.finditer(one.body))
+        and (task := _reviewer(one.body)) in {None, author}
+    ]
+    if not said:
+        return ''
+    return f"a SECURITY-REVIEW stands at this head and does not count: {', '.join(said)}; another task's seat posts it"
 
 
 def judge_spoke(root: Path, client: Client, base: str) -> bool:

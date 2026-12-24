@@ -165,12 +165,16 @@ def _imports_native(edges: frozenset[str], native: str) -> bool:
 
 def _file_problems(root: Path, rel: str, spec: Native) -> list[str]:
     source = (root / rel).read_text(encoding='utf-8')
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as broken:  # a half-made merge: named, never a traceback
+        return [f'{RULE_ID}: could not read {rel}:{broken.lineno or 1}: {broken.msg} -- repair the syntax first']
     found: list[str] = []
     orchestration = _under(rel, spec.orchestration)
     if orchestration:
         found += [
             f'{RULE_ID}: {rel}:{line}: a numeric loop over array data under an orchestration-only path'
-            for line in _loop_problems(ast.parse(source))
+            for line in _loop_problems(tree)
         ]
     edges = importedges.import_edges(
         source, importedges.module_name(root, root / rel), is_package=rel.endswith('__init__.py')
