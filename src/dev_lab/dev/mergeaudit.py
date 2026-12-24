@@ -68,7 +68,7 @@ from dev_lab.dev.rangebase import NoMergeBaseError, merge_bases
 from dev_lab.dev.testsource import MergeAuditError, is_test_file, keyed, tests_in
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
 __all__ = [
     'ALTERED',
@@ -89,6 +89,7 @@ __all__ = [
     'pending',
     'pending_parents',
     'rows_of',
+    'suspects',
     'unnamed',
 ]
 
@@ -109,6 +110,8 @@ _GIT_TIMEOUT_S: Final = 120
 #: each at worst; 20 ms is a 12x margin that still bounds a read gone lazy (a round trip per object) by its count.
 _BATCH_S_PER_OBJECT: Final = 0.02
 #: The base of a test the merge bases disagree on: equal to no parent body, so only equal parents expect one.
+#: The seconds the list of files between two commits may take.
+_DIFF_S_PER_PAIR: Final = 3.0
 _NO_BASE: Final = '<merge bases disagree>'
 #: A two-parent merge is the one shape the rule is about; an octopus is refused, one lane at a time.
 _PARENTS: Final = 2
@@ -191,6 +194,72 @@ def paste(found: Sequence[Deviation], message: str) -> tuple[str, ...]:
     """The trailer, pre-filled with its kind and test, for each of *found* that *message* does not name."""
     named = {Deviation(m['kind'], m['test']) for m in _LINE.finditer(message) if m['reason']}
     return tuple(f'{TRAILER}: {d.kind} {d.test} -- <reason>' for d in sorted(set(found) - named))
+
+
+def suspects(root: Path, merges: Sequence[tuple[str, Sequence[str]]], tests: Collection[str]) -> frozenset[str]:
+    """The *merges* (sha, its two parents) that can have dropped one of *tests*; every other one cannot.
+
+    A merge drops a test (:func:`classify`, :data:`LOST`) that both parents hold, or that one holds and their base does
+    not. One the base holds and the other parent lacks was removed by a commit there, and the merge only follows it.
+    Each question is one git process over all merges, so a branch of hundreds costs one judgment for each merge that
+    can have lost the test (measured 2026-12-24: 351 merges at 2.4 s each held a landing 14 minutes).
+    """
+    if not merges or not tests:
+        return frozenset()
+    pairs = [(parent, sha) for sha, parents in merges for parent in parents]
+    defines: dict[str, set[str]] = {}
+    gone = dict(zip(pairs, _left_out(root, pairs, tests, defines), strict=True))
+    found: set[str] = set()
+    asked: list[tuple[str, str, str, set[str]]] = []
+    for sha, (ours, theirs) in merges:
+        mine, other = gone[ours, sha], gone[theirs, sha]
+        if mine & other:
+            found.add(sha)
+            continue
+        for lacking, names in ((theirs, mine), (ours, other)):
+            if names:
+                asked += [(sha, base, lacking, names) for base in merge_bases(root, ours, theirs)]
+    before = _left_out(root, [(base, lacking) for _, base, lacking, _ in asked], tests, defines)
+    return frozenset(found | {sha for (sha, *_, names), held in zip(asked, before, strict=True) if names - held})
+
+
+def _left_out(
+    root: Path, pairs: Sequence[tuple[str, str]], tests: Collection[str], defines: dict[str, set[str]]
+) -> list[set[str]]:
+    """For each (one, other) commit of *pairs*: which of *tests* the files *one* holds and *other* does not define.
+
+    *defines* keeps which of them each blob read so far defines.
+    """
+    if not pairs:
+        return []
+    out = _git(root, 'diff-tree', '--stdin', '--always', '-r', '-z', '--no-renames', '--', '*.py', '*.rs',
+               data=''.join(f'{other} {one}\n' for one, other in pairs).encode(),
+               timeout=_GIT_TIMEOUT_S + _DIFF_S_PER_PAIR * len(pairs))  # fmt: skip
+    sides: list[tuple[set[str], set[str]]] = []  # the blobs only the one holds, and those only the other
+    paths: dict[str, str] = {}
+    fields = iter(out.decode('utf-8', 'surrogateescape').split('\0'))
+    for field_ in fields:
+        if field_.startswith(':'):  # `:<old mode> <new mode> <old oid> <new oid> <status>`, then the path
+            old_mode, new_mode, old, new, _ = field_[1:].split()
+            if not is_test_file(path := next(fields)):
+                continue
+            for mode, oid, side in ((old_mode, old, 0), (new_mode, new, 1)):
+                if mode.startswith(('100', '120')):  # 000000: the file is not there on that side
+                    sides[-1][side].add(oid)
+                    paths[oid] = path
+        elif field_.strip():  # `--always`: every pair says its commit, a pair without a difference too
+            sides.append((set(), set()))
+    unread = paths.keys() - defines.keys()
+    _fetch_missing(root, 'the landing', sorted({one for pair in pairs for one in pair}), unread)
+    words = [re.split(r'::|\.', test)[-1].encode() for test in tests]
+    for oid, source in _blob_bytes(root, unread).items():
+        named = any(word in source for word in words)
+        defines[oid] = {name for name, _ in tests_in(paths[oid], source)} & set(tests) if named else set()
+
+    def defined(blobs: Collection[str]) -> set[str]:
+        return {name for oid in blobs for name in defines[oid]}
+
+    return [defined(one) - defined(other) for one, other in sides]
 
 
 def batch_timeout(objects: int) -> float:

@@ -165,8 +165,8 @@ def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wa
     the merge decision calls a review last, once the tests stand, so a wave would else wait for the very tests it
     exists to go past (measured 2026-12-22, a frozen-file PR). The hold itself stays: unread code is not clean code.
 
-    A trunk test a merge of the PR dropped unnamed (:mod:`dev_lab.dev.mergeloss`) holds here too (D269), asked last:
-    it reads every merge the PR adds. An audit that could not read is said and holds nothing.
+    A trunk test a merge of the PR dropped unnamed (:mod:`dev_lab.dev.mergeloss`) holds here too (D269), whatever else
+    holds. An audit that could not read is said and holds nothing.
 
     Then, with nothing else against it, the MERGED RESULT is compiled (:mod:`dev_lab.dev.mergecompiles`): the dearest
     question, minutes long, is put only to a PR that would land. Each question says how long it took.
@@ -181,12 +181,12 @@ def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wa
 
     walls = landing_walls(root, client, pull, breakglass=True)
     took('admission, review and owner-DAG read')
-    if not walls:
-        lost, unread = landing_losses(root, f'refs/remotes/origin/{pull.base}', pull.head_sha)
-        walls = [Wall(LOST_TEST, f'#{pull.number} head {pull.head_sha[:12]}: {line}', LOST_DOOR) for line in lost]
-        if unread:
-            emit(f'[breakglass] #{pull.number} {LOST_TEST} (said, not held): {unread}', err=True)
-        took('merges audited for lost tests')
+    # asked whatever else holds: its answer costs a new head, which a second refusal would cost once more
+    lost, unread = landing_losses(root, f'refs/remotes/origin/{pull.base}', pull.head_sha)
+    walls += [Wall(LOST_TEST, f'#{pull.number} head {pull.head_sha[:12]}: {line}', LOST_DOOR) for line in lost]
+    if unread:
+        emit(f'[breakglass] #{pull.number} {LOST_TEST} (said, not held): {unread}', err=True)
+    took('merges audited for lost tests')
     if not walls:
         if why := mergecompiles.problem(root, pull.base, pull.head_sha):
             said = f'#{pull.number} head {pull.head_sha[:12]} merged into {pull.base}: {why}'
