@@ -98,6 +98,8 @@ def runs_command(root: str) -> str:
 def job_command(job: str, root: str) -> str:
     """The read of one job (*job*: its id or name): its ``sacct`` rows, then the tail of the log its kind writes.
 
+    The rows carry the memory asked and the peak Slurm SAMPLED: a job killed for memory may show a peak far below it.
+
     A run's prep job is known by the ``prep.sbatch`` in its ``sacct`` WorkDir: its ``prep.log`` and every step's
     ``<step>.txt`` there are shown, so a prep that failed in seconds names why (v1 #442).
 
@@ -113,7 +115,8 @@ def job_command(job: str, root: str) -> str:
     show = f'f="$1"; if [ -s "$f" ]; then echo "== $f"; tail -n {LOG_LINES} "$f"; else echo "== no log at $f"; fi'
     return (
         f'echo "== sacct"; sacct -n -P {select} '
-        '-o JobID,JobName%40,State,ExitCode,Elapsed,TotalCPU,AllocCPUS,NodeList,WorkDir 2>&1 | tail -n 20; '
+        '-o JobID,JobName%40,State,ExitCode,Elapsed,TotalCPU,AllocCPUS,ReqMem,MaxRSS,NodeList,WorkDir 2>&1 '
+        '| tail -n 20; '
         f'id=$(sacct -X -n -P {select} -o JobID 2>/dev/null | tail -n 1); '
         f'name=$(sacct -X -n -P {select} -o JobName%80 2>/dev/null | tail -n 1); '
         f'w=$(sacct -X -n -P {select} -o WorkDir%400 2>/dev/null | tail -n 1); '
