@@ -23,6 +23,11 @@ landing compiles it with ``python -m dev_lab.dev.mergecompiles [<commit>]`` (:fu
 THE BUILD CACHE is the MAIN checkout's (:data:`CACHE`, among its tool caches), whichever worktree lands: the
 dependencies compile once per repository, and a landing recompiles the workspace alone.
 
+ONE TREE AT A TIME IS CHECKED OUT AND COMPILED ON IT (:func:`_alone`). Cargo takes an artifact for fresh when it is
+newer than the sources. A tree checked out before it waited its turn is OLDER than what the run before it wrote, so
+cargo judged it by another tree's crates: a false red, or a false green in the record (measured 2026-12-24). The lock
+is taken first and the tree checked out under it, so every source is newer than every artifact another tree left.
+
 THE PRICE is that of a check, which links nothing (:func:`dev_lab.dev.cargobox.priced_as`), at the ``-j`` this box
 can reach, lowered once more when the box refuses it (:func:`dev_lab.dev.cargobox.again`).
 """
@@ -30,12 +35,15 @@ can reach, lowered once more when the box refuses it (:func:`dev_lab.dev.cargobo
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Sequence
+import time
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -44,7 +52,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, cargobox, cargostep, compilereceipt, heavybox
-from dev_lab.dev.backgroundrun import repo_main
+from dev_lab.dev.backgroundrun import held, holder, repo_main
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.mergedimports import unbound
@@ -52,7 +60,7 @@ from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trialmerge import trial
 
-__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'first_error', 'main', 'problem', 'unread']
+__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'errors', 'main', 'problem', 'unread']
 
 RULE_ID: Final = 'MERGED-RESULT-COMPILES'
 DOOR: Final = (
@@ -61,10 +69,17 @@ DOOR: Final = (
 )
 #: One workspace's bound, seconds: a cold build of the largest consumer's dependencies fits several times over.
 WALL_S: Final = 3600.0
+#: How long one run waits for the runs before it on the cache, seconds; how often it looks, and the age past which a
+#: lock is a crashed run's whatever its pid says (a dead holder's lock is taken at once).
+TURN_S: Final = 3 * WALL_S
+_LOOK_S: Final = 10.0
+_LOCK_LIVES_S: Final = 24 * 3600.0
 #: The build cache under the main checkout, beside its other tool caches.
 CACHE: Final = 'output/cache/cargo/landing'
-#: The command of the ruling, after ``cargo``.
-_CHECK: Final = ('check', '--workspace', '--tests', '--locked')
+#: The command of the ruling, after ``cargo``; it goes on past a broken crate, so one run names every error.
+_CHECK: Final = ('check', '--workspace', '--tests', '--locked', '--keep-going')
+#: The most compiler errors one refusal lists; it says how many more there are.
+SHOWN: Final = 20
 _ERROR: Final = re.compile(r'^error(?:\[\w+\])?: .+')
 _AT: Final = re.compile(r'^\s*--> (?P<at>\S+)')
 #: Directories holding agent, editor and CI configuration or prose: no build reads them.
@@ -82,14 +97,24 @@ def unread(path: str) -> bool:
     )
 
 
-def first_error(output: str) -> str:
-    """The first compiler error of cargo's *output* with its place; its last line when it names none."""
+def errors(output: str) -> str:
+    """Every compiler error of cargo's *output* with its place, each once; its last line when it names none.
+
+    An error without a place (``could not compile``) only repeats the placed ones, so it is told when it stands alone.
+    """
     lines = output.splitlines()
+    placed: dict[str, None] = {}
+    bare: dict[str, None] = {}
     for n, line in enumerate(lines):
         if _ERROR.match(line):
             place = next((found['at'] for one in lines[n + 1 : n + 6] if (found := _AT.match(one))), '')
-            return f'{line.strip()} at {place}' if place else line.strip()
-    return next((line.strip() for line in reversed(lines) if line.strip()), 'cargo said nothing')
+            (placed if place else bare)[f'{line.strip()} at {place}' if place else line.strip()] = None
+    if not (found := list(placed) or list(bare)[:1]):
+        return next((line.strip() for line in reversed(lines) if line.strip()), 'cargo said nothing')
+    if len(found) == 1:
+        return found[0]
+    more = f' | and {len(found) - SHOWN} more' if len(found) > SHOWN else ''
+    return f'{len(found)} errors: {" | ".join(found[:SHOWN])}{more}'
 
 
 def _origin(root: Path) -> str:
@@ -121,7 +146,7 @@ def compiled(root: Path, tree: Path, manifest: str) -> str:
             if record is not None:
                 heavybox.learn_cargo(repo, record, key, source, jobs=cost['cpu'])
             if not (cut := heavybox.refused(record)):
-                return f'cargo check {manifest}: {first_error(output)}' if code else ''
+                return f'cargo check {manifest}: {errors(output)}' if code else ''
             if attempt or record is None:
                 said = ''
                 break
@@ -133,14 +158,25 @@ def compiled(root: Path, tree: Path, manifest: str) -> str:
 def _ran(
     argv: list[str], *, root: Path, tree: Path, cost: dict[str, float], outcome: Path
 ) -> tuple[int, str, Path | None]:
-    """*argv* run in *tree* through the box at *cost*: its exit code, its output and the box's record (or ``None``)."""
+    """*argv* run in *tree* through the box at *cost*: its exit code, its output and the box's record (or ``None``).
+
+    The output is a file beside the cache, written as it comes and named before the run: a wait for the box or for the
+    cache's lock stands in it, so it is told from compiling.
+    """
+    target = (repo_main(root) or root) / CACHE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    log = target.with_name(f'{target.name}-{os.getpid()}.log')
+    emit(f'[breakglass] {RULE_ID}: live output: {log}', flush=True)
     run, record = heavybox.boxed(argv, _CHECK[0], root=tree, queue_s=heavybox.WAIT_S, outcome=outcome, cost=cost)
-    done = _door.run(
-        run, cwd=tree, input='', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
-        errors='replace', timeout=heavybox.WAIT_S + WALL_S, check=False,
-        env=child_env({'PYO3_PYTHON': sys.executable, 'CARGO_TARGET_DIR': str((repo_main(root) or root) / CACHE)}),
-    )  # fmt: skip
-    return done.returncode, done.stdout, record
+    with log.open('wb') as live:
+        done = _door.run(
+            run, cwd=tree, stdin=subprocess.DEVNULL, stdout=live, stderr=subprocess.STDOUT,
+            timeout=heavybox.WAIT_S + WALL_S, check=False,
+            env=child_env({'PYO3_PYTHON': sys.executable, 'CARGO_TARGET_DIR': str(target)}),
+        )  # fmt: skip
+    output = log.read_text(encoding='utf-8', errors='replace')
+    log.unlink(missing_ok=True)
+    return done.returncode, output, record
 
 
 def _changed(root: Path, base: str, tree: str) -> list[str]:
@@ -206,15 +242,58 @@ def problem(
 
 def _judged(root: Path, commit: str, tree_id: str, what: str, compile_: Callable[[Path, Path, str], str]) -> str:
     """The first error of *commit*'s workspaces, each compiled unless its tree *tree_id* already passed; else ``''``."""
-    asked: dict[str, dict[str, object]] = {}
-    for manifest in cargostep.workspaces_at(root, commit):
-        key = compilereceipt.key(root, tree_id, manifest, _CHECK)
-        if at := compilereceipt.held(root, key):
-            emit(f'[breakglass] {RULE_ID}: {what} ({manifest}) is tree {tree_id[:12]}, which compiled {at}', flush=True)
-        else:
-            asked[manifest] = key
-    if not asked:
+    keys = {one: compilereceipt.key(root, tree_id, one, _CHECK) for one in cargostep.workspaces_at(root, commit)}
+
+    def unjudged() -> dict[str, dict[str, object]]:
+        asked = {}
+        for one, key in keys.items():
+            if at := compilereceipt.held(root, key):
+                emit(f'[breakglass] {RULE_ID}: {what} ({one}) is tree {tree_id[:12]}, which compiled {at}', flush=True)
+            else:
+                asked[one] = key
+        return asked
+
+    if not unjudged():
         return ''
+    with _alone(root):
+        # the run waited for may have been this very tree's
+        return _compile_all(root, commit, what, asked, compile_) if (asked := unjudged()) else ''
+
+
+@contextlib.contextmanager
+def _alone(root: Path) -> Generator[None]:
+    """The build cache held for one run: its checkout and its compiles, no other tree's between them.
+
+    Raises:
+        OSError: another run held it past :data:`TURN_S`.
+
+    """
+    lock = (repo_main(root) or root) / f'{CACHE}.lock'
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    asked, told = time.monotonic(), ''
+    while True:
+        with held(root, at=lock, stale_s=_LOCK_LIVES_S) as mine:
+            if mine:
+                yield
+                return
+        who = holder(lock) or 'a run that just ended'
+        if time.monotonic() - asked > TURN_S:
+            msg = f'the build cache {lock} was held for {TURN_S / 60:.0f} min by {who}'
+            raise OSError(msg)
+        if who != told:
+            emit(f'[breakglass] {RULE_ID}: WAITING for the build cache ({who}); nothing compiles yet', flush=True)
+            told = who
+        time.sleep(_LOOK_S)
+
+
+def _compile_all(
+    root: Path,
+    commit: str,
+    what: str,
+    asked: Mapping[str, dict[str, object]],
+    compile_: Callable[[Path, Path, str], str],
+) -> str:
+    """The first workspace of *asked* that does not compile at *commit*, checked out now; a pass is recorded."""
     with detached_worktree(root, commit) as tree:
         for manifest, key in asked.items():
             emit(f'[breakglass] {RULE_ID}: compiling {what} ({manifest})', flush=True)

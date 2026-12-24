@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from collections.abc import Callable
@@ -17,7 +18,7 @@ from lab_commons.compute import learned
 
 from dev_lab.dev import compilereceipt, forgedeadline, forgelanding, mergecompiles, throwawaytree
 from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
-from dev_lab.dev.mergecompiles import CACHE, RULE_ID, compiled, first_error, problem, unread
+from dev_lab.dev.mergecompiles import CACHE, RULE_ID, SHOWN, compiled, errors, problem, unread
 
 BASE = 'integrate/main'
 MANIFEST = 'rust/Cargo.toml'
@@ -189,14 +190,27 @@ def test_a_box_that_cannot_reach_even_one_job_is_said_at_once(
     assert len(boxed) == 1
 
 
-def test_the_first_error_carries_its_place() -> None:
+def test_an_error_carries_its_place() -> None:
     output = (
         '   Compiling a v0.1.0\nwarning: unused\n  --> src/w.rs:1:1\n'
         'error[E0425]: cannot find function `old` in this scope\n --> crates/a/src/b.rs:7:5\n  |\n'
         'error: could not compile `a` (lib) due to 1 previous error\n'
     )
-    assert first_error(output) == 'error[E0425]: cannot find function `old` in this scope at crates/a/src/b.rs:7:5'
-    assert first_error('x\nKilled\n') == 'Killed'
+    assert errors(output) == 'error[E0425]: cannot find function `old` in this scope at crates/a/src/b.rs:7:5'
+    assert errors('x\nKilled\n') == 'Killed'
+    assert errors('error: could not compile `a` (lib)\n') == 'error: could not compile `a` (lib)', 'alone, it is told'
+
+
+def test_every_error_is_listed_once_and_the_rest_counted() -> None:
+    """A landing took one compile for each error, for each run named its first alone (2026-12-24)."""
+
+    def said(count: int) -> str:
+        return ''.join(f'error[E0062]: field `f{n}` twice\n --> src/a.rs:{n}:1\n' for n in range(count))
+
+    assert errors(said(2) + said(2)) == (
+        '2 errors: error[E0062]: field `f0` twice at src/a.rs:0:1 | error[E0062]: field `f1` twice at src/a.rs:1:1'
+    )
+    assert errors(said(SHOWN + 3)).endswith('| and 3 more')
 
 
 def test_the_verb_that_compiles_is_not_cut_by_the_forge_verb_deadline() -> None:
@@ -291,3 +305,63 @@ def test_a_receipt_answers_for_its_own_key_only(repo: Path) -> None:
         assert not compilereceipt.held(repo, {**asked, name: other}), name
     compilereceipt.path_of(repo, asked).write_text('{', encoding='utf-8')
     assert not compilereceipt.held(repo, asked), 'an unreadable receipt is no pass'
+
+
+def test_a_tree_is_checked_out_only_once_the_run_before_it_left_the_cache(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A tree older than another tree's artifacts was judged by them: the first waits while the second writes.
+
+    PLANTED: a live holder; at the first look it writes its artifact and leaves. Every source must then be newer.
+    """
+    lock, artifact = repo / f'{CACHE}.lock', repo / CACHE / 'other.rmeta'
+    artifact.parent.mkdir(parents=True)
+    lock.write_text(f'{os.getpid()}\n', encoding='ascii')
+    looks: list[float] = []
+
+    def look(seconds: float) -> None:
+        looks.append(seconds)
+        assert git_out(repo, 'worktree', 'list').count('\n') == 0, 'nothing is checked out while it waits'
+        artifact.write_text('another tree', encoding='utf-8')
+        lock.unlink()
+
+    def newer(root: Path, tree: Path, manifest: str) -> str:
+        assert lock.is_file(), 'the cache is held through the compile'
+        assert (tree / CALLEE).stat().st_mtime_ns >= artifact.stat().st_mtime_ns
+        return _fake(root, tree, manifest)
+
+    monkeypatch.setattr(mergecompiles.time, 'sleep', look)
+    monkeypatch.chdir(repo)
+    assert mergecompiles.main([], compile_=newer) == 0
+    assert len(looks) == 1
+    assert not lock.exists(), 'and let go'
+    assert 'WAITING for the build cache' in capsys.readouterr().out
+
+
+def test_a_tree_another_run_compiled_while_this_one_waited_is_not_compiled_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = repo / f'{CACHE}.lock'
+    lock.parent.mkdir(parents=True)
+    lock.write_text(f'{os.getpid()}\n', encoding='ascii')
+
+    def look(_seconds: float) -> None:
+        tree = git_out(repo, 'rev-parse', 'HEAD^{tree}').strip()
+        compilereceipt.write(repo, compilereceipt.key(repo, tree, MANIFEST, mergecompiles._CHECK))
+        lock.unlink()
+
+    monkeypatch.setattr(mergecompiles.time, 'sleep', look)
+    monkeypatch.chdir(repo)
+    assert mergecompiles.main([], compile_=lambda *_a: pytest.fail('compiled')) == 0
+
+
+def test_a_cache_held_past_the_turn_is_not_judged(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lock = repo / f'{CACHE}.lock'
+    lock.parent.mkdir(parents=True)
+    lock.write_text(f'{os.getpid()}\n', encoding='ascii')
+    monkeypatch.setattr(mergecompiles, 'TURN_S', -1.0)
+    monkeypatch.chdir(repo)
+    assert mergecompiles.main([], compile_=_fake) == 1
+    assert 'NOT judged' in capsys.readouterr().err
