@@ -138,7 +138,9 @@ def test_a_bare_tip_is_told_to_point_the_local_branch_at_it(repo: Path) -> None:
     sha = _git(repo, 'rev-parse', 'HEAD')
     done = _push(repo, f'{sha}:refs/heads/pr/t/integration')
     assert done.returncode != 0, done.stderr
-    assert f'`git branch -f pr/t/integration {sha}` then `git push origin pr/t/integration`' in done.stderr
+    pushed = 'python -m dev_lab.dev.netverb -- git push origin pr/t/integration'
+    assert f'`git branch -f pr/t/integration {sha}` then {pushed}' in done.stderr
+    assert names_its_door(done.stderr)
     assert 'switch -c' not in done.stderr
     _git(repo, 'branch', '-f', 'pr/t/integration', sha)
     assert _push(repo, 'pr/t/integration').returncode == 0
@@ -151,7 +153,8 @@ def test_a_bare_tip_of_a_branch_checked_out_elsewhere_names_that_worktree(repo: 
     _git(repo, 'commit', '--allow-empty', '-m', 'feat: z')
     done = _push(repo, 'HEAD:refs/heads/pr/t/z')
     assert done.returncode != 0, done.stderr
-    assert f'`git -C {other.resolve().as_posix()} push origin pr/t/z`' in done.stderr
+    assert other.resolve().as_posix() in done.stderr
+    assert 'python -m dev_lab.dev.netverb -- git push origin pr/t/z' in done.stderr
 
 
 def test_a_deleted_branch_is_restored_at_an_older_tip_its_local_branch_holds(repo: Path, tmp_path: Path) -> None:

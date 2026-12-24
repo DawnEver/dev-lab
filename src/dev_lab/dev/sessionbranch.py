@@ -302,7 +302,7 @@ def _undeclared(declared: BranchSet, policy: Policy | None, branch: str) -> list
     return [
         (
             f'{P6}: origin holds only the declared branches ({names}) and the ephemeral namespaces ({globs}), '
-            f'not {branch}; {taskhead.fold_door(branch, _fold_target(branch))}'
+            f'not {branch}\n    {taskhead.fold_door(branch, _fold_target(branch))}'
         )
     ]
 
@@ -337,14 +337,13 @@ def _misnamed(root: Path, local: str, target: str, sha: str, old: str) -> list[s
         return []
     if named.startswith(_HEADS):
         branch = named[len(_HEADS) :]
-        own = f'push `git push origin {branch}`'
+        own = f'Door: python -m dev_lab.dev.netverb -- git push origin {branch}'
         into = _fold_target(target, branch) if target.startswith('pr/') else branch
         exit_text = own if into == branch else taskhead.fold_door(branch, into)
-        return [f'{P2}: the local branch {branch} is published only as {branch}, not {target}; {exit_text}']
+        return [f'{P2}: the local branch {branch} is published only as {branch}, not {target}\n    {exit_text}']
     if target in MACHINE_BRANCHES:
         return []
-    door = _publish_door(root, target, sha)
-    return [f'{P2}: {target} is published only from a local branch, not {named}\n    Door: {door}']
+    return [f'{P2}: {target} lands only from a local branch, not {named}\n    {_publish_door(root, target, sha)}']
 
 
 #: The restore door every bare-tip refusal names (#1991): a lost branch returns at a tip its local branch holds.
@@ -359,11 +358,11 @@ def _publish_door(root: Path, target: str, sha: str) -> str:
     tree = next((tree for tree, name in worktrees(root) or () if name == target), None)
     if tree is not None:
         return (
-            f'{target} is checked out in the worktree {tree.as_posix()}; move it there to {sha[:12]} and push from '
-            f'there: python -m dev_lab.dev.netverb -- git push origin {target}{_RESTORE.format(target=target)}'
+            f'Door: {target} is checked out in the worktree {tree.as_posix()}; move it there to {sha[:12]} and push '
+            f'from there: python -m dev_lab.dev.netverb -- git push origin {target}{_RESTORE.format(target=target)}'
         )
     return (
-        f'point the local branch at the tip and push it as itself: `git branch -f {target} {sha}` '
+        f'Door: point the local branch at the tip and push it as itself: `git branch -f {target} {sha}` '
         f'then python -m dev_lab.dev.netverb -- git push origin {target}{_RESTORE.format(target=target)}'
     )
 
