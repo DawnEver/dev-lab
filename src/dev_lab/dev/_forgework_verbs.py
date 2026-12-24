@@ -39,7 +39,7 @@ GITHUB_NO_ATTACH: Final = (
 
 
 class AttachRefused(ValueError):
-    """An attachment this door will not send: its cause and door are the message."""
+    """A comment or attachment this door will not send: its cause and door are the message."""
 
 
 def bounded(name: str, content: bytes) -> None:

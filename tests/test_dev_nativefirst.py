@@ -101,6 +101,13 @@ def test_orchestration_passes(tmp_path: Path, source: str) -> None:
 # -- refusal 2: a Python module for a native-owned stage ----------------------------------------------------------
 
 
+def test_a_file_that_does_not_parse_is_named_with_its_line(tmp_path: Path) -> None:
+    """2026-12-24: a merge left two bare stars in one signature, and the commit hook died with a traceback."""
+    (said,) = _problems(tmp_path, {'src/pkg/flow/broken.py': 'X = 1\ndef f(a, *, b, *, c):\n    pass\n'})
+    assert 'src/pkg/flow/broken.py:2' in said
+    assert 'repair the syntax first' in said
+
+
 def test_a_python_module_named_for_a_native_stage_is_refused_unless_it_calls_the_native_one(tmp_path: Path) -> None:
     twin = _problems(tmp_path, {'src/pkg/flow/assemble.py': 'def assemble(k):\n    return k\n'})
     assert len(twin) == 1

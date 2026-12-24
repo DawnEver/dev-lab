@@ -45,6 +45,8 @@ it for every frozen file but the dependency-bearing ones (:mod:`dev_lab.dev.brea
 
 from __future__ import annotations
 
+import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
@@ -121,6 +123,8 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     # D172/D173: the judge's state holds at every door, break-glass too, failing closed when a review is needed
     unread = record.review_required and not seatreview.stands(root, client, pull)  # D188: a seat stands in
     walls += security_walls(client, pull, needs_review=unread)
+    if unread and (why := seatreview.uncounted(client, pull)):
+        walls = [replace(wall, cause=f'{wall.cause} ({why})') if wall.rule == REVIEW else wall for wall in walls]
     if breakglass:  # D172: the version (D220) and a new name's receipt are waived with the rest
         # D177: of the static checks the owner-DAG alone stays; layout and the opt-in evidence walls are waived
         return [*walls, *(wall for wall in static_walls(root, pull) if wall.rule == OWNER_DAG)]
@@ -165,17 +169,29 @@ def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wa
     it reads every merge the PR adds. An audit that could not read is said and holds nothing.
 
     Then, with nothing else against it, the MERGED RESULT is compiled (:mod:`dev_lab.dev.mergecompiles`): the dearest
-    question, minutes long, is put only to a PR that would land.
+    question, minutes long, is put only to a PR that would land. Each question says how long it took.
     """
+    began = time.monotonic()
+
+    def took(question: str) -> None:
+        nonlocal began
+        now = time.monotonic()
+        emit(f'[breakglass] #{pull.number} {question}: {now - began:.0f} s', flush=True)
+        began = now
+
     walls = landing_walls(root, client, pull, breakglass=True)
+    took('admission, review and owner-DAG read')
     if not walls:
         lost, unread = landing_losses(root, f'refs/remotes/origin/{pull.base}', pull.head_sha)
         walls = [Wall(LOST_TEST, f'#{pull.number} head {pull.head_sha[:12]}: {line}', LOST_DOOR) for line in lost]
         if unread:
             emit(f'[breakglass] #{pull.number} {LOST_TEST} (said, not held): {unread}', err=True)
-    if not walls and (why := mergecompiles.problem(root, pull.base, pull.head_sha)):
-        said = f'#{pull.number} head {pull.head_sha[:12]} merged into {pull.base}: {why}'
-        walls = [Wall(mergecompiles.RULE_ID, said, mergecompiles.DOOR)]
+        took('merges audited for lost tests')
+    if not walls:
+        if why := mergecompiles.problem(root, pull.base, pull.head_sha):
+            said = f'#{pull.number} head {pull.head_sha[:12]} merged into {pull.base}: {why}'
+            walls = [Wall(mergecompiles.RULE_ID, said, mergecompiles.DOOR)]
+        took('merged result compiled, or its record found')
     if any(wall.rule == REVIEW for wall in walls):
         ask_now(client, pull.number, pull.head_sha)
     return walls

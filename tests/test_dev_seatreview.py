@@ -76,6 +76,26 @@ def test_what_is_no_review_of_this_head_by_another_seat_meets_nothing(root: Path
     assert _walls(root, forge, _pull(forge, said)) == [REVIEW]
 
 
+@pytest.mark.parametrize(
+    ('stamp', 'named'),
+    [('[BOX · claude · integrate/main]', 'a stamp that names no task'), (AUTHOR, 'the author task t')],
+)
+def test_a_review_that_does_not_count_is_named_in_the_refusal(root: Path, stamp: str, named: str) -> None:
+    """2026-12-24: the refusal said "not reviewed" of a head whose review stood there, stamped by the main checkout."""
+    forge = StateForge()
+    number = _pull(forge, _said(stamp))
+    (wall,) = breakglass_landing(root, forge, forge.pr_view(number))
+    assert named in wall.cause
+
+
+def test_a_review_line_is_posted_only_from_a_tasks_branch() -> None:
+    line = f'SECURITY-REVIEW: clean at {HEAD}\n'
+    assert 'Nothing was posted' in seatreview.unstamped(line, 'integrate/main')
+    assert 'no branch' in seatreview.unstamped(line, '')
+    assert seatreview.unstamped(line, 'pr/other/integration') == ''
+    assert seatreview.unstamped('an ordinary comment', 'integrate/main') == '', 'PLANTED CONTROL'
+
+
 def test_a_problem_anyone_named_at_the_head_outweighs_every_clean(root: Path) -> None:
     forge = StateForge()
     number = _pull(forge, _said(OTHER, 'problem'), _said(OTHER))

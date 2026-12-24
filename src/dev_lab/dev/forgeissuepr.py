@@ -35,6 +35,7 @@ from dev_lab.dev import (
     issuetracked,
     pradmit,
     pushwatch,
+    seatreview,
     standby,
     taskledger,
     walls,
@@ -47,6 +48,7 @@ from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, NetworkClock,
 from dev_lab.dev.forgefeedstatus import unheard_notice
 from dev_lab.dev.forgelabels import LabelMissing, relabel
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
+from dev_lab.dev.forgestamp import checkout_branch
 from dev_lab.dev.forgework import GITHUB, GITHUB_NO_ATTACH, AttachRefused, Client, Comment, Issue, PullRequest, bounded
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.native_session import current, session_of
@@ -100,6 +102,8 @@ def _commented(client: Client, args: argparse.Namespace) -> Comment:
     Every file is read and bounded BEFORE the post, and GitHub (no attachment API) is refused there too, so a refusal
     leaves no half-made comment.
     """
+    if client.backend is not GITHUB and (why := seatreview.unstamped(args.body, checkout_branch(Path.cwd()))):
+        raise AttachRefused(why)
     if args.attach and client.backend is GITHUB:
         raise AttachRefused(GITHUB_NO_ATTACH)
     files: list[tuple[str, bytes]] = []
