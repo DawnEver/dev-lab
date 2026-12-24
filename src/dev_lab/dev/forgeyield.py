@@ -145,15 +145,22 @@ def seat_yields(
 ) -> tuple[list[Run], Callable[[Candidate], str] | None]:
     """:func:`preempt` over *root*'s declared branches on a cluster seat: the runs to advance, and the tick's holds.
 
-    No cluster (a workstation, or no grant) preempts nothing.
+    No cluster (a workstation, or no grant) preempts nothing. Nor does a tick in which one run's cluster state cannot be
+    read: that is one run's fault, told by an alarm, and every run is advanced as if none yielded -- it stopped a whole
+    seat for an hour (2026-12-24, a live state refused as a retired shape).
     """
     if cluster is None:
         return list(runs), None
     policy = load_policy(root)
-    done = preempt(
-        runs, integration=policy.integration, trunk=policy.trunk, cluster=cluster, client=client(root), lease=lease,
-        say=say, alarm=alarm,
-    )  # fmt: skip
+    try:
+        done = preempt(
+            runs, integration=policy.integration, trunk=policy.trunk, cluster=cluster, client=client(root), lease=lease,
+            say=say, alarm=alarm,
+        )  # fmt: skip
+    except (RuntimeError, ValueError) as why:  # lab-commons' RetiredState is a ValueError, a missing state the other
+        repo = runs[0].repo_url
+        alarm(Alarm(RUN, repo, 'no run yields this tick: a cluster state cannot be read', str(why), about='yield'))
+        return list(runs), None
     return list(done.runs), done.holds
 
 

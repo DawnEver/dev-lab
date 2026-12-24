@@ -282,3 +282,24 @@ def test_a_yield_release_says_how_it_comes_back_and_requeues_by_itself() -> None
     assert 'starts' in text
     history = [CommitStatus('tests/base', 'error', text, '')]
     assert requeued(history, newest=False, now=datetime(2026, 12, 2, tzinfo=UTC)), 'open again without a seat asking'
+
+
+def test_one_unreadable_cluster_state_stops_no_seat(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PLANTED: the state of one live run is refused; the tick advances every run, holds nothing and says why."""
+
+    class _Refusing(_Cluster):
+        def started_tasks(self, run: Run) -> Draining:
+            msg = f'run state of {run.sha} is a retired shape'
+            raise ValueError(msg)
+
+    monkeypatch.setattr(forgeyield, 'load_policy', lambda _root: SimpleNamespace(integration=INTEGRATION, trunk=TRUNK))
+    runs = [_run(INTEGRATION, 'a' * 40), _run('pr/t/integration', 'b' * 40)]
+    alarms: list[Alarm] = []
+    kept, holds = forgeyield.seat_yields(
+        Path(), runs, cast('forgerunstate.Cluster', _Refusing()), client=lambda _root: cast('Client', _Client()),
+        lease=HOURS6, say=lambda _line: None, alarm=alarms.append,
+    )  # fmt: skip
+    assert kept == runs
+    assert holds is None
+    assert [one.kind for one in alarms] == [RUN]
+    assert 'retired shape' in alarms[0].body
