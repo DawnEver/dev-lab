@@ -5,12 +5,14 @@ Measured 2026-11-23: a hung tick on a key-only account could not be seen at all.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TypedDict
@@ -20,7 +22,7 @@ from _gnu_userland import gnu_path
 from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant
 
-from dev_lab.dev.hpcaccount import look, lookcheckout, looklock, lookmodule, lookproc, lookslurm
+from dev_lab.dev.hpcaccount import look, lookcheckout, looklock, lookmodule, lookproc, lookreds, lookslurm
 from dev_lab.dev.hpcaccount.fleet import Target
 from dev_lab.dev.hpcaccount.lookmodule import LICENSE_SOURCE
 from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND, NO_ROUTE
@@ -920,6 +922,49 @@ def test_a_build_log_read_tails_its_keyed_log_bounded(what: str, tree: str) -> N
 def test_a_shell_shaped_build_key_is_refused(what: str, key: str) -> None:
     with pytest.raises(ValueError, match=r'^look: '):
         look.command_of(what, key, ROOT)
+
+
+def _stream(folder: Path, name: str, age: int, *lines: Mapping[str, object]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / name
+    file.write_text(''.join(json.dumps(line) + '\n' for line in lines) + '{"item": 0, "id": "torn', encoding='utf-8')
+    os.utime(file, (age, age))
+
+
+def test_the_reds_of_a_run_in_flight_are_folded_over_its_rounds(tmp_path: Path) -> None:
+    """A later verdict replaces an earlier one, a killed retry replaces none, and what never ended is named."""
+    begin, bad = {'item': 0, 'begin': 1}, {'kind': 'assertion', 'text': 'x.py:1: no'}
+
+    def cell(node: str, status: str, **more: object) -> dict[str, object]:
+        return {'item': 0, 'id': node, 'status': status, 's': 1.0, **more}
+
+    streams = tmp_path / 'tree' / '.lab-ci'
+    _stream(
+        streams, 'r0.jsonl', 1000, begin, cell('was-red', 'rejected', reason=bad), begin,
+        cell('mended', 'rejected', reason=bad), cell('red', 'rejected', reason=bad), cell('fine', 'ok'),
+        cell('gap', 'rejected', expectation={'status': 'rejected'}),
+    )  # fmt: skip
+    _stream(
+        streams, 'r1.jsonl', 2000, begin, cell('mended', 'ok'), cell('red', 'timeout'), {'item': 0, 'start': 'slow'}
+    )
+    state = {'current': {'items': [{'ids': ['mended', 'red', 'slow', 'never']}]}}
+    (tmp_path / 'base').mkdir()
+    (tmp_path / 'base' / 'state.json').write_text(json.dumps(state), encoding='utf-8')
+    done = subprocess.run(
+        [sys.executable, '-c', lookreds.FOLD, str(tmp_path), 'base'], capture_output=True, text=True, check=True,
+        encoding='utf-8',
+    )  # fmt: skip
+    lines = done.stdout.splitlines()
+    assert lines[0].endswith('{"declared gap": 1, "ok": 2, "rejected": 1}'), lines[0]
+    assert json.loads(lines[1]) == {'id': 'red', 'status': 'rejected', 'reason': bad}
+    assert lines[2:5] == ['== planned in the newest round, no verdict: 2', 'never', 'slow']
+    assert lines[5:] == ['== began in the newest round, no line yet', 'slow']
+
+
+@pytest.mark.parametrize('arg', ['', 'abc base', 'a' * 40, 'a' * 40 + ' $(id)', 'a' * 40 + ' ../x'])
+def test_reds_takes_one_full_sha_and_one_part(arg: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: reds takes one full commit sha'):
+        look.command_of('reds', arg, ROOT)
 
 
 def test_a_build_log_door_names_the_read() -> None:

@@ -16,8 +16,12 @@ name the base lacks already holds no other landing, its repair above all.
 WHAT IS NOT COMPILED: a merge that changes only what no Rust build reads (:func:`unread`). The list names what is safe
 to skip, never what is Rust: a build script generates code from TOML schemas, and a crate may include any file.
 
-THE BUILD CACHE is the checkout's own (:data:`CACHE`, among its tool caches), so the dependencies compile once and a
-landing recompiles the workspace alone.
+A TREE COMPILES ONCE: a pass is recorded (:mod:`dev_lab.dev.compilereceipt`) and a merge whose tree already passed
+lands without compiling. A head that holds the trunk's tip merges into its own tree, so the lane that prepares a
+landing compiles it with ``python -m dev_lab.dev.mergecompiles [<commit>]`` (:func:`main`) and the landing reads that.
+
+THE BUILD CACHE is the MAIN checkout's (:data:`CACHE`, among its tool caches), whichever worktree lands: the
+dependencies compile once per repository, and a landing recompiles the workspace alone.
 
 THE PRICE is that of a check, which links nothing (:func:`dev_lab.dev.cargobox.priced_as`), at the ``-j`` this box
 can reach, lowered once more when the box refuses it (:func:`dev_lab.dev.cargobox.again`).
@@ -25,12 +29,13 @@ can reach, lowered once more when the box refuses it (:func:`dev_lab.dev.cargobo
 
 from __future__ import annotations
 
+import argparse
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -38,7 +43,8 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, cargobox, cargostep, heavybox
+from dev_lab.dev import buildidentity, cargobox, cargostep, compilereceipt, heavybox
+from dev_lab.dev.backgroundrun import repo_main
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.mergedimports import unbound
@@ -46,7 +52,7 @@ from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trialmerge import trial
 
-__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'first_error', 'problem', 'unread']
+__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'first_error', 'main', 'problem', 'unread']
 
 RULE_ID: Final = 'MERGED-RESULT-COMPILES'
 DOOR: Final = (
@@ -55,7 +61,7 @@ DOOR: Final = (
 )
 #: One workspace's bound, seconds: a cold build of the largest consumer's dependencies fits several times over.
 WALL_S: Final = 3600.0
-#: The build cache under the checkout, beside its other tool caches.
+#: The build cache under the main checkout, beside its other tool caches.
 CACHE: Final = 'output/cache/cargo/landing'
 #: The command of the ruling, after ``cargo``.
 _CHECK: Final = ('check', '--workspace', '--tests', '--locked')
@@ -132,7 +138,7 @@ def _ran(
     done = _door.run(
         run, cwd=tree, input='', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
         errors='replace', timeout=heavybox.WAIT_S + WALL_S, check=False,
-        env=child_env({'PYO3_PYTHON': sys.executable, 'CARGO_TARGET_DIR': str(root / CACHE)}),
+        env=child_env({'PYO3_PYTHON': sys.executable, 'CARGO_TARGET_DIR': str((repo_main(root) or root) / CACHE)}),
     )  # fmt: skip
     return done.returncode, done.stdout, record
 
@@ -193,17 +199,58 @@ def problem(
         if why or all(unread(path) for path in changed):
             return why
         commit = _commit(root, merged.tree, (ref, head))
-        if not (manifests := cargostep.workspaces_at(root, commit)):
-            return ''
-        with detached_worktree(root, commit) as tree:
-            for manifest in manifests:
-                emit(f'[breakglass] {RULE_ID}: compiling {head[:12]} merged into {base} ({manifest})', flush=True)
-                if why := compile_(root, tree, manifest):
-                    return why
+        return _judged(root, commit, merged.tree, f'{head[:12]} merged into {base}', compile_)
     except (OSError, ValueError, subprocess.SubprocessError) as failed:
         return f'NOT judged: {_cause(failed)}'
+
+
+def _judged(root: Path, commit: str, tree_id: str, what: str, compile_: Callable[[Path, Path, str], str]) -> str:
+    """The first error of *commit*'s workspaces, each compiled unless its tree *tree_id* already passed; else ``''``."""
+    asked: dict[str, dict[str, object]] = {}
+    for manifest in cargostep.workspaces_at(root, commit):
+        key = compilereceipt.key(root, tree_id, manifest, _CHECK)
+        if at := compilereceipt.held(root, key):
+            emit(f'[breakglass] {RULE_ID}: {what} ({manifest}) is tree {tree_id[:12]}, which compiled {at}', flush=True)
+        else:
+            asked[manifest] = key
+    if not asked:
+        return ''
+    with detached_worktree(root, commit) as tree:
+        for manifest, key in asked.items():
+            emit(f'[breakglass] {RULE_ID}: compiling {what} ({manifest})', flush=True)
+            if why := compile_(root, tree, manifest):
+                return why
+            compilereceipt.write(root, key)
     return ''
+
+
+def main(argv: Sequence[str] | None = None, *, compile_: Callable[[Path, Path, str], str] = compiled) -> int:
+    """``python -m dev_lab.dev.mergecompiles [<commit>]``: compile that commit as a landing would and record a pass.
+
+    What is compiled is the COMMIT, in a tree of its own: an uncommitted change is neither compiled nor recorded.
+    Exit 0 when it compiles, 1 when it does not or was not judged.
+    """
+    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.mergecompiles', description=main.__doc__)
+    parser.add_argument('commit', nargs='?', default='HEAD', help='the committed head to compile (HEAD)')
+    asked: str = parser.parse_args(argv).commit
+    root = Path.cwd()
+    try:
+        commit, tree = (_resolved(root, f'{asked}^{{{kind}}}') for kind in ('commit', 'tree'))
+        why = _judged(root, commit, tree, commit[:12], compile_)
+    except (OSError, ValueError, subprocess.SubprocessError) as failed:
+        why = f'NOT judged: {_cause(failed)}'
+    emit(f'{RULE_ID}: {asked}: {why}' if why else f'{RULE_ID}: tree {tree} compiles and is recorded', err=bool(why))
+    return 1 if why else 0
+
+
+def _resolved(root: Path, name: str) -> str:
+    done = _door.run(['git', 'rev-parse', '--verify', name], cwd=root, capture_output=True, text=True,
+                     encoding='utf-8', timeout=60, check=True)  # fmt: skip
+    return done.stdout.strip()
 
 
 # ORIGINAL: 2026-12-23, user ruling mesh-discretization D60
 __provenance__ = ('original',)
+
+if __name__ == '__main__':
+    sys.exit(main())

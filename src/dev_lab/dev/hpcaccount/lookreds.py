@@ -1,0 +1,102 @@
+"""THE REDS OF A RUN STILL IN FLIGHT: ``look reds <sha> <part>`` -- what its finished tests already say.
+
+A run publishes its record once, when its last task ends. Measured 2026-12-23: one of twelve tasks ran for hours while
+the others had ended after minutes, and no read could show a single red of theirs. Every test writes its line the
+moment it ends (``lab_commons.hpc.pytest_item``), into one stream file per round under ``<root>/runs/<sha>``, so the
+answer is on disk: this read folds the rounds, a later verdict over an earlier one and a verdict over a killed test.
+
+It prints counts, then one JSON line per red that no declared gap expects (``id`` and the cell as recorded, its error
+text included), then each test the newest round planned that has no verdict (a test not run must never read as green),
+then each that began there and has no line: what runs now, or what its task was killed in.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+from typing import Final
+
+__all__ = ['FOLD', 'reds_command']
+
+_SHA: Final = re.compile(r'[0-9a-f]{40}')
+_PART: Final = re.compile(r'[a-z][a-z0-9-]*')
+
+#: Run by the account's own ``python3``, whatever its version: standard library, no newer syntax.
+FOLD: Final = r"""
+import glob, json, os, sys
+top, part = sys.argv[1:]
+decided = ("ok", "rejected", "not_applicable")
+worst = {"rejected": 0, "error": 1, "timeout": 2}
+files = [f for d in ("tree/.lab-ci", part) for f in glob.glob(os.path.join(top, d, "**", "*.jsonl"), recursive=True)]
+kept, last = {}, []
+for name in sorted(files, key=os.path.getmtime):
+    items = {}
+    for raw in open(name, encoding="utf-8", errors="replace"):
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(line, dict) or "item" not in line:
+            continue
+        if "begin" in line:
+            items[line["item"]] = {"cells": {}, "open": None}
+            continue
+        item = items.setdefault(line["item"], {"cells": {}, "open": None})
+        if "start" in line:
+            item["open"] = line["start"]
+        elif "id" in line and "status" in line:
+            held = item["cells"].get(line["id"])
+            if held is None or worst.get(line["status"], 9) < worst.get(held["status"], 9):
+                item["cells"][line["id"]] = line
+    if not items:
+        continue
+    last = [i["open"] for i in items.values() if i["open"] and i["open"] not in i["cells"]]
+    for item in items.values():
+        for node, line in item["cells"].items():
+            if node not in kept or line["status"] in decided or kept[node]["status"] not in decided:
+                kept[node] = line
+count = {}
+for line in kept.values():
+    said = line.get("expectation") or {}
+    line["as"] = "declared gap" if said.get("status") == line["status"] else line["status"]
+    count[line["as"]] = count.get(line["as"], 0) + 1
+print("== %d stream file(s); tests with a line: %s" % (len(files), json.dumps(count, sort_keys=True)))
+for node in sorted(kept):
+    line = kept[node]
+    if line["as"] not in ("ok", "not_applicable", "unavailable", "declared gap"):
+        print(json.dumps({k: v for k, v in line.items() if k not in ("item", "s", "as")}, sort_keys=True))
+try:
+    current = json.load(open(os.path.join(top, part, "state.json"), encoding="utf-8")).get("current") or {}
+except (OSError, ValueError):
+    current = {}
+owed = {node for item in current.get("items", ()) for node in item["ids"]}
+owed = sorted(node for node in owed if node not in kept or kept[node]["status"] not in decided)
+print("== planned in the newest round, no verdict: %d" % len(owed))
+for node in owed:
+    print(node)
+print("== began in the newest round, no line yet")
+for node in sorted(set(last)):
+    print(node)
+"""
+
+
+def reds_command(arg: str, root: str) -> str:
+    """The read of *arg* (``<40-hex sha> <part>``): the reds a run's tests have written so far under *root*.
+
+    Raises:
+        ValueError: not one full sha and one part name -- named, nothing run.
+
+    """
+    sha, _, part = arg.partition(' ')
+    if not (_SHA.fullmatch(sha) and _PART.fullmatch(part)):
+        msg = f'look: reds takes one full commit sha and one part (reds <sha> base), not {arg!r}'
+        raise ValueError(msg)
+    top = shlex.quote(f'{root}/runs/{sha}')
+    return (
+        f'[ -d {top} ] || {{ echo "no run of {sha} here (look ... runs lists them)"; exit 0; }}; '
+        f'python3 -c {shlex.quote(FOLD)} {top} {part}'
+    )
+
+
+# ORIGINAL: 2026-12-23, a run whose last task held every other task's result back for hours
+__provenance__ = ('original',)

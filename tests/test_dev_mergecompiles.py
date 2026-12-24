@@ -15,7 +15,7 @@ from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 from lab_commons.compute import learned
 
-from dev_lab.dev import forgedeadline, forgelanding, mergecompiles, throwawaytree
+from dev_lab.dev import compilereceipt, forgedeadline, forgelanding, mergecompiles, throwawaytree
 from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
 from dev_lab.dev.mergecompiles import CACHE, RULE_ID, compiled, first_error, problem, unread
 
@@ -250,3 +250,44 @@ def test_a_checkout_cut_off_is_named_as_such_and_leaves_no_tree(repo: Path, monk
     assert walls == [throwawaytree.TREE_WALL_S]
     assert not list((repo / '.git' / 'relock').iterdir())
     assert git_out(repo, 'worktree', 'list').count('\n') == 0
+
+
+def test_a_tree_its_lane_compiled_lands_without_compiling_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The lane holds the trunk's tip, so the merge IS its tree. PLANTED: a new commit compiles; a red never lasts."""
+    seen: list[str] = []
+
+    def counted(root: Path, tree: Path, manifest: str) -> str:
+        seen.append(manifest)
+        return _fake(root, tree, manifest)
+
+    def landing(head: str) -> str:
+        return problem(repo, BASE, head, fetch=lambda _root: None, compile_=counted)
+
+    run_git(repo, 'checkout', '-q', '-b', 'landing', 'main')
+    commit(repo, CALLER, 'old();\n')
+    monkeypatch.chdir(repo)
+    assert mergecompiles.main([], compile_=counted) == 1
+    assert 'E0425' in landing('landing'), 'a red is no receipt'
+    assert len(seen) == 2
+    commit(repo, CALLER, 'new();\n')
+    (repo / CALLER).write_text('old();\n', encoding='utf-8')
+    assert mergecompiles.main([], compile_=counted) == 0, 'the commit is judged, never the dirty file'
+    assert landing('landing') == ''
+    assert len(seen) == 3
+    assert 'which compiled' in capsys.readouterr().out
+    run_git(repo, 'checkout', '-q', '--', CALLER)
+    commit(repo, CALLER, 'new(); new();\n')
+    assert landing('landing') == ''
+    assert len(seen) == 4
+
+
+def test_a_receipt_answers_for_its_own_key_only(repo: Path) -> None:
+    asked = compilereceipt.key(repo, 'a' * 40, MANIFEST, ('check', '--tests'))
+    compilereceipt.write(repo, asked)
+    assert compilereceipt.held(repo, asked)
+    for name, other in (('tree', 'b' * 40), ('command', ['check']), ('rustc', 'rustc 0'), ('manifest', 'x/Cargo.toml')):
+        assert not compilereceipt.held(repo, {**asked, name: other}), name
+    compilereceipt.path_of(repo, asked).write_text('{', encoding='utf-8')
+    assert not compilereceipt.held(repo, asked), 'an unreadable receipt is no pass'

@@ -392,13 +392,18 @@ def test_a_role_checkout_is_never_reclaimed_and_its_line_says_so(tmp_path: Path,
     """Issue 2026-12-11: the integrator's landed, quiet checkout was reclaimed twice and its session lost the role."""
     work = _planted(tmp_path)
 
+    home = work / '.claude' / 'worktrees'
+    _run(home / 'landed', 'branch', '-m', 'pr/integrator/integration')
+    _run(home / 'squashed', 'branch', '-m', 'pr/integrator/side')
+    _settled(work)  # a rename writes the reflog
+
     def bound(tree: Path) -> str:
-        return 'task integrator@a1' if tree.name == 'landed' else ''
+        return 'task integrator@a1' if tree.name in {'landed', 'squashed'} else ''
 
     monkeypatch.setattr('dev_lab.dev.hpcaccount.session.role_checkout', bound)
     leases = {lease.path.name: lease for lease in reclaimable(work, _HOLDERS, occupied=_free) or ()}
     assert leases['landed'].reason.startswith('role checkout -- task integrator@a1'), leases['landed']
-    assert leases['squashed'].reclaimable, 'planted control: an unbound landed tree still goes'
+    assert leases['squashed'].reclaimable, 'a side branch of the same granted task goes once landed'
     reclaim(work, _HOLDERS, occupied=_free)
     assert (work / '.claude' / 'worktrees' / 'landed').is_dir()
 

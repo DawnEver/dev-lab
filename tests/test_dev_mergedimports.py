@@ -88,6 +88,8 @@ def test_a_merge_of_tests_alone_is_read_though_no_rust_build_reads_it(crossed: P
         'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from pkg.ladder import gone\n',
         'try:\n    from pkg.ladder import gone\nfinally:\n    pass\n',
         'def broken(:\n',
+        '__all__ = ["gone"]\n',
+        '__all__: list[str] = []\n__all__ += ("gone",)\n',
     ],
 )
 def test_each_form_of_a_missing_import_is_named(repo: Path, source: str) -> None:
@@ -111,6 +113,8 @@ def test_each_form_of_a_missing_import_is_named(repo: Path, source: str) -> None
         ('', 'try:\n    from pkg.ladder import gone\nexcept ImportError:\n    gone = None\n'),
         ('', 'from . import ladder\nfrom pkg import ladder\nimport pkg.ladder as other\n'),
         ('', 'from other_package import gone\nimport numpy.gone\n'),
+        ('type gone = int\n__all__ = ["gone"]\n', '__all__ = ["kept"] + ["also"]\nkept, also = 1, 2\n'),
+        ('from os import *\n__all__ = ["path"]\n', ''),
     ],
 )
 def test_what_is_bound_or_cannot_be_known_is_not_named(repo: Path, ladder: str, reader: str) -> None:

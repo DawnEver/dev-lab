@@ -452,6 +452,16 @@ def test_a_compile_error_is_its_own_reason_naming_the_first_error(
     assert cell['reason']['text'].endswith('exited 101 before any test ran: error[E0308]: mismatched types')
 
 
+def test_a_killed_compiler_says_how_it_ended_behind_its_long_command() -> None:
+    command = '/r/bin/rustc --crate-name contracts ' + '--deny=some_lint ' * 400
+    output = (
+        'error: could not compile `contracts` (lib)\n\nCaused by:\n'
+        f"  process didn't exit successfully: `{command}` (signal: 9, SIGKILL: kill)\n"
+    )
+    said = _cargo_failures.item_result('cargo doc', 'doc', 101, output)['reason']['text']
+    assert "process didn't exit successfully: `/r/bin/rustc ...` (signal: 9, SIGKILL: kill)" in said
+
+
 def test_a_failing_tests_reason_is_bounded() -> None:
     long = _cargo_output([('t', 'x.rs:1:1')]).replace('t diverged from scipy', 'y' * 1000)
     ((name, why),), compile_error = _cargo_failures.failures(long)

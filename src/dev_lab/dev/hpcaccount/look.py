@@ -140,6 +140,7 @@ from dev_lab.dev.hpcaccount.lookproc import (
     proc_command,
     stack_command,
 )
+from dev_lab.dev.hpcaccount.lookreds import reds_command
 from dev_lab.dev.hpcaccount.lookslurm import (
     BUILD_LOGS,
     build_log_command,
@@ -183,6 +184,7 @@ READS: Final = {
     'tutorials': 'every OpenFOAM tutorial case and its solver, after module load (tutorials <module>)',
     'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
+    'reds': 'the failed tests of a run still in flight, each with its error, and what runs now (reds <sha> <part>)',
     'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
     'envlog': "the tail of an env build's log, <root>/envs/<key>.log (envlog <key>)",
     'nativelog': "the tail of a native build's log, <root>/native/<key>.log (nativelog <key>)",
@@ -215,6 +217,7 @@ EMPTY: Final = {
     'find': 'module load printed nothing and no install root was found',
     'tutorials': 'module load and the walk printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
+    'reds': 'the read printed nothing: python3 is missing on the login host',
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
     'envlog': 'tail printed nothing: the env build wrote an empty log',
     'nativelog': 'tail printed nothing: the native build wrote an empty log',
@@ -242,6 +245,7 @@ _ROOTED_READS: Final[dict[str, Callable[[str, str], str]]] = {
     'pending': lambda arg, _root: pending_command(arg),
     'log': lambda arg, root: log_command(root, arg),
     'inventory': lambda arg, _root: inventory.command(listed_path(arg)),
+    'reds': reds_command,
     **{read: functools.partial(build_log_command, read) for read in BUILD_LOGS},
 }
 
