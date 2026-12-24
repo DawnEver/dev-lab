@@ -42,6 +42,7 @@ def clone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
                        'GIT_COMMITTER_EMAIL': 't@x'}.items():  # fmt: skip
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(taskpublish, '_sleep', lambda _s: None)
+    monkeypatch.setattr(taskpublish, '_spawn', taskpublish.drain)  # the background publisher, run inline
     origin = tmp_path / 'origin.git'
     subprocess.run([_GIT, 'init', '-q', '--bare', str(origin)], check=True, capture_output=True)
     root = plant_ledger()
