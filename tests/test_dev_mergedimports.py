@@ -8,7 +8,7 @@ import pytest
 from _branch_repos import commit as _commit
 from _forge_fake import run_git
 
-from dev_lab.dev.mergecompiles import problem
+from dev_lab.dev.mergecompiles import unimportable
 from dev_lab.dev.mergedimports import unbound
 
 BASE = 'integrate/main'
@@ -45,7 +45,7 @@ def crossed(repo: Path) -> Path:
 
 
 def _problem(root: Path, head: str) -> str:
-    return problem(root, BASE, head, fetch=lambda _root: None, compile_=lambda *_a: '')
+    return unimportable(root, BASE, head, fetch=lambda _root: None)
 
 
 def test_a_clean_merge_whose_import_names_nothing_is_refused_by_place(crossed: Path) -> None:
@@ -98,6 +98,17 @@ def test_each_form_of_a_missing_import_is_named(repo: Path, source: str) -> None
     assert at.startswith(f'{READER}:')
 
 
+TYPED = 'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from os import path as gone\n'
+
+
+@pytest.mark.parametrize('reader', ['from pkg.ladder import gone\n', 'def f():\n    from pkg.ladder import gone\n'])
+def test_a_name_bound_for_the_type_checker_is_not_there_when_an_import_runs(repo: Path, reader: str) -> None:
+    """2026-12-24: 103 modules of a merged tree did not load; each side imported, and every name was "bound"."""
+    commit(repo, LADDER, TYPED)
+    commit(repo, READER, reader)
+    assert list(unbound(repo, 'HEAD')) == ['pkg.ladder binds gone for the type checker only']
+
+
 @pytest.mark.parametrize(
     ('ladder', 'reader'),
     [
@@ -109,6 +120,9 @@ def test_each_form_of_a_missing_import_is_named(repo: Path, source: str) -> None
         ('from os import path as gone\n', 'from pkg.ladder import gone\n'),
         ('from os import *\n', 'from pkg.ladder import gone\n'),
         ('def __getattr__(name): ...\n', 'from pkg.ladder import gone\n'),
+        (TYPED, 'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from pkg.ladder import gone\n'),
+        (f'{TYPED}else:\n    gone = None\n', 'from pkg.ladder import gone\n'),
+        (f'{TYPED}def __getattr__(name): ...\n', 'from pkg.ladder import gone\n'),
         ('globals()["gone"] = 1\n', 'from pkg.ladder import gone\n'),
         ('', 'try:\n    from pkg.ladder import gone\nexcept ImportError:\n    gone = None\n'),
         ('', 'from . import ladder\nfrom pkg import ladder\nimport pkg.ladder as other\n'),

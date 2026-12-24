@@ -81,8 +81,11 @@ __all__ = [
     'Read',
     'audit',
     'batch_timeout',
+    'blob_bytes',
     'classify',
     'common_base',
+    'fetch_missing',
+    'git_bytes',
     'judge',
     'losses_named',
     'main',
@@ -198,7 +201,8 @@ def batch_timeout(objects: int) -> float:
     return _GIT_TIMEOUT_S + objects * _BATCH_S_PER_OBJECT
 
 
-def _git(root: Path, *args: str, data: bytes | None = None, timeout: float = _GIT_TIMEOUT_S) -> bytes:
+def git_bytes(root: Path, *args: str, data: bytes | None = None, timeout: float = _GIT_TIMEOUT_S) -> bytes:
+    """The output of git *args* in *root*, *data* on its input; a failure or a timeout is a MergeAuditError."""
     try:
         done = _door.run([_GIT, '-C', str(root), *args], input=data, capture_output=True, check=False, timeout=timeout)
     except subprocess.TimeoutExpired as error:
@@ -215,7 +219,7 @@ def _test_blobs(root: Path, sha: str, roots: Sequence[str]) -> dict[str, str]:
     under = tuple(f'{PurePosixPath(one)}/' for one in roots)
     everywhere = './' in under
     blobs: dict[str, str] = {}
-    for entry in _git(root, 'ls-tree', '-r', '-z', sha).decode('utf-8', 'surrogateescape').split('\0'):
+    for entry in git_bytes(root, 'ls-tree', '-r', '-z', sha).decode('utf-8', 'surrogateescape').split('\0'):
         meta, _, path = entry.partition('\t')
         if not path.endswith('.rs') and not (path.endswith('.py') and (everywhere or path.startswith(under))):
             continue
@@ -224,11 +228,11 @@ def _test_blobs(root: Path, sha: str, roots: Sequence[str]) -> dict[str, str]:
     return blobs
 
 
-def _blob_bytes(root: Path, oids: set[str]) -> dict[str, bytes]:
+def blob_bytes(root: Path, oids: set[str]) -> dict[str, bytes]:
     """The bytes of each of *oids*, read ONCE in one ``cat-file --batch`` timed by :func:`batch_timeout`.
 
     The audit's four-plus trees share nearly every test blob, so the distinct ids are the work, not the trees.
-    A partial clone fetched them first (:func:`_fetch_missing`).
+    A partial clone fetched them first (:func:`fetch_missing`).
     """
     if not oids:
         return {}
@@ -236,7 +240,7 @@ def _blob_bytes(root: Path, oids: set[str]) -> dict[str, bytes]:
     failure: Exception | None = None
     for _attempt in range(2):  # a failed read is retried once, then named as the audit's own failure
         try:
-            out = _git(
+            out = git_bytes(
                 root, 'cat-file', '--batch', data=''.join(f'{oid}\n' for oid in ordered).encode(),
                 timeout=batch_timeout(len(ordered)),
             )  # fmt: skip
@@ -259,7 +263,7 @@ def _parsed(ordered: Sequence[str], out: bytes) -> dict[str, bytes]:
     return contents
 
 
-def _fetch_missing(root: Path, merge: str, shas: Sequence[str], wanted: set[str]) -> None:
+def fetch_missing(root: Path, merge: str, shas: Sequence[str], wanted: set[str]) -> None:
     """Fetch the *wanted* blobs a partial clone lacks in one request, else ``cat-file`` fetches each lazily.
 
     Only the MISSING ones are asked for: a hand-resolved merge's blob exists locally alone, and a forge refuses a
@@ -275,16 +279,16 @@ def _fetch_missing(root: Path, merge: str, shas: Sequence[str], wanted: set[str]
 
 def audit(root: Path, merge: str, *, roots: Sequence[str], read: Read | None = None) -> tuple[Deviation, ...]:
     """The deviations of the two-parent merge commit *merge*, reading test files under *roots*."""
-    parents = _git(root, 'rev-list', '--parents', '-n', '1', merge).decode().split()[1:]
+    parents = git_bytes(root, 'rev-list', '--parents', '-n', '1', merge).decode().split()[1:]
     return _audit(root, merge, parents, merge, roots=roots, read=read)
 
 
 def pending_parents(root: Path) -> list[str] | None:
     """HEAD plus every ``MERGE_HEAD`` while a merge is being committed, else ``None``."""
-    merge_head = root / _git(root, 'rev-parse', '--git-path', 'MERGE_HEAD').decode().strip()
+    merge_head = root / git_bytes(root, 'rev-parse', '--git-path', 'MERGE_HEAD').decode().strip()
     if not merge_head.is_file():
         return None
-    head = _git(root, 'rev-parse', 'HEAD').decode().strip()
+    head = git_bytes(root, 'rev-parse', 'HEAD').decode().strip()
     return [head, *merge_head.read_text(encoding='utf-8').split()]
 
 
@@ -311,8 +315,8 @@ def rows_of(
             read.trees[sha] = _test_blobs(root, sha, roots)
     trees = [read.trees[sha] for sha in shas]
     new = {oid: path for tree in trees for path, oid in tree.items() if oid not in read.tests}
-    _fetch_missing(root, label, shas, set(new))
-    for oid, source in _blob_bytes(root, set(new)).items():
+    fetch_missing(root, label, shas, set(new))
+    for oid, source in blob_bytes(root, set(new)).items():
         read.tests[oid] = tests_in(new[oid], source)
     return [[(path, name, fp) for path in sorted(tree) for name, fp in read.tests[tree[path]]] for tree in trees]
 
@@ -394,7 +398,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     message = ''
     try:
-        root = Path(_git(Path.cwd(), 'rev-parse', '--show-toplevel').decode().strip())
+        root = Path(git_bytes(Path.cwd(), 'rev-parse', '--show-toplevel').decode().strip())
         message = Path(args[0]).read_text(encoding='utf-8', errors='replace')
         if empty_reason(message):
             emit(f'merge-audit: commit REFUSED -- a {BREAK_GLASS}: trailer must name its reason', err=True)

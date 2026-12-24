@@ -479,7 +479,7 @@ def test_a_git_that_times_out_is_the_audits_refusal_naming_its_limit(
 
     monkeypatch.setattr(mergeaudit._door, 'run', slow)
     with pytest.raises(MergeAuditError, match=r'git cat-file --batch timed out after \d+ s'):
-        mergeaudit._git(repo, 'cat-file', '--batch', data=b'', timeout=7)
+        mergeaudit.git_bytes(repo, 'cat-file', '--batch', data=b'', timeout=7)
 
 
 def test_the_refusal_ends_with_ready_to_paste_trailers_that_pass_once_reasoned(

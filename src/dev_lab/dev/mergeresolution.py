@@ -55,7 +55,7 @@ from dev_lab.dev.principles import PRINCIPLES, Principle
 from dev_lab.dev.testsource import MergeAuditError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
 __all__ = [
     'CLASSES',
@@ -266,17 +266,26 @@ def _retired_history(root: Path, base: str, merges: Sequence[tuple[str, Sequence
     parent's), never by message; the retire merge itself is still judged like any other.
     """
     exempt: set[str] = set()
+    trees = _trees(root, {one for sha, parents in merges if len(parents) == _PARENTS for one in (sha, parents[0])})
     for sha, parents in merges:
-        if len(parents) != _PARENTS or _git_out(root, 'rev-parse', f'{sha}^{{tree}}') != _git_out(
-            root, 'rev-parse', f'{parents[0]}^{{tree}}'
-        ):
+        if len(parents) != _PARENTS or trees[sha] != trees[parents[0]]:
             continue
         exempt.update(_git_out(root, 'rev-list', parents[1], f'^{parents[0]}', f'^{base}').split())
     return frozenset(exempt)
 
 
-def _git_out(root: Path, *args: str) -> str:
-    done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, check=False, timeout=_GIT_TIMEOUT_S)
+def _trees(root: Path, commits: Iterable[str]) -> dict[str, str]:
+    """The tree of each of *commits*, asked in ONE git process: a long branch adds hundreds of merges."""
+    ordered = sorted(commits)
+    if not ordered:
+        return {}
+    said = _git_out(root, 'cat-file', '--batch-check', data=''.join(f'{one}^{{tree}}\n' for one in ordered))
+    return {one: line.split()[0] for one, line in zip(ordered, said.splitlines(), strict=True)}
+
+
+def _git_out(root: Path, *args: str, data: str = '') -> str:
+    done = _door.run([_GIT, '-C', str(root), *args], input=data.encode(), capture_output=True, check=False,
+                     timeout=_GIT_TIMEOUT_S)  # fmt: skip
     if done.returncode:
         msg = f'git {args[0]} failed: {done.stderr.decode("utf-8", "replace").strip()}'
         raise MergeAuditError(msg)

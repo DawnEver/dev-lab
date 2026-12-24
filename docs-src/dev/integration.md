@@ -556,6 +556,9 @@ malformed declaration is refused naming the key. The mechanism is `dev_lab.dev.s
   merge result lacks, dropped by a merge nobody named it in, holds the PR. The exit is to restore the test, or to
   push an ordinary commit whose message carries `Merge-Audit: LOST <test> -- <reason>`. Break-glass
   holds on it as well (D269); a history the audit cannot read is only said there.
+- Ask a landing's own questions before you hand a branch back: `python -m dev_lab.dev.forgelanding [<commit>]
+  [--base <branch>]`. It needs no PR and answers in one go: the owner-DAG, the merge and its Python imports, the
+  lost tests, then, when none of these holds, the compile.
 - Not seen: a fixture or helper changed under an unchanged test body, and a changed Rust test body.
 
 ## Resolving a conflict

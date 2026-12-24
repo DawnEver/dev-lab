@@ -11,6 +11,10 @@ importing.
 A NAME A MODULE EXPORTS IS ASKED OF THE MODULE ITSELF: a merge that keeps an old ``__all__`` beside its renamed names
 exports what is not there, and no import says so until somebody asks for it.
 
+A NAME BOUND FOR THE TYPE CHECKER ALONE (under ``if TYPE_CHECKING:``) is not there when an import runs (measured
+2026-12-24: 103 modules of a merged tree did not load, each side importing on its own); only an import that itself
+stands under ``if TYPE_CHECKING:`` may ask for it.
+
 WHAT IS NOT JUDGED, because the reading cannot know: a module that binds names at run time (a star import, a module
 ``__getattr__``, ``globals()``); an import under ``try`` with a handler, which states its own way on; a module the
 tree's ignore rules leave out, which a build makes.
@@ -38,12 +42,14 @@ class _Module(NamedTuple):
     path: str
     names: frozenset[str]
     open_: bool  # it binds names no reading of its text can list
+    typed: frozenset[str]  # those of its names bound under `if TYPE_CHECKING:` alone
 
 
 class _Wanted(NamedTuple):
     at: str
     module: str
     name: str | None
+    runs: bool = False  # an import that runs, not one for the type checker
 
 
 def _git(root: Path, *args: str, stdin: bytes = b'', ok: tuple[int, ...] = (0,)) -> bytes:
@@ -80,10 +86,23 @@ def _aliases(node: ast.Import | ast.ImportFrom) -> set[str]:
     return {(one.asname or one.name).split('.')[0] for one in node.names}
 
 
-def _bound(body: Iterable[ast.AST]) -> Iterator[str]:
-    """Every name *body* binds at module level, through its compound statements, never into a function or a class."""
+def _typing_only(node: ast.AST) -> bool:
+    """Whether *node* is an ``if TYPE_CHECKING:``: its body never runs, its ``else`` does."""
+    test = node.test if isinstance(node, ast.If) else None
+    return (isinstance(test, ast.Name) and test.id == 'TYPE_CHECKING') or (
+        isinstance(test, ast.Attribute) and test.attr == 'TYPE_CHECKING'
+    )
+
+
+def _bound(body: Iterable[ast.AST], *, runs: bool = False) -> Iterator[str]:
+    """Every name *body* binds at module level, through its compound statements, never into a function or a class.
+
+    *runs*: only the names bound when the module runs, so nothing under ``if TYPE_CHECKING:``.
+    """
     for node in body:
         match node:
+            case ast.If() if runs and _typing_only(node):
+                yield from _bound(node.orelse, runs=True)
             case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
                 yield node.name
             case ast.Import() | ast.ImportFrom():
@@ -92,11 +111,11 @@ def _bound(body: Iterable[ast.AST]) -> Iterator[str]:
                 yield node.id
             case ast.MatchAs(name=str(name)) | ast.MatchStar(name=str(name)):
                 yield name
-                yield from _bound(ast.iter_child_nodes(node))
+                yield from _bound(ast.iter_child_nodes(node), runs=runs)
             case ast.Lambda():
                 pass
             case _:
-                yield from _bound(ast.iter_child_nodes(node))
+                yield from _bound(ast.iter_child_nodes(node), runs=runs)
 
 
 def _module(path: str, tree: ast.Module) -> _Module:
@@ -107,19 +126,27 @@ def _module(path: str, tree: ast.Module) -> _Module:
             names.update(node.names)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'globals':
             open_ = True
-    return _Module(path, frozenset(names), open_)
+    return _Module(path, frozenset(names), open_, frozenset(set(_bound(tree.body)) - set(_bound(tree.body, runs=True))))
 
 
-def _imports(node: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
-    """Every import below *node*, but those a ``try`` with a handler makes optional."""
-    for below in ast.iter_child_nodes(node):
-        if isinstance(below, ast.Import | ast.ImportFrom):
-            yield below
-        elif isinstance(below, ast.Try) and below.handlers:
+def _imports(node: ast.AST, *, runs: bool = True) -> Iterator[tuple[ast.Import | ast.ImportFrom, bool]]:
+    """Every import below *node* and whether it runs, but those a ``try`` with a handler makes optional."""
+    typing = _typing_only(node)
+    for field_, value in ast.iter_fields(node):
+        for below in value if isinstance(value, list) else [value]:
+            if isinstance(below, ast.AST):
+                yield from _imports_of(below, runs=runs and not (typing and field_ == 'body'))
+
+
+def _imports_of(below: ast.AST, *, runs: bool) -> Iterator[tuple[ast.Import | ast.ImportFrom, bool]]:
+    match below:
+        case ast.Import() | ast.ImportFrom():
+            yield below, runs
+        case ast.Try() if below.handlers:
             for rest in (*below.handlers, *below.orelse, *below.finalbody):
-                yield from _imports(rest)
-        else:
-            yield from _imports(below)
+                yield from _imports_of(rest, runs=runs)
+        case _:
+            yield from _imports(below, runs=runs)
 
 
 def _exported(tree: ast.Module) -> Iterator[ast.Constant]:
@@ -141,16 +168,16 @@ def _exported(tree: ast.Module) -> Iterator[ast.Constant]:
 def _wanted(path: str, tree: ast.Module) -> Iterator[_Wanted]:
     here, package = _dotted(path)
     yield from (_Wanted(f'{path}:{one.lineno}', here, str(one.value)) for one in _exported(tree))
-    for node in _imports(tree):
+    for node, runs in _imports(tree):
         at = f'{path}:{node.lineno}'
         if isinstance(node, ast.Import):
-            yield from (_Wanted(at, one.name, None) for one in node.names)
+            yield from (_Wanted(at, one.name, None, runs) for one in node.names)
             continue
         base = [node.module] if node.module else []
         if node.level:
             parts = here.split('.')
             base = [*parts[: len(parts) - node.level + package], *base]
-        yield from (_Wanted(at, '.'.join(base), None if one.name == '*' else one.name) for one in node.names)
+        yield from (_Wanted(at, '.'.join(base), None if one.name == '*' else one.name, runs) for one in node.names)
 
 
 def _ignored(root: Path, modules: Iterable[str]) -> set[str]:
@@ -171,6 +198,8 @@ def _missing(want: _Wanted, modules: Mapping[str, _Module], packages: set[str]) 
     below = f'{want.module}.{want.name}'
     if want.name is None or below in modules or below in packages:
         return ''
+    if held is not None and want.runs and want.name in held.typed and not held.open_:
+        return f'{want.module} binds {want.name} for the type checker only'
     if held is not None and (held.open_ or want.name in held.names):
         return ''
     return f'{want.module} binds no {want.name}'

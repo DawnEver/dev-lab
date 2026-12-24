@@ -12,6 +12,7 @@ the merge that dropped each one missing.
 
 THE MERGE DECISION AND BREAK-GLASS BOTH HOLD ON IT (user ruling toolchain D269, added to the list of D172 and D177). A
 history the audit cannot read is no lost test: break-glass says so and lands, the merge decision waits.
+A lane asks it with the landing's other questions before it hands its branch back (:mod:`dev_lab.dev.forgelanding`).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING, Final
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.mergeaudit import LOST, TRAILER, Read, audit, losses_named, rows_of
 from dev_lab.dev.mergeresolution import merges_added, messages_added
+from dev_lab.dev.mergesuspects import suspects
 from dev_lab.dev.testsource import MergeAuditError
 from dev_lab.dev.trialmerge import trial
 
@@ -71,8 +73,10 @@ def undeclared_losses(root: Path, base: str, head: str, merged: str, *, roots: S
     if not (gone := before - after - named):
         return ()
     found = {}
-    for sha, parents, _ in merges_added(root, base, head):
-        if len(parents) != _PARENTS:
+    merges = [(sha, parents) for sha, parents, _ in merges_added(root, base, head) if len(parents) == _PARENTS]
+    able = suspects(root, merges, gone)
+    for sha, _ in merges:
+        if sha not in able:
             continue
         for one in audit(root, sha, roots=roots, read=read):
             if one.kind == LOST and (test := _bare(one.test)) in gone:

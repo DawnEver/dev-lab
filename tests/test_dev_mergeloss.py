@@ -9,10 +9,11 @@ from _branch_repos import commit
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgelanding, mergeaudit
-from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
+from dev_lab.dev import forgelanding, mergeaudit, mergeloss
+from dev_lab.dev.forgelanding import breakglass_landing, main  # the real door: conftest stubs the module attribute
 from dev_lab.dev.mergeaudit import LOST, Deviation
 from dev_lab.dev.mergeloss import said, undeclared_losses
+from dev_lab.dev.mergesuspects import suspects
 from dev_lab.dev.testsource import read_tests
 
 if TYPE_CHECKING:
@@ -70,6 +71,51 @@ def test_a_rust_test_a_merge_dropped_is_lost_at_commit_and_named_at_landing(repo
     later = _sync(repo, 'sync again', keep=True)
     assert mergeaudit.audit(repo, later, roots=ROOTS) == ()
     assert _lost(repo) == [('dropped', merge)]
+
+
+def test_only_a_merge_that_touched_the_tests_file_is_judged(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-24: 351 merges judged one by one held a landing for 14 minutes; one of them had dropped a test."""
+    lossy = _sync(repo, 'sync')
+    for n in range(3):
+        run_git(repo, 'checkout', '-q', 'main')
+        commit(repo, f'more{n}.txt', 'x\n')
+        run_git(repo, 'checkout', '-q', 'lane')
+        _sync(repo, f'sync {n}', keep=True)
+    judged: list[str] = []
+
+    def audit(root: Path, sha: str, *, roots: Sequence[str], read: mergeaudit.Read) -> tuple[Deviation, ...]:
+        judged.append(sha)
+        return mergeaudit.audit(root, sha, roots=roots, read=read)
+
+    monkeypatch.setattr(mergeloss, 'audit', audit)
+    assert _lost(repo) == [('dropped', lossy)]
+    assert judged == [lossy]
+
+
+def test_a_merge_that_follows_a_removal_is_no_suspect(repo: Path) -> None:
+    """The trunk removed the test by a commit and the lane still holds it: the base holds it too, the merge is right."""
+    _sync(repo, 'sync', keep=True)
+    run_git(repo, 'checkout', '-q', 'main')
+    commit(repo, CODE, KEPT)
+    run_git(repo, 'checkout', '-q', 'lane')
+    follows = _sync(repo, 'sync the removal', keep=True)
+    parents = git_out(repo, 'rev-list', '--parents', '-n', '1', follows).split()[1:]
+    assert mergeaudit.audit(repo, follows, roots=ROOTS) == ()
+    assert suspects(repo, [(follows, parents)], {'dropped'}) == frozenset()
+
+
+def test_a_lane_asks_the_landings_questions_with_no_pull_request(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / 'pyproject.toml').write_text(
+        "[tool.dev_lab.integrator]\nintegration = 'integrate/main'\ntest_roots = ['tests']\n", encoding='utf-8'
+    )
+    monkeypatch.chdir(repo)
+    run_git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', 'main')
+    assert main(['lane']) == 0
+    _sync(repo, 'sync')
+    assert main(['lane']) == 1
+    assert 'LOST dropped' in capsys.readouterr().err
 
 
 def test_a_clean_sync_loses_nothing(repo: Path) -> None:
