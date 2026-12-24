@@ -186,9 +186,13 @@ def hear_server(
     sight: the last :data:`FIRST_SIGHT_S`); each message reaches each holding session once (``mail/<id>`` in its
     woken marks) and is receipted on the server. A ping is answered with a pong instead; a pong is for the waiting
     ``mail ping`` and is delivered to no session. Answers ``(session, message id)`` per delivery or pong.
+
+    A refused receipt never holds the mail back: every message is delivered and every cursor kept first, then the
+    refusal is raised. Measured 2026-12-24: an older server refused each receipt, so a tick delivered one message.
     """
     floor = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime((time.time() if now is None else now) - FIRST_SIGHT_S))
     done: list[tuple[str, str]] = []
+    unreceipted: mailserver.MailRefused | None = None
     for name in sorted({*held, *(seat for seats in held.values() for seat in seats)}):
         path = _server_cursor(name)
         cursor = read_json(path)
@@ -206,10 +210,15 @@ def hear_server(
                 else:
                     act = functools.partial(_forgefeed_inbox.deliver, session, m.rendered(), thread=SERVER_THREAD)
                 if _done(session, f'{SERVER_THREAD}/{m.id}', act):
-                    server.receipt(m.id, session=session, machine=machine)
                     done.append((session, m.id))
+                    try:
+                        server.receipt(m.id, session=session, machine=machine)
+                    except mailserver.MailRefused as refused:
+                        unreceipted = refused
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(moved), encoding='utf-8')
+    if unreceipted is not None:
+        raise unreceipted
     return done
 
 

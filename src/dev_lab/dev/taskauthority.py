@@ -14,7 +14,7 @@ ONE append-only JSONL store per task ledger (:mod:`dev_lab.dev.taskgrantstore`),
   many, beside other words): ONE grant per item of each request, each code at most once. A code in a block the user
   pasted into the prompt grants too (D147): the prompt is the user's, whatever they pasted. A tool result, a peer
   message or a notification never arrives as the prompt, so it never grants. A grant lives
-  :data:`TTL_S` and names exactly one verb (``open``, ``close``, ``seat`` or ``modules``) and slug;
+  :data:`GRANT_S` and names exactly one verb (``open``, ``close``, ``seat`` or ``modules``) and slug;
 * ``consumed`` -- :func:`consume`, by the task door's open/close: the newest live unspent PROVEN grant for exactly
   that verb and slug, under a lock; its id goes into ``TASK.md`` ``authority:`` and the opened/closed journal line;
 * ``revoked`` -- ``python -m dev_lab.dev.taskauthority revoke <id> --reason "<why>"``, the USER's (an agent's call is
@@ -22,7 +22,8 @@ ONE append-only JSONL store per task ledger (:mod:`dev_lab.dev.taskgrantstore`),
 * ``folded`` history from the retired rem store arrives verbatim (:func:`~dev_lab.dev.taskgrantstore.fold`, the
   migration's), except that rem's millisecond ``at`` becomes seconds: unconverted, an unspent folded grant read as
   live forever (measured 2026-11-25).
-  A request or grant is live only while dated no later than now and less than :data:`TTL_S` ago (:func:`_live`).
+  A request is live for :data:`REQUEST_S`, a grant for :data:`GRANT_S`, and only while dated no later than now
+  (:func:`_live`).
 
 EVERY ABSENT GRANT SAYS WHY (every-wall-teaches; measured 2026-11-25: ``approve 294277`` came 36 min after its request
 and its session ran a dev-lab older than this row, so nothing was written and nothing said). An ``approve`` that grants
@@ -86,7 +87,8 @@ from dev_lab.dev.taskproof import (
 
 __all__ = [
     'APPROVE_DOOR',
-    'TTL_S',
+    'GRANT_S',
+    'REQUEST_S',
     'AuthorityRefused',
     'approvals',
     'approve',
@@ -102,8 +104,10 @@ __all__ = [
     'revoke',
 ]
 
-#: How long a grant or request lives, in seconds.
-TTL_S: Final = 30 * 60
+#: How long a grant lives, in seconds: from the user's approval to the act it allows.
+GRANT_S: Final = 30 * 60
+#: How long a request waits for that approval, in seconds (user ruling, toolchain D278): the user answers within a day.
+REQUEST_S: Final = 24 * 3600
 _COMMAND: Final = re.compile(r'^\s*/task\s+(open|close|seat|modules|allocate)\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)')
 _APPROVE: Final = re.compile(
     r'(?<![\w/])(?:/task\s+)?(?:approve|\u6279\u51c6|\u540c\u610f)\s+([0-9a-f]{6})(?![0-9a-z])',
@@ -156,8 +160,8 @@ class AuthorityRefused(PermissionError):
 
 
 def _live(event: dict[str, object], at: float) -> bool:
-    """Whether *event* (a request or a grant) is alive at *at*: dated no later than then, and less than TTL_S before."""
-    return 0 <= at - float(event.get('at', 0)) < TTL_S
+    """Whether *event* (a request or a grant) is alive at *at*: dated no later than then, and within its own life."""
+    return 0 <= at - float(event.get('at', 0)) < (REQUEST_S if event.get('event') == 'requested' else GRANT_S)
 
 
 def _age(event: dict[str, object], at: float) -> str:
@@ -187,7 +191,7 @@ def _unapproved(history: list[dict[str, object]], code: str, at: float) -> tuple
     if not (requests := _of(history, 'requested', code=code)):
         return f'no request holds the code {code}', '<open|close> <slug>'
     asked = ', '.join(f'{i["verb"]} {i["slug"]}' for i in asks(requests[-1]))
-    return f'request {code} ({asked}) is {_age(requests[-1], at)}, past its {TTL_S // 60}-min life', asked
+    return f'request {code} ({asked}) is {_age(requests[-1], at)}, past its {REQUEST_S // 3600}-hour life', asked
 
 
 def _why_absent(history: list[dict[str, object]], verb: str, slug: str, at: float) -> str:
@@ -197,9 +201,10 @@ def _why_absent(history: list[dict[str, object]], verb: str, slug: str, at: floa
         return f'no request and no grant is recorded: if the user typed `/task {verb} {slug}`, {_NOT_LIVE}'
     last, code = asked[-1], asked[-1].get('code')
     if _of(history, 'granted', code=code):
-        return f'request {code} was approved, and its grant is spent or past its {TTL_S // 60}-min life'
+        return f'request {code} was approved, and its grant is spent or past its {GRANT_S // 60}-min life'
     if not _live(last, at):
-        return f'request {code} is {_age(last, at)}, past its {TTL_S // 60}-min life: `approve {code}` grants nothing'
+        why = f'past its {REQUEST_S // 3600}-hour life: `approve {code}` grants nothing'
+        return f'request {code} is {_age(last, at)}, {why}'
     return (
         f'request {code} ({_age(last, at)}) has no grant: the user has not replied `approve {code}` as a prompt '
         f'({_MID_TURN}), or {_NOT_LIVE}'
@@ -219,9 +224,9 @@ def request(ledger: Path, items: Sequence[dict[str, str]], *, now: float | None 
 
 
 def dies(now: float | None = None) -> str:
-    """The hour a request or grant recorded at *now* stops counting (:data:`TTL_S`), in this machine's time."""
-    end = datetime.fromtimestamp((time.time() if now is None else now) + TTL_S, UTC).astimezone()
-    return f'{end:%H:%M (UTC%z)}'
+    """The day and hour a request recorded at *now* stops counting (:data:`REQUEST_S`), in this machine's time."""
+    end = datetime.fromtimestamp((time.time() if now is None else now) + REQUEST_S, UTC).astimezone()
+    return f'{end:%Y-%m-%d %H:%M (UTC%z)}'
 
 
 def requested(ledger: Path, code: str) -> list[dict[str, str]]:
@@ -411,7 +416,7 @@ def consume(
         if not live:
             msg = (
                 f"no user authority to {verb} task {slug}: a grant comes only from the user's own prompt, live "
-                f'{TTL_S // 60} min; {_why_absent(history, verb, slug, at)}; {_reads(here)}.'
+                f'{GRANT_S // 60} min; {_why_absent(history, verb, slug, at)}; {_reads(here)}.'
                 f'\nDoor: the user types `/task {verb} {slug}`, or run `python -m dev_lab.dev.task request {verb} '
                 f'{slug} "<goal>"` and the user replies `approve <code>`'
             )
@@ -480,7 +485,7 @@ def _approve_door(code: str) -> int:
         return 1
     for grant in grants:
         verb, slug = grant['verb'], grant['slug']
-        emit(f'[task] the user granted {verb} {slug} (authority {grant["id"]}, {TTL_S // 60} min)')
+        emit(f'[task] the user granted {verb} {slug} (authority {grant["id"]}, {GRANT_S // 60} min)')
     emit(f'[task] apply them in order: python -m dev_lab.dev.task apply {code.lower()}')
     return 0
 
@@ -498,7 +503,7 @@ def _hook(ledger: Callable[[], Path], stdin: object) -> None:
                                        transcript=str(payload.get('transcript_path', '')))  # fmt: skip
             for grant in grants or ():
                 verb, slug = grant['verb'], grant['slug']
-                emit(f'[task] the user granted {verb} {slug} (authority {grant["id"]}, {TTL_S // 60} min): '
+                emit(f'[task] the user granted {verb} {slug} (authority {grant["id"]}, {GRANT_S // 60} min): '
                      f'python -m dev_lab.dev.task {verb} {slug} ...')  # fmt: skip
             granted = list(dict.fromkeys(str(g['code']) for g in grants or () if 'code' in g))
             for code in granted:

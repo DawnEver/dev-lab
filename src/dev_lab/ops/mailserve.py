@@ -22,6 +22,10 @@ without one is refused 401 naming the door.
 RECOVERY: with ``fallback_repo`` declared, every ``ingest_every`` the server reads the Gitea fallback inboxes
 (slice 1's ``GiteaMailbox``) past its stored cursor and appends each message once (``origin = gitea:<id>``,
 :func:`ingest`), so ONE log stays the truth after an outage.
+
+IT RUNS THE INSTALLED CODE: an upgrade moves the package, not this process, so the server ends itself when the
+installed commit is no longer the one it started on (:func:`until_upgraded`) and its unit starts it again. Measured
+2026-12-24: main had carried the receipts for a day, and forge-a1 still answered them 405.
 """
 
 from __future__ import annotations
@@ -45,16 +49,19 @@ from lab_commons.log import emit
 from dev_lab.dev.forge import forge_of_url, forge_transport
 from dev_lab.dev.tablequantity import quantity
 from dev_lab.ops.mailstore import DB_NAME, MailStore
+from dev_lab.supervise.card import installed_sha
 
 if TYPE_CHECKING:
     from dev_lab.dev.mailtransport import MailTransport
 
-__all__ = ['PATHS', 'PREFIX', 'GiteaAuth', 'Mail', 'handler', 'ingest', 'main', 'serve']
+__all__ = ['PATHS', 'PREFIX', 'GiteaAuth', 'Mail', 'handler', 'ingest', 'main', 'serve', 'until_upgraded']
 
 #: The prefix every mailbox path sits under; a client's base URL is ``https://<[ops.mail] site>`` + it.
 PREFIX: Final = '/dev-lab'
 #: The URL paths the server answers, inside the allowlisted Caddy site.
 PATHS: Final = (f'{PREFIX}/mail', f'{PREFIX}/presence', f'{PREFIX}/receipts')
+#: How often the running server looks whether an upgrade installed other code, in seconds.
+UPGRADE_LOOK_S: Final = 30.0
 #: The longest a ``GET /mail`` holds its answer open waiting for a first message.
 WAIT_MAX_S: Final = 55.0
 #: How recent a heartbeat must be for ``GET /presence`` to list its session.
@@ -261,6 +268,15 @@ def _ingesting(store: MailStore, fallback: MailTransport, every: float) -> None:
         time.sleep(every)
 
 
+def until_upgraded(server: ThreadingHTTPServer, *, every: float, installed: Callable[[], str] = installed_sha) -> None:
+    """Shut *server* down once the installed commit is no longer the one of this call; looked at each *every* s."""
+    started = installed()
+    while (now := installed()) in {started, 'uninstalled'}:  # an upgrade in progress has no package for a moment
+        time.sleep(every)
+    emit(f'mail: {started} -> {now} was installed; ending, the unit starts the new code', flush=True)
+    server.shutdown()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Serve until killed (the unit's ExecStart)."""
     p = argparse.ArgumentParser(prog='python -m dev_lab.ops.mailserve')
@@ -278,6 +294,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         threading.Thread(target=_ingesting, args=(store, fallback, args.ingest_every), daemon=True).start()
     server = serve(store, GiteaAuth(args.gitea, args.auth_ttl), args.port)
     emit(f'mail: serving {list(PATHS)} on 127.0.0.1:{args.port}, log {store.path}', flush=True)
+    threading.Thread(target=until_upgraded, args=(server,), kwargs={'every': UPGRADE_LOOK_S}, daemon=True).start()
     with contextlib.suppress(KeyboardInterrupt):
         server.serve_forever()
     return 0
