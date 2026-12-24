@@ -330,7 +330,7 @@ def test_a_tree_is_checked_out_only_once_the_run_before_it_left_the_cache(
         assert (tree / CALLEE).stat().st_mtime_ns >= artifact.stat().st_mtime_ns
         return _fake(root, tree, manifest)
 
-    monkeypatch.setattr(mergecompiles.time, 'sleep', look)
+    monkeypatch.setattr(mergecompiles, '_sleep', look)
     monkeypatch.chdir(repo)
     assert mergecompiles.main([], compile_=newer) == 0
     assert len(looks) == 1
@@ -350,7 +350,7 @@ def test_a_tree_another_run_compiled_while_this_one_waited_is_not_compiled_again
         compilereceipt.write(repo, compilereceipt.key(repo, tree, MANIFEST, mergecompiles._CHECK))
         lock.unlink()
 
-    monkeypatch.setattr(mergecompiles.time, 'sleep', look)
+    monkeypatch.setattr(mergecompiles, '_sleep', look)
     monkeypatch.chdir(repo)
     assert mergecompiles.main([], compile_=lambda *_a: pytest.fail('compiled')) == 0
 

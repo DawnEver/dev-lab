@@ -74,6 +74,7 @@ WALL_S: Final = 3600.0
 TURN_S: Final = 3 * WALL_S
 _LOOK_S: Final = 10.0
 _LOCK_LIVES_S: Final = 24 * 3600.0
+_sleep: Final = time.sleep  # its own name, so a test replaces this wait and no other
 #: The build cache under the main checkout, beside its other tool caches.
 CACHE: Final = 'output/cache/cargo/landing'
 #: The command of the ruling, after ``cargo``; it goes on past a broken crate, so one run names every error.
@@ -283,7 +284,7 @@ def _alone(root: Path) -> Generator[None]:
         if who != told:
             emit(f'[breakglass] {RULE_ID}: WAITING for the build cache ({who}); nothing compiles yet', flush=True)
             told = who
-        time.sleep(_LOOK_S)
+        _sleep(_LOOK_S)
 
 
 def _compile_all(
