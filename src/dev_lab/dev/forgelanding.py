@@ -45,13 +45,16 @@ it for every frozen file but the dependency-bearing ones (:mod:`dev_lab.dev.brea
 
 from __future__ import annotations
 
+import argparse
+import sys
 import time
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import mergecompiles, seatreview
+from dev_lab.dev import breakglassstatic, mergecompiles, seatreview
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgegates import Wall, static_walls
@@ -66,7 +69,7 @@ from dev_lab.dev.reviewturn import ask_now
 from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Sequence
 
     from dev_lab.dev.forgework import Client, PullRequest
 
@@ -81,6 +84,8 @@ __all__ = [
     'REVIEW',
     'breakglass_landing',
     'landing_walls',
+    'main',
+    'merged_walls',
 ]
 
 ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
@@ -165,37 +170,75 @@ def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wa
     the merge decision calls a review last, once the tests stand, so a wave would else wait for the very tests it
     exists to go past (measured 2026-12-22, a frozen-file PR). The hold itself stays: unread code is not clean code.
 
-    A trunk test a merge of the PR dropped unnamed (:mod:`dev_lab.dev.mergeloss`) holds here too (D269), whatever else
-    holds. An audit that could not read is said and holds nothing.
-
-    Then, with nothing else against it, the MERGED RESULT is compiled (:mod:`dev_lab.dev.mergecompiles`): the dearest
-    question, minutes long, is put only to a PR that would land. Each question says how long it took.
+    What the merged result itself answers is :func:`merged_walls`'s.
     """
     began = time.monotonic()
-
-    def took(question: str) -> None:
-        nonlocal began
-        now = time.monotonic()
-        emit(f'[breakglass] #{pull.number} {question}: {now - began:.0f} s', flush=True)
-        began = now
-
     walls = landing_walls(root, client, pull, breakglass=True)
-    took('admission, review and owner-DAG read')
-    # asked whatever else holds: its answer costs a new head, which a second refusal would cost once more
-    lost, unread = landing_losses(root, f'refs/remotes/origin/{pull.base}', pull.head_sha)
-    walls += [Wall(LOST_TEST, f'#{pull.number} head {pull.head_sha[:12]}: {line}', LOST_DOOR) for line in lost]
-    if unread:
-        emit(f'[breakglass] #{pull.number} {LOST_TEST} (said, not held): {unread}', err=True)
-    took('merges audited for lost tests')
-    if not walls:
-        if why := mergecompiles.problem(root, pull.base, pull.head_sha):
-            said = f'#{pull.number} head {pull.head_sha[:12]} merged into {pull.base}: {why}'
-            walls = [Wall(mergecompiles.RULE_ID, said, mergecompiles.DOOR)]
-        took('merged result compiled, or its record found')
+    emit(f'[landing] #{pull.number} admission, review and owner-DAG: {time.monotonic() - began:.0f} s', flush=True)
+    walls = merged_walls(root, pull.base, pull.head_sha, f'#{pull.number} head {pull.head_sha[:12]}', walls)
     if any(wall.rule == REVIEW for wall in walls):
         ask_now(client, pull.number, pull.head_sha)
     return walls
 
 
+def merged_walls(root: Path, base: str, head: str, named: str, held: Sequence[Wall] = ()) -> list[Wall]:
+    """*held* and why *head* (said as *named*) merged into ``origin/<base>`` may not land; cheapest question first.
+
+    1. It merges, and every Python import of the result is bound (:func:`~dev_lab.dev.mergecompiles.unimportable`).
+    2. No merge it adds dropped a test unnamed (:mod:`dev_lab.dev.mergeloss`, D269); an audit that could not read is
+       said and holds nothing.
+    3. The result compiles (:mod:`dev_lab.dev.mergecompiles`): the dearest, asked only when nothing else holds.
+
+    The first two are asked whatever holds: each answer costs a new head, so one refusal names them all. Each says how
+    long it took.
+    """
+    walls, began = list(held), time.monotonic()
+
+    def took(question: str) -> None:
+        nonlocal began
+        now = time.monotonic()
+        emit(f'[landing] {named} {question}: {now - began:.0f} s', flush=True)
+        began = now
+
+    if why := mergecompiles.unimportable(root, base, head):
+        walls.append(Wall(mergecompiles.RULE_ID, f'{named} merged into {base}: {why}', mergecompiles.DOOR))
+    took('merge and imports')
+    lost, unread = landing_losses(root, f'refs/remotes/origin/{base}', head)
+    walls += [Wall(LOST_TEST, f'{named}: {line}', LOST_DOOR) for line in lost]
+    if unread:
+        emit(f'[landing] {named} {LOST_TEST} (said, not held): {unread}', err=True)
+    took('merges audited for lost tests')
+    if not walls:
+        if why := mergecompiles.problem(root, base, head):
+            walls.append(Wall(mergecompiles.RULE_ID, f'{named} merged into {base}: {why}', mergecompiles.DOOR))
+        took('merged result compiled, or its record found')
+    return walls
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """``python -m dev_lab.dev.forgelanding [<commit>] [--base <branch>]``: a landing's own questions, with no PR.
+
+    A lane asks them before it hands its branch back: the owner-DAG, the merge and its imports, the lost tests, the
+    compile, in that order and all in one answer. Exit 0 when nothing holds, 1 when something does.
+    """
+    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.forgelanding', description=main.__doc__)
+    parser.add_argument('commit', nargs='?', default='HEAD', help='the committed head to land (HEAD)')
+    parser.add_argument('--base', default='', help='the branch it lands on (the declared integration branch)')
+    args = parser.parse_args(argv)
+    root = Path.cwd()
+    base = args.base or load_policy(root).integration
+    dag = breakglassstatic.problems(root, base, args.commit).get(OWNER_DAG, ())
+    held = [Wall(OWNER_DAG, f'{args.commit}: {"; ".join(dag)}', breakglassstatic.DOORS[OWNER_DAG])] if dag else []
+    walls = merged_walls(root, base, args.commit, args.commit, held)
+    for wall in walls:
+        emit(wall.text(), err=True)
+    if not walls:
+        emit(f'{args.commit} may land on {base}: the review and the forge are asked at the landing')
+    return 1 if walls else 0
+
+
 # ORIGINAL: 2026-12-02, the one landing gate of the forge merge and break-glass
 __provenance__ = ('original',)
+
+if __name__ == '__main__':
+    sys.exit(main())

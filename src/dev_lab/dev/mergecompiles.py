@@ -60,7 +60,7 @@ from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trialmerge import trial
 
-__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'errors', 'main', 'problem', 'unread']
+__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'errors', 'main', 'problem', 'unimportable', 'unread']
 
 RULE_ID: Final = 'MERGED-RESULT-COMPILES'
 DOOR: Final = (
@@ -215,6 +215,20 @@ def _cause(failed: Exception) -> str:
     return ' '.join(str(said or failed).split())[:300]
 
 
+def unimportable(root: Path, base: str, head: str, *, fetch: Callable[[Path], None] = fetch_origin) -> str:
+    """Why *head* merged into ``origin/<base>`` conflicts or breaks a Python import; ``''`` when neither. No build."""
+    ref = f'refs/remotes/origin/{base}'
+    try:
+        fetch(root)
+        merged = trial(root, ref, head)
+        if not merged.clean:
+            return f'NOT judged: the merge conflicts in {", ".join(merged.conflicts)}'
+        python = any(path.endswith(('.py', '.pyi')) for path in _changed(root, ref, merged.tree))
+        return _unimportable(root, ref, merged.tree) if python else ''
+    except (OSError, ValueError, subprocess.SubprocessError) as failed:
+        return f'NOT judged: {_cause(failed)}'
+
+
 def problem(
     root: Path,
     base: str,
@@ -223,18 +237,18 @@ def problem(
     fetch: Callable[[Path], None] = fetch_origin,
     compile_: Callable[[Path, Path, str], str] = compiled,
 ) -> str:
-    """Why *head* merged into ``origin/<base>`` may not land: its first compiler error, or that it was not judged."""
+    """Why *head* merged into ``origin/<base>`` does not compile, or that it was not judged; ``''`` when it does.
+
+    The imports are :func:`unimportable`'s question, seconds long, which the landing asks first.
+    """
     ref = f'refs/remotes/origin/{base}'
     try:
         fetch(root)
         merged = trial(root, ref, head)
         if not merged.clean:
             return f'NOT judged: the merge conflicts in {", ".join(merged.conflicts)}'
-        changed = _changed(root, ref, merged.tree)
-        python = any(path.endswith(('.py', '.pyi')) for path in changed)
-        why = _unimportable(root, ref, merged.tree) if python else ''
-        if why or all(unread(path) for path in changed):
-            return why
+        if all(unread(path) for path in _changed(root, ref, merged.tree)):
+            return ''
         commit = _commit(root, merged.tree, (ref, head))
         return _judged(root, commit, merged.tree, f'{head[:12]} merged into {base}', compile_)
     except (OSError, ValueError, subprocess.SubprocessError) as failed:

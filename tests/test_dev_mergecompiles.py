@@ -18,7 +18,7 @@ from lab_commons.compute import learned
 
 from dev_lab.dev import compilereceipt, forgedeadline, forgelanding, mergecompiles, throwawaytree
 from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
-from dev_lab.dev.mergecompiles import CACHE, RULE_ID, SHOWN, compiled, errors, problem, unread
+from dev_lab.dev.mergecompiles import CACHE, RULE_ID, SHOWN, compiled, errors, problem, unimportable, unread
 
 BASE = 'integrate/main'
 MANIFEST = 'rust/Cargo.toml'
@@ -107,6 +107,30 @@ def test_what_could_not_be_judged_is_refused_and_says_so(repo: Path, monkeypatch
     assert said == 'NOT judged: the forge did not answer'
     monkeypatch.setattr(mergecompiles.shutil, 'which', lambda _name: None)
     assert compiled(repo, repo, MANIFEST).startswith('NOT judged: no cargo')
+
+
+def test_an_import_the_merge_breaks_is_said_without_a_build(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = {'main': {}, 'lane': {'a binds no b': 'c.py:1'}}
+    monkeypatch.setattr(mergecompiles, 'unbound', lambda _r, tree: said['main' if 'refs/' in tree else 'lane'])
+    monkeypatch.setattr(mergecompiles, '_changed', lambda *_a: ['c.py'])
+    asked = unimportable(repo, BASE, 'lane', fetch=lambda _root: None)
+    assert asked == 'python import: a binds no b, asked at c.py:1'
+    monkeypatch.setattr(mergecompiles, '_changed', lambda *_a: ['a.rs'])
+    assert unimportable(repo, BASE, 'lane', fetch=lambda _root: None) == '', 'PLANTED CONTROL: no Python changed'
+    assert unimportable(repo, BASE, 'f' * 40, fetch=lambda _root: None).startswith('NOT judged')
+
+
+def test_one_refusal_names_the_broken_import_and_the_lost_test_and_compiles_nothing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-24: a landing was refused for a lost test, then for an import, each after the whole audit again."""
+    asked: list[str] = []
+    monkeypatch.setattr(mergecompiles, 'unimportable', lambda *_a: asked.append('imports') or 'python import: a')
+    monkeypatch.setattr(forgelanding, 'landing_losses', lambda *_a: (asked.append('losses') or ('test t',), ''))
+    monkeypatch.setattr(mergecompiles, 'problem', lambda *_a: asked.append('compile') or '')
+    walls = forgelanding.merged_walls(repo, BASE, 'lane', 'lane')
+    assert [wall.rule for wall in walls] == [RULE_ID, forgelanding.LOST_TEST]
+    assert asked == ['imports', 'losses']
 
 
 def test_break_glass_asks_it_last_and_refuses_by_its_rule(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -12,31 +12,28 @@ the merge that dropped each one missing.
 
 THE MERGE DECISION AND BREAK-GLASS BOTH HOLD ON IT (user ruling toolchain D269, added to the list of D172 and D177). A
 history the audit cannot read is no lost test: break-glass says so and lands, the merge decision waits.
-A lane asks it alone, before it hands its branch back: ``python -m dev_lab.dev.mergeloss``.
+A lane asks it with the landing's other questions before it hands its branch back (:mod:`dev_lab.dev.forgelanding`).
 """
 
 from __future__ import annotations
 
-import argparse
 import re
-import sys
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from lab_commons.log import emit
-
 from dev_lab.dev.lanepolicy import load_policy
-from dev_lab.dev.mergeaudit import LOST, TRAILER, Read, audit, losses_named, rows_of, suspects
+from dev_lab.dev.mergeaudit import LOST, TRAILER, Read, audit, losses_named, rows_of
 from dev_lab.dev.mergeresolution import merges_added, messages_added
+from dev_lab.dev.mergesuspects import suspects
 from dev_lab.dev.testsource import MergeAuditError
 from dev_lab.dev.trialmerge import trial
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
 
-__all__ = ['Loss', 'landing_losses', 'main', 'said', 'undeclared_losses']
+__all__ = ['Loss', 'landing_losses', 'said', 'undeclared_losses']
 
 _PARENTS: Final = 2
 #: The ``<path>::`` an audit puts before a name two files define; one landing's audits need not agree on it.
@@ -108,32 +105,9 @@ def said(root: Path, base: str, head: str, *, roots: Sequence[str] | None = None
     return (*lost, unread) if unread else lost
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """``python -m dev_lab.dev.mergeloss [<head>] [--base <ref>]``: ask this one wall alone, before a hand-back.
-
-    Exit 0 when landing the head on the base loses no test unnamed, 1 when it does, 2 when it could not be read.
-    """
-    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.mergeloss', description=main.__doc__)
-    parser.add_argument('head', nargs='?', default='HEAD', help='the commit to land (HEAD)')
-    parser.add_argument('--base', default='', help='what it lands on (the integration branch of origin)')
-    args = parser.parse_args(argv)
-    root = Path.cwd()
-    base = args.base or f'refs/remotes/origin/{load_policy(root).integration}'
-    lost, unread = landing_losses(root, base, args.head)
-    for line in (*lost, unread):
-        if line:
-            emit(line, err=True)
-    if not lost and not unread:
-        emit(f'{args.head} on {base} loses no test unnamed')
-    return 1 if lost else 2 if unread else 0
-
-
 def _bare(test: str) -> str:
     return _PATH.sub('', test)
 
 
 # ORIGINAL: 2026-12-22, the landing's re-audit of the merges a pull request adds
 __provenance__ = ('original',)
-
-if __name__ == '__main__':
-    sys.exit(main())

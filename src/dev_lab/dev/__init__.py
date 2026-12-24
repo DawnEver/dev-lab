@@ -662,6 +662,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.compilereceipt` -- a tree that compiled once is not compiled again by the landing.
 * :mod:`dev_lab.dev.mergedimports` -- the names a tree imports from its own Python that nothing there binds.
 * :mod:`dev_lab.dev.mergeloss` -- the landing asks it again: a test the trunk loses to a merge that names it nowhere.
+* :mod:`dev_lab.dev.mergesuspects` -- which merges of a branch can have lost a test: the few the landing audits.
 * :mod:`dev_lab.dev.testsource` -- the tests a Python or Rust file defines, by name and fingerprint.
 * :mod:`dev_lab.dev.rangebase` -- the family's one answer to where *head*'s range starts, for every range-reading check.
 * :mod:`dev_lab.dev.mergeresolution` -- a conflicted merge names, per conflicted file, how it was resolved and why.
