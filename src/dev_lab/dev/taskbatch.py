@@ -418,6 +418,7 @@ def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: 
         return f'[task] would record one request for:\n{listed}'
     code = taskauthority.request(ledger(), items)
     return (
-        f'[task] one request for:\n{listed}\nAsk the user to reply `approve {code}`; then run '
-        f'python -m dev_lab.dev.task apply {code}'
+        f'[task] one request for:\n{listed}\nAsk the user to reply `approve {code}` before {taskauthority.dies()} and '
+        f'tell them that hour; then run python -m dev_lab.dev.task apply {code}\n'
+        'Unanswered by then, the code grants nothing: run this request again and ask with the new code'
     )

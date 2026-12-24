@@ -67,6 +67,7 @@ import secrets
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, cast
 
@@ -91,6 +92,7 @@ __all__ = [
     'approve',
     'asks',
     'consume',
+    'dies',
     'grant_from_prompt',
     'main',
     'problem',
@@ -214,6 +216,12 @@ def request(ledger: Path, items: Sequence[dict[str, str]], *, now: float | None 
         append(file, {'event': 'requested', 'code': code, 'items': [dict(i) for i in items],
                        'at': time.time() if now is None else now})  # fmt: skip
     return code
+
+
+def dies(now: float | None = None) -> str:
+    """The hour a request or grant recorded at *now* stops counting (:data:`TTL_S`), in this machine's time."""
+    end = datetime.fromtimestamp((time.time() if now is None else now) + TTL_S, UTC).astimezone()
+    return f'{end:%H:%M (UTC%z)}'
 
 
 def requested(ledger: Path, code: str) -> list[dict[str, str]]:

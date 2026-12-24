@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,21 @@ def test_one_invalid_item_refuses_the_whole_batch_naming_it(ledger: Path, tmp_pa
     assert taskgrantstore.events(ledger) == before, 'nothing was requested'
     said = taskbatch.run('request', ['close', 'live'], cwd=tmp_path)
     assert 'apply' in said, 'planted control: a valid batch is recorded'
+
+
+def test_a_request_says_the_hour_its_code_dies_and_how_to_renew_it(
+    ledger: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seen 2026-12-24: two codes stood before the user for hours after they had died, and nothing had said so."""
+    del ledger
+    _open('live', _Forge())
+    end = datetime.fromtimestamp(1_800_000_000.0 + taskauthority.TTL_S, UTC).astimezone()
+    hour = taskauthority.dies(1_800_000_000.0)
+    assert hour == f'{end:%H:%M} (UTC{end:%z})'
+    monkeypatch.setattr(taskauthority, 'dies', lambda: hour)
+    said = taskbatch.run('request', ['close', 'live'], cwd=tmp_path)
+    assert f'before {hour}' in said
+    assert 'run this request again' in said
 
 
 def test_a_batch_file_names_its_wrong_table_or_field(ledger: Path, tmp_path: Path) -> None:
