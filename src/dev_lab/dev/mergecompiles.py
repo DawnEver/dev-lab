@@ -245,7 +245,7 @@ def _judged(root: Path, commit: str, tree_id: str, what: str, compile_: Callable
     keys = {one: compilereceipt.key(root, tree_id, one, _CHECK) for one in cargostep.workspaces_at(root, commit)}
 
     def unjudged() -> dict[str, dict[str, object]]:
-        asked = {}
+        asked: dict[str, dict[str, object]] = {}
         for one, key in keys.items():
             if at := compilereceipt.held(root, key):
                 emit(f'[breakglass] {RULE_ID}: {what} ({one}) is tree {tree_id[:12]}, which compiled {at}', flush=True)
@@ -312,7 +312,7 @@ def main(argv: Sequence[str] | None = None, *, compile_: Callable[[Path, Path, s
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.mergecompiles', description=main.__doc__)
     parser.add_argument('commit', nargs='?', default='HEAD', help='the committed head to compile (HEAD)')
     asked: str = parser.parse_args(argv).commit
-    root = Path.cwd()
+    root, tree = Path.cwd(), ''
     try:
         commit, tree = (_resolved(root, f'{asked}^{{{kind}}}') for kind in ('commit', 'tree'))
         why = _judged(root, commit, tree, commit[:12], compile_)
