@@ -12,7 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TypedDict
@@ -924,7 +924,7 @@ def test_a_shell_shaped_build_key_is_refused(what: str, key: str) -> None:
         look.command_of(what, key, ROOT)
 
 
-def _stream(folder: Path, name: str, age: int, *lines: dict[str, object]) -> None:
+def _stream(folder: Path, name: str, age: int, *lines: Mapping[str, object]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     file = folder / name
     file.write_text(''.join(json.dumps(line) + '\n' for line in lines) + '{"item": 0, "id": "torn', encoding='utf-8')
