@@ -14,8 +14,9 @@ derived from what each is FOR, not from what happens to name it:
   or, when a recorded part of it concluded FAIL, for ``failed_keep`` (ruled 30 days) to diagnose, its state with
   it (:mod:`dev_lab.dev.retentionfailed`). A file is the binding resource, so within that window only the newest
   ``runs_keep`` failed runs of each part keep a live tree; an older one is PACKED into one ``runs/<sha>/tree.tar``
-  (``tree-packed``, never while in flight) and the tar goes with the window (``tree-not-in-flight``); a tree holds
-  only a commit the cache keeps, so no reclaim loses work. Before an unrecorded run's tree goes its round's stream is
+  without its build caches (``tree-packed``, never while in flight) and the tar goes with the window
+  (``tree-not-in-flight``); a tree holds only a commit the cache keeps, so no reclaim loses work. Before an unrecorded
+  run's tree goes its round's stream is
   KEPT as one file beside its state (:func:`lab_commons.hpc.records.stream_sources`). A run kept in the retired
   many-file shape (``runs/<sha>/streams/<tag>.txt``) is upgraded into that one file, ``streams-upgraded``.
   A re-run of the sha re-adds the tree from the bare cache (its env lives apart, keyed). Keeping the newest

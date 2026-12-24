@@ -6,6 +6,7 @@ import tarfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Final
 
 from lab_commons.hpc.records import kept_text
 
@@ -57,9 +58,19 @@ def remove(doomed: Doomed) -> None:
         doomed.path.unlink(missing_ok=True)
 
 
+#: Where every tool and build cache of a checkout lives (user ruling 2026-11-24), below its root.
+CACHES: Final = 'output/cache'
+
+
 def _pack(tree: Path) -> None:
-    """*tree* as ONE ``<tree>.tar`` beside it, written whole before it is renamed into place (then *tree* goes)."""
+    """*tree* as ONE ``<tree>.tar`` beside it, written whole before it is renamed into place (then *tree* goes).
+
+    Without its :data:`CACHES`: a build makes them again and nobody diagnoses a failure from them. Measured 2026-12-24
+    on a verification account, they were 16.7 GB of one 21 GB tree whose logs are 0.1 GB; packed for 30 days, such
+    trees filled the account's byte quota while its files stood at half of theirs.
+    """
+    caches = f'{tree.name}/{CACHES}'
     part = tree.with_name(f'{tree.name}.tar.part')
     with tarfile.open(part, 'w') as tar:
-        tar.add(tree, arcname=tree.name)
+        tar.add(tree, arcname=tree.name, filter=lambda one: None if one.name == caches else one)
     part.replace(tree.with_name(f'{tree.name}.tar'))
