@@ -10,6 +10,7 @@ from pathlib import Path
 
 from lab_commons.outcomes import Cell, Reason, Status
 
+from dev_lab.dev._retention_paths import Doomed, remove
 from dev_lab.dev.diskusage import Usage
 from dev_lab.dev.retention import apply, summary
 from dev_lab.dev.retentionplan import Plan, Policy, cluster_plan, load_policy
@@ -113,6 +114,20 @@ def test_apply_packs_the_tree_into_one_file_and_deletes_the_uncited(tmp_path: Pa
         assert sorted(m.name for m in tar.getmembers() if m.isfile()) == ['tree/a', 'tree/b', 'tree/sub/c']
     assert not stale.exists(), 'the uncited old run is gone'
     assert done.by_rule['tree-packed'][2] == 5 - 1, 'its 5 inodes (3 files, 2 dirs) less the one tar'
+
+
+def test_a_packed_tree_leaves_out_the_caches_and_keeps_what_diagnoses(tmp_path: Path) -> None:
+    """PLANTED CONTROL: a directory named cache elsewhere, and the logs beside the caches, are packed."""
+    tree = tmp_path / 'runs' / 'old' / 'tree'
+    kept = ('output/logs/a.log', 'output/store/x/record.json', 'src/cache/b.py', 'nested/output/cache/c')
+    for name in ('output/cache/cargo/debug/big.rlib', 'output/cache/ruff/x', *kept):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(name, encoding='utf-8')
+    remove(Doomed(tree, 'tree-packed', pack=True))
+    assert not tree.exists()
+    with tarfile.open(tree.with_name('tree.tar')) as tar:
+        files = {one.name for one in tar.getmembers() if one.isfile()}
+    assert files == {f'tree/{name}' for name in kept}
 
 
 def test_a_packed_tree_goes_with_its_run_once_no_longer_cited(tmp_path: Path) -> None:
