@@ -99,6 +99,10 @@ _SCRIPT_SAID: Final = re.compile(r'^warning: \S+@\d\S*: ')
 _RUSTC_CODE: Final = re.compile(r'^E\d+$')
 
 
+#: The command cargo repeats in ``process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)``.
+_REPEATED_COMMAND: Final = re.compile(r"(process didn't exit successfully: `)([^\s`]+) [^`]*`")
+
+
 def _bounded(text: str) -> str:
     return text if len(text) <= REASON_CHARS else text[: REASON_CHARS - 3] + '...'
 
@@ -168,8 +172,12 @@ def _excerpt(output: str) -> str:
 
     Before it stand the last lines a build script said through cargo: cargo prints them above the error, and there alone
     is why a C or assembly file did not build (measured 2026-12-22: the record held the ``cc`` command, not its words).
+
+    A failed process's repeated command is cut to its program: rustc's alone fills the bound, and how it ended -- an
+    exit status, or the signal of a machine out of memory -- stands behind it (measured 2026-12-23).
     """
     lines = [text for line in output.splitlines() if (text := shown(line)) and not text.lstrip().startswith('cargo:')]
+    lines = [_REPEATED_COMMAND.sub(r'\1\2 ...`', one) for one in lines]
     at = next((n for n, one in enumerate(lines) if _ERROR.match(one) or _CODED_ERROR.match(one)), len(lines) - EXCERPT)
     at = max(0, at)
     said = [one[:REASON_CHARS] for one in lines[:at] if _SCRIPT_SAID.match(one)][-SCRIPT_LINES:]
