@@ -30,6 +30,7 @@ can reach, lowered once more when the box refuses it (:func:`dev_lab.dev.cargobo
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -52,7 +53,7 @@ from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trialmerge import trial
 
-__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'first_error', 'main', 'problem', 'unread']
+__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'errors', 'main', 'problem', 'unread']
 
 RULE_ID: Final = 'MERGED-RESULT-COMPILES'
 DOOR: Final = (
@@ -63,8 +64,10 @@ DOOR: Final = (
 WALL_S: Final = 3600.0
 #: The build cache under the main checkout, beside its other tool caches.
 CACHE: Final = 'output/cache/cargo/landing'
-#: The command of the ruling, after ``cargo``.
-_CHECK: Final = ('check', '--workspace', '--tests', '--locked')
+#: The command of the ruling, after ``cargo``; it goes on past a broken crate, so one run names every error.
+_CHECK: Final = ('check', '--workspace', '--tests', '--locked', '--keep-going')
+#: The most compiler errors one refusal lists; it says how many more there are.
+SHOWN: Final = 20
 _ERROR: Final = re.compile(r'^error(?:\[\w+\])?: .+')
 _AT: Final = re.compile(r'^\s*--> (?P<at>\S+)')
 #: Directories holding agent, editor and CI configuration or prose: no build reads them.
@@ -82,14 +85,24 @@ def unread(path: str) -> bool:
     )
 
 
-def first_error(output: str) -> str:
-    """The first compiler error of cargo's *output* with its place; its last line when it names none."""
+def errors(output: str) -> str:
+    """Every compiler error of cargo's *output* with its place, each once; its last line when it names none.
+
+    An error without a place (``could not compile``) only repeats the placed ones, so it is told when it stands alone.
+    """
     lines = output.splitlines()
+    placed: dict[str, None] = {}
+    bare: dict[str, None] = {}
     for n, line in enumerate(lines):
         if _ERROR.match(line):
             place = next((found['at'] for one in lines[n + 1 : n + 6] if (found := _AT.match(one))), '')
-            return f'{line.strip()} at {place}' if place else line.strip()
-    return next((line.strip() for line in reversed(lines) if line.strip()), 'cargo said nothing')
+            (placed if place else bare)[f'{line.strip()} at {place}' if place else line.strip()] = None
+    if not (found := list(placed) or list(bare)[:1]):
+        return next((line.strip() for line in reversed(lines) if line.strip()), 'cargo said nothing')
+    if len(found) == 1:
+        return found[0]
+    more = f' | and {len(found) - SHOWN} more' if len(found) > SHOWN else ''
+    return f'{len(found)} errors: {" | ".join(found[:SHOWN])}{more}'
 
 
 def _origin(root: Path) -> str:
@@ -121,7 +134,7 @@ def compiled(root: Path, tree: Path, manifest: str) -> str:
             if record is not None:
                 heavybox.learn_cargo(repo, record, key, source, jobs=cost['cpu'])
             if not (cut := heavybox.refused(record)):
-                return f'cargo check {manifest}: {first_error(output)}' if code else ''
+                return f'cargo check {manifest}: {errors(output)}' if code else ''
             if attempt or record is None:
                 said = ''
                 break
@@ -133,14 +146,25 @@ def compiled(root: Path, tree: Path, manifest: str) -> str:
 def _ran(
     argv: list[str], *, root: Path, tree: Path, cost: dict[str, float], outcome: Path
 ) -> tuple[int, str, Path | None]:
-    """*argv* run in *tree* through the box at *cost*: its exit code, its output and the box's record (or ``None``)."""
+    """*argv* run in *tree* through the box at *cost*: its exit code, its output and the box's record (or ``None``).
+
+    The output is a file beside the cache, written as it comes and named before the run: a wait for the box or for the
+    cache's lock stands in it, so it is told from compiling.
+    """
+    target = (repo_main(root) or root) / CACHE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    log = target.with_name(f'{target.name}-{os.getpid()}.log')
+    emit(f'[breakglass] {RULE_ID}: live output: {log}', flush=True)
     run, record = heavybox.boxed(argv, _CHECK[0], root=tree, queue_s=heavybox.WAIT_S, outcome=outcome, cost=cost)
-    done = _door.run(
-        run, cwd=tree, input='', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
-        errors='replace', timeout=heavybox.WAIT_S + WALL_S, check=False,
-        env=child_env({'PYO3_PYTHON': sys.executable, 'CARGO_TARGET_DIR': str((repo_main(root) or root) / CACHE)}),
-    )  # fmt: skip
-    return done.returncode, done.stdout, record
+    with log.open('wb') as live:
+        done = _door.run(
+            run, cwd=tree, stdin=subprocess.DEVNULL, stdout=live, stderr=subprocess.STDOUT,
+            timeout=heavybox.WAIT_S + WALL_S, check=False,
+            env=child_env({'PYO3_PYTHON': sys.executable, 'CARGO_TARGET_DIR': str(target)}),
+        )  # fmt: skip
+    output = log.read_text(encoding='utf-8', errors='replace')
+    log.unlink(missing_ok=True)
+    return done.returncode, output, record
 
 
 def _changed(root: Path, base: str, tree: str) -> list[str]:

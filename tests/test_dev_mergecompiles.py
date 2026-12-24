@@ -17,7 +17,7 @@ from lab_commons.compute import learned
 
 from dev_lab.dev import compilereceipt, forgedeadline, forgelanding, mergecompiles, throwawaytree
 from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
-from dev_lab.dev.mergecompiles import CACHE, RULE_ID, compiled, first_error, problem, unread
+from dev_lab.dev.mergecompiles import CACHE, RULE_ID, SHOWN, compiled, errors, problem, unread
 
 BASE = 'integrate/main'
 MANIFEST = 'rust/Cargo.toml'
@@ -189,14 +189,27 @@ def test_a_box_that_cannot_reach_even_one_job_is_said_at_once(
     assert len(boxed) == 1
 
 
-def test_the_first_error_carries_its_place() -> None:
+def test_an_error_carries_its_place() -> None:
     output = (
         '   Compiling a v0.1.0\nwarning: unused\n  --> src/w.rs:1:1\n'
         'error[E0425]: cannot find function `old` in this scope\n --> crates/a/src/b.rs:7:5\n  |\n'
         'error: could not compile `a` (lib) due to 1 previous error\n'
     )
-    assert first_error(output) == 'error[E0425]: cannot find function `old` in this scope at crates/a/src/b.rs:7:5'
-    assert first_error('x\nKilled\n') == 'Killed'
+    assert errors(output) == 'error[E0425]: cannot find function `old` in this scope at crates/a/src/b.rs:7:5'
+    assert errors('x\nKilled\n') == 'Killed'
+    assert errors('error: could not compile `a` (lib)\n') == 'error: could not compile `a` (lib)', 'alone, it is told'
+
+
+def test_every_error_is_listed_once_and_the_rest_counted() -> None:
+    """A landing took one compile for each error, for each run named its first alone (2026-12-24)."""
+
+    def said(count: int) -> str:
+        return ''.join(f'error[E0062]: field `f{n}` twice\n --> src/a.rs:{n}:1\n' for n in range(count))
+
+    assert errors(said(2) + said(2)) == (
+        '2 errors: error[E0062]: field `f0` twice at src/a.rs:0:1 | error[E0062]: field `f1` twice at src/a.rs:1:1'
+    )
+    assert errors(said(SHOWN + 3)).endswith('| and 3 more')
 
 
 def test_the_verb_that_compiles_is_not_cut_by_the_forge_verb_deadline() -> None:
