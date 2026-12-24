@@ -81,7 +81,8 @@ def _door(units: Sequence[str], *, merge: bool = False) -> str:
     )
     return (
         f'{RULE}: {len(units)} file(s) no task owns{whose}: {shown}. Every source file and every data/cases/<dir> '
-        f"belongs to ONE task's modules: -- claim it: {MODULES_DOOR} (the task that will fix it), then commit again"
+        f"belongs to ONE task's modules\nDoor: claim it: {MODULES_DOOR} (the task that will fix it; several "
+        'tasks in one request: python -m dev_lab.dev.task request batch <file.toml>), then commit again'
     )
 
 

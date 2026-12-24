@@ -79,7 +79,7 @@ def _other_open(root: Path, head: str, task: str, pulls: Callable[[], Sequence[P
         return ''
     return (
         f'[forge] pr REFUSED -- {head}: task {task} already has its one open integration PR from '
-        f'{", ".join(others)} (D558, PRS-TARGET-INTEGRATION). Door: where {others[0]} is checked out, '
+        f'{", ".join(others)} (D558, PRS-TARGET-INTEGRATION)\nDoor: where {others[0]} is checked out, '
         f'git merge {head}; python -m dev_lab.dev.netverb -- git push origin {others[0]}; its PR carries the work'
     )
 

@@ -10,6 +10,7 @@ import pytest
 from _task_ledger import open_task
 
 from dev_lab.dev import ownedfiles
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.ownedfiles import assert_unowned_may_only_fall, unit_of, unowned
 from dev_lab.dev.taskmodules import MODULES_DOOR
 
@@ -119,6 +120,8 @@ def test_a_merge_whose_resolution_writes_an_unowned_file_is_refused_naming_the_d
     assert 'src/pkg/cli/b.py' in said
     assert 'written by this merge itself' in said
     assert MODULES_DOOR in said
+    assert 'task request batch' in said
+    assert names_its_door(said), 'the way on stands on its own line, or the refusal is recorded as a wall'
 
 
 def test_an_unreadable_ledger_passes_the_commit_said(tmp_path, monkeypatch, capsys) -> None:

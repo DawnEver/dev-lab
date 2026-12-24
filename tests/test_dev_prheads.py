@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from dev_lab.dev import prheads
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.forgework import PullRequest
 from dev_lab.dev.lanepolicy import policy_from
 
@@ -87,3 +88,4 @@ def test_an_integration_n_head_is_refused_while_another_task_head_is_open(tmp_pa
     )
     assert 'pr/meshing/integration ' in said
     assert 'git merge pr/meshing/integration-2' in said
+    assert names_its_door(said)

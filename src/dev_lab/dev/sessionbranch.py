@@ -343,7 +343,8 @@ def _misnamed(root: Path, local: str, target: str, sha: str, old: str) -> list[s
         return [f'{P2}: the local branch {branch} is published only as {branch}, not {target}; {exit_text}']
     if target in MACHINE_BRANCHES:
         return []
-    return [f'{P2}: {target} is published only from a local branch, not {named}; {_publish_door(root, target, sha)}']
+    door = _publish_door(root, target, sha)
+    return [f'{P2}: {target} is published only from a local branch, not {named}\n    Door: {door}']
 
 
 #: The restore door every bare-tip refusal names (#1991): a lost branch returns at a tip its local branch holds.
@@ -359,11 +360,11 @@ def _publish_door(root: Path, target: str, sha: str) -> str:
     if tree is not None:
         return (
             f'{target} is checked out in the worktree {tree.as_posix()}; move it there to {sha[:12]} and push from '
-            f'there: `git -C {tree.as_posix()} push origin {target}`{_RESTORE.format(target=target)}'
+            f'there: python -m dev_lab.dev.netverb -- git push origin {target}{_RESTORE.format(target=target)}'
         )
     return (
         f'point the local branch at the tip and push it as itself: `git branch -f {target} {sha}` '
-        f'then `git push origin {target}`{_RESTORE.format(target=target)}'
+        f'then python -m dev_lab.dev.netverb -- git push origin {target}{_RESTORE.format(target=target)}'
     )
 
 

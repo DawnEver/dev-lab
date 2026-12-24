@@ -458,9 +458,8 @@ def test_a_killed_compiler_says_how_it_ended_behind_its_long_command() -> None:
         'error: could not compile `contracts` (lib)\n\nCaused by:\n'
         f"  process didn't exit successfully: `{command}` (signal: 9, SIGKILL: kill)\n"
     )
-    said = _cargo_failures.cells('cargo doc', 'doc', 101, output)['cargo doc'].cell.reason
-    assert said is not None
-    assert "process didn't exit successfully: `/r/bin/rustc ...` (signal: 9, SIGKILL: kill)" in said.text
+    said = _cargo_failures.item_result('cargo doc', 'doc', 101, output)['reason']['text']
+    assert "process didn't exit successfully: `/r/bin/rustc ...` (signal: 9, SIGKILL: kill)" in said
 
 
 def test_a_failing_tests_reason_is_bounded() -> None:

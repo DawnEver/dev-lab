@@ -621,6 +621,7 @@ def test_any_branch_published_under_another_name_is_refused(repo: Path, spec: st
     done = _push(repo, spec)
     assert done.returncode != 0, done.stderr
     assert P2 in done.stderr
+    assert names_its_door(done.stderr)
     assert _remote(repo, 'lane/y') == ''
 
 
