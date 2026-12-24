@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import shutil
 import sys
@@ -23,8 +22,10 @@ from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
+from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev.backgroundrun import common_dir
+from dev_lab.dev.harness import child_env
 
 __all__ = ['held', 'key', 'path_of', 'write']
 
@@ -38,13 +39,14 @@ def key(root: Path, tree: str, manifest: str, command: Sequence[str]) -> dict[st
     if rustc := shutil.which('rustc'):  # without one nothing compiles here, so no receipt is ever written
         said = _door.run([rustc, '-vV'], cwd=root, capture_output=True, text=True, encoding='utf-8', timeout=120,
                          check=True).stdout  # fmt: skip
+    env = child_env({})  # what the compile itself is given
     return {
         'tree': tree,
         'manifest': manifest,
         'command': list(command),
         'rustc': said,
         'python': f'{sys.version} {platform.machine()}',
-        'flags': {name: os.environ.get(name, '') for name in _FLAGS},
+        'flags': {name: env.get(name, '') for name in _FLAGS},
     }
 
 
@@ -70,9 +72,7 @@ def write(root: Path, asked: dict[str, object]) -> None:
     path = path_of(root, asked)
     path.parent.mkdir(parents=True, exist_ok=True)
     row = {'key': asked, 'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
-    part = path.with_suffix(f'.{os.getpid()}.part')
-    part.write_text(json.dumps(row, indent=1) + '\n', encoding='utf-8')
-    part.replace(path)
+    durable_text(path, json.dumps(row, indent=1) + '\n')
 
 
 # ORIGINAL: 2026-12-24, integrator request: a landing compiles no tree its lane has compiled
