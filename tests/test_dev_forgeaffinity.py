@@ -19,6 +19,7 @@ from dev_lab.dev import forgeaffinity, forgehosts
 from dev_lab.dev.forgeaffinity import (
     DEFERRED,
     HELD,
+    NEAR_ITS_QUOTA,
     NO_VERIFY_SEAT,
     ROOMIER,
     covers,
@@ -99,7 +100,8 @@ def _roomy(host: str, files: float, *, cpu: float = 90.0, held: bool = False) ->
 def test_a_part_goes_to_the_verify_account_with_room_only_while_it_can_take_it() -> None:
     """Measured 2026-12-22: the account at 84 % of its files held 25 parts, the one at 57 % held 5.
 
-    PLANTED CONTROLS: like room, no core left, a held tick, no quota read here, and a head this seat already runs.
+    PLANTED CONTROLS: like room, no core left, a held tick, a quota near its line, no quota read here, and a head
+    this seat already runs.
     """
     part = _part('a' * 40, age_min=1)
 
@@ -110,6 +112,8 @@ def test_a_part_goes_to_the_verify_account_with_room_only_while_it_can_take_it()
     assert leaves(_roomy('ada/other', 500_000)) == ''
     assert leaves(_roomy('ada/other', 900_000, cpu=0)) == ''
     assert leaves(_roomy('ada/other', 900_000, held=True)) == ''
+    near = dataclasses.replace(_roomy('ada/other', 900_000), facts={NEAR_ITS_QUOTA: True})
+    assert leaves(near) == '', 'its bytes are near their line: past it the account takes nothing'
     assert leaves(_roomy('ada/other', 900_000), files=None) == ''
     assert leaves(_roomy('ada/other', 900_000), runs=(part.sha,)) == ''
 

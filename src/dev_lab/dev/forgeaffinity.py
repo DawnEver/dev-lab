@@ -27,8 +27,11 @@ record's ``claims``, which lapse alone.
 AMONG THE VERIFY ACCOUNTS, A PART GOES TO THE ONE WITH ROOM (:func:`roomier`): each claims alone, so the one whose
 tick comes round first took everything (measured 2026-12-22: one account at 84 % of its file quota held 25 parts, the
 other at 57 % held 5). A seat waits, named :data:`ROOMIER`, while another live card covering the part shows
-:data:`TIMES_THE_ROOM` times its own free files and has cores and submits left. It never waits for a card whose tick
-is held (:meth:`~dev_lab.dev.forgehosts.HostCard.held_only`), nor for a head it already runs a part of: a second
+:data:`TIMES_THE_ROOM` times its own free files and has cores and submits left. It never waits for an account near a
+line of its quota (:data:`NEAR_ITS_QUOTA`), whatever files it shows: past the line it takes nothing (measured
+2026-12-24: an account between 88 % and 91 % of its bytes showed a million free files, so the other left it the trunk,
+and none ran it). It never waits for a card whose tick is held
+(:meth:`~dev_lab.dev.forgehosts.HostCard.held_only`), nor for a head it already runs a part of: a second
 account would build the same tree again.
 
 An affined seat's own uncovered work -- another repo, research -- is never deferred. Nothing is reserved or
@@ -63,6 +66,7 @@ from dev_lab.dev.platformparts import part_context
 __all__ = [
     'DEFERRED',
     'HELD',
+    'NEAR_ITS_QUOTA',
     'NO_VERIFY_SEAT',
     'ROOMIER',
     'TIMES_THE_ROOM',
@@ -91,6 +95,8 @@ HELD: Final = 'the allocation holds'
 
 #: How a part waits that a live verify account with more free files covers.
 ROOMIER: Final = 'left to the account with more free files'
+#: The card fact of an account whose quota, bytes or files, stands at or past the ``[retention]`` pressure line.
+NEAR_ITS_QUOTA: Final = 'near_quota'
 #: How many times this seat's free files another card must show: twice, so two accounts of like room both claim.
 TIMES_THE_ROOM: Final = 2.0
 
@@ -213,6 +219,7 @@ def roomier(
         and card.verify
         and not card.stale(now)
         and not card.held_only(now)
+        and not card.facts.get(NEAR_ITS_QUOTA)
         and float(card.supply.get('files', 0.0)) >= max(1.0, TIMES_THE_ROOM * files)
         and all(float(card.supply.get(name, 0.0)) >= 1 for name in ('cpu', 'submits'))
     ]
