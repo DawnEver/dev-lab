@@ -66,6 +66,7 @@ from lab_commons.resources import Engine
 
 from dev_lab.dev import cargostep, cargowall, casestep, hpcusage, quotawatch
 from dev_lab.dev.diskusage import Usage, read_usage
+from dev_lab.dev.forgeaffinity import NEAR_ITS_QUOTA
 from dev_lab.dev.forgecarry import carry_from, env_carries, read_by
 from dev_lab.dev.forgedemand import seat_builds
 from dev_lab.dev.forgeoom import learn_floors, oom_floors, task_files, task_items
@@ -376,6 +377,7 @@ class SlurmCluster:
             'qos': qos,
             'partitions': {name: part.max_minutes for name, part in snapshot.partitions.items() if part.up},
             'storage': quotawatch.card(usage, policy),
+            NEAR_ITS_QUOTA: quotawatch.judge(usage, policy).near,
             'untagged': sum(s.usage[''].tasks for s, _, _ in read if '' in s.usage),  # hpc.slurm.stream_of
         }
         day = hpcusage.parse(shell(hpcusage.COMMAND, None))  # the ONE sacct read: the budget's and the card's

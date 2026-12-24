@@ -110,6 +110,7 @@ def test_the_card_states_the_storage_and_says_a_full_home_claims_nothing(tmp_pat
     assert standing.supply.resources['files'] == 0.0
     assert 'files' in standing.supply.present
     assert 'AT THE FILE LIMIT' in str(standing.facts['storage'])
+    assert standing.facts['near_quota'], 'another account reads it off the card and leaves this one nothing'
 
 
 def test_the_alarm_names_the_binding_limit_and_a_foreign_directory_it_never_deletes(tmp_path: Path) -> None:
