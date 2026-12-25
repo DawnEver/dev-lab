@@ -11,11 +11,14 @@ from pathlib import Path
 
 from dev_lab.dev.devdocs import (
     CANONICAL_TREE,
+    INDEX,
     PAGES,
     Page,
     docs_dir,
     missing_pages,
+    pinned_base,
     pointer_table,
+    render,
     slugs,
 )
 
@@ -75,3 +78,22 @@ def test_the_pointer_table_is_generated_from_the_rows() -> None:
     assert pointer_table('https://example.invalid/dev/', (Page('s', 'T', 'what'),)).endswith(
         '| [T](https://example.invalid/dev/s.md) | what |'
     )
+
+
+def test_a_relock_renders_the_table_at_the_pinned_commit_and_nothing_else(tmp_path: Path) -> None:
+    """2026-12-25: two repos' tables held an old commit, and every link carried the lock's ``?branch=``."""
+    sha = 'c' * 40
+    lock = (
+        f'[[package]]\nname = "dev-lab"\nsource = {{ git = "https://github.com/o/dev-lab.git?branch=a%2Fb#{sha}" }}\n'
+    )
+    (tmp_path / 'uv.lock').write_text(lock, encoding='utf-8')
+    assert pinned_base(lock) == f'https://github.com/o/dev-lab/blob/{sha}/{CANONICAL_TREE}'
+    index = tmp_path / INDEX
+    assert render(tmp_path).endswith('holds no pointer table')
+    index.parent.mkdir(parents=True)
+    index.write_text(
+        '# Mine\n\n| page | what it covers |\n|---|---|\n| [Old](x) | y |\n\nafter | a | bar\n', encoding='utf-8'
+    )
+    assert render(tmp_path).endswith('rendered')
+    assert index.read_text(encoding='utf-8') == f'# Mine\n\n{pointer_table(pinned_base(lock))}\n\nafter | a | bar\n'
+    assert render(tmp_path).endswith('current')

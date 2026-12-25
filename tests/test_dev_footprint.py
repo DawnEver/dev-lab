@@ -410,3 +410,58 @@ def test_one_pass_reads_sites_and_the_breadth_first_dynamic_as_three_walks_did()
     assert parsed.dynamic == 'subprocess'
     assert parsed.sites == (('json', 'inside f()'), ('subprocess', 'at module level'), ('pkg', 'at module level'))
     assert 'src/pkg/util.py' in parsed.candidates
+
+
+NATIVE = frozenset({'native_ext'})
+NONE: frozenset[str] = frozenset()
+_CONFTEST = """
+import pytest
+
+@pytest.fixture
+def solver():
+    import native_ext
+    return native_ext
+
+@pytest.fixture
+def case(solver):
+    return solver
+
+@pytest.fixture(name='renamed')
+def _hidden():
+    import native_ext
+"""
+
+
+@pytest.mark.parametrize(
+    ('conftest', 'test', 'natives'),
+    [
+        (_CONFTEST, 'def test_a():\n    pass\n', NONE),
+        (_CONFTEST, 'def test_a(solver):\n    pass\n', NATIVE),
+        (_CONFTEST, 'def test_a(case):\n    pass\n', NATIVE),
+        (_CONFTEST, 'def test_a(renamed):\n    pass\n', NATIVE),
+        (_CONFTEST, "import pytest\npytestmark = pytest.mark.usefixtures('case')\ndef test_a():\n    pass\n", NATIVE),
+        (_CONFTEST, "def test_a(request):\n    request.getfixturevalue('solver')\n", NATIVE),
+        (_CONFTEST, "def test_a(request, tmp_path):\n    request.getfixturevalue('x' + tmp_path.name)\n", NATIVE),
+        (_CONFTEST.replace('@pytest.fixture\ndef solver', '@pytest.fixture(autouse=True)\ndef solver'),
+         'def test_a():\n    pass\n', NATIVE),
+        (_CONFTEST + '\ndef helper():\n    import native_ext\n', 'def test_a():\n    pass\n', NATIVE),
+        (_CONFTEST, 'from tests.base import Base\nclass TestA(Base):\n    pass\n', NATIVE),
+    ],
+)  # fmt: skip
+def test_a_fixtures_import_is_the_import_of_the_tests_that_get_it(
+    conftest: str, test: str, natives: frozenset[str]
+) -> None:
+    """2026-12-25: 900 of a consumer's 926 test files reached its native, most by a fixture they never get.
+
+    PLANTED CONTROL: the footprint a verdict is carried by counts the fixture's import for every test.
+    """
+    prints = _synthetic(
+        {
+            'tests/conftest.py': conftest,
+            'tests/test_a.py': test,
+            'tests/base.py': 'class Base:\n    def test_b(self, solver):\n        pass\n',
+        }
+    )
+    reached = {name for _module, name, _where in prints.imports('tests/test_a.py').sites}
+    assert reached & NATIVE == natives
+    assert 'import:native_ext' in prints.of('tests/test_a.py').paths

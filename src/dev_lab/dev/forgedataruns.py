@@ -12,16 +12,21 @@ run only through :data:`dev_lab.dev.datadeps.OVERRIDE`.
 
 THE RESULT GOES THROUGH THE OUTBOX (:mod:`dev_lab.dev.forgeoutbox`), like every test part, as a
 ``tests/consumer:<member>`` status addressed to the DATA repo (:attr:`~dev_lab.dev.forgeoutbox.Post.repo`);
-the serve's own flush delivers it. A head whose context the data repo already holds is not run again.
+the serve's own flush delivers it. A head whose context the data repo already holds is not run again. Only verify's
+exit 1 is a red test; any other code past 0 (a refusal, nothing settled) is no verdict and posts ``error``, and both
+name verify's own last line (2026-12-25: ``exit 2`` alone sent its reader to a host's log).
 """
 
 from __future__ import annotations
 
+import re
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from lab_commons import launch
 from lab_commons.home import repos
+from lab_commons.log import emit
 
 from dev_lab.dev import dataconsumers, datadeps
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm
@@ -41,6 +46,8 @@ if TYPE_CHECKING:
 __all__ = ['RUN_TIMEOUT_S', 'serve_step', 'step']
 
 _SYNC: Final = ('-m', 'dev_lab.dev.datadeps', 'sync')
+#: A line naming a rule that refused (``DECLARED-LAYOUT: ...``), or verify's own verdict on why nothing ran.
+_REFUSAL: Final = re.compile(r'[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |verify: (?:refused|inconclusive)')
 
 
 def step(
@@ -49,14 +56,14 @@ def step(
     *,
     pulls: Callable[[str], Sequence[PullRequest]],
     decided: Callable[[str, str], Collection[str]],
-    execute: Callable[[list[str], Path, Mapping[str, str]], int],
+    execute: Callable[[list[str], Path, Mapping[str, str]], tuple[int, str]],
     interpreter: Callable[[Path], Path],
     say: Callable[[str], None],
 ) -> None:
     """Run and queue every consumer run *root* (the family member *member*) owes an open data PR.
 
     *pulls* lists a data repo's open PRs, *decided* the contexts a commit already holds there, *execute* runs an
-    argv in a directory with an environment and returns its exit code -- each a seam a test fakes.
+    argv in a directory with an environment and returns its exit code and output -- each a seam a test fakes.
     """
     urls = sorted({dep.url for dep in datadeps.declared(root, overridden=False)})
     for url in urls:
@@ -70,13 +77,13 @@ def step(
                 python = str(interpreter(run.root))
                 env = child_env(run.env)
                 execute([python, *_SYNC], run.root, env)
-                code = execute([python, *run.argv[1:]], run.root, env)
+                code, output = execute([python, *run.argv[1:]], run.root, env)
                 restored = child_env(drop=(datadeps.OVERRIDE,))
                 execute([python, *_SYNC], run.root, restored)  # the copy goes back to the pin
-                state = 'success' if code == 0 else 'failure'
-                enqueue(
-                    root, Post(pull.head_sha, run.context, state, f'{member} at #{pull.number}: exit {code}', repo=url)
-                )
+                state = {0: 'success', 1: 'failure'}.get(code, 'error')
+                why = f': {_said(output)}' if code else ''
+                text = f'{member} at #{pull.number}: exit {code}{why}'
+                enqueue(root, Post(pull.head_sha, run.context, state, text, repo=url))
                 say(f'[serve] {run.context} on {url} #{pull.number} {pull.head_sha[:12]}: {state}')
 
 
@@ -90,8 +97,19 @@ def _member(root: Path) -> str:
     return next((name for name, path in repos().items() if Path(path).resolve() == mine), root.name)
 
 
-def _execute(argv: list[str], cwd: Path, env: Mapping[str, str]) -> int:
-    return launch.run(argv, cwd=cwd, env=dict(env), check=False, timeout=RUN_TIMEOUT_S).returncode
+def _said(output: str) -> str:
+    """The line of verify's *output* naming why it did not pass: its first refusal, else its last line."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    return next((line for line in lines if _REFUSAL.match(line)), lines[-1] if lines else 'it said nothing')
+
+
+def _execute(argv: list[str], cwd: Path, env: Mapping[str, str]) -> tuple[int, str]:
+    done = launch.run(
+        argv, cwd=cwd, env=dict(env), check=False, timeout=RUN_TIMEOUT_S, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
+    )  # fmt: skip
+    emit(done.stdout, flush=True)
+    return done.returncode, done.stdout
 
 
 def serve_step(root: Path, *, say: Callable[[str], None], alarm: Callable[[Alarm], object]) -> None:

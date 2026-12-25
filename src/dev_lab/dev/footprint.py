@@ -16,7 +16,7 @@ what the test can read, so it is built to be WIDE, never hopeful:
 * the TOP-LEVEL NAME of every absolute import in the closure, as the pseudo-path ``import:<name>``
   (:data:`IMPORT`) -- the door through which a :data:`LOCK` change reaches a test
   (:func:`dev_lab.dev.lockreach.resolve_lock`);
-* a module in the closure that can REACH THE REPO BY PATH (:func:`_reads_by_path`: ``__file__``,
+* a module in the closure that can REACH THE REPO BY PATH (:mod:`dev_lab.dev._footprint_parse`: ``__file__``,
   ``import_module``, ``subprocess``, a cwd, a pytest path attribute, a string literal starting with a
   tracked top-level name) makes the footprint EVERYTHING -- unless the repo declares what it reads::
 
@@ -32,7 +32,9 @@ Rendered workflows (``.github/workflows/**``) are no Python, so they reach a tes
 
 WHAT A TEST IMPORTS is a narrower question (:meth:`Footprints.imports`, asked by :mod:`dev_lab.dev.nativescope`): a
 read by path loads no extension, so that walk goes past it, and only a module that can import by a name the AST
-cannot see (:data:`_DYNAMIC_MODULES`, :data:`_DYNAMIC_NAMES`) leaves the answer open.
+cannot see (:mod:`dev_lab.dev._footprint_parse`) leaves the answer open. An import inside the body of a
+conftest fixture the test does not get is not the test's (:mod:`dev_lab.dev.fixturescope`); :meth:`Footprints.of`,
+which carries verdicts, counts it still.
 
 Globs are :func:`fnmatch.fnmatchcase` over repo-relative POSIX paths, so ``*`` crosses ``/``. A
 declaration is the consumer's statement, like any declared table: a wrong one carries a stale outcome,
@@ -41,17 +43,18 @@ so it names the reads of a module, never a hope.
 
 from __future__ import annotations
 
-import ast
 import tomllib
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev import fixturescope
+from dev_lab.dev._footprint_parse import IMPORT, Parsed, ancestors, join
+from dev_lab.dev._footprint_parse import parse as _parse
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import _GIT
 
@@ -69,35 +72,8 @@ ALWAYS: Final = frozenset({'pyproject.toml', 'pytest.ini', 'setup.cfg', 'tox.ini
 #: The lock: in every footprint while UNRESOLVED; :func:`resolve_lock` turns it into the imports it reaches.
 LOCK: Final = 'uv.lock'
 
-#: The pseudo-path prefix of an imported top-level name (module docstring).
-IMPORT: Final = 'import:'
-
 #: The one glob meaning every path.
 EVERYTHING: Final = '*'
-
-#: Modules whose import alone lets code reach a path it does not name.
-_PATH_MODULES: Final = frozenset(
-    {'subprocess', 'importlib', 'importlib_resources', 'pkgutil', 'runpy', 'pkg_resources'}
-)
-
-#: Names and attributes through which code reaches the repo (or runs arbitrary code) by path.
-_PATH_NAMES: Final = frozenset(
-    {
-        '__file__', '__path__', '__spec__', '__loader__', '__import__', 'exec', 'eval', 'import_module',
-        'getcwd', 'cwd', 'chdir', 'system', 'popen', 'rootpath', 'rootdir', 'fspath', 'invocation_params',
-        'startpath', 'datadir', 'shared_datadir', 'original_datadir',
-    }
-)  # fmt: skip
-
-#: Modules whose import lets code import a module by a name the AST cannot see (or run another interpreter);
-#: ``importlib`` is judged by its one importing name (:data:`_DYNAMIC_NAMES`), since its ``resources`` and
-#: ``metadata`` only read.
-_DYNAMIC_MODULES: Final = frozenset({'subprocess', 'runpy', 'pkgutil', 'pkg_resources', 'multiprocessing'})
-
-#: Names and attributes through which code imports by a computed name or runs arbitrary code.
-_DYNAMIC_NAMES: Final = frozenset(
-    {'__import__', 'exec', 'eval', 'import_module', 'importorskip', 'system', 'popen', 'spawnv', 'execv'}
-)
 
 #: pytest's default ``python_files``.
 _DEFAULT_TEST_FILES: Final = ('test_*.py', '*_test.py')
@@ -108,7 +84,7 @@ PARSES_HELD: Final = 50_000
 #: ``(path, blob id, top-level names) -> parse``: a module's parse depends on nothing else, so every commit carrying
 #: the same blob at the same path shares ONE parse (a consumer 2026-12-03: one footprint parse per earlier sha,
 #: ~1.8 s each, bounded ``forge queue``). Least recently used dropped past :data:`PARSES_HELD`.
-_PARSES: OrderedDict[tuple[str, str, frozenset[str]], _Parsed] = OrderedDict()
+_PARSES: OrderedDict[tuple[str, str, frozenset[str]], Parsed] = OrderedDict()
 
 
 def _git(root: Path, *args: str, stdin: str | None = None) -> str:
@@ -185,143 +161,9 @@ class Imports:
     dynamic: tuple[tuple[str, str], ...]
 
 
-@dataclass(frozen=True)
-class _Parsed:
-    candidates: frozenset[str]
-    by_path: bool
-    sites: tuple[tuple[str, str], ...] = ()
-    dynamic: str = ''
-
-
-def _ancestors(path: str) -> list[str]:
-    """Every directory above *path*, nearest first, ending with the root (``''``)."""
-    parts = PurePosixPath(path).parts[:-1]
-    return ['/'.join(parts[:i]) for i in range(len(parts), -1, -1)]
-
-
-def _join(directory: str, name: str) -> str:
-    return f'{directory}/{name}' if directory else name
-
-
 def _seeds(test: str) -> set[str]:
     """*test* and every ``conftest.py`` / ``__init__.py`` candidate in its directory chain (module docstring)."""
-    return {test} | {_join(d, n) for d in _ancestors(test) for n in ('conftest.py', '__init__.py')}
-
-
-def _dotted(dotted: str, roots: Iterable[str]) -> set[str]:
-    """Every candidate file of *dotted* and its prefixes under each of *roots*."""
-    parts = [part for part in dotted.split('.') if part]
-    found = set()
-    for root in roots:
-        for i in range(1, len(parts) + 1):
-            stem = _join(root, '/'.join(parts[:i]))
-            found |= {f'{stem}.py', f'{stem}/__init__.py'}
-    return found
-
-
-def _parse(path: str, text: str, top: frozenset[str]) -> _Parsed:
-    """The import candidates of module *path*, whether it reaches the repo by path, its import sites and dynamics.
-
-    ONE pass over the tree: three walks per module (its candidates, its import sites, its dynamic imports) were 24 s
-    of a v1 ``forge queue`` read (1249 modules, 2026-12-08).
-    """
-    try:
-        tree = ast.parse(text, filename=path)
-    except SyntaxError, ValueError:
-        return _Parsed(frozenset(), by_path=True)
-    roots = ['src', *_ancestors(path)]
-    found: set[str] = set()
-    sites: dict[tuple[str, str], None] = {}
-    by_path = False
-    dynamic, dynamic_depth = '', -1
-    module_level = 'at module level'
-    todo: list[tuple[ast.AST, str, int]] = [(tree, module_level, 0)]
-    while todo:  # preorder: the first dynamic at the shallowest depth is ast.walk's (breadth-first) first
-        node, where, depth = todo.pop()
-        by_path = _imports_of(node, path, roots, where=where, found=found, sites=sites) or by_path
-        by_path = by_path or _reads_by_path(node, top)
-        if (dynamic_depth < 0 or depth < dynamic_depth) and (mechanism := _dynamic_of(node)):
-            dynamic, dynamic_depth = mechanism, depth
-        inner = where
-        if where == module_level and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            inner = f'inside {node.name}()'
-        todo += [(child, inner, depth + 1) for child in reversed(list(ast.iter_child_nodes(node)))]
-    return _Parsed(frozenset(found), by_path=by_path, sites=tuple(sites), dynamic=dynamic)
-
-
-def _imports_of(
-    node: ast.AST, path: str, roots: list[str], *, where: str, found: set[str], sites: dict[tuple[str, str], None]
-) -> bool:
-    """Add what import *node* (at *where*) names to *found* and *sites*; whether it imports a by-path module."""
-    by_path = False
-    if isinstance(node, ast.Import):
-        for alias in node.names:
-            head = alias.name.split('.')[0]
-            found |= _dotted(alias.name, roots) | {IMPORT + head}
-            by_path = by_path or head in _PATH_MODULES
-            sites[head, where] = None
-    elif isinstance(node, ast.ImportFrom):
-        found |= _from(path, node, roots)
-        imported = (node.module or '').split('.')[0] if node.level == 0 else ''
-        if imported:
-            found.add(IMPORT + imported)
-            sites[imported, where] = None
-        by_path = imported in _PATH_MODULES
-    elif isinstance(node, ast.Assign) and any(
-        isinstance(t, ast.Name) and t.id == 'pytest_plugins' for t in node.targets
-    ):
-        for item in ast.walk(node.value):
-            if isinstance(item, ast.Constant) and isinstance(item.value, str):
-                found |= _dotted(item.value, roots) | {IMPORT + item.value.split('.')[0]}
-                sites[item.value.split('.')[0], where] = None
-    return by_path
-
-
-def _dynamic_of(node: ast.AST) -> str:
-    """The mechanism by which *node* can import by a name the AST cannot see, else ``''``."""
-    if isinstance(node, ast.Import):
-        hit = [a.name.split('.')[0] for a in node.names if a.name.split('.')[0] in _DYNAMIC_MODULES]
-        return hit[0] if hit else ''
-    if isinstance(node, ast.ImportFrom) and node.level == 0:
-        if (top := (node.module or '').split('.')[0]) in _DYNAMIC_MODULES:
-            return top
-        hit = [a.name for a in node.names if a.name in _DYNAMIC_NAMES]
-        return hit[0] if hit else ''
-    if isinstance(node, ast.Name) and node.id in _DYNAMIC_NAMES:
-        return node.id
-    if isinstance(node, ast.Attribute) and node.attr in _DYNAMIC_NAMES:
-        return node.attr
-    return ''
-
-
-def _from(path: str, node: ast.ImportFrom, roots: list[str]) -> set[str]:
-    names = [alias.name for alias in node.names if alias.name != '*']
-    if not node.level:
-        base = node.module or ''
-        return _dotted(base, roots) | {c for name in names for c in _dotted(f'{base}.{name}', roots)}
-    package = _ancestors(path)[node.level - 1] if node.level - 1 < len(_ancestors(path)) else ''
-    module = (node.module or '').replace('.', '/')
-    stem = _join(package, module) if module else package
-    found = {_join(package, '__init__.py')}
-    if module:
-        found |= {f'{stem}.py', f'{stem}/__init__.py'}
-    for name in names:
-        found |= {f'{_join(stem, name)}.py', f'{_join(stem, name)}/__init__.py'}
-    return found
-
-
-def _reads_by_path(node: ast.AST, top: frozenset[str]) -> bool:
-    """Whether *node* reaches the repo by a path the import graph cannot see (module docstring)."""
-    if isinstance(node, ast.Name):
-        return node.id in _PATH_NAMES
-    if isinstance(node, ast.Attribute):
-        if node.attr == 'path':  # request.path / item.path / node.path -- but not os.path
-            return not (isinstance(node.value, ast.Name) and node.value.id in {'os', 'sys'})
-        return node.attr in _PATH_NAMES
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        head = node.value.replace('\\', '/').lstrip('./').split('/', 1)[0]
-        return head in top
-    return False
+    return {test} | {join(d, n) for d in ancestors(test) for n in ('conftest.py', '__init__.py')}
 
 
 @dataclass
@@ -336,8 +178,12 @@ class Footprints:
     #: Each module's blob id (:meth:`at`), its text read only when no commit parsed it yet; a module without one
     #: (:meth:`working`) is parsed for this object alone.
     oids: Mapping[str, str] = field(default_factory=dict[str, str])
-    _parsed: dict[str, _Parsed] = field(default_factory=dict)
+    _parsed: dict[str, Parsed] = field(default_factory=dict)
     _taint: dict[tuple[str, ...], frozenset[str]] = field(default_factory=dict)
+    _pieces: dict[str, tuple[Parsed, dict[str, Parsed]]] = field(
+        default_factory=dict[str, tuple[Parsed, dict[str, Parsed]]]
+    )
+    _fixtures: dict[str, fixturescope.Facts] = field(default_factory=dict[str, fixturescope.Facts])
     _graph: frozenset[str] | None = None
     _top: frozenset[str] | None = None
     _modules: frozenset[str] | None = None
@@ -423,20 +269,64 @@ class Footprints:
 
     def imports(self, test: str) -> Imports:
         """What *test*'s whole closure imports (module docstring): walked past every read by path."""
-        seeds = _seeds(test)
-        sites: list[tuple[str, str, str]] = []
-        dynamic: list[tuple[str, str]] = []
-        todo, seen = sorted(seeds), set[str]()
+        skipped = frozenset[str]()
+        walked = self._walked(test, skipped)
+        # a fixture left out may have been the only way to a module that requests another: narrowed until it stands
+        while (fewer := fixturescope.unrequested(self._facts(m) for m in walked if self._is_tests(m, test))) != skipped:
+            skipped = fewer
+            walked = self._walked(test, skipped)
+        sites = [(module, name, where) for module, parsed in walked.items() for name, where in parsed.sites]
+        dynamic = [(module, parsed.dynamic) for module, parsed in walked.items() if parsed.dynamic]
+        return Imports(tuple(sorted(sites)), tuple(sorted(dynamic)))
+
+    def _walked(self, test: str, skipped: frozenset[str]) -> dict[str, Parsed]:
+        """*test*'s import closure, each module's parse, its conftests read without the fixtures of *skipped*."""
+        walked: dict[str, Parsed] = {}
+        todo = sorted(_seeds(test))
         while todo:
             module = todo.pop()
-            if module in seen or module not in self.texts:
+            if module in walked or module not in self.texts:
                 continue
-            seen.add(module)
-            parsed = self._parse(module)
-            sites += [(module, name, where) for name, where in parsed.sites]
-            dynamic += [(module, parsed.dynamic)] if parsed.dynamic else []
-            todo += sorted(parsed.candidates - seen)
-        return Imports(tuple(sorted(sites)), tuple(sorted(dynamic)))
+            named = skipped and module.rsplit('/', 1)[-1] == 'conftest.py'
+            left_out = skipped.intersection(self._facts(module).fixtures) if named else frozenset[str]()
+            parsed = walked[module] = self._narrowed(module, left_out)
+            todo += sorted(parsed.candidates - walked.keys())
+        return walked
+
+    def _narrowed(self, module: str, skipped: frozenset[str]) -> Parsed:
+        """:meth:`_parse` of *module* without the bodies of its fixtures *skipped*.
+
+        Each fixture is parsed once and joined to what the module says without any: a conftest of 4700 lines parsed
+        anew for each set its tests leave out did not end in 110 s (a consumer's 926 test files, 2026-12-25).
+        """
+        if not skipped:
+            return self._parse(module)
+        if module not in self._pieces:
+            self._parse(module)  # the top-level names it is read with
+            text, top = self.texts[module], self._top or frozenset[str]()
+            every = frozenset(self._facts(module).fixtures)
+            self._pieces[module] = (
+                _parse(module, text, top, every),
+                {name: _parse(module, piece, top) for name, piece in fixturescope.pieces(text).items()},
+            )
+        without, pieces = self._pieces[module]
+        joined = [without, *(piece for name, piece in pieces.items() if name not in skipped)]
+        return Parsed(
+            frozenset[str]().union(*(one.candidates for one in joined)),
+            by_path=any(one.by_path for one in joined),
+            sites=tuple(dict.fromkeys(site for one in joined for site in one.sites)),
+            dynamic=next((one.dynamic for one in joined if one.dynamic), ''),
+        )
+
+    def _facts(self, module: str) -> fixturescope.Facts:
+        if module not in self._fixtures:
+            self._fixtures[module] = fixturescope.facts(self.texts[module])
+        return self._fixtures[module]
+
+    @staticmethod
+    def _is_tests(module: str, test: str) -> bool:
+        """Whether *module* lies in *test*'s own top directory, or is a root conftest: product code gets no fixture."""
+        return module.split('/', maxsplit=1)[0] == test.split('/', maxsplit=1)[0] or module == 'conftest.py'
 
     def reaches(self, test: str, changed: Iterable[str]) -> bool:
         """``self.of(test).reaches_any(changed)``, judged by ONE pass over the import graph per *changed* set.
@@ -501,7 +391,7 @@ class Footprints:
             self._graph = frozenset(seen)
         return self._graph
 
-    def _parse(self, module: str) -> _Parsed:
+    def _parse(self, module: str) -> Parsed:
         if module not in self._parsed:
             if self._top is None:  # once: it is every tracked path's top level
                 self._top = frozenset(path.split('/', 1)[0] for path in self.tracked)
@@ -509,7 +399,7 @@ class Footprints:
         return self._parsed[module]
 
 
-def _shared_parse(path: str, text: str, top: frozenset[str], oid: str) -> _Parsed:
+def _shared_parse(path: str, text: str, top: frozenset[str], oid: str) -> Parsed:
     """:func:`_parse`, shared across commits through :data:`_PARSES` when the blob id *oid* is known."""
     if not oid:
         return _parse(path, text, top)
@@ -523,7 +413,7 @@ def _shared_parse(path: str, text: str, top: frozenset[str], oid: str) -> _Parse
     return parsed
 
 
-def _held_parse(path: str, oid: str, top: frozenset[str]) -> _Parsed | None:
+def _held_parse(path: str, oid: str, top: frozenset[str]) -> Parsed | None:
     """The parse :data:`_PARSES` holds for *path* at blob *oid*, marked recently used; ``None`` when none."""
     key = (path, oid, top)
     if key not in _PARSES:
