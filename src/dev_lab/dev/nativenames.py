@@ -47,6 +47,10 @@ _WHAT: Final = {
     'add_class': re.compile(r'::<\s*([\w:]+)'),
     'add': re.compile(r'\(\s*"(\w+)"'),
 }
+_MACRO: Final = re.compile(r'\bmacro_rules!\s*(\w+)\s*(?=\{)')
+_SPREAD: Final = re.compile(  # the crate's own macro, handed a module and then what it binds there
+    r'\b(?P<macro>\w+)!\s*[(\[{]\s*&?(?P<held>\w+)\s*,(?P<rest>[\w\s:,]*)[)\]}]'
+)
 _CALL: Final = re.compile(r'(?P<path>(?:\w+::)*\w+)\((?P<handed>[^(){}]*(?:\([^()]*\)[^(){}]*)*)\)')
 
 
@@ -108,7 +112,10 @@ class _Crate:
         self.unread: dict[str, str] = {}
         self.made: dict[str, str] = {}
         self._walked: set[tuple[str, str, tuple[str, ...]]] = set()
+        #: The macros that bind each function they are handed, ``bind_fns!(&module, one, two)``.
+        self._binding: set[str] = set()
         for file, text in files.items():
+            self._binding |= {one[1] for one in _MACRO.finditer(text) if 'wrap_pyfunction!' in _block(text, one.end())}
             for item in _ITEM.finditer(text):
                 if name := _NAMED.search(item['said']):
                     self.renamed[item['name']] = name[1]
@@ -128,6 +135,18 @@ class _Crate:
         elif len(found) > 1:
             found = [one for one in found if one.file == file]
         return found[0] if len(found) == 1 else None
+
+    def _spread(self, body: str, held: Mapping[str, str], file: str) -> None:
+        """What a macro binds in the module *body* hands it; a macro no reading knows leaves that module unlisted."""
+        for spread in _SPREAD.finditer(body):
+            if (module := held.get(spread['held'])) is None:
+                continue
+            if spread['macro'] in self._binding:
+                said = [str(path).rpartition('::')[2] for path in re.findall(r'[\w:]+', spread['rest'])]
+                self.names[module] |= {self.renamed.get(name, name) for name in said}
+            else:
+                self.open_.add(module)
+                self.unread[f'{module}: handed to {spread["macro"]}!, a macro no reading knows'] = file
 
     def walk(self, function: _Function, modules: Mapping[str, str]) -> None:
         """Record what *function* adds to the *modules* its parameters name, and follow each it hands on."""
@@ -154,6 +173,7 @@ class _Crate:
             else:
                 self.open_.add(module)
                 self.unread[f'{module}: an {add["how"]} in a form no reading knows'] = function.file
+        self._spread(body, held, function.file)
         for call in _CALL.finditer(body):
             handed = [word.strip().lstrip('&') for word in call['handed'].split(',')]
             if not (given := {at: held[word] for at, word in enumerate(handed) if word in held}):

@@ -81,6 +81,31 @@ def test_each_form_of_registering_is_read_under_the_name_python_sees(repo: Path)
     assert not found.unread
 
 
+_MACRO = """
+    macro_rules! bind_fns {
+        ($m:expr, $($f:path),+ $(,)?) => { $( $m.add_function(wrap_pyfunction!($f, $m)?)?; )+ };
+    }
+    bind_fns!(
+        &geometry,
+        solve_py::folded,
+        spoken_py,
+    );
+"""
+
+
+def test_what_a_macro_of_the_crate_binds_is_read_and_an_unknown_macro_accuses_nobody(repo: Path) -> None:
+    """2026-12-25: a crate bound 30 functions through one macro, and each was called missing."""
+    place = '    geometry.add("VERSION", 3)?;\n'
+    commit(repo, LIB, _LIB.replace(place, place + _MACRO))
+    found = natives(repo, 'HEAD')
+    assert found.names['pkg_native.geometry'] >= {'folded', 'spoken', 'VERSION'}
+    assert (found.open_, found.unread) == (frozenset(), {})
+    commit(repo, LIB, _LIB.replace(place, place + '    other::fill!(&geometry, a, b);\n'))
+    found = natives(repo, 'HEAD')
+    assert found.open_ == {'pkg_native.geometry'}
+    assert ['fill!' in one for one in found.unread] == [True]
+
+
 def test_a_tree_without_a_crate_has_no_native_module(tmp_path: Path) -> None:
     run_git(tmp_path, 'init', '-q', '-b', 'main')
     run_git(tmp_path, 'config', 'user.email', 't@t')
