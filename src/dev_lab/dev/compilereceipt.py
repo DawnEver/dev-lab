@@ -1,9 +1,9 @@
-"""A tree that compiled once is not compiled again: the local receipt of MERGED-RESULT-COMPILES.
+"""What compiled once is not compiled again: the local receipt of MERGED-RESULT-COMPILES.
 
 A verdict is a fact about (tree, environment, command), produced once and read afterwards (VERDICTS-FROM-THE-FORGE).
-:func:`write` records a PASS of one workspace of a git tree; :func:`held` finds it for the same tree, workspace,
-command, Rust and Python only. A red, a tree that was not judged and an unreadable receipt are all no pass, so
-whoever asks compiles. The tree id covers every tracked file, the lock and the toolchain pin among them.
+:func:`write` records a PASS of one workspace; :func:`held` finds it for the same inputs, workspace, command, Rust and
+Python only. A red, a tree that was not judged and an unreadable receipt are all no pass, so whoever asks compiles. The
+inputs are :func:`dev_lab.dev.compileinputs.digest`'s, the lock and the toolchain pin among them.
 
 The receipts lie in the git COMMON directory (:func:`path_of`), so every worktree of the repository on this host
 shares them.
@@ -33,15 +33,15 @@ __all__ = ['held', 'key', 'path_of', 'write']
 _FLAGS: Final = ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS')
 
 
-def key(root: Path, tree: str, manifest: str, command: Sequence[str]) -> dict[str, object]:
-    """Everything the pass of *command* on workspace *manifest* of git tree *tree* depends on, on this host."""
+def key(root: Path, inputs: str, manifest: str, command: Sequence[str]) -> dict[str, object]:
+    """Everything the pass of *command* on workspace *manifest* over *inputs* depends on, on this host."""
     said = ''
     if rustc := shutil.which('rustc'):  # without one nothing compiles here, so no receipt is ever written
         said = _door.run([rustc, '-vV'], cwd=root, capture_output=True, text=True, encoding='utf-8', timeout=120,
                          check=True).stdout  # fmt: skip
     env = child_env({})  # what the compile itself is given
     return {
-        'tree': tree,
+        'inputs': inputs,
         'manifest': manifest,
         'command': list(command),
         'rustc': said,

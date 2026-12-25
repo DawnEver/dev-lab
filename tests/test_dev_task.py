@@ -132,7 +132,7 @@ def test_a_prompt_that_merely_mentions_the_command_grants_nothing(ledger: Path) 
 def test_a_grant_expires(ledger: Path) -> None:
     taskauthority.grant_from_prompt(ledger, '/task open x', now=0.0, **typed('/task open x', at=0.0))
     with pytest.raises(taskauthority.AuthorityRefused):
-        taskauthority.consume(ledger, 'open', 'x', now=taskauthority.TTL_S + 1.0)
+        taskauthority.consume(ledger, 'open', 'x', now=taskauthority.GRANT_S + 1.0)
 
 
 def _hook(prompt: str) -> int:
@@ -140,13 +140,13 @@ def _hook(prompt: str) -> int:
 
 
 def test_an_approve_that_grants_nothing_says_why(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Measured 2026-11-25: `approve 294277` came 36 min after its request and was dropped without a word."""
-    old = time.time() - taskauthority.TTL_S - 360
+    """Measured 2026-11-25: `approve 294277` came after its request had died and was dropped without a word."""
+    old = time.time() - taskauthority.REQUEST_S - 360
     code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'goal'}], now=old)
     assert _hook(f'approve {code}') == 0
     said = capsys.readouterr().out
     assert f'approve {code} granted nothing' in said
-    assert 'past its 30-min life' in said
+    assert 'past its 24-hour life' in said
     assert 'Door: python -m dev_lab.dev.task request open x' in said
     assert not any(e['event'] == 'granted' for e in taskgrantstore.events(ledger))
     assert _hook('approve abcdef') == 0
@@ -156,6 +156,16 @@ def test_an_approve_that_grants_nothing_says_why(ledger: Path, capsys: pytest.Ca
     assert 'granted nothing' not in capsys.readouterr().out, 'planted control: a live request is granted'
     assert _hook(f'approve {fresh}') == 0
     assert f'the code {fresh} already granted open y' in capsys.readouterr().out
+
+
+def test_a_request_waits_a_day_and_the_grant_it_becomes_lives_half_an_hour(ledger: Path) -> None:
+    """User ruling, toolchain D278: only the wait for the user is longer, never what an approval allows."""
+    asked = time.time() - taskauthority.REQUEST_S + 600
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'goal'}], now=asked)
+    assert _hook(f'approve {code}') == 0
+    with pytest.raises(taskauthority.AuthorityRefused):
+        taskauthority.consume(ledger, 'open', 'x', now=time.time() + taskauthority.GRANT_S + 60)
+    assert taskauthority.consume(ledger, 'open', 'x')
 
 
 def test_a_refusal_names_why_no_grant_is_recorded(ledger: Path) -> None:
@@ -170,8 +180,8 @@ def test_a_refusal_names_why_no_grant_is_recorded(ledger: Path) -> None:
     assert 'not live in that session' in str(pending.value)
     assert 'dev_lab.dev.dep --lock-upgrade' in str(pending.value), 'the door: relock the session repo onto the row'
     with pytest.raises(taskauthority.AuthorityRefused) as stale:
-        taskauthority.consume(ledger, 'open', 'x', now=time.time() + taskauthority.TTL_S + 60)
-    assert 'past its 30-min life' in str(stale.value)
+        taskauthority.consume(ledger, 'open', 'x', now=time.time() + taskauthority.REQUEST_S + 60)
+    assert 'past its 24-hour life' in str(stale.value)
 
 
 def test_a_grant_dated_in_the_future_is_not_live(ledger: Path) -> None:

@@ -659,7 +659,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.cargoshared` -- a cluster run's crates are unpacked once, before its cargo tasks start.
 * :mod:`dev_lab.dev.msystree` -- the parent Git Bash knows of a process whose Windows parent is gone.
 * :mod:`dev_lab.dev.mergecompiles` -- break-glass lands no PR whose merge into its base does not compile.
-* :mod:`dev_lab.dev.compilereceipt` -- a tree that compiled once is not compiled again by the landing.
+* :mod:`dev_lab.dev.compileinputs` -- what a Rust build can read of a git tree, as one digest.
+* :mod:`dev_lab.dev.compilereceipt` -- what compiled once is not compiled again by the landing.
 * :mod:`dev_lab.dev.mergedimports` -- the names a tree imports from its own Python that nothing there binds.
 * :mod:`dev_lab.dev.mergeloss` -- the landing asks it again: a test the trunk loses to a merge that names it nowhere.
 * :mod:`dev_lab.dev.mergesuspects` -- which merges of a branch can have lost a test: the few the landing audits.

@@ -59,9 +59,17 @@ def ruled(repo: str, receipt: bytes | None, base: Freeze | None, key: Ed25519Pub
 
 
 def entries(
-    root: Path, held: AbstractSet[Row], before: Freeze | None, freeze: Freeze, seen: Mapping[str, str]
+    root: Path,
+    span: tuple[str | None, str],
+    held: AbstractSet[Row],
+    freezes: tuple[Freeze | None, Freeze],
+    seen: Mapping[str, str],
 ) -> list[str]:
-    """One line per changed ``[frozen]`` row *held* does not cover, replacements and removals of *seen* first."""
+    """One line per row *held* does not cover that changed between *freezes*, the freeze files at the ends of *span*.
+
+    Replacements and removals of *seen* come first; each line says who moved the row, when and why.
+    """
+    before, freeze = freezes
     now = {row.path: row for row in _frozen_receipts.freeze_changes(None, freeze)}
     changed = _frozen_receipts.freeze_changes(before, freeze) | {Row(p, None, None) for p in seen if p not in now}
     marked: list[tuple[int, str]] = []
@@ -69,10 +77,26 @@ def entries(
         old = seen.get(row.path)
         kind = ADDS if old is None else REMOVES if row.value is None else REPLACES
         was = f' (was {old[:12]})' if old is not None else ''
-        line = f'{kind}: no receipt covers the changed frozen row {row}{was}'
+        line = f'{kind}: no receipt covers the changed frozen row {row}{was}, {_moved_by(root, span, row)}'
         inside = _inside(root, row.path, old, row.value) if old is not None else []
         marked.append((0 if old is not None else 1, '\n    '.join([line, *inside])))
     return [line for _, line in sorted(marked, key=lambda one: one[0])]
+
+
+def _moved_by(root: Path, span: tuple[str | None, str], row: Row) -> str:
+    """Who gave *row* its present state within *span*, when and why: the newest commit there that wrote it.
+
+    Read from the history, never from a record beside it, so a pin moved by hand is named like one the tool moved.
+    """
+    from dev_lab.dev import frozen  # noqa: PLC0415 -- frozen owns the file name, and reads this module
+
+    base, sha = span
+    pinned = row.value and row.value != _frozen_receipts.ROWS_VALUE
+    wrote = f'-S{row.value}' if pinned else f'-S"{row.path}"'
+    span_ = [sha, *([f'^{base}'] if base else [])]
+    shown = ('log', '-1', '--full-history', '--format=%an, %as, %h: %s', wrote, *span_, '--', frozen.FREEZE_FILE)
+    said = (git_or_none(root, *shown) or b'').decode('utf-8', 'replace').strip()
+    return f'by {said}' if said else 'by a merge that settled the row'
 
 
 def rows_seen(root: Path, base: str, seen: Mapping[str, str]) -> set[Row]:

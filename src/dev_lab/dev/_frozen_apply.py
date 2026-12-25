@@ -21,12 +21,22 @@ from __future__ import annotations
 import base64
 import re
 import tomllib
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
+
+from dev_lab.dev._frozen_since import git_or_none
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['apply', 'base_of', 'passed', 'repair', 'set_row']
+__all__ = ['apply', 'base_of', 'on_task_branch', 'passed', 'repair', 'set_row']
+
+#: Said when ``apply`` wrote a draft no receipt covers, on a task's branch.
+UNRECEIPTED: Final = (
+    'written UNRECEIPTED (integrator D205): the user confirms these at the promotion to main, '
+    'which refuses until then (`python -m dev_lab.dev.frozen unreceipted` lists them)\n{rows}\n'
+)
+#: A branch of a task, ``pr/<task>/<name>``: it reaches main only through integration and the promotion.
+_TASK_BRANCH: Final = re.compile(r'pr/[a-z0-9]+(?:-[a-z0-9]+)*/.+')
 
 
 def _line(row: str) -> re.Pattern[str]:
@@ -88,37 +98,48 @@ def passed(current: str, draft: dict[str, Any]) -> tuple[str, list[str]]:
     return text, problems
 
 
-def apply(root: Path, forum_pass: str | None = None) -> list[str]:
-    """Write the drafted files and re-pin only their rows once receipts (or *forum_pass*, D656) cover them."""
-    from dev_lab.dev import _frozen_forum, frozen  # noqa: PLC0415
+def on_task_branch(root: Path) -> bool:
+    """Whether *root* has a task's branch ``pr/<task>/<name>`` checked out: what it writes still meets the promotion."""
+    found = git_or_none(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    return _TASK_BRANCH.fullmatch(found.decode().strip() if found else '') is not None
+
+
+def apply(root: Path) -> tuple[list[str], list[str]]:
+    """Write the drafted files and re-pin only their rows: ``(problems, unreceipted)``, nothing written on a problem.
+
+    On a task's branch no receipt is asked (user ruling 2026-12-24, integrator D205, toolchain D279): what none covers
+    is named in *unreceipted*, and ``integrate promote`` refuses it until the user confirmed it. Anywhere else a
+    receipt must cover every row first.
+    """
+    from dev_lab.dev import frozen  # noqa: PLC0415
 
     draft = frozen.drafted(root)
     if draft is None:
         where = f'{frozen.CONSENT_BASE}/<yy>/<mm>/<dd>/{frozen.CONSENT_KIND}/{frozen.DRAFT_NAME}'
         return [
             f'no draft ({where}): run `{frozen.python_of()} -m dev_lab.dev.frozen draft <file> --from <path>` first'
-        ]
+        ], []
     held = frozen.root_freeze(root)
     text, problems = passed(held or frozen.FIRST_FREEZE, draft)
     names = ', '.join(sorted(draft['files']))
     door = f'`{frozen.python_of()} -m dev_lab.dev.frozen withdraw <file>`'
     if problems:
-        return [*problems, f'drafted: {names}']
+        return [*problems, f'drafted: {names}'], []
     receipt = root / frozen.RECEIPT_FILE
     placed = receipt.read_bytes() if receipt.is_file() else None
     current = frozen.parse(held) if held is not None else None
-    problems = frozen.consent_problems(frozen.repo_name(root), current, frozen.parse(text), placed)
-    if problems and forum_pass is not None:
-        problems = _frozen_forum.pass_problems(root, forum_pass)
-    if problems:
-        return [*problems, f'drafted: {names} -- withdraw one with {door} if it is not part of this receipt']
+    unreceipted = frozen.consent_problems(frozen.repo_name(root), current, frozen.parse(text), placed)
+    if unreceipted and not on_task_branch(root):
+        elsewhere = 'or apply it on its task`s branch, pr/<task>/<name>: the user then confirms it at the promotion'
+        part = f'drafted: {names} -- withdraw one with {door} if it is not part of this receipt'
+        return [*unreceipted, part, elsewhere], []
     for path, data in sorted(draft['files'].items()):
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(base64.b64decode(data))
     (root / frozen.FREEZE_FILE).write_bytes(text.encode('utf-8'))
     frozen.drop_draft(root)
-    return []
+    return [], unreceipted
 
 
 def repair(root: Path, at: str | None = None) -> tuple[list[str], list[str]]:

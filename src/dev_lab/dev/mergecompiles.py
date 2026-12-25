@@ -13,12 +13,12 @@ PYTHON FIRST, for it costs seconds: a name the merged tree imports from its own 
 (:func:`dev_lab.dev.mergedimports.unbound`) refuses the landing under the same rule. Only what the merge ADDS: a
 name the base lacks already holds no other landing, its repair above all.
 
-WHAT IS NOT COMPILED: a merge that changes only what no Rust build reads (:func:`unread`). The list names what is safe
-to skip, never what is Rust: a build script generates code from TOML schemas, and a crate may include any file.
+WHAT IS NOT COMPILED: a merge that changes only what no Rust build reads (:func:`dev_lab.dev.compileinputs.unread`).
 
-A TREE COMPILES ONCE: a pass is recorded (:mod:`dev_lab.dev.compilereceipt`) and a merge whose tree already passed
-lands without compiling. A head that holds the trunk's tip merges into its own tree, so the lane that prepares a
-landing compiles it with ``python -m dev_lab.dev.mergecompiles [<commit>]`` (:func:`main`) and the landing reads that.
+THE SAME INPUTS COMPILE ONCE: a pass is recorded (:mod:`dev_lab.dev.compilereceipt`) by what the build could read of its
+tree (:func:`dev_lab.dev.compileinputs.digest`), and a merge whose inputs already passed lands without compiling. A head
+that holds the trunk's tip merges into its own tree, so the lane that prepares a landing compiles it with
+``python -m dev_lab.dev.mergecompiles [<commit>]`` (:func:`main`) and the landing reads that.
 
 THE BUILD CACHE is the MAIN checkout's (:data:`CACHE`, among its tool caches), whichever worktree lands: the
 dependencies compile once per repository, and a landing recompiles the workspace alone.
@@ -44,14 +44,14 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, cargobox, cargostep, compilereceipt, heavybox
+from dev_lab.dev import buildidentity, cargobox, cargostep, compileinputs, compilereceipt, heavybox
 from dev_lab.dev.backgroundrun import held, holder, repo_main
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.harness import child_env
@@ -60,7 +60,7 @@ from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.throwawaytree import detached_worktree
 from dev_lab.dev.trialmerge import trial
 
-__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'errors', 'main', 'problem', 'unimportable', 'unread']
+__all__ = ['CACHE', 'DOOR', 'RULE_ID', 'WALL_S', 'compiled', 'errors', 'main', 'problem', 'unimportable']
 
 RULE_ID: Final = 'MERGED-RESULT-COMPILES'
 DOOR: Final = (
@@ -83,19 +83,6 @@ _CHECK: Final = ('check', '--workspace', '--tests', '--locked', '--keep-going')
 SHOWN: Final = 20
 _ERROR: Final = re.compile(r'^error(?:\[\w+\])?: .+')
 _AT: Final = re.compile(r'^\s*--> (?P<at>\S+)')
-#: Directories holding agent, editor and CI configuration or prose: no build reads them.
-_UNREAD_ROOTS: Final = frozenset({'.claude', '.codex', '.gitea', '.github', '.vscode', 'docs-src'})
-
-
-def unread(path: str) -> bool:
-    """Whether no Rust build can read *path*: prose, tool configuration, the Python lock, or a Python test."""
-    where = PurePosixPath(path)
-    return (
-        where.name == 'uv.lock'
-        or where.suffix == '.md'
-        or where.parts[0] in _UNREAD_ROOTS
-        or (where.parts[0], where.suffix) == ('tests', '.py')
-    )
 
 
 def errors(output: str) -> str:
@@ -247,7 +234,8 @@ def problem(
         merged = trial(root, ref, head)
         if not merged.clean:
             return f'NOT judged: the merge conflicts in {", ".join(merged.conflicts)}'
-        if all(unread(path) for path in _changed(root, ref, merged.tree)):
+        named = compileinputs.named_python(root, merged.tree)
+        if all(compileinputs.unread(path, named) for path in _changed(root, ref, merged.tree)):
             return ''
         commit = _commit(root, merged.tree, (ref, head))
         return _judged(root, commit, merged.tree, f'{head[:12]} merged into {base}', compile_)
@@ -256,14 +244,15 @@ def problem(
 
 
 def _judged(root: Path, commit: str, tree_id: str, what: str, compile_: Callable[[Path, Path, str], str]) -> str:
-    """The first error of *commit*'s workspaces, each compiled unless its tree *tree_id* already passed; else ``''``."""
-    keys = {one: compilereceipt.key(root, tree_id, one, _CHECK) for one in cargostep.workspaces_at(root, commit)}
+    """The first error of *commit*'s workspaces; one is not compiled whose inputs in *tree_id* passed. Else ``''``."""
+    inputs = compileinputs.digest(root, tree_id)
+    keys = {one: compilereceipt.key(root, inputs, one, _CHECK) for one in cargostep.workspaces_at(root, commit)}
 
     def unjudged() -> dict[str, dict[str, object]]:
         asked: dict[str, dict[str, object]] = {}
         for one, key in keys.items():
             if at := compilereceipt.held(root, key):
-                emit(f'[breakglass] {RULE_ID}: {what} ({one}) is tree {tree_id[:12]}, which compiled {at}', flush=True)
+                emit(f'[breakglass] {RULE_ID}: {what} ({one}) gives a build what compiled {at}', flush=True)
             else:
                 asked[one] = key
         return asked

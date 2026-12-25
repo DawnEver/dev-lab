@@ -57,10 +57,14 @@ module, so an agent never writes a frozen file by hand:
 3. ``python -m dev_lab.dev.frozen apply`` writes the drafted files and freeze file once receipts cover every row the
    draft changes -- each row pins a drafted file's object id, so the receipts approve exactly those bytes.
 
+ON A TASK'S BRANCH, ``pr/<task>/<name>``, step 2 comes last (user ruling 2026-12-24, integrator D205, toolchain D279):
+``apply`` writes the draft with no receipt and names the rows as unreceipted; ``integrate promote`` lists each with who
+moved it, when and why, and refuses until the user confirmed them.
+
 PROVISIONAL GRANTS (user ruling v1-migration D656, :mod:`dev_lab.dev._frozen_forum`): on ``pr/<task>/integration``
-a forum pass journaled in the task ledger stands in for the receipt -- ``apply --forum-pass <task>/D<n>`` writes the
-draft, the commit carries ``Forum-Pass: <task>/D<n>`` -- and the user's receipt, collected afterwards in one batch,
-gates only ``integrate promote``. Every layer still requires the freeze file to pin the changed bytes.
+a forum pass journaled in the task ledger stands in for the user's words on a ruled row -- the commit carries
+``Forum-Pass: <task>/D<n>`` -- and the user's consent, collected afterwards in one batch, gates only
+``integrate promote``. Every layer still requires the freeze file to pin the changed bytes.
 
 ``python -m dev_lab.dev.frozen unreceipted [--at <commit>]`` lists what the user has not consented to yet past the
 trunk, what replaces or removes a ruled row first (:mod:`dev_lab.dev._frozen_unreceipted`): the promotion's list.
@@ -155,15 +159,15 @@ _APPROVES: Final = 'frozen-approves-{digest}.json'
 REMEDY: Final = (
     'Only the USER approves: `frozen draft <file> --from <path>`, `{python} -m dev_lab.dev.frozen request`, '
     '`{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code), '
-    '`frozen receipt <credential.json>`, `frozen apply`; or a forum pass (D656).'
+    '`frozen receipt <credential.json>`, `frozen apply`.'
 )
 #: The live wall's second door line: the deny row's :data:`REMEDY` fits its one-line budget, and a refusal met at
-#: write or commit time also names how the question reaches the user and the provisional pass's exact spelling.
+#: write or commit time also names how the question reaches the user and where an unreceipted draft may be written.
 LIVE_DOORS: Final = (
     'No receipt yet: `{python} -m dev_lab.dev.task ask "<question>" --kind frozen-receipt --frozen <path> '
-    '--blocks <pr>`; on pr/<task>/integration, `frozen apply --forum-pass <task>/D<n>` and the trailer '
-    '`Forum-Pass: <task>/D<n>` '
-    f'(D656); a receipt commits as {RECEIPT_FILE}; a sync merge`s conflict: `{{python}} -m dev_lab.dev.frozen resolve`.'
+    '--blocks <pr>`; on pr/<task>/<name>, `frozen apply` writes the draft unreceipted and the user confirms '
+    f'it at the promotion to main; a receipt commits as {RECEIPT_FILE}; '
+    'a sync merge`s conflict: `{python} -m dev_lab.dev.frozen resolve`.'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
@@ -706,7 +710,7 @@ _FREEZING: Final = _frozen_resolve.Freezing(FREEZE_FILE, RECEIPT_FILE, SELF, par
 _DRAFTING: Final = Drafting(drafted, lambda r: root_freeze(r) or FIRST_FREEZE, _pin, _store, drop_draft)
 
 
-def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str | None, mode: str) -> str | None:
+def _door(file: Path | None, source: Path | None, out: BinaryIO, mode: str) -> str | None:
     """``draft`` *file* from *source*, ``withdraw`` *file*, else ``apply``/``resolve`` here; the refusal or none."""
     root = Path.cwd()
     if file is None:
@@ -714,7 +718,9 @@ def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str
             problems, left = _frozen_resolve.resolve(_FREEZING, root)
             out.write(''.join(f'{line}\n' for line in left).encode('utf-8'))
         else:
-            problems = _frozen_apply.apply(root, forum_pass)
+            problems, unreceipted = _frozen_apply.apply(root)
+            if unreceipted:
+                out.write(_frozen_apply.UNRECEIPTED.format(rows='\n'.join(unreceipted)).encode('utf-8'))
         return _refusal('; '.join(problems)) if problems else None
     try:
         said = _draft(root, file.as_posix(), source) if source else withdraw(_DRAFTING, root, str(file))
@@ -751,7 +757,6 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
     )
     parser.add_argument('file', nargs='?', type=Path, help='the credential, message file or drafted file')
     parser.add_argument('--from', dest='source', type=Path, help='draft: the file holding the proposed bytes')
-    parser.add_argument('--forum-pass', help='apply: the forum pass <task>/D<n> granting provisionally (D656)')
     parser.add_argument('--at', help='repair: the apply commit (default: the last changing it); unreceipted: HEAD')
     parser.add_argument('--row', action='append', help='request: only the changed rows of this path (repeatable)')
     parser.add_argument('--whole-file', action='store_true', help='request: approve the drafted freeze file whole')
@@ -852,9 +857,9 @@ def _judged(
     elif args.mode == 'commit-msg' and args.file is not None:
         reason = _commit_msg(Path.cwd(), args.file.read_text(encoding='utf-8'))
     elif args.mode in {'apply', 'resolve'} or (args.mode == 'draft' and args.file is not None and args.source):
-        reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.forum_pass, args.mode)
+        reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.mode)
     elif args.mode == 'withdraw' and args.file is not None:
-        reason = _door(args.file, None, out, None, args.mode)
+        reason = _door(args.file, None, out, args.mode)
     elif args.mode == 'repair':
         restored, problems = _frozen_apply.repair(Path.cwd(), args.at)
         out.write(''.join(f'restored {line}\n' for line in restored).encode('utf-8'))

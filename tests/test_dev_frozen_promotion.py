@@ -451,3 +451,52 @@ def test_the_verb_prints_the_promotions_list(repo: Path, monkeypatch: pytest.Mon
     out = io.BytesIO()
     assert frozen.main(['unreceipted'], stdout=out) == 0
     assert _KEPT in out.getvalue().decode('utf-8')
+
+
+def _apply(root: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> str:
+    """:data:`_KEPT` drafted as *text*, applied and committed on this task branch; the new commit."""
+    monkeypatch.chdir(root)
+    proposed = root / '.git' / 'proposed'
+    proposed.write_text(text, encoding='utf-8')
+    assert frozen.main(['draft', _KEPT, '--from', str(proposed)], stdout=io.BytesIO()) == 0
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
+    _git(root, 'commit', '-qm', f'why {text.strip()[-1]}', '--', _KEPT, frozen.FREEZE_FILE)
+    return _git(root, 'rev-parse', 'HEAD')
+
+
+def _confirm(root: Path) -> str:
+    """The user's consent to the freeze file as it stands, committed; the new commit."""
+    text = (root / frozen.FREEZE_FILE).read_text(encoding='utf-8')
+    credential = json.loads(_credential(frozen.subject(_REPO, text.encode())))
+    receipt = root / frozen.RECEIPT_FILE
+    receipt.write_bytes(_frozen_receipts.add(receipt.read_bytes(), {'freeze': text, 'credential': credential}))
+    _git(root, 'commit', '-qm', 'the user confirmed', '--', frozen.RECEIPT_FILE)
+    return _git(root, 'rev-parse', 'HEAD')
+
+
+def test_an_unreceipted_row_reaches_no_main_until_the_user_confirmed_it_and_again_once_it_changed(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """User ruling 2026-12-24 (integrator D205): written first, confirmed once, asked again only for a new change."""
+    head = _apply(repo, monkeypatch, '[layout]\nnew = 1\n')
+    (problem,) = _problems(repo, head)
+    wrote = _git(repo, 'show', '-s', '--format=%an, %as', head)
+    assert f'{_KEPT}' in problem
+    assert f'by {wrote}, {head[:7]}' in problem, 'who, when and the commit'
+    assert 'why 1' in problem, 'and why'
+    assert _problems(repo, _confirm(repo)) == [], 'a confirmed row is not asked again'
+    (again,) = _problems(repo, _apply(repo, monkeypatch, '[layout]\nnew = 2\n'))
+    assert 'why 2' in again
+    assert _frozen_unreceipted.REPLACES in again
+
+
+def test_a_pin_moved_by_hand_is_listed_with_its_commit_like_one_the_tool_moved(repo: Path) -> None:
+    (repo / _KEPT).write_text('[layout]\nnew = 3\n', encoding='utf-8')
+    _git(repo, 'add', _KEPT)
+    freeze = repo / frozen.FREEZE_FILE
+    old, new = _pinned(repo, 'HEAD'), _git(repo, 'rev-parse', f':{_KEPT}')
+    freeze.write_text(freeze.read_text(encoding='utf-8').replace(old, new), encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'moved by hand')
+    (problem,) = _problems(repo, _git(repo, 'rev-parse', 'HEAD'))
+    assert _KEPT in problem
+    assert 'moved by hand' in problem

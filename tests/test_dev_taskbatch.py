@@ -119,9 +119,9 @@ def test_a_request_says_the_hour_its_code_dies_and_how_to_renew_it(
     """Seen 2026-12-24: two codes stood before the user for hours after they had died, and nothing had said so."""
     del ledger
     _open('live', _Forge())
-    end = datetime.fromtimestamp(1_800_000_000.0 + taskauthority.TTL_S, UTC).astimezone()
+    end = datetime.fromtimestamp(1_800_000_000.0 + taskauthority.REQUEST_S, UTC).astimezone()
     hour = taskauthority.dies(1_800_000_000.0)
-    assert hour == f'{end:%H:%M} (UTC{end:%z})'
+    assert hour == f'{end:%Y-%m-%d %H:%M} (UTC{end:%z})'
     monkeypatch.setattr(taskauthority, 'dies', lambda: hour)
     said = taskbatch.run('request', ['close', 'live'], cwd=tmp_path)
     assert f'before {hour}' in said

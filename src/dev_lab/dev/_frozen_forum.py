@@ -42,7 +42,6 @@ __all__ = [
     'grant_problems',
     'grants',
     'integration_task',
-    'pass_problems',
     'trunk_of',
     'unreceipted',
     'window_grants',
@@ -232,7 +231,7 @@ def unreceipted(root: Path, trunk: str | None, sha: str, journal: Callable[[str]
         return [_frozen_receipts.retired_format_refusal()]
     held, unread = _frozen_receipts.covered(repo, receipt, key)
     seen = _frozen_unreceipted.ruled(repo, receipt, before, key)
-    entries = _frozen_unreceipted.entries(root, held, before, freeze, seen)
+    entries = _frozen_unreceipted.entries(root, (base, sha), held, (before, freeze), seen)
     problems = [f'{frozen.FREEZE_FILE} at {sha[:12]}: {line}' for line in [*entries, *(unread if entries else ())]]
     cited: set[Row] = _frozen_unreceipted.rows_seen(root, base, seen) if base and freeze.rows else set()
     for commit, message in _touching(root, trunk, sha, freeze.rows):
@@ -352,19 +351,3 @@ def _unratified(
                 f'cover {rest}'
             )
     return problems
-
-
-def pass_problems(root: Path, forum_pass: str) -> list[str]:
-    """Why *forum_pass* does not grant a provisional apply in *root*; empty when it does."""
-    cites = grants([f'Forum-Pass: {forum_pass}'])
-    if not cites:
-        return [f'--forum-pass {forum_pass!r} is not `<task>/D<n>`']
-    task = integration_task(root)
-    if task is None or task != cites[0].task:
-        return [
-            (
-                f"--forum-pass {forum_pass} grants only on task {cites[0].task}'s integration head "
-                f'(pr/{cites[0].task}/integration, or the integration-<n> of its one open PR), not this branch'
-            )
-        ]
-    return grant_problems(cites)

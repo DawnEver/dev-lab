@@ -182,7 +182,9 @@ def policy_from(text: str, origin: str) -> Policy:
     if unknown:
         msg = (
             f'your kit is older than this declaration, or a key is misspelled: [tool.dev_lab.{_TABLE}] in {origin} '
-            f'has key(s) {unknown} this installed dev_lab does not know; the keys are {sorted(known)}'
+            f'has key(s) {unknown} this installed dev_lab does not know; the keys are {sorted(known)}.\n'
+            'Door: bring the kit of this checkout to its lock, python -m dev_lab.dev.venvfollow --root <checkout>; or '
+            "push from the branch's own worktree"
         )
         raise KitOlderThanDeclaration(msg)
     if not declared.get('integration'):

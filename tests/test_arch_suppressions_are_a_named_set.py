@@ -1372,10 +1372,10 @@ ALLOWED: Final[dict[Site, str]] = {
         'retired_format_refusal'
     ),
     (
-        'src/dev_lab/dev/_frozen_apply.py',
+        'src/dev_lab/dev/_frozen_unreceipted.py',
         'PLC0415',
-        'from dev_lab.dev import _frozen_forum, frozen',
-    ): 'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in apply',
+        'from dev_lab.dev import frozen',
+    ): 'dev_lab.dev.frozen imports this module, so a module-scope import back is a cycle; it is resolved in _moved_by',
     (
         'src/dev_lab/dev/_frozen_apply.py',
         'PLC0415',

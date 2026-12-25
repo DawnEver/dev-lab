@@ -262,6 +262,21 @@ def test_a_log_made_before_receipts_opens_and_beats(tmp_path: Path) -> None:
     store.close()
 
 
+def test_the_server_ends_itself_once_an_upgrade_installed_other_code(tmp_path: Path) -> None:
+    """Measured 2026-12-24: forge-a1 ran the mailbox of an older commit for days, no upgrade restarts this unit."""
+    store = MailStore(tmp_path / 'mail.sqlite')
+    server = mailserve.serve(store, mailserve.GiteaAuth('http://127.0.0.1:9', 60.0), 0)
+    serving = threading.Thread(target=server.serve_forever)
+    serving.start()
+    seen = iter(['old', 'old', 'uninstalled', 'old', 'new'])
+    mailserve.until_upgraded(server, every=0.0, installed=lambda: next(seen))
+    serving.join(timeout=10)
+    server.server_close()
+    store.close()
+    assert not serving.is_alive()
+    assert next(seen, None) is None, 'PLANTED CONTROL: the same commit, or none for a moment, ends nothing'
+
+
 def _held() -> dict[str, set[str]]:
     return {'s1': {'S'}, 's2': {'T'}}
 
@@ -281,6 +296,24 @@ def test_the_hearer_delivers_server_mail_unasked_once_and_receipts_it(base: str)
     assert [(r['session'], r['machine']) for r in sender.receipts(to_s)] == [('s1', 'm1')]
     assert _forgefeed_hear.hear_server(hearer, _held(), machine='m1') == []
     assert _forgefeed_inbox.take_unread('s1') == [], 'PLANTED CONTROL: a message reaches a session once'
+
+
+def test_a_refused_receipt_holds_no_mail_back(base: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Measured 2026-12-24: an older server refused every receipt, so each tick delivered one message and stopped."""
+    sender = ServerTransport(base, 'tok-b')
+    for body in ('first', 'second'):
+        sender.send('S', body, sender='x', harness='h')
+    sender.send('T', 'third', sender='x', harness='h')
+
+    def refuse(*_a: object, **_k: object) -> bool:
+        msg = 'POST /dev-lab/receipts: 405'
+        raise MailRefused(msg)
+
+    monkeypatch.setattr(ServerTransport, 'receipt', refuse)
+    with pytest.raises(MailRefused, match='405'):
+        _forgefeed_hear.hear_server(ServerTransport(base, 'tok-a'), _held(), machine='m1')
+    assert [len(_forgefeed_inbox.take_unread(s)) for s in ('s1', 's2')] == [2, 1]
+    assert _forgefeed_hear.hear_server(ServerTransport(base, 'tok-a'), _held(), machine='m1') == []
 
 
 def test_first_sight_skips_mail_older_than_its_window(base: str) -> None:

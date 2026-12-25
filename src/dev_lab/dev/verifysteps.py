@@ -23,7 +23,6 @@ import tempfile
 import time
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Final
 
@@ -45,7 +44,7 @@ from dev_lab.dev._verify_coverage import (
 )
 from dev_lab.dev._verify_native import native_selection, native_steps
 from dev_lab.dev.codeplace import scratch_placement
-from dev_lab.dev.datedlog import output_dir
+from dev_lab.dev.datedlog import own_log
 from dev_lab.dev.envseat import EnvironmentSeat
 from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.harness import child_env
@@ -348,7 +347,10 @@ def _land(live: Path, measured: Path, root: Path, log: Path) -> None:
     """Move the cells *live* beside *log* and the combined coverage of *measured* to the dated log; reclaim both.
 
     A cross-drive move copies then deletes, so what it left is reclaimed; so is every parallel coverage file.
+    A run refused before a step wrote leaves no empty log behind the name it took.
     """
+    if not log.stat().st_size:
+        log.unlink()
     shutil.move(live, outcomes_dir(log))
     reclaim(live)
     land_coverage(measured, root, log)
@@ -411,7 +413,7 @@ def run_verify(
     no_pytest = (bool(scripts or crates) and not is_targeted(root, pytest_args)) or declares_no_test_roots(root)
     allowed = declared_skips(root)
     vanished = vanished_shortfall(stale_declarations(root, allowed))
-    path = output_dir(root, LOG_KIND) / f'verify-{datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")}.log'
+    path = own_log(root, LOG_KIND, 'verify')
     reports: list[StepReport] = []
     seat = EnvironmentSeat(sys.prefix, f'verify:{run_owner(root)}', wait_s=wait_s, poll_s=poll_s)
     # THE CELLS ARE WRITTEN OUTSIDE THE CHECKOUT WHILE THE SESSION RUNS and land beside the log once it ends: a
