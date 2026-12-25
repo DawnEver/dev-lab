@@ -376,7 +376,8 @@ def live_tree(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Path, 
     """A throwaway checkout with a REAL venv and a REAL sleeper executing from it, old enough to be a run."""
     root = _checkout(tmp_path_factory.mktemp('live') / 'repo')
     subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(root / '.venv')], check=True, timeout=300)
-    sleeper = subprocess.Popen([str(_venv_python(root)), '-c', 'import time; time.sleep(300)'], cwd=root)
+    # past any wall of this module: at 300 s it had ended before the last tests on a slow Windows runner asked for it
+    sleeper = subprocess.Popen([str(_venv_python(root)), '-c', 'import time; time.sleep(7200)'], cwd=root)
     try:
         deadline = time.monotonic() + 60
         while not liverun.live_runs(root) and time.monotonic() < deadline:

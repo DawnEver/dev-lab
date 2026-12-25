@@ -156,7 +156,9 @@ def test_a_pack_written_with_its_caches_loses_them_alone(tmp_path: Path, monkeyp
     assert done.by_rule['pack-slimmed'] == (2, 18000, 0)
     with tarfile.open(pack) as tar:
         assert {one.name: one.size for one in tar} == {'tree/output/logs/a.log': 30, 'tree/output/cached': 7}
-        assert tar.extractfile('tree/output/logs/a.log').read() == b'x' * 30
+        log = tar.extractfile('tree/output/logs/a.log')
+        assert log is not None
+        assert log.read() == b'x' * 30
     assert (tmp_path / 'lab' / 'runs' / 'live' / 'tree.tar').stat().st_size == before
     assert not [one for one in _plan(tmp_path, POLICY).doomed if one.path == pack], 'and it is looked into once'
 
