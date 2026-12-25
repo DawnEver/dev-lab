@@ -23,6 +23,7 @@ from __future__ import annotations
 import re
 import tomllib
 from dataclasses import dataclass
+from functools import cache
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import taskhead
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from pathlib import Path
 
+    from dev_lab.dev._frozen_reads import Reads
     from dev_lab.dev._frozen_receipts import Row
     from dev_lab.dev.frozen import Freeze
 
@@ -217,8 +219,10 @@ def by_level(
     ``Forum-Pass`` is settled by the user's ratification of its forum row or by a receipt covering its rows.
     """
     from dev_lab.dev import _frozen_receipts, _frozen_rows, _frozen_unreceipted, frozen  # noqa: PLC0415 -- the judgment
+    from dev_lab.dev._frozen_reads import Reads  # noqa: PLC0415
     from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
 
+    reads, journal = Reads(root), cache(journal)
     fork = git_or_none(root, 'merge-base', trunk, sha) if trunk else None
     base = fork.decode().strip() if fork else None
     repo, text = _repo_at(root, sha), _at(root, sha, frozen.FREEZE_FILE)
@@ -242,19 +246,19 @@ def by_level(
         return [_frozen_receipts.retired_format_refusal()], []
     held, unread = _frozen_receipts.covered(repo, receipt, key)
     seen = _frozen_unreceipted.ruled(repo, receipt, before, key)
-    waits, told = _frozen_unreceipted.entries(root, (base, sha), held, (before, freeze), seen)
+    waits, told = _frozen_unreceipted.entries(reads, (base, sha), held, (before, freeze), seen)
     at = f'{frozen.FREEZE_FILE} at {sha[:12]}'
     problems = [f'{at}: {line}' for line in [*waits, *(unread if waits else ())]]
-    cited: set[Row] = _frozen_unreceipted.rows_seen(root, base, seen) if base and freeze.rows else set()
-    for commit, message in _touching(root, trunk, sha, freeze.rows):
-        found = grants([message])
-        if not found and not _frozen_rows.citations([message]):
-            continue
-        changed = _rows_changed(root, commit, freeze.rows)
+    cited: set[Row] = _frozen_unreceipted.rows_seen(reads, base, seen) if base and freeze.rows else set()
+    touching = _touching(root, trunk, sha, freeze.rows)
+    citing = {commit: found for commit, message in touching
+              if (found := grants([message])) or _frozen_rows.citations([message])}  # fmt: skip
+    for commit, changed in _rows_changed(reads, citing, freeze.rows).items():
+        found = citing[commit]
         cited |= changed
         if found:
             problems += _unratified(commit, found, changed=changed, held=held, journal=journal)
-    problems += _span_problems(root, (base, sha), (before, freeze), held, cited)
+    problems += _span_problems(reads, (base, sha), (before, freeze), held, cited)
     return problems, [f'{at}: {line}' for line in told]
 
 
@@ -274,7 +278,7 @@ def _touching(root: Path, trunk: str | None, sha: str, rows: frozenset[str]) -> 
 
 
 def _span_problems(
-    root: Path, span: tuple[str | None, str], freezes: tuple[Freeze | None, Freeze], held: set[Row], cited: set[Row]
+    reads: Reads, span: tuple[str | None, str], freezes: tuple[Freeze | None, Freeze], held: set[Row], cited: set[Row]
 ) -> list[str]:
     """What the commit gates judged at landing before user ruling D82, judged once over the promoted span instead.
 
@@ -287,17 +291,20 @@ def _span_problems(
     from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
 
     (base, sha), (before, freeze) = span, freezes
-    diff = git_or_none(root, '-c', 'core.quotepath=off', 'diff', '--name-only', '-z', base or _EMPTY_TREE, sha)
+    diff = git_or_none(reads.root, '-c', 'core.quotepath=off', 'diff', '--name-only', '-z', base or _EMPTY_TREE, sha)
     names = [n for n in (diff or b'').decode('utf-8').split('\0') if n]
     pinned = frozenset({*(before.frozen if before else ()), *freeze.frozen, frozen.RECEIPT_FILE})
     problems: list[str] = []
     if any(_covers(pinned, n) for n in names):
-        problems += [f'{sha[:12]}: {p}' for p in frozen.judge(freeze, lambda p: _object(root, sha, p))]
+        reads.load(f'{sha}:{path}' for path in freeze.frozen)
+        problems += [f'{sha[:12]}: {p}' for p in frozen.judge(freeze, lambda p: _object(reads, sha, p))]
     if not (base and freeze.rows):
         return problems
     changed: dict[Row, str] = {}
-    for name in sorted(n for n in names if n.endswith('.toml') and _covers(freeze.rows, n)):
-        old, new = _at(root, base, name), _at(root, sha, name)
+    ruled = sorted(n for n in names if n.endswith('.toml') and _covers(freeze.rows, n))
+    reads.load(f'{at}:{name}' for name in ruled for at in (base, sha))
+    for name in ruled:
+        old, new = reads.at(f'{base}:{name}'), reads.at(f'{sha}:{name}')
         texts = (old.decode('utf-8') if old else None, new.decode('utf-8') if new else None)
         changed |= {Row(name, key, digest): need for need, key, digest in _frozen_rows.changes(name, *texts)}
     needs = _frozen_unreceipted.uncited(changed, held, cited)
@@ -312,29 +319,34 @@ def _covers(paths: frozenset[str], name: str) -> bool:
     return any(name == p or name.startswith(f'{p.rstrip("/")}/') for p in paths)
 
 
-def _object(root: Path, sha: str, path: str) -> tuple[str, str] | None:
+def _object(reads: Reads, sha: str, path: str) -> tuple[str, str] | None:
     from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
 
-    oid = git_or_none(root, 'rev-parse', '--verify', '-q', f'{sha}:{path}')
-    if oid is None:
-        return None
-    kind = git_or_none(root, 'cat-file', '-t', oid.decode().strip())
-    return (kind or b'blob').decode().strip(), oid.decode().strip()
+    if (found := reads.found(f'{sha}:{path}')) is not None:
+        return found
+    oid = git_or_none(
+        reads.root, 'rev-parse', '--verify', '-q', f'{sha}:{path}'
+    )  # a submodule's commit is not held here
+    return None if oid is None else ('commit', oid.decode().strip())
 
 
-def _rows_changed(root: Path, commit: str, rows: frozenset[str]) -> set[Row]:
-    """The RULED rows-mode rows *commit* changes against its first parent, as receipt rows."""
+def _rows_changed(reads: Reads, commits: Iterable[str], rows: frozenset[str]) -> dict[str, set[Row]]:
+    """The RULED rows-mode rows each of *commits* changes against its first parent, as receipt rows."""
     from dev_lab.dev import _frozen_rows  # noqa: PLC0415
     from dev_lab.dev._frozen_receipts import Row  # noqa: PLC0415 -- the freeze modules import this one
-    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
 
-    listed = git_or_none(root, 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', commit) or b''
-    paths = [p for p in listed.decode('utf-8').split('\0') if any(p == r or p.startswith(f'{r}/') for r in rows)]
-    found: set[Row] = set()
-    for path in (p for p in paths if p.endswith('.toml')):
-        old, new = _at(root, f'{commit}^', path), _at(root, commit, path)
-        texts = (old.decode('utf-8') if old else None, new.decode('utf-8') if new else None)
-        found |= {Row(path, key, digest) for _, key, digest in _frozen_rows.changes(path, *texts)}
+    paths = {
+        commit: [path for path in changed if path.endswith('.toml') and _covers(rows, path)]
+        for commit, changed in reads.changed(list(commits)).items()
+    }
+    reads.load(f'{at}:{path}' for commit, held in paths.items() for path in held for at in (f'{commit}^', commit))
+    found: dict[str, set[Row]] = {}
+    for commit, held in paths.items():
+        found[commit] = set()
+        for path in held:
+            old, new = reads.at(f'{commit}^:{path}'), reads.at(f'{commit}:{path}')
+            texts = (old.decode('utf-8') if old else None, new.decode('utf-8') if new else None)
+            found[commit] |= {Row(path, key, digest) for _, key, digest in _frozen_rows.changes(path, *texts)}
     return found
 
 

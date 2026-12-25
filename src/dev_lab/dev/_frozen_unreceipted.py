@@ -13,11 +13,12 @@ Replacements and removals come first. The RULED rows of a rows-mode path are jud
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import _frozen_forum, _frozen_level, _frozen_receipts, _frozen_rows
 from dev_lab.dev._frozen_receipts import Row
-from dev_lab.dev._frozen_since import git, git_or_none
+from dev_lab.dev._frozen_since import git
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+    from dev_lab.dev._frozen_reads import Reads
     from dev_lab.dev.frozen import Freeze
 
 __all__ = ['ADDS', 'REMOVES', 'REPLACES', 'entries', 'report', 'rows_seen', 'ruled', 'uncited']
@@ -33,6 +35,7 @@ __all__ = ['ADDS', 'REMOVES', 'REPLACES', 'entries', 'report', 'rows_seen', 'rul
 REPLACES: Final = 'REPLACES what the user ruled or was told'
 REMOVES: Final = 'REMOVES what the user ruled or was told'
 ADDS: Final = 'ADDS'
+_OID: Final = re.compile(r'[0-9a-f]{40,64}')
 
 
 def ruled(repo: str, receipt: bytes | None, base: Freeze | None, key: Ed25519PublicKey | None) -> dict[str, str]:
@@ -59,7 +62,7 @@ def ruled(repo: str, receipt: bytes | None, base: Freeze | None, key: Ed25519Pub
 
 
 def entries(
-    root: Path,
+    reads: Reads,
     span: tuple[str | None, str],
     held: AbstractSet[Row],
     freezes: tuple[Freeze | None, Freeze],
@@ -78,13 +81,16 @@ def entries(
     changed = _frozen_receipts.freeze_changes(before, freeze) | {Row(p, None, None) for p in seen if p not in now}
     confirm: list[tuple[int, str]] = []
     notice: list[tuple[int, str]] = []
-    for row in sorted(changed - held):
+    rows = sorted(changed - held)
+    wrote = _writers(reads, span, rows)
+    reads.load(pin for row in rows for pin in (row.value, seen.get(row.path), trunk.get(row.path)) if _is_object(pin))
+    for row in rows:
         bases = [pin for pin in dict.fromkeys((seen.get(row.path), trunk.get(row.path))) if pin and pin != row.value]
         old = bases[0] if bases else None
         kind = ADDS if old is None else REMOVES if row.value is None else REPLACES
         was = f' (was {old[:12]})' if old is not None else ''
-        line = f'{kind}: no receipt covers the changed frozen row {row}{was}, {_moved_by(root, span, row)}'
-        inside = list(dict.fromkeys(one for base in bases or [None] for one in _waits(root, row, base)))
+        line = f'{kind}: no receipt covers the changed frozen row {row}{was}, {wrote[row]}'
+        inside = list(dict.fromkeys(one for base in bases or [None] for one in _waits(reads, row, base)))
         (confirm if inside else notice).append((0 if old is not None else 1, '\n    '.join([line, *inside])))
     return _in_order(confirm), _in_order(notice)
 
@@ -93,36 +99,40 @@ def _in_order(marked: list[tuple[int, str]]) -> list[str]:
     return [line for _, line in sorted(marked, key=lambda one: one[0])]
 
 
-def _moved_by(root: Path, span: tuple[str | None, str], row: Row) -> str:
-    """Who gave *row* its present state within *span*, when and why: the newest commit there that wrote it.
+def _is_object(pin: str | None) -> bool:
+    """Whether *pin* names an object: neither the mark of a file judged by its rows nor the freeze file's own."""
+    return pin is not None and _OID.fullmatch(pin) is not None
+
+
+def _writers(reads: Reads, span: tuple[str | None, str], rows: list[Row]) -> dict[Row, str]:
+    """Who gave each of *rows* its present state within *span*, when and why: the newest commit there that wrote it.
 
     Read from the history, never from a record beside it, so a pin moved by hand is named like one the tool moved.
     """
     from dev_lab.dev import frozen  # noqa: PLC0415 -- frozen owns the file name, and reads this module
 
     base, sha = span
-    pinned = row.value and row.value != _frozen_receipts.ROWS_VALUE
-    wrote = f'-S{row.value}' if pinned else f'-S"{row.path}"'
-    span_ = [sha, *([f'^{base}'] if base else [])]
-    shown = ('log', '-1', '--full-history', '--format=%an, %as, %h: %s', wrote, *span_, '--', frozen.FREEZE_FILE)
-    said = (git_or_none(root, *shown) or b'').decode('utf-8', 'replace').strip()
-    return f'by {said}' if said else 'by a merge that settled the row'
+    word = {
+        row: row.value if row.value and row.value != _frozen_receipts.ROWS_VALUE else f'"{row.path}"' for row in rows
+    }
+    said = reads.writers([sha, *([f'^{base}'] if base else [])], frozen.FREEZE_FILE, set(word.values()))
+    return {row: f'by {said[of]}' if of in said else 'by a merge that settled the row' for row, of in word.items()}
 
 
-def rows_seen(root: Path, base: str, seen: Mapping[str, str]) -> set[Row]:
+def rows_seen(reads: Reads, base: str, seen: Mapping[str, str]) -> set[Row]:
     """The RULED rows, against commit *base*, of each TOML file the user ruled whole: they saw every row it holds."""
     found: set[Row] = set()
-    for path, oid in seen.items():
-        if not path.endswith('.toml'):
-            continue
-        old, new = git_or_none(root, 'show', f'{base}:{path}'), git_or_none(root, 'cat-file', 'blob', oid)
+    ruled_ = {path: oid for path, oid in seen.items() if path.endswith('.toml') and _is_object(oid)}
+    reads.load(name for path, oid in ruled_.items() for name in (f'{base}:{path}', oid))
+    for path, oid in ruled_.items():
+        old, new = reads.at(f'{base}:{path}'), reads.at(oid)
         if new is not None:
             texts = (old.decode('utf-8', 'replace') if old else None, new.decode('utf-8', 'replace'))
             found |= {Row(path, key, digest) for _, key, digest in _frozen_rows.changes(path, *texts)}
     return found
 
 
-def _waits(root: Path, row: Row, old: str | None) -> list[str]:
+def _waits(reads: Reads, row: Row, old: str | None) -> list[str]:
     """What of *row*'s change from pin *old* the user must confirm; empty when they are only told of it."""
     if row.value is None:
         return [f'{row.path} is no longer frozen']
@@ -132,7 +142,7 @@ def _waits(root: Path, row: Row, old: str | None) -> list[str]:
         return _frozen_level.must_confirm(row.path, None, '')
     texts: list[str] = []
     for oid in (old, row.value):
-        data = git_or_none(root, 'cat-file', 'blob', oid)
+        data = reads.at(oid)
         if data is None:
             return [f'{row.path}: this checkout holds no file {oid[:12]}, so its rows are not compared']
         texts.append(data.decode('utf-8', 'replace'))

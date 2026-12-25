@@ -1305,6 +1305,11 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_forum.py',
         'PLC0415',
+        'from dev_lab.dev._frozen_reads import Reads',
+    ): 'dev_lab.dev._frozen_reads reads through the freeze modules, which import this one',
+    (
+        'src/dev_lab/dev/_frozen_forum.py',
+        'PLC0415',
         'from dev_lab.dev._frozen_since import git_or_none',
     ): "the frozen module's git reads",
     (
