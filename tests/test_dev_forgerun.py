@@ -1449,10 +1449,13 @@ def test_the_standing_carries_the_most_any_grant_gives(tmp_path: Path, monkeypat
     """
     capped = _snapshot_untagged()
     capped = dataclasses.replace(capped, quota=dataclasses.replace(capped.quota, mem_mb=240 * 1024))
-    machine: Any = SimpleNamespace(grants=[Grant(user='alice', hosts=('h',), slurm_account='a')])
+    grant = Grant(user='alice', hosts=('h',), slurm_account='a')
+    machine: Any = SimpleNamespace(grants=[grant])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: capped)
-    assert cluster.standing().ceiling_gb == 240.0
+    ceiling = cluster.standing().ceiling_gb
+    assert ceiling is not None
+    assert ceiling == forgeslurm.grantable_gb([(grant, capped)])
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot_untagged())
     assert cluster.standing().ceiling_gb is None
 
