@@ -212,7 +212,9 @@ def test_an_import_the_merge_breaks_is_said_without_a_build(repo: Path, monkeypa
     asked = unimportable(repo, BASE, 'lane', fetch=lambda _root: None)
     assert asked == 'python import: a binds no b, asked at c.py:1'
     monkeypatch.setattr(mergecompiles, '_changed', lambda *_a: ['a.rs'])
-    assert unimportable(repo, BASE, 'lane', fetch=lambda _root: None) == '', 'PLANTED CONTROL: no Python changed'
+    assert unimportable(repo, BASE, 'lane', fetch=lambda _root: None) == asked, 'Rust registers what Python takes'
+    monkeypatch.setattr(mergecompiles, '_changed', lambda *_a: ['a.md'])
+    assert unimportable(repo, BASE, 'lane', fetch=lambda _root: None) == '', 'PLANTED CONTROL: neither side changed'
     assert unimportable(repo, BASE, 'f' * 40, fetch=lambda _root: None).startswith('NOT judged')
 
 
