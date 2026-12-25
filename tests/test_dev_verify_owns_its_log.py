@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 from lab_commons.box import Refused
 
-from dev_lab.dev import verifysteps
+from dev_lab.dev import datedlog, verifysteps
 from dev_lab.dev._verify_coverage import coverage_data
 from dev_lab.dev.envseat import EnvironmentSeat
 from dev_lab.dev.test_outcomes import outcomes_dir
@@ -29,12 +29,12 @@ class _OneSecond(datetime):
 @pytest.fixture
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noutput = "out/logs"\n', encoding='utf-8')
-    monkeypatch.setattr(verifysteps, 'datetime', _OneSecond)
+    monkeypatch.setattr(datedlog.dt, 'datetime', _OneSecond)
     return tmp_path
 
 
 def test_runs_of_one_second_each_own_their_log_and_its_companions(root: Path) -> None:
-    logs = [verifysteps._own_log(root) for _ in range(3)]
+    logs = [datedlog.own_log(root, 'verify', 'verify') for _ in range(3)]
     assert [log.name for log in logs] == [f'verify-20261224T200115Z{turn}.log' for turn in ('', '-2', '-3')]
     assert len({outcomes_dir(log) for log in logs}) == len({coverage_data(root, log) for log in logs}) == len(logs)
 

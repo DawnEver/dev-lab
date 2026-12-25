@@ -16,7 +16,6 @@ drag the verdict to INCONCLUSIVE, so all three run and the verdict names the one
 from __future__ import annotations
 
 import functools
-import itertools
 import shutil
 import subprocess
 import sys
@@ -24,7 +23,6 @@ import tempfile
 import time
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Final
 
@@ -46,7 +44,7 @@ from dev_lab.dev._verify_coverage import (
 )
 from dev_lab.dev._verify_native import native_selection, native_steps
 from dev_lab.dev.codeplace import scratch_placement
-from dev_lab.dev.datedlog import output_dir
+from dev_lab.dev.datedlog import own_log
 from dev_lab.dev.envseat import EnvironmentSeat
 from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.harness import child_env
@@ -415,7 +413,7 @@ def run_verify(
     no_pytest = (bool(scripts or crates) and not is_targeted(root, pytest_args)) or declares_no_test_roots(root)
     allowed = declared_skips(root)
     vanished = vanished_shortfall(stale_declarations(root, allowed))
-    path = _own_log(root)
+    path = own_log(root, LOG_KIND, 'verify')
     reports: list[StepReport] = []
     seat = EnvironmentSeat(sys.prefix, f'verify:{run_owner(root)}', wait_s=wait_s, poll_s=poll_s)
     # THE CELLS ARE WRITTEN OUTSIDE THE CHECKOUT WHILE THE SESSION RUNS and land beside the log once it ends: a
@@ -520,24 +518,6 @@ def run_verify(
         spec=' '.join(('verify', *selection)),
         log=LogRef.of(path),
     )
-
-
-def _own_log(root: Path) -> Path:
-    """An empty log of this run alone: ``verify-<UTC second>.log``, or ``-2``, ``-3``, ... when another run took it.
-
-    The name is TAKEN by an exclusive create, never only read off the clock: two runs started in one second shared a log
-    on 2026-12-24, and the second wrote over the first's verdict. Every companion (outcomes, coverage, the serial
-    stage's seen file) derives from this name, so it is the run's own too.
-    """
-    folder, stamp = output_dir(root, LOG_KIND), datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
-    for turn in itertools.count(1):
-        path = folder / f'verify-{stamp}{"" if turn == 1 else f"-{turn}"}.log'
-        try:
-            path.touch(exist_ok=False)
-        except FileExistsError:
-            continue
-        return path
-    raise AssertionError
 
 
 def _publish_diagnostics(log: Path, diagnostics: str) -> None:

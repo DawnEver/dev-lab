@@ -56,6 +56,7 @@ __all__ = [
     'dated_log',
     'declared_output',
     'output_dir',
+    'own_log',
 ]
 
 #: The one key a repo answers "where does dated output live" with.
@@ -245,6 +246,25 @@ def output_dir(root: Path, kind: str) -> Path:
 
     """
     return dated_log(root, kind, base=declared_output(root), kind=kind).parent
+
+
+def own_log(root: Path, kind: str, stem: str) -> Path:
+    """An empty log of one run alone: ``<stem>-<UTC second>.log`` in :func:`output_dir`, then ``-2``, ``-3``, ...
+
+    The name is TAKEN by an exclusive create, never only read off the clock: two runs started in one second shared a log
+    on 2026-12-24, and the second wrote over the first's verdict. A companion file derives from this name, so it is the
+    run's own too.
+    """
+    folder, stamp = output_dir(root, kind), dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')
+    turn = 1
+    while True:
+        path = folder / f'{stem}-{stamp}{"" if turn == 1 else f"-{turn}"}.log'
+        try:
+            path.touch(exist_ok=False)
+        except FileExistsError:
+            turn += 1
+            continue
+        return path
 
 
 def consent_dir(root: Path) -> Path:
