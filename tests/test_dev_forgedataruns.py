@@ -39,16 +39,16 @@ def _pull(sha: str = HEAD) -> PullRequest:
 
 
 class _Calls:
-    def __init__(self, code: int = 0) -> None:
-        self.code, self.ran, self.scanned = code, [], []
+    def __init__(self, code: int = 0, output: str = '') -> None:
+        self.code, self.output, self.ran, self.scanned = code, output, [], []
 
     def pulls(self, url: str) -> tuple[PullRequest, ...]:
         self.scanned.append(url)
         return (_pull(),)
 
-    def execute(self, argv: list[str], cwd: Path, env: dict[str, str]) -> int:
+    def execute(self, argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
         self.ran.append((argv, cwd, dict(env)))
-        return self.code if argv[-1].endswith('.py') else 0
+        return (self.code, self.output) if argv[-1].endswith('.py') else (0, '')
 
 
 def _step(root: Path, calls: _Calls, decided: frozenset[str] = frozenset()) -> list[str]:
@@ -126,3 +126,21 @@ def test_the_consumer_status_names_its_result(tmp_path: Path, state: str) -> Non
     _step(root, _Calls(code=0 if state == 'success' else 1))
     (post,) = forgeoutbox.queued(root)
     assert post.state == state
+
+
+@pytest.mark.parametrize(
+    ('code', 'output', 'state', 'names'),
+    [
+        (2, 'ruff ok\nDECLARED-LAYOUT: 2 violation(s)\ndetails: page.md\n', 'error', 'DECLARED-LAYOUT: 2 violation(s)'),
+        (6, 'verify: refused -- no room in the box\n', 'error', 'verify: refused -- no room in the box'),
+        (1, 'collected 3\n1 failed, 2 passed\n', 'failure', '1 failed, 2 passed'),  # PLANTED CONTROL: a red test
+        (2, '', 'error', 'it said nothing'),
+    ],
+)
+def test_a_refusal_is_no_verdict_and_every_red_status_says_why(
+    tmp_path: Path, code: int, output: str, state: str, names: str
+) -> None:
+    root = _consumer(tmp_path)
+    _step(root, _Calls(code=code, output=output))
+    (post,) = forgeoutbox.queued(root)
+    assert (post.state, names in post.description) == (state, True)
