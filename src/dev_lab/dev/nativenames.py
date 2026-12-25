@@ -142,7 +142,7 @@ class _Crate:
             if (module := held.get(spread['held'])) is None:
                 continue
             if spread['macro'] in self._binding:
-                said = [path.rpartition('::')[2] for path in re.findall(r'[\w:]+', spread['rest'])]
+                said = [str(path).rpartition('::')[2] for path in re.findall(r'[\w:]+', spread['rest'])]
                 self.names[module] |= {self.renamed.get(name, name) for name in said}
             else:
                 self.open_.add(module)
