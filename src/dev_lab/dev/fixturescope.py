@@ -45,11 +45,18 @@ class Facts:
     computed: bool = False
 
 
+def _called(node: ast.expr) -> str:
+    """The last name of a called expression: ``c`` of ``a.b.c`` and of ``c``; ``''`` for any other."""
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else ''
+
+
 def _decorator(node: _Function) -> ast.expr | None:
     """The ``fixture`` decorator of *node* (``@fixture``, ``@pytest.fixture(...)``), else ``None``."""
     for one in node.decorator_list:
         called = one.func if isinstance(one, ast.Call) else one
-        if (called.attr if isinstance(called, ast.Attribute) else getattr(called, 'id', '')) == 'fixture':
+        if _called(called) == 'fixture':
             return one
     return None
 
@@ -80,9 +87,8 @@ def _requests(node: ast.AST) -> tuple[set[str], bool]:
         elif isinstance(one, ast.Constant) and isinstance(one.value, str):
             names.add(one.value)
         elif isinstance(one, ast.Call):
-            called = one.func.attr if isinstance(one.func, ast.Attribute) else getattr(one.func, 'id', '')
             given = [*one.args, *(keyword.value for keyword in one.keywords)]
-            computed |= called in _REQUESTING and not all(isinstance(arg, ast.Constant) for arg in given)
+            computed |= _called(one.func) in _REQUESTING and not all(isinstance(arg, ast.Constant) for arg in given)
     return names, computed
 
 
