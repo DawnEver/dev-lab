@@ -375,11 +375,10 @@ def absent(
             status_post(client, sha, context=context, state='error', description=description, target_url=job.url)
             lines.append(f'{context}: {description} {job.url}'.rstrip())
             continue
-        if status is not None and status.description.startswith(ABSENT):
-            lines.append(f'{context}: {status.description}')
-            continue
-        description = f'{ABSENT} since {stamp}'
-        status_post(client, sha, context=context, state='pending', description=description)
+        description = status.description if status is not None and status.description.startswith(ABSENT) else ''
+        if not description:
+            description = f'{ABSENT} since {stamp}'
+            status_post(client, sha, context=context, state='pending', description=description)
         lines.append(f'{context}: {description}')
     return lines
 
