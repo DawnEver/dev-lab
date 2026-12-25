@@ -173,7 +173,7 @@ def test_a_landings_bookkeeping_moves_no_key_and_a_declaration_does(repo: Path) 
 
     first = key(1, 'a.toml', '1')
     assert key(2, 'a.toml', '2') == first
-    assert key(2, 'b.toml', '2') != first
+    assert key(2, 'b.toml', '3') != first
 
 
 def test_what_could_not_be_judged_is_refused_and_says_so(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -50,10 +50,12 @@ from typing import IO, TYPE_CHECKING, Final, cast
 import lab_commons.launch as _door
 import tomlkit
 from lab_commons.log import emit
+from lab_commons.proc import system_memory
 
-from dev_lab.dev import bounded, harness
+from dev_lab.dev import harness
 from dev_lab.dev._ownerdag_tree import python_tree
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.heavybox import GB, reserve_mem_gb
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -362,15 +364,25 @@ def _check_every_platform(root: Path, *, handle: IO[str]) -> int:
         out = io.StringIO()
         return check(root, handle=out, platform=key), out.getvalue()
 
-    with ThreadPoolExecutor(max_workers=platform_workers(bounded.physical_memory())) as pool:
+    with ThreadPoolExecutor(max_workers=platform_workers(_free_memory())) as pool:
         verdicts = list(pool.map(judged, sorted(_KEYS)))
     for text in dict.fromkeys(text for _, text in verdicts):
         handle.write(text)
     return max(code for code, _ in verdicts)
 
 
+def _free_memory() -> int | None:
+    """What this host has free now past the margin its box keeps, in bytes; ``None`` when it cannot be read."""
+    memory = system_memory()
+    return None if memory is None else max(0, memory.available_bytes - int(reserve_mem_gb() * GB))
+
+
 def platform_workers(memory: int | None) -> int:
-    """How many platforms' pyright runs this host holds at once: its memory over one run's, 1..3 (unknown: 1)."""
+    """How many platforms' pyright runs fit in the free *memory* at once, 1..3 (unknown: 1).
+
+    MEASURED 2026-12-25: decided by the host's total, three runs of 3.4 GB each left 0.6 GB on a 32 GB box in use, and
+    every session on it crawled.
+    """
     return 1 if memory is None else max(1, min(len(_KEYS), memory // _MEMORY_PER_RUN))
 
 
