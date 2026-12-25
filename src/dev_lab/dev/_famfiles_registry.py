@@ -92,6 +92,10 @@ AUTODOORS: Final = Renderer(
 RUST_TOOLCHAIN: Final = Renderer('rusttoolchain', ('dev_lab.dev.rusttoolchain', 'render'), present_only=True)
 
 
+#: The table of the family's pages, whose links hold the dev-lab commit the lock pins: rendered at every relock.
+DEVDOCS: Final = Renderer('devdocs', ('dev_lab.dev.devdocs', 'render'), present_only=True)
+
+
 #: The family Python's one key of pyproject.toml (requires-python); a ruff target-version is removed.
 PYTHON_TOOLCHAIN: Final = Renderer('pythontoolchain', ('dev_lab.dev.pythontoolchain', 'render'))
 
@@ -173,6 +177,12 @@ PROJECT_FILES: Final[dict[str, ProjectFile]] = {
             MANAGED,
             'agentsection renders the family section between its markers via famfiles; the rest is the repo`s',
             renderer=FAMFILES,
+        ),
+        ProjectFile(
+            'docs-src/dev/index.md',
+            MANAGED,
+            'devdocs renders its table of the family pages, where it holds one; the rest is the repo`s',
+            renderer=DEVDOCS,
         ),
         _o('CLAUDE.md', 'a pointer to AGENTS.md; the shared rule pages arrive through famtests.rulespages'),
         _o('layout.toml', 'its placement and DECLARED-LAYOUT tables (dev_lab.dev.layout): the tree is the repo`s'),

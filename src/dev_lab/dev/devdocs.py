@@ -19,8 +19,9 @@ by nobody. So the pages live in ``docs-src/dev/`` of THIS repo -- one copy, in t
 ships is the TABLE OF CONTENTS. That is the half a consumer needs, because the failure this migration
 exists to avoid is a consuming repo COPYING a shared page, which is the fork the sharing removed.
 
-SO THE CONSUMER SIDE IS GENERATED. A repo's own dev index calls :func:`pointer_table` and pastes what
-it returns, or renders it at build time; either way the row set comes from here. A page added, renamed
+SO THE CONSUMER SIDE IS GENERATED. ``python -m dev_lab.dev.devdocs render --repo PATH`` writes :func:`pointer_table`
+over the table of a repo's own dev index (:data:`INDEX`), and every relock runs it (:mod:`dev_lab.dev.famfiles`), since
+the links hold the commit the lock pins; the row set comes from here. A page added, renamed
 or retired here changes every consumer's pointer at its next render instead of leaving four hand-typed
 tables that agree for a while. :func:`missing_pages` is the other half of the same ratchet, checked by
 this repo's own test suite: a row naming a file that is not on disk is a citation pointing at nothing.
@@ -36,11 +37,14 @@ installed package gets that row's announced skip naming the clone, never a porta
 
 from __future__ import annotations
 
+import argparse
 import re
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Final, NamedTuple
+
+from lab_commons.log import emit
 
 __all__ = [
     'CANONICAL_TREE',
@@ -62,6 +66,10 @@ CANONICAL_TREE: Final = 'docs-src/dev'
 INDEX_REL: Final = f'{CANONICAL_TREE}/index.md'
 
 _HEADER: Final = '| page | what it covers |'
+#: Where a consuming repo keeps its pointer table.
+INDEX: Final = f'{CANONICAL_TREE}/index.md'
+#: The table as :func:`pointer_table` writes it: its header and every row after it.
+_TABLE: Final = re.compile(rf'^{re.escape(_HEADER)}(?:\n\|.*)*', re.MULTILINE)
 _TARGET: Final = re.compile(r'^\| \[[^\]]+\]\((?P<target>[^)]+)\) \|')
 
 
@@ -243,7 +251,7 @@ def pinned_base(lock: str, package: str = 'dev-lab') -> str:
         url = str(row.get('source', {}).get('git', '')) if row.get('name') == package else ''
         repo, _, sha = url.partition('#')
         if repo and re.fullmatch(r'[0-9a-f]{40}', sha):
-            repo = repo.removesuffix('.git')
+            repo = repo.partition('?')[0].removesuffix('.git')  # ?branch= is the lock's, no part of a page's address
             way = 'blob' if '://github.com/' in repo else 'src/commit'
             return f'{repo}/{way}/{sha}/{CANONICAL_TREE}'
     msg = f'uv.lock pins no git commit of {package}: lock it from its forge (uv lock) so its pages have a pinned URL'
@@ -260,3 +268,30 @@ def pointer_table(base: str, pages: Iterable[Page] = PAGES) -> str:
     """
     rows = '\n'.join(f'| [{page.title}]({base.rstrip("/")}/{page.slug}.md) | {page.subject} |' for page in pages)
     return f'{_HEADER}\n|---|---|\n{rows}'
+
+
+def render(root: Path) -> str:
+    """Write :func:`pointer_table` over the one *root*'s :data:`INDEX` holds, the rest untouched; one status line."""
+    index = root / INDEX
+    text = index.read_text(encoding='utf-8') if index.is_file() else ''
+    if (found := _TABLE.search(text)) is None:
+        return f'{INDEX}: holds no pointer table'
+    table = pointer_table(pinned_base((root / 'uv.lock').read_text(encoding='utf-8')))
+    if found.group() == table:
+        return f'{INDEX}: current'
+    index.write_text(text[: found.start()] + table + text[found.end() :], encoding='utf-8', newline='\n')
+    return f'{INDEX}: rendered'
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI: ``render`` writes the pointer table of ``--repo``'s dev index."""
+    parser = argparse.ArgumentParser(description="Render the family's pointer table into a repo's dev index.")
+    parser.add_argument('action', choices=('render',))
+    parser.add_argument('--repo', type=Path, default=Path.cwd())
+    args = parser.parse_args(argv)
+    emit(f'[devdocs] {render(args.repo.resolve())}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
