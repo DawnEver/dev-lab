@@ -26,6 +26,12 @@ CALLER = 'rust/src/caller.rs'
 CALLEE = 'rust/src/callee.rs'
 
 
+@pytest.fixture(autouse=True)
+def _the_real_judge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Conftest stubs the module's ``problem`` for every other suite; the door asks it, so here it is the real one."""
+    monkeypatch.setattr(mergecompiles, 'problem', problem)
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """The trunk renamed ``old`` to ``new``; the lane, cut before, adds a call of ``old``: each compiles, not both."""
