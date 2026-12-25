@@ -6,6 +6,7 @@ import io
 from pathlib import Path
 
 import pytest
+from lab_commons.proc import SystemMemory
 
 from dev_lab.dev import typecheck
 from dev_lab.dev._ownerdag_tree import PythonTree
@@ -216,6 +217,7 @@ def test_only_the_first_shard_runs_the_all_platform_judgment(tmp_path: Path, mon
         return _clean_report(argv, **kwargs)
 
     monkeypatch.setattr(typecheck._door, 'run', recorded)
+    monkeypatch.setattr(typecheck, '_free_memory', lambda: None)  # macOS asks two programs for it
     monkeypatch.setenv('DEV_LAB_SHARD', '2/4')
     out = io.StringIO()
     monkeypatch.setattr('sys.stdout', out)
@@ -234,13 +236,21 @@ def test_only_the_first_shard_runs_the_all_platform_judgment(tmp_path: Path, mon
     ('memory', 'workers'),
     [(None, 1), (7 * 1024**3, 1), (8 * 1024**3, 2), (16 * 1024**3, 3), (64 * 1024**3, 3)],
 )
-def test_concurrent_platforms_are_bounded_by_the_hosts_memory(memory: int | None, workers: int) -> None:
-    """Concurrency is what the host's memory holds, one run on an unknown host.
+def test_concurrent_platforms_are_bounded_by_the_free_memory(memory: int | None, workers: int) -> None:
+    """Concurrency is what is free now, one run on an unknown host.
 
     MEASURED: three concurrent pyright runs took ~3 min on a 16 GB runner and each passed 1200 s on a 7 GB macOS one,
     where one alone took ~4 min.
     """
     assert typecheck.platform_workers(memory) == workers
+
+
+def test_what_other_programs_hold_is_not_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PLANTED: a 32 GB box with 10 GB free and a 4 GB margin runs one, where its total would have said three."""
+    held = SystemMemory(total_bytes=32 * 1024**3, available_bytes=10 * 1024**3)
+    monkeypatch.setattr(typecheck, 'system_memory', lambda: held)
+    monkeypatch.setattr(typecheck, 'reserve_mem_gb', lambda: 4.0)
+    assert typecheck.platform_workers(typecheck._free_memory()) == 1
 
 
 def test_a_timed_out_pyright_is_refused_with_its_cause_and_door(

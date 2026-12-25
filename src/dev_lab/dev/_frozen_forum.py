@@ -199,7 +199,17 @@ def _repo_at(root: Path, sha: str) -> str | None:
 
 
 def unreceipted(root: Path, trunk: str | None, sha: str, journal: Callable[[str], str] = _journal) -> list[str]:
-    """Every frozen change in ``trunk..sha`` that still lacks the user's consent, each named; empty to promote.
+    """Every frozen change in ``trunk..sha`` that still lacks the user's consent, of either level (:func:`by_level`)."""
+    confirm, notice = by_level(root, trunk, sha, journal)
+    return confirm + notice
+
+
+def by_level(
+    root: Path, trunk: str | None, sha: str, journal: Callable[[str], str] = _journal
+) -> tuple[list[str], list[str]]:
+    """The frozen changes in ``trunk..sha`` the user must confirm, none to promote; then those they are only told.
+
+    What only adds a row or edits a text is told (user ruling 2026-12-25, :mod:`dev_lab.dev._frozen_level`).
 
     Read from the commit *sha* alone, never the working tree: every ``[frozen]`` row its freeze file changes against
     the fork from *trunk* (``None``: all of them) must be covered by a receipt it holds (per-row receipts,
@@ -215,24 +225,26 @@ def unreceipted(root: Path, trunk: str | None, sha: str, journal: Callable[[str]
     was = _at(root, base, frozen.FREEZE_FILE) if base and _repo_at(root, base) is not None else None
     if repo is None or text is None:
         if was is None:
-            return []
+            return [], []
         gone = f'{frozen.FREEZE_FILE} is deleted' if text is None else '[tool.dev_lab.freeze] is no longer declared'
-        return [f'{_frozen_unreceipted.REMOVES}: {gone} at {sha[:12]}, so nothing the user froze is judged any more']
+        why = f'{_frozen_unreceipted.REMOVES}: {gone} at {sha[:12]}, so nothing the user froze is judged any more'
+        return [why], []
     try:
         freeze = frozen.parse(text.decode('utf-8'))
     except ValueError as exc:
-        return [f'{frozen.FREEZE_FILE} at {sha[:12]} cannot be read: {exc}']
+        return [f'{frozen.FREEZE_FILE} at {sha[:12]} cannot be read: {exc}'], []
     try:
         before = frozen.parse(was.decode('utf-8')) if was is not None else None
     except ValueError:
         before = None
     receipt, key = _at(root, sha, frozen.RECEIPT_FILE), frozen.issuer_key()
     if _frozen_receipts.is_retired_format(receipt) and _frozen_receipts.freeze_changes(before, freeze):
-        return [_frozen_receipts.retired_format_refusal()]
+        return [_frozen_receipts.retired_format_refusal()], []
     held, unread = _frozen_receipts.covered(repo, receipt, key)
     seen = _frozen_unreceipted.ruled(repo, receipt, before, key)
-    entries = _frozen_unreceipted.entries(root, (base, sha), held, (before, freeze), seen)
-    problems = [f'{frozen.FREEZE_FILE} at {sha[:12]}: {line}' for line in [*entries, *(unread if entries else ())]]
+    waits, told = _frozen_unreceipted.entries(root, (base, sha), held, (before, freeze), seen)
+    at = f'{frozen.FREEZE_FILE} at {sha[:12]}'
+    problems = [f'{at}: {line}' for line in [*waits, *(unread if waits else ())]]
     cited: set[Row] = _frozen_unreceipted.rows_seen(root, base, seen) if base and freeze.rows else set()
     for commit, message in _touching(root, trunk, sha, freeze.rows):
         found = grants([message])
@@ -242,7 +254,8 @@ def unreceipted(root: Path, trunk: str | None, sha: str, journal: Callable[[str]
         cited |= changed
         if found:
             problems += _unratified(commit, found, changed=changed, held=held, journal=journal)
-    return problems + _span_problems(root, (base, sha), (before, freeze), held, cited)
+    problems += _span_problems(root, (base, sha), (before, freeze), held, cited)
+    return problems, [f'{at}: {line}' for line in told]
 
 
 def _touching(root: Path, trunk: str | None, sha: str, rows: frozenset[str]) -> list[tuple[str, str]]:

@@ -234,7 +234,7 @@ def test_the_family_check_still_fails_detached_on_a_trunk_commit(repo: Path) -> 
         frozen.check(repo)
 
 
-# ---- break-glass promotion: every frozen receipt waived but a dependency-bearing file's (D172, D174) ---------------
+# ---- the two levels (D213): what waits for the user, break-glass or not, and what is only told ---------------------
 
 
 def _pin_both(root: Path) -> None:
@@ -257,48 +257,57 @@ def locked(repo: Path) -> Path:
     return repo
 
 
-def test_break_glass_promotion_waives_a_non_dependency_frozen_file(locked: Path) -> None:
-    head = _commit(locked, _KEPT, '[layout]\nnew = 1\n')
-    assert _problems(locked, head)  # the normal promotion refuses it
-    assert integrate.dependency_held(locked, head) == ()
-
-
-def test_break_glass_promotion_refuses_a_dependency_file_without_its_receipt(
-    locked: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(('path', 'text'), [('uv.lock', 'version = 2\n'), (_KEPT, '[layout]\nnew = 1\n')])
+def test_break_glass_passes_no_change_the_user_must_confirm(
+    locked: Path, capsys: pytest.CaptureFixture[str], path: str, text: str
 ) -> None:
-    """PLANTED CONTROL: the one frozen file a wave never waives (D174), refused before the wave is asked."""
-    head = _commit(locked, 'uv.lock', 'version = 2\n')
-    held = integrate.dependency_held(locked, head)
-    assert 'D174' in held[0]
-    assert any('uv.lock' in line for line in held)
+    """PLANTED: a dependency file and the architecture, each refused before the wave is asked."""
+    head = _commit(locked, path, text)
+    held = integrate.unconfirmed(locked, head)
+    assert any(path in line for line in held)
     assert held[-1].startswith('Door:')
     asked: list[str] = []
     code = integrate.main(['promote', head, '--breakglass', '--reason', 'CI down'], cwd=locked,
                           fetch=lambda _root: None, breakglass=lambda _r, sha, _w: asked.append(sha) or 0)  # fmt: skip
     assert code == 2
     assert asked == []
-    assert 'uv.lock' in capsys.readouterr().err
+    assert path in capsys.readouterr().err
+
+
+def test_break_glass_passes_what_only_adds_a_row(locked: Path) -> None:
+    """A pinned vocabulary: one more term is told, the same term with its bar moved waits."""
+    first = '[terms.torque]\nmeaning = "band torque"\nbar = 1\n'
+    pinned = _pin_terms(locked, first)
+    _git(locked, 'update-ref', 'refs/remotes/origin/main', pinned)
+    added = _pin_terms(locked, first + '[terms.flux]\nmeaning = "linkage"\n')
+    confirm, notice = _frozen_forum.by_level(locked, 'origin/main', added)
+    assert confirm == []
+    assert len(notice) == 1
+    assert integrate.unconfirmed(locked, added) == ()
+    moved = _pin_terms(locked, first.replace('bar = 1', 'bar = 9') + '[terms.flux]\nmeaning = "linkage"\n')
+    held = '\n'.join(integrate.unconfirmed(locked, moved))
+    assert 'terms.torque.bar was 1, is 9' in held
+    _git(locked, 'update-ref', 'refs/remotes/origin/main', added)  # told once and on the trunk, never receipted
+    later = _pin_terms(locked, first + '[terms.flux]\nmeaning = "linkage"\nbar = 2\n')
+    assert 'terms.flux.bar is added to a row that stood' in '\n'.join(integrate.unconfirmed(locked, later))
+
+
+def _pin_terms(root: Path, text: str) -> str:
+    """``terms.toml`` as *text*, pinned with no receipt."""
+    (root / 'terms.toml').write_text(text, encoding='utf-8', newline='\n')
+    _git(root, 'add', 'terms.toml')
+    freeze = (root / frozen.FREEZE_FILE).read_text(encoding='utf-8')
+    kept = [line for line in freeze.splitlines() if not line.startswith('"terms.toml"')]
+    pin = f'"terms.toml" = "{_git(root, "rev-parse", ":terms.toml")}"'
+    (root / frozen.FREEZE_FILE).write_text('\n'.join([*kept, pin]) + '\n', encoding='utf-8', newline='\n')
+    _git(root, 'add', '.')
+    _git(root, 'commit', '-qm', 'terms')
+    return _git(root, 'rev-parse', 'HEAD')
 
 
 def test_a_sha_the_checkout_does_not_hold_is_refused_never_waved_through(locked: Path) -> None:
-    (held,) = integrate.dependency_held(locked, '0' * 40)
+    (held,) = integrate.unconfirmed(locked, '0' * 40)
     assert 'git fetch origin' in held
-
-
-def test_the_dependency_hold_reads_changed_paths_never_problem_text(
-    locked: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """First review of #2116: problem TEXT naming uv.lock holds nothing when no dependency file changed.
-
-    PLANTED CONTROL: a changed uv.lock holds whatever the problem text says.
-    """
-    head = _commit(locked, _KEPT, '[layout]\nnew = 1\n')
-    monkeypatch.setattr(integrate, 'unreceipted', lambda *_a: ['a line naming uv.lock and Cargo.lock'])
-    assert integrate.dependency_held(locked, head) == ()
-    moved = _commit(locked, 'uv.lock', 'version = 3\n')
-    monkeypatch.setattr(integrate, 'unreceipted', lambda *_a: ['a row of freeze.toml lacks its receipt'])
-    held = integrate.dependency_held(locked, moved)
-    assert 'uv.lock' in held[0]
 
 
 # ---- the tool moves the pin, the promotion lists what the user has not seen (user ruling 2026-12-23) ---------------
@@ -376,7 +385,7 @@ def test_the_list_puts_a_replaced_ruled_row_before_an_addition_and_names_it_insi
     assert _frozen_unreceipted.REPLACES in first
     assert '[a]' in first
     assert 'was changed' in first
-    assert '[b]' not in first, 'a row nobody ruled is no replaced ruling'
+    assert 'b.y was 1, is 2' in first, 'a value nobody ruled waits too (D213)'
     assert _frozen_unreceipted.ADDS in second
 
 

@@ -65,7 +65,8 @@ goes as ``collect-over-budget`` once older than ``min_age``.
 
 BYTES BIND TOO (user order 2026-12-05: an account at 1001/1000 GB, a pass that deleted 0 paths). A tree KEPT although
 its run finished -- cited by its FAIL within ``failed_keep`` -- loses its build caches (``rust/target``,
-``.lab-native``, every ``__pycache__``), ``build-cache-finished``; a finished tree past its window already goes whole
+``.lab-native``, every ``__pycache__``), ``build-cache-finished``, and a PACKED one the tool caches an
+older kit packed with it, ``pack-slimmed``; a finished tree past its window already goes whole
 (``tree-not-in-flight``: its result is RECORDED, the ``record`` of every part's state, before the rule may judge it).
 The served checkouts' superseded venvs (``<root>/repos/<repo>/.venvs/<name>`` the ``.venv`` pointer does not name) go
 every pass, ``venv-not-current``, except in a checkout holding a commit on no remote: that one is salvaged, never
@@ -109,7 +110,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import shutil
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -122,7 +123,7 @@ from lab_commons.hpc.retired import refuse_retired_keys
 
 from dev_lab.dev._retention_builds import needed_builds, undecided, unreferenced_builds
 from dev_lab.dev._retention_home import home_rules, registry_rule, toolchains, uv_cache_bound, uv_prunes
-from dev_lab.dev._retention_paths import Doomed, age, entries, run_tree
+from dev_lab.dev._retention_paths import Doomed, age, entries, fat, run_tree
 from dev_lab.dev._retention_trees import byte_rules
 from dev_lab.dev.familymanifest import family_rows, remote_key
 from dev_lab.dev.forgecarry import read_by_each
@@ -158,7 +159,7 @@ _GIT: Final = shutil.which('git') or 'git'
 #: a layout directory with no row, so nothing a tick writes grows unjudged.
 PRODUCERS: Final[Mapping[str, str]] = {
     'RUNS': 'run-abandoned, run-not-a-carry-source, tree-not-in-flight, tree-packed, streams-upgraded, run-emptied, '
-    'build-cache-finished',
+    'build-cache-finished, pack-slimmed',
     'JOBS': 'job-not-in-flight',
     'ENVS': 'env-unreferenced',
     'NATIVE': 'native-unreferenced',
@@ -419,8 +420,7 @@ def cluster_plan(
     # a failed run is recorded, so finished: no job works in its tree, whatever the queue says
     doomed += [Doomed(tree, 'tree-packed', pack=True, idle_hours=RECHECK_HOURS)
                for tree in _trees(ci) if tree.parent.name in packed]  # fmt: skip
-    doomed += [Doomed(run / PACKED, 'tree-not-in-flight') for run in entries(ci / 'runs')
-               if (run / PACKED).is_file() and run.name not in kept]  # fmt: skip
+    doomed += _packs(ci, kept, flying)
     doomed += _retired_kept_streams(ci, states)
     if occupied is not None:
         doomed += _dead_artifacts(ci / 'artifacts', flying)
@@ -471,6 +471,16 @@ def _kept_streams(ci: Path, sha: str, state: Mapping[str, Any] | None) -> tuple[
         return ()
     live, kept = (ci / source.split(f'{ROOT}/', 1)[1] for source in stream_sources(sha, tag))
     return ((live, kept),)
+
+
+def _packs(ci: Path, kept: Collection[str], flying: Collection[str]) -> list[Doomed]:
+    """What goes of the packed trees: whole once uncited, else the caches of a :func:`fat` one, the largest first."""
+    packs = [run / PACKED for run in entries(ci / 'runs') if (run / PACKED).is_file()]
+    slim = [pack for pack in packs if pack.parent.name in kept and pack.parent.name not in flying and fat(pack)]
+    return [
+        *(Doomed(pack, 'pack-slimmed', slim=True) for pack in sorted(slim, key=lambda one: -one.stat().st_size)),
+        *(Doomed(pack, 'tree-not-in-flight') for pack in packs if pack.parent.name not in kept),
+    ]
 
 
 def _retired_kept_streams(ci: Path, states: list[tuple[Path, dict[str, Any], datetime]]) -> list[Doomed]:

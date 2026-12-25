@@ -29,8 +29,8 @@ per-feature branch, lane write-back or `train/<module>` exists.
    admission passed, the repo's `tests` bound to an HPC producer (its parts PASS are the
    decision's own reading), a `tests/review` success on an admission-substantive head, and no security finding in
    the judge's verdict (its design and correctness findings become backlog rows of the PR's task, D173). Break-glass
-   waives every gate but the security finding and a merge conflict (D172); at promotion it waives every frozen
-   receipt but a dependency-bearing file's (D174). A repo with no producer yet is refused by name, its door
+   waives every gate but the security finding and a merge conflict (D172); at promotion it waives the
+   parts, never a frozen change the user must confirm (`dev_lab.dev._frozen_level`). A repo with no producer yet is refused by name, its door
    break-glass `--queue`.
    Every forge merge, either door, deletes the head branch LOSSLESSLY (`forgemergecall.delete_merged_head`): only
    when the forge holds the PR merged at that head and the branch's tip is still it, never a fork's or a declared

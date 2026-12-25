@@ -81,6 +81,9 @@ def test_each_merge_of_a_queue_is_judged_on_the_base_the_one_before_made(repo: P
     assert 'E0425' in problem(repo, BASE, 'lane', fetch=fetch, compile_=_fake)
 
 
+_NAMED = compileinputs.Named(frozenset({'bars.py'}), ('data/standards/iec.toml',))
+
+
 def test_only_a_merge_of_files_no_rust_build_reads_is_not_compiled(repo: Path) -> None:
     def never(*_a: object) -> str:
         pytest.fail('compiled')
@@ -91,13 +94,13 @@ def test_only_a_merge_of_files_no_rust_build_reads_is_not_compiled(repo: Path) -
     skipped = (
         'README.md', 'rust/m/README.md', 'docs-src/a.html', '.claude/rules/x.toml', 'tests/unit/test_a.py', 'uv.lock',
     )  # fmt: skip
-    assert all(compileinputs.unread(path, frozenset({'bars.py'})) for path in (*skipped, 'src/p/plan.py'))
+    assert all(compileinputs.unread(path, _NAMED) for path in (*skipped, 'src/p/plan.py', 'data/projects/a/case.toml'))
     read = ('rust/m/src/a.rs', 'rust/Cargo.lock', 'src/p/schema/case.toml', 'src/p/bars.py', 'pyproject.toml',
-            'tests/data/mesh.json', 'rust-toolchain.toml')  # fmt: skip
-    assert not any(compileinputs.unread(path, frozenset({'bars.py'})) for path in read), (
-        'a build or an include may read it'
+            'data/standards/iec.toml', 'tests/data/mesh.json', 'rust-toolchain.toml')  # fmt: skip
+    assert not any(compileinputs.unread(path, _NAMED) for path in read), 'a build or an include may read it'
+    assert not compileinputs.unread('src/p/plan.py', compileinputs.Named(None, ())), (
+        'any Python may be read: each is an input'
     )
-    assert not compileinputs.unread('src/p/plan.py', None), 'any Python may be read: each is an input'
 
 
 def test_a_merge_that_touches_only_python_no_rust_names_compiles_nothing_again(
@@ -132,6 +135,45 @@ def test_a_merge_that_touches_only_python_no_rust_names_compiles_nothing_again(
     assert again() == 1
     commit(repo, 'src/p/plan.py', 'x = 3\n')
     assert again() == 1, 'a build script that picks Python by its suffix reads them all'
+
+
+@pytest.mark.parametrize(
+    ('text', 'read', 'left'),
+    [
+        ('include_str!("../../data/standards/iec.toml")', 'data/standards/iec.toml', 'data/projects/a/case.toml'),
+        (
+            'concat!(env!("CARGO_MANIFEST_DIR"), "/../data/parts/wire.toml")',
+            'data/parts/wire.toml',
+            'data/parts/b.toml',
+        ),
+        ('format!("data/projects/{name}/case.toml")', 'data/projects/a/case.toml', 'data/standards/iec.toml'),
+        ('root.join("data").join(name)', 'data/projects/a/case.toml', ''),
+        ('record.set_item("data", 1)', '', 'data/projects/a/case.toml'),
+    ],
+)
+def test_the_data_tree_is_read_only_where_a_string_reaches_it(repo: Path, text: str, read: str, left: str) -> None:
+    run_git(repo, 'checkout', '-q', '-b', 'data', 'main')
+    commit(repo, 'rust/src/tables.rs', f'{text}\n')
+    names = compileinputs.named(repo, 'HEAD')
+    assert not read or not compileinputs.unread(read, names)
+    assert not left or compileinputs.unread(left, names)
+
+
+def test_a_landings_bookkeeping_moves_no_key_and_a_declaration_does(repo: Path) -> None:
+    """2026-12-25: a build script generates from a table of pyproject.toml, so only the test budget is left out."""
+    run_git(repo, 'checkout', '-q', '-b', 'kept', 'main')
+
+    def key(budget: int, schema: str, pin: str) -> str:
+        text = f'[tool.dev_lab.tests.budget]\napi = {{ items = {budget} }}\n[tool.dev_lab.ir]\nschema = "{schema}"\n'
+        (repo / 'pyproject.toml').write_text(text, encoding='utf-8')
+        commit(repo, 'freeze.toml', f'[frozen]\na = "{pin}"\n')
+        run_git(repo, 'add', 'pyproject.toml')
+        run_git(repo, 'commit', '-q', '--allow-empty', '-m', 'x')
+        return compileinputs.digest(repo, 'HEAD')
+
+    first = key(1, 'a.toml', '1')
+    assert key(2, 'a.toml', '2') == first
+    assert key(2, 'b.toml', '3') != first
 
 
 def test_what_could_not_be_judged_is_refused_and_says_so(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

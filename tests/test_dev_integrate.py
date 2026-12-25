@@ -347,7 +347,7 @@ def test_breakglass_hands_one_sha_and_its_reason_to_the_wave_and_moves_nothing_i
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PLANTED: no reason, or --newest, is refused before the wave is asked."""
-    monkeypatch.setattr(integrate, 'dependency_held', lambda _root, _sha: ())  # D174's own tests: frozen_promotion
+    monkeypatch.setattr(integrate, 'unconfirmed', lambda _root, _sha: ())  # its own tests: frozen_promotion
     asked: list[tuple[Path, str, str]] = []
 
     def wave(root: Path, sha: str, reason: str) -> int:
@@ -373,7 +373,7 @@ def test_a_promote_over_an_unreceipted_provisional_grant_is_refused_naming_it_an
     before = git_out(bare, 'rev-parse', 'main')
     answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip)]))
     grant = 'abc123 Forum-Pass: v1-migration/D700 (whole-file): freeze.receipt.json is missing'
-    monkeypatch.setattr(integrate, 'unreceipted', lambda _root, _trunk, _sha: [grant])
+    monkeypatch.setattr(integrate, 'by_level', lambda _root, _trunk, _sha: ([grant], []))
     found = promote(repo, client(GITEA, Loopback(server)), tip)
     assert found.action == 'refused'
     assert grant in found.reasons

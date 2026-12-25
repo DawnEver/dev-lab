@@ -380,7 +380,7 @@ def check(root: Path) -> None:
 
     Off the registered trunk it SAYS what it found and passes (user ruling D82): a red here would red every PR's
     test parts, and ``integrate promote`` would refuse on red parts before it ever reached the receipt door that
-    judges the span (:func:`dev_lab.dev._frozen_forum.unreceipted`). On the trunk -- checked out, or a detached
+    judges the span (:func:`dev_lab.dev._frozen_forum.by_level`). On the trunk -- checked out, or a detached
     HEAD ``origin/<trunk>`` holds -- it still raises.
     """
     try:

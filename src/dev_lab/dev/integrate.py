@@ -18,9 +18,9 @@ promotion -- and says ``promotable`` with when the job runs. On Gitea the host's
   (:func:`dev_lab.dev.increment.stands`, user ruling D141) -- under the policy *sha* declares, each naming its env
   -- save a part needing a resource of `[tool.dev_lab.parts] optional_needs` (:mod:`dev_lab.dev.roles`), never a
   condition (:func:`decide`, the standing push admission reads, over the commit's whole status history) -- and
-  whose frozen changes all hold the user's consent: a forum pass that let one land provisionally on a task's
-  integration branch (user ruling D656, :func:`dev_lab.dev._frozen_forum.unreceipted`) is refused here, each grant
-  named with the one batch door that collects the receipts -- and whose every first-parent landing since the trunk
+  whose frozen changes that drop, replace or re-rule something all hold the user's consent, each other named with the
+  one batch door that collects the receipts; one that only adds a row or a text is told and never waited for (user
+  ruling 2026-12-25, :func:`dev_lab.dev._frozen_forum.by_level`) -- and whose every first-parent landing since the trunk
   carries the IR version its landing derives (``IR-VERSION-UNSTAMPED``, :func:`dev_lab.dev.irstamp.replay`, D220,
   naming the landing commit and its door). Never a merge onto the trunk.
 * ``promote --newest <tip>`` -- the same decision on each first parent of *tip* down to the trunk (at most
@@ -30,9 +30,8 @@ promotion -- and says ``promotable`` with when the job runs. On Gitea the host's
 * ``promote <sha> --breakglass --reason <why>`` -- the USER's EMERGENCY door (user ruling D105): the break-glass
   server fast-forwards the trunk inside the wave the user opened, past the parts, still only to an integration commit
   the trunk fast-forwards to; counted and audited by the wave, no status posted
-  (:func:`dev_lab.dev.forgebreakglass.promote_trunk`). It waives every frozen receipt but a dependency-bearing
-  file's (user rulings D172, D174, :mod:`dev_lab.dev.breakglasswaiver`): one changed in the span without the user's
-  receipt is refused here, before the wave is asked.
+  (:func:`dev_lab.dev.forgebreakglass.promote_trunk`). It waives no frozen change the user must confirm
+  (:func:`unconfirmed`): that is refused here, before the wave is asked.
 * ``pending <sha>`` -- print ``pending=true`` while the trunk does not hold *sha*, else ``pending=false`` (a
   ``$GITHUB_OUTPUT`` line): the nightly promotion run (D48-1A) tests and promotes integration's tip only while it is
   pending, so a tip already promoted runs nothing.
@@ -61,8 +60,7 @@ from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import metrics
 from dev_lab.dev._forgebackends import GITHUB, actions_token, backend_for
-from dev_lab.dev._frozen_forum import BATCH_DOOR, unreceipted
-from dev_lab.dev.breakglasswaiver import DEPENDENCY_FILES, dependency_paths
+from dev_lab.dev._frozen_forum import BATCH_DOOR, by_level
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgebreakglass import promote_trunk
 from dev_lab.dev.forgeclient import client_for
@@ -74,7 +72,7 @@ from dev_lab.dev.irstamp import replay
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
-from dev_lab.dev.trialmerge import contains, rev, touched
+from dev_lab.dev.trialmerge import contains, rev
 
 __all__ = [
     'DEPTH',
@@ -82,7 +80,6 @@ __all__ = [
     'IntegrateRefused',
     'Promotion',
     'decide',
-    'dependency_held',
     'main',
     'newest',
     'pending',
@@ -166,9 +163,8 @@ def pending(root: Path, policy: Policy, sha: str) -> bool:
 
 def _held(root: Path, trunk: str | None, found: str) -> tuple[str, ...]:
     """Why the range trunk..*found* may not reach the trunk whatever its parts: unconsented or unstamped; ``()``."""
-    if grants := unreceipted(root, trunk, found):  # D656: a forum pass grants provisionally, never past the trunk
-        why = f'{found[:12]} carries frozen changes the user has not yet consented to'
-        return (why, *grants, f'Door: {BATCH_DOOR}')
+    if waiting := _unconfirmed(root, trunk, found):  # D656: a forum pass grants provisionally, never past the trunk
+        return waiting
     if trunk is not None and (unstamped := replay(root, trunk, found)):  # D220: the landing stamps, promote checks
         return (f'{found[:12]} carries an IR change its landing did not stamp', *unstamped)
     return ()
@@ -195,8 +191,17 @@ def decide(root: Path, client: Client, policy: Policy, sha: str) -> Promotion:
     return Promotion(
         'promote',
         found,
-        tuple(f'tests/{part}: off the gate, no Actions job produces it' for part in sorted(verdict.off)),
+        (
+            *(f'tests/{part}: off the gate, no Actions job produces it' for part in sorted(verdict.off)),
+            *_told(by_level(root, trunk, found)[1]),
+        ),
     )
+
+
+def _told(notice: Sequence[str]) -> tuple[str, ...]:
+    if not notice:
+        return ()
+    return (f'{len(notice)} frozen change(s) only add a row or a text; the user may veto one:', *notice)
 
 
 def newest(root: Path, client: Client, policy: Policy, tip: str) -> Promotion:
@@ -254,24 +259,21 @@ def _quiet(_line: str) -> None:
     """No one else hears the alarms."""
 
 
-def dependency_held(root: Path, sha: str) -> tuple[str, ...]:
-    """Why break-glass may not promote *sha*: a dependency-bearing file changed unreceipted (D174); ``()`` when none.
+def unconfirmed(root: Path, sha: str) -> tuple[str, ...]:
+    """Why break-glass may not promote *sha*: a frozen change the user must confirm (D213); ``()`` when none waits.
 
     Judged over origin's trunk..*sha* as fetched; a *sha* this checkout does not hold is refused, never waved through.
     """
     found = rev(root, sha)
     if found is None:
         return (f'{sha} is no commit here: fetch it (python -m dev_lab.dev.netverb -- git fetch origin), then rerun',)
-    trunk = _trunk(root, _policy(root, found))
-    try:
-        changed = touched(root, trunk, found) if trunk else ()
-    except ValueError as unread:
-        return (f'the span to {found[:12]} cannot be diffed ({unread}): held, never waved through',)
-    paths = dependency_paths(changed) if trunk else list(DEPENDENCY_FILES)  # no trunk: every one may be new
-    if paths and (problems := unreceipted(root, trunk, found)):
-        why = f'{found[:12]} changes {", ".join(paths)} while the span lacks the user`s frozen receipts (D174)'
-        return (why, *problems, f'Door: {BATCH_DOOR}')
-    return ()
+    return _unconfirmed(root, _trunk(root, _policy(root, found)), found)
+
+
+def _unconfirmed(root: Path, trunk: str | None, found: str) -> tuple[str, ...]:
+    if not (confirm := by_level(root, trunk, found)[0]):
+        return ()
+    return (f'{found[:12]} carries frozen changes the user has not yet confirmed', *confirm, f'Door: {BATCH_DOOR}')
 
 
 def _breakglass(
@@ -279,14 +281,14 @@ def _breakglass(
 ) -> int:
     """``promote <sha> --breakglass --reason R``: ONE sha and a reason, else refused; the wave's server moves it.
 
-    Every frozen receipt but a dependency-bearing file's is waived (D172/D174): :func:`dependency_held` is asked first.
+    It waives the parts, never a frozen change the user must confirm (D213): :func:`unconfirmed` is asked first.
     """
     if args.newest or not args.reason.strip():
         emit('[integrate] REFUSED: --breakglass promotes ONE named <sha> and needs --reason "<why>"', err=True)
         return 2
     try:
         fetch(root)
-        held = dependency_held(root, args.sha)
+        held = unconfirmed(root, args.sha)
     except IntegrateRefused as refused:
         held = (str(refused),)
     if held:
