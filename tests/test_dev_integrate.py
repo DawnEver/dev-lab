@@ -347,7 +347,7 @@ def test_breakglass_hands_one_sha_and_its_reason_to_the_wave_and_moves_nothing_i
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PLANTED: no reason, or --newest, is refused before the wave is asked."""
-    monkeypatch.setattr(integrate, 'dependency_held', lambda _root, _sha: ())  # D174's own tests: frozen_promotion
+    monkeypatch.setattr(integrate, 'unconfirmed', lambda _root, _sha: ())  # its own tests: frozen_promotion
     asked: list[tuple[Path, str, str]] = []
 
     def wave(root: Path, sha: str, reason: str) -> int:

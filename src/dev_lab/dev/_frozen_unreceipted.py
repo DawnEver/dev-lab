@@ -4,7 +4,7 @@ Read from the freeze file, the receipts and the trunk alone, never from a record
 tool, by hand or by a merge script is found alike. Each changed ``[frozen]`` row no receipt covers is one line:
 
 - ``REPLACES`` / ``REMOVES``: the user ruled this path before (its newest receipt, else the trunk's pin). For a TOML
-  file every RULED row inside it that changed or went is named under it, since one new pin hides them all;
+  file every row inside it that must be confirmed is named under it, since one new pin hides them all;
 - ``ADDS``: no receipt and no trunk pin ever named it.
 
 Replacements and removals come first. The RULED rows of a rows-mode path are judged each by itself
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev import _frozen_forum, _frozen_receipts, _frozen_rows
+from dev_lab.dev import _frozen_forum, _frozen_level, _frozen_receipts, _frozen_rows
 from dev_lab.dev._frozen_receipts import Row
 from dev_lab.dev._frozen_since import git, git_or_none
 
@@ -64,22 +64,28 @@ def entries(
     held: AbstractSet[Row],
     freezes: tuple[Freeze | None, Freeze],
     seen: Mapping[str, str],
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
     """One line per row *held* does not cover that changed between *freezes*, the freeze files at the ends of *span*.
 
-    Replacements and removals of *seen* come first; each line says who moved the row, when and why.
+    First those the user must confirm, then those they are only told (:mod:`dev_lab.dev._frozen_level`). What replaces
+    or removes a row of *seen* leads in each; each line says who moved the row, when and why.
     """
     before, freeze = freezes
     now = {row.path: row for row in _frozen_receipts.freeze_changes(None, freeze)}
     changed = _frozen_receipts.freeze_changes(before, freeze) | {Row(p, None, None) for p in seen if p not in now}
-    marked: list[tuple[int, str]] = []
+    confirm: list[tuple[int, str]] = []
+    notice: list[tuple[int, str]] = []
     for row in sorted(changed - held):
         old = seen.get(row.path)
         kind = ADDS if old is None else REMOVES if row.value is None else REPLACES
         was = f' (was {old[:12]})' if old is not None else ''
         line = f'{kind}: no receipt covers the changed frozen row {row}{was}, {_moved_by(root, span, row)}'
-        inside = _inside(root, row.path, old, row.value) if old is not None else []
-        marked.append((0 if old is not None else 1, '\n    '.join([line, *inside])))
+        inside = _waits(root, row, old)
+        (confirm if inside else notice).append((0 if old is not None else 1, '\n    '.join([line, *inside])))
+    return _in_order(confirm), _in_order(notice)
+
+
+def _in_order(marked: list[tuple[int, str]]) -> list[str]:
     return [line for _, line in sorted(marked, key=lambda one: one[0])]
 
 
@@ -112,17 +118,21 @@ def rows_seen(root: Path, base: str, seen: Mapping[str, str]) -> set[Row]:
     return found
 
 
-def _inside(root: Path, path: str, old: str, new: str | None) -> list[str]:
-    """The RULED rows of TOML *path* its new pin changes, removes or promotes; empty for any other path."""
-    if not path.endswith('.toml'):
-        return []
-    texts: list[str | None] = []
-    for oid in (old, new):
-        data = git_or_none(root, 'cat-file', 'blob', oid) if oid is not None else None
-        if oid is not None and data is None:
-            return [f'{path}: this checkout does not hold blob {oid[:12]}, so its rows are not compared']
-        texts.append(data.decode('utf-8', 'replace') if data is not None else None)
-    return _frozen_rows.row_changes(path, texts[0], texts[1])
+def _waits(root: Path, row: Row, old: str | None) -> list[str]:
+    """What of *row*'s change from pin *old* the user must confirm; empty when they are only told of it."""
+    if row.value is None:
+        return [f'{row.path} is no longer frozen']
+    if _frozen_receipts.ROWS_VALUE in {old, row.value}:
+        return [f'{row.path} is judged row by row from here on, or no longer']
+    if old is None:
+        return _frozen_level.must_confirm(row.path, None, '')
+    texts: list[str] = []
+    for oid in (old, row.value):
+        data = git_or_none(root, 'cat-file', 'blob', oid)
+        if data is None:
+            return [f'{row.path}: this checkout holds no file {oid[:12]}, so its rows are not compared']
+        texts.append(data.decode('utf-8', 'replace'))
+    return _frozen_level.must_confirm(row.path, *texts)
 
 
 def uncited(changed: Mapping[Row, str], held: AbstractSet[Row], cited: AbstractSet[Row]) -> list[str]:
@@ -131,9 +141,11 @@ def uncited(changed: Mapping[Row, str], held: AbstractSet[Row], cited: AbstractS
 
 
 def report(root: Path, at: str) -> str:
-    """The list ``integrate promote`` refuses *at* on, as text: every frozen change past the trunk without consent."""
+    """Every frozen change of *at* past the trunk without consent, as text: what a promotion waits for, then tells."""
     sha = git(root, 'rev-parse', '--verify', f'{at}^{{commit}}').decode().strip()
     trunk = _frozen_forum.trunk_of(root)
-    found = _frozen_forum.unreceipted(root, f'origin/{trunk}' if trunk else None, sha)
-    head = f'{len(found)} frozen change(s) at {sha[:12]} past origin/{trunk} the user has not consented to'
-    return '\n'.join([head, *found]) + '\n'
+    confirm, notice = _frozen_forum.by_level(root, f'origin/{trunk}' if trunk else None, sha)
+    past = f'at {sha[:12]} past origin/{trunk}'
+    head = f'{len(confirm)} frozen change(s) {past} the user has not consented to: each waits for their confirmation'
+    told = f'{len(notice)} more only add a row or a text: told, never waited for (the user may veto one)'
+    return '\n'.join([head, *confirm, told, *notice]) + '\n'

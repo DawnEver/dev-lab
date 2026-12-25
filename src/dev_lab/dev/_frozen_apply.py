@@ -32,8 +32,8 @@ __all__ = ['apply', 'base_of', 'on_task_branch', 'passed', 'repair', 'set_row']
 
 #: Said when ``apply`` wrote a draft no receipt covers, on a task's branch.
 UNRECEIPTED: Final = (
-    'written UNRECEIPTED (integrator D205): the user confirms these at the promotion to main, '
-    'which refuses until then (`python -m dev_lab.dev.frozen unreceipted` lists them)\n{rows}\n'
+    'written UNRECEIPTED (integrator D205): the promotion to main waits for the user on what replaces or drops '
+    'something and tells them the rest (`python -m dev_lab.dev.frozen unreceipted` lists them)\n{rows}\n'
 )
 #: A branch of a task, ``pr/<task>/<name>``: it reaches main only through integration and the promotion.
 _TASK_BRANCH: Final = re.compile(r'pr/[a-z0-9]+(?:-[a-z0-9]+)*/.+')

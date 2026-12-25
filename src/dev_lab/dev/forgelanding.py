@@ -39,8 +39,7 @@ still meets (user ruling D177) is admission's merge-conflict clause (git cannot 
 (:data:`OWNER_DAG`), and the merged result compiles (:mod:`dev_lab.dev.mergecompiles`, user ruling D60 of
 mesh-discretization); the side-head refusal (D219), the layout check and the opt-in
 :func:`~dev_lab.dev.forgegates.breakglass_walls` are waived with the rest. The frozen-file receipt is promotion's,
-where break-glass waives
-it for every frozen file but the dependency-bearing ones (:mod:`dev_lab.dev.breakglasswaiver`, D174).
+where break-glass passes no change the user must confirm (:mod:`dev_lab.dev._frozen_level`).
 """
 
 from __future__ import annotations
