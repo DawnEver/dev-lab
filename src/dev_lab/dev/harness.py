@@ -18,8 +18,10 @@ option; neither is added here, because this module would then be the laundering 
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
@@ -45,6 +47,7 @@ __all__ = [
     'child_env',
     'context',
     'enter_project',
+    'item_ids',
     'shard',
 ]
 
@@ -112,6 +115,14 @@ def cargo_jobs(env: Mapping[str, str] | None = None) -> int | None:
 def shard(env: Mapping[str, str] | None = None) -> str:
     """The ``<i>/<N>`` shard *env* (default: this process's) names, ``''`` outside a sharded part."""
     return (os.environ if env is None else env).get(SHARD_ENV, '')
+
+
+def item_ids(env: Mapping[str, str] | None = None) -> frozenset[str] | None:
+    """The test ids a cluster run handed this pytest process, one item of its hundred; ``None`` outside one."""
+    from lab_commons.hpc.pytest_item import IDS_ENV  # noqa: PLC0415
+
+    listed = (os.environ if env is None else env).get(IDS_ENV)
+    return frozenset(json.loads(Path(listed).read_text(encoding='utf-8'))) if listed else None
 
 
 @dataclass(frozen=True, slots=True)

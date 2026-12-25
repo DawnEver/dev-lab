@@ -1303,6 +1303,14 @@ ALLOWED: Final[dict[Site, str]] = {
         'stays light (HOOK-UNDER-FIVE-SECONDS)'
     ),
     (
+        'src/dev_lab/dev/harness.py',
+        'PLC0415',
+        'from lab_commons.hpc.pytest_item import IDS_ENV',
+    ): (
+        'every hook loads the harness module, and the cluster runner costs 0.4 s: only a pytest session asks for its '
+        'item (HOOK-UNDER-FIVE-SECONDS)'
+    ),
+    (
         'src/dev_lab/dev/_frozen_forum.py',
         'PLC0415',
         'from dev_lab.dev._frozen_reads import Reads',
