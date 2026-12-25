@@ -106,6 +106,16 @@ def test_one_red_shard_fails_the_part() -> None:
     assert merged is not None, 'a FAIL is a verdict: it is posted'
 
 
+def test_a_red_step_of_one_shard_fails_the_part_and_is_kept_in_its_record() -> None:
+    """The types ratchet runs in one shard; its red names no file, so it is no shard's slice and still counts."""
+    records = {index: _shard_record(Shard(index, 2)) for index in (1, 2)}
+    records[1]['cells']['::verify::pyright'] = _cell('rejected')
+    composed, merged = partshards.compose_shards(records, 2)
+    assert composed.result is Conclusion.FAIL
+    assert merged is not None
+    assert '::verify::pyright' in merged['cells']
+
+
 def test_a_missing_shard_leaves_the_part_unsettled() -> None:
     records = {1: _shard_record(Shard(1, 3)), 3: _shard_record(Shard(3, 3))}
     composed, merged = partshards.compose_shards(records, 3)

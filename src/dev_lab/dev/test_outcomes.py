@@ -30,12 +30,12 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
 from lab_commons.hpc.pytest_item import NOT_APPLICABLE_LINE, badness, declared_resources, judged
 from lab_commons.hpc.testcells import FLAKY, TestCell, merged
-from lab_commons.outcomes import OUTCOME, Event, FinalityError, Record
+from lab_commons.outcomes import OUTCOME, Cell, Event, FinalityError, Reason, Record, Status
 
 from dev_lab.dev.durations import PluginConfig
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
 
 __all__ = [
@@ -48,6 +48,7 @@ __all__ = [
     'RetiredOutcomes',
     'outcomes_dir',
     'read_cells',
+    'record_red_steps',
     'recorded_diagnostics',
     'recorded_failures',
     'skipped_nodes',
@@ -150,6 +151,20 @@ class CellRecorder:
             self._record.outcome(node, one.cell, expectation=one.expectation)
         except FinalityError as why:
             self._record.append(Event(FLAKY, node, data={'cell': one.cell.to_plain(), 'why': str(why)}))
+
+
+def record_red_steps(directory: Path, names: Iterable[str], log: Path) -> None:
+    """Add to a finished run's *directory* one red cell ``::verify::<name>`` per step of *names* that failed.
+
+    A part is posted from the cells alone, so a red step beside pytest (a lint, the types ratchet) was a failed run
+    whose part said success, and its change landed (measured 2026-12-25). Like ``::family::<RULE>`` the id names no
+    file, so no shard is dealt it and the part of a sharded run holds it from the shard that ran the step.
+    """
+    stage = directory / 'parallel'
+    recorder = CellRecorder((stage if stage.is_dir() else directory) / f'{_STEM}-steps.jsonl')
+    for name in names:
+        why = f'the verify step {name!r} failed: its output is in the verify log of this run, {log.name}'
+        recorder.record(f'::verify::{name}', TestCell(Cell(Status.REJECTED, reason=Reason('assertion', why))))
 
 
 def _layout_error(message: str) -> None:
