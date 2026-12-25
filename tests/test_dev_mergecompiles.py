@@ -57,6 +57,11 @@ def _problem(root: Path, head: str) -> str:
     return problem(root, BASE, head, fetch=lambda _root: None, compile_=_fake)
 
 
+def _door(*, compile_: Callable[[Path, Path, str], str]) -> int:
+    """The lane's door on HEAD, the base as it was fetched last."""
+    return mergecompiles.main(['--base', BASE], fetch=lambda _root: None, compile_=compile_)
+
+
 def test_a_clean_merge_that_does_not_compile_is_refused_by_its_first_error(repo: Path) -> None:
     """PLANTED CONTROL: the same head lands once it calls the new name; the checkout itself is never touched."""
     before = git_out(repo, 'rev-parse', 'HEAD')
@@ -113,7 +118,7 @@ def test_a_merge_that_touches_only_python_no_rust_names_compiles_nothing_again(
     commit(repo, 'src/p/bars.py', 'BAR = 1\n')
     commit(repo, 'src/p/plan.py', 'x = 1\n')
     monkeypatch.chdir(repo)
-    assert mergecompiles.main([], compile_=_fake) == 0
+    assert _door(compile_=_fake) == 0
 
     def again() -> int:
         seen: list[str] = []
@@ -122,7 +127,7 @@ def test_a_merge_that_touches_only_python_no_rust_names_compiles_nothing_again(
             seen.append(manifest)
             return ''
 
-        assert mergecompiles.main([], compile_=counted) == 0
+        assert _door(compile_=counted) == 0
         return len(seen)
 
     commit(repo, 'src/p/plan.py', 'x = 2\n')
@@ -385,12 +390,12 @@ def test_a_tree_its_lane_compiled_lands_without_compiling_again(
     run_git(repo, 'checkout', '-q', '-b', 'landing', 'main')
     commit(repo, CALLER, 'old();\n')
     monkeypatch.chdir(repo)
-    assert mergecompiles.main([], compile_=counted) == 1
+    assert _door(compile_=counted) == 1
     assert 'E0425' in landing('landing'), 'a red is no receipt'
     assert len(seen) == 2
     commit(repo, CALLER, 'new();\n')
     (repo / CALLER).write_text('old();\n', encoding='utf-8')
-    assert mergecompiles.main([], compile_=counted) == 0, 'the commit is judged, never the dirty file'
+    assert _door(compile_=counted) == 0, 'the commit is judged, never the dirty file'
     assert landing('landing') == ''
     assert len(seen) == 3
     assert 'gives a build what compiled' in capsys.readouterr().out
@@ -398,6 +403,22 @@ def test_a_tree_its_lane_compiled_lands_without_compiling_again(
     commit(repo, CALLER, 'new(); new();\n')
     assert landing('landing') == ''
     assert len(seen) == 4
+
+
+def test_a_lane_cut_before_the_trunk_moved_records_the_merge_the_landing_judges(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-25: a version bump on the trunk stood between the recorded head and the merged tree; 25 min again."""
+    run_git(repo, 'checkout', '-q', '-b', 'behind', 'main')
+    commit(repo, CALLER, 'new();\n')
+    run_git(repo, 'checkout', '-q', 'main')
+    commit(repo, 'rust/VERSION.toml', 'a = 2\n')
+    run_git(repo, 'update-ref', f'refs/remotes/origin/{BASE}', 'main')
+    run_git(repo, 'checkout', '-q', 'behind')
+    monkeypatch.chdir(repo)
+    assert _door(compile_=_fake) == 0
+    again = problem(repo, BASE, 'behind', fetch=lambda _root: None, compile_=lambda *_a: pytest.fail('compiled again'))
+    assert again == ''
 
 
 def test_a_receipt_answers_for_its_own_key_only(repo: Path) -> None:
@@ -440,7 +461,7 @@ def test_a_tree_is_checked_out_only_once_the_run_before_it_left_the_cache(
 
     monkeypatch.setattr(mergecompiles, '_sleep', look)
     monkeypatch.chdir(repo)
-    assert mergecompiles.main([], compile_=newer) == 0
+    assert _door(compile_=newer) == 0
     assert len(looks) == 1
     assert not lock.exists(), 'and let go'
     assert 'WAITING for the build cache' in capsys.readouterr().out
@@ -461,7 +482,7 @@ def test_a_tree_another_run_compiled_while_this_one_waited_is_not_compiled_again
 
     monkeypatch.setattr(mergecompiles, '_sleep', look)
     monkeypatch.chdir(repo)
-    assert mergecompiles.main([], compile_=lambda *_a: pytest.fail('compiled')) == 0
+    assert _door(compile_=lambda *_a: pytest.fail('compiled')) == 0
 
 
 def test_a_cache_held_past_the_turn_is_not_judged(
@@ -472,5 +493,5 @@ def test_a_cache_held_past_the_turn_is_not_judged(
     lock.write_text(f'{os.getpid()}\n', encoding='ascii')
     monkeypatch.setattr(mergecompiles, 'TURN_S', -1.0)
     monkeypatch.chdir(repo)
-    assert mergecompiles.main([], compile_=_fake) == 1
+    assert _door(compile_=_fake) == 1
     assert 'NOT judged' in capsys.readouterr().err

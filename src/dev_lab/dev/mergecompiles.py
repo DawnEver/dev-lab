@@ -16,9 +16,11 @@ name the base lacks already holds no other landing, its repair above all.
 WHAT IS NOT COMPILED: a merge that changes only what no Rust build reads (:func:`dev_lab.dev.compileinputs.unread`).
 
 THE SAME INPUTS COMPILE ONCE: a pass is recorded (:mod:`dev_lab.dev.compilereceipt`) by what the build could read of its
-tree (:func:`dev_lab.dev.compileinputs.digest`), and a merge whose inputs already passed lands without compiling. A head
-that holds the trunk's tip merges into its own tree, so the lane that prepares a landing compiles it with
-``python -m dev_lab.dev.mergecompiles [<commit>]`` (:func:`main`) and the landing reads that.
+tree (:func:`dev_lab.dev.compileinputs.digest`), and a merge whose inputs already passed lands without compiling. The
+lane that prepares a landing compiles it with ``python -m dev_lab.dev.mergecompiles [<commit>]`` (:func:`main`), which
+judges the SAME MERGE the landing will (:func:`problem`), never the head alone: a head cut before the trunk's last
+version bump gave a record of another tree, and the landing compiled 25 min again (2026-12-25). A run that compiles
+says which inputs it found no record of.
 
 THE BUILD CACHE is the MAIN checkout's (:data:`CACHE`, among its tool caches), whichever worktree lands: the
 dependencies compile once per repository, and a landing recompiles the workspace alone.
@@ -55,6 +57,7 @@ from dev_lab.dev import buildidentity, cargobox, cargostep, compileinputs, compi
 from dev_lab.dev.backgroundrun import held, holder, repo_main
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.harness import child_env
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.mergedimports import unbound
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.throwawaytree import detached_worktree
@@ -254,6 +257,7 @@ def _judged(root: Path, commit: str, tree_id: str, what: str, compile_: Callable
             if at := compilereceipt.held(root, key):
                 emit(f'[breakglass] {RULE_ID}: {what} ({one}) gives a build what compiled {at}', flush=True)
             else:
+                emit(f'[breakglass] {RULE_ID}: {what} ({one}): no record of inputs {inputs[:12]}, tree {tree_id[:12]}')
                 asked[one] = key
         return asked
 
@@ -307,22 +311,31 @@ def _compile_all(
     return ''
 
 
-def main(argv: Sequence[str] | None = None, *, compile_: Callable[[Path, Path, str], str] = compiled) -> int:
-    """``python -m dev_lab.dev.mergecompiles [<commit>]``: compile that commit as a landing would and record a pass.
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    fetch: Callable[[Path], None] = fetch_origin,
+    compile_: Callable[[Path, Path, str], str] = compiled,
+) -> int:
+    """``python -m dev_lab.dev.mergecompiles [<commit>] [--base B]``: compile its merge as a landing would.
 
-    What is compiled is the COMMIT, in a tree of its own: an uncommitted change is neither compiled nor recorded.
-    Exit 0 when it compiles, 1 when it does not or was not judged.
+    What is compiled is the COMMIT merged into ``origin/<base>`` (the declared integration branch), in a tree of its
+    own: an uncommitted change is neither compiled nor recorded. Exit 0 when it compiles or no Rust build reads what
+    it changes, 1 when it does not compile or was not judged.
     """
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.mergecompiles', description=main.__doc__)
-    parser.add_argument('commit', nargs='?', default='HEAD', help='the committed head to compile (HEAD)')
-    asked: str = parser.parse_args(argv).commit
-    root, tree = Path.cwd(), ''
+    parser.add_argument('commit', nargs='?', default='HEAD', help='the committed head to merge and compile (HEAD)')
+    parser.add_argument('--base', default='', help='the branch it lands on (the declared integration branch)')
+    asked = parser.parse_args(argv)
+    commit, root = str(asked.commit), Path.cwd()
     try:
-        commit, tree = (_resolved(root, f'{asked}^{{{kind}}}') for kind in ('commit', 'tree'))
-        why = _judged(root, commit, tree, commit[:12], compile_)
-    except (OSError, ValueError, subprocess.SubprocessError) as failed:
+        base = str(asked.base) or load_policy(root).integration
+        why = problem(root, base, _resolved(root, f'{commit}^{{commit}}'), fetch=fetch, compile_=compile_)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as failed:
         why = f'NOT judged: {_cause(failed)}'
-    emit(f'{RULE_ID}: {asked}: {why}' if why else f'{RULE_ID}: tree {tree} compiles and is recorded', err=bool(why))
+        base = str(asked.base)
+    said = why or 'compiles, and a landing on this trunk compiles nothing again'
+    emit(f'{RULE_ID}: {commit} merged into {base or "its trunk"}: {said}', err=bool(why))
     return 1 if why else 0
 
 
