@@ -334,7 +334,8 @@ def remedy(occurrence: Occurrence) -> str:
         f"what it tested. Memory and task files are English only (D26): a user's words quoted there are "
         f'translated and marked (user, translated). A translation is named <stem>.<tag>.md / .toml / .json '
         f"beside its English <stem>.md / .toml / .json, for a <tag> declared in the repo's pyproject.toml as "
-        f'[tool.dev_lab.translations] languages = ["zh", ...]. While a file is still being migrated, declare it '
+        f'[tool.dev_lab.translations] languages = ["zh", ...]; or, under a root declared there as roots = ["<dir>"], '
+        f'<dir>/<tag>/<page> beside its English <dir>/<page>. While a file is still being migrated, declare it '
         f'under [tool.dev_lab.translations] declared = ["<path>", ...] -- a named set that '
         f'may only shrink.'
     )
