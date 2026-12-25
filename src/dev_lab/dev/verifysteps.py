@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -63,6 +64,7 @@ from dev_lab.dev.test_outcomes import (
     RetiredOutcomes,
     outcomes_dir,
     read_cells,
+    record_red_steps,
     recorded_diagnostics,
     recorded_failures,
 )
@@ -488,13 +490,7 @@ def run_verify(
     finally:
         _land(live, measured, root, path)
     if no_pytest:
-        return build_verdict(
-            tuple(reports),
-            tree=tree_address(root),
-            env=verdict_env(root),
-            spec=' '.join(('verify', *selection)),
-            log=LogRef.of(path),
-        )
+        return _concluded(root, path, reports, selection)
     report = coverage_report(root, path)
     emit(f'coverage: {coverage_total(report) or "not measured"} -- {report.relative_to(root).as_posix()} (a report)')
     stages = [distil_log(path, banner=_PYTEST_BANNER, until=SERIAL_BANNER)]
@@ -511,12 +507,18 @@ def run_verify(
         _publish_diagnostics(path, recorded_diagnostics(outcomes_dir(path)))
     report = replace(report, truncated=(*report.truncated, *scope_refusal, *vanished, *cut))
     reports.append(functools.reduce(lambda done, stage: stage.annotate(done), stages, report))
+    return _concluded(root, path, reports, selection)
+
+
+def _concluded(root: Path, log: Path, reports: Sequence[StepReport], selection: tuple[str, ...]) -> Verdict:
+    """The verdict over *reports*; its red steps join the run's cells, now that the pytest evidence was read."""
+    record_red_steps(outcomes_dir(log), [one.name for one in reports if one.name in one.failures], log)
     return build_verdict(
         tuple(reports),
         tree=tree_address(root),
         env=verdict_env(root),
         spec=' '.join(('verify', *selection)),
-        log=LogRef.of(path),
+        log=LogRef.of(log),
     )
 
 

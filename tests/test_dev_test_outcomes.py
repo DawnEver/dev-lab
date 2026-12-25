@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import IO
 
 import pytest
+from lab_commons.hpc.testcells import conclude
 from lab_commons.outcomes import Conclusion, Status
 
 from dev_lab.dev import verifysteps
@@ -21,6 +22,7 @@ from dev_lab.dev.test_outcomes import (
     OUTCOMES_DIR_VAR,
     CellRecorder,
     RetiredOutcomes,
+    outcomes_dir,
     read_cells,
     recorded_diagnostics,
     recorded_failures,
@@ -302,6 +304,35 @@ def test_planted_control_a_settled_verify_adds_no_reason(tmp_path: Path, monkeyp
     assert verdict.result.failures == ('tests/test_one.py::test_one',)
     assert 'recorded failing' not in str(verdict.result)
     assert 'recorded failure diagnostics' not in verdict.log.path.read_text('utf-8')
+
+
+@pytest.mark.parametrize('code', [1, 0])
+def test_a_step_that_failed_beside_passing_tests_is_red_in_the_record_a_part_is_posted_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    """2026-12-25: the types ratchet failed on a pull request, its part said success, and it landed. Control: 0."""
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noutput = "out/logs"\n', 'utf-8')
+    (tmp_path / 'tests').mkdir()
+    (tmp_path / 'tests' / 'test_one.py').write_text('def test_one():\n    pass\n', 'utf-8')
+
+    def ran(_command: list[str], *, handle: IO[str], extra_env: dict[str, str] | None = None, **_where: object) -> int:
+        if extra_env is None:
+            handle.write('the types\n')
+            return code
+        _test(CellRecorder(Path(extra_env[OUTCOMES_DIR_VAR]) / 'cells.jsonl'), 'tests/test_one.py::test_one')
+        handle.write('1 passed in 0.1s\n')
+        return 0
+
+    monkeypatch.setattr(verifysteps, 'LINT_STEPS', (('pyright', ('dev_lab.dev.typecheck',)),))
+    monkeypatch.setattr(verifysteps, 'boxed', lambda _root, argv, **_k: (argv, None))
+    monkeypatch.setattr(verifysteps, '_tee', ran)
+    verdict = verifysteps.run_verify(tmp_path, ('tests/test_one.py',), hooks=False)
+    cells, flaky = read_cells(outcomes_dir(verdict.log.path))
+    assert conclude(cells.values(), flaky) is verdict.result.outcome is (Conclusion.FAIL if code else Conclusion.PASS)
+    assert set(cells) == {'tests/test_one.py::test_one', *(['::verify::pyright'] if code else [])}
+    if code:
+        assert verdict.log.path.name in cells['::verify::pyright'].why, 'the red names where its output is'
+        assert verdict.result.failures == ('pyright',), 'the verdict names the step once'
 
 
 def test_a_real_worker_death_is_a_cell_and_the_session_still_ends_on_its_own(tmp_path: Path) -> None:
