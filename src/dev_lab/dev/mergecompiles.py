@@ -234,8 +234,8 @@ def problem(
         merged = trial(root, ref, head)
         if not merged.clean:
             return f'NOT judged: the merge conflicts in {", ".join(merged.conflicts)}'
-        named = compileinputs.named_python(root, merged.tree)
-        if all(compileinputs.unread(path, named) for path in _changed(root, ref, merged.tree)):
+        names = compileinputs.named(root, merged.tree)
+        if all(compileinputs.unread(path, names) for path in _changed(root, ref, merged.tree)):
             return ''
         commit = _commit(root, merged.tree, (ref, head))
         return _judged(root, commit, merged.tree, f'{head[:12]} merged into {base}', compile_)
