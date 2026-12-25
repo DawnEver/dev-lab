@@ -121,6 +121,30 @@ def test_a_queued_integration_run_holds_pr_claims_and_withdraws_their_unstarted_
     assert cluster.cut == [], 'a started task within its deadline is never cancelled'
 
 
+def test_an_integration_run_that_finds_no_room_to_submit_makes_pr_runs_yield(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-25: one PR's shards filled the cores, and the claimed trunk run submitted nothing at two ticks."""
+    stuck = _run(INTEGRATION, 'a' * 40, phase=forgerunstate.CLAIMED_PHASE, jobs=())
+    cluster, client, said, alarms = _Cluster(), _Client(), [], []
+    monkeypatch.setattr(forgeyield.time, 'time', lambda: cluster.now)
+    cluster.started['c' * 40] = [Started('7_0', 900.0, 3600.0)]
+    done = _preempt([stuck, _run('pr/y', 'c' * 40)], cluster, client, said, alarms)
+    assert done.holds is not None
+    assert cluster.withdrawn == ['c' * 40], 'the pending shards of the PR run give their cores back'
+    assert [one.sha for one in done.runs] == ['a' * 40], 'integration advances: this tick may submit it'
+    cluster.now += _bound() + 60
+    _preempt([*forgerunstate.live(REPO)], cluster, client, said, alarms)
+    (alarm,) = alarms
+    assert 'none submitted yet, for want of room' in alarm.body
+
+
+def test_a_pr_run_that_finds_no_room_makes_nobody_yield() -> None:
+    """PLANTED CONTROL: only the integration branch goes first."""
+    cluster, client, said, alarms = _Cluster(), _Client(), [], []
+    stuck = _run('pr/x', 'b' * 40, phase=forgerunstate.CLAIMED_PHASE, jobs=())
+    done = _preempt([stuck, _run('pr/y', 'c' * 40)], cluster, client, said, alarms)
+    assert (done.holds, cluster.withdrawn, client.posts) == (None, [], [])
+
+
 def test_a_run_with_nothing_pending_is_left_to_be_gathered() -> None:
     """2026-12-22: a run whose four tasks had all COMPLETED was released ungathered and ran again."""
     done_run, last = _run('pr/x', 'b' * 40), _run('pr/y', 'c' * 40)
