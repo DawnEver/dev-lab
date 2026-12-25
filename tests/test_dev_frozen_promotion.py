@@ -257,11 +257,6 @@ def locked(repo: Path) -> Path:
     return repo
 
 
-def test_an_added_row_is_told_and_holds_no_promotion(locked: Path) -> None:
-    text = (locked / _KEPT).read_text(encoding='utf-8')
-    assert integrate.unconfirmed(locked, _commit(locked, _KEPT, text)) == ()
-
-
 @pytest.mark.parametrize(('path', 'text'), [('uv.lock', 'version = 2\n'), (_KEPT, '[layout]\nnew = 1\n')])
 def test_break_glass_passes_no_change_the_user_must_confirm(
     locked: Path, capsys: pytest.CaptureFixture[str], path: str, text: str
@@ -292,6 +287,9 @@ def test_break_glass_passes_what_only_adds_a_row(locked: Path) -> None:
     moved = _pin_terms(locked, first.replace('bar = 1', 'bar = 9') + '[terms.flux]\nmeaning = "linkage"\n')
     held = '\n'.join(integrate.unconfirmed(locked, moved))
     assert 'terms.torque.bar was 1, is 9' in held
+    _git(locked, 'update-ref', 'refs/remotes/origin/main', added)  # told once and on the trunk, never receipted
+    later = _pin_terms(locked, first + '[terms.flux]\nmeaning = "linkage"\nbar = 2\n')
+    assert 'terms.flux.bar is added to a row that stood' in '\n'.join(integrate.unconfirmed(locked, later))
 
 
 def _pin_terms(root: Path, text: str) -> str:
@@ -387,7 +385,7 @@ def test_the_list_puts_a_replaced_ruled_row_before_an_addition_and_names_it_insi
     assert _frozen_unreceipted.REPLACES in first
     assert '[a]' in first
     assert 'was changed' in first
-    assert '[b]' not in first, 'a row nobody ruled is no replaced ruling'
+    assert 'b.y was 1, is 2' in first, 'a value nobody ruled waits too (D213)'
     assert _frozen_unreceipted.ADDS in second
 
 

@@ -30,8 +30,8 @@ if TYPE_CHECKING:
 
 __all__ = ['ADDS', 'REMOVES', 'REPLACES', 'entries', 'report', 'rows_seen', 'ruled', 'uncited']
 
-REPLACES: Final = 'REPLACES what the user ruled'
-REMOVES: Final = 'REMOVES what the user ruled'
+REPLACES: Final = 'REPLACES what the user ruled or was told'
+REMOVES: Final = 'REMOVES what the user ruled or was told'
 ADDS: Final = 'ADDS'
 
 
@@ -68,19 +68,23 @@ def entries(
     """One line per row *held* does not cover that changed between *freezes*, the freeze files at the ends of *span*.
 
     First those the user must confirm, then those they are only told (:mod:`dev_lab.dev._frozen_level`). What replaces
-    or removes a row of *seen* leads in each; each line says who moved the row, when and why.
+    or removes a row leads in each; each line says who moved the row, when and why. A row is compared with what the user
+    saw last (*seen*) AND with what the trunk pins: a row they were only told of has no receipt, and moving it later is
+    a change all the same.
     """
     before, freeze = freezes
+    trunk = {row.path: row.value for row in _frozen_receipts.freeze_changes(None, before)} if before else {}
     now = {row.path: row for row in _frozen_receipts.freeze_changes(None, freeze)}
     changed = _frozen_receipts.freeze_changes(before, freeze) | {Row(p, None, None) for p in seen if p not in now}
     confirm: list[tuple[int, str]] = []
     notice: list[tuple[int, str]] = []
     for row in sorted(changed - held):
-        old = seen.get(row.path)
+        bases = [pin for pin in dict.fromkeys((seen.get(row.path), trunk.get(row.path))) if pin and pin != row.value]
+        old = bases[0] if bases else None
         kind = ADDS if old is None else REMOVES if row.value is None else REPLACES
         was = f' (was {old[:12]})' if old is not None else ''
         line = f'{kind}: no receipt covers the changed frozen row {row}{was}, {_moved_by(root, span, row)}'
-        inside = _waits(root, row, old)
+        inside = list(dict.fromkeys(one for base in bases or [None] for one in _waits(root, row, base)))
         (confirm if inside else notice).append((0 if old is not None else 1, '\n    '.join([line, *inside])))
     return _in_order(confirm), _in_order(notice)
 

@@ -36,11 +36,15 @@ _QUOTED: Final = 60
 def must_confirm(path: str, old: str | None, new: str | None) -> list[str]:
     """What of *path*'s change from text *old* to *new* (``None``: absent) the user must confirm; empty for a notice."""
     if PurePosixPath(path).name in ALWAYS:
-        return [f'{path} declares packages or architecture: every change of it is confirmed']
+        why = f'{path} declares packages or architecture: every change of it is confirmed'
+        return [why, *(_changes(path, old, new) if old is not None and new is not None else ())]
     if new is None:
         return [f'{path} is no longer frozen or no longer there']
-    if old is None:
-        return []
+    return [] if old is None else _changes(path, old, new)
+
+
+def _changes(path: str, old: str, new: str) -> list[str]:
+    """Each change of *path* that is neither a row added nor a text."""
     if not path.endswith('.toml'):
         return [f'{path} is no table, so its change is read as a whole']
     try:
