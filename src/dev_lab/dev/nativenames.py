@@ -174,7 +174,7 @@ def natives(root: Path, tree: str) -> Natives:
         files = {path: re.sub(r'//[^\n]*', '', text.decode('utf-8', 'replace')) for path, text in source.items()}
         crate = _Crate(files)
         for name in _MODULE.findall(files[lib]):
-            package = crate.renamed.get(name, name)
+            package = crate.renamed.get(str(name), str(name))
             crate.names[package] = set()
             for function in crate.functions.get(name, []):
                 if function.file == lib and function.parameters:
