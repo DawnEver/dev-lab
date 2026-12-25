@@ -32,7 +32,9 @@ Rendered workflows (``.github/workflows/**``) are no Python, so they reach a tes
 
 WHAT A TEST IMPORTS is a narrower question (:meth:`Footprints.imports`, asked by :mod:`dev_lab.dev.nativescope`): a
 read by path loads no extension, so that walk goes past it, and only a module that can import by a name the AST
-cannot see (:data:`_DYNAMIC_MODULES`, :data:`_DYNAMIC_NAMES`) leaves the answer open.
+cannot see (:data:`_DYNAMIC_MODULES`, :data:`_DYNAMIC_NAMES`) leaves the answer open. An import inside the body of a
+conftest fixture the test does not get is not the test's (:mod:`dev_lab.dev.fixturescope`); :meth:`Footprints.of`,
+which carries verdicts, counts it still.
 
 Globs are :func:`fnmatch.fnmatchcase` over repo-relative POSIX paths, so ``*`` crosses ``/``. A
 declaration is the consumer's statement, like any declared table: a wrong one carries a stale outcome,
@@ -52,6 +54,7 @@ from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev import fixturescope
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import _GIT
 
@@ -219,11 +222,12 @@ def _dotted(dotted: str, roots: Iterable[str]) -> set[str]:
     return found
 
 
-def _parse(path: str, text: str, top: frozenset[str]) -> _Parsed:
+def _parse(path: str, text: str, top: frozenset[str], skipped: frozenset[str] = frozenset()) -> _Parsed:
     """The import candidates of module *path*, whether it reaches the repo by path, its import sites and dynamics.
 
     ONE pass over the tree: three walks per module (its candidates, its import sites, its dynamic imports) were 24 s
-    of a v1 ``forge queue`` read (1249 modules, 2026-12-08).
+    of a v1 ``forge queue`` read (1249 modules, 2026-12-08). The body of a module-level fixture named in *skipped* is
+    not read.
     """
     try:
         tree = ast.parse(text, filename=path)
@@ -245,7 +249,10 @@ def _parse(path: str, text: str, top: frozenset[str]) -> _Parsed:
         inner = where
         if where == module_level and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             inner = f'inside {node.name}()'
-        todo += [(child, inner, depth + 1) for child in reversed(list(ast.iter_child_nodes(node)))]
+        children = list(ast.iter_child_nodes(node))
+        if skipped and where == module_level and fixturescope.fixture_name(node) in skipped:
+            children = [child for child in children if not isinstance(child, ast.stmt)]
+        todo += [(child, inner, depth + 1) for child in reversed(children)]
     return _Parsed(frozenset(found), by_path=by_path, sites=tuple(sites), dynamic=dynamic)
 
 
@@ -338,6 +345,8 @@ class Footprints:
     oids: Mapping[str, str] = field(default_factory=dict[str, str])
     _parsed: dict[str, _Parsed] = field(default_factory=dict)
     _taint: dict[tuple[str, ...], frozenset[str]] = field(default_factory=dict)
+    _pieces: dict[str, tuple[_Parsed, dict[str, _Parsed]]] = field(default_factory=dict)
+    _fixtures: dict[str, fixturescope.Facts] = field(default_factory=dict)
     _graph: frozenset[str] | None = None
     _top: frozenset[str] | None = None
     _modules: frozenset[str] | None = None
@@ -423,20 +432,64 @@ class Footprints:
 
     def imports(self, test: str) -> Imports:
         """What *test*'s whole closure imports (module docstring): walked past every read by path."""
-        seeds = _seeds(test)
-        sites: list[tuple[str, str, str]] = []
-        dynamic: list[tuple[str, str]] = []
-        todo, seen = sorted(seeds), set[str]()
+        skipped = frozenset[str]()
+        walked = self._walked(test, skipped)
+        # a fixture left out may have been the only way to a module that requests another: narrowed until it stands
+        while (fewer := fixturescope.unrequested(self._facts(m) for m in walked if self._is_tests(m, test))) != skipped:
+            skipped = fewer
+            walked = self._walked(test, skipped)
+        sites = [(module, name, where) for module, parsed in walked.items() for name, where in parsed.sites]
+        dynamic = [(module, parsed.dynamic) for module, parsed in walked.items() if parsed.dynamic]
+        return Imports(tuple(sorted(sites)), tuple(sorted(dynamic)))
+
+    def _walked(self, test: str, skipped: frozenset[str]) -> dict[str, _Parsed]:
+        """*test*'s import closure, each module's parse, its conftests read without the fixtures of *skipped*."""
+        walked: dict[str, _Parsed] = {}
+        todo = sorted(_seeds(test))
         while todo:
             module = todo.pop()
-            if module in seen or module not in self.texts:
+            if module in walked or module not in self.texts:
                 continue
-            seen.add(module)
-            parsed = self._parse(module)
-            sites += [(module, name, where) for name, where in parsed.sites]
-            dynamic += [(module, parsed.dynamic)] if parsed.dynamic else []
-            todo += sorted(parsed.candidates - seen)
-        return Imports(tuple(sorted(sites)), tuple(sorted(dynamic)))
+            named = skipped and module.rsplit('/', 1)[-1] == 'conftest.py'
+            left_out = skipped.intersection(self._facts(module).fixtures) if named else frozenset[str]()
+            parsed = walked[module] = self._narrowed(module, left_out)
+            todo += sorted(parsed.candidates - walked.keys())
+        return walked
+
+    def _narrowed(self, module: str, skipped: frozenset[str]) -> _Parsed:
+        """:meth:`_parse` of *module* without the bodies of its fixtures *skipped*.
+
+        Each fixture is parsed once and joined to what the module says without any: a conftest of 4700 lines parsed
+        anew for each set its tests leave out did not end in 110 s (a consumer's 926 test files, 2026-12-25).
+        """
+        if not skipped:
+            return self._parse(module)
+        if module not in self._pieces:
+            self._parse(module)  # the top-level names it is read with
+            text, top = self.texts[module], self._top or frozenset[str]()
+            every = frozenset(self._facts(module).fixtures)
+            self._pieces[module] = (
+                _parse(module, text, top, every),
+                {name: _parse(module, piece, top) for name, piece in fixturescope.pieces(text).items()},
+            )
+        without, pieces = self._pieces[module]
+        joined = [without, *(piece for name, piece in pieces.items() if name not in skipped)]
+        return _Parsed(
+            frozenset().union(*(one.candidates for one in joined)),
+            by_path=any(one.by_path for one in joined),
+            sites=tuple(dict.fromkeys(site for one in joined for site in one.sites)),
+            dynamic=next((one.dynamic for one in joined if one.dynamic), ''),
+        )
+
+    def _facts(self, module: str) -> fixturescope.Facts:
+        if module not in self._fixtures:
+            self._fixtures[module] = fixturescope.facts(self.texts[module])
+        return self._fixtures[module]
+
+    @staticmethod
+    def _is_tests(module: str, test: str) -> bool:
+        """Whether *module* lies in *test*'s own top directory, or is a root conftest: product code gets no fixture."""
+        return module.split('/', maxsplit=1)[0] == test.split('/', maxsplit=1)[0] or module == 'conftest.py'
 
     def reaches(self, test: str, changed: Iterable[str]) -> bool:
         """``self.of(test).reaches_any(changed)``, judged by ONE pass over the import graph per *changed* set.

@@ -410,3 +410,53 @@ def test_one_pass_reads_sites_and_the_breadth_first_dynamic_as_three_walks_did()
     assert parsed.dynamic == 'subprocess'
     assert parsed.sites == (('json', 'inside f()'), ('subprocess', 'at module level'), ('pkg', 'at module level'))
     assert 'src/pkg/util.py' in parsed.candidates
+
+
+_CONFTEST = """
+import pytest
+
+@pytest.fixture
+def solver():
+    import native_ext
+    return native_ext
+
+@pytest.fixture
+def case(solver):
+    return solver
+
+@pytest.fixture(name='renamed')
+def _hidden():
+    import native_ext
+"""
+
+
+@pytest.mark.parametrize(
+    ('conftest', 'test', 'reaches'),
+    [
+        (_CONFTEST, 'def test_a():\n    pass\n', False),
+        (_CONFTEST, 'def test_a(solver):\n    pass\n', True),
+        (_CONFTEST, 'def test_a(case):\n    pass\n', True),
+        (_CONFTEST, 'def test_a(renamed):\n    pass\n', True),
+        (_CONFTEST, "import pytest\npytestmark = pytest.mark.usefixtures('case')\ndef test_a():\n    pass\n", True),
+        (_CONFTEST, "def test_a(request):\n    request.getfixturevalue('solver')\n", True),
+        (_CONFTEST, "def test_a(request, tmp_path):\n    request.getfixturevalue('x' + tmp_path.name)\n", True),
+        (_CONFTEST.replace('@pytest.fixture\ndef solver', '@pytest.fixture(autouse=True)\ndef solver'),
+         'def test_a():\n    pass\n', True),
+        (_CONFTEST + '\ndef helper():\n    import native_ext\n', 'def test_a():\n    pass\n', True),
+        (_CONFTEST, 'from tests.base import Base\nclass TestA(Base):\n    pass\n', True),
+    ],
+)  # fmt: skip
+def test_a_fixtures_import_is_the_import_of_the_tests_that_get_it(conftest: str, test: str, reaches: bool) -> None:  # noqa: FBT001 -- parametrized
+    """2026-12-25: 900 of a consumer's 926 test files reached its native, most by a fixture they never get.
+
+    PLANTED CONTROL: the footprint a verdict is carried by counts the fixture's import for every test.
+    """
+    prints = _synthetic(
+        {
+            'tests/conftest.py': conftest,
+            'tests/test_a.py': test,
+            'tests/base.py': 'class Base:\n    def test_b(self, solver):\n        pass\n',
+        }
+    )
+    assert ('native_ext' in {name for _module, name, _where in prints.imports('tests/test_a.py').sites}) is reaches
+    assert 'import:native_ext' in prints.of('tests/test_a.py').paths
