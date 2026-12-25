@@ -189,21 +189,30 @@ def test_a_ruled_row_changes_under_a_forum_pass_on_the_integration_branch(repo: 
     assert _message(repo, f'feat: row\n\nForum-Pass: {_TASK}/D700\n') == ''
 
 
-def test_apply_writes_a_draft_without_a_receipt_under_a_forum_pass(repo: Path) -> None:
+@pytest.mark.parametrize('branch', ['integration', 'integration-2', 'a-feature'])
+def test_apply_writes_a_draft_unreceipted_on_any_branch_of_a_task_and_nowhere_else(repo: Path, branch: str) -> None:
+    """User ruling 2026-12-24 (integrator D205): written there first, confirmed by the user at the promotion."""
     source = repo / '.git' / 'new-settings'
     source.write_bytes(b'{"a": 9}\n')
     assert frozen.main(['draft', _SETTINGS, '--from', str(source)], stdout=io.BytesIO()) == 0
-    assert f'no receipt covers the changed frozen row {_SETTINGS}' in _said(['apply'])
-    said = _said(['apply', '--forum-pass', f'{_TASK}/D701'])
-    assert 'not a forum pass' in said
-    assert _said(['apply', '--forum-pass', f'{_TASK}/D700']) == ''
+    for elsewhere in ('main', 'feature', 'pr/feature'):
+        _git(repo, 'switch', '-qC', elsewhere)
+        said = _said(['apply'])
+        assert f'no receipt covers the changed frozen row {_SETTINGS}' in said, elsewhere
+        assert 'pr/<task>/<name>' in said, 'the refusal names the branch it may be written on'
+        assert (repo / _SETTINGS).read_bytes() == b'{"a": 1}\n'
+    _git(repo, 'switch', '-qC', f'pr/{_TASK}/{branch}')
+    out = io.BytesIO()
+    assert frozen.main(['apply'], stdout=out) == 0
+    assert 'UNRECEIPTED' in out.getvalue().decode()
+    assert _SETTINGS in out.getvalue().decode()
     assert (repo / _SETTINGS).read_bytes() == b'{"a": 9}\n'
 
 
 def test_a_forum_pass_commit_off_the_trunk_over_an_old_shape_receipt_only_warns(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """v1 D82 follow-up: `apply --forum-pass` then a trailer commit, the repo's receipt an older credential shape."""
+    """v1 D82 follow-up: `apply` then a trailer commit, the repo's receipt an older credential shape."""
     monkeypatch.setattr(frozen, '_deferred_to', _DEFERRED_TO)
     old = json.loads((repo / frozen.RECEIPT_FILE).read_text(encoding='utf-8'))
     for entry in old['receipts']:
@@ -214,7 +223,7 @@ def test_a_forum_pass_commit_off_the_trunk_over_an_old_shape_receipt_only_warns(
     source = repo / '.git' / 'new-settings'
     source.write_bytes(b'{"a": 9}\n')
     assert frozen.main(['draft', _SETTINGS, '--from', str(source)], stdout=io.BytesIO()) == 0
-    assert frozen.main(['apply', '--forum-pass', f'{_TASK}/D700'], stdout=io.BytesIO()) == 0
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
     _git(repo, 'add', '.')
     (repo / '.git' / 'MSG').write_text(f'feat: x\n\nForum-Pass: {_TASK}/D700\n', encoding='utf-8')
     for argv in (['commit'], ['commit-msg', str(repo / '.git' / 'MSG')]):
@@ -287,21 +296,6 @@ def test_a_tree_with_no_grants_and_a_good_receipt_is_not_gated(repo: Path) -> No
     assert _frozen_forum.unreceipted(repo, 'origin/main', _git(repo, 'rev-parse', 'HEAD')) == []
 
 
-def test_apply_grants_on_the_integration_n_head_of_the_tasks_one_open_pr(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """pr/<task>/integration's PR closed unmerged; integration-2 heads the task's one open PR (taskhead)."""
-    _git(repo, 'switch', '-qc', f'pr/{_TASK}/integration-2')
-    source = repo / '.git' / 'new-settings'
-    source.write_bytes(b'{"a": 9}\n')
-    assert frozen.main(['draft', _SETTINGS, '--from', str(source)], stdout=io.BytesIO()) == 0
-    monkeypatch.setattr(_frozen_forum, 'forge_head', lambda _root, task: f'pr/{task}/integration-3')
-    assert 'grants only on task' in _said(['apply', '--forum-pass', f'{_TASK}/D700'])  # PLANTED: not its open head
-    monkeypatch.setattr(_frozen_forum, 'forge_head', lambda _root, task: f'pr/{task}/integration-2')
-    assert _said(['apply', '--forum-pass', f'{_TASK}/D700']) == ''
-    assert (repo / _SETTINGS).read_bytes() == b'{"a": 9}\n'
-
-
 # ---- apply writes only the rows its draft names ----------------------------------------------------------------------
 
 
@@ -335,7 +329,7 @@ def test_apply_re_pins_only_the_drafted_row_over_the_freeze_as_it_stands(repo: P
     pins = {_SETTINGS: settings, 'pyproject.toml': _commit_file(repo, 'pyproject.toml', manifest)}
     pins['notes.txt'] = _commit_file(repo, 'notes.txt', b'n\n')
     before = _freeze(repo, pins)
-    assert _said(['apply', '--forum-pass', f'{_TASK}/D700']) == ''
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
     new = _git(repo, 'hash-object', _SETTINGS)
     assert (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') == before.replace(settings, new)
 
@@ -343,7 +337,7 @@ def test_apply_re_pins_only_the_drafted_row_over_the_freeze_as_it_stands(repo: P
 def test_apply_refuses_a_drafted_row_that_moved_under_the_draft(repo: Path) -> None:
     _draft_settings(repo, b'{"a": 9}\n')
     _freeze(repo, {_SETTINGS: _commit_file(repo, _SETTINGS, b'{"a": 5}\n')})
-    said = _said(['apply', '--forum-pass', f'{_TASK}/D700'])
+    said = _said(['apply'])
     assert f'{_SETTINGS} moved under the draft' in said
     assert 'request' in said
     assert walls.names_its_door(said)
