@@ -106,6 +106,7 @@ def test_a_merge_that_touches_only_python_no_rust_names_compiles_nothing_again(
     """2026-12-25: one Python commit over a recorded tree compiled it all again and waited an hour for memory."""
     run_git(repo, 'checkout', '-q', '-b', 'inputs', 'main')
     commit(repo, 'rust/src/bars.rs', 'const BARS: &str = include_str!("../../src/p/bars.py");\n// see plan.py\n')
+    (repo / 'src' / 'p').mkdir(parents=True)
     commit(repo, 'src/p/bars.py', 'BAR = 1\n')
     commit(repo, 'src/p/plan.py', 'x = 1\n')
     monkeypatch.chdir(repo)
@@ -113,7 +114,12 @@ def test_a_merge_that_touches_only_python_no_rust_names_compiles_nothing_again(
 
     def again() -> int:
         seen: list[str] = []
-        assert mergecompiles.main([], compile_=lambda *a: seen.append(a[2]) or '') == 0  # type: ignore[func-returns-value]
+
+        def counted(_root: Path, _tree: Path, manifest: str) -> str:
+            seen.append(manifest)
+            return ''
+
+        assert mergecompiles.main([], compile_=counted) == 0
         return len(seen)
 
     commit(repo, 'src/p/plan.py', 'x = 2\n')
@@ -345,7 +351,7 @@ def test_a_tree_its_lane_compiled_lands_without_compiling_again(
     assert mergecompiles.main([], compile_=counted) == 0, 'the commit is judged, never the dirty file'
     assert landing('landing') == ''
     assert len(seen) == 3
-    assert 'which compiled' in capsys.readouterr().out
+    assert 'gives a build what compiled' in capsys.readouterr().out
     run_git(repo, 'checkout', '-q', '--', CALLER)
     commit(repo, CALLER, 'new(); new();\n')
     assert landing('landing') == ''

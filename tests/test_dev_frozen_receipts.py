@@ -199,6 +199,7 @@ def _grant(repo: Path, request: dict[str, object]) -> str:
 
 
 def test_a_request_per_row_then_the_rest_settles_the_apply(repo: Path) -> None:
+    _git(repo, 'switch', '-qc', 'work')  # no task's branch: there apply needs every receipt
     _draft(repo, _SETTINGS, b'{"a": 5}\n')
     _draft(repo, _CFG, b'{"c": 5}\n')
     one = _request(repo, '--row', _SETTINGS)

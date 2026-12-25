@@ -480,9 +480,9 @@ def test_an_unreceipted_row_reaches_no_main_until_the_user_confirmed_it_and_agai
     """User ruling 2026-12-24 (integrator D205): written first, confirmed once, asked again only for a new change."""
     head = _apply(repo, monkeypatch, '[layout]\nnew = 1\n')
     (problem,) = _problems(repo, head)
-    today = _git(repo, 'show', '-s', '--format=%as', head)
+    wrote = _git(repo, 'show', '-s', '--format=%an, %as', head)
     assert f'{_KEPT}' in problem
-    assert f'by t, {today}, {head[:7]}' in problem, 'who, when and the commit'
+    assert f'by {wrote}, {head[:7]}' in problem, 'who, when and the commit'
     assert 'why 1' in problem, 'and why'
     assert _problems(repo, _confirm(repo)) == [], 'a confirmed row is not asked again'
     (again,) = _problems(repo, _apply(repo, monkeypatch, '[layout]\nnew = 2\n'))

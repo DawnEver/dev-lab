@@ -159,7 +159,7 @@ _APPROVES: Final = 'frozen-approves-{digest}.json'
 REMEDY: Final = (
     'Only the USER approves: `frozen draft <file> --from <path>`, `{python} -m dev_lab.dev.frozen request`, '
     '`{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code), '
-    '`frozen receipt <credential.json>`, `frozen apply`; on pr/<task>/<name>, `frozen apply` right after the draft.'
+    '`frozen receipt <credential.json>`, `frozen apply`.'
 )
 #: The live wall's second door line: the deny row's :data:`REMEDY` fits its one-line budget, and a refusal met at
 #: write or commit time also names how the question reaches the user and where an unreceipted draft may be written.
@@ -710,13 +710,6 @@ _FREEZING: Final = _frozen_resolve.Freezing(FREEZE_FILE, RECEIPT_FILE, SELF, par
 _DRAFTING: Final = Drafting(drafted, lambda r: root_freeze(r) or FIRST_FREEZE, _pin, _store, drop_draft)
 
 
-#: Said when ``apply`` wrote a draft no receipt covers, on a task's branch.
-UNRECEIPTED: Final = (
-    'written UNRECEIPTED (integrator D205): the user confirms these at the promotion to main, which refuses until then '
-    '(`python -m dev_lab.dev.frozen unreceipted` lists them)\n{rows}\n'
-)
-
-
 def _door(file: Path | None, source: Path | None, out: BinaryIO, mode: str) -> str | None:
     """``draft`` *file* from *source*, ``withdraw`` *file*, else ``apply``/``resolve`` here; the refusal or none."""
     root = Path.cwd()
@@ -727,7 +720,7 @@ def _door(file: Path | None, source: Path | None, out: BinaryIO, mode: str) -> s
         else:
             problems, unreceipted = _frozen_apply.apply(root)
             if unreceipted:
-                out.write(UNRECEIPTED.format(rows='\n'.join(unreceipted)).encode('utf-8'))
+                out.write(_frozen_apply.UNRECEIPTED.format(rows='\n'.join(unreceipted)).encode('utf-8'))
         return _refusal('; '.join(problems)) if problems else None
     try:
         said = _draft(root, file.as_posix(), source) if source else withdraw(_DRAFTING, root, str(file))

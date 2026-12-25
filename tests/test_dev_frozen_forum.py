@@ -144,7 +144,7 @@ def test_pre_commit_defers_the_receipt_only_on_a_task_integration_branch(repo: P
     _git(repo, 'switch', '-qc', 'pr/v1-migration/feature')
     said = _said(['commit'])
     assert f'{frozen.RECEIPT_FILE}' in said
-    assert 'Forum-Pass' in said  # the refusal names the provisional door too
+    assert 'writes the draft unreceipted' in said  # the refusal names a task's door too
     assert walls.names_its_door(said)
 
 
@@ -158,7 +158,7 @@ def test_commit_msg_admits_a_missing_receipt_only_under_a_forum_pass(repo: Path)
     _change_settings_provisionally(repo)
     said = _message(repo, 'feat: change settings\n')
     assert f'no receipt covers the changed frozen row {_SETTINGS}' in said
-    assert 'Forum-Pass: <task>/D<n>' in said
+    assert 'on pr/<task>/<name>, `frozen apply` writes the draft unreceipted' in said
     assert walls.names_its_door(said)
     assert _message(repo, f'feat: change settings\n\nForum-Pass: {_TASK}/D700\n') == ''
     assert _message(repo, f'feat: change settings\n\nForum-Pass: {_TASK}/D656\n') == ''  # a user ruling outranks
