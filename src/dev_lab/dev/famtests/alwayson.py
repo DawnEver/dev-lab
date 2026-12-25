@@ -57,6 +57,7 @@ from dev_lab.dev import (
 from dev_lab.dev import translations as lang
 from dev_lab.dev.family import declared_table, is_member
 from dev_lab.dev.famtests import hiddenintake, modulealarm, treechecks
+from dev_lab.dev.harness import item_ids
 from dev_lab.dev.rules import ALWAYS_ON, tracked_files, tracked_texts
 
 if TYPE_CHECKING:
@@ -302,7 +303,14 @@ def append_rows(session: pytest.Session, config: pytest.Config, items: list[pyte
     A declared family with unreadable Git retains failed runtime items, never an empty guard set: each
     git-free opt-in fails naming the refusal, and the tree checks -- whose applicability is itself a git
     read -- are not consulted, so the broken git never escapes collection as an INTERNALERROR.
+
+    A CLUSTER ITEM RUNS THE ROWS IT WAS HANDED, and no other. One run is a hundred items, and each ran every row over
+    the whole tree after its own tests: 7,813 s of 19,788 s, for answers the fold drops, an id nobody asked for. A
+    retry of one short test, planned at a minute, then never ended (measured 2026-12-25: 839 ids lost to it).
     """
+    asked = item_ids()
+    if asked is not None and not any(node.startswith(_identity('')) for node in asked):
+        return
     root = Path(config.rootpath).resolve()
     if _declared_checkout(root):
         try:
@@ -318,4 +326,5 @@ def append_rows(session: pytest.Session, config: pytest.Config, items: list[pyte
     items.extend(
         FamilyItem.from_parent(session, name=_identity(rule).removeprefix('::'), check=check, root=root)
         for rule, check in checks.items()
+        if asked is None or _identity(rule) in asked
     )

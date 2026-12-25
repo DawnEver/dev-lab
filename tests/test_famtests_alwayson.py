@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from lab_commons.hpc.pytest_item import IDS_ENV
 
 from dev_lab import pytest_family
 from dev_lab.dev import rules
@@ -339,6 +340,18 @@ def test_the_plugin_imports_nothing_from_dev_lab_at_load() -> None:
     )
     out = subprocess.run([sys.executable, '-c', code], capture_output=True, check=True, timeout=120, encoding='utf-8')
     assert out.stdout.strip() == '[]'
+
+
+@pytest.mark.parametrize('handed', [[], ['::family::SCRIPT-MATCHES-LANGUAGE']])
+def test_a_cluster_item_runs_the_rows_it_was_handed_and_no_other(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, handed: list[str]
+) -> None:
+    """2026-12-25: each of a run's 116 items ran every row over the whole tree, and a one-minute retry never ended."""
+    _git_repo(pytester.path, {'dirty.md': f'ahead {_CHAR}\n', 'test_x.py': 'def test_x():\n    pass\n'})
+    listed = pytester.path / 'ids.json'
+    listed.write_text(json.dumps(['test_x.py::test_x', *handed]), encoding='utf-8')
+    monkeypatch.setenv(IDS_ENV, str(listed))
+    _run(pytester, monkeypatch).assert_outcomes(passed=1, failed=len(handed))
 
 
 def test_the_required_identity_catalog_matches_actual_collected_items(

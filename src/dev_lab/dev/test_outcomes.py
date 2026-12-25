@@ -145,12 +145,13 @@ class CellRecorder:
 
     def record(self, node: str, one: TestCell) -> None:
         """Append *node*'s cell; a second, different decision is a ``flaky`` event, never an overwrite."""
-        if self._record is None:
-            self._record = Record(self.path)
+        record = self._record
+        if record is None:
+            record = self._record = Record(self.path)
         try:
-            self._record.outcome(node, one.cell, expectation=one.expectation)
+            record.outcome(node, one.cell, expectation=one.expectation)
         except FinalityError as why:
-            self._record.append(Event(FLAKY, node, data={'cell': one.cell.to_plain(), 'why': str(why)}))
+            record.append(Event(FLAKY, node, data={'cell': one.cell.to_plain(), 'why': str(why)}))
 
 
 def record_red_steps(directory: Path, names: Iterable[str], log: Path) -> None:
