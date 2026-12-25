@@ -250,8 +250,9 @@ def _deliver(root: Path, built: Client, post: Post, alarm: Callable[[Alarm], obj
     """Post *post* with its record -- unless a RESULT for its commit and context is already on the forge.
 
     THE FIRST RESULT WINS (design D18). A run is deterministic, so a second result for the same unit is a
-    duplicate run (a lost lease, a partition): an identical one is dropped; a DIFFERING one is never posted
-    and sounds :data:`~dev_lab.dev.forgealarm.NONDETERMINISM` -- the unit is not deterministic.
+    duplicate run (a lost lease, a partition): an identical one is dropped, unless a later status that is no result
+    hides the first (2026-12-25: a pass under an ``absent`` row could never be read again); a DIFFERING one is never
+    posted and sounds :data:`~dev_lab.dev.forgealarm.NONDETERMINISM` -- the unit is not deterministic.
 
     A RE-RUN IS NOT A DUPLICATE (2026-11-23). A person re-running a failed part job (``gh run rerun --failed``)
     asks for a new verdict; under the first-wins rule its pass was alarmed and never posted, so the first attempt's
@@ -264,15 +265,16 @@ def _deliver(root: Path, built: Client, post: Post, alarm: Callable[[Alarm], obj
     """
     directory = outbox_dir(root)
     built = dataclasses.replace(built, journal=None)  # the held entry owns this write, not the journal
-    first = _decided(built, post)
-    if first is None or (first.state != post.state and post.attempt > 1):
+    first, buried = _decided(built, post)
+    supersedes = first is not None and first.state != post.state and post.attempt > 1
+    if first is None or supersedes or (buried and first.state == post.state):
         url = attach(built, directory / post.record, root=root).url if post.record else ''
         status_post(
             built, post.sha, context=post.context, state=post.state, description=post.description, target_url=url
         )
         delivered(post.context)
         line = f'status: {post.context}={post.state} on {post.sha[:12]}' + (f' -> {url}' if url else '')
-        if first is not None:
+        if supersedes:
             line += f' (re-run attempt {post.attempt} supersedes the first {first.state})'
     elif first.state == post.state:
         delivered(post.context)  # the forge already holds this very result
@@ -301,12 +303,13 @@ def _retire(root: Path, post: Post) -> None:
         (directory / post.record).unlink(missing_ok=True)
 
 
-def _decided(built: Client, post: Post) -> CommitStatus | None:
-    """The first RESULT (:data:`RESULTS`) already posted in *post*'s context on its commit, when *post* is one."""
+def _decided(built: Client, post: Post) -> tuple[CommitStatus | None, bool]:
+    """The first RESULT (:data:`RESULTS`) in *post*'s context on its commit, and whether a later status hides it."""
     if post.state not in RESULTS:
-        return None
-    history = status_history(built, post.sha)
-    return next((one for one in history if one.context == post.context and one.state in RESULTS), None)
+        return None, False
+    history = [one for one in status_history(built, post.sha) if one.context == post.context]
+    first = next((one for one in history if one.state in RESULTS), None)
+    return first, first is not None and history[-1].state not in RESULTS
 
 
 def _elsewhere(root: Path, post: Post, alarm: Callable[[Alarm], object], failures: list[str]) -> str:
