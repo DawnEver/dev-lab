@@ -345,8 +345,10 @@ class Footprints:
     oids: Mapping[str, str] = field(default_factory=dict[str, str])
     _parsed: dict[str, _Parsed] = field(default_factory=dict)
     _taint: dict[tuple[str, ...], frozenset[str]] = field(default_factory=dict)
-    _pieces: dict[str, tuple[_Parsed, dict[str, _Parsed]]] = field(default_factory=dict)
-    _fixtures: dict[str, fixturescope.Facts] = field(default_factory=dict)
+    _pieces: dict[str, tuple[_Parsed, dict[str, _Parsed]]] = field(
+        default_factory=dict[str, tuple[_Parsed, dict[str, _Parsed]]]
+    )
+    _fixtures: dict[str, fixturescope.Facts] = field(default_factory=dict[str, fixturescope.Facts])
     _graph: frozenset[str] | None = None
     _top: frozenset[str] | None = None
     _modules: frozenset[str] | None = None
@@ -475,7 +477,7 @@ class Footprints:
         without, pieces = self._pieces[module]
         joined = [without, *(piece for name, piece in pieces.items() if name not in skipped)]
         return _Parsed(
-            frozenset().union(*(one.candidates for one in joined)),
+            frozenset[str]().union(*(one.candidates for one in joined)),
             by_path=any(one.by_path for one in joined),
             sites=tuple(dict.fromkeys(site for one in joined for site in one.sites)),
             dynamic=next((one.dynamic for one in joined if one.dynamic), ''),
