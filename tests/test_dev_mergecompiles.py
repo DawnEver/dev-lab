@@ -63,6 +63,12 @@ def _problem(root: Path, head: str) -> str:
     return problem(root, BASE, head, fetch=lambda _root: None, compile_=_fake)
 
 
+def _ahead(repo: Path) -> None:
+    """The checkout at a commit with native work of its own; at the trunk itself nothing is compiled."""
+    run_git(repo, 'checkout', '-q', '-b', 'ahead', 'main')
+    commit(repo, CALLER, 'new();\n')
+
+
 def _door(*, compile_: Callable[[Path, Path, str], str]) -> int:
     """The lane's door on HEAD, the base as it was fetched last."""
     return mergecompiles.main(['--base', BASE], fetch=lambda _root: None, compile_=compile_)
@@ -449,6 +455,7 @@ def test_a_tree_is_checked_out_only_once_the_run_before_it_left_the_cache(
 
     PLANTED: a live holder; at the first look it writes its artifact and leaves. Every source must then be newer.
     """
+    _ahead(repo)
     lock, artifact = repo / f'{CACHE}.lock', repo / CACHE / 'other.rmeta'
     artifact.parent.mkdir(parents=True)
     lock.write_text(f'{os.getpid()}\n', encoding='ascii')
@@ -476,6 +483,7 @@ def test_a_tree_is_checked_out_only_once_the_run_before_it_left_the_cache(
 def test_a_tree_another_run_compiled_while_this_one_waited_is_not_compiled_again(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _ahead(repo)
     lock = repo / f'{CACHE}.lock'
     lock.parent.mkdir(parents=True)
     lock.write_text(f'{os.getpid()}\n', encoding='ascii')
@@ -494,6 +502,7 @@ def test_a_tree_another_run_compiled_while_this_one_waited_is_not_compiled_again
 def test_a_cache_held_past_the_turn_is_not_judged(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    _ahead(repo)
     lock = repo / f'{CACHE}.lock'
     lock.parent.mkdir(parents=True)
     lock.write_text(f'{os.getpid()}\n', encoding='ascii')
