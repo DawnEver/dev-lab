@@ -4,8 +4,8 @@ User ruling 2026-12-02 (dev-lab #1305, "P1"). Measured: an integration run's 11 
 none started in 2.5 h, because the same account kept claiming and advancing PR-head runs whose Slurm jobs filled
 the shared allocation; integration outranks a PR only at CLAIM time (:mod:`dev_lab.dev.forgeschedule`).
 
-While a repo's integration run on a seat WAITS -- submitted, no task of it started (:func:`waiting`) -- that seat,
-in one tick (:func:`preempt`):
+While a repo's integration run on a seat WAITS -- submitted, no task of it started, or claimed and not submitted for
+want of room (:func:`waiting`) -- that seat, in one tick (:func:`preempt`):
 
 1. claims NO new run of any other ref of that repo (:attr:`Preempted.holds`, a tick's ``yields``);
 2. withdraws the NOT-YET-STARTED tasks of its runs of every other ref (the cluster's withdraw, as NEWEST-HEAD-ONLY
@@ -37,6 +37,7 @@ run itself is never withdrawn. A run already yielding keeps draining whatever in
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -49,6 +50,7 @@ from lab_commons.hpc.run import RETRIES
 from dev_lab.dev import forgerunpost
 from dev_lab.dev.forgealarm import RUN, Alarm
 from dev_lab.dev.forgerunstate import CLAIMED_PHASE, SUBMITTED, Cluster, Run, drop
+from dev_lab.dev.forgesubmit import TO_SUBMIT
 from dev_lab.dev.forgesupersede import overdue
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
@@ -78,9 +80,22 @@ class Preempted:
 
 
 def waiting(run: Run, cluster: Cluster, integration: str) -> bool:
-    """Whether *run* is an integration run whose jobs are on the cluster and none of its tasks has started."""
-    submitted = run.ref == integration and run.phase == SUBMITTED and bool(run.job_ids)
-    return submitted and not cluster.started_tasks(run).tasks
+    """Whether *run* is an integration run none of whose tasks has started: its jobs queue, or it has none yet.
+
+    A run still unsubmitted at the tick after its claim found no room. Measured 2026-12-25: a trunk run could not
+    submit its first job at two ticks, because one PR run's shards filled the account's cores; only a run with jobs
+    in the queue made them yield.
+    """
+    if run.ref != integration:
+        return False
+    if not run.job_ids:
+        return run.phase in TO_SUBMIT
+    return run.phase == SUBMITTED and not cluster.started_tasks(run).tasks
+
+
+def _now(run: Run, cluster: Cluster) -> float:
+    """The cluster's clock, read with *run*'s jobs; this host's while it has none (a seat is a login node)."""
+    return cluster.started_tasks(run).now if run.job_ids else time.time()
 
 
 def occupying(runs: Sequence[Run], cluster: Cluster, *, integration: str, trunk: str) -> list[Run]:
@@ -174,14 +189,14 @@ def _gives_back(run: Run, cluster: Cluster) -> bool:
 
 def _cleared(run: Run, ahead: Sequence[Run], cluster: Cluster) -> Run:
     """Waiting *run* with :attr:`Run.clear_at` kept: reset while a run of *ahead* occupies, else since when none did."""
-    clear_at = 0.0 if ahead else run.clear_at or cluster.started_tasks(run).now
+    clear_at = 0.0 if ahead else run.clear_at or _now(run, cluster)
     return run if clear_at == run.clear_at else forgerunpost.step(run, clear_at=clear_at)
 
 
 def _lifted(run: Run, cluster: Cluster) -> bool:
     """Whether waiting *run*'s hold has lifted: none of this seat's tasks ahead of it for past the bound."""
     clear = bool(run.clear_at)
-    return clear and timedelta(seconds=cluster.started_tasks(run).now - run.clear_at) > QUEUED_ALARM_AFTER
+    return clear and timedelta(seconds=_now(run, cluster) - run.clear_at) > QUEUED_ALARM_AFTER
 
 
 def _reason(sha: str) -> str:
@@ -241,7 +256,7 @@ def _clocked(
     """*run* (an integration run) with when its wait began; one alarm once *queued* waits past the bound."""
     if run is not queued:
         return forgerunpost.step(run, queued_at=0.0, clear_at=0.0) if run.queued_at or run.clear_at else run
-    now = cluster.started_tasks(run).now
+    now = _now(run, cluster)
     if not run.queued_at:
         return forgerunpost.step(run, queued_at=now)
     waited = timedelta(seconds=now - run.queued_at)
@@ -253,8 +268,9 @@ def _clocked(
             'reservation or a QOS limit; the seat reads no Slurm pending reason), so '
             + ('this seat claims PR heads again' if _lifted(run, cluster) else 'the hold lifts past the bound')
         )
+        jobs = ' '.join(run.job_ids) or 'none submitted yet, for want of room'
         body = (
-            f'its tasks ({" ".join(run.job_ids)}) have been queued {int(waited.total_seconds() // 60)} min, past '
+            f'its tasks ({jobs}) have been queued {int(waited.total_seconds() // 60)} min, past '
             f'{int(QUEUED_ALARM_AFTER.total_seconds() // 60)} min; runs of other refs ahead of it on this seat: '
             + (named or outside)
         )
