@@ -51,10 +51,9 @@ from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, cargoshared, heavybox
-from dev_lab.dev._cargo_failures import JSON, Tap, item_result, spawn_captured, step_report
+from dev_lab.dev import buildidentity, cargoargv, cargoshared, heavybox
+from dev_lab.dev._cargo_failures import Tap, item_result, spawn_captured, step_report
 from dev_lab.dev._cargo_failures import cells as ran_cells
-from dev_lab.dev._famconfig_cargo_rows import clippy_flags
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url, part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
@@ -71,7 +70,6 @@ __all__ = [
     'ITEMS_ENTRY',
     'ITEM_ENTRY',
     'PART',
-    'argv',
     'crate_paths',
     'crate_step',
     'handed',
@@ -240,24 +238,6 @@ def workspaces(root: Path, tracked: Iterable[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
-def argv(cargo: str, manifest: str, command: str) -> list[str]:
-    """The cargo argv of one :data:`COMMANDS` entry -- or ``check``, ``forge land``'s compile gate -- for *manifest*.
-
-    A judged command names EVERY failure: cargo stops at the first failing test binary or crate otherwise, and a head
-    with new failures behind that point read equal to its base (measured 2026-12-22 on the first full cluster run).
-    """
-    tail = {
-        'check': ['--workspace', '--all-targets', '--locked'],
-        'fmt': ['--all', '--', '--check'],
-        'clippy': ['--workspace', '--all-targets', '--locked', '--keep-going', JSON, '--', *clippy_flags()],
-        # rustdoc's own flags as a --config, so the deny rides the argv on every host, not an env to forget.
-        'doc': ['--workspace', '--no-deps', '--locked', '--keep-going', JSON,
-                '--config', 'build.rustdocflags=["-D", "warnings"]'],
-        'test': ['--workspace', '--locked', '--no-fail-fast'],
-    }[command]  # fmt: skip
-    return [cargo, command, '--manifest-path', manifest, *tail]
-
-
 def _owning_crate(root: Path, arg: str) -> str | None:
     """The package manifest (posix, *root*-relative) of the crate *arg* -- a ``.rs`` file or a crate dir -- lies in."""
     start = root / arg
@@ -295,12 +275,7 @@ def crate_step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    return _boxed_tee(root, name, _crate_argv(cargo, manifest), 'test', handle=handle, tee=tee)
-
-
-def _crate_argv(cargo: str, manifest: str) -> list[str]:
-    """``cargo test`` of the one crate *manifest* names; :func:`argv`'s ``test`` runs its whole workspace."""
-    return [cargo, 'test', '--manifest-path', manifest, '--locked', '--no-fail-fast']
+    return _boxed_tee(root, name, cargoargv.crate_argv(cargo, manifest), 'test', handle=handle, tee=tee)
 
 
 def items(root: Path, sha: str, collect: str = '') -> list[dict[str, str]]:
@@ -331,9 +306,10 @@ def run_item(item: dict[str, str]) -> dict[str, Any]:
     naming the toolchain.
     """
     manifest, command, cargo = item['manifest'], item['command'], cargoshared.cargo_here()
-    line = _crate_argv(cargo, manifest) if command == CRATE_TEST else argv(cargo, manifest, command)
+    line = cargoargv.crate_argv(cargo, manifest) if command == CRATE_TEST else cargoargv.argv(cargo, manifest, command)
     code, output = spawn_captured(line, cwd=Path.cwd())
-    return item_result(item['node'], 'test' if command == CRATE_TEST else command, code, output)
+    judged = 'test' if command == CRATE_TEST else command
+    return item_result(node(manifest, judged), judged, code, output)
 
 
 def step(
@@ -351,7 +327,7 @@ def step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    return _boxed_tee(root, name, argv(cargo, manifest, command), command, handle=handle, tee=tee)
+    return _boxed_tee(root, name, cargoargv.argv(cargo, manifest, command), command, handle=handle, tee=tee)
 
 
 def _origin(root: Path) -> str:
@@ -426,7 +402,7 @@ def produce(root: Path, *, run: Callable[[list[str]], tuple[int, str]] | None = 
     def boxed(manifest: str, command: str) -> tuple[str, int, str, str]:
         with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
             spelled, record = heavybox.boxed(
-                argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
+                cargoargv.argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
                 outcome=Path(scratch) / 'outcome.json',
             )  # fmt: skip
             code, output = launch(spelled)

@@ -19,7 +19,7 @@ from lab_commons.compute.measured import Measured
 from lab_commons.hpc.builds import INCREMENTAL, Builds
 from lab_commons.hpc.config import Cost
 
-from dev_lab.dev import _cargo_failures, cargoshared, cargostep, cargowall, heavybox, localpart, verify
+from dev_lab.dev import _cargo_failures, cargoargv, cargoshared, cargostep, cargowall, heavybox, localpart, verify
 from dev_lab.dev._famconfig_cargo_rows import (
     CARGO_SECTION_ROWS,
     CLIPPY_LINTS,
@@ -150,16 +150,16 @@ def test_a_failing_cargo_run_is_its_own_named_red_and_a_passing_one_its_own_gree
     assert argv_seen[0][:2] == ['cargo', 'test']
     assert argv_seen[0][-4:] == ['rust/Cargo.toml', '--workspace', '--locked', '--no-fail-fast']
     for command in ('clippy', 'doc'):
-        assert '--keep-going' in cargostep.argv('cargo', 'm', command), 'one broken crate hides no finding of another'
+        assert '--keep-going' in cargoargv.argv('cargo', 'm', command), 'one broken crate hides no finding of another'
 
 
 def test_rustfmt_and_clippy_are_steps_of_their_own_beside_cargo_test() -> None:
     """dev-lab#1033: formatting and lint drift is a named red, never a later child's re-format."""
     assert cargostep.COMMANDS == ('fmt', 'clippy', 'doc', 'test')
-    assert cargostep.argv('cargo', 'Cargo.toml', 'fmt') == [
+    assert cargoargv.argv('cargo', 'Cargo.toml', 'fmt') == [
         'cargo', 'fmt', '--manifest-path', 'Cargo.toml', '--all', '--', '--check'
     ]  # fmt: skip
-    clippy = cargostep.argv('cargo', 'Cargo.toml', 'clippy')
+    clippy = cargoargv.argv('cargo', 'Cargo.toml', 'clippy')
     assert clippy[:10] == [
         'cargo', 'clippy', '--manifest-path', 'Cargo.toml', '--workspace', '--all-targets', '--locked',
         '--keep-going', '--message-format=json', '--',
@@ -205,7 +205,7 @@ def test_clippy_flags_restate_every_row_and_nothing_else() -> None:
 def test_rustdoc_is_a_step_of_its_own_denying_warnings() -> None:
     """dev-lab#1082: a broken intra-doc link or bare URL is a named red, ``cargo doc <manifest>``."""
     assert cargostep.node('Cargo.toml', 'doc') == 'cargo doc Cargo.toml'
-    assert cargostep.argv('cargo', 'Cargo.toml', 'doc') == [
+    assert cargoargv.argv('cargo', 'Cargo.toml', 'doc') == [
         'cargo', 'doc', '--manifest-path', 'Cargo.toml', '--workspace', '--no-deps', '--locked',
         '--keep-going', '--message-format=json',
         '--config', 'build.rustdocflags=["-D", "warnings"]',
@@ -680,7 +680,7 @@ def test_a_plain_rustc_warning_fails_the_clippy_step_and_a_pedantic_one_only_war
         )
     lock = [cargo, 'generate-lockfile', '--offline', '--manifest-path', str(manifest)]
     assert _door.run(lock, env=env, check=False).returncode == 0
-    argv = cargostep.argv(cargo, str(manifest), 'clippy')
+    argv = cargoargv.argv(cargo, str(manifest), 'clippy')
     done = _door.run(argv, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
     assert (done.returncode != 0) is fails, done.stderr[-2000:]
     named = {lint, lint.replace('_', '-')}
@@ -851,4 +851,4 @@ def test_a_red_clippy_cluster_item_and_verify_step_name_each_finding(
 
 def test_clippy_and_doc_speak_json_and_test_does_not() -> None:
     for command, json_format in (('clippy', True), ('doc', True), ('test', False), ('check', False)):
-        assert ('--message-format=json' in cargostep.argv('cargo', 'Cargo.toml', command)) is json_format
+        assert ('--message-format=json' in cargoargv.argv('cargo', 'Cargo.toml', command)) is json_format

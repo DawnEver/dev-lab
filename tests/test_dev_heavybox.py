@@ -15,7 +15,7 @@ from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold, wr
 from lab_commons.box.ledger import BOX_ENV, INSIDE_ENV
 from lab_commons.compute import learned
 
-from dev_lab.dev import cargostep, heavybox
+from dev_lab.dev import cargoargv, cargostep, heavybox
 from tests._box_fake import ended, quiet, record
 
 _CARGO_TEST = ['cargo', 'test', '--manifest-path', 'Cargo.toml', '--workspace', '--locked']
@@ -92,7 +92,7 @@ def test_a_native_sync_declares_one_crate_build_at_the_cores_it_runs(monkeypatch
 @pytest.mark.usefixtures('outside_a_claim')
 def test_a_light_cargo_command_is_never_boxed(tmp_path: Path) -> None:
     """PLANTED CONTROL: ``cargo fmt`` compiles nothing, so it claims nothing and runs as spelled."""
-    fmt = cargostep.argv('cargo', 'Cargo.toml', 'fmt')
+    fmt = cargoargv.argv('cargo', 'Cargo.toml', 'fmt')
     assert heavybox.boxed(fmt, 'fmt', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json') == (fmt, None)
 
 
