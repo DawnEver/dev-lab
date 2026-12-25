@@ -31,6 +31,8 @@ hit files are re-read to name line and column. The floor: ``git ls-files`` lists
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import subprocess
 import tomllib
@@ -39,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import pytest
+from lab_commons.hpc.pytest_item import IDS_ENV
 from lab_commons.hpc.testcells import TestCell
 from lab_commons.launch import run
 from lab_commons.outcomes import Cell, Reason, Status
@@ -295,6 +298,12 @@ def _unreadable_root(_root: Path, *, reason: str) -> None:
     raise ValueError(reason)
 
 
+def _asked() -> frozenset[str] | None:
+    """The ids a cluster item was handed (:data:`~lab_commons.hpc.pytest_item.IDS_ENV`); ``None``: a whole session."""
+    listed = os.environ.get(IDS_ENV)
+    return frozenset(json.loads(Path(listed).read_text(encoding='utf-8'))) if listed else None
+
+
 def append_rows(session: pytest.Session, config: pytest.Config, items: list[pytest.Item]) -> None:
     """Append one item per row when the session is rooted at a git toplevel.
 
@@ -302,7 +311,14 @@ def append_rows(session: pytest.Session, config: pytest.Config, items: list[pyte
     A declared family with unreadable Git retains failed runtime items, never an empty guard set: each
     git-free opt-in fails naming the refusal, and the tree checks -- whose applicability is itself a git
     read -- are not consulted, so the broken git never escapes collection as an INTERNALERROR.
+
+    A CLUSTER ITEM RUNS THE ROWS IT WAS HANDED, and no other. One run is a hundred items, and each ran every row over
+    the whole tree after its own tests: 7,813 s of 19,788 s, for answers the fold drops, an id nobody asked for. A
+    retry of one short test, planned at a minute, then never ended (measured 2026-12-25: 839 ids lost to it).
     """
+    asked = _asked()
+    if asked is not None and not any(node.startswith(_identity('')) for node in asked):
+        return
     root = Path(config.rootpath).resolve()
     if _declared_checkout(root):
         try:
@@ -318,4 +334,5 @@ def append_rows(session: pytest.Session, config: pytest.Config, items: list[pyte
     items.extend(
         FamilyItem.from_parent(session, name=_identity(rule).removeprefix('::'), check=check, root=root)
         for rule, check in checks.items()
+        if asked is None or _identity(rule) in asked
     )
