@@ -231,7 +231,7 @@ def test_an_actions_job_runs_the_cargo_part_s_own_producer_never_the_repo_s_pyte
     monkeypatch.setattr(jobparts, 'head_sha', lambda _root: sha)
     monkeypatch.setattr(jobparts._door, 'run', run)
     monkeypatch.setattr(jobparts, 'deliver_unit', lambda *_a: ())
-    monkeypatch.setattr(jobparts, '_settled', lambda *_a: True)
+    monkeypatch.setattr(jobparts, 'reads_settled', lambda *_a: True)
     for part in (cargostep.PART, 'base'):
         jobparts.produce(tmp_path, part, cast('Client', None), env={})
     assert ran == [

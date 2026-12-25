@@ -1050,6 +1050,23 @@ def test_a_red_the_base_carries_merges_and_records_only_its_new_subjects(host: H
     assert any('b.py' in body for body in _comments(host))
 
 
+def test_a_base_that_names_no_item_is_not_compared_and_said(capsys: pytest.CaptureFixture[str]) -> None:
+    """PLANTED CONTROL: another test of the same base that does name its items is still judged."""
+    statuses = [CommitStatus('tests/base', 'failure', 'VERDICT result=fail', '')]
+    prints = {HEAD: {'tests/base': {_ALARM: frozenset({'a.py', 'b.py'})}},
+              'integrate/main': {'tests/base': {_ALARM: frozenset()}}}  # fmt: skip
+    assert hidden_reds(prints.__getitem__, HEAD, 'integrate/main', statuses) is None
+    assert (
+        f'not compared item by item: integrate/main is red there too and its record names none (tests/base {_ALARM})'
+        in (capsys.readouterr().out)
+    )
+    prints[HEAD]['tests/base']['t.py::named'] = frozenset({'c', 'd'})
+    prints['integrate/main']['tests/base']['t.py::named'] = frozenset({'c'})
+    why = hidden_reds(prints.__getitem__, HEAD, 'integrate/main', statuses)
+    assert why is not None
+    assert ': d)' in why
+
+
 def test_with_no_wave_the_merge_check_still_refuses_the_new_subject() -> None:
     """D18 CONTROL: outside break-glass the same new subject is the merge check's refusal, naming it."""
     statuses = [CommitStatus('tests/base', 'failure', 'VERDICT result=fail', '')]

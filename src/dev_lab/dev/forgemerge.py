@@ -94,9 +94,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
 from dev_lab.dev.branchset import BranchSetNotDeclared, declared_branchset
-from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal
+from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal, uncompared
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import WAITING
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -373,7 +374,12 @@ def hidden_reds(
         mine = read(head)
         if not any(subjects for nodes in mine.values() for subjects in nodes.values()):
             return None
-        return refusal(new_subjects(mine, read(base)))
+        theirs = read(base)
+        if unsaid := uncompared(mine, theirs):
+            named = ', '.join(f'{part} {node}' for part, node in unsaid)
+            emit(f'[merge] not compared item by item: {base} is red there too and its record names none ({named})')
+        new = new_subjects(mine, theirs)
+        return refusal({at: subjects for at, subjects in new.items() if at not in unsaid})
     except (ForgeCallFailed, ValueError, KeyError, TypeError) as failed:
         return f'its failure fingerprints against {base} cannot be read ({failed}); the forge must answer first'
 

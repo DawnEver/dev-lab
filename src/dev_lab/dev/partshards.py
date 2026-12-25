@@ -40,7 +40,7 @@ from lab_commons.outcomes import Conclusion
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.harness import actions_run
-from dev_lab.dev.jobparts import pytest_collector
+from dev_lab.dev.jobparts import pytest_collector, reads_settled
 from dev_lab.dev.localpart import local_record, owners
 from dev_lab.dev.ostiers import RECORDS_VAR, SHARD_VAR
 from dev_lab.dev.platformparts import PartRefusal, part_context, part_of, post, record_directory
@@ -272,7 +272,11 @@ def _shard_records(directory: Path, sha: str, row: str) -> dict[int, dict[str, A
 
 
 def gather(root: Path, sha: str, matrix: Mapping[str, Any], directory: Path, *, client: Client) -> list[str]:
-    """Compose and post every sharded row of *matrix* at *sha* from the shard records under *directory*; the lines."""
+    """Compose and post every sharded row of *matrix* at *sha* from the shard records under *directory*; the lines.
+
+    It ends once the forge reads each post back (:func:`~dev_lab.dev.jobparts.reads_settled`): the job's next step asks
+    which parts are absent, and a list lagging the posts made it write ``absent`` over four passes (2026-12-25).
+    """
     lines: list[str] = []
     for row, count in sorted(sharded_rows(matrix).items()):
         composed, merged = compose_shards(_shard_records(directory, sha, row), count)
@@ -285,7 +289,8 @@ def gather(root: Path, sha: str, matrix: Mapping[str, Any], directory: Path, *, 
             lines.append(f'{part_context(row)}: error {description}')
             continue
         lines.append(post(root, write_record(merged, record_directory(root, sha))))
-    return lines
+    late = [one for one in map(part_context, sorted(sharded_rows(matrix))) if not reads_settled(client, sha, one)]
+    return [*lines, *(f'{one}: posted, and not read back yet' for one in late)]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

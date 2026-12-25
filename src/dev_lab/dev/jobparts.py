@@ -119,6 +119,7 @@ __all__ = [
     'off_gate',
     'produce',
     'pytest_collector',
+    'reads_settled',
     'rows',
     'run_jobs',
     'run_url',
@@ -364,7 +365,7 @@ def absent(
     stamp = (now or datetime.now(UTC)).strftime(_STAMP)
     latest = {status.context: status for status in status_list(client, sha)}
     lines = []
-    for context in sorted(part_context(one['part']) for one in expected['include']):
+    for context in sorted({part_context(one['part']) for one in expected['include']}):
         status = latest.get(context)
         if status is not None and status.state in _SETTLED:
             continue
@@ -374,11 +375,10 @@ def absent(
             status_post(client, sha, context=context, state='error', description=description, target_url=job.url)
             lines.append(f'{context}: {description} {job.url}'.rstrip())
             continue
-        if status is not None and status.description.startswith(ABSENT):
-            lines.append(f'{context}: {status.description}')
-            continue
-        description = f'{ABSENT} since {stamp}'
-        status_post(client, sha, context=context, state='pending', description=description)
+        description = status.description if status is not None and status.description.startswith(ABSENT) else ''
+        if not description:
+            description = f'{ABSENT} since {stamp}'
+            status_post(client, sha, context=context, state='pending', description=description)
         lines.append(f'{context}: {description}')
     return lines
 
@@ -390,7 +390,7 @@ def produce(
 
     The job IS the producer of ``tests/<part>`` at that sha, so the child carries :func:`producing` -- the same
     marker ``forge serve`` hands its producer -- and the full suite it runs is admitted for that part only.
-    The part is read back with a bound (:func:`_settled`): the forge's list lags its post.
+    The part is read back with a bound (:func:`reads_settled`): the forge's list lags its post.
     A producer that ends with no settled part (unreachable, inconclusive, refused, crashed) leaves no row
     pending: the job posts it ``error`` on *client* -- the reason the producer declared (:func:`outage_said`),
     else its exit code's (:func:`release_reason`) -- naming this run, and exits non-zero.
@@ -411,7 +411,7 @@ def produce(
         return code
     for line in deliver_unit(root, client, sha, context):  # its own held result first (forgeoutbox.deliver_unit)
         emit(f'[jobparts] {line}', err=True)
-    if delivered_said(said, context) or _settled(client, sha, context):
+    if delivered_said(said, context) or reads_settled(client, sha, context):
         return code
     description = outage_said(said) or release_reason(code, outage=None)
     status_post(client, sha, context=context, state='error', description=description, target_url=run_url(given))
@@ -419,7 +419,7 @@ def produce(
     return code or 1
 
 
-def _settled(client: Client, sha: str, context: str) -> bool:
+def reads_settled(client: Client, sha: str, context: str) -> bool:
     """Whether *context* reads settled at *sha*, re-read :data:`SETTLE_READS` times :data:`SETTLE_WAIT_S` apart.
 
     The list endpoint lags the post: one read right after the producer exits can miss the part it just posted.

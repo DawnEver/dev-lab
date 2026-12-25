@@ -192,6 +192,22 @@ def test_an_identical_later_result_is_dropped(server, tmp_path: Path) -> None:
     assert alarms == []
 
 
+def test_a_result_hidden_by_a_later_status_is_posted_again(server, tmp_path: Path) -> None:
+    """2026-12-25: four passes lay under an ``absent`` row, and each re-run's pass was dropped as a duplicate."""
+    repo, sha = _committed(tmp_path)
+    _pushed(repo, sha)
+    enqueue(repo, Post(sha, 'tests/macos', 'success', 'scope=full ran=6'))
+    rows = [
+        {'id': 1, 'context': 'tests/macos', 'status': 'success'},
+        {'id': 2, 'context': 'tests/macos', 'status': 'pending'},
+    ]
+    answer('GET', f'{API}/statuses/{sha}', (200, rows))
+    answer('POST', f'{API}/statuses/{sha}', (201, {'context': 'tests/macos', 'status': 'success'}))
+    [line] = flush(repo, client=lambda _root: client(FORGE, Loopback(server)), alarm=lambda _alarm: None)
+    assert [r['body']['state'] for r in Recorder.received if r['method'] == 'POST'] == ['success']
+    assert line == f'status: tests/macos=success on {sha[:12]}'
+
+
 def test_a_differing_later_result_alarms_and_the_first_stands(server, tmp_path: Path) -> None:
     """PLANTED CONTROL for the one above: the same unit, a different verdict -- non-determinism found."""
     lines, alarms = _decided(server, tmp_path, 'success', 'failure')
