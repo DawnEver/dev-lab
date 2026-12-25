@@ -16,9 +16,9 @@ from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 from lab_commons.compute import learned
 
-from dev_lab.dev import compilereceipt, forgedeadline, forgelanding, mergecompiles, throwawaytree
+from dev_lab.dev import compileinputs, compilereceipt, forgedeadline, forgelanding, mergecompiles, throwawaytree
 from dev_lab.dev.forgelanding import breakglass_landing  # the real door: conftest stubs the module attribute
-from dev_lab.dev.mergecompiles import CACHE, RULE_ID, SHOWN, compiled, errors, problem, unimportable, unread
+from dev_lab.dev.mergecompiles import CACHE, RULE_ID, SHOWN, compiled, errors, problem, unimportable
 
 BASE = 'integrate/main'
 MANIFEST = 'rust/Cargo.toml'
@@ -91,10 +91,41 @@ def test_only_a_merge_of_files_no_rust_build_reads_is_not_compiled(repo: Path) -
     skipped = (
         'README.md', 'rust/m/README.md', 'docs-src/a.html', '.claude/rules/x.toml', 'tests/unit/test_a.py', 'uv.lock',
     )  # fmt: skip
-    assert all(unread(path) for path in skipped)
+    assert all(compileinputs.unread(path, frozenset({'bars.py'})) for path in (*skipped, 'src/p/plan.py'))
     read = ('rust/m/src/a.rs', 'rust/Cargo.lock', 'src/p/schema/case.toml', 'src/p/bars.py', 'pyproject.toml',
             'tests/data/mesh.json', 'rust-toolchain.toml')  # fmt: skip
-    assert not any(unread(path) for path in read), 'a build script or an include may read any of them'
+    assert not any(compileinputs.unread(path, frozenset({'bars.py'})) for path in read), (
+        'a build or an include may read it'
+    )
+    assert not compileinputs.unread('src/p/plan.py', None), 'any Python may be read: each is an input'
+
+
+def test_a_merge_that_touches_only_python_no_rust_names_compiles_nothing_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-25: one Python commit over a recorded tree compiled it all again and waited an hour for memory."""
+    run_git(repo, 'checkout', '-q', '-b', 'inputs', 'main')
+    commit(repo, 'rust/src/bars.rs', 'const BARS: &str = include_str!("../../src/p/bars.py");\n// see plan.py\n')
+    commit(repo, 'src/p/bars.py', 'BAR = 1\n')
+    commit(repo, 'src/p/plan.py', 'x = 1\n')
+    monkeypatch.chdir(repo)
+    assert mergecompiles.main([], compile_=_fake) == 0
+
+    def again() -> int:
+        seen: list[str] = []
+        assert mergecompiles.main([], compile_=lambda *a: seen.append(a[2]) or '') == 0  # type: ignore[func-returns-value]
+        return len(seen)
+
+    commit(repo, 'src/p/plan.py', 'x = 2\n')
+    assert again() == 0, 'a comment names plan.py, no literal does'
+    commit(repo, 'src/p/bars.py', 'BAR = 2\n')
+    assert again() == 1, 'the crate includes it'
+    commit(repo, 'src/p/schema.toml', 'a = 1\n')
+    assert again() == 1, 'a build script may read any TOML'
+    commit(repo, 'rust/build.rs', 'fn main() { walk(".py"); }\n')
+    assert again() == 1
+    commit(repo, 'src/p/plan.py', 'x = 3\n')
+    assert again() == 1, 'a build script that picks Python by its suffix reads them all'
 
 
 def test_what_could_not_be_judged_is_refused_and_says_so(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -325,7 +356,12 @@ def test_a_receipt_answers_for_its_own_key_only(repo: Path) -> None:
     asked = compilereceipt.key(repo, 'a' * 40, MANIFEST, ('check', '--tests'))
     compilereceipt.write(repo, asked)
     assert compilereceipt.held(repo, asked)
-    for name, other in (('tree', 'b' * 40), ('command', ['check']), ('rustc', 'rustc 0'), ('manifest', 'x/Cargo.toml')):
+    for name, other in (
+        ('inputs', 'b' * 40),
+        ('command', ['check']),
+        ('rustc', 'rustc 0'),
+        ('manifest', 'x/Cargo.toml'),
+    ):
         assert not compilereceipt.held(repo, {**asked, name: other}), name
     compilereceipt.path_of(repo, asked).write_text('{', encoding='utf-8')
     assert not compilereceipt.held(repo, asked), 'an unreadable receipt is no pass'
@@ -371,7 +407,8 @@ def test_a_tree_another_run_compiled_while_this_one_waited_is_not_compiled_again
 
     def look(_seconds: float) -> None:
         tree = git_out(repo, 'rev-parse', 'HEAD^{tree}').strip()
-        compilereceipt.write(repo, compilereceipt.key(repo, tree, MANIFEST, mergecompiles._CHECK))
+        inputs = compileinputs.digest(repo, tree)
+        compilereceipt.write(repo, compilereceipt.key(repo, inputs, MANIFEST, mergecompiles._CHECK))
         lock.unlink()
 
     monkeypatch.setattr(mergecompiles, '_sleep', look)
