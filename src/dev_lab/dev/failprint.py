@@ -11,7 +11,9 @@ from whatever text the run record carries. No per-ratchet message parser exists 
 
 THE JUDGMENT. :func:`new_subjects` keeps, per ``(part, node)`` red on BOTH sides, the subjects the head names and
 the base does not. A node red only on the head is pass-to-fail, judged where it always was; a subject that
-disappeared is a repair, never a refusal. :func:`refusal` says the new ones and the door.
+disappeared is a repair, never a refusal. :func:`refusal` says the new ones and the door. A red the base's record
+names no subject for is NOT COMPARABLE (:func:`uncompared`): every old item would read as new at the first head that
+names its items.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from typing import Final
 # lab-commons owns the prefix: the run record it writes keeps every such line of a failure, untruncated.
 from lab_commons.hpc.pytest_item import SUBJECT_PREFIX
 
-__all__ = ['SUBJECT_PREFIX', 'Fingerprints', 'new_subjects', 'refusal', 'subject_lines', 'subjects_of']
+__all__ = ['SUBJECT_PREFIX', 'Fingerprints', 'new_subjects', 'refusal', 'subject_lines', 'subjects_of', 'uncompared']
 
 _LINE: Final = re.compile(rf'^\s*(?:E\s+)?{re.escape(SUBJECT_PREFIX.strip())}\s*(?P<subject>.+?)\s*$', re.MULTILINE)
 
@@ -50,6 +52,16 @@ def new_subjects(head: Fingerprints, base: Fingerprints) -> dict[tuple[str, str]
             if node in known and (added := subjects - known[node]):
                 found[part, node] = added
     return dict(sorted(found.items()))
+
+
+def uncompared(head: Fingerprints, base: Fingerprints) -> list[tuple[str, str]]:
+    """The ``(part, node)`` red on both sides whose subjects only the head names: which are new cannot be told."""
+    return sorted(
+        (part, node)
+        for part, nodes in head.items()
+        for node, subjects in nodes.items()
+        if subjects and base.get(part, {}).get(node) == frozenset()
+    )
 
 
 def refusal(new: Mapping[tuple[str, str], frozenset[str]]) -> str | None:
