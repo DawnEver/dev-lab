@@ -572,8 +572,32 @@ def test_the_crates_are_unpacked_once_before_any_task_and_a_failed_fetch_stops_n
     monkeypatch.setattr(cargostep, 'workspaces_at', lambda _root, _sha: ('rust/Cargo.toml',))
     listed = cargostep.items(tmp_path, 'a' * 40)
     assert [one['command'] for one in listed] == list(cargostep.COMMANDS)
-    assert ran == [['cargo', 'fetch', '--locked', '--manifest-path', 'rust/Cargo.toml']]
+    assert [line[1] for line in ran] == ['fetch', 'metadata'], 'one fetch; the crates it cannot list stay one command'
     assert 'no network' in capsys.readouterr().err
+
+
+def test_each_crate_with_a_test_is_an_item_of_its_own_and_runs_that_crate_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-25: one ``cargo test`` of a workspace was ended at four hours on every round, and answered nothing."""
+
+    def crate(name: str, *, tested: bool) -> dict[str, object]:
+        return {'manifest_path': str(tmp_path.resolve() / 'rust' / name / 'Cargo.toml'), 'targets': [{'test': tested}]}
+
+    said = json.dumps({'packages': [crate('b', tested=True), crate('a', tested=True), crate('tool', tested=False)]})
+    monkeypatch.setattr(cargoshared.shutil, 'which', lambda _name: 'cargo')
+    monkeypatch.setattr(cargoshared._door, 'run', lambda line, **_k: subprocess.CompletedProcess(line, 0, said, ''))
+    monkeypatch.setattr(cargostep, 'workspaces_at', lambda _root, _sha: ('rust/Cargo.toml',))
+    listed = cargostep.items(tmp_path, 'a' * 40)
+    assert [one['node'] for one in listed] == [
+        'cargo fmt rust/Cargo.toml', 'cargo clippy rust/Cargo.toml', 'cargo doc rust/Cargo.toml',
+        'cargo test rust/a/Cargo.toml', 'cargo test rust/b/Cargo.toml',
+    ]  # fmt: skip
+    ran: list[list[str]] = []
+    monkeypatch.setattr(cargostep, 'spawn_captured', lambda line, **_k: ran.append(line) or (0, ''))
+    assert cargostep.run_item(listed[-1]) == {'exit': 0, 'node': 'cargo test rust/b/Cargo.toml'}
+    assert '--workspace' not in ran[0]
+    assert ran[0][ran[0].index('--manifest-path') + 1] == 'rust/b/Cargo.toml'
 
 
 def test_a_broken_build_scripts_own_words_reach_the_record() -> None:

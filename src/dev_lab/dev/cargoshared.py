@@ -8,18 +8,19 @@ target directories are kept apart by the account's runner (``lab_commons.hpc.ent
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
-from typing import TYPE_CHECKING, Final
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from pathlib import Path
 
-__all__ = ['cargo_here', 'unpack']
+__all__ = ['cargo_here', 'tested_crates', 'unpack']
 
 _FETCH_TIMEOUT_S: Final = 1800.0
 
@@ -54,6 +55,27 @@ def unpack(tree: Path, manifests: Iterable[str]) -> None:
             continue
         if done.returncode:
             emit(f'[cargo] {manifest}: its crates were not unpacked before the tasks: {done.stderr[-600:]}', err=True)
+
+
+def tested_crates(tree: Path, manifest: str) -> tuple[str, ...]:
+    """The manifests, relative to *tree*, of *manifest*'s workspace crates that hold a target ``cargo test`` runs.
+
+    ``()`` when cargo cannot list them, and it is said: their tests then run as the one command of the workspace.
+    """
+    if (cargo := shutil.which('cargo')) is None:
+        return ()
+    line = [cargo, 'metadata', '--no-deps', '--format-version', '1', '--locked', '--manifest-path', manifest]
+    try:
+        done = _door.run(line, cwd=tree, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                         check=False, timeout=_FETCH_TIMEOUT_S)  # fmt: skip
+        said: dict[str, Any] = json.loads(done.stdout) if done.returncode == 0 else {}
+        why = '' if said else str(done.stderr)[-600:]
+    except (OSError, ValueError, subprocess.TimeoutExpired) as failed:
+        said, why = {}, str(failed)
+    if why:
+        emit(f'[cargo] {manifest}: its crates were not listed, so its tests run as one command: {why}', err=True)
+    tested = [one for one in said.get('packages', ()) if any(target.get('test') for target in one['targets'])]
+    return tuple(sorted(Path(one['manifest_path']).relative_to(tree.resolve()).as_posix() for one in tested))
 
 
 # ORIGINAL: 2026-12-22, the one unpacking of a cargo run
