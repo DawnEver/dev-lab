@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import tarfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from lab_commons.outcomes import Cell, Reason, Status
 
+from dev_lab.dev import _retention_paths
 from dev_lab.dev._retention_paths import Doomed, remove
-from dev_lab.dev.diskusage import Usage
+from dev_lab.dev.diskusage import Usage, remove_tree
 from dev_lab.dev.retention import apply, summary
 from dev_lab.dev.retentionplan import Plan, Policy, cluster_plan, load_policy
 
@@ -128,6 +131,34 @@ def test_a_packed_tree_leaves_out_the_caches_and_keeps_what_diagnoses(tmp_path: 
     with tarfile.open(tree.with_name('tree.tar')) as tar:
         files = {one.name for one in tar.getmembers() if one.isfile()}
     assert files == {f'tree/{name}' for name in kept}
+
+
+def test_a_pack_written_with_its_caches_loses_them_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-25: 434 packs of older kits held 726 GiB on an account that then took no new work.
+
+    PLANTED: the pack of an in-flight sha stays as it is, and a dry run rewrites nothing.
+    """
+    monkeypatch.setattr(_retention_paths, 'SLIM_FROM', 1024)
+    for sha in ('new', 'old', 'live'):
+        run = _run(tmp_path, sha, NOW - timedelta(days=5), failed=True)
+        remove_tree(run / 'tree')
+        with tarfile.open(run / 'tree.tar', 'w') as tar:
+            for name, size in (('output/cache/cargo/big.rlib', 9000), ('output/logs/a.log', 30), ('output/cached', 7)):
+                one = tarfile.TarInfo(f'tree/{name}')
+                one.size = size
+                tar.addfile(one, io.BytesIO(b'x' * size))
+    pack = tmp_path / 'lab' / 'runs' / 'old' / 'tree.tar'
+    plan = _plan(tmp_path, POLICY, live=frozenset({'live'}))
+    apply(plan, POLICY, usage=None, dry_run=True, say=lambda _line: None)
+    before = pack.stat().st_size
+    assert before > 9000
+    done = apply(plan, POLICY, usage=None, dry_run=False, say=lambda _line: None)
+    assert done.by_rule['pack-slimmed'] == (2, 18000, 0)
+    with tarfile.open(pack) as tar:
+        assert {one.name: one.size for one in tar} == {'tree/output/logs/a.log': 30, 'tree/output/cached': 7}
+        assert tar.extractfile('tree/output/logs/a.log').read() == b'x' * 30
+    assert (tmp_path / 'lab' / 'runs' / 'live' / 'tree.tar').stat().st_size == before
+    assert not [one for one in _plan(tmp_path, POLICY).doomed if one.path == pack], 'and it is looked into once'
 
 
 def test_a_packed_tree_goes_with_its_run_once_no_longer_cited(tmp_path: Path) -> None:

@@ -51,7 +51,7 @@ from lab_commons.hpc.layout import RootUndeclared, local_root
 from lab_commons.log import emit
 
 from dev_lab.dev import devdeclared, oldcopies, quotawatch
-from dev_lab.dev._retention_paths import Doomed, remove
+from dev_lab.dev._retention_paths import Doomed, cached_bytes, remove
 from dev_lab.dev.diskusage import Usage, files_first, measure, pressure_text, read_usage
 from dev_lab.dev.familyroot import main_checkout
 from dev_lab.dev.forgedemand import seat_builds
@@ -159,9 +159,10 @@ def apply(
     def one(doomed: Doomed) -> None:
         if _skipped(doomed, dry_run=dry_run, say=say):
             return
+        cached = cached_bytes(doomed.path) if doomed.slim else 0  # asked before it goes: only that much is freed
         if (measured := _guarded_remove(doomed, dry_run=dry_run, say=say)) is None:
             return
-        size, files = measured
+        size, files = (cached, 0) if doomed.slim else measured
         files = 0 if doomed.rotate else files - 1 if doomed.pack else files  # a pack leaves its one tar
         freed[0], freed[1] = freed[0] + size, freed[1] + files
         paths, total, count = by_rule.get(doomed.rule, (0, 0, 0))

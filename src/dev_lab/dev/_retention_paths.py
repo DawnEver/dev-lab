@@ -12,7 +12,7 @@ from lab_commons.hpc.records import kept_text
 
 from dev_lab.dev.diskusage import remove_tree
 
-__all__ = ['Doomed', 'age', 'entries', 'remove', 'run_tree']
+__all__ = ['SLIM_FROM', 'Doomed', 'age', 'cached_bytes', 'entries', 'fat', 'remove', 'run_tree']
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,7 @@ class Doomed:
     idle_hours: float | None = None  # re-checked at removal: touched within it, the path is kept (became active)
     if_empty: bool = False  # removed only if empty at removal: a sha's directory once its parts and tree went
     pack: bool = False  # packed into ONE ``<path>.tar`` beside it, then removed: a cited tree costs one file
+    slim: bool = False  # a packed tree rewritten without its caches (:func:`slimmed`), never deleted
     guard: Path | None = None  # the flock a build holds beside it: held at removal, the path is kept (B92)
 
 
@@ -48,6 +49,9 @@ def remove(doomed: Doomed) -> None:
         if text := kept_text(source):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding='utf-8')
+    if doomed.slim:
+        _slim(doomed.path)
+        return
     if doomed.pack:
         _pack(doomed.path)
     if doomed.rotate:
@@ -69,8 +73,46 @@ def _pack(tree: Path) -> None:
     on a verification account, they were 16.7 GB of one 21 GB tree whose logs are 0.1 GB; packed for 30 days, such
     trees filled the account's byte quota while its files stood at half of theirs.
     """
-    caches = f'{tree.name}/{CACHES}'
     part = tree.with_name(f'{tree.name}.tar.part')
     with tarfile.open(part, 'w') as tar:
-        tar.add(tree, arcname=tree.name, filter=lambda one: None if one.name == caches else one)
+        tar.add(tree, arcname=tree.name, filter=lambda one: None if _is_cache(one.name) else one)
     part.replace(tree.with_name(f'{tree.name}.tar'))
+
+
+#: A packed tree from this many bytes on is looked into for caches (:func:`fat`); a lean one is mostly far below it.
+SLIM_FROM: Final = 1024**3
+#: Beside a packed tree still that large without its caches: it is not looked into again.
+_SLIMMED: Final = '.retention-slimmed'
+
+
+def _is_cache(name: str) -> bool:
+    """Whether the archive member *name* (``<tree>/...``) is of the tree's :data:`CACHES`."""
+    inside = name.partition('/')[2]
+    return inside == CACHES or inside.startswith(f'{CACHES}/')
+
+
+def fat(pack: Path) -> bool:
+    """Whether the packed tree *pack* is large enough to hold caches and was not slimmed yet.
+
+    Packs written before 2026-12-24 took the caches in: measured 2026-12-25, 434 of them held 726 GiB of a 1000 GB
+    quota, and the account took no new work.
+    """
+    return pack.is_file() and pack.stat().st_size >= SLIM_FROM and not pack.with_name(_SLIMMED).exists()
+
+
+def cached_bytes(pack: Path) -> int:
+    """The bytes the packed tree *pack* spends on its caches, read from the member headers alone."""
+    with tarfile.open(pack) as tar:
+        return sum(one.size for one in tar if _is_cache(one.name))
+
+
+def _slim(pack: Path) -> None:
+    """*pack* without its caches, every other member as it was; written whole before it takes the old one's place."""
+    part = pack.with_name(f'{pack.name}.part')
+    with tarfile.open(pack) as old, tarfile.open(part, 'w') as new:
+        for one in old:
+            if not _is_cache(one.name):
+                new.addfile(one, old.extractfile(one) if one.isreg() else None)
+    part.replace(pack)
+    if pack.stat().st_size >= SLIM_FROM:
+        pack.with_name(_SLIMMED).touch()
