@@ -217,6 +217,7 @@ def test_only_the_first_shard_runs_the_all_platform_judgment(tmp_path: Path, mon
         return _clean_report(argv, **kwargs)
 
     monkeypatch.setattr(typecheck._door, 'run', recorded)
+    monkeypatch.setattr(typecheck, '_free_memory', lambda: None)  # macOS asks two programs for it
     monkeypatch.setenv('DEV_LAB_SHARD', '2/4')
     out = io.StringIO()
     monkeypatch.setattr('sys.stdout', out)
