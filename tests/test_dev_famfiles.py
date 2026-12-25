@@ -242,8 +242,8 @@ def test_the_renderers_are_derived_from_the_generated_rows() -> None:
     those rows and from nowhere else.
     """
     assert {renderer.name for renderer in RENDERERS} == {
-        'agent_guard', 'autodoors', 'ciworkflows', 'claudesettings', 'famfiles', 'hook_adoption', 'pythontoolchain',
-        'rusttoolchain', 'vscodesettings',
+        'agent_guard', 'autodoors', 'ciworkflows', 'claudesettings', 'devdocs', 'famfiles', 'hook_adoption',
+        'pythontoolchain', 'rusttoolchain', 'vscodesettings',
     }  # fmt: skip
     unrendered = {row.path for row in PROJECT_FILES.values() if row.generated and row.renderer is None}
     assert unrendered == {'uv.lock'}, 'the lock is the door`s, every other generated file names its renderer'
