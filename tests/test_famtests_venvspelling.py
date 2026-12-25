@@ -6,6 +6,8 @@ repo's own answers -- which tree, which floor -- and the controls that prove the
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -36,112 +38,19 @@ from dev_lab.dev.venvpath import (
 #: This repo's kit source, the population the guard judges here.
 SOURCE = Path(__file__).resolve().parent.parent / 'src'
 
-#: MEASURED 2026-09-19 at 114 files under ``src``; RE-MEASURED 2026-10-01 at 131, when the forge
-#: status/issue doors outgrew it -- the floor is raised rather than the margin widened. The floor is
-#: on FILES READ: a walk that lost its root reports exactly what a clean tree reports, and this
-#: scan's whole value is its silence.
-#:
-#: RE-MEASURED 2026-10-03 at 165 files (supervise landed); the floor was left at 150 then, because
-#: 15 clear is inside the margin and the margin is what this arm reads.
-#:
-#: RE-MEASURED 2026-10-06 AT 191, after the viz tier's 3D slice landed its two modules (the protocol
-#: and the shape only it draws, and the matplotlib frame that draws them). 191 against 150 is 41
-#: clear -- ONE past the same 40-file margin -- so this arm said so rather than absorbing it. The
-#: margin is unchanged at 40: a floor 41 files behind the tree no longer separates a clean walk from
-#: a broken one, and widening the margin is how this arm is kept while the guard is given up.
-#:
-#: RE-MEASURED 2026-10-06 AT 192, the SAME DAY AND BY THE SAME ARITHMETIC, after the push-time branch-set hook
-#: landed -- ONE-BRANCH-PER-SESSION refused AT PUSH TIME rather than only by the census that runs
-#: after the push it judges. 192 against 151 is 41 clear, one past the margin again, and the answer is
-#: the same one: the floor moves to 152 and the margin does not move.
-#:
-#: RE-MEASURED 2026-10-07 AT 193 after `dev.mergeaudit` landed: 193 against 152 is 41 clear, one past
-#: the margin, so the floor moves to 153 and the margin does not move.
-#:
-#: RE-MEASURED 2026-10-08 AT 196 after the verdict-ledger lane merged (`dev.inflight`,
-#: `dev.runcache`, `dev._deny_subagent_row`): 196 against 153 is 43 clear, three past the margin,
-#: so the floor moves to 156 and the margin does not move.
-#:
-#: RE-MEASURED 2026-10-08 AT 204 after the opt-in `lab_commons.hpc` tier (seven modules) and
-#: `lab_commons.width` landed: 204 against 156 is 48 clear, eight past the margin, so the floor moves to
-#: 164 and the margin does not move.
-#:
-#: RE-MEASURED 2026-10-08 AT 208 after `hpc.grants`/`hpc.verdict`/`hpc.pytest_item` merged and
-#: `lab_commons.config` landed: 208 against 164 is 44 clear, four past the margin, so the floor moves to
-#: 168 and the margin does not move.
-#:
-#: RE-MEASURED 2026-10-08 AT 209 after `dev.family` landed: 209 against 168 is 41 clear, one past the
-#: margin, so the floor moves to 169 and the margin does not move.
-#:
-#: RE-MEASURED 2026-10-09 AT 211 after `hpc.platforms` and `dev.platformparts` landed: 211 against 169 is
-#: 42 clear, two past the margin, so the floor moves to 171 and the margin does not move.
-#: RE-MEASURED 2026-10-09 AT 212 after the hpc verdict hardening landed: floor 172, margin unchanged.
-#: RE-MEASURED 2026-10-09 AT 216 after hpc builds, collect, shell and records landed: floor 176, margin unchanged.
-#: RE-MEASURED 2026-10-10 AT 218 after `hpc.retired` landed with the run/part rename: floor 178, margin unchanged.
-#: RE-MEASURED 2026-10-10 AT 225 after the forge outbox, records, tick and route landed: floor 185, margin unchanged.
-#: RE-MEASURED 2026-10-10 AT 226 when ``forgecli`` split out of ``forge``. 185 sat exactly 40 below
-#: 225, so the next module redded; 195 leaves the band room on both sides.
-#: RE-MEASURED 2026-10-11 AT 238 after the branch-flow modules: floor 205.
-#: RE-TAKEN 2026-10-11 AT 248 (branch-flow plus the cluster tick): floor 220.
-#: RE-TAKEN 2026-10-12 AT 262 (the forge owners, issue routing and hygiene modules): floor 230.
-#: RE-TAKEN 2026-10-18 AT 328 (outcomes, compute, forge coalesce/unit): floor 317.
-#: RE-TAKEN 2026-10-23 AT 261 (netverb, liverun, worktree archive, fleet deploy, automode): floor 235.
-#: RE-TAKEN 2026-10-25 AT 289 (supervise moved in from lab-commons): floor 270.
-#: RE-TAKEN 2026-10-31 AT 332 (affinity, unproduced, hosted parts, serial pass, run show): floor 310.
-#: RE-TAKEN 2026-11-02 AT 357 (forgereview_declared, the door split, modules split by responsibility): floor 334.
-#: RE-TAKEN 2026-11-04 AT 385 (blobfetch, break-glass client, reviewcode, the bundle review split): floor 360.
-#: RE-MEASURED 2026-11-05: 403 kit files read (#99 adds four ops modules); the 40 margin is unchanged.
-#: RE-TAKEN 2026-11-05 AT 411 (taskkeys, forgesecrets, plugin_settings, reviewcap, verdictenv): floor 385.
-#: RE-TAKEN 2026-11-07 AT 426 (CI's walk; the 1106 milestones, forgemessages, ops backuprole and placement): floor 400.
-#: RE-TAKEN 2026-11-07 AT 442 (CI's walk; the consent ops, forgescope, partrefs, prcurrent, locklag): floor 415.
-#: RE-TAKEN 2026-11-08 AT 456 (the 11-08 wave: forgesubmit, prcontinue, agentpolicy, ops disk): floor 430.
-#: RE-TAKEN 2026-11-10 AT 471 (CI's walk; the 11-09/11-10 waves: hpcaccount forget, configcheck): floor 445.
-#: RE-TAKEN 2026-11-11 AT 485 (the 11-10 night wave: datadeps, dataconsumers, forgedataruns, giteaadmin, secretplace):
-#: floor 460.
-#: RE-TAKEN 2026-11-12 AT 501 (CI's walk; the 11-12 wave: sessionprs doors, reclaim triggers, ops protection):
-#: floor 476.
-#: RE-TAKEN 2026-11-12 AT 504 (the merged walk: the 11-12 wave plus the hpcaccount credential door): floor 479.
-#: RE-TAKEN 2026-11-13 AT 528 (CI's walk on e2d492ff, the 11-13 wave): floor 503.
-#: RE-TAKEN 2026-11-15 AT 544 (the 11-14 toolchain wave: taskgate, retention, mainsync, retentionrust): floor 519.
-#: RE-TAKEN 2026-11-16 AT 580 (the toolchain wave: hookdispatch, backgroundrun, venv_resolver, codexdeny,
-#: hpcaccount drift/declaration, the cicron and subagent-heavy rows): floor 555.
-#: RE-TAKEN 2026-11-17 AT 596 (the 11-17 wave: repostate, hostedparts, deletejudge, pushdelete): floor 571.
-#: RE-TAKEN 2026-11-19 AT 617 (the L3 refs: artifactfolder, artifactindex, artifactrestore, artifactstores): floor 592.
-#: RE-TAKEN 2026-11-20 AT 631 (the 11-19 wave: roles, branch policy, storage roots, door doors): floor 606.
-#: RE-TAKEN 2026-11-21 AT 656 (the 11-20 wave: ask, bringup, outputcode, a ledger carrier, size bands): floor 631.
-#: RE-TAKEN 2026-11-23 AT 675 (the 11-21..23 wave: tickholder, tickwall, tickstop, look, largeobjects, msyspath):
-#: floor 650 (was 631; 675 - 631 = 44 outgrew the 40 margin).
-#: RE-TAKEN 2026-11-25 AT 726 (the 1124 wave: irschema, layout, writeroots, strayleaks, docrows, nativefirst):
-#: floor 701 (726 - 650 = 76 outgrew the 40 margin).
-#: RE-TAKEN 2026-11-27 AT 826 (CI's walk on 039122c read 825, plus hpcaccount.salvagerepo): floor 801
-#: (826 - 701 = 125 outgrew the 40 margin).
-#: RE-TAKEN 2026-11-30 AT 868 (the 11-28..30 waves: heavybox, forgereview_independent, writeallow, branchsetmigrate):
-#: floor 843 (868 - 801 = 67 outgrew the 40 margin).
-#: RE-TAKEN 2026-12-02 AT 904 (the 12-01 break-glass waves on eadc755a): floor 879 (904 - 843 = 61 outgrew the 40
-#: margin).
-#: RE-TAKEN 2026-12-02 AT 922 (the a03d4d14 waves: the module splits under the band, breakglassfrozen, forgebackfill):
-#: floor 897 (922 - 879 = 43 outgrew the 40 margin).
-#: RE-TAKEN 2026-12-03 AT 938 (the 20261202T180909Z break-glass wave on e02c9cc5): floor 913 (938 - 897 = 41
-#: outgrew the 40 margin).
-#: RE-TAKEN 2026-12-04 AT 957 (CI's walk on the 20261204T010923Z break-glass wave): floor 932 (957 - 913 = 44
-#: outgrew the 40 margin).
-#: RE-TAKEN 2026-12-09 AT 1033 (CI's walk on 98b077ed, the 12-05..06 break-glass waves): floor 1008
-#: (1033 - 932 = 101 outgrew the 40 margin).
-#: RE-TAKEN 2026-12-10 AT 1050 (CI's walk on the batch1-unblock PR #1880): floor 1025 (1050 - 1008 = 42 outgrew
-#: the 40 margin).
-#: RE-TAKEN 2026-12-11 AT 1066 (CI's walk on #1906 after the 12-11 landings): floor 1041 (1066 - 1025 = 41
-#: outgrew the 40 margin).
-#: RE-TAKEN 2026-12-13 AT 1082 (the walk on origin/integrate/main e4259a1e merged, #1934 and #1935 red): floor 1057
-#: (1082 - 1041 = 41 outgrew the 40 margin).
-#: RE-TAKEN 2026-12-14 AT 1099 (the walk on #1974 after D220 added four kit modules): floor 1074 (1099 - 1057 = 42
-#: outgrew the 40 margin).
-#: RE-TAKEN 2026-12-14 AT 1118 (red on integrate/main itself, ci.yml run 49389075064, blocking the nightly
-#: promote; measured by CI's walk on #1986 6d951169): floor 1093 (1118 - 1074 = 44 outgrew the 40 margin).
-#: RE-TAKEN 2026-12-19 AT 1134 (the walk on #2090 b72a40a28 after taskroles and cargowall): floor 1109 (1134 - 1093 =
-#: 41 outgrew the 40 margin).
-#: RE-TAKEN 2026-12-23 AT 1151 (the walk on #2227 after _frozen_pins and _frozen_unreceipted): floor 1126 (1151 - 1109
-#: = 42 outgrew the 40 margin).
-FILE_FLOOR = 1126
+
+def _tracked() -> set[str]:
+    """The kit's Python files as git's index lists them, the working tree's deletions left out.
+
+    THE WALK IS HELD TO GIT'S OWN LIST. A walk that lost its root reports exactly what a clean tree reports, and this
+    scan's whole value is its silence. The list was a number once: re-measured by hand over forty times between
+    2026-09-19 and 2026-12-23, each time after a full round had gone red because a module was added.
+    """
+    listed = subprocess.run(
+        [shutil.which('git') or 'git', 'ls-files', '-z', '--', '*.py'],
+        cwd=SOURCE, capture_output=True, text=True, encoding='utf-8', check=True,
+    ).stdout.split('\0')  # fmt: skip
+    return {name for name in listed if name and (SOURCE / name).is_file()}
 
 
 def _tree() -> dict[str, str]:
@@ -151,7 +60,7 @@ def _tree() -> dict[str, str]:
 
 def test_only_the_resolver_spells_a_venv_interpreter() -> None:
     """THE PROPERTY. No file outside the sanctioned set spells a concrete venv interpreter."""
-    assert_only_the_resolver_spells_a_venv_interpreter(files=_tree(), floor=FILE_FLOOR, what='dev-lab kit module')
+    assert_only_the_resolver_spells_a_venv_interpreter(files=_tree(), floor=len(_tracked()), what='dev-lab kit module')
 
 
 def test_the_reader_convicts_a_planted_recipe_and_spares_the_narrative() -> None:
@@ -167,17 +76,13 @@ def test_the_resolver_is_still_consulted() -> None:
 def test_the_scan_has_a_floor_that_a_lost_root_trips() -> None:
     """A SCAN THAT READ NOTHING IS NOT A CLEAN SCAN -- the floor refuses, rather than passing."""
     with pytest.raises(FloorUnmet):
-        assert_only_the_resolver_spells_a_venv_interpreter(files={}, floor=FILE_FLOOR, what='dev-lab kit module')
+        assert_only_the_resolver_spells_a_venv_interpreter(files={}, floor=len(_tracked()), what='dev-lab kit module')
 
 
-def test_the_floor_still_binds_on_the_tree_it_was_measured_against() -> None:
-    """The high side, stated as the margin rather than as a second magic number."""
-    read = len(_tree())
-    assert read >= FILE_FLOOR, f'{read} files read, below the floor {FILE_FLOOR}'
-    assert read - FILE_FLOOR <= 40, (
-        f'{read} kit modules against a floor of {FILE_FLOOR}: the floor has been outgrown and no longer '
-        f'separates a clean walk from a broken one. RE-MEASURE the floor; never widen this margin.'
-    )
+def test_the_scan_reads_every_file_git_tracks() -> None:
+    """A walk that lost a directory is named by the files it did not read."""
+    unread = sorted(_tracked() - _tree().keys())
+    assert not unread, f'{len(unread)} tracked kit modules were not read, first {unread[:3]}'
 
 
 def test_the_sanctioned_set_is_named_and_is_exactly_the_resolver() -> None:

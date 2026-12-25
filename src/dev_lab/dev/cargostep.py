@@ -51,10 +51,9 @@ from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, cargoshared, heavybox
-from dev_lab.dev._cargo_failures import JSON, Tap, item_result, spawn_captured, step_report
+from dev_lab.dev import buildidentity, cargoargv, cargoshared, heavybox
+from dev_lab.dev._cargo_failures import Tap, item_result, spawn_captured, step_report
 from dev_lab.dev._cargo_failures import cells as ran_cells
-from dev_lab.dev._famconfig_cargo_rows import clippy_flags
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url, part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
@@ -67,10 +66,10 @@ if TYPE_CHECKING:
 __all__ = [
     'BANNER',
     'COMMANDS',
+    'CRATE_TEST',
     'ITEMS_ENTRY',
     'ITEM_ENTRY',
     'PART',
-    'argv',
     'crate_paths',
     'crate_step',
     'handed',
@@ -90,6 +89,8 @@ BANNER: Final = '--- cargo test ---\n'
 PART: Final = 'cargo'
 #: Each workspace's commands, cheapest first: formatting, lints (the denied rows), rustdoc (``-D warnings``), tests.
 COMMANDS: Final = ('fmt', 'clippy', 'doc', 'test')
+#: An item's command that tests ONE crate of a workspace (:func:`items`); recorded as that crate's ``cargo test``.
+CRATE_TEST: Final = 'crate-test'
 #: The lab-commons array entry (``module:function``) that runs one :func:`items` entry on a compute node.
 ITEM_ENTRY: Final = 'dev_lab.dev.cargostep:run_item'
 #: The lab-commons prep entry (``module:function``, ``items(tree, sha)``) listing :data:`PART`'s array items.
@@ -237,24 +238,6 @@ def workspaces(root: Path, tracked: Iterable[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
-def argv(cargo: str, manifest: str, command: str) -> list[str]:
-    """The cargo argv of one :data:`COMMANDS` entry -- or ``check``, ``forge land``'s compile gate -- for *manifest*.
-
-    A judged command names EVERY failure: cargo stops at the first failing test binary or crate otherwise, and a head
-    with new failures behind that point read equal to its base (measured 2026-12-22 on the first full cluster run).
-    """
-    tail = {
-        'check': ['--workspace', '--all-targets', '--locked'],
-        'fmt': ['--all', '--', '--check'],
-        'clippy': ['--workspace', '--all-targets', '--locked', '--keep-going', JSON, '--', *clippy_flags()],
-        # rustdoc's own flags as a --config, so the deny rides the argv on every host, not an env to forget.
-        'doc': ['--workspace', '--no-deps', '--locked', '--keep-going', JSON,
-                '--config', 'build.rustdocflags=["-D", "warnings"]'],
-        'test': ['--workspace', '--locked', '--no-fail-fast'],
-    }[command]  # fmt: skip
-    return [cargo, command, '--manifest-path', manifest, *tail]
-
-
 def _owning_crate(root: Path, arg: str) -> str | None:
     """The package manifest (posix, *root*-relative) of the crate *arg* -- a ``.rs`` file or a crate dir -- lies in."""
     start = root / arg
@@ -292,20 +275,27 @@ def crate_step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    child = [cargo, 'test', '--manifest-path', manifest, '--locked', '--no-fail-fast']
-    return _boxed_tee(root, name, child, 'test', handle=handle, tee=tee)
+    return _boxed_tee(root, name, cargoargv.crate_argv(cargo, manifest), 'test', handle=handle, tee=tee)
 
 
 def items(root: Path, sha: str, collect: str = '') -> list[dict[str, str]]:
-    """The array items of commit *sha*'s cargo part: one per workspace and :data:`COMMANDS` entry, cheapest first.
+    """The array items of *sha*'s cargo part: each workspace's ``fmt``, ``clippy`` and ``doc``, then a test per crate.
 
+    A CRATE'S TESTS ARE AN ITEM OF THEIR OWN. An item is ended past twice its wall and then runs again from its start:
+    one ``cargo test`` of a whole workspace was ended at four hours on each of its three rounds, on two commits, and no
+    Rust test of the trunk had an outcome (measured 2026-12-25). A crate has its own wall, node and answer.
     Each names its cell id as ``node`` -- the key ``lab_commons.hpc`` reads a collected entry item by.
     Their crates are unpacked here, once, before any task starts (:mod:`dev_lab.dev.cargoshared`). The cargo part
     collects nothing, so *collect* (the entry runner's third argument) is unused.
     """
     del collect
     cargoshared.unpack(root, found := workspaces_at(root, sha))
-    return [{'manifest': one, 'command': command, 'node': node(one, command)} for one in found for command in COMMANDS]
+    listed: list[dict[str, str]] = []
+    for one in found:
+        whole = COMMANDS if not (crates := cargoshared.tested_crates(root, one)) else COMMANDS[:-1]
+        listed += [{'manifest': one, 'command': command, 'node': node(one, command)} for command in whole]
+        listed += [{'manifest': crate, 'command': CRATE_TEST, 'node': node(crate, 'test')} for crate in crates]
+    return listed
 
 
 def run_item(item: dict[str, str]) -> dict[str, Any]:
@@ -315,9 +305,11 @@ def run_item(item: dict[str, str]) -> dict[str, Any]:
     so the item is REJECTED (a decided red) and its record names the test; no cargo on the node raises, an ERROR
     naming the toolchain.
     """
-    manifest, command = item['manifest'], item['command']
-    code, output = spawn_captured(argv(cargoshared.cargo_here(), manifest, command), cwd=Path.cwd())
-    return item_result(node(manifest, command), command, code, output)
+    manifest, command, cargo = item['manifest'], item['command'], cargoshared.cargo_here()
+    line = cargoargv.crate_argv(cargo, manifest) if command == CRATE_TEST else cargoargv.argv(cargo, manifest, command)
+    code, output = spawn_captured(line, cwd=Path.cwd())
+    judged = 'test' if command == CRATE_TEST else command
+    return item_result(node(manifest, judged), judged, code, output)
 
 
 def step(
@@ -335,7 +327,7 @@ def step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    return _boxed_tee(root, name, argv(cargo, manifest, command), command, handle=handle, tee=tee)
+    return _boxed_tee(root, name, cargoargv.argv(cargo, manifest, command), command, handle=handle, tee=tee)
 
 
 def _origin(root: Path) -> str:
@@ -410,7 +402,7 @@ def produce(root: Path, *, run: Callable[[list[str]], tuple[int, str]] | None = 
     def boxed(manifest: str, command: str) -> tuple[str, int, str, str]:
         with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
             spelled, record = heavybox.boxed(
-                argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
+                cargoargv.argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
                 outcome=Path(scratch) / 'outcome.json',
             )  # fmt: skip
             code, output = launch(spelled)

@@ -20,6 +20,7 @@ from _roles_fixtures import EVERY_CI, HPC_REPO, carry
 from lab_commons.hpc.config import Config
 
 from dev_lab.dev import (
+    cargoargv,
     cargostep,
     cargowall,
     ciworkflows,
@@ -183,7 +184,7 @@ def test_the_cargo_item_runs_one_command_and_a_red_returns_naming_it(monkeypatch
         'failures': failures,
     }
     assert failed['reason']['text'] == said
-    assert seen == [cargostep.argv('/bin/cargo', 'rust/Cargo.toml', 'clippy')]
+    assert seen == [cargoargv.argv('/bin/cargo', 'rust/Cargo.toml', 'clippy')]
     monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: None)
     with pytest.raises(FileNotFoundError, match='no cargo'):
         cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'test'})

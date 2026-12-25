@@ -656,6 +656,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.blobfetch` -- fetch what a partial clone lacks in one request per chunk, before git reads it.
 * :mod:`dev_lab.dev.mergetick` -- GitHub's merge tick asked by event (no cron); a disabled declared workflow a wall.
 * :mod:`dev_lab.dev.mergeaudit` -- a merge may not lose or rewrite a test in silence: the three-way audit at commit.
+* :mod:`dev_lab.dev.cargoargv` -- how each command of the cargo part is spelled, for the box and the cluster alike.
 * :mod:`dev_lab.dev.cargoshared` -- a cluster run's crates are unpacked once, before its cargo tasks start.
 * :mod:`dev_lab.dev.msystree` -- the parent Git Bash knows of a process whose Windows parent is gone.
 * :mod:`dev_lab.dev.mergecompiles` -- break-glass lands no PR whose merge into its base does not compile.

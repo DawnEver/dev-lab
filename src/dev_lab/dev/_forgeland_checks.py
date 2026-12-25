@@ -4,7 +4,7 @@ ONE check set for both moments of a landing (:mod:`dev_lab.dev.forgeland`): BEFO
 would make, so a red PR is skipped instead of landing red; and AFTER it, on integration's new tip, so an untested
 landing never leaves integration refusing every verify (consumer #2102, #2138). The set is what ``verify`` runs beside
 pytest -- OWNER-DAG (:mod:`dev_lab.dev.ownerdag`) and each :data:`~dev_lab.dev.verifysteps.LINT_STEPS` step -- plus
-``cargo check`` of every workspace (:func:`dev_lab.dev.cargostep.argv`) when the change touches Rust (consumer #2227:
+``cargo check`` of every workspace (:func:`dev_lab.dev.cargoargv.argv`) when the change touches Rust (consumer #2227:
 a removed fn still called). The tests stay the forge's (VERDICTS-FROM-THE-FORGE). Nothing runs in the caller's
 checkout: the tree is :func:`dev_lab.dev.throwawaytree.detached_worktree`'s, removed after. Every check is bounded
 by what is left of the PR's deadline; past it :class:`DeadlineSpent` names the check.
@@ -39,7 +39,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import cargostep
+from dev_lab.dev import cargoargv, cargostep
 from dev_lab.dev.codeplace import scratch_placement
 from dev_lab.dev.failprint import new_subjects, subjects_of
 from dev_lab.dev.harness import child_env
@@ -136,7 +136,7 @@ def commands(tree: Path, *, rust: bool, scratch: str | None = None) -> list[tupl
     if rust:
         cargo = shutil.which('cargo') or 'cargo'
         found += [
-            (f'cargo check {one}', cargostep.argv(cargo, one, 'check')) for one in cargostep.tracked_workspaces(tree)
+            (f'cargo check {one}', cargoargv.argv(cargo, one, 'check')) for one in cargostep.tracked_workspaces(tree)
         ]
     return found
 
