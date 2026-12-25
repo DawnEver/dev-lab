@@ -83,7 +83,8 @@ def entries(
     notice: list[tuple[int, str]] = []
     rows = sorted(changed - held)
     wrote = _writers(reads, span, rows)
-    reads.load(pin for row in rows for pin in (row.value, seen.get(row.path), trunk.get(row.path)) if _is_object(pin))
+    pins = (pin for row in rows for pin in (row.value, seen.get(row.path), trunk.get(row.path)))
+    reads.load(pin for pin in pins if pin and _is_object(pin))
     for row in rows:
         bases = [pin for pin in dict.fromkeys((seen.get(row.path), trunk.get(row.path))) if pin and pin != row.value]
         old = bases[0] if bases else None
