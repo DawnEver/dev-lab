@@ -662,6 +662,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.compileinputs` -- what a Rust build can read of a git tree, as one digest.
 * :mod:`dev_lab.dev.compilereceipt` -- what compiled once is not compiled again by the landing.
 * :mod:`dev_lab.dev.mergedimports` -- the names a tree imports from its own Python that nothing there binds.
+* :mod:`dev_lab.dev.nativenames` -- the names a tree's own pyo3 crates register, read from their Rust.
 * :mod:`dev_lab.dev.mergeloss` -- the landing asks it again: a test the trunk loses to a merge that names it nowhere.
 * :mod:`dev_lab.dev.mergesuspects` -- which merges of a branch can have lost a test: the few the landing audits.
 * :mod:`dev_lab.dev.testsource` -- the tests a Python or Rust file defines, by name and fingerprint.

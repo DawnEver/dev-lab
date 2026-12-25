@@ -213,7 +213,7 @@ def unimportable(root: Path, base: str, head: str, *, fetch: Callable[[Path], No
         merged = trial(root, ref, head)
         if not merged.clean:
             return f'NOT judged: the merge conflicts in {", ".join(merged.conflicts)}'
-        python = any(path.endswith(('.py', '.pyi')) for path in _changed(root, ref, merged.tree))
+        python = any(path.endswith(('.py', '.pyi', '.rs')) for path in _changed(root, ref, merged.tree))
         return _unimportable(root, ref, merged.tree) if python else ''
     except (OSError, ValueError, subprocess.SubprocessError) as failed:
         return f'NOT judged: {_cause(failed)}'
