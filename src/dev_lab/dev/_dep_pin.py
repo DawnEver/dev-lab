@@ -24,6 +24,8 @@ __all__ = ['frozen_manifest_note', 'git_locked', 'pending_frozen_manifests', 'pi
 #: A git source line of ``uv.lock``: ``source = { git = "<url>#<commit>" }``.
 _GIT_SOURCE: Final = re.compile(r'^(source = \{ git = "[^"#]*#)([0-9a-f]{40})(" \})$', re.MULTILINE)
 _FULL_SHA: Final = re.compile(r'[0-9a-f]{40}')
+#: The first requirement a lock row records of a project's own manifest (:func:`pin_git` drops it).
+_FIRST_REQUIREMENT: Final = re.compile(r'(requires-dist = \[)(?:\n[^\n\]]*(?=\n)|\{[^}]*\}(?:, )?)')
 
 
 def _lock_rows(root: Path) -> list[dict[str, Any]]:
@@ -42,7 +44,11 @@ def git_locked(root: Path) -> frozenset[str]:
 def pin_git(root: Path, pins: Mapping[str, str], *, write: bool) -> list[str]:
     """Point each git-sourced *pins* row of *root*'s lock at its REV; the refusals (a REV not a full commit).
 
-    A plain ``uv lock`` then keeps that commit (uv prefers the locked revision), so the pin needs no hand edit.
+    A plain ``uv lock`` then keeps that commit (uv prefers the locked revision), so the pin needs no hand edit. The
+    lock's record of the manifest is spoiled too, for uv takes a lock that satisfies the manifest as it stands and
+    never reads the new commit: its row kept the old commit's version and requirements (measured 2026-12-26: a
+    version two commits old beside the new commit, and a kit that called its own environment stale). uv writes the
+    record again as it resolves.
     Nothing is written when *write* is false (a dry run) or anything is refused.
     """
     git = git_locked(root)
@@ -61,7 +67,7 @@ def pin_git(root: Path, pins: Mapping[str, str], *, write: bool) -> list[str]:
             head, sep, rest = text.partition(f'[[package]]\nname = "{name}"\n')
             block, nxt, tail = rest.partition('\n[[package]]')
             text = head + sep + _GIT_SOURCE.sub(lambda m, r=rev: f'{m[1]}{r}{m[3]}', block, count=1) + nxt + tail
-    lock.write_bytes(text.encode('utf-8'))
+    lock.write_bytes(_FIRST_REQUIREMENT.sub(r'\1', text).encode('utf-8'))
     return []
 
 

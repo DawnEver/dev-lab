@@ -367,6 +367,31 @@ def test_a_hearer_running_from_a_retired_venv_exits_on_its_own_tick_naming_the_d
     assert 'forgefeed start' in capsys.readouterr().err
 
 
+def test_a_hearer_that_leaves_its_environment_starts_the_one_of_the_newer_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-25: the hearer left a superseded environment and the machine heard nothing for 26 minutes."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(forgefeed, 'part', lambda name: tmp_path / 'home' / name)
+    started: list[int] = []
+    ended = [forgefeed.YIELDED, 1, 0]
+    monkeypatch.setattr(forgefeed, '_run_logged', lambda: ended.pop(0))
+    monkeypatch.setattr(forgefeed, 'ensure', lambda: started.append(1) or True)
+    assert forgefeed.entry(['run']) == forgefeed.YIELDED
+    assert started == [1]
+    assert [forgefeed.entry(['run']), forgefeed.entry(['run'])] == [1, 0]
+    assert started == [1], 'PLANTED CONTROL: a hearer beside another, or an ended one, starts none'
+
+    def refused() -> bool:
+        msg = 'no tool environment'
+        raise NoStableInterpreter(msg)
+
+    ended.append(forgefeed.YIELDED)
+    monkeypatch.setattr(forgefeed, 'ensure', refused)
+    assert forgefeed.entry(['run']) == forgefeed.YIELDED
+    assert 'no tool environment' in forgefeed.crash_path().read_text(encoding='utf-8'), 'the cause is on record'
+
+
 def test_status_lists_a_session_subscribed_to_no_task_as_deaf_to_its_task() -> None:
     sessionfeed.subscribe('s-pr', threads=('f/o/r#1',), at=NOW - 60)
     sessionfeed.subscribe('s-task', tasks=('alpha',), at=NOW - 60)

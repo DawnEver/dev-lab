@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import shutil
 import subprocess
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 from _venv_fake import uv_child
 
-from dev_lab.dev import _dep_project, dep, frozen
+from dev_lab.dev import _dep_pin, _dep_project, dep, frozen
 
 _OLD, _NEW = 'a' * 40, 'b' * 40
 _LOCK = (
@@ -57,6 +58,29 @@ def test_a_pin_holds_each_package_at_its_rev_as_a_plain_relock(tmp_path: Path) -
     text = (tmp_path / 'uv.lock').read_text(encoding='utf-8')
     assert f'peer.git#{_NEW}' in text
     assert 'registry = "https://pypi.org/simple"' in text
+
+
+@pytest.mark.parametrize(
+    ('recorded', 'left'),
+    [('[\n    { name = "a" },\n    { name = "peer", git = "u" },\n]', '[\n    { name = "peer", git = "u" },\n]'),
+     ('[{ name = "a", extras = ["x"] }, { name = "peer" }]', '[{ name = "peer" }]'),
+     ('[{ name = "peer", git = "u" }]', '[]')],
+)  # fmt: skip
+def test_a_git_pin_spoils_the_locks_record_of_the_manifest_so_uv_reads_the_new_commit(
+    tmp_path: Path, recorded: str, left: str
+) -> None:
+    """2026-12-26: a satisfied lock was kept as it stood, with the old commit's version beside the new commit."""
+    _project(tmp_path)
+    lock = tmp_path / 'uv.lock'
+    text = lock.read_text(encoding='utf-8')
+    lock.write_bytes(f'{text}\n[[package]]\nname = "root"\n\n[package.metadata]\nrequires-dist = {recorded}\n'.encode())
+    assert _dep_pin.pin_git(tmp_path, {'peer': _NEW}, write=False) == []
+    assert recorded in lock.read_text(encoding='utf-8'), 'PLANTED CONTROL: a dry run writes nothing'
+    assert _dep_pin.pin_git(tmp_path, {'peer': _NEW}, write=True) == []
+    spoiled = lock.read_text(encoding='utf-8')
+    held = tomllib.loads(spoiled)['package'][-1]['metadata']['requires-dist']
+    assert held == tomllib.loads(f'x = {left}')['x']
+    assert f'peer.git#{_NEW}' in spoiled
 
 
 def test_a_git_pin_that_is_not_a_full_commit_is_refused_before_anything_runs(tmp_path, capsys) -> None:
