@@ -74,11 +74,17 @@ def test_a_cargo_item_is_planned_at_its_cold_wall_however_little_was_learned(
     The part's cold walls reach the plan as priced floors keyed by item id (a file key: no ``::``), so the estimate
     of a never-measured item is at least its cold wall; with no floors it falls back to the prior (planted control).
     """
-    rows = [
-        {'manifest': 'rust/Cargo.toml', 'command': one, 'node': cargostep.node('rust/Cargo.toml', one)}
-        for one in cargostep.COMMANDS
-    ]
-    monkeypatch.setattr(cargostep, 'items', lambda *_: rows)
+    # the items as the part lists them, never a copy: 2026-12-26 a new kind of item had no wall here, and no cargo part
+    # of any head was submitted for an evening
+    whole, split = 'rust/Cargo.toml', 'other/Cargo.toml'
+    monkeypatch.setattr(cargostep, 'workspaces_at', lambda _root, _sha: (whole, split))
+    monkeypatch.setattr(cargoshared, 'unpack', lambda *_: None)
+    monkeypatch.setattr(
+        cargoshared, 'tested_crates', lambda _root, one: ('other/a/Cargo.toml',) if one == split else ()
+    )
+    rows = cargostep.items(tmp_path, 'f' * 40)
+    assert {row['command'] for row in rows} == {*cargostep.COMMANDS, cargostep.CRATE_TEST}
+    assert set(cargowall.COLD_WALL_S) == {*cargostep.COMMANDS, cargostep.CRATE_TEST}
     floors = cargowall.cold_priced(cargostep.PART, Builds(), tmp_path, 'f' * 40).priced_floors
     assert set(floors) == {row['node'] for row in rows}
     assert cargowall.cold_priced('base', Builds(), tmp_path, 'f' * 40).priced_floors == {}, 'a pytest part is as it was'
