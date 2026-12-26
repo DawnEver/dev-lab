@@ -9,6 +9,7 @@ each naming its door (:mod:`dev_lab.dev._ir_errors`).
 from __future__ import annotations
 
 import re
+import tomllib
 from typing import TYPE_CHECKING, Any, Final
 
 from dev_lab.dev._ir_errors import refuse
@@ -16,7 +17,7 @@ from dev_lab.dev._ir_errors import refuse
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-__all__ = ['KEY', 'parse_version', 'read_version']
+__all__ = ['KEY', 'parse_version', 'read_version', 'without_stamp']
 
 #: The declaration key naming the file (PROPOSED in D220, accepted D221).
 KEY: Final = 'version_file'
@@ -43,6 +44,23 @@ def read_version(table: Mapping[str, Any], read: Callable[[str], str]) -> dict[s
     if version is None:
         refuse('IR-VERSION-FILE-MISSING', path, f'holds {text.strip()[:40]!r}, not one MAJOR.MINOR.PATCH line')
     return {'version_file': path, 'version': version}
+
+
+def without_stamp(changed: tuple[str, ...], old: Callable[[str], str], new: Callable[[str], str]) -> tuple[str, ...]:
+    """*changed* less the version file when all it did is move from one version to another, read by *old* and *new*.
+
+    THE STAMP CHANGES NO CODE: the landing derives it from the declarations and writes it into the merge commit, and
+    ``integrate promote`` derives it again (:mod:`dev_lab.dev.irstamp`), so no test need judge it. Counted as a change
+    it cost every landing its own finished round: twice on 2026-12-26 some 25,000 outcomes of a head were run again on
+    the merge that differed by this one line. A repo that declares no file, and a file that is not one version line on
+    both sides, leave *changed* as it is.
+    """
+    try:
+        path = tomllib.loads(new('pyproject.toml'))['tool']['dev_lab']['ir_schema'][KEY]
+        stamped = path in changed and None not in (parse_version(old(path)), parse_version(new(path)))
+    except KeyError, TypeError, OSError, tomllib.TOMLDecodeError:
+        return changed
+    return tuple(one for one in changed if one != path) if stamped else changed
 
 
 # ORIGINAL: 2026-12-13, D220/D221: the IR version read from the file a landing stamps, not from pyproject

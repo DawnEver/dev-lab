@@ -10,7 +10,8 @@ reads -- EVERYTHING when it reads the repo by a path it cannot prove. An outcome
 CARRIED to B (:func:`carried`) when B descends from A and no path in ``git diff --no-renames A B`` lies in
 F's footprint at A -- a rename counts both its sides. A changed ``uv.lock`` is first resolved to the
 imports it reaches (:func:`~dev_lab.dev.lockreach.resolve_lock`, user ruling D48-2, 2026-11-01: a relock
-moving only the dev-lab pin had re-run a consumer's whole suite, ``ran=5471``, per push). Any doubt (no
+moving only the dev-lab pin had re-run a consumer's whole suite, ``ran=5471``, per push). The version line a
+landing stamps is no change (:func:`~dev_lab.dev._ir_version_file.without_stamp`). Any doubt (no
 ancestry, an unreadable declaration) carries nothing: the carry is an optimization, refusing it only
 costs the run it would have saved.
 
@@ -60,13 +61,14 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fnmatch import fnmatchcase
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.compute.durable import durable_text
 
-from dev_lab.dev import footprint, lockreach
+from dev_lab.dev import _ir_version_file, footprint, lockreach
 from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.footprint import ALWAYS, LOCK, Footprints, declared, test_files
 from dev_lab.dev.forgeclaim import CLAIMED, Claim, assess
@@ -146,11 +148,21 @@ def changed_paths(root: Path, a: str, b: str) -> tuple[str, ...] | None:
     return tuple(sorted(line for line in done.stdout.splitlines() if line))
 
 
+def _blob(root: Path, sha: str, path: str) -> str:
+    """The text of *path* at *sha*; an ``OSError`` when git holds none."""
+    done = _git(root, 'show', f'{sha}:{path}')
+    if done.returncode != 0:
+        msg = f'{path} is not in {sha}'
+        raise FileNotFoundError(msg)
+    return done.stdout
+
+
 def _judged(root: Path, a: str, b: str) -> tuple[tuple[str, ...], Footprints] | None:
     """The diff from *a* to *b* and *a*'s footprints; ``None`` on any doubt (module docstring)."""
     changed = changed_paths(root, a, b)
     if changed is None:
         return None
+    changed = _ir_version_file.without_stamp(changed, partial(_blob, root, a), partial(_blob, root, b))
     try:
         return resolve_lock(root, a, b, changed), Footprints.at(root, a)
     except ValueError, subprocess.SubprocessError:
@@ -268,7 +280,7 @@ def _keep(root: Path, answers: dict[str, bool]) -> None:
 def _code() -> str:
     """The judging code's identity: the bytes of every module the answer is computed by."""
     digest = hashlib.sha256()
-    for module in (footprint, lockreach):
+    for module in (_ir_version_file, footprint, lockreach):
         digest.update(Path(module.__file__ or '').read_bytes())
     digest.update(Path(__file__).read_bytes())
     return digest.hexdigest()
