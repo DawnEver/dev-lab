@@ -46,8 +46,12 @@ def read_version(table: Mapping[str, Any], read: Callable[[str], str]) -> dict[s
     return {'version_file': path, 'version': version}
 
 
-def without_stamp(changed: tuple[str, ...], old: Callable[[str], str], new: Callable[[str], str]) -> tuple[str, ...]:
-    """*changed* less the version file when all it did is move from one version to another, read by *old* and *new*.
+def without_stamp(
+    changed: tuple[str, ...] | None, show: Callable[[str], str], old: str, new: str
+) -> tuple[str, ...] | None:
+    """*changed* less the version file when all it did is move from one version to another.
+
+    *show* gives the text at ``<commit>:<path>``, empty when git holds none; *changed* is between *old* and *new*.
 
     THE STAMP CHANGES NO CODE: the landing derives it from the declarations and writes it into the merge commit, and
     ``integrate promote`` derives it again (:mod:`dev_lab.dev.irstamp`), so no test need judge it. Counted as a change
@@ -56,11 +60,12 @@ def without_stamp(changed: tuple[str, ...], old: Callable[[str], str], new: Call
     both sides, leave *changed* as it is.
     """
     try:
-        path = tomllib.loads(new('pyproject.toml'))['tool']['dev_lab']['ir_schema'][KEY]
-        stamped = path in changed and None not in (parse_version(old(path)), parse_version(new(path)))
-    except KeyError, TypeError, OSError, tomllib.TOMLDecodeError:
+        path = tomllib.loads(show(f'{new}:pyproject.toml'))['tool']['dev_lab']['ir_schema'][KEY]
+    except KeyError, TypeError, tomllib.TOMLDecodeError:
         return changed
-    return tuple(one for one in changed if one != path) if stamped else changed
+    if changed is None or path not in changed or None in {parse_version(show(f'{at}:{path}')) for at in (old, new)}:
+        return changed
+    return tuple(one for one in changed if one != path)
 
 
 # ORIGINAL: 2026-12-13, D220/D221: the IR version read from the file a landing stamps, not from pyproject

@@ -61,7 +61,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fnmatch import fnmatchcase
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -148,21 +147,11 @@ def changed_paths(root: Path, a: str, b: str) -> tuple[str, ...] | None:
     return tuple(sorted(line for line in done.stdout.splitlines() if line))
 
 
-def _blob(root: Path, sha: str, path: str) -> str:
-    """The text of *path* at *sha*; an ``OSError`` when git holds none."""
-    done = _git(root, 'show', f'{sha}:{path}')
-    if done.returncode != 0:
-        msg = f'{path} is not in {sha}'
-        raise FileNotFoundError(msg)
-    return done.stdout
-
-
 def _judged(root: Path, a: str, b: str) -> tuple[tuple[str, ...], Footprints] | None:
     """The diff from *a* to *b* and *a*'s footprints; ``None`` on any doubt (module docstring)."""
-    changed = changed_paths(root, a, b)
+    changed = _ir_version_file.without_stamp(changed_paths(root, a, b), lambda at: _git(root, 'show', at).stdout, a, b)
     if changed is None:
         return None
-    changed = _ir_version_file.without_stamp(changed, partial(_blob, root, a), partial(_blob, root, b))
     try:
         return resolve_lock(root, a, b, changed), Footprints.at(root, a)
     except ValueError, subprocess.SubprocessError:
