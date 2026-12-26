@@ -184,7 +184,10 @@ READS: Final = {
     'tutorials': 'every OpenFOAM tutorial case and its solver, after module load (tutorials <module>)',
     'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
-    'reds': 'the failed tests of a run still in flight, each with its error, and what runs now (reds <sha> <part>)',
+    'reds': (
+        'the failed tests of a run still in flight, each with its error, and what runs now (reds <sha> <part>); '
+        'with a word after it, every line holding that word, whatever its status'
+    ),
     'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
     'envlog': "the tail of an env build's log, <root>/envs/<key>.log (envlog <key>)",
     'nativelog': "the tail of a native build's log, <root>/native/<key>.log (nativelog <key>)",

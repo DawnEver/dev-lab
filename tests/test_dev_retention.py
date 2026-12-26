@@ -535,6 +535,22 @@ def test_a_superseded_run_is_not_in_flight_and_its_streams_outlive_its_tree(home
     assert (run / 'streams.jsonl').read_text(encoding='utf-8') == _KEPT
 
 
+def test_a_slow_round_beside_its_repeat_is_kept_in_the_same_file(home: Path) -> None:
+    """A round whose slow shards run on (``lagging``) holds outcomes no other place does: both rounds are kept."""
+    stale = NOW - timedelta(days=3)
+    tree = _superseded(home, 's1', 'e7', stale, streams=stale)
+    state = next((home / 'lab' / 'runs' / 's1').rglob('state.json'))
+    held = json.loads(state.read_text(encoding='utf-8')) | {'lagging': [{'tag': 'slow'}]}
+    state.write_text(json.dumps(held), encoding='utf-8')
+    slow = tree / '.lab-ci' / 'slow.jsonl'
+    slow.write_text('{"item": 0, "n": 7}\n', encoding='utf-8')
+    for path in (state, slow, slow.parent, tree):  # a file added to a directory makes the directory young
+        os.utime(path, (stale.timestamp(), stale.timestamp()))
+    apply(_plan(home), POLICY, usage=None, dry_run=False, say=lambda _: None, run=_no_run)
+    kept = (home / 'lab' / 'runs' / 's1' / 'streams.jsonl').read_text(encoding='utf-8')
+    assert kept == '{"round": "slow"}\n{"item": 0, "n": 7}\n' + _KEPT
+
+
 def test_a_run_kept_in_the_many_file_shape_is_upgraded_to_one_file(home: Path) -> None:
     """``runs/<sha>/streams/<tag>.txt`` is read by the carry while the run is unrecorded: upgraded, not refused."""
     stale = NOW - timedelta(days=3)

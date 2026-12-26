@@ -947,7 +947,7 @@ def test_the_reds_of_a_run_in_flight_are_folded_over_its_rounds(tmp_path: Path) 
     _stream(
         streams, 'r1.jsonl', 2000, begin, cell('mended', 'ok'), cell('red', 'timeout'), {'item': 0, 'start': 'slow'}
     )
-    state = {'current': {'items': [{'ids': ['mended', 'red', 'slow', 'never']}]}}
+    state = {'current': {'items': [{'ids': ['mended', 'red', 'slow']}]}, 'lagging': [{'items': [{'ids': ['never']}]}]}
     (tmp_path / 'base').mkdir()
     (tmp_path / 'base' / 'state.json').write_text(json.dumps(state), encoding='utf-8')
     done = subprocess.run(
@@ -959,6 +959,18 @@ def test_the_reds_of_a_run_in_flight_are_folded_over_its_rounds(tmp_path: Path) 
     assert json.loads(lines[1]) == {'id': 'red', 'status': 'rejected', 'reason': bad}
     assert lines[2:5] == ['== planned in the newest round, no verdict: 2', 'never', 'slow']
     assert lines[5:] == ['== began in the newest round, no line yet', 'slow']
+    said = subprocess.run(
+        [sys.executable, '-c', lookreds.FOLD, str(tmp_path), 'base', 'declared gap'], capture_output=True, text=True,
+        check=True, encoding='utf-8',
+    )  # fmt: skip
+    counted, found, *held = said.stdout.splitlines()
+    assert (counted, found) == (lines[0], "== lines holding 'declared gap': 1")
+    assert [json.loads(line)['id'] for line in held] == ['gap'], 'a word reaches the lines the reds leave out'
+
+
+def test_a_word_of_reds_is_one_quoted_argument() -> None:
+    command = look.command_of('reds', 'a' * 40 + " base on mesh'; id #", ROOT)
+    assert shlex.split(command)[-3:] == [f'{ROOT}/runs/{"a" * 40}', 'base', "on mesh'; id #"]
 
 
 @pytest.mark.parametrize('arg', ['', 'abc base', 'a' * 40, 'a' * 40 + ' $(id)', 'a' * 40 + ' ../x'])

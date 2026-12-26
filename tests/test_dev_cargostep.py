@@ -453,6 +453,23 @@ def test_a_red_cargo_test_cell_names_each_failing_test_with_its_panic(
         assert (reason['kind'], reason['text']) == ('assertion', f'panicked at {at[name]}: {name} diverged from scipy')
 
 
+def test_a_panic_line_with_a_thread_id_keeps_its_message_and_both_sides() -> None:
+    """Rust 1.91 prints ``thread 'x' (3155689) panicked``: every reason was the location alone (consumer 2026-12-26)."""
+    output = """\
+     Running unittests src/lib.rs (/t/deps/mesh-0a1b2c)
+test band::same ... FAILED
+failures:
+---- band::same stdout ----
+thread 'band::same' (3155689) panicked at src/band.rs:285:5:
+assertion `left == right` failed: one input, one mesh
+  left: (120, 204)
+ right: (121, 206)
+note: run with `RUST_BACKTRACE=1`
+"""
+    said = 'assertion `left == right` failed: one input, one mesh; left: (120, 204); right: (121, 206)'
+    assert _cargo_failures.failures(output) == ([('mesh::band::same', f'panicked at src/band.rs:285:5: {said}')], '')
+
+
 def test_a_compile_error_is_its_own_reason_naming_the_first_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
