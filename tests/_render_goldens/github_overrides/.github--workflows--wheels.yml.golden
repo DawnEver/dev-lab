@@ -111,9 +111,9 @@
           }
         },
         {
-          "name": "Install the family Rust toolchain 1.100.0",
+          "name": "Install the family Rust toolchain 1.100.1",
           "shell": "bash",
-          "run": "rustup toolchain install 1.100.0 --profile minimal\nrustup default 1.100.0"
+          "run": "rustup toolchain install 1.100.1 --profile minimal\nrustup default 1.100.1"
         },
         {
           "uses": "actions/download-artifact@v4",

@@ -24,7 +24,7 @@ from dev_lab.dev.lockcheck import TOOLCHAIN
 __all__ = ['CHANNEL', 'COMPONENTS', 'DELTA_TABLE', 'RENDER_COMMAND', 'STAMP', 'drift', 'main', 'render', 'write']
 
 #: The one exact toolchain every family Rust tree builds with (a version, never a channel name).
-CHANNEL: Final = '1.100.0'
+CHANNEL: Final = '1.100.1'
 #: The components every family Rust tree needs: the formatter and the linter the gate runs.
 COMPONENTS: Final[tuple[str, ...]] = ('clippy', 'rustfmt')
 #: The repo's delta: ``[tool.dev_lab.rust]``.
