@@ -39,7 +39,7 @@ from lab_commons.log import emit
 from dev_lab.dev import _forgefeed_inbox, sessionfeed, sessionprs
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import LABEL, feed_dir, read_json
-from dev_lab.dev.forgewatch import env_superseded
+from dev_lab.dev.forgewatch import YIELDED, env_superseded
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import current
 
@@ -68,6 +68,7 @@ __all__ = [
     'stalled',
     'start_door',
     'status',
+    'succeeded',
     'tool_kit_lag',
     'unheard_notice',
 ]
@@ -140,6 +141,21 @@ def stale() -> str:
 def hearer_retired() -> str:
     """Why THIS hearer stops now: its venv is superseded, or it is not the current tool environment's; ``''``."""
     return env_superseded() or foreign_env(sys.executable)
+
+
+def succeeded(code: int, *, start: Callable[[], object], record: Callable[[BaseException], object]) -> int:
+    """*code*, a hearer that yielded its environment (:data:`~dev_lab.dev.forgewatch.YIELDED`) first starting the next.
+
+    Measured 2026-12-25: a kit follow published an environment, the hearer left the old one as designed, and the machine
+    heard no mail and no forge event for 26 minutes, until a session started one by hand. A start that fails is
+    recorded as the hearer's crash, which ``status`` and the next session start say.
+    """
+    if code == YIELDED:
+        try:
+            start()
+        except (NoStableInterpreter, OSError) as failed:
+            record(failed)
+    return code
 
 
 def foreign_env(python: str) -> str:

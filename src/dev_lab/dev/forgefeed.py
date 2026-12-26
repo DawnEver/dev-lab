@@ -105,13 +105,11 @@ from dev_lab.dev.forgefeedstatus import (
     running,
     stable_python,
     status,
+    succeeded,
     tool_kit_lag,
 )
 from dev_lab.dev.forgememo import remembering
-from dev_lab.dev.forgethreads import (
-    declared_seconds,
-    read_json,
-)
+from dev_lab.dev.forgethreads import declared_seconds, read_json
 from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at
 from dev_lab.dev.issuecomments import comment_view
 from dev_lab.dev.sessionpoll import poll_session
@@ -567,7 +565,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         case _ if {'-h', '--help'} & set(args):  # help on any verb is the usage, never a target (v1 #1465)
             emit(USAGE)
         case ['run']:
-            return _run_logged()
+            return succeeded(_run_logged(), start=ensure, record=record_crash)
         case ['start']:
             return _start()
         case ['status'] | ['status', _]:
