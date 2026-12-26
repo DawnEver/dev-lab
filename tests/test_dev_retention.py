@@ -544,7 +544,7 @@ def test_a_slow_round_beside_its_repeat_is_kept_in_the_same_file(home: Path) -> 
     state.write_text(json.dumps(held), encoding='utf-8')
     slow = tree / '.lab-ci' / 'slow.jsonl'
     slow.write_text('{"item": 0, "n": 7}\n', encoding='utf-8')
-    for path in (state, slow):
+    for path in (state, slow, slow.parent, tree):  # a file added to a directory makes the directory young
         os.utime(path, (stale.timestamp(), stale.timestamp()))
     apply(_plan(home), POLICY, usage=None, dry_run=False, say=lambda _: None, run=_no_run)
     kept = (home / 'lab' / 'runs' / 's1' / 'streams.jsonl').read_text(encoding='utf-8')
