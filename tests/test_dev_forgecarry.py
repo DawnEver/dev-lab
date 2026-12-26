@@ -65,6 +65,26 @@ def test_a_docs_only_descendant_is_equivalent_and_any_reached_path_is_not(tmp_pa
     assert not forgecarry.equivalent(tmp_path, docs, code)
 
 
+def test_the_version_a_landing_stamps_costs_no_outcome_and_any_other_edit_beside_it_does(tmp_path: Path) -> None:
+    """2026-12-26: twice a head's finished round was run again on its own merge, which differed by the stamp alone."""
+    reads = '[tool.dev_lab.carry.reads]\n"tests/test_a.py" = ["*"]\n'
+    declared = f'{reads}[tool.dev_lab.ir_schema]\nversion_file = "src/VERSION"\n'
+    scan = 'from pathlib import Path\n\n\ndef test_a():\n    assert Path(__file__).exists()\n'
+    _repo(tmp_path)
+    files = {'pyproject.toml': reads, 'src/VERSION': '0.1.0\n', 'tests/test_a.py': scan}
+    plain = _commit(tmp_path, files, 'no version file declared')
+    moved = _commit(tmp_path, {'src/VERSION': '0.2.0\n'}, 'a file like any other')
+    assert not forgecarry.equivalent(tmp_path, plain, moved), 'PLANTED: a whole-tree read reaches the file'
+    head = _commit(tmp_path, {'pyproject.toml': declared}, 'the head')
+    landed = _commit(tmp_path, {'src/VERSION': '0.3.0\n'}, 'the stamp')
+    assert forgecarry.equivalent(tmp_path, head, landed)
+    assert forgecarry.carried(tmp_path, head, landed, ['tests/test_a.py::test_a']) == {'tests/test_a.py::test_a'}
+    beside = _commit(tmp_path, {'src/VERSION': '0.4.0\n', 'docs/x.md': 'more'}, 'the stamp and another file')
+    assert not forgecarry.equivalent(tmp_path, landed, beside)
+    broken = _commit(tmp_path, {'src/VERSION': 'soon\n'}, 'no version')
+    assert not forgecarry.equivalent(tmp_path, beside, broken)
+
+
 def test_a_rename_out_of_an_unreached_tree_counts_both_paths(tmp_path: Path) -> None:
     a = _repo(tmp_path)
     _commit(tmp_path, {'docs-src/b.py': 'z = 1\n'}, 'docs')
