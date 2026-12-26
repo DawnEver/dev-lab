@@ -5,7 +5,8 @@ A run record is named ``run-<sha>-<row>-<req>.json.gz`` and a compute unit resul
 its sha is live (:func:`kept_shas`: every ``origin`` tip and the newest first-parent commits of trunk and of
 integration) and it is among
 the newest :data:`RECORDS_PER_ROW` of its row; a unit result stays while it is among the newest
-``unit_results``. :mod:`dev_lab.dev.forgerecords` lists the home and deletes what this names.
+``unit_results``, a compile receipt (:mod:`dev_lab.dev.compilereceipt`) among the newest
+:data:`COMPILE_RECEIPTS`. :mod:`dev_lab.dev.forgerecords` lists the home and deletes what this names.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgerecords import Attachment
 
 __all__ = [
+    'COMPILE_RECEIPT',
+    'COMPILE_RECEIPTS',
     'DEFAULT_KEEP_TRUNK',
     'GENERATIONLESS_UNIT_RESULT',
     'RECORDS_PER_ROW',
@@ -49,6 +52,10 @@ _RECORD_NAME: Final = re.compile(r'^run-(?P<sha>[0-9a-f]{40})-(?P<row>[^-/]+)-[^
 UNIT_RESULT: Final = re.compile(
     r'^unit-(?P<unit>[0-9a-f]{64})-g(?P<generation>\d+)-(?P<result>[0-9a-f]{64})\.tar\.[a-z]+$'
 )
+#: A pass of the merged result's compile (:mod:`dev_lab.dev.compilereceipt`): a cache, a lost one is compiled again.
+COMPILE_RECEIPT: Final = re.compile(r'^compiled-[0-9a-f]{64}\.json$')
+#: How many of them stay, newest first: a landing asks for the pass of hours ago, never of weeks ago.
+COMPILE_RECEIPTS: Final = 64
 #: A unit result named before results were keyed by generation (``unit-<unit>-<result>.tar.<ext>``): the old
 #: format, deleted once by ``records purge-old-format`` and never read (a stored format migrates once).
 GENERATIONLESS_UNIT_RESULT: Final = re.compile(r'^unit-[0-9a-f]{64}-[0-9a-f]{64}\.tar\.[a-z]+$')
@@ -99,11 +106,13 @@ def doomed_of(
 ) -> tuple[Attachment, ...]:
     """What a prune deletes of *found*, oldest first; anything not named here stays.
 
-    Records of shas not in *keep*, each kept sha's row's records but the newest *per_row*, and every unit
-    result but the newest *unit_results*.
+    Records of shas not in *keep*, each kept sha's row's records but the newest *per_row*, every unit
+    result but the newest *unit_results*, and every compile receipt but the newest :data:`COMPILE_RECEIPTS`.
     """
     units = [item for item in found if UNIT_RESULT.match(item.name)]
+    compiled = [item for item in found if COMPILE_RECEIPT.match(item.name)]
     stale = {item.id for item in units[: max(len(units) - unit_results, 0)]}
+    stale.update(item.id for item in compiled[: max(len(compiled) - COMPILE_RECEIPTS, 0)])
     rows: dict[tuple[str, str], list[int]] = {}
     for item in found:
         key = sha_row(item.name)

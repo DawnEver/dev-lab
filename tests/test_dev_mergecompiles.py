@@ -450,6 +450,78 @@ def test_a_receipt_answers_for_its_own_key_only(repo: Path) -> None:
     assert not compilereceipt.held(repo, asked), 'an unreadable receipt is no pass'
 
 
+@pytest.fixture
+def shelf(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
+    """The forge's records home as one dict every host sees."""
+    held: dict[str, bytes] = {}
+    monkeypatch.setattr(compilereceipt, 'unprompted_client', lambda _root: held)
+    monkeypatch.setattr(compilereceipt, 'read_named', lambda home, name: home.get(name))
+    monkeypatch.setattr(compilereceipt, 'replace_named', lambda home, name, content: home.update({name: content}))
+    return held
+
+
+def _forget(repo: Path) -> None:
+    """Make this host one that never compiled: its own receipts go."""
+    for path in (repo / '.git' / 'dev-lab' / 'compiled').iterdir():
+        path.unlink()
+
+
+def test_a_pass_on_another_host_lands_here_without_compiling(
+    repo: Path, shelf: dict[str, bytes], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """2026-12-26: a landing waited over an hour for memory while hosts with room could have compiled it."""
+    _ahead(repo)
+    monkeypatch.chdir(repo)
+    assert _door(compile_=_fake) == 0
+    assert len(shelf) == 1, 'the pass is given to every host'
+    _forget(repo)
+    assert _door(compile_=lambda *_a: pytest.fail('compiled again')) == 0
+    assert 'compiled on another host' in capsys.readouterr().out
+    shelf.clear()
+    assert _door(compile_=lambda *_a: pytest.fail('asked the forge again')) == 0, 'and is held here from now on'
+
+
+def test_a_pass_of_another_toolchain_answers_nothing_here(repo: Path, shelf: dict[str, bytes]) -> None:
+    """PLANTED CONTROL: the right name over another key's content, then content no one can read."""
+    asked = compilereceipt.key(repo, 'a' * 40, MANIFEST, ('check',))
+    other = {**asked, 'rustc': 'rustc 0'}
+    compilereceipt.write(repo, other)
+    compilereceipt.publish(repo, other)
+    assert not compilereceipt.fetched(repo, asked), 'another toolchain has another name'
+    text = shelf.pop(next(iter(shelf)))
+    for planted in (text, b'{', b'[]'):
+        shelf[f'compiled-{compilereceipt.path_of(repo, asked).name}'] = planted
+        assert not compilereceipt.fetched(repo, asked)
+        assert not compilereceipt.held(repo, asked)
+
+
+def test_a_red_is_never_given_to_another_host(
+    repo: Path, shelf: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_git(repo, 'checkout', '-q', 'lane')
+    monkeypatch.chdir(repo)
+    assert _door(compile_=_fake) == 1
+    assert shelf == {}
+
+
+def test_a_forge_that_does_not_answer_leaves_the_compile_to_judge(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def down(_root: Path) -> object:
+        msg = 'timed out'
+        raise OSError(msg)
+
+    monkeypatch.setattr(compilereceipt, 'unprompted_client', down)
+    _ahead(repo)
+    monkeypatch.chdir(repo)
+    ran: list[str] = []
+    assert _door(compile_=lambda _root, _tree, manifest: ran.append(manifest) or '') == 0
+    assert ran == [MANIFEST]
+    said = capsys.readouterr().err
+    assert 'no other host asked' in said
+    assert 'recorded on this host alone' in said
+
+
 def test_a_tree_is_checked_out_only_once_the_run_before_it_left_the_cache(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

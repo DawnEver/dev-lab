@@ -1,4 +1,4 @@
-"""What compiled once is not compiled again: the local receipt of MERGED-RESULT-COMPILES.
+"""What compiled once is not compiled again: the receipt of MERGED-RESULT-COMPILES.
 
 A verdict is a fact about (tree, environment, command), produced once and read afterwards (VERDICTS-FROM-THE-FORGE).
 :func:`write` records a PASS of one workspace; :func:`held` finds it for the same inputs, workspace, command, Rust and
@@ -7,6 +7,12 @@ inputs are :func:`dev_lab.dev.compileinputs.digest`'s, the lock and the toolchai
 
 The receipts lie in the git COMMON directory (:func:`path_of`), so every worktree of the repository on this host
 shares them.
+
+ANOTHER HOST'S PASS COUNTS (:func:`publish`, :func:`fetched`): a pass goes to the forge's records home under its key's
+name, and a host that holds none of its own asks there before it compiles. The key names the Rust host triple, the
+Python build and the flags, so a pass on another system or toolchain answers nothing here. Measured 2026-12-26: a
+landing waited over an hour for 3.4 GB of memory on one host, and no pass from a host with room could stand in. A forge
+that does not answer costs one line, never a verdict: the caller compiles as before.
 """
 
 from __future__ import annotations
@@ -23,11 +29,15 @@ from typing import Final
 
 import lab_commons.launch as _door
 from lab_commons.compute.durable import durable_text
+from lab_commons.log import emit
 
 from dev_lab.dev.backgroundrun import common_dir
+from dev_lab.dev.forgeoutbox import unprompted_client
+from dev_lab.dev.forgerecordkeep import COMPILE_RECEIPT
+from dev_lab.dev.forgerecords import read_named, replace_named
 from dev_lab.dev.harness import child_env
 
-__all__ = ['held', 'key', 'path_of', 'write']
+__all__ = ['fetched', 'held', 'key', 'path_of', 'publish', 'write']
 
 #: What changes how rustc compiles without being in the tree.
 _FLAGS: Final = ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS')
@@ -59,12 +69,49 @@ def path_of(root: Path, asked: dict[str, object]) -> Path:
 def held(root: Path, asked: dict[str, object]) -> str:
     """When *asked* passed here, as UTC text; ``''`` when no readable receipt of exactly this key says so."""
     try:
-        found: object = json.loads(path_of(root, asked).read_text(encoding='utf-8'))
-    except OSError, ValueError:
+        return _said(path_of(root, asked).read_bytes(), asked)
+    except OSError:
         return ''
-    if not isinstance(found, dict) or found.get('key') != asked:
+
+
+def _said(text: bytes, asked: dict[str, object]) -> str:
+    """When the receipt *text* says exactly *asked* passed; ``''`` for any other key and for what no one can read."""
+    try:
+        found: object = json.loads(text)
+    except ValueError:
         return ''
-    return str(found.get('at', ''))
+    return str(found.get('at', '')) if isinstance(found, dict) and found.get('key') == asked else ''
+
+
+def _shared_name(root: Path, asked: dict[str, object]) -> str:
+    name = f'compiled-{path_of(root, asked).name}'
+    if not COMPILE_RECEIPT.match(name):
+        msg = f'{name} is no name the records prune knows, so it would never be deleted'
+        raise ValueError(msg)
+    return name
+
+
+def fetched(root: Path, asked: dict[str, object]) -> str:
+    """When *asked* passed on ANY host, its receipt now held here too; ``''`` when the forge holds or says none."""
+    try:
+        text = read_named(unprompted_client(root), _shared_name(root, asked))
+    except (OSError, ValueError) as failed:
+        emit(f'[compiled] no other host asked, the forge did not answer: {failed}', err=True)
+        return ''
+    if text is None or not (at := _said(text, asked)):
+        return ''
+    path = path_of(root, asked)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    durable_text(path, text.decode('utf-8'))
+    return at
+
+
+def publish(root: Path, asked: dict[str, object]) -> None:
+    """Give the pass of *asked* recorded here to every other host; a forge that refuses it costs one line."""
+    try:
+        replace_named(unprompted_client(root), _shared_name(root, asked), path_of(root, asked).read_bytes())
+    except (OSError, ValueError) as failed:
+        emit(f'[compiled] the pass is recorded on this host alone, the forge did not take it: {failed}', err=True)
 
 
 def write(root: Path, asked: dict[str, object]) -> None:
