@@ -8,6 +8,10 @@ answer is on disk: this read folds the rounds, a later verdict over an earlier o
 It prints counts, then one JSON line per red that no declared gap expects (``id`` and the cell as recorded, its error
 text included), then each test the newest round planned that has no verdict (a test not run must never read as green),
 then each that began there and has no line: what runs now, or what its task was killed in.
+
+With a third word, ``look reds <sha> <part> <word>``, it prints instead every line holding that word, whatever its
+status: what a declared gap or a pass said (its counted status is ``as``). Measured 2026-12-26: whether 340 declared
+gaps hid a difference between two systems could be read nowhere until the run was published.
 """
 
 from __future__ import annotations
@@ -24,7 +28,8 @@ _PART: Final = re.compile(r'[a-z][a-z0-9-]*')
 #: Run by the account's own ``python3``, whatever its version: standard library, no newer syntax.
 FOLD: Final = r"""
 import glob, json, os, sys
-top, part = sys.argv[1:]
+top, part = sys.argv[1:3]
+word = " ".join(sys.argv[3:])
 decided = ("ok", "rejected", "not_applicable")
 worst = {"rejected": 0, "error": 1, "timeout": 2}
 files = [f for d in ("tree/.lab-ci", part) for f in glob.glob(os.path.join(top, d, "**", "*.jsonl"), recursive=True)]
@@ -61,15 +66,22 @@ for line in kept.values():
     line["as"] = "declared gap" if said.get("status") == line["status"] else line["status"]
     count[line["as"]] = count.get(line["as"], 0) + 1
 print("== %d stream file(s); tests with a line: %s" % (len(files), json.dumps(count, sort_keys=True)))
+if word:
+    said = [{k: v for k, v in kept[node].items() if k not in ("item", "s")} for node in sorted(kept)]
+    said = [text for text in (json.dumps(line, sort_keys=True) for line in said) if word in text]
+    print("== lines holding %r: %d" % (word, len(said)))
+    print("\n".join(said))
+    sys.exit()
 for node in sorted(kept):
     line = kept[node]
     if line["as"] not in ("ok", "not_applicable", "unavailable", "declared gap"):
         print(json.dumps({k: v for k, v in line.items() if k not in ("item", "s", "as")}, sort_keys=True))
 try:
-    current = json.load(open(os.path.join(top, part, "state.json"), encoding="utf-8")).get("current") or {}
+    state = json.load(open(os.path.join(top, part, "state.json"), encoding="utf-8"))
 except (OSError, ValueError):
-    current = {}
-owed = {node for item in current.get("items", ()) for node in item["ids"]}
+    state = {}
+flights = list(state.get("lagging", ())) + [state.get("current") or {}]
+owed = {node for flight in flights for item in flight.get("items", ()) for node in item["ids"]}
 owed = sorted(node for node in owed if node not in kept or kept[node]["status"] not in decided)
 print("== planned in the newest round, no verdict: %d" % len(owed))
 for node in owed:
@@ -81,20 +93,20 @@ for node in sorted(set(last)):
 
 
 def reds_command(arg: str, root: str) -> str:
-    """The read of *arg* (``<40-hex sha> <part>``): the reds a run's tests have written so far under *root*.
+    """The read of *arg* (``<40-hex sha> <part> [<word>]``): what a run's tests have written so far under *root*.
 
     Raises:
         ValueError: not one full sha and one part name -- named, nothing run.
 
     """
-    sha, _, part = arg.partition(' ')
+    sha, part, word = (*arg.split(' ', 2), '', '')[:3]
     if not (_SHA.fullmatch(sha) and _PART.fullmatch(part)):
-        msg = f'look: reds takes one full commit sha and one part (reds <sha> base), not {arg!r}'
+        msg = f'look: reds takes one full commit sha and one part (reds <sha> base [<word>]), not {arg!r}'
         raise ValueError(msg)
     top = shlex.quote(f'{root}/runs/{sha}')
     return (
         f'[ -d {top} ] || {{ echo "no run of {sha} here (look ... runs lists them)"; exit 0; }}; '
-        f'python3 -c {shlex.quote(FOLD)} {top} {part}'
+        f'python3 -c {shlex.quote(FOLD)} {top} {part} {shlex.quote(word) if word else ""}'.rstrip()
     )
 
 
