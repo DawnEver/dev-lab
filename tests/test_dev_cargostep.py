@@ -17,7 +17,7 @@ from _cargo_probe import usable_cargo
 from lab_commons.box import Refused
 from lab_commons.compute.measured import Measured
 from lab_commons.hpc.builds import INCREMENTAL, Builds
-from lab_commons.hpc.config import Cost
+from lab_commons.hpc.config import Cost, Policy
 
 from dev_lab.dev import _cargo_failures, cargoargv, cargoshared, cargostep, cargowall, heavybox, localpart, verify
 from dev_lab.dev._famconfig_cargo_rows import (
@@ -94,6 +94,13 @@ def test_a_cargo_item_is_planned_at_its_cold_wall_however_little_was_learned(
     assert all(seconds < wall for seconds, wall in zip(unmeasured, cold, strict=True)), 'planted control'
     floored, _ = Measured.of({}).floored(floors).estimate(ids, Cost())
     assert all(seconds >= wall for seconds, wall in zip(floored, cold, strict=True))
+    policy = Policy()
+    crates = [[row['node']] for row in rows if row['command'] == cargostep.CRATE_TEST]
+    needed = cargowall.COLD_MEM_GB[cargostep.CRATE_TEST]
+    assert crates, 'the planted workspace has a tested crate'
+    for ask in crates:
+        assert Measured.of({}).item_gb(ask, Cost(), policy) < needed, 'planted control: the prior is killed in rustc'
+        assert Measured.of({}).floored(floors).item_gb(ask, Cost(), policy) >= needed * policy.safety
 
 
 def test_a_repo_without_rust_has_no_cargo_step(tmp_path: Path) -> None:
