@@ -24,10 +24,12 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
+
+from lab_commons.log import emit
 
 __all__ = [
     'Caddy',
@@ -36,7 +38,10 @@ __all__ = [
     'allowlisted',
     'doors_routed',
     'install_caddy',
+    'loaded',
     'metrics_rendered',
+    'reload',
+    'reload_step',
     'status_routed',
     'status_unrouted',
 ]
@@ -346,7 +351,9 @@ def install_caddy(
     Returns the reload step whenever the file Caddy would load is not the one it last loaded; nothing when
     ``[ops.caddy]`` is undeclared or the live config is the file.
 
-    WHY A STAMP, NOT "THE FILE CHANGED" (2026-11-10): the reload is a next step an operator runs, and one write's
+    On the live host the install verb takes that step itself (:func:`reload`).
+
+    WHY A STAMP, NOT "THE FILE CHANGED" (2026-11-10): the reload was a next step an operator ran, and one write's
     reload was never run -- the next install found the file already right, said ``unchanged`` and named nothing,
     while the running Caddy still served the old allowlist. An unchanged FILE is not a live CONFIG. So the reload
     step records the digest it loaded in ``<file>.reloaded-sha256``, and install names the reload until that stamp
@@ -371,8 +378,37 @@ def install_caddy(
         live.with_name(f'{live.name}.bak-dev-lab').write_text(old, encoding='utf-8', newline='\n')
     elif _reloaded(live) == hashlib.sha256(live.read_bytes()).hexdigest():
         return []
+    return [reload_step(caddy)]
+
+
+def reload_step(caddy: Caddy) -> str:
+    """The live step an unloaded Caddyfile owes: validate, reload, and stamp what was loaded."""
     stamp = f'{caddy.file}{_STAMP}'
-    return [f'caddy validate --config {caddy.file} && systemctl reload caddy && sha256sum {caddy.file} > {stamp}']
+    return f'caddy validate --config {caddy.file} && systemctl reload caddy && sha256sum {caddy.file} > {stamp}'
+
+
+def reload(caddy: Caddy, root: Path, run: Callable[[list[str]], int]) -> bool:
+    """Take :func:`reload_step`; False when a command failed, and then nothing is stamped, so the step stays owed.
+
+    A file Caddy refuses is never loaded: the running Caddy keeps the config it has. Measured 2026-12-25: a consented
+    reinstall from a workstation settled ``installed``, yet the route it had written answered as before, for the
+    reload was printed to a journal nobody read.
+    """
+    live = root / Path(caddy.file).relative_to(Path(caddy.file).anchor)
+    held = hashlib.sha256(live.read_bytes()).hexdigest()
+    if run(['caddy', 'validate', '--config', caddy.file]) != 0 or run(['systemctl', 'reload', 'caddy']) != 0:
+        return False
+    live.with_name(f'{live.name}{_STAMP}').write_text(f'{held}  {caddy.file}\n', encoding='utf-8', newline='\n')
+    return True
+
+
+def loaded(caddy: Caddy | None, root: Path, steps: tuple[str, ...], run: Callable[[list[str]], int]) -> tuple[str, ...]:
+    """*steps* less the :func:`reload_step` they owe, taken here; it stays among them when it failed."""
+    if caddy is None or (owed := reload_step(caddy)) not in steps:
+        return steps
+    done = reload(caddy, root, run)
+    emit(f'{"reloaded" if done else "FAILED":9} caddy ({caddy.file} changed)')
+    return tuple(step for step in steps if step != owed) if done else steps
 
 
 #: Beside the Caddyfile: ``sha256sum``'s line for the file the last reload loaded.

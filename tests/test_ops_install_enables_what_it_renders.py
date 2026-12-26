@@ -5,11 +5,13 @@ Account, package and sshd steps stay the operator's; a follow timer rendered but
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 from dev_lab.ops import enableunits, hostverbs
+from dev_lab.ops.caddy import Caddy, loaded, reload_step
 from dev_lab.ops.install import Rendered
 from dev_lab.ops.pgroles import Postgres
 
@@ -60,7 +62,10 @@ def _as_root_install(monkeypatch, root: Path, postgres: Postgres | None = None) 
     monkeypatch.setattr(hostverbs.enableunits, 'enable', lambda units: enabled.append(tuple(units)) or ())
     assert (
         hostverbs.install_verb(
-            cast('OpsConfig', SimpleNamespace(postgres=postgres, gitea=None, access=None, retired_units=())), root
+            cast(
+                'OpsConfig', SimpleNamespace(postgres=postgres, gitea=None, access=None, caddy=None, retired_units=())
+            ),
+            root,
         )
         == 0
     )
@@ -90,3 +95,30 @@ def test_declared_pg_roles_are_ensured_on_the_live_host_and_printed_elsewhere(
     _as_root_install(monkeypatch, Path('/'), declared)
     assert ensured == [declared]
     assert 'ensured' in capsys.readouterr().out
+
+
+def test_the_live_install_loads_the_caddyfile_it_wrote_and_an_invalid_one_stays_owed(tmp_path: Path, capsys) -> None:
+    """2026-12-25: a consented reinstall settled ``installed`` while the route it wrote answered as before."""
+    caddy = Caddy(allow=('198.51.100.0/24',))
+    live = tmp_path / 'etc/caddy/Caddyfile'
+    live.parent.mkdir(parents=True)
+    live.write_text('a.example {\n}\n', encoding='utf-8')
+    owed = ('sshd -t && systemctl reload ssh', reload_step(caddy))
+    codes, ran = {'caddy': 1}, []
+
+    def run(argv: list[str]) -> int:
+        ran.append(argv)
+        return codes.get(argv[0], 0)
+
+    assert loaded(caddy, tmp_path, owed, run) == owed, 'a refused file is still owed'
+    assert ran == [['caddy', 'validate', '--config', '/etc/caddy/Caddyfile']], 'a refused file is never loaded'
+    stamp = live.with_name('Caddyfile.reloaded-sha256')
+    assert not stamp.exists()
+    codes.clear()
+    assert loaded(caddy, tmp_path, owed, run) == owed[:1]
+    assert ran[-1] == ['systemctl', 'reload', 'caddy']
+    assert stamp.read_text(encoding='utf-8').split()[0] == hashlib.sha256(live.read_bytes()).hexdigest()
+    assert capsys.readouterr().out.count('reloaded  caddy') == 1
+    ran.clear()
+    assert loaded(caddy, tmp_path, owed[:1], run) == owed[:1]
+    assert ran == [], 'PLANTED CONTROL: nothing owed, nothing run'

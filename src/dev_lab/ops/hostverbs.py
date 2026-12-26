@@ -28,6 +28,7 @@ from dev_lab.ops import (
     backup,
     breakglass,
     breakglassforge,
+    caddy,
     consentverbs,
     enableunits,
     forgeaudit,
@@ -162,6 +163,10 @@ def _retire_and_join(config: OpsConfig, root: Path, *, live: bool) -> tuple[str,
     return steps + tuple(f'usermod --append --groups {group} {role.account}' for group in missed if role)
 
 
+def _run(argv: list[str]) -> int:
+    return launch.run(argv, check=False).returncode
+
+
 def install_verb(config: OpsConfig, root: Path) -> int:
     """``install``: render this host's role files (as root: owned as the role declares); 2 when refused."""
     as_root = _as_root()
@@ -183,9 +188,10 @@ def install_verb(config: OpsConfig, root: Path) -> int:
         steps += tuple(f'journalctl --no-pager -u {unit}  (it did not enable)' for unit in failed)
         steps += _retire_and_join(config, root, live=True)
         if config.gitea is not None and (owed := gitea_restart_step(config.gitea)) in steps:
-            restarted = gitea_restart(config.gitea, root, lambda argv: launch.run(argv, check=False).returncode)
+            restarted = gitea_restart(config.gitea, root, _run)
             emit(f'{"restarted" if restarted else "FAILED":9} {config.gitea.service} (app.ini or drop-in changed)')
             steps = tuple(step for step in steps if step != owed) if restarted else steps
+        steps = caddy.loaded(config.caddy, root, steps, _run)
         if config.postgres is not None:  # declared roles: ensured, like the units, only from a consented config
             ensured = pgroles.ensure(config.postgres)
             roles = ', '.join(sorted(config.postgres.roles))
