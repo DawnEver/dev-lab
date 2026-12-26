@@ -42,11 +42,12 @@ claim pass posts the settled verdict on it (:mod:`dev_lab.dev.forgetake`), or it
 finishes, which is then never superseded for it (:mod:`dev_lab.dev.forgerun`) and carries on landing
 (:func:`publish`). The PR review reads the same rule (:mod:`dev_lab.dev.forgereview`).
 
-A DATA-ONLY head that is NOT equivalent -- its diff holds no Python, no :data:`~dev_lab.dev.footprint.ALWAYS`
-path and no ``everywhere`` glob, but a test reads the tree by path (``reads = ["*"]``) -- also WAITS while its
-source runs, then runs itself carrying every outcome its diff cannot reach (:func:`carry_from`). Measured
-2026-10-22: downstream docs(memory) heads ran their full suite BESIDE their running parent, so nothing could
-carry (``carried 0`` of 55k cells); 427 of 5124 test files reach a memory path there by a declared whole-tree read.
+A DATA-ONLY head that is NOT equivalent -- its diff holds no source (Python, Rust), no
+:data:`~dev_lab.dev.footprint.ALWAYS` path and no ``everywhere`` glob, but a test reads the tree by path (``reads =
+["*"]``) -- also WAITS while its source runs, then runs itself carrying every outcome its diff cannot reach
+(:func:`carry_from`). Measured 2026-10-22: downstream docs(memory) heads ran their full suite BESIDE their running
+parent, so nothing could carry (``carried 0`` of 55k cells); 427 of 5124 test files reach a memory path there by a
+declared whole-tree read.
 """
 
 from __future__ import annotations
@@ -422,6 +423,8 @@ def publish(root: Path, record: Path, *, client: Client, ref: str, sha: str, pla
     return lines
 
 
+#: What makes a diff code, whatever its tests' footprints declare: Python and Rust sources and Cargo's manifests.
+SOURCES: Final = ('.py', '.rs', 'Cargo.toml', 'Cargo.lock')
 #: A head's part waits on this standing of its nearest tested ancestor: a run in flight (:func:`docs_only`).
 RUNNING: Final = 'running'
 
@@ -497,7 +500,7 @@ def docs_only(
 
 
 def data_only(root: Path, a: str, b: str) -> bool:
-    """Whether ``a..b`` changes no Python file, no ``ALWAYS`` path and no declared ``everywhere`` glob."""
+    """Whether ``a..b`` changes no source (:data:`SOURCES`), no ``ALWAYS`` path and no declared ``everywhere`` glob."""
     changed = changed_paths(root, a, b)
     shown = _git(root, 'show', f'{b}:pyproject.toml')
     try:
@@ -505,7 +508,7 @@ def data_only(root: Path, a: str, b: str) -> bool:
     except ValueError:
         return False
     return bool(changed) and not any(
-        path.endswith('.py') or path in ALWAYS or path == LOCK or any(fnmatchcase(path, glob) for glob in everywhere)
+        path.endswith(SOURCES) or path in ALWAYS or path == LOCK or any(fnmatchcase(path, glob) for glob in everywhere)
         for path in changed or ()
     )
 

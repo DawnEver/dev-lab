@@ -305,6 +305,20 @@ def test_a_data_only_head_a_whole_tree_scan_reaches_waits_for_the_running_head_i
     assert forgecarry.docs_only(tmp_path, code, _stand(**{docs: forgecarry.RUNNING})) is None
 
 
+@pytest.mark.parametrize('path', ['rust/crates/a/src/lib.rs', 'rust/crates/a/Cargo.toml', 'Cargo.lock'])
+def test_a_diff_of_native_sources_is_code_and_waits_for_no_run(tmp_path: Path, path: str) -> None:
+    """A Rust repair pushed onto a running head waited for that head's whole run (consumer 2026-12-26).
+
+    PLANTED CONTROL: the same tree's docs diff is data.
+    """
+    a = _repo(tmp_path)
+    docs = _commit(tmp_path, DOCS, 'docs')
+    native = _commit(tmp_path, {path: 'x\n'}, 'native')
+    assert forgecarry.data_only(tmp_path, a, docs)
+    assert not forgecarry.data_only(tmp_path, docs, native)
+    assert not forgecarry.data_only(tmp_path, a, native)
+
+
 def test_a_docs_only_head_reads_through_untested_docs_heads_but_never_past_untested_code(tmp_path: Path) -> None:
     a = _repo(tmp_path)
     _commit(tmp_path, {'notes.md': 'n\n'}, 'docs 1')
