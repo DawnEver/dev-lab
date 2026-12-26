@@ -87,8 +87,10 @@ _FAILED_TEST: Final = re.compile(r'^test (?P<test>.+?) \.\.\. FAILED\s*$')
 _FINISHED: Final = re.compile(r'^test result: .*; finished in (?P<seconds>[\d.]+)s\s*$')
 #: ``---- path::to::name stdout ----`` opens one failure's captured output.
 _STDOUT_BLOCK: Final = re.compile(r'^---- (?P<test>.+?) stdout ----\s*$')
-#: ``thread 'name' panicked at file:line:col:`` (the message follows on the next line).
-_PANICKED: Final = re.compile(r"^thread '.*' panicked at (?P<at>\S+?):?\s*$")
+#: ``thread 'name' (1234) panicked at file:line:col:`` (the message follows on the next line; the id since Rust 1.91).
+_PANICKED: Final = re.compile(r"^thread '.*'(?: \(\d+\))? panicked at (?P<at>\S+?):?\s*$")
+#: ``  left: [1, 2]`` -- one side of a failed ``assert_eq!``, below the message.
+_SIDE: Final = re.compile(r'^\s*(?:left|right): ')
 #: ``error[E0308]: mismatched types`` -- a rustc diagnostic with a code; the first one is named.
 _CODED_ERROR: Final = re.compile(r'^error\[\w+\]: .+')
 #: ``error: could not compile ...`` -- any cargo/rustc error line.
@@ -108,10 +110,11 @@ def _bounded(text: str) -> str:
 
 
 def _panic(block: list[str]) -> str:
-    """``panicked at <loc>: <first message line>`` out of one ``---- <test> stdout ----`` block."""
+    """``panicked at <loc>: <first message line>``, an ``assert_eq!``'s two sides after it, out of one test's block."""
     for at, line in enumerate(block):
         if found := _PANICKED.match(line):
-            message = next((one.strip() for one in block[at + 1 :] if one.strip()), '')
+            said = [one.strip() for one in block[at + 1 :] if one.strip()]
+            message = '; '.join([*said[:1], *(one for one in said[1:] if _SIDE.match(one))])
             return f'panicked at {found["at"]}: {message}' if message else f'panicked at {found["at"]}'
     return next((one.strip() for one in block if one.strip()), 'failed (no panic message captured)')
 
