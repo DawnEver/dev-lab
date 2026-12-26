@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from _roles_fixtures import EVERY_CI, carry
 
-from dev_lab.dev import ciworkflows, nativewheeljobs, nativewheels, rusttoolchain
+from dev_lab.dev import ciworkflows, ciworkflowshape, nativewheeljobs, nativewheels, rusttoolchain
 from dev_lab.dev.ciworkflows import drift, workflows, write
 from dev_lab.dev.famtests import alwayson
 
@@ -43,11 +43,11 @@ def _github(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_an_undeclared_repo_renders_no_wheels_workflow(tmp_path: Path) -> None:
     """PLANTED CONTROL: the same maturin repo without the declaration gets nothing."""
     assert nativewheels.wheels_workflow(_MATURIN, 'x') is None
-    assert nativewheels.WORKFLOW not in workflows(_repo(tmp_path, _MATURIN))
+    assert ciworkflowshape.WHEELS_WORKFLOW not in workflows(_repo(tmp_path, _MATURIN))
 
 
 def test_a_declared_maturin_repo_builds_one_abi3_wheel_per_declared_os_on_push_to_main(tmp_path: Path) -> None:
-    flow = workflows(_repo(tmp_path, _DECLARED))[nativewheels.WORKFLOW]
+    flow = workflows(_repo(tmp_path, _DECLARED))[ciworkflowshape.WHEELS_WORKFLOW]
     assert flow['on']['push']['branches'] == ['main']
     assert 'workflow_dispatch' in flow['on']
     build = flow['jobs']['build']
@@ -148,7 +148,7 @@ def test_a_gitea_repo_declaring_wheels_is_refused(tmp_path: Path, monkeypatch: p
 def test_the_render_writes_the_file_and_drift_accepts_it(tmp_path: Path) -> None:
     root = _repo(tmp_path, _DECLARED)
     written = write(root)
-    assert root / '.github/workflows' / nativewheels.WORKFLOW in written
+    assert root / '.github/workflows' / ciworkflowshape.WHEELS_WORKFLOW in written
     assert drift(root) == []
     assert '.github/workflows/wheels.yml' in ciworkflows.declared_paths(root)
     assert '.github/workflows/wheels.yml' not in ciworkflows.declared_paths(_repo(tmp_path / 'u', _MATURIN))
@@ -165,11 +165,11 @@ _VENDORED = (
 def test_an_undeclared_repo_renders_no_vendor_workflow(tmp_path: Path) -> None:
     """PLANTED CONTROL: the native wheels declaration alone vendors nothing."""
     assert nativewheels.vendor_workflow(_DECLARED, 'x') is None
-    assert nativewheels.VENDOR_WORKFLOW not in workflows(_repo(tmp_path, _DECLARED))
+    assert ciworkflowshape.VENDOR_WHEELS_WORKFLOW not in workflows(_repo(tmp_path, _DECLARED))
 
 
 def test_a_vendored_commit_builds_family_python_wheels_on_every_os_from_that_commit(tmp_path: Path) -> None:
-    flow = workflows(_repo(tmp_path, _VENDORED))[nativewheels.VENDOR_WORKFLOW]
+    flow = workflows(_repo(tmp_path, _VENDORED))[ciworkflowshape.VENDOR_WHEELS_WORKFLOW]
     assert flow['on']['push'] == {'branches': ['main'], 'paths': ['pyproject.toml']}
     build = flow['jobs']['build']
     rows = build['strategy']['matrix']['include']
@@ -187,7 +187,7 @@ def test_a_vendored_commit_builds_family_python_wheels_on_every_os_from_that_com
 def test_a_vendored_wheel_is_tested_by_importing_it_not_by_the_upstream_test_tree(tmp_path: Path) -> None:
     # The upstream pyproject's own cibuildwheel test-command (`pytest {project}/tests`) named a directory the pinned
     # commit lacks (Actions run 46093742941): the build must not depend on the upstream test tree.
-    build = workflows(_repo(tmp_path, _VENDORED))[nativewheels.VENDOR_WORKFLOW]['jobs']['build']
+    build = workflows(_repo(tmp_path, _VENDORED))[ciworkflowshape.VENDOR_WHEELS_WORKFLOW]['jobs']['build']
     env = next(step['env'] for step in build['steps'] if 'env' in step)
     assert env['CIBW_TEST_COMMAND'] == 'python -c "import ${{ matrix.dist }}"'
     assert env['CIBW_TEST_REQUIRES'] == ''
@@ -223,9 +223,9 @@ def test_a_gitea_repo_vendoring_is_refused(tmp_path: Path, monkeypatch: pytest.M
 
 def test_the_vendor_render_writes_the_file_and_drift_accepts_it(tmp_path: Path) -> None:
     root = _repo(tmp_path, _VENDORED)
-    assert root / '.github/workflows' / nativewheels.VENDOR_WORKFLOW in write(root)
+    assert root / '.github/workflows' / ciworkflowshape.VENDOR_WHEELS_WORKFLOW in write(root)
     assert drift(root) == []
-    assert f'.github/workflows/{nativewheels.VENDOR_WORKFLOW}' in ciworkflows.declared_paths(root)
+    assert f'.github/workflows/{ciworkflowshape.VENDOR_WHEELS_WORKFLOW}' in ciworkflows.declared_paths(root)
 
 
 def _flow(extra: str, base: str = _DECLARED) -> dict[str, Any]:

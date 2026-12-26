@@ -25,6 +25,8 @@ __all__ = [
     'PR_EVENTS',
     'ROLE_KEY',
     'USE_STEPS',
+    'VENDOR_WHEELS_WORKFLOW',
+    'WHEELS_WORKFLOW',
     'WORKFLOW_DIRS',
     'base_names',
     'expand',
@@ -40,6 +42,10 @@ __all__ = [
 BASE_PATH: Final = Path(__file__).resolve().parent / 'ci_base.toml'
 #: The directory each forge's Actions runs its workflows from.
 WORKFLOW_DIRS: Final = {'github': Path('.github') / 'workflows', 'gitea': Path('.gitea') / 'workflows'}
+#: The workflow a repo declaring ``[tool.dev_lab.native] wheels`` renders, and the one of its ``vendor`` rows
+#: (:mod:`dev_lab.dev.nativewheels`).
+WHEELS_WORKFLOW: Final = 'wheels.yml'
+VENDOR_WHEELS_WORKFLOW: Final = 'vendor-wheels.yml'
 #: The table key naming the forge a workflow is rendered for; a placement, never part of the rendered workflow.
 FORGE_KEY: Final = 'forge'
 

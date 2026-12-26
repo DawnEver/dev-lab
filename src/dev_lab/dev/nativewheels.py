@@ -12,13 +12,13 @@ A repo with a native extension declares the systems in its ``pyproject.toml`` --
     versioned = false           # true: publish v<version>, read from the sdist's PKG-INFO, once per version
     existing = "refuse"         # with versioned: a version released from another commit fails, or "keep" it
 
-and :mod:`dev_lab.dev.ciworkflows` renders :data:`WORKFLOW` (its jobs: :mod:`dev_lab.dev.nativewheeljobs`) beside
+and :mod:`dev_lab.dev.ciworkflows` renders ``wheels.yml`` (its jobs: :mod:`dev_lab.dev.nativewheeljobs`) beside
 the base workflows. A repo without the declaration renders nothing. Family repos keep depending on each other by
 ``git+https://`` (built from source with the pinned toolchain); these wheels are for consumers outside the family.
 
 * Trigger: each push to the trunk (``[tool.dev_lab.integrator] trunk``), a version tag (``v*``), and
   ``workflow_dispatch``. The promote job pushes the trunk with the job token, which starts no workflow, so
-  :func:`dispatched` has it dispatch :data:`WORKFLOW` once it promoted.
+  :func:`dispatched` has it dispatch ``wheels.yml`` once it promoted.
 * Build: per the repo's ``[build-system] build-backend`` -- ``maturin`` builds with ``PyO3/maturin-action`` (the
   toolchain from the repo's ``rust-toolchain.toml``), any other backend with ``pypa/cibuildwheel``. With ``abi3``
   (the default) one wheel per system serves every Python, so a built wheel that is not ``abi3`` fails the job by
@@ -48,7 +48,7 @@ extension: every consumer would need a compiler) is declared once, in the repo t
     git = "https://github.com/drufat/triangle"
     rev = "<40-hex commit>"
 
-and renders :data:`VENDOR_WORKFLOW`: ``pypa/cibuildwheel`` builds that commit (submodules included) for the family
+and renders ``vendor-wheels.yml``: ``pypa/cibuildwheel`` builds that commit (submodules included) for the family
 Python on every :data:`VENDOR_SYSTEMS` system, runs the package's own cibuildwheel test, and publishes to the release
 :func:`vendor_release` names. That release is IMMUTABLE: an existing asset is never replaced, since a consumer's lock
 pins its hash. A consumer reads it as a uv flat index (``[[tool.uv.index]] format = "flat"``, url
@@ -62,6 +62,7 @@ import tomllib
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from dev_lab.dev._forgebackends import backend_for
+from dev_lab.dev.ciworkflowshape import WHEELS_WORKFLOW
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
 from dev_lab.dev.lanepolicy import Policy
@@ -77,8 +78,6 @@ __all__ = [
     'ROLLING',
     'RULE_ID',
     'VENDOR_SYSTEMS',
-    'VENDOR_WORKFLOW',
-    'WORKFLOW',
     'builds_native',
     'check',
     'dispatched',
@@ -88,8 +87,6 @@ __all__ = [
     'wheels_workflow',
 ]
 
-#: The workflow file a declaring repo renders.
-WORKFLOW: Final = 'wheels.yml'
 #: The rolling prerelease every trunk build replaces, when ``rolling`` is not declared.
 ROLLING: Final = 'main-latest'
 #: What a trunk build does when its ``v<version>`` is released from another commit (the first is the default).
@@ -109,8 +106,6 @@ _MANYLINUX: Final = re.compile(r'auto|2_\d+')
 VENDOR_SYSTEMS: Final = ('linux', 'windows', 'macos')
 #: What the promote step runs (``ci_base.toml``): the dispatch follows the step that runs it.
 _PROMOTES: Final = 'dev_lab.dev.integrate promote'
-#: The workflow file a repo declaring ``[tool.dev_lab.native.vendor]`` renders.
-VENDOR_WORKFLOW: Final = 'vendor-wheels.yml'
 _CIBUILDWHEEL: Final = 'pypa/cibuildwheel@v3.2.1'
 _COMMIT: Final = re.compile(r'[0-9a-f]{40}')
 _UPLOAD: Final = """\
@@ -257,7 +252,7 @@ def wheels_workflow(text: str, origin: str) -> dict[str, Any] | None:
 
 
 def dispatched(ci: dict[str, Any], text: str, origin: str) -> dict[str, Any]:
-    """*ci* with its promote job dispatching :data:`WORKFLOW` on the trunk once it promoted. PURE.
+    """*ci* with its promote job dispatching ``wheels.yml`` on the trunk once it promoted. PURE.
 
     The job token's push of the trunk starts no workflow, so the job starts it. Without a wheels declaration, or
     with no promote job (the role is on a host, whose push starts the workflow itself), *ci* is returned as is.
@@ -269,7 +264,7 @@ def dispatched(ci: dict[str, Any], text: str, origin: str) -> dict[str, Any]:
     at = next(i for i, step in enumerate(promote['steps']) if _PROMOTES in step.get('run', '')) + 1
     step = {
         'name': f'Build the native wheels of the promoted {wheels.trunk}',
-        'run': f'gh workflow run {WORKFLOW} --repo "$GITHUB_REPOSITORY" --ref {wheels.trunk}',
+        'run': f'gh workflow run {WHEELS_WORKFLOW} --repo "$GITHUB_REPOSITORY" --ref {wheels.trunk}',
         'env': {'GH_TOKEN': '${{ github.token }}'},
     }
     job = {

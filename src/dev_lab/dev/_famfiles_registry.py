@@ -212,9 +212,14 @@ WORKFLOW_FILES: Final = frozenset(
     for forge, directory in ciworkflowshape.WORKFLOW_DIRS.items()
     for name in ciworkflowshape.base_names(forge)
 )
+#: The workflows a declared native adds on GitHub: rendered whole as well (:mod:`dev_lab.dev.nativewheels`).
+WHEEL_FILES: Final = frozenset(
+    (ciworkflowshape.WORKFLOW_DIRS['github'] / name).as_posix()
+    for name in (ciworkflowshape.WHEELS_WORKFLOW, ciworkflowshape.VENDOR_WHEELS_WORKFLOW)
+)
 
 
-GENERATED: Final = frozenset(row.path for row in PROJECT_FILES.values() if row.generated) | WORKFLOW_FILES
+GENERATED: Final = frozenset(row.path for row in PROJECT_FILES.values() if row.generated) | WORKFLOW_FILES | WHEEL_FILES
 
 #: Every file a renderer writes, whole or in part: what a relock may leave changed beside the locks.
 RENDERED: Final = GENERATED | frozenset(row.path for row in PROJECT_FILES.values() if row.renderer)

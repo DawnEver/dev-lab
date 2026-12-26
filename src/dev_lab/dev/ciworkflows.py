@@ -73,8 +73,8 @@ A HOSTED PART (a setup, secrets or both) gets its own job, cut from the matrix `
 (:func:`dev_lab.dev.hostedjobs.hosted_jobs`): the one place a repo's
 ``[tool.dev_lab.parts] hosted`` declaration reaches a workflow.
 
-NATIVE WHEELS ARE OPT-IN: a repo's ``[tool.dev_lab.native] wheels`` adds :data:`~dev_lab.dev.nativewheels.WORKFLOW`,
-its ``[tool.dev_lab.native.vendor]`` rows :data:`~dev_lab.dev.nativewheels.VENDOR_WORKFLOW`
+NATIVE WHEELS ARE OPT-IN: a repo's ``[tool.dev_lab.native] wheels`` adds ``wheels.yml``,
+its ``[tool.dev_lab.native.vendor]`` rows ``vendor-wheels.yml``
 (:mod:`dev_lab.dev.nativewheels`), and its promote job dispatches the wheels on the trunk it promoted; a repo
 without them renders none.
 
@@ -100,7 +100,7 @@ from typing import Any, Final, cast
 from lab_commons import extras
 from lab_commons.log import emit
 
-from dev_lab.dev import hostedjobs, hostedparts, nativewheels, sitedeploy
+from dev_lab.dev import ciworkflowshape, hostedjobs, hostedparts, nativewheels, sitedeploy
 from dev_lab.dev._forgebackends import BACKENDS, JUDGE_HOST, backend_for, require_producer
 from dev_lab.dev.ciworkflowrefusals import (
     MACOS_PLACEHOLDER,
@@ -266,9 +266,9 @@ def declared_paths(root: Path) -> frozenset[str]:
     names = base_names(forge) | {name for name, table in tables.items() if isinstance(table, dict)}
     text, origin = _declared(root)[0], str(root / 'pyproject.toml')
     if nativewheels.wheels_workflow(text, origin) is not None:
-        names.add(nativewheels.WORKFLOW)
+        names.add(ciworkflowshape.WHEELS_WORKFLOW)
     if nativewheels.vendor_workflow(text, origin) is not None:
-        names.add(nativewheels.VENDOR_WORKFLOW)
+        names.add(ciworkflowshape.VENDOR_WHEELS_WORKFLOW)
     if sitedeploy.deploy_workflow(text, origin) is not None:
         names.add(sitedeploy.WORKFLOW)
     return frozenset((WORKFLOW_DIRS[forge] / name).as_posix() for name in names)
@@ -328,8 +328,8 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
         refuse_ambient_venv(rendered, f'[tool.dev_lab.ci."{name}"]')
         out[name] = (WORKFLOW_DIRS[forge], rendered)
     for name, wheels in (
-        (nativewheels.WORKFLOW, nativewheels.wheels_workflow(text, origin)),
-        (nativewheels.VENDOR_WORKFLOW, nativewheels.vendor_workflow(text, origin)),
+        (ciworkflowshape.WHEELS_WORKFLOW, nativewheels.wheels_workflow(text, origin)),
+        (ciworkflowshape.VENDOR_WHEELS_WORKFLOW, nativewheels.vendor_workflow(text, origin)),
     ):
         if wheels is None:
             continue

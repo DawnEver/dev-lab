@@ -337,7 +337,7 @@ The cluster serve (`lab_commons.hpc`) does not read the registry.
     `waiting behind <sha12> (docs-only: ...)`, that run is never superseded for it, and its result carries when it
     lands. An untested code head in between makes the diff reach a test, so the head runs. The PR review of such a
     head is carried the same way: the earlier head's review stands and no command runs.
-  - DATA-ONLY WAITS (`forgecarry.data_only`): a head whose diff holds no Python, no `ALWAYS` path and
+  - DATA-ONLY WAITS (`forgecarry.data_only`): a head whose diff holds no source (Python, Rust), no `ALWAYS` path and
     no `everywhere` glob but that a whole-tree read (`reads = ["*"]`) still reaches is not equivalent -- it WAITS
     while its source runs, then runs carrying every outcome its diff cannot reach, instead of running beside it
     and carrying nothing. Measured: consumer-a `a3b326d0a829` (docs(memory)) ran beside its running
