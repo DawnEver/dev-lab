@@ -45,8 +45,11 @@ def run_tree(root: Path, sha: str) -> Path:
 
 def remove(doomed: Doomed) -> None:
     """*doomed* gone as its rule says: its kept streams written first, packed, rotated, or removed."""
-    for source, target in doomed.keep:
-        if text := kept_text(source):
+    kept: dict[Path, str] = {}
+    for source, target in doomed.keep:  # several rounds in flight go into one file, each under its own header
+        kept[target] = kept.get(target, '') + kept_text(source)
+    for target, text in kept.items():
+        if text:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding='utf-8')
     if doomed.slim:

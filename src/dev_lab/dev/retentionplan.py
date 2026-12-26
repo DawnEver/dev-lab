@@ -466,11 +466,17 @@ def _current_tag(state: Mapping[str, Any] | None) -> str:
 
 
 def _kept_streams(ci: Path, sha: str, state: Mapping[str, Any] | None) -> tuple[tuple[Path, Path], ...]:
-    """An unrecorded run's round stream and the one file :func:`lab_commons.hpc.records.stream_sources` keeps."""
-    if not (tag := _current_tag(state)):
-        return ()
-    live, kept = (ci / source.split(f'{ROOT}/', 1)[1] for source in stream_sources(sha, tag))
-    return ((live, kept),)
+    """Each round in flight's stream of an unrecorded run, a slow one beside its repeat (``lagging``) too.
+
+    Every one goes into the one file :func:`lab_commons.hpc.records.stream_sources` keeps.
+    """
+    lagging = [str(one['tag']) for one in (state or {}).get('lagging', ())]
+    found: list[tuple[Path, Path]] = []
+    for tag in (*lagging, _current_tag(state)):
+        if tag:
+            live, kept = (ci / source.split(f'{ROOT}/', 1)[1] for source in stream_sources(sha, tag))
+            found.append((live, kept))
+    return tuple(found)
 
 
 def _packs(ci: Path, kept: Collection[str], flying: Collection[str]) -> list[Doomed]:
