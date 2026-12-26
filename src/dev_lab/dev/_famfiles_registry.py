@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from dev_lab.dev import ciworkflowshape, nativewheels
+from dev_lab.dev import ciworkflowshape
 
 #: A file whose content comes from a family mechanism named in the row.
 MANAGED: Final = 'managed'
@@ -215,7 +215,7 @@ WORKFLOW_FILES: Final = frozenset(
 #: The workflows a declared native adds on GitHub: rendered whole as well (:mod:`dev_lab.dev.nativewheels`).
 WHEEL_FILES: Final = frozenset(
     (ciworkflowshape.WORKFLOW_DIRS['github'] / name).as_posix()
-    for name in (nativewheels.WORKFLOW, nativewheels.VENDOR_WORKFLOW)
+    for name in (ciworkflowshape.WHEELS_WORKFLOW, ciworkflowshape.VENDOR_WHEELS_WORKFLOW)
 )
 
 

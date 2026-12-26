@@ -70,7 +70,7 @@ from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev import _ir_version_file, footprint, lockreach
 from dev_lab.dev.fetchedrefs import tip_of
-from dev_lab.dev.footprint import ALWAYS, LOCK, Footprints, declared, test_files
+from dev_lab.dev.footprint import ALWAYS, LOCK, SOURCES, Footprints, declared, test_files
 from dev_lab.dev.forgeclaim import CLAIMED, Claim, assess
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND, earlier_tips
 from dev_lab.dev.forgestatus import CARRIED_FROM, DOCS_ONLY, CommitStatus, status_history, status_post
@@ -423,8 +423,6 @@ def publish(root: Path, record: Path, *, client: Client, ref: str, sha: str, pla
     return lines
 
 
-#: What makes a diff code, whatever its tests' footprints declare: Python and Rust sources and Cargo's manifests.
-SOURCES: Final = ('.py', '.rs', 'Cargo.toml', 'Cargo.lock')
 #: A head's part waits on this standing of its nearest tested ancestor: a run in flight (:func:`docs_only`).
 RUNNING: Final = 'running'
 
@@ -500,7 +498,7 @@ def docs_only(
 
 
 def data_only(root: Path, a: str, b: str) -> bool:
-    """Whether ``a..b`` changes no source (:data:`SOURCES`), no ``ALWAYS`` path and no declared ``everywhere`` glob."""
+    """Whether ``a..b`` changes no source, no ``ALWAYS`` path and no declared ``everywhere`` glob."""
     changed = changed_paths(root, a, b)
     shown = _git(root, 'show', f'{b}:pyproject.toml')
     try:

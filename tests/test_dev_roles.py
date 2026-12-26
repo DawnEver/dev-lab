@@ -15,7 +15,7 @@ import pytest
 from _ops_fixtures import git
 from lab_commons.config import CONFIG_ENV
 
-from dev_lab.dev import nativewheels
+from dev_lab.dev import ciworkflowshape
 from dev_lab.dev.ciworkflows import placed, render
 from dev_lab.dev.ciworkflowshape import role_jobs
 from dev_lab.dev.rolecheck import CI_WORKFLOW, host_refusals, repo_refusals
@@ -315,7 +315,10 @@ def test_a_retired_workflow_still_declared_is_refused_by_name() -> None:
 def test_every_rendered_workflow_carries_the_kinds_its_job_reads() -> None:
     rendered = placed(OWN, 'x', 'github', GITHUB)
     assert CI_WORKFLOW in rendered
-    wheels = {nativewheels.WORKFLOW, nativewheels.VENDOR_WORKFLOW}  # bound to no role: built on Actions everywhere
+    wheels = {
+        ciworkflowshape.WHEELS_WORKFLOW,
+        ciworkflowshape.VENDOR_WHEELS_WORKFLOW,
+    }  # bound to no role: built on Actions everywhere
     assert {flow['env'][ROLES_ENV] for name, (_, flow) in rendered.items() if name not in wheels} == {GITHUB.env()}
     assert all(ROLES_ENV not in render(rendered[name][1]) for name in wheels & set(rendered)), 'no wheel job reads it'
 

@@ -62,8 +62,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 __all__ = [
-    'ALWAYS', 'EVERYTHING', 'IMPORT', 'LOCK', 'PARSES_HELD', 'Footprint', 'Footprints', 'Imports', 'declared',
-    'test_files',
+    'ALWAYS', 'EVERYTHING', 'IMPORT', 'LOCK', 'PARSES_HELD', 'SOURCES', 'Footprint', 'Footprints', 'Imports',
+    'declared', 'test_files',
 ]  # fmt: skip
 
 #: Paths in every footprint: pytest's own configuration and the interpreter pin.
@@ -71,6 +71,9 @@ ALWAYS: Final = frozenset({'pyproject.toml', 'pytest.ini', 'setup.cfg', 'tox.ini
 
 #: The lock: in every footprint while UNRESOLVED; :func:`resolve_lock` turns it into the imports it reaches.
 LOCK: Final = 'uv.lock'
+
+#: What makes a diff code, whatever its tests' footprints declare: Python and Rust sources and Cargo's manifests.
+SOURCES: Final = ('.py', '.rs', 'Cargo.toml', 'Cargo.lock')
 
 #: The one glob meaning every path.
 EVERYTHING: Final = '*'
