@@ -13,7 +13,7 @@ import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 import pytest
 
@@ -22,6 +22,7 @@ from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecli import NOUNS, Door
 from dev_lab.dev.forgerecordkeep import sha_of
 from dev_lab.dev.forgerecords import Attachment
+from dev_lab.dev.forgework import Client
 
 SHA = 'e' * 40
 OOM = {'id': 'a.py::hog', 'kind': 'out_of_memory', 'peak_mb': 4102.2, 'wall_s': 28.0, 'why': 'killed out of memory'}
@@ -43,8 +44,9 @@ class _Home:
     def listing(self, _client: object) -> tuple[Attachment, ...]:
         return tuple(Attachment(n, name, name) for n, name in enumerate(self.files))
 
-    def client(self) -> SimpleNamespace:  # a duck-typed forge client
-        return SimpleNamespace(download=self.files.__getitem__, forge=Forge('forge.example', 'o', 'r'))
+    def client(self) -> Client:
+        """A duck-typed forge client: what the ledger's reader and writer ask of one."""
+        return cast('Client', SimpleNamespace(download=self.files.__getitem__, forge=Forge('forge.example', 'o', 'r')))
 
 
 @pytest.fixture

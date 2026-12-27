@@ -120,16 +120,15 @@ class SlurmCluster:
         no round yet, and it was submitted all the same -- never settled as "never submitted".
         """
         try:
-            state, _ = load_state(run.sha, run.platform, self.machine, self._runners())
+            return job_ids(self._state(run)[0])
         except Unreachable:  # no host answered: nothing is known, which is never "nothing submitted"
             raise
         except RuntimeError:  # no state.json: nothing was submitted, or it died before writing one
             return []
-        return job_ids(state)
 
     def finished(self, run: Run) -> bool:
         """Whether the recorded run of *run*'s sha and part ended: its state holds the record it was folded into."""
-        return 'record' in load_state(run.sha, run.platform, self.machine, self._runners())[0]
+        return 'record' in self._state(run)[0]
 
     def orphans(self, run: Run) -> list[str]:
         """Jobs Slurm holds under this account with *run*'s job name (``run-<sha12>-<part>``), one id per array.
@@ -219,7 +218,7 @@ class SlurmCluster:
         ``carry`` is a gather argument (:func:`lab_commons.hpc.gather.gather_run`): round 0 is planned from the
         collection the prep job wrote, so the cells *run* takes from earlier runs are named there.
         """
-        state, _ = load_state(run.sha, run.platform, self.machine, self._runners())
+        state, _ = self._state(run)
         if 'record' in state or state.get('rounds') or not state.get('prep_job'):
             return False
         gather_run(
@@ -246,7 +245,7 @@ class SlurmCluster:
         ran is floored at its ask (:mod:`dev_lab.dev.forgeoom`), in the learned table and in *record*, the run
         record every host folds -- so a heavy file is packed alone at its own floor.
         """
-        state, shell = load_state(run.sha, run.platform, self.machine, self._runners())
+        state, shell = self._state(run)
         ids = [str(job) for one in state['rounds'] for job in one['job_ids']]
         if not ids:
             return ()
@@ -271,15 +270,16 @@ class SlurmCluster:
         """Where the run's current job is, from the cluster's run state and one ``squeue``."""
         return progress_text(where(run.sha, run.platform, self.machine, self.connect, policy=self.config.policy))
 
+    def _state(self, run: Run) -> tuple[dict[str, Any], Runner]:
+        return load_state(run.sha, run.platform, self.machine, self._runners())
+
     def rounds(self, run: Run) -> list[dict[str, Any]]:
         """The run state's rounds, read on this login node (:func:`lab_commons.hpc.run.load_state`)."""
-        state, _ = load_state(run.sha, run.platform, self.machine, self._runners())
-        return list(state.get('rounds', []))
+        return list(self._state(run)[0].get('rounds', []))
 
     def handed(self, run: Run) -> dict[str, str]:
         """The run state's ``handed``: each test it leaves to another part, with that part's name."""
-        state, _ = load_state(run.sha, run.platform, self.machine, self._runners())
-        return dict(state.get('handed', {}))
+        return dict(self._state(run)[0].get('handed', {}))
 
     def cancel(self, run: Run) -> list[str]:
         """``scancel`` every recorded round of *run* and any job of its name Slurm still holds."""
@@ -324,7 +324,7 @@ class SlurmCluster:
         turns it into a ``--time`` with (:func:`lab_commons.hpc.plan.plan`): one source, no new constant. A task
         of no round's manifest is priced at the prior alone. Start and now are both the cluster's clock.
         """
-        state, shell = load_state(run.sha, run.platform, self.machine, self._runners())
+        state, shell = self._state(run)
         names = ','.join((job_name(run.sha, run.platform), *run.job_aliases))
         lines = shell(f"date +%s; squeue -h -r --me -n {names} -o '%i|%M|%T'", None).split()
         now = float(lines[0])
@@ -355,7 +355,7 @@ class SlurmCluster:
     def cancel_tasks(self, run: Run, ids: list[str]) -> list[str]:
         """``scancel`` exactly these tasks of *run*, under the account holding its run state."""
         if ids:
-            scancel(load_state(run.sha, run.platform, self.machine, self._runners())[1], ids)
+            scancel(self._state(run)[1], ids)
         return list(ids)
 
     def standing(self) -> Standing:
