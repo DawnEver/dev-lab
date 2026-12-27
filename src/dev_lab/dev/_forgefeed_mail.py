@@ -65,7 +65,7 @@ def beside(
                 hear_mail(clients, forges())
             except (ForgeCallFailed, OSError, ValueError) as failed:
                 emit(f'server mail: {str(failed).splitlines()[0]}', err=True)
-            except Exception:  # noqa: BLE001 -- a defect here is said whole, and the machine keeps hearing
+            except RuntimeError, LookupError, TypeError, AttributeError:  # a defect: said whole, and hearing goes on
                 emit(f'server mail: {traceback.format_exc()}', err=True)
             ended.wait(every_s)
 
