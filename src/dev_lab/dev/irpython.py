@@ -46,20 +46,9 @@ UNIT_LIBRARIES: Final = frozenset({'pint'})
 _UNIT_ARITHMETIC_CALLS: Final = frozenset({'log', 'log10', 'log2', 'power', 'exp', 'exp2'})
 #: Field-spec references the boundary converts against: generated code passes them, never computes with them.
 _UNIT_REFERENCE_ATTRIBUTES: Final = frozenset({'gauge', 'db'})
-#: A module's declared dim bounds: each name to its lowest and highest extent.
-_BOUNDS: Final = 'dict[str, tuple[int | None, int | None]]'
-_SCALAR_HINTS: Final = {'bool': 'bool', 'int': 'int', 'float': 'float', 'complex': 'complex', 'str': 'str'}
-
-
-#: A record tree's bound dims: each name to its extent and the path that bound it.
-_DIMS: Final = 'dict[str, tuple[int, str]]'
 #: What :func:`_table` assigns to each class once all are defined, declared in the class for a type checker.
-_CLASS_TABLE: Final = (
-    '    _ir_name: ClassVar[str]',
-    '    _ir_version: ClassVar[str]',
-    f'    _ir_bounds: ClassVar[{_BOUNDS}]',
-    '    _ir_fields: ClassVar[tuple[F, ...]]',
-)
+_CLASS_TABLE: Final = {'name': 'str', 'version': 'str', 'bounds': '_rt.Bounds', 'fields': 'tuple[F, ...]'}
+_SCALAR_HINTS: Final = {'bool': 'bool', 'int': 'int', 'float': 'float', 'complex': 'complex', 'str': 'str'}
 
 
 def generator_version() -> str:
@@ -182,15 +171,15 @@ def _record(ir: IR, record: Record) -> list[str]:
         lines.append(f'    rest: dict[str, object] | None = None  # every undeclared key, a foreign:{record.rest}')
     names = [f.py_name for f in record.fields] + (['rest'] if record.rest else [])
     lines += [
-        f'    _ir_dims: {_DIMS} | None = _rt.ir_dims()',
-        *_CLASS_TABLE,
+        '    _ir_dims: _rt.Dims | None = _rt.ir_dims()',
+        *(f'    _ir_{name}: ClassVar[{hint}]' for name, hint in _CLASS_TABLE.items()),
         '',
         '    __post_init__ = _rt.post_init',
         '',
     ]
     lines += ['    def _ir_values(self) -> tuple[object, ...]:']
     lines += [f'        return ({"".join(f"self.{n}, " for n in names)})', '']
-    lines += [f'    def _ir_set(self, values: tuple[object, ...], dims: {_DIMS}) -> None:']
+    lines += ['    def _ir_set(self, values: tuple[object, ...], dims: _rt.Dims) -> None:']
     lines += [f'        object.__setattr__(self, {n!r}, values[{i}])' for i, n in enumerate(names)]
     lines.append("        object.__setattr__(self, '_ir_dims', dims)")
     return lines
@@ -259,7 +248,7 @@ def render_module(ir: IR, name: str) -> str:
         f'SCHEMA_TOML = {module.source!r}',
         f'ENUM_VALUES = { ({e.name: list(e.values) for e in module.enums.values()})!r}',
         f'QUANTITIES_TOML = {ir.catalogue_source!r}',
-        f'_BOUNDS: {_BOUNDS} = {module.dims!r}',
+        f'_BOUNDS: _rt.Bounds = {module.dims!r}',
         f'_rt.check_fresh(__file__, {root_up}, VERSION, {sources!r}, {fingerprint(ir, name).split(":")[0]!r})',
         '',
     ]

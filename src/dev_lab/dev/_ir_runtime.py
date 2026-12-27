@@ -177,10 +177,12 @@ def _scalar(spec: F, value: object, path: str) -> object:
 
 
 #: Each dim name's declared (low, high), either side open.
-type _Bounds = dict[str, tuple[int | None, int | None]]
+type Bounds = dict[str, tuple[int | None, int | None]]
+#: A record tree's bound dims: each name to its extent and the path that bound it.
+type Dims = dict[str, tuple[int, str]]
 
 
-def _bind(dims: dict[str, tuple[int, str]], name: str, extent: int, path: str, bounds: _Bounds) -> None:
+def _bind(dims: Dims, name: str, extent: int, path: str, bounds: Bounds) -> None:
     low, high = bounds.get(name, (None, None))
     if low is not None and extent < low:
         fail(path, f'{name} >= {low}', str(extent))
@@ -191,7 +193,7 @@ def _bind(dims: dict[str, tuple[int, str]], name: str, extent: int, path: str, b
     dims.setdefault(name, (extent, path))
 
 
-def _array(spec: F, value: object, path: str, dims: dict[str, tuple[int, str]], bounds: _Bounds) -> np.ndarray:
+def _array(spec: F, value: object, path: str, dims: Dims, bounds: Bounds) -> np.ndarray:
     if not isinstance(value, np.ndarray):
         fail(path, 'ndarray', type_name(value))
     if value.dtype != np.dtype(spec.dtype):
@@ -346,7 +348,7 @@ def post_init(record: object) -> None:
     """Validate and normalize *record* through its generated ``_ir_values``/``_ir_set``; bind its tree's dims."""
     cls = type(record)
     head = cls.__name__
-    dims: dict[str, tuple[int, str]] = {}
+    dims: Dims = {}
     values = {}
     for spec, value in zip(fields_of(cls), values_of(record), strict=True):
         path = f'{head}.{spec.name}'
