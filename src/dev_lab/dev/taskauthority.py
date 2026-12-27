@@ -183,11 +183,16 @@ def _of(history: list[dict[str, object]], event: str, **fields: object) -> list[
     return [e for e in history if e.get('event') == event and all(e.get(k) == v for k, v in fields.items())]
 
 
+def _used(history: list[dict[str, object]]) -> set[tuple[object, object, object]]:
+    """The ``(code, verb, slug)`` items whose grant was spent or revoked: no later approval of the code revives one."""
+    ended = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}
+    return {(e['code'], e['verb'], e['slug']) for e in _of(history, 'granted') if 'code' in e and e['id'] in ended}
+
+
 def _unapproved(history: list[dict[str, object]], code: str, at: float) -> tuple[str, str]:
     """``(why, asked)``: why ``approve <code>`` grants nothing at *at*, and the ``<verb> <slug>`` it asked for."""
-    if granted := _of(history, 'granted', code=code):
-        asked = ', '.join(f'{g["verb"]} {g["slug"]}' for g in granted)
-        return f'the code {code} already granted {asked}', asked
+    if asked := ', '.join(sorted(f'{verb} {slug}' for one, verb, slug in _used(history) if one == code)):
+        return f'the code {code} already granted {asked}, and that grant is spent', asked
     if not (requests := _of(history, 'requested', code=code)):
         return f'no request holds the code {code}', '<open|close> <slug>'
     asked = ', '.join(f'{i["verb"]} {i["slug"]}' for i in asks(requests[-1]))
@@ -258,11 +263,14 @@ def grant_from_prompt(
 
 
 def _asked(ledger: Path, code: str, at: float) -> list[tuple[str, str]]:
-    """The ``(verb, slug)`` items of live, ungranted request *code*; ``[]`` when there is none."""
+    """The unspent ``(verb, slug)`` items of live request *code*; ``[]`` when there is none.
+
+    An item granted but not spent is asked again: its first grant may be unprovable or past its life (measured
+    2026-12-27: a garbled prompt's grant), and the user's new approval replaces it (:func:`consume`).
+    """
     history = events(ledger)
-    used = {e.get('code') for e in history if e.get('event') == 'granted'}
-    asked = [e for e in _of(history, 'requested', code=code) if code not in used and _live(e, at)]
-    return [(i['verb'], i['slug']) for i in asks(asked[-1])] if asked else []
+    asked, used = [e for e in _of(history, 'requested', code=code) if _live(e, at)], _used(history)
+    return [(i['verb'], i['slug']) for e in asked[-1:] for i in asks(e) if (code, i['verb'], i['slug']) not in used]
 
 
 def _record(
@@ -392,6 +400,8 @@ def consume(
 ) -> str:  # fmt: skip
     """Spend the newest live unspent grant for exactly *verb* and *slug*; its id. :class:`AuthorityRefused` else.
 
+    One code spends each of its items once, however often the user approved it.
+
     The grant must be the spending *session*'s (default: this process's harness session, :func:`session_here`) and
     proven typed by the user (:func:`proof_missing`). *dry_run* finds the grant and refuses the same way, but spends
     nothing. *grant*: spend exactly that one (found by a dry run before its field write landed, B162).
@@ -401,7 +411,8 @@ def consume(
         history = events(ledger)
         spent = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}
         live = [e for e in _of(history, 'granted', verb=verb, slug=slug)
-                if e.get('id') not in spent and _live(e, at) and grant in {None, e.get('id')}]  # fmt: skip
+                if e.get('id') not in spent and (e.get('code'), verb, slug) not in _used(history)
+                and _live(e, at) and grant in {None, e.get('id')}]  # fmt: skip
         here = session_here() if session is None else session
         why = {str(e.get('id')): _other_session(e, here) or proof_missing(e) for e in live}
         if live and all(why.values()):
