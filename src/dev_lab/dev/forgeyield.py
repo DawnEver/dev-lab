@@ -31,6 +31,10 @@ its pending tasks withdrawn, its started ones drained, and the bound runs again 
 each hold-lift cycle lasts at least the bound, and in it integration had the allocation first). A yielded claim is
 released :data:`~dev_lab.dev.producer.REQUEUES`: open again by itself, on any seat whose hold does not stand.
 
+A SEAT HELD TO NAMED BRANCHES GIVES INTEGRATION NO PRECEDENCE THERE (the allocation record's ``claims``, user ruling
+2026-12-23): an integration run outside them neither holds nor withdraws anything. It keeps its own jobs. Measured
+2026-12-27: a run of a trunk two landings old made the one branch its account was claimed for yield, twice in a day.
+
 Nothing changes for an integration run already running (a task started) or when none waits, and the integration
 run itself is never withdrawn. A run already yielding keeps draining whatever integration does next.
 """
@@ -117,12 +121,15 @@ def preempt(
     lease: timedelta,
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
+    outside: Callable[[str], str] = lambda _ref: '',
 ) -> Preempted:
     """The module docstring's tick over this seat's *runs* of one repo; the runs left for the advance.
 
+    *outside* says why a ref is none of those the seat is held to (:func:`~dev_lab.dev.forgeaffinity.outside_claims`).
+
     A yielding run is never advanced: a gather would submit its withdrawn tasks again, ahead of integration.
     """
-    found = next((run for run in runs if waiting(run, cluster, integration)), None)
+    found = next((run for run in runs if waiting(run, cluster, integration) and not outside(run.ref)), None)
     ahead = occupying(runs, cluster, integration=integration, trunk=trunk) if found else []
     queued = _cleared(found, ahead, cluster) if found else None
     runs = [queued if run is found and queued else run for run in runs]
@@ -157,6 +164,7 @@ def seat_yields(
     lease: timedelta,
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
+    outside: Callable[[str], str] = lambda _ref: '',
 ) -> tuple[list[Run], Callable[[Candidate], str] | None]:
     """:func:`preempt` over *root*'s declared branches on a cluster seat: the runs to advance, and the tick's holds.
 
@@ -170,7 +178,7 @@ def seat_yields(
     try:
         done = preempt(
             runs, integration=policy.integration, trunk=policy.trunk, cluster=cluster, client=client(root), lease=lease,
-            say=say, alarm=alarm,
+            say=say, alarm=alarm, outside=outside,
         )  # fmt: skip
     except (RuntimeError, ValueError) as why:  # lab-commons' RetiredState is a ValueError, a missing state the other
         repo = runs[0].repo_url

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib
 import tomllib
+from collections.abc import Generator
 from typing import Final
 
 import pytest
@@ -86,7 +87,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 
 @pytest.hookimpl(wrapper=True)
-def pytest_runtest_makereport(item: pytest.Item) -> object:
+def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     """Remember that *item* failed, in whichever phase."""
     report = yield
     item.stash[_FAILED] = item.stash.get(_FAILED, False) or report.failed
@@ -94,7 +95,7 @@ def pytest_runtest_makereport(item: pytest.Item) -> object:
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_runtest_teardown(item: pytest.Item) -> object:
+def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object]:
     """Reclaim the ``tmp_path`` of a test that did not fail once its fixtures are down: a red run keeps its reds'.
 
     pytest keeps every test's directory of a failed run (``tmp_path_retention_policy`` is ``all`` unless a repo says
@@ -108,7 +109,7 @@ def pytest_runtest_teardown(item: pytest.Item) -> object:
 
 
 @pytest.hookimpl(wrapper=True)
-def pytest_fixture_setup(fixturedef: pytest.FixtureDef[object]) -> object:
+def pytest_fixture_setup(fixturedef: pytest.FixtureDef[object]) -> Generator[None, object, object]:
     """Make every ``pytester`` sandbox its own pytest root (:func:`dev_lab.dev.testtemp.bound_sandbox`)."""
     value = yield
     if fixturedef.argname == 'pytester':

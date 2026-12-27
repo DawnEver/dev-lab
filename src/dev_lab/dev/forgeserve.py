@@ -133,6 +133,7 @@ from dev_lab.dev._forgebackends import FORGE_SERVE, NotWired, require_producer
 from dev_lab.dev._forgeserve_advance import advance_runs
 from dev_lab.dev._forgeserve_tidy import rested, tidy_when_due
 from dev_lab.dev.forge import NoCredential, Transport, fetch_origin, forge_transport
+from dev_lab.dev.forgeaffinity import outside_claims
 from dev_lab.dev.forgealarm import (
     AUTH,
     IDLE,
@@ -273,7 +274,10 @@ def serve(
     )
     phase('reading the cluster standing')
     slurm, standing, why = _standing(cluster, repo, seat, alarm)
-    runs, yields = seat_yields(root, runs, slurm, client=client, lease=lease, say=say, alarm=alarm)
+    runs, yields = seat_yields(
+        root, runs, slurm, client=client, lease=lease, say=say, alarm=alarm,
+        outside=outside_claims(lambda: client(root), seat.account if seat else '', repo),
+    )  # fmt: skip
     name = card_host(machine, seat)
     phase('reading host cards and reattaching')
     cards, unbound = serving_cards(root, read_cards(client(root)))  # a seat the family binds no role to never serves
