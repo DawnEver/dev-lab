@@ -347,7 +347,7 @@ WIRING: Final = (
 class Row:
     """One rendered settings row: its event, its matcher (``None``: every call), its command and its timeout.
 
-    An HTTP row (:mod:`~dev_lab.dev.hooktransport`) has a *url* instead of a command; *blocks*: a failed call refuses.
+    An HTTP row (:mod:`~dev_lab.dev.hooktransport`) has a *url* instead of a command.
     """
 
     event: str
@@ -355,13 +355,12 @@ class Row:
     command: str
     timeout: int
     url: str = ''
-    blocks: bool = False
 
     def hook(self) -> dict[str, Any]:
         """The settings ``hooks`` entry this row renders."""
         if not self.url:
             return {'type': 'command', 'command': self.command, 'timeout': self.timeout}
-        return http_hook(self.url, self.timeout, blocks=self.blocks)
+        return http_hook(self.url, self.timeout)
 
 
 #: The ``pyproject.toml`` table a repo declares its own handlers in: ``[[tool.dev_lab.agent_hooks]]``.
@@ -491,7 +490,7 @@ def _row(event: str, matcher: str | None, command: str, transport: str) -> Row:
     if transport == 'command' or event == SELF_HEAL_EVENT:
         return Row(event, matcher, command, HOOK_TIMEOUT_S)
     if transport == 'http':
-        return Row(event, matcher, '', HOOK_TIMEOUT_S, url=service_url(event), blocks=event == 'PreToolUse')
+        return Row(event, matcher, '', HOOK_TIMEOUT_S, url=service_url(event))
     msg = f'hook transport {transport!r} is not one of {TRANSPORTS} (hooktransport.TRANSPORTS)'
     raise ValueError(msg)
 

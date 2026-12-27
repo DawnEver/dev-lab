@@ -72,6 +72,10 @@ def _deny(reason: str) -> str:
     return json.dumps({'hookSpecificOutput': output})
 
 
+class _TooSlow(OSError):
+    """The engine gave no answer in its wait: the call runs unchecked (user ruling 2026-12-27)."""
+
+
 class _Engine:
     """One resident ``node deny-commands.cjs --serve`` for one installed engine file, restarted when it changes."""
 
@@ -123,7 +127,10 @@ class _Engine:
         reader.join(_ENGINE_WAIT_S)
         if not line or not line[0]:
             self.close()
-            msg = 'the engine answered nothing' if line else f'the engine took over {_ENGINE_WAIT_S:g} s'
+            if not line:
+                msg = f'the engine took over {_ENGINE_WAIT_S:g} s'
+                raise _TooSlow(msg)
+            msg = 'the engine answered nothing'
             raise OSError(msg)
         said = cast('dict[str, Any]', json.loads(line[0]))
         if 'error' in said:
@@ -217,6 +224,9 @@ class Service:
             return self._broken(payload, engine, f'no engine at {engine.as_posix()} or no rules at {rules.as_posix()}')
         try:
             return self._resident(engine).judge(payload, rules, self._ask)
+        except _TooSlow as slow:
+            self._engines.pop(engine, None)
+            return json.dumps({'systemMessage': f'[hook] {slow}, so this command ran unchecked'})
         except (OSError, ValueError) as broken:
             return self._broken(payload, engine, str(broken))
 
