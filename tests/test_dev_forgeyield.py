@@ -68,6 +68,9 @@ class _Cluster:
     def rounds(self, run: Run) -> list[dict[str, Any]]:
         return [{}] * self.spent.get(run.sha, 1)
 
+    def handed(self, _run: Run) -> dict[str, str]:
+        return {}
+
     def cancel_tasks(self, run: Run, ids: list[str]) -> list[str]:
         self.cut += ids
         self.started[run.sha] = [one for one in self.started.get(run.sha, []) if one.job_id not in ids]

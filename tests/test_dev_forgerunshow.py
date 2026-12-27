@@ -13,7 +13,7 @@ import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 import pytest
 
@@ -22,6 +22,7 @@ from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecli import NOUNS, Door
 from dev_lab.dev.forgerecordkeep import sha_of
 from dev_lab.dev.forgerecords import Attachment
+from dev_lab.dev.forgework import Client
 
 SHA = 'e' * 40
 OOM = {'id': 'a.py::hog', 'kind': 'out_of_memory', 'peak_mb': 4102.2, 'wall_s': 28.0, 'why': 'killed out of memory'}
@@ -43,8 +44,9 @@ class _Home:
     def listing(self, _client: object) -> tuple[Attachment, ...]:
         return tuple(Attachment(n, name, name) for n, name in enumerate(self.files))
 
-    def client(self) -> SimpleNamespace:  # a duck-typed forge client
-        return SimpleNamespace(download=self.files.__getitem__, forge=Forge('forge.example', 'o', 'r'))
+    def client(self) -> Client:
+        """A duck-typed forge client: what the ledger's reader and writer ask of one."""
+        return cast('Client', SimpleNamespace(download=self.files.__getitem__, forge=Forge('forge.example', 'o', 'r')))
 
 
 @pytest.fixture
@@ -73,6 +75,9 @@ class _Cluster:
 
     def rounds(self, _run: forgerunstate.Run) -> list[dict[str, Any]]:
         return list(self.state_rounds)
+
+    def handed(self, _run: forgerunstate.Run) -> dict[str, str]:
+        return {}
 
 
 def _run() -> forgerunstate.Run:
@@ -111,6 +116,21 @@ def test_a_clean_round_publishes_no_failure(home: _Home, monkeypatch: pytest.Mon
     assert forgerunshow.show(home.client(), SHA) == [f'{SHA[:12]}:', 'base: in flight', '  round 0: clean']
 
 
+@pytest.mark.usefixtures('no_shell')
+def test_the_tests_a_run_leaves_to_another_part_are_counted_by_need(
+    home: _Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-26: a need added to seven cases took their tests out of the reds, and no report said they never ran."""
+    left = {'d.py::net': 'learn', 'd.py::coil': 'learn', 'e.py::field': 'femm'}
+    monkeypatch.setattr(_Cluster, 'handed', lambda _self, _run: left)
+    _publish(home, monkeypatch, [{'job_ids': ['11'], 'lost': []}])
+    said = ['  not run here, needs learn: 2', '  not run here, needs femm: 1']
+    assert forgerunshow.show(home.client(), SHA)[2:4] == said, 'in flight'
+    record = {'sha': SHA, 'rounds': [], 'cells': {}, 'handed': left}
+    home.files[f'run-{SHA}-base-20261227.json.gz'] = gzip.compress(json.dumps(record).encode())
+    assert forgerunshow.show(home.client(), SHA)[1:4] == ['base: finished', *said]
+
+
 def test_a_round_is_published_once(home: _Home, monkeypatch: pytest.MonkeyPatch) -> None:
     rounds = [{'job_ids': ['11'], 'lost': [OOM]}]
     run, _, _ = _publish(home, monkeypatch, rounds)
@@ -121,7 +141,7 @@ def test_a_round_is_published_once(home: _Home, monkeypatch: pytest.MonkeyPatch)
 
 @pytest.mark.usefixtures('no_shell')
 def test_the_final_record_wins_over_the_ledger_and_names_the_failing_ids(home: _Home) -> None:
-    forgerunshow.ledger(home.client(), SHA, 'base', [{'job_ids': ['11'], 'lost': [OOM]}])
+    forgerunshow.ledger(home.client(), SHA, 'base', [{'job_ids': ['11'], 'lost': [OOM]}], {})
     cells = {
         'a.py::hog': {'status': 'out_of_memory', 'reason': {'kind': 'out_of_memory', 'text': 'alone at 64000 MB'}},
         'c.py::bad': {'status': 'rejected', 'reason': {'kind': 'assertion', 'text': 'assert 1 == 2'}},
@@ -153,7 +173,7 @@ def test_a_sha_with_nothing_published_names_the_home_it_read_and_the_door(home: 
 
 @pytest.mark.usefixtures('no_shell')
 def test_a_short_sha_reads_the_run_it_names(home: _Home) -> None:
-    forgerunshow.ledger(home.client(), SHA, 'base', [{'job_ids': ['11'], 'lost': [OOM]}])
+    forgerunshow.ledger(home.client(), SHA, 'base', [{'job_ids': ['11'], 'lost': [OOM]}], {})
     home.files[f'run-{"f" * 40}-base-rounds.json.gz'] = b''  # PLANTED: another sha, never read
     shown = forgerunshow.show(home.client(), SHA[:7])
     assert shown[:2] == [f'{SHA[:12]}:', 'base: in flight']
@@ -163,7 +183,7 @@ def test_a_short_sha_reads_the_run_it_names(home: _Home) -> None:
 def test_an_ambiguous_short_sha_is_refused_naming_each_match(home: _Home) -> None:
     other = 'e' * 7 + 'a' * 33
     for sha in (SHA, other):
-        forgerunshow.ledger(home.client(), sha, 'base', [{'job_ids': ['11'], 'lost': []}])
+        forgerunshow.ledger(home.client(), sha, 'base', [{'job_ids': ['11'], 'lost': []}], {})
     with pytest.raises(ValueError, match='ambiguous') as refused:
         forgerunshow.show(home.client(), 'eeeeeee')
     assert SHA[:12] in str(refused.value)

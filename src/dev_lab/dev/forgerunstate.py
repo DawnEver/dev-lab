@@ -214,6 +214,9 @@ class Cluster(Protocol):
     def rounds(self, run: Run) -> list[dict[str, Any]]:
         """*run*'s rounds as its cluster state holds them; a folded one carries ``lost`` (what it failed or lost)."""
 
+    def handed(self, run: Run) -> dict[str, str]:
+        """Each test *run* collected and does not run -> the part it belongs to (its need-set, ``learn``)."""
+
     def cancel(self, run: Run) -> list[str]:
         """``scancel`` every job of *run*, started or not; the ids cancelled. Never for supersession."""
 

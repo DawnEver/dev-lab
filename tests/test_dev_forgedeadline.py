@@ -140,6 +140,8 @@ def test_every_forge_verb_runs_under_the_one_declared_deadline(monkeypatch: pyte
         (['pr', 'create', '--title', 't', '--head', 'pr/a/b', '--base', 'integrate/main'], 'write'),
         (['pr', 'close', '7', '--reason', 'why'], 'write'),
         (['pr', 'edit', '7', '--append-line', 'x'], 'write'),
+        (['issue', 'comment', '7', '--body', 'x'], 'write'),
+        (['issue', 'close', '7'], 'write'),
         (['pr', 'view', '7'], 'read'),
         (['issue', 'view', '7'], 'read'),
     ],

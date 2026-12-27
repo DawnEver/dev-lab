@@ -12,6 +12,10 @@ round folds. When the run ends its record (``run-<sha>-<part>-<req>.json.gz``) c
 final cells, and the reader takes the record over the ledger. Both names carry the sha, so the records prune keeps
 and drops them together.
 
+WHAT DID NOT RUN IS SAID TOO (:func:`not_run`): a test that needs what the part's hosts lack belongs to another part,
+which a repository may leave to nobody. Measured 2026-12-26: a need added to seven cases took their tests out of the
+count of reds, and no report said that none of them had been judged.
+
 THE READER (:func:`show`) needs a forge credential and nothing else: no ssh, no cluster, no tree.
 """
 
@@ -22,6 +26,7 @@ import gzip
 import json
 import re
 import sys
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -44,6 +49,7 @@ __all__ = [
     'ledger',
     'ledger_name',
     'main',
+    'not_run',
     'posted_rounds',
     'publish_rounds',
     'rerun_words',
@@ -91,9 +97,17 @@ def posted_rounds(rounds: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def ledger(client: Client, sha: str, part: str, rounds: Sequence[Mapping[str, Any]]) -> None:
-    """Replace *sha*'s *part* ledger on the records home with its folded *rounds*."""
-    body = {'sha': sha, 'part': part, 'rounds': posted_rounds(rounds)}
+def not_run(handed: Mapping[str, str]) -> list[str]:
+    """``not run here, needs learn: 7`` per part the tests of *handed* belong to, the most first."""
+    return [
+        f'  not run here, needs {part}: {count}'
+        for part, count in sorted(Counter(handed.values()).items(), key=lambda row: (-row[1], row[0]))
+    ]
+
+
+def ledger(client: Client, sha: str, part: str, rounds: Sequence[Mapping[str, Any]], handed: Mapping[str, str]) -> None:
+    """Replace *sha*'s *part* ledger on the records home with its folded *rounds* and what it left to other parts."""
+    body = {'sha': sha, 'part': part, 'rounds': posted_rounds(rounds), 'handed': dict(handed)}
     data = gzip.compress(json.dumps(body, sort_keys=True).encode('utf-8'), mtime=0)
     replace_named(client, ledger_name(sha, part), data)
 
@@ -112,7 +126,7 @@ def publish_rounds(
     if len(folded) <= run.rounds_posted:
         return run, lost, len(folded)
     try:
-        ledger(client, run.sha, run.platform, rounds)
+        ledger(client, run.sha, run.platform, rounds, cluster.handed(run))
     except ForgeCallFailed as failed:
         say(f'{tag}: could not publish round {len(folded) - 1}: {failed}')
         return run, lost, len(folded)
@@ -138,7 +152,7 @@ def _loss_line(one: Mapping[str, Any]) -> str:
 
 
 def _part_lines(part: str, body: Mapping[str, Any], *, final: bool) -> list[str]:
-    lines = [f'{part}: {"finished" if final else "in flight"}']
+    lines = [f'{part}: {"finished" if final else "in flight"}', *not_run(body.get('handed', {}))]
     for one in posted_rounds(body.get('rounds', ())) if final else body.get('rounds', ()):
         lost = one['lost']
         lines.append(f'  round {one["round"]}: {len(lost)} lost' if lost else f'  round {one["round"]}: clean')
