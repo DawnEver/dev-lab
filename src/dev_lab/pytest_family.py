@@ -101,7 +101,7 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
     pytest keeps every test's directory of a failed run (``tmp_path_retention_policy`` is ``all`` unless a repo says
     otherwise): one red of thousands left 0.6 to 1.2 GB, and four such runs a day filled a shared host (2026-12-27).
     """
-    made = getattr(item, 'funcargs', {}).get('tmp_path')
+    made = item.funcargs.get('tmp_path') if isinstance(item, pytest.Function) else None
     result = yield
     if made is not None and not item.stash.get(_FAILED, False):
         importlib.import_module('dev_lab.dev.testtemp').reclaim(made)

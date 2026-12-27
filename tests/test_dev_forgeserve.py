@@ -36,6 +36,7 @@ from dev_lab.dev import (
     _forgeproduce_box,
     _forgeserve_tidy,
     branchpolicy,
+    forgeaffinity,
     forgeclaim,
     forgehosts,
     forgepoller,
@@ -301,6 +302,7 @@ def _serve(
     monkeypatch.setattr(forgeservesteps, 'request_statuses', lambda *_a, **_k: None)  # test_dev_forgerequestreap.py
     monkeypatch.setattr(forgeservesteps, 'forge_queue', lambda *_a, **_k: (list(starving), []))
     monkeypatch.setattr(forgeserve, 'read_cards', lambda _client: on_forge)
+    monkeypatch.setattr(forgeaffinity, 'read_named', lambda *_a: None)  # the seat's claims: test_dev_forgeaffinity.py
     monkeypatch.setattr(forgepoller, 'elect', lambda _client, **_kw: elected)
     report = forgeserve.serve(
         tmp_path,
