@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from contextlib import nullcontext
 from typing import IO, TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
@@ -54,6 +55,7 @@ __all__ = [
     'failures',
     'findings',
     'item_result',
+    'kept_log',
     'shown',
     'slowest',
     'spawn_captured',
@@ -283,21 +285,40 @@ def cells(name: str, command: str, code: int, output: str) -> dict[str, TestCell
     return {one: TestCell(Cell(Status.REJECTED, reason=Reason('assertion', why))) for one, why in rows}
 
 
-def spawn_captured(command: list[str], *, cwd: Path) -> tuple[int, str]:
-    """Run *command*, streaming its merged output to this process's stdout; ``(exit code, that output)``."""
+def kept_log(root: Path, name: str) -> Path:
+    """Where a cluster item *name* keeps what its command says, in the run's tree: ``look reds`` reads it there."""
+    return root / '.lab-ci' / f'{re.sub("[^A-Za-z0-9]+", "-", name).strip("-")}.log'
+
+
+def spawn_captured(command: list[str], *, cwd: Path, keep: Path | None = None) -> tuple[int, str]:
+    """Run *command*, streaming its merged output to this process's stdout; ``(exit code, that output)``.
+
+    Each line shown also goes to *keep*, after what an earlier attempt left there: a task cut at its time limit
+    returns nothing and its node's scratch is gone with it. Measured 2026-12-27: one crate was cut on three commits in
+    a row and no record said which of its tests ran.
+    """
     seen: list[str] = []
-    with _door.popen(
-        command,
-        cwd=cwd,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        encoding='utf-8',
-        errors='replace',
-    ) as child:
+    if keep is not None:
+        keep.parent.mkdir(parents=True, exist_ok=True)
+    held = nullcontext() if keep is None else keep.open('a', encoding='utf-8', newline=chr(10))
+    with (
+        held as kept,
+        _door.popen(
+            command,
+            cwd=cwd,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding='utf-8',
+            errors='replace',
+        ) as child,
+    ):
         for line in child.stdout or ():
             if (text := shown(line.rstrip(chr(10)))) is not None:
                 emit(text, flush=True)
+                if kept is not None:
+                    kept.write(text + chr(10))
+                    kept.flush()
             seen.append(line)
         code = child.wait()
     return code, ''.join(seen)

@@ -22,6 +22,7 @@ from _gnu_userland import gnu_path
 from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant
 
+from dev_lab.dev._cargo_failures import kept_log
 from dev_lab.dev.hpcaccount import look, lookcheckout, looklock, lookmodule, lookproc, lookreds, lookslurm
 from dev_lab.dev.hpcaccount.fleet import Target
 from dev_lab.dev.hpcaccount.lookmodule import LICENSE_SOURCE
@@ -969,6 +970,27 @@ def test_the_reds_of_a_run_in_flight_are_folded_over_its_rounds(tmp_path: Path) 
     counted, found, *held = said.stdout.splitlines()
     assert (counted, found) == (lines[0], "== lines holding 'OpenDoors': 1")
     assert [json.loads(line)['id'] for line in held] == ['gap'], 'a word reaches the lines the reds leave out'
+
+
+def test_a_crate_still_running_or_cut_says_how_far_its_tests_came(tmp_path: Path) -> None:
+    node, streams = 'cargo test rust/a/Cargo.toml', tmp_path / 'tree' / '.lab-ci'
+    _stream(streams, 'r0.jsonl', 1000, {'item': 0, 'begin': 1}, {'item': 0, 'start': node})
+    kept_log(tmp_path / 'tree', node).write_text(
+        '     Running unittests src/lib.rs (deps/a-1)\ntest x::quick ... ok\n'
+        'test x::late has been running for over 60 seconds\ntest x::stuck has been running for over 60 seconds\n'
+        'test x::late ... ok\n',
+        encoding='utf-8',
+    )
+    done = subprocess.run(
+        [sys.executable, '-c', lookreds.FOLD, str(tmp_path), 'cargo'], capture_output=True, text=True, check=True,
+        encoding='utf-8',
+    )  # fmt: skip
+    assert done.stdout.splitlines()[-4:] == [
+        node,
+        '  Running unittests src/lib.rs (deps/a-1)',
+        '  over 60 s and not ended: x::stuck',
+        '  last line: test x::late ... ok',
+    ]
 
 
 def test_a_word_of_reds_is_one_quoted_argument() -> None:
