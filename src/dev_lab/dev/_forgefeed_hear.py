@@ -249,6 +249,16 @@ def hear_feed(
     by_task: dict[str, str] | None = None
     heard_repos: list[str] = []
     declared = sorted(set(forges), key=lambda f: f.identity)
+    # FIRST, for it is one host and the repositories are many: on a slow box they spent the tick, and every session of
+    # the machine lapsed from the server's presence, unheard (2026-12-27).
+    try:  # SERVER MAIL (B161): this machine's sessions beat on the server mailbox and hear it, when one is declared
+        if (server := mailserver.server_for(clients, declared)) is not None:
+            held = session_seats(subs, ledger_seats() if by_task is None else by_task)
+            host = socket.gethostname()
+            mailserver.heartbeat(server, held, harness='claude', machine=host, hears='server')
+            hear_server(server, held, machine=host)
+    except (ForgeCallFailed, OSError, ValueError) as failed:
+        (faults if faults is not None else []).append(f'server mail: {str(failed).splitlines()[0]}')
     for forge in declared:
         try:
             threads = read_feed(clients(forge))
@@ -274,14 +284,6 @@ def hear_feed(
                     (faults if faults is not None else []).append(
                         f'{thread.key} inbox messages: {str(failed).splitlines()[0]}'
                     )
-    try:  # SERVER MAIL (B161): this machine's sessions beat on the server mailbox and hear it, when one is declared
-        if (server := mailserver.server_for(clients, declared)) is not None:
-            held = session_seats(subs, ledger_seats() if by_task is None else by_task)
-            host = socket.gethostname()
-            mailserver.heartbeat(server, held, harness='claude', machine=host, hears='server')
-            hear_server(server, held, machine=host)
-    except (ForgeCallFailed, OSError, ValueError) as failed:
-        (faults if faults is not None else []).append(f'server mail: {str(failed).splitlines()[0]}')
     return tuple(heard_repos)
 
 
