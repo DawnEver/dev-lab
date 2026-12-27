@@ -7,9 +7,12 @@ heard while the beat is fresh and covers its open PRs. Each test plants its cont
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import os
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,6 +24,7 @@ from lab_commons.liveness import creation_stamp
 from dev_lab.dev import (
     _forgefeed_hear,
     _forgefeed_inbox,
+    _forgefeed_mail,
     forgefeed,
     forgefeedstatus,
     forgethreads,
@@ -220,14 +224,37 @@ def test_a_repository_the_forge_cannot_answer_is_a_fault_and_the_others_are_stil
     assert any('#1 ' in line for line in _alpha())
 
 
-def test_the_machine_is_heard_by_the_mail_server_before_any_repository_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    """2026-12-27: fourteen repositories spent a slow box's tick, and its sessions lapsed from the server's presence."""
-    order: list[str] = []
-    monkeypatch.setattr(_forgefeed_hear.mailserver, 'server_for', lambda *_a: order.append('mail'))
-    monkeypatch.setattr(_forgefeed_hear, 'read_feed', lambda _c: order.append('repository') or ())
-    one = RepoForge([], name='one')
-    _hear(one)
-    assert order == ['mail', 'repository']
+def test_mail_is_heard_while_a_tick_is_still_at_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-27: a tick of 14 minutes heard mail once, at its start. PLANTED: a tick that waits for mail."""
+    passes: list[str] = []
+    twice = threading.Event()
+
+    def heard(_clients: object, _forges: object) -> list[tuple[str, str]]:
+        passes.append('mail')
+        if len(passes) == 1:
+            msg = 'the server does not answer'
+            raise OSError(msg)
+        twice.set()
+        return []
+
+    monkeypatch.setattr(_forgefeed_mail, 'hear_mail', heard)
+    monkeypatch.setattr(_forgefeed_mail, 'beside', functools.partial(_forgefeed_mail.beside, every_s=0.01))
+    monkeypatch.setattr(forgefeed, 'poll_once', lambda **_k: twice.wait(20) or pytest.fail('mail waited for the tick'))
+    yields = iter(['', 'stop'])
+    forgefeed.run(
+        clients=lambda _f: StateForge(), every_s=0, sleep=lambda _s: None, yielding=lambda: next(yields),
+        sweep=list,
+    )  # fmt: skip
+    assert len(passes) >= 2, 'and a pass that failed did not end the hearing'
+    ended = len(passes)
+    time.sleep(0.05)
+    assert len(passes) == ended, 'the thread ends with the hearer'
+
+
+def test_a_process_that_is_not_the_hearer_hears_no_mail(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_forgefeed_mail, 'hear_mail', lambda *_a: pytest.fail('two processes at one cursor'))
+    with _forgefeed_mail.beside(lambda _f: StateForge(), list, on=False, every_s=0.01):
+        time.sleep(0.05)
 
 
 class RateLimitedForge(RepoForge):

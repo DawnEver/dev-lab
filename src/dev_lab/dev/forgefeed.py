@@ -76,6 +76,7 @@ from lab_commons.log import emit
 from dev_lab.dev import (
     _forgefeed_hear,
     _forgefeed_inbox,
+    _forgefeed_mail,
     _forgefeed_session,
     branchpolicy,
     forgealarm,
@@ -318,7 +319,7 @@ def run(
     """
     period = tick_s() if every_s is None else every_s
     duty_every = branchpolicy.prune_duty_s()
-    with held(stall_s=STALL_INTERVALS * period) as mine:
+    with held(stall_s=STALL_INTERVALS * period) as mine, _forgefeed_mail.beside(clients, _forges, on=mine):
         if not mine:
             return 1
         while not (why := yielding()):
@@ -328,12 +329,13 @@ def run(
             with contextlib.suppress(OSError):  # a reap the OS refuses is retried next tick, never a reason to stop
                 for line in sweep():
                     emit(line, err=True)
-            with contextlib.suppress(OSError, ValueError):  # the wave audit is news, never a reason to stop hearing
-                forgewaves.refresh(endpoint_send)
-            with contextlib.suppress(OSError, ValueError):  # a scratch record is news, never a reason to stop hearing
-                scratchcensus.tick(_checkouts())
-            with contextlib.suppress(OSError, ValueError):  # a waiting question is news, never a reason to stop hearing
-                taskasks.tick(forgealarm.sound)
+            for news in (  # the wave audit, a scratch record, a waiting question
+                lambda: forgewaves.refresh(endpoint_send),
+                lambda: scratchcensus.tick(_checkouts()),
+                lambda: taskasks.tick(forgealarm.sound),
+            ):
+                with contextlib.suppress(OSError, ValueError):  # never a reason to stop hearing
+                    news()
             sleep(period)
         emit(why, err=True)
         return YIELDED
