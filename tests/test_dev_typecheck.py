@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
+from lab_commons.box import NotAdmitted, Refused
 from lab_commons.proc import SystemMemory
 
-from dev_lab.dev import typecheck
+from dev_lab.dev import _typecheck_room, typecheck
 from dev_lab.dev._ownerdag_tree import PythonTree
 from dev_lab.dev.verifysteps import LINT_STEPS
 
 TREE = PythonTree('pkg', 'src/pkg', 'pkg_native')
+
+
+@pytest.fixture(autouse=True)
+def _a_box_with_room(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every claim is admitted: whether this host has 4 GB free now is no fact of these tests."""
+    monkeypatch.setattr(_typecheck_room, 'hold', lambda *_a, **_k: contextlib.nullcontext())
 
 
 @pytest.mark.parametrize(
@@ -217,7 +226,7 @@ def test_only_the_first_shard_runs_the_all_platform_judgment(tmp_path: Path, mon
         return _clean_report(argv, **kwargs)
 
     monkeypatch.setattr(typecheck._door, 'run', recorded)
-    monkeypatch.setattr(typecheck, '_free_memory', lambda: None)  # macOS asks two programs for it
+    monkeypatch.setattr(typecheck, 'free_memory', lambda: None)  # macOS asks two programs for it
     monkeypatch.setenv('DEV_LAB_SHARD', '2/4')
     out = io.StringIO()
     monkeypatch.setattr('sys.stdout', out)
@@ -242,15 +251,15 @@ def test_concurrent_platforms_are_bounded_by_the_free_memory(memory: int | None,
     MEASURED: three concurrent pyright runs took ~3 min on a 16 GB runner and each passed 1200 s on a 7 GB macOS one,
     where one alone took ~4 min.
     """
-    assert typecheck.platform_workers(memory) == workers
+    assert _typecheck_room.platform_workers(memory, 3) == workers
 
 
 def test_what_other_programs_hold_is_not_free(monkeypatch: pytest.MonkeyPatch) -> None:
     """PLANTED: a 32 GB box with 10 GB free and a 4 GB margin runs one, where its total would have said three."""
     held = SystemMemory(total_bytes=32 * 1024**3, available_bytes=10 * 1024**3)
-    monkeypatch.setattr(typecheck, 'system_memory', lambda: held)
-    monkeypatch.setattr(typecheck, 'reserve_mem_gb', lambda: 4.0)
-    assert typecheck.platform_workers(typecheck._free_memory()) == 1
+    monkeypatch.setattr(_typecheck_room, 'system_memory', lambda: held)
+    monkeypatch.setattr(_typecheck_room, 'reserve_mem_gb', lambda: 4.0)
+    assert _typecheck_room.platform_workers(_typecheck_room.free_memory(), 3) == 1
 
 
 def test_a_timed_out_pyright_is_refused_with_its_cause_and_door(
@@ -270,3 +279,56 @@ def test_a_timed_out_pyright_is_refused_with_its_cause_and_door(
     text = out.getvalue()
     assert 'TYPES-RATCHET: pyright did not finish within 1200 s' in text
     assert 'Door:' in text
+
+
+def test_each_pyright_run_holds_its_memory_on_the_box_while_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three runs of 3.8 GB stood on no ledger (2026-12-27), so the box named no holder to the build it refused."""
+    _repo(tmp_path, 'linux = { alpha = 1 }')
+    held: list[Mapping[str, float]] = []
+    seen: list[int] = []
+
+    @contextlib.contextmanager
+    def hold(demand: Mapping[str, float], *_a: object, **_k: object) -> Iterator[None]:
+        held.append(demand)
+        yield
+        held.pop()
+
+    def ran(argv: list[str], **_: object) -> object:
+        seen.append(len(held))
+        assert held[0]['mem_gb'] == _typecheck_room.MEMORY_GB
+        return _clean_report(argv)
+
+    monkeypatch.setattr(_typecheck_room, 'UNENFORCED_PLATFORMS', frozenset())
+    monkeypatch.setattr(_typecheck_room, 'hold', hold)
+    monkeypatch.setattr(typecheck._door, 'run', ran)
+    assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux') == typecheck.CLEAN
+    assert seen == [1]
+    assert held == [], 'the claim ends with the run'
+
+
+@pytest.mark.parametrize(
+    ('refusal', 'verdict', 'said'),
+    [
+        (NotAdmitted('not admitted: memory, held by verify:other'), typecheck.ERRORED, 'held by verify:other'),
+        (Refused('pyright: larger than this box, refused at once'), typecheck.CLEAN, 'no owner above its record'),
+    ],
+)
+def test_a_box_without_room_is_named_and_one_too_small_still_judges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal: Refused, verdict: int, said: str
+) -> None:
+    """A full box is a refusal naming its holder; a box smaller than one run judges unclaimed, as before."""
+    _repo(tmp_path, 'linux = { alpha = 1 }')
+
+    @contextlib.contextmanager
+    def hold(*_a: object, **_k: object) -> Iterator[None]:
+        raise refusal
+        yield
+
+    monkeypatch.setattr(_typecheck_room, 'UNENFORCED_PLATFORMS', frozenset())
+    monkeypatch.setattr(_typecheck_room, 'hold', hold)
+    monkeypatch.setattr(typecheck._door, 'run', lambda argv, **_: _clean_report(argv))
+    out = io.StringIO()
+    assert typecheck.check(tmp_path, handle=out, platform='linux') == verdict
+    assert said in out.getvalue()

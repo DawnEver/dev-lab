@@ -10,7 +10,8 @@ resolves ``sys.platform`` branches and platform stubs, so one tree counts differ
 judged only against its own record (``--pythonplatform`` is passed, so any host measures any of them). A judgment
 with no ``--platform`` -- verify's lint step -- judges ALL THREE, so a regression only darwin or windows resolves is
 red on the PR's linux ``tests/base``, not first on the nightly run (user ruling 2026-12-15): as many at once as the
-host's memory holds (:func:`platform_workers`), and ONCE per part -- a sharded part's shard 1 alone. An
+host's memory holds, each run CLAIMED on the box (:mod:`dev_lab.dev._typecheck_room`), and ONCE per part -- a
+sharded part's shard 1 alone. An
 owner is the child package of the repo's package a file lies in (``src/<package>/<owner>/...``, the OWNER-DAG
 owners), a module directly in the package counting as the package's own name, and any other file its top
 directory (``tests``, ``scripts``). A count ABOVE the record is refused as a regression, and so is an owner
@@ -49,13 +50,13 @@ from typing import IO, TYPE_CHECKING, Final, cast
 
 import lab_commons.launch as _door
 import tomlkit
+from lab_commons.box import Refused
 from lab_commons.log import emit
-from lab_commons.proc import system_memory
 
 from dev_lab.dev import harness
 from dev_lab.dev._ownerdag_tree import python_tree
+from dev_lab.dev._typecheck_room import free_memory, platform_workers, room
 from dev_lab.dev.family import declared_table
-from dev_lab.dev.heavybox import GB, reserve_mem_gb
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -203,12 +204,10 @@ _CRASH_LINES: Final = 8
 #: One pyright run's bound. MEASURED (dev-lab CI, pyright 1.1.414, ~4300 errors): one platform ~4 min on a 3-core
 #: 7 GB macOS runner, three concurrent ~3 min on a 16 GB one -- so 1200 s is a 5x margin over one run.
 BOUND_S: Final = 1200
-#: Memory one concurrent pyright run is given (MEASURED: three on 7 GB each passed 1200 s; three on 16 GB ~3 min).
-_MEMORY_PER_RUN: Final = 4 * 1024**3
 
 
 class PyrightCrashedError(RuntimeError):
-    """Pyright exited 2+ (a crash, a config or runtime error) rather than reporting counts; carries its diagnosis."""
+    """Pyright reported no counts (a crash, a config or runtime error, a stall, no room); carries its diagnosis."""
 
 
 def crash_diagnosis(returncode: int, stderr: str, stdout: str) -> str:
@@ -230,16 +229,22 @@ def crash_diagnosis(returncode: int, stderr: str, stdout: str) -> str:
 def _measure(root: Path, pyright: tuple[str, ...], key: str) -> dict[str, object]:
     argv = [*pyright, '--outputjson', '--pythonplatform', _KEYS[key], '--pythonpath', sys.executable]
     try:
-        done = _door.run(
-            argv,
-            cwd=root,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
-            check=False,
-            timeout=BOUND_S,
+        with room(root, key, BOUND_S):
+            done = _door.run(
+                argv,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+                check=False,
+                timeout=BOUND_S,
+            )
+    except Refused as full:
+        msg = (
+            f'{RULE_ID}: the {key} types were not judged, the box had no room: {full}\nDoor: run it again; {_DETAILS}\n'
         )
+        raise PyrightCrashedError(msg) from None
     except subprocess.TimeoutExpired:
         msg = (
             f'{RULE_ID}: pyright did not finish within {BOUND_S} s for {key} (one run takes ~4 min): the host stalled\n'
@@ -364,26 +369,11 @@ def _check_every_platform(root: Path, *, handle: IO[str]) -> int:
         out = io.StringIO()
         return check(root, handle=out, platform=key), out.getvalue()
 
-    with ThreadPoolExecutor(max_workers=platform_workers(_free_memory())) as pool:
+    with ThreadPoolExecutor(max_workers=platform_workers(free_memory(), len(_KEYS))) as pool:
         verdicts = list(pool.map(judged, sorted(_KEYS)))
     for text in dict.fromkeys(text for _, text in verdicts):
         handle.write(text)
     return max(code for code, _ in verdicts)
-
-
-def _free_memory() -> int | None:
-    """What this host has free now past the margin its box keeps, in bytes; ``None`` when it cannot be read."""
-    memory = system_memory()
-    return None if memory is None else max(0, memory.available_bytes - int(reserve_mem_gb() * GB))
-
-
-def platform_workers(memory: int | None) -> int:
-    """How many platforms' pyright runs fit in the free *memory* at once, 1..3 (unknown: 1).
-
-    MEASURED 2026-12-25: decided by the host's total, three runs of 3.4 GB each left 0.6 GB on a 32 GB box in use, and
-    every session on it crawled.
-    """
-    return 1 if memory is None else max(1, min(len(_KEYS), memory // _MEMORY_PER_RUN))
 
 
 def _judging_shard() -> str:
