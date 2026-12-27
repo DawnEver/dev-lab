@@ -76,6 +76,28 @@ def test_a_fresh_sync_to_the_line_head_carries_its_files(tmp_path, library) -> N
     assert (root / 'recipes' / 'b.toml').read_text(encoding='utf-8') == 'b = 2\n'
 
 
+def test_two_syncs_of_one_tree_at_once_both_end_with_the_pin(tmp_path, library, monkeypatch) -> None:
+    """2026-12-27: two parts of a cluster run prepared one tree, and one died on the clone of the other."""
+    repo, rev, _ = library
+    root = _consumer(tmp_path, repo.as_uri(), rev)
+    (dep,) = datadeps.declared(root)
+    real, inner = datadeps._at, []
+
+    def while_another_finishes(checkout: Path, asked: datadeps.DataDep) -> None:
+        real(checkout, asked)
+        if not inner:  # PLANTED: the second sync runs whole between this one's clone and its place
+            inner.append('begun')
+            inner.append(datadeps.sync(root, dep))
+
+    monkeypatch.setattr(datadeps, '_at', while_another_finishes)
+    said = datadeps.sync(root, dep)
+    assert inner[1].endswith(f'at {rev[:12]}')
+    assert 'another sync brought' in said
+    assert datadeps.stale(root, dep) is None
+    left = [one.name for one in (root / dep.path).parent.iterdir() if one.name.startswith('.') and one.name != '.git']
+    assert left == [], 'the copy that came second is gone'
+
+
 def test_a_copy_at_another_commit_is_stale_and_named(tmp_path, library) -> None:
     """PLANTED: the copy here is the line head, the pin is the first commit -- the reader must refuse it."""
     repo, first, second = library

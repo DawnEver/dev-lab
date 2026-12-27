@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -479,6 +480,53 @@ def test_a_pass_on_another_host_lands_here_without_compiling(
     assert 'compiled on another host' in capsys.readouterr().out
     shelf.clear()
     assert _door(compile_=lambda *_a: pytest.fail('asked the forge again')) == 0, 'and is held here from now on'
+
+
+def test_the_day_a_python_was_built_is_no_part_of_the_key_and_what_the_build_reads_is(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-27: two hosts with CPython 3.14.10, built on different days, did not take each other's pass."""
+
+    def asked() -> dict[str, object]:
+        return compilereceipt.key(repo, 'a' * 40, MANIFEST, ('check',))
+
+    here = asked()
+    with monkeypatch.context() as other:
+        rebuilt = re.sub(r'\([^)]*, \d\d:\d\d:\d\d\)', '(main, Nov 11 2099, 00:19:45)', compilereceipt.sys.version)
+        assert rebuilt != compilereceipt.sys.version, 'PLANTED: the same Python, built on another day'
+        other.setattr(compilereceipt.sys, 'version', rebuilt)
+        assert asked() == here
+    real = compilereceipt.sysconfig.get_config_var
+    for flag in ('Py_GIL_DISABLED', 'Py_DEBUG', 'EXT_SUFFIX'):
+        with monkeypatch.context() as other:
+            other.setattr(
+                compilereceipt.sysconfig, 'get_config_var', lambda name, f=flag: 'other' if name == f else real(name)
+            )
+            assert asked() != here, f'PLANTED CONTROL: {flag}'
+    for owner, name, value in (
+        (compilereceipt.sys, 'version_info', (3, 15, 0, 'final', 0)),
+        (compilereceipt.platform, 'python_implementation', lambda: 'PyPy'),
+        (compilereceipt.platform, 'machine', lambda: 'ARM64'),
+        (compilereceipt.struct, 'calcsize', lambda _code: 4),
+    ):
+        with monkeypatch.context() as other:
+            other.setattr(owner, name, value)
+            assert asked() != here, f'PLANTED CONTROL: {name}'
+
+
+def test_a_pass_the_forge_never_took_is_given_to_it_when_it_is_next_relied_on(
+    repo: Path, shelf: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-27: a lane held a pass recorded before the forge was asked, and its rerun sent nothing."""
+    _ahead(repo)
+    monkeypatch.chdir(repo)
+    assert _door(compile_=_fake) == 0
+    (sent,) = shelf.items()
+    shelf.clear()  # as a pass older than the shared records, or one written while the forge did not answer
+    assert _door(compile_=lambda *_a: pytest.fail('compiled again')) == 0
+    assert shelf == dict([sent])
+    monkeypatch.setattr(compilereceipt, 'replace_named', lambda *_a: pytest.fail('PLANTED CONTROL: sent twice'))
+    assert _door(compile_=lambda *_a: pytest.fail('compiled again')) == 0
 
 
 def test_a_pass_of_another_toolchain_answers_nothing_here(repo: Path, shelf: dict[str, bytes]) -> None:

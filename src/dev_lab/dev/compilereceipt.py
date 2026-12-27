@@ -9,10 +9,11 @@ The receipts lie in the git COMMON directory (:func:`path_of`), so every worktre
 shares them.
 
 ANOTHER HOST'S PASS COUNTS (:func:`publish`, :func:`fetched`): a pass goes to the forge's records home under its key's
-name, and a host that holds none of its own asks there before it compiles. The key names the Rust host triple, the
-Python build and the flags, so a pass on another system or toolchain answers nothing here. Measured 2026-12-26: a
-landing waited over an hour for 3.4 GB of memory on one host, and no pass from a host with room could stand in. A forge
-that does not answer costs one line, never a verdict: the caller compiles as before.
+name, and a host that holds none of its own asks there before it compiles. The key names the Rust host triple, what
+the build reads of the Python (:func:`interpreter`) and the flags, so a pass on another system or toolchain answers
+nothing here. Measured 2026-12-26: a landing waited over an hour for 3.4 GB of memory on one host, and no pass from a
+host with room could stand in. A forge that does not answer costs one line, never a verdict: the caller compiles as
+before.
 """
 
 from __future__ import annotations
@@ -21,7 +22,9 @@ import hashlib
 import json
 import platform
 import shutil
+import struct
 import sys
+import sysconfig
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -37,10 +40,32 @@ from dev_lab.dev.forgerecordkeep import COMPILE_RECEIPT
 from dev_lab.dev.forgerecords import read_named, replace_named
 from dev_lab.dev.harness import child_env
 
-__all__ = ['fetched', 'held', 'key', 'path_of', 'publish', 'write']
+__all__ = ['fetched', 'held', 'interpreter', 'key', 'path_of', 'publish', 'write']
 
 #: What changes how rustc compiles without being in the tree.
 _FLAGS: Final = ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS')
+#: What pyo3-build-config 0.30 asks sysconfig for and turns into a ``cfg`` of the crates.
+_PYTHON_CONFIG: Final = (
+    'Py_GIL_DISABLED', 'Py_DEBUG', 'Py_REF_DEBUG', 'Py_TRACE_REFS', 'COUNT_ALLOCS', 'Py_ENABLE_SHARED', 'LDVERSION',
+    'EXT_SUFFIX', 'PYTHONFRAMEWORK',
+)  # fmt: skip
+
+
+def interpreter() -> dict[str, object]:
+    """The running Python as a crate's build reads it: implementation, version, pointer width, ABI, debug.
+
+    NEVER ``sys.version``: it names the day this copy was built, which no build reads. Measured 2026-12-27: the pass of
+    a host with the same CPython 3.14.10 of another day could not stand in for a landing. The library's directory and
+    the executable are this host's paths and serve linking, which a check never does.
+    """
+    return {
+        'implementation': platform.python_implementation(),
+        'version': '.'.join(map(str, sys.version_info)),
+        'machine': platform.machine(),
+        'platform': sysconfig.get_platform(),
+        'pointer': struct.calcsize('P'),
+        'config': {name: sysconfig.get_config_var(name) for name in _PYTHON_CONFIG},
+    }
 
 
 def key(root: Path, inputs: str, manifest: str, command: Sequence[str]) -> dict[str, object]:
@@ -55,7 +80,7 @@ def key(root: Path, inputs: str, manifest: str, command: Sequence[str]) -> dict[
         'manifest': manifest,
         'command': list(command),
         'rustc': said,
-        'python': f'{sys.version} {platform.machine()}',
+        'python': interpreter(),
         'flags': {name: env.get(name, '') for name in _FLAGS},
     }
 
@@ -107,9 +132,16 @@ def fetched(root: Path, asked: dict[str, object]) -> str:
 
 
 def publish(root: Path, asked: dict[str, object]) -> None:
-    """Give the pass of *asked* recorded here to every other host; a forge that refuses it costs one line."""
+    """Give the pass of *asked* recorded here to every other host; a forge that refuses it costs one line.
+
+    What the forge already holds is not sent again, so a caller asks for every pass it relies on: one recorded before
+    the forge was asked, or while it did not answer, is known to this host alone (2026-12-27: a lane that had passed
+    could not hand its pass to the landing on another host without compiling again).
+    """
     try:
-        replace_named(unprompted_client(root), _shared_name(root, asked), path_of(root, asked).read_bytes())
+        client, name = unprompted_client(root), _shared_name(root, asked)
+        if read_named(client, name) is None:
+            replace_named(client, name, path_of(root, asked).read_bytes())
     except (OSError, ValueError) as failed:
         emit(f'[compiled] the pass is recorded on this host alone, the forge did not take it: {failed}', err=True)
 

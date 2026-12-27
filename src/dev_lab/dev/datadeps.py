@@ -29,8 +29,11 @@ ONE DECLARATION (``pyproject.toml``)::
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
+import secrets
+import shutil
 import subprocess
 import tomllib
 from dataclasses import dataclass
@@ -43,6 +46,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.testtemp import writable_retry
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -141,28 +145,57 @@ def stale(root: Path, dep: DataDep) -> str | None:
 
 
 def sync(root: Path, dep: DataDep) -> str:
-    """Make *root*/``path`` a checkout of *dep*'s pin; what it did. RAISES :class:`DataRefused`."""
+    """Make *root*/``path`` a checkout of *dep*'s pin; what it did. RAISES :class:`DataRefused`.
+
+    A new copy is made whole beside its place and moved there, so two syncs of one tree never write one checkout: the
+    parts of a cluster run prepare the same tree at once, and one of them died on the clone of the other (2026-12-27).
+    """
     checkout = root / dep.path
-    cloned = not (checkout / '.git').exists()
-    if cloned:
+    if not (checkout / '.git').exists():
         if checkout.exists() and any(checkout.iterdir()):
             msg = f'{checkout} exists and is not a git checkout: move it aside, then run `{SYNC}`'
             raise DataRefused(msg)
-        _network('clone', '-q', '--no-checkout', dep.url, str(checkout))
-    elif (origin := _git(checkout, 'remote', 'get-url', 'origin').stdout.strip()) != dep.url:
+        return _fresh(checkout, dep)
+    if (origin := _git(checkout, 'remote', 'get-url', 'origin').stdout.strip()) != dep.url:
         msg = f'{checkout} clones {origin}, the declaration names {dep.url}'
         raise DataRefused(msg)
-    elif _git(checkout, 'status', '--porcelain').stdout.strip():
+    if _git(checkout, 'status', '--porcelain').stdout.strip():
         msg = f'{checkout} has local changes: commit them to {dep.url} or discard them, then run `{SYNC}`'
         raise DataRefused(msg)
-    if not cloned and _head(checkout) == dep.rev:  # a --no-checkout clone at the rev has no files yet
+    if _head(checkout) == dep.rev:
         return f'{dep.name}: already at {dep.rev[:12]}'
+    _at(checkout, dep)
+    return f'{dep.name}: {checkout} at {dep.rev[:12]}'
+
+
+def _fresh(checkout: Path, dep: DataDep) -> str:
+    """Clone *dep* at its pin under a name of this process, then give it its place, or take the one that came first."""
+    checkout.parent.mkdir(parents=True, exist_ok=True)
+    made = checkout.with_name(f'.{checkout.name}-{secrets.token_hex(6)}')  # two nodes may share a process number
+    try:
+        _network('clone', '-q', '--no-checkout', dep.url, str(made))
+        _at(made, dep)
+        with contextlib.suppress(OSError):
+            checkout.rmdir()  # an empty directory in its place: a rename onto one is refused on Windows
+        try:
+            made.rename(checkout)
+        except OSError:
+            if _head(checkout) != dep.rev:  # nobody else put the pin there
+                raise
+            return f'{dep.name}: another sync brought {dep.rev[:12]}'
+    finally:
+        if made.exists():
+            shutil.rmtree(made, onexc=writable_retry)
+    return f'{dep.name}: {checkout} at {dep.rev[:12]}'
+
+
+def _at(checkout: Path, dep: DataDep) -> None:
+    """Put *checkout* on *dep*'s pin, fetched when the clone lacks it."""
     if _git(checkout, 'cat-file', '-e', f'{dep.rev}^{{commit}}').returncode != 0:
         _network('fetch', '-q', '--no-tags', 'origin', dep.rev, cwd=checkout)
     if (done := _git(checkout, 'checkout', '-q', '--detach', dep.rev)).returncode != 0:
         msg = f'checking out {dep.rev} in {checkout} failed: {done.stderr.strip()}'
         raise DataRefused(msg)
-    return f'{dep.name}: {checkout} at {dep.rev[:12]}'
 
 
 def _line_head(dep: DataDep) -> str:

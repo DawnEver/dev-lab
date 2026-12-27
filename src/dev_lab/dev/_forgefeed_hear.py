@@ -13,10 +13,11 @@ new message on it is delivered WHOLE to every session here whose subscribed task
 once per session (:func:`hear_mailbox`).
 
 SERVER MAIL (toolchain B161, D267: the primary path between hosts): with a server mailbox declared
-(:func:`~dev_lab.dev.mailserver.server_for`), each tick beats every session here as live and hearing it, then reads
-the server for each seat and session id held here, past a machine cursor (:func:`hear_server`); each message is
-delivered WHOLE once per session through the same inbox door and receipted on the server (``mail status``). A
-``ping`` is answered by the hearer itself with a ``pong`` (:func:`dev_lab.dev.mail.pong`), never shown to the agent.
+(:func:`~dev_lab.dev.mailserver.server_for`), a thread beside the tick (:mod:`dev_lab.dev._forgefeed_mail`) beats
+every session here as live and hearing it, then reads the server for each seat and session id held here, past a machine
+cursor (:func:`hear_server`); each message is delivered WHOLE once per session through the same inbox door and
+receipted on the server (``mail status``). A ``ping`` is answered by the hearer itself with a ``pong``
+(:func:`dev_lab.dev.mail.pong`), never shown to the agent.
 """
 
 from __future__ import annotations
@@ -25,7 +26,6 @@ import contextlib
 import functools
 import json
 import re
-import socket
 import time
 from typing import TYPE_CHECKING, Final
 
@@ -249,16 +249,6 @@ def hear_feed(
     by_task: dict[str, str] | None = None
     heard_repos: list[str] = []
     declared = sorted(set(forges), key=lambda f: f.identity)
-    # FIRST, for it is one host and the repositories are many: on a slow box they spent the tick, and every session of
-    # the machine lapsed from the server's presence, unheard (2026-12-27).
-    try:  # SERVER MAIL (B161): this machine's sessions beat on the server mailbox and hear it, when one is declared
-        if (server := mailserver.server_for(clients, declared)) is not None:
-            held = session_seats(subs, ledger_seats() if by_task is None else by_task)
-            host = socket.gethostname()
-            mailserver.heartbeat(server, held, harness='claude', machine=host, hears='server')
-            hear_server(server, held, machine=host)
-    except (ForgeCallFailed, OSError, ValueError) as failed:
-        (faults if faults is not None else []).append(f'server mail: {str(failed).splitlines()[0]}')
     for forge in declared:
         try:
             threads = read_feed(clients(forge))
