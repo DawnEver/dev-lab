@@ -36,5 +36,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'taskdecider',  # the decider seat, split from taskauthority (module-size band, 2026-12-04), new here
     'taskbatch',  # several task decisions under one user approval, and the seat field (D426/D427, #1311), new here
     'taskmigrate',  # the one-time move of a checkout's retired task store into the ledger, new here
+    'taskreprove',  # ORIGINAL: 2026-12-27, a user ruling proven again where its transcript is
     'taskpublish',  # ORIGINAL: 2026-11-27, the ledger pushes its own write (v1 FAM-15), new here
 )
