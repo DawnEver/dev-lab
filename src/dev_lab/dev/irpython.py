@@ -46,6 +46,8 @@ UNIT_LIBRARIES: Final = frozenset({'pint'})
 _UNIT_ARITHMETIC_CALLS: Final = frozenset({'log', 'log10', 'log2', 'power', 'exp', 'exp2'})
 #: Field-spec references the boundary converts against: generated code passes them, never computes with them.
 _UNIT_REFERENCE_ATTRIBUTES: Final = frozenset({'gauge', 'db'})
+#: What :func:`_table` assigns to each class once all are defined, declared in the class for a type checker.
+_CLASS_TABLE: Final = {'name': 'str', 'version': 'str', 'bounds': '_rt.Bounds', 'fields': 'tuple[F, ...]'}
 _SCALAR_HINTS: Final = {'bool': 'bool', 'int': 'int', 'float': 'float', 'complex': 'complex', 'str': 'str'}
 
 
@@ -134,8 +136,7 @@ def _spec(ir: IR, f: Field, ref: TypeRef, here: str, *, name: str) -> str:
     if name and (checks := enforced(ir, f)):
         parts.append(f'checks={checks!r}')
     if name and f.unique_by:
-        attrs = [f'r.{_py_attr(ir, ref, key)}' for key in f.unique_by]
-        parts.append(f'key=lambda r: {attrs[0] if len(attrs) == 1 else f"({', '.join(attrs)})"}')
+        parts.append(f'key=attrgetter({", ".join(repr(_py_attr(ir, ref, key)) for key in f.unique_by)})')
     return f'F({", ".join(parts)})'
 
 
@@ -169,9 +170,16 @@ def _record(ir: IR, record: Record) -> list[str]:
     if record.rest:
         lines.append(f'    rest: dict[str, object] | None = None  # every undeclared key, a foreign:{record.rest}')
     names = [f.py_name for f in record.fields] + (['rest'] if record.rest else [])
-    lines += ['    _ir_dims: dict | None = _rt.ir_dims()', '', '    __post_init__ = _rt.post_init', '']
-    lines += ['    def _ir_values(self) -> tuple:', f'        return ({"".join(f"self.{n}, " for n in names)})', '']
-    lines += ['    def _ir_set(self, values: tuple, dims: dict) -> None:']
+    lines += [
+        '    _ir_dims: _rt.Dims | None = _rt.ir_dims()',
+        *(f'    _ir_{name}: ClassVar[{hint}]' for name, hint in _CLASS_TABLE.items()),
+        '',
+        '    __post_init__ = _rt.post_init',
+        '',
+    ]
+    lines += ['    def _ir_values(self) -> tuple[object, ...]:']
+    lines += [f'        return ({"".join(f"self.{n}, " for n in names)})', '']
+    lines += ['    def _ir_set(self, values: tuple[object, ...], dims: _rt.Dims) -> None:']
     lines += [f'        object.__setattr__(self, {n!r}, values[{i}])' for i, n in enumerate(names)]
     lines.append("        object.__setattr__(self, '_ir_dims', dims)")
     return lines
@@ -220,10 +228,13 @@ def render_module(ir: IR, name: str) -> str:
         f'"""GENERATED from {sources[0]} by dev_lab.dev.irschema; do not edit, never commit."""',
         '',
         '# ruff: noqa',
+        '# pyright: reportUnusedImport=false, reportPrivateUsage=false',  # one import block; a class's own table
         'from __future__ import annotations',
         '',
         'from dataclasses import dataclass',
         'from enum import Enum',
+        'from operator import attrgetter',
+        'from typing import ClassVar',
         '',
         'import numpy as np',
         'from numpy.typing import NDArray',
@@ -237,7 +248,7 @@ def render_module(ir: IR, name: str) -> str:
         f'SCHEMA_TOML = {module.source!r}',
         f'ENUM_VALUES = { ({e.name: list(e.values) for e in module.enums.values()})!r}',
         f'QUANTITIES_TOML = {ir.catalogue_source!r}',
-        f'_BOUNDS = {module.dims!r}',
+        f'_BOUNDS: _rt.Bounds = {module.dims!r}',
         f'_rt.check_fresh(__file__, {root_up}, VERSION, {sources!r}, {fingerprint(ir, name).split(":")[0]!r})',
         '',
     ]

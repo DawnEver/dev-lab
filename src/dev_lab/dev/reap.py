@@ -393,14 +393,20 @@ def _transcripts() -> Path:
 
 def _found() -> tuple[list[Finding], int] | None:
     """The findings and how many processes were scanned; ``None`` when the table could not be read."""
-    census = rejoined(processes(), msys_parents())
-    if not census:
+    seen = tuple(processes())
+    if not seen:
         emit('reap: the process table could not be read; nothing was judged', err=True)
         return None
+    parents = msys_parents(seen)
+    census = rejoined(seen, parents or {})
     claimed, held = _claims()
+    if parents is None:  # a dead Windows parent proves nothing of a process Git Bash started
+        emit("reap: Git Bash's process table did not answer, so only hooks were judged as orphans", err=True)
+        held = set()
     found = find(
         census,
         me=os.getpid(),
+        rows=ORPHANS if parents is not None else HOOK_ROWS,
         transcripts=_transcripts(),
         now=time.time(),
         held=held,

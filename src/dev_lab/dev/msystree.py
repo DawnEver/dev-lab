@@ -10,7 +10,7 @@ it still waits for it, and an environment read from outside shows none of the va
 from __future__ import annotations
 
 import os
-import shutil
+import re
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -28,12 +28,14 @@ __all__ = ['msys_parents', 'parsed', 'rejoined']
 _TIMEOUT_S: Final = 20.0
 #: The leading columns of ``ps -l``: PID PPID PGID WINPID.
 _COLUMNS: Final = 4
+#: A program of a Git Bash installation: its own ``usr/bin`` holds the ``ps`` that knows it.
+_RUNTIME: Final = re.compile(r'(.*[\\/]usr[\\/]bin)[\\/][^\\/]+$', re.IGNORECASE)
 
 
-def _ps() -> Path | None:
-    git = shutil.which('git')
-    homes = Path(git).resolve().parents if git else ()
-    return next((ps for home in homes if (ps := home / 'usr' / 'bin' / 'ps.exe').is_file()), None)
+def _tables(census: Iterable[Process]) -> set[Path]:
+    """The ``ps`` beside each Git Bash program *census* holds: two installations keep two tables."""
+    found = (_RUNTIME.match(one.executable) for one in census)
+    return {Path(one.group(1)) / 'ps.exe' for one in found if one is not None}
 
 
 def parsed(listed: str) -> dict[int, int]:
@@ -48,16 +50,25 @@ def parsed(listed: str) -> dict[int, int]:
     return {own: rows[parent][1] for parent, own in rows.values() if parent in rows}
 
 
-def msys_parents() -> dict[int, int]:
-    """:func:`parsed` of this machine's Git Bash; empty off Windows, without one, or when it cannot answer."""
-    if os.name != 'nt' or (ps := _ps()) is None:
+def msys_parents(census: Iterable[Process]) -> dict[int, int] | None:
+    """:func:`parsed` of every Git Bash that runs a process of *census*; ``None`` when one of them did not answer.
+
+    Empty off Windows and where no Git Bash runs. ``None`` is no "nothing has a parent": 2026-12-27, a table that did
+    not answer was read as empty, and two scripts of a live session were stopped, one between two commits.
+    """
+    if os.name != 'nt':
         return {}
-    try:
-        done = _door.run([str(ps), '-l'], capture_output=True, text=True, encoding='utf-8', errors='replace',
-                         check=False, timeout=_TIMEOUT_S)  # fmt: skip
-    except OSError, subprocess.TimeoutExpired:
-        return {}
-    return parsed(done.stdout)
+    parents: dict[int, int] = {}
+    for ps in _tables(census):
+        try:
+            done = _door.run([str(ps), '-l'], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                             check=False, timeout=_TIMEOUT_S)  # fmt: skip
+        except OSError, subprocess.TimeoutExpired:
+            return None
+        if done.returncode or not done.stdout.strip():
+            return None
+        parents |= parsed(done.stdout)
+    return parents
 
 
 def rejoined(census: Iterable[Process], parents: Mapping[int, int]) -> tuple[Process, ...]:
