@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -503,11 +504,22 @@ def test_a_failing_tests_reason_is_bounded() -> None:
 def _spawned(code: int, output: str) -> Callable[..., tuple[int, str]]:
     """A planted :func:`spawn_captured`: ``(code, output)`` whatever it runs."""
 
-    def spawn(argv: list[str], *, cwd: Path) -> tuple[int, str]:
-        del argv, cwd
+    def spawn(argv: list[str], *, cwd: Path, keep: Path) -> tuple[int, str]:
+        del argv, cwd, keep
         return code, output
 
     return spawn
+
+
+def test_what_a_cluster_item_says_is_kept_in_the_tree_line_by_line(tmp_path: Path) -> None:
+    """2026-12-27: a crate cut at its limit on three commits left nothing; its output now outlives the task."""
+    log = _cargo_failures.kept_log(tmp_path, _PARENT)
+    assert log == tmp_path / '.lab-ci' / 'cargo-test-rust-Cargo-toml.log'
+    said = 'import sys; print("     Running unittests src/lib.rs"); print("test a::b ... ok"); sys.exit(3)'
+    for _attempt in range(2):
+        code, output = _cargo_failures.spawn_captured([sys.executable, '-c', said], cwd=tmp_path, keep=log)
+        assert (code, len(output.splitlines())) == (3, 2)
+    assert log.read_text(encoding='utf-8').count('test a::b ... ok') == 2, 'a second attempt follows the first'
 
 
 def test_a_red_cluster_item_carries_its_failing_tests_back_in_its_record(

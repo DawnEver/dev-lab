@@ -52,7 +52,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, cargoargv, cargoshared, heavybox
-from dev_lab.dev._cargo_failures import Tap, item_result, spawn_captured, step_report
+from dev_lab.dev._cargo_failures import Tap, item_result, kept_log, spawn_captured, step_report
 from dev_lab.dev._cargo_failures import cells as ran_cells
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url, part_context, record_directory
@@ -307,9 +307,10 @@ def run_item(item: dict[str, str]) -> dict[str, Any]:
     """
     manifest, command, cargo = item['manifest'], item['command'], cargoshared.cargo_here()
     line = cargoargv.crate_argv(cargo, manifest) if command == CRATE_TEST else cargoargv.argv(cargo, manifest, command)
-    code, output = spawn_captured(line, cwd=Path.cwd())
     judged = 'test' if command == CRATE_TEST else command
-    return item_result(node(manifest, judged), judged, code, output)
+    name = node(manifest, judged)
+    code, output = spawn_captured(line, cwd=Path.cwd(), keep=kept_log(Path.cwd(), name))
+    return item_result(name, judged, code, output)
 
 
 def step(

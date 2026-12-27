@@ -7,7 +7,8 @@ answer is on disk: this read folds the rounds, a later verdict over an earlier o
 
 It prints counts, then one JSON line per red that no expectation meets (``id`` and the cell as recorded, its error
 text included), then each test the newest round planned that has no verdict (a test not run must never read as green),
-then each that began there and has no line: what runs now, or what its task was killed in.
+then each that began there and has no line: what runs now, or what its task was killed in. Under one that keeps its
+output in the tree (a cargo item) stand its test binaries, each with its result, and the tests that run long.
 
 With a third word, ``look reds <sha> <part> <word>``, it prints instead every line holding that word, whatever its
 status: what an expected failure or a pass said (its counted status is ``as``). Measured 2026-12-26: whether 340
@@ -30,7 +31,7 @@ _PART: Final = re.compile(r'[a-z][a-z0-9-]*')
 
 #: Run by the account's own ``python3``, whatever its version: standard library, no newer syntax.
 FOLD: Final = r"""
-import glob, json, os, sys
+import glob, json, os, re, sys
 top, part = sys.argv[1:3]
 word = " ".join(sys.argv[3:])
 decided = ("ok", "rejected", "not_applicable")
@@ -94,6 +95,18 @@ for node in owed:
 print("== began in the newest round, no line yet")
 for node in sorted(set(last)):
     print(node)
+    try:
+        log = os.path.join(top, "tree", ".lab-ci", re.sub("[^A-Za-z0-9]+", "-", node).strip("-") + ".log")
+        said = open(log, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        continue
+    slow = [text.split()[1] for text in said if text.endswith("has been running for over 60 seconds")]
+    ended = {text.split()[1] for text in said if text.startswith("test ") and " ... " in text}
+    for text in said:
+        if text.lstrip().startswith(("Running ", "Doc-tests ")) or text.startswith("test result:"):
+            print("  " + text.strip()[:200])
+    print("  over 60 s and not ended: " + (", ".join(sorted(set(slow) - ended)) or "none"))
+    print("  last line: " + (said[-1][:200] if said else ""))
 """
 
 
