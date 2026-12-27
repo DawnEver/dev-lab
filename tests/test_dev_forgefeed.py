@@ -220,6 +220,16 @@ def test_a_repository_the_forge_cannot_answer_is_a_fault_and_the_others_are_stil
     assert any('#1 ' in line for line in _alpha())
 
 
+def test_the_machine_is_heard_by_the_mail_server_before_any_repository_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-27: fourteen repositories spent a slow box's tick, and its sessions lapsed from the server's presence."""
+    order: list[str] = []
+    monkeypatch.setattr(_forgefeed_hear.mailserver, 'server_for', lambda *_a: order.append('mail'))
+    monkeypatch.setattr(_forgefeed_hear, 'read_feed', lambda _c: order.append('repository') or ())
+    one = RepoForge([], name='one')
+    _hear(one)
+    assert order == ['mail', 'repository']
+
+
 class RateLimitedForge(RepoForge):
     """A repository whose ISSUE LISTING is rate-limited past every retry: netverb's ForgeCallFailed, exit 403."""
 

@@ -19,7 +19,7 @@ import json
 import tomllib
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from http import HTTPStatus
 from pathlib import Path
@@ -30,6 +30,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.devdeclared import OWN_TABLE
 from dev_lab.dev.forge import forge_transport
+from dev_lab.dev.forgeclient import stored_client
 from dev_lab.dev.mailtransport import MailTransport, Message
 from dev_lab.ops.mailserve import PREFIX
 
@@ -215,12 +216,18 @@ class FallbackTransport:
 def transport_for(client: Client, gitea: MailTransport, *, server: str | None = None) -> MailTransport:
     """The transport the CLI and the hearer use: the server (*gitea* its fallback) when declared, else *gitea* alone.
 
-    *gitea* is the Gitea inbox transport over the same *client* (``dev_lab.dev.mail.GiteaMailbox(client)``).
+    *gitea* is the Gitea inbox transport over the same *client* (``dev_lab.dev.mail.GiteaMailbox(client)``). The token
+    presented is the one stored for the SERVER's host: from a checkout of another forge the client's own is that
+    forge's secret, which the server refused and must never be sent (2026-12-27).
     """
     url = server_url() if server is None else server
     if not url:
         emit(NO_SERVER, err=True)
-    return FallbackTransport(ServerTransport(url, client.token), gitea) if url else gitea
+    if not url:
+        return gitea
+    host = urllib.parse.urlsplit(url).netloc
+    own = client if client.forge.host == host else stored_client(replace(client.forge, host=host), cwd=Path.cwd())
+    return FallbackTransport(ServerTransport(url, own.token), gitea)
 
 
 def heartbeat(
