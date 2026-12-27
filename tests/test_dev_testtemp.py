@@ -154,6 +154,37 @@ def test_a_session_leaves_nothing_in_the_system_temp_dir_unless_it_failed(tmp_pa
     assert all(entry.name.startswith(f'{TEMP_PREFIX}{testtemp.KIND}-') for entry in entries)
 
 
+def test_a_red_run_keeps_the_folders_of_its_failed_tests_alone(tmp_path: Path) -> None:
+    """2026-12-27: one red of a large part kept every passed test's folder, about 1 GB, four times a day.
+
+    PLANTED CONTROLS: a test that fails in its fixture's teardown keeps its folder, and one that fails as it was
+    declared to does not.
+    """
+    sandbox, temp = tmp_path / 'sandbox', tmp_path / 'temp'
+    sandbox.mkdir()
+    temp.mkdir()
+    (sandbox / '.pytest.ini').write_text('', encoding='utf-8')
+    (sandbox / 'test_many.py').write_text(
+        'import pytest\n\n'
+        '@pytest.fixture\ndef late(tmp_path):\n    yield tmp_path\n    assert (tmp_path / "f").exists()\n'
+        '    raise RuntimeError\n\n'
+        '@pytest.fixture\ndef used(tmp_path):\n    yield tmp_path\n    (tmp_path / "f").read_text()\n\n'
+        'def test_passes(used):\n    (used / "f").write_text("x")\n\n'
+        'def test_fails(tmp_path):\n    (tmp_path / "f").write_text("x")\n    assert False\n\n'
+        'def test_falls_late(late):\n    (late / "f").write_text("x")\n\n'
+        '@pytest.mark.xfail\ndef test_declared(tmp_path):\n    (tmp_path / "f").write_text("x")\n    assert False\n',
+        encoding='utf-8',
+    )
+    env = os.environ | dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(temp))
+    run = subprocess.run(
+        [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-p', 'no:randomly', 'test_many.py'],
+        cwd=sandbox, env=env, capture_output=True, text=True, encoding='utf-8', check=False,
+    )  # fmt: skip
+    assert '1 failed, 2 passed, 1 xfailed, 1 error' in run.stdout, run.stdout + run.stderr
+    kept = sorted(one.parent.name for one in temp.rglob('f') if not one.parent.name.endswith('current'))
+    assert kept == ['test_fails0', 'test_falls_late0']
+
+
 def test_a_pytester_run_roots_at_its_sandbox(pytester: pytest.Pytester) -> None:
     """PLANTED: without the sandbox bound, the inner run would root at whatever config sits above system temp."""
     pytester.makepyfile('def test_x():\n    pass\n')
