@@ -11,6 +11,7 @@ import socket
 import sqlite3
 import threading
 import time
+import urllib.parse
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -195,11 +196,12 @@ def test_unreachable_is_an_oserror() -> None:
 
 
 class _Client:
-    """The two facts the CLI reads of a forge client before any Gitea call: its token and repository identity."""
+    """What the CLI reads of a forge client before any Gitea call: its token, and a repository on *base*'s host."""
 
     token = 'tok-a'  # noqa: S105 -- a fake
 
-    forge = SimpleNamespace(identity='forge.example/o/r')
+    def __init__(self, base: str) -> None:
+        self.forge = SimpleNamespace(identity='forge.example/o/r', host=urllib.parse.urlsplit(base).netloc)
 
 
 def test_the_cli_sends_through_the_server_and_who_reads_presence(base: str, capsys: pytest.CaptureFixture[str]) -> None:
@@ -207,7 +209,7 @@ def test_the_cli_sends_through_the_server_and_who_reads_presence(base: str, caps
     assert (
         mail.main(
             ['send', 'S', '--body-file', '-'],
-            client=cast('Client', _Client()),
+            client=cast('Client', _Client(base)),
             env=env,
             stdin='via server',
             server=base,
@@ -215,7 +217,7 @@ def test_the_cli_sends_through_the_server_and_who_reads_presence(base: str, caps
         == 0
     )
     heartbeat(ServerTransport(base, 'tok-a'), {'s1': {'S'}}, harness='claude', machine='m1')
-    assert mail.main(['who', '--json'], client=cast('Client', _Client()), env=env, server=base) == 0
+    assert mail.main(['who', '--json'], client=cast('Client', _Client(base)), env=env, server=base) == 0
     said = json.loads(capsys.readouterr().out.split('\n', 1)[1])
     assert [(p['session'], p['seat']) for p in said['presence']] == [('s1', 'S')]
     assert [m.body for m in ServerTransport(base, 'tok-b').since('S', {})[0]] == ['via server']
@@ -330,7 +332,7 @@ def test_a_ping_is_answered_by_the_hearer_and_never_shown_to_the_agent(
 ) -> None:
     hearer = ServerTransport(base, 'tok-a')
     threading.Timer(0.5, lambda: _forgefeed_hear.hear_server(hearer, _held(), machine='m1')).start()
-    code = mail.main(['ping', 'S', '--timeout', '3', '--from', 'pinger'], client=cast('Client', _Client()), env={},
+    code = mail.main(['ping', 'S', '--timeout', '3', '--from', 'pinger'], client=cast('Client', _Client(base)), env={},
                      server=base)  # fmt: skip
     out = capsys.readouterr().out
     assert code == 0, out
@@ -340,7 +342,7 @@ def test_a_ping_is_answered_by_the_hearer_and_never_shown_to_the_agent(
 
 
 def test_a_ping_no_hearer_answers_says_why(base: str, capsys: pytest.CaptureFixture[str]) -> None:
-    code = mail.main(['ping', 'NOBODY', '--timeout', '0.5', '--from', 'pinger'], client=cast('Client', _Client()),
+    code = mail.main(['ping', 'NOBODY', '--timeout', '0.5', '--from', 'pinger'], client=cast('Client', _Client(base)),
                      env={}, server=base)  # fmt: skip
     assert code == 1
     assert 'no pong' in capsys.readouterr().err
@@ -348,7 +350,7 @@ def test_a_ping_no_hearer_answers_says_why(base: str, capsys: pytest.CaptureFixt
 
 def test_status_lists_the_receipts_of_a_message(base: str, capsys: pytest.CaptureFixture[str]) -> None:
     sent = ServerTransport(base, 'tok-b').send('S', 'x', sender='y', harness='h')
-    client = cast('Client', _Client())
+    client = cast('Client', _Client(base))
     assert mail.main(['status', f'c{sent}'], client=client, env={}, server=base) == 1, 'PLANTED CONTROL: none yet'
     _forgefeed_hear.hear_server(ServerTransport(base, 'tok-a'), _held(), machine='m1')
     assert mail.main(['status', f'c{sent}'], client=client, env={}, server=base) == 0
@@ -359,7 +361,7 @@ def test_who_marks_whether_a_hearer_covers_each_session(base: str, capsys: pytes
     server = ServerTransport(base, 'tok-a')
     heartbeat(server, {'s1': {'S'}}, harness='claude', machine='m1', hears='server')
     heartbeat(server, {'s2': {'T'}}, harness='codex', machine='m2')
-    assert mail.main(['who'], client=cast('Client', _Client()), env={}, server=base) == 0
+    assert mail.main(['who'], client=cast('Client', _Client(base)), env={}, server=base) == 0
     lines = {line.split()[1]: line for line in capsys.readouterr().out.splitlines() if line.strip()}
     assert lines['s1'].endswith(' hears')
     assert 'NOT HEARD' in lines['s2'], 'PLANTED CONTROL: a session no hearer covers says so'
