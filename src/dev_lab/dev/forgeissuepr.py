@@ -236,18 +236,20 @@ NOT_ARMED: Final = (
     "auto-merge NOT armed (pass --auto-merge to arm the forge's native auto-merge); "
     'merge-ready merges the head once every condition stands'
 )
-#: The whole time an issue verb (or ``pr view``) may wait on the forge: one full 30 s attempt and a cut second.
+#: The whole time a reading verb (``view``, ``list``) may wait on the forge: one full 30 s attempt and a cut second.
 #: v1 #2: reads hung 90-120 s without a word -- three 30 s socket timeouts and two backoffs, the retry loop's whole
 #: bound, while the forge did not answer. Past the budget the verb ends, naming what each attempt measured.
 READ_BUDGET_S: Final = 45.0
 #: The whole time any other issue/PR verb -- a WRITE: ``pr create`` with its admission reads before the POST and
 #: its auto-merge after, ``pr edit``, ``retarget``, ``close`` -- may wait on the forge. Measured 2026-12-01: the
-#: read budget left the writes out, so a create waited on every 30 s socket and every retry with no sum.
+#: read budget left the writes out, so a create waited on every 30 s socket and every retry with no sum. ``issue
+#: comment`` stood under the read budget until 2026-12-27: on a loaded box its admission reads spent the 45 s and the
+#: comment was never sent.
 WRITE_BUDGET_S: Final = 180.0
 
 
-def _budgeted(noun: str, verb: str) -> bool:
-    return noun == 'issue' or (noun, verb) in {('pr', 'view'), ('pr', 'list')}
+def _reads(verb: str) -> bool:
+    return verb in {'view', 'list'}
 
 
 def _say_archived(root: Path, client: Client | None, stopped: BaseException) -> None:
@@ -271,13 +273,13 @@ def issue_and_pr(
 ) -> int:
     """``python -m dev_lab.dev.forge issue|pr <verb> ...`` (:mod:`forgework`); exit 1 with netverb's remedy.
 
-    An issue verb, ``pr view`` and ``pr list`` end within *budget_s* (:data:`READ_BUDGET_S`), naming the cause;
+    ``view`` and ``list`` end within *budget_s* (:data:`READ_BUDGET_S`), naming the cause;
     every other verb's forge waits end within *write_budget_s* (:data:`WRITE_BUDGET_S`).
     """
     parser = _forgecli_args.parser()
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
-    budget = budget_s if _budgeted(args.noun, args.verb) else write_budget_s
+    budget = budget_s if _reads(args.verb) else write_budget_s
     clock = NetworkClock()  # local git work (pr create's trial walk) is set aside, off the budget
     transport = within(transport, clock() + budget, f'forge {args.noun} {args.verb}', budget, now=clock)
     refused = (
