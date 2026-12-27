@@ -276,6 +276,11 @@ class SlurmCluster:
         state, _ = load_state(run.sha, run.platform, self.machine, self._runners())
         return list(state.get('rounds', []))
 
+    def handed(self, run: Run) -> dict[str, str]:
+        """The run state's ``handed``: each test it leaves to another part, with that part's name."""
+        state, _ = load_state(run.sha, run.platform, self.machine, self._runners())
+        return dict(state.get('handed', {}))
+
     def cancel(self, run: Run) -> list[str]:
         """``scancel`` every recorded round of *run* and any job of its name Slurm still holds."""
         return cancel_run(run.sha, run.platform, self.machine, self.connect, also=run.job_ids, aliases=run.job_aliases)

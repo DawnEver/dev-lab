@@ -160,6 +160,9 @@ class _Slurm:
     def rounds(self, _run: forgerunstate.Run) -> list[dict[str, Any]]:
         return list(self.state_rounds)
 
+    def handed(self, _run: forgerunstate.Run) -> dict[str, str]:
+        return {}
+
     def cancel(self, run: forgerunstate.Run) -> list[str]:
         self.cancelled += run.job_ids
         return list(run.job_ids)
