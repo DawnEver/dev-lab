@@ -346,9 +346,8 @@ def _payload_text() -> str:
     Measured 2026-12-27: a prompt with Chinese beside ``approve <code>`` was read in cp1252, so the grant's words
     never matched the transcript and the user's approval was lost.
     """
-    if isinstance(sys.stdin, io.TextIOWrapper):
-        return sys.stdin.buffer.read().decode('utf-8', errors='replace')
-    return sys.stdin.read()
+    has_bytes = isinstance(sys.stdin, io.TextIOWrapper)
+    return sys.stdin.buffer.read().decode('utf-8', errors='replace') if has_bytes else sys.stdin.read()
 
 
 def dispatch(event: str, text: str, *, started: float | None = None, timing: bool = False) -> tuple[str, str]:
