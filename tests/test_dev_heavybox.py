@@ -242,6 +242,35 @@ def test_a_build_killed_at_its_claim_retries_at_least_the_cold_floor(tmp_path: P
 
 
 @pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_build_killed_for_memory_is_a_guess_the_first_completed_one_replaces(tmp_path: Path) -> None:
+    """2026-12-27: one kill after 11 s priced every later build at 8 GB; ninety under 2.3 GB could not lower it."""
+    assert _built(tmp_path, 'a', ProcessEnd(-1, 'memory', int(0.3 * GB), 5.0, 11.0, 'fake', 'k', None))
+    assert heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb'] == heavybox.BUILD_MEM_GB, 'not doubled'
+    assert _built(tmp_path, 'a', ProcessEnd(-1, 'memory', 4 * GB, 5.0, 11.0, 'fake', 'k', None))
+    guess = heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb']
+    assert guess == pytest.approx(4.0 * learned.OOM_GROWTH * learned.BOX_HEADROOM), 'a kill at a claim still grows it'
+    _built(tmp_path, 'a', ProcessEnd(101, 'exit', GB, 5.0, 11.0, 'fake', 'k', None))
+    assert heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb'] == guess, 'a failed compile measured nothing'
+    _built(tmp_path, 'c', ProcessEnd(0, 'exit', 3 * GB, 900.0, 600.0, 'fake', 'k', None))
+    measured = heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb']
+    assert measured == pytest.approx(3.0 * learned.BOX_HEADROOM), 'a completed build is the measure'
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_refused_build_says_that_its_claim_is_a_guess_and_how_to_drop_it(tmp_path: Path) -> None:
+    outcome = tmp_path / 'refused.json'
+    never = Refused(f'dep build: {heavybox.OUT_OF_REACH}, needs 12 GB')
+    record(['--outcome', str(outcome)], never)
+    plain = heavybox.learn_build(V1, outcome, 'b')
+    assert plain is not None
+    assert 'forget' not in plain, 'PLANTED CONTROL: no kill was learned'
+    _built(tmp_path, 'a', ProcessEnd(-1, 'memory', 4 * GB, 5.0, 11.0, 'fake', 'k', None))
+    told = heavybox.learn_build(V1, outcome, 'b')
+    assert told is not None
+    assert f'forget --repo {V1} --row "dep:native-build|"' in told
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
 def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) -> None:
     """The build is admitted within BUILD_WAIT_S and measured; the measure is what the next claim reads."""
     outcome = tmp_path / 'build.json'

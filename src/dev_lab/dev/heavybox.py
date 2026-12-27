@@ -267,6 +267,21 @@ def _build_keys(source: str, profile: str) -> tuple[tuple[str, ...], tuple[str, 
     return ((f'{source}+{profile}',), (profile,)) if profile else ((source,), ())
 
 
+def _guesses(repo: str, *keys: tuple[str, ...]) -> list[str]:
+    """The rows among *keys* that price a build by a memory kill: a floor to retry above, never a measured need."""
+    runs = learned.learned(repo).get('runs', {}) if repo else {}
+    names = (f'{BUILD_PRODUCER}|{",".join(sorted(key))}' for key in keys)
+    return [name for name in names if runs.get(name, {}).get('ended') == 'memory']
+
+
+def _door(repo: str, source: str, profile: str) -> str:
+    """The door of a build no claim fits: first the row a memory kill priced it by, then the doors every box has."""
+    if not (rows := _guesses(repo, *_build_keys(source, profile))):
+        return NO_NATIVE_HERE_DOOR
+    drop = f'python -m lab_commons.compute.learned forget --repo {repo} --row "{rows[0]}"'
+    return f'Its claim is a guess from a build killed for memory, no measure: `{drop}` drops it. {NO_NATIVE_HERE_DOOR}'
+
+
 def _priced(repo: str, source: str, profile: str) -> float:
     """The memory a build of *source* under *profile* claims: its warm measure, else at least the cold floor."""
     warm_key, cold_key = _build_keys(source, profile)
@@ -363,14 +378,16 @@ def build_admitted(root: Path) -> bool:
 def learn_build(repo: str, record: Path, source: str, *, profile: str = '') -> str | None:
     """Keep what the box measured of the build of *source* under *profile*; why it did not build, or ``None``.
 
-    The first build of a *source* is the repo's cold measure too. A memory kill is learned at no less than the cold
-    floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445). A wall
+    The first build of a *source* is the repo's cold measure too. A memory kill is learned so that the retry claims at
+    least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445); it is a guess, which the first build
+    that completes replaces (2026-12-27: a build killed after 11 s asked 8 GB of every later one, and ninety that
+    peaked under 2.3 GB could not lower it, so no small box was admitted). A wall
     kill is its caller's to learn and name (:meth:`dev_lab.dev._dep_build.NativeBuild.refusal`): it knows the tree,
     the cores and the wall it claimed.
     """
     ended = read_ended(record)
     if isinstance(ended, Refused) and (never_fits(str(ended)) or OUT_OF_REACH in str(ended)):
-        return f'the box can never admit the native build here: {ended}. {NO_NATIVE_HERE_DOOR}'
+        return f'the box can never admit the native build here: {ended}. {_door(repo, source, profile)}'
     if isinstance(ended, Refused):
         return (
             f'the box did not admit the native build within {BUILD_WAIT_S:.0f} s (its bound): {ended}. '
@@ -378,17 +395,18 @@ def learn_build(repo: str, record: Path, source: str, *, profile: str = '') -> s
         )
     if not isinstance(ended, ProcessEnd):
         return f'the box crashed: it left no record at {record} of how the native build ended'
-    if ended.peak_mem_bytes > 0 and repo:
-        killed = ended.reason == 'memory'  # died at its claim: the retry claims at least the cold floor, never the same
-        peak_gb = max(ended.peak_mem_bytes / GB, BUILD_MEM_GB / learned.BOX_HEADROOM if killed else 0.0)
+    killed = ended.reason == 'memory'  # died at its claim: record_run grows what it is told, the claim adds headroom
+    if ended.peak_mem_bytes > 0 and repo and (killed or ended.returncode == 0):  # a failed compile measures no build
+        # a kill at a trifle still asks the cold floor of the retry; a completed build asks what it took
+        peak_gb = max(ended.peak_mem_bytes / GB, killed * BUILD_MEM_GB / learned.BOX_HEADROOM / learned.OOM_GROWTH)
         run = learned.Run(peak_gb, ended.cpu_s, max(ended.wall_s, 1e-3))
         warm_key, cold_key = _build_keys(source, profile)
         cold = learned.run_of(repo, BUILD_PRODUCER, cold_key)
-        new = learned.run_of(repo, BUILD_PRODUCER, warm_key) is None
-        if killed or (new and (cold is None or peak_gb > cold.peak_mem_gb)):
+        new = learned.run_of(repo, BUILD_PRODUCER, warm_key) is None or bool(_guesses(repo, warm_key))
+        if killed or (new and (cold is None or _guesses(repo, cold_key) or peak_gb > cold.peak_mem_gb)):
             learned.record_run(repo, BUILD_PRODUCER, cold_key, run, ended=ended.reason)
         learned.record_run(repo, BUILD_PRODUCER, warm_key, run, ended=ended.reason)
-    if ended.reason == 'memory':
+    if killed:
         return (
             f'the box killed the native build at its memory claim ({ended.peak_mem_bytes / GB:.1f} GB): the next '
             f'sync claims more (learned); re-issue it.'
