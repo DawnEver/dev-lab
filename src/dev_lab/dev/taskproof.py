@@ -46,7 +46,7 @@ import contextlib
 import json
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,6 +61,7 @@ __all__ = [
     'Mangled',
     'Said',
     'Unsaid',
+    'any_holds',
     'belongs',
     'declared',
     'harness_projects',
@@ -68,6 +69,7 @@ __all__ = [
     'own_words',
     'session_here',
     'transcript_of',
+    'typed_texts',
     'unproven',
     'user_said',
 ]
@@ -405,6 +407,24 @@ def _holds(text: str, words: str) -> bool:
 
 def _mangled(words: str) -> bool:
     return '\N{REPLACEMENT CHARACTER}' in words or '??' in words
+
+
+def typed_texts(transcript: Path, session: str) -> list[str]:
+    """Everything the user typed in *session*, as its *transcript* holds it, first to last."""
+    said: list[str] = []
+    with transcript.open(encoding='utf-8') as lines:
+        for line in lines:
+            with contextlib.suppress(ValueError):
+                text = _said_in(json.loads(line), session)
+                if text is not None:
+                    said.append(text)
+    return said
+
+
+def any_holds(said: Iterable[str], words: str) -> bool:
+    """Whether one of the prompts *said* holds *words*, read as :func:`user_said` reads them."""
+    plain = _spaced(words)
+    return bool(plain) and any(_holds(text, plain) for text in said)
 
 
 def user_said(words: str, session: str | None = None) -> Said:

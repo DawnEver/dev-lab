@@ -703,6 +703,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.taskjournal` -- TASK.md fields, journal and citation grammars, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
 * :mod:`dev_lab.dev.taskproof` -- a task grant's or user ruling's proof: the transcript shows the user typed it.
+* :mod:`dev_lab.dev.taskreprove` -- every journaled user ruling proven again on the machine holding its transcript.
 * :mod:`dev_lab.dev.taskgrantstore` -- the task authority store: one append-only JSONL history per ledger, locked.
 * :mod:`dev_lab.dev.taskasks` -- the ruling-requests register: a question awaiting a ruling is ONE Q<n>.
 * :mod:`dev_lab.dev.taskroute` -- each ask kind's route: PROPOSED rows, method options forum-first; the rest, user.
