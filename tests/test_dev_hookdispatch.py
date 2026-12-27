@@ -267,3 +267,19 @@ def test_an_answer_past_the_cap_is_cut_and_spills_whole(tmp_path: Path) -> None:
     assert spill.as_posix() in json.loads(out)['hookSpecificOutput']['additionalContext']
     assert big in spill.read_text(encoding='utf-8')
     assert capped('{}', 'small', spill) == ('{}', 'small')
+
+
+def test_a_prompt_is_read_as_utf8_whatever_the_console_code_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-27: a prompt with Chinese beside ``approve <code>`` was read in cp1252 and the approval was lost."""
+    prompt = 'approve 0a1b2c \u540c\u610f'
+    heard: list[str] = []
+
+    def hears(_event: str, text: str, **_kw: object) -> tuple[str, str]:
+        heard.append(json.loads(text)['prompt'])
+        return '', ''
+
+    raw = json.dumps({'prompt': prompt}, ensure_ascii=False).encode('utf-8')
+    monkeypatch.setattr(sys, 'stdin', io.TextIOWrapper(io.BytesIO(raw), encoding='cp1252'))
+    monkeypatch.setattr(hookdispatch, 'dispatch', hears)
+    assert hookdispatch.main(['UserPromptSubmit']) == 0
+    assert heard == [prompt]
