@@ -253,7 +253,7 @@ def test_a_build_killed_for_memory_is_a_guess_the_first_completed_one_replaces(t
     assert heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb'] == guess, 'a failed compile measured nothing'
     _built(tmp_path, 'c', ProcessEnd(0, 'exit', 3 * GB, 900.0, 600.0, 'fake', 'k', None))
     measured = heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb']
-    assert measured == pytest.approx(3.0 * learned.BOX_HEADROOM), 'a completed build is the measure'
+    assert measured == pytest.approx(3.0 * learned.BOX_HEADROOM, abs=1e-9), 'a completed build is the measure'
 
 
 @pytest.mark.usefixtures('outside_a_claim', 'learned_here')
