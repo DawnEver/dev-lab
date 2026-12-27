@@ -28,7 +28,8 @@ user's ``roles`` grant (:mod:`dev_lab.dev.taskroles`).
 A task's ALLOCATIONS (CONFIG-IS-ACCESS-TASK-IS-ALLOCATION) are its TASK.md field ``allocations: ["<host>:<what>", ...]``
 -- which host USES which account or software for this task, a fact hosts-config may not hold -- added by ``task
 allocate <slug> <host> <what>`` (:func:`set_allocation`) under the user's ``allocate`` grant, once
-:func:`dev_lab.dev.allocation.reach_refusal` finds the reach in hosts-config.
+:func:`dev_lab.dev.allocation.reach_refusal` finds the reach in hosts-config. A user ruling already journaled is that
+grant: ``--ruling <task>:D<n>`` (:mod:`dev_lab.dev._task_ruling`).
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from typing import Final, NamedTuple, cast
 from dev_lab.dev import allocation, hostclass, taskauthority, taskgrantstore, taskmodules, taskroles
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, locked
 from dev_lab.dev._task_record import check_seat, check_text, land_field, landed, open_record, slug_of
+from dev_lab.dev._task_ruling import consent
 from dev_lab.dev.taskledger import ledger
 
 __all__ = [
@@ -288,16 +290,18 @@ def set_modules(
 
 def set_allocation(
     slug: str, host: str, what: str, *, clone: Path | None = None, date: str | None = None, dry_run: bool = False,
-    authority: str | None = None,
+    authority: str | None = None, ruling: str = '',
 ) -> str:  # fmt: skip
     """Add ``<host>:<what>`` to task *slug*'s ``allocations:`` under the user's ``allocate`` grant; the journal line.
 
     Refused before the grant is spent when hosts-config (*clone*, default this machine's) does not record the reach.
+    *ruling* (``<task>:D<n>``): the user's journaled ruling that settles it, in place of a grant (toolchain D280).
     """
     root = ledger()
     with locked(root):
         found = open_record(root, slug)
         entry = _check_allocation(root, slug, host, what, clone)
+        settled = consent(root, ruling, slug, host, what) if ruling else authority
 
         def rewrite(text: str) -> str:
             entries = ', '.join(f'"{e}"' for e in [*allocations_of(text), entry])
@@ -305,7 +309,7 @@ def set_allocation(
 
         return land_field(root, found, 'allocate', said=lambda grant: f'allocation: {entry} (authority {grant})',
                           rewrite=rewrite, message=f'chore(tasks): allocate {slug} {entry}', date=date,
-                          dry_run=dry_run, authority=authority)  # fmt: skip
+                          dry_run=dry_run, authority=settled)  # fmt: skip
 
 
 def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through, authority: str | None = None) -> str:
@@ -402,7 +406,7 @@ def apply(
     return out
 
 
-def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: bool = False) -> str:
+def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: bool = False, ruling: str = '') -> str:
     """The CLI's ``request``, ``apply`` and field verbs (``seat``, ``modules``, ``allocate``, ``roles``); else usage."""
     if verb == 'apply':
         if len(words) != 1:
@@ -410,6 +414,8 @@ def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: 
         return '\n'.join(apply(words[0], cwd, dry_run=dry_run))
     if verb in _FIELDS and verb not in {'open', 'close'}:
         item = items_of([verb, *words])[0]
+        if ruling and verb == 'allocate':
+            return f'[task] {set_allocation(item["slug"], item["host"], item["what"], dry_run=dry_run, ruling=ruling)}'
         return f'[task] {_field(verb, item["slug"], item, date=None, dry_run=dry_run)}'
     items = items_of(words, seat=seat)
     check(ledger(), items)

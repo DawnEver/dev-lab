@@ -12,6 +12,10 @@ a block inside a typed prompt that the user did not word -- fenced, tagged or ``
 the user's words; the user's own line beside such a block is (a short reason
 then verifies as the whole of the prompt outside its pasted blocks).
 
+A COMPACTION'S SUMMARY IS THE AGENT'S, NOT THE USER'S (:data:`_NOT_TYPED`, 2026-12-27): the harness writes it as a
+``user`` line with no ``origin``, marked ``isCompactSummary``. Read as typed, whatever an agent wrote into a summary
+proved itself.
+
 A MID-TURN MESSAGE IS THE USER'S WORDS ONLY IN THE HARNESS'S OWN LINE (:func:`_queued`). Read off real transcripts
 (2026-12-04): a message typed while a turn runs is written as its OWN top-level transcript line, ``type:
 attachment`` with ``attachment: {type: queued_command, commandMode: prompt, origin: {kind: human}, humanTurn: true,
@@ -159,13 +163,17 @@ def _mine(entry: dict[str, object], session: object) -> bool:
     return session in {entry.get('sessionId'), entry.get('session_id')}
 
 
+#: The marks of a ``user`` line the user did not type: a subagent's, a meta line, a compaction's summary.
+_NOT_TYPED: Final = ('isSidechain', 'isMeta', 'isCompactSummary', 'isVisibleInTranscriptOnly')
+
+
 def _human(entry: dict[str, object], session: object) -> bool:
-    """Whether transcript line *entry* is a main-thread user message of *session*, no meta line or tool result."""
+    """Whether transcript line *entry* is a main-thread message the user typed in *session* (:data:`_NOT_TYPED`)."""
     origin = entry.get('origin')
     return (
         entry.get('type') == 'user'
         and _mine(entry, session)
-        and not (entry.get('isSidechain') or entry.get('isMeta') or entry.get('toolUseResult') is not None)
+        and not (any(entry.get(mark) for mark in _NOT_TYPED) or entry.get('toolUseResult') is not None)
         and (origin is None or (isinstance(origin, dict) and cast('dict[str, object]', origin).get('kind') == 'human'))
     )
 
