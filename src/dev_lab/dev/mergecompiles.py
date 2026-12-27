@@ -20,7 +20,8 @@ tree (:func:`dev_lab.dev.compileinputs.digest`), and a merge whose inputs alread
 lane that prepares a landing compiles it with ``python -m dev_lab.dev.mergecompiles [<commit>]`` (:func:`main`), which
 judges the SAME MERGE the landing will (:func:`problem`), never the head alone: a head cut before the trunk's last
 version bump gave a record of another tree, and the landing compiled 25 min again (2026-12-25). A run that compiles
-says which inputs it found no record of.
+says which inputs it found no record of. ANY HOST OF THE SAME SYSTEM AND TOOLCHAIN may be that lane: a pass goes to the
+forge, and a host without a record of its own asks there before it compiles.
 
 THE BUILD CACHE is the MAIN checkout's (:data:`CACHE`, among its tool caches), whichever worktree lands: the
 dependencies compile once per repository, and a landing recompiles the workspace alone.
@@ -261,7 +262,10 @@ def _judged(root: Path, commit: str, tree_id: str, what: str, compile_: Callable
                 asked[one] = key
         return asked
 
-    if not unjudged():
+    for one, key in unjudged().items():
+        if at := compilereceipt.fetched(root, key):
+            emit(f'[breakglass] {RULE_ID}: {what} ({one}) compiled on another host {at}', flush=True)
+    if all(compilereceipt.held(root, key) for key in keys.values()):
         return ''
     with _alone(root):
         # the run waited for may have been this very tree's
@@ -308,6 +312,7 @@ def _compile_all(
             if why := compile_(root, tree, manifest):
                 return why
             compilereceipt.write(root, key)
+            compilereceipt.publish(root, key)
     return ''
 
 

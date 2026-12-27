@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from _forge_fake import Loopback, Recorder, answer, client, credential_env, git_out, make_repo, run_git, serve
 
-from dev_lab.dev import forgerecordpurge, forgerecords
+from dev_lab.dev import forgerecordkeep, forgerecordpurge, forgerecords
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgealarm import STORAGE
 from dev_lab.dev.forgepulls import ListingIncomplete
@@ -175,6 +175,15 @@ def test_prune_keeps_only_the_newest_unit_results_the_retention_policy_allows(se
     built = client(FORGE, Loopback(server))
     assert [a.id for a in prune(built, {LIVE}, unit_results=2, dry_run=True)] == [2, 4]
     assert [a.id for a in prune(built, {LIVE}, unit_results=0, dry_run=True)] == [2, 4, 5, 6]
+
+
+def test_prune_keeps_only_the_newest_compile_receipts(server, monkeypatch) -> None:
+    """A pass of the merged compile is a cache: the oldest go, and no other file of the home with them."""
+    monkeypatch.setattr(forgerecordkeep, 'COMPILE_RECEIPTS', 1)
+    held = [_asset(i, f'compiled-{c * 64}.json') for i, c in ((2, 'a'), (3, 'b'))]
+    answer('GET', f'{API}/issues', (200, [{'number': 3, 'title': RECORDS_TITLE}]))
+    answer('GET', f'{API}/issues/3/assets', (200, [_asset(1, 'compiled-notes.json'), *held]))
+    assert [a.id for a in prune(client(FORGE, Loopback(server)), {LIVE}, unit_results=9, dry_run=True)] == [2]
 
 
 def test_the_serve_prune_runs_at_most_once_per_interval_with_the_retention_budget(monkeypatch, tmp_path: Path) -> None:
