@@ -942,7 +942,8 @@ def test_the_reds_of_a_run_in_flight_are_folded_over_its_rounds(tmp_path: Path) 
     _stream(
         streams, 'r0.jsonl', 1000, begin, cell('was-red', 'rejected', reason=bad), begin,
         cell('mended', 'rejected', reason=bad), cell('red', 'rejected', reason=bad), cell('fine', 'ok'),
-        cell('gap', 'rejected', expectation={'status': 'rejected'}),
+        cell('gap', 'rejected', expectation={'status': 'rejected', 'raised': 'OpenDoors'}),
+        cell('unnamed', 'rejected', expectation={'status': 'rejected'}),
     )  # fmt: skip
     _stream(
         streams, 'r1.jsonl', 2000, begin, cell('mended', 'ok'), cell('red', 'timeout'), {'item': 0, 'start': 'slow'}
@@ -955,16 +956,18 @@ def test_the_reds_of_a_run_in_flight_are_folded_over_its_rounds(tmp_path: Path) 
         encoding='utf-8',
     )  # fmt: skip
     lines = done.stdout.splitlines()
-    assert lines[0].endswith('{"declared gap": 1, "ok": 2, "rejected": 1}'), lines[0]
+    assert lines[0].endswith('{"expected failure": 1, "expected failure: OpenDoors": 1, "ok": 2, "rejected": 1}'), (
+        lines[0]
+    )
     assert json.loads(lines[1]) == {'id': 'red', 'status': 'rejected', 'reason': bad}
     assert lines[2:5] == ['== planned in the newest round, no verdict: 2', 'never', 'slow']
     assert lines[5:] == ['== began in the newest round, no line yet', 'slow']
     said = subprocess.run(
-        [sys.executable, '-c', lookreds.FOLD, str(tmp_path), 'base', 'declared gap'], capture_output=True, text=True,
+        [sys.executable, '-c', lookreds.FOLD, str(tmp_path), 'base', 'OpenDoors'], capture_output=True, text=True,
         check=True, encoding='utf-8',
     )  # fmt: skip
     counted, found, *held = said.stdout.splitlines()
-    assert (counted, found) == (lines[0], "== lines holding 'declared gap': 1")
+    assert (counted, found) == (lines[0], "== lines holding 'OpenDoors': 1")
     assert [json.loads(line)['id'] for line in held] == ['gap'], 'a word reaches the lines the reds leave out'
 
 

@@ -5,13 +5,16 @@ the others had ended after minutes, and no read could show a single red of their
 moment it ends (``lab_commons.hpc.pytest_item``), into one stream file per round under ``<root>/runs/<sha>``, so the
 answer is on disk: this read folds the rounds, a later verdict over an earlier one and a verdict over a killed test.
 
-It prints counts, then one JSON line per red that no declared gap expects (``id`` and the cell as recorded, its error
+It prints counts, then one JSON line per red that no expectation meets (``id`` and the cell as recorded, its error
 text included), then each test the newest round planned that has no verdict (a test not run must never read as green),
 then each that began there and has no line: what runs now, or what its task was killed in.
 
 With a third word, ``look reds <sha> <part> <word>``, it prints instead every line holding that word, whatever its
-status: what a declared gap or a pass said (its counted status is ``as``). Measured 2026-12-26: whether 340 declared
-gaps hid a difference between two systems could be read nowhere until the run was published.
+status: what an expected failure or a pass said (its counted status is ``as``). Measured 2026-12-26: whether 340
+expected failures hid a difference between two systems could be read nowhere until the run was published.
+
+An expected failure is counted by the class it raised, where the record names it: the repo's own word for what it knows
+of. Until 2026-12-27 all were called declared gaps, and 143 of 295 were walls that no case had registered.
 """
 
 from __future__ import annotations
@@ -63,7 +66,9 @@ for name in sorted(files, key=os.path.getmtime):
 count = {}
 for line in kept.values():
     said = line.get("expectation") or {}
-    line["as"] = "declared gap" if said.get("status") == line["status"] else line["status"]
+    line["as"] = line["status"]
+    if said.get("status") == line["status"]:
+        line["as"] = "expected failure" + (": " + said["raised"] if said.get("raised") else "")
     count[line["as"]] = count.get(line["as"], 0) + 1
 print("== %d stream file(s); tests with a line: %s" % (len(files), json.dumps(count, sort_keys=True)))
 if word:
@@ -74,7 +79,7 @@ if word:
     sys.exit()
 for node in sorted(kept):
     line = kept[node]
-    if line["as"] not in ("ok", "not_applicable", "unavailable", "declared gap"):
+    if line["as"] not in ("ok", "not_applicable", "unavailable") and not line["as"].startswith("expected failure"):
         print(json.dumps({k: v for k, v in line.items() if k not in ("item", "s", "as")}, sort_keys=True))
 try:
     state = json.load(open(os.path.join(top, part, "state.json"), encoding="utf-8"))
