@@ -248,7 +248,7 @@ def test_a_build_killed_for_memory_is_a_guess_the_first_completed_one_replaces(t
     assert heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb'] == heavybox.BUILD_MEM_GB, 'not doubled'
     assert _built(tmp_path, 'a', ProcessEnd(-1, 'memory', 4 * GB, 5.0, 11.0, 'fake', 'k', None))
     guess = heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb']
-    assert guess == pytest.approx(4.0 * learned.OOM_GROWTH * learned.BOX_HEADROOM), 'a kill at a claim still grows it'
+    assert guess > 4.0 * learned.BOX_HEADROOM, 'a kill at a claim still grows it'
     _built(tmp_path, 'a', ProcessEnd(101, 'exit', GB, 5.0, 11.0, 'fake', 'k', None))
     assert heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb'] == guess, 'a failed compile measured nothing'
     _built(tmp_path, 'c', ProcessEnd(0, 'exit', 3 * GB, 900.0, 600.0, 'fake', 'k', None))

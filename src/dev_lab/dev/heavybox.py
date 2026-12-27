@@ -269,7 +269,7 @@ def _build_keys(source: str, profile: str) -> tuple[tuple[str, ...], tuple[str, 
 
 def _guesses(repo: str, *keys: tuple[str, ...]) -> list[str]:
     """The rows among *keys* that price a build by a memory kill: a floor to retry above, never a measured need."""
-    runs = learned.learned(repo).get('runs', {}) if repo else {}
+    runs: dict[str, dict[str, object]] = learned.learned(repo).get('runs', {}) if repo else {}
     names = (f'{BUILD_PRODUCER}|{",".join(sorted(key))}' for key in keys)
     return [name for name in names if runs.get(name, {}).get('ended') == 'memory']
 
@@ -286,8 +286,8 @@ def _priced(repo: str, source: str, profile: str) -> float:
     """The memory a build of *source* under *profile* claims: its warm measure, else at least the cold floor."""
     warm_key, cold_key = _build_keys(source, profile)
     warm = learned.run_of(repo, BUILD_PRODUCER, warm_key) if repo else None
-    if warm is not None:
-        return round(warm.peak_mem_gb * learned.BOX_HEADROOM, 3)
+    if warm is not None:  # a kill at a trifle still asks the cold floor of the retry
+        return max(round(warm.peak_mem_gb * learned.BOX_HEADROOM, 3), BUILD_MEM_GB * bool(_guesses(repo, warm_key)))
     cold = learned.run_of(repo, BUILD_PRODUCER, cold_key) if repo else None
     return max(BUILD_MEM_GB, 0.0 if cold is None else round(cold.peak_mem_gb * learned.BOX_HEADROOM, 3))
 
@@ -397,8 +397,7 @@ def learn_build(repo: str, record: Path, source: str, *, profile: str = '') -> s
         return f'the box crashed: it left no record at {record} of how the native build ended'
     killed = ended.reason == 'memory'  # died at its claim: record_run grows what it is told, the claim adds headroom
     if ended.peak_mem_bytes > 0 and repo and (killed or ended.returncode == 0):  # a failed compile measures no build
-        # a kill at a trifle still asks the cold floor of the retry; a completed build asks what it took
-        peak_gb = max(ended.peak_mem_bytes / GB, killed * BUILD_MEM_GB / learned.BOX_HEADROOM / learned.OOM_GROWTH)
+        peak_gb = ended.peak_mem_bytes / GB
         run = learned.Run(peak_gb, ended.cpu_s, max(ended.wall_s, 1e-3))
         warm_key, cold_key = _build_keys(source, profile)
         cold = learned.run_of(repo, BUILD_PRODUCER, cold_key)
