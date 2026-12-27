@@ -107,9 +107,16 @@ def fetched(root: Path, asked: dict[str, object]) -> str:
 
 
 def publish(root: Path, asked: dict[str, object]) -> None:
-    """Give the pass of *asked* recorded here to every other host; a forge that refuses it costs one line."""
+    """Give the pass of *asked* recorded here to every other host; a forge that refuses it costs one line.
+
+    What the forge already holds is not sent again, so a caller asks for every pass it relies on: one recorded before
+    the forge was asked, or while it did not answer, is known to this host alone (2026-12-27: a lane that had passed
+    could not hand its pass to the landing on another host without compiling again).
+    """
     try:
-        replace_named(unprompted_client(root), _shared_name(root, asked), path_of(root, asked).read_bytes())
+        client, name = unprompted_client(root), _shared_name(root, asked)
+        if read_named(client, name) is None:
+            replace_named(client, name, path_of(root, asked).read_bytes())
     except (OSError, ValueError) as failed:
         emit(f'[compiled] the pass is recorded on this host alone, the forge did not take it: {failed}', err=True)
 

@@ -481,6 +481,21 @@ def test_a_pass_on_another_host_lands_here_without_compiling(
     assert _door(compile_=lambda *_a: pytest.fail('asked the forge again')) == 0, 'and is held here from now on'
 
 
+def test_a_pass_the_forge_never_took_is_given_to_it_when_it_is_next_relied_on(
+    repo: Path, shelf: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-27: a lane held a pass recorded before the forge was asked, and its rerun sent nothing."""
+    _ahead(repo)
+    monkeypatch.chdir(repo)
+    assert _door(compile_=_fake) == 0
+    (sent,) = shelf.items()
+    shelf.clear()  # as a pass older than the shared records, or one written while the forge did not answer
+    assert _door(compile_=lambda *_a: pytest.fail('compiled again')) == 0
+    assert shelf == dict([sent])
+    monkeypatch.setattr(compilereceipt, 'replace_named', lambda *_a: pytest.fail('PLANTED CONTROL: sent twice'))
+    assert _door(compile_=lambda *_a: pytest.fail('compiled again')) == 0
+
+
 def test_a_pass_of_another_toolchain_answers_nothing_here(repo: Path, shelf: dict[str, bytes]) -> None:
     """PLANTED CONTROL: the right name over another key's content, then content no one can read."""
     asked = compilereceipt.key(repo, 'a' * 40, MANIFEST, ('check',))

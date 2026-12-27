@@ -256,6 +256,7 @@ def _judged(root: Path, commit: str, tree_id: str, what: str, compile_: Callable
         asked: dict[str, dict[str, object]] = {}
         for one, key in keys.items():
             if at := compilereceipt.held(root, key):
+                compilereceipt.publish(root, key)
                 emit(f'[breakglass] {RULE_ID}: {what} ({one}) gives a build what compiled {at}', flush=True)
             else:
                 emit(f'[breakglass] {RULE_ID}: {what} ({one}): no record of inputs {inputs[:12]}, tree {tree_id[:12]}')
