@@ -6,6 +6,7 @@ PLANTED census rows drive the judgment both ways.
 from __future__ import annotations
 
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -345,6 +346,59 @@ def test_a_script_git_bash_execed_is_still_inside_the_timeout_above_it(tmp_path:
     assert _find(census(1600.0), tmp_path) == [301]
     assert _find(list(msystree.rejoined(census(1600.0), parents)), tmp_path) == []
     assert _find(list(msystree.rejoined(census(3000.0), parents)), tmp_path) == [300]
+
+
+@pytest.mark.parametrize(
+    ('parents', 'stopped'),
+    [(None, [90]), ({301: 300}, [90, 302]), ({}, [90, 301, 302])],
+    ids=['no answer', 'answered', 'control: read as empty'],
+)
+def test_a_git_bash_table_that_does_not_answer_stops_no_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parents: dict[int, int] | None, stopped: list[int]
+) -> None:
+    """2026-12-27: a script inside its ``timeout 50m`` was stopped between two commits, its table unread."""
+    script = '/d/repo/scratch/commit3.sh'
+    census = [
+        _p(300, 999, f'timeout 50m bash {script}', age=360.0), _p(301, 998, f'{_SHELL} {script}', age=360.0),
+        _p(90, 997, _WALLS), _p(302, 996, 'C:/x/vendor.exe --solve'),
+    ]  # fmt: skip
+    monkeypatch.setattr(reap, 'processes', lambda: census)
+    monkeypatch.setattr(reap, 'msys_parents', lambda _census: parents)
+    monkeypatch.setattr(reap, '_claims', lambda: ({302}, {302}))
+    monkeypatch.setattr(reap, '_transcripts', lambda: tmp_path)
+    monkeypatch.setattr(reap, 'long_lived', set)
+    monkeypatch.setattr(reap, 'owner', lambda _pid: None)
+    killed: list[int] = []
+    reap.sweep(kill=lambda pid: killed.append(pid) or frozenset({pid}))
+    assert sorted(killed) == stopped
+
+
+def test_each_running_git_bash_is_asked_for_its_own_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two installations keep two tables; the one on ``PATH`` need not be the one that runs. One silent: no answer."""
+    census = [
+        _p(300, 999, 'timeout 9m x', exe='C:/A/usr/bin/timeout.exe'),
+        _p(301, 999, 'bash x', exe='D:/B b/usr/bin/bash.exe'),
+        _p(302, 999, 'python x', exe='C:/py/python.exe'),
+    ]
+    tables = msystree._tables(census)
+    assert {one.as_posix() for one in tables} == {'C:/A/usr/bin/ps.exe', 'D:/B b/usr/bin/ps.exe'}
+    asked: list[str] = []
+    codes = {'A': 0, 'B b': 0}
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        home = argv[0].replace('\\', '/').split('/')[-4]
+        asked.append(home)
+        base = 10 if home == 'A' else 70
+        listing = f'{base} 1 {base} {base * 100} ?\n{base + 1} {base} {base} {base * 100 + 1} ?\n'
+        return subprocess.CompletedProcess(argv, codes[home], stdout=listing, stderr='')
+
+    monkeypatch.setattr(msystree.os, 'name', 'nt')
+    monkeypatch.setattr(msystree, '_tables', lambda _census: tables)
+    monkeypatch.setattr(msystree._door, 'run', run)
+    assert msystree.msys_parents(census) == {1001: 1000, 7001: 7000}
+    assert sorted(asked) == ['A', 'B b']
+    codes['B b'] = 1
+    assert msystree.msys_parents(census) is None
 
 
 def test_a_reaper_in_one_session_spares_another_live_sessions_run(tmp_path: Path) -> None:
