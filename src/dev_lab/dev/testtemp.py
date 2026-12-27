@@ -13,7 +13,9 @@ finds no enclosing repo.
 * pytest: :func:`configure` points ``--basetemp`` at a fresh entry of kind :data:`KIND`; ``tmp_path`` and
   ``tmp_path_factory`` hand out pytest's own numbered subdirectories beneath it. :func:`release` removes that
   entry when the session ends: always after a pass, and after a failure too when ``tmp_path_retention_policy``
-  is ``none`` (pytest's own ini key; ``all`` and ``failed`` keep a FAILED run's dirs as evidence). An explicit
+  is ``none`` (pytest's own ini key; ``all`` and ``failed`` keep a FAILED run's dirs as evidence). Of a failed run
+  only the evidence stays: the ``tmp_path`` of a test that did not fail goes as that test ends
+  (:func:`dev_lab.pytest_family.pytest_runtest_teardown`). An explicit
   ``--basetemp`` under an output tree is refused naming OUTPUT-HOLDS-NO-CODE; any other is kept. An xdist worker
   needs no branch: xdist always hands it a ``--basetemp`` below its controller's.
 * a script suite (``node --test``, ``npm test``): :func:`script_temp_env` points TMPDIR, TEMP and TMP at a fresh

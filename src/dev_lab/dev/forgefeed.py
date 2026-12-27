@@ -145,8 +145,8 @@ DEFAULT_TICK_S: Final = 120
 POLL_S: Final = SESSION_EVERY_S
 #: A beat older than this is a watcher that stopped polling: two default ticks missed.
 FRESH_S: Final = 2 * max(POLL_S, DEFAULT_TICK_S)
-#: How long ``start`` waits for the spawned hearer's first heartbeat (its lock taken, or a beat) before failing loud.
-HEARTBEAT_S: Final = 10.0
+#: How long ``start`` waits for the spawned hearer to live (its lock taken, or a beat): a loaded host took 40 s.
+HEARTBEAT_S: Final = 60.0
 #: A hearer with no beat for this many tick intervals is STALLED: its status says so and ``start`` replaces it.
 STALL_INTERVALS: Final = 10
 #: The directory, under the machine home, holding the hearer's lock, beat, cursors and task queues.

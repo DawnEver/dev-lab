@@ -124,6 +124,24 @@ def test_a_queued_integration_run_holds_pr_claims_and_withdraws_their_unstarted_
     assert cluster.cut == [], 'a started task within its deadline is never cancelled'
 
 
+def test_a_seat_held_to_a_branch_makes_it_yield_to_no_integration_run() -> None:
+    """2026-12-27: the account was claimed for one PR branch, and a trunk two landings old made that branch yield."""
+    old, claimed = _run(INTEGRATION, 'a' * 40), _run('pr/x', 'b' * 40)
+    cluster, client, said, alarms = _Cluster(), _Client(), [], []
+
+    def outside(ref: str) -> str:
+        return '' if ref == 'pr/x' else f'held to pr/x ({ref})'
+
+    done = forgeyield.preempt(
+        [old, claimed], integration=INTEGRATION, trunk=TRUNK, cluster=cast('forgerunstate.Cluster', cluster),
+        client=cast('Client', client), lease=HOURS6, say=said.append, alarm=alarms.append, outside=outside,
+    )  # fmt: skip
+    assert done.holds is None, 'and its newer head may be claimed'
+    assert [one.sha for one in done.runs] == ['a' * 40, 'b' * 40], 'both advance: the old run keeps its own jobs'
+    assert cluster.withdrawn == []
+    assert client.posts == []
+
+
 def test_an_integration_run_that_finds_no_room_to_submit_makes_pr_runs_yield(monkeypatch: pytest.MonkeyPatch) -> None:
     """2026-12-25: one PR's shards filled the cores, and the claimed trunk run submitted nothing at two ticks."""
     stuck = _run(INTEGRATION, 'a' * 40, phase=forgerunstate.CLAIMED_PHASE, jobs=())

@@ -44,8 +44,9 @@ THE RESEARCH SIDE reads the same cards. A workstation's ``python -m lab_commons.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Collection, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Final, Protocol
@@ -78,6 +79,7 @@ __all__ = [
     'holds',
     'opened',
     'opted_in',
+    'outside_claims',
     'repo_key',
     'research_affinity',
     'research_affinity_of',
@@ -139,18 +141,43 @@ def holds(record: str | None, account: str, repo: str, now: datetime) -> Callabl
     --claims``, user ruling 2026-12-23) narrows until its own end and then lapses. A record no one can read narrows
     nothing: a broken narrowing must never stop the verification.
     """
+    outside = _outside(record, account, repo, now)
+    return lambda one: outside(one.ref)
+
+
+def outside_claims(client: Callable[[], Client], account: str, repo: str) -> Callable[[str], str]:
+    """Why a ref of *repo* is outside what *account* is held to (:func:`holds`); the record is read at the first ask.
+
+    A record that cannot be read narrows nothing, as there.
+    """
+
+    @functools.cache
+    def rule() -> Callable[[str], str]:
+        try:
+            raw = read_named(client(), ALLOCATION)
+        except OSError, ValueError, ForgeCallFailed:
+            raw = None
+        return _outside(None if raw is None else raw.decode('utf-8'), account, repo, datetime.now(UTC))
+
+    def why(ref: str) -> str:
+        return rule()(ref)  # asked of the forge only once somebody asks
+
+    return why
+
+
+def _outside(record: str | None, account: str, repo: str, now: datetime) -> Callable[[str], str]:
     try:
         narrowed = claiming(record, account, repo_key(repo), now=now)
     except ValueError:
         narrowed = None
 
-    def held(one: Candidate) -> str:
-        if narrowed is None or one.ref in narrowed.branches:
+    def why(ref: str) -> str:
+        if narrowed is None or ref in narrowed.branches:
             return ''
         to = ', '.join(sorted(narrowed.branches)) or 'no branch'
-        return f'{HELD} {narrowed.key} to {to} until {narrowed.until.isoformat()} ({one.ref})'
+        return f'{HELD} {narrowed.key} to {to} until {narrowed.until.isoformat()} ({ref})'
 
-    return held
+    return why
 
 
 def _bare(url: str) -> str:

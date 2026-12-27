@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import entry_points
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from lab_commons.compute.model import INTEGRATION, REQUEST, Candidate
@@ -31,6 +32,9 @@ from dev_lab.dev.forgeaffinity import (
 )
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.hpcaccount import spec
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 NOW = datetime(2026, 10, 30, 12, 0, tzinfo=UTC)
 
@@ -179,6 +183,26 @@ def test_an_account_held_to_branches_claims_no_other_until_it_lapses() -> None:
     unread = '{"claims": 3}'
     for free in (holds(record, 'v1', 'o/r', until), holds(None, 'v1', 'o/r', NOW), holds(unread, 'v1', 'o/r', NOW)):
         assert free(head) == '', 'PLANTED CONTROL: lapsed, absent or unreadable, it holds nothing back'
+
+
+def test_the_seats_claims_are_read_from_the_forge_only_when_asked_and_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    until = datetime.now(UTC) + timedelta(hours=9)
+    record = render(Allocation(None, {}, claims=parse_claims(['v1=pr/x']), claims_until=until)).encode()
+    asked: list[str] = []
+    monkeypatch.setattr(forgeaffinity, 'read_named', lambda _client, name: asked.append(name) or record)
+    outside = forgeaffinity.outside_claims(lambda: cast('Client', None), 'v1', 'o/r')
+    assert asked == []
+    assert outside('pr/x') == ''
+    assert outside('integrate/main').startswith(HELD)
+    assert len(asked) == 1
+
+    def unanswered(_client: object, _name: str) -> bytes:
+        msg = 'the forge does not answer'
+        raise OSError(msg)
+
+    monkeypatch.setattr(forgeaffinity, 'read_named', unanswered)
+    unread = forgeaffinity.outside_claims(lambda: cast('Client', None), 'v1', 'o/r')
+    assert unread('integrate/main') == '', 'PLANTED CONTROL: an unread record narrows nothing'
 
 
 def test_a_held_part_names_the_key_that_holds_it_and_none_starts_nothing() -> None:

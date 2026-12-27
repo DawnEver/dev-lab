@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib
 import tomllib
+from collections.abc import Generator
 from typing import Final
 
 import pytest
@@ -38,11 +39,15 @@ __all__ = [
     'pytest_fixture_setup',
     'pytest_load_initial_conftests',
     'pytest_runtest_call',
+    'pytest_runtest_makereport',
+    'pytest_runtest_teardown',
     'pytest_sessionfinish',
 ]
 
 #: The base temp entry this session made, which :func:`pytest_sessionfinish` reclaims.
 _MADE: pytest.StashKey[object] = pytest.StashKey()
+#: Whether a phase of the test failed, so its ``tmp_path`` is evidence.
+_FAILED: pytest.StashKey[bool] = pytest.StashKey()
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -82,7 +87,29 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 
 @pytest.hookimpl(wrapper=True)
-def pytest_fixture_setup(fixturedef: pytest.FixtureDef[object]) -> object:
+def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Remember that *item* failed, in whichever phase."""
+    report = yield
+    item.stash[_FAILED] = item.stash.get(_FAILED, False) or report.failed
+    return report
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object]:
+    """Reclaim the ``tmp_path`` of a test that did not fail once its fixtures are down: a red run keeps its reds'.
+
+    pytest keeps every test's directory of a failed run (``tmp_path_retention_policy`` is ``all`` unless a repo says
+    otherwise): one red of thousands left 0.6 to 1.2 GB, and four such runs a day filled a shared host (2026-12-27).
+    """
+    made = item.funcargs.get('tmp_path') if isinstance(item, pytest.Function) else None
+    result = yield
+    if made is not None and not item.stash.get(_FAILED, False):
+        importlib.import_module('dev_lab.dev.testtemp').reclaim(made)
+    return result
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(fixturedef: pytest.FixtureDef[object]) -> Generator[None, object, object]:
     """Make every ``pytester`` sandbox its own pytest root (:func:`dev_lab.dev.testtemp.bound_sandbox`)."""
     value = yield
     if fixturedef.argname == 'pytester':
