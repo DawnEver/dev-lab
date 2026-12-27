@@ -8,6 +8,7 @@ import hashlib
 import importlib
 import json
 import math
+import re
 import sys
 import tomllib
 from collections.abc import Iterator
@@ -424,3 +425,23 @@ def test_a_self_referencing_record_round_trips_nested(repo: Path, monkeypatch: p
         assert s.Node.from_json(leaf.to_json()).parent == root
     finally:
         _purge()
+
+
+def test_a_generated_module_declares_every_type_it_uses(repo: Path) -> None:
+    """2026-12-27: a consumer's strict check counted 5,700 errors in generated code: bare containers, undeclared tables.
+
+    Each class declares the table assigned to it after its definition, and that is no dataclass field.
+    """
+    files = irpython.expected_files(_loaded(repo))
+    source = next(text for path, text in files.items() if path.name == '_ir_widgets.py')
+    bare = [ast.unparse(node) for node in ast.walk(ast.parse(source))
+            if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None
+            and re.search(r'\b(dict|tuple|list)\b(?!\[)', ast.unparse(node.annotation))]  # fmt: skip
+    assert bare == []
+    classes = [n for n in ast.parse(source).body if isinstance(n, ast.ClassDef) and n.decorator_list]
+    assert classes
+    table = {'_ir_name', '_ir_version', '_ir_bounds', '_ir_fields'}
+    for one in classes:
+        declared = {n.target.id for n in one.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+                    and ast.unparse(n.annotation).startswith('ClassVar[')}  # fmt: skip
+        assert declared == table, one.name

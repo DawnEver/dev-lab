@@ -404,9 +404,9 @@ def build(cls: type, kwargs: dict[str, object], path: str) -> object:
         raise error.under(cls.__name__, path) from None
 
 
-def ir_dims() -> object:
-    """The private per-instance slot holding the tree's bound dims."""
-    return dataclasses.field(default=None, init=False, repr=False, compare=False)
+def ir_dims() -> None:
+    """The private per-instance slot holding the tree's bound dims: a field specifier, typed as its default."""
+    return cast('None', dataclasses.field(default=None, init=False, repr=False, compare=False))
 
 
 # -- freshness ----------------------------------------------------------------------------------------------
