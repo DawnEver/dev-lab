@@ -461,7 +461,8 @@ def test_an_allocate_batch_file_records_one_request(tmp_path: Path, monkeypatch:
     assert 'apply' in taskbatch.run('request', ['batch', str(batch)], cwd=tmp_path)
 
 
-_WORDS = 'boxa 上的 jmag 应该是 BOXSEAT-1 用的'
+#: A CJK word touches each name: it ends the name, as a blank does.
+_WORDS = 'boxa\u4e0a\u7684jmag\u5e94\u8be5\u662fBOXSEAT-1\u7528\u7684'
 _CLAUSE = 'allocate alpha boxa jmag'
 
 
@@ -487,7 +488,7 @@ def ruled(ledger: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
 
 def test_a_journaled_user_ruling_allocates_with_no_second_code(ruled: Path, tmp_path: Path) -> None:
     """Toolchain D280: asking the user again for what their journaled words already settle is a defect."""
-    typed(f'同意。{_WORDS}')
+    typed(f'Agreed. {_WORDS}')
     ref = _ruled(ruled, 7, f'{_CLAUSE}: the seat computes there.', _WORDS)
     before = len(taskgrantstore.events(ruled))
     assert task.main(['allocate', 'alpha', 'boxa', 'jmag', '--ruling', ref], cwd=tmp_path) == 0
@@ -505,12 +506,12 @@ def test_a_journaled_user_ruling_allocates_with_no_second_code(ruled: Path, tmp_
         ('allocate alpha boxa jmag2', _WORDS, _WORDS, 'its text does not hold'),
         (
             _CLAUSE,
-            '同意让 toolchain 更新 boxa 上的 jmag',
-            '同意让 toolchain 更新 boxa 上的 jmag',
+            'toolchain may update jmag on boxa',
+            'toolchain may update jmag on boxa',
             'name neither alpha nor its seat',
         ),
-        (_CLAUSE, 'BOXSEAT-1 用 boxa', 'BOXSEAT-1 用 boxa', 'do not name jmag'),
-        (_CLAUSE, 'BOXSEAT-12 用 boxa 的 jmag', 'BOXSEAT-12 用 boxa 的 jmag', 'name neither alpha nor its seat'),
+        (_CLAUSE, 'BOXSEAT-1 uses boxa', 'BOXSEAT-1 uses boxa', 'do not name jmag'),
+        (_CLAUSE, 'BOXSEAT-12 uses jmag on boxa', 'BOXSEAT-12 uses jmag on boxa', 'name neither alpha nor its seat'),
     ],
     ids=['never typed', 'no clause', 'another account', 'the words name no task', 'nor the account', 'another seat'],
 )
@@ -551,8 +552,8 @@ def test_words_only_a_compaction_summary_holds_are_not_the_users(ruled: Path) ->
 
 def test_an_account_is_named_as_the_user_says_it(ruled: Path) -> None:
     """The host row is ``<cluster>-<account>``; the user says the account alone."""
-    typed('acct1 应该是 BOXSEAT-1 用的')
-    ref = _ruled(ruled, 7, 'allocate alpha hpc-acct1 hpc-acct1', 'acct1 应该是 BOXSEAT-1 用的')
+    typed('acct1 is for BOXSEAT-1 to use')
+    ref = _ruled(ruled, 7, 'allocate alpha hpc-acct1 hpc-acct1', 'acct1 is for BOXSEAT-1 to use')
     assert _task_ruling.consent(ruled, ref, 'alpha', 'hpc-acct1', 'hpc-acct1') == ref
 
 
