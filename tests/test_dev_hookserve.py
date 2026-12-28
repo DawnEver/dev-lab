@@ -96,6 +96,17 @@ class TestItFailsClosed:
         assert service.answer('PreToolUse', _shell(repair, tmp_path), f'Bearer {SECRET}') == ''
 
 
+class TestSlowNeverRefuses:
+    def test_an_engine_past_its_wait_lets_the_call_run_and_says_so(
+        self, service: _hookservice.Service, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert _reason(service.answer('PreToolUse', _shell(DENIED), f'Bearer {SECRET}')), 'answered in time: refused'
+        monkeypatch.setattr(_hookservice, '_ENGINE_WAIT_S', 0.0)
+        said = json.loads(service.answer('PreToolUse', _shell(DENIED), f'Bearer {SECRET}'))
+        assert 'hookSpecificOutput' not in said
+        assert 'ran unchecked' in said['systemMessage']
+
+
 class TestAnswersMerge:
     def test_a_refusal_wins(self) -> None:
         deny = json.dumps({'hookSpecificOutput': {'permissionDecision': 'deny', 'permissionDecisionReason': 'no'}})
@@ -112,14 +123,14 @@ class TestAnswersMerge:
 
 
 class TestTheRenderedHttpRows:
-    def test_every_pre_tool_use_row_posts_and_blocks_on_failure(self) -> None:
+    def test_a_pre_tool_use_row_posts_and_no_answer_lets_the_call_run(self) -> None:
         pre = [row for row in rows(transport='http') if row.event == 'PreToolUse']
         assert pre
         for row in pre:
             hook = row.hook()
             assert hook['type'] == 'http'
             assert hook['url'] == service_url('PreToolUse')
-            assert hook['onFailure'] == 'block'
+            assert 'onFailure' not in hook, 'a slow or absent service never refuses (user ruling 2026-12-27)'
             assert hook['allowedEnvVars'] == [SERVICE_BEARER_ENV]
 
     def test_the_session_start_stays_a_command_and_the_rest_post_failing_open(self) -> None:

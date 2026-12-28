@@ -283,17 +283,15 @@ def _inspect_engine_row(settings: dict[str, Any], repo: Path) -> tuple[str, str]
 
 
 def _inspect_served(settings: dict[str, Any], repo: Path) -> tuple[str, str]:
-    """The HTTP transport: a fail-closed post of every shell call to the resident service, and no drift."""
+    """The HTTP transport: a post of every shell call to the resident service, and no drift."""
     want = service_url('PreToolUse')
     served = [hook for hook in _hook_entries(settings) if hook.get('url') == want]
     if not served:
         return ABSENT, f'no PreToolUse {_MATCHER} hook posts to the resident hook service ({want})'
-    if served[0].get('onFailure') != 'block':
-        return STALE, 'the PreToolUse service row lacks onFailure: block, so an unreachable service lets every call run'
     stale = drift_lines(settings, repo)
     if stale:
         return STALE, '; '.join(stale) + ' -- re-install to upgrade'
-    return INSTALLED, f'PreToolUse {_MATCHER}: {want} (fail closed)'
+    return INSTALLED, f'PreToolUse {_MATCHER}: {want}'
 
 
 def guard_installation(repo: Path) -> GuardReport:

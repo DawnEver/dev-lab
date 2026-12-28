@@ -13,10 +13,10 @@ readable by its owner) and handed to the tool through the checkout's untracked `
 ``env`` (:func:`wire_token`). A request without it is never judged: a PreToolUse one is DENIED naming the cause and
 the door (the wall teaches), any other is answered with a system message saying the same.
 
-FAIL CLOSED WHEN DOWN is the rows' half (``onFailure: block`` on PreToolUse, see ``HOOK_TRANSPORT``); this module's
-half is that a broken engine here -- no node, no engine, no rules, a crash -- refuses a shell call exactly as the
-command row's broken-guard branch does: the kit's repair invocations pass, everything else is refused naming
-:data:`~dev_lab.dev._guard_repair.REPAIR_SEQUENCE`.
+SLOW NEVER REFUSES, BROKEN DOES. No answer in time -- a service that is down, an engine past its wait -- lets the call
+run (see ``HOOK_TRANSPORT``), and an engine past its wait says so. A broken engine here -- no node, no engine, no
+rules, a crash -- refuses a shell call exactly as the command row's broken-guard branch does: the kit's repair
+invocations pass, everything else is refused naming :data:`~dev_lab.dev._guard_repair.REPAIR_SEQUENCE`.
 
 Verbs: ``serve`` runs the service in the foreground; ``start`` starts it detached unless one answers and waits for
 its health, naming what it found if it never answers (the hand door, :data:`SERVICE_START`);

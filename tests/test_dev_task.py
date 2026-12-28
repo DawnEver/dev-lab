@@ -119,14 +119,14 @@ def test_a_prompt_that_merely_mentions_the_command_grants_nothing(ledger: Path) 
     grant = grants[0]
     assert grant is not None
     assert (grant['verb'], grant['slug']) == ('open', 'x')
-    assert taskauthority.grant_from_prompt(ledger, f'approve {code}', **typed(f'approve {code}')) is None, (
-        'a code approves once'
-    )
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'close', 'x')  # exactly one verb
     assert taskauthority.consume(ledger, 'open', 'x') == grant['id']
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'open', 'x')
+    assert taskauthority.grant_from_prompt(ledger, f'approve {code}', **typed(f'approve {code}')) is None, (
+        'a spent code is dead'
+    )
 
 
 def test_a_grant_expires(ledger: Path) -> None:
@@ -154,6 +154,7 @@ def test_an_approve_that_grants_nothing_says_why(ledger: Path, capsys: pytest.Ca
     fresh = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'y', 'goal': 'goal'}])
     assert _hook(f'approve {fresh}') == 0
     assert 'granted nothing' not in capsys.readouterr().out, 'planted control: a live request is granted'
+    taskauthority.consume(ledger, 'open', 'y')
     assert _hook(f'approve {fresh}') == 0
     assert f'the code {fresh} already granted open y' in capsys.readouterr().out
 

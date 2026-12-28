@@ -320,3 +320,27 @@ def test_an_approve_with_words_after_it_grants_even_holding_a_lone_surrogate(
     assert 'not granted' not in capsys.readouterr().out
     assert len(_granted(ledger)) == 1
     assert taskauthority.consume(ledger, 'seat', 'gaps', session='sess-b108')
+
+
+def test_a_new_approval_of_an_unspent_code_replaces_a_grant_that_cannot_be_proven(ledger: Path) -> None:
+    """2026-12-27: a garbled first prompt left a grant no transcript proves, and the user's clean approval was lost."""
+    code = taskauthority.request(ledger, [{'verb': 'seat', 'slug': 'gaps', 'seat': 'BOXSEAT-1'}])
+    proof = typed(f'approve {code} \u540c\u610f', 'sess-1')
+    garbled = f'approve {code} ' + '\u540c\u610f'.encode().decode('cp1252', 'replace')
+    assert taskauthority.grant_from_prompt(ledger, garbled, **proof)
+    with pytest.raises(taskauthority.AuthorityRefused, match='holds no message the user typed'):
+        taskauthority.consume(ledger, 'seat', 'gaps', session='sess-1')
+    clean = taskauthority.grant_from_prompt(ledger, f'approve {code}', **typed(f'approve {code}', 'sess-1'))
+    assert clean, 'the second approval grants'
+    assert taskauthority.consume(ledger, 'seat', 'gaps', session='sess-1') == clean[0]['id']
+
+
+def test_one_code_spends_its_item_once_however_often_it_was_approved(ledger: Path) -> None:
+    code = taskauthority.request(ledger, [{'verb': 'seat', 'slug': 'gaps', 'seat': 'BOXSEAT-1'}])
+    line = f'approve {code}'
+    for _ in range(2):
+        assert taskauthority.grant_from_prompt(ledger, line, **typed(line, 'sess-1'))
+    taskauthority.consume(ledger, 'seat', 'gaps', session='sess-1')
+    with pytest.raises(taskauthority.AuthorityRefused):
+        taskauthority.consume(ledger, 'seat', 'gaps', session='sess-1')
+    assert taskauthority.grant_from_prompt(ledger, line, **typed(line, 'sess-1')) is None, 'a spent code is dead'

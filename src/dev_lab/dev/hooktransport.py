@@ -29,10 +29,10 @@ __all__ = [
 #: chooses its own with ``agent_guard --install --transport http|command``, which rewrites the tracked settings'
 #: rows for that checkout, so exactly one set of rows exists (settings.local.json never carries a hook row: the
 #: tool merges both files' rows, and every hook would run twice).
-#: FAIL CLOSED WHERE A GUARD STANDS: an unreachable service is a NON-BLOCKING error to the tool, so every PreToolUse
-#: row carries ``onFailure: block`` (Claude Code 2.1.295+): the call is refused and the tool's error names the URL,
-#: whose query names the door (:data:`~dev_lab.dev.hookserve.SERVICE_START`). The other events fail open as their
-#: command rows do today; the tool ignores ``onFailure`` on Stop and SubagentStop.
+#: NO ANSWER NEVER REFUSES (user ruling 2026-12-27: on a very slow box an unchecked command is preferred to a normal
+#: one refused): a service that is down or slow is a NON-BLOCKING error to the tool, on every event, as a command row
+#: past its timeout is. So no row carries ``onFailure: block``; the tool's error names the URL, whose tail names the
+#: door (:data:`~dev_lab.dev.hookserve.SERVICE_START`). A verdict the service did reach still refuses.
 HOOK_TRANSPORT: Final[str] = 'command'
 #: Every transport a checkout may choose (``agent_guard --install --transport``).
 TRANSPORTS: Final = ('command', 'http')
@@ -50,13 +50,12 @@ def service_url(event: str) -> str:
     return f'http://{SERVICE_HOST}:{SERVICE_PORT}/hook/{event}/if-down/run/dev_lab.dev.hookserve/start'
 
 
-def http_hook(url: str, timeout: int, *, blocks: bool) -> dict[str, Any]:
-    """The settings entry of an HTTP row posting to *url*; with *blocks* a failed call refuses (``onFailure``)."""
+def http_hook(url: str, timeout: int) -> dict[str, Any]:
+    """The settings entry of an HTTP row posting to *url*; a call it does not answer in *timeout* s runs."""
     return {
         'type': 'http',
         'url': url,
         'timeout': timeout,
         'headers': {'Authorization': f'Bearer ${{{SERVICE_BEARER_ENV}}}'},
         'allowedEnvVars': [SERVICE_BEARER_ENV],
-        **({'onFailure': 'block'} if blocks else {}),
     }
