@@ -49,7 +49,7 @@ from lab_commons.log import emit
 from dev_lab.dev import _forgefeed_inbox
 from dev_lab.dev._scratch_clear import SCRATCH_README
 from dev_lab.dev._scratch_owners import owners
-from dev_lab.dev._scratch_verdict import suggest
+from dev_lab.dev._scratch_verdict import held_files, suggest
 from dev_lab.dev.codeplace import CODE_SUFFIXES, PRUNED_NAMES, PlacementNotDeclared, scratch_placement
 from dev_lab.dev.forgethreads import feed_dir, read_json
 from dev_lab.dev.scratchrecords import DOOR, RULE_ID, record_kind
@@ -121,9 +121,9 @@ def census(root: Path, *, now: float | None = None) -> list[Entry]:
     stamp = time.time() if now is None else now
     records = owners(root)
     found: list[Entry] = []
-    for entry in scratch.iterdir():
-        if entry.name == SCRATCH_README:
-            continue
+    entries = [entry for entry in scratch.iterdir() if entry.name != SCRATCH_README]
+    in_git = held_files(entries)
+    for entry in entries:
         files = _files(entry)
         stats = {path: path.lstat() for path in files}
         newest = max((one.st_mtime for one in stats.values()), default=entry.lstat().st_mtime)
@@ -136,7 +136,7 @@ def census(root: Path, *, now: float | None = None) -> list[Entry]:
         who = f'session {owner.session}' if owner else _tag(files) or '-'
         rel = entry.relative_to(root).as_posix()
         size = sum(one.st_size for one in stats.values())
-        found.append(Entry(rel, size, (stamp - newest) / _DAY_S, who, kind, held, suggest(entry)))
+        found.append(Entry(rel, size, (stamp - newest) / _DAY_S, who, kind, held, suggest(entry, in_git)))
     return sorted(found, key=lambda one: (-one.size, one.rel))
 
 
