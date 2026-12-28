@@ -222,15 +222,15 @@ VERBS: Final = (
         'agent',
         (
             '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
-            '| claim B<n> --seat <seat> | assign B<n> --seat <seat> | move B<n> --to <task> '
-            '| --check | --migrate-claims [--dry-run]] [--module <path>]'
+            '| retitle B<n> "<title>" --reason "<why>" | claim B<n> --seat <seat> '
+            '| assign B<n> --seat <seat> | move B<n> --to <task> | --check '
+            '| --migrate-claims [--dry-run]] [--module <path>]'
         ),
         (
-            "the task's work queue; claim: the integrator re-keys one claimed row to a known seat (D164); "
-            'assign (PROPOSED): the integrator directs one open row to a seat, served first by its next; '
-            'move (PROPOSED): the integrator carries one open or claimed row to another open task; '
-            '--check names every open task under a week; --migrate-claims moves pre-D164 '
-            "session-keyed claims to their seat; --module: the task carrying a row's owner"
+            "the task's work queue; retitle (PROPOSED): correct what an unfinished row states; "
+            'claim: the integrator re-keys one claimed row to a known seat (D164); '
+            'assign, move (PROPOSED): the integrator gives an open row to a seat, or a row to another open task; '
+            "--check: every task under a week; --migrate-claims (D164); --module: the task carrying a row's owner"
         ),
     ),
     (
@@ -526,8 +526,9 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
             return _dry(f'{passed}[task] next for {slug} (seat {seat}) would claim (from {served.task} {item.source}): '
                         f'{item.line}', dry=dry)  # fmt: skip
         said = (
-            f'{passed}[task] next for {slug} (seat {seat}) (from {served.task} {item.source}): {item.line}\n'
-            f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served.task}'
+            f'{passed}[task] next for {slug} (seat {seat}) (from {served.task} {item.source}): '
+            f'{_task_ready.shown(item)}\nwhen done: '
+            f'python -m dev_lab.dev.task backlog done {item.id} --task {served.task}'
         )
         return _task_ready.joined(said, _task_ready.alarm(root, slug, args.seat or ''))
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:

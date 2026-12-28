@@ -1038,6 +1038,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.taskbacklog` -- the work queue: a task's ordered backlog, so no session on it sits idle;
   ``task next --task X`` serves only X, and ``task backlog assign B<n> --seat <S>`` is the integrator's
   door to direct one open row to a seat.
+* :mod:`dev_lab.dev.licenseclaim` -- LICENSE-FACT-IS-DECLARED (PROPOSED): no ledger row makes work wait on a license
+  the machine declares; a row written before is named false where it is served.
 * :mod:`dev_lab.dev.trunkbehind` -- the trunk falling behind integration is an alarm (D130).
 * :mod:`dev_lab.dev.vocabularies` -- the vocabulary many commits declare, read in one git process.
 
