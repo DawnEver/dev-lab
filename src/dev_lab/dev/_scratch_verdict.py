@@ -44,6 +44,7 @@ from typing import Final
 from lab_commons import home, launch
 
 from dev_lab.dev.codeplace import CODE_SUFFIXES
+from dev_lab.dev.gitenv import LOCAL_ONLY, unlocated
 from dev_lab.dev.taskhead import task_refs
 
 __all__ = [
@@ -53,6 +54,7 @@ __all__ = [
     'copy_door',
     'door',
     'file_misfits',
+    'held_files',
     'misfits',
     'suggest',
     'worktree_misfit',
@@ -201,6 +203,7 @@ def _known(entry: Path, files: list[Path]) -> frozenset[Path]:
         done = launch.run(
             ['git', '-C', str(repo), 'cat-file', '--batch-check=%(objectname) %(objecttype)'],
             input='\n'.join(wanted) + '\n', capture_output=True, text=True, encoding='utf-8', check=False,
+            env={**unlocated(), **LOCAL_ONLY},
         )  # fmt: skip
         held |= {line.split()[0] for line in done.stdout.splitlines() if line.endswith(' blob')}
     return frozenset(path for path, pair in zip(files, shas, strict=True) if held.intersection(pair))
@@ -333,13 +336,23 @@ def misfits(entry: Path, reason: str) -> list[str]:
     return sorted(f'{p.relative_to(entry.parent).as_posix()} ({why})' for p, why in file_misfits(entry, reason).items())
 
 
-def suggest(entry: Path) -> str:
-    """*entry*'s suggested class: ``discard:<reason>`` or one of :data:`CLASSES`."""
+def held_files(entries: list[Path]) -> frozenset[Path]:
+    """The files of *entries*, siblings in one scratch, that a known repo holds: each repo is asked once for all."""
+    return _known(entries[0], [path for entry in entries for path in _files(entry)]) if entries else frozenset()
+
+
+def suggest(entry: Path, held: frozenset[Path] | None = None) -> str:
+    """*entry*'s suggested class: ``discard:<reason>`` or one of :data:`CLASSES`.
+
+    *held* is :func:`held_files` of the entries a caller judges together; without it the repos are asked for this one.
+    """
     files = _files(entry)
     for reason in ('pycache', 'run-output', 'regenerable-forge-dump', 'empty'):
         if not misfits(entry, reason) and (files or reason == 'empty'):
             return f'discard:{reason}'
-    if files and _known(entry, files) == frozenset(files):  # git holds every file: a spent source snapshot
+    if files and (_known(entry, files) if held is None else held).issuperset(
+        files
+    ):  # git holds every file: a spent source snapshot
         return 'discard:regenerable'
     live = [p.suffix.casefold() for p in files if not _cache(p, entry)]
     if any(suffix in CODE_SUFFIXES for suffix in live):

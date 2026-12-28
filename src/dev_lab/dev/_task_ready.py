@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from lab_commons.log import emit
 
-from dev_lab.dev import ephemeralbox, hostclass, native_session, taskbacklog, taskjournal, taskmodules
+from dev_lab.dev import ephemeralbox, hostclass, licenseclaim, native_session, taskbacklog, taskjournal, taskmodules
 from dev_lab.dev._task_io import TaskRefused
 
 if TYPE_CHECKING:
@@ -29,6 +29,11 @@ if TYPE_CHECKING:
 READY_FLOOR = 5
 _PROPOSED = re.compile(r'\bPROPOSED\b')
 RECEIPT_DOOR = 'answer it (python -m dev_lab.dev.task asks lists the open questions), or take another item'
+
+
+def shown(item: taskbacklog.Item) -> str:
+    """The served *item*'s line, with what it states wrongly named beside it (LICENSE-FACT-IS-DECLARED)."""
+    return item.line + licenseclaim.note(item.title, item.id, item.state)
 
 
 def waiting(root: Path, slug: str) -> dict[str, str]:

@@ -316,6 +316,24 @@ def test_a_snapshot_of_a_known_repos_tracked_files_is_regenerable_and_an_edited_
     assert (tmp_path / 'scratch/edited').exists()
 
 
+def test_a_file_no_clone_holds_is_asked_of_no_remote(tmp_path, monkeypatch) -> None:
+    """A treeless sibling names a promisor remote: git asked it for every unheld scratch file, and verify hung on it."""
+    _repo(tmp_path)
+    sibling, asked = tmp_path / 'sibling', tmp_path / 'asked'
+    _git('init', '-q', str(sibling))
+    for key, value in {
+        'core.repositoryformatversion': '1', 'extensions.partialclone': 'far', 'remote.far.promisor': 'true',
+        'remote.far.url': f'ext::sh -c "echo >{asked.as_posix()}"', 'protocol.ext.allow': 'always',
+    }.items():  # fmt: skip
+        _git('-C', str(sibling), 'config', key, value)
+    _plant(tmp_path, 'scratch/note.txt', 'held by nobody\n')
+    entry = tmp_path / 'scratch/note.txt'
+    monkeypatch.setattr(_scratch_verdict.home, 'repos', lambda: {'sibling': sibling})
+    monkeypatch.chdir(tmp_path)
+    assert _scratch_verdict._known(entry, [entry]) == frozenset()
+    assert not asked.exists()
+
+
 def test_a_linked_worktree_in_scratch_is_refused_naming_the_worktree_removal_door(
     tmp_path, monkeypatch, capsys
 ) -> None:

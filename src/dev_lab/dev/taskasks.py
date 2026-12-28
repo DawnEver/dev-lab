@@ -31,7 +31,7 @@ import re
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev import taskjournal, taskproof
+from dev_lab.dev import licenseclaim, taskjournal, taskproof
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record, slug_of
 from dev_lab.dev.forgealarm import ASKS, Alarm
@@ -126,6 +126,7 @@ def ask(
     defaults to this process's harness session; *dry_run* validates and returns the line, writing nothing.
     """
     _part(question, 'the question')
+    licenseclaim.refuse(question, 'the question')
     if kind not in KINDS:
         named = f'--kind {kind}' if kind else 'no --kind'
         msg = f'{named}: a question names its kind, which routes it ({ROUTES}). Door: {DOOR}'

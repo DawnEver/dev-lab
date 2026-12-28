@@ -236,7 +236,7 @@ def test_reopen_refuses_without_a_reason_or_on_an_open_item(
     _cli('backlog', 'add', 'first', '--source', '#12', '--estimate', '2d', cwd=work, capsys=capsys)
     assert _cli('backlog', 'reopen', 'B1', cwd=work, capsys=capsys)[0] != 0
     with pytest.raises(TaskRefused, match='not done'):
-        taskbacklog.reopen(ledger, 'toolchain', 'B1', reason='why')
+        _task_assign.reopen(ledger, 'toolchain', 'B1', reason='why')
 
 
 def test_next_defer_skips_the_named_item_journals_why_and_shows_in_backlog(

@@ -25,7 +25,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import taskasks, taskdecider, taskjournal, taskproof, taskpublish, taskroute
+from dev_lab.dev import licenseclaim, taskasks, taskdecider, taskjournal, taskproof, taskpublish, taskroute
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
 from dev_lab.dev.lazymodule import lazy
@@ -92,6 +92,7 @@ def append(
                 taskdecider.refuse_undeclared_decider(slug, found.fields, seat or taskdecider.seat())
             label = journal.next_free('D') + (f' [{mark}]' if mark else '')
         elif verb == 'open-item':
+            licenseclaim.refuse(text, 'the open item')
             label = f'{journal.next_free("O")} open'
         elif verb == 'close-item':
             if item is None or not any(i.n == item for i in found.open_items):

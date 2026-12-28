@@ -45,8 +45,8 @@ from dev_lab.dev import checkoutfollow, devprofile, devservers, familyrepos, for
 from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.devdeclared import OWN_TABLE, declared, declared_by
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
-from dev_lab.dev.gitenv import unlocated
-from dev_lab.dev.locklag import LAG_WINDOW, LOCAL_ONLY, Lag, hours, lag_of
+from dev_lab.dev.gitenv import LOCAL_ONLY, unlocated
+from dev_lab.dev.locklag import LAG_WINDOW, Lag, hours, lag_of
 from dev_lab.dev.relock import RelockFailed
 from dev_lab.dev.venvfollow import venv_python
 from dev_lab.dev.venvpath import running_interpreter
