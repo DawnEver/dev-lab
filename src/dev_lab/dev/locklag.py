@@ -29,23 +29,17 @@ from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev._relock_lockfile import floated
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
-from dev_lab.dev.gitenv import unlocated
+from dev_lab.dev.gitenv import LOCAL_ONLY, unlocated
 from dev_lab.dev.lockcheck import LOCK, UNRESOLVED
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.relock import SHORT, RelockFailed
 
-__all__ = ['LAG_WINDOW', 'LOCAL_ONLY', 'Lag', 'floating_lag', 'hours', 'lag_of', 'relock_door']
+__all__ = ['LAG_WINDOW', 'Lag', 'floating_lag', 'hours', 'lag_of', 'relock_door']
 
 #: How long a line may hold a landing a commit lacks and the commit still be current enough -- THE one window. The
 #: relock pull request follows every sibling push within a serve tick or two, so a carried lock lags minutes; past
 #: this the relock is not carrying, or a head was not synced.
 LAG_WINDOW: Final = timedelta(hours=8)
-
-#: The graph reads after the one fetch stay LOCAL: a pin the treeless fetch does not hold must fail here, never start
-#: git's lazy promisor fetch. That fetch is a grandchild network process: a timeout kills the local git, the
-#: grandchild keeps the pipe open, and a pre-push hook waited hours for it (2026-11-13). ``GIT_NO_LAZY_FETCH``
-#: needs git 2.45.
-LOCAL_ONLY: Final = {'GIT_NO_LAZY_FETCH': '1'}
 
 #: Runs one local git verb in a repository holding both commits.
 Git = Callable[..., subprocess.CompletedProcess[str]]

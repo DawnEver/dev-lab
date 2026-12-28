@@ -44,6 +44,7 @@ from typing import Final
 from lab_commons import home, launch
 
 from dev_lab.dev.codeplace import CODE_SUFFIXES
+from dev_lab.dev.gitenv import LOCAL_ONLY, unlocated
 from dev_lab.dev.taskhead import task_refs
 
 __all__ = [
@@ -201,6 +202,7 @@ def _known(entry: Path, files: list[Path]) -> frozenset[Path]:
         done = launch.run(
             ['git', '-C', str(repo), 'cat-file', '--batch-check=%(objectname) %(objecttype)'],
             input='\n'.join(wanted) + '\n', capture_output=True, text=True, encoding='utf-8', check=False,
+            env={**unlocated(), **LOCAL_ONLY},
         )  # fmt: skip
         held |= {line.split()[0] for line in done.stdout.splitlines() if line.endswith(' blob')}
     return frozenset(path for path, pair in zip(files, shas, strict=True) if held.intersection(pair))
