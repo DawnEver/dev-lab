@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev import taskbacklog
+from dev_lab.dev import licenseclaim, taskbacklog
 from dev_lab.dev._task_io import TaskRefused, locked
 from dev_lab.dev._task_journal import append
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
@@ -22,10 +22,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 __provenance__ = ('original',)
-__all__ = ['ROW_VERBS', 'VERB_AND_ITEM', 'assign', 'move', 'rekey', 'row']
+__all__ = ['ROW_VERBS', 'VERB_AND_ITEM', 'assign', 'move', 'rekey', 'reopen', 'retitle', 'row']
 
 #: The ``task backlog`` verbs that act on one row: ``<verb> B<n>``.
-ROW_VERBS: Final = ('done', 'reopen', 'claim', 'assign', 'move')
+ROW_VERBS: Final = ('done', 'reopen', 'retitle', 'claim', 'assign', 'move')
 #: A row verb's words: the verb and its item.
 VERB_AND_ITEM: Final = 2
 
@@ -58,6 +58,64 @@ def _move(
         taskbacklog.write(root, slug, [item if i.id == found.id else i for i in queue],
                            f'chore(tasks): {slug} {item.id} {message}', dry_run=dry_run)  # fmt: skip
     return found.state, item
+
+
+def reopen(root: Path, slug: str, item_id: str, *, reason: str, dry_run: bool = False) -> taskbacklog.Item:
+    """PROPOSED: restore done *item_id* of *slug*'s backlog to open and journal *reason*; the item.
+
+    *dry_run*: validated, nothing written or journaled.
+    """
+    reason = ' '.join(reason.split())
+    if not reason:
+        msg = f'reopening {item_id} needs its cause: task backlog reopen {item_id} --reason "<why>"'
+        raise TaskRefused(msg)
+    with locked(root):
+        queue = taskbacklog.items(root, slug)
+        found = next((i for i in queue if i.id == item_id.upper()), None)
+        if found is None:
+            msg = f'no item {item_id} in the {slug} backlog; task backlog lists it'
+            raise TaskRefused(msg)
+        if found.state != 'done':
+            msg = f'{found.id} is {found.state}, not done; only a done item reopens'
+            raise TaskRefused(msg)
+        item = taskbacklog.Item(found.id, 'open', found.days, found.source, found.title)
+        taskbacklog.write(root, slug, [item if i.id == found.id else i for i in queue],
+                          f'chore(tasks): {slug} reopen {item.id}', dry_run=dry_run)  # fmt: skip
+    if dry_run:
+        return item
+    append(slug, 'log', f'{item.id} reopened: {reason}')
+    return item
+
+
+def retitle(root: Path, slug: str, item_id: str, title: str, *, reason: str, dry_run: bool = False) -> taskbacklog.Item:
+    """PROPOSED: correct the title of unfinished *item_id* of *slug*'s backlog and journal *reason*; the item.
+
+    A correction in the journal alone leaves the row to be served wrong again. The new title ends the item's
+    deferrals (:func:`taskbacklog.deferrals`). *dry_run*: validated, nothing written or journaled.
+    """
+    reason, title = ' '.join(reason.split()), ' '.join(title.split())
+    if not reason or not title:
+        msg = (
+            f'retitling {item_id} needs its title and cause: task backlog retitle {item_id} "<title>" --reason "<why>"'
+        )
+        raise TaskRefused(msg)
+    licenseclaim.refuse(title, 'the title')
+    with locked(root):
+        queue = taskbacklog.items(root, slug)
+        found = next((i for i in queue if i.id == item_id.upper()), None)
+        if found is None:
+            msg = f'no item {item_id} in the {slug} backlog; task backlog lists it'
+            raise TaskRefused(msg)
+        if found.state == 'done':
+            msg = f'{found.id} is done; only an unfinished item is retitled (task backlog reopen first)'
+            raise TaskRefused(msg)
+        item = taskbacklog.Item(found.id, found.state, found.days, found.source, title)
+        taskbacklog.write(root, slug, [item if i.id == found.id else i for i in queue],
+                          f'chore(tasks): {slug} retitle {item.id}', dry_run=dry_run)  # fmt: skip
+    if dry_run:
+        return item
+    append(slug, 'log', f'{item.id} retitled: {reason}')
+    return item
 
 
 def rekey(root: Path, slug: str, item_id: str, seat: str, *, dry_run: bool = False) -> tuple[str, taskbacklog.Item]:
@@ -180,14 +238,19 @@ def row(root: Path, slug: str, words: Sequence[str], *, seat: str, reason: str, 
     ``claim`` and ``assign`` without a *seat*, and ``move`` without *to*, are none: the caller's usage refusal
     answers them.
     """
-    if len(words) != VERB_AND_ITEM or words[0] not in ROW_VERBS:
+    title = ' '.join(words[VERB_AND_ITEM:])
+    if len(words) < VERB_AND_ITEM or words[0] not in ROW_VERBS or bool(title) != (words[0] == 'retitle'):
         return ''
-    verb, ref = words
+    verb, ref = words[:VERB_AND_ITEM]
     if verb == 'move':
         return _moved(root, slug, ref, to, dry_run=dry_run)
-    if verb in {'done', 'reopen'}:
-        item = (taskbacklog.done(root, slug, ref, dry_run=dry_run) if verb == 'done'
-                else taskbacklog.reopen(root, slug, ref, reason=reason, dry_run=dry_run))  # fmt: skip
+    if verb in {'done', 'reopen', 'retitle'}:
+        if verb == 'done':
+            item = taskbacklog.done(root, slug, ref, dry_run=dry_run)
+        elif verb == 'reopen':
+            item = reopen(root, slug, ref, reason=reason, dry_run=dry_run)
+        else:
+            item = retitle(root, slug, ref, title, reason=reason, dry_run=dry_run)
         return f'[task] {slug} backlog: {item.line}'
     if not seat:
         return ''

@@ -33,8 +33,10 @@ answers; *estimate* is in working days. The doors:
   (:mod:`dev_lab.dev._task_assign`);
 * ``task backlog done B<n>`` -- retire an item (:func:`done`); ``task backlog`` lists the queue;
 * ``task backlog reopen B<n> --reason "<why>"`` (PROPOSED) -- the way back from done: the item is open again and
-  the task's journal logs why (:func:`reopen`). An item names no head (lane or PR) -- ``claimed:<holder>`` is a
-  seat, *source* an issue or ruling -- so ``done`` cannot yet ask for a head's forge verdict;
+  the task's journal logs why (:func:`dev_lab.dev._task_assign.reopen`). An item names no head (lane or PR) --
+  ``claimed:<holder>`` is a seat, *source* an issue or ruling -- so ``done`` cannot yet ask for a head's forge verdict;
+* ``task backlog retitle B<n> "<title>" --reason "<why>"`` (PROPOSED) -- correct a row that states a wrong thing, so
+  it is not served wrong again; the journal logs why (:func:`dev_lab.dev._task_assign.retitle`);
 * ``task backlog --check`` -- every open task whose unfinished work is under a week (:data:`WEEK_DAYS`), so the
   integrator refills it (:func:`check`);
 * the Stop hook ``python -m dev_lab.dev.taskbacklog stop`` -- a main session whose branch's task still holds an open
@@ -54,7 +56,7 @@ from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev import native_session, taskjournal, taskledger, taskmodules, taskpublish
+from dev_lab.dev import licenseclaim, native_session, taskjournal, taskledger, taskmodules, taskpublish
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev.checkout import git_out
 
@@ -82,7 +84,6 @@ __all__ = [
     'map_rows',
     'migrate_claims',
     'open_fields',
-    'reopen',
     'session',
     'stop_check',
     'write',
@@ -175,6 +176,7 @@ def add(root: Path, slug: str, title: str, *, source: str, estimate: str, dry_ru
     if not title:
         msg = 'an item needs a title: task backlog add "<title>" --source <ref> --estimate <n>d'
         raise TaskRefused(msg)
+    licenseclaim.refuse(title, 'the title')
     _open_task(root, slug)
     if stale := taskpublish.refresh(root):  # number from origin's queue; publish renumbers what still races
         emit(stale, err=True)
@@ -410,6 +412,7 @@ def claim(
         msg = 'no session to defer for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
         raise TaskRefused(msg)
     reason = ' '.join(reason.split())
+    licenseclaim.refuse(reason, 'the reason of the deferral')
     with locked(root):
         fields = open_fields(root)
         seat = seat or fields.get(slug, {}).get('seat', '').strip()
@@ -535,35 +538,6 @@ def done(root: Path, slug: str, item_id: str, *, dry_run: bool = False) -> Item:
     return item
 
 
-def reopen(root: Path, slug: str, item_id: str, *, reason: str, dry_run: bool = False) -> Item:
-    """PROPOSED: restore done *item_id* of *slug*'s backlog to open and journal *reason*; the item.
-
-    *dry_run*: validated, nothing written or journaled.
-    """
-    reason = ' '.join(reason.split())
-    if not reason:
-        msg = f'reopening {item_id} needs its cause: task backlog reopen {item_id} --reason "<why>"'
-        raise TaskRefused(msg)
-    with locked(root):
-        queue = items(root, slug)
-        found = next((i for i in queue if i.id == item_id.upper()), None)
-        if found is None:
-            msg = f'no item {item_id} in the {slug} backlog; task backlog lists it'
-            raise TaskRefused(msg)
-        if found.state != 'done':
-            msg = f'{found.id} is {found.state}, not done; only a done item reopens'
-            raise TaskRefused(msg)
-        item = Item(found.id, 'open', found.days, found.source, found.title)
-        write(root, slug, [item if i.id == found.id else i for i in queue], f'chore(tasks): {slug} reopen {item.id}',
-               dry_run=dry_run)  # fmt: skip
-    if dry_run:
-        return item
-    from dev_lab.dev._task_journal import append  # noqa: PLC0415 -- the journal door imports the ledger graph
-
-    append(slug, 'log', f'{item.id} reopened: {reason}')
-    return item
-
-
 def listed(root: Path, slug: str) -> str:
     """*slug*'s backlog, one line per item, or the add door when it is empty."""
     queue = items(root, slug)
@@ -571,7 +545,12 @@ def listed(root: Path, slug: str) -> str:
     for d in deferrals(root, slug, queue):
         later.setdefault(d.id, []).append(_deferred_line(d).removeprefix(f'{d.id} '))
     return (
-        '\n'.join(i.line + (f' ({"; ".join(later[i.id])})' if i.id in later else '') for i in queue)
+        '\n'.join(
+            i.line
+            + (f' ({"; ".join(later[i.id])})' if i.id in later else '')
+            + licenseclaim.note(i.title, i.id, i.state)
+            for i in queue
+        )
         or f'[task] the {slug} backlog is empty; add: task backlog add ...'
     )
 
