@@ -504,8 +504,8 @@ def test_a_failing_tests_reason_is_bounded() -> None:
 def _spawned(code: int, output: str) -> Callable[..., tuple[int, str]]:
     """A planted :func:`spawn_captured`: ``(code, output)`` whatever it runs."""
 
-    def spawn(argv: list[str], *, cwd: Path, keep: Path) -> tuple[int, str]:
-        del argv, cwd, keep
+    def spawn(argv: list[str], *, cwd: Path, keep: Path, wall_s: float) -> tuple[int, str]:
+        del argv, cwd, keep, wall_s
         return code, output
 
     return spawn
@@ -520,6 +520,39 @@ def test_what_a_cluster_item_says_is_kept_in_the_tree_line_by_line(tmp_path: Pat
         code, output = _cargo_failures.spawn_captured([sys.executable, '-c', said], cwd=tmp_path, keep=log)
         assert (code, len(output.splitlines())) == (3, 2)
     assert log.read_text(encoding='utf-8').count('test a::b ... ok') == 2, 'a second attempt follows the first'
+
+
+_ONE_THREAD = 'say("test m::quick ... ok\\n"); say("test m::endless ... ")'
+_MANY_THREADS = (
+    'say("test m::endless has been running for over 60 seconds\\n"); '
+    'say("test m::late has been running for over 60 seconds\\ntest m::late ... ok\\n")'
+)
+
+
+@pytest.mark.parametrize('spoken', [_ONE_THREAD, _MANY_THREADS])
+def test_a_test_that_does_not_return_is_ended_by_name_and_the_next_binary_runs(tmp_path: Path, spoken: str) -> None:
+    """2026-12-29: one crate was silent for 4 h in a test no log named; its item had no verdict on six commits."""
+    log = _cargo_failures.kept_log(tmp_path, _PARENT)
+    head = 'import sys, time, subprocess\ndef say(text): sys.stdout.write(text); sys.stdout.flush()\n'
+    binary = tmp_path / 'binary.py'
+    binary.write_text(f'{head}{spoken}\ntime.sleep(600)\n', encoding='utf-8')
+    cargo = (
+        f'{head}say("     Running unittests src/lib.rs (deps/a-1f)\\n")\n'
+        f'subprocess.run([sys.executable, {str(binary)!r}])\n'
+        'say("     Running tests/b.rs (deps/b-1f)\\ntest after ... ok\\n"); sys.exit(101)'
+    )
+    code, output = _cargo_failures.spawn_captured([sys.executable, '-c', cargo], cwd=tmp_path, keep=log, wall_s=3)
+    found = _cargo_failures.item_result(_PARENT, 'test', code, output)
+    assert list(found['failures']) == [f'{_PARENT}::a::m::endless']
+    assert 'did not return within 0.05 min' in found['failures'][f'{_PARENT}::a::m::endless']
+    assert 'test after ... ok' in output
+    assert 'test m::endless ... FAILED' in log.read_text(encoding='utf-8')
+
+
+def test_silence_while_no_test_runs_ends_nothing(tmp_path: Path) -> None:
+    link = 'import time; print("   Compiling a v0.1.0", flush=True); time.sleep(1.5); print("done", end="")'
+    code, output = _cargo_failures.spawn_captured([sys.executable, '-c', link], cwd=tmp_path, wall_s=0.3)
+    assert (code, output.splitlines()) == (0, ['   Compiling a v0.1.0', 'done'])
 
 
 def test_a_red_cluster_item_carries_its_failing_tests_back_in_its_record(

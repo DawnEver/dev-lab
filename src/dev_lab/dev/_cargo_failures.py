@@ -29,15 +29,20 @@ adding a finding adds exactly one id. A diagnostic coded ``E<digits>`` is a buil
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+from codecs import getincrementaldecoder
 from contextlib import nullcontext
+from queue import Empty, SimpleQueue
+from threading import Thread
 from typing import IO, TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.hpc.testcells import TestCell
 from lab_commons.log import emit
 from lab_commons.outcomes import Cell, Reason, Status
+from lab_commons.proc import kill_pid, process_tree
 
 from dev_lab.dev.reports import StepReport
 
@@ -85,6 +90,11 @@ _RUNNING: Final = re.compile(
 _DOC_TESTS: Final = re.compile(r'^\s*Doc-tests (?P<crate>\S+)\s*$')
 #: ``test path::to::name ... FAILED``.
 _FAILED_TEST: Final = re.compile(r'^test (?P<test>.+?) \.\.\. FAILED\s*$')
+#: ``test path::to::name ... `` with no end yet: the test one thread runs now; and a line that ended one.
+_BEGUN: Final = re.compile(r'^test (?P<test>\S.*?) \.\.\. $')
+_ENDED: Final = re.compile(r'^test (?P<test>\S.*?) \.\.\. \S')
+#: ``test path::to::name has been running for over 60 seconds`` -- said only with several test threads.
+_SLOW: Final = re.compile(r'^test (?P<test>\S+) has been running for over \d+ seconds\s*$')
 #: ``test result: ok. 3 passed; ...; finished in 12.34s`` -- how long one binary's tests ran.
 _FINISHED: Final = re.compile(r'^test result: .*; finished in (?P<seconds>[\d.]+)s\s*$')
 #: ``---- path::to::name stdout ----`` opens one failure's captured output.
@@ -290,38 +300,109 @@ def kept_log[P: PurePath](root: P, name: str) -> P:
     return root / '.lab-ci' / f'{re.sub("[^A-Za-z0-9]+", "-", name).strip("-")}.log'
 
 
-def spawn_captured(command: list[str], *, cwd: Path, keep: Path | None = None) -> tuple[int, str]:
+class _Said:
+    """What a cargo run says, taken as it comes: each line shown and kept, the test that runs now known by name.
+
+    One thread of libtest writes ``test <name> ... `` BEFORE it runs the test and ends the line after it, so a read by
+    lines hides the one name that matters (measured 2026-12-29: a crate was silent for 4 h in a test no log named).
+    With more threads it says ``has been running for over 60 seconds`` instead.
+    """
+
+    def __init__(self, kept: IO[str] | None) -> None:
+        self._kept, self._partial, self._told, self._slow = kept, '', 0, dict[str, None]()
+        self.seen = list[str]()
+
+    def _keep(self, text: str) -> None:
+        if self._kept is not None:
+            self._kept.write(text)
+            self._kept.flush()
+
+    def take(self, text: str) -> None:
+        """Take *text*, however it was cut: whole lines are shown, a begun test is kept at once."""
+        *lines, self._partial = (self._partial + text).split(chr(10))
+        for line in lines:
+            self.seen.append(line + chr(10))
+            if (said := shown(line.rstrip(chr(13)))) is not None:
+                emit(said, flush=True)
+                self._keep(said[self._told :] + chr(10))
+            self._told = 0
+            if found := _SLOW.match(line):
+                self._slow[found['test']] = None
+            elif found := _ENDED.match(line):
+                self._slow.pop(found['test'], None)
+        if _BEGUN.match(self._partial):
+            self._keep(self._partial[self._told :])
+            self._told = len(self._partial)
+
+    def close(self) -> None:
+        """Take a last line that no newline ended."""
+        if self._partial:
+            self.take(chr(10))
+
+    def running(self) -> list[str]:
+        """The tests that run now, as far as the run named them."""
+        begun = _BEGUN.match(self._partial)
+        return [begun['test']] if begun else list(self._slow)
+
+    def unreturned(self, tests: list[str], wall_s: float) -> None:
+        """End each of *tests* in libtest's own words, so it is read as the failing test it is."""
+        why = f'did not return within {wall_s / 60:g} min: its binary was ended, the tests after it there did not run'
+        self.take('FAILED' + chr(10) if self._partial else ''.join(f'test {one} ... FAILED{chr(10)}' for one in tests))
+        self.take(''.join(f'---- {one} stdout ----{chr(10)}{why}{chr(10)}' for one in tests))
+
+
+def _pump(pipe: IO[bytes], chunks: SimpleQueue[bytes]) -> None:
+    """Hand on what *pipe* holds the moment it holds it; the empty chunk is its end."""
+    while chunk := os.read(pipe.fileno(), 65536):
+        chunks.put(chunk)
+    chunks.put(b'')
+
+
+def _end_leaves(pid: int) -> None:
+    """Kill what runs at the bottom of *pid*'s tree: the test binary, never the cargo (or its proxy) above it."""
+    for one in process_tree(pid) - {pid}:
+        if not process_tree(one) - {one}:
+            kill_pid(one)
+
+
+def spawn_captured(
+    command: list[str], *, cwd: Path, keep: Path | None = None, wall_s: float | None = None
+) -> tuple[int, str]:
     """Run *command*, streaming its merged output to this process's stdout; ``(exit code, that output)``.
 
     Each line shown also goes to *keep*, after what an earlier attempt left there: a task cut at its time limit
     returns nothing and its node's scratch is gone with it. Measured 2026-12-27: one crate was cut on three commits in
     a row and no record said which of its tests ran.
+
+    A test silent for *wall_s* is ended BY NAME: its binary is killed and cargo goes on to the next one. Silence while
+    no test runs (a long link) ends nothing.
     """
-    seen: list[str] = []
     if keep is not None:
         keep.parent.mkdir(parents=True, exist_ok=True)
     held = nullcontext() if keep is None else keep.open('a', encoding='utf-8', newline=chr(10))
-    with (
-        held as kept,
-        _door.popen(
-            command,
-            cwd=cwd,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            encoding='utf-8',
-            errors='replace',
-        ) as child,
-    ):
-        for line in child.stdout or ():
-            if (text := shown(line.rstrip(chr(10)))) is not None:
-                emit(text, flush=True)
-                if kept is not None:
-                    kept.write(text + chr(10))
-                    kept.flush()
-            seen.append(line)
+    decoder, chunks = getincrementaldecoder('utf-8')('replace'), SimpleQueue[bytes]()
+    with held as kept, _door.popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+        said = _Said(kept)
+        Thread(target=_pump, args=(child.stdout, chunks), daemon=True).start()
+        ending = False
+        while True:
+            try:
+                chunk = chunks.get(timeout=wall_s)
+            except Empty:
+                tests = said.running()
+                if wall_s is not None and (tests or ending):
+                    _end_leaves(child.pid)
+                    ending = True
+                if wall_s is not None and tests:
+                    said.unreturned(tests, wall_s)
+                continue
+            if not chunk:
+                break
+            ending = False
+            said.take(decoder.decode(chunk).replace(chr(13) + chr(10), chr(10)))
         code = child.wait()
-    return code, ''.join(seen)
+    said.close()
+    return code, ''.join(said.seen)
 
 
 def item_result(name: str, command: str, code: int, output: str) -> dict[str, Any]:
