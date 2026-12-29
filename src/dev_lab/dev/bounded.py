@@ -35,15 +35,18 @@ that names none, so the sentence and the width it consults ship together.
 
 from __future__ import annotations
 
+import importlib
 import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import lab_commons.launch as _door
-from lab_commons.box.run import BLAS_THREAD_VARS  # the one definition; set in every boxed child's environment
 from lab_commons.proc import kill_process_tree, process_tree
+
+if TYPE_CHECKING:
+    from lab_commons.box.run import BLAS_THREAD_VARS
 
 __all__ = [
     'BLAS_THREAD_VARS',
@@ -57,6 +60,15 @@ __all__ = [
     'terminate_tree',
     'wall_reason',
 ]
+
+
+def __getattr__(name: str) -> object:
+    """``BLAS_THREAD_VARS`` on demand: its one definition sits beside the box ledger, which no hook may import."""
+    if name == 'BLAS_THREAD_VARS':
+        return importlib.import_module('lab_commons.box.run').BLAS_THREAD_VARS
+    msg = f'module {__name__!r} has no attribute {name!r}'
+    raise AttributeError(msg)
+
 
 #: How long the tree gets to die after the wall kills it, before the run answers anyway. A verdict
 #: that waits forever for a corpse is the defect this module exists to remove, so this is bounded

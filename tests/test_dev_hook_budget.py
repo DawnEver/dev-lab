@@ -340,9 +340,9 @@ def _imported(*modules: str) -> set[str]:
 def test_the_hook_path_imports_nothing_heavy() -> None:
     """The dispatcher, the hand-off and every INLINE row import none of :data:`_HEAVY`.
 
-    PLANTED CONTROL: the deny-row module the package used to import eagerly does pull the box ledger in.
+    PLANTED CONTROL: the box's own cargo door does pull the box ledger in.
     """
     inline = sorted({wire.module for wire in agent_wiring.WIRING if not wire.detached})
     loaded = _imported('dev_lab.dev.hookdispatch', 'dev_lab.dev.hookhandoff', *inline)
     assert sorted(loaded & set(_HEAVY)) == []
-    assert 'lab_commons.box' in _imported('dev_lab.dev.hook_adoption')
+    assert 'lab_commons.box' in _imported('dev_lab.dev.cargobox')
