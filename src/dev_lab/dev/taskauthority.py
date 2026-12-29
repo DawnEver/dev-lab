@@ -74,6 +74,7 @@ from typing import Final, cast
 
 from lab_commons.log import emit
 
+from dev_lab.dev import _task_codexgrant
 from dev_lab.dev.taskgrantstore import append, events, heal, locked, share, share_all, shared, store
 from dev_lab.dev.taskproof import (
     belongs,
@@ -406,14 +407,14 @@ def consume(
     proven typed by the user (:func:`proof_missing`). *dry_run* finds the grant and refuses the same way, but spends
     nothing. *grant*: spend exactly that one (found by a dry run before its field write landed, B162).
     """
-    at, file = time.time() if now is None else now, store(ledger)
+    at, file, here = time.time() if now is None else now, store(ledger), session_here() if session is None else session
+    _task_codexgrant.record(ledger, verb, slug, session=here, at=at)
     with locked(file):
         history = events(ledger)
         spent = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}
         live = [e for e in _of(history, 'granted', verb=verb, slug=slug)
                 if e.get('id') not in spent and (e.get('code'), verb, slug) not in _used(history)
                 and _live(e, at) and grant in {None, e.get('id')}]  # fmt: skip
-        here = session_here() if session is None else session
         why = {str(e.get('id')): _other_session(e, here) or proof_missing(e) for e in live}
         if live and all(why.values()):
             last = str(max(live, key=lambda e: float(cast('float', e.get('at', 0)))).get('id'))
@@ -423,8 +424,7 @@ def consume(
                 f'`python -m dev_lab.dev.task request {verb} {slug} "<goal>"` and the user replies `approve <code>`'
             )
             raise AuthorityRefused(msg)
-        live = [e for e in live if why[str(e.get('id'))] is None]
-        if not live:
+        if not (live := [e for e in live if why[str(e.get('id'))] is None]):
             msg = (
                 f"no user authority to {verb} task {slug}: a grant comes only from the user's own prompt, live "
                 f'{GRANT_S // 60} min; {_why_absent(history, verb, slug, at)}; {_reads(here)}.'

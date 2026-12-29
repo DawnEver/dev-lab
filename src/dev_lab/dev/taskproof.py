@@ -38,6 +38,9 @@ compaction under a NEW native id (``1cbf808f``) goes on writing ``<old id>.jsonl
 carrying ``sessionId: <old>`` beside ``session_id: <new>``, while the harness hands the new id to the env and the hook
 payload. So a line is a session's when EITHER field names it (:func:`_mine`), a transcript is a session's when it is
 named for it or carries a line of it (:func:`belongs`), and :func:`transcript_of` finds it either way.
+
+A CODEX SESSION is proven by Codex's own transcript, as strictly (:mod:`dev_lab.dev.codextranscript`): every reader here
+takes its lines from :func:`_said_by`, whichever of the two harnesses wrote them.
 """
 
 from __future__ import annotations
@@ -46,13 +49,13 @@ import contextlib
 import json
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, cast
 
-from dev_lab.dev import devschema
+from dev_lab.dev import codextranscript, devschema
 
 __all__ = [
     'REASON_WORDS',
@@ -131,7 +134,7 @@ def belongs(path: Path, session: str) -> bool:
 
     The raw mark is unforgeable by a tool's output: inside a JSON string its quotes are escaped.
     """
-    if path.name == f'{session}.jsonl':
+    if path.name == f'{session}.jsonl' or codextranscript.holds(path, session):
         return True
     try:
         return _resumed_mark(session) in path.read_text(encoding='utf-8')
@@ -152,10 +155,13 @@ def off_harness(transcript: str, session: str, *, prompting: bool = False) -> st
     if not transcript:
         return 'the payload names no transcript_path'
     projects, path = harness_projects().resolve(), Path(transcript).resolve()
+    if codextranscript.holds(path, session):
+        return None
     if path.parent.parent != projects or not (prompting or belongs(path, session)):
         return (
             f'transcript_path {Path(transcript).as_posix()} is not {projects.as_posix()}/<project>/{session}.jsonl '
-            f'and carries no line of session {session!r} resumed into it'
+            f"and carries no line of session {session!r} resumed into it, nor Codex's own of it under "
+            f'{codextranscript.home().as_posix()}'
         )
     return None
 
@@ -267,22 +273,30 @@ def _plain(text: str) -> str:
     return f'<bash-input>{shell[1]}</bash-input>' if shell else text.strip()
 
 
-def _typed(entry: object, grant: Mapping[str, object]) -> bool:
-    """Whether transcript line *entry* is the user typing *grant*'s prompt in its session, around its time.
+def _said_by(transcript: Path, session: str) -> Iterator[tuple[str, str]]:
+    """Everything the user typed in *session*, first to last, each with its line's timestamp.
 
     A prompt typed MID-TURN counts (:func:`_queued`): measured 2026-12-05, ``approve bf215a`` was such a line.
     """
-    if not isinstance(entry, dict):
-        return False
-    line = cast('dict[str, object]', entry)
-    text = _said_in(line, grant.get('session'))
+    if codextranscript.holds(transcript, session):
+        yield from codextranscript.said(transcript, session)
+        return
+    with transcript.open(encoding='utf-8') as lines:
+        for line in lines:
+            with contextlib.suppress(ValueError):
+                entry: object = json.loads(line)
+                if (text := _said_in(entry, session)) is not None:
+                    yield text, str(cast('dict[str, object]', entry).get('timestamp', ''))
+
+
+def _typed(text: str, said_at: str, grant: Mapping[str, object]) -> bool:
+    """Whether *text*, typed at *said_at*, is *grant*'s prompt around its time."""
     try:
-        stamp = datetime.fromisoformat(str(line.get('timestamp', ''))).timestamp()
+        stamp = datetime.fromisoformat(said_at).timestamp()
     except ValueError:
         return False
     return (
-        text is not None
-        and _plain(text) == _plain(str(grant.get('prompt', '')))
+        _plain(text) == _plain(str(grant.get('prompt', '')))
         and abs(stamp - float(cast('float', grant.get('at', 0)))) <= TYPED_SLACK_S
     )
 
@@ -295,13 +309,10 @@ def unproven(grant: Mapping[str, object]) -> str | None:
     if why := off_harness(transcript, session):
         return why
     try:
-        lines = Path(transcript).read_text(encoding='utf-8').splitlines()
+        if any(_typed(text, said_at, grant) for text, said_at in _said_by(Path(transcript), session)):
+            return None
     except OSError as failed:
         return f'its transcript {Path(transcript).as_posix()} is unreadable ({failed.strerror})'
-    for line in reversed(lines):
-        with contextlib.suppress(ValueError):
-            if _typed(json.loads(line), grant):
-                return None
     return f'its transcript {Path(transcript).as_posix()} holds no message the user typed reading {grant["prompt"]!r}'
 
 
@@ -338,14 +349,16 @@ def typed_shell(transcript: Path, session: str, at: float, line: re.Pattern[str]
 def transcript_of(session: str) -> Path | None:
     """The harness transcript of *session*, or ``None``.
 
-    ``<harness projects>/*/<session>.jsonl`` (newest) when one exists, else the newest transcript a RESUMED *session*
-    writes into (:func:`belongs`).
+    ``<harness projects>/*/<session>.jsonl`` (newest) when one exists, else Codex's own of it, else the newest
+    transcript a RESUMED *session* writes into (:func:`belongs`).
     """
     if not SESSION.match(session):
         return None
     found = sorted(harness_projects().glob(f'*/{session}.jsonl'), key=lambda p: p.stat().st_mtime)
     if found:
         return found[-1]
+    if codex := codextranscript.transcript_of(session):
+        return codex
     every = sorted(harness_projects().glob('*/*.jsonl'), key=lambda p: p.stat().st_mtime, reverse=True)
     return next((path for path in every if belongs(path, session)), None)
 
@@ -411,14 +424,7 @@ def _mangled(words: str) -> bool:
 
 def typed_texts(transcript: Path, session: str) -> list[str]:
     """Everything the user typed in *session*, as its *transcript* holds it, first to last."""
-    said: list[str] = []
-    with transcript.open(encoding='utf-8') as lines:
-        for line in lines:
-            with contextlib.suppress(ValueError):
-                text = _said_in(json.loads(line), session)
-                if text is not None:
-                    said.append(text)
-    return said
+    return [text for text, _ in _said_by(transcript, session)]
 
 
 def any_holds(said: Iterable[str], words: str) -> bool:
@@ -440,24 +446,24 @@ def user_said(words: str, session: str | None = None) -> Said:
         msg = 'no words were given'
         raise Unsaid(msg)
     if not here:
-        msg = 'this process runs in no harness session (CLAUDE_CODE_SESSION_ID is unset)'
+        msg = 'this process runs in no harness session (no native session id is set)'
         raise Unsaid(msg)
     transcript = transcript_of(here)
     if transcript is None:
-        msg = f'no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}'
+        msg = (
+            f"no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}, and none of Codex's "
+            f'under {codextranscript.home().as_posix()}'
+        )
         raise Unsaid(msg)
     try:
-        lines = transcript.read_text(encoding='utf-8').splitlines()
+        typed = list(_said_by(transcript, here))
     except OSError as failed:
         msg = f'the transcript {transcript.as_posix()} is unreadable ({failed.strerror})'
         raise Unsaid(msg) from failed
-    for line in reversed(lines):
+    for text, said_at in reversed(typed):
         with contextlib.suppress(ValueError):
-            entry: object = json.loads(line)
-            text = _said_in(entry, here)
-            if text is not None and _holds(text, plain):
-                stamp = datetime.fromisoformat(str(cast('dict[str, object]', entry).get('timestamp', '')))
-                return Said(plain, here, stamp.astimezone(UTC).date().isoformat())
+            if _holds(text, plain):
+                return Said(plain, here, datetime.fromisoformat(said_at).astimezone(UTC).date().isoformat())
     if _mangled(plain):
         msg = (
             f'{plain!r} lost characters on its way in (U+FFFD or a "??" run no prompt of session {here!r} holds): '
