@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import tarfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,10 +14,12 @@ from typing import Any, cast
 
 import pytest
 
-from dev_lab.ops import backup, hostverbs
+from dev_lab.ops import backup, backupverbs
 from dev_lab.ops.backup import BackupRefused, export, pull
 from dev_lab.ops.backuprole import Backup, Offsite
 from dev_lab.ops.offsite import AwsCli, key_for, upload
+from dev_lab.supervise.alert import Delivery
+from dev_lab.supervise.notice import Notice
 
 NOW = datetime(2026, 11, 4, 3, 30, tzinfo=UTC)
 STAMP = '20261104T033000Z'
@@ -154,15 +156,17 @@ def test_a_backup_failing_on_two_nights_pages_once_and_once_more_when_it_recover
     clock = [NOW]
     sent: list[str] = []
 
-    class Clocked(hostverbs.Router):
-        def state(self, kind: str, notice: Any, *, active: bool, key: str = '', now: datetime | None = None) -> Any:  # noqa: ANN401
+    class Clocked(backupverbs.Router):
+        def state(
+            self, kind: str, notice: Notice | None, *, active: bool, key: str = '', now: datetime | None = None
+        ) -> list[Delivery]:
             return super().state(kind, notice, active=active, key=key, now=now or clock[0])
 
-    def router(alerts: Any, _send: Any) -> Clocked:  # noqa: ANN401
+    def router(alerts: Mapping[str, object], _send: object) -> Clocked:
         return Clocked(alerts, lambda notice: sent.append(notice.title) or [], home=tmp_path)
 
-    monkeypatch.setattr(hostverbs, 'Router', router)
-    monkeypatch.setattr(hostverbs, 'alert', lambda *_: True)
+    monkeypatch.setattr(backupverbs, 'Router', router)
+    monkeypatch.setattr(backupverbs, 'alert', lambda *_: True)
     role = Backup(source='b@h', dest=str(tmp_path / 'kept'))
     config = cast('Any', SimpleNamespace(backup=role, merged={}, path=tmp_path))
     kept = tmp_path / 'kept' / STAMP
@@ -178,7 +182,7 @@ def test_a_backup_failing_on_two_nights_pages_once_and_once_more_when_it_recover
             return kept
 
         monkeypatch.setattr(backup, 'pull', pulled)
-        return hostverbs.backup_verb(config, 'pull')
+        return backupverbs.backup_verb(config, 'pull')
 
     assert [night(0, fails=True), night(1, fails=True)] == [1, 1]
     assert sent == []

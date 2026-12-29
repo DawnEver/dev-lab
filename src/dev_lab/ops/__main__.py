@@ -37,11 +37,11 @@ from dev_lab.ops import (
     secretplace,
     servicerestart,
 )
+from dev_lab.ops.backupverbs import backup_verb
 from dev_lab.ops.config import load
 from dev_lab.ops.hostverbs import (
     access_verb,
     alerting,
-    backup_verb,
     breakglass_verb,
     consent_alerting,
     gitea_show_verb,
