@@ -53,7 +53,8 @@ UNIT_RESULT: Final = re.compile(
     r'^unit-(?P<unit>[0-9a-f]{64})-g(?P<generation>\d+)-(?P<result>[0-9a-f]{64})\.tar\.[a-z]+$'
 )
 #: A pass of the merged result's compile (:mod:`dev_lab.dev.compilereceipt`): a cache, a lost one is compiled again.
-COMPILE_RECEIPT: Final = re.compile(r'^compiled-[0-9a-f]{64}\.json$')
+#: Its name begins with what was compiled; one of before 2026-12-29 does not, and is still pruned.
+COMPILE_RECEIPT: Final = re.compile(r'^compiled-(?:[0-9a-f]{12}-)?[0-9a-f]{64}\.json$')
 #: How many of them stay, newest first: a landing asks for the pass of hours ago, never of weeks ago.
 COMPILE_RECEIPTS: Final = 64
 #: A unit result named before results were keyed by generation (``unit-<unit>-<result>.tar.<ext>``): the old

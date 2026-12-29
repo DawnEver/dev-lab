@@ -698,15 +698,19 @@ def test_a_row_whose_job_concluded_failed_with_no_record_is_error_naming_the_job
     assert latest['tests/base'].state == 'pending', 'PLANTED CONTROL: a row with no concluded job stays absent'
 
 
-def test_a_row_whose_job_succeeded_or_is_unknown_stays_absent_and_a_posted_error_is_kept() -> None:
-    """PLANTED CONTROL both ways: only a failed conclusion is a failure; an error a job posted is never re-absented."""
+def test_a_row_whose_job_succeeded_or_that_holds_an_error_is_never_written_over() -> None:
+    """2026-12-29: a pass posted at 15:28:53 was not listed at 15:29:05; ``absent`` over it refused a green landing.
+
+    PLANTED CONTROL: a row whose job never ran is absent; an error a job posted is never re-absented.
+    """
     forge = StateForge()
-    jobs = {'tests/base': jobparts.Job('success', 'u')}
+    jobs = {'tests/base': jobparts.Job('success', 'u'), 'tests/base@macos': jobparts.Job('skipped', 'v')}
     status_post(forge, SHA, context='tests/base@windows', state='error', description='unreachable: x class=network')
-    expected = {'include': [{'part': 'base', 'runs-on': 'x'}, {'part': 'base@windows', 'runs-on': 'x'}]}
-    jobparts.absent(forge, SHA, expected, jobs=jobs, now=T0)
+    expected = {'include': [{'part': one, 'runs-on': 'x'} for one in ('base', 'base@windows', 'base@macos')]}
+    said = jobparts.absent(forge, SHA, expected, jobs=jobs, now=T0)
     latest = {s.context: s.state for s in status_list(forge, SHA)}
-    assert latest == {'tests/base': 'pending', 'tests/base@windows': 'error'}
+    assert latest == {'tests/base@macos': 'pending', 'tests/base@windows': 'error'}
+    assert any('tests/base: its job succeeded' in line for line in said)
 
 
 def test_a_shard_produces_its_record_alone_and_posts_nothing_not_even_an_error(tmp_path: Path, monkeypatch) -> None:

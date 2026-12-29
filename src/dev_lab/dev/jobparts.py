@@ -359,27 +359,30 @@ def absent(
 
     Settled is a latest ``success``, ``failure`` or ``error``: a ``pending`` claim left behind is a job that died.
     A row whose job in *jobs* (:func:`run_jobs`) concluded :data:`~dev_lab.dev.forgeci.FAILED_JOB` is posted
-    ``error`` naming the job: it FAILED, it is not absent. Any other row already absent is left as it is, keeping
-    when it went absent.
+    ``error`` naming the job: it FAILED, it is not absent. One whose job SUCCEEDED is posted nothing: its part was
+    posted, and the forge's list does not show it yet (2026-12-29: 12 s after the post, past every re-read, ``absent``
+    was written over a pass and the landing refused); a part truly never posted has no status, and no merge takes that.
+    Any other row already absent is left as it is, keeping when it went absent.
     """
     stamp = (now or datetime.now(UTC)).strftime(_STAMP)
     latest = {status.context: status for status in status_list(client, sha)}
     lines = []
     for context in sorted({part_context(one['part']) for one in expected['include']}):
-        status = latest.get(context)
+        status, job = latest.get(context), (jobs or {}).get(context)
         if status is not None and status.state in _SETTLED:
             continue
-        job = (jobs or {}).get(context)
         if job is not None and job.conclusion in FAILED_JOB:
-            description = owned(Owner.ENVIRONMENT, f'failed: its job concluded {job.conclusion} with no record')
-            status_post(client, sha, context=context, state='error', description=description, target_url=job.url)
-            lines.append(f'{context}: {description} {job.url}'.rstrip())
-            continue
-        description = status.description if status is not None and status.description.startswith(ABSENT) else ''
-        if not description:
-            description = f'{ABSENT} since {stamp}'
-            status_post(client, sha, context=context, state='pending', description=description)
-        lines.append(f'{context}: {description}')
+            said = owned(Owner.ENVIRONMENT, f'failed: its job concluded {job.conclusion} with no record')
+            status_post(client, sha, context=context, state='error', description=said, target_url=job.url)
+            said = f'{said} {job.url}'.rstrip()
+        elif job is not None and job.conclusion == 'success':
+            said = 'its job succeeded, and the forge does not list its part yet: nothing is posted'
+        elif status is not None and status.description.startswith(ABSENT):
+            said = status.description
+        else:
+            said = f'{ABSENT} since {stamp}'
+            status_post(client, sha, context=context, state='pending', description=said)
+        lines.append(f'{context}: {said}')
     return lines
 
 
@@ -398,9 +401,8 @@ def produce(
     :mod:`dev_lab.dev.partshards` composes with its siblings' into the one part; the job's exit is the producer's.
     """
     given = os.environ if env is None else env
-    sha = head_sha(root)
+    sha, context = head_sha(root), part_context(part)
     argv = part_producer(root, part, sha=sha)
-    context = part_context(part)
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         outcome = Path(scratch) / 'outcome'
         child = {**given, **producing(context, sha), OUTCOME_VAR: str(outcome)}

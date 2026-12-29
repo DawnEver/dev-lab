@@ -14,6 +14,10 @@ the build reads of the Python (:func:`interpreter`) and the flags, so a pass on 
 nothing here. Measured 2026-12-26: a landing waited over an hour for 3.4 GB of memory on one host, and no pass from a
 host with room could stand in. A forge that does not answer costs one line, never a verdict: the caller compiles as
 before.
+
+A PASS THAT DOES NOT COUNT HERE IS NAMED (:func:`_near`): the forge's name of a pass begins with its inputs, so a host
+that finds none of its own key says which pass of the same inputs lies there and in what the two keys differ. Measured
+2026-12-29: four seats looked for six hours for a pass that lay on the forge under another Python patch release.
 """
 
 from __future__ import annotations
@@ -26,9 +30,9 @@ import struct
 import sys
 import sysconfig
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.compute.durable import durable_text
@@ -37,7 +41,8 @@ from lab_commons.log import emit
 from dev_lab.dev.backgroundrun import common_dir
 from dev_lab.dev.forgeoutbox import unprompted_client
 from dev_lab.dev.forgerecordkeep import COMPILE_RECEIPT
-from dev_lab.dev.forgerecords import read_named, replace_named
+from dev_lab.dev.forgerecords import listing, read_named, replace_named
+from dev_lab.dev.forgework import Client
 from dev_lab.dev.harness import child_env
 
 __all__ = ['fetched', 'held', 'interpreter', 'key', 'path_of', 'publish', 'write']
@@ -49,18 +54,21 @@ _PYTHON_CONFIG: Final = (
     'Py_GIL_DISABLED', 'Py_DEBUG', 'Py_REF_DEBUG', 'Py_TRACE_REFS', 'COUNT_ALLOCS', 'Py_ENABLE_SHARED', 'LDVERSION',
     'EXT_SUFFIX', 'PYTHONFRAMEWORK',
 )  # fmt: skip
+#: How many passes of the same inputs one refusal reads: hosts differ in a few ways, not in dozens.
+_NEAR: Final = 4
 
 
 def interpreter() -> dict[str, object]:
     """The running Python as a crate's build reads it: implementation, version, pointer width, ABI, debug.
 
     NEVER ``sys.version``: it names the day this copy was built, which no build reads. Measured 2026-12-27: the pass of
-    a host with the same CPython 3.14.10 of another day could not stand in for a landing. The library's directory and
+    a host with the same CPython 3.14.10 of another day could not stand in for a landing. Nor the patch release: PyO3's
+    build scripts ask for major and minor alone (pyo3-build-config 0.30.1, ``impl_.rs``). The library's directory and
     the executable are this host's paths and serve linking, which a check never does.
     """
     return {
         'implementation': platform.python_implementation(),
-        'version': '.'.join(map(str, sys.version_info)),
+        'version': '.'.join(map(str, sys.version_info[:2])),
         'machine': platform.machine(),
         'platform': sysconfig.get_platform(),
         'pointer': struct.calcsize('P'),
@@ -108,21 +116,61 @@ def _said(text: bytes, asked: dict[str, object]) -> str:
     return str(found.get('at', '')) if isinstance(found, dict) and found.get('key') == asked else ''
 
 
+def _of_inputs(asked: Mapping[str, object]) -> str:
+    """How the forge's name of every pass over the inputs of *asked* begins, whatever else its key says."""
+    return f'compiled-{str(asked["inputs"])[:12]}-'
+
+
 def _shared_name(root: Path, asked: dict[str, object]) -> str:
-    name = f'compiled-{path_of(root, asked).name}'
+    name = f'{_of_inputs(asked)}{path_of(root, asked).name}'
     if not COMPILE_RECEIPT.match(name):
         msg = f'{name} is no name the records prune knows, so it would never be deleted'
         raise ValueError(msg)
     return name
 
 
+def _facts(value: object, at: str = '') -> Iterator[tuple[str, str]]:
+    """Every fact of a key by its dotted place: ``python.version``, ``3.14``."""
+    if isinstance(value, dict):
+        for name, inner in cast('dict[str, object]', value).items():
+            yield from _facts(inner, f'{at}.{name}' if at else name)
+    else:
+        yield at, str(value)
+
+
+def _near(client: Client, asked: dict[str, object]) -> list[str]:
+    """One line per pass of the same inputs and workspace the forge holds under another key: when, and what differs."""
+    lines: list[str] = []
+    begins, here = _of_inputs(asked), dict(_facts(asked))
+    for name in [one.name for one in reversed(listing(client)) if one.name.startswith(begins)][:_NEAR]:
+        found: object = json.loads(read_named(client, name) or b'null')
+        row = cast('dict[str, object]', found) if isinstance(found, dict) else {}
+        there = dict(_facts(row.get('key')))
+        if any(there.get(one) != here[one] for one in ('inputs', 'manifest')):
+            continue
+        moved = [f'{one} {there.get(one, "")[:80]!r} there, {here.get(one, "")[:80]!r} here'
+                 for one in sorted(here.keys() | there.keys()) if there.get(one) != here.get(one)]  # fmt: skip
+        lines.append(f'{row.get("at")}: {"; ".join(moved)}')
+    return lines
+
+
 def fetched(root: Path, asked: dict[str, object]) -> str:
-    """When *asked* passed on ANY host, its receipt now held here too; ``''`` when the forge holds or says none."""
+    """When *asked* passed on ANY host, its receipt now held here too; ``''`` when the forge holds or says none.
+
+    A pass of the same inputs under another key is no pass here, and is named with what differs (:func:`_near`).
+    """
     try:
-        text = read_named(unprompted_client(root), _shared_name(root, asked))
+        client = unprompted_client(root)
+        text = read_named(client, _shared_name(root, asked))
+        near = _near(client, asked) if text is None else []
     except (OSError, ValueError) as failed:
         emit(f'[compiled] no other host asked, the forge did not answer: {failed}', err=True)
         return ''
+    for one in near:
+        emit(
+            f'[compiled] {asked["manifest"]}: the same inputs compiled on another host at {one}. That pass does '
+            'not count here.\nDoor: run this same command where nothing of this differs, or let it compile here'
+        )
     if text is None or not (at := _said(text, asked)):
         return ''
     path = path_of(root, asked)
