@@ -8,6 +8,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -457,6 +458,7 @@ def shelf(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
     held: dict[str, bytes] = {}
     monkeypatch.setattr(compilereceipt, 'unprompted_client', lambda _root: held)
     monkeypatch.setattr(compilereceipt, 'read_named', lambda home, name: home.get(name))
+    monkeypatch.setattr(compilereceipt, 'listing', lambda home: [SimpleNamespace(name=name) for name in home])
     monkeypatch.setattr(compilereceipt, 'replace_named', lambda home, name, content: home.update({name: content}))
     return held
 
@@ -495,6 +497,9 @@ def test_the_day_a_python_was_built_is_no_part_of_the_key_and_what_the_build_rea
         rebuilt = re.sub(r'\([^)]*, \d\d:\d\d:\d\d\)', '(main, Nov 11 2099, 00:19:45)', compilereceipt.sys.version)
         assert rebuilt != compilereceipt.sys.version, 'PLANTED: the same Python, built on another day'
         other.setattr(compilereceipt.sys, 'version', rebuilt)
+        assert asked() == here
+        # 2026-12-29: a pass under 3.14.7 did not count under 3.14.10; PyO3's build asks for major and minor alone
+        other.setattr(compilereceipt.sys, 'version_info', (*compilereceipt.sys.version_info[:2], 99, 'final', 0))
         assert asked() == here
     real = compilereceipt.sysconfig.get_config_var
     for flag in ('Py_GIL_DISABLED', 'Py_DEBUG', 'EXT_SUFFIX'):
@@ -538,9 +543,25 @@ def test_a_pass_of_another_toolchain_answers_nothing_here(repo: Path, shelf: dic
     assert not compilereceipt.fetched(repo, asked), 'another toolchain has another name'
     text = shelf.pop(next(iter(shelf)))
     for planted in (text, b'{', b'[]'):
-        shelf[f'compiled-{compilereceipt.path_of(repo, asked).name}'] = planted
+        shelf[f'compiled-{"a" * 12}-{compilereceipt.path_of(repo, asked).name}'] = planted
         assert not compilereceipt.fetched(repo, asked)
         assert not compilereceipt.held(repo, asked)
+
+
+def test_a_pass_of_the_same_inputs_that_does_not_count_here_is_named_with_what_differs(
+    repo: Path, shelf: dict[str, bytes], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """2026-12-29: "no record of inputs" sent four seats looking for six hours while the forge held one."""
+    asked = compilereceipt.key(repo, 'a' * 40, MANIFEST, ('check',))
+    python = {**cast('dict[str, object]', asked['python']), 'version': '3.99'}
+    for other in ({**asked, 'python': python}, {**asked, 'manifest': 'x/Cargo.toml'}, {**asked, 'inputs': 'b' * 40}):
+        compilereceipt.write(repo, other)
+        compilereceipt.publish(repo, other)
+    assert len(shelf) == 3
+    assert not compilereceipt.fetched(repo, asked)
+    (said,) = [line for line in capsys.readouterr().out.splitlines() if 'the same inputs compiled' in line]
+    assert "python.version '3.99' there" in said
+    assert 'rustc' not in said, 'only what differs is named'
 
 
 def test_a_red_is_never_given_to_another_host(
