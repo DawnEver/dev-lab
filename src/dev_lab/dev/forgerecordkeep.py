@@ -2,8 +2,8 @@
 
 A run record is named ``run-<sha>-<row>-<req>.json.gz`` and a compute unit result
 ``unit-<unit>-g<generation>-<result>.tar.<ext>``; :func:`doomed_of` reads only those names. A record stays while
-its sha is live (:func:`kept_shas`: every ``origin`` tip and the newest first-parent commits of trunk and of
-integration) and it is among
+its sha is live (:func:`kept_shas`: every ``origin`` tip, the newest first-parent commits of trunk and of integration,
+and the heads those merged) and it is among
 the newest :data:`RECORDS_PER_ROW` of its row; a unit result stays while it is among the newest
 ``unit_results``, a compile receipt (:mod:`dev_lab.dev.compilereceipt`) among the newest
 :data:`COMPILE_RECEIPTS`. :mod:`dev_lab.dev.forgerecords` lists the home and deletes what this names.
@@ -87,19 +87,22 @@ def _git(root: Path, *args: str) -> str:
 
 
 def kept_shas(root: Path, *, lines: Collection[str], keep_trunk: int) -> frozenset[str]:
-    """Every ``origin`` branch tip, plus the newest *keep_trunk* first-parent commits of each of *lines*.
+    """Every ``origin`` tip, the newest *keep_trunk* first-parent commits of each of *lines*, the heads they merged.
 
     *lines* are the repo's long-lived branches, trunk and integration both: integration moves many times a day and is
     where the full runs are made (measured 2026-12-23: only main's history was kept, and a run of five hours lost its
-    record minutes after it was published, for integration had moved on).
+    record minutes after it was published, for integration had moved on). A MERGED HEAD COUNTS WITH ITS MERGE: the full
+    run was made at that head, and it is what the next one is compared against (2026-12-29: a landed head's record went
+    with its branch while the next head's comparison was still open).
 
     Read from the remote-tracking refs, so the caller fetches first; nothing here touches the network.
     """
     tips = _git(root, 'for-each-ref', '--format=%(objectname)', _TRACKING).split()
     refs = [f'{_TRACKING}{line}' for line in sorted(set(lines))]
     known = _git(root, 'for-each-ref', '--format=%(refname)', *refs).split() if refs else []
-    history = [_git(root, 'rev-list', '--first-parent', f'-{keep_trunk}', ref).split() for ref in known if ref in refs]
-    return frozenset(tips).union(*history)
+    newest = ('rev-list', '--first-parent', '--parents', f'-{keep_trunk}')
+    lineage = [line.split() for ref in known if ref in refs for line in _git(root, *newest, ref).splitlines()]
+    return frozenset(tips).union(*((commit, *parents[1:]) for commit, *parents in lineage))
 
 
 def doomed_of(
