@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import cast
 
 from dev_lab.dev import codextranscript
+from dev_lab.dev.taskgrantstore import events
 
 __all__ = ['record']
 
@@ -21,7 +22,6 @@ __all__ = ['record']
 def record(ledger: Path, verb: str, slug: str, *, session: str, at: float) -> None:
     """Record the grants to *verb* task *slug* the user typed in Codex *session*; nothing in any other session."""
     from dev_lab.dev import taskauthority as authority  # noqa: PLC0415 -- the authority asks this module at its spend
-    from dev_lab.dev.taskgrantstore import events  # noqa: PLC0415
 
     if (transcript := codextranscript.transcript_of(session) if session else None) is None:
         return

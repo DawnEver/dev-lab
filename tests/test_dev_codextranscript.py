@@ -9,12 +9,13 @@ import json
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import pytest
 from _task_ledger import plant_ledger
 
 from dev_lab.dev import codextranscript, taskauthority, taskgrantstore, taskproof
+
+type Fields = dict[str, object]
 
 _SESSION = '01a27723-b17e-78e0-a846-95eb148f007f'
 _OTHER = '01a27723-b17e-78e0-a846-95eb148f0080'
@@ -26,9 +27,15 @@ def codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('CODEX_HOME', str(tmp_path / 'codex'))
 
 
-def _message(text: str, *, at: float | None = None, session: str = _SESSION, **item: Any) -> dict[str, object]:  # noqa: ANN401 -- a JSON item
+def _message(text: str, *, at: float | None = None, session: str = _SESSION, item: Fields | None = None) -> Fields:
     stamp = datetime.fromtimestamp(time.time() if at is None else at, UTC).isoformat()
-    whole = {'type': 'UserMessage', 'id': 'i', 'client_id': 'c', 'content': [{'type': 'text', 'text': text}], **item}
+    whole = {
+        'type': 'UserMessage',
+        'id': 'i',
+        'client_id': 'c',
+        'content': [{'type': 'text', 'text': text}],
+        **(item or {}),
+    }
     payload = {'type': 'item_completed', 'thread_id': session, 'turn_id': 't', 'item': whole}
     return {'timestamp': stamp, 'type': 'event_msg', 'payload': payload}
 
@@ -38,8 +45,8 @@ def _reply(answer: str, question: str) -> str:
     return f'<send_user_message_question_reply>\n{json.dumps(rows)}\n</send_user_message_question_reply>'
 
 
-def _transcript(*lines: dict[str, object], session: str = _SESSION, **meta: Any) -> Path:  # noqa: ANN401 -- a JSON line
-    whole = {'id': session, 'thread_source': 'user', 'originator': 'codex-tui', 'source': 'cli', **meta}
+def _transcript(*lines: Fields, session: str = _SESSION, meta: Fields | None = None) -> Path:
+    whole = {'id': session, 'thread_source': 'user', 'originator': 'codex-tui', 'source': 'cli', **(meta or {})}
     path = codextranscript.home() / '2026' / '12' / '29' / f'rollout-2026-12-29T10-12-18-{session}.jsonl'
     path.parent.mkdir(parents=True, exist_ok=True)
     head = {'timestamp': '2026-12-29T10:12:18Z', 'type': 'session_meta', 'payload': whole}
@@ -63,16 +70,16 @@ def test_words_typed_in_the_terminal_are_the_users() -> None:
         {'id': _OTHER},
     ],
 )
-def test_a_session_another_program_or_agent_drives_proves_nothing(meta: dict[str, Any]) -> None:
-    _transcript(_message(_WORDS), **meta)
+def test_a_session_another_program_or_agent_drives_proves_nothing(meta: Fields) -> None:
+    _transcript(_message(_WORDS), meta=meta)
     with pytest.raises(taskproof.Unsaid):
         taskproof.user_said(_WORDS, _SESSION)
 
 
 @pytest.mark.parametrize('item', [{'client_id': None}, {'client_id': ''}, {'type': 'AgentMessage'}])
-def test_a_line_the_terminal_did_not_send_proves_nothing(item: dict[str, Any]) -> None:
+def test_a_line_the_terminal_did_not_send_proves_nothing(item: Fields) -> None:
     """``codex exec resume <session> "<text>"`` writes into the user's own session, without the terminal's mark."""
-    _transcript(_message(_WORDS, **item), _message(_WORDS, session=_OTHER))
+    _transcript(_message(_WORDS, item=item), _message(_WORDS, session=_OTHER))
     with pytest.raises(taskproof.Unsaid):
         taskproof.user_said(_WORDS, _SESSION)
 
