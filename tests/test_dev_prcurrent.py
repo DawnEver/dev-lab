@@ -7,6 +7,7 @@ has its planted control: the same head, made current, passes.
 from __future__ import annotations
 
 import inspect
+import io
 import os
 import shutil
 import subprocess
@@ -17,6 +18,9 @@ from pathlib import Path
 import pytest
 from _forge_state import StateForge
 
+from dev_lab.dev import prcurrent
+from dev_lab.dev._walls_text import names_its_door
+from dev_lab.dev.lanepolicy import IntegrationNotDeclared, KitOlderThanDeclaration, policy_from
 from dev_lab.dev.locklag import LAG_WINDOW
 from dev_lab.dev.lockpins import Installed
 from dev_lab.dev.prcurrent import (
@@ -302,3 +306,48 @@ def test_the_kit_is_judged_once_per_push_and_never_on_an_unjudged_branch(repo: P
     assert len(seen) == 1
     assert refusals(repo, _line(repo, RELOCK_BRANCH), fetch=fetch_ref, kit=kit) == []
     assert len(seen) == 1, 'CONTROL: a machine branch reads no kit'
+
+
+def _unreadable_exc(kind: str) -> Exception:
+    if kind == 'kit-older':
+        try:
+            policy_from('[tool.dev_lab.integrator]\nfuture_key = 1\n', 'sha:pyproject.toml')
+        except KitOlderThanDeclaration as exc:
+            return exc
+    if kind == 'kit-older-bare':
+        return KitOlderThanDeclaration('unknown key')
+    if kind == 'undeclared':
+        try:
+            policy_from('', 'sha:pyproject.toml')
+        except IntegrationNotDeclared as exc:
+            return exc
+    return subprocess.CalledProcessError(128, ['git', 'show'])
+
+
+@pytest.mark.parametrize('kind', ['kit-older', 'kit-older-bare', 'undeclared', 'git-failed'])
+def test_an_unreadable_integrator_names_one_door_on_its_own_line(
+    repo: Path, kind: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """O97: every unreadable-integrator warning names its door once (no missing or duplicate ``Door:``)."""
+    raised = _unreadable_exc(kind)
+
+    def broken(_root: Path, _rev: str) -> object:
+        raise raised
+
+    monkeypatch.setattr(prcurrent, 'policy_at', broken)
+    monkeypatch.setattr(prcurrent, 'kit_stale', _kit_current)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr('sys.stdin', io.StringIO(_line(repo)))
+    assert prcurrent.main([]) == 1
+    stderr = capsys.readouterr().err
+    assert f'WARNING: {RULE}:' in stderr
+    assert 'declares no readable integrator:' in stderr
+    assert names_its_door(stderr), stderr
+    assert stderr.count('Door:') == 1, stderr
+    if kind.startswith('kit-older'):
+        assert 'dev_lab.dev.venvfollow' in stderr
+        assert 'worktree' in stderr
+    elif kind == 'undeclared':
+        assert '[tool.dev_lab.integrator]' in stderr
+    else:
+        assert 'dev_lab.dev.netverb' in stderr

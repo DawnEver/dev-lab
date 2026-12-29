@@ -55,7 +55,7 @@ from dev_lab.dev import landedhead, taskhead
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
-from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.lanepolicy import load_policy, unreadable_door
 from dev_lab.dev.netverb import Diagnosis
 from dev_lab.dev.refspec import pushed_refs
 
@@ -333,7 +333,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         found = refusals(root, stdin, record=closed_record(root))
     except (OSError, ValueError) as failed:
-        found = [f'{RULE}: {root} declares no readable integrator, so the push cannot be judged: {failed}']
+        cause = f'{RULE}: {root} declares no readable integrator, so the push cannot be judged: {failed}'
+        door = unreadable_door(failed, at=str(root), label=str(root / 'pyproject.toml'))
+        found = [f'{cause}\n  {door}' if door else cause]
     if found:
         emit('\n'.join(['', *(f'  REFUSED: {line}' for line in found), '']), err=True)
         return 1

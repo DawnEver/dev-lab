@@ -7,6 +7,7 @@ reopens it: the push would reach no integration branch.
 
 from __future__ import annotations
 
+import io
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,10 +15,13 @@ from typing import Any
 import pytest
 from _forge_state import StateForge
 
+from dev_lab.dev import closedpush
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.closedpush import RULE, refusals
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgefailure import ForgeCallFailed, RateLimit
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
+from dev_lab.dev.lanepolicy import IntegrationNotDeclared, KitOlderThanDeclaration, policy_from
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 _BASE = 'integrate/main'
@@ -487,3 +491,47 @@ def test_a_landed_feature_head_is_not_a_task_head_and_keeps_its_folded_door() ->
     found, _ = _landing('pr/t/feature', landed=True)
     assert len(found) == 1
     assert 'git branch -d pr/t/feature' in found[0]
+
+
+def _unreadable_policy_exc(kind: str) -> Exception:
+    if kind == 'kit-older':
+        try:
+            policy_from('[tool.dev_lab.integrator]\nfuture_key = 1\n', 'pyproject.toml')
+        except KitOlderThanDeclaration as exc:
+            return exc
+    if kind == 'kit-older-bare':
+        return KitOlderThanDeclaration('unknown key')
+    if kind == 'undeclared':
+        try:
+            policy_from('', 'pyproject.toml')
+        except IntegrationNotDeclared as exc:
+            return exc
+    return OSError('permission denied')
+
+
+@pytest.mark.parametrize('kind', ['kit-older', 'kit-older-bare', 'undeclared', 'os-error'])
+def test_an_unreadable_integrator_refusal_names_one_door(
+    kind: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """O97: every unreadable-integrator refusal names its door once (no missing or duplicate ``Door:``)."""
+    raised = _unreadable_policy_exc(kind)
+
+    def broken(_root: Path) -> object:
+        raise raised
+
+    monkeypatch.setattr(closedpush, 'load_policy', broken)
+    monkeypatch.setattr(closedpush, 'closed_record', lambda _root: None)
+    monkeypatch.setattr('sys.stdin', io.StringIO(_line('pr/x')))
+    assert closedpush.main([]) == 1
+    err = capsys.readouterr().err
+    assert f'REFUSED: {RULE}:' in err
+    assert 'declares no readable integrator' in err
+    assert names_its_door(err), err
+    assert err.count('Door:') == 1, err
+    if kind.startswith('kit-older'):
+        assert 'dev_lab.dev.venvfollow' in err
+        assert 'worktree' in err
+    elif kind == 'undeclared':
+        assert '[tool.dev_lab.integrator]' in err
+    else:
+        assert 'dev_lab.dev.netverb' in err

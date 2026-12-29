@@ -8,12 +8,14 @@ network is involved (the module is fetch-free by contract, like ``forgeissue``).
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 from _forge_fake import git_out, make_repo, run_git
 from lab_commons.compute.model import Schedule
 
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.forgealarm import INTEGRATION
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.integrator import (
@@ -30,7 +32,15 @@ from dev_lab.dev.integrator import (
     read_refs,
     ready_lanes,
 )
-from dev_lab.dev.lanepolicy import Policy, load_policy
+from dev_lab.dev.lanepolicy import (
+    KIT_OLDER_DOOR,
+    IntegrationNotDeclared,
+    KitOlderThanDeclaration,
+    Policy,
+    load_policy,
+    policy_from,
+    unreadable_door,
+)
 
 _DECLARED = Policy(integration='integrate/main')  # every repo declares its integration branch (D83)
 
@@ -229,3 +239,34 @@ def test_any_host_derives_the_prompts(tmp_path: Path) -> None:
     green = {tips['feat/out']: _GREEN}
     found = observe(repo, 'o/r', statuses=lambda sha: green.get(sha, ()))
     assert [a.about for a in found] == [f'{MERGE} feat/out@{tips["feat/out"][:12]}']
+
+
+def test_unreadable_door_selects_one_remedy_for_each_failure_cause() -> None:
+    """Single source of truth for unreadable-declaration doors: no duplicates, cause-specific exit."""
+    with pytest.raises(KitOlderThanDeclaration) as kit_older:
+        policy_from('[tool.dev_lab.integrator]\nfuture = 1\n', 'abc:pyproject.toml')
+    assert unreadable_door(kit_older.value, at='abc1234567890', label='abc123456789') == ''
+    assert names_its_door(str(kit_older.value))
+    assert str(kit_older.value).count('Door:') == 1
+
+    assert unreadable_door(KitOlderThanDeclaration('bare'), at='abc') == KIT_OLDER_DOOR
+    assert 'dev_lab.dev.venvfollow --root <checkout>' in KIT_OLDER_DOOR
+
+    git_err = subprocess.CalledProcessError(128, ['git', 'show'])
+    wrapped = ValueError('unreadable')
+    wrapped.__cause__ = git_err
+    for exc in (git_err, OSError('io'), wrapped):
+        door = unreadable_door(exc, at='abc1234567890', label='abc123456789')
+        assert door.startswith('Door: refresh abc1234567890')
+        assert 'python -m dev_lab.dev.netverb -- git fetch origin' in door
+        assert 'abc123456789:pyproject.toml' in door
+
+    local_door = unreadable_door(IntegrationNotDeclared('none'), at='abc1234567890', label='abc123456789')
+    assert local_door == 'Door: fix [tool.dev_lab.integrator] in abc123456789:pyproject.toml, then push again'
+
+    path_door = unreadable_door(IntegrationNotDeclared('none'), at='/repo', label='/repo/pyproject.toml')
+    assert path_door == 'Door: fix [tool.dev_lab.integrator] in /repo/pyproject.toml, then push again'
+
+    remote_door = unreadable_door(IntegrationNotDeclared('none'), at='refs/remotes/origin/integrate/main')
+    assert remote_door.startswith('Door: ')
+    assert 'integrator' in remote_door
