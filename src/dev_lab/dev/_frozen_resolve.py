@@ -2,8 +2,10 @@
 
 A merge conflicts in the freeze file whenever the other side moved or added a pin. A changed frozen file never stops a
 commit (user ruling 2026-12-23), so this door, mid-merge (``MERGE_HEAD`` present), keeps the rows of BOTH parents and
-sets each pin to the object the merged index holds at its path; the row of a path the merge drops leaves the file. It
-judges no consent: what no receipt covers is listed by ``frozen unreceipted`` and refused by ``integrate promote``.
+sets each pin to the object the merged index holds at its path; the row of a path the merge drops leaves the file, and
+so does a pin the merge base held and one side took out (2026-12-29: every merge brought back two pins a ruling had
+dropped). It judges no consent: what no receipt covers is listed by ``frozen unreceipted`` and refused by
+``integrate promote``.
 
 ROW UNION (user rulings D70, D78). A pinned TOML file git left conflicted is composed by git's own ``merge-file
 --union`` when that is a row-level union of the two sides (:func:`dev_lab.dev._frozen_rows.union_problems`), and
@@ -198,15 +200,19 @@ def resolve(spec: Freezing, root: Path) -> tuple[list[str], list[str]]:
         theirs_text, theirs, theirs_rows = _freeze_at(spec, root, 'MERGE_HEAD')
     except (RuntimeError, ValueError) as exc:
         return [f'a parent`s {spec.file} cannot be read: {exc}'], []
-    unions, left = _unions(spec, root, (ours, theirs, _base_pins(spec, root)))
+    base = _base_pins(spec, root)
+    dropped = {path for path in base if (path in ours) != (path in theirs)}
+    unions, left = _unions(spec, root, (ours, theirs, base))
     for path, data in unions.items():
         (root / path).write_bytes(data)
     if unions:
         git(root, 'add', '--', *unions)
-    merged = {path: pin for path, pin in (theirs | ours).items() if path not in ours_rows | theirs_rows}
+    merged = {path: pin for path, pin in (theirs | ours).items() if path not in ours_rows | theirs_rows | dropped}
     waiting = {line.split(' is still conflicted', 1)[0] for line in left}
     now = {path: oid for path, oid in _frozen_pins.moved(root, merged).items() if path not in waiting}
-    text = _text(ours_text, theirs_text, merged)
+    text = _frozen_pins.repinned(
+        _text(ours_text, theirs_text, merged), dict.fromkeys(dropped - ours_rows - theirs_rows)
+    )
     for path in sorted(theirs_rows - ours_rows):
         text = set_row(text, path, f'{{ mode = "{_frozen_rows.MODE}" }}')
     (root / spec.file).write_text(_frozen_pins.repinned(text, now), encoding='utf-8')
