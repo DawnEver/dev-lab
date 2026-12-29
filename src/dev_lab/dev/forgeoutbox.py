@@ -23,7 +23,8 @@ already pushed posts at once), ``python -m dev_lab.dev.forge publish`` after a p
 A POST THAT WAS ATTEMPTED AND FAILED RAISES (:class:`PostFailed`, naming its remedy) after every other
 entry was tried; the failed entry stays queued -- unless the forge refused it FINALLY
 (:attr:`~dev_lab.dev.forgefailure.ForgeCallFailed.final`, the one rule for every outbox path): that entry is
-dropped and named once, since a definitive 4xx replayed every tick never lands.
+dropped and named once, since a definitive 4xx replayed every tick never lands. A 404 for a commit ``origin`` holds is
+no definitive one: it is asked again within netverb's bound first (:func:`_landed`).
 A post that could not be attempted -- no credential
 or no ``origin`` on this box -- is reported and kept, never raised: the box simply does not publish.
 
@@ -43,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -70,6 +72,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgerecords import attach
 from dev_lab.dev.forgestatus import STATES, CommitStatus, status_history, status_post
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.netverb import DEFAULT_ATTEMPTS, DEFAULT_BACKOFF_S
 from dev_lab.dev.producer import delivered
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.supervise.notice import Context
@@ -107,6 +110,8 @@ def run_attempt(env: Mapping[str, str] | None = None) -> int:
 #: The length of a full sha-1 commit id, the only commit name the forge's status endpoint takes.
 SHA_LENGTH: Final = 40
 
+#: What a forge answers for a commit it does not find.
+_NOT_FOUND: Final = 404
 _REMEDY: Final = (
     f'it stays queued; re-run `{running_interpreter()} -m dev_lab.dev.forge publish` once the forge answers '
     f'(`{running_interpreter()} -m dev_lab.dev.forge status list <sha>` shows what it holds)'
@@ -334,10 +339,26 @@ def deliver_unit(
     commit it started a job for, so that check is moot here; every other unit keeps waiting for :func:`flush`.
     """
     return [
-        _deliver(root, built, post, alarm)
+        _landed(functools.partial(_deliver, root, built, post, alarm))
         for post in queued(root)
         if not post.repo and post.sha == sha and post.context == context
     ]
+
+
+def _landed(deliver: Callable[[], str]) -> str:
+    """*deliver*'s line; a 404 is asked again within netverb's bound, for the commit it says is missing is on origin.
+
+    Measured 2026-12-29: GitHub answered one POST of a passed part so, the pass was dropped as refused for good, and a
+    trunk whose every test had passed was not promoted.
+    """
+    for _ in range(DEFAULT_ATTEMPTS - 1):
+        try:
+            return deliver()
+        except ForgeCallFailed as exc:
+            if exc.final != _NOT_FOUND:
+                raise
+        time.sleep(DEFAULT_BACKOFF_S)
+    return deliver()
 
 
 def flush(
@@ -366,7 +387,7 @@ def flush(
             lines.append(f'status: kept {post.context} on {post.sha[:12]} -- no forge credential or remote ({exc})')
             continue
         try:
-            lines.append(_deliver(root, built, post, alarm))
+            lines.append(_landed(functools.partial(_deliver, root, built, post, alarm)))
         except ForgeCallFailed as exc:
             if exc.final is not None:
                 _retire(root, post)
