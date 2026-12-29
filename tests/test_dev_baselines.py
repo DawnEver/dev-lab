@@ -143,8 +143,10 @@ def test_a_name_another_lock_holds_is_refused_by_the_named_lock(tmp_path: Path) 
 def test_an_over_cap_publication_is_refused_naming_size_cap_and_door_and_the_lock_is_restored(
     tmp_path: Path,
 ) -> None:
-    capped = _Capped('oracle:objects', ('rclone',), cap=10)
-    capped.held = 8
+    class _Full(_Capped):
+        held = 8
+
+    capped = _Full('oracle:objects', ('rclone',), cap=10)
     root, source = _repo(tmp_path)
     with pytest.raises(OverCapacity, match=r'asks 4 bytes.*measures 8 bytes.*cap is 10 bytes.*objects_cap.*oraclegc'):
         _put(root, source, _baselines_store.ObjectStore('oracle', capped), _CASE_LOCK)
