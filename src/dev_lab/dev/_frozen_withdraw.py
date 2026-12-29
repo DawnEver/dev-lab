@@ -27,7 +27,7 @@ class Drafting(NamedTuple):
 
     drafted: Callable[[Path], dict[str, Any] | None]
     base: Callable[[Path], str]
-    pin: Callable[[Path, str, str, bytes], tuple[str, str, str]]
+    pin: Callable[[Path, str, str, bytes | None], tuple[str, str, str | None]]
     store: Callable[[Path, dict[str, Any]], Path]
     drop: Callable[[Path], None]
 
@@ -40,14 +40,14 @@ def withdraw(drafting: Drafting, root: Path, path: str) -> str:
     """
     path = path.replace('\\', '/').strip('/')
     draft = drafting.drafted(root)
-    files: dict[str, str] = draft['files'] if draft else {}
+    files: dict[str, str | None] = draft['files'] if draft else {}
     if path not in files:
         msg = f'{path} has no draft entry; drafted: {", ".join(sorted(files)) or "nothing"}'
         raise ValueError(msg)
     kept = {p: d for p, d in sorted(files.items()) if p != path}
     text = base = drafting.base(root)
     for name, data in kept.items():
-        text = drafting.pin(root, text, name, base64.b64decode(data))[0]
+        text = drafting.pin(root, text, name, None if data is None else base64.b64decode(data))[0]
     if kept:  # each kept row is re-pinned from the root's pin: that pin is its new base
         bases = dict(base_of(base, name) for name in kept)
         drafting.store(root, {'files': kept, 'freeze': text, 'bases': bases})

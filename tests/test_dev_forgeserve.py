@@ -1734,6 +1734,35 @@ def test_a_tick_hands_a_run_to_submit_to_its_own_process_and_never_advances_it(m
     assert any(line.endswith('submitting in its own process') for line in said), said
 
 
+def test_a_heads_crates_submit_before_its_tests(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """2026-12-29: the tests submitted 10 s ahead took all 90 cores for hours. PLANTED: another head's never wait."""
+    first, other = _runs_on_disk(monkeypatch, tmp_path, 2)
+    part = ClusterPart('https://f/o/r.git', 'tests', tmp_path / 'parts')
+    forgerun.start(Work('integrate/main', first, 'cargo', 'mine', ME, cluster=part), ME)
+
+    def handed() -> list[tuple[str, str]]:
+        went: list[tuple[str, str]] = []
+        runs = forgerunstate.live('https://f/o/r.git')
+        left = forgesubmit.hand_off(runs, lambda run: went.append((run.sha, run.platform)) or 'detached', _quiet)[1]
+        assert sorted(left) == sorted(run.sha for run in runs), 'a waiting run stays in flight'
+        return sorted(went)
+
+    crates, tests, others = (first, 'cargo'), (first, 'base'), (other, 'base')
+    assert handed() == [crates, others]
+    (cargo,) = [run for run in forgerunstate.live('https://f/o/r.git') if run.platform == 'cargo']
+    with forgesubmit.held(cargo):
+        assert handed() == [others], 'its submit runs now'
+    forgerunstate.save(dataclasses.replace(cargo, phase=forgerunstate.SUBMITTING))
+    assert handed() == [tests, crates, others], 'tried and not submitted: it holds no one back'
+    path = forgerunstate.save(cargo)
+    os.utime(path, (1.0, 1.0))
+    assert handed() == [tests, crates, others], 'stuck before its first try: it holds no one back'
+
+
+def _quiet(_line: str) -> None:
+    """Say nothing."""
+
+
 def test_submit_one_advances_the_named_run_under_its_lock(monkeypatch, tmp_path: Path) -> None:
     """``serve --submit <run>`` advances exactly that run inline; PLANTED CONTROL: a held lock advances nothing."""
     shas = _runs_on_disk(monkeypatch, tmp_path, 2)

@@ -45,7 +45,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
-from lab_commons.hpc.builds import FULL, INCREMENTAL
+from lab_commons.hpc.builds import FULL, INCREMENTAL, ItemWall
 from lab_commons.hpc.records import write_record
 from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
@@ -303,13 +303,13 @@ def run_item(item: dict[str, str]) -> dict[str, Any]:
 
     A red RETURNS its exit and the reason naming each failing test (:func:`~dev_lab.dev._cargo_failures.item_result`),
     so the item is REJECTED (a decided red) and its record names the test; no cargo on the node raises, an ERROR
-    naming the toolchain.
+    naming the toolchain. A test silent for the wall of a test never measured is ended and named as failing.
     """
     manifest, command, cargo = item['manifest'], item['command'], cargoshared.cargo_here()
     line = cargoargv.crate_argv(cargo, manifest) if command == CRATE_TEST else cargoargv.argv(cargo, manifest, command)
     judged = 'test' if command == CRATE_TEST else command
     name = node(manifest, judged)
-    code, output = spawn_captured(line, cwd=Path.cwd(), keep=kept_log(Path.cwd(), name))
+    code, output = spawn_captured(line, cwd=Path.cwd(), keep=kept_log(Path.cwd(), name), wall_s=ItemWall().unmeasured_s)
     return item_result(name, judged, code, output)
 
 

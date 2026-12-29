@@ -163,8 +163,8 @@ def test_the_cargo_item_runs_one_command_and_a_red_returns_naming_it(monkeypatch
     seen: list[list[str]] = []
     monkeypatch.setattr(cargostep.shutil, 'which', lambda name: f'/bin/{name}')
 
-    def spawn(argv: list[str], *, cwd: Path, keep: Path) -> tuple[int, str]:
-        del cwd, keep
+    def spawn(argv: list[str], *, cwd: Path, keep: Path, wall_s: float) -> tuple[int, str]:
+        del cwd, keep, wall_s
         seen.append(argv)
         return 101, output
 
