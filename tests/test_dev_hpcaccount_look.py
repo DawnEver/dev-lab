@@ -974,7 +974,11 @@ def test_the_reds_of_a_run_in_flight_are_folded_over_its_rounds(tmp_path: Path) 
 
 def test_a_crate_still_running_or_cut_says_how_far_its_tests_came(tmp_path: Path) -> None:
     node, streams = 'cargo test rust/a/Cargo.toml', tmp_path / 'tree' / '.lab-ci'
-    _stream(streams, 'r0.jsonl', 1000, {'item': 0, 'begin': 1}, {'item': 0, 'start': node})
+    # no start line: 2026-12-29 a crate silent for two hours was planned, never shown with what it had said
+    _stream(streams, 'r0.jsonl', 1000, {'item': 0, 'begin': 1})
+    (tmp_path / 'cargo').mkdir()
+    state = {'current': {'items': [{'ids': [node]}]}}
+    (tmp_path / 'cargo' / 'state.json').write_text(json.dumps(state), encoding='utf-8')
     kept_log(tmp_path / 'tree', node).write_text(
         '     Running unittests src/lib.rs (deps/a-1)\ntest x::quick ... ok\n'
         'test x::late has been running for over 60 seconds\ntest x::stuck has been running for over 60 seconds\n'

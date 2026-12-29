@@ -93,7 +93,7 @@ print("== planned in the newest round, no verdict: %d" % len(owed))
 for node in owed:
     print(node)
 print("== began in the newest round, no line yet")
-for node in sorted(set(last)):
+for node in sorted(set(last) | {node for node in owed if " " in node}):  # a command writes no start line
     print(node)
     try:
         log = os.path.join(top, "tree", ".lab-ci", re.sub("[^A-Za-z0-9]+", "-", node).strip("-") + ".log")
