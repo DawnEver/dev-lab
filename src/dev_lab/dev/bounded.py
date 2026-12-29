@@ -39,6 +39,7 @@ import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import lab_commons.launch as _door
 from lab_commons.box.run import BLAS_THREAD_VARS  # the one definition; set in every boxed child's environment
@@ -158,17 +159,18 @@ def run_bounded(
     *,
     cwd: Path | str | None = None,
     env: Mapping[str, str] | None = None,
+    feed: str | bytes | None = None,
     text: bool = False,
     encoding: str | None = None,
     errors: str | None = None,
     timeout: float | None = None,
-) -> subprocess.CompletedProcess:
+) -> subprocess.CompletedProcess[Any]:
     """``subprocess.run(capture_output=True, timeout=...)``, except the wall terminates the TREE.
 
-    The parameters are SPELLED OUT rather than forwarded as ``**kwargs``, so this reads as the
-    narrow thing it is: capture both streams, bound the wait, kill the tree. ``capture_output``,
-    ``stdout``, ``stderr`` and ``check`` are absent because this function decides them -- a caller
-    that could pass ``stdout=`` could hand the wall a pipe it does not own.
+    The parameters are SPELLED OUT rather than forwarded as ``**kwargs``, so this reads as the narrow thing it is:
+    write *feed* to its stdin, capture both streams, bound the wait, kill the tree. ``capture_output``, ``stdout``,
+    ``stderr`` and ``check`` are absent because this function decides them -- a caller that could pass ``stdout=``
+    could hand the wall a pipe it does not own.
 
     Raises:
         subprocess.TimeoutExpired: exactly as the call it replaces, carrying whatever output was
@@ -178,6 +180,7 @@ def run_bounded(
     """
     proc = _door.popen(
         argv,
+        stdin=None if feed is None else subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         cwd=cwd,
@@ -187,7 +190,7 @@ def run_bounded(
         errors=errors,
     )
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(feed, timeout=timeout)
     except subprocess.TimeoutExpired:
         terminate_tree(proc)
         try:

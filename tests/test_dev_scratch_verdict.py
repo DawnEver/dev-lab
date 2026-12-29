@@ -8,13 +8,17 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 from lab_commons import hostenv, launch
 
-from dev_lab.dev import _scratch_verdict, scratchorphans
+from dev_lab.dev import _scratch_objects, _scratch_verdict, scratchorphans
 from dev_lab.dev._scratch_verdict import REASONS, suggest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR
 from dev_lab.dev.scratch import SCRATCH_README, main
@@ -301,7 +305,7 @@ def test_a_snapshot_of_a_known_repos_tracked_files_is_regenerable_and_an_edited_
     _plant(tmp_path, 'scratch/before/resolve.py', 'print(1)\n')
     _plant(tmp_path, 'scratch/edited/pyproject.toml', '[project]\nname = "changed"\n')
     _aged(tmp_path)
-    monkeypatch.setattr(_scratch_verdict.home, 'repos', lambda: {'sibling': sibling})
+    monkeypatch.setattr(_scratch_objects.home, 'repos', lambda: {'sibling': sibling})
     monkeypatch.chdir(tmp_path)
     assert main(['discard', 'scratch/edited', '--as', 'regenerable']) == 2  # PLANTED CONTROL: an edited copy
     assert 'edited/pyproject.toml' in capsys.readouterr().out
@@ -328,9 +332,9 @@ def test_a_file_no_clone_holds_is_asked_of_no_remote(tmp_path, monkeypatch) -> N
         _git('-C', str(sibling), 'config', key, value)
     _plant(tmp_path, 'scratch/note.txt', 'held by nobody\n')
     entry = tmp_path / 'scratch/note.txt'
-    monkeypatch.setattr(_scratch_verdict.home, 'repos', lambda: {'sibling': sibling})
+    monkeypatch.setattr(_scratch_objects.home, 'repos', lambda: {'sibling': sibling})
     monkeypatch.chdir(tmp_path)
-    assert _scratch_verdict._known(entry, [entry]) == frozenset()
+    assert _scratch_objects.known(entry, [entry]) == frozenset()
     assert not asked.exists()
 
 
@@ -403,7 +407,7 @@ def test_a_copy_named_by_a_relative_path_is_regenerable_and_its_door_says_so(tmp
     _git('-C', str(tmp_path), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seed')
     _plant(tmp_path, 'scratch/snap/base/src/pkg/mod.py', 'print(1)\n')
     _plant(tmp_path, 'scratch/edited/base/src/pkg/mod.py', 'print(2)\n')
-    monkeypatch.setattr(_scratch_verdict.home, 'repos', dict)
+    monkeypatch.setattr(_scratch_objects.home, 'repos', dict)
     monkeypatch.chdir(tmp_path)
     assert _scratch_verdict.misfits(Path('scratch/snap'), 'regenerable') == []
     assert _scratch_verdict.misfits(Path('scratch/edited'), 'regenerable')  # PLANTED CONTROL: an edited copy
@@ -459,3 +463,90 @@ def test_landed_copies_are_discarded_only_on_the_tools_own_proof(tmp_path, monke
     assert (tmp_path / 'scratch/mixed/plan.md').exists()
     assert (tmp_path / 'scratch/helpers/fix.py').exists()
     assert (tmp_path / 'scratch/stray.py').exists()
+
+
+def test_a_partial_clones_missing_blob_is_answered_locally_through_the_discard_door(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """2026-12-29: one unheld blob sent a blobless clone to its unreachable promisor, and the door stood silent."""
+    _repo(tmp_path)
+    upstream, sibling, asked = tmp_path / 'upstream', tmp_path / 'sibling', tmp_path / 'asked'
+    _git('init', '-q', str(upstream))
+    _plant(upstream, 'gone.py', 'print("only upstream")\n')
+    _git('-C', str(upstream), 'add', '.')
+    _git('-C', str(upstream), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seed')
+    _git('-C', str(upstream), 'config', 'uploadpack.allowFilter', 'true')
+    _git('clone', '-q', '--no-checkout', '--filter=blob:none', upstream.as_uri(), str(sibling))
+    _git('-C', str(sibling), 'config', 'remote.origin.url', f'ext::sh -c "echo >{asked.as_posix()}"')
+    _git('-C', str(sibling), 'config', 'protocol.ext.allow', 'always')
+    _plant(tmp_path, 'scratch/copy.py', 'print("only upstream")\n')
+    monkeypatch.setattr(_scratch_objects.home, 'repos', lambda: {'sibling': sibling})
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/copy.py', '--as', 'regenerable']) == 2
+    assert 'matches no git object of a known repo' in capsys.readouterr().out
+    assert not asked.exists()
+
+
+def test_a_repo_that_does_not_answer_is_a_named_refusal_and_nothing_is_deleted(tmp_path, monkeypatch, capsys) -> None:
+    """EVERY-WALL-TEACHES: past its bound the probe names the repo and the door; a suggestion goes on without it."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/copy.py', 'print(1)\n')
+    _plant(tmp_path, 'scratch/report.txt', 'a finished analysis\n')
+    real = cast('Callable[..., object]', _scratch_objects.run_bounded)
+
+    def stuck(argv: list[str], **options: object) -> object:
+        if 'cat-file' in argv:
+            raise subprocess.TimeoutExpired(argv, 1)
+        return real(argv, **options)
+
+    monkeypatch.setattr(_scratch_objects, 'run_bounded', stuck)
+    monkeypatch.setattr(_scratch_objects.home, 'repos', dict)
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/copy.py', '--as', 'regenerable']) == 2
+    said = capsys.readouterr().out
+    assert 'did not answer within' in said
+    assert str(tmp_path) in said
+    assert 'Door: ' in said
+    assert (tmp_path / 'scratch/copy.py').exists()
+    assert suggest(tmp_path / 'scratch/copy.py') == 'promote-src'
+    # a file that fits whatever the repos hold asks them nothing
+    assert main(['discard', 'scratch/report.txt', '--as', 'regenerable']) == 0
+
+
+def test_the_known_repos_are_asked_at_once(tmp_path, monkeypatch) -> None:
+    """2026-12-29: fifteen repos asked in turn, a process start each, were most of a 54 s discard."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/copy.py', 'print(1)\n')
+    names = [f'r{n}' for n in range(5)]
+    for name in names:
+        (tmp_path / name).mkdir()
+    together = threading.Barrier(len(names) + 1, timeout=30)
+    real = cast('Callable[..., object]', _scratch_objects.run_bounded)
+
+    def meeting(argv: list[str], **options: object) -> object:
+        if 'cat-file' in argv:
+            together.wait()  # broken, and so an error, unless every repo is being asked
+            return subprocess.CompletedProcess(argv, 0, '', '')
+        return real(argv, **options)
+
+    monkeypatch.setattr(_scratch_objects, 'run_bounded', meeting)
+    monkeypatch.setattr(_scratch_objects.home, 'repos', lambda: {name: tmp_path / name for name in names})
+    entry = tmp_path / 'scratch/copy.py'
+    assert _scratch_objects.known(entry, [entry]) == frozenset()
+
+
+def test_a_repo_whose_work_git_cannot_tell_is_never_discarded_as_a_clone(tmp_path, monkeypatch, capsys) -> None:
+    """With no fetch a partial clone's status can fail; a failure is no proof that it holds no work."""
+    _repo(tmp_path)
+    _git('clone', '-q', str(_upstream(tmp_path, 'lib')), str(tmp_path / 'scratch' / 'lib'))
+    _aged(tmp_path)
+    real = cast('Callable[..., object]', _scratch_objects.run_bounded)
+
+    def failing(argv: list[str], **options: object) -> object:
+        return subprocess.CompletedProcess(argv, 128, '', '') if 'status' in argv else real(argv, **options)
+
+    monkeypatch.setattr(_scratch_objects, 'run_bounded', failing)
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/lib', '--as', 'dependency-clone']) == 2
+    assert 'what it holds is unknown' in capsys.readouterr().out
+    assert (tmp_path / 'scratch/lib').exists()

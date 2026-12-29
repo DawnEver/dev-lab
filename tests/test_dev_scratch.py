@@ -288,7 +288,7 @@ def test_each_discard_refusal_names_its_own_cause_and_door(tmp_path, monkeypatch
         discard_scratch('src/keep.py', 'run-output', root=tmp_path)
     with pytest.raises(ValueError, match='anchors the directory and is never discarded'):
         discard_scratch(f'scratch/{SCRATCH_README}', 'run-output', root=tmp_path)
-    with pytest.raises(ValueError, match=r'below the top-level entry forum .*discard forum --as <reason>'):
+    with pytest.raises(ValueError, match=r'below the entry forum .*discard forum --as <reason>'):
         discard_scratch('scratch/forum/deep', 'run-output', root=tmp_path)
     with pytest.raises(ValueError, match=r'absent -- resolved to .*abs\.py; name the entry') as absolute:
         discard_scratch(str(tmp_path / 'scratch' / 'abs.py'), 'run-output', root=tmp_path)

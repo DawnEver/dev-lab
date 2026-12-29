@@ -28,18 +28,20 @@ declares it as a row of its own, naming both exits through :func:`staged_scratch
 * the ``SessionStart`` notice (``remind``) lists one-offs older than ``max_age`` and prints
   NOTHING when there are none -- a reminder that never blocks and costs no tokens when clean.
 
-THE CLI, so a consumer needs no ``scripts/`` adopter: ``list`` (every untracked top-level entry, its size, age
+THE CLI, so a consumer needs no ``scripts/`` adopter: ``list`` (every untracked entry, its size, age
 and owner, oldest first) and ``discard <entry> --as <reason>`` -- THE door out of scratch, named by RECURSIVE-DELETE
-(PROPOSED 2026-12-08, :mod:`dev_lab.dev._scratch_verdict`): ONE file or top-level entry per call, naming why, the
+(PROPOSED 2026-12-08, :mod:`dev_lab.dev._scratch_verdict`): ONE file or entry per call, naming why, the
 reason checked against the content. A directory goes through :func:`clear_scratch` as this session: never a tracked
 file, never outside scratch or its README, refused whole when a link or junction inside points out of scratch, and
 the read-only/hidden attributes Windows sets are cleared so a nested ``.git`` deletes. There is no holding area and
 no bulk delete (user ruling 2026-12-08): each entry is PROMOTED to its one owner or DISCARDED.
 
 EVERY ENTRY CARRIES THE SESSION THAT MADE IT (:mod:`dev_lab.dev._scratch_owners`; 2026-11-25: a start-snapshot diff
-named a live agent's entry as the stopping session's own, and a bulk delete took files a running agent used). The
-``claim`` rows, wired by :mod:`dev_lab.dev.agent_wiring`, record it where the entry is made: before a write tool
-writes under scratch, and after a shell command that spells ``<scratch>/<name>`` of a freshly born entry. So:
+named a live agent's entry as the stopping session's own, and a bulk delete took files a running agent used). An entry
+is ``scratch/<yy>/<mm>/<dd>/<name>`` where a date path is used, else ``scratch/<name>``; a date directory is no entry
+and has no owner, so ``discard`` of one names the entries in it, and one left empty goes by itself. The ``claim``
+rows, wired by :mod:`dev_lab.dev.agent_wiring`, record it where the entry is made: before a write tool writes under
+scratch, and after a shell command that spells the path of a freshly born entry. So:
 
 * ``stop`` blocks on the entries THIS session made -- never on another session's -- naming each with its suggested
   class and door; the integrator is told of the entries no live session owns, once quiet, the same way, by a
@@ -67,12 +69,15 @@ from dev_lab.dev._scratch_clear import (
     ScratchInUse,
     _hook,
     clear_scratch,
+    entry_name,
     in_use,
     own_entries,
     owner_label,
+    plural,
+    prune_dates,
     untracked_scratch,
 )
-from dev_lab.dev._scratch_owners import owners
+from dev_lab.dev._scratch_owners import dated, live, owners, unit
 from dev_lab.dev._scratch_verdict import DISCARD_DOOR, REASONS, misfits, worktree_misfit
 from dev_lab.dev.codeplace import PRUNED_NAMES, PlacementNotDeclared, checkout_root, scratch_placement
 from dev_lab.dev.native_session import session_of
@@ -228,25 +233,51 @@ def _refusal(raw: str, path: Path, *, scratch: Path, root: Path) -> str:
         )
     if path == scratch / SCRATCH_README:
         return f'{raw}: the scratch {SCRATCH_README} anchors the directory and is never discarded'
-    top = path.relative_to(scratch).parts[0]
+    top = unit(path.relative_to(scratch).parts)
     return (
-        f'{raw}: a directory below the top-level entry {top} -- discard takes whole entries or single files: '
+        f'{raw}: a directory below the entry {top} -- discard takes whole entries or single files: '
         f'{DISCARD_DOOR} {top} --as <reason>, or each file by its path'
     )
+
+
+def _discard_date(raw: str, path: Path, *, root: Path, scratch: Path, session: str) -> str:
+    """Remove the date directory *path* when no file is under it; else refuse, naming each entry, its owner and door."""
+    rel = path.relative_to(root).as_posix()
+    records, home, now = owners(root), scratch.relative_to(root).as_posix(), time.time()
+    rows = [row for row, _, _ in untracked_scratch(root) if row.startswith(f'{rel}/')]
+    if rows:
+        labels = {row: owner_label(records, entry_name(row, home), session, now=now) for row in rows[:_SHOWN]}
+        named = '\n'.join(f'  {row} ({whose}): {DISCARD_DOOR} {row} --as <reason>' for row, whose in labels.items())
+        msg = (
+            f'{raw}: a date directory, not an entry: it holds {plural(rows)} '
+            f'and goes by itself once empty; nothing deleted. Discard each of this session, one per call; a live '
+            f"session's is its own to discard:\n{named}{chr(10) + '  ...' if len(rows) > _SHOWN else ''}"
+        )
+        raise ValueError(msg)
+    for folder in sorted((p for p in path.rglob('*') if p.is_dir()), reverse=True):
+        prune_dates(folder, scratch)
+    prune_dates(path, scratch)
+    if path.exists():
+        msg = f'{raw}: a date directory still holding tracked files; nothing deleted. Door: git rm --cached each first'
+        raise ValueError(msg)
+    return rel
 
 
 def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> str:
     """Delete ONE entry or file under *root*'s declared scratch for the named *reason*; return it repo-relative.
 
-    A file is unlinked; a top-level entry directory is deleted as *session* by :func:`clear_scratch`, so its own entry
-    always goes and another live session's, or a freshly touched one, is refused (:func:`in_use`). The *reason* must
-    fit the content (:func:`~dev_lab.dev._scratch_verdict.misfits`).
+    A file is unlinked, unless its entry is another live session's; an entry directory is deleted as *session* by
+    :func:`clear_scratch`, so its own entry always goes and another live session's, or a freshly touched one, is
+    refused (:func:`in_use`). The *reason* must fit the content (:func:`~dev_lab.dev._scratch_verdict.misfits`).
+
+    A date directory is no entry: one holding entries is refused, naming each with its owner and door; an empty one
+    goes.
 
     *raw* is the entry's repo-relative path, its absolute path, or its bare name under scratch.
 
     Raises:
         ValueError: the reason is unknown or contradicted by the content; the path is outside scratch, its README, a
-            directory below a top-level entry, or absent; or :func:`clear_scratch` refuses it.
+            directory below an entry, a date directory holding entries, or absent; or :func:`clear_scratch` refuses it.
 
     """
     if reason not in REASONS:
@@ -260,7 +291,10 @@ def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> 
     path = (Path(raw) if Path(raw).is_absolute() else root / raw).resolve()
     if not path.exists() and not Path(raw).is_absolute() and (scratch / raw).exists():
         path = (scratch / raw).resolve()  # a bare entry name: the scratch entry it names
-    entry = path.parent == scratch and path.is_dir()
+    parts = path.relative_to(scratch).parts if path.is_relative_to(scratch) else ()
+    if dated(parts) and path.is_dir():
+        return _discard_date(raw, path, root=root.resolve(), scratch=scratch, session=session)
+    entry = bool(parts) and unit(parts) == '/'.join(parts) and path.is_dir()
     if not entry and not (path.is_relative_to(scratch) and path != scratch / SCRATCH_README and path.is_file()):
         raise ValueError(_refusal(raw, path, scratch=scratch, root=root.resolve()))
     if entry and (said := worktree_misfit(path)):
@@ -274,8 +308,13 @@ def discard_scratch(raw: str, reason: str, *, root: Path, session: str = '') -> 
         )
         raise ValueError(msg)
     if entry:
-        return clear_scratch(root, [path.name], session=session)[0]
+        return clear_scratch(root, ['/'.join(parts)], session=session)[0]
+    owner = owners(root).get(unit(parts))
+    if owner is not None and owner.session != session and live(owner.session):
+        msg = f'{raw}: its entry {unit(parts)} belongs to live session {owner.session}; nothing deleted. Leave it to it'
+        raise ScratchInUse(msg)
     path.unlink()
+    prune_dates(path.parent, scratch)
     return path.relative_to(root.resolve()).as_posix()
 
 
@@ -330,7 +369,8 @@ def _verb(mode: str, rest: list[str], root: Path) -> int:
     if mode == 'list':
         records, session, now = owners(root), session_of(), time.time()
         for rel, size, age in untracked_scratch(root):
-            emit(f'{size:>14,}  {age:7.1f}d  {owner_label(records, rel, session, now=now):<12}  {rel}')
+            whose = owner_label(records, entry_name(rel, placement.scratch), session, now=now)
+            emit(f'{size:>14,}  {age:7.1f}d  {whose:<12}  {rel}')
     if mode == 'list':
         return 0
     return _discard(rest, root)

@@ -4,7 +4,7 @@ A tree holding unlanded work is refused and sent to the user. Some leftovers are
 themselves -- ``worktrees --remove``, and for a MERGED lane ``branchset --apply`` / ``--discard`` alike, through ONE
 judgment, :func:`spent`:
 
-* :func:`scratch_proof` -- the tree's only untracked content sits in its scratch directory and every top-level entry
+* :func:`scratch_proof` -- the tree's only untracked content sits in its scratch directory and every entry
   there settles on a reason the tool proves (user ruling 2026-12-14: cleaning a landed tree is the mechanism's, not
   the user's):
 
@@ -45,6 +45,8 @@ from typing import Final
 from lab_commons import launch
 from lab_commons.temp import TEMP_PREFIX
 
+from dev_lab.dev._scratch_objects import GitUnanswered
+from dev_lab.dev._scratch_owners import unit
 from dev_lab.dev._scratch_verdict import DISCARD_DOOR, file_misfits, misfits
 from dev_lab.dev.codeplace import PlacementNotDeclared, scratch_placement
 from dev_lab.dev.reclaim import blockers, removal_refusal, untracked_work
@@ -130,10 +132,16 @@ def _helper_misfit(tree: Path, path: Path, scratch: Path, owned: dict[Path, str]
     return ''
 
 
-def _entry(tree: Path, owner: Path, rel: str, quiet_s: float) -> tuple[str, list[tuple[Path, Path]], str]:
+def _entry(
+    tree: Path, owner: Path, rel: str, scratch: Path, quiet_s: float
+) -> tuple[str, list[tuple[Path, Path]], str]:
     """One scratch entry settled: ``(its reason, its records, '')``, or ``('', [], why it does not settle)``."""
     entry = tree / rel
-    if reason := next((r for r in PROVABLE if not misfits(entry, r)), ''):
+    try:
+        reason = next((r for r in PROVABLE if not misfits(entry, r)), '')
+    except GitUnanswered as unknown:
+        return '', [], str(unknown)
+    if reason:
         return reason, [], ''
     owned = file_misfits(entry, 'spent-helper')
     records: list[tuple[Path, Path]] = []
@@ -144,7 +152,7 @@ def _entry(tree: Path, owner: Path, rel: str, quiet_s: float) -> tuple[str, list
             if why := _record_misfit(path, dest):
                 return '', [], f'{local}: {why}'
             records.append((path, dest))
-        elif why := _helper_misfit(tree, path, entry.parent, owned, quiet_s):
+        elif why := _helper_misfit(tree, path, scratch, owned, quiet_s):
             return '', [], f'{local}: {why}'
     reason = f'promoted to {owner.as_posix()}/output/logs' if records else 'spent-helper'
     return reason, records, ''
@@ -165,12 +173,12 @@ def scratch_proof(
         return False, '', ()
     if not untracked or any(not path.startswith(prefix) for path in untracked):
         return False, '', ()
-    entries = sorted({prefix + path.removeprefix(prefix).split('/', 1)[0] for path in untracked})
+    entries = sorted({prefix + unit(path.removeprefix(prefix).split('/')) for path in untracked})
     said: list[str] = []
     unproven: list[str] = []
     records: list[tuple[Path, Path]] = []
     for rel in entries:
-        reason, moves, why = _entry(tree, owner, rel, quiet_s)
+        reason, moves, why = _entry(tree, owner, rel, tree / prefix, quiet_s)
         if why:
             unproven.append(f'{rel} ({why}; judge it in the tree: {DISCARD_DOOR} {rel} --as <reason>)')
         said.append(f'{rel} ({reason})')
