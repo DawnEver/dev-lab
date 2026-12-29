@@ -5,16 +5,21 @@ from __future__ import annotations
 import hashlib
 import io
 import tarfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
+from dev_lab.ops import backup, backupverbs
 from dev_lab.ops.backup import BackupRefused, export, pull
 from dev_lab.ops.backuprole import Backup, Offsite
 from dev_lab.ops.offsite import AwsCli, key_for, upload
+from dev_lab.supervise.alert import Delivery
+from dev_lab.supervise.notice import Notice
 
 NOW = datetime(2026, 11, 4, 3, 30, tzinfo=UTC)
 STAMP = '20261104T033000Z'
@@ -142,3 +147,47 @@ def test_the_cli_store_refuses_a_config_that_is_not_path_style(tmp_path: Path) -
     config.write_text('[default]\nregion = r\n', encoding='utf-8')
     with pytest.raises(ValueError, match='addressing_style = path'):
         AwsCli(Offsite(endpoint='https://s', bucket='b', label='l', config_file=str(config)))
+
+
+def test_a_backup_failing_on_two_nights_pages_once_and_once_more_when_it_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D289: weeks of failed nights were one digest line each. CONTROL: the first night, and a retry, page nobody."""
+    clock = [NOW]
+    sent: list[str] = []
+
+    class Clocked(backupverbs.Router):
+        def state(
+            self, kind: str, notice: Notice | None, *, active: bool, key: str = '', now: datetime | None = None
+        ) -> list[Delivery]:
+            return super().state(kind, notice, active=active, key=key, now=now or clock[0])
+
+    def router(alerts: Mapping[str, object], _send: object) -> Clocked:
+        return Clocked(alerts, lambda notice: sent.append(notice.title) or [], home=tmp_path)
+
+    monkeypatch.setattr(backupverbs, 'Router', router)
+    monkeypatch.setattr(backupverbs, 'alert', lambda *_: True)
+    role = Backup(source='b@h', dest=str(tmp_path / 'kept'))
+    config = cast('Any', SimpleNamespace(backup=role, merged={}, path=tmp_path))
+    kept = tmp_path / 'kept' / STAMP
+    kept.mkdir(parents=True)
+
+    def night(hours: float, *, fails: bool) -> int:
+        clock[0] = NOW + timedelta(hours=hours)
+
+        def pulled(_role: Backup, _now: datetime) -> Path:
+            if fails:
+                msg = 'ssh exited 1'
+                raise BackupRefused(msg)
+            return kept
+
+        monkeypatch.setattr(backup, 'pull', pulled)
+        return backupverbs.backup_verb(config, 'pull')
+
+    assert [night(0, fails=True), night(1, fails=True)] == [1, 1]
+    assert sent == []
+    assert [night(24, fails=True), night(48, fails=True)] == [1, 1]
+    assert len(sent) == 1
+    assert 'backup pull FAILED on two nights' in sent[0]
+    assert night(72, fails=False) == 0
+    assert sent[1:] == [f'recovered: {sent[0]}']

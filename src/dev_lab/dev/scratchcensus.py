@@ -7,7 +7,7 @@ record to its owner is the integrator's, and emptying scratch is :mod:`dev_lab.d
 entry at a time naming its reason.
 
 Unlike ``python -m dev_lab.dev.scratch list`` (:mod:`dev_lab.dev.scratch`: untracked entries, oldest first, by the
-owner record alone), the census CLASSIFIES each top-level entry and is sorted by size:
+owner record alone), the census CLASSIFIES each entry and is sorted by size:
 
 * ``record`` -- it holds record files (:func:`~dev_lab.dev.scratchrecords.record_kind`) and no code;
 * ``experiment`` -- it holds code (a record file inside it is still counted and listed);
@@ -48,7 +48,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import _forgefeed_inbox
 from dev_lab.dev._scratch_clear import SCRATCH_README
-from dev_lab.dev._scratch_owners import owners
+from dev_lab.dev._scratch_owners import entries, owners
 from dev_lab.dev._scratch_verdict import held_files, suggest
 from dev_lab.dev.codeplace import CODE_SUFFIXES, PRUNED_NAMES, PlacementNotDeclared, scratch_placement
 from dev_lab.dev.forgethreads import feed_dir, read_json
@@ -70,7 +70,7 @@ type Kind = Literal['record', 'experiment', 'unknown']
 
 @dataclass(frozen=True, slots=True)
 class Entry:
-    """One top-level scratch entry: repo-relative path, bytes, days since its newest file changed, owner, class.
+    """One scratch entry: repo-relative path, bytes, days since its newest file changed, owner, class.
 
     *records* holds ``(repo-relative path, bytes)`` of every record file at or under it.
     """
@@ -111,7 +111,7 @@ def _tag(files: Iterable[Path]) -> str | None:
 
 
 def census(root: Path, *, now: float | None = None) -> list[Entry]:
-    """Every top-level entry of *root*'s declared scratch (never its README), largest first; ``[]`` without one."""
+    """Every entry of *root*'s declared scratch (never its README), largest first; ``[]`` without one."""
     try:
         scratch = root / scratch_placement(root).scratch
     except PlacementNotDeclared:
@@ -121,9 +121,9 @@ def census(root: Path, *, now: float | None = None) -> list[Entry]:
     stamp = time.time() if now is None else now
     records = owners(root)
     found: list[Entry] = []
-    entries = [entry for entry in scratch.iterdir() if entry.name != SCRATCH_README]
-    in_git = held_files(entries)
-    for entry in entries:
+    held_by = {name: entry for name, entry in entries(scratch).items() if name != SCRATCH_README}
+    in_git = held_files(list(held_by.values()))
+    for name, entry in held_by.items():
         files = _files(entry)
         stats = {path: path.lstat() for path in files}
         newest = max((one.st_mtime for one in stats.values()), default=entry.lstat().st_mtime)
@@ -132,7 +132,7 @@ def census(root: Path, *, now: float | None = None) -> list[Entry]:
         )
         code = any(path.suffix.casefold() in CODE_SUFFIXES for path in files)
         kind: Kind = 'experiment' if code else 'record' if held else 'unknown'
-        owner = records.get(entry.name)
+        owner = records.get(name)
         who = f'session {owner.session}' if owner else _tag(files) or '-'
         rel = entry.relative_to(root).as_posix()
         size = sum(one.st_size for one in stats.values())

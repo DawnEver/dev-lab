@@ -9,6 +9,11 @@ the session's start as the session's own, so a live agent's ``scratch/salvage112
 (an exclusive create), so a record is never overwritten by a racing session. An entry nobody named stays OWNERLESS:
 never one session's, only the integrator's once it is quiet.
 
+THE OWNED UNIT IS THE ENTRY, NOT THE DATE ABOVE IT (:func:`unit`): ``scratch/<yy>/<mm>/<dd>/<name>`` where a date path
+is used, else ``scratch/<name>``. 2026-12-29: keyed by the first name under scratch, the session that wrote there first
+owned ``scratch/26``, so every other session was refused its own files and that one could delete a year of them. A
+DATE DIRECTORY (:func:`dated`) is nobody's: a record keyed by one names no owner.
+
 Machine-local state, one directory per checkout: ``<state>/scratch-owners/roots/<key>/<entry>.json`` holds
 ``{"session", "at"}``; ``<state>/scratch-owners/sessions/<id>.json`` holds when a hook last heard the session.
 """
@@ -24,11 +29,14 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from lab_commons import home as _home
 
 from dev_lab.dev.native_session import valid
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 __all__ = [
     'CLAIM_WINDOW_S',
@@ -39,6 +47,8 @@ __all__ = [
     'beat',
     'born',
     'claim',
+    'dated',
+    'entries',
     'heard',
     'live',
     'named',
@@ -47,6 +57,7 @@ __all__ = [
     'release',
     'spelled',
     'touched',
+    'unit',
 ]
 
 #: The directory, under the machine-local state, holding every checkout's owner records and every session's beat.
@@ -58,6 +69,36 @@ RECENT_S: Final = 1800.0
 #: A command claims an entry it names only when the entry was born this recently: the longest foreground tool call
 #: (ten minutes), so naming an old ownerless entry (``cat scratch/<old entry>``) never adopts it.
 CLAIM_WINDOW_S: Final = 600.0
+#: The date path one-offs may sit under, ``<yy>/<mm>/<dd>``, one pattern a level.
+_DATE: Final = tuple(re.compile(level) for level in (r'\d\d', r'0[1-9]|1[0-2]', r'0[1-9]|[12]\d|3[01]'))
+
+
+def dated(parts: Sequence[str]) -> bool:
+    """Whether *parts*, a path below scratch, is a date directory: ``<yy>``, ``<yy>/<mm>`` or ``<yy>/<mm>/<dd>``."""
+    return 0 < len(parts) <= len(_DATE) and all(p.fullmatch(part) for p, part in zip(_DATE, parts, strict=False))
+
+
+def unit(parts: Sequence[str]) -> str:
+    """The owned entry holding *parts*, a path below scratch: through its first name below the date directories."""
+    depth = next((n for n in range(1, len(parts) + 1) if not dated(parts[:n])), len(parts))
+    return '/'.join(parts[:depth])
+
+
+def entries(scratch: Path) -> dict[str, Path]:
+    """``{entry name: path}`` of every owned unit in *scratch*, looking through its date directories."""
+    found: dict[str, Path] = {}
+    stack = [scratch]
+    while stack:
+        below: list[Path] = []
+        with contextlib.suppress(FileNotFoundError):  # a peer's discard just emptied and removed this date directory
+            below = sorted(stack.pop().iterdir())
+        for path in below:
+            parts = path.relative_to(scratch).parts
+            if dated(parts) and path.is_dir() and not (path.is_symlink() or path.is_junction()):
+                stack.append(path)
+            else:
+                found['/'.join(parts)] = path
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +117,10 @@ def _records(root: Path) -> Path:
     """*root*'s record directory, keyed by its normalized resolved path so every spelling of a checkout agrees."""
     key = hashlib.sha256(os.path.normcase(str(root.resolve())).encode()).hexdigest()[:16]
     return _state() / 'roots' / key
+
+
+def _record_file(root: Path, name: str) -> Path:
+    return _records(root) / f'{name}.json'
 
 
 def _beat_file(session: str) -> Path | None:
@@ -110,11 +155,14 @@ def owners(root: Path) -> dict[str, Owner]:
     """``{entry name: Owner}`` of every readable record under *root*'s scratch."""
     found: dict[str, Owner] = {}
     folder = _records(root)
-    for path in folder.glob('*.json') if folder.is_dir() else ():
+    for path in folder.rglob('*.json') if folder.is_dir() else ():
+        name = path.relative_to(folder).as_posix().removesuffix('.json')
+        if dated(name.split('/')):
+            continue
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
             raw = json.loads(path.read_text(encoding='utf-8'))
             if valid(raw['session']):
-                found[path.stem] = Owner(raw['session'], float(raw['at']))
+                found[name] = Owner(raw['session'], float(raw['at']))
     return found
 
 
@@ -133,10 +181,10 @@ def claim(root: Path, name: str, session: str, *, born_at: float | None = None, 
     if not valid(session):
         return False
     stamp = time.time() if now is None else now
-    folder = _records(root)
-    folder.mkdir(parents=True, exist_ok=True)
+    path = _record_file(root, name)
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        _write(folder / f'{name}.json', Owner(session, stamp), 'x')
+        _write(path, Owner(session, stamp), 'x')
     except FileExistsError:
         held = owners(root).get(name)
         if held is None or held.session == session:
@@ -149,15 +197,15 @@ def claim(root: Path, name: str, session: str, *, born_at: float | None = None, 
 
 def record(root: Path, name: str, owner: Owner) -> None:
     """Write *owner* as entry *name*'s record, replacing any."""
-    folder = _records(root)
-    folder.mkdir(parents=True, exist_ok=True)
-    _write(folder / f'{name}.json', owner, 'w')
+    path = _record_file(root, name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write(path, owner, 'w')
 
 
 def release(root: Path, names: list[str]) -> None:
     """Drop the records of *names*: their entries are gone."""
     for name in names:
-        (_records(root) / f'{name}.json').unlink(missing_ok=True)
+        _record_file(root, name).unlink(missing_ok=True)
 
 
 def born(path: Path) -> float:
@@ -182,7 +230,9 @@ def touched(path: Path) -> float:
 
 
 def spelled(command: str, scratch: str) -> set[tuple[str, str]]:
-    """``(prefix, name)`` of each ``[<prefix>/]<scratch>/<name>`` *command* spells; *prefix* is ``''`` when relative.
+    """``(prefix, entry)`` of each ``[<prefix>/]<scratch>/<path>`` *command* spells; *prefix* is ``''`` when relative.
+
+    The entry is the :func:`unit` of the path; a date directory spelled alone names none.
 
     An absolute prefix names the checkout the entry lives in (#2001: ``git -C <lane> ...`` from the main checkout's
     shell made a lane's entry, and a claim keyed by the shell's cwd never reached it). A Git Bash ``/c/...`` prefix is
@@ -191,17 +241,20 @@ def spelled(command: str, scratch: str) -> set[tuple[str, str]]:
     parts = r'[/\\]+'.join(re.escape(part) for part in scratch.strip('/').split('/'))
     word = r'[^\s\'"`;|&<>()*?$,]'
     name = r'[^\s\'"`/\\;|&<>()*?$,]+'
-    pattern = rf'(?<![\w.-])(?P<pre>(?:[A-Za-z]:)?[/\\](?:{word}*[/\\])?)?{parts}[/\\]+(?P<name>{name})'
+    pattern = (
+        rf'(?<![\w.-])(?P<pre>(?:[A-Za-z]:)?[/\\](?:{word}*[/\\])?)?{parts}[/\\]+(?P<path>{name}(?:[/\\]+{name})*)'
+    )
     found: set[tuple[str, str]] = set()
     for match in re.finditer(pattern, command):
-        pre, name = match['pre'] or '', match['name']
+        pre, parts = match['pre'] or '', [p for p in re.split(r'[/\\]+', match['path']) if p != '.']
         if sys.platform == 'win32' and (bash := re.match(r'^/([A-Za-z])/', pre)):
             pre = f'{bash[1].upper()}:/{pre[3:]}'
-        if name not in {'.', '..'}:
-            found.add((pre, name))
+        entry = unit(parts)
+        if parts and not dated(parts) and '..' not in entry.split('/'):
+            found.add((pre, entry))
     return found
 
 
 def named(command: str, scratch: str) -> set[str]:
-    """The top-level entry names *command* spells as ``<scratch>/<name>`` (either slash, any absolute prefix)."""
+    """The entry names *command* spells under *scratch* (either slash, any absolute prefix)."""
     return {name for _, name in spelled(command, scratch)}

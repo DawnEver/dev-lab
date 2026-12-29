@@ -10,8 +10,9 @@ the closed-PR guard, the open-FIX warning, the forge schedule, the forum):
 * with none open, ``pr/<task>/integration`` -- unless its PR was closed unmerged: then the door opens a new PR on it;
 * two open ones are refused, naming both: the task has one PR.
 
-A task's integration branch OUTLIVES every landing (:func:`outlives_landing`): no merge, landing, fold cleanup or
-prune deletes it (O78), only the task's close.
+A task's one integration branch OUTLIVES every landing (:func:`outlives_landing`): no merge, landing, fold cleanup or
+prune deletes it (O78), only the task's close. An ``integration-<n>`` head is no such branch: once its content landed
+it goes like any other head, or each landing would leave one behind for good.
 """
 
 from __future__ import annotations
@@ -120,8 +121,9 @@ def task_refs(branch: str) -> tuple[str, ...]:
 
 
 def outlives_landing(branch: str) -> bool:
-    """Whether *branch* is a task's integration branch: kept by every merge, landing and prune (O78, D103, D558)."""
-    return task_of(branch) is not None
+    """Whether *branch* is a task's ONE integration branch: kept by every merge, landing and prune (O78, D103, D558)."""
+    task = task_of(branch)
+    return task is not None and branch == default_head(task)
 
 
 def open_heads(pulls: Iterable[PullRequest], base: str, task: str | None = None) -> list[str]:

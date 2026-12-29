@@ -8,11 +8,13 @@ file is ever moved or deleted by any caller.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 
-from dev_lab.dev import _scratch_verdict, scratchcensus
+from dev_lab.dev import _scratch_objects, scratchcensus
 from dev_lab.dev.scratch import scratch_reminder
 from dev_lab.dev.scratchcensus import EVERY_S, census, main, summary, tick
 from dev_lab.dev.scratchrecords import RULE_ID
@@ -119,16 +121,20 @@ def test_with_no_integrator_nothing_is_marked_told(checkout: Path) -> None:
 def test_each_repo_is_asked_once_for_the_whole_scratch(checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Asked once an entry, 631 entries and fifteen repos held verify for hours before its first test."""
     asked: list[Path] = []
-    real = _scratch_verdict.launch.run
+    real = cast('Callable[..., object]', _scratch_objects.run_bounded)
 
     def counting(argv: list[str], **options: object) -> object:
         if 'cat-file' in argv:
             asked.append(Path(argv[2]))
         return real(argv, **options)
 
-    monkeypatch.setattr(_scratch_verdict.launch, 'run', counting)
+    siblings = [checkout.parent / name for name in ('a', 'b')]
+    for one in siblings:
+        one.mkdir()
+    monkeypatch.setattr(_scratch_objects.home, 'repos', lambda: {one.name: one for one in siblings})
+    monkeypatch.setattr(_scratch_objects, 'run_bounded', counting)
     assert len(census(checkout)) > 1
-    assert len(asked) == len(set(asked))
+    assert sorted(asked) == siblings
 
 
 def test_a_checkout_without_scratch_is_skipped(tmp_path: Path) -> None:

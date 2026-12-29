@@ -50,3 +50,8 @@ def test_closed_only_names_a_new_pr_on_the_same_head() -> None:
         taskhead.integration_head('t', [_pull('pr/t/integration', 'closed')], _BASE, lambda h: h == 'pr/t/integration')
     assert f'forge pr create --head pr/t/integration --base {_BASE}' in str(said.value)
     assert 'integration-2' not in str(said.value)
+
+
+def test_only_the_unnumbered_integration_branch_outlives_a_landing() -> None:
+    outliving = [one for one in ('pr/t/integration', 'pr/t/integration-2', 'pr/t/x') if taskhead.outlives_landing(one)]
+    assert outliving == ['pr/t/integration']

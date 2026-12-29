@@ -94,6 +94,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import floors, gitdirs
 from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
+from dev_lab.dev._scratch_owners import unit
 from dev_lab.dev._scratch_verdict import copy_door
 from dev_lab.dev.agent_wiring import KIT_INSTALLED
 from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
@@ -180,15 +181,14 @@ def _in_scratch(rel_dir: str, layout: Layout) -> bool:
 
 
 def _scratch_door(rel_dir: str, folder: Path, layout: Layout) -> str:
-    """The door out of a copy at *rel_dir* (on disk *folder*) inside scratch: its TOP-LEVEL entry's exact door.
+    """The door out of a copy at *rel_dir* (on disk *folder*) inside scratch: its entry's exact door.
 
     A linked worktree names ``worktrees --remove``, an entry that is its own repo ``--as repro-repo``, any other
     entry its suggested class (:func:`dev_lab.dev._scratch_verdict.copy_door`); empty outside scratch (#2001).
     """
     if not _in_scratch(rel_dir, layout) or rel_dir == layout.scratch:
         return ''
-    depth = layout.scratch.count('/') + 2
-    entry = '/'.join(rel_dir.split('/')[:depth])
+    entry = f'{layout.scratch}/{unit(rel_dir.removeprefix(f"{layout.scratch}/").split("/"))}'
     root = folder.parents[rel_dir.count('/')]
     return f' An experiment of this session leaves by: {copy_door(entry, root / entry, deep=entry != rel_dir)}'
 

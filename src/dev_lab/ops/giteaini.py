@@ -10,7 +10,9 @@ the section lacks after the section's last line, and appends a declared section 
 other byte (comments, order, other sections, the secrets the file holds) stays as it was. Undeclaring a key leaves
 its line alone -- the table says what must hold, never what must vanish.
 
-A CHANGED FILE IS BACKED UP AND GITEA RESTARTED ONCE: the old file is copied (mode kept) to ``<file>.bak-dev-lab``,
+A CHANGED FILE IS BACKED UP AND GITEA RESTARTED ONCE: the old file is copied (mode and owner kept: ``gitea dump``
+reads the whole folder as the Gitea user, and one copy it could not read failed every backup of the host; the export
+gives an earlier copy its owner back, :func:`own_backup`) to ``<file>.bak-dev-lab``,
 the new text written in place (its owner and mode kept: the file holds Gitea's secrets, it is never widened), and
 the restart named as a step that stamps the digest it restarted on (``<file>.restarted-sha256``), as the Caddy
 reload does (:func:`dev_lab.ops.caddy.install_caddy`): an unchanged file whose stamp matches owes nothing, and a
@@ -49,6 +51,7 @@ __all__ = [
     'install_gitea',
     'live_values',
     'merged',
+    'own_backup',
     'plan',
     'restart',
     'restart_step',
@@ -241,6 +244,19 @@ def _install_dropin(role: Gitea, root: Path, done: dict[str, str]) -> bool:
     return True
 
 
+def _owner(path: Path) -> tuple[int, int]:
+    """The user and group ids *path* belongs to."""
+    held = path.stat()
+    return held.st_uid, held.st_gid
+
+
+def own_backup(live: Path) -> None:
+    """Give *live*'s backup the owner of *live*, so whoever reads the one reads the other; a link is never followed."""
+    backup = live.with_name(f'{live.name}{_BACKUP}')
+    if backup.is_file() and not backup.is_symlink() and _owner(backup) != (owner := _owner(live)):
+        shutil.chown(backup, *owner, follow_symlinks=False)
+
+
 def install_gitea(role: Gitea | None, root: Path, done: dict[str, str]) -> list[str]:
     """Merge the declared keys (backup first) and the memory drop-in into *done*; the one restart owed, if any."""
     if role is None:
@@ -256,6 +272,7 @@ def install_gitea(role: Gitea | None, root: Path, done: dict[str, str]) -> list[
         done[relative] = 'written'
     else:
         done[relative] = 'unchanged'
+    own_backup(live)
     changed = _install_dropin(role, root, done) or new != old
     return [] if not changed and _restarted(role, root) else [restart_step(role)]
 

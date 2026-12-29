@@ -39,13 +39,12 @@ import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import lab_commons.launch as _door
-from lab_commons.box.run import BLAS_THREAD_VARS  # the one definition; set in every boxed child's environment
 from lab_commons.proc import kill_process_tree, process_tree
 
 __all__ = [
-    'BLAS_THREAD_VARS',
     'NARROWED_FLOOR',
     'REAP_AFTER_KILL_S',
     'blas_threads',
@@ -77,7 +76,7 @@ def blas_threads(workers: int) -> int:
     """Threads each WORKER may give its BLAS pool, so N workers do not claim N x cores.
 
     MEASURED in consumer-a 2026-09-07, and both ends of the cost came from one cause: nothing
-    set any of :data:`BLAS_THREAD_VARS`, so every worker built a pool sized to the WHOLE box -- 53
+    set any of :data:`lab_commons.box.run.BLAS_THREAD_VARS`, so every worker built a pool sized to the WHOLE box -- 53
     threads per worker on 24 logical cores with two workers running, 106 threads competing for 24
     cores, and ~318 in the six-worker run before it. One test took 23x its isolated time and killed
     its worker; another worker reached 14.7 GB resident and the OS killed a 3h29m run. Thread
@@ -158,17 +157,18 @@ def run_bounded(
     *,
     cwd: Path | str | None = None,
     env: Mapping[str, str] | None = None,
+    feed: str | bytes | None = None,
     text: bool = False,
     encoding: str | None = None,
     errors: str | None = None,
     timeout: float | None = None,
-) -> subprocess.CompletedProcess:
+) -> subprocess.CompletedProcess[Any]:
     """``subprocess.run(capture_output=True, timeout=...)``, except the wall terminates the TREE.
 
-    The parameters are SPELLED OUT rather than forwarded as ``**kwargs``, so this reads as the
-    narrow thing it is: capture both streams, bound the wait, kill the tree. ``capture_output``,
-    ``stdout``, ``stderr`` and ``check`` are absent because this function decides them -- a caller
-    that could pass ``stdout=`` could hand the wall a pipe it does not own.
+    The parameters are SPELLED OUT rather than forwarded as ``**kwargs``, so this reads as the narrow thing it is:
+    write *feed* to its stdin, capture both streams, bound the wait, kill the tree. ``capture_output``, ``stdout``,
+    ``stderr`` and ``check`` are absent because this function decides them -- a caller that could pass ``stdout=``
+    could hand the wall a pipe it does not own.
 
     Raises:
         subprocess.TimeoutExpired: exactly as the call it replaces, carrying whatever output was
@@ -178,6 +178,7 @@ def run_bounded(
     """
     proc = _door.popen(
         argv,
+        stdin=None if feed is None else subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         cwd=cwd,
@@ -187,7 +188,7 @@ def run_bounded(
         errors=errors,
     )
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(feed, timeout=timeout)
     except subprocess.TimeoutExpired:
         terminate_tree(proc)
         try:

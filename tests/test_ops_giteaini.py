@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
 
+from dev_lab.ops import giteaini
 from dev_lab.ops.__main__ import main
 from dev_lab.ops.config import load
 from dev_lab.ops.giteaini import Gitea, merged, plan, restart, restart_step, show
@@ -177,3 +179,30 @@ def test_no_memory_declared_renders_no_drop_in_and_a_bad_size_is_refused(tmp_pat
     assert _DROPIN not in done.paths
     with pytest.raises(ValueError, match='memory_max'):
         load(_config(tmp_path, '[ops.gitea]\nmemory_max = "8G\\nExecStart=/bin/sh"\n[ops.gitea.app_ini.server]\nX=1\n'))
+
+
+def test_the_backup_takes_the_owner_of_the_live_file_at_the_copy_and_at_the_dump(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A root-owned copy beside app.ini failed ``gitea dump``, so every nightly backup of a host, for weeks."""
+    config = load(_config(tmp_path))
+    root, live = _root(tmp_path)
+    owners = {live.name: (990, 991)}
+    monkeypatch.setattr(giteaini, '_owner', lambda path: owners.get(path.name, (0, 0)))
+    given: list[tuple[str, int, int]] = []
+
+    def chown(path: Path, user: int, group: int, *, follow_symlinks: bool) -> None:
+        assert not follow_symlinks
+        given.append((path.name, user, group))
+        owners[path.name] = (user, group)
+
+    monkeypatch.setattr(shutil, 'chown', chown)
+    giteaini.own_backup(live)
+    assert given == [], 'no copy, nothing to own'
+    install(config, root)
+    assert given == [('app.ini.bak-dev-lab', 990, 991)]
+    giteaini.own_backup(live)
+    assert len(given) == 1, 'a copy already owned is left alone'
+    owners['app.ini.bak-dev-lab'] = (0, 0)
+    giteaini.own_backup(live)
+    assert len(given) == 2, 'an earlier copy is given back'

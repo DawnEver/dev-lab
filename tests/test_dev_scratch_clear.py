@@ -17,7 +17,18 @@ import pytest
 from lab_commons import hostenv, launch
 
 from dev_lab.dev import _scratch_clear, scratchorphans, walls
-from dev_lab.dev._scratch_owners import CLAIM_WINDOW_S, LIVE_S, RECENT_S, beat, claim, named, owners
+from dev_lab.dev._scratch_owners import (
+    CLAIM_WINDOW_S,
+    LIVE_S,
+    RECENT_S,
+    Owner,
+    beat,
+    claim,
+    named,
+    owners,
+    record,
+    unit,
+)
 from dev_lab.dev.hpcaccount.session import INTEGRATOR
 from dev_lab.dev.scratch import SCRATCH_README, ScratchEscape, ScratchInUse, clear_scratch, main, untracked_scratch
 
@@ -338,7 +349,7 @@ def test_discard_removes_a_directory_this_session_owns_and_refuses_one_it_does_n
     assert main(['discard', 'scratch/theirs', '--as', 'promoted']) == 2
     assert (tmp_path / 'scratch/theirs/x.py').exists()
     assert main(['discard', 'src/pkg', '--as', 'promoted']) == 2  # PLANTED CONTROL: never a directory outside scratch
-    assert main(['discard', 'scratch/hbprobe1/.git', '--as', 'promoted']) == 2  # only a top-level entry
+    assert main(['discard', 'scratch/hbprobe1/.git', '--as', 'promoted']) == 2  # only an entry
     assert main(['discard', 'scratch', '--as', 'promoted']) == 2
     assert (tmp_path / 'src/pkg/x.py').exists()
     assert main(['discard', 'scratch/hbprobe1/', '--as', 'promoted']) == 0
@@ -418,3 +429,103 @@ def test_task_seat_reads_the_branch_task_and_its_ledger_seat(tmp_path, monkeypat
 
     monkeypatch.setattr(scratchorphans, 'task_of', unresolved)
     assert scratchorphans.task_seat(tmp_path) is None
+
+
+DAY = 'scratch/26/12/28'
+
+
+@pytest.mark.parametrize(
+    ('path', 'entry'),
+    [
+        ('26/12/28/probe/a/b.py', '26/12/28/probe'),
+        ('26/12/28/04', '26/12/28/04'),
+        ('26/12/loose.txt', '26/12/loose.txt'),
+        ('26/13/28/x', '26/13'),
+        ('probe/26/12/28', 'probe'),
+        ('2026/12/28/x', '2026'),
+    ],
+)
+def test_the_owned_unit_is_the_entry_below_the_date_path(path: str, entry: str) -> None:
+    assert unit(path.split('/')) == entry
+
+
+def test_two_sessions_under_one_date_directory_each_own_their_entry(tmp_path, monkeypatch, capsys) -> None:
+    """2026-12-29: the first session to write under scratch/26 owned the year, and others were refused their files."""
+    _repo(tmp_path)
+    _write(tmp_path, f'{DAY}/theirs/x.txt', session='other-session')
+    _write(tmp_path, f'{DAY}/theirs.txt', session='other-session')
+    _write(tmp_path, f'{DAY}/tols-probe/x.txt')
+    _plant(tmp_path, f'{DAY}/run/a.txt')
+    _shell(tmp_path, f'python probe.py > {DAY}/run/a.txt && ls scratch/26 scratch/26/12/')
+    assert {name: owner.session for name, owner in owners(tmp_path).items()} == {
+        '26/12/28/theirs': 'other-session',
+        '26/12/28/theirs.txt': 'other-session',
+        '26/12/28/tols-probe': 'this-session',
+        '26/12/28/run': 'this-session',
+    }
+    assert _stop(tmp_path) == 0
+    reason = _reason(capsys)
+    assert f'discard {DAY}/tols-probe --as' in reason
+    assert 'theirs' not in reason
+    monkeypatch.chdir(tmp_path)
+    for theirs in ('theirs', 'theirs.txt', 'theirs/x.txt'):
+        assert main(['discard', f'{DAY}/{theirs}', '--as', 'promoted']) == 2
+        assert 'belongs to live session other-session' in capsys.readouterr().out
+    assert main(['discard', f'{DAY}/tols-probe', '--as', 'promoted']) == 0
+    assert main(['discard', '26/12/28/run', '--as', 'promoted']) == 0
+    assert (tmp_path / DAY / 'theirs/x.txt').exists()
+    assert (tmp_path / DAY / 'theirs.txt').exists()
+    assert set(owners(tmp_path)) == {'26/12/28/theirs', '26/12/28/theirs.txt'}
+
+
+def test_a_date_directory_is_refused_naming_its_entries_and_goes_by_itself_once_empty(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _repo(tmp_path)
+    _write(tmp_path, f'{DAY}/mine.txt')
+    _write(tmp_path, 'scratch/26/11/02/theirs/x.txt', session='other-session')
+    monkeypatch.chdir(tmp_path)
+    for bare in ('scratch/26', 'scratch/26/12', DAY):
+        assert main(['discard', bare, '--as', 'promoted']) == 2
+        said = capsys.readouterr().out
+        assert f'{DAY}/mine.txt (this): python -m dev_lab.dev.scratch discard {DAY}/mine.txt --as' in said
+        assert ('scratch/26/11/02/theirs (live other-session)' in said) is (bare == 'scratch/26')
+    assert main(['discard', f'{DAY}/mine.txt', '--as', 'promoted']) == 0
+    assert not (tmp_path / 'scratch/26/12').exists()
+    assert (tmp_path / 'scratch/26/11/02/theirs/x.txt').exists()
+    (tmp_path / 'scratch/25/01/02').mkdir(parents=True)
+    assert main(['discard', 'scratch/25', '--as', 'empty']) == 0
+    assert not (tmp_path / 'scratch/25').exists()
+    assert (tmp_path / 'scratch').exists()
+
+
+def test_a_record_keyed_by_a_date_directory_owns_nothing(tmp_path, monkeypatch, capsys) -> None:
+    """The records written before 2026-12-29 name a year: neither that session nor another inherits its entries."""
+    _repo(tmp_path)
+    record(tmp_path, '26', Owner('this-session', time.time()))
+    _plant(tmp_path, f'{DAY}/old/x.txt')
+    assert owners(tmp_path) == {}
+    assert _stop(tmp_path) == 0
+    assert capsys.readouterr().out == ''
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', f'{DAY}/old', '--as', 'promoted']) == 2
+    assert 'no session claimed it' in capsys.readouterr().out
+    _age(tmp_path / 'scratch/26', 2 * RECENT_S)
+    assert _report(tmp_path, 'integrator-session') == 0
+    assert f'{DAY}/old (no recorded owner)' in _message(capsys)
+
+
+def test_a_date_directory_a_peer_removes_mid_scan_is_skipped(tmp_path, monkeypatch) -> None:
+    _repo(tmp_path)
+    _plant(tmp_path, f'{DAY}/kept.txt')
+    gone = tmp_path / 'scratch/26/11'
+    gone.mkdir()
+    real = Path.iterdir
+
+    def vanishing(path: Path) -> object:
+        if path == gone:
+            path.rmdir()
+        return real(path)
+
+    monkeypatch.setattr(Path, 'iterdir', vanishing)
+    assert [rel for rel, _, _ in untracked_scratch(tmp_path)] == [f'{DAY}/kept.txt']

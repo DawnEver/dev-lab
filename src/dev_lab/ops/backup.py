@@ -39,6 +39,7 @@ from dev_lab.dev.forgepulls import pages
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.ops.backuprole import Backup
+from dev_lab.ops.giteaini import own_backup
 from dev_lab.ops.mailstore import DB_NAME
 from dev_lab.ops.mirrors import mirror_host, mirror_name
 
@@ -71,6 +72,8 @@ def _gitea(role: Backup, tmp: Path) -> Sequence[Path]:
     """``gitea dump`` (repositories, data, app.ini and its SQL) as the Gitea user."""
     target = tmp / 'gitea-dump.zip'
     shutil.chown(tmp, user=role.gitea_user)
+    if role.gitea_config:
+        own_backup(Path(role.gitea_config))  # the dump holds that folder whole: one file it cannot read fails it
     _checked([_RUNUSER, '-u', role.gitea_user, '--', role.gitea_binary, 'dump', '-c', role.gitea_config,
               '--skip-log', '--tempdir', str(tmp), '-f', str(target)],
              cwd=role.gitea_workdir or None, stdout=subprocess.DEVNULL)  # fmt: skip

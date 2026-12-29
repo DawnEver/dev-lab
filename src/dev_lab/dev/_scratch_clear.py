@@ -27,19 +27,22 @@ from dev_lab.dev._scratch_owners import (
     beat,
     born,
     claim,
+    dated,
+    entries,
     heard,
     live,
     owners,
     release,
     spelled,
     touched,
+    unit,
 )
-from dev_lab.dev._scratch_verdict import DISCARD_DOOR, door
+from dev_lab.dev._scratch_verdict import DISCARD_DOOR, door, held_files
 from dev_lab.dev.codeplace import PlacementNotDeclared, checkout_root, scratch_placement
 from dev_lab.dev.native_session import valid
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from typing import TextIO
 
 _SECONDS_PER_DAY = 86400.0
@@ -77,13 +80,13 @@ def _size(path: Path) -> int:
 def _row(rel: str, entry: Path, now: float) -> tuple[str, int, float] | None:
     """*entry*'s ``(path, bytes, age in days)``; ``None`` when it vanished since the listing -- already cleared."""
     try:
-        return f'{rel}/{entry.name}', _size(entry), (now - entry.lstat().st_mtime) / _SECONDS_PER_DAY
+        return rel, _size(entry), (now - entry.lstat().st_mtime) / _SECONDS_PER_DAY
     except FileNotFoundError:
         return None
 
 
 def untracked_scratch(root: Path) -> list[tuple[str, int, float]]:
-    """``[(root-relative path, bytes, age in days), ...]`` of every UNTRACKED top-level scratch entry, oldest first.
+    """``[(root-relative path, bytes, age in days), ...]`` of every UNTRACKED scratch entry, oldest first.
 
     An entry holding any tracked file is tracked, and the README anchor is never an entry. Git decides, so a
     main checkout and a linked worktree are judged alike.
@@ -99,12 +102,12 @@ def untracked_scratch(root: Path) -> list[tuple[str, int, float]]:
         encoding='utf-8',
         check=True,
     )
-    tracked = {path[len(rel) + 1 :].split('/')[0] for path in filter(None, done.stdout.split('\0'))}
+    tracked = {unit(path[len(rel) + 1 :].split('/')) for path in filter(None, done.stdout.split('\0'))}
     now = time.time()
     rows = [
         row
-        for entry in scratch.iterdir()
-        if entry.name not in tracked and entry.name != SCRATCH_README and (row := _row(rel, entry, now)) is not None
+        for name, entry in entries(scratch).items()
+        if name not in tracked and name != SCRATCH_README and (row := _row(f'{rel}/{name}', entry, now)) is not None
     ]
     return sorted(rows, key=lambda row: -row[2])
 
@@ -131,9 +134,19 @@ def _writable(func: Callable[[str], object], path: str, _exc: BaseException) -> 
     func(path)
 
 
-def entry_name(entry: str) -> str:
-    """A top-level entry's name from *entry*, given bare, as ``scratch/<name>`` or with a trailing slash."""
-    return entry.strip('/\\').replace('\\', '/').split('/')[-1]
+def entry_name(entry: str, scratch: str) -> str:
+    """An entry's name below *scratch* from *entry*, given bare, as ``<scratch>/<name>`` or with a trailing slash."""
+    return entry.replace('\\', '/').strip('/').removeprefix(f'{scratch.strip("/")}/')
+
+
+def prune_dates(folder: Path, scratch: Path) -> None:
+    """Remove *folder* and the date directories above it, each only while it is an EMPTY date directory of *scratch*."""
+    while folder != scratch and dated(folder.relative_to(scratch).parts):
+        try:
+            folder.rmdir()
+        except OSError:  # not empty, or a peer is writing there: it stays
+            return
+        folder = folder.parent
 
 
 def minutes(seconds: float) -> str:
@@ -146,7 +159,7 @@ def in_use(root: Path, rel: str, session: str, records: Mapping[str, Owner], *, 
     Its own entry it always may. Another LIVE session's never; anyone else's (a gone session's, or one no session
     claimed) once it has been quiet :data:`RECENT_S` -- a fresh one is somebody's work in progress.
     """
-    owner = records.get(entry_name(rel))
+    owner = records.get(entry_name(rel, scratch_placement(root).scratch))
     if owner is not None and owner.session == session:
         return None
     if owner is not None and live(owner.session, now=now):
@@ -166,32 +179,33 @@ def in_use(root: Path, rel: str, session: str, records: Mapping[str, Owner], *, 
 
 
 def clear_scratch(root: Path, names: Iterable[str], *, session: str = '', now: float | None = None) -> list[str]:
-    """Delete the untracked top-level scratch entries of *root* named in *names*; return them root-relative.
+    """Delete the untracked scratch entries of *root* named in *names*; return them root-relative.
 
-    A link or junction entry is unlinked, never followed. Nothing is deleted when a name is no untracked entry (a
-    tracked file never is one), when a link inside an entry escapes scratch, or when an entry is in use by anyone
-    but *session* (:func:`in_use`).
+    A link or junction entry is unlinked, never followed; a date directory left empty goes too. Nothing is deleted
+    when a name is no untracked entry (a tracked file never is one), when a link inside an entry escapes scratch, or
+    when an entry is in use by anyone but *session* (:func:`in_use`).
 
     Raises:
         ScratchEscape: a name is no untracked entry, or a link inside an entry points outside scratch.
         ScratchInUse: an entry is another live session's, or freshly touched.
 
     """
-    scratch = (root / scratch_placement(root).scratch).resolve()
-    entries = {entry_name(rel): rel for rel, _, _ in untracked_scratch(root)}
-    wanted = list(dict.fromkeys(entry_name(name) for name in names))
-    if missing := [name for name in wanted if name not in entries]:
+    home = scratch_placement(root).scratch
+    scratch = (root / home).resolve()
+    found = {entry_name(rel, home): rel for rel, _, _ in untracked_scratch(root)}
+    wanted = list(dict.fromkeys(entry_name(name, home) for name in names))
+    if missing := [name for name in wanted if name not in found]:
         msg = f'{missing}: not an untracked entry of scratch (tracked, or absent); nothing deleted'
         raise ScratchEscape(msg)
     records = owners(root)
     stamp = time.time() if now is None else now
-    if busy := [why for name in wanted if (why := in_use(root, entries[name], session, records, now=stamp))]:
+    if busy := [why for name in wanted if (why := in_use(root, found[name], session, records, now=stamp))]:
         msg = (
             f'{RULE}: nothing deleted -- {"; ".join(busy)}. Leave it to its owner (its own Stop names it), or wait '
             f'until it has been quiet {minutes(RECENT_S)}, then discard it with its reason'
         )
         raise ScratchInUse(msg)
-    doomed = [(entries[name], root / entries[name]) for name in wanted]
+    doomed = [(found[name], root / found[name]) for name in wanted]
     if escaping := [link for _, path in doomed for link in _escapes(path, scratch)]:
         shown = ', '.join(link.relative_to(root).as_posix() for link in escaping)
         msg = f'{shown}: a link inside scratch points outside it; nothing deleted. Ask the user before removing it.'
@@ -206,17 +220,18 @@ def clear_scratch(root: Path, names: Iterable[str], *, session: str = '', now: f
             path.unlink()
         else:
             shutil.rmtree(path, onexc=_writable)
+        prune_dates(path.parent.resolve(), scratch)
     release(root, wanted)
     return [rel for rel, _ in doomed]
 
 
 def by_owner(root: Path, session: str, *, now: float) -> tuple[list[str], list[tuple[str, Owner | None]]]:
     """*root*'s untracked entries *session* made, and those no live session owns."""
-    records = owners(root)
+    records, home = owners(root), scratch_placement(root).scratch
     mine: list[str] = []
     loose: list[tuple[str, Owner | None]] = []
     for rel, _, _ in untracked_scratch(root):
-        owner = records.get(entry_name(rel))
+        owner = records.get(entry_name(rel, home))
         if owner is not None and owner.session == session:
             mine.append(rel)
         elif owner is None or not live(owner.session, now=now):
@@ -236,12 +251,13 @@ def shown(rels: list[str]) -> str:
 
 def doors(root: Path, rels: list[str]) -> str:
     """How each of *rels* leaves scratch: its suggested class and its door, one per line."""
-    lines = '\n'.join(f'  {door(rel, root / rel)}' for rel in rels[:_SHOWN])
+    held = held_files([root / rel for rel in rels[:_SHOWN]])
+    lines = '\n'.join(f'  {door(rel, root / rel, held)}' for rel in rels[:_SHOWN])
     more = '\n  ...' if len(rels) > _SHOWN else ''
     return f'each is promoted to its one owner or discarded, one entry per call, naming why:\n{lines}{more}'
 
 
-def plural(rels: list) -> str:
+def plural(rels: Sequence[object]) -> str:
     """``N untracked scratch entr(y|ies)``."""
     return f'{len(rels)} untracked scratch entr{"y" if len(rels) == 1 else "ies"}'
 
@@ -286,13 +302,13 @@ def _claim(kind: str, payload: dict, session: str) -> None:
         if found is None:
             return
         root, rel = found
-        inside = target.resolve().relative_to(root.resolve()).parts
+        inside: tuple[str, ...] = target.resolve().relative_to(root.resolve()).parts
         prefix = tuple(rel.split('/'))
         under = len(inside) > len(prefix) and inside[: len(prefix)] == prefix
-        spelled_at: dict[Path, set[str]] = {root: {inside[len(prefix)]} if under else set()}
+        spelled_at: dict[Path, set[str]] = {root: {unit(inside[len(prefix) :])} if under else set()}
     for root, names in spelled_at.items():
         rel = scratch_placement(root).scratch.strip('/')
-        for name in names - {SCRATCH_README}:
+        for name in {name for name in names if name != SCRATCH_README and not dated(name.split('/'))}:
             path = root / rel / name
             if not (path.exists() or path.is_symlink()):
                 if kind == 'write':  # before the write: it is about to make the entry
@@ -335,9 +351,9 @@ def _hook(mode: str, rest: list[str], stdin: TextIO | None) -> int:
     return 0
 
 
-def owner_label(records: Mapping[str, Owner], rel: str, session: str, *, now: float) -> str:
-    """Whose entry *rel* is, for ``list``: ``this``, ``live <id>``, ``gone <id>``, or ``-``."""
-    owner = records.get(entry_name(rel))
+def owner_label(records: Mapping[str, Owner], name: str, session: str, *, now: float) -> str:
+    """Whose entry *name* is, for ``list``: ``this``, ``live <id>``, ``gone <id>``, or ``-``."""
+    owner = records.get(name)
     if owner is None:
         return '-'
     if owner.session == session:
