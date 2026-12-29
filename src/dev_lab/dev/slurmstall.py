@@ -12,8 +12,10 @@ import contextlib
 import json
 import re
 from collections.abc import Callable
+from pathlib import PurePosixPath
 from typing import Any, Final, cast
 
+from dev_lab.dev._cargo_failures import kept_log
 from dev_lab.dev.forgerunstate import Stalled
 from dev_lab.dev.forgestuck import parse_duration, remote_path
 
@@ -26,6 +28,11 @@ FORGE_JOB: Final = re.compile(r'run-[0-9a-f]{12}(-.+)?')
 #: (:mod:`lab_commons.hpc.pytest_item`) writes a line at every test's start and end and kills any test at its
 #: wall, collection included, so a runner that works never comes near ONE times either; the second factor is
 #: headroom for the poll, the kill, a pytest relaunch and two clocks, never a second chance for the test.
+#:
+#: AN ENTRY ITEM IS NO TEST: a crate's whole suite is one item, its wall is priced and capped as one test's (2 h) and
+#: no runner enforces it, so only silence convicts it -- of its stream AND of the output it keeps
+#: (:func:`dev_lab.dev._cargo_failures.kept_log`); Slurm's own limit ends it otherwise. Measured 2026-12-28: a crate
+#: still running its tests was cancelled at 254 min on five commits in a row, and never had a verdict.
 STALL_MULTIPLE: Final = 2.0
 #: A login-node shell: one command and optional stdin in, its stdout out (:data:`lab_commons.hpc.cluster.Runner`).
 type Shell = Callable[[str, str | None], str]
@@ -47,7 +54,7 @@ def stall_of(items: list[dict[str, Any]], *, idle_s: float, elapsed_s: float) ->
             f'its stream took no line for {idle_s / 60:.0f} min, past {STALL_MULTIPLE:g} x its longest test wall '
             f'({longest / 60:.0f} min)'
         )
-    if elapsed_s > STALL_MULTIPLE * total:
+    if elapsed_s > STALL_MULTIPLE * total and not any(item.get('entry') for item in items):
         ran, bound = elapsed_s / 60, total / 60
         return f"it ran {ran:.0f} min, past {STALL_MULTIPLE:g} x the sum of its tests' walls ({bound:.0f} min)"
     return ''
@@ -88,7 +95,9 @@ def stalled_tasks(shell: Shell) -> list[Stalled]:
         items = manifests[run_dir]['items'][start:stop]
         tree = run_dir.rsplit('/', 2)[0]  # <tree>/.lab-hpc/<run>
         streams = ' '.join(sorted({remote_path(f'{tree}/{item["stream"]}') for item in items}))
-        stamps = [float(w) for w in shell(f'stat -c %Y {streams} 2>/dev/null || true', None).split() if w.isdigit()]
+        kept = [kept_log(PurePosixPath(tree), node) for item in items if item.get('entry') for node in item['ids']]
+        clocks = ' '.join([streams, *(remote_path(str(log)) for log in kept)])
+        stamps = [float(w) for w in shell(f'stat -c %Y {clocks} 2>/dev/null || true', None).split() if w.isdigit()]
         elapsed_s = parse_duration(elapsed)
         idle_s = now - max(stamps) if stamps else elapsed_s
         if why := stall_of(items, idle_s=idle_s, elapsed_s=elapsed_s):

@@ -42,7 +42,7 @@ from lab_commons.outcomes import Cell, Reason, Status
 from dev_lab.dev.reports import StepReport
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path, PurePath
 
 __all__ = [
     'COMPILE',
@@ -285,7 +285,7 @@ def cells(name: str, command: str, code: int, output: str) -> dict[str, TestCell
     return {one: TestCell(Cell(Status.REJECTED, reason=Reason('assertion', why))) for one, why in rows}
 
 
-def kept_log(root: Path, name: str) -> Path:
+def kept_log[P: PurePath](root: P, name: str) -> P:
     """Where a cluster item *name* keeps what its command says, in the run's tree: ``look reds`` reads it there."""
     return root / '.lab-ci' / f'{re.sub("[^A-Za-z0-9]+", "-", name).strip("-")}.log'
 
