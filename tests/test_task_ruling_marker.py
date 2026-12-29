@@ -107,7 +107,7 @@ def test_a_short_reason_verifies_only_as_a_whole_prompt(ledger: Path) -> None:
 
 def test_no_harness_session_is_named_as_the_cause(ledger: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv('CLAUDE_CODE_SESSION_ID')
-    assert 'CLAUDE_CODE_SESSION_ID is unset' in _unmarked(ledger)
+    assert 'no native session id is set' in _unmarked(ledger)
 
 
 @pytest.mark.parametrize(
