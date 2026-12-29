@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev import cargostep
 from dev_lab.dev.forgerunstate import CLAIMED_PHASE, SUBMITTING, live, name_of, submit_lock
 from dev_lab.dev.platformparts import run_tag
 
@@ -36,6 +37,8 @@ TO_SUBMIT: Final = frozenset({CLAIMED_PHASE, SUBMITTING})
 
 #: A submit lock this old belongs to a submit that died: a cold build plus collection is hours, never six.
 STALE_LOCK_S: Final = 6 * 3600.0
+#: How long a head's other parts let its crates submit first; past it the crates' submit is stuck and holds no one.
+CRATES_FIRST_S: Final = 1800.0
 #: Windows: no console window, its own process group, out of the parent's job (``subprocess`` names).
 _DETACHED: Final = 0x08000000 | 0x00000200 | 0x01000000
 
@@ -46,6 +49,19 @@ def busy(run: Run, *, stale_s: float = STALE_LOCK_S) -> bool:
         return time.time() - submit_lock(run).stat().st_mtime <= stale_s
     except OSError:
         return False
+
+
+def _crates_going(runs: Sequence[Run]) -> frozenset[str]:
+    """The heads of *runs* whose crates are about to submit: not tried yet, or in their submit now."""
+
+    def fresh(run: Run) -> bool:
+        try:
+            return time.time() - submit_lock(run).with_suffix('.json').stat().st_mtime <= CRATES_FIRST_S
+        except OSError:
+            return False
+
+    crates = [run for run in runs if run.platform == cargostep.PART and not run.request]
+    return frozenset(run.sha for run in crates if fresh(run) and (run.phase == CLAIMED_PHASE or busy(run)))
 
 
 @contextlib.contextmanager
@@ -98,13 +114,21 @@ def hand_off(
     Every run already submitted goes before every run still to submit, each side in its given order. Given
     *submit*, a run still to submit is not the tick's at all: it goes to its own process, or is left alone
     while a live submit holds its lock. ``None`` keeps every run inline (the ``--submit`` process itself).
+
+    A HEAD'S CRATES SUBMIT FIRST: its other parts wait for the next tick. Whichever array is submitted first takes the
+    account's cores, and the tests' array takes all of them (measured 2026-12-29: submitted 10 s ahead, it held 90
+    cores for hours, and 22 crates, the verdict that says whether the head compiles, came last).
     """
     ordered = sorted(runs, key=lambda run: run.phase in TO_SUBMIT)  # stable: each side keeps its order
     if submit is None:
         return ordered, []
     handed = [run for run in ordered if run.phase in TO_SUBMIT]
+    going = _crates_going(handed)
     for run in handed:
         tag = run_tag(run.platform, run.sha)
+        if run.sha in going and run.platform != cargostep.PART and not run.request and not busy(run):
+            say(f'{tag}: its crates submit first')
+            continue
         say(f'{tag}: submitting in its own process' if busy(run) else f'{tag}: {submit(run)}')
     return [run for run in ordered if run.phase not in TO_SUBMIT], [run.sha for run in handed]
 
