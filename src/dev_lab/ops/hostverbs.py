@@ -59,7 +59,7 @@ from dev_lab.ops.installunits import UNIT
 from dev_lab.ops.request import version_line
 from dev_lab.ops.statelock import StateBusy
 from dev_lab.supervise.alert import Notifier
-from dev_lab.supervise.alertlevel import RELOCK_STUCK, Router
+from dev_lab.supervise.alertlevel import BACKUP_FAILED, RELOCK_STUCK, Router
 from dev_lab.supervise.notice import Context, Notice, host_label
 
 __all__ = [
@@ -287,8 +287,22 @@ def access_verb(config: OpsConfig, action: str, *, force: bool, uri_only: bool, 
     return 0
 
 
+def _backup_said(config: OpsConfig, verb: str, failed: str) -> None:
+    """Tell the backup's reading: a *failed* pass alerts, and pages when the night before failed too (D289)."""
+    title = f'backup {verb} FAILED'
+    if failed:
+        alert(config, 'backup', title, failed)
+    host = host_label(config.merged.get('notify', {}))
+    notice = Notice(f'{title} on two nights', host=host, context=Context(service='dev_lab.ops'), findings=(failed,))
+    router = Router(config.merged.get('alerts', {}), Notifier(config.merged).send)
+    try:
+        router.state(BACKUP_FAILED, notice, active=bool(failed), key=verb)
+    except OSError as unsaid:  # the record beside the machine file: a backup that stands is never failed by it
+        emit(f'[ops backup] its state was not recorded: {unsaid}', err=True)
+
+
 def backup_verb(config: OpsConfig, verb: str) -> int:
-    """``backup export|pull``: one backup pass; a failure alerted."""
+    """``backup export|pull``: one backup pass; a failure alerted, a second night's paged (:func:`_backup_said`)."""
     role = config.backup
     if role is None or not (role.dumpers if verb == 'export' else role.source):
         emit(f'[ops] {config.path} declares no backup {verb} side', err=True)
@@ -296,6 +310,7 @@ def backup_verb(config: OpsConfig, verb: str) -> int:
     try:
         if verb == 'export':
             backup.export(role, sys.stdout.buffer)
+            _backup_said(config, verb, '')
             return 0
         kept = backup.pull(role, datetime.now(UTC))
         files = sorted(path for path in kept.iterdir())
@@ -304,8 +319,9 @@ def backup_verb(config: OpsConfig, verb: str) -> int:
         emit(f'[ops backup] kept {kept} ({len(files)} file(s))' + (', off-site copied' if role.offsite else ''))
     except (backup.BackupRefused, OSError, ValueError) as failed:
         emit(f'[ops backup] {failed}', err=True)
-        alert(config, 'backup', f'backup {verb} FAILED', str(failed))
+        _backup_said(config, verb, str(failed) or type(failed).__name__)
         return 1
+    _backup_said(config, verb, '')
     return 0
 
 

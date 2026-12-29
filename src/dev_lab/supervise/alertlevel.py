@@ -1,4 +1,4 @@
-"""FOUR KINDS PAGE A HUMAN; EVERY OTHER ALERT WAITS FOR ONE DAILY DIGEST (user ruling, toolchain ledger 2026-12-10).
+"""A FEW KINDS PAGE A HUMAN; EVERY OTHER ALERT WAITS FOR ONE DAILY DIGEST (user ruling, toolchain ledger 2026-12-10).
 
 The servers flooded the user with email and Telegram: every forge alarm, every ops relock/promote/judge/backup/config
 line and every supervision anomaly went straight to :meth:`dev_lab.supervise.alert.Notifier.send`, which sends to
@@ -16,6 +16,8 @@ Notifier, the same set):
   exhausted (:mod:`dev_lab.supervise.components.pressure`, :mod:`dev_lab.dev.hostalarm` for an integrator host);
 * :data:`CONSENT_LOCKOUT` -- the consent issuer locked out while NO grant of the user is in flight on it
   (unsolicited); a lockout during the user's own request is :data:`CONSENT_LOCKOUT_SOLICITED`, a digest kind;
+* :data:`BACKUP_FAILED` (D289) -- the forge backup of a host failing on two consecutive nights: every night failed
+  for weeks as one digest line each, while the off-site copies aged out to none;
 * :data:`RELOCK_STUCK` (D216) -- one repo's ops relock failing on :data:`dev_lab.ops.relockwatch.ESCALATE_AFTER`
   consecutive runs, paged once per (repo, cause) (:func:`dev_lab.ops.relockwatch.failures`): forge-a1 failed one
   repo's relock for ~10 h with only a digest line, and its ``pr/relock`` just stopped moving.
@@ -56,6 +58,7 @@ from dev_lab.supervise.notice import Notice, host_label
 from dev_lab.supervise.verdict import Anomaly, Severity
 
 __all__ = [
+    'BACKUP_FAILED',
     'CONDITIONS',
     'CONSENT_LOCKOUT',
     'CONSENT_LOCKOUT_SOLICITED',
@@ -90,17 +93,23 @@ FLEET_DARK: Final = 'fleet-dark'
 SUPERVISE_REFUSED: Final = 'supervise-refused'
 SERVER_PRESSURE: Final = 'server-pressure'
 CONSENT_LOCKOUT: Final = 'consent-lockout'
+BACKUP_FAILED: Final = 'backup-failed'
 #: A lockout while the user's own grant is in flight: the user is typing; told in the digest.
 CONSENT_LOCKOUT_SOLICITED: Final = 'consent-lockout-solicited'
 #: One repo's ops relock failing run after run (D216): an event its reader pages once per (repo, cause).
 RELOCK_STUCK: Final = 'relock-stuck'
 
 #: The kinds that are a state with an entry and a recovery (paged by :meth:`Router.state`).
-CONDITIONS: Final = frozenset({HEALTH, FLEET_DARK, SUPERVISE_REFUSED, SERVER_PRESSURE, CONSENT_LOCKOUT})
+CONDITIONS: Final = frozenset({HEALTH, FLEET_DARK, SUPERVISE_REFUSED, SERVER_PRESSURE, CONSENT_LOCKOUT, BACKUP_FAILED})
 #: The default page table; ``[alerts] page``/``digest`` override it.
 PAGES: Final = CONDITIONS | {RELOCK_STUCK}
-#: How long a condition must hold continuously before it pages.
-HOLD: Final[Mapping[str, timedelta]] = {HEALTH: timedelta(minutes=15), FLEET_DARK: timedelta(hours=1)}
+#: How long a condition must hold continuously before it pages. A backup is read once a night: past 20 h the reading
+#: is the second night's, whatever the first was retried by hand.
+HOLD: Final[Mapping[str, timedelta]] = {
+    HEALTH: timedelta(minutes=15),
+    FLEET_DARK: timedelta(hours=1),
+    BACKUP_FAILED: timedelta(hours=20),
+}
 #: When the day's digest goes out, unless ``[alerts] digest_at`` declares another (toolchain ledger D191); the one
 #: source :data:`dev_lab.supervise.config.DEFAULTS` declares it from (config imports the tomlkit-backed loader, which
 #: the light merge door's verbs reaching this module must not).

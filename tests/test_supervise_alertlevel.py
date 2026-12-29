@@ -1,4 +1,4 @@
-"""FOUR KINDS PAGE, EVERYTHING ELSE WAITS FOR ONE DAILY DIGEST (user ruling, toolchain ledger 2026-12-10).
+"""A FEW KINDS PAGE, EVERYTHING ELSE WAITS FOR ONE DAILY DIGEST (user ruling, toolchain ledger 2026-12-10).
 
 Each paging kind pages once on entry and once on recovery and never on repeat; a relock failure pages nobody and is
 in the next digest; email and Telegram receive the identical set; ``[alerts] page``/``digest`` moves a kind.
@@ -25,6 +25,7 @@ from dev_lab.ops.config import OpsConfig
 from dev_lab.supervise import daemon
 from dev_lab.supervise.alert import Delivery, Notifier
 from dev_lab.supervise.alertlevel import (
+    BACKUP_FAILED,
     CONDITIONS,
     CONSENT_LOCKOUT,
     CONSENT_LOCKOUT_SOLICITED,
@@ -75,6 +76,7 @@ class _Sent:
         (SUPERVISE_REFUSED, timedelta()),
         (SERVER_PRESSURE, timedelta()),
         (CONSENT_LOCKOUT, timedelta()),
+        (BACKUP_FAILED, timedelta(hours=20)),
     ],
 )
 def test_each_paging_kind_pages_once_on_entry_after_its_hold_and_once_on_recovery(
