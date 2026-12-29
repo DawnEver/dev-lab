@@ -3,7 +3,9 @@
 A ``tests/<part>`` FAIL names its first red ids (:mod:`dev_lab.dev.partfacts`); this is the door to all of
 them. A part's record is its newest FINAL ``run-<sha>-<part>-<req>.json.gz`` on the records home
 (:mod:`dev_lab.dev.forgerecords`), whichever forge holds it, and its red ids are its decided misses, each with its
-status and its reason -- the log excerpt the run kept. Without ``--part`` every part held at the sha is read.
+status and its reason -- the log excerpt the run kept. An id the run never decided (cut at its wall, out of memory,
+lost) is no red and is listed after them as UNANSWERED: left out, 13 of them read as answered (2026-12-29). Without
+``--part`` every part held at the sha is read.
 
 TWO SHAPES SHARE THE NAME. A finished run's record carries ``cells``; a run still in flight has only its
 ledger (:func:`dev_lab.dev.forgerunshow.ledger_name`, ``run-<sha>-<part>-rounds.json.gz``), which carries the ids
@@ -74,8 +76,10 @@ def _excerpt(node: str, word: str, why: str) -> str:
 def _record_lines(item: Attachment, body: Mapping[str, Any]) -> list[str]:
     cells = cells_of(dict(body))
     red = red_ids(cells)
-    head = f'{item.name}: {len(red)} red of {len(cells)} -- {item.url}'
-    return [head] + [_excerpt(node, cells[node].status.value, cells[node].why) for node in red]
+    open_ids = [node for node, cell in cells.items() if not cell.status.decided]
+    unanswered = f' and {len(open_ids)} UNANSWERED' if open_ids else ''
+    head = f'{item.name}: {len(red)} red{unanswered} of {len(cells)} -- {item.url}'
+    return [head] + [_excerpt(node, cells[node].status.value, cells[node].why) for node in [*red, *open_ids]]
 
 
 def _ledger_lines(item: Attachment, body: Mapping[str, Any], sha: str) -> list[str]:

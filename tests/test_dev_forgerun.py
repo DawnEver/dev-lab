@@ -55,6 +55,7 @@ from dev_lab.dev import (
     forgeslurm,
     forgesupersede,
     forgewithdraw,
+    slurmstall,
 )
 from dev_lab.dev.artifactfolder import FolderStore
 from dev_lab.dev.artifactindex import MemberFact
@@ -1912,6 +1913,32 @@ def test_a_forge_task_whose_stream_stalls_past_its_bound_is_cancelled_and_a_slow
     assert 'stream' in hung.why
     assert 'sum' in found[1].why
     assert found[1].last == ''
+
+
+def test_a_crate_that_still_writes_output_is_never_stalled_and_a_silent_one_is() -> None:
+    """2026-12-28: a crate still running its tests was cancelled at 254 min on five commits, past a one-test wall."""
+    now, sha = 100_000, 'c' * 40
+    run_dir = f'/h/ci/trees/{sha}/.lab-hpc/run-{sha[:12]}-cargo-1-r0'
+    crates = ['cargo test crates/slow/Cargo.toml', 'cargo test crates/hung/Cargo.toml']
+    items = [
+        {'ids': [one], 'stream': '.lab-ci/r0.jsonl', 'item': i, 'walls': {one: 7200}, 'entry': 'pkg:run'}
+        for i, one in enumerate(crates)
+    ]
+    ages = {'r0.jsonl': 15_240, 'crates-slow': 30, 'crates-hung': 15_000}  # one stream line at each start, then output
+    queue = [f'7_{i}|run-{sha[:12]}-cargo|4:14:00|{run_dir}' for i in range(2)]
+
+    def runner(command: str, _stdin: object) -> str:
+        if command.startswith('date'):
+            return '\n'.join([str(now), *queue])
+        if command.startswith('cat '):
+            return json.dumps({'items': items, 'shards': [[0, 1], [1, 2]]})
+        return '\n'.join(
+            str(now - age) for name, age in ages.items() if command.startswith('stat ') and name in command
+        )
+
+    found = slurmstall.stalled_tasks(runner)
+    assert [one.job_id for one in found] == ['7_1'], 'past twice one test wall by the clock, both; silent, one'
+    assert 'took no line for 250 min' in found[0].why
 
 
 def test_every_run_file_here_holds_its_job_names_whatever_its_repo(home: Path) -> None:

@@ -46,6 +46,18 @@ def test_the_door_prints_every_red_id_of_the_newest_record_of_the_part(monkeypat
         forgerecordfailures.failures(built, 'c' * 12, 'base')
 
 
+def test_an_id_the_run_never_decided_is_listed_as_unanswered_and_an_expected_failure_is_not(monkeypatch) -> None:
+    """2026-12-29: ten cells cut at their wall were left out of the list, and the head read as answered."""
+    cut = Cell(Status.TIMEOUT, reason=Reason('timeout', 'timeout after 441s'))
+    cells = {'t::ok': Cell(Status.OK), 't::cut': cut, 't::bad': Cell(Status.REJECTED, reason=Reason('x', 'no'))}
+    body = {'sha': SHA, 'cells': {node: TestCell(cell).to_plain() for node, cell in cells.items()}}
+    built = _client([f'run-{SHA}-base-r1-0.json.gz'], monkeypatch)
+    monkeypatch.setattr(forgerecordfailures, '_body', lambda _client, _item: body)
+    lines = forgerecordfailures.failures(built, SHA, 'base')
+    assert ': 1 red and 1 UNANSWERED of 3 -- ' in lines[0]
+    assert lines[1:] == ['t::bad  rejected  no', 't::cut  timeout  timeout after 441s']
+
+
 def test_the_verb_prints_the_red_ids_and_names_a_missing_record(monkeypatch, capsys) -> None:
     built = _client([f'run-{SHA}-base-r1-0.json.gz'], monkeypatch)
     assert forgerecordfailures.main(['failures', SHA[:12], '--part', 'base'], client=built) == 0
