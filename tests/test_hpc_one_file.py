@@ -347,16 +347,15 @@ def test_the_task_enters_the_unpacked_artifact() -> None:
     assert lines[-1] == 'cd "$ART/tree"'
 
 
-def test_build_artifact_answers_the_path_or_refuses_with_the_log() -> None:
+def test_build_artifact_answers_a_standing_path_and_refuses_a_login_that_lacks_a_need() -> None:
+    """The build itself runs in a job of the grant: the library that owns it tests that."""
     spec = RunSpec(sha=SHA, repo_url='https://x/r.git', builds=BUILDS)
+    grant = Grant(user='me', hosts=('login.example',), slurm_account='free')
     ok = Login({'command -v': '', 'cat-file': 'have\n', 'mktemp': f'@@@ facts{NL}artifact=/r/artifacts/{SHA}.tar.gz'})
-    assert build_artifact(spec, ok, 'login1') == f'/r/artifacts/{SHA}.tar.gz'
-    failed = Login({'command -v': '', 'cat-file': 'have\n', 'mktemp': f'{BUILD_FAILED} env{NL}no wheel'})
-    with pytest.raises(NotSubmitted, match='no wheel'):
-        build_artifact(spec, failed, 'login1')
+    assert build_artifact(spec, ok, grant) == f'/r/artifacts/{SHA}.tar.gz'
     lacking = Login({'command -v': '@@@ missing uv\n'})
     with pytest.raises(NotSubmitted, match='lacks uv'):
-        build_artifact(spec, lacking, 'login1')
+        build_artifact(spec, lacking, grant)
 
 
 def test_the_declaration_names_what_the_artifact_carries() -> None:
