@@ -20,8 +20,10 @@ from _forge_fake import Loopback, Recorder, answer, client, credential_env, git_
 from dev_lab.dev import forgeoutbox
 from dev_lab.dev.forge import Forge, NoCredential
 from dev_lab.dev.forgealarm import NONDETERMINISM, Alarm
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeoutbox import Post, PostFailed, content_name, enqueue, flush, outbox_dir, queued
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 FORGE = Forge('forge.example.org', 'o', 'r')
 API = '/api/v1/repos/o/r'
@@ -232,6 +234,30 @@ def test_a_held_status_the_forge_refuses_for_good_is_dropped_once_with_its_recor
     ]
     assert list(outbox_dir(repo).iterdir()) == [], 'the entry left the outbox'
     assert flush(repo, client=built) == [], 'recorded once, never again'
+
+
+@pytest.mark.parametrize(('missing', 'said'), [(2, 'status: posted'), (9, 'dropped tests/linux')])
+def test_a_404_for_a_commit_on_origin_is_asked_again_before_it_is_final(
+    server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: int, said: str
+) -> None:
+    """2026-12-29: one 404 of GitHub's dropped a passed part, and a green trunk was not promoted."""
+    repo, sha = _committed(tmp_path)
+    _pushed(repo, sha)
+    enqueue(repo, Post(sha, 'tests/linux', 'success', 'scope=full ran=9'))
+    asked: list[float] = []
+
+    def deliver(*_args: object) -> str:
+        asked.append(0.0)
+        if len(asked) > missing:
+            return 'status: posted'
+        refused = Attempt(1, 404, 'Not Found', Diagnosis.FORGE_REFUSED)
+        raise ForgeCallFailed(Report(('POST', 'statuses'), (refused,), 1))
+
+    monkeypatch.setattr(forgeoutbox, '_deliver', deliver)
+    monkeypatch.setattr(forgeoutbox.time, 'sleep', lambda _s: None)
+    (line,) = flush(repo, client=lambda _root: client(FORGE, Loopback(server)))
+    assert said in line
+    assert len(asked) == 3, 'PLANTED CONTROL: a commit the forge truly lacks is dropped once the bound is spent'
 
 
 def test_a_held_status_whose_credential_is_refused_stays_queued(server, tmp_path: Path) -> None:
