@@ -974,6 +974,32 @@ def test_resolve_pins_merged_bytes_no_parent_receipted_and_the_list_names_them(s
     assert _SETTINGS in line
 
 
+@pytest.mark.parametrize('dropping', ['main', 'task'])
+def test_resolve_keeps_a_pin_one_side_took_out_out(repo: Path, monkeypatch: pytest.MonkeyPatch, dropping: str) -> None:
+    """2026-12-29: a ruling took two pins out, and each merge with an older side brought them back."""
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base', '--no-verify')
+    _git(repo, 'branch', '-M', 'main')
+    _git(repo, 'branch', 'task')
+    for side in ('main', 'task'):
+        _git(repo, 'checkout', '-q', side)
+        freeze = repo / frozen.FREEZE_FILE
+        if side == dropping:
+            text = freeze.read_text(encoding='utf-8')
+            freeze.write_text(_frozen_pins.repinned(text, {_DOCS: None}), encoding='utf-8')
+        else:
+            (repo / _SETTINGS).write_bytes(b'{}\n')
+        _receipted(repo)
+    with pytest.raises(subprocess.CalledProcessError):  # the receipts conflict
+        _git(repo, 'merge', '--no-ff', 'main')
+    monkeypatch.chdir(repo)
+    code, said = _resolve()
+    assert code == 0, said
+    pins = frozen.parse((repo / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    assert _DOCS not in pins
+    assert pins[_SETTINGS] == _oid(repo, _SETTINGS), 'PLANTED CONTROL: a pin both sides hold stays'
+    assert (repo / _DOCS).exists(), 'only the pin went'
+
+
 def test_resolve_drops_the_row_of_a_path_the_merge_deletes(sync_merge: Path) -> None:
     _git(sync_merge, 'rm', '-qf', _SETTINGS)
     assert _resolve() == (0, '')
