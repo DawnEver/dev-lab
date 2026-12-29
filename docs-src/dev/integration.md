@@ -394,7 +394,7 @@ The refusal names both steps (`dev_lab.dev.closedpush`).
 A PR closed unmerged on `pr/<task>/integration` itself never strands the branch (D103: it is the task's only one):
 the refusal's door is a new PR on that SAME head (`python -m dev_lab.dev.forge pr create --head
 pr/<task>/integration --base <integration>`) or a reopen, and the push passes once an open PR heads it. No merge,
-landing, fold cleanup or prune deletes a task's integration branch (`dev_lab.dev.taskhead.outlives_landing`).
+landing, fold cleanup or prune deletes a task's one integration branch (`dev_lab.dev.taskhead.outlives_landing`); an `integration-<n>` head goes once it landed.
 
 ## Child branches sync from integration
 
