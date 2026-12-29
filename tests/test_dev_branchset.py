@@ -12,10 +12,12 @@ from pathlib import Path
 
 import pytest
 
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.branchcensus import census
 from dev_lab.dev.branchset import (
     BranchSet,
     BranchSetNotDeclared,
+    KitOlderThanCheckout,
     branchset_from,
     declared_branchset,
     main,
@@ -191,3 +193,16 @@ def test_a_tip_the_integration_branch_holds_is_deletable_though_no_session_decla
     }
     assert rows[('landed-on-integ', 'local')] is True, 'the integration branch holds it: deletable, as on origin'
     assert rows[('open', 'local')] is False, 'PLANTED CONTROL: an unlanded branch stays'
+
+
+def test_an_unknown_branchset_key_names_installed_dev_lab_and_the_venvfollow_door() -> None:
+    """O97: KitOlderThanCheckout names installed dev_lab (not lab-commons) and carries one venvfollow ``Door:``."""
+    with pytest.raises(KitOlderThanCheckout) as raised:
+        branchset_from("[tool.dev_lab.branchset]\ntrunk = 'main'\nfuture_key = 'x'\n", 'rev:pyproject.toml')
+    text = str(raised.value)
+    assert 'installed dev_lab' in text, text
+    assert 'lab-commons' not in text, text
+    assert 'dev_lab.dev.venvfollow --root <checkout>' in text, text
+    assert 'worktree' in text, text
+    assert text.count('Door:') == 1, text
+    assert names_its_door(text), text

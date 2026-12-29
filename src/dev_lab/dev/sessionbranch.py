@@ -86,10 +86,11 @@ from lab_commons.log import emit
 
 from dev_lab.dev import forgerepo, metrics, taskhead
 from dev_lab.dev._sessionbranch_task import MACHINE_BRANCHES, P7, off_task
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, KitOlderThanCheckout, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
 from dev_lab.dev.checkout import worktrees
-from dev_lab.dev.lanepolicy import KitOlderThanDeclaration, Policy, policy_at
+from dev_lab.dev.lanepolicy import KIT_OLDER_DOOR, Policy, policy_at, unreadable_door
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.taskledger import slug_of, slug_on, task_of
 
@@ -124,11 +125,6 @@ DECLARATION: Final = 'declaration'
 _GIT: Final = shutil.which('git') or 'git'
 _HEADS: Final = 'refs/heads/'
 _REMOTES: Final = 'refs/remotes/'
-#: The door of an unreadable declaration on origin's integration branch: no seat's push changes it.
-_ON_ORIGIN: Final = (
-    'that declaration is fixed on origin by a PR the integrator lands, never by this push: send the integrator this '
-    'refusal (`python -m dev_lab.dev.mail send <integrator seat> --body-file -`)'
-)
 _FIELDS: Final = 4
 _PARENTS: Final = 2
 _TRAILER: Final = re.compile(rf'^{MERGED_BRANCH}:\s*(\S+)\s*$', re.MULTILINE)
@@ -403,20 +399,20 @@ def _trusted(root: Path, pushed: Policy | None, old: str) -> Policy | None:
 def _unreadable(at: str, label: str, ref: str, table: str, exc: Exception) -> str:
     """P2's refusal when *at*'s ``[tool.dev_lab.<table>]`` cannot be read: the file, why, and the door.
 
-    The door follows the cause: git could not read the file (refresh origin's refs), the installed dev_lab is older
-    than the declaration (rebuild the venv), or the declaration itself is wrong -- fixed in the pushed commit, or,
-    on origin's integration branch, by a PR the integrator lands (:data:`_ON_ORIGIN`).
+    Delegates door selection to :func:`dev_lab.dev.lanepolicy.unreadable_door` so an exception already carrying its own
+    ``Door:`` line (such as :class:`~dev_lab.dev.lanepolicy.KitOlderThanDeclaration` or
+    :class:`~dev_lab.dev.branchset.KitOlderThanCheckout`) never emits a duplicate second ``Door:`` line.
     """
-    if isinstance(exc.__cause__ if isinstance(exc, BranchSetNotDeclared) else exc, subprocess.CalledProcessError):
-        door = f'refresh {at} (`python -m dev_lab.dev.netverb -- git fetch origin`), then push again'
-    elif isinstance(exc, (KitOlderThanDeclaration, KitOlderThanCheckout)):
-        door = 'rebuild this venv at the declared dev_lab (`python -m dev_lab.dev.dep --bootstrap .`), then push again'
-    else:
-        door = _ON_ORIGIN if at.startswith(_REMOTES) else f'fix it in the pyproject.toml of {label}, then push again'
-    return (
-        f'{P2}: {label} declares no readable {table.replace("branchset", "branch set")} ([tool.dev_lab.{table}] in '
-        f'{at}:pyproject.toml), so {ref} cannot be judged: {exc}\n    Door: {door}'
+    door = (
+        KIT_OLDER_DOOR
+        if isinstance(exc, KitOlderThanCheckout) and not names_its_door(str(exc))
+        else unreadable_door(exc, at=at, label=label, table=table)
     )
+    head = (
+        f'{P2}: {label} declares no readable {table.replace("branchset", "branch set")} ([tool.dev_lab.{table}] in '
+        f'{at}:pyproject.toml), so {ref} cannot be judged: {exc}'
+    )
+    return f'{head}\n    {door}' if door else head
 
 
 def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> list[str]:

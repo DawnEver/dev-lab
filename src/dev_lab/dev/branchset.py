@@ -58,10 +58,9 @@ from dev_lab.dev.branchfate import discard, settle
 from dev_lab.dev.checkout import ancestry, authority_for, git_out, origin_branches, worktrees
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.familymanifest import manifest_text
-from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.lanepolicy import KIT_OLDER_DOOR, load_policy
 from dev_lab.dev.reclaim import QUIET_S, reclaim
 from dev_lab.dev.reclaimmemo import Memo
-from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
     'APPLY_BUDGET',
@@ -237,8 +236,8 @@ def branchset_from(text: str, manifest: str) -> BranchSet:
     if unknown:
         msg = (
             f'your kit is older than this checkout: {TABLE} in {manifest} has key(s) {unknown} this '
-            f'installed lab-commons does not know (it knows {sorted(_KEYS)}); rebuild the venv '
-            f'({running_interpreter()} -m dev_lab.dev.dep --bootstrap <checkout>)'
+            f'installed dev_lab does not know (it knows {sorted(_KEYS)}).\n'
+            f'{KIT_OLDER_DOOR}'
         )
         raise KitOlderThanCheckout(msg)
     ephemeral = table.get('ephemeral', list(FAMILY_EPHEMERAL))

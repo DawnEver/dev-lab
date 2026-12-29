@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev.lanepolicy import policy_at
+from dev_lab.dev.lanepolicy import policy_at, unreadable_door
 from dev_lab.dev.lockcheck import LOCK
 from dev_lab.dev.locklag import LAG_WINDOW, Clock, hours, lag_of
 from dev_lab.dev.lockpins import Installed, installed_git, mismatches, pinned_git, refusal, sync_door
@@ -257,7 +257,9 @@ def refusals(
         try:
             integration = policy_at(root, fields[1]).integration
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-            found.append(f'{RULE}: {fields[1][:12]} declares no readable integrator: {exc}')
+            cause = f'{RULE}: {fields[1][:12]} declares no readable integrator: {exc}'
+            door = unreadable_door(exc, at=fields[1], label=fields[1][:12])
+            found.append(f'{cause}\n  {door}' if door else cause)
             continue
         found += head_refusals(root, fields[1], branch, integration, fetch=fetch, window=window)
     return found

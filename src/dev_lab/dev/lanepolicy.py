@@ -13,6 +13,7 @@ branches are CHILDREN is not a name but a rule, and it is the schedule's one rul
 from __future__ import annotations
 
 import dataclasses
+import subprocess
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,12 +23,14 @@ from lab_commons.compute.probe import OS_NAMES
 from lab_commons.hpc.declared import pyproject_at
 from lab_commons.hpc.retired import RETIRED
 
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.familymanifest import manifest_text
 
 __all__ = [
     'FAMILY_INTEGRATION',
     'FAMILY_MERGE_SYSTEMS',
+    'KIT_OLDER_DOOR',
     'PR_HEADS',
     'UNDECLARED_INTEGRATION',
     'Derived',
@@ -38,9 +41,23 @@ __all__ = [
     'load_policy',
     'policy_at',
     'policy_from',
+    'unreadable_door',
 ]
 
 _TABLE: Final = 'integrator'
+_REMOTES: Final = 'refs/remotes/'
+
+#: The door when the installed ``dev_lab`` is older than a manifest declaration (unknown key).
+KIT_OLDER_DOOR: Final = (
+    'Door: bring the kit of this checkout to its lock, python -m dev_lab.dev.venvfollow --root <checkout>; or '
+    "push from the branch's own worktree"
+)
+
+#: The door of an unreadable declaration on origin's integration branch: no seat's push changes it.
+_ON_ORIGIN: Final = (
+    'that declaration is fixed on origin by a PR the integrator lands, never by this push: send the integrator this '
+    'refusal (`python -m dev_lab.dev.mail send <integrator seat> --body-file -`)'
+)
 
 #: The family's integration branch name: what a repo declaring no ``integration`` is told to declare, and the one
 #: PR base a checkout without the table is still judged against (:mod:`dev_lab.dev.forgemergeready`).
@@ -183,8 +200,7 @@ def policy_from(text: str, origin: str) -> Policy:
         msg = (
             f'your kit is older than this declaration, or a key is misspelled: [tool.dev_lab.{_TABLE}] in {origin} '
             f'has key(s) {unknown} this installed dev_lab does not know; the keys are {sorted(known)}.\n'
-            'Door: bring the kit of this checkout to its lock, python -m dev_lab.dev.venvfollow --root <checkout>; or '
-            "push from the branch's own worktree"
+            f'{KIT_OLDER_DOOR}'
         )
         raise KitOlderThanDeclaration(msg)
     if not declared.get('integration'):
@@ -227,3 +243,30 @@ def _derived(rows: object, origin: str) -> tuple[Derived, ...]:
         branch, producer = (str(one).strip() for one in named)
         found.append(Derived(branch, producer))
     return tuple(found)
+
+
+def unreadable_door(exc: Exception, *, at: str, label: str = '', table: str = _TABLE) -> str:
+    """The ``Door: ...`` line for an unreadable ``[tool.dev_lab.<table>]`` refusal; ``''`` when *exc* already has one.
+
+    The door follows the cause: an exception that already names its own door (a real :class:`KitOlderThanDeclaration`
+    or :class:`~dev_lab.dev.branchset.KitOlderThanCheckout`) adds no second ``Door:`` line; a bare
+    :class:`KitOlderThanDeclaration` gets :data:`KIT_OLDER_DOOR`; a git or OS read failure names refreshing *at*; a
+    missing, retired or malformed declaration names fixing ``[tool.dev_lab.<table>]`` (or contacting the integrator
+    when *at* is a remote ref).
+    """
+    if names_its_door(str(exc)):
+        return ''
+    if isinstance(exc, KitOlderThanDeclaration):
+        return KIT_OLDER_DOOR
+    where = label or at
+    manifest = where if where.endswith('pyproject.toml') else f'{where}:pyproject.toml'
+    if isinstance(exc, subprocess.CalledProcessError | OSError) or isinstance(
+        exc.__cause__, subprocess.CalledProcessError | OSError
+    ):
+        return (
+            f'Door: refresh {at} (`python -m dev_lab.dev.netverb -- git fetch origin`) '
+            f'or check {manifest}, then push again'
+        )
+    if at.startswith(_REMOTES):
+        return f'Door: {_ON_ORIGIN}'
+    return f'Door: fix [tool.dev_lab.{table}] in {manifest}, then push again'

@@ -17,11 +17,11 @@ from pathlib import Path
 import pytest
 from _task_ledger import open_task, plant_ledger
 
-from dev_lab.dev import _sessionbranch_task, taskhead
+from dev_lab.dev import _sessionbranch_task, sessionbranch, taskhead
 from dev_lab.dev._walls_text import names_its_door
-from dev_lab.dev.branchset import branchset_from
+from dev_lab.dev.branchset import KitOlderThanCheckout, branchset_from
 from dev_lab.dev.breakglass import notices
-from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.lanepolicy import KitOlderThanDeclaration, load_policy, policy_from
 from dev_lab.dev.metrics import BYPASS, HAND_ACTION, read
 from dev_lab.dev.native_session import harness_keys
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
@@ -1041,7 +1041,13 @@ def _declaring(repo: Path, text: str) -> str:
 @pytest.mark.parametrize(
     ('declared', 'table', 'why', 'door'),
     [
-        (_DECL + "future_key = 'x'\n", 'integrator', 'older than', 'dev_lab.dev.dep --bootstrap'),
+        (_DECL + "future_key = 'x'\n", 'integrator', 'older than', 'dev_lab.dev.venvfollow'),
+        (
+            _DECL.replace("sessions = ['int/line', 'feat/s']", "sessions = ['int/line', 'feat/s']\nfuture_key = 'x'"),
+            'branch set',
+            'older than',
+            'dev_lab.dev.venvfollow',
+        ),
         (_DECL.split('[tool.dev_lab.integrator]', maxsplit=1)[0], 'integrator', 'names no integration', 'integrator'),
         (_DECL + 'this is [not toml\n', 'branch set', 'not a readable TOML manifest', 'integrator'),
     ],
@@ -1063,4 +1069,32 @@ def test_an_unreadable_declaration_names_its_file_its_cause_and_its_door(
     assert f'[tool.dev_lab.{named}] in refs/remotes/origin/int/line:pyproject.toml' in said
     assert why in said
     assert door in said.splitlines()[-1]
+    assert said.count('Door:') == 1, said
+    assert names_its_door(said), said
+
+
+@pytest.mark.parametrize('kind', ['integrator-real', 'integrator-bare', 'branchset-real', 'branchset-bare'])
+def test_unreadable_kit_older_emits_single_venvfollow_door(kind: str) -> None:
+    """O97: neither KitOlderThanDeclaration nor KitOlderThanCheckout duplicates or contradicts its ``Door:`` line."""
+    table = 'integrator' if kind.startswith('integrator') else 'branchset'
+    exc: Exception
+    if kind == 'integrator-real':
+        try:
+            policy_from('[tool.dev_lab.integrator]\nfuture_key = 1\n', 'abc:pyproject.toml')
+        except KitOlderThanDeclaration as caught:
+            exc = caught
+    elif kind == 'integrator-bare':
+        exc = KitOlderThanDeclaration('unknown key')
+    elif kind == 'branchset-real':
+        try:
+            branchset_from("[tool.dev_lab.branchset]\ntrunk = 'main'\nfuture_key = 1\n", 'abc:pyproject.toml')
+        except KitOlderThanCheckout as caught:
+            exc = caught
+    else:
+        exc = KitOlderThanCheckout('unknown key')
+    said = sessionbranch._unreadable('abc1234567890', 'abc123456789', 'refs/heads/pr/t/integration', table, exc)
+    assert 'dev_lab.dev.venvfollow' in said, said
+    assert 'worktree' in said, said
+    assert 'dep --bootstrap' not in said, said
+    assert said.count('Door:') == 1, said
     assert names_its_door(said), said
