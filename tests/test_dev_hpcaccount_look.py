@@ -945,6 +945,7 @@ def test_the_reds_of_a_run_in_flight_are_folded_over_its_rounds(tmp_path: Path) 
         cell('mended', 'rejected', reason=bad), cell('red', 'rejected', reason=bad), cell('fine', 'ok'),
         cell('gap', 'rejected', expectation={'status': 'rejected', 'raised': 'OpenDoors'}),
         cell('unnamed', 'rejected', expectation={'status': 'rejected'}),
+        {'item': 0, 'done': 0, 'wall': 9.0, 'peak_mb': 512.0},
     )  # fmt: skip
     _stream(
         streams, 'r1.jsonl', 2000, begin, cell('mended', 'ok'), cell('red', 'timeout'), {'item': 0, 'start': 'slow'}
@@ -969,7 +970,9 @@ def test_the_reds_of_a_run_in_flight_are_folded_over_its_rounds(tmp_path: Path) 
     )  # fmt: skip
     counted, found, *held = said.stdout.splitlines()
     assert (counted, found) == (lines[0], "== lines holding 'OpenDoors': 1")
-    assert [json.loads(line)['id'] for line in held] == ['gap'], 'a word reaches the lines the reds leave out'
+    (gap,) = map(json.loads, held)
+    assert gap['id'] == 'gap', 'a word reaches the lines the reds leave out'
+    assert (gap['s'], gap['peak_mb'], gap['beside']) == (1.0, 512.0, 4), 'its time, and the memory of its process'
 
 
 def test_a_crate_still_running_or_cut_says_how_far_its_tests_came(tmp_path: Path) -> None:

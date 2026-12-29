@@ -12,7 +12,10 @@ output in the tree (a cargo item) stand its test binaries, each with its result,
 
 With a third word, ``look reds <sha> <part> <word>``, it prints instead every line holding that word, whatever its
 status: what an expected failure or a pass said (its counted status is ``as``). Measured 2026-12-26: whether 340
-expected failures hid a difference between two systems could be read nowhere until the run was published.
+expected failures hid a difference between two systems could be read nowhere until the run was published. Such a line
+also says what the test took: its seconds (``s``) and the peak memory of the process it ran in (``peak_mb``, shared by
+the ``beside`` other tests of that process). Measured 2026-12-29: whether a head needed more memory than the one before
+it could be read nowhere once that one's record was gone.
 
 An expected failure is counted by the class it raised, where the record names it: the repo's own word for what it knows
 of. Until 2026-12-27 all were called declared gaps, and 143 of 295 were walls that no case had registered.
@@ -51,7 +54,9 @@ for name in sorted(files, key=os.path.getmtime):
             items[line["item"]] = {"cells": {}, "open": None}
             continue
         item = items.setdefault(line["item"], {"cells": {}, "open": None})
-        if "start" in line:
+        if "done" in line:
+            item["peak"] = line.get("peak_mb")
+        elif "start" in line:
             item["open"] = line["start"]
         elif "id" in line and "status" in line:
             held = item["cells"].get(line["id"])
@@ -62,6 +67,7 @@ for name in sorted(files, key=os.path.getmtime):
     last = [i["open"] for i in items.values() if i["open"] and i["open"] not in i["cells"]]
     for item in items.values():
         for node, line in item["cells"].items():
+            line.update(peak_mb=item.get("peak"), beside=len(item["cells"]) - 1)
             if node not in kept or line["status"] in decided or kept[node]["status"] not in decided:
                 kept[node] = line
 count = {}
@@ -73,7 +79,7 @@ for line in kept.values():
     count[line["as"]] = count.get(line["as"], 0) + 1
 print("== %d stream file(s); tests with a line: %s" % (len(files), json.dumps(count, sort_keys=True)))
 if word:
-    said = [{k: v for k, v in kept[node].items() if k not in ("item", "s")} for node in sorted(kept)]
+    said = [{k: v for k, v in kept[node].items() if k != "item"} for node in sorted(kept)]
     said = [text for text in (json.dumps(line, sort_keys=True) for line in said) if word in text]
     print("== lines holding %r: %d" % (word, len(said)))
     print("\n".join(said))
@@ -81,7 +87,8 @@ if word:
 for node in sorted(kept):
     line = kept[node]
     if line["as"] not in ("ok", "not_applicable", "unavailable") and not line["as"].startswith("expected failure"):
-        print(json.dumps({k: v for k, v in line.items() if k not in ("item", "s", "as")}, sort_keys=True))
+        print(json.dumps({k: v for k, v in line.items() if k not in ("item", "s", "as", "peak_mb", "beside")},
+                         sort_keys=True))
 try:
     state = json.load(open(os.path.join(top, part, "state.json"), encoding="utf-8"))
 except (OSError, ValueError):
