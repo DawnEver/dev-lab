@@ -19,10 +19,10 @@ import sys
 import time
 
 import pytest
+from lab_commons.box.run import BLAS_THREAD_VARS
 from lab_commons.proc import process_tree
 
 from dev_lab.dev.bounded import (
-    BLAS_THREAD_VARS,
     NARROWED_FLOOR,
     blas_threads,
     is_narrowed,

@@ -23,6 +23,7 @@ import time
 from typing import Final
 
 import pytest
+from lab_commons.box.run import BLAS_THREAD_VARS
 
 from dev_lab.dev import bounded
 from dev_lab.dev.famtests import boundedremedy
@@ -65,18 +66,18 @@ def test_the_pool_vars_are_pinned_by_name_and_a_one_for_one_swap_is_refused(
     arm would stay green while its own message claimed to have named the set.
     """
     boundedremedy.assert_the_pool_vars_are_the_named_set()
-    swapped = tuple('BOGUS_NUM_THREADS' if name == 'OMP_NUM_THREADS' else name for name in bounded.BLAS_THREAD_VARS)
+    swapped = tuple('BOGUS_NUM_THREADS' if name == 'OMP_NUM_THREADS' else name for name in BLAS_THREAD_VARS)
     assert len(swapped) >= 4, 'the plant must clear the count pin this replaces, or it proves nothing'
-    monkeypatch.setattr(bounded, 'BLAS_THREAD_VARS', swapped)
+    monkeypatch.setattr(boundedremedy, 'BLAS_THREAD_VARS', swapped)
     with pytest.raises(AssertionError, match='BOGUS_NUM_THREADS'):
         boundedremedy.assert_the_pool_vars_are_the_named_set()
 
 
 def test_a_duplicate_that_inflates_the_count_is_refused_too(monkeypatch: pytest.MonkeyPatch) -> None:
     """The other half a count is blind to: three real runtimes spelled four times still reads as four."""
-    duped = (*bounded.BLAS_THREAD_VARS[:3], bounded.BLAS_THREAD_VARS[0])
+    duped = (*BLAS_THREAD_VARS[:3], BLAS_THREAD_VARS[0])
     assert len(duped) >= 4, 'the plant must clear the count pin this replaces'
-    monkeypatch.setattr(bounded, 'BLAS_THREAD_VARS', duped)
+    monkeypatch.setattr(boundedremedy, 'BLAS_THREAD_VARS', duped)
     with pytest.raises(AssertionError, match='duplicate'):
         boundedremedy.assert_the_pool_vars_are_the_named_set()
 

@@ -58,7 +58,7 @@ asserts over a pid table: a pid table on a busy box is a snapshot of a mutating 
 
 ONE ARM HERE IS NOT A LIVE WAIT AND DOES NOT BELONG TO THE PAIR ABOVE, and it is kept because the
 consumers kept it in the same file. :func:`assert_the_pool_vars_are_the_named_set` reads DATA --
-:data:`dev_lab.dev.bounded.BLAS_THREAD_VARS` against a declared set of names -- with no clock, no
+:data:`lab_commons.box.run.BLAS_THREAD_VARS` against a declared set of names -- with no clock, no
 child and no box reading. It is the same question ``test_a_width_is_computed_rather_than_guessed``
 ends on, one line below the width arithmetic, and both labs pinned it with a COUNT under a message
 that said *"by name rather than by count"*. It is here rather than in :mod:`dev_lab.dev.bounded`
@@ -74,6 +74,7 @@ import time
 from typing import Final
 
 import lab_commons.launch as _door
+from lab_commons.box.run import BLAS_THREAD_VARS
 from lab_commons.proc import process_tree
 
 from dev_lab.dev import bounded
@@ -359,11 +360,11 @@ def assert_the_pool_vars_are_the_named_set() -> None:
     not changed and is not a count.
 
     Raises:
-        AssertionError: the declared names and :data:`dev_lab.dev.bounded.BLAS_THREAD_VARS`
+        AssertionError: the declared names and :data:`lab_commons.box.run.BLAS_THREAD_VARS`
             disagree -- by substitution, by omission, or by a duplicate inflating the length.
 
     """
-    named = tuple(bounded.BLAS_THREAD_VARS)
+    named = tuple(BLAS_THREAD_VARS)
     if len(set(named)) != len(named):
         msg = (
             f'{list(named)} holds a duplicate, so its LENGTH overstates the runtimes it names. This is '
