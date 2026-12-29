@@ -140,6 +140,22 @@ def test_kept_shas_are_every_origin_tip_and_the_newest_trunk_commits(tmp_path: P
     assert kept_shas(repo, lines=('absent',), keep_trunk=3) == {shas[2], shas[0]}
 
 
+def test_a_landed_head_keeps_its_record_after_its_branch_is_gone(tmp_path: Path) -> None:
+    """2026-12-29: head 86's record went with its branch, while head 87 was still being compared against it."""
+    repo, shas = _history(tmp_path)
+    run_git(repo, 'checkout', '-q', '-b', 'pr/x/integration')
+    who = ('-c', 'user.name=t', '-c', 'user.email=t@t')
+    for name in ('early', 'head'):
+        run_git(repo, *who, 'commit', '-q', '--allow-empty', '-m', name)
+    head, early = git_out(repo, 'rev-parse', 'HEAD'), git_out(repo, 'rev-parse', 'HEAD~1')
+    run_git(repo, 'checkout', '-q', 'main')
+    run_git(repo, *who, 'merge', '-q', '--no-ff', '-m', 'land', 'pr/x/integration')
+    run_git(repo, 'update-ref', 'refs/remotes/origin/main', 'main')
+    kept = kept_shas(repo, lines=('main',), keep_trunk=1)
+    assert kept == {git_out(repo, 'rev-parse', 'main'), head, shas[0]}
+    assert early not in kept, 'PLANTED CONTROL: no commit under the head was run as one'
+
+
 def test_a_superseded_integration_commit_keeps_its_record_while_main_stands_far_behind(tmp_path: Path) -> None:
     """2026-12-23: a five-hour run's record was deleted minutes after it was published: integration had moved on."""
     repo, shas = _history(tmp_path)
