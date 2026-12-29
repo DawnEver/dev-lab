@@ -41,12 +41,12 @@ class _Store:
 
 
 class _Capped(RcloneObjects):
-    """The real object door with its remote replaced: :attr:`held` bytes measured, nothing listed, nothing run."""
+    """The real object door with its remote replaced: :attr:`stored_bytes` measured, nothing listed, nothing run."""
 
-    held = 0
+    stored_bytes = 0
 
     def measured(self) -> int:
-        return self.held
+        return self.stored_bytes
 
     def _listed(self, key: str) -> None:
         del key
@@ -143,8 +143,10 @@ def test_a_name_another_lock_holds_is_refused_by_the_named_lock(tmp_path: Path) 
 def test_an_over_cap_publication_is_refused_naming_size_cap_and_door_and_the_lock_is_restored(
     tmp_path: Path,
 ) -> None:
-    capped = _Capped('oracle:objects', ('rclone',), cap=10)
-    capped.held = 8
+    class _Full(_Capped):
+        stored_bytes = 8
+
+    capped = _Full('oracle:objects', ('rclone',), cap=10)
     root, source = _repo(tmp_path)
     with pytest.raises(OverCapacity, match=r'asks 4 bytes.*measures 8 bytes.*cap is 10 bytes.*objects_cap.*oraclegc'):
         _put(root, source, _baselines_store.ObjectStore('oracle', capped), _CASE_LOCK)
