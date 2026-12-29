@@ -41,12 +41,12 @@ class _Store:
 
 
 class _Capped(RcloneObjects):
-    """The real object door with its remote replaced: :attr:`held` bytes measured, nothing listed, nothing run."""
+    """The real object door with its remote replaced: :attr:`stored_bytes` measured, nothing listed, nothing run."""
 
-    held = 0
+    stored_bytes = 0
 
     def measured(self) -> int:
-        return self.held
+        return self.stored_bytes
 
     def _listed(self, key: str) -> None:
         del key
@@ -144,7 +144,7 @@ def test_an_over_cap_publication_is_refused_naming_size_cap_and_door_and_the_loc
     tmp_path: Path,
 ) -> None:
     class _Full(_Capped):
-        held = 8
+        stored_bytes = 8
 
     capped = _Full('oracle:objects', ('rclone',), cap=10)
     root, source = _repo(tmp_path)
