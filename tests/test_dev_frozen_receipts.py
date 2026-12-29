@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import _frozen_forum, _frozen_receipts, frozen
+from dev_lab.dev import _frozen_apply, _frozen_forum, _frozen_pins, _frozen_receipts, frozen
 from dev_lab.dev._frozen_receipts import Row
 from dev_lab.dev.layout_table import Layout, _with_family_rows
 from dev_lab.ops.consent.credential import params_hash, sign
@@ -213,6 +213,38 @@ def test_a_request_per_row_then_the_rest_settles_the_apply(repo: Path) -> None:
     assert _grant(repo, rest) == ''
     assert _said(['apply']) == ''
     assert (repo / _SETTINGS).read_bytes() == b'{"a": 5}\n'
+
+
+def test_a_move_is_a_removal_and_a_new_file_under_one_receipt(repo: Path) -> None:
+    """Measured 2026-12-29: 25 ruled moves waited, for no door drafted a frozen file's removal."""
+    _git(repo, 'switch', '-qc', 'work')
+    held = (repo / _CFG).read_bytes()
+    assert _said(['draft', _CFG, '--remove']) == ''
+    _draft(repo, f'moved/{_CFG}', held)
+    assert f'no receipt covers the changed frozen row {_CFG} = (deleted)' in _said(['apply'])
+    assert (repo / _CFG).is_file(), 'nothing goes before the receipt'
+    assert _grant(repo, _request(repo)) == ''
+    assert _said(['apply']) == ''
+    assert not (repo / _CFG).exists()
+    assert (repo / 'moved' / _CFG).read_bytes() == held
+    rows = frozen.parse((repo / frozen.FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    assert _CFG not in rows
+    assert f'moved/{_CFG}' in rows
+    _git(repo, 'add', '-A', '.')
+    assert _said(['commit']) == ''
+
+
+def test_a_removal_inside_a_frozen_directory_repins_it_and_the_last_one_drops_its_row(repo: Path) -> None:
+    tree = _git(repo, 'rev-parse', f'HEAD:{Path(_SETTINGS).parent.as_posix()}')
+    text = _frozen_apply.set_row(_frozen_apply.set_row(frozen.FIRST_FREEZE, '.vscode', f'"{tree}"'), 'gone', None)
+    two, row, oid = _frozen_pins.pin(repo, text, '.vscode/b.json', b'{}\n')
+    assert (row, oid != tree) == ('.vscode', True)
+    assert _frozen_pins.pin(repo, two, '.vscode/b.json', None)[2] == tree
+    assert _frozen_pins.pin(repo, text, _SETTINGS, None)[1:] == ('.vscode', None)
+    with pytest.raises(ValueError, match='holds no absent'):
+        _frozen_pins.pin(repo, text, '.vscode/absent', None)
+    with pytest.raises(ValueError, match='is not frozen'):
+        _frozen_pins.pin(repo, text, 'free.txt', None)
 
 
 def test_a_whole_file_request_approves_the_freeze_file_as_drafted(repo: Path) -> None:

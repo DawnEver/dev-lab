@@ -80,19 +80,18 @@ def passed(current: str, draft: dict[str, Any]) -> tuple[str, list[str]]:
         door = f'`{frozen.python_of()} -m dev_lab.dev.frozen withdraw <file>` each, then draft them again'
         return current, [f'the draft records no base pins (drafted before apply wrote only its rows): {door}']
     now = frozen.parse(current).frozen
-    rows = {base_of(draft['freeze'], path)[0] for path in draft['files']}
     text, problems = current, list[str]()
-    for row in sorted(rows):
-        new, base, held = snapshot[row], bases.get(row), now.get(row)
+    for row in sorted(bases):
+        new, base, held = snapshot.get(row), bases[row], now.get(row)  # no pin: the row goes
         if held not in {base, new}:
             problems.append(
                 f'{row} moved under the draft (drafted against {str(base)[:12]}, now {str(held)[:12]}): the request '
                 f'is stale -- door: `{frozen.python_of()} -m dev_lab.dev.frozen withdraw <file>` each drafted file '
                 'under it, draft it again over the current pin, then `request` again'
             )
-        text = set_row(text, row, f'"{new}"')
+        text = set_row(text, row, None if new is None else f'"{new}"')
     before, after = _values(current), _values(text)
-    if moved := sorted(r for r in {*before, *after} - rows if before.get(r) != after.get(r)):
+    if moved := sorted(r for r in {*before, *after} - {*bases} if before.get(r) != after.get(r)):
         problems.append(f'apply would change rows the draft does not name: {", ".join(moved)}')
     frozen.parse(text)
     return text, problems
@@ -135,6 +134,9 @@ def apply(root: Path) -> tuple[list[str], list[str]]:
         return [*unreceipted, part, elsewhere], []
     for path, data in sorted(draft['files'].items()):
         target = root / path
+        if data is None:
+            target.unlink(missing_ok=True)
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(base64.b64decode(data))
     (root / frozen.FREEZE_FILE).write_bytes(text.encode('utf-8'))

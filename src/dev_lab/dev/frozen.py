@@ -49,7 +49,8 @@ module, so an agent never writes a frozen file by hand:
    (:data:`DRAFT_NAME`, a dated consent record) and drafts the matching :data:`FREEZE_FILE` row there (a file row
    takes the new blob id, a directory row its new tree id); repeat per file. A repo holding no :data:`FREEZE_FILE`
    yet drafts its FIRST freeze the same way: the draft starts from :data:`FIRST_FREEZE` (the file freezing only
-   itself), and ``draft <file> --from <file>`` pins *file* as it stands.
+   itself), and ``draft <file> --from <file>`` pins *file* as it stands. ``draft <file> --remove`` drafts its removal;
+   a move is that plus ``draft <new> --from <old>``, both rows in one request.
 2. ``python -m dev_lab.dev.frozen request [--row <path> ...] [--whole-file]`` writes the consent request for the
    changed rows no receipt covers yet (since the trunk; ``--row`` picks some, ``--whole-file`` approves the drafted
    freeze file whole) and names the grant; ``python -m dev_lab.dev.frozen receipt <credential.json>`` adds the signed
@@ -550,36 +551,6 @@ def git_with(root: Path, data: bytes, *args: str, index: Path | None = None) -> 
     return done.stdout.decode('utf-8').strip()
 
 
-def _pin(root: Path, text: str, path: str, data: bytes) -> tuple[str, str, str]:
-    """*text* (a freeze file) with *path*'s row re-pinned to *data*: ``(text, row, oid)``; it writes no record."""
-    declared = parse(text)
-    if path not in declared.frozen and any(path == r or path.startswith(f'{r}/') for r in declared.rows):
-        msg = (
-            f'{path} is frozen per row ({{ mode = "rows" }}), not drafted whole: edit it in place, then '
-            f'`{python_of()} -m dev_lab.dev.frozen request --row {path}` asks for its changed rows'
-        )
-        raise ValueError(msg)
-    rows = declared.frozen
-    row = next((r for r in sorted(rows, key=len, reverse=True) if path == r or path.startswith(f'{r}/')), path)
-    if rows.get(row) == SELF:
-        msg = f'{FREEZE_FILE} is drafted by editing it, not through `draft`'
-        raise ValueError(msg)
-    blob = git_with(root, data, 'hash-object', '-w', '--stdin', '--path', path)
-    if row == path:
-        oid = blob
-    else:  # a file inside a frozen directory: the directory's new tree id, built in a scratch index under .git
-        index = Path(git_with(root, b'', 'rev-parse', '--absolute-git-dir')) / 'frozen-draft.index'
-        index.unlink(missing_ok=True)
-        git_with(root, b'', 'read-tree', rows[row], index=index)
-        entry = f'100644,{blob},{path[len(row) + 1 :]}'
-        git_with(root, b'', 'update-index', '--add', '--cacheinfo', entry, index=index)
-        oid = git_with(root, b'', 'write-tree', index=index)
-        index.unlink()
-    text = _frozen_apply.set_row(text, row, f'"{oid}"')
-    parse(text)
-    return text, row, oid
-
-
 def _store(root: Path, record: dict[str, Any]) -> Path:
     """Replace *root*'s draft record with *record* in one write; where it now lives."""
     drop_draft(root, DRAFT_NAME)
@@ -588,19 +559,19 @@ def _store(root: Path, record: dict[str, Any]) -> Path:
     return where
 
 
-def _draft(root: Path, path: str, source: Path) -> str:
-    """Store *source*'s bytes as the draft of frozen *path* and re-pin its row in the drafted freeze file."""
+def _draft(root: Path, path: str, source: Path | None) -> str:
+    """Store *source*'s bytes (``None``: its removal) as the draft of frozen *path* and re-pin its row there."""
     path = path.replace('\\', '/').strip('/')
-    data = source.read_bytes()
+    data = None if source is None else source.read_bytes()
     record = drafted(root) or {'files': {}, 'bases': {}}
     base = _draft_freeze(root)
-    record['freeze'], row, oid = _pin(root, base, path, data)
+    record['freeze'], row, oid = _frozen_pins.pin(root, base, path, data)
     record.setdefault('bases', {}).setdefault(row, _frozen_apply.base_of(base, path)[1])
-    record['files'][path] = base64.b64encode(data).decode('ascii')
+    record['files'][path] = None if data is None else base64.b64encode(data).decode('ascii')
     where = _store(root, record)
     return (
-        f'drafted {path} ({row} -> {oid[:12]}) in {where.as_posix()}; draft any other file, then run '
-        f'`{python_of()} -m dev_lab.dev.frozen request`'
+        f'drafted {path} ({row} -> {oid[:12] if oid else "removed"}) in {where.as_posix()}; '
+        f'draft any other file, then run `{python_of()} -m dev_lab.dev.frozen request`'
     )
 
 
@@ -707,11 +678,14 @@ def _receipt(root: Path, credential: Path) -> list[str]:
 
 
 _FREEZING: Final = _frozen_resolve.Freezing(FREEZE_FILE, RECEIPT_FILE, SELF, parse)
-_DRAFTING: Final = Drafting(drafted, lambda r: root_freeze(r) or FIRST_FREEZE, _pin, _store, drop_draft)
+_DRAFTING: Final = Drafting(drafted, lambda r: root_freeze(r) or FIRST_FREEZE, _frozen_pins.pin, _store, drop_draft)
 
 
 def _door(file: Path | None, source: Path | None, out: BinaryIO, mode: str) -> str | None:
-    """``draft`` *file* from *source*, ``withdraw`` *file*, else ``apply``/``resolve`` here; the refusal or none."""
+    """``draft`` *file* from *source* (``None``: its removal), ``withdraw`` *file*, else ``apply``/``resolve``.
+
+    It answers the refusal, or none.
+    """
     root = Path.cwd()
     if file is None:
         if mode == 'resolve':
@@ -723,7 +697,7 @@ def _door(file: Path | None, source: Path | None, out: BinaryIO, mode: str) -> s
                 out.write(_frozen_apply.UNRECEIPTED.format(rows='\n'.join(unreceipted)).encode('utf-8'))
         return _refusal('; '.join(problems)) if problems else None
     try:
-        said = _draft(root, file.as_posix(), source) if source else withdraw(_DRAFTING, root, str(file))
+        said = _draft(root, file.as_posix(), source) if mode == 'draft' else withdraw(_DRAFTING, root, str(file))
         out.write(said.encode('utf-8') + b'\n')
     except (ValueError, RuntimeError, OSError) as exc:
         return _refusal(f'cannot {mode} {file.as_posix()}: {exc}')
@@ -741,8 +715,9 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
 
     ``request [--row <path>] [--whole-file]``: write the consent request for the changed rows awaiting consent.
 
-    ``draft <file> --from <path>``: draft *path*'s bytes as frozen *file*. ``receipt <credential.json>``: place a
-    granted credential as the receipt. ``withdraw <file>``: drop *file*'s draft (:mod:`dev_lab.dev._frozen_withdraw`).
+    ``draft <file> --from <path>``: draft *path*'s bytes as frozen *file*; ``--remove``: its removal.
+    ``receipt <credential.json>``: place a granted credential as the receipt. ``withdraw
+    <file>``: drop *file*'s draft (:mod:`dev_lab.dev._frozen_withdraw`).
     ``apply``: write the draft the receipt approves, re-pinning only its rows. ``repair [--at <commit>]`` (PROPOSED):
     restore every row an apply commit did not name (:mod:`dev_lab.dev._frozen_apply`). ``resolve``: mid-merge,
     settle the freeze file, every pin at the merged object (:mod:`dev_lab.dev._frozen_resolve`). ``unreceipted
@@ -757,6 +732,7 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
     )
     parser.add_argument('file', nargs='?', type=Path, help='the credential, message file or drafted file')
     parser.add_argument('--from', dest='source', type=Path, help='draft: the file holding the proposed bytes')
+    parser.add_argument('--remove', action='store_true', help='draft: the file goes (a move: this, then its new path)')
     parser.add_argument('--at', help='repair: the apply commit (default: the last changing it); unreceipted: HEAD')
     parser.add_argument('--row', action='append', help='request: only the changed rows of this path (repeatable)')
     parser.add_argument('--whole-file', action='store_true', help='request: approve the drafted freeze file whole')
@@ -856,7 +832,9 @@ def _judged(
         reason = _requested(Path.cwd(), args, out)
     elif args.mode == 'commit-msg' and args.file is not None:
         reason = _commit_msg(Path.cwd(), args.file.read_text(encoding='utf-8'))
-    elif args.mode in {'apply', 'resolve'} or (args.mode == 'draft' and args.file is not None and args.source):
+    elif args.mode in {'apply', 'resolve'} or (
+        args.mode == 'draft' and args.file is not None and bool(args.source) != args.remove
+    ):
         reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.mode)
     elif args.mode == 'withdraw' and args.file is not None:
         reason = _door(args.file, None, out, args.mode)
