@@ -505,6 +505,10 @@ stands when each incremental part's base is its ancestor and itself stands -- tr
 at most 64 links -- down to a full PASS. `forge request full` stays the explicit door to a full run. A local
 (box) producer still runs its part whole.
 
+A LONG TEST WHOSE REFERENCE IS NOT RECORDED YET (the repo marks it `awaits_reference`, over 5 min) is not run on a
+PR head: the part says `awaiting=<n>` beside `ran=<n>`, never counting it as run. A full run takes it, and a part
+with `awaiting` never stands for a promotion.
+
 EMERGENCY: `integrate promote <sha> --breakglass --reason "<why>"` asks the open break-glass
 wave's server (`forge breakglass open` opened it) to move the trunk past the parts. The server keeps
 the shape rule -- `<sha>` on integration, a fast-forward -- pushes non-forced as the break-glass identity, counts

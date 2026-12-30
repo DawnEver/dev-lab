@@ -42,7 +42,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, cast
 
-from dev_lab.dev import allocation, hostclass, ownedfiles, taskauthority, taskgrantstore, taskmodules, taskroles
+from dev_lab.dev import allocation, hostclass, taskauthority, taskgrantstore, taskmodules, taskroles
+from dev_lab.dev._task_fields import front, modules_field, own
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, locked
 from dev_lab.dev._task_record import check_seat, check_text, land_field, landed, open_record, slug_of
 from dev_lab.dev._task_ruling import consent
@@ -55,8 +56,6 @@ __all__ = [
     'apply',
     'check',
     'items_of',
-    'modules_field',
-    'own',
     'parse_file',
     'run',
     'set_allocation',
@@ -174,11 +173,6 @@ def _modules(item: dict[str, str]) -> list[str]:
     return [m.strip() for m in item.get('modules', '').split(',') if m.strip()]
 
 
-def modules_field(modules: Sequence[str]) -> str:
-    """The TASK.md ``modules:`` line holding *modules*."""
-    return 'modules: [' + ', '.join(f'"{m}"' for m in modules) + ']'
-
-
 def _journal_only(field: str, slug: str, decisions: Sequence[int]) -> list[int]:
     """The decisions a close's ``journal_only`` field keeps in the journal only: ``all`` is every one of *decisions*."""
     if field == 'all':
@@ -253,12 +247,6 @@ def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
     raise UsageError(sub)
 
 
-def _front(text: str, field: str, line: str) -> str:
-    """TASK.md *text* with its front-matter *field* line replaced by *line* (appended when absent)."""
-    front, sep, body = text.partition('\n---\n')
-    return re.sub(rf'(?m)^{field}: .*\n?', '', front).rstrip('\n') + f'\n{line}' + sep + body
-
-
 def set_seat(
     slug: str, seat: str, *, date: str | None = None, dry_run: bool = False, authority: str | None = None
 ) -> str:
@@ -271,7 +259,7 @@ def set_seat(
     with locked(root):
         found = open_record(root, slug)
         return land_field(root, found, 'seat', said=lambda grant: f'seat: {seat} (authority {grant})',
-                          rewrite=lambda text: _front(text, 'seat', f'seat: {seat}'),
+                          rewrite=lambda text: front(text, 'seat', f'seat: {seat}'),
                           message=f'chore(tasks): seat {slug} {seat}', date=date, dry_run=dry_run,
                           authority=authority)  # fmt: skip
 
@@ -287,44 +275,9 @@ def set_modules(
         _refuse_light(root, taskmodules.fields_of(root, slug).get('seat', ''), modules)
         return land_field(root, found, 'modules',
                           said=lambda grant: f'modules: {", ".join(modules)} (authority {grant})',
-                          rewrite=lambda text: _front(text, 'modules', modules_field(modules)),
+                          rewrite=lambda text: front(text, 'modules', modules_field(modules)),
                           message=f'chore(tasks): modules {slug}', date=date, dry_run=dry_run,
                           authority=authority)  # fmt: skip
-
-
-def own(slug: str, units: Sequence[str], *, date: str | None = None, dry_run: bool = False) -> str:
-    """Add each of *units*, a file (or case directory) no open task owns, to task *slug*'s ``modules:``; the line.
-
-    No grant is asked: a unit nobody owns is taken from nobody, so nothing here is the user's to give (user ruling
-    2026-12-30). A unit another task owns, and a directory of several, stay the ``modules`` grant's.
-    """
-    root = ledger()
-    with locked(root):
-        found = open_record(root, slug)
-        for unit in units:
-            if ownedfiles.unit_of(unit) != unit or not (Path(unit).suffix or ownedfiles.is_case(unit)):
-                msg = (
-                    f'{unit!r} is no single file under src/ or rust/, and no case directory: `task own` takes what a '
-                    f'commit adds, one by one.\nDoor: name each file, or {taskmodules.MODULES_DOOR} for a directory'
-                )
-                raise TaskRefused(msg)
-            if (owner := taskmodules.module_owner(root, unit)) is not None:
-                msg = (
-                    f'{unit} is owned already, by {owner.task} through {owner.module}: moving it is the user`s to '
-                    f'grant.\nDoor: {taskmodules.MODULES_DOOR}'
-                )
-                raise TaskRefused(msg)
-        held = taskmodules.modules_of(taskmodules.fields_of(root, slug))
-        modules = [*held, *dict.fromkeys(units)]
-        taskmodules.check_modules(root, slug, modules)
-        return land_field(root, found, 'modules', said=lambda _: f'modules: + {", ".join(units)} (owned by no task)',
-                          rewrite=lambda text: _front(text, 'modules', modules_field(modules)),
-                          message=f'chore(tasks): modules {slug}', date=date, dry_run=dry_run,
-                          authority=UNOWNED)  # fmt: skip
-
-
-#: What stands for the grant of a unit no task owned: there is none to spend.
-UNOWNED: Final = 'unowned'
 
 
 def set_allocation(
@@ -344,7 +297,7 @@ def set_allocation(
 
         def rewrite(text: str) -> str:
             entries = ', '.join(f'"{e}"' for e in [*allocations_of(text), entry])
-            return _front(text, 'allocations', f'allocations: [{entries}]')
+            return front(text, 'allocations', f'allocations: [{entries}]')
 
         return land_field(root, found, 'allocate', said=lambda grant: f'allocation: {entry} (authority {grant})',
                           rewrite=rewrite, message=f'chore(tasks): allocate {slug} {entry}', date=date,
