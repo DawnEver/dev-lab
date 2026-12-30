@@ -39,8 +39,8 @@ __all__ = ['EVERY_S', 'answer_bell', 'beside', 'hear_mail', 'post_for_senders']
 EVERY_S: Final = 60.0
 #: How long one request of the bell is held open.
 BELL_S: Final = 20.0
-#: How often the hearer looks for a message a session hands over.
-POST_LOOK_S: Final = 0.05
+#: How often the hearer looks for a message a session hands over: one listing of an empty folder.
+POST_LOOK_S: Final = 0.02
 #: How long the end of a hearer waits for the pass in flight.
 _ENDS_S: Final = 10.0
 
@@ -85,7 +85,8 @@ def post_for_senders(
 
     def post(row: Mapping[str, str]) -> str:
         nonlocal server
-        server = server or _server(clients, forges())
+        if server is None and (found := _server(clients, forges())) is not None:
+            server = replace(found, connect=mailserver.KeptLine(found.connect))
         if server is None:
             msg = 'no host serves [ops.mail]'
             raise OSError(msg)

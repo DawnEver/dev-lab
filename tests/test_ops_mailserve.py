@@ -24,6 +24,7 @@ import pytest
 from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, _forgefeed_mail, mail
 from dev_lab.dev.mailserver import (
     FallbackTransport,
+    KeptLine,
     MailRefused,
     MailUnreachable,
     ServerTransport,
@@ -327,6 +328,58 @@ def test_mail_is_delivered_when_it_is_sent_not_at_the_next_pass(base: str, monke
         ServerTransport(base, 'tok-b').send('S', 'lets the held request end', sender='x', harness='h')
     assert len(got) == 1
     assert 'at once' in got[0]
+
+
+class _KeepingServer(BaseHTTPRequestHandler):
+    """A front that keeps connections, as the family's does; counts the connections it accepted."""
+
+    protocol_version = 'HTTP/1.1'
+    made: ClassVar[list[object]] = []
+
+    def setup(self) -> None:
+        super().setup()
+        _KeepingServer.made.append(self.client_address)
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers['Content-Length']))
+        data = b'{"id": 5}'
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_: object) -> None:
+        return
+
+
+def test_a_kept_connection_serves_the_next_message_and_an_idle_one_is_made_anew() -> None:
+    server = ThreadingHTTPServer(('127.0.0.1', 0), _KeepingServer)
+    server.daemon_threads = True
+    _KeepingServer.made = []
+    url, now = f'http://{_up(server)}/dev-lab', [0.0]
+    kept = ServerTransport(url, 't', connect=KeptLine(clock=lambda: now[0]))
+    for _ in range(3):
+        assert kept.send('S', 'x', sender='a', harness='h') == '5'
+    assert len(_KeepingServer.made) == 1
+    now[0] = 61.0
+    kept.send('S', 'x', sender='a', harness='h')
+    assert len(_KeepingServer.made) == 2
+    plain = ServerTransport(url, 't')
+    for _ in range(2):
+        plain.send('S', 'x', sender='a', harness='h')
+    assert len(_KeepingServer.made) == 4, 'PLANTED CONTROL: an ordinary transport connects for each'
+    server.shutdown()
+
+
+def test_a_kept_connection_that_failed_is_not_used_again(base: str) -> None:
+    kept = ServerTransport(base, 'tok-a', connect=KeptLine())
+    with pytest.raises(MailRefused):
+        kept.call('GET', 'mail')
+    assert kept.send('S', 'after a refusal', sender='a', harness='h')
+    dead = ServerTransport('http://127.0.0.1:9/dev-lab', 't', connect=KeptLine())
+    for _ in range(2):
+        with pytest.raises(MailUnreachable):
+            dead.send('S', 'x', sender='a', harness='h')
 
 
 def test_a_refused_receipt_holds_no_mail_back(base: str, monkeypatch: pytest.MonkeyPatch) -> None:

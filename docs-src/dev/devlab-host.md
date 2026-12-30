@@ -57,7 +57,8 @@ presence.
 
 | leg | how | measured |
 |---|---|---|
-| send | the machine's resident hearer posts it (`mailpost`); alone when none runs | 0.7 to 0.8 s, 0.4 s of it Python starting; alone 2.5 to 3.4 s |
+| send, from a Claude session | the session bridge's `mail_send` tool hands it to the machine's resident hearer (`mailpost`), which keeps its connection | 0.05 s |
+| send, from a command line | the same hand-over, after Python has started; alone when no hearer runs | 0.5 to 1.9 s; alone 2.5 to 3.4 s |
 | server to machine | one held request is the machine's bell (`GET /mail?for=`) | 0.25 s on a loopback server; a pass each minute before |
 | machine to session | `forgefeed await` looks at its queue | 0.5 s at most |
 | idle session wakes | a Monitor on `await --follow`, never a background shell that follows | at once |
