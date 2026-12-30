@@ -268,7 +268,7 @@ def test_declared_login_reads_the_account_layer_and_answers_empty_when_it_cannot
 def test_runs_shows_each_runs_ages_repo_record_and_the_run_files_and_queue() -> None:
     """Measured 2026-12-01: a verification account kept 926 k files of one retired repo's run and no read said why."""
     line = look.command_of('runs', '', ROOT)
-    for read in (f'{ROOT}/runs/', 'state.json', 'f repo', 'record', '.lab-ci', 'forge-runs', 'job_ids',
+    for read in ('state.json', 'record', '.lab-ci', 'forge-runs', 'job_ids',
                  'squeue --me'):  # fmt: skip
         assert read in line
     assert not _WRITES.search(line)
@@ -1059,3 +1059,33 @@ def test_the_locks_line_says_what_flock_answered_and_leaves_no_file(tmp_path: Pa
     assert [row.endswith(f' {answer}') for row in asked] == [True, True], out
     assert asked[0].startswith('same-node ')
     assert list((tmp_path / 'cache').iterdir()) == [], 'the probe file is removed on exit'
+
+
+def test_runs_reads_each_state_once_and_says_what_it_holds(tmp_path: Path) -> None:
+    """2026-12-30: each 15 MB state was read five times over, 94 s an account, and ssh gave up on the silence."""
+    for sha, part, text in (
+        (
+            'a' * 40,
+            'base',
+            '{"repo": "https://f/o/r.git", "builds": {"env": "e1",\n "native": ""}, "record": 1}',
+        ),
+        ('b' * 40, 'cargo', '{"repo": "https://f/o/r.git", "builds": {"env": "e2"}, "rounds": []}'),
+        ('c' * 40, 'base', ''),
+    ):
+        (tmp_path / 'runs' / sha / part).mkdir(parents=True)
+        (tmp_path / 'runs' / sha / part / 'state.json').write_text(text, encoding='utf-8')
+    (tmp_path / 'runs' / ('a' * 40) / 'tree').mkdir()
+    said = subprocess.run(
+        [sys.executable, '-c', lookslurm._RUNS, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        check=True,
+    )
+    head, *lines = said.stdout.splitlines()
+    assert head.startswith('== runs:')
+    assert lines == [
+        f'{"a" * 40} 0h 0h yes https://f/o/r.git {{"env":"e1","native":""}}',
+        f'{"b" * 40} 0h - no https://f/o/r.git {{"env":"e2"}}',
+        f'{"c" * 40} 0h - no (none)',
+    ]

@@ -64,6 +64,41 @@ def preps_command(root: str) -> str:
     )
 
 
+#: One line a run: its sha, newest state and tree ages, recorded or not, repo, each state's builds. A state file holds
+#: every id of its run (15 MB), so it is mapped and searched from the end its key stands at, never read whole five
+#: times over: 94 s for one account, and ssh gave up on the silence (2026-12-30).
+_RUNS: Final = r"""
+import mmap, os, re, sys, time
+from pathlib import Path
+def age(paths):
+    made = [os.stat(p).st_mtime for p in paths if os.path.exists(p)]
+    return f'{int((time.time() - max(made)) / 3600)}h' if made else '-'
+def said(path):
+    with open(path, 'rb') as f:
+        try:
+            held = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        except ValueError:
+            return False, '', ''
+        with held:
+            repo = re.search(rb'"repo"\s*:\s*"([^"]*)"', held)
+            builds = re.search(rb'"builds"\s*:\s*(\{[^}]*\})', held)
+            words = [re.sub(rb'\s+', b'', m.group(1)).decode() if m else '' for m in (repo, builds)]
+            return (held.rfind(b'"record"') >= 0, *words)
+print('== runs: sha state_age tree_age recorded repo builds', flush=True)
+runs = Path(sys.argv[1], 'runs')
+for run in sorted(runs.iterdir()) if runs.is_dir() else ():
+    if not run.is_dir():
+        continue
+    states = sorted(run.glob('*/state.json'))
+    told = [said(s) for s in states]
+    repo = next((r for _, r, _ in told if r), '(none)')
+    recorded = 'yes' if any(t[0] for t in told) else 'no'
+    tree = run / 'tree'
+    trees = [tree, tree / '.lab-ci', *(tree / '.lab-ci').glob('*')]
+    print(run.name, age(states), age(trees), recorded, repo, *(b for _, _, b in told if b), flush=True)
+"""
+
+
 def runs_command(root: str) -> str:
     """Each ``runs/<sha>``: newest state and tree ages in hours, recorded or not, its repo; each run file; the queue.
 
@@ -71,19 +106,10 @@ def runs_command(root: str) -> str:
     flight, and no read could say by which clause (state, tree, run file or job).
     """
     r = shlex.quote(root)
-    age = (
-        'a() { m=$(stat -c %Y "$@" 2>/dev/null | sort -n | tail -n 1); '
-        '[ -n "$m" ] && echo $(((now - m) / 3600))h || echo -; }'
-    )
+    age = 'a() { m=$(stat -c %Y "$1" 2>/dev/null); [ -n "$m" ] && echo $(((now - m) / 3600))h || echo -; }'
     field = r"""f() { tr -d '\n ' < "$2" 2>/dev/null | grep -o "\"$1\":[^,}]*" | head -n 1 | cut -d: -f2-; }"""
     return (
-        f'now=$(date +%s); {age}; {field}; echo "== runs: sha state_age tree_age recorded repo builds"; '
-        f'for d in {r}/runs/*/; do [ -d "$d" ] || continue; s=$(basename "$d"); rec=no; repo=; b=; '
-        r'for st in "$d"*/state.json; do [ -e "$st" ] || continue; grep -qs "\"record\"" "$st" && rec=yes; '
-        r'[ -n "$repo" ] || repo=$(f repo "$st"); '
-        r'b="$b$(tr -d "\n " < "$st" | grep -o "\"builds\":{[^}]*}")"; done; '
-        r'echo "$s $(a "$d"*/state.json) $(a "$d"tree "$d"tree/.lab-ci "$d"tree/.lab-ci/*) '
-        r'$rec${repo:-(none)}$b"; done; '
+        f'python3 -c {shlex.quote(_RUNS)} {r}; now=$(date +%s); {age}; {field}; '
         r'echo "== run files (forge-runs): name age phase job_ids"; '
         r'for g in $(find "$HOME" -maxdepth 3 -type d -name forge-runs 2>/dev/null); do echo "== in $g"; '
         r'for j in "$g"/*.json; do '
