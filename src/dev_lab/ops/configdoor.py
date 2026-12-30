@@ -226,7 +226,13 @@ def _clients_of(source: str, where: str, ref: str, read: SourceReader, listed: S
 
 
 def local_subject(
-    source: str, path: str, read: SourceReader, ref: str = 'main', *, listed: SourceLister | None = None
+    source: str,
+    path: str,
+    read: SourceReader,
+    ref: str = 'main',
+    *,
+    listed: SourceLister | None = None,
+    landing: str = '',
 ) -> str:
     """``config apply --subject`` of the host whose reviewed file is *path* in *source*, derived HERE.
 
@@ -234,14 +240,16 @@ def local_subject(
     reviewed file names its own source, path, ref and family), so the table read at *ref* is followed once to the
     declared ``ref``/``path``; a declaration that still moves, or names another source, is refused: a plan that
     changes ``[ops.config]`` itself is derived by the host. Then :func:`digest` of exactly what :func:`fetch` reads --
-    with the derived ``[ops.clients]`` when the table declares ``clients``, read through *listed*.
+    with the derived ``[ops.clients]`` when the table declares ``clients``, read through *listed*. *landing* names a
+    branch about to land on the declared ref: every read is of that branch, so the subject is the one the host derives
+    once it has landed -- and refuses, unspent, while it has not.
 
     Raises:
         ConfigRefused: the file declares no ``[ops.config]``, names another source, or does not settle.
 
     """
     for _ in range(2):
-        text = read(source, path, ref)
+        text = read(source, path, landing or ref)
         try:
             table = tomllib.loads(text).get('ops', {}).get('config')
         except tomllib.TOMLDecodeError as bad:
@@ -256,9 +264,9 @@ def local_subject(
         declared = (str(table['path']), str(table.get('ref', 'main')))
         if declared == (path, ref):
             family = table.get('family') or {}
-            placed = Family(Path(family['to']), read(source, family['file'], ref)) if family else None
+            placed = Family(Path(family['to']), read(source, family['file'], landing or ref)) if family else None
             if where := _clients_declared(text):
-                text = with_clients(text, _clients_of(source, where, ref, read, listed), where)
+                text = with_clients(text, _clients_of(source, where, landing or ref, read, listed), where)
             return digest(text, placed)
         path, ref = declared
     msg = f'{source}: [ops.config] does not settle on one path and ref (last {path}@{ref})'

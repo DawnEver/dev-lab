@@ -168,10 +168,10 @@ class Readers:
 
 
 def config_subject(
-    host: str, read: SourceReader, source: str, ref: str = 'main', *, listed: configdoor.SourceLister = listed_at
+    host: str, read: SourceReader, source: str, landing: str = '', *, listed: configdoor.SourceLister = listed_at
 ) -> str:
     """The :data:`CONFIG_ACTION` subject of *host*'s reviewed file (``hosts/<host>.toml`` in *source*), derived here."""
-    return configdoor.local_subject(source, devhost.host_file(host), read, ref, listed=listed)
+    return configdoor.local_subject(source, devhost.host_file(host), read, listed=listed, landing=landing)
 
 
 def _rederives(action: str) -> bool:
@@ -191,7 +191,8 @@ def _local_subject(action: str, step: Step, readers: Readers) -> tuple[str, str]
             return planrunupgrade.declared_subject(
                 devhost.host_file(step.config_host), readers.text, source, readers.tip
             ), source
-        return config_subject(step.config_host, readers.text, source, listed=readers.listed), source
+        found = config_subject(step.config_host, readers.text, source, step.config_ref, listed=readers.listed)
+        return found, f'{source} {step.config_ref}'.rstrip()
     repo, ref = protect_target(step.argv)
     read = partial(readers.declared, step.forge, repo)
     return forgeprotection.local_subject(repo, ref, step.forge, read), step.forge

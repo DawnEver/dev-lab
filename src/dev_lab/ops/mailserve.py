@@ -142,6 +142,16 @@ class GiteaAuth:
         return found
 
 
+def _refuse(req: BaseHTTPRequestHandler, status: int, error: str) -> None:
+    """Answer *error* after reading the body nobody asked for, up to :data:`BODY_MAX`.
+
+    A connection closed on unread bytes is reset, and the client then reads "unreachable" in place of the refusal and
+    its door (Windows, 2026-12-30).
+    """
+    req.rfile.read(min(int(req.headers.get('Content-Length') or 0), BODY_MAX))
+    _answer(req, status, {'error': error})
+
+
 def _answer(req: BaseHTTPRequestHandler, status: int, body: dict[str, Any]) -> None:
     data = json.dumps(body).encode()
     req.send_response(status)
@@ -209,10 +219,10 @@ def handler(store: MailStore, auth: GiteaAuth) -> type[BaseHTTPRequestHandler]:
             parts = urllib.parse.urlsplit(self.path)
             which = parts.path.rstrip('/').rsplit('/', 1)[-1]
             if which not in {'mail', 'presence', 'receipts'}:
-                _answer(self, 404, {'error': f'no such path {parts.path}; known: {list(PATHS)}'})
+                _refuse(self, 404, f'no such path {parts.path}; known: {list(PATHS)}')
                 return
             if (login := auth.login(self.headers.get('Authorization') or '')) is None:
-                _answer(self, 401, {'error': UNAUTHENTICATED})
+                _refuse(self, 401, UNAUTHENTICATED)
                 return
             try:
                 if method == 'POST':
