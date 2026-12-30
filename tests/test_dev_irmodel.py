@@ -154,6 +154,28 @@ def test_a_positional_list_is_admitted_and_carried_into_the_model(repo: Path) ->
     assert not samples.records['Batch'].field('widgets').positional, 'a unique_by list is not positional'
 
 
+def test_a_difference_is_admitted_on_a_number_without_its_quantity_too(repo: Path) -> None:
+    _edit(repo, S, 'type = "int"', 'type = "int"\ndifference = true')
+    assert load(repo) is not None
+
+
+@pytest.mark.parametrize(
+    ('old', 'new', 'named'),
+    [
+        ('type = "int"', 'type = "int"\ndifference = false', 'never false'),
+        ('type = "list:str"', 'type = "list:str"\ndifference = true', 'a number or a list of numbers'),
+    ],
+    ids=['false', 'off-a-number'],
+)
+def test_a_misplaced_difference_is_refused_by_name(repo: Path, old: str, new: str, named: str) -> None:
+    _edit(repo, S, old, new)
+    with pytest.raises(IRSchemaError) as caught:
+        load(repo)
+    assert caught.value.code == 'IR-FIELD-SPEC'
+    assert '`difference = true`' in str(caught.value)
+    assert named in str(caught.value)
+
+
 @pytest.mark.parametrize(
     ('old', 'new', 'named'),
     [

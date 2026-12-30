@@ -89,10 +89,11 @@ def default_from(row: dict[str, Any], kind: TypeRef, where: str) -> DefaultFrom 
 
 
 def check_metadata(row: dict[str, Any], kind: TypeRef, where: str) -> None:
-    """``nonempty`` and ``positional`` on a list; ``requires`` on an optional field; bounds on an int or float."""
+    """``nonempty`` and ``positional`` on a list; ``requires`` on an optional one; bounds, a difference on numbers."""
     if 'nonempty' in row and (not isinstance(row['nonempty'], bool) or kind.kind != 'list'):
         refuse('IR-FIELD-SPEC', where, '`nonempty = true` belongs to a list field')
     _check_positional(row, kind, where)
+    _check_difference(row, kind, where)
     if 'requires' in row:
         if not isinstance(row['requires'], str) or not LOWER.match(row['requires']):
             refuse('IR-FIELD-SPEC', where, '`requires` names one sibling field')
@@ -113,6 +114,21 @@ def _check_positional(row: dict[str, Any], kind: TypeRef, where: str) -> None:
         refuse('IR-FIELD-SPEC', where, '`positional = true` belongs to a list field')
     if 'unique_by' in row:
         refuse('IR-FIELD-SPEC', where, 'a list declares exactly one of unique_by = [fields] or positional = true')
+
+
+def _check_difference(row: dict[str, Any], kind: TypeRef, where: str) -> None:
+    """``difference = true``: a number that is the distance between two values of its quantity, never a value itself.
+
+    Its reader refuses a unit with an offset there: 1 degC of tolerance is 1 K, and a reading of 1 degC is 274.15 K.
+    """
+    if 'difference' not in row:
+        return
+    if row['difference'] is not True:
+        refuse('IR-FIELD-SPEC', where, '`difference = true` or no difference key: the word is never false')
+    item = kind.item if kind.kind == 'list' else kind
+    numbers = kind.kind == 'array' and str(row.get('dtype', '')).startswith(('int', 'float'))
+    if not numbers and (item is None or item.kind not in NUMERIC):
+        refuse('IR-FIELD-SPEC', where, f'`difference = true` is of a number or a list of numbers, not of a {kind.kind}')
 
 
 def rest(row: dict[str, Any], by_name: dict[str, Field], where: str) -> str:
