@@ -22,14 +22,13 @@ from dev_lab.dev import milestonebase, venvpointer, walls
 from dev_lab.dev.githooks import _gitread, runner
 from dev_lab.dev.githooks import main as githooks_main
 from dev_lab.dev.githooks._gitread import ZERO_SHA, parse_push_lines
+from dev_lab.dev.githooks._rewrites import pathspec_commit, rewrote_lines
 from dev_lab.dev.githooks.gitfailure import git_failed
 from dev_lab.dev.githooks.runner import (
     IMPORT_ERROR_ENV,
     PUSH_URL_ENV,
     borrowed_interpreter,
-    pathspec_commit,
     resolve,
-    rewrote_lines,
     run_stage,
 )
 from dev_lab.dev.githooks.table import STAGES, Hook, HookTableError, base_rows, hook_table, merge
