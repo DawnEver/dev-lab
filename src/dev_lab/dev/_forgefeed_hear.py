@@ -48,7 +48,7 @@ from dev_lab.dev.issuecomments import IssueComment, issue_comments
 from dev_lab.dev.mailtransport import MailTransport
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Collection, Iterable, Mapping
     from pathlib import Path
 
     from dev_lab.dev.forge import Forge
@@ -178,15 +178,22 @@ def _server_cursor(name: str) -> Path:
     return feed_dir() / 'mail-server' / f'{name}.json'
 
 
+def addressees(held: Mapping[str, set[str]]) -> set[str]:
+    """Every name mail reaches a session of *held* under: its own id, and each seat it holds."""
+    return {*held, *(seat for seats in held.values() for seat in seats)}
+
+
 def hear_server(
-    server: mailserver.ServerTransport, held: Mapping[str, set[str]], *, machine: str, now: float | None = None
-) -> list[tuple[str, str]]:
+    server: mailserver.ServerTransport, held: Mapping[str, set[str]], *, machine: str, now: float | None = None,
+    only: Collection[str] | None = None,
+) -> list[tuple[str, str]]:  # fmt: skip
     """Deliver the server's new mail for each seat and session id in *held* to the sessions holding it; what was.
 
-    *held* is session -> the seats its subscribed tasks hold. Each addressee is read past its machine cursor (first
-    sight: the last :data:`FIRST_SIGHT_S`); each message reaches each holding session once (``mail/<id>`` in its
-    woken marks) and is receipted on the server. A ping is answered with a pong instead; a pong is for the waiting
-    ``mail ping`` and is delivered to no session. Answers ``(session, message id)`` per delivery or pong.
+    *held* is session -> the seats its subscribed tasks hold; *only* narrows the addressees read. Each addressee is
+    read past its machine cursor (first sight: the last :data:`FIRST_SIGHT_S`); each message reaches each holding
+    session once (``mail/<id>`` in its woken marks) and is receipted on the server. A ping is answered with a pong
+    instead; a pong is for the waiting ``mail ping`` and is delivered to no session. Answers ``(session, message id)``
+    per delivery or pong.
 
     A refused receipt never holds the mail back: every message is delivered and every cursor kept first, then the
     refusal is raised. Measured 2026-12-24: an older server refused each receipt, so a tick delivered one message.
@@ -194,7 +201,8 @@ def hear_server(
     floor = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime((time.time() if now is None else now) - FIRST_SIGHT_S))
     done: list[tuple[str, str]] = []
     unreceipted: mailserver.MailRefused | None = None
-    for name in sorted({*held, *(seat for seats in held.values() for seat in seats)}):
+    names = addressees(held)
+    for name in sorted(names if only is None else names & set(only)):
         path = _server_cursor(name)
         cursor = read_json(path)
         messages, moved = server.since(name, cursor)

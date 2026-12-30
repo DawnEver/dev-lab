@@ -102,6 +102,8 @@ LOCK_WAIT_S = 10.0
 
 def _advance(cursor: Path, lines: list[str]) -> list[str]:
     """*lines* past *cursor*; under its lock, the cursor is atomically moved past them first, never backward."""
+    if len(lines) <= _count(cursor):  # the cursor never moves back: nothing new needs no lock
+        return []
     deadline = time.monotonic() + LOCK_WAIT_S
     while True:
         with held(cursor.with_name(cursor.name + '.lock')) as mine:

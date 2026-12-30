@@ -15,7 +15,7 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -94,6 +94,19 @@ class MailStore:
             while not (found := self._after(to, after)) and (left := deadline - time.monotonic()) > 0:
                 self._lock.wait(left)
             return found
+
+    def newest(self, names: Collection[str], after: int, *, wait: float = 0.0) -> dict[str, int]:
+        """Each of *names* with mail past *after* -> its newest id; waits up to *wait* s for the first one."""
+        deadline = time.monotonic() + max(wait, 0.0)
+        with self._lock:
+            while True:
+                rows = self._db.execute(
+                    'SELECT addressee, MAX(id) FROM messages WHERE id > ? GROUP BY addressee', (after,)
+                ).fetchall()
+                found = {name: int(top) for name, top in rows if name in names}
+                if found or (left := deadline - time.monotonic()) <= 0:
+                    return found
+                self._lock.wait(left)
 
     def addressees(self) -> dict[str, str]:
         """Every addressee the log holds mail for -> ``server``."""

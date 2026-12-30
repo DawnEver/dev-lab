@@ -8,6 +8,8 @@ routes the allowlisted site's :data:`PATHS` to it beside the consent HTTPS door.
 * ``POST /dev-lab/mail`` ``{to, body, sender, harness, reply_to}`` -> ``{id}``.
 * ``GET /dev-lab/mail?to=<addr>&after=<id>&wait=<s>`` -> ``{messages, cursor}``: whole messages past the cursor,
   long-polled up to ``wait`` (capped at :data:`WAIT_MAX_S`).
+* ``GET /dev-lab/mail?for=<addr>,<addr>...&after=<id>&wait=<s>`` -> ``{newest}``: which of these addressees have mail
+  past the id, each with its newest: ONE held request is the bell of a whole machine (PROPOSED).
 * ``POST /dev-lab/presence`` ``{session, seat, harness, machine, hears}`` -> ``{ok}``: one session's heartbeat
   (``hears = server``: its machine's hearer delivers this mailbox to it unasked).
 * ``GET /dev-lab/presence`` -> ``{presence, addressees, harnesses}``: who is live (:data:`PRESENT_S`), who has mail,
@@ -190,11 +192,13 @@ def _get(store: MailStore, which: str, query: dict[str, str]) -> dict[str, Any]:
                 'harnesses': store.harnesses(now - HARNESS_S)}  # fmt: skip
     if which == 'receipts':
         return {'receipts': store.receipts(int(query.get('id') or 0))}
+    after, wait = int(query.get('after') or 0), min(float(query.get('wait') or 0), WAIT_MAX_S)
+    if names := {name for name in query.get('for', '').split(',') if name}:
+        return {'newest': store.newest(names, after, wait=wait)}
     if not (to := query.get('to', '').strip()):
-        msg = 'GET /mail needs ?to=<addressee>'
+        msg = 'GET /mail needs ?to=<addressee>, or ?for=<addressee>,<addressee>...'
         raise ValueError(msg)
-    after = int(query.get('after') or 0)
-    found = store.since(to, after, wait=min(float(query.get('wait') or 0), WAIT_MAX_S))
+    found = store.since(to, after, wait=wait)
     return {'messages': found, 'cursor': found[-1]['id'] if found else after}
 
 

@@ -146,6 +146,11 @@ class ServerTransport:
         found = self.call('GET', 'mail', query=query)
         return [_message(row) for row in found['messages']], {'after': int(found['cursor'])}
 
+    def newest(self, names: Iterable[str], after: int) -> dict[str, int]:
+        """``GET /mail?for=``: each of *names* with mail past *after* -> its newest id; long-polled :attr:`wait` s."""
+        query = urllib.parse.urlencode({'for': ','.join(sorted(names)), 'after': after, 'wait': self.wait})
+        return dict(self.call('GET', 'mail', query=query)['newest'])
+
     def presence(self) -> dict[str, Any]:
         """``GET /presence``: live sessions, addressees holding mail, recent senders' harnesses."""
         return dict(self.call('GET', 'presence'))

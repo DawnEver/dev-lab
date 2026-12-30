@@ -65,8 +65,8 @@ __all__ = [
 RULE: Final = 'TASK-HEARS-ITS-FORGE-EVENTS'
 #: How long one ``await`` blocks when no ``--timeout`` is named: under a harness's background-shell bound.
 DEFAULT_TIMEOUT_S: Final = 25 * 60
-#: How often an ``await`` looks at the queue.
-POLL_S: Final = 5.0
+#: How often an ``await`` looks at the queue: two small local reads, so what waits is shown at once (toolchain D298).
+POLL_S: Final = 0.5
 
 
 #: The await door in a command line, however its launcher quoted it.
