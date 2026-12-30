@@ -77,7 +77,8 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             ' accounts a host reaches, what software it has and whether it builds; which host USES which account or '
             'software for which task is that task`s `allocations:`, written by `task allocate <task> <host> '
             '<account|software>` under the user`s grant, which first checks that hosts-config records the reach and '
-            'otherwise refuses naming the reach row to add. `configcheck` and `devschema` refuse an allocation-shaped '
+            'otherwise refuses naming the reach row to add, and dropped by `task release` with the same words under '
+            'the user`s grant. `configcheck` and `devschema` refuse an allocation-shaped '
             'key or a value naming an open task in a host or family file, naming the door; an edit of a host file is '
             'reminded by the `allocation` PreToolUse hint.'
         ),
