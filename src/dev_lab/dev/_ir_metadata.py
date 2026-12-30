@@ -89,9 +89,10 @@ def default_from(row: dict[str, Any], kind: TypeRef, where: str) -> DefaultFrom 
 
 
 def check_metadata(row: dict[str, Any], kind: TypeRef, where: str) -> None:
-    """``nonempty`` on a list; ``requires`` on an optional field; ``minimum``/``maximum`` on an int or float."""
+    """``nonempty`` and ``positional`` on a list; ``requires`` on an optional field; bounds on an int or float."""
     if 'nonempty' in row and (not isinstance(row['nonempty'], bool) or kind.kind != 'list'):
         refuse('IR-FIELD-SPEC', where, '`nonempty = true` belongs to a list field')
+    _check_positional(row, kind, where)
     if 'requires' in row:
         if not isinstance(row['requires'], str) or not LOWER.match(row['requires']):
             refuse('IR-FIELD-SPEC', where, '`requires` names one sibling field')
@@ -100,6 +101,18 @@ def check_metadata(row: dict[str, Any], kind: TypeRef, where: str) -> None:
     for bound in ('minimum', 'maximum'):
         if bound in row and kind.kind not in NUMERIC:
             refuse('IR-FIELD-SPEC', where, f'`{bound}` bounds an int or float field, not a {kind.kind}')
+
+
+def _check_positional(row: dict[str, Any], kind: TypeRef, where: str) -> None:
+    """``positional = true``: a list whose identity is its position, written only as true and never beside unique_by."""
+    if 'positional' not in row:
+        return
+    if row['positional'] is not True:
+        refuse('IR-FIELD-SPEC', where, '`positional = true` or no positional key: the word is never false')
+    if kind.kind != 'list':
+        refuse('IR-FIELD-SPEC', where, '`positional = true` belongs to a list field')
+    if 'unique_by' in row:
+        refuse('IR-FIELD-SPEC', where, 'a list declares exactly one of unique_by = [fields] or positional = true')
 
 
 def rest(row: dict[str, Any], by_name: dict[str, Field], where: str) -> str:
