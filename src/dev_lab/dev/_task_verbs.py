@@ -33,7 +33,7 @@ VERBS: Final = (
         'agent',
         (
             'open <slug> "<goal>" [--seat <seat>] | close <slug>... | seat <slug> <seat> | modules <slug> <module>... '
-            '| allocate <slug> <host> <what> | batch <file.toml>'
+            '| allocate|release <slug> <host> <what> | batch <file.toml>'
         ),
         (
             'ask the user: ONE `approve <code>` grants every item '
@@ -59,6 +59,16 @@ VERBS: Final = (
         (
             "add host:what to the task's TASK.md allocations under the user's `allocate` grant, or their journaled "
             'ruling that names it (--ruling); hosts-config must record the reach (CONFIG-IS-ACCESS-TASK-IS-ALLOCATION)'
+        ),
+    ),
+    (
+        'release',
+        'agent',
+        '<slug> <host> <account|software> [--ruling <task>:D<n>]',
+        (
+            "drop host:what from the task's TASK.md allocations under the user's `release` grant, or their journaled "
+            'ruling that names the task (--ruling); an entry the task does not hold refuses. Moving to another '
+            'account: allocate the new, release the old'
         ),
     ),
     ('apply', 'agent', '<code>', 'apply an approved request: every item checked first, then each in order'),

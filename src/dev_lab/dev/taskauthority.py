@@ -109,7 +109,9 @@ __all__ = [
 GRANT_S: Final = 30 * 60
 #: How long a request waits for that approval, in seconds (user ruling, toolchain D278): the user answers within a day.
 REQUEST_S: Final = 24 * 3600
-_COMMAND: Final = re.compile(r'^\s*/task\s+(open|close|seat|modules|allocate)\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)')
+_COMMAND: Final = re.compile(
+    r'^\s*/task\s+(open|close|seat|modules|allocate|release)\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)'
+)
 _APPROVE: Final = re.compile(
     r'(?<![\w/])(?:/task\s+)?(?:approve|\u6279\u51c6|\u540c\u610f)\s+([0-9a-f]{6})(?![0-9a-z])',
     re.IGNORECASE,

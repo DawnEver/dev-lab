@@ -2,11 +2,11 @@
 
 ``python -m dev_lab.dev.task request ...`` records ONE request listing every item (:func:`items_of`):
 ``open <slug> "<goal>" [--seat <seat>]``, ``close <slug> [<slug> ...]``, ``seat <slug> <seat>``, ``modules <slug>
-<module>...``, ``allocate <slug> <host> <what>``, or ``batch <file.toml>`` holding ``[[open]] slug=.. goal=..
-[seat=..] [modules=[..]]``, ``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]``, ``[[seat]]``, ``[[modules]]``
-and ``[[allocate]] slug=.. host=.. what=..`` tables (:func:`parse_file`; D145: one code reseats
-or remodules many tasks); ``journal_only`` keeps those decisions in the journal only, as ``task close
---journal-only`` does.
+<module>...``, ``allocate|release <slug> <host> <what>``, or ``batch <file.toml>`` holding ``[[open]] slug=..
+goal=.. [seat=..] [modules=[..]]``, ``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]``, ``[[seat]]``,
+``[[modules]]``, ``[[allocate]]`` and ``[[release]]`` (each ``slug=.. host=.. what=..``) tables (:func:`parse_file`;
+D145: one code reseats or remodules many tasks); ``journal_only`` keeps those decisions in the journal only, as ``task
+close --journal-only`` does.
 The user's ONE ``approve <code>`` grants every item (:func:`dev_lab.dev.taskauthority.grant_from_prompt`), and
 ``task apply <code>`` (:func:`apply`) applies them in order through the ordinary verbs, so each item lands as its own
 journal line and commit -- history reads exactly as N single requests.
@@ -30,8 +30,12 @@ user's ``roles`` grant (:mod:`dev_lab.dev.taskroles`).
 A task's ALLOCATIONS (CONFIG-IS-ACCESS-TASK-IS-ALLOCATION) are its TASK.md field ``allocations: ["<host>:<what>", ...]``
 -- which host USES which account or software for this task, a fact hosts-config may not hold -- added by ``task
 allocate <slug> <host> <what>`` (:func:`set_allocation`) under the user's ``allocate`` grant, once
-:func:`dev_lab.dev.allocation.reach_refusal` finds the reach in hosts-config. A user ruling already journaled is that
-grant: ``--ruling <task>:D<n>`` (:mod:`dev_lab.dev._task_ruling`).
+:func:`dev_lab.dev.allocation.reach_refusal` finds the reach in hosts-config, and dropped by ``task release <slug>
+<host> <what>`` (:func:`release_allocation`) under the user's ``release`` grant; an entry the task does not hold is
+refused by name. Moving a seat to another account is ``allocate`` the new entry and ``release`` the old: two acts, each
+its own journal line, as every field verb is -- and the release alone repairs a task already holding both. A user
+ruling already journaled is either grant: ``--ruling <task>:D<n>`` (:mod:`dev_lab.dev._task_ruling`), one row's text
+may hold both commands.
 """
 
 from __future__ import annotations
@@ -50,6 +54,7 @@ from dev_lab.dev._task_ruling import consent
 from dev_lab.dev.taskledger import ledger
 
 __all__ = [
+    'RULED',
     'UsageError',
     'allocations_of',
     'applied',
@@ -57,6 +62,7 @@ __all__ = [
     'check',
     'items_of',
     'parse_file',
+    'release_allocation',
     'run',
     'set_allocation',
     'set_modules',
@@ -70,16 +76,19 @@ _FIELDS: Final = {
     'seat': ('slug', 'seat'),
     'modules': ('slug', 'modules'),
     'allocate': ('slug', 'host', 'what'),
+    'release': ('slug', 'host', 'what'),
     'roles': ('slug', 'roles'),
 }
+#: The field verbs a journaled user ruling may settle in place of a grant (``--ruling``, :mod:`._task_ruling`).
+RULED: Final = frozenset({'allocate', 'release'})
 #: The tables a batch file may hold.
-_TABLES: Final = ('open', 'close', 'modules', 'seat', 'allocate', 'roles')
+_TABLES: Final = ('open', 'close', 'modules', 'seat', 'allocate', 'release', 'roles')
 _OPEN_ARGS: Final = 3
 _SLUG_AND_ONE: Final = 2
 _SEAT_ARGS: Final = 3
 #: A modules or roles item: the slug and at least one module or role.
 _MODULES_ARGS: Final = 2
-#: An allocate item: the slug, the host and the account or software.
+#: An allocate or release item: the slug, the host and the account or software.
 _ALLOCATE_ARGS: Final = 3
 _ALLOCATIONS: Final = re.compile(r'(?m)^allocations: (.*)$')
 
@@ -132,9 +141,11 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
 
 
 def _check_grant_fields(root: Path, slug: str, verb: str, item: dict[str, str]) -> None:
-    """The allocate and roles items' own checks: the reach in hosts-config, the role a task may hold."""
+    """The allocate, release and roles items' own checks: the reach, the entry held, the role a task may hold."""
     if verb == 'allocate':
         _check_allocation(root, slug, item.get('host', ''), item.get('what', ''))
+    if verb == 'release':
+        _check_release(root, slug, item.get('host', ''), item.get('what', ''))
     if verb == 'roles':
         taskroles.check_roles(taskroles.roles_of_item(item))
 
@@ -165,6 +176,22 @@ def _check_allocation(root: Path, slug: str, host: str, what: str, clone: Path |
         raise TaskRefused(str(unknown)) from None
     if refused := allocation.reach_refusal(where, host, what):
         raise TaskRefused(refused)
+    return entry
+
+
+def _check_release(root: Path, slug: str, host: str, what: str) -> str:
+    """The ``<host>:<what>`` entry task *slug* may drop; refused, naming what it holds, when it holds no such entry.
+
+    hosts-config is not asked: a reach it no longer records is exactly what a release must still drop.
+    """
+    entry = f'{host}:{what}'
+    held = allocations_of((open_record(root, slug).dir / 'TASK.md').read_text(encoding='utf-8'))
+    if entry not in held:
+        msg = (
+            f'task {slug} allocates no {entry} (its allocations: {", ".join(held) or "none"}).\nDoor: release an entry '
+            f'it holds, python -m dev_lab.dev.task release {slug} <host> <account|software>'
+        )
+        raise TaskRefused(msg)
     return entry
 
 
@@ -240,8 +267,8 @@ def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
         return [{'verb': 'seat', 'slug': rest[0], 'seat': rest[1]}]
     if sub in {'modules', 'roles'} and len(rest) >= _MODULES_ARGS and not seat:
         return [{'verb': sub, 'slug': rest[0], sub: ','.join(rest[1:])}]
-    if sub == 'allocate' and len(rest) == _ALLOCATE_ARGS and not seat:
-        return [{'verb': 'allocate', 'slug': rest[0], 'host': rest[1], 'what': rest[2]}]
+    if sub in {'allocate', 'release'} and len(rest) == _ALLOCATE_ARGS and not seat:
+        return [{'verb': sub, 'slug': rest[0], 'host': rest[1], 'what': rest[2]}]
     if sub == 'batch' and len(rest) == 1 and not seat:
         return parse_file(Path(rest[0]))
     raise UsageError(sub)
@@ -293,15 +320,43 @@ def set_allocation(
     with locked(root):
         found = open_record(root, slug)
         entry = _check_allocation(root, slug, host, what, clone)
-        settled = consent(root, ruling, slug, host, what) if ruling else authority
+        settled = consent(root, ruling, slug, host, what, verb='allocate') if ruling else authority
 
         def rewrite(text: str) -> str:
-            entries = ', '.join(f'"{e}"' for e in [*allocations_of(text), entry])
-            return front(text, 'allocations', f'allocations: [{entries}]')
+            return front(text, 'allocations', _allocations_field([*allocations_of(text), entry]))
 
         return land_field(root, found, 'allocate', said=lambda grant: f'allocation: {entry} (authority {grant})',
                           rewrite=rewrite, message=f'chore(tasks): allocate {slug} {entry}', date=date,
                           dry_run=dry_run, authority=settled)  # fmt: skip
+
+
+def release_allocation(
+    slug: str, host: str, what: str, *, date: str | None = None, dry_run: bool = False, authority: str | None = None,
+    ruling: str = '',
+) -> str:  # fmt: skip
+    """Drop ``<host>:<what>`` from task *slug*'s ``allocations:`` under the user's ``release`` grant; the journal line.
+
+    Refused before the grant is spent when the task holds no such entry. *ruling* (``<task>:D<n>``): the user's
+    journaled ruling that settles it, in place of a grant (:func:`dev_lab.dev._task_ruling.consent`).
+    """
+    root = ledger()
+    with locked(root):
+        found = open_record(root, slug)
+        entry = _check_release(root, slug, host, what)
+        settled = consent(root, ruling, slug, host, what, verb='release') if ruling else authority
+
+        def rewrite(text: str) -> str:
+            return front(text, 'allocations', _allocations_field([e for e in allocations_of(text) if e != entry]))
+
+        return land_field(root, found, 'release',
+                          said=lambda grant: f'allocation released: {entry} (authority {grant})', rewrite=rewrite,
+                          message=f'chore(tasks): release {slug} {entry}', date=date, dry_run=dry_run,
+                          authority=settled)  # fmt: skip
+
+
+def _allocations_field(entries: Sequence[str]) -> str:
+    """The TASK.md ``allocations:`` line holding *entries*."""
+    return 'allocations: [' + ', '.join(f'"{e}"' for e in entries) + ']'
 
 
 def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through, authority: str | None = None) -> str:
@@ -325,11 +380,13 @@ def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through, a
 def _field(
     verb: str, slug: str, item: dict[str, str], *, date: str | None, dry_run: bool, authority: str | None = None
 ) -> str:
-    """Apply one TASK.md field item -- modules, allocate, roles or seat -- under its grant; the journal line."""
+    """Apply one TASK.md field item (modules, allocate, release, roles or seat) under its grant; the journal line."""
     if verb == 'modules':
         return set_modules(slug, _modules(item), date=date, dry_run=dry_run, authority=authority)
     if verb == 'allocate':
         return set_allocation(slug, item['host'], item['what'], date=date, dry_run=dry_run, authority=authority)
+    if verb == 'release':
+        return release_allocation(slug, item['host'], item['what'], date=date, dry_run=dry_run, authority=authority)
     if verb == 'roles':
         return taskroles.set_roles(slug, taskroles.roles_of_item(item), date=date, dry_run=dry_run, authority=authority)
     return set_seat(slug, item['seat'], date=date, dry_run=dry_run, authority=authority)
@@ -399,7 +456,7 @@ def apply(
 
 
 def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: bool = False, ruling: str = '') -> str:
-    """The CLI's ``request``, ``apply``, ``own`` and field verbs (``seat``, ``modules``, ``allocate``, ``roles``)."""
+    """The CLI's ``request``, ``apply``, ``own`` and field verbs (seat, modules, allocate, release, roles)."""
     if verb == 'apply':
         if len(words) != 1:
             raise UsageError(verb)
@@ -410,8 +467,9 @@ def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: 
         return f'[task] {own(slug_of(words[0]), words[1:], dry_run=dry_run)}'
     if verb in _FIELDS and verb not in {'open', 'close'}:
         item = items_of([verb, *words])[0]
-        if ruling and verb == 'allocate':
-            return f'[task] {set_allocation(item["slug"], item["host"], item["what"], dry_run=dry_run, ruling=ruling)}'
+        if ruling and verb in RULED:
+            write = set_allocation if verb == 'allocate' else release_allocation
+            return f'[task] {write(item["slug"], item["host"], item["what"], dry_run=dry_run, ruling=ruling)}'
         return f'[task] {_field(verb, item["slug"], item, date=None, dry_run=dry_run)}'
     items = items_of(words, seat=seat)
     check(ledger(), items)
