@@ -19,6 +19,7 @@ import time
 from typing import TYPE_CHECKING, Final
 
 from lab_commons import home as _home
+from lab_commons.compute.durable import atomic_write
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -63,13 +64,6 @@ def live(now: float | None = None) -> bool:
     return abs((time.time() if now is None else now) - seen) <= LIVE_S
 
 
-def _write(path: Path, row: Mapping[str, object]) -> None:
-    """Write *row* to *path* so that a reader sees the whole of it or nothing."""
-    part = path.with_suffix('.part')
-    part.write_text(json.dumps(dict(row)), encoding='utf-8')
-    part.replace(path)
-
-
 def _taken(path: Path, name: str) -> Path | None:
     """*path* renamed to end in *name*, or ``None`` when the other side took it first."""
     mine = path.with_suffix(name)
@@ -92,7 +86,7 @@ def hand_over(
     if not live():
         return None
     out = spool() / f'{os.urandom(16).hex()}.out'
-    _write(out, message)
+    atomic_write(out, json.dumps(dict(message)).encode())
     answer = out.with_suffix('.ans')
     started = time.monotonic()
     while not answer.exists():
@@ -127,7 +121,7 @@ def post_waiting(post: Callable[[Mapping[str, str]], str]) -> int:
             answer = {'refused': str(refused)}
         except OSError as unreachable:
             answer = {'unreachable': str(unreachable)}
-        _write(mine.with_suffix('.ans'), answer)
+        atomic_write(mine.with_suffix('.ans'), json.dumps(answer).encode())
         mine.unlink()
     return done
 
@@ -135,7 +129,7 @@ def post_waiting(post: Callable[[Mapping[str, str]], str]) -> int:
 def sweep(now: float | None = None) -> None:
     """Drop what a killed sender left: an answer, or a half-written file, nobody read for :data:`_STALE_S`."""
     limit = (time.time() if now is None else now) - _STALE_S
-    for path in [*spool().glob('*.ans'), *spool().glob('*.part')]:
+    for path in [*spool().glob('*.ans'), *spool().glob('*.tmp')]:
         try:
             if path.stat().st_mtime < limit:
                 path.unlink()
