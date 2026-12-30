@@ -10,15 +10,12 @@ from dev_lab.ops.access import files
 from dev_lab.ops.consentrole import Access
 from dev_lab.ops.sudoers import SUDOERS, refuse_unparsed
 
-#: A fixed command whose arguments hold what sudoers reads as syntax, each such character as the glob ``?``.
-ONCE = (
-    '/usr/local/bin/uv run --no-project --python 3.14 --with tool?ops? @ git+https?//forge.example/a/tool.git@main '
-    '-- python -m tool.ops --config /etc/tool/supervise.toml upgrade'
-)
+#: A fixed command with every character a door's row carries that sudoers might read as its own.
+FIXED = '/opt/tool/.venv/bin/python -m tool.ops --config /etc/tool/supervise.toml --from a+b@main install'
 
 
 def test_what_access_renders_is_what_visudo_reads() -> None:
-    rendered = files(Access(account='ops', keys=(), commands=('/usr/bin/systemctl restart *', ONCE)))
+    rendered = files(Access(account='ops', keys=(), commands=('/usr/bin/systemctl restart *', FIXED)))
     assert any(name.startswith(SUDOERS) for name in rendered)
     refuse_unparsed(rendered)
 

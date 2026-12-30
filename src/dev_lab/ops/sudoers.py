@@ -3,6 +3,9 @@
 The install used to print ``visudo -cf`` as a step to run after it had written the file, when a bad line already stood
 where sudo reads it (2026-12-30: a host whose only administrator is that operator). A host without ``visudo`` -- a
 workstation rendering into a directory -- is not judged.
+
+THE HOST'S OWN ``visudo`` DECIDES, for they differ: sudo-rs (Ubuntu's since 25.10) admits no wildcard in a command's
+arguments but a last ``*``, where the older sudo reads ``?`` and ``[...]`` too (sudo-rs measured 2026-12-30).
 """
 
 from __future__ import annotations
@@ -34,7 +37,8 @@ def refuse_unparsed(rendered: Mapping[str, str]) -> None:
             candidate = Path(scratch) / 'sudoers'
             candidate.write_text(content, encoding='utf-8', newline='\n')
             candidate.chmod(0o440)
-            done = launch.run([visudo, '-cf', str(candidate)], capture_output=True, text=True, check=False)
+            argv = [visudo, '-cf', str(candidate)]
+            done = launch.run(argv, capture_output=True, text=True, encoding='utf-8', check=False)
         if done.returncode != 0:
             said = (done.stdout + done.stderr).strip()
             msg = (

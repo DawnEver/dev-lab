@@ -87,23 +87,9 @@ from dev_lab.dev.taskproof import (
 )
 
 __all__ = [
-    'APPROVE_DOOR',
-    'GRANT_S',
-    'REQUEST_S',
-    'AuthorityRefused',
-    'approvals',
-    'approve',
-    'asks',
-    'consume',
-    'dies',
-    'grant_from_prompt',
-    'main',
-    'problem',
-    'proof_missing',
-    'request',
-    'requested',
-    'revoke',
-]
+    'APPROVE_DOOR', 'GRANT_S', 'REQUEST_S', 'AuthorityRefused', 'approvals', 'approve', 'asks', 'consume', 'dies',
+    'grant_from_prompt', 'main', 'problem', 'proof_missing', 'request', 'requested', 'revoke',
+]  # fmt: skip
 
 #: How long a grant lives, in seconds: from the user's approval to the act it allows.
 GRANT_S: Final = 30 * 60
