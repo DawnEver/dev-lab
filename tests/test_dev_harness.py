@@ -16,11 +16,13 @@ def test_context_reads_each_named_fact_and_says_empty_where_the_environment_is_s
         'CLAUDE_PROJECT_DIR': '/p',
         'CLAUDE_CONFIG_DIR': '/c',
         'CODEX_HOME': '/x',
+        'ANTIGRAVITY_APP_DATA_DIR': '/a',
         'HARNESS_MACHINE': ' box ',
         'USERNAME': 'win',
         'SUDO_USER': 'admin',
     }
-    assert harness.context(env) == Harness('/p', '/c', '/x', 'box', 'win', 'admin', agent='codex')
+    assert harness.context(env) == Harness('/p', '/c', '/x', '/a', 'box', 'win', 'admin', agent='codex')
+    assert harness.context({'ANTIGRAVITY_APP_DATA_DIR': '/a'}) == Harness(antigravity_app_data_dir='/a', agent='agy')
     assert harness.context({}) == Harness()
 
 

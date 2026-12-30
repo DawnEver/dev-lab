@@ -74,7 +74,7 @@ from typing import Final, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_codexgrant
+from dev_lab.dev import _task_transcriptgrant
 from dev_lab.dev.taskgrantstore import append, events, heal, locked, share, share_all, shared, store
 from dev_lab.dev.taskproof import (
     belongs,
@@ -324,7 +324,7 @@ def approve(
         raise AuthorityRefused(msg)
     transcript = transcript_of(here)
     if transcript is None:
-        msg = f'no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}'
+        msg = f"no transcript {harness_projects().as_posix()}/*/{here}.jsonl of {here!r} (nor Codex's or Antigravity's)"
         raise AuthorityRefused(msg)
     if not (wanted := _asked(ledger, code, at)):
         why, _ = _unapproved(events(ledger), code, at)
@@ -371,7 +371,7 @@ def _reads(here: str) -> str:
     if not here:
         return 'this process runs in no harness session, so no transcript was read'
     found = transcript_of(here)
-    where = found.as_posix() if found else f'none (no {harness_projects().as_posix()}/*/{here}.jsonl, none resumed)'
+    where = found.as_posix() if found else f'none (no {harness_projects().as_posix()}/*/{here}.jsonl, Codex or agy)'
     return f'the live session {here!r} reads the transcript {where}'
 
 
@@ -408,7 +408,7 @@ def consume(
     nothing. *grant*: spend exactly that one (found by a dry run before its field write landed, B162).
     """
     at, file, here = time.time() if now is None else now, store(ledger), session_here() if session is None else session
-    _task_codexgrant.record(ledger, verb, slug, session=here, at=at)
+    _task_transcriptgrant.record(ledger, verb, slug, session=here, at=at)
     with locked(file):
         history = events(ledger)
         spent = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}

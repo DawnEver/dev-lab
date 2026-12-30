@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'ACTIONS_RUN_ENVS',
+    'ANTIGRAVITY_APP_DATA_DIR_ENV',
     'CLAUDE_CONFIG_ENV',
     'CODEX_HOME_ENV',
     'MACHINE_ENV',
@@ -53,9 +54,10 @@ __all__ = [
 
 #: The agent harness's project directory (Claude Code sets it for every hook).
 PROJECT_DIR_ENV: Final = 'CLAUDE_PROJECT_DIR'
-#: The agent harness's own configuration and the Codex home.
+#: The agent harness's own configuration, the Codex home and the Antigravity app data directory.
 CLAUDE_CONFIG_ENV: Final = 'CLAUDE_CONFIG_DIR'
 CODEX_HOME_ENV: Final = 'CODEX_HOME'
+ANTIGRAVITY_APP_DATA_DIR_ENV: Final = 'ANTIGRAVITY_APP_DATA_DIR'
 #: The machine name a harness declares for its forge claims, over the host name.
 MACHINE_ENV: Final = 'HARNESS_MACHINE'
 #: The seat of the task ledger a shell speaks as (``mail send`` / ``inbox`` without ``--from`` / ``--seat``).
@@ -132,6 +134,7 @@ class Harness:
     project_dir: str = ''
     claude_config_dir: str = ''
     codex_home: str = ''
+    antigravity_app_data_dir: str = ''
     machine: str = ''
     user: str = ''
     sudo_user: str = ''
@@ -150,6 +153,7 @@ def context(env: Mapping[str, str] | None = None) -> Harness:
         project_dir=env.get(PROJECT_DIR_ENV, ''),
         claude_config_dir=env.get(CLAUDE_CONFIG_ENV, ''),
         codex_home=env.get(CODEX_HOME_ENV, ''),
+        antigravity_app_data_dir=env.get(ANTIGRAVITY_APP_DATA_DIR_ENV, ''),
         machine=env.get(MACHINE_ENV, '').strip(),
         user=next((value for name in USER_ENVS if (value := env.get(name, ''))), ''),
         sudo_user=env.get(SUDO_USER_ENV, ''),
