@@ -52,12 +52,11 @@ def _writes() -> list[tuple[str, str, object]]:
 
 @pytest.mark.parametrize(('forge', 'host', 'root'), CASES)
 def test_a_body_replaces_the_body_in_one_patch(server, forge, host, root) -> None:
+    _answer('GET', f'{root}/pulls/9', (200, _PR))
     _answer('PATCH', f'{root}/pulls/9', (200, {**_PR, 'body': 'new'}))
     transport = _Loopback(server)
     assert pr_edit(_client(forge, transport), 9, body='new').body == 'new'
-    assert [(r['method'], r['path'], r['body']) for r in _Recorder.received] == [
-        ('PATCH', f'{root}/pulls/9', {'body': 'new'})
-    ]
+    assert _writes() == [('PATCH', f'{root}/pulls/9', {'body': 'new'})]
     assert set(transport.asked) == {host}
 
 
@@ -82,6 +81,7 @@ def test_an_edit_naming_neither_a_body_nor_a_line_is_refused_before_any_call(ser
     assert _Recorder.received == []
     body = tmp_path / 'body.md'
     body.write_bytes(b'from a file\r\n')
+    _answer('GET', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     argv = ['pr', 'edit', '9', '--body-file', str(body)]
     assert issue_and_pr(argv, cwd=repo, env=env, transport=_Loopback(server)) == 0
@@ -147,6 +147,7 @@ def test_pr_edit_reads_stdin_once_and_sends_the_exact_utf8_body(server, tmp_path
     body = 'Review \u00b7 \u540c\u610f\r\nsecond line\n'
     with TextIOWrapper(BytesIO(body.encode('utf-8')), encoding='ascii') as stdin:
         monkeypatch.setattr('sys.stdin', stdin)
+        _answer('GET', '/api/v1/repos/o/r/pulls/9', (200, _PR))
         _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
         argv = ['pr', 'edit', '9', '--body-file', '-']
         assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
@@ -191,6 +192,7 @@ def test_a_retitle_of_a_draft_keeps_its_wip_prefix(server, forge, host, root) ->
 def test_the_cli_body_sets_the_body_text(server, tmp_path: Path) -> None:
     """`pr edit N --body B` writes B, as `pr create --body` does; argparse once read B as a --body-file path."""
     repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    _answer('GET', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     argv = ['pr', 'edit', '9', '--body', 'typed text']
     assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
@@ -226,3 +228,21 @@ def test_a_missing_body_file_names_the_stdin_door_on_a_door_line(tmp_path: Path)
     assert 'cannot be read' in refused
     assert '--body-file -' in refused.splitlines()[-1], refused
     assert names_its_door(refused), refused
+
+
+@pytest.mark.parametrize(('forge', 'host', 'root'), CASES)
+def test_a_continuation_keeps_the_mark_the_merge_admits_it_by(server, forge, host, root) -> None:
+    """2026-12-30: a rewritten title and body dropped it, and the PR waited for hours as an external one.
+
+    PLANTED CONTROL: a text that carries the mark itself is written as given.
+    """
+    del host
+    first = 'Continues #7: `feature` landed at `abc` there.'
+    held = {**_PR, 'title': 'a fix (continues #7)', 'body': f'{first}\n\nold', 'draft': False}
+    _answer('GET', f'{root}/pulls/9', (200, held))
+    _answer('PATCH', f'{root}/pulls/9', (200, held))
+    pr_edit(_client(forge, _Loopback(server)), 9, title='a better fix', body='new')
+    given = {'title': 'b (continues #7)', 'body': 'Continues #7: itself\n'}
+    pr_edit(_client(forge, _Loopback(server)), 9, **given)
+    kept = {'title': 'a better fix (continues #7)', 'body': f'{first}\n\nnew'}
+    assert _writes() == [('PATCH', f'{root}/pulls/9', kept), ('PATCH', f'{root}/pulls/9', given)]

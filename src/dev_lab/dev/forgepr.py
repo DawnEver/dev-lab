@@ -19,6 +19,7 @@ from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgework import GITHUB
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.prcontinue import continued
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -144,7 +145,10 @@ def pr_edit(
     """Retitle pull request *number* and/or set its body to *body* or add the *append* lines after the one it holds.
 
     The body is READ before a retitle or append, so another writer's text stays and the draft state is kept: a
-    retitle never readies or drafts a PR (ready is its own decision, forge pr draft). At most one body change;
+    retitle never readies or drafts a PR (ready is its own decision, forge pr draft). A CONTINUATION KEEPS ITS MARK
+    (:func:`~dev_lab.dev.prcontinue.continued`): its title's ``(continues #N)`` and its body's first line are what the
+    merge admits it by, and a text written without them left it waiting as an external PR (2026-12-30). At most one
+    body change;
     nothing to write at all is refused before any call (consumer v1 #1735: a retitle had no door).
     """
     retitle = (title or '').strip()
@@ -158,13 +162,16 @@ def pr_edit(
         )
         raise ValueError(said)
     fields: dict[str, str] = {}
-    if retitle or append:
-        held = client.pr_view(number)
-        if retitle:
-            fields['title'] = _retitled(client, held, retitle)
-        if append:
-            previous = held.body.rstrip('\n')
-            body = '\n'.join([*([previous] if previous else []), *append]) + '\n'
+    held = client.pr_view(number)
+    follows = continued(held)
+    if retitle:
+        mark = f' (continues #{follows})' if follows is not None else ''
+        fields['title'] = _retitled(client, held, retitle if retitle.endswith(mark) else retitle + mark)
+    if append:
+        previous = held.body.rstrip('\n')
+        body = '\n'.join([*([previous] if previous else []), *append]) + '\n'
+    if body is not None and follows is not None and not body.startswith(f'Continues #{follows}:'):
+        body = f'{held.body.partition("\n")[0]}\n\n{body}'
     if body is not None:
         fields['body'] = body
     return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', fields))

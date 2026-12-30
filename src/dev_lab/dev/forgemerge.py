@@ -152,7 +152,10 @@ __all__ = [
 ]  # fmt: skip
 
 #: The merge decision's ``pending`` line for a PR the forge never merges (:func:`external`).
-EXTERNAL: Final = 'external PR: a maintainer merges it'
+EXTERNAL: Final = (
+    'external PR: a maintainer merges it (one that continues a landed PR: put "(continues #N)" back at the end of its '
+    'title and "Continues #N:" at the start of its body)'
+)
 
 #: The wait of an ephemeral head whose merge conflicts in the lock ALONE (D125 (d)): a wait, never a refusal.
 LOCK_ALONE: Final = (
