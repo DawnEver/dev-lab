@@ -7,8 +7,8 @@ read, ONE fixed shell line (:func:`command`) whose only input is a home-relative
 
 * per entry of ``~/<path>`` (dot entries included): its files (every inode a file quota counts), bytes and newest
   modification -- one ``find -xdev`` walk each;
-* of the home ROOT (``.``, O75) the same, the walk bounded by :data:`HOME_WALL` (past it: :data:`REFUSED`, what it
-  counted before kept), then the account's quota from a FIXED argv (:data:`QUOTA`);
+  The whole read is bounded by :data:`WALL` (past it: :data:`REFUSED`, what it counted before kept);
+* of the home ROOT (``.``, O75) the same, then the account's quota from a FIXED argv (:data:`QUOTA`);
 * per git checkout (:data:`FOUND`: a ``.git`` directory or a worktree's ``.git`` file up to :data:`DEPTH` levels
   below ``~/<path>``, and every worktree a found checkout lists under it, however deep): its fetch remotes,
   ``status --porcelain --ignored`` (``--no-optional-locks``: the index is never refreshed), the count and the first
@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from typing import Final
 
 __all__ = [
-    'DEPTH', 'FOUND', 'GENERATED', 'HOME_WALL', 'QUOTA', 'REFUSED', 'SHOWN', 'UNPUSHED', 'Checkout', 'Entry',
+    'DEPTH', 'FOUND', 'GENERATED', 'QUOTA', 'REFUSED', 'SHOWN', 'UNPUSHED', 'WALL', 'Checkout', 'Entry',
     'Inventory', 'command', 'opened', 'parse', 'rows', 'sized',
 ]  # fmt: skip
 
@@ -61,15 +61,16 @@ FOUND: Final = (
 #: and streams, :mod:`lab_commons.hpc.records`). It is no one's work, so ``status`` excludes it; what it holds is
 #: the forge's to gather, never a reason to archive.
 GENERATED: Final = ('.lab-ci',)
-#: Seconds the home root's inventory may walk: the whole home is read, so the clock ends it, named (:data:`REFUSED`).
-HOME_WALL: Final = 120
+#: Seconds an inventory may walk before the clock ends it, named (:data:`REFUSED`): under the look's own connection
+#: bound, which cut a path of 876,000 files first and called the account unreachable (2026-12-30).
+WALL: Final = 100
 #: The account's quota, a FIXED argv (nothing a caller supplies): GPFS ``mmlsquota`` when present (also at its
 #: install path, which a non-login shell's PATH lacks), else ``quota -s``; bounded, as a hung quota server is.
 QUOTA: Final = (
     '{ PATH="$PATH:/usr/lpp/mmfs/bin"; if command -v mmlsquota >/dev/null 2>&1; then timeout 30 mmlsquota; '
     'else timeout 30 quota -s; fi; } 2>&1 | head -n 12 | awk \'{ print "Q\\t" $0 }\''
 )
-#: How a row says the home root's walk ran past :data:`HOME_WALL`; a look printing it exits refused.
+#: How a row says the walk ran past :data:`WALL`; a look printing it exits refused.
 REFUSED: Final = 'inventory: refused --'
 #: An ``E`` row's fields: files, bytes, newest change and the entry's path.
 _E_FIELDS: Final = 4
@@ -109,7 +110,7 @@ def opened(path: str) -> str:
 def command(path: str) -> str:
     """The fixed, read-only shell line that inventories ``~/<path>`` (the caller has judged *path*'s shape).
 
-    The home root (``.``) is walked within :data:`HOME_WALL` (``X`` printed past it), then :data:`QUOTA` is read.
+    It walks within :data:`WALL` (``X`` printed past it); of the home root (``.``) :data:`QUOTA` is read after it.
     """
     walk = (
         'find "$e" -xdev -printf \'%T@ %s\\n\' 2>/dev/null | awk -v e="$e" '
@@ -122,9 +123,8 @@ def command(path: str) -> str:
         f'{walk}; done; '
         f'{FOUND} | while IFS= read -r g; do {_GIT_STEPS}; done'
     )
-    if path != '.':
-        return line
-    return f'timeout {HOME_WALL} sh -c {shlex.quote(line)}; [ $? -ne 124 ] || printf "X\\t{HOME_WALL}\\n"; {QUOTA}'
+    bounded = f'timeout {WALL} sh -c {shlex.quote(line)}; [ $? -ne 124 ] || printf "X\\t{WALL}\\n"'
+    return f'{bounded}; {QUOTA}' if path == '.' else bounded
 
 
 @dataclass(frozen=True)
@@ -180,7 +180,7 @@ class Inventory:
     checkouts: list[Checkout] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)
     quota: list[str] = field(default_factory=list[str])
-    wall: str = ''  # the home root's walk ran past this many seconds
+    wall: str = ''  # the walk ran past this many seconds
 
 
 def _line(found: Inventory, tag: str, rest: list[str]) -> None:
@@ -260,6 +260,6 @@ def rows(text: str) -> list[str]:
             out.append(f'    ignored (judge before cleaning): {", ".join(checkout.ignored)}')
     out.extend(f'inventory: unread line {line!r}' for line in found.unread)
     if found.wall:
-        out.append(f'{REFUSED} the walk of the home ran past {found.wall} s: the rows above are what it counted '
-                   'before (partial); inventory <path> reads one entry')  # fmt: skip
+        out.append(f'{REFUSED} the walk ran past {found.wall} s: the rows above are what it counted before '
+                   '(partial); inventory <path>/<entry> reads one entry')  # fmt: skip
     return [*out, *(f'quota: {line}' for line in found.quota)]

@@ -103,11 +103,12 @@ def test_the_home_root_and_a_hidden_directory_are_inventoried() -> None:
     assert look.command_of('inventory', '.cache/uv', '/root') == inventory.command('.cache/uv')
 
 
-def test_planted_control_a_named_path_keeps_todays_line() -> None:
-    """Only the home root is bounded by the clock and carries the quota; a named path's line is today's."""
+def test_every_inventory_ends_before_the_look_gives_the_account_up() -> None:
+    """2026-12-30: a path of 876,000 files outlasted the connection, and the look called the account unreachable."""
+    assert look._TIMEOUT_S - inventory.WALL >= 20, 'what it counted before still travels back'
     line = inventory.command('work')
-    assert 'timeout' not in line
-    assert 'quota' not in line
+    assert line.startswith(f'timeout {inventory.WALL} ')
+    assert 'quota' not in line, 'the quota is the home root'
 
 
 def _bin(tmp_path: Path, **scripts: str) -> Path:
@@ -140,11 +141,11 @@ def test_gpfs_mmlsquota_is_read_when_present(home: Path, tmp_path: Path) -> None
 def test_the_home_root_walk_past_its_wall_is_refused_by_name(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(inventory, 'HOME_WALL', 1)
+    monkeypatch.setattr(inventory, 'WALL', 1)
     slow = _bin(tmp_path, find='sleep 20', quota='echo q')
     text = _read(home, '.', slow)
     rows = inventory.rows(text)
-    assert f'{inventory.REFUSED} the walk of the home ran past 1 s' in '\n'.join(rows), rows
+    assert f'{inventory.REFUSED} the walk ran past 1 s' in '\n'.join(rows), rows
     assert 'quota: q' in rows, 'the quota is read even when the walk ran out'
 
 
