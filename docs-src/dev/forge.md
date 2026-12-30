@@ -610,10 +610,11 @@ identity. The mechanism is the module docstring of
 A shared venv's native extension was built from whatever the trunk was at its last bootstrap, so after every Rust
 land it is stale: verify refuses it (`buildidentity.refusal`), a production verb crashes on a symbol the old binary
 lacks, and a seat that never builds native (a source-only lane) has no door. What exists already: the build
-identity (`dev_lab.dev.buildidentity`, a hash of the native's tracked inputs, stamped into its `.dist-info`) names
-which binary a tree needs; `nativelane` publishes a Python-only env when a seat does not build; `nativescope` admits
-a targeted run that imports no native. `nativewheels` is for EXTERNAL users -- GitHub runners, trunk-keyed rolling
-releases, one version per name -- so it cannot key a binary by tree and a Gitea repo cannot render it.
+identity (`dev_lab.dev.buildidentity`, a hash of the native's tracked inputs and of each file outside its workspace
+that the binary holds, stamped into its `.dist-info`) names which binary a tree needs; `nativelane` publishes a
+Python-only env when a seat does not build; `nativescope` admits a targeted run that imports no native.
+`nativewheels` is for EXTERNAL users -- GitHub runners, trunk-keyed rolling releases, one version per name -- so it
+cannot key a binary by tree and a Gitea repo cannot render it.
 
 The smallest complete path, keyed by the identity that already exists:
 

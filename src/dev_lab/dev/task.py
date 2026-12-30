@@ -146,6 +146,12 @@ VERBS: Final = (
         "set the task's TASK.md modules (D506) under the user's `modules` grant; a module another task claims refuses",
     ),
     (
+        'own',
+        'agent',
+        '<slug> <file>...',
+        'add files no open task owns to its modules, with no grant: they are taken from nobody (one owned: `modules`)',
+    ),
+    (
         'allocate',
         'agent',
         '<slug> <host> <account|software> [--ruling <task>:D<n>]',
@@ -406,7 +412,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         return f'[task] closed {words[0]}; archived to {where.as_posix()}'
     if args.ruling and verb != 'allocate':
         raise _usage(verb)
-    if verb in {'request', 'apply', 'seat', 'modules', 'allocate', 'roles'}:
+    if verb in {'request', 'apply', 'own', 'seat', 'modules', 'allocate', 'roles'}:
         try:
             return _dry(taskbatch.run(verb, words, cwd=cwd, seat=args.seat or '', dry_run=dry,
                                       ruling=args.ruling or ''), dry=dry)  # fmt: skip

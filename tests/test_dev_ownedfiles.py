@@ -12,7 +12,6 @@ from _task_ledger import open_task
 from dev_lab.dev import ownedfiles
 from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.ownedfiles import assert_unowned_may_only_fall, unit_of, unowned
-from dev_lab.dev.taskmodules import MODULES_DOOR
 
 _GIT = shutil.which('git') or 'git'
 
@@ -76,7 +75,10 @@ def test_the_commit_row_refuses_an_added_unowned_file_naming_the_door(tmp_path, 
     assert 'src/pkg/cli/b.py' in said
     assert 'legacy' not in said
     assert 'written by this merge' not in said
-    assert MODULES_DOOR in said
+    assert 'python -m dev_lab.dev.task own <slug> src/pkg/cli/b.py' in said
+    _git(root, 'switch', '-q', '-c', 'pr/models/integration')
+    assert ownedfiles.main(['commit']) == 1
+    assert 'task own models src/pkg/cli/b.py' in capsys.readouterr().out  # the branch names the task
 
 
 def _sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -119,8 +121,7 @@ def test_a_merge_whose_resolution_writes_an_unowned_file_is_refused_naming_the_d
     said = capsys.readouterr().out
     assert 'src/pkg/cli/b.py' in said
     assert 'written by this merge itself' in said
-    assert MODULES_DOOR in said
-    assert 'task request batch' in said
+    assert 'python -m dev_lab.dev.task own ' in said
     assert names_its_door(said), 'the way on stands on its own line, or the refusal is recorded as a wall'
 
 

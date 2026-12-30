@@ -7,8 +7,9 @@ built by hatchling or setuptools stays pure Python even beside a cargo workspace
 builds a standalone binary): called native, its identity hashed every tracked file, so each ``.py`` edit refused
 ``verify`` until a ``dep --sync`` that built nothing, and moved the env key.
 The identity of a build is :func:`identity` of its inputs root (:func:`inputs_root`: the whole cargo workspace
-when the source sits in one, its ``Cargo.lock`` included): the TRACKED files' contents, dirty edits included --
-never an mtime (a touch is no change) and never a commit (the same inputs on another commit are the same build).
+when the source sits in one, its ``Cargo.lock`` included): the TRACKED files' contents, dirty edits included, and
+those of every file outside that root the binary holds (:func:`identity`) -- never an mtime (a touch is no change)
+and never a commit (the same inputs on another commit are the same build).
 
 A NATIVE build is fixed when it is built, so its identity is STAMPED into its ``.dist-info`` (:data:`STAMP`) by
 ``dep`` (:func:`declared` read before the build, :func:`stamp` after it); a reinstall that dropped the stamp reads
@@ -28,8 +29,10 @@ declared ``native.stamp`` / ``native.check`` doors (user ruling D196 A).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -114,10 +117,57 @@ def _tracked(root: Path) -> list[str] | None:
     return None if done.returncode else sorted(name for name in str(done.stdout).split('\0') if name)
 
 
-def identity(root: Path) -> str:
-    """The identity of the build inputs under *root*: its tracked files' paths and current contents.
+#: A file one Rust source builds in, by its path from that source or, behind ``CARGO_MANIFEST_DIR``, from its crate.
+_INCLUDED: Final = re.compile(
+    r'include_(?:str|bytes)!\s*\(\s*(concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*)?"([^"]+)"'
+)
 
-    Outside git, every file under *root* but build output (:data:`_NOT_INPUTS`).
+
+def _included(root: Path, name: str, source: str) -> set[str]:
+    """The path from *root* of each file outside it that *source*, the Rust file *name*, includes."""
+    here, found = Path(name).parent, set[str]()
+    for in_crate, written in _INCLUDED.findall(source):
+        base = here
+        if in_crate:
+            base = next((one for one in (here, *here.parents) if (root / one / 'Cargo.toml').is_file()), here)
+        path = Path(os.path.normpath(base / written.lstrip('/') if in_crate else here / written)).as_posix()
+        if path.startswith('../'):
+            found.add(path)
+    return found
+
+
+def _ir_files(root: Path) -> tuple[set[str], str]:
+    """The files of the IR the checkout around *root* declares, by their paths from *root*, and the declaration.
+
+    A crate's build script renders that IR into the binary (``[tool.dev_lab.ir_schema]``, docs-src/dev/ir-schema.md):
+    its version, its quantities, its modules and the terms file each enum reads.
+    """
+    top = next((one for one in root.parents if (one / 'pyproject.toml').is_file()), None)
+    if top is None:
+        return set(), ''
+    try:
+        tool = tomllib.loads((top / 'pyproject.toml').read_text(encoding='utf-8')).get('tool', {})
+    except tomllib.TOMLDecodeError:
+        return set(), ''
+    table: dict[str, Any] = tool.get('dev_lab', {}).get('ir_schema') or {}
+    modules = [str(one) for one in table.get('modules', {}).values()]
+    named = [str(table[key]) for key in ('version_file', 'quantities') if key in table] + modules
+    for module in modules:
+        path = top / module
+        with contextlib.suppress(OSError, tomllib.TOMLDecodeError):
+            enums = tomllib.loads(path.read_text(encoding='utf-8')).get('enum', {}).values()
+            named += [str(row['terms']) for row in enums if 'terms' in row]
+    up = Path(os.path.relpath(top, root)).as_posix()
+    return {f'{up}/{one}' for one in named}, json.dumps(table, sort_keys=True) if table else ''
+
+
+def identity(root: Path) -> str:
+    """The identity of the build inputs of *root*: the paths and current contents of its tracked files.
+
+    With them, each file outside *root* the binary holds: what its Rust includes (:func:`_included`) and the IR its
+    checkout declares (:func:`_ir_files`). A table changed there alone is another binary: named as the same one, a
+    seat kept, or fetched, a native that computed with the old table. Outside git, every file under *root* but build
+    output (:data:`_NOT_INPUTS`).
     """
     names = _tracked(root)
     if names is None:
@@ -126,11 +176,22 @@ def identity(root: Path) -> str:
             for p in root.rglob('*')
             if p.is_file() and not _NOT_INPUTS & set(p.relative_to(root).parts)
         )
-    digest = hashlib.sha256()
-    for name in names:
+    outside, declared_ir = _ir_files(root)
+    digest = hashlib.sha256(declared_ir.encode())
+
+    def fed(name: str) -> bytes:
         path = root / name
-        content = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else 'deleted'
+        data = path.read_bytes() if path.is_file() else None
+        content = 'deleted' if data is None else hashlib.sha256(data).hexdigest()
         digest.update(f'{name}\0{content}\n'.encode())
+        return data or b''
+
+    for name in names:
+        data = fed(name)
+        if name.endswith('.rs') and b'include_' in data:
+            outside |= _included(root, name, data.decode('utf-8', 'replace'))
+    for name in sorted(outside):
+        fed(name)
     return digest.hexdigest()[:_CHARS]
 
 
