@@ -49,6 +49,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 from lab_commons.log import emit
 
 from dev_lab.dev.forge import forge_of_url, forge_transport
+from dev_lab.dev.mailtransport import PREFIX
 from dev_lab.dev.tablequantity import quantity
 from dev_lab.ops.mailstore import DB_NAME, MailStore
 from dev_lab.supervise.card import installed_sha
@@ -56,10 +57,8 @@ from dev_lab.supervise.card import installed_sha
 if TYPE_CHECKING:
     from dev_lab.dev.mailtransport import MailTransport
 
-__all__ = ['PATHS', 'PREFIX', 'GiteaAuth', 'Mail', 'handler', 'ingest', 'main', 'serve', 'until_upgraded']
+__all__ = ['PATHS', 'GiteaAuth', 'Mail', 'handler', 'ingest', 'main', 'serve', 'until_upgraded']
 
-#: The prefix every mailbox path sits under; a client's base URL is ``https://<[ops.mail] site>`` + it.
-PREFIX: Final = '/dev-lab'
 #: The URL paths the server answers, inside the allowlisted Caddy site.
 PATHS: Final = (f'{PREFIX}/mail', f'{PREFIX}/presence', f'{PREFIX}/receipts')
 #: How often the running server looks whether an upgrade installed other code, in seconds.

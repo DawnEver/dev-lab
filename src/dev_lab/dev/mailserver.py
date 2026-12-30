@@ -2,7 +2,7 @@
 
 :class:`ServerTransport` is a :class:`~dev_lab.dev.mailtransport.MailTransport` over the server mailbox
 (:mod:`dev_lab.ops.mailserve`) at the URL DERIVED from the config source -- the one host declaring ``[ops.mail]``,
-``https://<its site>`` + :data:`~dev_lab.ops.mailserve.PREFIX` (:func:`server_url`) -- through the forge
+``https://<its site>`` + :data:`~dev_lab.dev.mailtransport.PREFIX` (:func:`server_url`) -- through the forge
 client's connection door (:func:`~dev_lab.dev.forge.forge_transport`: HTTPS with the system trust store, plain
 HTTP only to loopback) and presenting the forge client's own token -- the server checks it against Gitea.
 :class:`FallbackTransport` puts it first and slice 1's Gitea inbox issues second, used ONLY while the server is
@@ -31,8 +31,7 @@ from lab_commons.log import emit
 from dev_lab.dev.devdeclared import OWN_TABLE
 from dev_lab.dev.forge import forge_transport
 from dev_lab.dev.forgeclient import stored_client
-from dev_lab.dev.mailtransport import MailTransport, Message
-from dev_lab.ops.mailserve import PREFIX
+from dev_lab.dev.mailtransport import PREFIX, MailTransport, Message
 
 if TYPE_CHECKING:
     from dev_lab.dev.forge import Forge

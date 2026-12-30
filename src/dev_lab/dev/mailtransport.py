@@ -10,9 +10,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
-__all__ = ['MailTransport', 'Message']
+__all__ = ['PREFIX', 'MailTransport', 'Message']
+
+#: The prefix every path of the server mailbox sits under; a client's base URL is ``https://<[ops.mail] site>`` + it.
+PREFIX: Final = '/dev-lab'
 
 
 @dataclass(frozen=True)
