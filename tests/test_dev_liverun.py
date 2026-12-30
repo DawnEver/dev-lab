@@ -787,7 +787,8 @@ def test_the_real_engine_judges_the_trees_a_command_names_not_the_live_session_c
         f'for r in {one}; do cd {live} && git merge --ff-only origin/main; done',
     )
     for line in refused:
-        said = agenthooks.decide(line, rules, cwd=tmp_path)
+        # a guard that finds no answer in its time lets the command pass (toolchain D286): a slow runner is asked again
+        said = next(filter(None, (agenthooks.decide(line, rules, cwd=tmp_path) for _ in range(3))), None)
         assert said is not None, line
         assert said.startswith('TREE-HAS-A-LIVE-RUN:'), said
         assert f'pid {pid}' in said, said

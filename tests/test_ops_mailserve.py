@@ -112,6 +112,13 @@ def test_unauthenticated_is_refused_naming_the_door(base: str, token: str) -> No
     assert ServerTransport(base, 'tok-a').since('S', {})[0] == []  # control: nothing was appended
 
 
+def test_a_refused_letter_is_read_whole_so_its_sender_reads_the_refusal(base: str) -> None:
+    """2026-12-30 (Windows): closed on the unread letter, the connection was reset and the server "unreachable"."""
+    for _ in range(5):
+        with pytest.raises(MailRefused, match='MAIL-UNAUTHENTICATED'):
+            ServerTransport(base, 'tok-wrong').send('S', 'x' * 200_000, sender='x', harness='h')
+
+
 def test_token_answers_are_cached(gitea: str) -> None:
     auth = mailserve.GiteaAuth(gitea, ttl=60.0)
     assert [auth.login('token tok-a') for _ in range(3)] == ['alice'] * 3
