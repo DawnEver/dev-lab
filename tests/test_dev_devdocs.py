@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from dev_lab.dev.devdocs import (
     CANONICAL_TREE,
     INDEX,
@@ -97,3 +99,16 @@ def test_a_relock_renders_the_table_at_the_pinned_commit_and_nothing_else(tmp_pa
     assert render(tmp_path).endswith('rendered')
     assert index.read_text(encoding='utf-8') == f'# Mine\n\n{pointer_table(pinned_base(lock))}\n\nafter | a | bar\n'
     assert render(tmp_path).endswith('current')
+
+
+def test_the_repo_that_holds_the_pages_renders_its_own_table_from_its_own_lock(tmp_path: Path) -> None:
+    """2026-12-25 to 30: its lock pins no commit of itself, and 114 relocks in a row failed on that."""
+    lock = '[[package]]\nname = "dev-lab"\nsource = { editable = "." }\n'
+    assert pinned_base(lock) == '.'
+    index = tmp_path / INDEX
+    index.parent.mkdir(parents=True)
+    (tmp_path / 'uv.lock').write_text(lock, encoding='utf-8')
+    index.write_text(f'# Dev\n\n{pointer_table(".")}\n', encoding='utf-8')
+    assert render(tmp_path).endswith('current')
+    with pytest.raises(ValueError, match='pins no git commit'):
+        pinned_base('[[package]]\nname = "dev-lab"\nsource = { registry = "https://example.invalid" }\n')

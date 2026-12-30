@@ -241,14 +241,18 @@ def pinned_base(lock: str, package: str = 'dev-lab') -> str:
 
     A relative link into a sibling clone resolves against whatever that clone holds -- measured 2026-11-16 on one
     workstation, 1654 commits behind its origin -- so a reader lands on stale pages. The lock already names the one
-    commit this repo runs, so the link is that commit's page on the forge: no clone, no fetch, never stale.
+    commit this repo runs, so the link is that commit's page on the forge: no clone, no fetch, never stale. In
+    *package*'s own lock it is the project itself, and its pages lie beside the index: ``.``.
 
     Raises:
         ValueError: *lock* pins no git source for *package*; the door is a ``uv lock`` that pins it.
 
     """
     for row in tomllib.loads(lock).get('package', []):
-        url = str(row.get('source', {}).get('git', '')) if row.get('name') == package else ''
+        source = row.get('source', {}) if row.get('name') == package else {}
+        if '.' in (source.get('editable'), source.get('virtual')):
+            return '.'
+        url = str(source.get('git', ''))
         repo, _, sha = url.partition('#')
         if repo and re.fullmatch(r'[0-9a-f]{40}', sha):
             repo = repo.partition('?')[0].removesuffix('.git')  # ?branch= is the lock's, no part of a page's address
