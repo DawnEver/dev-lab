@@ -46,7 +46,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             '`modules:` prefix (D488, D506). No split by a non-module key; a cross-module move needs a user ruling. '
             'Refused by `task seat` (a second seat or split key), `task modules` (a module another open task claims), '
             '`famtests.moduleowners` (an owner naming a task or seat) and the `owned-files` pre-commit row (D178: an '
-            'added src/ or rust/ file or data/cases/<dir> no task covers; door `task request modules`; the unowned '
+            'added src/ or rust/ file or data/cases/<dir> no task covers; door `task own`, with no grant; the unowned '
             'count only falls).'
         ),
         (

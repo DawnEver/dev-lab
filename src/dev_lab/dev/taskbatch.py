@@ -20,7 +20,9 @@ approve is unchanged: only the user's own prompt grants.
 
 A task's MODULES (D506) are its TASK.md field ``modules: ["<path>", ...]``, the only home of assignment, written by
 ``task open`` (a batch's ``modules``) and changed by ``task modules <slug> <module>...`` (:func:`set_modules`) under
-the user's ``modules`` grant; :func:`dev_lab.dev.taskmodules.check_modules` refuses a module another open task claims.
+the user's ``modules`` grant; :func:`dev_lab.dev.taskmodules.check_modules` refuses a module another open task
+claims. A single file no open task owns joins them with no grant, ``task own <slug> <file>...`` (:func:`own`): it is
+taken from nobody.
 
 A task's ROLES (toolchain D207) are its TASK.md field ``roles:``, changed by ``task roles <slug> <role>...`` under the
 user's ``roles`` grant (:mod:`dev_lab.dev.taskroles`).
@@ -40,7 +42,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, cast
 
-from dev_lab.dev import allocation, hostclass, taskauthority, taskgrantstore, taskmodules, taskroles
+from dev_lab.dev import allocation, hostclass, ownedfiles, taskauthority, taskgrantstore, taskmodules, taskroles
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, locked
 from dev_lab.dev._task_record import check_seat, check_text, land_field, landed, open_record, slug_of
 from dev_lab.dev._task_ruling import consent
@@ -54,6 +56,7 @@ __all__ = [
     'check',
     'items_of',
     'modules_field',
+    'own',
     'parse_file',
     'run',
     'set_allocation',
@@ -73,6 +76,7 @@ _FIELDS: Final = {
 #: The tables a batch file may hold.
 _TABLES: Final = ('open', 'close', 'modules', 'seat', 'allocate', 'roles')
 _OPEN_ARGS: Final = 3
+_SLUG_AND_ONE: Final = 2
 _SEAT_ARGS: Final = 3
 #: A modules or roles item: the slug and at least one module or role.
 _MODULES_ARGS: Final = 2
@@ -288,6 +292,41 @@ def set_modules(
                           authority=authority)  # fmt: skip
 
 
+def own(slug: str, units: Sequence[str], *, date: str | None = None, dry_run: bool = False) -> str:
+    """Add each of *units*, a file (or case directory) no open task owns, to task *slug*'s ``modules:``; the line.
+
+    No grant is asked: a unit nobody owns is taken from nobody, so nothing here is the user's to give (user ruling
+    2026-12-30). A unit another task owns, and a directory of several, stay the ``modules`` grant's.
+    """
+    root = ledger()
+    with locked(root):
+        found = open_record(root, slug)
+        for unit in units:
+            if ownedfiles.unit_of(unit) != unit or not (Path(unit).suffix or ownedfiles.is_case(unit)):
+                msg = (
+                    f'{unit!r} is no single file under src/ or rust/, and no case directory: `task own` takes what a '
+                    f'commit adds, one by one.\nDoor: name each file, or {taskmodules.MODULES_DOOR} for a directory'
+                )
+                raise TaskRefused(msg)
+            if (owner := taskmodules.module_owner(root, unit)) is not None:
+                msg = (
+                    f'{unit} is owned already, by {owner.task} through {owner.module}: moving it is the user`s to '
+                    f'grant.\nDoor: {taskmodules.MODULES_DOOR}'
+                )
+                raise TaskRefused(msg)
+        held = taskmodules.modules_of(taskmodules.fields_of(root, slug))
+        modules = [*held, *dict.fromkeys(units)]
+        taskmodules.check_modules(root, slug, modules)
+        return land_field(root, found, 'modules', said=lambda _: f'modules: + {", ".join(units)} (owned by no task)',
+                          rewrite=lambda text: _front(text, 'modules', modules_field(modules)),
+                          message=f'chore(tasks): modules {slug}', date=date, dry_run=dry_run,
+                          authority=UNOWNED)  # fmt: skip
+
+
+#: What stands for the grant of a unit no task owned: there is none to spend.
+UNOWNED: Final = 'unowned'
+
+
 def set_allocation(
     slug: str, host: str, what: str, *, clone: Path | None = None, date: str | None = None, dry_run: bool = False,
     authority: str | None = None, ruling: str = '',
@@ -407,11 +446,15 @@ def apply(
 
 
 def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: bool = False, ruling: str = '') -> str:
-    """The CLI's ``request``, ``apply`` and field verbs (``seat``, ``modules``, ``allocate``, ``roles``); else usage."""
+    """The CLI's ``request``, ``apply``, ``own`` and field verbs (``seat``, ``modules``, ``allocate``, ``roles``)."""
     if verb == 'apply':
         if len(words) != 1:
             raise UsageError(verb)
         return '\n'.join(apply(words[0], cwd, dry_run=dry_run))
+    if verb == 'own':
+        if len(words) < _SLUG_AND_ONE:
+            raise UsageError(verb)
+        return f'[task] {own(slug_of(words[0]), words[1:], dry_run=dry_run)}'
     if verb in _FIELDS and verb not in {'open', 'close'}:
         item = items_of([verb, *words])[0]
         if ruling and verb == 'allocate':

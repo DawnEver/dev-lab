@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from _task_ledger import on_branch, plant_ledger, typed, typed_payload
+from _task_ledger import on_branch, open_task, plant_ledger, typed, typed_payload
 
 from dev_lab.dev import _task_ruling, hostclass, task, taskauthority, taskbatch, taskgrantstore, taskproof, taskroles
 from dev_lab.dev._task_io import TaskRefused
@@ -243,6 +243,26 @@ def test_the_modules_change_only_through_the_users_grant(
     assert 'modules: ["src/dev_lab/dev", "tests/unit"]' in head
     journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
     assert 'progress: modules: src/dev_lab/dev, tests/unit (authority' in journal
+
+
+def test_a_file_no_task_owns_joins_a_task_with_no_grant_and_an_owned_one_does_not(ledger: Path, tmp_path: Path) -> None:
+    """A new file in a directory of several tasks' files needed the user's code each time."""
+    for slug in ('views', 'models'):
+        open_task(ledger, slug, extra=f'modules: ["src/pkg/{slug}"]\n')
+    assert task.main(['own', 'views', 'src/pkg/new.py', 'data/cases/pump'], cwd=tmp_path) == 0
+    head = (ledger / 'views' / 'TASK.md').read_text(encoding='utf-8')
+    assert 'modules: ["src/pkg/views", "src/pkg/new.py", "data/cases/pump"]' in head
+    said = (ledger / 'views' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: modules: + src/pkg/new.py, data/cases/pump (owned by no task)' in said
+
+    with pytest.raises(TaskRefused, match='owned already, by models through src/pkg/models'):
+        taskbatch.own('views', ['src/pkg/models/a.py'])
+    with pytest.raises(TaskRefused, match=r'owned already, by views through src/pkg/new\.py'):
+        taskbatch.own('models', ['src/pkg/new.py'])
+    for wide in ('docs-src/a.md', 'src/pkg', 'src/pkg/cli'):  # a directory may hold what others are to own
+        with pytest.raises(TaskRefused, match='is no single file'):
+            taskbatch.own('views', [wide])
+    assert (ledger / 'views' / 'TASK.md').read_text(encoding='utf-8') == head
 
 
 def test_the_roles_change_only_through_the_users_grant(
