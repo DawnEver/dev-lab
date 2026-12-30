@@ -177,6 +177,8 @@ class Journal:
     supersedes: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
     #: The decisions marked ``standing``.
     standing: frozenset[int] = frozenset()
+    #: Each decision's ``blocks`` mark, the backlog items it holds back while it is live: ``{n: ('B7',)}``.
+    blocks: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
     #: The questions, in the order they were asked.
     asks: tuple[Ask, ...] = ()
     next_q: int = 1
@@ -190,13 +192,13 @@ class RepeatedId(ValueError):
     """A journal mints one id twice (a union merge): any citation of it is ambiguous."""
 
 
-def _read_marks(n: int, bracket: str, standing: set[int], supersedes: dict[int, tuple[str, ...]]) -> None:
-    """Record decision *n*'s bracket marks (``standing``, ``supersedes ...``) into *standing* and *supersedes*."""
+def _read_marks(n: int, bracket: str, standing: set[int], cited: dict[str, dict[int, tuple[str, ...]]]) -> None:
+    """Record decision *n*'s bracket marks: ``standing``, and the ids each key of *cited* (``supersedes``) names."""
     for mark in (part.strip() for part in bracket.split(';')):
         if mark == 'standing':
             standing.add(n)
-        elif mark.startswith('supersedes '):
-            supersedes[n] = tuple(c.strip() for c in mark.removeprefix('supersedes ').split(','))
+        elif (table := cited.get(mark.partition(' ')[0])) is not None:
+            table[n] = tuple(c.strip() for c in mark.partition(' ')[2].split(','))
 
 
 def _stamp(text: str) -> datetime | None:
@@ -248,7 +250,7 @@ def _question(asks: dict[int, Ask], tag: re.Match[str], m: re.Match[str]) -> Non
 def scan(text: str) -> Journal:
     """Every journal line of *text*, read WITHOUT judging: repeats are recorded, never raised."""
     decisions: list[tuple[int, str, str]] = []
-    supersedes: dict[int, tuple[str, ...]] = {}
+    cited: dict[str, dict[int, tuple[str, ...]]] = {'supersedes': {}, 'blocks': {}}
     standing: set[int] = set()
     items: dict[int, dict[str, object]] = {}
     asks: dict[int, Ask] = {}
@@ -266,7 +268,7 @@ def scan(text: str) -> Journal:
             _question(asks, tag, m)
         elif m[3]:
             decisions.append((int(m[3]), m[1], m[7]))
-            _read_marks(int(m[3]), m[4] or '', standing, supersedes)
+            _read_marks(int(m[3]), m[4] or '', standing, cited)
         elif m[5]:
             n = int(m[5])
             if m[6] == 'open':
@@ -279,8 +281,9 @@ def scan(text: str) -> Journal:
         repeats=tuple(repeats),
         next_d=max((d[0] for d in decisions), default=0) + 1,
         next_o=max(items, default=0) + 1,
-        supersedes=supersedes,
+        supersedes=cited['supersedes'],
         standing=frozenset(standing),
+        blocks=cited['blocks'],
         asks=tuple(asks.values()),
         next_q=max(asks, default=0) + 1,
     )

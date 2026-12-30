@@ -37,21 +37,29 @@ def shown(item: taskbacklog.Item) -> str:
 
 
 def waiting(root: Path, slug: str) -> dict[str, str]:
-    """``{item ref of *slug*: the open question it waits on}``, from every open task's open asks."""
+    """``{item ref of *slug*: what it waits on}``: every open task's open questions and live rulings that block it."""
     found: dict[str, str] = {}
     for task in taskmodules.open_slugs(root):
         record = taskjournal.record(root / task, strict=False)
-        for one in record.journal.asks if record is not None else ():
-            for ref in one.blocks if one.open else ():
-                where, _, bare = ref.rpartition(':')
-                if (where or task) == slug:
-                    found.setdefault(bare, f'{task}:Q{one.n}')
+        if record is None:
+            continue
+        replaced = taskjournal.superseded(record.journal)
+        rows = [(one.blocks, f'a user receipt ({task}:Q{one.n})') for one in record.journal.asks if one.open]
+        rows += [
+            (refs, f'the ruling {task}:D{n} (until one supersedes it)')
+            for n, refs in record.journal.blocks.items()
+            if f'D{n}' not in replaced
+        ]
+        for ref, cause in ((ref, cause) for refs, cause in rows for ref in refs):
+            where, _, bare = ref.rpartition(':')
+            if (where or task) == slug:
+                found.setdefault(bare, cause)
     return found
 
 
 def receipt_of(blocked: dict[str, str], ref: str, title: str) -> str:
-    """The receipt item *ref* titled *title* waits on, ``''`` when none."""
-    return blocked.get(ref) or ('its PROPOSED mark' if _PROPOSED.search(title) else '')
+    """The receipt or ruling item *ref* titled *title* waits on, ``''`` when none."""
+    return blocked.get(ref) or ('a user receipt (its PROPOSED mark)' if _PROPOSED.search(title) else '')
 
 
 def skip_waiting(
@@ -62,11 +70,11 @@ def skip_waiting(
 
     def skip(item: taskbacklog.Item) -> bool:
         if receipt := receipt_of(blocked, item.id, item.title):
-            passed.append(f'[task] skipped {item.id}: waiting on a user receipt ({receipt})\n')
+            passed.append(f'[task] skipped {item.id}: waiting on {receipt}\n')
             return True
         return other is not None and other(item)
 
-    said = f'items waiting on a user receipt are skipped.\nDoor: {RECEIPT_DOOR}'
+    said = f'items waiting on a user receipt or held by a live ruling are skipped.\nDoor: {RECEIPT_DOOR}'
     return skip, f'{door}\n{said}' if door else said, passed
 
 

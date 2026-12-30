@@ -161,12 +161,12 @@ VERBS: Final = (
         'branch',
         (
             '"<decision>" [--reason "<the user words>"] [--supersedes D<n>[:<item>|:<slug>:Q<n>]]... [--standing] '
-            '[--broadcast [--replace-hand-edit]] [--answers <slug>:Q<n>]...'
+            '[--broadcast [--replace-hand-edit]] [--answers <slug>:Q<n>]... [--blocks B<n>]...'
         ),
         (
             "a decision, numbered D<n>; --reason marks it the user's ruling when the session transcript shows the "
             'user typed those words; --broadcast also regenerates the broadcast issue body and comments there; '
-            '--answers closes each question as ruled by it, a user ruling only (PROPOSED)'
+            '--answers closes those open questions as ruled by it; --blocks keeps items from `task next` while it lives'
         ),
     ),
     (
@@ -371,7 +371,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         sent = _task_broadcast.ForgeBroadcast(cwd) if args.broadcast and not dry else None
         line = decide(slug, ' '.join(words), supersedes=args.supersedes or (), standing=args.standing,
                       broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry,
-                      reason=args.reason or '', answers=args.answers or ())  # fmt: skip
+                      reason=args.reason or '', answers=args.answers or (), blocks=args.blocks or ())  # fmt: skip
         return _dry(line, dry=dry)
     if verb in {'ratify', 'rulings'}:
         return _ruling_verbs(args, cwd)
