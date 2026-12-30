@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import time
 import tomllib
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
@@ -38,12 +39,14 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
 __all__ = [
-    'FallbackTransport', 'MailRefused', 'MailUnreachable', 'ServerTransport', 'heartbeat', 'server_for', 'server_url',
-    'transport_for',
+    'FallbackTransport', 'KeptLine', 'MailRefused', 'MailUnreachable', 'ServerTransport', 'heartbeat', 'server_for',
+    'server_url', 'transport_for',
 ]  # fmt: skip
 
 #: How many Gitea message ids a fallback cursor remembers (to skip their ingested copies on the server).
 SEEN_KEEP: Final = 500
+#: How long an idle connection is kept (:class:`KeptLine`): well under the minutes a front holds one.
+KEEP_S: Final = 60.0
 _SERVER_DOWN: Final = frozenset({502, 503, 504})
 
 
@@ -92,6 +95,58 @@ def server_url() -> str:
 def _message(row: Mapping[str, Any]) -> Message:
     return Message(str(row['id']), str(row['sender']), str(row['to']), str(row['harness']), str(row['at']),
                    str(row['body']), str(row.get('reply_to') or ''), str(row.get('origin') or ''))  # fmt: skip
+
+
+class KeptLine:
+    """A ``connect`` whose connection outlives its call: the next one skips the handshake (47 ms to 15, toolchain D298).
+
+    For ONE thread. A connection idle past :data:`KEEP_S`, or one whose answer was not read whole, is made anew: the
+    front closes an idle one after minutes, and a post into a closed connection could not be told from a lost answer.
+    """
+
+    def __init__(
+        self,
+        connect: Callable[[str, float], http.client.HTTPConnection] = forge_transport,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Connect through *connect*, once for as long as the connection serves."""
+        self._connect, self._clock = connect, clock
+        self._line: http.client.HTTPConnection | None = None
+        self._answer: http.client.HTTPResponse | None = None
+        self._host, self._used = '', 0.0
+
+    def __call__(self, host: str, timeout: float) -> http.client.HTTPConnection:
+        """The held connection to *host*, or a new one; its ``close`` is this object's."""
+        if self._line is not None and (host != self._host or self._clock() - self._used > KEEP_S):
+            self._drop()
+        if self._line is None:
+            self._line, self._host = self._connect(host, timeout), host
+        return cast('http.client.HTTPConnection', self)
+
+    def request(self, method: str, url: str, body: object = None, headers: Mapping[str, str] | None = None) -> None:
+        """``HTTPConnection.request`` on the held connection."""
+        self._answer = None
+        if self._line is not None:
+            self._line.request(method, url, body=cast('Any', body), headers=dict(headers or {}))
+
+    def getresponse(self) -> http.client.HTTPResponse:
+        """``HTTPConnection.getresponse`` of the held connection."""
+        if self._line is None:
+            raise http.client.NotConnected
+        self._answer = self._line.getresponse()
+        return self._answer
+
+    def close(self) -> None:
+        """Keep the connection when its answer was read whole and the server keeps it too; else close it."""
+        if self._answer is not None and self._answer.isclosed() and not self._answer.will_close:
+            self._used = self._clock()
+        else:
+            self._drop()
+
+    def _drop(self) -> None:
+        if self._line is not None:
+            self._line.close()
+        self._line = None
 
 
 @dataclass(frozen=True)
