@@ -9,6 +9,9 @@ ONE SIDE HOLDS A MESSAGE AT ANY TIME. ``<id>.out`` is taken by renaming it, by t
 post it itself, and a rename has one winner: a message is never posted twice. A hearer that is not live
 (:func:`live`: its beat is older than :data:`LIVE_S`) is not asked. A message taken and never answered is said as
 :class:`Unanswered`, never sent again: it may have arrived.
+
+``python -m dev_lab.dev.mailpost`` prints the spool's path: a sender that is no Python program (the session bridge's
+``mail_send`` tool) keeps the same rules there -- ``live``, ``<id>.out``, ``<id>.ans`` -- and starts no interpreter.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons import home as _home
 from lab_commons.compute.durable import atomic_write
+from lab_commons.log import emit
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -135,6 +139,10 @@ def sweep(now: float | None = None) -> None:
                 path.unlink()
         except OSError:
             continue  # its sender read it just now
+
+
+if __name__ == '__main__':
+    emit(str(spool()))
 
 
 # ORIGINAL: 2026-12-30, a send cost up to 3.4 s for a post answered in 0.05 s

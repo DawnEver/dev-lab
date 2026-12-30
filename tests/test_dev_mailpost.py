@@ -109,3 +109,11 @@ def test_a_send_loads_no_forge_client() -> None:
     assert 'dev_lab.dev.mailpost' in done.stdout
     for heavy in ('forgeclient', 'forgework', 'mailserver', 'mailverbs', 'netverb'):
         assert f"dev_lab.dev.{heavy}'" not in done.stdout, heavy
+
+
+def test_the_door_prints_the_spool_a_sender_outside_python_writes_to() -> None:
+    done = subprocess.run([sys.executable, '-m', 'dev_lab.dev.mailpost'], capture_output=True, text=True,
+                          encoding='utf-8', check=True)  # fmt: skip
+    printed = Path(done.stdout.strip())
+    assert printed.is_absolute()
+    assert printed.name == 'mailpost'
