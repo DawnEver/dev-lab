@@ -150,7 +150,7 @@ def test_a_kit_move_refused_by_a_held_tick_lock_says_so_and_fails(tmp_path: Path
 
     PLANTED CONTROL: any other failure of the move is said as a failed move, not as a held lock.
     """
-    for status, said, absent in ((75, 'held past 10 min by pid 4242 (', 'exited 75'), (1, 'exited 1', 'held past')):
+    for status, said, absent in ((75, 'held past 10 min by pid 99999999 (', 'exited 75'), (1, 'exited 1', 'held past')):
         here = tmp_path / str(status)
         target, env = _account(here, head=_OLD, tip=_NEW)
         target = replace(target, tick_wall=30 * 60)  # the layer's [schedule] tick_wall = "30 min"
@@ -158,7 +158,8 @@ def test_a_kit_move_refused_by_a_held_tick_lock_says_so_and_fails(tmp_path: Path
         Path(str(kit)).mkdir(parents=True)
         serve = Path(target.root) / 'serve'
         serve.mkdir()
-        holder = {'pid': 4242, 'created': None, 'since': '2026-12-03T10:00:00+00:00', 'wall_s': 1800.0, 'repo': 'x'}
+        # a pid past every system's largest: 4242 lived on a macOS runner (2026-12-30)
+        holder = {'pid': 99999999, 'created': None, 'since': '2026-12-03T10:00:00+00:00', 'wall_s': 1800.0, 'repo': 'x'}
         (serve / 'tick.lock.holder').write_text(json.dumps(holder), encoding='utf-8')
         stubs = here / 'stubs'
         flock = f'#!/bin/sh\necho "flock $*" >> "$STUBS/flock.argv"\nexit {status}\n'
@@ -168,7 +169,7 @@ def test_a_kit_move_refused_by_a_held_tick_lock_says_so_and_fails(tmp_path: Path
         done = _run(line.replace('export PATH="$HOME/.local/bin:$PATH" ', 'export '), env)
         assert done.returncode == status, done.stdout + done.stderr
         assert (
-            '[deploy] alice: waiting for tick.lock held by pid 4242 (no live process) '
+            '[deploy] alice: waiting for tick.lock held by pid 99999999 (no live process) '
             'since 2026-12-03T10:00:00+00:00, up to 10 min' in done.stdout
         ), done.stdout
         assert 'since 2026-12-03T10:00:00+00:00; the deploy below fails as BEHIND' in done.stdout or status != 75
