@@ -8,7 +8,7 @@ its own cursor); a comment line opening ``**<SEAT>:**`` or ``**<SEAT> or <SEAT>:
 a seat the task ledger assigns (:func:`ledger_seats`), wakes every session here whose subscribed tasks that seat
 holds (:func:`session_seats`) with the comment's id and first line -- once per session (:func:`wake`).
 
-MAIL (PROPOSED): a changed issue labeled :data:`~dev_lab.dev.mail.MAILBOX` is an addressee's inbox; each
+MAIL (PROPOSED): a changed issue labeled :data:`~dev_lab.dev.mailgitea.MAILBOX` is an addressee's inbox; each
 new message on it is delivered WHOLE to every session here whose subscribed tasks hold that seat, or whose id it is,
 once per session (:func:`hear_mailbox`).
 
@@ -34,6 +34,7 @@ from lab_commons import home as _home
 from dev_lab.dev import (
     _forgefeed_inbox,
     mail,
+    mailgitea,
     mailserver,
     native_session,
     sessionfeed,
@@ -47,7 +48,7 @@ from dev_lab.dev.issuecomments import IssueComment, issue_comments
 from dev_lab.dev.mailtransport import MailTransport
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Collection, Iterable, Mapping
     from pathlib import Path
 
     from dev_lab.dev.forge import Forge
@@ -148,13 +149,13 @@ def hear_mailbox(
 ) -> None:
     """Deliver each new message on inbox *thread* WHOLE to the sessions its addressee names, once per session.
 
-    The addressee (the title after :data:`~dev_lab.dev.mail.TITLE`) is a seat held by a session's subscribed tasks,
+    The addressee (the title after :data:`~dev_lab.dev.mailgitea.TITLE`) is a seat held by a session's subscribed tasks,
     or a session id; its messages are read through *transport* from the thread's own cursor (first sight: since its
     change).
     """
-    if not thread.title.startswith(mail.TITLE):
+    if not thread.title.startswith(mailgitea.TITLE):
         return
-    name = thread.title.removeprefix(mail.TITLE)
+    name = thread.title.removeprefix(mailgitea.TITLE)
     path = _board_cursor(thread)
     cursor = read_json(path) or {'since': thread.updated}
     messages, moved = transport.since(name, cursor)
@@ -177,15 +178,22 @@ def _server_cursor(name: str) -> Path:
     return feed_dir() / 'mail-server' / f'{name}.json'
 
 
+def addressees(held: Mapping[str, set[str]]) -> set[str]:
+    """Every name mail reaches a session of *held* under: its own id, and each seat it holds."""
+    return {*held, *(seat for seats in held.values() for seat in seats)}
+
+
 def hear_server(
-    server: mailserver.ServerTransport, held: Mapping[str, set[str]], *, machine: str, now: float | None = None
-) -> list[tuple[str, str]]:
+    server: mailserver.ServerTransport, held: Mapping[str, set[str]], *, machine: str, now: float | None = None,
+    only: Collection[str] | None = None,
+) -> list[tuple[str, str]]:  # fmt: skip
     """Deliver the server's new mail for each seat and session id in *held* to the sessions holding it; what was.
 
-    *held* is session -> the seats its subscribed tasks hold. Each addressee is read past its machine cursor (first
-    sight: the last :data:`FIRST_SIGHT_S`); each message reaches each holding session once (``mail/<id>`` in its
-    woken marks) and is receipted on the server. A ping is answered with a pong instead; a pong is for the waiting
-    ``mail ping`` and is delivered to no session. Answers ``(session, message id)`` per delivery or pong.
+    *held* is session -> the seats its subscribed tasks hold; *only* narrows the addressees read. Each addressee is
+    read past its machine cursor (first sight: the last :data:`FIRST_SIGHT_S`); each message reaches each holding
+    session once (``mail/<id>`` in its woken marks) and is receipted on the server. A ping is answered with a pong
+    instead; a pong is for the waiting ``mail ping`` and is delivered to no session. Answers ``(session, message id)``
+    per delivery or pong.
 
     A refused receipt never holds the mail back: every message is delivered and every cursor kept first, then the
     refusal is raised. Measured 2026-12-24: an older server refused each receipt, so a tick delivered one message.
@@ -193,7 +201,8 @@ def hear_server(
     floor = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime((time.time() if now is None else now) - FIRST_SIGHT_S))
     done: list[tuple[str, str]] = []
     unreceipted: mailserver.MailRefused | None = None
-    for name in sorted({*held, *(seat for seats in held.values() for seat in seats)}):
+    names = addressees(held)
+    for name in sorted(names if only is None else names & set(only)):
         path = _server_cursor(name)
         cursor = read_json(path)
         messages, moved = server.since(name, cursor)
@@ -266,10 +275,10 @@ def hear_feed(
                     (faults if faults is not None else []).append(
                         f'{thread.key} board comments: {str(failed).splitlines()[0]}'
                     )
-            if thread.kind == 'issue' and mail.MAILBOX in thread.labels:
+            if thread.kind == 'issue' and mailgitea.MAILBOX in thread.labels:
                 by_task = ledger_seats() if by_task is None else by_task
                 try:
-                    hear_mailbox(mail.GiteaMailbox(clients(forge)), thread, by_task, subs)
+                    hear_mailbox(mailgitea.GiteaMailbox(clients(forge)), thread, by_task, subs)
                 except (ForgeCallFailed, OSError, ValueError) as failed:
                     (faults if faults is not None else []).append(
                         f'{thread.key} inbox messages: {str(failed).splitlines()[0]}'

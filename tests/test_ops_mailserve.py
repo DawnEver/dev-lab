@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import pytest
 
-from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, mail
+from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, _forgefeed_mail, mail
 from dev_lab.dev.mailserver import (
     FallbackTransport,
     MailRefused,
@@ -298,6 +298,35 @@ def test_the_hearer_delivers_server_mail_unasked_once_and_receipts_it(base: str)
     assert [(r['session'], r['machine']) for r in sender.receipts(to_s)] == [('s1', 'm1')]
     assert _forgefeed_hear.hear_server(hearer, _held(), machine='m1') == []
     assert _forgefeed_inbox.take_unread('s1') == [], 'PLANTED CONTROL: a message reaches a session once'
+
+
+def test_one_held_request_is_the_bell_of_every_addressee(base: str) -> None:
+    sender = ServerTransport(base, 'tok-b')
+    first = int(sender.send('S', 'one', sender='x', harness='h'))
+    sender.send('U', "PLANTED CONTROL: nobody's here", sender='x', harness='h')
+    bell = ServerTransport(base, 'tok-a', wait=10.0)
+    assert bell.newest(['S', 's1', 'T'], 0) == {'S': first}
+    threading.Timer(0.3, lambda: sender.send('T', 'two', sender='x', harness='h')).start()
+    started = time.monotonic()
+    assert list(bell.newest(['S', 's1', 'T'], first)) == ['T']
+    assert time.monotonic() - started < 5
+    assert ServerTransport(base, 'tok-a').newest(['S', 's1'], first) == {}
+
+
+def test_mail_is_delivered_when_it_is_sent_not_at_the_next_pass(base: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Toolchain D298: a message waited up to a minute for the next pass."""
+    monkeypatch.setattr(_forgefeed_mail, '_server', lambda *_: ServerTransport(base, 'tok-a'))
+    monkeypatch.setattr(_forgefeed_mail, '_held', _held)
+    with _forgefeed_mail.beside(cast('Any', None), list, on=True, every_s=600.0):
+        time.sleep(0.5)
+        ServerTransport(base, 'tok-b').send('S', 'at once', sender='x', harness='h')
+        deadline, got = time.monotonic() + 5, []
+        while not got and time.monotonic() < deadline:
+            got = _forgefeed_inbox.take_unread('s1')
+            time.sleep(0.02)
+        ServerTransport(base, 'tok-b').send('S', 'lets the held request end', sender='x', harness='h')
+    assert len(got) == 1
+    assert 'at once' in got[0]
 
 
 def test_a_refused_receipt_holds_no_mail_back(base: str, monkeypatch: pytest.MonkeyPatch) -> None:

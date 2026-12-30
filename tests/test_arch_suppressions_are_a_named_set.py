@@ -907,7 +907,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/ops/mailserve.py',
         'PLC0415',
-        'from dev_lab.dev.mail import GiteaMailbox',
+        'from dev_lab.dev.mailgitea import GiteaMailbox',
     ): 'starts light: ops.config imports mailserve, so only the Gitea fallback reads the mail verb',
     (
         'src/dev_lab/dev/famfiles.py',

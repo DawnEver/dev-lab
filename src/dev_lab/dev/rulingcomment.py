@@ -7,7 +7,7 @@
   label, so it is read from the forge (D583), never from a number in ``TASK.md``.
 * ``RELAY-IS-NOT-DONE`` -- a comment that states a ruling (``ruling:``, ``RULED``) citing no ``D<n>``, or citing a
   ``D<n>`` no journal holds, relays a ruling nobody recorded. The door is the same: decide first, then cite the
-  ``D<n>`` it mints.
+  ``D<n>`` it mints. A fenced code block is data and is not read.
 
 Every other forge client is already refused (``FORGE-WRITE-VIA-*``), so the forge door is the one place a hand post is
 stopped. The journals read are EVERY task's, open or closed: a ruling of another task is cited as well as one's own
@@ -40,6 +40,8 @@ _DECIDE: Final = 'python -m dev_lab.dev.task decide "<text>" --broadcast'
 #: A comment that announces a ruling.
 _RULING: Final = re.compile(r'(?i:\bruling:)|\bRULED\b')
 _CITED: Final = re.compile(r'\bD(\d+)\b')
+#: A fenced code block, closed by its own fence or by the end: data and output, where nobody states or cites a ruling.
+_FENCED: Final = re.compile(r'^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)', re.MULTILINE | re.DOTALL)
 
 
 def tasks_for() -> tuple[Record, ...]:
@@ -67,9 +69,10 @@ def comment_refusal(number: int, body: str, labels: Iterable[str], tasks: tuple[
     if not tasks:
         return None
     held = {n for task in tasks for n, _, _ in task.journal.decisions}
-    cited = {int(n) for n in _CITED.findall(body)}
+    said_in = _FENCED.sub('', body)
+    cited = {int(n) for n in _CITED.findall(said_in)}
     missing = sorted(cited - held)
-    if not missing and not (_RULING.search(body) and not cited):
+    if not missing and not (_RULING.search(said_in) and not cited):
         return None
     said = f'cites {", ".join(f"D{n}" for n in missing)}, which no journal holds' if missing else 'cites no D<n>'
     return (

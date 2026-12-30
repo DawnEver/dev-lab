@@ -52,6 +52,15 @@ def test_a_journaled_ruling_or_plain_report_passes(body: str) -> None:
     assert rulingcomment.comment_refusal(432, body, (), (_task(),)) is None, body
 
 
+def test_a_fenced_block_is_data_and_cites_nothing() -> None:
+    fenced = 'the bytes:\n```\nRULED +D0/ D999\n```\n'
+    assert rulingcomment.comment_refusal(432, fenced, (), (_task(),)) is None
+    assert rulingcomment.comment_refusal(432, fenced.removesuffix('```\n'), (), (_task(),)) is None, 'left open'
+    assert rulingcomment.comment_refusal(432, fenced + 'per D999\n', (), (_task(),)) is not None, (
+        'PLANTED CONTROL: what follows the block is read'
+    )
+
+
 def test_no_readable_task_admits() -> None:
     assert rulingcomment.comment_refusal(432, 'ruling: D999', (), ()) is None
 

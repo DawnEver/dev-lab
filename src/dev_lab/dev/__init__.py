@@ -911,6 +911,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   ``MailTransport``: the server mailbox first, the forge's labeled inbox issues its fallback; the hearer delivers
   it whole.
 * :mod:`dev_lab.dev.mailtransport` -- the one interface addressed mail is carried through (PROPOSED).
+* :mod:`dev_lab.dev.mailgitea` -- the Gitea mail transport: one labeled inbox issue per addressee (PROPOSED).
 * :mod:`dev_lab.dev.mailserver` -- the forge-a1 server mailbox client, Gitea fallback only while it is unreachable,
   and the hearer's presence beat (PROPOSED).
 * :mod:`dev_lab.dev.sessionfeed` -- what each session hears (tasks, threads, its PRs), whatever its branch.

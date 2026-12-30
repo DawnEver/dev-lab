@@ -8,6 +8,8 @@ routes the allowlisted site's :data:`PATHS` to it beside the consent HTTPS door.
 * ``POST /dev-lab/mail`` ``{to, body, sender, harness, reply_to}`` -> ``{id}``.
 * ``GET /dev-lab/mail?to=<addr>&after=<id>&wait=<s>`` -> ``{messages, cursor}``: whole messages past the cursor,
   long-polled up to ``wait`` (capped at :data:`WAIT_MAX_S`).
+* ``GET /dev-lab/mail?for=<addr>,<addr>...&after=<id>&wait=<s>`` -> ``{newest}``: which of these addressees have mail
+  past the id, each with its newest: ONE held request is the bell of a whole machine (PROPOSED).
 * ``POST /dev-lab/presence`` ``{session, seat, harness, machine, hears}`` -> ``{ok}``: one session's heartbeat
   (``hears = server``: its machine's hearer delivers this mailbox to it unasked).
 * ``GET /dev-lab/presence`` -> ``{presence, addressees, harnesses}``: who is live (:data:`PRESENT_S`), who has mail,
@@ -47,6 +49,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 from lab_commons.log import emit
 
 from dev_lab.dev.forge import forge_of_url, forge_transport
+from dev_lab.dev.mailtransport import PREFIX
 from dev_lab.dev.tablequantity import quantity
 from dev_lab.ops.mailstore import DB_NAME, MailStore
 from dev_lab.supervise.card import installed_sha
@@ -54,10 +57,8 @@ from dev_lab.supervise.card import installed_sha
 if TYPE_CHECKING:
     from dev_lab.dev.mailtransport import MailTransport
 
-__all__ = ['PATHS', 'PREFIX', 'GiteaAuth', 'Mail', 'handler', 'ingest', 'main', 'serve', 'until_upgraded']
+__all__ = ['PATHS', 'GiteaAuth', 'Mail', 'handler', 'ingest', 'main', 'serve', 'until_upgraded']
 
-#: The prefix every mailbox path sits under; a client's base URL is ``https://<[ops.mail] site>`` + it.
-PREFIX: Final = '/dev-lab'
 #: The URL paths the server answers, inside the allowlisted Caddy site.
 PATHS: Final = (f'{PREFIX}/mail', f'{PREFIX}/presence', f'{PREFIX}/receipts')
 #: How often the running server looks whether an upgrade installed other code, in seconds.
@@ -190,11 +191,13 @@ def _get(store: MailStore, which: str, query: dict[str, str]) -> dict[str, Any]:
                 'harnesses': store.harnesses(now - HARNESS_S)}  # fmt: skip
     if which == 'receipts':
         return {'receipts': store.receipts(int(query.get('id') or 0))}
+    after, wait = int(query.get('after') or 0), min(float(query.get('wait') or 0), WAIT_MAX_S)
+    if names := {name for name in query.get('for', '').split(',') if name}:
+        return {'newest': store.newest(names, after, wait=wait)}
     if not (to := query.get('to', '').strip()):
-        msg = 'GET /mail needs ?to=<addressee>'
+        msg = 'GET /mail needs ?to=<addressee>, or ?for=<addressee>,<addressee>...'
         raise ValueError(msg)
-    after = int(query.get('after') or 0)
-    found = store.since(to, after, wait=min(float(query.get('wait') or 0), WAIT_MAX_S))
+    found = store.since(to, after, wait=wait)
     return {'messages': found, 'cursor': found[-1]['id'] if found else after}
 
 
@@ -253,7 +256,7 @@ def serve(store: MailStore, auth: GiteaAuth, port: int, *, host: str = '127.0.0.
 
 def _fallback(repo: str, token_file: str) -> MailTransport:
     from dev_lab.dev.forgework import Client  # noqa: PLC0415
-    from dev_lab.dev.mail import GiteaMailbox  # noqa: PLC0415
+    from dev_lab.dev.mailgitea import GiteaMailbox  # noqa: PLC0415
 
     return GiteaMailbox(Client(forge_of_url(repo), Path(token_file).read_text(encoding='utf-8').strip()))
 
