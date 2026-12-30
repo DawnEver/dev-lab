@@ -56,6 +56,7 @@ _DESCRIPTION: Final = re.compile(
     r'(?: env=(?P<env>[0-9a-f]+))?(?: policy=(?P<policy>[0-9a-f]+))?'
     r'(?: kept=(?P<kept>[0-9a-f]{12}:\d+(?:,[0-9a-f]{12}:\d+)*))?'
     r'(?: base=(?P<base>[0-9a-f]{12}))?'
+    r'(?: awaiting=(?P<awaiting>\d+))?'
     r'(?: carried from (?P<carried>[0-9a-f]{12}): (?:docs-only|every outcome carried by footprint))?'
     r'(?: cited from (?P<cited>[0-9a-f]{12}): same tree)?'
     r'(?: failing=(?P<failed>\d+): (?P<failing>.+?)(?:, \+\d+ more)?)?$'
@@ -77,6 +78,7 @@ class Part:
     env: str = ''  # the env key (POLICY_CHARS hex) of the run that judged it -- the SOURCE run's when carried or cited
     policy: str = ''  # the policy version (dev_lab.dev.verdictenv.verdict_policy) it was judged by
     base: str = ''  # an INCREMENTAL integration verdict's base: the sha12 whose PASS it extends (dev_lab.dev.increment)
+    awaiting: int = 0  # ids NOT run: long, and no reference judges them yet (dev_lab.dev.forgescope); never in ran
     failing: tuple[str, ...] = ()  # the first NAMED_FAILING red ids of a FAIL, sorted (module docstring)
     failed: int = 0  # how many ids of a FAIL are red; failing names at most NAMED_FAILING of them
 
@@ -99,9 +101,12 @@ class Part:
         env = f' env={self.env[:POLICY_CHARS]}' if self.env else ''
         policy = f' policy={self.policy[:POLICY_CHARS]}' if self.policy else ''
         base = f' base={self.base[:12]}' if self.base else ''
+        waits = f' awaiting={self.awaiting}' if self.awaiting else ''
         more = f', +{self.failed - len(self.failing)} more' if self.failed > len(self.failing) else ''
         failing = f' failing={self.failed}: {", ".join(self.failing)}{more}' if self.failed else ''
-        return f'scope={self.scope} ran={self.ran} hands={hands}{env}{policy}{kept}{base}{carried}{cited}{failing}'
+        return (
+            f'scope={self.scope} ran={self.ran} hands={hands}{env}{policy}{kept}{base}{waits}{carried}{cited}{failing}'
+        )
 
 
 def red_ids(cells: Mapping[str, TestCell]) -> list[str]:
@@ -157,6 +162,7 @@ def parsed(status: CommitStatus) -> Part | None:
         env=found['env'] or '',
         policy=found['policy'] or '',
         base=found['base'] or '',
+        awaiting=int(found['awaiting'] or 0),
         failing=tuple(found['failing'].split(', ')) if found['failing'] else (),
         failed=int(found['failed'] or 0),
     )

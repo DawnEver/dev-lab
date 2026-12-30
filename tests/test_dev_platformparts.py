@@ -66,6 +66,8 @@ def test_the_part_is_derived_strictly_from_the_run() -> None:
     )
     assert (part.ran, part.hands) == (3, {'femm': 1, 'femm+windows': 1})
     assert part.description() == 'scope=full ran=3 hands=femm:1,femm+windows:1'
+    waiting = platformparts.part_of(passing | {'awaiting': {'t::long': 900.0}})
+    assert (waiting.ran, waiting.awaiting) == (part.ran, 1), 'not run is counted apart, never as run'
     for bad in ('rejected', 'unavailable'):
         failing = platformparts.part_of(_record({'t::a': 'ok', 't::x': 'rejected', 't::y': bad}))
         assert (failing.result, failing.state) == (Conclusion.FAIL, 'failure'), 'a decided miss fails whatever else'

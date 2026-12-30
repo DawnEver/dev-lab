@@ -111,11 +111,10 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/liverun.py': 310,  # D170 (1): to be split
     'src/dev_lab/dev/netverb.py': 357,  # D170 (1): to be split
     'src/dev_lab/dev/oraclegc.py': 311,  # D170 (1): to be split
-    'src/dev_lab/dev/platformparts.py': 302,  # D170 (1): to be split
     'src/dev_lab/dev/reclaim.py': 367,  # D170 (1): to be split
     'src/dev_lab/dev/relock.py': 369,  # D170 (1): to be split; 2026-12-23: throwawaytree moved out
     'src/dev_lab/dev/roles.py': 327,  # D170 (1): to be split
-    'src/dev_lab/dev/task.py': 537,  # D170 (1): to be split
+    'src/dev_lab/dev/task.py': 395,  # D170 (1): to be split
     'src/dev_lab/dev/taskauthority.py': 349,  # D170 (1): to be split
     'src/dev_lab/dev/taskbacklog.py': 469,  # D170 (1): to be split
     'src/dev_lab/dev/taskclaim.py': 363,  # D170 (1): to be split
