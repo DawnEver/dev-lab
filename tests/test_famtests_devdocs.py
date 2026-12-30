@@ -141,4 +141,4 @@ def test_the_pinned_base_is_the_forge_url_at_the_locked_commit() -> None:
     gitea = lock.replace('https://github.com/', 'https://forge.example/')
     assert pinned_base(gitea) == f'https://forge.example/o/dev-lab/src/commit/{sha}/{CANONICAL_TREE}'
     with pytest.raises(ValueError, match='pins no git commit of dev-lab'):
-        pinned_base('[[package]]\nname = "dev-lab"\nsource = { editable = "." }\n')
+        pinned_base('[[package]]\nname = "dev-lab"\nsource = { editable = "../dev-lab" }\n')
