@@ -11,9 +11,10 @@ SAFE FOR A SHARED CHECKOUT with concurrent agents:
   common dir's, whichever worktree asked;
 * NEVER MID-WRITE: an ``index.lock`` of the main checkout or of any worktree keeps the run off, named;
 * NEVER A SILENT NO-OP: ``git maintenance run`` exits 0 having done nothing while ``objects/maintenance.lock``
-  exists, so that lock keeps the run off, named with its age; one older than :data:`_RUN_S` with no git process in
-  the repository is cleared (the :func:`dev_lab.dev.indexlock.clear` convention) and the run proceeds; a run that
-  leaves a due store's reading unchanged says FAILED;
+  exists, so that lock keeps the run off, named with its age; one older than :data:`_RUN_S` is cleared and the run
+  proceeds unless a git process at least as old works in the repository: one that started after the lock cannot hold
+  it, and on a busy checkout some git always runs (2026-12-30: two stores went a week unpacked behind a dead lock); a
+  run that leaves a due store's reading unchanged says FAILED;
 * NO AGGRESSIVE PRUNE: ``gc`` keeps git's own ``gc.pruneExpire`` (two weeks by default), so an object a concurrent
   verb just wrote and has not yet referenced survives; nothing here passes ``--prune=now`` or ``--aggressive``.
 
@@ -115,13 +116,13 @@ def _maintenance_lock(
     held = f'kept     {common}  (objects/maintenance.lock held since {since}; nothing was run'
     if now - mtime <= _RUN_S:
         return f'{held}, the next tick retries)', False
-    if running := git_running(trees, census):
-        return f'{held}; past the {_RUN_S} s run bound but git pid {running.pid} runs in this repo)', False
+    if running := git_running(trees, lambda: [p for p in census() if p.age_s is None or p.age_s >= now - mtime]):
+        return f'{held}; past the {_RUN_S} s run bound but git pid {running.pid} has run since before it)', False
     try:
         lock.unlink()
     except OSError as exc:
         return f'{held}; STALE, removing it failed ({exc}): remove {lock.as_posix()}, then repomaint --apply)', False
-    return f'cleared  {lock}  ({(now - mtime) / 3600:.0f} h old, no git process in this repo)', True
+    return f'cleared  {lock}  ({(now - mtime) / 3600:.0f} h old, no git process of this repo is)', True
 
 
 def maintain(

@@ -27,8 +27,8 @@ def git_timed_out(stage: str, slow: subprocess.TimeoutExpired) -> str:
     return (
         f'[githooks] {stage}: GITHOOKS-GIT-FAILED -- `{_shown(slow.cmd)}` outran its {slow.timeout:g}s wall and was '
         f'stopped. The hooks could not read what this {stage} changes (that range is what was being read). '
-        f'Door: retry the {stage}; if it recurs, run `git maintenance run` (a commit-graph makes the walk cheap) '
-        f'and retry.'
+        f'Door: retry the {stage}; if it recurs, run `python -m dev_lab.dev.repomaint --apply` (a packed store '
+        f'and its commit-graph make the walk cheap) and retry.'
     )
 
 
@@ -39,7 +39,7 @@ def git_failed(stage: str, failed: subprocess.CalledProcessError) -> str:
         return (
             f'[githooks] {stage}: GITHOOKS-GIT-FAILED -- `{shown}` was killed (exit {failed.returncode}), most often '
             f'by a wall. The hooks could not read what this {stage} changes (that range is what was being read). '
-            f'Door: retry the {stage}; if it recurs, run `git maintenance run` and retry.'
+            f'Door: retry the {stage}; if it recurs, run `python -m dev_lab.dev.repomaint --apply` and retry.'
         )
     said = (failed.stderr or '').strip() if isinstance(failed.stderr, str) else ''
     return (

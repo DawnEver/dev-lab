@@ -13,6 +13,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from lab_commons.census import Process
+
 from dev_lab.dev import repomaint, sessioncheck
 
 _GIT = shutil.which('git') or 'git'
@@ -143,6 +145,19 @@ def test_a_stale_maintenance_lock_no_git_holds_is_cleared_and_the_run_proceeds(t
     lines = repomaint.maintain(root, census=list)
     assert any(line.startswith('cleared') and 'maintenance.lock' in line for line in lines), lines
     assert _measured(root).loose == 0
+
+
+def test_only_a_git_process_older_than_the_maintenance_lock_can_hold_it(tmp_path: Path) -> None:
+    """2026-12-30: some git always runs in a busy checkout, so a dead lock kept two stores unpacked for a week."""
+    root = _repo(tmp_path)
+    lock = root / '.git' / 'objects' / 'maintenance.lock'
+    lock.write_text('', encoding='utf-8')
+    old = time.time() - 2 * repomaint._RUN_S
+    os.utime(lock, (old, old))
+    holder, passer = (Process(5, 1, 'git', 'git status', age, str(root)) for age in (3.0 * repomaint._RUN_S, 9.0))
+    assert repomaint.maintain(root, census=lambda: (passer, holder))[0].startswith('kept')
+    assert lock.exists()
+    assert repomaint.maintain(root, census=lambda: (passer,))[0].startswith('cleared')
 
 
 def test_a_run_that_changes_nothing_while_due_fails_loud(tmp_path: Path, monkeypatch) -> None:

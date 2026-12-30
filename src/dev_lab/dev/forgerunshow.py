@@ -31,7 +31,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from lab_commons.hpc.pytest_item import badness
+from lab_commons.hpc.pytest_item import DECIDED, badness
 from lab_commons.log import emit
 
 from dev_lab.dev import forgerunpost, forgesupersede, forgewithdraw
@@ -70,12 +70,16 @@ _NOT_FAILING: Final = frozenset({('unavailable', 'resource')})
 
 
 #: The in-flight progress phrase :func:`rerun_words` writes, as a reader finds it (``forge queue``).
-RERUN: Final = re.compile(r'\b\d+ ids? run again over \d+ rounds?\b')
+RERUN: Final = re.compile(r'\b\d+ red, \d+ without an answer over \d+ rounds?\b')
 
 
-def rerun_words(lost: int, rounds: int) -> str:
-    """``N ids run again over R rounds``: what failed or was cut so far, short enough for a status description."""
-    return f'{lost} id{"s" * (lost != 1)} run again over {rounds} round{"s" * (rounds != 1)}'
+def rerun_words(lost: Sequence[Mapping[str, Any]], rounds: int) -> str:
+    """``N red, M without an answer over R rounds``, short enough for a status description.
+
+    A red is decided and never run again; what gave no answer (killed for memory, cut at a wall) is.
+    """
+    red = sum(one['kind'] in DECIDED for one in lost)
+    return f'{red} red, {len(lost) - red} without an answer over {rounds} round{"s" * (rounds != 1)}'
 
 
 def show_command(sha: str) -> str:
@@ -114,15 +118,15 @@ def ledger(client: Client, sha: str, part: str, rounds: Sequence[Mapping[str, An
 
 def publish_rounds(
     client: Client, run: Run, cluster: Cluster, say: Callable[[str], None], tag: str
-) -> tuple[Run, int, int]:
+) -> tuple[Run, list[Mapping[str, Any]], int]:
     """Post the run's folded rounds as its ledger once a new one folds (user ruling 2026-10-31: readable without ssh).
 
-    Returns the run, how many ids its rounds lost so far and over how many folded rounds. A failed post is retried
+    Returns the run, what its rounds lost so far and over how many folded rounds. A failed post is retried
     next tick, never fatal.
     """
     rounds = cluster.rounds(run)
     folded = posted_rounds(rounds)
-    lost = sum(len(one['lost']) for one in folded)
+    lost = [loss for one in folded for loss in one['lost']]
     if len(folded) <= run.rounds_posted:
         return run, lost, len(folded)
     try:
@@ -130,7 +134,7 @@ def publish_rounds(
     except ForgeCallFailed as failed:
         say(f'{tag}: could not publish round {len(folded) - 1}: {failed}')
         return run, lost, len(folded)
-    say(f'{tag}: published round {len(folded) - 1} ({lost} id(s) lost so far)')
+    say(f'{tag}: published round {len(folded) - 1} ({len(lost)} id(s) lost so far)')
     return forgerunpost.step(run, rounds_posted=len(folded)), lost, len(folded)
 
 
