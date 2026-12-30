@@ -15,7 +15,7 @@ from _ops_fixtures import git, unstaged
 from test_ops_upgrade_installs_the_locked_family import LOCK, OLD, TIP, _config
 
 from dev_lab.ops import __main__ as ops_main
-from dev_lab.ops import configdoor, install, upgradefollow
+from dev_lab.ops import configbounds, install, upgradefollow
 from dev_lab.ops.upgradefollow import Line
 
 FOLLOW = 'follow = "main"\n'
@@ -168,8 +168,8 @@ def test_the_verb_refuses_without_a_declaration(tmp_path: Path) -> None:
 
 
 def test_follow_is_boundary_and_its_schedule_routine() -> None:
-    assert configdoor.boundary(('ops.upgrade.follow',)) == ('ops.upgrade.follow',)
-    assert configdoor.boundary(('ops.upgrade.schedule',)) == ()
+    assert configbounds.boundary(('ops.upgrade.follow',)) == ('ops.upgrade.follow',)
+    assert configbounds.boundary(('ops.upgrade.schedule',)) == ()
 
 
 def test_a_follow_declaration_renders_a_root_timer(tmp_path: Path) -> None:

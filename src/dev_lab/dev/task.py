@@ -261,9 +261,9 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if dry:
             return _dry(f'[task] would close {words[0]} and archive it to {where.as_posix()}', dry=dry)
         return f'[task] closed {words[0]}; archived to {where.as_posix()}'
-    if args.ruling and verb != 'allocate':
+    if args.ruling and verb not in taskbatch.RULED:
         raise _usage(verb)
-    if verb in {'request', 'apply', 'own', 'seat', 'modules', 'allocate', 'roles'}:
+    if verb in {'request', 'apply', 'own', 'seat', 'modules', 'allocate', 'release', 'roles'}:
         try:
             return _dry(taskbatch.run(verb, words, cwd=cwd, seat=args.seat or '', dry_run=dry,
                                       ruling=args.ruling or ''), dry=dry)  # fmt: skip

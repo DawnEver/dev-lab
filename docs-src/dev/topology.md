@@ -248,7 +248,7 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
 | repo declarations | each `pyproject.toml` | `[tool.dev_lab.integrator]`, `.review`, `.protection`, `.ci` | `dev_lab.dev.lanepolicy`, `forgeprotect`, `ciworkflows` |
 | host file | `/etc/dev-lab/supervise.toml`, reviewed as `hosts/<server>.toml` | `[ops.*]`, `[components.*]`, `[alerts]`, `[cycle]` | `dev_lab.ops.config`, `dev_lab.supervise.config` |
 
-- A host file changes only through `config apply` (`dev_lab.ops.configdoor`): routine keys (`configdoor.ROUTINE`)
+- A host file changes only through `config apply` (`dev_lab.ops.configdoor`): routine keys (`configbounds.ROUTINE`)
   on the operator's word, every other key with an `ops.config` credential bound to the candidate's sha256. A host
   whose `[ops.config]` declares a `schedule` runs `config tick`: routine changes merged in the host-configuration
   repo apply by themselves; a boundary change is parked until consented ([forge](forge.md#changing-a-forge-hosts-configuration)).

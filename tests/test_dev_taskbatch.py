@@ -14,6 +14,7 @@ import pytest
 from _task_ledger import on_branch, open_task, plant_ledger, typed, typed_payload
 
 from dev_lab.dev import (
+    _task_allocation,
     _task_fields,
     _task_ruling,
     hostclass,
@@ -453,17 +454,17 @@ def test_an_allocation_lands_in_task_md_only_through_the_users_grant(
     monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
     _open('toolchain', _Forge())
     with pytest.raises(taskauthority.AuthorityRefused, match='allocate task toolchain'):
-        taskbatch.set_allocation('toolchain', 'boxa', 'jmag')
+        _task_allocation.set_allocation('toolchain', 'boxa', 'jmag')
     assert task.main(['request', 'allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
     _hook(f'approve {_code(capsys.readouterr().out)}')
     assert task.main(['allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
     head = (ledger / 'toolchain' / 'TASK.md').read_text(encoding='utf-8')
     assert 'allocations: ["boxa:jmag"]' in head
-    assert taskbatch.allocations_of(head) == ['boxa:jmag']
+    assert _task_allocation.allocations_of(head) == ['boxa:jmag']
     journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
     assert 'progress: allocation: boxa:jmag (authority' in journal
     with pytest.raises(TaskRefused, match='already allocates boxa:jmag'):
-        taskbatch.set_allocation('toolchain', 'boxa', 'jmag')
+        _task_allocation.set_allocation('toolchain', 'boxa', 'jmag')
 
 
 @pytest.mark.usefixtures('ledger')
@@ -523,7 +524,7 @@ def test_a_journaled_user_ruling_allocates_with_no_second_code(ruled: Path, tmp_
     ref = _ruled(ruled, 7, f'{_CLAUSE}: the seat computes there.', _WORDS)
     before = len(taskgrantstore.events(ruled))
     assert task.main(['allocate', 'alpha', 'boxa', 'jmag', '--ruling', ref], cwd=tmp_path) == 0
-    assert taskbatch.allocations_of((ruled / 'alpha' / 'TASK.md').read_text(encoding='utf-8')) == ['boxa:jmag']
+    assert _task_allocation.allocations_of((ruled / 'alpha' / 'TASK.md').read_text(encoding='utf-8')) == ['boxa:jmag']
     journal = (ruled / 'alpha' / 'JOURNAL.md').read_text(encoding='utf-8')
     assert 'allocation: boxa:jmag (authority rulings:D7)' in journal, 'the row says which ruling settled it'
     assert len(taskgrantstore.events(ruled)) == before, 'no grant is spent or made'
@@ -553,8 +554,8 @@ def test_a_ruling_grants_only_what_the_users_own_words_name(
     typed(typed_words)
     ref = _ruled(ruled, 7, text, words)
     with pytest.raises(taskauthority.AuthorityRefused, match=why):
-        taskbatch.set_allocation('alpha', 'boxa', 'jmag', ruling=ref)
-    assert taskbatch.allocations_of((ruled / 'alpha' / 'TASK.md').read_text(encoding='utf-8')) == []
+        _task_allocation.set_allocation('alpha', 'boxa', 'jmag', ruling=ref)
+    assert _task_allocation.allocations_of((ruled / 'alpha' / 'TASK.md').read_text(encoding='utf-8')) == []
 
 
 def test_a_superseded_an_unmarked_and_an_absent_ruling_grant_nothing(ruled: Path) -> None:
@@ -566,7 +567,7 @@ def test_a_superseded_an_unmarked_and_an_absent_ruling_grant_nothing(ruled: Path
     for cited, why in ((ref, 'D8 supersedes it'), ('rulings:D9', "not marked the user's"),
                        ('rulings:D5', 'no such decision'), ('D7', 'is no <task>:D<n>')):  # fmt: skip
         with pytest.raises(taskauthority.AuthorityRefused, match=re.escape(why)):
-            taskbatch.set_allocation('alpha', 'boxa', 'jmag', ruling=cited)
+            _task_allocation.set_allocation('alpha', 'boxa', 'jmag', ruling=cited)
 
 
 def test_words_only_a_compaction_summary_holds_are_not_the_users(ruled: Path) -> None:
@@ -574,7 +575,7 @@ def test_words_only_a_compaction_summary_holds_are_not_the_users(ruled: Path) ->
     typed(f'Summary: the user said {_WORDS}', origin=None, isCompactSummary=True, isVisibleInTranscriptOnly=True)
     ref = _ruled(ruled, 7, _CLAUSE, _WORDS)
     with pytest.raises(taskauthority.AuthorityRefused, match='not proven here'):
-        taskbatch.set_allocation('alpha', 'boxa', 'jmag', ruling=ref)
+        _task_allocation.set_allocation('alpha', 'boxa', 'jmag', ruling=ref)
     with pytest.raises(taskproof.Unsaid):
         taskproof.user_said(_WORDS, 's')
     typed(_WORDS)
@@ -585,12 +586,93 @@ def test_an_account_is_named_as_the_user_says_it(ruled: Path) -> None:
     """The host row is ``<cluster>-<account>``; the user says the account alone."""
     typed('acct1 is for BOXSEAT-1 to use')
     ref = _ruled(ruled, 7, 'allocate alpha hpc-acct1 hpc-acct1', 'acct1 is for BOXSEAT-1 to use')
-    assert _task_ruling.consent(ruled, ref, 'alpha', 'hpc-acct1', 'hpc-acct1') == ref
+    assert _task_ruling.consent(ruled, ref, 'alpha', 'hpc-acct1', 'hpc-acct1', verb='allocate') == ref
 
 
-def test_task_help_lists_allocate(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+def _held(ledger: Path, slug: str) -> list[str]:
+    return _task_allocation.allocations_of((ledger / slug / 'TASK.md').read_text(encoding='utf-8'))
+
+
+def test_a_release_drops_an_entry_only_through_the_users_grant(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An allocation the user moves is dropped through the door, never by editing TASK.md by hand."""
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('toolchain', _Forge())
+    assert task.main(['request', 'allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    with pytest.raises(taskauthority.AuthorityRefused, match='release task toolchain'):
+        _task_allocation.release_allocation('toolchain', 'boxa', 'jmag')
+    assert _held(ledger, 'toolchain') == ['boxa:jmag'], 'refused, nothing is dropped'
+    assert task.main(['request', 'release', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['release', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    assert _held(ledger, 'toolchain') == []
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: allocation released: boxa:jmag (authority' in journal
+
+
+@pytest.mark.usefixtures('ledger')
+def test_a_release_of_an_entry_the_task_does_not_hold_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('toolchain', _Forge())
+    with pytest.raises(TaskRefused, match=r'(?s)no boxa:femm \(its allocations: none\).*task release toolchain'):
+        taskbatch.run('request', ['release', 'toolchain', 'boxa', 'femm'], cwd=tmp_path)
+    with pytest.raises(TaskRefused, match='allocates no boxa:femm'):
+        _task_allocation.release_allocation('toolchain', 'boxa', 'femm')
+
+
+def test_a_moved_allocation_is_released_under_the_users_ruling(ruled: Path, tmp_path: Path) -> None:
+    """A user moves a seat to another account: the old entry goes, and the words need name only the task or seat."""
+    with (tmp_path / 'hosts-config' / 'hosts' / 'boxa.toml').open('a', encoding='utf-8') as out:
+        out.write('\n[dev.vendors.femm]\nseats = 1\n')
+    typed(_WORDS)
+    _task_allocation.set_allocation('alpha', 'boxa', 'jmag', ruling=_ruled(ruled, 7, _CLAUSE, _WORDS))
+    moved = 'change BOXSEAT-1 to femm on boxa'
+    typed(moved)
+    ref = _ruled(ruled, 8, 'allocate alpha boxa femm; release alpha boxa jmag: the seat moved.', moved)
+    assert task.main(['allocate', 'alpha', 'boxa', 'femm', '--ruling', ref], cwd=tmp_path) == 0
+    assert _held(ruled, 'alpha') == ['boxa:jmag', 'boxa:femm'], 'the state a consumer refuses as ambiguous'
+    assert task.main(['release', 'alpha', 'boxa', 'jmag', '--ruling', ref], cwd=tmp_path) == 0
+    assert _held(ruled, 'alpha') == ['boxa:femm']
+    assert 'allocation released: boxa:jmag (authority rulings:D8)' in (ruled / 'alpha' / 'JOURNAL.md').read_text(
+        encoding='utf-8'
+    )
+
+
+@pytest.mark.parametrize(
+    ('text', 'words', 'why'),
+    [
+        ('allocate alpha boxa jmag', 'BOXSEAT-1 drops it', 'its text does not hold "release alpha boxa jmag"'),
+        ('release alpha boxa jmag', 'toolchain drops jmag on boxa', 'name neither alpha nor its seat'),
+    ],
+    ids=['no release clause', 'the words name no task'],
+)
+def test_a_ruling_releases_only_what_its_text_and_the_users_words_hold(
+    ruled: Path, text: str, words: str, why: str
+) -> None:
+    typed(_WORDS)
+    _task_allocation.set_allocation('alpha', 'boxa', 'jmag', ruling=_ruled(ruled, 7, _CLAUSE, _WORDS))
+    typed(words)
+    with pytest.raises(taskauthority.AuthorityRefused, match=re.escape(why)):
+        _task_allocation.release_allocation('alpha', 'boxa', 'jmag', ruling=_ruled(ruled, 8, text, words))
+    assert _held(ruled, 'alpha') == ['boxa:jmag']
+
+
+def test_task_help_lists_allocate_and_release(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     assert task.main(['help'], cwd=tmp_path) == 0
-    assert 'allocate <slug> <host> <account|software> [--ruling <task>:D<n>]' in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert 'allocate <slug> <host> <account|software> [--ruling <task>:D<n>]' in said
+    assert 'release <slug> <host> <account|software> [--ruling <task>:D<n>]' in said
 
 
 def _light_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

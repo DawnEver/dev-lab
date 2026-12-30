@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 from dev_lab.ops.config import ConfigSource
-from dev_lab.ops.configdoor import FAMILY_KEY, ConfigRefused, Family, apply, boundary, digest, fetch, tick
+from dev_lab.ops.configbounds import boundary
+from dev_lab.ops.configdoor import FAMILY_KEY, ConfigRefused, Family, apply, digest, fetch, tick
 
 _PLANTED = 'planted-' + 'x' * 12  # a stand-in read credential, asserted never to leak
 

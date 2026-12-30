@@ -20,6 +20,8 @@ Every role is generic; a deployment is the ``[ops]`` table of the host's supervi
 * :mod:`dev_lab.ops.mailserve` -- the server mailbox and presence (``[ops.mail]``, PROPOSED): one append-only log
   (:mod:`dev_lab.ops.mailstore`), forge-token auth, ingest of the Gitea fallback on recovery;
 * :mod:`dev_lab.ops.install` -- render the systemd units, sshd drop-in and sudoers line the config asks for.
+* :mod:`dev_lab.ops.configbounds` -- which keys of a host`s config are the security boundary; taking away is routine.
+* :mod:`dev_lab.ops.sudoers` -- ``visudo`` reads every sudoers file before an install places it.
 * :mod:`dev_lab.ops.configdoor` -- ``config apply``: the ONE way the host's config changes; routine keys on the
   operator's word, the security boundary only with an ``ops.config`` consent credential for exactly that file.
 * :mod:`dev_lab.ops.familykeys` -- FAMILY-KEY-DECLARED, the retiring side: a family file keeps every key the

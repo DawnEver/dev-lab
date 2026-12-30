@@ -8,7 +8,8 @@ from typing import Any
 
 import pytest
 
-from dev_lab.ops.configdoor import ConfigRefused, apply, boundary, changes, digest
+from dev_lab.ops.configbounds import boundary, changes, narrowed
+from dev_lab.ops.configdoor import ConfigRefused, apply, digest
 from dev_lab.ops.consent.credential import ConsentRefused
 
 LIVE = """\
@@ -57,6 +58,32 @@ def test_a_sudo_list_change_is_refused_without_consent(tmp_path: Path) -> None:
     with pytest.raises(ConfigRefused, match=r'ops\.access\.commands'):
         apply(live, candidate, loads=_ok, checks={}, run=_green)
     assert live.read_text(encoding='utf-8') == LIVE
+
+
+def test_a_sudo_list_that_only_lost_a_row_applies_without_a_code(tmp_path: Path) -> None:
+    # 2026-12-30: a command admitted for ONE upgrade cost the user a second code to take it away again.
+    more = LIVE.replace('status *"]', 'status *", "/usr/local/bin/once upgrade"]')
+    live = _live(tmp_path)
+    live.write_text(more, encoding='utf-8')
+    done = apply(live, LIVE, loads=_ok, checks={}, run=_green)
+    assert (done.changed, done.boundary) == (('ops.access.commands',), ())
+    assert live.read_text(encoding='utf-8') == LIVE
+
+
+@pytest.mark.parametrize(
+    ('held', 'kept'),
+    [
+        (['a', 'b'], ['a', 'c']),  # one lost, one gained
+        (['a'], ['a', 'b']),
+        (['a', '!b'], ['a']),  # what is lost DENIED something
+        (['a'], 'a'),
+        (['a', 'b'], ['b', 'a']),  # only the order: nothing was taken away, and sudoers reads the last match
+    ],
+)
+def test_any_other_change_of_the_sudo_list_stays_boundary(held: object, kept: object) -> None:
+    old, new = ({'ops': {'access': {'commands': value}}} for value in (held, kept))
+    assert narrowed(old, new) == frozenset()
+    assert narrowed({'ops': {'python': ['a', 'b']}}, {'ops': {'python': ['a']}}) == frozenset(), 'no list of admissions'
 
 
 def test_an_unlisted_key_is_boundary_by_default() -> None:

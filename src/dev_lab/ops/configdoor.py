@@ -7,9 +7,13 @@ root, as whom, who may log in and how -- and changes only with a ``ops.config`` 
 with their code, whose ``subject`` is the SHA-256 of exactly the candidate file (so it consents to that text, not to
 "some change").
 
-The list of routine keys is an ALLOWLIST (:data:`ROUTINE`): a key no pattern names is boundary, so a new table is
-guarded until somebody argues it routine. Why so narrow: the configuration renders the sudoers line, the units' users
-and interpreters and the probe commands, so a free hand on it is a free hand on root.
+The list of routine keys is an ALLOWLIST (:data:`~.configbounds.ROUTINE`): a key no pattern names is boundary, so a
+new table is guarded until somebody argues it routine. Why so narrow: the configuration renders the sudoers line, the
+units' users and interpreters and the probe commands, so a free hand on it is a free hand on root.
+
+A CHANGE THAT ONLY TAKES AWAY IS ROUTINE (user ruling 2026-12-30, :func:`~.configbounds.narrowed`): each entry of a
+:data:`~.configbounds.NARROWABLE` list admits one thing, so a list that only lost some admits less than the user
+consented to. A credential is for giving a host more, never for giving it less.
 
 An accepted candidate is loaded by the CURRENT code before anything is written, the live file is backed up beside
 itself, the candidate replaces it atomically, and the install self-check (:func:`dev_lab.ops.upgrade.checks`) runs;
@@ -36,7 +40,6 @@ routine tick already uses), never from a local ``--from`` file. Once it exists, 
 
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import json
 import os
@@ -53,13 +56,14 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.ops import clientkeys
+from dev_lab.ops.configbounds import boundary, changes, narrowed
 
 if TYPE_CHECKING:
     from dev_lab.ops.config import ConfigSource
 
 __all__ = [
-    'ACTION', 'ANCHOR', 'FAMILY_KEY', 'ROUTINE', 'UNCHANGED', 'Applied', 'ConfigRefused', 'Family', 'Fetched', 'anchor',
-    'apply', 'boundary', 'changes', 'digest', 'fetch', 'git_with_env', 'loadable', 'local_subject', 'pending',
+    'ACTION', 'ANCHOR', 'FAMILY_KEY', 'UNCHANGED', 'Applied', 'ConfigRefused', 'Family', 'Fetched', 'anchor',
+    'apply', 'digest', 'fetch', 'git_with_env', 'loadable', 'local_subject', 'pending',
     'same_source', 'tick', 'unsettled_subject', 'with_clients',
 ]  # fmt: skip
 
@@ -68,29 +72,6 @@ ACTION: Final = 'ops.config'
 
 #: The ``[ops.*]`` table a host that verifies nothing yet takes from the reviewed source with no credential.
 ANCHOR: Final = 'consent_client'
-
-#: Dotted key patterns (fnmatch) a change may touch WITHOUT consent. Everything else is the security boundary.
-ROUTINE: Final[tuple[str, ...]] = (
-    'cycle.*',
-    'components.disk_usage.*',
-    'components.host_pressure.*',
-    'components.http_health.*',
-    'components.process_monitor.*',
-    'components.log_scanner.*',
-    'components.heartbeat.*',
-    'components.progress_tracker.*',
-    'ops.repos',
-    'ops.*.repos',
-    'ops.*.schedule',
-    'ops.*.tick',
-    'ops.*.memory_max',
-    'ops.*.memory_high',
-    'ops.breakglass.min_reason',
-    'ops.breakglass.wave_ceiling',
-    'ops.breakglass.max_merges_max',
-    'ops.backup.keep*',
-    'ops.backup.retention*',
-)
 
 #: The standing refusal ``config apply --subject`` names when the live file already IS the candidate: a code spent on
 #: it would apply nothing (and ``devhost admit`` reads it as "every declared key is already admitted").
@@ -152,28 +133,6 @@ def digest(text: str, family: Family | None = None) -> str:
         return hashlib.sha256(text.encode('utf-8')).hexdigest()
     bound = f'{text}\0family {family.to.as_posix()}\0{family.text}'
     return hashlib.sha256(bound.encode('utf-8')).hexdigest()
-
-
-def _flat(table: Mapping[str, Any], prefix: str = '') -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in table.items():
-        dotted = f'{prefix}{key}'
-        if isinstance(value, Mapping):
-            out |= _flat(value, f'{dotted}.')
-        else:
-            out[dotted] = value
-    return out
-
-
-def changes(old: Mapping[str, Any], new: Mapping[str, Any]) -> tuple[str, ...]:
-    """Every dotted key added, removed or changed between two parsed configurations, sorted."""
-    before, after = _flat(old), _flat(new)
-    return tuple(sorted(key for key in before.keys() | after.keys() if before.get(key, ...) != after.get(key, ...)))
-
-
-def boundary(changed: tuple[str, ...]) -> tuple[str, ...]:
-    """The keys of *changed* no :data:`ROUTINE` pattern admits."""
-    return tuple(key for key in changed if not any(fnmatch.fnmatchcase(key, pattern) for pattern in ROUTINE))
 
 
 def git_with_env(argv: list[str], env: Mapping[str, str]) -> tuple[int, str]:
@@ -464,9 +423,10 @@ def pending(live: Path, candidate: str, family: Family | None = None) -> tuple[s
 
 def _changed(live: Path, new: Mapping[str, Any], family: Family | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """``(changed, boundary)`` keys of the host file, plus :data:`FAMILY_KEY` (boundary) when the family file moved."""
-    changed = changes(tomllib.loads(live.read_text(encoding='utf-8')), new)
+    old = tomllib.loads(live.read_text(encoding='utf-8'))
+    changed = changes(old, new)
     moved = (FAMILY_KEY,) if family is not None and family.changed() else ()
-    return changed + moved, boundary(changed) + moved
+    return changed + moved, boundary(changed, narrowed(old, new)) + moved
 
 
 def _stamp(now: Callable[[], datetime]) -> str:

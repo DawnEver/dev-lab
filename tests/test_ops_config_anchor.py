@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.ops import configdoor, configverbs, upgrade
+from dev_lab.ops import configbounds, configdoor, configverbs, upgrade
 from dev_lab.ops.config import ConfigSource, OpsConfig
 from dev_lab.ops.configdoor import anchor
 
@@ -60,7 +60,7 @@ def test_a_fresh_host_takes_the_client_table_from_main(tmp_path: Path) -> None:
     assert table['endpoint'] == 'consent@issuer.example'
     assert _client(live) == tomllib.loads(MAIN)['ops']['consent_client']
     assert backup.read_text(encoding='utf-8') == LIVE
-    assert configdoor.changes(tomllib.loads(live.read_text(encoding='utf-8')), tomllib.loads(MAIN)) == ()
+    assert configbounds.changes(tomllib.loads(live.read_text(encoding='utf-8')), tomllib.loads(MAIN)) == ()
 
 
 def test_a_host_holding_the_table_keeps_it_even_when_main_differs(tmp_path: Path) -> None:
