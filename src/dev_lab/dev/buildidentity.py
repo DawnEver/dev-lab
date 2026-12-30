@@ -54,7 +54,7 @@ _Editable = tuple[str, metadata.Distribution, Path, bool]
 __all__ = [
     'SOURCE', 'STAMP', 'UNSTAMPED', 'built_by_maturin', 'declared', 'identity', 'inputs_root', 'installed',
     'keyed_lines', 'main',
-    'native_suffix',
+    'native_suffix', 'outside',
     'refusal', 'reinstall', 'sources', 'stamp', 'stamp_target',
     'stamped', 'synced', 'target_refusal',
 ]  # fmt: skip
@@ -169,6 +169,16 @@ def identity(root: Path) -> str:
     seat kept, or fetched, a native that computed with the old table. Outside git, every file under *root* but build
     output (:data:`_NOT_INPUTS`).
     """
+    return _read(root)[0]
+
+
+def outside(root: Path) -> list[str]:
+    """The build inputs of *root* that lie outside it, by their paths from *root*: what :func:`identity` counts too."""
+    return sorted(_read(root)[1])
+
+
+def _read(root: Path) -> tuple[str, set[str]]:
+    """:func:`identity` and :func:`outside`, of one reading."""
     names = _tracked(root)
     if names is None:
         names = sorted(
@@ -176,7 +186,7 @@ def identity(root: Path) -> str:
             for p in root.rglob('*')
             if p.is_file() and not _NOT_INPUTS & set(p.relative_to(root).parts)
         )
-    outside, declared_ir = _ir_files(root)
+    beyond, declared_ir = _ir_files(root)
     digest = hashlib.sha256(declared_ir.encode())
 
     def fed(name: str) -> bytes:
@@ -189,10 +199,10 @@ def identity(root: Path) -> str:
     for name in names:
         data = fed(name)
         if name.endswith('.rs') and b'include_' in data:
-            outside |= _included(root, name, data.decode('utf-8', 'replace'))
-    for name in sorted(outside):
+            beyond |= _included(root, name, data.decode('utf-8', 'replace'))
+    for name in sorted(beyond):
         fed(name)
-    return digest.hexdigest()[:_CHARS]
+    return digest.hexdigest()[:_CHARS], beyond
 
 
 def _source(dist: metadata.Distribution) -> Path | None:
