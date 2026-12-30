@@ -80,6 +80,55 @@ def test_the_identity_is_the_tracked_contents_not_the_mtime_nor_the_commit(tmp_p
     assert buildidentity.identity(rust) != first
 
 
+@pytest.mark.parametrize(
+    'written',
+    [
+        'const T: &str = include_str!("../../../data/table.toml");\n',
+        'const T: &[u8] = include_bytes!(\n    "../../../data/table.toml"\n);\n',
+        'const T: &str =\n    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/table.toml"));\n',
+    ],
+)
+def test_a_file_the_rust_includes_from_outside_its_workspace_is_a_build_input(tmp_path: Path, written: str) -> None:
+    """The binary holds that file, so its content names another build; one beside it that nothing includes does not."""
+    root = _repo(tmp_path)
+    (root / 'data').mkdir()
+    table, other = root / 'data' / 'table.toml', root / 'data' / 'other.toml'
+    table.write_text('a = 1\n', encoding='utf-8')
+    other.write_text('a = 1\n', encoding='utf-8')
+    (root / 'rust' / 'pybind' / 'native' / 'lib.rs').write_text(written, encoding='utf-8')
+    first = buildidentity.identity(root / 'rust')
+    other.write_text('a = 2\n', encoding='utf-8')
+    assert buildidentity.identity(root / 'rust') == first
+    table.write_text('a = 2\n', encoding='utf-8')
+    assert buildidentity.identity(root / 'rust') != first
+    table.unlink()
+    assert buildidentity.identity(root / 'rust') != first
+
+
+def test_the_ir_a_checkout_declares_is_a_build_input_of_its_native(tmp_path: Path) -> None:
+    """Its schema files, its version, their terms and the declaration are; the rest of the pyproject is not."""
+    root = _repo(tmp_path)
+    declared = '[tool.dev_lab.ir_schema]\nversion_file = "V"\nquantities = "q.toml"\nmodules = { case = "case.toml" }\n'
+    files = {
+        'V': '1.0.0\n',
+        'q.toml': 'a = 1\n',
+        'case.toml': '[enum.Kind]\nterms = "t.toml"\ntable = "a"\n',
+        't.toml': 'a = 1\n',
+    }
+    for name, text in {**files, 'pyproject.toml': declared}.items():
+        (root / name).write_text(text, encoding='utf-8')
+    first = buildidentity.identity(root / 'rust')
+    (root / 'pyproject.toml').write_text(f'[project]\nname = "x"\n{declared}', encoding='utf-8')
+    assert buildidentity.identity(root / 'rust') == first
+    for name, text in files.items():
+        (root / name).write_text(f'{text}# moved\n', encoding='utf-8')
+        assert buildidentity.identity(root / 'rust') != first, name
+        (root / name).write_text(text, encoding='utf-8')
+    assert buildidentity.identity(root / 'rust') == first
+    (root / 'pyproject.toml').write_text(declared.replace('q.toml', 't.toml'), encoding='utf-8')
+    assert buildidentity.identity(root / 'rust') != first
+
+
 def test_a_crate_inside_a_cargo_workspace_builds_from_the_whole_workspace(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     assert buildidentity.inputs_root(root / 'rust' / 'pybind' / 'native') == (root / 'rust', True)
