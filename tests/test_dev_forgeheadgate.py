@@ -201,6 +201,8 @@ def test_pr_current_is_volatile_and_posts_only_a_change(
     again = _judge(tmp_path)
     assert not any(line.startswith(('pr-current', 'session-branch')) for line in again), 'unchanged, latched'
     assert 'pr-current: failure' in _judge(tmp_path), 'integration moved: the success did not latch'
+    said = next(d for context, state, d in statuses.posts[_SHA] if (context, state) == ('pr-current', 'failure'))
+    assert said.startswith('an alarm, not a gate'), 'its first words, for a status is cut at the end'
     assert len(statuses.posts[_SHA]) == len({context for context, _s, _d in statuses.posts[_SHA]}) + 1
 
 

@@ -106,6 +106,9 @@ LAG_CONTEXT: Final = 'lock/lag'
 #: The push rows' own ids: the status a row's judge posts is named as the row is.
 SESSION_BRANCH_CONTEXT: Final = sessionbranch.HOOK_ID
 PR_CURRENT_CONTEXT: Final = prcurrent.HOOK_ID
+
+#: What a stale head's status says FIRST: read as a gate, it sent a green head round its tests again (2026-12-30).
+ALARM: Final = 'an alarm, not a gate: the landing catches a tested head up itself, never push or test again for it; '
 #: HOOKS-ARE-WIRED: every commit the head adds was made where the family's commit stages ran.
 HOOKS_WIRED_CONTEXT: Final = 'hooks-wired'
 #: The trailer a stamped commit carries to vouch for a bare one already in history: ``<sha> -- <cause>``.
@@ -252,7 +255,7 @@ def judge(
         (
             PR_CURRENT_CONTEXT,
             lambda: refused_verdict(
-                prcurrent.head_refusals(root, head, branch, integration),
+                [f'{ALARM}{why}' for why in prcurrent.head_refusals(root, head, branch, integration)],
                 f'{branch} holds origin/{integration} and a current lock'
                 if prcurrent.judged(branch)
                 else f'{branch} is not a judged pr/ head',
