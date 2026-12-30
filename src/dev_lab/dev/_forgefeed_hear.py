@@ -84,8 +84,16 @@ def named_seats(body: str, seats: Iterable[str]) -> set[str]:
 
 
 def session_seats(subs: dict[str, sessionfeed.Subs], by_task: dict[str, str]) -> dict[str, set[str]]:
-    """Session -> the seats its subscribed tasks hold (*by_task*: slug -> seat)."""
-    return {s: {by_task[t] for t in sub.tasks if t in by_task} for s, sub in subs.items()}
+    """Session -> the seats it answers for: those it sent mail under, and its tasks' (*by_task*: slug -> seat).
+
+    A seat it only follows is left to the session that IS that seat, once one said so and this one said it is another
+    (toolchain B388: one message woke 13 sessions of a machine). A seat nobody claimed reaches every follower.
+    """
+    claimed = {seat for sub in subs.values() for seat in sub.seats}
+    return {
+        s: sub.seats | {by_task[t] for t in sub.tasks if t in by_task and not (sub.seats and by_task[t] in claimed)}
+        for s, sub in subs.items()
+    }
 
 
 def _woken_path(session: str) -> Path:

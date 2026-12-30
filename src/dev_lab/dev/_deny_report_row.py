@@ -24,7 +24,7 @@ REPORTS_LIVE_IN_MEMORY: dict[str, object] = {
     'matches': 'argument',
     'hazard': 'a written report (audit, analysis, design, plan, findings) is not regenerable, '
     'and output/ holds only what a program can regenerate.',
-    'remedy': 'No door: write it with your Write tool as a dated memory entry: '
+    'remedy': 'No door: write it with your Write tool as a memory entry: '
     '.claude/memory/<yyyy>/<mm>/<dd>/<slug>.md with the MEMORY-SHAPE frontmatter '
     f'(name, description, created). {FORGE_BODY_DOOR}',
     'needs': None,

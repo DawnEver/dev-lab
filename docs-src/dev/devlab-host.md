@@ -36,8 +36,10 @@ hold (or to its session id) into its inbox WHOLE, and its UserPromptSubmit/Stop 
   machine (workstations sit behind NAT), so every transport is pulled outward by its readers.
 - The mailbox lives in the family repository a seat's checkout points at (the catalogue home `forgeclient.client_for`
   resolves); a seat in another checkout passes `--repo`. All family seats already speak on that repository.
-- A seat's sessions on one machine find themselves through the task ledger (`seat:` of each subscribed task), so a
-  seat needs no new registration.
+- A seat's sessions on one machine find themselves through the task ledger (`seat:` of each subscribed task), and by
+  the seat they send as: a session that sent `--from S` IS seat S. Mail for a seat some session is goes to that
+  session, not to one that only follows its task and is another seat; mail for a seat nobody claimed goes to every
+  follower. No registration.
 - Delivery is at-least-visible, at-most-once per session: the hearer marks each message per session, and the
   `inbox` cursor per machine.
 
