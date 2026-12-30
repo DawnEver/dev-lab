@@ -1069,3 +1069,39 @@ def test_a_rewrite_in_a_pathspec_commit_names_the_pathspec_door_never_git_add() 
     assert 'git add CHANGELOG.md' not in said
     assert walls.names_its_door(said)
     assert 'git add CHANGELOG.md' in rewrote_lines(row, ['CHANGELOG.md'], merging=False), 'PLANTED CONTROL'
+
+
+def test_another_sessions_edit_outside_a_pathspec_commit_is_named_and_never_aborts_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """SHARED-CHECKOUT: another session's live edit outside a pathspec commit never aborts it.
+
+    2026-12-30: a second session edited b.py while a row judged a pathspec commit of a.py; every such commit aborted,
+    its door naming the other writer's paths. PLANTED CONTROL: a row rewriting a.py, which the commit holds, still
+    aborts it with the pathspec door.
+    """
+    for name in ('a.py', 'b.py'):
+        (repo / name).write_text('x = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'a.py', 'b.py')
+    _git(repo, 'commit', '-qm', 'init', '--no-verify')
+    (repo / 'a.py').write_text('x = 2\n', encoding='utf-8')
+    _git(repo, 'add', 'a.py')
+    shutil.copyfile(repo / '.git' / 'index', repo / '.git' / 'next-index-4242.lock')
+    monkeypatch.setenv('GIT_INDEX_FILE', str(repo / '.git' / 'next-index-4242.lock'))
+
+    def other_writer(_argv: list[str], cwd: Path, _stdin: str | None, _env: object) -> tuple[int, str]:
+        (cwd / 'b.py').write_text('x = 9\n', encoding='utf-8')
+        return 0, ''
+
+    check = Hook(stage='pre-commit', id='frozen-files', run=('tool',), always_run=True)
+    assert run_stage('pre-commit', root=repo, hooks=(check,), runner=other_writer) == 0
+    note = capsys.readouterr().err
+    assert 'b.py changed while it ran but lies outside this pathspec commit' in note
+
+    def rewrite(_argv: list[str], cwd: Path, _stdin: str | None, _env: object) -> tuple[int, str]:
+        (cwd / 'a.py').write_text('x = 3\n', encoding='utf-8')
+        return 0, ''
+
+    fmt = Hook(stage='pre-commit', id='fmt', run=('tool',), pass_files=True)
+    assert run_stage('pre-commit', root=repo, hooks=(fmt,), runner=rewrite) == 1, 'PLANTED CONTROL'
+    assert 'Door: git commit -- a.py <the paths you committed>' in capsys.readouterr().err

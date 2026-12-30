@@ -181,6 +181,7 @@ def _run_hook(
     *,
     env: Mapping[str, str],
     tree: str,
+    committed: Sequence[str] = (),
 ) -> tuple[int, str, str]:
     """Each argv in turn, stopping at the first failure; ``(exit, output, the working tree's diff after it)``.
 
@@ -188,6 +189,10 @@ def _run_hook(
     a hook that changes the working tree (*tree*, the diff before it) FAILS, so a formatter's rewrite is seen and
     staged by a person; the tree it leaves is the next hook's baseline, so each hook costs one diff and only the
     rewriter is blamed.
+
+    In a pathspec commit (SHARED-CHECKOUT) only a change to a path the commit holds (*committed*) fails it: a path
+    outside it may be another session's live edit during the row, which no door of this commit can mend, so it is
+    named in a note -- with the pathspec door, should it be a file this row generates -- and the commit goes on.
     """
     run = runner or (_in_process_runner if in_process(hook) else _subprocess_runner)
     code, output = 0, ''
@@ -200,11 +205,25 @@ def _run_hook(
         if code:
             break
     if hook.stage == 'pre-commit' and (after := worktree_diff(root)) != tree:
-        said = rewrote_lines(
-            hook, rewritten_paths(tree, after), merging=merging(root), pathspec=pathspec_commit({**os.environ, **env})
-        )
+        changed, pathspec, merge = rewritten_paths(tree, after), pathspec_commit({**os.environ, **env}), merging(root)
+        if pathspec and not merge:
+            inside = [path for path in changed if path in set(committed)]
+            if not inside:
+                return code, f'{output}{outside_note(hook, changed)}\n', after
+            changed = tuple(inside)
+        said = rewrote_lines(hook, changed, merging=merge, pathspec=pathspec)
         return code or 1, f'{output}{said}\n', after
     return code, output, tree
+
+
+def outside_note(hook: Hook, paths: Sequence[str]) -> str:
+    """*paths*, outside a pathspec commit, changed while row *hook* ran: named, never failing the commit."""
+    named = ' '.join(paths)
+    return (
+        f'[githooks] pre-commit row {hook.id}: {named} changed while it ran but lies outside this pathspec commit '
+        '(another session in this shared checkout, which this commit leaves alone); should it be a file this row '
+        f'generates, commit it the same way: git commit -- {named}'
+    )
 
 
 def missing_executable(hook: Hook, executable: str, root: Path) -> str:
@@ -458,7 +477,7 @@ def _run_stage(
         hook_stdin = ''.join(f'{line.line}\n' for line in lines) if stage == 'pre-push' else None
         argvs = _argvs(hook, stage, git_args, chosen)
         code, output, tree = _run_hook(
-            hook, argvs, root, hook_stdin, runner, env=_stage_env(stage, git_args, env), tree=tree
+            hook, argvs, root, hook_stdin, runner, env=_stage_env(stage, git_args, env), tree=tree, committed=paths
         )
         given = chosen if hook.pass_files else ()
         if code and not hook.advisory and (hook.remedy or known_door(hook, given)):
