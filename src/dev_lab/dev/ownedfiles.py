@@ -11,7 +11,8 @@ the ledger is the family's, so a repo none of whose paths any task claims is not
 
 * ``commit`` -- the ``owned-files`` pre-commit row: a unit the commit ADDS (``HEAD`` holds none of it) that no open
   task covers is refused,
-  naming the door that claims it (:data:`dev_lab.dev.taskmodules.MODULES_DOOR`). A ledger that cannot be read is
+  naming the door that claims it for the branch's own task, with no grant (``task own``,
+  :func:`dev_lab.dev.taskbatch.own`). A ledger that cannot be read is
   said and the commit passes: the forge-side ratchet still counts it. A MERGE commit (``MERGE_HEAD`` present) is
   judged only on what it writes itself: a file arriving byte-identical from a merged parent is that parent's (a
   sync from the trunk or a stacked parent carries units other tasks added), so only a path whose staged content
@@ -36,9 +37,9 @@ from lab_commons.log import emit
 
 from dev_lab.dev import taskledger
 from dev_lab.dev._task_io import TaskRefused
-from dev_lab.dev.taskmodules import MODULES_DOOR, claims
+from dev_lab.dev.taskmodules import claims
 
-__all__ = ['HOOK_ID', 'RULE', 'assert_unowned_may_only_fall', 'main', 'unit_of', 'unowned']
+__all__ = ['HOOK_ID', 'RULE', 'assert_unowned_may_only_fall', 'is_case', 'main', 'unit_of', 'unowned']
 
 #: The rule this row enforces.
 RULE: Final = 'ASSIGN-BY-MODULE'
@@ -59,6 +60,11 @@ def unit_of(path: str) -> str | None:
     return path if path.startswith(_SOURCE) else None
 
 
+def is_case(unit: str) -> bool:
+    """Whether *unit* is a case directory, a unit of its own."""
+    return unit.startswith(_CASES)
+
+
 def _covered(unit: str, modules: Iterable[str]) -> bool:
     return any(unit == m or unit.startswith(m.rstrip('/') + '/') for m in modules)
 
@@ -71,7 +77,7 @@ def unowned(tasks: Path, paths: Iterable[str]) -> list[str]:
     return missing if len(missing) < len(units) else []
 
 
-def _door(units: Sequence[str], *, merge: bool = False) -> str:
+def _door(units: Sequence[str], *, merge: bool = False, slug: str | None = None) -> str:
     shown = ', '.join(units[:_SHOWN]) + (f', +{len(units) - _SHOWN} more' if len(units) > _SHOWN else '')
     whose = (
         ' written by this merge itself (content no parent holds: your side or the resolution wrote it; a file '
@@ -81,8 +87,9 @@ def _door(units: Sequence[str], *, merge: bool = False) -> str:
     )
     return (
         f'{RULE}: {len(units)} file(s) no task owns{whose}: {shown}. Every source file and every data/cases/<dir> '
-        f"belongs to ONE task's modules\nDoor: claim it: {MODULES_DOOR} (the task that will fix it; several "
-        'tasks in one request: python -m dev_lab.dev.task request batch <file.toml>), then commit again'
+        f"belongs to ONE task's modules\nDoor: python -m dev_lab.dev.task own {slug or '<slug>'} "
+        f'{" ".join(units[:_SHOWN])} '
+        '(the task that will fix it; no grant, a file nobody owns is taken from nobody), then commit again'
     )
 
 
@@ -151,7 +158,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parents = _merged_parents(root)
     units = {u for p in _written(root, added, parents) if (u := unit_of(p))}
     if new := sorted((units & missing) - _held(root)):
-        emit(_door(new, merge=bool(parents)))
+        emit(_door(new, merge=bool(parents), slug=taskledger.slug_on(taskledger.branch_of(root))))
         return 1
     return 0
 
