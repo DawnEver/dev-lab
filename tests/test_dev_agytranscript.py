@@ -253,15 +253,57 @@ def test_replayed_headless_agy_r_p_cannot_reuse_consumed_history_entry() -> None
     assert len(list(agytranscript.said(kept, _SESSION))) == 1
 
 
+def test_out_of_order_history_reuse_is_refused() -> None:
+    now = time.time()
+    first = 'earlier prompt from terminal history'
+    second = 'later prompt from terminal history'
+    third = 'third prompt from terminal history'
+    _history(
+        _history_line(first, at=now - 200),
+        _history_line(second, at=now - 100),
+    )
+    kept = _transcript(
+        _user_line(_wrap(second), step=0, at=now - 100),
+        _user_line(_wrap(first), step=1, at=now - 99),
+    )
+    assert [text for text, _ in agytranscript.said(kept, _SESSION)] == [second]
+    assert taskproof.user_said(second, _SESSION).session == _SESSION
+    with pytest.raises(taskproof.Unsaid):
+        taskproof.user_said(first, _SESSION)
+
+    _history(
+        _history_line(first, at=now - 200),
+        _history_line(second, at=now - 150),
+        _history_line(third, at=now - 100),
+    )
+    queued_skip = _transcript(
+        _user_line(_wrap(f'{first}\n{third}'), step=0, at=now - 90),
+        _user_line(_wrap(second), step=1, at=now - 80),
+    )
+    assert [text for text, _ in agytranscript.said(queued_skip, _SESSION)] == [first, third]
+    with pytest.raises(taskproof.Unsaid):
+        taskproof.user_said(second, _SESSION)
+
+    reversed_queued = _transcript(_user_line(_wrap(f'{second}\n{first}'), step=0, at=now - 90))
+    assert list(agytranscript.said(reversed_queued, _SESSION)) == []
+
+    interleaved = _transcript(
+        _user_line(_wrap(first), step=0, at=now - 190),
+        _user_line(_wrap('unwitnessed injected prompt'), step=1, at=now - 160),
+        _user_line(_wrap(second), step=2, at=now - 140),
+    )
+    assert [text for text, _ in agytranscript.said(interleaved, _SESSION)] == [first, second]
+
+
 def test_queued_mid_turn_tui_prompt_and_concatenated_queued_prompts_are_accepted() -> None:
     now = time.time()
-    single = 'queued single prompt typed five minutes earlier'
+    single = 'queued single prompt typed eight minutes earlier'
     part_a = 'first queued prompt\nwith its own newline'
     part_b = 'second queued prompt in the same turn'
     part_c = 'third queued prompt before blank line'
     part_d = 'fourth queued prompt after blank line'
     _history(
-        _history_line(single, at=now - 300),
+        _history_line(single, at=now - 500),
         _history_line(part_a, at=now - 120),
         _history_line(part_b, at=now - 60),
         _history_line(part_c, at=now - 30),
@@ -295,7 +337,7 @@ def test_history_rejects_slash_commands_shell_wrong_session_stale_and_symlink(tm
         _history_line(_WORDS, at=now, entry_type='shell'),
         _history_line(_WORDS, session=_OTHER, at=now),
         _history_line(_WORDS, session=None, at=now),
-        _history_line(_WORDS, at=now - 7260),
+        _history_line(_WORDS, at=now - 901),
         _history_line(_WORDS, at=now + 30),
         _history_line(_WORDS, timestamp=True),
         _history_line(_WORDS, timestamp=float('nan')),

@@ -18,8 +18,14 @@ with no ``type``; slash commands carry ``type: 'slash_command'`` and shell input
 ``agy -p``, ``agy -r <session> -p`` (even targeting an existing TUI session), non-TTY ``agy -i`` and subagents all
 write 0 lines to ``history.jsonl``. Every ``<USER_REQUEST>`` body must match an untyped ``history.jsonl`` entry for the
 same ``conversationId`` -- or two or more queued entries joined by newlines -- with
-``transcript_ts - history_ts`` within ``[-10.0, +7200.0]`` seconds (clock jitter and queued mid-turn prompts), each
-history entry consumed once. Missing, unreadable or symlink-escaping ``history.jsonl`` fails closed and yields nothing.
+``transcript_ts - history_ts`` within ``[-10.0, +900.0]`` seconds (clock jitter and queued mid-turn prompts; real
+sessions measured up to 286.7 s and 499.6 s), consumed strictly one-to-one in chronological order: once history entry
+*i* witnesses a transcript line, no later transcript line may match any entry ``<= i``. Missing, unreadable or
+symlink-escaping ``history.jsonl`` fails closed and yields nothing.
+
+TRUST BOUNDARY: ``history.jsonl`` excludes non-interactive invocations (``agy -p``, ``agy -r <id> -p``, non-TTY
+``agy -i``) and subagents, while an interactive ``agy -i`` attached to a pseudo-terminal (PTY) writes ``history.jsonl``
+just as a terminal user does (the same trust boundary as Codex's ``client_id``).
 
 ONLY THE ``<USER_REQUEST>`` BODY IS THE USER'S WORDS. Antigravity wraps each typed prompt in opening and closing
 ``<USER_REQUEST>`` tags on their own lines, followed by ``<ADDITIONAL_METADATA>`` (and sometimes
@@ -52,8 +58,11 @@ __all__ = ['holds', 'home', 'said', 'transcript_of']
 _COMPACT: Final = 'transcript.jsonl'
 _FULL: Final = 'transcript_full.jsonl'
 _HISTORY: Final = 'history.jsonl'
-_HISTORY_EARLY_S: Final = 10.0
-_HISTORY_QUEUE_S: Final = 7200.0
+_HISTORY_EARLY_SECONDS: Final = 10.0
+#: Maximum lag between ``history.jsonl`` submit time and transcript turn ``created_at`` (15 min): real queued TUI
+#: prompts across both measured local sessions reached 286.7 s and 499.6 s while an active turn finished; 900 s covers
+#: long local turns while bounding replay or mismatch tightly.
+_HISTORY_MAX_LAG_SECONDS: Final = 900.0
 _MS_PER_SECOND: Final = 1000.0
 _SESSION: Final = re.compile(r'^[0-9A-Za-z][0-9A-Za-z_-]*$')
 #: The user's own prompt inside an Antigravity ``USER_INPUT`` line, before any harness metadata block.
@@ -197,23 +206,23 @@ def _match_queued(body: str, pool: list[tuple[int, str]]) -> list[int] | None:
     return _step(0, 0)
 
 
-def _match_witness(body: str, transcript_s: float, history: list[tuple[str, float]], used: set[int]) -> list[str]:
-    """Return the witnessed user prompt(s) for *body*, consuming their ``history.jsonl`` entries."""
+def _match_witness(
+    body: str, transcript_s: float, history: list[tuple[str, float]], cursor: int
+) -> tuple[list[str], int]:
+    """Return ``(witnessed_prompts, next_cursor)`` for *body*, advancing strictly past every consumed history entry."""
     if not (norm := _norm(body)):
-        return []
+        return [], cursor
     pool = [
         (idx, text)
-        for idx, (text, hist_s) in enumerate(history)
-        if idx not in used and -_HISTORY_EARLY_S <= transcript_s - hist_s <= _HISTORY_QUEUE_S
+        for idx, (text, hist_s) in enumerate(history[cursor:], start=cursor)
+        if -_HISTORY_EARLY_SECONDS <= transcript_s - hist_s <= _HISTORY_MAX_LAG_SECONDS
     ]
     for idx, text in pool:
         if text == norm:
-            used.add(idx)
-            return [body]
+            return [body], idx + 1
     if (matched := _match_queued(norm, pool)) is not None:
-        used.update(matched)
-        return [history[idx][0] for idx in matched]
-    return []
+        return [history[idx][0] for idx in matched], matched[-1] + 1
+    return [], cursor
 
 
 class _FullReader:
@@ -270,14 +279,15 @@ def said(path: Path, session: str) -> Iterator[tuple[str, str]]:
     """Everything the user typed in *session*, first to last, each with its line's timestamp; nothing of any other."""
     if not holds(path, session) or not (history := _history_entries(session)):
         return
-    used: set[int] = set()
+    cursor = 0
     with path.open(encoding='utf-8') as lines, _FullReader(path.with_name(_FULL), session) as full:
         for entry in _user_lines(lines):
             stamp = entry.get('created_at')
             if not isinstance(stamp, str) or (transcript_s := _timestamp(stamp)) is None:
                 continue
             if (body := _request_body(_content(entry, full))) is not None:
-                for text in _match_witness(body, transcript_s, history, used):
+                matched, cursor = _match_witness(body, transcript_s, history, cursor)
+                for text in matched:
                     yield text, stamp
 
 
