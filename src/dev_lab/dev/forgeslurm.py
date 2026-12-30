@@ -72,19 +72,14 @@ from dev_lab.dev.forgedemand import seat_builds
 from dev_lab.dev.forgeoom import learn_floors, oom_floors, task_files, task_items
 from dev_lab.dev.forgerecords import read_allocation
 from dev_lab.dev.forgerunstate import Cluster, Draining, Killed, Run, Stalled, Standing, Started, Unrecorded
-from dev_lab.dev.forgescope import scoped_files
+from dev_lab.dev.forgescope import awaiting_of, scoped_files
 from dev_lab.dev.forgestuck import parse_duration, remote_path
 from dev_lab.dev.hpcaccount.prep import proven
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.slurmkilled import KILLED_FIELDS, killed_jobs
 from dev_lab.dev.slurmstall import FORGE_JOB, stalled_tasks
 
-__all__ = [
-    'SlurmCluster',
-    'progress_text',
-    'slurm_cluster',
-    'standing_of',
-]
+__all__ = ['SlurmCluster', 'progress_text', 'slurm_cluster', 'standing_of']
 
 
 def progress_text(where_: Progress) -> str:
@@ -153,6 +148,7 @@ class SlurmCluster:
             pack_from=self.root,
             builds=cargowall.cold_priced(run.platform, seat_builds(self.root, run.sha), self.root, run.sha),
             only=scoped_files(self.root, run),
+            awaiting=awaiting_of(run),
             **entry_of(run.platform, run.request),
         )
         state = submit_run(

@@ -23,10 +23,24 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgerunstate import Run
 
-__all__ = ['FULL_SUITE_LABEL', 'ReachedFiles', 'scope_of', 'scoped_files']
+__all__ = ['AWAITING', 'FULL_SUITE_LABEL', 'ReachedFiles', 'awaiting_of', 'scope_of', 'scoped_files']
 
 #: The label that asks a PR head for the FULL suite instead of what its diff reaches (:func:`scope_of`).
 FULL_SUITE_LABEL: Final = 'forge:full'
+
+#: ``(marker, seconds)``: a test carrying the marker has no recorded reference to judge it; one that takes longer runs
+#: only where a promotion or a person asks for it (:func:`awaiting_of`, user ruling 2026-12-30).
+AWAITING: Final = ('awaits_reference', 300.0)
+
+
+def awaiting_of(run: Run) -> tuple[str, float] | None:
+    """What *run* sets aside (``RunSpec.awaiting``): :data:`AWAITING` on a PR head, nothing on a FULL run.
+
+    A FULL run is what a promotion reads (:func:`dev_lab.dev.increment.stands`), what ``forge request full`` asks and
+    what the label :data:`FULL_SUITE_LABEL` asks; it takes every answer an earlier run holds, so it adds the long ones
+    alone. The marker is the tested repo's, derived where it knows its references: no list of ids is kept.
+    """
+    return AWAITING if run.scope == INCREMENTAL else None
 
 
 def scope_of(kind: str, labels: Sequence[str]) -> str:

@@ -329,17 +329,14 @@ def part_of(record: Mapping[str, Any]) -> Part:
         raise PartRefusal(msg)
     kept = dict(Counter(origin[:12] for node, origin in record.get('carried', {}).items() if node in covered))
     return Part(
-        platform=platform,
-        scope=scope,
-        result=result,
-        ran=len(covered) - sum(kept.values()),
-        hands=dict(Counter(handed.values())),
-        kept=kept,
+        platform=platform, scope=scope, result=result,
+        ran=len(covered) - sum(kept.values()), hands=dict(Counter(handed.values())), kept=kept,
         **failing_of(covered),
         env=str(record.get('env', ''))[:POLICY_CHARS],
         policy=str(record.get('policy', ''))[:POLICY_CHARS],
         base=str(record.get('base', ''))[:12],
-    )
+        awaiting=len(record.get('awaiting', {})),
+    )  # fmt: skip
 
 
 def parts_of(statuses: Sequence[CommitStatus], *, policy: str | None = None) -> tuple[dict[str, Part], tuple[str, ...]]:

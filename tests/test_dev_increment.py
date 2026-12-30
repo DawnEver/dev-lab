@@ -9,7 +9,8 @@ from _forge_fake import git_out, run_git
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import increment
-from dev_lab.dev.forgescope import scoped_files
+from dev_lab.dev.forgerunstate import Run
+from dev_lab.dev.forgescope import AWAITING, awaiting_of, scoped_files
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.partfacts import Part, parsed
 
@@ -78,3 +79,21 @@ def test_the_posted_part_cites_its_base_and_reads_back() -> None:
     assert (back.base, back.scope, back.ran) == ('a' * 12, 'incremental', 7)
     plain = Part(platform='base', scope='full', result=Conclusion.PASS, ran=7).description()
     assert parsed(CommitStatus(context='tests/base', state='success', description=plain, url='')).base == ''  # type: ignore[union-attr]
+
+
+def test_only_a_pr_heads_run_sets_the_long_awaiting_tests_aside() -> None:
+    def run(scope: str) -> Run:
+        return Run(repo_url='u', sha='a' * 40, ref='r', collect='', output='', owner='', scope=scope)
+
+    assert awaiting_of(run('incremental')) == AWAITING
+    assert awaiting_of(run('full')) is None, 'what a promotion reads, a full request and the full label run them'
+
+
+def test_a_part_with_tests_left_awaiting_never_stands_for_a_promotion() -> None:
+    part = Part(platform='base', scope='full', result=Conclusion.PASS, ran=7, env='0123abcd', awaiting=21)
+    said = part.description()
+    assert said == 'scope=full ran=7 hands=- env=0123abcd awaiting=21'
+    assert parsed(CommitStatus('tests/base', 'success', said, 'u')) == part
+    why = increment._unasked('a' * 40, part)
+    assert '21 long test(s) awaiting a reference' in why
+    assert 'forge request full' in why

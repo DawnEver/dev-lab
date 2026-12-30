@@ -117,9 +117,23 @@ def stands(
     if parts.result is not Conclusion.PASS:
         seen[sha] = Verdict(parts.result, parts.problems, off)
         return seen[sha]
-    problems = [problem for part in parts.parts if (problem := _link(root, client, sha, part, depth=depth, seen=seen))]
+    problems = [
+        problem
+        for part in parts.parts
+        if (problem := _unasked(sha, part) or _link(root, client, sha, part, depth=depth, seen=seen))
+    ]
     seen[sha] = Verdict(Conclusion.INCONCLUSIVE if problems else Conclusion.PASS, tuple(problems), off)
     return seen[sha]
+
+
+def _unasked(sha: str, part: Part) -> str:
+    """Why *part* leaves tests of *sha* unanswered (:func:`dev_lab.dev.forgescope.awaiting_of`), ``''`` if none."""
+    if not part.awaiting:
+        return ''
+    return (
+        f'{part.platform} left {part.awaiting} long test(s) awaiting a reference without an answer; '
+        f'`forge request full --sha {sha}` runs them'
+    )
 
 
 def _link(root: Path, client: Client, sha: str, part: Part, *, depth: int, seen: dict[str, Verdict]) -> str:
