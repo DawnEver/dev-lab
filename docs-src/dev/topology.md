@@ -184,7 +184,8 @@ exit 1 for a card unreachable or STALE (no rewrite for 3 intervals), 2 for a ser
 - A code is the user's own, typed for THIS plan; no host step needing one runs without it.
 - A round needs no extra code for what the plan can carry: an `ops.forge.protect` subject and an `ops.config`
   subject (`planrun subject --config <host name>`: `hosts/<name>.toml` and its family file read from the config
-  source through the forge client; a steps-file `config_host`) are derived on the workstation
+  source through the forge client; a steps-file `config_host`, with `config_ref` for a
+  branch that lands between two steps of the plan) are derived on the workstation
   (`python -m dev_lab.dev.planrun subject`, the host's own renderer), and an upgrade is the plan step
   `ops upgrade --sha <tip> --credential` (`ops.upgrade`, subject = the declared ref's tip; idempotent).
 - `consent plan` groups the grants by host and action under a `boundary:` summary of the grants that change a

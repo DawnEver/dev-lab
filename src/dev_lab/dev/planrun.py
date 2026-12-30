@@ -303,9 +303,7 @@ def _subject(args: argparse.Namespace, readers: Readers) -> str:
             devhost.host_file(args.upgrade), readers.text, readers.config_source(), readers.tip
         )
     if args.config:
-        return config_subject(
-            args.config, readers.text, readers.config_source(), args.ref or 'main', listed=readers.listed
-        )
+        return config_subject(args.config, readers.text, readers.config_source(), args.ref or '', listed=readers.listed)
     if not args.repo:
         msg = '--forge needs --repo owner/name'
         raise ConsentRefused(msg)

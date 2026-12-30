@@ -106,6 +106,7 @@ class Step:
     local: bool = False
     forge: str = ''
     config_host: str = ''
+    config_ref: str = ''
 
 
 @dataclass(frozen=True)
@@ -115,7 +116,9 @@ class Steps:
     steps: tuple[Step, ...]
 
 
-_HOST_KEYS: Final = {'argv', 'stdin_local', 'stdin_task', 'stdout_local', 'config', 'python', 'forge', 'config_host'}
+_HOST_KEYS: Final = frozenset(
+    {'argv', 'stdin_local', 'stdin_task', 'stdout_local', 'config', 'python', 'forge', 'config_host', 'config_ref'}
+)
 
 
 def _local_step(name: str, action: str, argv: object) -> Step:
@@ -165,6 +168,9 @@ def _step(index: int, step: object, action: str, data: dict[str, Any], dest: str
         msg = (f'{name} names config_host, which only an {CONFIG_ACTION} step reading its reviewed source (no --from) '
                f'or an {UPGRADE_ACTION} step derives its subject from')  # fmt: skip
         raise ConsentRefused(msg)
+    if 'config_ref' in step and not (action == CONFIG_ACTION and step.get('config_host')):
+        msg = f'{name} names config_ref, the branch whose landing an {CONFIG_ACTION} step with a config_host applies'
+        raise ConsentRefused(msg)
     if '--credential' in argv or '--subject' in argv:
         msg = f'{name} names --credential or --subject itself: the runner adds them'
         raise ConsentRefused(msg)
@@ -172,6 +178,7 @@ def _step(index: int, step: object, action: str, data: dict[str, Any], dest: str
         tuple(argv), dest, step.get('config', str(data['config'])),
         step.get('python', str(data['python'])), step.get('stdin_local'), step.get('stdin_task'),
         step.get('stdout_local'), forge=step.get('forge', ''), config_host=step.get('config_host', ''),
+        config_ref=step.get('config_ref', ''),
     )  # fmt: skip
 
 

@@ -181,6 +181,34 @@ def test_a_reachable_host_is_still_asked_for_its_subject(tmp_path: Path) -> None
     assert not green
 
 
+def test_one_code_covers_a_config_and_the_one_that_lands_after_it(tmp_path: Path) -> None:
+    """2026-12-30: a command added for one upgrade and removed right after it is two states of one file, one code.
+
+    PLANTED CONTROL: without the branch named, the second state is not what the declared ref holds, and it blocks.
+    """
+    after = SETTLED_TEXT + '# the second state\n'
+    texts = {'main': SETTLED_TEXT, 'pr/x/integration': after}
+
+    def read(_source: str, _path: str, ref: str) -> str:
+        return texts[ref]
+
+    subjects = [planrunpreflight.config_subject(HOST_NAME, read, SOURCE, ref) for ref in ('', 'pr/x/integration')]
+    assert subjects == [configdoor.digest(SETTLED_TEXT), configdoor.digest(after)]
+    plan = parsed({'hosts': [DEST], 'grants': [{'host': DEST, 'action': 'ops.config', 'subject': s} for s in subjects]})
+    readers = planrunpreflight.Readers(text=read, config_source=lambda: SOURCE, issued=_no_issuer)
+    path = tmp_path / 'steps.json'
+    step = {'argv': ['config', 'apply'], 'config_host': HOST_NAME}
+    for second, green in (({**step, 'config_ref': 'pr/x/integration'}, True), (step, False)):
+        path.write_text(json.dumps({'config': CONF, 'python': PY, 'steps': [step, second]}), encoding='utf-8')
+        steps = planrunsteps.load_steps(path, plan)
+        said = planrunpreflight.preflight(plan, steps, lambda _d: _Host('', down=True), readers=readers)
+        assert said[0] is green, said[1]
+    alone = {'argv': ['config', 'apply'], 'config_ref': 'pr/x/integration'}
+    path.write_text(json.dumps({'config': CONF, 'python': PY, 'steps': [step, alone]}), encoding='utf-8')
+    with pytest.raises(ConsentRefused, match='config_ref'):
+        planrunsteps.load_steps(path, plan)
+
+
 def test_a_two_host_plan_is_built_with_neither_host_reachable() -> None:
     worker = 'hosts/worker.toml'
     settled = SETTLED_TEXT
