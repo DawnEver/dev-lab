@@ -133,6 +133,8 @@ class Diagnosis(StrEnum):
     #: The credential authenticates and the forge answered "this account lacks the right": no retry changes it.
     PERMISSION_REFUSED = 'permission-refused'
     REMOTE_ABSENT = 'remote-absent'
+    #: The forge shows this credential no repository there: absent, or the credential is stale.
+    REMOTE_UNSEEN = 'remote-unseen'
     TRANSPORT_REFUSED = 'transport-refused'
     #: An installer could not replace a file a running process holds (``remove: Access is denied``).
     FILE_HELD = 'file-held'
@@ -352,9 +354,7 @@ class Report:
         """SUCCEEDED / RECOVERED / REFUSED / EXHAUSTED, in the only order that keeps them distinct."""
         if self.ok:
             return Disposition.SUCCEEDED if self.attempt_count == 1 else Disposition.RECOVERED
-        if not is_retryable(self.diagnosis):
-            return Disposition.REFUSED
-        return Disposition.EXHAUSTED
+        return Disposition.EXHAUSTED if is_retryable(self.diagnosis) else Disposition.REFUSED
 
     def _hook_says(self) -> str:
         """The hook's own cause and door lines from the last attempt (:data:`_HOOK_LINE`) -- its remedy, not ours.
