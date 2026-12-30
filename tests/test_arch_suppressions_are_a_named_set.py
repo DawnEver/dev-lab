@@ -787,10 +787,15 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger',
     ): 'same prompt hook: the ledger loads only for a prompt that is a task command',
     (
-        'src/dev_lab/dev/_task_codexgrant.py',
+        'src/dev_lab/dev/_task_transcriptgrant.py',
         'PLC0415',
         'from dev_lab.dev import taskauthority as authority',
     ): 'the authority asks this module at its spend: at module level the two would import each other',
+    (
+        'src/dev_lab/dev/agytranscript.py',
+        'PLC0415',
+        'from dev_lab.dev.harness import context',
+    ): 'same prompt hook: the harness context loads only for a task command',
     (
         'src/dev_lab/dev/codextranscript.py',
         'PLC0415',

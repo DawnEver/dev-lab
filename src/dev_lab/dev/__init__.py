@@ -704,6 +704,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
 * :mod:`dev_lab.dev.taskproof` -- a task grant's or user ruling's proof: the transcript shows the user typed it.
 * :mod:`dev_lab.dev.codextranscript` -- what the user typed in a Codex session, read off Codex's own transcript.
+* :mod:`dev_lab.dev.agytranscript` -- what the user typed in an Antigravity session, read off its own transcript.
 * :mod:`dev_lab.dev.taskreprove` -- every journaled user ruling proven again on the machine holding its transcript.
 * :mod:`dev_lab.dev.taskgrantstore` -- the task authority store: one append-only JSONL history per ledger, locked.
 * :mod:`dev_lab.dev.taskasks` -- the ruling-requests register: a question awaiting a ruling is ONE Q<n>.

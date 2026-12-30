@@ -45,3 +45,24 @@ def test_another_harness_directory_of_this_machine_is_read_when_named(tmp_path: 
     rows = taskreprove.rows_of(root)
     assert taskreprove.unproven(rows) == ([], 0, 1)
     assert taskreprove.unproven(rows, [tmp_path / 'second']) == ([], 1, 0)
+
+
+def test_antigravity_session_rulings_are_proven_and_unproven_ones_flagged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('ANTIGRAVITY_APP_DATA_DIR', str(tmp_path / 'agy'))
+    root = plant_ledger()
+    sid = '914eb89a-d1e3-4304-8854-7f7ba106ad6e'
+    transcript = tmp_path / 'agy' / 'brain' / sid / '.system_generated' / 'logs' / 'transcript.jsonl'
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(
+        '{"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "created_at": "2026-12-30T01:04:20Z", '
+        '"content": "<USER_REQUEST>\\nyes, adopt the cleaner layout\\n</USER_REQUEST>\\n'
+        '<ADDITIONAL_METADATA>\\ntime\\n</ADDITIONAL_METADATA>"}\n',
+        encoding='utf-8',
+    )
+    _row(root, 'alpha', 1, 'adopt the cleaner layout', session=sid)
+    _row(root, 'alpha', 2, 'never typed in antigravity', session=sid)
+    failed, judged, away = taskreprove.unproven(taskreprove.rows_of(root))
+    assert (judged, away) == (2, 0)
+    assert [row.number for row in failed] == [2]

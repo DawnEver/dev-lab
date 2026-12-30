@@ -39,8 +39,9 @@ carrying ``sessionId: <old>`` beside ``session_id: <new>``, while the harness ha
 payload. So a line is a session's when EITHER field names it (:func:`_mine`), a transcript is a session's when it is
 named for it or carries a line of it (:func:`belongs`), and :func:`transcript_of` finds it either way.
 
-A CODEX SESSION is proven by Codex's own transcript, as strictly (:mod:`dev_lab.dev.codextranscript`): every reader here
-takes its lines from :func:`_said_by`, whichever of the two harnesses wrote them.
+A CODEX OR ANTIGRAVITY SESSION is proven by that harness's own transcript, as strictly
+(:mod:`dev_lab.dev.codextranscript`, :mod:`dev_lab.dev.agytranscript`): every reader here takes its lines from
+:func:`_said_by`, whichever of the three harnesses wrote them.
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, cast
 
-from dev_lab.dev import codextranscript, devschema
+from dev_lab.dev import agytranscript, codextranscript, devschema
 
 __all__ = [
     'REASON_WORDS',
@@ -134,7 +135,7 @@ def belongs(path: Path, session: str) -> bool:
 
     The raw mark is unforgeable by a tool's output: inside a JSON string its quotes are escaped.
     """
-    if path.name == f'{session}.jsonl' or codextranscript.holds(path, session):
+    if path.name == f'{session}.jsonl' or codextranscript.holds(path, session) or agytranscript.holds(path, session):
         return True
     try:
         return _resumed_mark(session) in path.read_text(encoding='utf-8')
@@ -155,13 +156,13 @@ def off_harness(transcript: str, session: str, *, prompting: bool = False) -> st
     if not transcript:
         return 'the payload names no transcript_path'
     projects, path = harness_projects().resolve(), Path(transcript).resolve()
-    if codextranscript.holds(path, session):
+    if codextranscript.holds(path, session) or agytranscript.holds(path, session):
         return None
     if path.parent.parent != projects or not (prompting or belongs(path, session)):
         return (
             f'transcript_path {Path(transcript).as_posix()} is not {projects.as_posix()}/<project>/{session}.jsonl '
-            f"and carries no line of session {session!r} resumed into it, nor Codex's own of it under "
-            f'{codextranscript.home().as_posix()}'
+            f"and carries no line of session {session!r} resumed into it, nor Codex's own under "
+            f"{codextranscript.home().as_posix()}, nor Antigravity's own under {agytranscript.home().as_posix()}"
         )
     return None
 
@@ -281,6 +282,9 @@ def _said_by(transcript: Path, session: str) -> Iterator[tuple[str, str]]:
     if codextranscript.holds(transcript, session):
         yield from codextranscript.said(transcript, session)
         return
+    if agytranscript.holds(transcript, session):
+        yield from agytranscript.said(transcript, session)
+        return
     with transcript.open(encoding='utf-8') as lines:
         for line in lines:
             with contextlib.suppress(ValueError):
@@ -349,16 +353,16 @@ def typed_shell(transcript: Path, session: str, at: float, line: re.Pattern[str]
 def transcript_of(session: str) -> Path | None:
     """The harness transcript of *session*, or ``None``.
 
-    ``<harness projects>/*/<session>.jsonl`` (newest) when one exists, else Codex's own of it, else the newest
-    transcript a RESUMED *session* writes into (:func:`belongs`).
+    ``<harness projects>/*/<session>.jsonl`` (newest) when one exists, else Antigravity's or Codex's own of it, else
+    the newest transcript a RESUMED *session* writes into (:func:`belongs`).
     """
     if not SESSION.match(session):
         return None
     found = sorted(harness_projects().glob(f'*/{session}.jsonl'), key=lambda p: p.stat().st_mtime)
     if found:
         return found[-1]
-    if codex := codextranscript.transcript_of(session):
-        return codex
+    if other := agytranscript.transcript_of(session) or codextranscript.transcript_of(session):
+        return other
     every = sorted(harness_projects().glob('*/*.jsonl'), key=lambda p: p.stat().st_mtime, reverse=True)
     return next((path for path in every if belongs(path, session)), None)
 
@@ -451,8 +455,9 @@ def user_said(words: str, session: str | None = None) -> Said:
     transcript = transcript_of(here)
     if transcript is None:
         msg = (
-            f"no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}, and none of Codex's "
-            f'under {codextranscript.home().as_posix()}'
+            f"no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}, none of Codex's "
+            f"under {codextranscript.home().as_posix()}, and none of Antigravity's under "
+            f'{agytranscript.home().as_posix()}'
         )
         raise Unsaid(msg)
     try:
