@@ -73,8 +73,9 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   session whose transcript records an unmet goal and no live await for its own id, once, naming the exact arm line;
   a session without a goal is never held. Any live process running `forgefeed await --session <id>` counts, whoever
   launched it (a Monitor, PowerShell, Bash). `await --follow` streams each event as one line; with `--timeout` it ends
-  cleanly at its bound naming the line that continues it, so a Monitor or a bounded background shell
-  (`BACKGROUND-SHELL-IS-BOUNDED`) re-arms once per bound, not after every event; the hold names only bounded lines. The Codex and agy surfaces live in the bridge (cc-config).
+  cleanly at its bound naming the line that continues it, so a Monitor
+  re-arms once per bound, not after every event. A background shell wakes its session only when it exits, so it runs
+  `await` without `--follow`; the hold names both, each bounded (`BACKGROUND-SHELL-IS-BOUNDED`). The Codex and agy surfaces live in the bridge (cc-config).
 - **One stable hearer, and a question that answers it.** `forgefeed start` and the session-start hook run the
   hearer from the DECLARED dev-lab tool environment -- the current environment of the checkout the machine file
   names as `[repos] dev-lab` -- on every host layout: the caller's main tree may be an empty root with no
