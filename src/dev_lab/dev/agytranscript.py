@@ -1,31 +1,46 @@
 """WHAT THE USER TYPED IN AN ANTIGRAVITY SESSION, read off Antigravity's own transcript (:mod:`dev_lab.dev.taskproof`).
 
-Measured on 279 brain directories (2 user sessions with 85 user prompts, 277 subagent sessions with 0 user prompts),
-Antigravity CLI 1.6.4 (2026-12-30). A session is one file,
+Measured on 285 brain directories (2 interactive user sessions with 85 prompts, 277 subagent sessions with 0 user
+prompts, plus live headless ``agy -p``, ``agy -r <session> -p`` and non-TTY ``agy -i`` probes), Antigravity CLI 1.6.4
+(2026-12-30). A session's transcript is
 ``<ANTIGRAVITY_APP_DATA_DIR or ~/.gemini/antigravity-cli>/brain/<session>/.system_generated/logs/transcript.jsonl``,
 where the directory path itself names the session.
 
-ONLY AN EXPLICIT USER PROMPT COUNTS. Subagent transcripts start with ``SYSTEM_SDK`` / ``SYSTEM_MESSAGE`` and carry no
-``USER_INPUT`` line; tool output, planner responses, checkpoints and errors carry other types and sources. Every line
-read here must have ``type == 'USER_INPUT'`` and ``source == 'USER_EXPLICIT'``; anything else is refused.
+ONLY AN EXPLICIT USER PROMPT TYPED IN THE INTERACTIVE TUI COUNTS. Subagent transcripts start with ``SYSTEM_SDK`` /
+``SYSTEM_MESSAGE`` and carry no ``USER_INPUT`` line; tool output, planner responses, checkpoints and errors carry other
+types and sources. Every transcript line read here must have ``type == 'USER_INPUT'`` and ``source == 'USER_EXPLICIT'``.
+However, headless ``agy -p "<text>"`` (new session) and ``agy -r <session> -p "<text>"`` (injecting into an existing
+TUI session) write the exact same ``USER_INPUT`` / ``USER_EXPLICIT`` ``<USER_REQUEST>`` shape into ``transcript.jsonl``.
+
+THE INTERACTIVE TUI WITNESS IS ``history.jsonl``. Sibling ``<app_data_dir>/history.jsonl`` (:func:`_history_path`)
+records every prompt typed in the interactive TUI as JSONL (``conversationId``, ``display``, ``timestamp`` in epoch ms,
+with no ``type``; slash commands carry ``type: 'slash_command'`` and shell inputs ``type: 'shell'``). Measured:
+``agy -p``, ``agy -r <session> -p`` (even targeting an existing TUI session), non-TTY ``agy -i`` and subagents all
+write 0 lines to ``history.jsonl``. Every ``<USER_REQUEST>`` body must match an untyped ``history.jsonl`` entry for the
+same ``conversationId`` -- or two or more queued entries joined by newlines -- with
+``transcript_ts - history_ts`` within ``[-10.0, +7200.0]`` seconds (clock jitter and queued mid-turn prompts), each
+history entry consumed once. Missing, unreadable or symlink-escaping ``history.jsonl`` fails closed and yields nothing.
 
 ONLY THE ``<USER_REQUEST>`` BODY IS THE USER'S WORDS. Antigravity wraps each typed prompt in opening and closing
 ``<USER_REQUEST>`` tags on their own lines, followed by ``<ADDITIONAL_METADATA>`` (and sometimes
 ``<USER_SETTINGS_CHANGE>``), or ending right after ``</USER_REQUEST>``. Only the body inside ``<USER_REQUEST>`` is
 returned; metadata blocks never leak, and unwrapped or malformed content yields nothing.
 
-TRUNCATED PROMPTS READ ``transcript_full.jsonl`` LAZILY. Compact transcripts can exceed 100 MiB and truncate the middle
-of long ``USER_INPUT`` lines (2 of 85 measured), marking ``'content'`` in ``truncated_fields`` while sibling
-``transcript_full.jsonl`` holds the whole line at the same ``step_index``. Both files are streamed line by line, never
-read whole into memory, and ``transcript_full.jsonl`` is opened at most once and only when a ``USER_INPUT`` /
-``USER_EXPLICIT`` line marks ``'content'`` truncated.
+TRUNCATED PROMPTS READ ``transcript_full.jsonl`` LAZILY AND FAIL CLOSED. Compact transcripts can exceed 100 MiB and
+truncate the middle of long ``USER_INPUT`` lines (2 of 85 measured), marking ``'content'`` in ``truncated_fields``
+while sibling ``transcript_full.jsonl`` holds the whole line at the same ``step_index``. Both files are streamed line
+by line, ``transcript_full.jsonl`` is opened at most once and only when a ``USER_INPUT`` / ``USER_EXPLICIT`` line marks
+``'content'`` truncated, and any unrecovered truncated line (missing, unreadable, escaping or lacking ``step_index``)
+yields nothing -- never falling back to compact truncated text.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import math
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self, cast
 
@@ -36,6 +51,10 @@ __all__ = ['holds', 'home', 'said', 'transcript_of']
 
 _COMPACT: Final = 'transcript.jsonl'
 _FULL: Final = 'transcript_full.jsonl'
+_HISTORY: Final = 'history.jsonl'
+_HISTORY_EARLY_S: Final = 10.0
+_HISTORY_QUEUE_S: Final = 7200.0
+_MS_PER_SECOND: Final = 1000.0
 _SESSION: Final = re.compile(r'^[0-9A-Za-z][0-9A-Za-z_-]*$')
 #: The user's own prompt inside an Antigravity ``USER_INPUT`` line, before any harness metadata block.
 _REQUEST: Final = re.compile(
@@ -54,14 +73,23 @@ def home() -> Path:
     return (Path(config).expanduser() if config else Path.home() / '.gemini' / 'antigravity-cli') / 'brain'
 
 
+def _history_path() -> Path:
+    """Where Antigravity's interactive TUI records typed prompts: ``<app_data_dir>/history.jsonl``."""
+    return home().parent / _HISTORY
+
+
+def _holds_history(path: Path) -> bool:
+    with contextlib.suppress(OSError, ValueError):
+        return path.resolve().relative_to(home().parent.resolve()).parts == (_HISTORY,)
+    return False
+
+
 def _holds_file(path: Path, session: str, filename: str) -> bool:
     if not _SESSION.fullmatch(session):
         return False
-    try:
-        rel = path.resolve().relative_to(home().resolve()).parts
-    except OSError, ValueError:
-        return False
-    return rel == (session, '.system_generated', 'logs', filename)
+    with contextlib.suppress(OSError, ValueError):
+        return path.resolve().relative_to(home().resolve()).parts == (session, '.system_generated', 'logs', filename)
+    return False
 
 
 def holds(path: Path, session: str) -> bool:
@@ -79,6 +107,33 @@ def transcript_of(session: str) -> Path | None:
 
 def _table(value: object) -> Table:
     return cast('Table', value) if isinstance(value, dict) else {}
+
+
+def _norm(text: str) -> str:
+    return text.replace('\r\n', '\n').strip()
+
+
+def _parse_history(line: str, session: str) -> tuple[str, float] | None:
+    with contextlib.suppress(ValueError):
+        row = _table(json.loads(line))
+        if row.get('conversationId') != session or row.get('type') is not None:
+            return None
+        display, stamp = row.get('display'), row.get('timestamp')
+        if not isinstance(display, str) or not isinstance(stamp, int | float) or isinstance(stamp, bool):
+            return None
+        text = _norm(display)
+        return (text, float(stamp) / _MS_PER_SECOND) if text and math.isfinite(stamp) else None
+    return None
+
+
+def _history_entries(session: str) -> list[tuple[str, float]]:
+    """Untyped TUI prompts ``(normalized_display, epoch_s)`` recorded for *session* in ``history.jsonl``."""
+    path = _history_path()
+    if not _holds_history(path):
+        return []
+    with contextlib.suppress(OSError), path.open(encoding='utf-8') as handle:
+        return [item for line in handle if (item := _parse_history(line, session)) is not None]
+    return []
 
 
 def _user_lines(lines: Iterable[str]) -> Iterator[Table]:
@@ -100,12 +155,65 @@ def _request_body(content: object) -> str | None:
     return matched[1] if matched is not None else None
 
 
-def _truncated_step(entry: Table) -> int | None:
-    """The integer ``step_index`` when *entry* marks ``content`` truncated, else ``None``."""
-    fields, step = entry.get('truncated_fields'), entry.get('step_index')
-    if isinstance(fields, list) and 'content' in cast('list[object]', fields) and type(step) is int:
-        return step
+def _is_truncated(entry: Table) -> bool:
+    """Whether *entry* marks its ``content`` field truncated."""
+    fields = entry.get('truncated_fields')
+    return isinstance(fields, list) and 'content' in cast('list[object]', fields)
+
+
+def _timestamp(stamp: object) -> float | None:
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    with contextlib.suppress(ValueError):
+        parsed = datetime.fromisoformat(stamp)
+        return parsed.timestamp() if parsed.tzinfo is not None else None
     return None
+
+
+def _match_queued(body: str, pool: list[tuple[int, str]]) -> list[int] | None:
+    """Match *body* as two or more chronological entries in *pool* joined by single or double newlines."""
+    failed: set[tuple[int, int]] = set()
+
+    def _step(pos: int, start: int) -> list[int] | None:
+        if (pos, start) in failed:
+            return None
+        seen: set[str] = set()
+        for offset in range(start, len(pool)):
+            idx, text = pool[offset]
+            if text in seen or not body.startswith(text, pos):
+                continue
+            seen.add(text)
+            end = pos + len(text)
+            if end == len(body):
+                if pos > 0:
+                    return [idx]
+                continue
+            for sep in ('\n\n', '\n'):
+                if body.startswith(sep, end) and (tail := _step(end + len(sep), offset + 1)) is not None:
+                    return [idx, *tail]
+        failed.add((pos, start))
+        return None
+
+    return _step(0, 0)
+
+
+def _match_witness(body: str, transcript_s: float, history: list[tuple[str, float]], used: set[int]) -> list[str]:
+    """Return the witnessed user prompt(s) for *body*, consuming their ``history.jsonl`` entries."""
+    if not (norm := _norm(body)):
+        return []
+    pool = [
+        (idx, text)
+        for idx, (text, hist_s) in enumerate(history)
+        if idx not in used and -_HISTORY_EARLY_S <= transcript_s - hist_s <= _HISTORY_QUEUE_S
+    ]
+    for idx, text in pool:
+        if text == norm:
+            used.add(idx)
+            return [body]
+    if (matched := _match_queued(norm, pool)) is not None:
+        used.update(matched)
+        return [history[idx][0] for idx in matched]
+    return []
 
 
 class _FullReader:
@@ -142,7 +250,7 @@ class _FullReader:
             self._stream = _user_lines(handle)
         for entry in self._stream:
             index, text = entry.get('step_index'), entry.get('content')
-            if type(index) is int and isinstance(text, str):
+            if type(index) is int and isinstance(text, str) and not _is_truncated(entry):
                 self._seen[index] = text
                 if index == step:
                     return text
@@ -150,18 +258,27 @@ class _FullReader:
         return None
 
 
+def _content(entry: Table, full: _FullReader) -> object:
+    """Full raw ``content`` of *entry*, or ``None`` if truncated and missing from ``transcript_full.jsonl``."""
+    if not _is_truncated(entry):
+        return entry.get('content')
+    step = entry.get('step_index')
+    return full.content(step) if type(step) is int else None
+
+
 def said(path: Path, session: str) -> Iterator[tuple[str, str]]:
     """Everything the user typed in *session*, first to last, each with its line's timestamp; nothing of any other."""
-    if not holds(path, session):
+    if not holds(path, session) or not (history := _history_entries(session)):
         return
+    used: set[int] = set()
     with path.open(encoding='utf-8') as lines, _FullReader(path.with_name(_FULL), session) as full:
         for entry in _user_lines(lines):
-            step = _truncated_step(entry)
-            raw = full.content(step) if step is not None else None
-            body = _request_body(entry.get('content') if raw is None else raw)
-            if body is not None:
-                stamp = entry.get('created_at')
-                yield body, stamp if isinstance(stamp, str) else ''
+            stamp = entry.get('created_at')
+            if not isinstance(stamp, str) or (transcript_s := _timestamp(stamp)) is None:
+                continue
+            if (body := _request_body(_content(entry, full))) is not None:
+                for text in _match_witness(body, transcript_s, history, used):
+                    yield text, stamp
 
 
 # ORIGINAL: read off Antigravity's own transcripts, 2026-12-30
