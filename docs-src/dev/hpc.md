@@ -273,7 +273,10 @@ per repo + sha + part + scope in `forge-runs/` beside the machine file. Slurm is
 - **Preparation is keyed by its inputs, never by commit** (`lab_commons.hpc.builds`), declared once:
   `[tool.lab_commons.hpc] dependency_inputs`, `source_roots`, `install`, `needs`, `collect`, `outputs`,
   `timeout = {incremental = "<duration>", full = "<duration>"}` and `native = { inputs = [...], build = "..." }`. A fresh sha
-  with unchanged inputs builds nothing. The committed `uv.lock` is an input, so its hash keys the venv.
+  with unchanged inputs builds nothing. Without `build` the native is derived and its cargo workspace is an input by
+  itself; `inputs` then names what the binary is built from OUTSIDE it (schema tables a build script renders, included
+  files), and `famtests.nativekey` holds that list to the build identity: a file missing there moves the stamp and
+  not the key, and every run of that commit is refused. The committed `uv.lock` is an input, so its hash keys the venv.
 - Everything lives under the account's declared root (`$LAB_ROOT`; `lab_commons.hpc.layout.account_paths`):
   `repos/<repo>`, `envs/<key>`, `native/<key>`, `jobs/<sha>`, `cache/{git,uv,packs,collect,cargo}` (one bare
   `cache/git/<owner>-<name>-<hash8>.git` per repository), and on a serving account `runs/<sha>/{tree,<part>}`,

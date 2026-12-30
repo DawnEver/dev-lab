@@ -59,13 +59,11 @@ type Reader = Callable[[str], str]
 
 SCALARS: Final = frozenset({'bool', 'int', 'float', 'complex', 'str'})
 DTYPES: Final = ('bool', 'int32', 'int64', 'float32', 'float64', 'complex128')
-_FIELD_KEYS: Final = frozenset(
-    {
-        'type', 'optional', 'quantity', 'doc', 'dtype', 'shape', 'unique_by', 'csr_values', 'gauge_reference',
-        'default', 'default_consumer', 'default_from', 'nonempty', 'requires', 'minimum', 'maximum', 'registry',
-        'decided_by', *CONSTRAINTS,
-    }
-)  # fmt: skip
+_FIELD_KEYS: Final = frozenset({
+    'type', 'optional', 'quantity', 'doc', 'dtype', 'shape', 'unique_by', 'positional', 'csr_values', 'gauge_reference',
+    'default', 'default_consumer', 'default_from', 'nonempty', 'requires', 'minimum', 'maximum', 'registry',
+    'decided_by', *CONSTRAINTS,
+})  # fmt: skip
 #: A record's own keys: its doc, its fields, and the surface metadata a reader desugars (docs-src/dev/ir-schema.md).
 _RECORD_KEYS: Final = frozenset({'doc', 'field', 'rest', 'string', 'array', 'fill', 'one_of', *PROVENANCE})
 #: Rust's reserved words: a field so spelled is emitted as a raw identifier (``r#use``), its wire name unchanged.
@@ -104,6 +102,8 @@ class Field:
     shape: tuple[int | str, ...] = ()
     #: The listed record's key fields whose TUPLE is unique (one name: the single-key map).
     unique_by: tuple[str, ...] = ()
+    #: A list whose identity is its position: order is meaning, repeats allowed; the one alternative to unique_by.
+    positional: bool = False
     csr_values: str = ''
     gauge_reference: str = ''
     #: An optional field's declared default, CARRIED for its named consumer and never filled by the reader (D135).
@@ -302,6 +302,7 @@ def _field(module: str, record: str, name: str, row: dict[str, Any]) -> Field:
         dtype=row.get('dtype', ''),
         shape=shape,
         unique_by=_names(row, 'unique_by', where),
+        positional=row.get('positional') is True,
         csr_values=row.get('csr_values', ''),
         gauge_reference=row.get('gauge_reference', ''),
         default=cast('object', row.get('default')),

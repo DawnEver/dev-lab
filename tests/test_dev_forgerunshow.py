@@ -84,7 +84,7 @@ def _run() -> forgerunstate.Run:
     return forgerunstate.Run('https://f/o/r.git', SHA, 'integrate/main', 'tests', '/out', 'owner', platform='base')
 
 
-def _publish(home: _Home, monkeypatch: pytest.MonkeyPatch, rounds: list[dict[str, Any]]) -> tuple[Any, int, int]:
+def _publish(home: _Home, monkeypatch: pytest.MonkeyPatch, rounds: list[dict[str, Any]]) -> tuple[Any, list[Any], int]:
     monkeypatch.setattr(forgerunpost, 'step', dataclasses.replace)
     return forgerunshow.publish_rounds(home.client(), _run(), _Cluster(rounds), lambda _l: None, 'tag')
 
@@ -95,8 +95,8 @@ def test_a_round_with_an_oom_a_timeout_and_a_failure_publishes_all_three(
 ) -> None:
     rounds = [{'job_ids': ['11'], 'lost': [OOM, SLOW, BAD]}, {'job_ids': ['12']}]  # round 1 still running
     run, lost, folded = _publish(home, monkeypatch, rounds)
-    assert (run.rounds_posted, lost, folded) == (1, 3, 1)
-    assert forgerunshow.rerun_words(lost, folded) == '3 ids run again over 1 round'
+    assert (run.rounds_posted, lost, folded) == (1, [OOM, SLOW, BAD], 1)
+    assert forgerunshow.rerun_words(lost, folded) == '1 red, 2 without an answer over 1 round', 'a red never runs again'
     assert forgerunshow.RERUN.search(f'running 1/2; {forgerunshow.rerun_words(lost, folded)}')
     shown = '\n'.join(forgerunshow.show(home.client(), SHA))
     assert 'base: in flight' in shown
@@ -111,7 +111,7 @@ def test_a_round_with_an_oom_a_timeout_and_a_failure_publishes_all_three(
 def test_a_clean_round_publishes_no_failure(home: _Home, monkeypatch: pytest.MonkeyPatch) -> None:
     """PLANTED CONTROL: the same path over a clean round names no id."""
     run, lost, _ = _publish(home, monkeypatch, [{'job_ids': ['11'], 'lost': []}])
-    assert (run.rounds_posted, lost) == (1, 0)
+    assert (run.rounds_posted, lost) == (1, [])
     assert not forgerunshow.RERUN.search('running 1/1 done 0/1')
     assert forgerunshow.show(home.client(), SHA) == [f'{SHA[:12]}:', 'base: in flight', '  round 0: clean']
 

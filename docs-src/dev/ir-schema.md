@@ -68,6 +68,7 @@ doc = "..."
 dtype = "float64"                     # arrays only
 shape = ["n", 3]                      # arrays only: ints and symbolic dims
 unique_by = "id"                      # list:record:<R> only; or ["a", "b"]: the TUPLE is unique
+positional = true                     # lists only, never beside unique_by: identity is position, repeats allowed
 csr_values = "<array field>"          # int64 1-d array only: this is the CSR offsets of that field
 gauge_reference = "<float field>"     # pressure only: gauge at the boundary, relative to that field
 default = 293.15                      # optional fields only; any type, lists and tables included: CARRIED, never filled
@@ -116,7 +117,8 @@ status_of = "<list field>"            # a status list aligned entry by entry wit
   names `n` has the same extent. `[dim.<n>]` bounds apply everywhere `n` is used.
 - **Lists**: `list:<type>` nests one level and holds no `array` (a list of arrays is a list of records). A
   `unique_by = "id"` list refuses duplicates and is stored and serialized in ascending id order. It is
-  the IR's map: there is no map type.
+  the IR's map: there is no map type. A `positional = true` list says its order is its identity (repeats
+  allowed, order kept); it is the one alternative to `unique_by`, and a list writes at most one of the two.
 - **Ragged data** is explicit CSR. An int64 `offsets` array names its values with `csr_values`. Offsets
   start at 0, never decrease and end at the values' first extent.
 - No quantity on `int`; counts are pure numbers.
@@ -367,7 +369,7 @@ The consuming crate's `build.rs` runs the generator into `OUT_DIR`; nothing is c
 | `IR-NON-SI-UNIT` | a catalogue unit that is prefixed, affine, gauge or logarithmic | use the coherent SI unit |
 | `IR-DIMENSION-MISMATCH` | a catalogue unit disagrees with its dimension, or a port domain is not a power | correct the row |
 | `IR-CONSTANT-SPEC` | a constant missing or emptying `value`/`unit`/`citation`/`reason`, an unknown key, a non-lower_snake name, a non-finite value or an expression outside numbers, `pi`, `e`, `+ - * / **`; a schema module named `constants` | the message names the key or the expression |
-| `IR-FIELD-SPEC` | an unknown field or record key, or a misplaced, ill-typed or incomplete one (`dtype`, `shape`, `unique_by`, `csr_values`, `gauge_reference`, `default`, `default_from`, `one_of`, `requires`, `rest`, `string`, `array`, `fill`, `nonempty`, `minimum`, `maximum`) | the message names the key |
+| `IR-FIELD-SPEC` | an unknown field or record key, or a misplaced, ill-typed or incomplete one (`dtype`, `shape`, `unique_by`, `positional`, `csr_values`, `gauge_reference`, `default`, `default_from`, `one_of`, `requires`, `rest`, `string`, `array`, `fill`, `nonempty`, `minimum`, `maximum`) | the message names the key |
 | `IR-NO-VERSION-FILE` | `[tool.dev_lab.ir_schema]` declares no `version_file` | declare it (PROPOSED, D220) |
 | `IR-VERSION-FILE-MISSING` | the declared `version_file` is absent or not one `MAJOR.MINOR.PATCH` line | restore it from the integration branch; only a landing writes it |
 | `IR-VERSION-HAND-EDITED` | a landing head edits `version_file` (break-glass does not waive it) | restore the file; `IR-Schema-Major: <reason>` opts into a MAJOR |
