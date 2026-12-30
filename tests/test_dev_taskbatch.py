@@ -259,6 +259,7 @@ def test_a_file_no_task_owns_joins_a_task_with_no_grant_and_an_owned_one_does_no
     """A new file in a directory of several tasks' files needed the user's code each time."""
     for slug in ('views', 'models'):
         open_task(ledger, slug, extra=f'modules: ["src/pkg/{slug}"]\n')
+        (ledger / slug / 'JOURNAL.md').write_text('# Journal\n', encoding='utf-8')
     assert task.main(['own', 'views', 'src/pkg/new.py', 'data/cases/pump'], cwd=tmp_path) == 0
     head = (ledger / 'views' / 'TASK.md').read_text(encoding='utf-8')
     assert 'modules: ["src/pkg/views", "src/pkg/new.py", "data/cases/pump"]' in head
