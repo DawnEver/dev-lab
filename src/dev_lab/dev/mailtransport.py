@@ -7,15 +7,35 @@ the forge-a1 server mailbox (:class:`dev_lab.dev.mailserver.ServerTransport`, pr
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Protocol
 
-__all__ = ['PREFIX', 'MailTransport', 'Message']
+__all__ = ['PING', 'PONG', 'PREFIX', 'MailTransport', 'Message', 'is_ping', 'is_pong', 'pong']
 
 #: The prefix every path of the server mailbox sits under; a client's base URL is ``https://<[ops.mail] site>`` + it.
 PREFIX: Final = '/dev-lab'
+#: A ping's whole body: the hearer answers it with :func:`pong` instead of delivering it.
+PING: Final = 'ping'
+#: A pong's whole body: ``pong <ping id> session=<sid> machine=<host>``.
+PONG: Final = re.compile(r'^pong (?P<id>\d+) session=(?P<session>\S+) machine=(?P<machine>\S*)$')
+
+
+def is_ping(body: str) -> bool:
+    """Whether *body* is a ping (:data:`PING`)."""
+    return body.strip() == PING
+
+
+def pong(ping_id: str, *, session: str, machine: str) -> str:
+    """The hearer's answer to ping *ping_id* from *session* on *machine* (:data:`PONG`)."""
+    return f'pong {ping_id} session={session} machine={machine}'
+
+
+def is_pong(body: str) -> bool:
+    """Whether *body* is a pong (:data:`PONG`)."""
+    return PONG.match(body.strip()) is not None
 
 
 @dataclass(frozen=True)

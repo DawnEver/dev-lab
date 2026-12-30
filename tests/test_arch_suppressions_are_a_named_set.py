@@ -3221,6 +3221,11 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/mail.py',
         'PLC0415',
+        'from dev_lab.dev import mailverbs',
+    ): 'the forge client costs over a second of imports, and a send handed to the resident hearer needs none of it',
+    (
+        'src/dev_lab/dev/mailverbs.py',
+        'PLC0415',
         'from dev_lab.dev._forgefeed_hear import ledger_seats',
     ): 'the hearer imports this module at its top: a top-level import back is a cycle',
     (

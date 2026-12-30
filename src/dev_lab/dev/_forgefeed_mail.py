@@ -23,22 +23,24 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import mailserver, sessionfeed
+from dev_lab.dev import mailpost, mailserver, sessionfeed
 from dev_lab.dev._forgefeed_hear import addressees, hear_server, ledger_seats, session_seats
 from dev_lab.dev.forgefailure import ForgeCallFailed
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable
+    from collections.abc import Callable, Generator, Iterable, Mapping
 
     from dev_lab.dev.forge import Forge
     from dev_lab.dev.forgework import Client
 
-__all__ = ['EVERY_S', 'answer_bell', 'beside', 'hear_mail']
+__all__ = ['EVERY_S', 'answer_bell', 'beside', 'hear_mail', 'post_for_senders']
 
 #: The time between two whole passes: well inside the presence the server keeps of a session.
 EVERY_S: Final = 60.0
 #: How long one request of the bell is held open.
 BELL_S: Final = 20.0
+#: How often the hearer looks for a message a session hands over.
+POST_LOOK_S: Final = 0.05
 #: How long the end of a hearer waits for the pass in flight.
 _ENDS_S: Final = 10.0
 
@@ -75,6 +77,38 @@ def answer_bell(clients: Callable[[Forge], Client], forges: Iterable[Forge], aft
     return max([after, *rung.values()])
 
 
+def post_for_senders(
+    clients: Callable[[Forge], Client], forges: Callable[[], Iterable[Forge]], ended: threading.Event
+) -> None:
+    """Post what this machine's sessions hand over (:mod:`dev_lab.dev.mailpost`) until *ended*, saying it is live."""
+    server: mailserver.ServerTransport | None = None
+
+    def post(row: Mapping[str, str]) -> str:
+        nonlocal server
+        server = server or _server(clients, forges())
+        if server is None:
+            msg = 'no host serves [ops.mail]'
+            raise OSError(msg)
+        try:
+            return server.send(row['to'], row['body'], sender=row['sender'], harness=row['harness'],
+                               reply_to=row['reply_to'])  # fmt: skip
+        except OSError, ValueError:
+            server = None  # its address or credential may have moved: the next message asks again
+            raise
+
+    beaten = 0.0
+    while not ended.wait(POST_LOOK_S):
+        try:
+            if (now := time.monotonic()) - beaten >= 1.0:
+                mailpost.beat()
+                mailpost.sweep()
+                beaten = now
+            mailpost.post_waiting(post)
+        except OSError as failed:
+            emit(f'mail post: {failed}', err=True)
+            ended.wait(EVERY_S)
+
+
 @contextlib.contextmanager
 def beside(
     clients: Callable[[Forge], Client],
@@ -101,14 +135,17 @@ def beside(
                 emit(f'server mail: {traceback.format_exc()}', err=True)
             ended.wait(every_s)
 
-    thread = threading.Thread(target=passes, daemon=True, name='forgefeed-mail')
-    if on:
+    threads = [
+        threading.Thread(target=passes, daemon=True, name='forgefeed-mail'),
+        threading.Thread(target=post_for_senders, args=(clients, forges, ended), daemon=True, name='forgefeed-post'),
+    ]
+    for thread in threads if on else ():
         thread.start()
     try:
         yield
     finally:
         ended.set()
-        if on:
+        for thread in threads if on else ():
             thread.join(_ENDS_S)
 
 
