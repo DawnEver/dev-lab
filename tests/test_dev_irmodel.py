@@ -141,3 +141,33 @@ def test_an_unbounded_required_cycle_names_the_chain_and_the_fix(repo: Path) -> 
     assert caught.value.code == 'IR-RECORD-CYCLE'
     assert 'samples.Sample -> samples.Batch -> samples.Sample' in str(caught.value)
     assert 'make one link optional or a list' in str(caught.value)
+
+
+def test_a_positional_list_is_admitted_and_carried_into_the_model(repo: Path) -> None:
+    _edit(repo, S, 'type = "list:record:Sample"', 'type = "list:record:Sample"\npositional = true')
+    _edit(repo, S, 'type = "list:str"', 'type = "list:str"\npositional = true')
+    ir = load(repo)
+    assert ir is not None
+    samples = ir.modules['samples']
+    assert samples.records['Batch'].field('samples').positional
+    assert samples.records['Sample'].field('tags').positional
+    assert not samples.records['Batch'].field('widgets').positional, 'a unique_by list is not positional'
+
+
+@pytest.mark.parametrize(
+    ('old', 'new', 'named'),
+    [
+        ('unique_by = "id"', 'unique_by = "id"\npositional = true', 'exactly one of unique_by'),
+        ('type = "list:str"', 'type = "list:str"\npositional = false', 'never false'),
+        ('type = "int"', 'type = "int"\npositional = true', 'belongs to a list'),
+    ],
+    ids=['beside-unique-by', 'false', 'off-a-list'],
+)
+def test_a_misplaced_positional_is_refused_by_name(repo: Path, old: str, new: str, named: str) -> None:
+    _edit(repo, S, old, new)
+    with pytest.raises(IRSchemaError) as caught:
+        load(repo)
+    assert caught.value.code == 'IR-FIELD-SPEC'
+    assert 'positional' in str(caught.value)
+    assert named in str(caught.value)
+    assert ' -- ' in str(caught.value), 'a refusal names its door after " -- "'
