@@ -18,8 +18,9 @@ from _ops_fixtures import config
 from dev_lab.dev import devschema
 from dev_lab.ops import clientkeys
 from dev_lab.ops.config import ConfigSource, load
+from dev_lab.ops.configbounds import boundary
 from dev_lab.ops.configcheck import check_host
-from dev_lab.ops.configdoor import ConfigRefused, boundary, digest, fetch, local_subject
+from dev_lab.ops.configdoor import ConfigRefused, digest, fetch, local_subject
 
 G_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFZKJeP/Iu77SvrXZgzPfe5sojh4r7eOvoyM/aOmdprC dev@g'
 WS_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA1dtjiBuQjg+mT4+rUmSfSrdgiwtUSw9TlircWVvVC0 dev@ws'

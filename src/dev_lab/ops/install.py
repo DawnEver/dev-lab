@@ -46,6 +46,7 @@ from dev_lab.ops.installpaths import Chown, keys_dir, prepare_paths, under
 from dev_lab.ops.installunits import SUPERVISE, UNIT, door, scheduled, service_unit
 from dev_lab.ops.judgerole import Judge
 from dev_lab.ops.mailserve import PATHS as MAIL_PATHS
+from dev_lab.ops.sudoers import refuse_unparsed
 from dev_lab.ops.totp import write_private
 
 __all__ = ['BREAKGLASS_MACHINE', 'Rendered', 'family_env', 'files', 'install']
@@ -377,7 +378,8 @@ def install(config: OpsConfig, root: Path, *, chown: Chown | None = None) -> Ren
                f'`secret place --path {judged.keys_file}`')  # fmt: skip
         raise ValueError(msg)
     rendered = files(config)
-    # refuses an unexpected PAM stack (or two secrets) before anything is written
+    # refuses rows sudo cannot parse, an unexpected PAM stack, or two secrets, before anything is written
+    refuse_unparsed(rendered)
     access = prepare(config, root) if config.access is not None else None
     private = access.private if access is not None else {}
     rendered |= (access.public if access is not None else {}) | private

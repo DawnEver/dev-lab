@@ -37,7 +37,7 @@ Seven checks, each generic (the repository's own facts arrive as the files it ho
 - FAMILY-KEY-DECLARED (:mod:`dev_lab.dev.famtests.familykeys`, the reverse side): the family file keeps every key
   the locked lab-commons reads with no fallback (:func:`lab_commons.storage.required_family_keys`), so retiring
   one is refused until lab-commons no longer requires it (:func:`dev_lab.ops.familykeys.required_key_defects`);
-- a change NEEDS CONSENT when it touches a boundary key (:func:`dev_lab.ops.configdoor.boundary`): merging it
+- a change NEEDS CONSENT when it touches a boundary key (:func:`dev_lab.ops.configbounds.boundary`): merging it
   grants nothing, applying it still needs the user's ``ops.config`` consent, so the PR is labeled :data:`LABEL`.
 
 Merging such a repository is not the security gate; ``config apply`` is.
@@ -75,7 +75,7 @@ from dev_lab.dev.machineroutes import route_defects
 from dev_lab.dev.vendorseats import features_of
 from dev_lab.ops import clientkeys, familykeys, forgewrite
 from dev_lab.ops import config as opsconfig
-from dev_lab.ops.configdoor import boundary, changes
+from dev_lab.ops.configbounds import boundary, changes, narrowed
 from dev_lab.supervise.config import DEFAULTS
 
 __all__ = [
@@ -374,7 +374,8 @@ def check_slugs(files: Sequence[Path], slugs: Sequence[str]) -> list[str]:
 
 def needs_consent(old: str, new: str) -> tuple[str, ...]:
     """The boundary keys a change from *old* to *new* touches (empty: it applies on the operator's word)."""
-    return boundary(changes(tomllib.loads(old) if old else {}, tomllib.loads(new)))
+    before, after = tomllib.loads(old) if old else {}, tomllib.loads(new)
+    return boundary(changes(before, after), narrowed(before, after))
 
 
 def main(argv: list[str] | None = None) -> int:
