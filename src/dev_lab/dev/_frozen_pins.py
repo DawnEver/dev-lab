@@ -56,7 +56,7 @@ def repinned(text: str, pins: Mapping[str, str | None]) -> str:
 def settle(root: Path) -> list[str]:
     """Move every lagging pin of *root*'s staged freeze file, there and in the working tree; one line per row."""
     from dev_lab.dev import frozen  # noqa: PLC0415 -- the freeze module imports this one
-    from dev_lab.dev.githooks.runner import pathspec_commit  # noqa: PLC0415 -- only a moved pin asks
+    from dev_lab.dev.githooks._rewrites import pathspec_commit  # noqa: PLC0415 -- only a moved pin asks
 
     name = frozen.FREEZE_FILE
     staged = git_or_none(root, 'show', f':{name}') if frozen.declared(root) else None

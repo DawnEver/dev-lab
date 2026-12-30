@@ -1302,7 +1302,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_pins.py',
         'PLC0415',
-        'from dev_lab.dev.githooks.runner import pathspec_commit',
+        'from dev_lab.dev.githooks._rewrites import pathspec_commit',
     ): 'the freeze check runs on every commit; only one whose pin lags asks how its index was built',
     (
         'src/dev_lab/dev/_frozen_forum.py',
