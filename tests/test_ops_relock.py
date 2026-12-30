@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -17,6 +18,7 @@ from _ops_fixtures import config, git, origin
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.ops import hostverbs, install
+from dev_lab.ops import relock as relock_module
 from dev_lab.ops.clones import read_only_helper
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.relock import Outcome, credential_overlay, credentials_for, run
@@ -290,3 +292,36 @@ def test_every_git_reads_the_repos_own_forge_first_then_the_promote_credential(t
     said = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, encoding='utf-8', check=True)
     assert said.stdout.splitlines()[-2:] == [read_only_helper('/srv/app'), read_only_helper('/srv/creds')]
     assert credential_overlay('/srv/creds', '/srv/creds') == credential_overlay('/srv/creds'), 'one store once'
+
+
+@pytest.mark.parametrize(
+    ('text', 'pull', 'said'),
+    [
+        ('relock recovered: r relocked again.', 7, ['comment 7', 'edit 3', 'close 3']),
+        ('relock recovered: r relocked again.', None, ['edit 3', 'close 3']),
+        ('The ops relock of r failed 2 runs.', 7, ['comment 7']),
+        ('The ops relock of r failed 2 runs.', None, ['edit 3']),
+    ],
+    ids=['recovered-with-its-pr', 'recovered', 'failing-with-a-pr', 'failing'],
+)
+def test_a_recovered_relock_closes_its_issue_also_when_its_pr_is_open(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str, pull: int | None, said: list[str]
+) -> None:
+    """2026-12-30: the run that recovers opens the PR, so the note went there and three alarm issues stood open."""
+    calls: list[str] = []
+    client = SimpleNamespace(
+        issue_edit=lambda number, _body: calls.append(f'edit {number}'),
+        issue_close=lambda number: calls.append(f'close {number}'),
+        issue_create=lambda title, _body: calls.append(f'create {title}'),
+    )
+    held = [{'number': 3, 'body': relock_module.marker(relock_module.Marker.RELOCK_FAILURE)}]
+    opened = None if pull is None else SimpleNamespace(number=pull)
+    monkeypatch.setattr(relock_module, 'declared', lambda _config, _url: (tmp_path, None))
+    monkeypatch.setattr(relock_module, 'client_for', lambda *_a, **_k: client)
+    monkeypatch.setattr(relock_module, 'open_pr_on', lambda _client, _branch: opened)
+    monkeypatch.setattr(relock_module, 'issues', lambda _client, **_k: held)
+    monkeypatch.setattr(
+        relock_module, 'comment_upsert', lambda _client, number, **_k: calls.append(f'comment {number}')
+    )
+    relock_module.forge_note(cast('OpsConfig', SimpleNamespace(home=tmp_path)), 'https://f.example/o/r.git', text)
+    assert calls == said

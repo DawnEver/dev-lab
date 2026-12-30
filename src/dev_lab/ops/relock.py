@@ -234,20 +234,22 @@ def forge_note(config: OpsConfig, url: str, text: str) -> None:
     """Keep ONE relock-failure note on *url*: a comment on its open ``pr/relock`` PR, else one open issue.
 
     The comment is :func:`~dev_lab.dev.forgepulls.comment_upsert`'s (updated, never duplicated); the issue is found
-    by the same hidden marker, its body replaced, and closed once the note says the relock recovered. The client
-    presents the store this pass relocked with: :func:`~dev_lab.ops.clones.sync` set it as the clone's
-    ``credential.helper``, so a note is written only for a repo this pass synced.
+    by the same hidden marker, its body replaced, and closed once the note says the relock recovered -- also when a PR
+    is open by then: the run that recovers is the one that opens it, and three issues stood open for days behind
+    theirs (2026-12-30). The client presents the store this pass relocked with: :func:`~dev_lab.ops.clones.sync`
+    set it as the clone's ``credential.helper``, so a note is written only for a repo this pass synced.
     """
     root, _ = declared(config, url)
     client = client_for(root, url=url, outbox=config.home)
+    recovered = text.startswith(RECOVERED)
     pull = open_pr_on(client, BRANCH)
     if pull is not None:
         comment_upsert(client, pull.number, kind=Marker.RELOCK_FAILURE, text=text)
-        return
+        if not recovered:
+            return
     line = marker(Marker.RELOCK_FAILURE)
     body = f'{line}\n{text}'
     found = next((raw for raw in issues(client, state='open') if line in str(raw.get('body') or '')), None)
-    recovered = text.startswith(RECOVERED)
     if found is None:
         if not recovered:
             client.issue_create(f'relock failing: {repo_name(url)}', body)
