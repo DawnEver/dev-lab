@@ -77,6 +77,15 @@ def answer_bell(clients: Callable[[Forge], Client], forges: Iterable[Forge], aft
     return max([after, *rung.values()])
 
 
+def _claim(row: Mapping[str, str]) -> None:
+    """The session that sent *row* is the seat it sent it as; a message is sent whether or not that could be kept."""
+    if (session := row.get('session', '')) and row['sender'] != session:
+        try:
+            sessionfeed.subscribe(session, seats=[row['sender']])
+        except (OSError, ValueError) as unkept:
+            emit(f'mail post: the seat of {session} is not kept: {unkept}', err=True)
+
+
 def post_for_senders(
     clients: Callable[[Forge], Client], forges: Callable[[], Iterable[Forge]], ended: threading.Event
 ) -> None:
@@ -91,11 +100,13 @@ def post_for_senders(
             msg = 'no host serves [ops.mail]'
             raise OSError(msg)
         try:
-            return server.send(row['to'], row['body'], sender=row['sender'], harness=row['harness'],
+            sent = server.send(row['to'], row['body'], sender=row['sender'], harness=row['harness'],
                                reply_to=row['reply_to'])  # fmt: skip
         except OSError, ValueError:
             server = None  # its address or credential may have moved: the next message asks again
             raise
+        _claim(row)
+        return sent
 
     beaten = 0.0
     while not ended.wait(POST_LOOK_S):

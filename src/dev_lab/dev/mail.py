@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import mailpost
+from dev_lab.dev import mailpost, native_session
 from dev_lab.dev.harness import SEAT_ENV, context
 
 if TYPE_CHECKING:
@@ -105,6 +105,14 @@ def _body(path: str, stdin: str | None) -> str:
     return Path(path).read_text(encoding='utf-8')
 
 
+def _session(env: Mapping[str, str] | None) -> str:
+    """The sending session, so its hearer knows the seat it is; ``''`` outside a harness."""
+    try:
+        return native_session.session_of(env)
+    except ValueError:
+        return ''
+
+
 def _handed_over(message: Mapping[str, str]) -> int | None:
     """The exit code of a send the hearer posted; ``None`` when this process must post it."""
     try:
@@ -143,7 +151,8 @@ def main(
         return _refuse('seat' if args.verb == 'inbox' else 'from')
     if args.verb == 'send':
         agent, body = args.harness or agent, _body(args.body_file, stdin)
-        row = {'to': args.to, 'body': body, 'sender': seat, 'harness': agent, 'reply_to': args.reply_to}
+        row = {'to': args.to, 'body': body, 'sender': seat, 'harness': agent, 'reply_to': args.reply_to,
+               'session': _session(env)}  # fmt: skip
         if client is None and server is None and not args.repo and (code := _handed_over(row)) is not None:
             return code
     from dev_lab.dev import mailverbs  # noqa: PLC0415 -- the forge client's imports, which a handed-over send skips

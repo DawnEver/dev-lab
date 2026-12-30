@@ -15,7 +15,7 @@ from dev_lab.dev import mail, mailpost
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
-ROW = {'to': 'G', 'body': 'line one\nline two', 'sender': 'WSa', 'harness': 'codex', 'reply_to': ''}
+ROW = {'to': 'G', 'body': 'line one\nline two', 'sender': 'WSa', 'harness': 'codex', 'reply_to': '', 'session': ''}
 SEND = ['send', 'G', '--body-file', '-', '--from', 'WSa', '--harness', 'codex']
 
 

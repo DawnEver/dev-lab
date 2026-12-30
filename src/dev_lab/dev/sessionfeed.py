@@ -38,11 +38,15 @@ SUFFIX: Final = '.subs'
 
 @dataclass(frozen=True)
 class Subs:
-    """What one session hears: tasks by slug, threads by key, since when (epoch seconds; 0 when never)."""
+    """What one session hears: tasks by slug, threads by key, since when (epoch seconds; 0 when never).
+
+    *seats* are the names it sent mail under: the seats it IS, where its tasks only say which it follows.
+    """
 
     tasks: frozenset[str] = frozenset()
     threads: frozenset[str] = frozenset()
     since: float = 0.0
+    seats: frozenset[str] = frozenset()
 
 
 def _path(session: str) -> Path:
@@ -57,23 +61,36 @@ def subscriptions(session: str) -> Subs:
     try:
         raw = json.loads(_path(session).read_text(encoding='utf-8'))
         threads = frozenset(key for key in raw['threads'] if _thread(key))  # one held before parse refused it
-        return Subs(frozenset(raw['tasks']), threads, float(raw['since']))
+        return Subs(frozenset(raw['tasks']), threads, float(raw['since']), frozenset(raw.get('seats', ())))
     except OSError, ValueError, KeyError, TypeError:
         return Subs()
 
 
-def subscribe(session: str, *, tasks: Iterable[str] = (), threads: Iterable[str] = (), at: float | None = None) -> Subs:
-    """Add *tasks* and *threads* to *session*'s subscription; the first subscription stamps ``since``."""
+def subscribe(
+    session: str,
+    *,
+    tasks: Iterable[str] = (),
+    threads: Iterable[str] = (),
+    seats: Iterable[str] = (),
+    at: float | None = None,
+) -> Subs:
+    """Add *tasks*, *threads* and own *seats* to *session*'s subscription; the first one stamps ``since``."""
     held = subscriptions(session)
     new = Subs(
         held.tasks | frozenset(tasks),
         held.threads | frozenset(threads),
         held.since or (time.time() if at is None else at),
+        held.seats | frozenset(seats),
     )
     if new != held:
         path = _path(session)
         path.parent.mkdir(parents=True, exist_ok=True)
-        body = {'tasks': sorted(new.tasks), 'threads': sorted(new.threads), 'since': new.since}
+        body = {
+            'tasks': sorted(new.tasks),
+            'threads': sorted(new.threads),
+            'since': new.since,
+            'seats': sorted(new.seats),
+        }
         path.write_text(json.dumps(body), encoding='utf-8')
     return new
 

@@ -10,14 +10,19 @@ from __future__ import annotations
 import io
 import json
 import os
+import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from _task_ledger import on_branch, open_task, plant_ledger
 from test_dev_forgefeed import RepoForge, _hear, _row
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, sessionfeed, sessionprs
+from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, _forgefeed_mail, forgefeed, sessionfeed, sessionprs
 from dev_lab.dev.forge import Forge
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
 
 SHA = 'b' * 40
 REPO = Forge('forge.example', 'o', 'r')
@@ -95,3 +100,49 @@ def test_a_held_thread_key_without_its_forge_host_is_never_read() -> None:
     """
     sessionfeed.subscribe('s-held', threads=('DawnEver/dev-lab#705', f'{REPO.identity}#8'))
     assert sessionfeed.subscriptions('s-held').threads == frozenset({f'{REPO.identity}#8'})
+
+
+def test_mail_for_a_seat_reaches_the_session_that_is_it_and_not_the_one_that_follows_its_task() -> None:
+    by_task = {'integrator': 'WSx-integrator', 'toolchain': 'WSx-toolchain'}
+    mine, other, silent = (
+        sessionfeed.Subs(frozenset(by_task), seats=frozenset(own))
+        for own in (['WSx-toolchain'], ['WSx-integrator'], [])
+    )
+    seats = _forgefeed_hear.session_seats({'a': mine, 'b': other, 'c': silent}, by_task)
+    assert seats == {'a': {'WSx-toolchain'}, 'b': {'WSx-integrator'}, 'c': set(by_task.values())}
+    alone = _forgefeed_hear.session_seats({'a': mine, 'c': silent}, by_task)
+    assert alone['a'] == set(by_task.values()), 'a seat no session claimed still reaches every follower'
+    named = _forgefeed_hear.session_seats({'f': sessionfeed.Subs(seats=frozenset(['WSx-forum']))}, by_task)
+    assert named == {'f': {'WSx-forum'}}, 'a seat that holds no task is reached once its session wrote as it'
+
+
+def test_a_claimed_seat_survives_the_next_subscription() -> None:
+    session = '00000000-0000-4000-8000-000000000001'
+    sessionfeed.subscribe(session, seats=['WSx-toolchain'])
+    sessionfeed.subscribe(session, tasks=['toolchain'])
+    held = sessionfeed.subscriptions(session)
+    assert (held.seats, held.tasks) == ({'WSx-toolchain'}, {'toolchain'})
+
+
+def test_a_handed_over_message_makes_its_session_the_seat_it_wrote_as(monkeypatch: pytest.MonkeyPatch) -> None:
+    session, ended = '00000000-0000-4000-8000-000000000002', threading.Event()
+    row = {'to': 'G', 'body': 'x', 'sender': 'WSx-toolchain', 'harness': 'claude', 'reply_to': '', 'session': session}
+
+    class Server:
+        connect = staticmethod(lambda *_a: None)
+
+        def send(self, *_a: object, **_k: object) -> str:
+            return '9'
+
+    def once(post: Callable[[Mapping[str, str]], str]) -> int:
+        assert post(row) == '9'
+        assert post({key: value for key, value in row.items() if key != 'session'}) == '9', 'an older sender names none'
+        ended.set()
+        return 1
+
+    monkeypatch.setattr(_forgefeed_mail, 'POST_LOOK_S', 0.001)
+    monkeypatch.setattr(_forgefeed_mail, '_server', lambda *_a: Server())
+    monkeypatch.setattr(_forgefeed_mail, 'replace', lambda found, **_k: found)
+    monkeypatch.setattr(_forgefeed_mail.mailpost, 'post_waiting', once)
+    _forgefeed_mail.post_for_senders(lambda _f: pytest.fail('no forge is asked'), list, ended)
+    assert sessionfeed.subscriptions(session).seats == {'WSx-toolchain'}
