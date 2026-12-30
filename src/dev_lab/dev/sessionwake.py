@@ -12,7 +12,8 @@ start one. Each adapter (:data:`ADAPTERS`) names that surface and the line that 
   every comment newer than the session's receipts (``catch_up``), so one landing while no await ran is not lost.
 * THE STREAM: ``await --follow`` (:func:`follow`) prints each event as ONE line as it lands, so a harness that wakes
   on a streamed line (a Claude Code Monitor) hears every event. With ``--timeout`` it ends CLEANLY at its bound,
-  naming the line that continues it -- the form a background shell runs under BACKGROUND-SHELL-IS-BOUNDED.
+  naming the line that continues it. A plain background shell wakes nobody before that end: measured 2026-12-30, a
+  session that followed in one read its mail up to 40 minutes late.
 * The session-start hook arms the running harness's adapter by naming its line (:func:`arm_notice`).
 * THE GOAL CHECK: a Claude Code session with an unmet goal is re-invoked when a background command exits, so its
   wake is the await door running in the background. The Stop hook (:func:`stop_check`) says, once per stop, that a
@@ -97,8 +98,8 @@ class Adapter:
 #: One adapter per harness ``native_session.json`` declares.
 ADAPTERS: Final[Mapping[str, Adapter]] = {
     'claude': Adapter(
-        'a session with a goal is re-invoked when a background Bash (run_in_background, bounded by timeout) exits; '
-        'the Stop hook names the arm line while the goal holds and no await runs'
+        'a Monitor on this line with --follow wakes the session on every event; a background Bash (run_in_background, '
+        'bounded by timeout) wakes it once, when the await exits, so it never takes --follow'
     ),
     'codex': Adapter(
         'a background shell the thread awaits; out of a turn, `codex exec resume <thread id> "<events>"` '
@@ -204,8 +205,10 @@ def stop_check(
     return (
         f'{RULE}: this session has an active goal but no wake armed -- a forge event would not re-invoke it. '
         'Arm it, and re-arm it after each expiry (an expiring await prints the line that continues it; this hold '
-        f'stays quiet while one runs), as a Monitor or a background command: {bounded_await_line(session, follow=True)}'
-        f' ; or one event at a time: {bounded_await_line(session)}'
+        'stays quiet while one runs). As a Monitor, which wakes on every line: '
+        f'{bounded_await_line(session, follow=True)}'
+        ' ; or as a background command, which wakes only when it exits, so never with --follow: '
+        + bounded_await_line(session)
     )
 
 

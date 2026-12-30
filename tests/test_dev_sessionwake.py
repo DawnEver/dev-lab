@@ -205,7 +205,9 @@ def test_any_live_await_for_the_session_counts_whoever_launched_it(tmp_path: Pat
     stranger = f'python -m dev_lab.dev.forgefeed status {_SID}'
     assert sessionwake.stop_check(payload, table=lambda: {9: (1, stranger)}) is not None, 'not an await'
     reason = sessionwake.stop_check(payload, table=dict) or ''
-    assert '--follow' in reason, 'the hold names the one long-lived wake'
+    monitor, _, shell = reason.partition(' ; or as a background command')
+    assert '--follow' in monitor, 'the hold names the one long-lived wake'
+    assert sessionwake.bounded_await_line(_SID) in shell, 'a shell that follows wakes nobody before it ends'
 
 
 def test_await_follow_streams_each_event_as_one_line_and_never_exits(

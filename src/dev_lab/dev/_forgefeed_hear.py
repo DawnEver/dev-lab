@@ -17,7 +17,7 @@ SERVER MAIL (toolchain B161, D267: the primary path between hosts): with a serve
 every session here as live and hearing it, then reads the server for each seat and session id held here, past a machine
 cursor (:func:`hear_server`); each message is delivered WHOLE once per session through the same inbox door and
 receipted on the server (``mail status``). A ``ping`` is answered by the hearer itself with a ``pong``
-(:func:`dev_lab.dev.mail.pong`), never shown to the agent.
+(:func:`dev_lab.dev.mailtransport.pong`), never shown to the agent.
 """
 
 from __future__ import annotations
@@ -33,9 +33,9 @@ from lab_commons import home as _home
 
 from dev_lab.dev import (
     _forgefeed_inbox,
-    mail,
     mailgitea,
     mailserver,
+    mailtransport,
     native_session,
     sessionfeed,
     sessionprs,
@@ -208,11 +208,11 @@ def hear_server(
         messages, moved = server.since(name, cursor)
         sessions = sorted(s for s, mine in held.items() if s == name or name in mine)
         for m in messages if cursor else [m for m in messages if m.at >= floor]:
-            if mail.is_pong(m.body):
+            if mailtransport.is_pong(m.body):
                 continue
             for session in sessions:
-                if mail.is_ping(m.body):
-                    pong = mail.pong(m.id, session=session, machine=machine)
+                if mailtransport.is_ping(m.body):
+                    pong = mailtransport.pong(m.id, session=session, machine=machine)
                     act: Callable[[], object] = functools.partial(
                         server.send, m.sender, pong, sender=session, harness='hearer', reply_to=m.id
                     )

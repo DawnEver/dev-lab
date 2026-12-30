@@ -9,6 +9,8 @@ long-polls it. Without one, Gitea alone carries it.
 
 * ``send <seat|session> --body-file <path|-> [--reply-to <id>] [--from S] [--harness H] [--repo R]`` -- post it;
   the sender is ``--from``, else ``$LAB_SEAT`` (:data:`SEAT_ENV`); prints the message id.
+  The machine's resident hearer posts it (:mod:`dev_lab.dev.mailpost`); without one, or with ``--repo``, it posts
+  itself.
 * ``inbox [--seat S] [--follow | --again <id>...] [--repo R]`` -- each new message to S printed WHOLE with its id,
   sender, addressee, harness and time, once (a machine-local cursor); ``--follow`` keeps polling (:data:`POLL_S`): the
   door of a harness with no hook (codex, agy). ``--again`` (PROPOSED) prints messages already printed; the cursor stays.
@@ -31,38 +33,23 @@ it on its next turn. A session no hearer covers (``who`` says so) reads ``inbox`
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
-from lab_commons.compute.durable import durable_text
 from lab_commons.log import emit
 
-from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgethreads import feed_dir, read_json
+from dev_lab.dev import mailpost
 from dev_lab.dev.harness import SEAT_ENV, context
-from dev_lab.dev.mailgitea import GiteaMailbox
-from dev_lab.dev.mailserver import FallbackTransport, MailRefused, MailUnreachable, ServerTransport, transport_for
-from dev_lab.dev.mailtransport import MailTransport, Message
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
-__all__ = ['PING', 'again', 'inbox_once', 'is_ping', 'is_pong', 'main', 'pong', 'who']
+__all__ = ['main']
 
-#: The poll period of ``inbox --follow`` over Gitea alone; over the server it is the long-poll's wait instead.
-POLL_S: Final = 30.0
-#: A ping's whole body: the hearer answers it with :func:`pong` instead of delivering it.
-PING: Final = 'ping'
-#: A pong's whole body: ``pong <ping id> session=<sid> machine=<host>``.
-PONG: Final = re.compile(r'^pong (?P<id>\d+) session=(?P<session>\S+) machine=(?P<machine>\S*)$')
 #: How long ``ping`` waits for pongs by default (s): a hearer ticks about once a minute.
 PING_WAIT_S: Final = 90.0
 USAGE: Final = (
@@ -71,62 +58,6 @@ USAGE: Final = (
     ' | status <id> [--repo R] | ping <seat|session> [--timeout S] [--from S] [--repo R]'
 )
 VERBS: Final = frozenset({'send', 'inbox', 'who', 'status', 'ping'})
-
-
-def is_ping(body: str) -> bool:
-    """Whether *body* is a ping (:data:`PING`)."""
-    return body.strip() == PING
-
-
-def pong(ping_id: str, *, session: str, machine: str) -> str:
-    """The hearer's answer to ping *ping_id* from *session* on *machine* (:data:`PONG`)."""
-    return f'pong {ping_id} session={session} machine={machine}'
-
-
-def is_pong(body: str) -> bool:
-    """Whether *body* is a pong (:data:`PONG`)."""
-    return PONG.match(body.strip()) is not None
-
-
-def _cursor(where: str, name: str) -> Path:
-    return feed_dir() / 'mail' / where / f'{name}.json'
-
-
-def inbox_once(transport: MailTransport, name: str, *, where: str) -> list[str]:
-    """Each message to *name* not printed before on this machine (cursor keyed by *where*), whole, oldest first."""
-    path = _cursor(where, name)
-    messages, moved = transport.since(name, read_json(path))
-    if messages:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        durable_text(path, json.dumps(moved))
-    return [m.rendered() for m in messages]
-
-
-def again(transport: MailTransport, name: str, ids: Sequence[str]) -> dict[str, Message]:
-    """The messages *ids* (``c850`` or ``850``) of *name*'s mail, by id, read or not; this machine's cursor stays."""
-    wanted = {one.lstrip('c') for one in ids}
-    found: dict[str, Message] = {}
-    cursor: dict[str, Any] = {'server': {'after': min(map(int, wanted)) - 1}}
-    while wanted - set(found):
-        page, cursor = transport.since(name, cursor)
-        if not page:
-            break
-        found.update({m.id: m for m in page if m.id in wanted})
-    return found
-
-
-def who(transport: MailTransport, by_task: Mapping[str, str], *, now: datetime) -> list[dict[str, Any]]:
-    """Each ledger seat and each addressee with an inbox: its tasks, its inbox, and its last declared harness."""
-    boxes, harness = transport.addressees(), transport.harnesses(now)
-    return [
-        {
-            'seat': name,
-            'tasks': sorted(t for t, s in by_task.items() if s == name),
-            'inbox': boxes.get(name, ''),
-            'harness': harness.get(name, ''),
-        }
-        for name in sorted({*by_task.values(), *boxes})
-    ]
 
 
 def _message_id(word: str) -> str:
@@ -174,131 +105,20 @@ def _body(path: str, stdin: str | None) -> str:
     return Path(path).read_text(encoding='utf-8')
 
 
-def _inbox(transport: MailTransport, name: str, *, where: str, follow: bool, sleep: Callable[[float], None]) -> int:
-    pause = POLL_S
-    if follow and isinstance(transport, FallbackTransport):  # the server long-polls: no sleep between reads
-        transport, pause = replace(transport, primary=replace(transport.primary, wait=POLL_S)), 0.0
-    while True:
-        try:
-            for message in inbox_once(transport, name, where=where):
-                emit(message, flush=True)
-        except (ForgeCallFailed, OSError) as failed:
-            if not follow:
-                raise
-            emit(f'MAIL-POLL-ERROR {type(failed).__name__}: {failed}', flush=True)
-        if not follow:
-            return 0
-        sleep(pause)
-
-
-def _again(transport: MailTransport, name: str, ids: Sequence[str]) -> int:
-    found = again(transport, name, ids)
-    for one in ids:
-        if one in found:
-            emit(found[one].rendered())
-    if missing := [f'c{one}' for one in ids if one not in found]:
-        emit(f'{", ".join(missing)}: no message to {name} -- door: name its addressee with --seat <S>', err=True)
-        return 1
-    return 0
-
-
-def _present(transport: MailTransport, *, as_json: bool) -> bool:
-    """Print the server's presence (``GET /presence``) when it carries mail and answers; whether it did."""
-    if not isinstance(transport, FallbackTransport):
-        return False
+def _handed_over(message: Mapping[str, str]) -> int | None:
+    """The exit code of a send the hearer posted; ``None`` when this process must post it."""
     try:
-        said = transport.primary.presence()
-    except MailUnreachable:
-        return False
-    if as_json:
-        emit(json.dumps(said, indent=2))
-        return True
-    for r in said['presence']:
-        hears = 'hears' if r.get('hears') == 'server' else 'NOT HEARD: reads `mail inbox` itself'
-        line = f'{r["seat"] or "-":14s} {r["session"]:38s} {r["harness"] or "-":8s} {r["machine"]} ({r["age_s"]:.0f} s)'
-        emit(f'{line} {hears}')
-    return True
-
-
-def _server(transport: MailTransport, verb: str) -> ServerTransport:
-    if isinstance(transport, FallbackTransport):
-        return transport.primary
-    msg = f'`mail {verb}` reads the server mailbox -- door: declare [ops.mail] on one host of the config source'
-    raise MailRefused(msg)
-
-
-def _status(transport: MailTransport, message_id: str) -> int:
-    found = _server(transport, 'status').receipts(message_id.lstrip('c'))
-    if not found:
-        emit(f'c{message_id.lstrip("c")}: no receipt yet -- no hearer has delivered it (`mail who` names who hears)')
+        said = mailpost.hand_over(message)
+    except mailpost.Unanswered as lost:
+        emit(f'MAIL UNKNOWN: {lost} -- door: `mail inbox --seat {message["to"]}` shows whether it is there', err=True)
         return 1
-    for r in found:
-        emit(f'c{message_id.lstrip("c")} delivered to {r["session"]} on {r["machine"] or "?"} at {r["at"]}')
+    if said is None:
+        return None
+    if refused := said.get('refused'):
+        emit(f'MAIL REFUSED by the server mailbox: {refused}', err=True)
+        return 1
+    emit(f'sent c{said["id"]} to {message["to"]}')
     return 0
-
-
-def _ping(
-    transport: MailTransport, to: str, *, sender: str, harness: str, timeout: float, clock: Callable[[], float]
-) -> int:
-    server = _server(transport, 'ping')
-    sent = server.send(to, PING, sender=sender, harness=harness)
-    emit(f'ping c{sent} to {to}; waiting {timeout:.0f} s for pongs to {sender}', flush=True)
-    cursor: dict[str, Any] = {'after': int(sent)}
-    heard = 0
-    deadline = clock() + timeout
-    while (left := deadline - clock()) > 0:
-        found, cursor = replace(server, wait=min(left, POLL_S)).since(sender, cursor)
-        for m in found:
-            said = PONG.match(m.body.strip())
-            if said and said['id'] == sent:
-                heard += 1
-                emit(f'pong from {said["session"]} on {said["machine"] or "?"}', flush=True)
-    if heard:
-        return 0
-    emit(f'no pong to c{sent} in {timeout:.0f} s: no hearer holding {to} read the server -- `mail who`', err=True)
-    return 1
-
-
-def _who(transport: MailTransport, *, as_json: bool) -> int:
-    from dev_lab.dev._forgefeed_hear import ledger_seats  # noqa: PLC0415 -- the hearer imports this module
-
-    if _present(transport, as_json=as_json):
-        return 0
-    rows = who(transport, ledger_seats(), now=datetime.now(UTC))
-    if as_json:
-        emit(json.dumps(rows, indent=2))
-        return 0
-    for r in rows:
-        emit(f'{r["seat"]:14s} {r["inbox"] or "(no inbox yet)":16s} {r["harness"] or "-":8s} {",".join(r["tasks"])}')
-    return 0
-
-
-def _run(
-    transport: MailTransport,
-    args: argparse.Namespace,
-    *,
-    seat: str,
-    agent: str,
-    stdin: str | None,
-    sleep: Callable[[float], None],
-    where: str,
-) -> int:
-    if args.verb == 'send':
-        body = _body(args.body_file, stdin)
-        harness = args.harness or agent
-        sent = transport.send(args.to, body, sender=args.sender or seat, harness=harness, reply_to=args.reply_to)
-        emit(f'sent c{sent} to {args.to}')
-        return 0
-    if args.verb == 'inbox' and args.again:
-        return _again(transport, args.seat or seat, args.again)
-    if args.verb == 'inbox':
-        return _inbox(transport, args.seat or seat, where=where, follow=args.follow, sleep=sleep)
-    if args.verb == 'status':
-        return _status(transport, args.id)
-    if args.verb == 'ping':
-        return _ping(transport, args.to, sender=args.sender or seat, harness=agent, timeout=args.timeout,
-                     clock=time.monotonic)  # fmt: skip
-    return _who(transport, as_json=args.json)
 
 
 def main(
@@ -317,24 +137,18 @@ def main(
         return 2
     args = _parser().parse_args(words)
     found = context(env)  # the ONE environment read: the harness entry (ENV-IS-READ-ONCE)
-    seat = found.seat
-    if args.verb in {'send', 'ping'} and not (args.sender or seat):
-        return _refuse('from')
-    if args.verb == 'inbox' and not (args.seat or seat):
-        return _refuse('seat')
-    if client is None:
-        client = client_for(Path.cwd(), repo=args.repo)
-    try:
-        transport = transport_for(client, GiteaMailbox(client), server=server)
-        return _run(
-            transport, args, seat=seat, agent=found.agent, stdin=stdin, sleep=sleep, where=client.forge.identity
-        )
-    except MailRefused as refused:
-        emit(f'MAIL REFUSED by the server mailbox: {refused}', err=True)
-        return 1
-    except ForgeCallFailed as failed:
-        emit(f'MAIL REFUSED: {failed} -- door: run from a checkout of the family repository, or --repo R', err=True)
-        return 1
+    named = args.seat if args.verb == 'inbox' else args.sender if args.verb in {'send', 'ping'} else ''
+    seat, agent, body = named or found.seat, found.agent, ''
+    if args.verb in {'send', 'ping', 'inbox'} and not seat:
+        return _refuse('seat' if args.verb == 'inbox' else 'from')
+    if args.verb == 'send':
+        agent, body = args.harness or agent, _body(args.body_file, stdin)
+        row = {'to': args.to, 'body': body, 'sender': seat, 'harness': agent, 'reply_to': args.reply_to}
+        if client is None and server is None and not args.repo and (code := _handed_over(row)) is not None:
+            return code
+    from dev_lab.dev import mailverbs  # noqa: PLC0415 -- the forge client's imports, which a handed-over send skips
+
+    return mailverbs.run(args, seat=seat, agent=agent, body=body, client=client, sleep=sleep, server=server)
 
 
 if __name__ == '__main__':

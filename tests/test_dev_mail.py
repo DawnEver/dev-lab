@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 from _task_ledger import open_task, plant_ledger
 
-from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, forum, harness, mail, mailgitea, sessionfeed
+from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, forum, harness, mail, mailgitea, mailverbs, sessionfeed
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgework import Issue
 
@@ -115,19 +115,19 @@ def test_the_inbox_prints_every_message_whole_once_with_its_id_sender_and_time()
     forge = MailForge()
     _box(forge).send('G', 'alpha\nbeta', sender='WSa', harness='codex')
     _box(forge).send('WSc', 'not for G', sender='WSa', harness='codex')
-    said = mail.inbox_once(_box(forge), 'G', where='w')
+    said = mailverbs.inbox_once(_box(forge), 'G', where='w')
     assert len(said) == 1
     assert said[0].startswith('#### c500 from WSa to G (codex) at 2026-12-10T11:01:00Z')
     assert 'alpha\nbeta' in said[0], 'the body whole, never its first line'
     assert 'not for G' not in said[0], "PLANTED CONTROL: another seat's mail"
-    assert mail.inbox_once(_box(forge), 'G', where='w') == [], 'PLANTED CONTROL: a message read is not printed again'
+    assert mailverbs.inbox_once(_box(forge), 'G', where='w') == [], 'PLANTED CONTROL: read once'
     _box(forge).send('G', 'gamma', sender='WSb', harness='claude')
-    assert ['gamma' in m for m in mail.inbox_once(_box(forge), 'G', where='w')] == [True]
+    assert ['gamma' in m for m in mailverbs.inbox_once(_box(forge), 'G', where='w')] == [True]
 
 
 def test_a_seat_with_no_inbox_yet_reads_nothing_and_opens_none() -> None:
     forge = MailForge()
-    assert mail.inbox_once(_box(forge), 'G', where='w') == []
+    assert mailverbs.inbox_once(_box(forge), 'G', where='w') == []
     assert forge.writes == [], 'reading never writes'
 
 
@@ -187,7 +187,7 @@ def test_the_hearer_delivers_a_seats_mail_whole_to_each_of_its_sessions_once() -
 def test_who_lists_ledger_seats_with_their_inbox_and_last_harness() -> None:
     forge = MailForge()
     _box(forge).send('G', 'x', sender='WSa', harness='codex')
-    rows = mail.who(_box(forge), {'t-wsa': 'WSa', 'integrate': 'G'}, now=NOW)
+    rows = mailverbs.who(_box(forge), {'t-wsa': 'WSa', 'integrate': 'G'}, now=NOW)
     by = {r['seat']: r for r in rows}
     assert by['G']['inbox'] == '#100'
     assert by['WSa']['harness'] == 'codex', 'the harness its last message declared'
@@ -198,12 +198,12 @@ def test_who_lists_ledger_seats_with_their_inbox_and_last_harness() -> None:
 def test_a_message_already_printed_is_read_again_and_the_cursor_stays(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(mail, 'feed_dir', lambda: tmp_path)
+    monkeypatch.setattr(mailverbs, 'feed_dir', lambda: tmp_path)
     forge = MailForge()
     box = _box(forge)
     ids = [box.send('G', body, sender='WSa', harness='codex') for body in ('one', 'two\nits end', 'three')]
-    assert len(mail.inbox_once(box, 'G', where=HOST)) == len(ids)
-    assert mail.inbox_once(box, 'G', where=HOST) == [], 'PLANTED CONTROL: an ordinary read prints it once'
+    assert len(mailverbs.inbox_once(box, 'G', where=HOST)) == len(ids)
+    assert mailverbs.inbox_once(box, 'G', where=HOST) == [], 'PLANTED CONTROL: an ordinary read prints it once'
     late = box.send('G', 'four', sender='WSa', harness='codex')
 
     client = cast('Client', forge)
@@ -213,5 +213,5 @@ def test_a_message_already_printed_is_read_again_and_the_cursor_stays(
     assert 'three' not in said
     assert mail.main(['inbox', '--seat', 'G', '--again', 'c9'], client=client, env={}, server='') == 1
     assert 'c9: no message to G' in capsys.readouterr().err
-    (unread,) = mail.inbox_once(box, 'G', where=HOST)
+    (unread,) = mailverbs.inbox_once(box, 'G', where=HOST)
     assert f'c{late}' in unread

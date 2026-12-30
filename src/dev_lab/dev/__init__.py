@@ -910,6 +910,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.mail` -- PROPOSED addressed mail between seats and sessions (send, inbox, who) behind one
   ``MailTransport``: the server mailbox first, the forge's labeled inbox issues its fallback; the hearer delivers
   it whole.
+* :mod:`dev_lab.dev.mailpost` -- a message handed to the resident hearer, which posts it (PROPOSED).
+* :mod:`dev_lab.dev.mailverbs` -- the mail verbs that speak to a transport themselves (PROPOSED).
 * :mod:`dev_lab.dev.mailtransport` -- the one interface addressed mail is carried through (PROPOSED).
 * :mod:`dev_lab.dev.mailgitea` -- the Gitea mail transport: one labeled inbox issue per addressee (PROPOSED).
 * :mod:`dev_lab.dev.mailserver` -- the forge-a1 server mailbox client, Gitea fallback only while it is unreachable,
