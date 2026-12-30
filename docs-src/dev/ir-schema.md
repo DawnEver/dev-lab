@@ -64,6 +64,7 @@ decided_by = ["D401"]                 # provenance: the rulings that froze the r
 type = "float"                        # see the table
 optional = false                      # default false; a required field never has a default
 quantity = "<quantity>"               # float, complex and float/complex arrays only
+difference = true                     # a number or numbers only: the distance between two values, never a value
 doc = "..."
 dtype = "float64"                     # arrays only
 shape = ["n", 3]                      # arrays only: ints and symbolic dims
@@ -122,6 +123,9 @@ status_of = "<list field>"            # a status list aligned entry by entry wit
 - **Ragged data** is explicit CSR. An int64 `offsets` array names its values with `csr_values`. Offsets
   start at 0, never decrease and end at the values' first extent.
 - No quantity on `int`; counts are pure numbers.
+- A **difference** (`difference = true`: a tolerance, an amplitude) is the distance between two values of its
+  quantity. It changes no type; a reader of units refuses one with an offset there (degC, degF) and names the unit
+  without (K). It needs no `quantity`: a field whose quantity its context states may be one.
 - **Provenance** (`decided_by`, a record's `status`) is admitted and checked in shape, never generated: it changes
   no type. **Constraints** (`length`, `minimum_items`, `unique_items`, `finite`, `strictly_increasing`, `exceeds`,
   `exclusive_minimum`, `exclusive_maximum`, `status_of`) are checked in shape and GENERATED: the Python reader and
@@ -369,7 +373,7 @@ The consuming crate's `build.rs` runs the generator into `OUT_DIR`; nothing is c
 | `IR-NON-SI-UNIT` | a catalogue unit that is prefixed, affine, gauge or logarithmic | use the coherent SI unit |
 | `IR-DIMENSION-MISMATCH` | a catalogue unit disagrees with its dimension, or a port domain is not a power | correct the row |
 | `IR-CONSTANT-SPEC` | a constant missing or emptying `value`/`unit`/`citation`/`reason`, an unknown key, a non-lower_snake name, a non-finite value or an expression outside numbers, `pi`, `e`, `+ - * / **`; a schema module named `constants` | the message names the key or the expression |
-| `IR-FIELD-SPEC` | an unknown field or record key, or a misplaced, ill-typed or incomplete one (`dtype`, `shape`, `unique_by`, `positional`, `csr_values`, `gauge_reference`, `default`, `default_from`, `one_of`, `requires`, `rest`, `string`, `array`, `fill`, `nonempty`, `minimum`, `maximum`) | the message names the key |
+| `IR-FIELD-SPEC` | an unknown field or record key, or a misplaced, ill-typed or incomplete one (`dtype`, `shape`, `unique_by`, `positional`, `csr_values`, `gauge_reference`, `default`, `default_from`, `one_of`, `requires`, `rest`, `string`, `array`, `fill`, `nonempty`, `difference`, `minimum`, `maximum`) | the message names the key |
 | `IR-NO-VERSION-FILE` | `[tool.dev_lab.ir_schema]` declares no `version_file` | declare it (PROPOSED, D220) |
 | `IR-VERSION-FILE-MISSING` | the declared `version_file` is absent or not one `MAJOR.MINOR.PATCH` line | restore it from the integration branch; only a landing writes it |
 | `IR-VERSION-HAND-EDITED` | a landing head edits `version_file` (break-glass does not waive it) | restore the file; `IR-Schema-Major: <reason>` opts into a MAJOR |

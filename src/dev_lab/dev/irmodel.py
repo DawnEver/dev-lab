@@ -60,9 +60,9 @@ type Reader = Callable[[str], str]
 SCALARS: Final = frozenset({'bool', 'int', 'float', 'complex', 'str'})
 DTYPES: Final = ('bool', 'int32', 'int64', 'float32', 'float64', 'complex128')
 _FIELD_KEYS: Final = frozenset({
-    'type', 'optional', 'quantity', 'doc', 'dtype', 'shape', 'unique_by', 'positional', 'csr_values', 'gauge_reference',
-    'default', 'default_consumer', 'default_from', 'nonempty', 'requires', 'minimum', 'maximum', 'registry',
-    'decided_by', *CONSTRAINTS,
+    'type', 'optional', 'quantity', 'difference', 'doc', 'dtype', 'shape', 'unique_by', 'positional', 'csr_values',
+    'gauge_reference', 'default', 'default_consumer', 'default_from', 'nonempty', 'requires', 'minimum', 'maximum',
+    'registry', 'decided_by', *CONSTRAINTS,
 })  # fmt: skip
 #: A record's own keys: its doc, its fields, and the surface metadata a reader desugars (docs-src/dev/ir-schema.md).
 _RECORD_KEYS: Final = frozenset({'doc', 'field', 'rest', 'string', 'array', 'fill', 'one_of', *PROVENANCE})
