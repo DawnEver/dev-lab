@@ -253,7 +253,7 @@ def serve(store: MailStore, auth: GiteaAuth, port: int, *, host: str = '127.0.0.
 
 def _fallback(repo: str, token_file: str) -> MailTransport:
     from dev_lab.dev.forgework import Client  # noqa: PLC0415
-    from dev_lab.dev.mail import GiteaMailbox  # noqa: PLC0415
+    from dev_lab.dev.mailgitea import GiteaMailbox  # noqa: PLC0415
 
     return GiteaMailbox(Client(forge_of_url(repo), Path(token_file).read_text(encoding='utf-8').strip()))
 

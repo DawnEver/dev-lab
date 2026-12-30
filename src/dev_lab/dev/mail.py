@@ -1,21 +1,17 @@
 """MAIL (PROPOSED, toolchain 2026-12-10): any session, harness or machine sends addressed mail to a seat or session.
 
 The devlab host's messaging surface (``docs-src/dev/devlab-host.md``). The CLI and the hearer speak only to a
-:class:`MailTransport`; which one carries the mail is not theirs to know. Slice 1 ships :class:`GiteaMailbox`: each
-addressee (a seat of the task ledger, or a session id) has ONE inbox issue, labeled :data:`MAILBOX` and titled
-``inbox: <NAME>``, opened on the first send; each message is one comment on it whose first line is its head
-``[<from> -> <to> · <harness>]`` (:func:`head`), which :func:`dev_lab.dev.forum.seat_of` reads as its sender. Every
-write goes through the ONE forge client (:func:`~dev_lab.dev.forgeclient.client_for`) and its journaled write door.
-With a host of the config source serving ``[ops.mail]``, the forge-a1 server mailbox (:mod:`dev_lab.dev.mailserver`)
-is the primary transport and this one its fallback, used only while the server is unreachable
+:class:`MailTransport`; which one carries the mail is not theirs to know. With a host of the config source serving
+``[ops.mail]``, the forge-a1 server mailbox (:mod:`dev_lab.dev.mailserver`) is the primary transport and the Gitea
+inbox issues (:mod:`dev_lab.dev.mailgitea`) its fallback, used only while the server is unreachable
 (:func:`~dev_lab.dev.mailserver.transport_for`); ``who`` then reads the server's presence and ``inbox --follow``
-long-polls it.
+long-polls it. Without one, Gitea alone carries it.
 
 * ``send <seat|session> --body-file <path|-> [--reply-to <id>] [--from S] [--harness H] [--repo R]`` -- post it;
   the sender is ``--from``, else ``$LAB_SEAT`` (:data:`SEAT_ENV`); prints the message id.
-* ``inbox [--seat S] [--follow] [--repo R]`` -- each new message to S printed WHOLE with its id, sender, addressee,
-  harness and time, once (a machine-local cursor); ``--follow`` keeps polling (:data:`POLL_S`): the door of a harness
-  with no hook (codex, agy).
+* ``inbox [--seat S] [--follow | --again <id>...] [--repo R]`` -- each new message to S printed WHOLE with its id,
+  sender, addressee, harness and time, once (a machine-local cursor); ``--follow`` keeps polling (:data:`POLL_S`): the
+  door of a harness with no hook (codex, agy). ``--again`` (PROPOSED) prints messages already printed; the cursor stays.
 * ``who [--repo R] [--json]`` -- who is addressable: over the server, each live session with its seat, harness and
   machine, and whether its machine's hearer delivers server mail to it (``hears``) or it must read ``inbox`` itself;
   over Gitea alone, each ledger seat with its tasks, its inbox, and the harness its last message declared.
@@ -39,10 +35,9 @@ import json
 import re
 import sys
 import time
-import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -51,31 +46,19 @@ from lab_commons.log import emit
 
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgelabels import add_label, ensure_labels
 from dev_lab.dev.forgethreads import feed_dir, read_json
 from dev_lab.dev.harness import SEAT_ENV, context
-from dev_lab.dev.issuecomments import IssueComment, issue_comments
+from dev_lab.dev.mailgitea import GiteaMailbox
 from dev_lab.dev.mailserver import FallbackTransport, MailRefused, MailUnreachable, ServerTransport, transport_for
 from dev_lab.dev.mailtransport import MailTransport, Message
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
-__all__ = ['MAILBOX', 'PING', 'GiteaMailbox', 'head', 'inbox_once', 'is_ping', 'is_pong', 'main', 'parse_head', 'pong',
-           'who']  # fmt: skip
+__all__ = ['PING', 'again', 'inbox_once', 'is_ping', 'is_pong', 'main', 'pong', 'who']
 
-#: The label every inbox issue carries: how the hearer and :meth:`GiteaMailbox.inbox` find them.
-MAILBOX: Final = 'seat-inbox'
-#: An inbox issue's title prefix; the addressee follows it.
-TITLE: Final = 'inbox: '
-#: A message's head: ``[<from> -> <to> · <harness>]`` and an optional `` re: c<id>``.
-HEAD: Final = re.compile(r'^\[(?P<frm>[^\]\n]+?) -> (?P<to>[^\]\n]+?) · (?P<harness>[^\]\n]+)\](?: re: c(?P<re>\d+))?')
 #: The poll period of ``inbox --follow`` over Gitea alone; over the server it is the long-poll's wait instead.
 POLL_S: Final = 30.0
-#: How far back ``who`` looks for each seat's last message.
-WHO_HOURS: Final = 72.0
-#: Message ids kept beside a cursor (the ``since`` boundary is inclusive).
-SEEN_KEEP: Final = 500
 #: A ping's whole body: the hearer answers it with :func:`pong` instead of delivering it.
 PING: Final = 'ping'
 #: A pong's whole body: ``pong <ping id> session=<sid> machine=<host>``.
@@ -84,7 +67,7 @@ PONG: Final = re.compile(r'^pong (?P<id>\d+) session=(?P<session>\S+) machine=(?
 PING_WAIT_S: Final = 90.0
 USAGE: Final = (
     'usage: python -m dev_lab.dev.mail send <seat|session> --body-file <path|-> [--reply-to <id>] [--from S]'
-    ' [--harness H] [--repo R] | inbox [--seat S] [--follow] [--repo R] | who [--repo R] [--json]'
+    ' [--harness H] [--repo R] | inbox [--seat S] [--follow | --again <id>...] [--repo R] | who [--repo R] [--json]'
     ' | status <id> [--repo R] | ping <seat|session> [--timeout S] [--from S] [--repo R]'
 )
 VERBS: Final = frozenset({'send', 'inbox', 'who', 'status', 'ping'})
@@ -105,80 +88,6 @@ def is_pong(body: str) -> bool:
     return PONG.match(body.strip()) is not None
 
 
-def head(sender: str, to: str, harness: str, reply_to: str = '') -> str:
-    """A message's first line (:data:`HEAD`)."""
-    return f'[{sender} -> {to} · {harness}]' + (f' re: c{reply_to.lstrip("c")}' if reply_to else '')
-
-
-def parse_head(body: str) -> tuple[str, str, str, str] | None:
-    """``(from, to, harness, re)`` of *body*'s head; None when it opens with none."""
-    found = HEAD.match(body.lstrip())
-    return (found['frm'], found['to'], found['harness'], found['re'] or '') if found else None
-
-
-def message_of(to: str, comment: IssueComment) -> Message:
-    """*comment* on *to*'s inbox as a :class:`Message`; a comment with no head speaks as its author."""
-    parsed = parse_head(comment.body)
-    sender, harness, answers = (parsed[0], parsed[2], parsed[3]) if parsed else (comment.author, '?', '')
-    return Message(str(comment.id), sender, to, harness, comment.created, comment.body, answers)
-
-
-@dataclass(frozen=True)
-class GiteaMailbox:
-    """Slice 1's transport: one labeled inbox issue per addressee on the family forge, one comment per message."""
-
-    client: Client
-
-    def inbox(self, name: str, *, create: bool) -> int | None:
-        """The number of *name*'s inbox issue; opened (and labeled) when *create* and none is; else None."""
-        return self._boxes().get(name) or (self._open(name) if create else None)
-
-    def _boxes(self) -> dict[str, int]:
-        rows = self.client.issue_list(state='open', limit=100, labels=(MAILBOX,))
-        return {one.title.removeprefix(TITLE): one.number for one in rows if one.title.startswith(TITLE)}
-
-    def _open(self, name: str) -> int:
-        made = self.client.issue_create(TITLE + name, f'The inbox of {name}: `python -m dev_lab.dev.mail send {name}`.')
-        ensure_labels(self.client, [MAILBOX])
-        add_label(self.client, made.number, MAILBOX)
-        return made.number
-
-    def send(self, to: str, body: str, *, sender: str, harness: str, reply_to: str = '') -> str:
-        """Post *body* to *to*'s inbox issue under its head; the comment id."""
-        number = self._boxes().get(to) or self._open(to)
-        posted = self.client.issue_comment(number, f'{head(sender, to, harness, reply_to)}\n\n{body.rstrip()}\n')
-        return str(posted.id)
-
-    def since(self, to: str, cursor: Mapping[str, Any]) -> tuple[list[Message], dict[str, Any]]:
-        """Comments on *to*'s inbox past *cursor* (``since`` and the ids seen at it); none without an inbox."""
-        number = self.inbox(to, create=False)
-        if number is None:
-            return [], dict(cursor)
-        held: list[Any] = list(cursor.get('seen') or [])
-        stamp, seen = str(cursor.get('since') or ''), {str(s) for s in held}
-        fresh = [c for c in issue_comments(self.client, number, since=stamp or None) if str(c.id) not in seen]
-        if not fresh:
-            return [], dict(cursor)
-        kept = sorted(seen | {str(c.id) for c in fresh}, key=int)[-SEEN_KEEP:]
-        return [message_of(to, c) for c in fresh], {'since': max([stamp, *(c.created for c in fresh)]), 'seen': kept}
-
-    def addressees(self) -> dict[str, str]:
-        """Each addressee holding an inbox issue -> ``#<n>``."""
-        return {name: f'#{number}' for name, number in self._boxes().items()}
-
-    def harnesses(self, now: datetime) -> dict[str, str]:
-        """Each sender of the repository's comments in the last :data:`WHO_HOURS` -> its last declared harness."""
-        client = self.client
-        stamp = (now - timedelta(hours=WHO_HOURS)).strftime('%Y-%m-%dT%H:%M:%SZ')
-        found: object = client.call('GET', f'{client.repo}/issues/comments?since={urllib.parse.quote(stamp)}&limit=50')
-        rows: list[Any] = list(found) if isinstance(found, list) else []  # pyright: ignore[reportUnknownArgumentType]
-        said: dict[str, str] = {}
-        for row in sorted(rows, key=lambda r: int(r.get('id', 0))):
-            if parsed := parse_head(str(row.get('body') or '')):
-                said[parsed[0]] = parsed[2]
-        return said
-
-
 def _cursor(where: str, name: str) -> Path:
     return feed_dir() / 'mail' / where / f'{name}.json'
 
@@ -191,6 +100,19 @@ def inbox_once(transport: MailTransport, name: str, *, where: str) -> list[str]:
         path.parent.mkdir(parents=True, exist_ok=True)
         durable_text(path, json.dumps(moved))
     return [m.rendered() for m in messages]
+
+
+def again(transport: MailTransport, name: str, ids: Sequence[str]) -> dict[str, Message]:
+    """The messages *ids* (``c850`` or ``850``) of *name*'s mail, by id, read or not; this machine's cursor stays."""
+    wanted = {one.lstrip('c') for one in ids}
+    found: dict[str, Message] = {}
+    cursor: dict[str, Any] = {'server': {'after': min(map(int, wanted)) - 1}}
+    while wanted - set(found):
+        page, cursor = transport.since(name, cursor)
+        if not page:
+            break
+        found.update({m.id: m for m in page if m.id in wanted})
+    return found
 
 
 def who(transport: MailTransport, by_task: Mapping[str, str], *, now: datetime) -> list[dict[str, Any]]:
@@ -207,6 +129,13 @@ def who(transport: MailTransport, by_task: Mapping[str, str], *, now: datetime) 
     ]
 
 
+def _message_id(word: str) -> str:
+    if not re.fullmatch(r'c?\d+', word):
+        msg = f'{word!r} is no message id: the number `inbox` printed it under, as c850'
+        raise argparse.ArgumentTypeError(msg)
+    return word.lstrip('c')
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.mail', usage=USAGE)
     verbs = parser.add_subparsers(dest='verb')
@@ -218,7 +147,9 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument('--harness', default='')
     i = verbs.add_parser('inbox')
     i.add_argument('--seat', default='')
-    i.add_argument('--follow', action='store_true')
+    read = i.add_mutually_exclusive_group()
+    read.add_argument('--follow', action='store_true')
+    read.add_argument('--again', nargs='+', type=_message_id, default=[], metavar='ID')
     w = verbs.add_parser('who')
     w.add_argument('--json', action='store_true')
     st = verbs.add_parser('status')
@@ -258,6 +189,17 @@ def _inbox(transport: MailTransport, name: str, *, where: str, follow: bool, sle
         if not follow:
             return 0
         sleep(pause)
+
+
+def _again(transport: MailTransport, name: str, ids: Sequence[str]) -> int:
+    found = again(transport, name, ids)
+    for one in ids:
+        if one in found:
+            emit(found[one].rendered())
+    if missing := [f'c{one}' for one in ids if one not in found]:
+        emit(f'{", ".join(missing)}: no message to {name} -- door: name its addressee with --seat <S>', err=True)
+        return 1
+    return 0
 
 
 def _present(transport: MailTransport, *, as_json: bool) -> bool:
@@ -347,6 +289,8 @@ def _run(
         sent = transport.send(args.to, body, sender=args.sender or seat, harness=harness, reply_to=args.reply_to)
         emit(f'sent c{sent} to {args.to}')
         return 0
+    if args.verb == 'inbox' and args.again:
+        return _again(transport, args.seat or seat, args.again)
     if args.verb == 'inbox':
         return _inbox(transport, args.seat or seat, where=where, follow=args.follow, sleep=sleep)
     if args.verb == 'status':

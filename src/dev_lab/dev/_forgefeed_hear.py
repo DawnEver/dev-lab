@@ -8,7 +8,7 @@ its own cursor); a comment line opening ``**<SEAT>:**`` or ``**<SEAT> or <SEAT>:
 a seat the task ledger assigns (:func:`ledger_seats`), wakes every session here whose subscribed tasks that seat
 holds (:func:`session_seats`) with the comment's id and first line -- once per session (:func:`wake`).
 
-MAIL (PROPOSED): a changed issue labeled :data:`~dev_lab.dev.mail.MAILBOX` is an addressee's inbox; each
+MAIL (PROPOSED): a changed issue labeled :data:`~dev_lab.dev.mailgitea.MAILBOX` is an addressee's inbox; each
 new message on it is delivered WHOLE to every session here whose subscribed tasks hold that seat, or whose id it is,
 once per session (:func:`hear_mailbox`).
 
@@ -34,6 +34,7 @@ from lab_commons import home as _home
 from dev_lab.dev import (
     _forgefeed_inbox,
     mail,
+    mailgitea,
     mailserver,
     native_session,
     sessionfeed,
@@ -148,13 +149,13 @@ def hear_mailbox(
 ) -> None:
     """Deliver each new message on inbox *thread* WHOLE to the sessions its addressee names, once per session.
 
-    The addressee (the title after :data:`~dev_lab.dev.mail.TITLE`) is a seat held by a session's subscribed tasks,
+    The addressee (the title after :data:`~dev_lab.dev.mailgitea.TITLE`) is a seat held by a session's subscribed tasks,
     or a session id; its messages are read through *transport* from the thread's own cursor (first sight: since its
     change).
     """
-    if not thread.title.startswith(mail.TITLE):
+    if not thread.title.startswith(mailgitea.TITLE):
         return
-    name = thread.title.removeprefix(mail.TITLE)
+    name = thread.title.removeprefix(mailgitea.TITLE)
     path = _board_cursor(thread)
     cursor = read_json(path) or {'since': thread.updated}
     messages, moved = transport.since(name, cursor)
@@ -266,10 +267,10 @@ def hear_feed(
                     (faults if faults is not None else []).append(
                         f'{thread.key} board comments: {str(failed).splitlines()[0]}'
                     )
-            if thread.kind == 'issue' and mail.MAILBOX in thread.labels:
+            if thread.kind == 'issue' and mailgitea.MAILBOX in thread.labels:
                 by_task = ledger_seats() if by_task is None else by_task
                 try:
-                    hear_mailbox(mail.GiteaMailbox(clients(forge)), thread, by_task, subs)
+                    hear_mailbox(mailgitea.GiteaMailbox(clients(forge)), thread, by_task, subs)
                 except (ForgeCallFailed, OSError, ValueError) as failed:
                     (faults if faults is not None else []).append(
                         f'{thread.key} inbox messages: {str(failed).splitlines()[0]}'

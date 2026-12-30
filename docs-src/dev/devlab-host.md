@@ -15,6 +15,7 @@ echo "merge #12 please" | python -m dev_lab.dev.mail send G --body-file - --from
 python -m dev_lab.dev.mail send WSa --body-file reply.md --reply-to 501     # sender from $LAB_SEAT
 # read
 python -m dev_lab.dev.mail inbox --seat G            # each new message once, WHOLE
+python -m dev_lab.dev.mail inbox --seat G --again c850 # one already printed, WHOLE; the cursor stays
 python -m dev_lab.dev.mail inbox --seat WSc --follow # codex / agy: their door, a long-running reader
 # presence
 python -m dev_lab.dev.mail who [--json]              # ledger seats, their inbox, last declared harness

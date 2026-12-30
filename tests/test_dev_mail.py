@@ -1,6 +1,6 @@
 """MAIL (PROPOSED, toolchain 2026-12-10): any session sends to any seat; the seat's sessions hear it WHOLE.
 
-One inbox issue per seat (label :data:`mail.MAILBOX`, title ``inbox: <SEAT>``), created on the first send; each
+One inbox issue per seat (label :data:`mailgitea.MAILBOX`, title ``inbox: <SEAT>``), created on the first send; each
 message is one comment headed ``[<from> -> <to> · <harness>]``. Fakes of the forge client only; each test plants its
 control.
 """
@@ -14,11 +14,13 @@ from typing import TYPE_CHECKING, cast
 import pytest
 from _task_ledger import open_task, plant_ledger
 
-from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, forum, harness, mail, sessionfeed
+from dev_lab.dev import _forgefeed_hear, _forgefeed_inbox, forum, harness, mail, mailgitea, sessionfeed
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgework import Issue
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from dev_lab.dev.forgework import Client
 
 HOST = 'gitea.example'
@@ -65,7 +67,7 @@ class MailForge:
             return []
         assert method == 'GET', path
         if route.endswith('/labels'):
-            return [{'id': 7, 'name': mail.MAILBOX}]
+            return [{'id': 7, 'name': mailgitea.MAILBOX}]
         if route == f'{self.repo}/issues/comments':
             return sorted((c for rows in self.comments.values() for c in rows), key=lambda c: c['id'])
         number = int(route.removeprefix(f'{self.repo}/issues/').split('/')[0])
@@ -73,8 +75,8 @@ class MailForge:
         return [c for c in self.comments.get(number, []) if c['created_at'] >= since.replace('%3A', ':')]
 
 
-def _box(forge: MailForge) -> mail.GiteaMailbox:
-    return mail.GiteaMailbox(cast('Client', forge))
+def _box(forge: MailForge) -> mailgitea.GiteaMailbox:
+    return mailgitea.GiteaMailbox(cast('Client', forge))
 
 
 def _issue(row: dict) -> Issue:
@@ -84,8 +86,8 @@ def _issue(row: dict) -> Issue:
 
 @pytest.fixture(autouse=True)
 def _labels_plain(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mail, 'ensure_labels', lambda _c, names: dict.fromkeys(names, 7))
-    monkeypatch.setattr(mail, 'add_label', lambda c, n, name: c.call('POST', f'{c.repo}/issues/{n}/labels',
+    monkeypatch.setattr(mailgitea, 'ensure_labels', lambda _c, names: dict.fromkeys(names, 7))
+    monkeypatch.setattr(mailgitea, 'add_label', lambda c, n, name: c.call('POST', f'{c.repo}/issues/{n}/labels',
                                                                           {'labels': [name]}))  # fmt: skip
 
 
@@ -95,7 +97,7 @@ def test_the_first_send_opens_the_seats_inbox_and_the_next_reuses_it() -> None:
     two = _box(forge).send('G', 'again', sender='WSb', harness='claude')
     assert forge.writes.count('create inbox: G') == 1, 'PLANTED CONTROL: a second send never opens a second inbox'
     (number,) = forge.issues
-    assert mail.MAILBOX in forge.issues[number]['labels']
+    assert mailgitea.MAILBOX in forge.issues[number]['labels']
     first = forge.comments[number][0]['body']
     assert first.startswith('[WSa -> G · codex]')
     assert 'line two' in first
@@ -130,11 +132,11 @@ def test_a_seat_with_no_inbox_yet_reads_nothing_and_opens_none() -> None:
 
 
 def test_the_head_is_read_by_the_forum_as_its_sender() -> None:
-    body = mail.head('WSa-2', 'G', 'codex') + '\nhello'
+    body = mailgitea.head('WSa-2', 'G', 'codex') + '\nhello'
     assert forum.seat_of(body, ['G']) == 'WSa-2'
     assert forum.seat_of('[G -> WSa · claude]\nx', ['G', 'WSa']) == 'G', 'a bare ledger seat is known by name'
     assert forum.seat_of('[WSx -> G · claude]\nx') == '', 'PLANTED CONTROL: an unknown bare word is no seat'
-    assert mail.parse_head(body) == ('WSa-2', 'G', 'codex', '')
+    assert mailgitea.parse_head(body) == ('WSa-2', 'G', 'codex', '')
 
 
 def test_send_refuses_without_a_sender_naming_its_door(capsys: pytest.CaptureFixture[str]) -> None:
@@ -170,14 +172,14 @@ def test_the_hearer_delivers_a_seats_mail_whole_to_each_of_its_sessions_once() -
     subs = sessionfeed.subscribers()
     for number, row in forge.issues.items():
         thread = _forgefeed_hear.Thread(forge.forge, number, 'issue', row['title'], '2026-12-10T11:00:00Z',
-                                        (mail.MAILBOX,))  # fmt: skip
+                                        (mailgitea.MAILBOX,))  # fmt: skip
         _forgefeed_hear.hear_mailbox(_box(forge), thread, _forgefeed_hear.ledger_seats(), subs)
     (got,) = _forgefeed_inbox.take_unread('s_g')
     assert 'c500 from WSa to G' in got
     assert 'second line' in got, 'WHOLE, never the first line'
     (direct,) = _forgefeed_inbox.take_unread('s_ws1')
     assert 'to a session id' in direct
-    thread = _forgefeed_hear.Thread(forge.forge, 100, 'issue', 'inbox: G', '2026-12-10T11:05:00Z', (mail.MAILBOX,))
+    thread = _forgefeed_hear.Thread(forge.forge, 100, 'issue', 'inbox: G', '2026-12-10T11:05:00Z', (mailgitea.MAILBOX,))
     _forgefeed_hear.hear_mailbox(_box(forge), thread, _forgefeed_hear.ledger_seats(), subs)
     assert _forgefeed_inbox.take_unread('s_g') == [], 'PLANTED CONTROL: a message reaches a session once'
 
@@ -191,3 +193,25 @@ def test_who_lists_ledger_seats_with_their_inbox_and_last_harness() -> None:
     assert by['WSa']['harness'] == 'codex', 'the harness its last message declared'
     assert by['WSa']['tasks'] == ['t-wsa']
     assert by['G']['harness'] == '', 'PLANTED CONTROL: a seat that never sent declares no harness'
+
+
+def test_a_message_already_printed_is_read_again_and_the_cursor_stays(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(mail, 'feed_dir', lambda: tmp_path)
+    forge = MailForge()
+    box = _box(forge)
+    ids = [box.send('G', body, sender='WSa', harness='codex') for body in ('one', 'two\nits end', 'three')]
+    assert len(mail.inbox_once(box, 'G', where=HOST)) == len(ids)
+    assert mail.inbox_once(box, 'G', where=HOST) == [], 'PLANTED CONTROL: an ordinary read prints it once'
+    late = box.send('G', 'four', sender='WSa', harness='codex')
+
+    client = cast('Client', forge)
+    assert mail.main(['inbox', '--seat', 'G', '--again', f'c{ids[1]}'], client=client, env={}, server='') == 0
+    said = capsys.readouterr().out
+    assert 'its end' in said
+    assert 'three' not in said
+    assert mail.main(['inbox', '--seat', 'G', '--again', 'c9'], client=client, env={}, server='') == 1
+    assert 'c9: no message to G' in capsys.readouterr().err
+    (unread,) = mail.inbox_once(box, 'G', where=HOST)
+    assert f'c{late}' in unread

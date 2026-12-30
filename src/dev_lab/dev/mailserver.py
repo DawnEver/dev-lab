@@ -216,7 +216,7 @@ class FallbackTransport:
 def transport_for(client: Client, gitea: MailTransport, *, server: str | None = None) -> MailTransport:
     """The transport the CLI and the hearer use: the server (*gitea* its fallback) when declared, else *gitea* alone.
 
-    *gitea* is the Gitea inbox transport over the same *client* (``dev_lab.dev.mail.GiteaMailbox(client)``). The token
+    *gitea* is the Gitea inbox transport over the same *client* (``mailgitea.GiteaMailbox(client)``). The token
     presented is the one stored for the SERVER's host: from a checkout of another forge the client's own is that
     forge's secret, which the server refused and must never be sent (2026-12-27).
     """
