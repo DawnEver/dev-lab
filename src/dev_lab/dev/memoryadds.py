@@ -379,8 +379,8 @@ def _batch_check(root: Path, probes: list[str], cost: tuple[int, int]) -> list[s
                 'cat-file over at most three refs, independent of how many refs origin holds, so the object store '
                 'is what is slow: a concurrent gc or repack, an antivirus scan, or a pack never repacked. Door: '
                 'rerun the push once `git count-objects -v` shows no gc running; if it recurs on an idle host, run '
-                '`git maintenance run --task=gc` in this checkout, then report `dev_lab.dev.memoryadds` with these '
-                'counts.'
+                '`python -m dev_lab.dev.repomaint --apply` in this checkout, then report `dev_lab.dev.memoryadds` with '
+                'these counts.'
             )
             raise MemoryAddsError(msg) from error
     else:  # the second timeout raises above, so every finished loop broke with *done*

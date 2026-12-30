@@ -987,13 +987,13 @@ def test_a_git_read_that_outruns_its_wall_names_the_read_and_the_doors(
     assert code == 1
     assert 'GITHOOKS-GIT-FAILED' in said
     assert f'{_gitread.GIT_TIMEOUT_S}s wall' in said
-    assert 'git maintenance run' in said
+    assert 'dev_lab.dev.repomaint --apply' in said
 
 
 def test_a_git_read_killed_by_a_signal_names_the_wall_not_an_unfinished_merge() -> None:
     said = git_failed('pre-push', subprocess.CalledProcessError(143, ['git', '-C', 'r', 'log', 'a', '--not', 'b']))
     assert '`git log a --not b` was killed (exit 143)' in said
-    assert 'git maintenance run' in said
+    assert 'dev_lab.dev.repomaint --apply' in said
 
 
 def test_a_row_command_that_outruns_its_wall_fails_with_one_line_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:

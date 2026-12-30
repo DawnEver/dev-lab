@@ -1250,7 +1250,7 @@ def test_published_past_its_budget_refuses_naming_the_gc_door(repo: Path, monkey
 
     monkeypatch.setattr(memoryadds._door, 'run', slow_probe)
     monkeypatch.setattr(memoryadds, '_RETRY_BACKOFF_S', 0)
-    with pytest.raises(memoryadds.MemoryAddsError, match=r'PUBLISHED-PROBE-OVER-BUDGET.*git maintenance run') as caught:
+    with pytest.raises(memoryadds.MemoryAddsError, match=r'PUBLISHED-PROBE-OVER-BUDGET.*repomaint --apply') as caught:
         memoryadds._published(repo, head, rows, ['refs/remotes/origin/pr/r0'])
     assert 'prune' not in str(caught.value)
 
