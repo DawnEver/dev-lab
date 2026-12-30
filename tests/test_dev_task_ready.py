@@ -53,6 +53,21 @@ def test_next_skips_an_item_waiting_on_a_user_receipt(
     assert 'skipped B1: waiting on a user receipt (toolchain:Q1)' in said
 
 
+def test_a_live_ruling_holds_the_items_it_blocks_until_another_supersedes_it(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fill(ledger, 2)
+    task.decide('toolchain', 'B1 waits for the winding model', blocks=['B1'])
+    lane = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    said = _next(lane, capsys)[1]
+    assert 'skipped B1: waiting on the ruling toolchain:D1 (until one supersedes it)' in said
+    assert 'B2' in said.split('(from toolchain')[1]
+    task.decide('toolchain', 'B1 may start', supersedes=['D1'])
+    assert 'skipped B1' not in _next(lane, capsys)[1]
+    with pytest.raises(task.TaskRefused, match=r'no backlog item.*--blocks B<n>'):
+        task.decide('toolchain', 'x', blocks=['the winding'])
+
+
 def test_a_proposed_item_waits_on_a_user_receipt(
     ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

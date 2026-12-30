@@ -55,6 +55,8 @@ _DOORS: Final = (
     'words>"`; words they typed in another session: `python -m dev_lab.dev.task ratify D<n> --reason "<their '
     'words>" --session <that session id>`'
 )
+#: An item a decision may hold back (``--blocks``).
+_BLOCKED: Final = re.compile(r'(?:[a-z0-9][a-z0-9-]*:)?B\d+')
 _HAND_MARKER: Final = (
     "the text carries the user-ruling marker, which is the user's consent and is never typed by an agent. Door: "
     + _DOORS
@@ -148,9 +150,12 @@ def decide(
     slug: str, text: str, *, supersedes: Sequence[str] = (), standing: bool = False,
     broadcast: _task_broadcast.Broadcast | None = None, replace_hand_edit: bool = False,
     seat: tuple[str, str] | None = None, date: str | None = None, dry_run: bool = False, reason: str = '',
-    say: Callable[[str], None] = _STDERR, answers: Sequence[str] = (),
+    say: Callable[[str], None] = _STDERR, answers: Sequence[str] = (), blocks: Sequence[str] = (),
 ) -> str:  # fmt: skip
     """Journal decision *text* of *slug*, its supersede links and standing mark as DATA; the line written.
+
+    *blocks* (``B<n>`` or ``<slug>:B<n>``) names the backlog items the decision holds back: ``task next`` offers none
+    of them to any session while the decision is live, and again once another supersedes it (user, 2026-12-30).
 
     *reason*, the user's words, makes the row a user ruling when this session's transcript shows the user typed
     them (:func:`~dev_lab.dev.taskproof.user_said`); otherwise the row is an agent decision and *say* (stderr)
@@ -174,9 +179,15 @@ def decide(
         raise TaskRefused(msg)
     found = open_record(ledger(), slug)
     cited = tuple(_cited(found, c) for c in supersedes)
+    if bad := [b for b in blocks if not _BLOCKED.fullmatch(b)]:
+        msg = (
+            f'decide refused: {", ".join(bad)} is no backlog item. Door: --blocks B<n>, or <slug>:B<n> of another task'
+        )
+        raise TaskRefused(msg)
     questions = taskasks.answered(answers, slug) if answers else ()
     forum = taskasks.closes_by_forum(questions, text, reason=reason) if questions else False
-    mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
+    links = (('supersedes', cited), ('blocks', blocks))
+    mark = '; '.join([*(['standing'] if standing else []), *(f'{k} {", ".join(ids)}' for k, ids in links if ids)])
     number = _task_broadcast.issue_of(found, broadcast) if broadcast is not None else 0
     if broadcast is not None and not dry_run and not replace_hand_edit:
         _task_broadcast.refuse_hand_edit(number, broadcast.view(number))
