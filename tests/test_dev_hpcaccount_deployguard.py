@@ -7,6 +7,7 @@ tick lock, so every retry waited behind its own orphans. Every Slurm tool is a s
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -282,3 +283,11 @@ def test_an_account_whose_remote_refused_is_said_with_its_door_at_once_and_its_s
     quiet.write_text('started\n', encoding='utf-8')
     assert outcomes([('bob', quiet, Hanging())], [].append, kind='deploy-fleet', wait_s=2, nap=naps.append) == 1
     assert naps == [1.0, 1.0], 'PLANTED CONTROL: no refusal line, so the window is waited'
+
+
+def test_a_kit_job_names_the_qos_its_partition_is_declared_under(tmp_path: Path) -> None:
+    """2026-12-31, Cirrus: "Job rejected: Please specify a QoS". PLANTED CONTROL: none declared, none named."""
+    grant = dataclasses.replace(_GRANT, partitions=('standard', 'highmem'), qos={'standard': 'normal'})
+    line = in_job(grant, _target(tmp_path), 'kit-sync', 'true')
+    assert '--partition=standard --qos=normal' in line
+    assert '--qos' not in in_job(dataclasses.replace(grant, qos={}), _target(tmp_path), 'kit-sync', 'true')

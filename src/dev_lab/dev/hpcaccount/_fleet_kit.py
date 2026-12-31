@@ -170,7 +170,8 @@ def in_job(
     while its job is PENDING, it cancels the job, which would otherwise run later outside the tick lock. Its exit is
     0 when Slurm records COMPLETED; its log is ``<root>/serve/<name>-<jobid>.log``, and a failed job's line also
     says the log's first error line, so the cause reaches the deploy output. Each name in *env* is passed into the
-    job from the submitting shell (``--export=ALL,<name>``), whatever the account's ``SBATCH_EXPORT``.
+    job from the submitting shell (``--export=ALL,<name>``), whatever the account's ``SBATCH_EXPORT``. The qos the
+    cluster declares for that partition is named: Cirrus rejects a job that names none (2026-12-31).
     """
     serve = PurePosixPath(paths_of_root(target.root).root) / 'serve'
     flags = ['--parsable', f'--job-name=lab-{name}', f'--output={serve}/{name}-%j.log']
@@ -178,6 +179,8 @@ def in_job(
     flags += [f'--account={grant.slurm_account}'] if grant.slurm_account else []
     partitions = ','.join(cpu_partitions(grant))
     flags += [f'--partition={partitions}'] if partitions else []
+    qos = grant.qos.get(grant.partitions[0], '') if grant.partitions else ''
+    flags += [f'--qos={qos}'] if qos else []
     move = f' -- or move it now: scontrol update job=$id partition={partitions}' if partitions else ''
     submit = ' '.join(shlex.quote(flag) for flag in flags)
     who = f'[deploy] {grant.user}:'
