@@ -13,7 +13,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
 from lab_commons.hpc.grants import Grant
 
 from dev_lab.dev.hpcaccount._fleet_kit import DEPLOY_ID, in_job, reaped, uv_in_job
@@ -294,24 +293,20 @@ def test_a_kit_job_names_the_qos_its_partition_is_declared_under(tmp_path: Path)
     assert '--qos' not in in_job(dataclasses.replace(grant, qos={}), _target(tmp_path), 'kit-sync', 'true')
 
 
-@pytest.mark.skipif(os.name == 'nt', reason='a compute node has /bin/sh')
 def test_a_job_that_sees_no_uv_keeps_it_under_the_root_every_node_sees(tmp_path: Path) -> None:
     """2026-12-31, Cirrus: a compute node does not see the home. PLANTED CONTROL: a uv that answers is used as it is."""
-    root = tmp_path / 'acct'
-    kept = root / 'bin' / 'uv'
-    kept.parent.mkdir(parents=True)
-    kept.write_text('#!/bin/sh\n', encoding='utf-8')
-    kept.chmod(0o755)
-    line = f'{uv_in_job(Target("h", str(root)))} && command -v uv && echo "py=$UV_PYTHON_INSTALL_DIR"'
-    own = tmp_path / 'own'
-    own.mkdir()
-    bare = subprocess.run(
-        ['/bin/sh', '-c', line], env={'PATH': str(own)}, capture_output=True, text=True, encoding='utf-8', check=False
-    )
-    assert bare.stdout.split() == [str(kept), f'py={root}/cache/python'], bare.stderr
-    (own / 'uv').write_text('#!/bin/sh\n', encoding='utf-8')
-    (own / 'uv').chmod(0o755)
-    seen = subprocess.run(
-        ['/bin/sh', '-c', line], env={'PATH': str(own)}, capture_output=True, text=True, encoding='utf-8', check=False
-    )
-    assert seen.stdout.split() == [str(own / 'uv'), 'py=']
+    for held in ('acct/bin', 'own'):
+        (tmp_path / held).mkdir(parents=True)
+    root, own = _unix(tmp_path / 'acct'), _unix(tmp_path / 'own')
+    line = f'{uv_in_job(Target("h", root))} && command -v uv && echo "py=$UV_PYTHON_INSTALL_DIR"'
+
+    def said(uv: str) -> list[str]:
+        (tmp_path / uv).write_text('#!/bin/sh\n', newline='\n')
+        (tmp_path / uv).chmod(0o755)
+        script = f'unset UV_PYTHON_INSTALL_DIR; export PATH={own!r}; {line}'
+        ran = subprocess.run([_bash(), '-c', script], capture_output=True, text=True, encoding='utf-8', check=False)
+        assert ran.returncode == 0, ran.stderr
+        return ran.stdout.split()
+
+    assert said('acct/bin/uv') == [f'{root}/bin/uv', f'py={root}/cache/python']
+    assert said('own/uv') == [f'{own}/uv', 'py=']
