@@ -919,6 +919,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.sessionfeed` -- what each session hears (tasks, threads, its PRs), whatever its branch.
 * :mod:`dev_lab.dev.venvhandover` -- a removed worktree's lent environment moves to the main checkout.
 * :mod:`dev_lab.dev.taskallocation` -- a task's ``allocations:``, read by a consumer and written under a grant.
+* :mod:`dev_lab.dev.mergememo` -- what a merge commit conflicted on, asked of git once per repository.
 * :mod:`dev_lab.dev.toolmade` -- untracked files a tool made, no work: install metadata, the kit's editor settings.
 * :mod:`dev_lab.dev.sessionlive` -- which sessions of this machine live, by the harness's own process record.
 * :mod:`dev_lab.dev.sessionwake` -- an idle session woken from its one queue, one adapter per harness.
