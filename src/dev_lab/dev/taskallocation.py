@@ -115,3 +115,7 @@ def release_allocation(
 def _field(entries: Sequence[str]) -> str:
     """The TASK.md ``allocations:`` line holding *entries*."""
     return 'allocations: [' + ', '.join(f'"{e}"' for e in entries) + ']'
+
+
+# ORIGINAL: 2026-12-30, split out of taskbatch; public since a consumer routes its case runs by it (2026-12-31)
+__provenance__ = ('original',)
