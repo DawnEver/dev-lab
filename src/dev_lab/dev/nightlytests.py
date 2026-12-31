@@ -85,7 +85,6 @@ def night_of(table: Mapping[str, Any] | None) -> Night | None:
 def step(
     root: Path,
     client: Client,
-    night: Night,
     integration: str,
     repo: str,
     *,
@@ -95,9 +94,11 @@ def step(
     history: Callable[[Client, str], Sequence[CommitStatus]] = status_history,
 ) -> None:
     """Ask for tonight's selection on *integration*'s tip unless it was; a red night is one alarm naming its verdict."""
-    said = git_out(root, 'rev-list', '--first-parent', '-n', str(_DEPTH), f'origin/{integration}')
-    if not (line := (said or '').split()):
+    tip = f'origin/{integration}'
+    night = night_of(declared_tables(root, tip, TABLE))
+    if night is None:
         return
+    line = (git_out(root, 'rev-list', '--first-parent', '-n', str(_DEPTH), tip) or '').split()
     begun, times = night.begun(now), commit_times(root, line)
     for sha in line:
         for one in requests_on(history(client, sha)):
@@ -124,10 +125,9 @@ def serve_step(
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
 ) -> None:
-    """:func:`step` for the night the served checkout declares: what keeps it from asking is said, the sweep goes on."""
+    """:func:`step` in the poller's sweep: what keeps it from asking is said, and the sweep goes on."""
     try:
-        if (root / 'pyproject.toml').is_file() and (night := night_of(declared_tables(root, name=TABLE))) is not None:
-            step(root, client, night, load_policy(root).integration, repo, now=now, say=say, alarm=alarm)
+        step(root, client, load_policy(root).integration, repo, now=now, say=say, alarm=alarm)
     except (ForgeCallFailed, OSError, ValueError) as failed:
         say(f'[serve] the nightly selection was not asked: {failed}')
 

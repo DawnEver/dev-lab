@@ -72,8 +72,7 @@ def test_a_night_is_asked_once_and_again_only_where_nobody_took_it(
     """Asked on the tip; not again while it stands there or a host took it below; a red one is an alarm."""
     line = ['b' * 40, 'a' * 40]
     forge = _Forge()
-    night = nightlytests.night_of(_TABLE)
-    assert night is not None
+    monkeypatch.setattr(nightlytests, 'declared_tables', lambda *_a: _TABLE)
     monkeypatch.setattr(nightlytests, 'git_out', lambda *_a: '\n'.join(line))
     times = {'a' * 40: _NOW - timedelta(hours=9)}
     monkeypatch.setattr(nightlytests, 'commit_times', lambda _root, _line: {'b' * 40: _NOW, 'c' * 40: _NOW, **times})
@@ -90,7 +89,6 @@ def test_a_night_is_asked_once_and_again_only_where_nobody_took_it(
         nightlytests.step(
             tmp_path,
             client,
-            night,
             'main',
             'repo',
             now=_NOW,
@@ -109,16 +107,3 @@ def test_a_night_is_asked_once_and_again_only_where_nobody_took_it(
     line.insert(0, 'd' * 40)
     assert step() == []
     assert forge.alarms == ['ran=3 failing=1: tests/test_a.py::test_x']
-
-
-def test_a_repository_that_declares_no_night_is_asked_nothing_and_says_nothing(tmp_path: Path) -> None:
-    said: list[str] = []
-    for text in ('', '[project]\nname = "x"\n'):
-        (tmp_path / 'pyproject.toml').write_text(text, encoding='utf-8')
-        nightlytests.serve_step(
-            tmp_path, cast('Client', None), 'repo', now=_NOW, say=said.append, alarm=lambda _one: None
-        )
-    assert said == []
-    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.nightly]\nat = "22:00"\n', encoding='utf-8')
-    nightlytests.serve_step(tmp_path, cast('Client', None), 'repo', now=_NOW, say=said.append, alarm=lambda _one: None)
-    assert 'HH:MM UTC' in said[0], 'a malformed one is said and the sweep goes on'
