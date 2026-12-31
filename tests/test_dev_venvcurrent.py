@@ -18,7 +18,7 @@ import pytest
 from _venv_fake import built_env
 from lab_commons.census import Process, processes
 
-from dev_lab.dev import dep, diskusage, venvcurrent, venvpointer, venvprune
+from dev_lab.dev import buildidentity, dep, diskusage, venvcurrent, venvpointer, venvprune
 from dev_lab.dev.jsrun import node_path
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
@@ -113,6 +113,24 @@ def test_an_env_being_built_is_not_reclaimed_and_a_failed_build_is_dropped(tmp_p
     venvcurrent.abandon(building)
     assert not building.exists()
     assert not building.with_name(building.name + venvcurrent.BUILDING).exists()
+
+
+def test_the_last_environment_holding_the_native_stays_until_the_current_one_holds_it(tmp_path, monkeypatch) -> None:
+    """2026-12-31: the build of the new native waited for memory, and the reclaim had taken the only working one."""
+    root = tmp_path / 'main'
+    live = _project(root)
+    home = root / venvpointer.HOME
+    for name in ('b-20261230T000000Z', 'a-20261231T000000Z', 'c-20261231T120000Z'):
+        (home / name).mkdir()
+    holding = {'b-20261230T000000Z': {'native': 'x'}, 'a-20261231T000000Z': {'native': 'y'}}
+    monkeypatch.setattr(buildidentity, 'installed', lambda env: holding.get(env.name, {}))
+    monkeypatch.setattr(buildidentity, 'declared', lambda _root: {'native': 'z'})
+    lines = venvcurrent.reclaim(root, census=list)
+    assert {env.name for env in home.iterdir() if env.is_dir()} == {live.name, 'a-20261231T000000Z'}
+    assert any('holds the native' in line for line in lines)
+    holding[live.name] = {'native': 'z'}
+    venvcurrent.reclaim(root, census=list)
+    assert {env.name for env in home.iterdir() if env.is_dir()} == {live.name}, 'PLANTED CONTROL: built, it goes'
 
 
 def test_an_unpublished_checkout_reclaims_its_stale_builds_and_names_what_it_keeps(tmp_path) -> None:
