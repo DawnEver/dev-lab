@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons.log import emit
 
+from dev_lab.dev.checkout import git_out
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import (
@@ -63,11 +64,12 @@ def admitted(root: Path, client: Client, number: int, *, at: str = '') -> tuple[
     if at:
         pull = replace(pull, head_sha=at)
     raw = cast('dict[str, object]', client.call('GET', f'{client.repo}/pulls/{number}'))
+    fork, tip = str(raw.get('merge_base') or ''), str(cast('dict[str, object]', raw.get('head') or {}).get('sha') or '')
     conflict, note = False, ''
     if raw.get('mergeable') is False or at:  # absent or unknown is no conflict; a known one is checked by git
         conflict, note = git_merge(root, raw, number, pull.head_sha)
     record = admission(
-        changed_paths(client, number),
+        changed_here(root, fork, tip) or changed_paths(client, number),
         pull.body,
         conflict=conflict,
         substantive=substantive(root),
@@ -78,6 +80,17 @@ def admitted(root: Path, client: Client, number: int, *, at: str = '') -> tuple[
         relock=rolling_relock(pull),
     )
     return pull.head_sha, record
+
+
+def changed_here(root: Path, fork: str, head: str) -> tuple[str, ...]:
+    """The paths *head* changes since *fork*, by git where both are held; ``()`` sends the caller to the forge.
+
+    The forge lists them in pages: 34 calls and 68 s for one pull request of 2026-12-31, which git answers at once.
+    """
+    if not fork or not head:
+        return ()
+    said = git_out(root, 'diff', '--name-only', '-z', fork, head)
+    return tuple(one for one in (said or '').split('\0') if one)
 
 
 def fetch_pull(root: Path, ref: str, number: int) -> None:

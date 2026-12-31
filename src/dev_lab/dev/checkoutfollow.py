@@ -180,15 +180,20 @@ def advance(
     fetch: Callable[[Path, str], str | None] = fetch_ref,
     busy: Callable[[Path], str] = holders,
 ) -> str:
-    """Fast-forward *root* onto ``origin/<integration>`` when that is lossless; what was done, ``''`` for nothing."""
-    if not behind(root):
+    """Fast-forward *root* onto ``origin/<integration>`` when that is lossless; what was done, ``''`` for nothing.
+
+    The fetch comes FIRST: judged by the ref it already holds, a checkout nobody fetches in is never behind, and the
+    follow said "current" on a machine a day old (2026-12-31).
+    """
+    if (known := _state(root)) is None:
         return ''
+    fetched = fetch(root, known[1])
+    if not behind(root):
+        return f'checkout {root}: origin/{known[1]} not fetched: {fetched}' if fetched else ''
     if runs := busy(root):
         head = (git_out(root, 'rev-parse', 'HEAD') or '').strip()
         return f'checkout {root}: left at {head[:12]} -- {_held(root, runs)}'
-    fetched = fetch(root, (_state(root) or ('', '', ''))[1])
-    state = _state(root)
-    if state is None or not behind(root):
+    if (state := _state(root)) is None:
         return ''
     branch, name, tip = state
     head = (git_out(root, 'rev-parse', 'HEAD') or '').strip()

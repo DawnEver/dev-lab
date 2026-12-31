@@ -51,6 +51,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev.mergeaudit import pending_parents
+from dev_lab.dev.mergememo import MergeMemo
 from dev_lab.dev.principles import PRINCIPLES, Principle
 from dev_lab.dev.testsource import MergeAuditError
 
@@ -229,7 +230,13 @@ def paste(conflicts: Sequence[str], message: str) -> tuple[str, ...]:
 
 def unresolved(root: Path, base: str, head: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
     """Each merge commit *head* adds over *base* paired with what its message fails to declare, oldest first."""
-    judged = ((sha, judge(root, parents, message)) for sha, parents, message in merges_added(root, base, head))
+    known = MergeMemo.of(root)
+    judged: list[tuple[str, tuple[str, ...]]] = []
+    for sha, parents, message in merges_added(root, base, head):
+        if len(parents) == _PARENTS:  # an octopus is mergeaudit's refusal
+            conflicts = known.recall(sha, lambda two=parents: conflicted(root, two))
+            judged.append((sha, undeclared(conflicts, message)))
+    known.save()
     return tuple((sha, problems) for sha, problems in judged if problems)
 
 
