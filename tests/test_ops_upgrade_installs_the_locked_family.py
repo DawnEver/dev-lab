@@ -62,6 +62,23 @@ def test_the_lock_names_every_git_family_package_but_dev_lab_itself() -> None:
     ]
 
 
+def test_an_override_keeps_every_extra_the_lock_asks_of_a_package() -> None:
+    """2026-12-31: an override replaces its requirement whole, and a host built from nothing had no ``platformdirs``.
+
+    The extras of every dependent count, an optional part's too; the repository's own lock is read as it stands.
+    """
+    asks = LOCK.replace(
+        'source = { editable = "." }\n',
+        'source = { editable = "." }\ndependencies = [{ name = "lab-commons", extra = ["paths", "io"] }]\n\n'
+        '[package.optional-dependencies]\nops = [{ name = "lab-commons", extra = ["units"] }]\n',
+    )
+    ours = upgrade.locked_family((Path(__file__).parents[1] / 'uv.lock').read_text(encoding='utf-8'))
+    for lines, extras in ((upgrade.locked_family(asks), 'io,paths,units'), (ours, 'io,paths,structured,units')):
+        assert [line.partition(' @ ')[0] for line in lines if line.startswith('lab-commons')] == [
+            f'lab-commons[{extras}]'
+        ]
+
+
 def test_the_upgrade_installs_the_tip_commit_with_its_own_locked_family(tmp_path: Path) -> None:
     host = _config(tmp_path)
     installs: list[list[str]] = []
