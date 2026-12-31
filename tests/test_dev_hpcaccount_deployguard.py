@@ -305,9 +305,13 @@ def test_a_job_that_sees_no_uv_keeps_it_under_the_root_every_node_sees(tmp_path:
     line = f'{uv_in_job(Target("h", str(root)))} && command -v uv && echo "py=$UV_PYTHON_INSTALL_DIR"'
     own = tmp_path / 'own'
     own.mkdir()
-    bare = subprocess.run(['/bin/sh', '-c', line], env={'PATH': str(own)}, capture_output=True, text=True, check=False)
+    bare = subprocess.run(
+        ['/bin/sh', '-c', line], env={'PATH': str(own)}, capture_output=True, text=True, encoding='utf-8', check=False
+    )
     assert bare.stdout.split() == [str(kept), f'py={root}/cache/python'], bare.stderr
     (own / 'uv').write_text('#!/bin/sh\n', encoding='utf-8')
     (own / 'uv').chmod(0o755)
-    seen = subprocess.run(['/bin/sh', '-c', line], env={'PATH': str(own)}, capture_output=True, text=True, check=False)
+    seen = subprocess.run(
+        ['/bin/sh', '-c', line], env={'PATH': str(own)}, capture_output=True, text=True, encoding='utf-8', check=False
+    )
     assert seen.stdout.split() == [str(own / 'uv'), 'py=']
