@@ -1,9 +1,10 @@
 """WHERE A QUESTION GOES: each ask kind's route, forum-first or to the user (integrator D105 (1), D106 (2)).
 
 :data:`KINDS` is the one routing table: a PROPOSED row or a method option goes FORUM-FIRST -- the seats settle it, and
-it reaches the user only when a seat escalates it with a reason or the forum leaves it unsettled past ``[asks] forum``
-(default 48 h); a capability drop, a frozen receipt, an account or a budget goes to the USER. :func:`route_of` reads a
-question's route from its journal facts, so nothing is stored twice; a question filed before kinds is read
+past ``[asks] forum`` (default 48 h) the session that answers for its task decides it alone (user ruling 2026-12-31),
+and it reaches the user only when a seat escalates it with a reason; a capability drop, a frozen receipt, an account
+or a budget goes to the USER. :func:`route_of` reads a question's route
+from its journal facts, so nothing is stored twice; a question filed before kinds is read
 conservatively by :func:`kind_of` -- only a record proving a PROPOSED row or a method option goes to the forum,
 everything else to the user -- its forum bound counted from :data:`COLLECTED`
 (the day the forum collected them, D106 (2)). :func:`forum_rows` is the forum's batch, a section of the queue
@@ -93,7 +94,7 @@ ROUTES: Final = '; '.join(
 )
 #: The machine-file table holding the asks bounds (``alarm``, ``stale``, ``forum``).
 TABLE: Final = 'asks'
-#: ``[asks] forum``: how long the forum may hold a question before it goes on to the user.
+#: ``[asks] forum``: how long a question waits for the seats before the session answering for its task decides alone.
 FORUM_DEFAULT: Final = timedelta(hours=48)
 #: When the forum collected every question filed before kinds (integrator D106 (2)); their forum bound counts from it.
 COLLECTED: Final = datetime(2026, 12, 14, tzinfo=UTC)
@@ -163,7 +164,7 @@ def route_of(one: Ask, at: datetime, bound: timedelta = FORUM_DEFAULT) -> tuple[
         return USER, f'kind {kind}'
     start = since(one) if one.kind else max(since(one), COLLECTED)
     if at - start >= bound:
-        return USER, f'kind {kind}, unsettled by the forum past {age(bound)}'
+        return FORUM, f'kind {kind}, past {age(bound)}: the session answering for its task decides it alone'
     return FORUM, f'kind {kind}'
 
 
@@ -172,7 +173,8 @@ def routed(kind: str) -> str:
     if KINDS[kind] == FORUM:
         return (
             f'[task] kind {kind} routes FORUM-FIRST: the queue index lists it for the seats, who settle it with '
-            f'{SETTLE} or send it on with {ESCALATE_DOOR}; unsettled past [asks] forum it reaches the user'
+            f'{SETTLE} or send it on with {ESCALATE_DOOR}; past [asks] forum the session answering for its task '
+            'decides it alone'
         )
     return f'[task] kind {kind} routes to the USER: python -m dev_lab.dev.task present batches it'
 

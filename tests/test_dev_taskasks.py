@@ -263,7 +263,7 @@ def test_the_routing_table_is_the_ruling() -> None:
     }
 
 
-def test_a_forum_question_stays_with_the_seats_until_its_bound(ledger: Path) -> None:
+def test_a_technical_question_never_ages_into_the_users_hands(ledger: Path) -> None:
     _ask(kind='proposed-row')
     said = taskasks.present(ledger, now=_NOW)
     assert 'no asked user-route question' in said
@@ -272,9 +272,11 @@ def test_a_forum_question_stays_with_the_seats_until_its_bound(ledger: Path) -> 
     (row,) = taskroute.forum_rows(ledger, now=_NOW, table={})
     assert row.startswith('toolchain:Q1 (proposed-row, asked 0 min ago) Keep the old flag?')
     late = _NOW + taskroute.FORUM_DEFAULT
-    assert not taskroute.forum_rows(ledger, now=late, table={}), 'unsettled past [asks] forum it leaves the forum'
-    assert 'unsettled by the forum' in taskasks.present(ledger, now=late)
-    assert _asks(ledger, 'toolchain')[0].state == 'presented'
+    assert len(taskroute.forum_rows(ledger, now=late, table={})) == 1, 'the seats still see it'
+    assert 'no asked user-route question' in taskasks.present(ledger, now=late)
+    (one,) = _asks(ledger, 'toolchain')
+    assert 'the session answering for its task' in taskroute.route_of(one, late)[1], 'user ruling 2026-12-31'
+    assert taskasks.forum_refusal(['toolchain:Q1'], now=late, table={}) == '', 'and it may close it'
 
 
 def test_a_seat_escalates_a_forum_question_with_its_reason(ledger: Path) -> None:
@@ -340,4 +342,5 @@ def test_a_forum_question_filed_before_kinds_counts_its_bound_from_the_collectio
         journal.write('- 2026-12-01 Q1 asked [at 2026-12-01T00:00:00Z; recommend a]: PROPOSED row? -- (a) yes\n')
     (old,) = _asks(ledger, 'toolchain')
     assert taskroute.route_of(old, taskroute.COLLECTED + timedelta(hours=1))[0] == taskroute.FORUM
-    assert taskroute.route_of(old, taskroute.COLLECTED + taskroute.FORUM_DEFAULT)[0] == taskroute.USER
+    assert 'alone' in taskroute.route_of(old, taskroute.COLLECTED + taskroute.FORUM_DEFAULT)[1]
+    assert 'alone' not in taskroute.route_of(old, taskroute.COLLECTED + timedelta(hours=1))[1]
