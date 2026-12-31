@@ -67,6 +67,26 @@ def test_a_clean_detached_checkout_moves_onto_integration_reading_the_declaratio
     assert checkoutfollow.advance(root, fetch=_no_fetch) == '', 'PLANTED CONTROL: a current checkout is left alone'
 
 
+def test_a_checkout_nobody_fetches_in_learns_what_it_lacks_and_moves(repo) -> None:
+    """2026-12-31: judged by the ref it held, a day-old checkout was "current". An unread origin is said."""
+    root, old, tip = repo
+    _git(root, 'switch', '-q', '-c', 'integrate/main', tip)
+    _git(root, 'reset', '-q', '--hard', old)
+    (root / 'pyproject.toml').write_text(_DECLARED, encoding='utf-8')
+    base = _commit(root, _DECLARED + '# base\n')
+    newer = _commit(root, _DECLARED + '# newer\n')
+    _git(root, 'reset', '-q', '--hard', base)
+    _git(root, 'update-ref', 'refs/remotes/origin/integrate/main', base)
+    assert not checkoutfollow.behind(root)
+    assert 'not fetched: offline' in checkoutfollow.advance(root, fetch=lambda *_a: 'offline')
+
+    def fetched(where: Path, _branch: str) -> None:
+        _git(where, 'update-ref', 'refs/remotes/origin/integrate/main', newer)
+
+    checkoutfollow.advance(root, fetch=fetched)
+    assert _git(root, 'rev-parse', 'HEAD') == newer
+
+
 def test_a_checkout_on_integration_behind_its_origin_fast_forwards(repo) -> None:
     root, old, tip = repo
     _git(root, 'switch', '-q', '-c', 'integrate/main')
