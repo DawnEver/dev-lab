@@ -157,29 +157,23 @@ def test_a_live_tree_is_refused(work: Path) -> None:
     assert tree.is_dir()
 
 
-def test_a_tree_lending_its_environment_is_refused_naming_the_borrower_and_its_doors(work: Path) -> None:
+def test_a_tree_lending_its_environment_goes_and_its_borrower_keeps_the_packages(work: Path) -> None:
     """Live 2026-12-17: ``--remove`` took a lender tree; every overlay borrowing its env lost ``lab_commons``.
 
-    PLANTED CONTROL: once the borrower is gone, the same tree, lending to no one, is removed as before.
+    2026-12-31: refusing the lender left two trees that lent to each other unremovable, so the environment moves to the
+    main checkout and the borrower reads it there. A borrower that runs: test_dev_venvhandover.
     """
     lent = _tree(work, 'loose') / '.venvs' / 'k-20261217T000000Z'
     lent.mkdir(parents=True)
-    borrower = _tree(work, 'lane')
-    overlay = borrower / '.venvs' / 'k-20261217T010000Z'
+    overlay = _tree(work, 'lane') / '.venvs' / 'k-20261217T010000Z'
     overlay.mkdir(parents=True)
     (overlay / 'borrowed-env.txt').write_text(str(lent.resolve()), encoding='utf-8')
     ok, line = remove(work, 'loose', census=_idle, quiet_s=0)
-    assert not ok, line
-    assert lent.is_dir(), 'nothing was removed'
-    assert str(overlay) in line, line
-    assert f'-m dev_lab.dev.dep --sync --root {borrower}' in line, line
-    assert '-m dev_lab.dev.worktrees --remove lane' in line, line
-    assert 'marked by' not in line, 'a lend is no session wait'
-    ok, line = remove(work, 'lane', census=_idle, quiet_s=0)
-    assert ok, line
-    ok, line = remove(work, 'loose', census=_idle, quiet_s=0)
     assert ok, line
     assert not _tree(work, 'loose').exists()
+    moved = work / '.venvs' / lent.name
+    assert moved.is_dir()
+    assert (overlay / 'borrowed-env.txt').read_text(encoding='utf-8') == str(moved.resolve())
 
 
 def test_the_main_checkout_and_an_unknown_name_are_refused(work: Path) -> None:

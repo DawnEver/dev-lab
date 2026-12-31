@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons import home as _home
 
@@ -56,11 +56,11 @@ def recorded(homes: Iterable[Path] | None = None) -> set[str]:
     found: set[str] = set()
     for path in (p for home in (_homes() if homes is None else homes) for p in home.glob(_RECORDS)):
         try:
-            record = json.loads(path.read_text(encoding='utf-8'))
+            record: object = json.loads(path.read_text(encoding='utf-8'))
         except OSError, ValueError:  # ended, or being written, as it was read
             continue
-        if isinstance(record, dict) and _runs(record):
-            found.add(str(record.get('sessionId') or ''))
+        if isinstance(record, dict) and _runs(said := cast('dict[str, Any]', record)):
+            found.add(str(said.get('sessionId') or ''))
     return found - {''}
 
 

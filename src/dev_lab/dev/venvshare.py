@@ -202,10 +202,8 @@ def lay_overlay(root: Path, prefix: Path, donor_root: Path, env: Path) -> None:
 def point(overlay: Path, env: Path) -> None:
     """Make *overlay* read *env*: the ``.pth`` its interpreter follows and the marker the tools read."""
     lent, own = site_packages(env), site_packages(overlay)
-    if lent is None or own is None:
-        msg = f'{env} or {overlay} has no site-packages to borrow through'
-        raise OSError(msg)
-    (own / BORROW_PTH).write_text(f'import site; site.addsitedir({str(lent)!r})\n', encoding='utf-8')
+    if lent is not None and own is not None:
+        (own / BORROW_PTH).write_text(f'import site; site.addsitedir({str(lent)!r})\n', encoding='utf-8')
     (overlay / BORROWED).write_text(str(env.resolve()), encoding='utf-8')
 
 

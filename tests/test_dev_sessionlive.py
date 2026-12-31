@@ -7,11 +7,11 @@ import os
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 from lab_commons import home
 
 from dev_lab.dev import _forgefeed_mail, native_session, sessionfeed, sessionlive
-from dev_lab.supervise.reading import psutil_module
 
 HERE, GONE, REUSED, CODEX = (f'00000000-0000-4000-8000-00000000000{n}' for n in range(1, 5))
 
@@ -24,7 +24,7 @@ def _record(where: Path, session: str, pid: int, started: float) -> None:
 
 @pytest.fixture
 def harness(tmp_path: Path) -> Path:
-    started = psutil_module().Process(os.getpid()).create_time()
+    started = psutil.Process(os.getpid()).create_time()
     _record(tmp_path, HERE, os.getpid(), started + 5)
     _record(tmp_path, GONE, 99999999, started)
     _record(tmp_path, REUSED, os.getpid(), started - 86400)

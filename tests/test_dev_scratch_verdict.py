@@ -101,6 +101,7 @@ def test_discard_names_one_entry_and_its_reason_and_judges_derived_classes(tmp_p
     assert main(['discard', 'scratch/mixed', '--as', 'promoted']) == 0
     assert set(REASONS) == {
         'pycache',
+        'build-cache',
         'regenerable-forge-dump',
         'run-output',
         'empty',

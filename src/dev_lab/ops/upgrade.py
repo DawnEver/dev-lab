@@ -116,11 +116,11 @@ def locked_family(lock: str) -> list[str]:
     packages ask of it. Measured 2026-12-31 on a host rebuilt from nothing: ``lab-commons`` came without its ``paths``
     and the self-check died on its import; older hosts still held the package from before the overrides.
     """
-    packages = tomllib.loads(lock).get('package', [])
+    packages: list[dict[str, Any]] = tomllib.loads(lock).get('package', [])
     asked: dict[str, set[str]] = {}
     for needed in (one for package in packages for one in _needs(package)):
         asked.setdefault(needed['name'], set()).update(needed.get('extra', ()))
-    lines = []
+    lines: list[str] = []
     for package in packages:
         git = package.get('source', {}).get('git', '')
         if package.get('name') == _SELF or not (found := _GIT.match(git)):

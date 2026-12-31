@@ -29,7 +29,7 @@ __all__ = ['hand_over', 'stuck']
 def _lent(tree: Path) -> dict[Path, tuple[Path, ...]]:
     """Each environment of *tree* an overlay outside it borrows, with those overlays."""
     mine = homes(tree)
-    found = {}
+    found: dict[Path, tuple[Path, ...]] = {}
     for env in sorted(one for at in mine for one in at.iterdir() if one.is_dir()):
         if users := tuple(user for user in venvshare.borrowers(env) if user.parent not in mine):
             found[env] = users
