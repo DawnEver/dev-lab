@@ -604,6 +604,17 @@ def test_gitea_vets_no_author_so_the_serve_tick_has_no_external_pr(tmp_path: Pat
     assert found.ready
 
 
+def test_the_forges_merge_waits_for_the_review_that_says_land(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D269: the review's own rules are pinned in test_dev_seatreview; here, that the decision asks it."""
+    monkeypatch.setattr(forgemerge.seatreview, 'unlanded', lambda *_a: 'no review says LAND')
+    work, forge, number, head = _pr(tmp_path)
+    found = judged(work, forge, load_policy(work), branch='pr/x', number=number, head=head)
+    assert not found.ready
+    assert 'no review says LAND' in found.missing
+    relock = judged(work, forge, load_policy(work), branch=forgemerge.RELOCK_BRANCH, number=number, head=head)
+    assert 'no review says LAND' not in relock.missing
+
+
 @pytest.mark.parametrize('poster', ['a', 'serve-host', 'github-actions[bot]'])
 def test_on_gitea_a_review_success_counts_whoever_posted_it(tmp_path: Path, poster: str) -> None:
     """User ruling 2026-11-06, "Gitea is safe; vetting is for GitHub": an agent's or the serve's success counts.

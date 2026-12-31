@@ -105,6 +105,7 @@ def _the_landing_gate_admits(monkeypatch: pytest.MonkeyPatch) -> None:
     its functions before this stub; break-glass keeps its opt-in walls here.
     """
     monkeypatch.setattr(forgemerge, 'landing_walls', lambda *_a, **_k: [])
+    monkeypatch.setattr(forgemerge.seatreview, 'unlanded', lambda *_a: '')  # D269: pinned in test_dev_seatreview
     monkeypatch.setattr(forgelanding, 'breakglass_landing', forgegates.breakglass_walls)
     monkeypatch.setattr(mergecompiles, 'unimportable', lambda *_a, **_k: '')
     monkeypatch.setattr(mergecompiles, 'problem', lambda *_a, **_k: '')  # compiles for real; test_dev_mergecompiles

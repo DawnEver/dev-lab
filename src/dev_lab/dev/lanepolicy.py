@@ -139,7 +139,8 @@ class Policy:
     merge_checks: tuple[str, ...] = ()
     #: The hosted OSes whose parts gate a merge beside ``base``: each one's OS part (``tests/windows``) and base row
     #: (``tests/base@windows``) must stand PASS as ``tests/base`` must; any other OS's are tested later, never waited
-    #: on. ``[]`` gates on ``base`` alone. Each is an OS name (``linux``, ``macos``, ``windows``).
+    #: on. ``[]`` gates on ``base`` alone. Each is an OS name (``linux``, ``macos``, ``windows``). An OS the repo lists
+    #: in ``[tool.dev_lab.parts] optional_needs`` is a local need and never one of them (:func:`_gating_systems`).
     merge_systems: tuple[str, ...] = FAMILY_MERGE_SYSTEMS
     #: A head committed more recently than this duration is not AUTO-SYNCED (:mod:`dev_lab.dev.forgeautosync`,
     #: on wherever ``pr_merges_since`` is declared): a live author is not raced.
@@ -219,12 +220,31 @@ def policy_from(text: str, origin: str) -> Policy:
             f'the OS names are {sorted(OS_NAMES.values())}'
         )
         raise ValueError(msg)
+    declared = declared | {'merge_systems': _gating_systems(text, declared.get('merge_systems'), origin)}
     if declared.get('pr_heads', Policy.pr_heads) not in PR_HEADS:
         msg = f'[tool.dev_lab.{_TABLE}] pr_heads in {origin} is {declared["pr_heads"]!r}; the values are {PR_HEADS}'
         raise ValueError(msg)
     if 'derived' in declared:
         declared = declared | {'derived': _derived(declared['derived'], origin)}
     return Policy(**declared)
+
+
+def _gating_systems(text: str, declared: tuple[str, ...] | None, origin: str) -> tuple[str, ...]:
+    """The OSes a merge waits for: *declared*, or the family's less every OS the repo calls an optional need.
+
+    A marker in ``optional_needs`` is never a merge condition (user ruling integrator D269, 2026-12-31): the repo says
+    it once, so a ``merge_systems`` naming the same OS contradicts it and is refused.
+    """
+    optional = declared_table(tomllib.loads(text), 'parts', {}).get('optional_needs', [])
+    if declared is None:
+        return tuple(one for one in FAMILY_MERGE_SYSTEMS if one not in optional)
+    if both := sorted(set(declared) & set(optional)):
+        msg = (
+            f'[tool.dev_lab.{_TABLE}] merge_systems in {origin} names {both}, which [tool.dev_lab.parts] '
+            f'optional_needs calls a local need, never a merge condition: remove it from one of the two'
+        )
+        raise ValueError(msg)
+    return declared
 
 
 def _derived(rows: object, origin: str) -> tuple[Derived, ...]:

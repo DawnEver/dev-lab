@@ -96,6 +96,7 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev import seatreview
 from dev_lab.dev.branchset import BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal, uncompared
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
@@ -473,6 +474,8 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
     others = (*map(str, walls), *others)
     # THE ONE 'needs a review': the wall that refuses an unreviewed substantive head is what reviewturn asks with
     review = found.review or next((str(one) for one in walls if one.rule == NEEDS_REVIEW), None)
+    if branch != RELOCK_BRANCH:  # D269: another seat says LAND, but of the machine's relock
+        others = (*filter(None, [seatreview.unlanded(client, pull)]), *others)
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too

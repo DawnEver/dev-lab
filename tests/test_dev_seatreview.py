@@ -13,6 +13,7 @@ from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgelanding import JUDGE_SECURITY, REVIEW, breakglass_landing, landing_walls
 from dev_lab.dev.reviewgate import DeclarationUnread
 from dev_lab.dev.roles import HPC, Roles
+from dev_lab.dev.seatreview import unlanded
 
 HEAD = 'b' * 40
 SCHEMA = 'src/pkg/contracts/schema/mesh.toml'
@@ -142,3 +143,23 @@ def test_on_github_no_comment_stands_in(root: Path) -> None:
     forge = StateForge(Forge('github.com', 'o', 'r'))
     pull = forge.pr_view(_pull(forge, _said(OTHER)))
     assert not seatreview.stands(root, forge, pull), 'any account may comment there'
+
+
+@pytest.mark.parametrize(
+    ('said', 'lands'),
+    [
+        ([f'{OTHER}\n\nREVIEW: LAND at {HEAD}\n'], True),
+        ([], False),
+        ([f'{AUTHOR}\n\nREVIEW: LAND at {HEAD}\n'], False),
+        ([f'{OTHER}\n\nREVIEW: LAND at {"c" * 40}\n'], False),
+        ([f'{OTHER}\n\nREVIEW: LAND at {HEAD}\n', f'{AUTHOR}\n\nREVIEW: FIX at {HEAD}\n'], False),
+        ([_said(OTHER)], False),
+    ],
+    ids=['another-seat', 'nobody', 'the-author', 'another-head', 'a-fix-holds', 'security-alone'],
+)
+def test_the_forge_merges_only_a_head_another_seat_said_land_at(said: list[str], *, lands: bool) -> None:
+    """D269: the review is a condition of the forge's own merge, for this head and by another task's seat."""
+    forge = StateForge()
+    why = unlanded(forge, forge.pr_view(_pull(forge, *said)))
+    assert (why == '') is lands, why
+    assert lands or f'REVIEW: LAND at {HEAD}' in why

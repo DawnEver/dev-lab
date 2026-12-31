@@ -642,6 +642,17 @@ def _judge_parts(work: Path, head: str, raw: list[dict[str, object]], policy: Po
     )  # fmt: skip
 
 
+def test_an_os_the_repo_calls_an_optional_need_gates_no_merge() -> None:
+    """D269: the repo says it once, in ``optional_needs``; naming the same OS in ``merge_systems`` is refused."""
+    table = "[tool.dev_lab.integrator]\nintegration = 'integrate/main'\n"
+    parts = "[tool.dev_lab.parts]\noptional_needs = ['solverx', 'windows']\n"
+    assert policy_from(table + parts, 'here').merge_systems == ()
+    other = parts.replace('windows', 'gpu')
+    assert policy_from(table + other, 'here').merge_systems == FAMILY_MERGE_SYSTEMS, 'PLANTED CONTROL'
+    with pytest.raises(ValueError, match=r"merge_systems in here names \['windows'\].*optional_needs"):
+        policy_from(f"{table}merge_systems = ['windows']\n{parts}", 'here')
+
+
 def test_the_merge_systems_default_to_the_family_declaration_and_an_unknown_os_is_refused() -> None:
     table = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
     assert policy_from(table, 'here').merge_systems == FAMILY_MERGE_SYSTEMS == ('windows',)

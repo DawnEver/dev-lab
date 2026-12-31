@@ -11,6 +11,10 @@ a line of its own (spelling PROPOSED): ``SECURITY-REVIEW: clean at <the full hea
 * It ends by itself with the judge's first verdict on the repository (:func:`judge_spoke`), and the judge's own request
   for changes holds as ever (:func:`dev_lab.dev.judgefindings.security_walls`).
 * Anything unread holds. Gitea only: on GitHub any account may comment, and the ruling names no repository there.
+
+THE FORGE'S OWN MERGE NEEDS A REVIEW THAT SAYS LAND (user ruling integrator D269, 2026-12-31): every head it merges by
+itself, whatever it changes, carries another seat's line ``REVIEW: LAND at <the full head sha>`` (spelling PROPOSED),
+counted as above; ``REVIEW: FIX at`` by anybody holds it (:func:`unlanded`).
 """
 
 from __future__ import annotations
@@ -31,11 +35,14 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['CLEAN', 'judge_spoke', 'stands', 'uncounted', 'unstamped']
+__all__ = ['CLEAN', 'LAND', 'judge_spoke', 'stands', 'uncounted', 'unlanded', 'unstamped']
 
 #: The line a clean review carries, with the head it read.
 CLEAN: Final = 'SECURITY-REVIEW: clean at {head}'
 _LINE: Final = re.compile(r'^SECURITY-REVIEW: (?P<word>clean|problem) at (?P<head>[0-9a-f]{40})\s*$', re.MULTILINE)
+#: The line of a review that lets the forge merge the head it read.
+LAND: Final = 'REVIEW: LAND at {head}'
+_LAND_LINE: Final = re.compile(r'^REVIEW: (?P<word>LAND|FIX) at (?P<head>[0-9a-f]{40})\s*$', re.MULTILINE)
 _STAMP: Final = re.compile(r'^\[[^\]\n]+ · (?P<branch>\S+)\]\s*$', re.MULTILINE)
 #: The day of the ruling: no judge verdict is older, so no pull request last touched before it can hold one.
 _SINCE: Final = '2026-12-22'
@@ -48,16 +55,31 @@ def _reviewer(body: str) -> str | None:
     return task_of(found['branch']) if found else None
 
 
-def _reviewed(client: Client, pull: PullRequest) -> bool:
-    """Whether another task's seat called *pull*'s head clean and nobody named a problem at it."""
+def _reviewed(client: Client, pull: PullRequest, line: re.Pattern[str] = _LINE, against: str = 'problem') -> bool:
+    """Whether another task's seat spoke *line* for *pull*'s head and nobody said the word *against* it."""
     author = task_of(pull.head)
-    clean = False
+    spoken = False
     for comment in comment_list(client, pull.number):
-        said = {one['word'] for one in _LINE.finditer(comment.body) if one['head'] == pull.head_sha}
-        if 'problem' in said:
+        said = {one['word'] for one in line.finditer(comment.body) if one['head'] == pull.head_sha}
+        if against in said:
             return False
-        clean = clean or (bool(said) and author is not None and _reviewer(comment.body) not in {None, author})
-    return clean
+        spoken = spoken or (bool(said) and author is not None and _reviewer(comment.body) not in {None, author})
+    return spoken
+
+
+def unlanded(client: Client, pull: PullRequest) -> str:
+    """Why no review lets the forge merge *pull*'s head by itself; ``''`` when one does, and on GitHub."""
+    if client.backend is not GITEA:
+        return ''
+    try:
+        if _reviewed(client, pull, _LAND_LINE, 'FIX'):
+            return ''
+    except ForgeCallFailed as unread:
+        return f'the reviews of #{pull.number} are unread ({unread})'
+    return (
+        f'no review says LAND at #{pull.number} head {pull.head_sha[:12]}: a seat of ANOTHER task reads it and '
+        f'comments, on a line of its own, {LAND.format(head=pull.head_sha)}'
+    )
 
 
 def unstamped(body: str, branch: str) -> str:
@@ -66,10 +88,10 @@ def unstamped(body: str, branch: str) -> str:
     A review line counts by the task its stamp names, so one written off a task's integration branch counts for
     nothing and nobody is told (measured 2026-12-24: a landing refused as unreviewed beside its own review).
     """
-    if not _LINE.search(body) or task_of(branch) is not None:
+    if not (_LINE.search(body) or _LAND_LINE.search(body)) or task_of(branch) is not None:
         return ''
     return (
-        f'the SECURITY-REVIEW line would count for nothing: its stamp names {branch or "no branch"}, which is no '
+        f'the review line would count for nothing: its stamp names {branch or "no branch"}, which is no '
         "task's integration branch. Nothing was posted. Door: post it from the worktree of your seat's "
         'pr/<task>/integration'
     )
