@@ -302,7 +302,7 @@ def test_on_github_only_the_promote_job_moves_the_trunk_and_no_push_the_ruleset_
     bare, repo = clone_pair(tmp_path)
     tip = advance(repo, 'integrate/main', 'f.txt', 'f\n')
     before = git_out(bare, 'rev-parse', 'main')
-    monkeypatch.setattr(integrate, 'decide', lambda _root, _client, _policy, sha: integrate.Promotion('promote', sha))
+    monkeypatch.setattr(integrate, 'decide', lambda _r, _c, _p, sha, **_ask: integrate.Promotion('promote', sha))
     for name in ('GITHUB_ACTIONS', 'GITEA_ACTIONS', 'GITHUB_TOKEN'):
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
@@ -355,6 +355,7 @@ def test_breakglass_hands_one_sha_and_its_reason_to_the_wave_and_moves_nothing_i
         return 0
 
     sha = 'a' * 40
+    monkeypatch.setattr(integrate.promotiontests, 'declared_tables', lambda *_a: {})  # no slow tests declared
     assert integrate.main(['promote', '--breakglass', sha], cwd=tmp_path, breakglass=wave) == 2
     assert integrate.main(['promote', '--breakglass', '--newest', '--reason', 'r', sha], cwd=tmp_path,
                           breakglass=wave) == 2  # fmt: skip

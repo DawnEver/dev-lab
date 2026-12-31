@@ -66,7 +66,7 @@ def selection_of(table: Mapping[str, Any]) -> Selection | None:
 
 def held(
     root: Path,
-    client: Client,
+    client: Client | Callable[[Path], Client],
     sha: str,
     *,
     answered: bool = False,
@@ -76,10 +76,13 @@ def held(
 ) -> str:
     """Why *sha* may not be promoted for its declared selection; ``''`` when nothing is declared or it stands.
 
-    It stands green, or with *answered* once it has any answer. With *ask* one nobody asked for is asked for here.
+    It stands green, or with *answered* once it has any answer. With *ask* one nobody asked for is asked for here. The
+    forge is read only for a declared selection: *client* may be what opens it on *root*.
     """
     if (wanted := selection_of(declared_tables(root, sha, TABLE))) is None:
         return ''
+    if callable(client):
+        client = client(root)
     found = next((one for one in requests_on(history(client, sha)) if one.context == CONTEXT), None)
     if found is not None and found.latest.state != 'error':  # released with no answer: asked for again
         return _said(found.latest, answered=answered)

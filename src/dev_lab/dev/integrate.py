@@ -297,7 +297,7 @@ def _breakglass(
     try:
         fetch(root)
         held = unconfirmed(root, args.sha)
-        if not held and (slow := promotiontests.held(root, client_for(root), args.sha, answered=True, ask=True)):
+        if not held and (slow := promotiontests.held(root, client_for, args.sha, answered=True, ask=True)):
             held = (slow,)
     except IntegrateRefused as refused:
         held = (str(refused),)
