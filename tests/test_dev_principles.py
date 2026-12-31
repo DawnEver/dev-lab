@@ -21,7 +21,7 @@ def test_the_set_is_the_named_set_and_keeps_valuable_options() -> None:
         'first-principles', 'no-historical-baggage', 'occams-razor', 'single-source-of-truth',
         'layered-decoupling', 'names-match-behavior', 'no-backward-compatibility', 'progressive-disclosure',
         'keep-valuable-options', 'every-wall-teaches', 'no-barrier-fan-out', 'images-by-absolute-path',
-        'worktree-names-its-task', 'native-first', 'everything-in-its-place', 'no-detour',
+        'worktree-names-its-task', 'native-first', 'everything-in-its-place', 'no-detour', 'one-accountable-session',
     ]  # fmt: skip
     kept = {one.id: one for one in PRINCIPLES}['keep-valuable-options']
     assert kept.name == 'Keep every valuable parameter and option'

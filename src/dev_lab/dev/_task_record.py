@@ -127,6 +127,24 @@ def clip(text: str, n: int) -> str:
     return text if len(text) <= n else f'{text[: n - 3]}...'
 
 
+def accountable(found: Record) -> list[str]:
+    """Who answers for an open task to its end, and a task that names no module said (user ruling integrator D274).
+
+    The seat is the record; which session sits on it now is live, so it is read (``mail who``), never written here.
+    """
+    if found.status != 'open':
+        return []
+    seat = found.fields.get('seat', '').strip()
+    lines = [
+        f'answers for it: {seat} (its session now: python -m dev_lab.dev.mail who)'
+        if seat
+        else f'answers for it: NOBODY -- door: python -m dev_lab.dev.task request seat {found.slug} <SEAT>'
+    ]
+    if found.fields.get('modules', '').strip() in {'', '[]'}:
+        lines.append(f'modules: none named -- door: python -m dev_lab.dev.task request modules {found.slug} <path>...')
+    return lines
+
+
 def status(found: Record) -> str:
     journal = found.journal
     handoffs = [ln for ln in (found.dir / 'JOURNAL.md').read_text(encoding='utf-8').splitlines() if ' handoff: ' in ln]
@@ -135,6 +153,7 @@ def status(found: Record) -> str:
         head.append(f'identity: {issue}')
     if found.authority and (said := taskauthority.problem(ledger(), found.slug, found.authority)):
         head.append(f'authority {said[0]}: {said[1]}')
+    head += accountable(found)
     items = [f'  O{i.n} {clip(i.text, 100)}' for i in found.open_items]
     tail = [
         f'decisions: {len(journal.decisions)}',
