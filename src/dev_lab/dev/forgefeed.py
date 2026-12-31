@@ -74,6 +74,7 @@ from lab_commons.liveness import creation_stamp
 from lab_commons.log import emit
 
 from dev_lab.dev import (
+    _forgefeed_follow,
     _forgefeed_hear,
     _forgefeed_inbox,
     _forgefeed_mail,
@@ -222,9 +223,7 @@ def _forges() -> list[Forge]:
 
 def _rotated(sessions: list[str], resume: object) -> list[str]:
     """*sessions* starting at *resume* (the one the last tick did not reach), else as given."""
-    if resume not in sessions:
-        return sessions
-    at = sessions.index(str(resume))
+    at = sessions.index(str(resume)) if resume in sessions else 0
     return [*sessions[at:], *sessions[:at]]
 
 
@@ -314,25 +313,27 @@ def run(
     """Hold the machine lock and poll until the venv is wanted (:data:`YIELDED`); 1 when another watcher runs.
 
     By default a tick yields when a newer environment is published beside this one, or when this interpreter is not
-    the current tool environment's (:func:`~dev_lab.dev.forgefeedstatus.hearer_retired`): the cause and its door are
+    the current tool environment's (:func:`~dev_lab.dev.forgefeedstatus.hearer_retired`), or its
+    kit moved: the cause and its door are
     said on stderr, and a retired venv never keeps the machine's hearer.
     """
     period = tick_s() if every_s is None else every_s
-    duty_every = branchpolicy.prune_duty_s()
+    duty_every, kit = branchpolicy.prune_duty_s(), _forgefeed_follow.Follow()
     with held(stall_s=STALL_INTERVALS * period) as mine, _forgefeed_mail.beside(clients, _forges, on=mine):
         if not mine:
             return 1
-        while not (why := yielding()):
+        while not (why := yielding() or kit.moved()):
             tick = remembering(clients)  # one tick, one read per path: sibling sessions share their PRs' reads
             poll_once(clients=tick, budget_s=period)
             branchpolicy.duty_once(clients=tick, now=time.time(), every_s=duty_every, checkouts=_checkouts())
             with contextlib.suppress(OSError):  # a reap the OS refuses is retried next tick, never a reason to stop
                 for line in sweep():
                     emit(line, err=True)
-            for news in (  # the wave audit, a scratch record, a waiting question
+            for news in (  # the wave audit, a scratch record, a waiting question, the hearer's own kit
                 lambda: forgewaves.refresh(endpoint_send),
                 lambda: scratchcensus.tick(_checkouts()),
                 lambda: taskasks.tick(forgealarm.sound),
+                kit.tick,
             ):
                 with contextlib.suppress(OSError, ValueError):  # never a reason to stop hearing
                     news()
