@@ -20,7 +20,7 @@ from dev_lab.dev.branchpolicy import STALE as POLICY_STALE
 from dev_lab.dev.branchpolicy import derive
 from dev_lab.dev.branchprune import DELETABLE, MERGED, STALE, UNKNOWN_IDLE, UNMERGED, survey
 from dev_lab.dev.branchset import declared_branchset
-from dev_lab.dev.deletejudge import ORIGIN, discarded, judge, landed
+from dev_lab.dev.deletejudge import ORIGIN, _entries, discarded, judge, landed
 from dev_lab.dev.integrator import _absorbed
 from dev_lab.dev.lanepolicy import load_policy
 from tests.test_dev_branchprune import ACTIVITY, NOW, BareForge, _git, _on_origin, _planted, _prune
@@ -65,6 +65,15 @@ def test_a_real_merge_discards_nothing_and_is_landed(real: tuple[Path, Path, str
     root, _, tip = real
     assert discarded(root, tip, _HOLDER) is None
     assert landed(root, tip, (_HOLDER,))
+
+
+def test_more_files_than_one_command_line_takes_are_still_read(real: tuple[Path, Path, str]) -> None:
+    """2026-12-31: 1539 paths passed Windows' command line; no tree was read and a landed branch was refused."""
+    root, _, tip = real
+    many = [f'src/{"a_long_directory_name/" * 3}file_{number}.py' for number in range(3000)]
+    found = _entries(root, tip, [*many, 'unmerged'])
+    assert found is not None
+    assert set(found) == {'unmerged'}
 
 
 def test_a_branch_on_the_first_parent_chain_landed_directly(tmp_path: Path) -> None:

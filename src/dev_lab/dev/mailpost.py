@@ -16,6 +16,7 @@ post it itself, and a rename has one winner: a message is never posted twice. A 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -78,6 +79,21 @@ def _taken(path: Path, name: str) -> Path | None:
     return mine
 
 
+def _read(answer: Path, *, until: float) -> str:
+    """*answer*'s text; Windows refuses the file while its writer's rename or a scanner still holds it.
+
+    2026-12-31: a send whose message was posted ended in a bare ``PermissionError`` here.
+    """
+    while True:
+        try:
+            return answer.read_text(encoding='utf-8')
+        except PermissionError:
+            if time.monotonic() > until:
+                msg = f'the hearer took the message and its answer {answer} cannot be read: it may have been posted'
+                raise Unanswered(msg) from None
+            time.sleep(LOOK_S)
+
+
 def hand_over(
     message: Mapping[str, str], *, take_s: float = TAKE_S, answer_s: float = ANSWER_S
 ) -> dict[str, str] | None:
@@ -102,8 +118,9 @@ def hand_over(
             msg = f'the hearer took the message and gave no answer in {answer_s:.0f} s: it may have been posted'
             raise Unanswered(msg)
         time.sleep(LOOK_S)
-    found = json.loads(answer.read_text(encoding='utf-8'))
-    answer.unlink()
+    found = json.loads(_read(answer, until=started + answer_s))
+    with contextlib.suppress(OSError):  # the spool's own sweep takes one still held
+        answer.unlink()
     return None if 'unreachable' in found else {str(key): str(value) for key, value in found.items()}
 
 

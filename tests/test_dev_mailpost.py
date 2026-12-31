@@ -117,3 +117,22 @@ def test_the_door_prints_the_spool_a_sender_outside_python_writes_to() -> None:
     printed = Path(done.stdout.strip())
     assert printed.is_absolute()
     assert printed.name == 'mailpost'
+
+
+def test_an_answer_the_box_still_holds_is_read_a_moment_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-31: the message was posted and the send ended in a bare PermissionError."""
+    answer = tmp_path / 'a.ans'
+    answer.write_text('{"id": "7"}', encoding='utf-8')
+    held, real = [1, 1], Path.read_text
+
+    def read_text(self: Path, encoding: str | None = None) -> str:
+        if held:
+            held.pop()
+            raise PermissionError(self)
+        return real(self, encoding=encoding)
+
+    monkeypatch.setattr(Path, 'read_text', read_text)
+    assert mailpost._read(answer, until=mailpost.time.monotonic() + 5) == '{"id": "7"}'
+    held.extend([1] * 9)
+    with pytest.raises(mailpost.Unanswered, match='may have been posted'):
+        mailpost._read(answer, until=0.0)
