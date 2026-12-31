@@ -13,9 +13,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 from lab_commons.hpc.grants import Grant
 
-from dev_lab.dev.hpcaccount._fleet_kit import DEPLOY_ID, in_job, reaped
+from dev_lab.dev.hpcaccount._fleet_kit import DEPLOY_ID, in_job, reaped, uv_in_job
 from dev_lab.dev.hpcaccount.cimark import paused_guard
 from dev_lab.dev.hpcaccount.fleet import Target
 from dev_lab.dev.hpcaccount.transport import outcomes
@@ -291,3 +292,22 @@ def test_a_kit_job_names_the_qos_its_partition_is_declared_under(tmp_path: Path)
     line = in_job(grant, _target(tmp_path), 'kit-sync', 'true')
     assert '--partition=standard --qos=normal' in line
     assert '--qos' not in in_job(dataclasses.replace(grant, qos={}), _target(tmp_path), 'kit-sync', 'true')
+
+
+@pytest.mark.linux
+def test_a_job_that_sees_no_uv_keeps_it_under_the_root_every_node_sees(tmp_path: Path) -> None:
+    """2026-12-31, Cirrus: a compute node does not see the home. PLANTED CONTROL: a uv that answers is used as it is."""
+    root = tmp_path / 'acct'
+    kept = root / 'bin' / 'uv'
+    kept.parent.mkdir(parents=True)
+    kept.write_text('#!/bin/sh\n', encoding='utf-8')
+    kept.chmod(0o755)
+    line = f'{uv_in_job(Target("h", str(root)))} && command -v uv && echo "py=$UV_PYTHON_INSTALL_DIR"'
+    own = tmp_path / 'own'
+    own.mkdir()
+    bare = subprocess.run(['/bin/sh', '-c', line], env={'PATH': str(own)}, capture_output=True, text=True, check=False)
+    assert bare.stdout.split() == [str(kept), f'py={root}/cache/python'], bare.stderr
+    (own / 'uv').write_text('#!/bin/sh\n', encoding='utf-8')
+    (own / 'uv').chmod(0o755)
+    seen = subprocess.run(['/bin/sh', '-c', line], env={'PATH': str(own)}, capture_output=True, text=True, check=False)
+    assert seen.stdout.split() == [str(own / 'uv'), 'py=']

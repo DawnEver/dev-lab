@@ -38,6 +38,7 @@ __all__ = [
     'pretend_versions',
     'reaped',
     'uv_cache_of',
+    'uv_in_job',
 ]
 
 
@@ -119,7 +120,7 @@ def first_install(grant: Grant, target: Target) -> str:
     pretend, env = pretend_versions(root, KIT, tuple(name for name, _url, _ref in target.repos))
     synced = ' && '.join([
         f'export PATH="$HOME/.local/bin:$PATH" UV_CACHE_DIR={uv_cache_of(target)}',
-        f'{{ command -v uv >/dev/null || curl -LsSf {UV_INSTALLER} | env UV_NO_MODIFY_PATH=1 sh; }}',
+        uv_in_job(target),
         f'cd {kit}',
         '{ [ ! -L .venv ] || rm -f .venv; }',
         f'uv sync --frozen {SYNC_FLAGS}',
@@ -131,6 +132,20 @@ def first_install(grant: Grant, target: Target) -> str:
     ]  # fmt: skip
     body = ' && '.join([*grant.setup, *steps])
     return f'{{ [ -x {shell_interpreter(str(kit))} ] || ( {body} ); }}'
+
+
+def uv_in_job(target: Target) -> str:
+    """The job's own line that finds uv, or keeps it and its interpreters under the account's root.
+
+    A compute node may not see the home uv lies in (Cirrus, 2026-12-31: ``uv: command not found``), and an interpreter
+    uv put there is as invisible to the job as uv is. So where no uv answers, both live in the root every node sees.
+    """
+    root = PurePosixPath(paths_of_root(target.root).root)
+    return (
+        f'{{ command -v uv >/dev/null || {{ export PATH="{root}/bin:$PATH" UV_PYTHON_INSTALL_DIR="{root}/cache/python";'
+        f' [ -x "{root}/bin/uv" ] || curl -LsSf {UV_INSTALLER} |'
+        f' env UV_NO_MODIFY_PATH=1 UV_INSTALL_DIR="{root}/bin" sh; }}; }}'
+    )
 
 
 def uv_cache_of(target: Target) -> str:
@@ -268,7 +283,7 @@ def move_kit(grant: Grant, target: Target, kit: PurePosixPath, ref: str, *, lock
         f'git fetch -q origin {shlex.quote(f"+refs/heads/{ref}:{remote}")}',
         f'git checkout -q -B {shlex.quote(ref)} {shlex.quote(remote)}',
         f'{{ {pretend}; }}',
-        in_job(grant, target, 'kit-sync', f'cd {kit} && py={python} && {sync}', env=env),
+        in_job(grant, target, 'kit-sync', f'{uv_in_job(target)} && cd {kit} && py={python} && {sync}', env=env),
     ])  # fmt: skip
     serve = kit.parent.parent / 'serve'  # <root>/repos/dev-lab -> <root>/serve: the cron tick's own lock
     lock = serve / TICK_LOCK  # the account's one tick lock (ONE-LOGIN-POLLER)
