@@ -2,6 +2,8 @@
 
 An entry is ``<host>:<what>``: which host uses which account or software for the task. hosts-config records what a host
 REACHES (:mod:`dev_lab.dev.allocation`); an entry is added only where it does, and dropped whether it does or not.
+
+:func:`allocations_of` is public: a consumer routes a case run by it.
 """
 
 from __future__ import annotations

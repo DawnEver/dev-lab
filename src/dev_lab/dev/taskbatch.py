@@ -47,10 +47,10 @@ from pathlib import Path
 from typing import Final, NamedTuple, cast
 
 from dev_lab.dev import hostclass, taskauthority, taskgrantstore, taskmodules, taskroles
-from dev_lab.dev._task_allocation import check_allocation, check_release, release_allocation, set_allocation
 from dev_lab.dev._task_fields import front, modules_field, own
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, locked
 from dev_lab.dev._task_record import check_seat, check_text, land_field, landed, open_record, slug_of
+from dev_lab.dev.taskallocation import check_allocation, check_release, release_allocation, set_allocation
 from dev_lab.dev.taskledger import ledger
 
 __all__ = [
