@@ -282,7 +282,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PUSHED-HEAD-CARRIES-ITS-TASK',
         (
-            'Branch names follow the task and only its ONE branch is pushed (user rulings D25, D103; D558): an agent '
+            'Branch names follow the task (user rulings D25, D103; D558): an agent '
             'session creates or updates a head in the task namespace (`[tool.dev_lab.branchset] task_heads`, default '
             '`pr/<task>/integration`) only as `<task>/integration` (or `-<n>` after a closed PR), or as a side branch '
             '`<task>/<name>` that is no pull request`s head, of a task open in the machine`s ledger. '

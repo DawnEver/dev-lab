@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -60,28 +62,31 @@ def test_a_side_branch_is_pushed_at_once_with_the_commit_made_meanwhile(repo: Pa
             _commit(root, branch)
         return answer
 
-    assert pushnow.run(repo, 'pr/t/work', push=push, sleep=lambda _s: pytest.fail('a side branch waited')) == 0
+    assert pushnow.run(repo, 'pr/t/work', push=push) == 0
     assert len(pushes) == 2
     assert _git(repo, 'rev-parse', 'refs/remotes/origin/pr/t/work') == _git(repo, 'rev-parse', 'pr/t/work')
     assert pushnow.unpublished(repo) == []
 
 
-def test_an_integration_branch_waits_until_its_head_stands_still(repo: Path) -> None:
-    """Its push starts a round. The head moves once while it waits, so the wait starts over."""
-    _commit(repo, 'pr/t/integration')
-    now, pushed = [0.0], []
+def test_an_integration_branch_waits_until_its_head_stands_still_and_holds_no_tree(repo: Path, tmp_path: Path) -> None:
+    """Its push starts a round. The REAL waiter runs: the head moves once meanwhile, so the wait starts over.
 
-    def sleep(seconds: float) -> None:
-        now[0] += seconds
-        if now[0] == pushnow.SETTLED_S / 2:
-            _commit(repo, 'pr/t/integration')
-
-    def push(root: Path, branch: str) -> tuple[int, str]:
-        pushed.append(now[0])
-        return _really(root, branch)
-
-    assert pushnow.run(repo, 'pr/t/integration', push=push, sleep=sleep, clock=lambda: now[0]) == 0
-    assert pushed == [pushnow.SETTLED_S * 1.5]
+    2026-12-31: the first wait ran in the lane on its interpreter and refused the lane's own merge for ten minutes.
+    """
+    first = _commit(repo, 'pr/t/integration')
+    said, beat = tmp_path / 'said', tmp_path / 'beat'
+    push = [sys.executable, '-c', f'import time; open({str(said)!r}, "w").write(str(time.time()))']
+    argv = [_GIT, 'refs/heads/pr/t/integration', '4', '0.5', str(beat), str(repo), *push]
+    waiter = subprocess.Popen([str(pushnow._base_python()), '-I', '-c', pushnow._WAITER, *argv], cwd=repo)
+    while not beat.exists():
+        time.sleep(0.05)
+    second = subprocess.run([str(pushnow._base_python()), '-I', '-c', pushnow._WAITER, *argv], cwd=repo, check=False)
+    assert (second.returncode, said.exists()) == (0, False), 'a second waiter leaves at once and pushes nothing'
+    moved = time.time()
+    assert _commit(repo, 'pr/t/integration') != first
+    assert waiter.wait(timeout=60) == 0
+    assert float(said.read_text(encoding='utf-8')) >= moved + 3.5
+    assert not beat.exists()
 
 
 def test_a_refused_push_is_said_until_origin_holds_the_branch(repo: Path) -> None:
@@ -115,10 +120,21 @@ def test_what_the_machine_does_not_push(repo: Path) -> None:
 
 
 def test_a_commit_starts_one_push_and_a_pushed_branch_none(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    started: list[list[str]] = []
-    monkeypatch.setattr(pushnow.backgroundrun, 'detach_argv', lambda _root, args: started.append(args))
+    started: list[tuple[Path, list[str], Path | None]] = []
+
+    def detach(root: Path, args: list[str], *, python: Path | None = None) -> None:
+        started.append((root, args, python))
+
+    monkeypatch.setattr(pushnow.backgroundrun, 'detach_argv', detach)
     _commit(repo, 'pr/t/work')
     assert pushnow.start(repo) == 'pr/t/work'
-    assert started == [['-m', 'dev_lab.dev.pushnow', 'run', 'pr/t/work']]
+    assert started.pop() == (repo, ['-m', 'dev_lab.dev.pushnow', 'run', 'pr/t/work'], None)
     _really(repo, 'pr/t/work')
-    assert pushnow.start(repo) == ''
+    assert (pushnow.start(repo), started) == ('', [])
+    _commit(repo, 'pr/t/integration')
+    assert pushnow.start(repo) == 'pr/t/integration'
+    [(where, argv, python)] = started
+    assert where.is_relative_to(repo / '.git'), 'the wait stands in no worktree'
+    assert python is not None
+    assert not python.is_relative_to(sys.prefix), 'nor on its environment'
+    assert argv[-3:] == ['dev_lab.dev.pushnow', 'run', 'pr/t/integration']

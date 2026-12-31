@@ -10,6 +10,10 @@ moved meanwhile, so the newest tip wins and a commit made during a push needs no
 (:func:`dev_lab.dev.taskhead.side_task`) goes at once. An INTEGRATION branch waits until its head has stood still for
 :data:`SETTLED_S`: its push starts a round, and one round per settled head is what a cluster can carry.
 
+THE WAIT HOLDS NOTHING (:data:`_WAITER`): the first version waited in the worktree, on its interpreter, and so refused
+the lane's own next merge for ten minutes (``TREE-HAS-A-LIVE-RUN``). It is a few lines of the standard library, run by
+the interpreter the environment was made from, in the repository's git directory; only the push itself uses the tree.
+
 NOT PUSHED: a merge or rebase in progress and a detached tree (their next commit asks again), a branch outside
 ``pr/<task>/``, a repository without ``origin``. WHAT A PUSH WAS REFUSED FOR is kept beside the lock and said at every
 stop with its door (:func:`refused`) until the branch is on origin.
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -32,6 +37,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import backgroundrun, taskhead
+from dev_lab.dev._task_io import GIT
 from dev_lab.dev.checkout import git_answer
 
 __all__ = ['SETTLED_S', 'Unpublished', 'main', 'pushable', 'refused', 'run', 'start', 'unpublished']
@@ -40,6 +46,25 @@ __all__ = ['SETTLED_S', 'Unpublished', 'main', 'pushable', 'refused', 'run', 'st
 SETTLED_S: Final = 600.0
 #: How often a waiting push looks at the head again.
 _LOOK_S: Final = 20.0
+#: The wait of an integration branch, told by ``argv``: git, the ref, the settled and look seconds, its own beat file,
+#: then the push to run. ONE per branch: a second one leaves while the beat of the first is fresh.
+_WAITER: Final = """
+import os, subprocess, sys, time
+git, ref, settled, look, beat, *push = sys.argv[1:]
+settled, look = float(settled), float(look)
+if os.path.exists(beat) and time.time() - os.path.getmtime(beat) < 3 * look:
+    sys.exit()
+def tip():
+    return subprocess.run([git, "rev-parse", ref], capture_output=True, text=True).stdout.strip()
+last, since = tip(), time.monotonic()
+while time.monotonic() - since < settled:
+    open(beat, "w").close()
+    time.sleep(look)
+    if (now := tip()) != last:
+        last, since = now, time.monotonic()
+os.remove(beat)
+subprocess.run(push[1:], cwd=push[0])
+"""
 #: The bound of one push, its hooks and retries included.
 _PUSH_S: Final = 1800.0
 #: The records of this mechanism, under the repository's common git directory.
@@ -90,10 +115,28 @@ def _record(root: Path, branch: str) -> Path:
 def start(root: Path) -> str:
     """Start the background push of *root*'s branch when it has something to push; the branch, else ``''``."""
     branch = pushable(root)
-    if not branch or _git(root, 'rev-parse', branch) == _git(root, 'rev-parse', '--quiet', '--verify', _origin(branch)):
+    if not branch or _pushed(root, branch):
         return ''
-    backgroundrun.detach_argv(root, ['-m', 'dev_lab.dev.pushnow', 'run', branch])
+    argv = ['-m', 'dev_lab.dev.pushnow', 'run', branch]
+    if taskhead.side_task(branch) is not None:
+        backgroundrun.detach_argv(root, argv)
+        return branch
+    home = _record(root, branch).parent
+    home.mkdir(parents=True, exist_ok=True)
+    beat = _record(root, branch).with_suffix('.wait')
+    told = [GIT, f'refs/heads/{branch}', f'{SETTLED_S:g}', f'{_LOOK_S:g}', str(beat), str(root), sys.executable, *argv]
+    backgroundrun.detach_argv(home, ['-I', '-c', _WAITER, *told], python=_base_python())
     return branch
+
+
+def _base_python() -> Path:
+    """The interpreter this environment was made from: a process of it holds no environment and no checkout."""
+    base = Path(sys.base_prefix)
+    return base / 'python.exe' if os.name == 'nt' else base / 'bin' / f'python{sys.version_info.major}'
+
+
+def _pushed(root: Path, branch: str) -> bool:
+    return _git(root, 'rev-parse', branch) == _git(root, 'rev-parse', '--quiet', '--verify', _origin(branch))
 
 
 def _origin(branch: str) -> str:
@@ -112,8 +155,6 @@ def run(
     branch: str,
     *,
     push: Callable[[Path, str], tuple[int, str]] = _push,
-    sleep: Callable[[float], None] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
 ) -> int:
     """Push *branch* until origin holds its newest tip; 1 when a push was refused, its words kept for the stop.
 
@@ -126,8 +167,8 @@ def run(
             return 0
         pushed = ''
         while (tip := _git(root, 'rev-parse', f'refs/heads/{branch}')) and tip != pushed:
-            if taskhead.task_of(branch) is not None:
-                tip = _settled(root, branch, tip, sleep=sleep, clock=clock)
+            if _pushed(root, branch):
+                break
             status, said = push(root, branch)
             if status:
                 kept = {'branch': branch, 'sha': tip, 'said': said[-_KEPT:]}
@@ -136,16 +177,6 @@ def run(
             pushed = tip
         record.unlink(missing_ok=True)
     return 0
-
-
-def _settled(root: Path, branch: str, tip: str, *, sleep: Callable[[float], None], clock: Callable[[], float]) -> str:
-    """The tip of *branch* once it has not moved for :data:`SETTLED_S`."""
-    since = clock()
-    while clock() - since < SETTLED_S:
-        sleep(_LOOK_S)
-        if (now := _git(root, 'rev-parse', f'refs/heads/{branch}')) != tip:
-            tip, since = now, clock()
-    return tip
 
 
 def refused(root: Path) -> list[str]:
