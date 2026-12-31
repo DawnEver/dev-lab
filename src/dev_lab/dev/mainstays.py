@@ -99,8 +99,9 @@ def judge(verb_and_args: list[str], tree: Path) -> str | None:
     where = root.resolve().as_posix()
     return (
         f'{RULE_ID}: {where} is the main checkout of a repo whose integration branch is {integration}; '
-        f'`git {verb}` here would {harm} (D344). Work in a task worktree: git worktree add -b pr/<task>/<feature> '
-        f'{WORKTREES_REL}/<feature> origin/{integration}; this checkout moves only by git pull --ff-only.\n'
+        f'`git {verb}` here would {harm} (D344).\n'
+        f'Door: work in a task worktree: git worktree add -b pr/<task>/<feature> {WORKTREES_REL}/<feature> '
+        f'origin/{integration}; this checkout moves only by git pull --ff-only.\n'
         'details: docs-src/dev/refusals.md#main-checkout-stays-on-integration (dev-lab)'
     )
 
