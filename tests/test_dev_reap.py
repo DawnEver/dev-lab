@@ -471,3 +471,18 @@ def test_a_background_shell_await_is_spared_inside_its_bound_and_grace_reaped_pa
     assert [hit.process.pid for hit in past] == [122], 'PLANTED CONTROL: past bound plus grace it is reaped'
     assert 'self-bounded to 30m' in past[0].why
     assert 'elapsed' in past[0].why
+
+
+@pytest.mark.parametrize(
+    ('line', 'row'),
+    [
+        ('node.exe D:/r/.claude/hooks/deny-commands.cjs D:/r/.claude/hooks/deny-rules.json', 'node-hook'),
+        ('node.exe D:/r/.claude/hooks/py.cjs -m dev_lab.dev.walls', 'node-hook'),
+        ('git.exe credential-store get', 'credential-helper'),
+        ('node.exe D:/r/app/py-commands.cjs', None),
+    ],
+)
+def test_the_guards_the_harness_abandons_are_known_by_their_own_file_names(line: str, row: str | None) -> None:
+    """2026-12-31: some 25 guards up to 8 days old sat on one machine; the row looked for ``.js``, they are ``.cjs``."""
+    found = [one.name for one in reap_rows.ORPHANS if one.pattern.search(line)]
+    assert (row in found) if row else not found
