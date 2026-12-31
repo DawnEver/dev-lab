@@ -7,7 +7,9 @@ door's bootstrap, sync and lock upgrade (:mod:`dev_lab.dev.dep`, which the works
 reach) and the HPC account deploy's venv build (:func:`dev_lab.dev.hpcaccount.steps.build`).
 
 DETECTED BY CAPABILITY, never by version: the installed environment's own ``-m lab_commons.box --help`` must
-name the ``migrate`` verb. An environment without it is skipped and says so. A failed migration is reported
+name the ``migrate`` verb. An environment without it is skipped and says so. So is a machine that holds NO LEDGER YET:
+its first open writes the current schema, while the verb opens a file in a directory only that first open makes
+(a server's root account, 2026-12-31: the upgrade was undone for a ledger it never had). A failed migration is reported
 naming the ledger and the command to rerun, and its exit code is the door's -- never swallowed.
 """
 
@@ -27,7 +29,11 @@ __all__ = ['VERB', 'command', 'migrate']
 VERB: Final = ('-m', 'lab_commons.box')
 _WALL_S: Final = 600.0
 _NAMES_MIGRATE: Final = re.compile(r'\bmigrate\b')
-_LEDGER: Final = 'from lab_commons.box.ledger import box_path; print(box_path())'
+#: Prints the ledger's path, after :data:`_ABSENT` when there is no such file.
+_ABSENT: Final = 'absent: '
+_LEDGER: Final = (
+    f'from lab_commons.box.ledger import box_path; p = box_path(); print(p if p.exists() else {_ABSENT!r} + str(p))'
+)
 
 
 def command(python: str) -> tuple[str, ...]:
@@ -39,7 +45,7 @@ def migrate(python: str, *, run: Callable[..., Any] = _door.run, env: Mapping[st
     """Migrate this machine's box ledger with *python*'s lab-commons when it provides the verb; its exit code.
 
     *run* is called as :func:`subprocess.run` is. 0 when migrated, or skipped (said by name) when *python* is no
-    file or provides no verb.
+    file or provides no verb, or the machine holds no ledger yet.
     """
     if not Path(python).is_file():
         emit(f'box ledger: no interpreter at {python}; migration skipped')
@@ -51,13 +57,16 @@ def migrate(python: str, *, run: Callable[..., Any] = _door.run, env: Mapping[st
     if probe.returncode or not _NAMES_MIGRATE.search(probe.stdout or ''):
         emit(f'box ledger: {python} provides no `-m lab_commons.box migrate`; migration skipped')
         return 0
+    where = run([python, '-c', _LEDGER], **io)
+    ledger = (where.stdout or '').strip() if not where.returncode else ''
+    if ledger.startswith(_ABSENT):
+        emit(f'box ledger: none at {ledger.removeprefix(_ABSENT)} yet; its first open writes the current schema')
+        return 0
     argv = command(python)
     done = run(list(argv), **io)
     if not done.returncode:
         emit(f'box ledger migrated: {" ".join(argv)}')
         return 0
-    where = run([python, '-c', _LEDGER], **io)
-    ledger = (where.stdout or '').strip() if not where.returncode else ''
     tail = ((done.stderr or '') + (done.stdout or '')).strip().splitlines()[-5:]
     emit(
         f'REFUSED: box ledger migration failed (exit {done.returncode}) on '

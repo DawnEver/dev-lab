@@ -234,6 +234,14 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('cannot lock ref', 'unable to update local ref', 'cannot fast-forward to multiple branches'),
     ),
     (
+        # THE FORGE SHOWS NO REPOSITORY THERE TO THIS CREDENTIAL. A forge answers a private repository the same 404
+        # whether it is absent or the credential is stale, and git refreshes the credential between attempts: seven
+        # pushes of 2026-12-30 were called remote-absent and passed minutes later. Asked again, then both are named.
+        'remote-unseen',
+        True,
+        ("fatal: repository 'http",),
+    ),
+    (
         # THE REMOTE DOES NOT EXIST. No backoff creates a repository.
         'remote-absent',
         False,
@@ -241,7 +249,6 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
             'repository not found',
             'does not appear to be a git repository',
             'remote: repository does not exist',
-            'could not read from remote repository',
             # git's own spelling for a path or URL with no repository behind it: `repository '<x>'
             # does not exist` (git 2.42, Linux, measured on Ada 2026-10-19) or `... not found`.
             "fatal: repository '",
@@ -271,6 +278,8 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
             'terminal prompts disabled',
             'could not resolve host',
             'could not resolve proxy',
+            # git's LAST LINE over ssh whatever ended the connection: it proves no absence (each named cause is above).
+            'could not read from remote repository',
             'connection reset',
             'connection timed out',
             'connection refused',
@@ -302,6 +311,11 @@ REMEDIES: Final[dict[str, str]] = {
         'not the network) -- serialize the writers: the task ledger publishes under its write lock through '
         '`python -m dev_lab.dev.taskpublish` (fetch, then merge the ref origin/<branch>, never FETCH_HEAD); any other '
         'checkout reruns once its sibling git command finished, merging the ref rather than pulling'
+    ),
+    'remote-unseen': (
+        'the forge shows no repository there to the credential git used: either the URL is wrong (`git remote -v`) or '
+        'the credential is stale or lacks the right -- `python -m dev_lab.dev.forge pr list` in this checkout answers '
+        'when the repository is there; then run this command again'
     ),
     'transport-refused': (
         'a LOCAL-path remote (a submodule cloned from a checkout .git/modules directory) needs '

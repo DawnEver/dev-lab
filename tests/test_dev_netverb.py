@@ -205,6 +205,11 @@ def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
         ('fatal: Repository not found\n', 'stderr', Diagnosis.REMOTE_ABSENT),
         # git 2.42 on Linux (Ada, 2026-10-19), cloning a local path that holds no repository
         ("fatal: repository 'nf/not-a-forge' does not exist\n", 'stderr', Diagnosis.REMOTE_ABSENT),
+        (
+            'ERROR: Repository not found.\nfatal: Could not read from remote repository.\n',
+            'stderr',
+            Diagnosis.REMOTE_ABSENT,
+        ),
     ],
 )
 def test_a_non_retryable_failure_is_reported_on_the_FIRST_attempt(
@@ -1132,6 +1137,19 @@ _RATE_LIMITED_HOOK_REFUSAL = (
     'fatal: Could not read from remote repository.\n\n'
     'Please make sure you have the correct access rights\nand the repository exists.\n'
 )
+
+
+@pytest.mark.parametrize(
+    ('said', 'diagnosis'),
+    [
+        ("remote: Not found.\nfatal: repository 'https://f.example/o/r.git/' not found\n", Diagnosis.REMOTE_UNSEEN),
+        ('kex_exchange: closed\nfatal: Could not read from remote repository.\n', Diagnosis.TRANSIENT),
+    ],
+)
+def test_an_answer_that_proves_no_absence_is_asked_again(said: str, diagnosis: Diagnosis) -> None:
+    """2026-12-30: seven pushes were called remote-absent, "retrying cannot change this", and passed minutes later."""
+    assert classify(said) is diagnosis
+    assert is_retryable(diagnosis)
 
 
 def test_a_rate_limit_inside_a_hook_refusal_is_rate_limited_never_remote_absent() -> None:

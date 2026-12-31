@@ -109,7 +109,7 @@ DEBT: dict[str, int] = {
     'src/dev_lab/dev/hpcaccount/storage.py': 321,  # D170 (1): to be split
     'src/dev_lab/dev/irmodel.py': 329,  # D170 (1): to be split
     'src/dev_lab/dev/liverun.py': 310,  # D170 (1): to be split
-    'src/dev_lab/dev/netverb.py': 357,  # D170 (1): to be split
+    'src/dev_lab/dev/netverb.py': 356,  # D170 (1): to be split
     'src/dev_lab/dev/oraclegc.py': 311,  # D170 (1): to be split
     'src/dev_lab/dev/reclaim.py': 367,  # D170 (1): to be split
     'src/dev_lab/dev/relock.py': 369,  # D170 (1): to be split; 2026-12-23: throwawaytree moved out
