@@ -59,6 +59,7 @@ from dev_lab.dev.prcontinue import serve_continue_landed
 from dev_lab.dev.prcurrent import ready_refusals
 from dev_lab.dev.producer import ProducerExit
 from dev_lab.dev.roles import HPC, MERGE, PRUNE, REVIEW, roles_at
+from dev_lab.dev.tickholder import phase
 from dev_lab.dev.trunkbehind import step as trunk_step
 from dev_lab.dev.trunkred import tick as trunk_red
 
@@ -320,6 +321,7 @@ def repo_wide(
     (:mod:`dev_lab.dev.roles`, D70).
     """
     roles = roles_at(root)
+    phase('sweep: landed branches, prune and tidy')
     if roles.kind(MERGE) == HPC:
         serve_continue_landed(root, client(root), say=say, alarm=alarm)
     if (prune := roles.kind(PRUNE)) != HPC:
@@ -327,16 +329,21 @@ def repo_wide(
     else:
         prune_duty(root, client(root), repo, now=clock(), say=say, alarm=alarm)
     hygiene(root, client(root), say=say)
+    phase('sweep: requests')
     malformed_requests(client(root), say=say)
     request_statuses(root, client(root), say=say)
+    phase('sweep: starved rows')
     starved(root, repo, client(root), cards, say=say, alarm=alarm)
+    phase('sweep: prompts and integration')
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
+    phase('sweep: trunk, data runs and drift')
     trunk_step(root, repo, client(root), say=say, alarm=alarm, now=clock())  # the trunk behind integration
     data_runs(root, say=say, alarm=alarm)  # a data PR this checkout consumes runs its tests here
     try:
         drift_step(root, repo, say=say, alarm=alarm, now=clock())
     except (OSError, ValueError) as why:
         say(f'[serve] the drift census did not run: {why}')
+    phase('sweep: servers')
     try:
         watch_servers(machine(), clock(), alarm=alarm, repo=repo, say=say)
     except (OSError, ValueError) as why:

@@ -31,6 +31,7 @@ from typing import Any, Final
 import lab_commons.launch as _door
 from lab_commons.census import processes
 
+from dev_lab.dev import venvhandover
 from dev_lab.dev.checkout import (
     _GIT,
     _GIT_TIMEOUT_S,
@@ -53,6 +54,7 @@ from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.livesession import LIVE_SESSION, live_session
 from dev_lab.dev.reclaimmemo import Memo, branch_tips
 from dev_lab.dev.reclaimmemo import key as memo_key
+from dev_lab.dev.toolmade import tool_made
 from dev_lab.dev.venvshare import lends
 
 __all__ = [
@@ -211,10 +213,8 @@ def _landed(tree: Path, branch: str, judge: _Judge) -> bool:
         _in_time(judge.deadline)
         if unmerged_changes(tree, holder, 'HEAD') == 0:
             return True
-    if branch == 'detached':
-        return False
     track = git_out(tree, 'for-each-ref', '--format=%(upstream:track)', f'refs/heads/{branch}')
-    if (track or '').strip() != '[gone]':
+    if branch == 'detached' or (track or '').strip() != '[gone]':
         return False
     for holder in judge.holders:
         _in_time(judge.deadline)
@@ -258,6 +258,7 @@ def untracked_work(tree: Path, generated: tuple[str, ...] = ()) -> tuple[str, ..
     What ``.gitignore`` names (a ``.venv``, caches, run outputs) is regenerable; anything else untracked is work.
     A checked-out submodule's own untracked files count too (``<submodule>/<file>``): ``ls-files --others`` stops
     at a gitlink and ``diff HEAD`` never shows them, so a tree holding only those read as empty (D280 (6) control).
+    What a tool leaves whatever a branch ignores is no work either (:func:`~dev_lab.dev.toolmade.tool_made`).
     """
     out = git_out(tree, 'ls-files', '--others', '--exclude-standard', '-z')
     staged = git_out(tree, 'ls-files', '--stage', '-z')
@@ -270,7 +271,7 @@ def untracked_work(tree: Path, generated: tuple[str, ...] = ()) -> tuple[str, ..
             if inner is None:
                 return None
             found += (f'{sub}/{p}' for p in inner)
-    return tuple(p for p in found if not any(fnmatch.fnmatchcase(p, g) for g in generated))
+    return tuple(p for p in found if not any(fnmatch.fnmatchcase(p, g) for g in generated) and not tool_made(tree, p))
 
 
 def unlanded_work(tree: Path, generated: tuple[str, ...] = ()) -> str:
@@ -503,10 +504,9 @@ def removal_refusal(root: Path, tree: Path, quiet_s: float) -> str:
     """Why *tree* may not be removed whatever its content; ``''`` when it may.
 
     It is the main checkout or a repository, a live session (a HEAD moved within *quiet_s*,
-    :func:`dev_lab.dev.livesession.live_session`), or a LENDER: another worktree's overlay borrows one of its
-    environments (:func:`dev_lab.dev.venvshare.lends`, its doors named).
+    :func:`dev_lab.dev.livesession.live_session`), or a LENDER whose borrower runs (:mod:`dev_lab.dev.venvhandover`).
     """
-    return repository_at(root, tree) or live_session(tree, quiet_s) or lends(tree)
+    return repository_at(root, tree) or live_session(tree, quiet_s) or venvhandover.stuck(tree)
 
 
 def removed_approved(root: Path, tree: Path, *, quiet_s: float = QUIET_S) -> str:
@@ -515,7 +515,7 @@ def removed_approved(root: Path, tree: Path, *, quiet_s: float = QUIET_S) -> str
     The approval replaces only the landed-and-clean judgment: :func:`removal_refusal` still refuses, and the delete
     is the same all-or-nothing :func:`delete_whole`.
     """
-    if refused := removal_refusal(root, tree, quiet_s) or delete_whole(tree):
+    if refused := removal_refusal(root, tree, quiet_s) or venvhandover.hand_over(tree) or delete_whole(tree):
         return refused.replace('{label}', str(tree))
     git_out(root, 'worktree', 'prune')
     return ''

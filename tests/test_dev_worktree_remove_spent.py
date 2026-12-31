@@ -151,11 +151,11 @@ def test_the_session_that_made_a_spent_tree_removes_it_without_the_quiet_wait(
     assert ok, line
 
 
-def test_no_run_record_moves_out_of_a_tree_whose_environment_is_lent(
+def test_no_run_record_moves_out_of_a_tree_whose_environment_a_running_borrower_reads(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A lender may not go, so its records stay in it: nothing moves before the tree is judged removable."""
-    monkeypatch.setattr(reclaim, 'lends', lambda _tree: 'lends an environment')
+    monkeypatch.setattr(reclaim.venvhandover, 'stuck', lambda _tree: 'lends an environment')
     tree = _tree(repo, 'lender')
     record = 'output/logs/26/12/14/call/run.log'
     _plant(tree, f'scratch/vo/{record}', 'a run\n')

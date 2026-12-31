@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import mailpost, mailserver, sessionfeed
+from dev_lab.dev import mailpost, mailserver, sessionfeed, sessionlive
 from dev_lab.dev._forgefeed_hear import addressees, hear_server, ledger_seats, session_seats
 from dev_lab.dev.forgefailure import ForgeCallFailed
 
@@ -59,7 +59,10 @@ def _server(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> mail
 
 
 def _held() -> dict[str, set[str]]:
-    return session_seats(sessionfeed.subscribers(), ledger_seats())
+    """Each LIVE session here -> its seats: only they are there, and only they are handed mail."""
+    subs = sessionfeed.subscribers()
+    live = sessionlive.live(subs)
+    return session_seats({s: sub for s, sub in subs.items() if s in live}, ledger_seats())
 
 
 def answer_bell(clients: Callable[[Forge], Client], forges: Iterable[Forge], after: int, *, wait: float) -> int:

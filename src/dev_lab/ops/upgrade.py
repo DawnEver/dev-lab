@@ -39,8 +39,9 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import lab_commons.launch as _door
 from lab_commons.temp import TEMP_PREFIX
@@ -109,14 +110,29 @@ _LOADS = (
 
 
 def locked_family(lock: str) -> list[str]:
-    """The ``name @ git+url@sha`` override lines for every git-sourced package of *lock* but dev-lab itself."""
-    lines = []
-    for package in tomllib.loads(lock).get('package', []):
+    """The ``name[extras] @ git+url@sha`` override lines for every git-sourced package of *lock* but dev-lab itself.
+
+    An override REPLACES the requirement it overrides, extras and all, so each line names every extra the lock's
+    packages ask of it. Measured 2026-12-31 on a host rebuilt from nothing: ``lab-commons`` came without its ``paths``
+    and the self-check died on its import; older hosts still held the package from before the overrides.
+    """
+    packages: list[dict[str, Any]] = tomllib.loads(lock).get('package', [])
+    asked: dict[str, set[str]] = {}
+    for needed in (one for package in packages for one in _needs(package)):
+        asked.setdefault(needed['name'], set()).update(needed.get('extra', ()))
+    lines: list[str] = []
+    for package in packages:
         git = package.get('source', {}).get('git', '')
         if package.get('name') == _SELF or not (found := _GIT.match(git)):
             continue
-        lines.append(f'{package["name"]} @ git+{found["url"]}@{found["sha"]}')
+        extras = ','.join(sorted(asked.get(package['name'], ())))
+        lines.append(f'{package["name"]}{f"[{extras}]" if extras else ""} @ git+{found["url"]}@{found["sha"]}')
     return sorted(lines)
+
+
+def _needs(package: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the locked *package* depends on, its optional parts' needs among them."""
+    return [*package.get('dependencies', ()), *chain.from_iterable(package.get('optional-dependencies', {}).values())]
 
 
 def fetch_lock(source: str, ref: str) -> tuple[str, str]:

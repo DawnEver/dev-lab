@@ -116,6 +116,23 @@ def drift(root: Path) -> tuple[str, ...]:
     return tuple(key for key, value in managed(root).items() if current.get(key) != value)
 
 
+def only_managed(root: Path, path: Path) -> bool:
+    """Whether settings file *path* holds nothing but what the kit renders into *root*: no key of a person's in it.
+
+    A list of excluded paths may be an older render's, so its entries are compared, not its size. A file nobody can
+    parse is a person's.
+    """
+    try:
+        held = _read(path)
+    except OSError, ValueError:
+        return False
+    ours = managed(root)
+    return all(
+        key in ours and (value.items() <= ours[key].items() if isinstance(value, dict) else value == ours[key])
+        for key, value in held.items()
+    )
+
+
 def render(root: Path) -> tuple[str, ...]:
     """Write the managed keys into *root*'s settings file, keeping every other key; the keys that changed."""
     path = root / RELATIVE

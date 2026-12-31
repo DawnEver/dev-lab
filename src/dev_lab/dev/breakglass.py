@@ -7,8 +7,9 @@ push is admitted (:mod:`dev_lab.dev.sessionbranch`) only when EVERY new first-pa
 flag -- so every use is in the history it bypassed:
 
 * the commit-msg hook (:mod:`dev_lab.dev.mergeaudit`) refuses the trailer with an empty reason;
-* every ``forge serve`` tick raises one ``integration`` ALARM per break-glass commit past the declared start
-  (:func:`notices`), naming the commit and its reason, on the host card ``forge queue`` prints -- never an issue
+* every ``forge serve`` tick raises one ``integration`` ALARM while break-glass commits stand past the declared start
+  (:func:`notices`), naming the newest, its reason and how many came before, on the host card ``forge queue`` prints
+  -- never an issue
   (user rulings 2026-11-14 and 2026-11-19). It leaves when ``pr_merges_since`` is moved past it -- by a pull
   request, which is the follow-up the use owes. The audit of a wave is the wave ledger's
   (``forge breakglass status`` / ``ack``), once per wave.
@@ -57,7 +58,11 @@ def empty_reason(message: str) -> bool:
 
 
 def notices(root: Path, policy: Policy, repo: str) -> list[Alarm]:
-    """One ``integration`` alarm per break-glass commit of ``origin/<integration>`` past ``pr_merges_since``."""
+    """One ``integration`` alarm for the break-glass commits of ``origin/<integration>`` past ``pr_merges_since``.
+
+    It names the newest and counts the rest, so a new one is news. One alarm per commit sounded 1095 of them on every
+    tick of a repository (2026-12-31), beside which a cluster account claimed nothing.
+    """
     if not policy.pr_merges_since:
         return []
     done = _door.run(
@@ -68,16 +73,20 @@ def notices(root: Path, policy: Policy, repo: str) -> list[Alarm]:
     if done.returncode != 0:
         msg = f'cannot read the history of origin/{policy.integration}: {done.stderr.strip()}'
         raise OSError(msg)
-    found = []
+    found: list[tuple[str, str, str]] = []
     for entry in filter(str.strip, done.stdout.split(_RECORD)):
         sha, _, rest = entry.strip().partition('\n')
         author, _, message = rest.partition('\n')
         if why := reason(message):
-            subject = f'{policy.integration} took break-glass commit {sha[:12]}'
-            body = (
-                f'{sha} was pushed directly to {policy.integration} by {author}, past the forge merge flow: {why}. '
-                f'Follow up with a pull request for anything beyond the emergency fix, then move '
-                f'[tool.dev_lab.integrator] pr_merges_since past it to close this notice.'
-            )
-            found.append(Alarm(INTEGRATION, repo, subject, body, about=f'break-glass {sha[:12]}'))
-    return found
+            found.append((sha, author, why))
+    if not found:
+        return []
+    sha, author, why = found[0]  # git log is newest first
+    more = f' ({len(found) - 1} earlier)' if len(found) > 1 else ''
+    body = (
+        f'{sha} was pushed directly to {policy.integration} by {author}, past the forge merge flow: {why}. '
+        f'Follow up with a pull request for anything beyond the emergency fix, then move '
+        f'[tool.dev_lab.integrator] pr_merges_since past it to close this notice.'
+    )
+    subject = f'{policy.integration} took break-glass commit {sha[:12]}{more}'
+    return [Alarm(INTEGRATION, repo, subject, body, about=f'break-glass {sha[:12]}')]
