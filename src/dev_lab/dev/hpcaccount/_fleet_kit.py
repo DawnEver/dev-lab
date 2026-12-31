@@ -144,7 +144,7 @@ def uv_in_job(target: Target) -> str:
     return (
         f'{{ command -v uv >/dev/null || {{ export PATH="{root}/bin:$PATH" UV_PYTHON_INSTALL_DIR="{root}/cache/python";'
         f' [ -x "{root}/bin/uv" ] || curl -LsSf {UV_INSTALLER} |'
-        f' env UV_NO_MODIFY_PATH=1 UV_INSTALL_DIR="{root}/bin" sh; }}; }}'
+        f' env UV_UNMANAGED_INSTALL="{root}/bin" sh; }}; }}'  # no receipt: it is written into the home
     )
 
 
