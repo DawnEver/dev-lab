@@ -100,6 +100,7 @@ UNCLASSED: Final[dict[str, str]] = {
     'images-by-absolute-path': 'a property of what a turn hands the user, not a side; the Stop hook refuses one',
     'worktree-names-its-task': 'a property of where the work is done, not a side; the deny row refuses the name',
     'native-first': 'a property of where a stage computes, not a side; NATIVE-FIRST refuses a Python twin',
+    'one-accountable-session': 'a property of who answers for a task, not a side; TASK.md names the one seat',
 }
 
 CLASSES: Final = frozenset(GROUNDS)

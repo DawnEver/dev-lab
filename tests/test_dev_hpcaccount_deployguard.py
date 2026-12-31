@@ -176,6 +176,16 @@ def test_the_session_watchdog_is_armed_only_in_a_shell_that_leads_its_group() ->
     assert line.index('[ "$g" = "$$" ]') < line.index('kill -TERM 0'), line
 
 
+def test_a_session_process_that_cannot_be_asked_arms_no_watchdog(tmp_path: Path) -> None:
+    """2026-12-31: a held session's parent is root's sshd: ``kill -0`` refused, read as gone, ended the session."""
+    stubs = _stubs(tmp_path, squeue='', scancel='')
+    proc = tmp_path / 'proc'
+    proc.mkdir()
+    line = reaped(_GRANT, proc=_unix(proc), session='999999999')
+    done = _run(tmp_path, stubs, f'{line}; sleep 2; echo SURVIVED', timeout=30)
+    assert 'SURVIVED' in done.stdout, done.stdout + done.stderr
+
+
 def test_a_shell_inside_another_group_never_signals_that_group(tmp_path: Path) -> None:
     """2026-12-10: the Linux CI pytest run died with SIGTERM (exit 241) -- the watchdog signaled the runner's group.
 

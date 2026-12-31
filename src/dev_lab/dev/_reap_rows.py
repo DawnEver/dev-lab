@@ -46,7 +46,9 @@ ORPHANS: Final = (
     _row('hook-runner', r'-m dev_lab\.dev\.hookdispatch --background', 2 * BACKGROUND_BOUND_S),
     _row('walls', r'-m dev_lab\.dev\.walls ', _HOOK_S),
     _row('usage-record', r'-m ai_lab\.usage record ', 5 * _HOOK_S),
-    _row('node-hook', r'[\\/](?:py|deny-commands|hud-hook|claude-hook|codex-hook|agy-hook)\.m?js\b', _HOOK_S),
+    _row('node-hook', r'[\\/](?:py|deny-commands|hud-hook|claude-hook|codex-hook|agy-hook)\.[cm]?js\b', _HOOK_S),
+    # git's credential helper answers one git at once; one whose git is gone waits for ever (4 days, 2026-12-31).
+    _row('credential-helper', r'\bgit(?:\.exe)?"?\s+credential-store\b', 60 * _HOOK_S),
     # A reclaim run is detached on purpose and judges every worktree of its repo: MEASURED 2026-12-04, ~250 trees on
     # a consumer kept one running past 18 min, and the catch-all's 600 s killed it at the next session start before
     # it wrote its log. Its own lock calls it crashed only at STALE_LOCK_S; the reaper agrees.

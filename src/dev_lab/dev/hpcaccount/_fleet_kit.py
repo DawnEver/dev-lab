@@ -217,7 +217,9 @@ def reaped(grant: Grant, *, proc: str = '/proc', session: str = '') -> str:
     shell's parent, or *session* when given -- is gone, so a killed local deploy leaves nothing behind. The watchdog
     is armed only when this shell LEADS its process group (sshd starts the login shell as a session leader): a shell
     inside someone else's group -- a test runner's -- would signal that whole group, so it is never armed there
-    (measured 2026-12-10: the Linux CI pytest run died with SIGTERM, exit 241, from this ``kill 0``).
+    (measured 2026-12-10: the Linux CI pytest run died with SIGTERM, exit 241, from this ``kill 0``). Nor when that
+    process cannot be asked at the start: in a HELD session it is root's sshd, whose refusal read as gone, and the
+    watchdog ended the very session the deploy ran in, the user's code with it (Cirrus, 2026-12-31).
     """
     who = f'[deploy] {grant.user}:'
     me = f'${DEPLOY_ID}'
@@ -236,7 +238,7 @@ def reaped(grant: Grant, *, proc: str = '/proc', session: str = '') -> str:
     watched = shlex.quote(session) if session else '$(ps -o ppid= -p $PPID 2>/dev/null | tr -d " ")'
     watch = (
         'g=$(ps -o pgid= -p $$ 2>/dev/null | tr -d " "); [ "$g" = "$$" ] &&'
-        f' w={watched}; [ -n "$w" ] && [ "$w" != 1 ] &&'
+        f' w={watched}; [ -n "$w" ] && [ "$w" != 1 ] && kill -0 "$w" 2>/dev/null &&'
         ' ( while kill -0 "$w" 2>/dev/null; do sleep 5; done; kill -TERM 0 ) >/dev/null 2>&1 &'
     )
     return f'export {DEPLOY_ID}="$(date +%s).$$"; {{ {kill}; }}; {{ {cancel}; }}; {{ {watch} }}; true'

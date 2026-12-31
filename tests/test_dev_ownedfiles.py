@@ -101,6 +101,21 @@ def _sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+def test_an_author_is_told_who_answers_for_another_tasks_file_and_is_not_stopped(tmp_path, monkeypatch, capsys) -> None:
+    """D274: a hint, no gate. PLANTED CONTROL: the owner's own change, and one on no task's branch, are told nothing."""
+    tasks = _tasks(tmp_path)
+    root = _repo(tmp_path, ['src/pkg/models/a.py'])
+    monkeypatch.setattr(ownedfiles.taskledger, 'ledger', lambda: tasks)
+    monkeypatch.chdir(root)
+    (root / 'src/pkg/models/a.py').write_text('y\n', encoding='utf-8')
+    _git(root, 'add', '-A')
+    for branch, told in (('pr/other/integration', True), ('pr/models/integration', False), ('spare', False)):
+        _git(root, 'checkout', '-q', '-B', branch)
+        assert ownedfiles.main(['commit']) == 0
+        said = capsys.readouterr().err
+        assert ('of task models' in said and 'dev_lab.dev.mail send' in said) is told, said
+
+
 def test_a_sync_merge_admits_an_unowned_file_arriving_unchanged_from_its_parent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

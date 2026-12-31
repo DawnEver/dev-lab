@@ -17,6 +17,7 @@ the ledger is the family's, so a repo none of whose paths any task claims is not
   judged only on what it writes itself: a file arriving byte-identical from a merged parent is that parent's (a
   sync from the trunk or a stacked parent carries units other tasks added), so only a path whose staged content
   differs from EVERY parent's version -- the resolution's own -- is attributed to the commit.
+  A changed file ANOTHER task owns is named with the seat that answers for it (:func:`foreign`): a hint, no refusal.
 * the RATCHET (:func:`assert_unowned_may_only_fall`) -- the units ALREADY unowned are reported, not refused, so a
   trunk that predates the rule stays green: a consumer pins their count, which may only fall.
 * ``census`` -- every unowned unit of the checkout, one per line, and their count.
@@ -37,9 +38,9 @@ from lab_commons.log import emit
 
 from dev_lab.dev import taskledger
 from dev_lab.dev._task_io import TaskRefused
-from dev_lab.dev.taskmodules import claims
+from dev_lab.dev.taskmodules import claims, module_owner
 
-__all__ = ['HOOK_ID', 'RULE', 'assert_unowned_may_only_fall', 'is_case', 'main', 'unit_of', 'unowned']
+__all__ = ['HOOK_ID', 'RULE', 'assert_unowned_may_only_fall', 'foreign', 'is_case', 'main', 'unit_of', 'unowned']
 
 #: The rule this row enforces.
 RULE: Final = 'ASSIGN-BY-MODULE'
@@ -49,6 +50,7 @@ _SOURCE: Final = ('src/', 'rust/')
 _CASES: Final = 'data/cases/'
 _GIT: Final = shutil.which('git') or 'git'
 _SHOWN: Final = 20
+_FEW: Final = 3
 
 
 def unit_of(path: str) -> str | None:
@@ -90,6 +92,25 @@ def _door(units: Sequence[str], *, merge: bool = False, slug: str | None = None)
         f"belongs to ONE task's modules\nDoor: python -m dev_lab.dev.task own {slug or '<slug>'} "
         f'{" ".join(units[:_SHOWN])} '
         '(the task that will fix it; no grant, a file nobody owns is taken from nobody), then commit again'
+    )
+
+
+def foreign(tasks: Path, paths: Iterable[str], slug: str | None) -> str:
+    """The hint for changed *paths* another open task owns: each such task, its seat and its files; ``''`` for none.
+
+    A hint and no refusal (user rulings integrator D191, D274): the author sends the change to the one session that
+    answers for those files, or knows why not.
+    """
+    held: dict[tuple[str, str], list[str]] = {}
+    for path in sorted(paths):
+        owner = module_owner(tasks, path) if slug and unit_of(path) else None
+        if owner is not None and owner.task != slug:
+            held.setdefault((owner.task, owner.seat), []).append(path)
+    return '\n'.join(
+        f'[{HOOK_ID}] {len(files)} file(s) of task {task}, for which {seat or "no seat yet"} answers: '
+        f'{", ".join(files[:_FEW])}{" ..." if len(files) > _FEW else ""} -- tell them: '
+        f'python -m dev_lab.dev.mail send {seat or "<SEAT>"} --body-file -'
+        for (task, seat), files in held.items()
     )
 
 
@@ -160,6 +181,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if new := sorted((units & missing) - _held(root)):
         emit(_door(new, merge=bool(parents), slug=taskledger.slug_on(taskledger.branch_of(root))))
         return 1
+    changed = _written(root, set(_git(root, 'diff', '--cached', '--name-only', '-z')), parents)
+    if said := foreign(tasks, changed, taskledger.slug_on(taskledger.branch_of(root))):
+        emit(said, err=True)
     return 0
 
 

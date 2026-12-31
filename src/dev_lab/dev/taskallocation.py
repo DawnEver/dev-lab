@@ -2,6 +2,8 @@
 
 An entry is ``<host>:<what>``: which host uses which account or software for the task. hosts-config records what a host
 REACHES (:mod:`dev_lab.dev.allocation`); an entry is added only where it does, and dropped whether it does or not.
+
+:func:`allocations_of` is public: a consumer routes a case run by it.
 """
 
 from __future__ import annotations
@@ -113,3 +115,7 @@ def release_allocation(
 def _field(entries: Sequence[str]) -> str:
     """The TASK.md ``allocations:`` line holding *entries*."""
     return 'allocations: [' + ', '.join(f'"{e}"' for e in entries) + ']'
+
+
+# ORIGINAL: 2026-12-30, split out of taskbatch; public since a consumer routes its case runs by it (2026-12-31)
+__provenance__ = ('original',)
