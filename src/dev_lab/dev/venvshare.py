@@ -39,7 +39,7 @@ overlays lost ``lab_commons`` and ``dev_lab`` mid-run): :func:`lends` is the one
 tree's environments reads -- :func:`dev_lab.dev.machinereclaim.lane_envs`, :func:`dev_lab.dev.reclaim.leases` and
 every named removal (:func:`dev_lab.dev.reclaim.removed_approved`, the scratch discard: live 2026-12-17, ``worktrees
 --remove`` took a lender and its borrower's verify died on ``No module named 'lab_commons'``). Its line names the
-borrower's two doors: its own environment (``dep --sync --root``: a fresh sync, no borrow), or its removal first.
+doors: a named removal hands the environment over (:mod:`dev_lab.dev.venvhandover`), or the borrower takes its own.
 An overlay whose lender is gone anyway meets :func:`dev_lab.dev.commonsfloor.lender_gone`, never a bare traceback.
 """
 
@@ -61,7 +61,7 @@ from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import BORROWED, env_checkout, homes, named
 
-__all__ = ['BORROW_PTH', 'borrowers', 'donor', 'lay_overlay', 'lends', 'site_packages', 'unpinned']
+__all__ = ['BORROW_PTH', 'borrowers', 'donor', 'lay_overlay', 'lends', 'point', 'site_packages', 'unpinned']
 
 #: The ``.pth`` that adds the donor's ``site-packages``; ``zz`` sorts it after every rewritten editable.
 BORROW_PTH: Final = 'zz_borrowed_env.pth'
@@ -196,8 +196,17 @@ def lay_overlay(root: Path, prefix: Path, donor_root: Path, env: Path) -> None:
         if (text := _rewritten(pth, donor_root, root)) is not None:
             (own / pth.name).write_text(text, encoding='utf-8')
     _carry(env, prefix, lent)
+    point(prefix, env)
+
+
+def point(overlay: Path, env: Path) -> None:
+    """Make *overlay* read *env*: the ``.pth`` its interpreter follows and the marker the tools read."""
+    lent, own = site_packages(env), site_packages(overlay)
+    if lent is None or own is None:
+        msg = f'{env} or {overlay} has no site-packages to borrow through'
+        raise OSError(msg)
     (own / BORROW_PTH).write_text(f'import site; site.addsitedir({str(lent)!r})\n', encoding='utf-8')
-    (prefix / BORROWED).write_text(str(env.resolve()), encoding='utf-8')
+    (overlay / BORROWED).write_text(str(env.resolve()), encoding='utf-8')
 
 
 def borrowers(env: Path, *, checkouts: tuple[Path, ...] | None = None) -> tuple[Path, ...]:
@@ -230,9 +239,9 @@ def lends(tree: Path, *, checkouts: tuple[Path, ...] | None = None) -> str:
         if users:
             borrower = env_checkout(users[0]) or users[0]
             return (
-                f'lends {env} to {len(users)} overlay(s), first {users[0]} -- give that borrower its own '
-                f'environment: {sys.executable} -m dev_lab.dev.dep --sync --root {borrower} (a fresh sync, no '
-                f'borrow); or remove it first: {sys.executable} -m dev_lab.dev.worktrees --remove {borrower.name}'
+                f'lends {env} to {len(users)} overlay(s), first {users[0]} -- a removal by name hands it to the main '
+                f'checkout: {sys.executable} -m dev_lab.dev.worktrees --remove {Path(tree).name}; or give the borrower '
+                f'its own: {sys.executable} -m dev_lab.dev.dep --sync --root {borrower}'
             )
     return ''
 

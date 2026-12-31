@@ -14,7 +14,6 @@ A session that is not live keeps its subscription and loses nothing: its own mai
 from __future__ import annotations
 
 import json
-import os
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -22,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Final
 from lab_commons import home as _home
 
 from dev_lab.dev import native_session
-from dev_lab.dev.harness import CLAUDE_CONFIG_ENV
+from dev_lab.dev.harness import context
 from dev_lab.supervise.reading import psutil_module
 
 if TYPE_CHECKING:
@@ -38,7 +37,7 @@ _RECORDS: Final = 'sessions/*.json'
 
 
 def _homes() -> list[Path]:
-    declared = os.environ.get(CLAUDE_CONFIG_ENV, '')
+    declared = context().claude_config_dir
     return sorted({*Path.home().glob('.claude*'), *([Path(declared)] if declared else [])})
 
 

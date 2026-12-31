@@ -19,7 +19,7 @@ import pytest
 from lab_commons import hostenv, launch
 
 from dev_lab.dev import _scratch_objects, _scratch_verdict, scratchorphans
-from dev_lab.dev._scratch_verdict import REASONS, suggest
+from dev_lab.dev._scratch_verdict import REASONS, misfits, suggest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR
 from dev_lab.dev.scratch import SCRATCH_README, main
 from dev_lab.dev.scratchcensus import census
@@ -550,3 +550,18 @@ def test_a_repo_whose_work_git_cannot_tell_is_never_discarded_as_a_clone(tmp_pat
     assert main(['discard', 'scratch/lib', '--as', 'dependency-clone']) == 2
     assert 'what it holds is unknown' in capsys.readouterr().out
     assert (tmp_path / 'scratch/lib').exists()
+
+
+def test_a_build_cache_is_what_its_tool_tagged(tmp_path: Path) -> None:
+    """2026-12-31: 24 GB of Cargo ``target/`` under one scratch had no reason to leave by."""
+    entry = tmp_path / 'scratch' / 'probe'
+    (entry / 'target' / 'debug').mkdir(parents=True)
+    (entry / 'target' / 'debug' / 'lib.rlib').write_bytes(b'x')
+    assert misfits(entry, 'build-cache'), 'PLANTED CONTROL: a directory of that name alone proves nothing'
+    tagged = tmp_path / 'scratch' / 'tagged'
+    (tagged / 'target' / 'debug').mkdir(parents=True)
+    (tagged / 'target' / 'debug' / 'lib.rlib').write_bytes(b'x')
+    (tagged / 'target' / 'CACHEDIR.TAG').write_bytes(b'Signature: 8a477f597d28d172789f06886806bc55\n')
+    assert misfits(tagged, 'build-cache') == []
+    (tagged / 'main.rs').write_text('fn main() {}', encoding='utf-8')
+    assert [one.split(' ')[0] for one in misfits(tagged, 'build-cache')] == ['tagged/main.rs']

@@ -37,16 +37,15 @@ explicit and judged, not blind.
 
 from __future__ import annotations
 
+import functools
 import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from dev_lab.dev._scratch_objects import GitUnanswered, blobs, git, known, reachable, sure
 from dev_lab.dev.codeplace import CODE_SUFFIXES
 from dev_lab.dev.taskhead import task_refs
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 __all__ = [
     'CLASSES',
@@ -66,6 +65,9 @@ DISCARD_DOOR: Final = 'python -m dev_lab.dev.scratch discard'
 REASONS: Final = {
     'pycache': 'interpreter or tool caches (__pycache__, *.pyc, .pytest_cache, .ruff_cache), regenerated on demand',
     'regenerable-forge-dump': 'forge text (a PR, issue, verdict or check dump) fetched again from the forge',
+    'build-cache': (
+        "PROPOSED: a compiler's cache: every file under a directory its tool tagged CACHEDIR.TAG (a Cargo target/)"
+    ),
     'run-output': "a finished run's captured streams (*.out, *.err)",
     'empty': 'no file at all, or only zero-byte files',
     'landed': (
@@ -88,6 +90,7 @@ CLASSES: Final = {
     'promote-log': 'output/logs/<yy>/<mm>/<dd>/<kind>/',
 }
 _CACHE_DIRS: Final = frozenset({'__pycache__', '.pytest_cache', '.ruff_cache', '.mypy_cache'})
+_CACHE_SIGNATURE: Final = b'Signature: 8a477f597d28d172789f06886806bc55'
 _RUN_SUFFIXES: Final = frozenset({'.out', '.err'})
 _FORGE: Final = re.compile(r'(?i)^(?:pr|issue|forge|verdict|checks?|runs?)[-_]?\d*.*\.(?:json|txt|md|log)$')
 _RECORD_SUFFIXES: Final = frozenset({'.log', '.jsonl', '.csv'})
@@ -109,9 +112,29 @@ def _cache(path: Path, entry: Path) -> bool:
     return path.suffix == '.pyc' or bool(_CACHE_DIRS.intersection(path.relative_to(entry.parent).parts))
 
 
+def _tagged(path: Path, entry: Path) -> bool:
+    """Whether *path* lies in a cache its tool declared (bford.info/cachedir: Cargo tags each ``target/``)."""
+    if '.git' in path.relative_to(entry.parent).parts:
+        return False
+    return any(_is_cache(at) for at in path.parents if at == entry or at.is_relative_to(entry))
+
+
+@functools.cache
+def _is_cache(at: Path) -> bool:
+    try:
+        return (at / 'CACHEDIR.TAG').read_bytes().startswith(_CACHE_SIGNATURE)
+    except OSError:
+        return False
+
+
+#: The two kinds of cache, each with its proof that a file is one.
+_CACHES: Final[dict[str, Callable[[Path, Path], bool]]] = {'pycache': _cache, 'build-cache': _tagged}
+
+
 #: Why a file fails each content-judged reason (``spent-helper`` and ``regenerable`` say more, :func:`_why`).
 _FAILS: Final = {
     'pycache': 'not an interpreter or tool cache',
+    'build-cache': 'under no directory its tool tagged as a cache (CACHEDIR.TAG)',
     'run-output': 'not a captured stream (*.out, *.err)',
     'regenerable-forge-dump': 'its name is no forge dump (pr-, issue-, verdict-, checks-<n>.json|txt|md|log)',
     'empty': 'a file holding bytes',
@@ -122,8 +145,8 @@ _UNKNOWN: Final = 'its content matches no git object of a known repo'
 
 def _why(reason: str, path: Path, entry: Path, held: frozenset[Path]) -> str | None:
     """Why *path* (under *entry*) fails *reason*, or ``None`` when it fits; *held* files are git objects."""
-    if reason == 'pycache':
-        fits = _cache(path, entry)
+    if reason in _CACHES:
+        fits = _CACHES[reason](path, entry)
     elif reason == 'run-output':
         fits = path.suffix.casefold() in _RUN_SUFFIXES
     elif reason == 'regenerable-forge-dump':
@@ -314,7 +337,7 @@ def suggest(entry: Path, held: frozenset[Path] | None = None) -> str:
     *held* is :func:`held_files` of the entries a caller judges together; without it the repos are asked for this one.
     """
     files = _files(entry)
-    for reason in ('pycache', 'run-output', 'regenerable-forge-dump', 'empty'):
+    for reason in ('pycache', 'build-cache', 'run-output', 'regenerable-forge-dump', 'empty'):
         if not misfits(entry, reason) and (files or reason == 'empty'):
             return f'discard:{reason}'
     held = held_files([entry]) if held is None else held
