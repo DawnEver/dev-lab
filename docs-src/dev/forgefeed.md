@@ -19,7 +19,7 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
 - **A question awaiting the user alarms, one batch per burst (PROPOSED).** Each tick reads the ledger's open
   questions (`task ask --kind <kind>`, `Q<n>`, `dev_lab.dev.taskasks`). Its kind routes it (integrator D105):
   `proposed-row` and `method-option` go forum-first -- listed in the queue index, settled by a `(forum)` decision,
-  sent on by `task escalate` or past `[asks] forum` (default `"48 h"`); `capability-drop`, `frozen-receipt`,
+  sent on by `task escalate`, and past `[asks] forum` (default `"48 h"`) settled alone by the session answering for its task; `capability-drop`, `frozen-receipt`,
   `account` and `budget` go to the user. Once the oldest user-route question is still `asked` past `[asks] alarm`
   (default `"2 h"`) ONE `asks` alarm carries every such question to the declared `[alerts]` channels, and the
   `presented` batch re-alarms every `[asks] stale` (default `"24 h"`); `task present` hands the user the batch,
