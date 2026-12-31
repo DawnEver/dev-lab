@@ -917,6 +917,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.mailserver` -- the forge-a1 server mailbox client, Gitea fallback only while it is unreachable,
   and the hearer's presence beat (PROPOSED).
 * :mod:`dev_lab.dev.sessionfeed` -- what each session hears (tasks, threads, its PRs), whatever its branch.
+* :mod:`dev_lab.dev.sessionlive` -- which sessions of this machine live, by the harness's own process record.
 * :mod:`dev_lab.dev.sessionwake` -- an idle session woken from its one queue, one adapter per harness.
 * :mod:`dev_lab.dev.sessionreceipt` -- read receipts: the comments on a thread a session has not read, said once.
 * :mod:`dev_lab.dev.forgewaves` -- a break-glass wave awaiting review, told once per session through the feed.
