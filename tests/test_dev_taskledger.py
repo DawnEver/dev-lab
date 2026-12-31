@@ -174,3 +174,13 @@ def test_a_worktree_holding_its_own_retired_store_is_still_refused(tmp_path: Pat
     with pytest.raises(taskledger.LedgerUnresolvedError) as refused:
         taskledger.refuse_retired_store(tree)
     assert tree.resolve().joinpath(*taskledger.RETIRED_STORE).as_posix() in str(refused.value)
+
+
+def test_a_planted_ledger_is_never_a_clone_of_a_real_remote() -> None:
+    """2026-12-31: a test run without this conftest planted its tasks in the machine's own ledger."""
+    config = plant_ledger() / '.git' / 'config'
+    plant_ledger()  # PLANTED CONTROL: one it planted itself is planted again
+    with config.open('a', encoding='utf-8') as out:
+        out.write('[remote "origin"]\n\turl = https://forge.example/t/tasks.git\n')
+    with pytest.raises(RuntimeError, match='clone of a real remote'):
+        plant_ledger()

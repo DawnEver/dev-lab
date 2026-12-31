@@ -25,8 +25,15 @@ _GIT = shutil.which('git') or 'git'
 
 
 def plant_ledger() -> Path:
-    """Make this machine's derived ledger path a git repository; the path."""
+    """Make this machine's derived ledger path a git repository; the path.
+
+    A clone of a real remote is refused: a test called without conftest's own machine home planted its tasks in the
+    machine's ledger, and the next publish sent them to every seat (2026-12-31).
+    """
     where = part('repos') / LEDGER_DIR
+    if (config := where / '.git' / 'config').is_file() and '://' in config.read_text(encoding='utf-8'):
+        msg = f'{where} is a clone of a real remote: run this test through pytest, whose conftest gives it its own home'
+        raise RuntimeError(msg)
     where.mkdir(parents=True, exist_ok=True)
     if not (where / '.git').exists():
         subprocess.run([_GIT, 'init', '-q', str(where)], check=True, capture_output=True)
