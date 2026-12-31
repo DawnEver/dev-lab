@@ -66,6 +66,10 @@ ORPHANS: Final = (
         r'-m dev_lab\.(?:dev\.forge (?:pr )?breakglass|dev\.integrate promote|(?:dev|ops)\.consent grant)\b',
         DETACHED_VERB_S,
     ),
+    # A follow fast-forwards the MAIN checkout and builds its environment, detached on purpose; so does the build it
+    # starts. 2026-12-31: the catch-all's 600 s stopped one in its fast-forward, and 1029 files of the shared checkout
+    # stood changed on the old head.
+    _row('checkout-follow', r'-m dev_lab\.dev\.(?:venvfollow|dep)\b', DETACHED_VERB_S),
     # Any family module run by a family venv's interpreter, a RETIRED ``.venvs/<name>`` included (2026-12-01: one
     # hung hook from an old checkout's retired venv was read as a live run and blocked every git change). A forge
     # watch is detached on purpose and holds its venv open: its orphan is live work, never a leak. The machine
@@ -84,11 +88,12 @@ ORPHANS: Final = (
 #: gone. The rows below are excluded, and the live-run guard keeps protecting their tree while the reaper still lists
 #: them past their budget: a scratch script (an orphan may be a run detached on purpose, ``nohup``), the catch-all
 #: family module (a ``dep --bootstrap`` whose launcher exited still builds and holds the worktree's build lock, #1002),
-#: and the reclaim run, fleet deploy and detached verbs, each detached on purpose.
+#: and the reclaim run, fleet deploy, checkout follow and detached verbs, each detached on purpose.
 HOOK_ROWS: Final = tuple(
     row
     for row in ORPHANS
-    if row.name not in {'scratch-monitor', 'family-module', 'reclaim-run', 'deploy-fleet', 'detached-verb'}
+    if row.name
+    not in {'scratch-monitor', 'family-module', 'reclaim-run', 'deploy-fleet', 'checkout-follow', 'detached-verb'}
 )
 
 #: An agent session root resumed by a handoff (``claude --resume <id>``): idle when its transcript is this old.

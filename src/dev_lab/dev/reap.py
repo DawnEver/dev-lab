@@ -185,10 +185,12 @@ def _span(seconds: float) -> str:
     return f'{seconds / hour:g}h' if seconds >= hour and seconds % hour == 0 else f'{seconds / 60:.0f}m'
 
 
-#: A git command a kill would leave half-done: an index, a ref update or a remote mid-way.
+#: A git command a kill would leave half-done: an index, a ref update or a remote mid-way. Any case: Windows' PATH
+#: search spells it ``git.EXE``, and a merge under that name was not seen (2026-12-31).
 _GIT_WRITE: Final = re.compile(
-    r'(?:^|[\\/\s"])git(?:\.exe)?"?\s+(?:-\S+\s+(?:\S+\s+)?)*(push|merge|rebase|cherry-pick|commit|am|revert|pull)\b'
-    r'|(?:^|[\\/\s"])git-(?:remote-\S+|receive-pack|send-pack)\b'
+    r'(?:^|[\\/\s"])git(?:\.exe)?"?\s+(?:-\S+\s+(?:\S+\s+)?)*(push|merge|rebase|cherry-pick|commit|am|revert|pull|switch|checkout|reset)\b'
+    r'|(?:^|[\\/\s"])git-(?:remote-\S+|receive-pack|send-pack)\b',
+    re.IGNORECASE,
 )
 #: What a checkout's git dir holds while an operation is in progress there.
 _GIT_MID: Final = ('index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')
