@@ -4,8 +4,8 @@ requires-python = "==3.14.*"
 
 [[package]]
 name = "ai-lab"
-version = "0.0.1.dev1002+ga98d76c9f"
-source = { git = "https://github.com/DawnEver/ai-lab.git#a98d76c9f36013746159f091ce089ed15f95b11b" }
+version = "0.0.1.dev1004+gd91ca2721"
+source = { git = "https://github.com/DawnEver/ai-lab.git#d91ca27217e7a377b778dec5ea8dc62abeb8655e" }
 dependencies = [
     { name = "lab-commons", extra = ["paths"] },
 ]
@@ -358,8 +358,8 @@ wheels = [
 
 [[package]]
 name = "lab-commons"
-version = "0.3.1.dev2549+g79918364c"
-source = { git = "https://github.com/DawnEver/lab-commons.git#79918364c1577b87efa0a543529ce514524176d9" }
+version = "0.3.1.dev2551+gc09c9d6ba"
+source = { git = "https://github.com/DawnEver/lab-commons.git#c09c9d6ba2985ecf9c2a271194fd209d482be0e9" }
 
 [package.optional-dependencies]
 io = [
