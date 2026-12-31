@@ -294,7 +294,7 @@ def test_a_kit_job_names_the_qos_its_partition_is_declared_under(tmp_path: Path)
     assert '--qos' not in in_job(dataclasses.replace(grant, qos={}), _target(tmp_path), 'kit-sync', 'true')
 
 
-@pytest.mark.linux
+@pytest.mark.skipif(os.name == 'nt', reason='a compute node has /bin/sh')
 def test_a_job_that_sees_no_uv_keeps_it_under_the_root_every_node_sees(tmp_path: Path) -> None:
     """2026-12-31, Cirrus: a compute node does not see the home. PLANTED CONTROL: a uv that answers is used as it is."""
     root = tmp_path / 'acct'
