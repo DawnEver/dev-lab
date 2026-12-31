@@ -94,6 +94,7 @@ from dev_lab.dev._frozen_manifest import RULE_ID, TABLE, UnnamedRepoError, decla
 from dev_lab.dev._frozen_shell import shell_targets
 from dev_lab.dev._frozen_since import (
     GIT_TIMEOUT_S,
+    GitFailed,
     GitTimedOut,
     branch_log,
     change_base,
@@ -376,6 +377,15 @@ def _timed_out(exc: GitTimedOut) -> str:
     )
 
 
+def _git_failed(exc: GitFailed) -> str:
+    """The refusal when a git read of the judgment failed: named with git's own words and its door, no traceback."""
+    return (
+        f'{RULE_ID}: could not judge the frozen paths -- {exc}; nothing was judged, so nothing passes.\n'
+        'Door: retry (another git process may have held the index); if it repeats, run that git command in this '
+        'checkout: `git status` names an unfinished merge, `git fsck` a missing object.'
+    )
+
+
 def check(root: Path) -> None:
     """The always-on family check: raise naming every violation in *root*'s index, rows judged since the base.
 
@@ -388,6 +398,8 @@ def check(root: Path) -> None:
         _check(root)
     except GitTimedOut as exc:
         raise AssertionError(_timed_out(exc)) from None
+    except GitFailed as exc:
+        raise AssertionError(_git_failed(exc)) from None
     except AssertionError as found:
         if (trunk := _check_deferred_to(root)) is None:
             raise
@@ -746,6 +758,8 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
         reason = _judged(parser, args, stdin, out)
     except GitTimedOut as exc:
         reason = _timed_out(exc)
+    except GitFailed as exc:
+        reason = _git_failed(exc)
     except UnnamedRepoError as exc:
         reason = str(exc)
     if reason is None:

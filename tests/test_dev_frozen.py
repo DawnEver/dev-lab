@@ -751,6 +751,29 @@ def test_a_git_timeout_is_a_named_refusal_with_its_door_never_a_traceback(
         frozen.check(tmp_path)
 
 
+def test_a_failed_git_read_is_a_named_refusal_with_gits_words_and_its_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `git show :<path>` that failed once, for a moment, left the commit hook with a bare traceback."""
+    from dev_lab.dev import _frozen_since  # noqa: PLC0415
+
+    def failed(argv: list[str], **_: object) -> object:
+        return subprocess.CompletedProcess(argv, 128, b'', b'fatal: unable to read the index')
+
+    monkeypatch.setattr(_frozen_since, 'run', failed)
+    monkeypatch.setattr(frozen, 'declared', lambda _root: True)
+    monkeypatch.chdir(tmp_path)
+    out = io.BytesIO()
+    assert frozen.main(['commit'], stdout=out) == 1
+    said = out.getvalue().decode('utf-8')
+    assert said.startswith('USER-FROZEN-FILES: could not judge the frozen paths -- `git ')
+    assert 'fatal: unable to read the index' in said
+    assert 'Door: retry' in said
+    assert 'Traceback' not in said
+    with pytest.raises(AssertionError, match='could not judge the frozen paths'):
+        frozen.check(tmp_path)
+
+
 @pytest.fixture
 def fold(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """v1 D558: a receipted PR (its RULED row changed, judged when committed) folds into a NON-integration branch."""

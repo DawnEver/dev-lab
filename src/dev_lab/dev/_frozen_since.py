@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'GIT_TIMEOUT_S',
+    'GitFailed',
     'GitTimedOut',
     'branch_log',
     'change_base',
@@ -41,6 +42,10 @@ class GitTimedOut(Exception):
     """A git read overran :data:`GIT_TIMEOUT_S`: the judgment is UNKNOWN, never absent (so not a RuntimeError)."""
 
 
+class GitFailed(RuntimeError):
+    """A git read of the judgment exited nonzero: the message holds the command, the checkout and git's own words."""
+
+
 def git(root: Path, *args: str) -> bytes:
     try:
         done = run(['git', *args], cwd=root, capture_output=True, check=False, timeout=GIT_TIMEOUT_S)
@@ -48,8 +53,9 @@ def git(root: Path, *args: str) -> bytes:
         msg = f'`git {" ".join(args)}` timed out after {GIT_TIMEOUT_S} s in {root}'
         raise GitTimedOut(msg) from expired
     if done.returncode != 0:
-        msg = f'git {" ".join(args)} failed in {root}: {done.stderr.decode("utf-8", "replace").strip()}'
-        raise RuntimeError(msg)
+        said = done.stderr.decode('utf-8', 'replace').strip() or f'exit {done.returncode}, no word from git'
+        msg = f'`git {" ".join(args)}` failed in {root}: {said}'
+        raise GitFailed(msg)
     return done.stdout
 
 

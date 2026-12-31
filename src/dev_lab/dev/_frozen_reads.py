@@ -12,7 +12,7 @@ from subprocess import TimeoutExpired
 
 from lab_commons.launch import run
 
-from dev_lab.dev._frozen_since import GitTimedOut
+from dev_lab.dev._frozen_since import GitFailed, GitTimedOut
 
 __all__ = ['Reads']
 
@@ -36,8 +36,9 @@ class Reads:
             msg = f'`git {" ".join(args[:3])}` timed out after {_TIMEOUT_S} s in {self.root}'
             raise GitTimedOut(msg) from expired
         if done.returncode != 0:
-            msg = f'git {" ".join(args[:3])} failed in {self.root}: {done.stderr.decode("utf-8", "replace").strip()}'
-            raise RuntimeError(msg)
+            said = done.stderr.decode('utf-8', 'replace').strip() or f'exit {done.returncode}, no word from git'
+            msg = f'`git {" ".join(args[:3])}` failed in {self.root}: {said}'
+            raise GitFailed(msg)
         return done.stdout
 
     def load(self, names: Iterable[str]) -> None:
