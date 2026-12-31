@@ -601,9 +601,10 @@ def test_break_glass_lands_a_pr_head_whose_review_is_missing(repo: Path) -> None
     assert any(P5 in one for one in _judged(repo))
 
 
-def test_every_break_glass_commit_past_the_declared_start_is_one_notice_naming_its_reason(repo: Path) -> None:
-    """The bypass stays visible: one integration notice per break-glass commit. PLANTED: a plain one is none."""
+def test_the_break_glass_commits_past_the_declared_start_are_one_notice_naming_the_newest(repo: Path) -> None:
+    """The bypass stays visible, once however many there are (1095 on 2026-12-31). PLANTED: a plain one is none."""
     _forge_merges_declared(repo)
+    _git(repo, 'commit', '--allow-empty', '-m', 'fix: older\n\nBreak-Glass: an earlier outage')
     _git(repo, 'commit', '--allow-empty', '-m', 'fix: plain')
     _git(repo, 'commit', '--allow-empty', '-m', 'fix: hot\n\nBreak-Glass: forge down since 09:00')
     glass = _git(repo, 'rev-parse', 'HEAD')
@@ -611,6 +612,7 @@ def test_every_break_glass_commit_past_the_declared_start_is_one_notice_naming_i
     _git(repo, 'fetch', 'origin')
     (one,) = notices(repo, load_policy(repo), 'o/r')
     assert glass[:12] in one.subject
+    assert '(1 earlier)' in one.subject
     assert 'forge down since 09:00' in one.body
     assert f'by {_git(repo, "log", "-1", "--format=%an")}' in one.body  # who, beside why
     assert one.kind == 'integration'
