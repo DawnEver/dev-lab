@@ -1,0 +1,192 @@
+"""EVERY COMMIT IS PUSHED: a commit on ``pr/<task>/...`` is on origin without anybody pushing it.
+
+User ruling 2026-12-31: "not pushing is a defect" -- 34 local branches of one repository held commits no remote had, the
+oldest five weeks old, ten of them the cure of tests still red. A reminder had listed them at every stop.
+
+``commit`` (the ``post-commit`` row, and the stop for the session's own branch) starts ONE background push per branch
+(:func:`dev_lab.dev.backgroundrun.detach_argv`); it never delays the commit. ``run`` is that push: it holds the branch's
+lock, pushes the branch as itself through :mod:`dev_lab.dev.netverb` with every hook, and starts over while the branch
+moved meanwhile, so the newest tip wins and a commit made during a push needs no push of its own. A SIDE branch
+(:func:`dev_lab.dev.taskhead.side_task`) goes at once. An INTEGRATION branch waits until its head has stood still for
+:data:`SETTLED_S`: its push starts a round, and one round per settled head is what a cluster can carry.
+
+NOT PUSHED: a merge or rebase in progress and a detached tree (their next commit asks again), a branch outside
+``pr/<task>/``, a repository without ``origin``. WHAT A PUSH WAS REFUSED FOR is kept beside the lock and said at every
+stop with its door (:func:`refused`) until the branch is on origin.
+
+:func:`unpublished` is the census: one walk over the local refs, for every branch, with or without a worktree.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+import lab_commons.launch as _door
+from lab_commons.log import emit
+
+from dev_lab.dev import backgroundrun, taskhead
+from dev_lab.dev.checkout import git_answer
+
+__all__ = ['SETTLED_S', 'Unpublished', 'main', 'pushable', 'refused', 'run', 'start', 'unpublished']
+
+#: How long an integration branch's head stands still before it is pushed: its push starts a round.
+SETTLED_S: Final = 600.0
+#: How often a waiting push looks at the head again.
+_LOOK_S: Final = 20.0
+#: The bound of one push, its hooks and retries included.
+_PUSH_S: Final = 1800.0
+#: The records of this mechanism, under the repository's common git directory.
+_HOME: Final = 'dev-lab-pushnow'
+#: What says a merge, rebase or pick is under way in a worktree.
+_UNFINISHED: Final = ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')
+_REFS: Final = '%(refname:short) %(objectname) %(committerdate:unix)'
+_KEPT: Final = 700
+
+
+@dataclass(frozen=True)
+class Unpublished:
+    """A local branch whose tip no remote holds, and when it was committed."""
+
+    branch: str
+    sha: str
+    committed: float
+
+
+def _git(root: Path, *args: str) -> str:
+    """What git answered, stripped; ``''`` when it could not."""
+    return (git_answer(root, '--no-optional-locks', *args)[0] or '').strip()
+
+
+def unpublished(root: Path) -> list[Unpublished]:
+    """Every local branch of *root*'s repository whose tip is on no remote, the oldest first: two git calls for all."""
+    lacking = set(_git(root, 'rev-list', '--branches', '--not', '--remotes').split())
+    rows = (line.split() for line in _git(root, 'for-each-ref', f'--format={_REFS}', 'refs/heads').splitlines())
+    found = [Unpublished(name, sha, float(when)) for name, sha, when in rows if sha in lacking]
+    return sorted(found, key=lambda one: one.committed)
+
+
+def pushable(root: Path) -> str:
+    """The branch of *root*'s worktree the machine pushes, or ``''``: the module says which are not."""
+    branch = _git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    if taskhead.side_task(branch) is None and taskhead.task_of(branch) is None:
+        return ''
+    own = Path(_git(root, 'rev-parse', '--path-format=absolute', '--git-dir'))
+    if any((own / name).exists() for name in _UNFINISHED) or not _git(root, 'remote', 'get-url', 'origin'):
+        return ''
+    return branch
+
+
+def _record(root: Path, branch: str) -> Path:
+    return backgroundrun.common_dir(root) / _HOME / f'{branch.replace("/", "~")}.json'
+
+
+def start(root: Path) -> str:
+    """Start the background push of *root*'s branch when it has something to push; the branch, else ``''``."""
+    branch = pushable(root)
+    if not branch or _git(root, 'rev-parse', branch) == _git(root, 'rev-parse', '--quiet', '--verify', _origin(branch)):
+        return ''
+    backgroundrun.detach_argv(root, ['-m', 'dev_lab.dev.pushnow', 'run', branch])
+    return branch
+
+
+def _origin(branch: str) -> str:
+    return f'refs/remotes/origin/{branch}'
+
+
+def _push(root: Path, branch: str) -> tuple[int, str]:
+    argv = [sys.executable, '-m', 'dev_lab.dev.netverb', '--', 'git', 'push', 'origin', branch]
+    done = _door.run(argv, cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False,
+                     timeout=_PUSH_S)  # fmt: skip
+    return done.returncode, f'{done.stdout}\n{done.stderr}'.strip()
+
+
+def run(
+    root: Path,
+    branch: str,
+    *,
+    push: Callable[[Path, str], tuple[int, str]] = _push,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> int:
+    """Push *branch* until origin holds its newest tip; 1 when a push was refused, its words kept for the stop.
+
+    While another run holds the branch this one ends: that run sees the new tip.
+    """
+    record = _record(root, branch)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    with backgroundrun.held(root, at=record.with_suffix('.lock'), stale_s=2 * _PUSH_S) as mine:
+        if not mine:
+            return 0
+        pushed = ''
+        while (tip := _git(root, 'rev-parse', f'refs/heads/{branch}')) and tip != pushed:
+            if taskhead.task_of(branch) is not None:
+                tip = _settled(root, branch, tip, sleep=sleep, clock=clock)
+            status, said = push(root, branch)
+            if status:
+                kept = {'branch': branch, 'sha': tip, 'said': said[-_KEPT:]}
+                record.write_text(json.dumps(kept), encoding='utf-8')
+                return 1
+            pushed = tip
+        record.unlink(missing_ok=True)
+    return 0
+
+
+def _settled(root: Path, branch: str, tip: str, *, sleep: Callable[[float], None], clock: Callable[[], float]) -> str:
+    """The tip of *branch* once it has not moved for :data:`SETTLED_S`."""
+    since = clock()
+    while clock() - since < SETTLED_S:
+        sleep(_LOOK_S)
+        if (now := _git(root, 'rev-parse', f'refs/heads/{branch}')) != tip:
+            tip, since = now, clock()
+    return tip
+
+
+def refused(root: Path) -> list[str]:
+    """One line per branch whose background push was refused and which origin still lacks, with the push's own words."""
+    said = []
+    home = backgroundrun.common_dir(root) / _HOME
+    for record in sorted(home.glob('*.json')) if home.is_dir() else ():
+        try:
+            row = json.loads(record.read_text(encoding='utf-8'))
+            branch, words = str(row['branch']), str(row['said'])
+        except OSError, ValueError, KeyError:
+            continue
+        tip = _git(root, 'rev-parse', '--quiet', '--verify', f'refs/heads/{branch}')
+        if not tip or not _git(root, 'rev-list', '-1', tip, '--not', '--remotes'):
+            record.unlink(missing_ok=True)  # pushed by hand since, joined, or gone
+            continue
+        said.append(
+            f'EVERY-COMMIT-IS-PUSHED: the push of {branch} was refused: {" | ".join(words.split(chr(10))[-6:])}\n'
+            f'Door: do what it names, then python -m dev_lab.dev.netverb -- git push origin {branch}'
+        )
+    return said
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """``commit`` starts the push of the cwd's branch, ``run <branch>`` is that push, ``list`` prints the census."""
+    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.pushnow', description=__doc__)
+    verbs = parser.add_subparsers(dest='verb', required=True)
+    verbs.add_parser('commit')
+    verbs.add_parser('run').add_argument('branch')
+    verbs.add_parser('list')
+    args = parser.parse_args(argv)
+    root = Path.cwd()
+    if args.verb == 'commit':
+        start(root)
+        return 0
+    if args.verb == 'run':
+        return run(root, args.branch)
+    for one in unpublished(root):
+        emit(f'{time.strftime("%Y-%m-%d", time.localtime(one.committed))}  {one.sha[:12]}  {one.branch}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

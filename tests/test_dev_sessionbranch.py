@@ -817,7 +817,6 @@ def test_a_head_naming_an_open_task_is_admitted(repo: Path) -> None:
 @pytest.mark.parametrize(
     ('branch', 'target'),
     [
-        ('pr/toolchain/feature', 'pr/toolchain/integration'),
         ('pr/x', 'pr/<task>/integration'),
         ('pr/toolchain', 'pr/<task>/integration'),
         ('pr/3823', 'pr/<task>/integration'),
@@ -825,7 +824,7 @@ def test_a_head_naming_an_open_task_is_admitted(repo: Path) -> None:
     ],
 )
 def test_an_agent_side_head_is_refused_citing_d103_with_the_fold_door(repo: Path, branch: str, target: str) -> None:
-    """D103: an agent publishes only its task's integration branch; a feature, flat, numbered or train head folds.
+    """D103: an agent publishes only its task's integration and side branches; a flat, numbered or train head folds.
 
     A REAL agent push carries the side head beside an admitted one, so the hook must SELECT the refused head: one
     P7 refusal, citing D103, whose door merges that head -- never the admitted sibling, which then lands alone.
@@ -850,6 +849,8 @@ def test_an_agent_side_head_is_refused_citing_d103_with_the_fold_door(repo: Path
 
 def test_a_head_naming_a_task_the_ledger_holds_not_open_is_refused(repo: Path) -> None:
     ledger = _tasks()
+    assert _p7(repo, 'pr/toolchain/feature', _AGENT) == [], 'planted control: an open task keeps its side branch'
+    assert len(_p7(repo, 'pr/nosuch/feature', _AGENT)) == 1
     [said] = _p7(repo, 'pr/nosuch/integration', _AGENT)
     assert 'does not hold open' in said
     open_task(ledger, 'toolchain', status='closed')
@@ -986,7 +987,6 @@ def test_an_integration_head_a_declared_branch_and_relock_are_admitted(repo: Pat
 @pytest.mark.parametrize(
     ('branch', 'target'),
     [
-        ('pr/toolchain/feature', 'pr/toolchain/integration'),
         ('train/x', 'pr/<task>/integration'),
         ('pr/3823', 'pr/<task>/integration'),
     ],
@@ -1004,16 +1004,18 @@ def test_any_other_head_is_refused_naming_the_integration_head_and_the_merge_doo
     )
 
 
-def test_a_real_push_of_a_feature_head_is_refused_and_its_deletion_lands(repo: Path) -> None:
+def test_a_real_push_of_a_side_branch_lands_and_so_does_its_deletion(repo: Path) -> None:
+    """User ruling 2026-12-31: unfinished work of a task is kept on origin. PLANTED CONTROL: as no PR's head."""
     _integration_heads(repo)
     _git(repo, 'push', 'origin', 'stable')
     _git(repo.parent / 'origin.git', 'fetch', str(repo), 'stable:refs/heads/pr/toolchain/feature')
     _git(repo, 'checkout', '-b', 'pr/toolchain/feature')
     _git(repo, 'commit', '--allow-empty', '-m', 'feat: x')
     done = _push(repo, 'pr/toolchain/feature')
-    assert done.returncode != 0
-    assert P6 in done.stderr
-    assert 'ONE-BRANCH-PER-SESSION' in done.stderr
+    assert done.returncode == 0, done.stderr
+    assert _remote(repo, 'pr/toolchain/feature') == _git(repo, 'rev-parse', 'HEAD')
+    [said] = head_refusals(repo, _git(repo, 'rev-parse', 'HEAD'), 'pr/toolchain/feature')
+    assert 'ONE-BRANCH-PER-SESSION' in said
     done = _push(repo, '--delete', 'pr/toolchain/feature')
     assert done.returncode == 0, done.stderr
     assert _remote(repo, 'pr/toolchain/feature') == ''
@@ -1021,12 +1023,12 @@ def test_a_real_push_of_a_feature_head_is_refused_and_its_deletion_lands(repo: P
 
 def test_a_repo_declaring_no_pr_heads_is_narrowed_and_only_any_leaves_heads_open(repo: Path) -> None:
     """D103: integration-only is the family default; a repo opts out only by declaring ``pr_heads = "any"``."""
-    for branch in ('pr/toolchain/feature', 'pr/3823'):
+    for branch in ('pr/toolchain/a/b', 'pr/3823'):
         assert len(_narrowed(repo, branch)) == 1, branch
     (repo / 'pyproject.toml').write_text(_DECL + 'pr_heads = "any"\n', encoding='utf-8')
     _git(repo, 'checkout', 'stable')
     _git(repo, 'commit', '-am', 'chore: any head')
-    for branch in ('pr/toolchain/feature', 'pr/3823'):
+    for branch in ('pr/toolchain/a/b', 'pr/3823'):
         assert _narrowed(repo, branch) == [], f'PLANTED: {branch}'
 
 

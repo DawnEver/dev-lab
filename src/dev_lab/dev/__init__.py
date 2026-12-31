@@ -700,6 +700,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.machinehooks` -- the session checks run from the machine's dev-lab environment, not a checkout's.
 * :mod:`dev_lab.dev.ephemeralbox` -- an ephemeral box ([dev] persist) rebuilds what a reboot lost at session start.
 * :mod:`dev_lab.dev.sessioncheck` -- session start: the main checkout on its integration branch, the env fitting.
+* :mod:`dev_lab.dev.pushnow` -- a commit on ``pr/<task>/...`` is pushed by the machine; the branches on no remote.
 * :mod:`dev_lab.dev.sessionlanes` -- session stop: the lanes it touched left uncommitted or unpushed.
 * :mod:`dev_lab.dev.taskjournal` -- TASK.md fields, journal and citation grammars, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.

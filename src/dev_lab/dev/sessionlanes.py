@@ -53,7 +53,7 @@ from typing import Final
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import harness, taskhead
+from dev_lab.dev import harness, pushnow, taskhead
 from dev_lab.dev.checkout import git_answer, worktrees
 from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.gitdirs import common_dir, git_dir
@@ -311,7 +311,21 @@ def lines(cwd: Path, transcript: Path | None, session: str = '') -> list[str]:
     lanes = leftovers(cwd, since=_began(transcript), own=cwd, session=session or me(), budget_s=LANE_BUDGET_S)
     reader.join(CENSUS_BOUND_S)
     seat, count = counted[0] if counted else ('', None)
-    return [*lanes, *cap_lines(count, seat=seat)]
+    return [*lanes, *_published(cwd), *cap_lines(count, seat=seat)]
+
+
+def _published(cwd: Path) -> list[str]:
+    """Start the push the session's own branch still owes, then say each refused push and the branches on no remote."""
+    pushnow.start(cwd)
+    said = pushnow.refused(cwd)
+    if lacking := pushnow.unpublished(cwd):
+        oldest = datetime.fromtimestamp(lacking[0].committed).astimezone().date()
+        said.append(
+            f'EVERY-COMMIT-IS-PUSHED: {len(lacking)} local branch(es) of this repository hold commits no remote has, '
+            f'the oldest {lacking[0].branch} of {oldest}. Door: python -m dev_lab.dev.pushnow list; its task`s seat '
+            'merges what is worth keeping into pr/<task>/integration and drops the rest'
+        )
+    return said
 
 
 def cap_lines(count: int | None, *, seat: str) -> list[str]:

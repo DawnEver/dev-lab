@@ -1,10 +1,11 @@
 """``PUSHED-HEAD-CARRIES-ITS-TASK`` (P7) of :mod:`dev_lab.dev.sessionbranch`: an agent pushes only its task's head.
 
-User ruling D103 (2026-12-13): only a task's ``pr/<task>/integration`` lives on origin. So an agent session's head
-under the branch set's task namespace is ``<task>/integration`` (or ``<task>/integration-<n>`` after a closed PR,
-:mod:`dev_lab.dev.taskhead`) of a task OPEN in the machine's ledger; any other head there -- a feature head, a flat
-``pr/<feature>``, a ``pr/<number>`` -- and a ``train/*`` head are refused citing D103 with the door that folds it
-into the integration branch. A new head on the umbrella task names the module tasks; a task with a public alias is
+User ruling D103 (2026-12-13): a task is published as its ``pr/<task>/integration``. So an agent session's head under
+the branch set's task namespace is ``<task>/integration`` (or ``<task>/integration-<n>`` after a closed PR,
+:mod:`dev_lab.dev.taskhead`) of a task OPEN in the machine's ledger, or that task's SIDE branch ``<task>/<name>``
+(user ruling 2026-12-31: unfinished work is kept on origin, with no pull request and no round); any other head there --
+a flat ``pr/<feature>``, a ``pr/<number>`` -- and a ``train/*`` head are refused citing D103 with the door that folds
+it into the integration branch. A new head on the umbrella task names the module tasks; a task with a public alias is
 pushed under the alias on a public remote and under its slug on a private one. It owns the rule's id and the machine
 branches it never judges; :mod:`dev_lab.dev.sessionbranch` re-exports both.
 """
@@ -36,7 +37,7 @@ _TRAIN: Final = 'train/'
 
 
 def off_task(root: Path, declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
-    """P7 for a create or update of *branch* by the agent session *env* names: its OPEN task's integration branch.
+    """P7 for a create or update of *branch* by the agent session *env* names: a branch of its OPEN task.
 
     Any other head in the task namespace, and a ``train/*`` head, is refused citing D103 with the fold door
     (:func:`dev_lab.dev.taskhead.fold_door`); a namespace of ``''`` judges nothing. A *new* head (none on origin)
@@ -58,12 +59,13 @@ def off_task(root: Path, declared: BranchSet, branch: str, env: Mapping[str, str
     if not judged:
         return []
     name, _, feature = branch[len(namespace) :].partition('/') if tasked else ('', '', '')
-    if not taskhead.integration_leaf(feature):
+    side = taskhead.side_task(branch) is not None
+    if not side and not taskhead.integration_leaf(feature):
         target = declared.task_head(name if feature else '<task>')
         return [
             (
                 f'{P7}: an agent session publishes only its task`s integration branch ({declared.task_heads}, ruling '
-                f'D103), never {branch}: a feature stays a local lane folded into it.\n'
+                f'D103) and its side branches pr/<task>/<name>, never {branch}.\n'
                 f'{taskhead.fold_door(branch, target)}'
             )
         ]
@@ -76,7 +78,7 @@ def off_task(root: Path, declared: BranchSet, branch: str, env: Mapping[str, str
     except ValueError as closed:
         return [f'{P7}: {branch} names task {name}, which the task ledger does not hold open: {closed}.\nDoor: {DOOR}.']
     found = _alias_refusal(root, declared, branch, slug=slug, feature=feature)
-    if found is None and new:
+    if found is None and new and not side:
         found = taskmodules.umbrella_refusal(tasks, slug, feature)
     return [] if found is None else [f'{P7}: {found}']
 

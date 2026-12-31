@@ -37,6 +37,7 @@ __all__ = [
     'integration_leaf',
     'open_heads',
     'outlives_landing',
+    'side_task',
     'task_of',
     'task_refs',
 ]
@@ -47,6 +48,8 @@ _LEAF: Final = r'integration(?:-([1-9][0-9]*))?'
 _HEAD: Final = re.compile(rf'^pr/({_SLUG})/{_LEAF}$')
 #: Any branch of a task: its lanes ``pr/<task>/<feature>`` and its integration branch.
 _OF_TASK: Final = re.compile(rf'^pr/({_SLUG})/')
+#: Unfinished work of a task kept safe on origin beside its integration branch: never a pull request's head.
+_SIDE: Final = re.compile(rf'^pr/(?![0-9]+/)({_SLUG})/(?!{_LEAF}$){_SLUG}$')
 #: The ref globs a task integration branch matches (then confirmed by :func:`task_of`).
 GLOBS: Final = ('pr/*/integration', 'pr/*/integration-*')
 #: Why a merge, a landing or a prune keeps a task's integration branch (O78, D103, D558).
@@ -87,6 +90,16 @@ def admitted_heads(declared: Iterable[str], machine: Iterable[str]) -> tuple[str
 def task_of(branch: str) -> str | None:
     """The task whose integration branch *branch* is (``pr/<task>/integration`` or ``-<n>``); ``None`` otherwise."""
     found = _HEAD.match(branch)
+    return found[1] if found else None
+
+
+def side_task(branch: str) -> str | None:
+    """The task whose SIDE branch *branch* is (``pr/<task>/<name>``), else ``None``.
+
+    User ruling 2026-12-31: a commit on no remote is a defect, so unfinished work of a task is pushed to a branch of its
+    own -- with no pull request and no round -- and deleted once it has joined ``pr/<task>/integration``.
+    """
+    found = _SIDE.match(branch)
     return found[1] if found else None
 
 

@@ -45,14 +45,16 @@ The invariants refused here by name, with NO network call beyond the push itself
   "integration"`` -- the FAMILY DEFAULT (user ruling D103; first D558, ONE-BRANCH-PER-SESSION, D218), which only a
   repo declaring ``"any"`` leaves -- narrows the set for EVERY pusher, human or agent, to
   :func:`dev_lab.dev.taskhead.admitted_heads`: its declared branches, each task's ``pr/<task>/integration[-<n>]``,
-  ``pr/relock`` and its ``derived`` branches; a ``pr/<task>/<feature>``, ``train/*`` or ``pr/<number>`` is refused
-  naming the integration head to merge it into.
+  ``pr/relock`` and its ``derived`` branches, and a task's SIDE branch ``pr/<task>/<name>``
+  (:func:`dev_lab.dev.taskhead.side_task`, user ruling 2026-12-31: unfinished work is kept on origin) -- never as the
+  head of a pull request (:func:`head_refusals`); a ``train/*`` or ``pr/<number>`` is refused naming the integration
+  head to merge it into.
 * ``PUSHED-HEAD-CARRIES-ITS-TASK`` (P7, user rulings D25 2026-11-17 and D103 2026-12-13) -- branch names follow
   the task, and a task publishes ONE branch: an AGENT session (:func:`~dev_lab.dev.native_session.session_of`)
   creates or updates a head in the task namespace (``[tool.dev_lab.branchset] task_heads``, default
-  ``pr/<task>/integration``) only as ``<task>/integration[-<n>]`` of a task OPEN in the machine's task ledger
-  (:func:`dev_lab.dev.taskledger.ledger`; user ruling 2026-11-23: the branch IS the task, no binding store). A
-  ``pr/<task>/<feature>``, a flat ``pr/<feature>``, a ``pr/<number>`` and a ``train/*`` head are refused citing D103
+  ``pr/<task>/integration``) only as ``<task>/integration[-<n>]`` or a side branch ``<task>/<name>`` of a task OPEN in
+  the machine's task ledger (:func:`dev_lab.dev.taskledger.ledger`; user ruling 2026-11-23: the branch IS the task, no
+  binding store). A flat ``pr/<feature>``, a ``pr/<number>`` and a ``train/*`` head are refused citing D103
   with the fold door, and a head naming a task the ledger does not hold open is refused naming the door. A task
   declaring a public alias (:func:`dev_lab.dev.taskledger.alias_of`) is pushed as ``<alias>/integration`` where the
   forge says the repo is public (:func:`dev_lab.dev.privatemarkers.repo_is_private`, the one visibility read;
@@ -287,9 +289,14 @@ def _fold_target(*branches: str) -> str:
     return taskhead.default_head(next(filter(None, map(slug_on, branches)), None) or _bound_slug() or '<task>')
 
 
-def _undeclared(declared: BranchSet, policy: Policy | None, branch: str) -> list[str]:
-    """P6 for a create or update of *branch*: refused unless the branch set (narrowed by ``pr_heads``) admits it."""
+def _undeclared(declared: BranchSet, policy: Policy | None, branch: str, *, proposed: bool) -> list[str]:
+    """P6 for a create or update of *branch*: refused unless the branch set (narrowed by ``pr_heads``) admits it.
+
+    A task's side branch is admitted, unless it is *proposed*: the head of a pull request.
+    """
     if declared.admits(branch) and policy is not None and policy.pr_heads == 'integration':
+        if not proposed and taskhead.side_task(branch) is not None:
+            return []
         return _not_integration_head(declared, policy, branch)
     if declared.admits(branch):
         return []
@@ -313,9 +320,9 @@ def _not_integration_head(declared: BranchSet, policy: Policy, branch: str) -> l
     target = taskhead.default_head(named or '<task>')
     return [
         (
-            f'{P6}: this repo publishes ONE branch per task (pr_heads = "integration", ONE-BRANCH-PER-SESSION, D558) '
+            f'{P6}: this repo proposes ONE branch per task (pr_heads = "integration", ONE-BRANCH-PER-SESSION, D558) '
             f'-- its declared branches, {target} and its machine branches -- not {branch}; a side branch is '
-            f'folded, never pushed\n    {taskhead.fold_door(branch, target)}'
+            f'pushed as pr/<task>/<name> and folded, never proposed\n    {taskhead.fold_door(branch, target)}'
         )
     ]
 
@@ -415,8 +422,10 @@ def _unreadable(at: str, label: str, ref: str, table: str, exc: Exception) -> st
     return f'{head}\n    {door}' if door else head
 
 
-def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> list[str]:
+def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None, *, proposed: bool = False) -> list[str]:
     """Every refusal for the push *lines* describe, from local reads; *env* names the pushing session (P7).
+
+    *proposed*: each ref is the head of an open pull request, which a task's side branch may not be.
 
     Each ref is judged by the declaration its PUSHED tip carries -- never the working tree's. A deletion
     pushes no content, so it is judged by the integration branch's (:func:`_deletion_rev`), never the deleted
@@ -440,7 +449,7 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
             found.append(_unreadable(at, label, fields[2], 'integrator', exc))
             policy = None
         if not _zero(fields[1]):
-            found += _undeclared(declared, policy, fields[2][len(_HEADS) :])
+            found += _undeclared(declared, policy, fields[2][len(_HEADS) :], proposed=proposed)
             found += off_task(root, declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
         if fields[2] in {f'{_HEADS}{name}' for name in declared.sessions | {declared.trunk}}:
             if (judged := _trusted(root, policy, fields[3])) is not None:
@@ -457,7 +466,7 @@ def head_refusals(root: Path, sha: str, branch: str) -> list[str]:
     pre-push shim never disarms the rule. The forge pushes for no session, so P7 is the pusher's alone.
     """
     ref = f'{_HEADS}{branch}'
-    return refusals(root, f'{ref} {sha} {ref} {"0" * 40}', env={})
+    return refusals(root, f'{ref} {sha} {ref} {"0" * 40}', env={}, proposed=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
