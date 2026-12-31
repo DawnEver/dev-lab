@@ -273,12 +273,9 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'EVERY-COMMIT-IS-PUSHED',
         (
             # Why: user ruling 2026-12-31 (integrator): a commit on no remote is a defect.
-            'A commit on a branch `pr/<task>/...` is pushed by the machine: the post-commit row starts one background '
-            'push per branch (`dev_lab.dev.pushnow`: normal, every hook, the newest tip), at once for a side branch, '
-            'and for an integration branch once its head has stood still for ten minutes, so a round starts on a '
-            'settled head. What a push was refused for is said at the stop with its door, and the stop counts the '
-            'local branches whose commits no remote holds. A side branch has no pull request and no round, and goes '
-            'once it has joined.'
+            'The machine pushes every commit on `pr/<task>/...` in the background (`dev_lab.dev.pushnow`): a side '
+            'branch at once, an integration branch once its head has stood still for ten minutes. A refused push is '
+            'said at the stop with its door, beside the count of local branches no remote holds.'
         ),
         ('tests/test_dev_pushnow.py',),
     ),

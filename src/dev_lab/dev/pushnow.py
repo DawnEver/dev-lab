@@ -188,5 +188,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+# ORIGINAL: 2026-12-31, 34 branches of one repository held commits no remote had, for a reminder pushes nothing
+__provenance__ = ('original',)
+
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))
