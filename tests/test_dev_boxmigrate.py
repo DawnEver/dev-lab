@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -76,6 +78,28 @@ def test_a_failed_migration_names_the_ledger_and_the_command(tmp_path, capsys) -
     assert '/ledger/box.sqlite' in err
     assert f'{python} -m lab_commons.box migrate' in err
     assert 'LedgerVersionRefused' in err
+
+
+def test_a_machine_that_holds_no_ledger_yet_has_nothing_to_migrate(tmp_path, capsys) -> None:
+    """2026-12-31, a server's root account: the verb could not open a file in a directory nobody had made."""
+    python = _env(tmp_path)
+    calls, run = _fake(HELP_WITH, migrate_rc=1, ledger='absent: /root/state/box.sqlite')
+    assert boxmigrate.migrate(python, run=run) == 0
+    assert _migrations(calls) == []
+    assert 'none at /root/state/box.sqlite yet' in capsys.readouterr().out
+
+
+def test_the_real_environment_says_whether_its_ledger_is_there(tmp_path, monkeypatch, capsys) -> None:
+    """The installed lab-commons itself: no file yet is skipped; after its first open the file is migrated."""
+    ledger = tmp_path / 'never' / 'made' / 'box.sqlite'
+    monkeypatch.setenv('LAB_COMMONS_BOX', str(ledger))
+    assert boxmigrate.migrate(sys.executable) == 0
+    assert 'yet; its first open writes the current schema' in capsys.readouterr().out
+    assert not ledger.parent.exists()
+    subprocess.run([sys.executable, '-m', 'lab_commons.box', 'claims'], check=True, capture_output=True)
+    assert ledger.is_file()
+    assert boxmigrate.migrate(sys.executable) == 0
+    assert 'box ledger migrated' in capsys.readouterr().out
 
 
 def _project(tmp_path: Path) -> Path:
