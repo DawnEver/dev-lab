@@ -334,7 +334,7 @@ class ClaimPass:
         if self.serve.hpc:  # a Slurm run on the part path, its selection the collect (dev_lab.dev.forgeseatrequest)
             part = cluster_part(self.root, one.sha)
             outputs = declared.outputs if declared.name == CASE else part.outputs  # a case ships its own (D9)
-            part = dataclasses.replace(part, collect=seat_collect(wanted.paths, wanted.labels), outputs=outputs)
+            part = dataclasses.replace(part, collect=seat_collect(wanted.paths), outputs=outputs)
             one = dataclasses.replace(one, cluster=part)
         return one, ''
 

@@ -20,7 +20,7 @@ from lab_commons.compute.toolchecks import CHECKS
 from lab_commons.config import machine
 from lab_commons.hpc.account import ClusterAccount
 
-from dev_lab.dev import ciworkflows, escapes, forgerunstate, forgeship, hostalarm, metrics, nightlytests, retention
+from dev_lab.dev import ciworkflows, escapes, forgerunstate, forgeship, hostalarm, metrics, retention
 from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev.branchpolicy import prune_duty
 from dev_lab.dev.breakglass import notices as break_glass
@@ -338,9 +338,6 @@ def repo_wide(
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
     phase('sweep: trunk, data runs and drift')
     trunk_step(root, repo, client(root), say=say, alarm=alarm, now=clock())  # the trunk behind integration
-    nightlytests.serve_step(
-        root, client(root), repo, say=say, alarm=alarm, now=clock()
-    )  # the tests kept out of every round
     data_runs(root, say=say, alarm=alarm)  # a data PR this checkout consumes runs its tests here
     try:
         drift_step(root, repo, say=say, alarm=alarm, now=clock())

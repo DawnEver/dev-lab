@@ -266,7 +266,6 @@ are too unqualified to survive being flattened into a namespace this wide.
   (D178) and each OS's shard count (D179), declared data a repo overrides in ``[tool.dev_lab.parts]``.
 * :mod:`dev_lab.dev.partshards` -- a part split across runners: each shard's slice and record, and the one part
   their union composes to (a missing or uncovered shard is never a PASS).
-* :mod:`dev_lab.dev.nightlytests` -- the tests a repo keeps out of its rounds, asked for once a night (PROPOSED).
 * :mod:`dev_lab.dev.nightlyred` -- a full run's red row opened as one ``kind:defect`` FIX issue and an alarm.
 * :mod:`dev_lab.dev.hostedparts` -- ``[tool.dev_lab.parts] hosted``: the parts run in a hosted job of their own,
   read and refused by shape.

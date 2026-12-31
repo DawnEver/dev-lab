@@ -38,7 +38,7 @@ from lab_commons.hpc.allocation import assignment
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev.forgerequest import CASE, TESTS, Declared
-from dev_lab.dev.forgerequestline import MARK_LABEL, SEAT_LABEL, TASK_LABEL
+from dev_lab.dev.forgerequestline import SEAT_LABEL, TASK_LABEL
 from dev_lab.dev.forgeschedule import NO_HOST
 from dev_lab.dev.hpcaccount.spec import RESEARCH
 
@@ -48,14 +48,12 @@ __all__ = [
     'RequestBound',
     'assignment_refusal',
     'bound_of',
-    'mark_of',
     'pinned_seat',
     'pinned_task',
     'role_refusal',
     'seat_collect',
     'seat_refusal',
     'seat_runs',
-    'selected_of',
 ]
 
 #: Where a seat declares its request bound: the ``requests`` key of the machine file's ``[serve]`` table.
@@ -231,29 +229,9 @@ def assignment_refusal(record: str | None, account: str, task: str, *, now: date
     return f'research seat {account} is assigned to task(s) {", ".join(sorted(assigned))}, not {task}; {ASSIGN_DOOR}'
 
 
-def mark_of(labels: Sequence[str]) -> str:
-    """The marker a test request selects by (``mark`` in its line), ``''`` for its whole files."""
-    return next((one.removeprefix(MARK_LABEL) for one in labels if one.startswith(MARK_LABEL)), '')
-
-
-def seat_collect(paths: Sequence[str], labels: Sequence[str] = ()) -> str:
-    """A request's selection as a cluster run's ``collect``: its paths, shell-quoted (a case's id and selection).
-
-    The mark among its *labels* leads them as ``-m <mark>``; :func:`selected_of` takes it off before pytest is asked.
-    """
-    return shlex.join(['-m', mark, *paths] if (mark := mark_of(labels)) else paths)
-
-
-def selected_of(collect: str) -> tuple[str, str]:
-    """*collect* without its leading ``-m <mark>``, and the mark: pytest keeps only the last ``-m`` it is given.
-
-    So the mark is joined to the part's own expression (``RunSpec.select``) and never handed beside it.
-    """
-    head, _, rest = collect.partition(' ')
-    if head != '-m':
-        return collect, ''
-    mark, _, paths = rest.partition(' ')
-    return paths, mark
+def seat_collect(paths: Sequence[str]) -> str:
+    """A request's selection as a cluster run's ``collect``: its paths, shell-quoted (a case's id and selection)."""
+    return shlex.join(paths)
 
 
 def seat_runs(declared: Declared, *, runs_tests: bool, pinned_here: bool = False) -> bool:
