@@ -16,7 +16,7 @@ import lab_commons.launch as _door
 
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 
-__all__ = ['commit_times', 'first_parents', 'origin_tips', 'ref_usage', 'tip_of']
+__all__ = ['commit_times', 'first_parents', 'landed_refs', 'origin_tips', 'ref_usage', 'tip_of']
 
 #: Where ``git fetch`` keeps origin's branches.
 _TRACKING: Final = 'refs/remotes/origin/'
@@ -51,6 +51,12 @@ def commit_times(root: Path, shas: Iterable[str]) -> dict[str, datetime]:
                      timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
     rows = (line.split(' ', 1) for line in done.stdout.splitlines() if ' ' in line)
     return {sha: datetime.fromisoformat(stamp).astimezone(UTC) for sha, stamp in rows}
+
+
+def landed_refs(root: Path, integration: str) -> frozenset[str]:
+    """Every origin branch whose tip is on origin's *integration*, that branch itself left out; one git read."""
+    listed = _git(root, 'for-each-ref', f'--merged={_TRACKING}{integration}', '--format=%(refname)', _TRACKING)
+    return frozenset(one.removeprefix(_TRACKING) for one in listed.splitlines()) - {integration}
 
 
 def first_parents(root: Path, tip: str, count: int, *, not_on: str = '') -> list[str]:

@@ -34,6 +34,7 @@ def _found(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, spent: bool) -> t
     monkeypatch.setattr(forgeschedule, 'served_refs', lambda *_a, **_k: list(_REFS))
     monkeypatch.setattr(forgeschedule, 'request_candidates', lambda *_a, **_k: [])
     monkeypatch.setattr(forgeschedule, 'commit_times', lambda *_a: {})
+    monkeypatch.setattr(forgeschedule, 'landed_refs', lambda *_a: frozenset({'pr/landed'}))
     monkeypatch.setattr(forgeschedule, 'origin_hosts', lambda *_a: {})
     monkeypatch.setattr(forgeschedule.cargostep, 'prefetch', lambda *_a: None)
     monkeypatch.setattr(forgeschedule, 'optional_needs_each', lambda *_a: {})
@@ -68,11 +69,11 @@ def test_an_unspent_slice_sweeps_every_ref_and_says_nothing(monkeypatch: pytest.
 
 
 @pytest.mark.parametrize('first', [True, False])
-def test_a_head_that_is_the_integration_tip_is_offered_once_under_the_integration_branch(
+def test_a_head_already_on_the_integration_branch_is_offered_under_that_branch_alone(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, first: bool
 ) -> None:
     """2026-12-22: a queued trunk run claimed under a task branch at the same sha was superseded when it moved."""
-    synced = ('pr/synced', 'i' * 40, PR, (), 3, 'bob')
-    monkeypatch.setitem(globals(), '_REFS', [synced, *_REFS] if first else [*_REFS, synced])
+    landed = ('pr/landed', 'i' * 40, PR, (), 3, 'bob')
+    monkeypatch.setitem(globals(), '_REFS', [landed, *_REFS] if first else [*_REFS, landed])
     refs, _said = _found(monkeypatch, tmp_path, spent=False)
     assert refs == {'pr/a', 'integrate/main', 'pr/b'}, 'PLANTED CONTROL: the heads that change something stay'

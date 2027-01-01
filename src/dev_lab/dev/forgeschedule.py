@@ -100,7 +100,7 @@ from dev_lab.dev._forgeschedule_issues import optional
 from dev_lab.dev._forgeschedule_requests import request_candidates
 from dev_lab.dev._forgeschedule_since import waiting_since, walks
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
-from dev_lab.dev.fetchedrefs import commit_times, origin_tips, ref_usage
+from dev_lab.dev.fetchedrefs import commit_times, landed_refs, origin_tips, ref_usage
 from dev_lab.dev.forgealarm import STARVED, Alarm
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND
 from dev_lab.dev.forgeorigin import head_login, origin_hosts
@@ -383,9 +383,9 @@ def candidates(
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
 
-    A HEAD THAT IS THE INTEGRATION TIP ITSELF is the tip's candidate, never a second one of its own ref: a task
-    branch just synced to the tip changes nothing, and a run claimed under its name ran the tip incrementally and was
-    superseded as soon as the branch moved (measured 2026-12-22, a queued trunk cargo run).
+    A HEAD ALREADY ON THE INTEGRATION BRANCH is no candidate (:func:`~dev_lab.dev.fetchedrefs.landed_refs`): it has
+    nothing to land, and the trunk's own tip is tested as the trunk. A run claimed under such a name ran the tip
+    incrementally and was superseded as soon as the branch moved (measured 2026-12-22, a queued trunk cargo run).
 
     THE SWEEP IS WITHIN THE TICK'S SLICE: once *spent* says so, no further ref is swept but the integration branch,
     and one line says how far it got (:data:`SLICE_SPENT`); the requests, read before the sweep, are all offered.
@@ -418,12 +418,12 @@ def candidates(
     walked = walks(root, {sha: '' if ref == policy.integration else policy.integration for ref, sha, *_ in served})
     prefetch_ages(sha for walk in walked.values() for sha, _ in walk)
     unjudged = swept = 0
-    trunk = next((sha for ref, sha, *_ in served if ref == policy.integration), '')
+    landed = landed_refs(root, policy.integration)
     for ref, sha, kind, labels, number, pr_author in served:
         if ref != policy.integration and spent():
             continue
         swept += 1
-        if sha == trunk and ref != policy.integration:
+        if ref in landed:
             continue
         judged = judging()
         if not judged:  # the git budget is spent: its forge-derived parts, listed whole and unjudged
