@@ -97,11 +97,15 @@ def judge(verb_and_args: list[str], tree: Path) -> str | None:
     if harm is None:
         return None
     where = root.resolve().as_posix()
+    back = '' if branch == integration else (
+        f' It stands on {branch or "no branch"} now; the way back is git switch {integration} (after a fetch git makes '
+        f'the branch from origin/{integration}, tracking it).'
+    )  # fmt: skip
     return (
         f'{RULE_ID}: {where} is the main checkout of a repo whose integration branch is {integration}; '
         f'`git {verb}` here would {harm} (D344).\n'
         f'Door: work in a task worktree: git worktree add -b pr/<task>/<feature> {WORKTREES_REL}/<feature> '
-        f'origin/{integration}; this checkout moves only by git pull --ff-only.\n'
+        f'origin/{integration}; this checkout moves only by git pull --ff-only.{back}\n'
         'details: docs-src/dev/refusals.md#main-checkout-stays-on-integration (dev-lab)'
     )
 
