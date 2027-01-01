@@ -131,7 +131,7 @@ def _unasked(sha: str, part: Part) -> str:
     if not part.awaiting:
         return ''
     return (
-        f'{part.platform} left {part.awaiting} long test(s) awaiting a reference without an answer; '
+        f'{part.platform} left {part.awaiting} long test(s) without an answer, named in its record; '
         f'`forge request full --sha {sha}` runs them'
     )
 
