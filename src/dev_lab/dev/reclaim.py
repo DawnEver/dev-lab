@@ -29,7 +29,7 @@ from typing import Any, Final
 import lab_commons.launch as _door
 from lab_commons.census import processes
 
-from dev_lab.dev import venvhandover
+from dev_lab.dev import soleholding, venvhandover
 from dev_lab.dev.checkout import (
     _GIT,
     _GIT_TIMEOUT_S,
@@ -490,7 +490,7 @@ def _kind(reason: str) -> str:
 
 def _taken(root: Path, tree: Path, label: str) -> tuple[str, str]:
     """Delete a reclaimable *tree*, its ``output/`` with it (NO-BACKUP-COPIES: nothing moves home); line, verdict."""
-    if unmoved := repository_at(root, tree):
+    if unmoved := repository_at(root, tree) or soleholding.sole_holding(root, tree):
         return f'kept     {label}  ({unmoved}; nothing was deleted)', _kind(unmoved)
     if refused := delete_whole(tree):
         line = refused.replace('{label}', label)

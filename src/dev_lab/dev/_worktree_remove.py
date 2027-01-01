@@ -23,6 +23,7 @@ from dev_lab.dev.livesession import LIVE_SESSION
 from dev_lab.dev.processkinds import describe
 from dev_lab.dev.reclaim import QUIET_S, removed_approved, unlanded_work
 from dev_lab.dev.salvage import salvaged
+from dev_lab.dev.soleholding import sole_holding
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = ['PROBE_NAME', 'probe_holder', 'remove', 'repository_of', 'standing', 'unheld_head', 'worktrees_door']
@@ -156,7 +157,8 @@ def remove(
     entry and the reason that failed -- or unless *approved* carries the user's words (issue dev-lab#1123: a
     DETACHED tree has no branch for ``branchset --discard``), echoed into the line as that door's record is.
     Then the same all-or-nothing delete ``branchset --discard`` uses (:func:`dev_lab.dev.reclaim.removed_approved`),
-    whose own refusals stand: a live session, a lent environment. Its ``output/`` goes with it.
+    whose own refusals stand: a live session, a lent environment. Its ``output/`` goes with it, so a tree whose
+    repository names a file only this tree holds is refused first (:mod:`dev_lab.dev.soleholding`), but for *approved*.
     A branch stays for ``branchset --apply``.
     The session that MADE the tree (its :data:`~dev_lab.dev.sessionworktrees.SESSION_MARK`) skips the quiet wait
     (#2001: its own baseline tree blocked verify for an hour); every other session, and an unmarked tree, waits.
@@ -177,7 +179,7 @@ def remove(
         proven, refused = _settled(main, tree, work.replace('<name>', name), quiet_s=quiet_s, wait_s=wait_s)
         if refused:
             return False, f'refused  {name}: {_marked_by(refused, marked)}'
-    if why := removed_approved(main, tree, quiet_s=wait_s):
+    if why := ('' if words else sole_holding(main, tree)) or removed_approved(main, tree, quiet_s=wait_s):
         return False, f'refused  {name}: {_marked_by(why, marked)}'
     went = proven or 'it held nothing unlanded'
     kept = f'{went}; its output/ went with it; a branch it held stays for branchset --apply'
