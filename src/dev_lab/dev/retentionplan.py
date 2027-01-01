@@ -291,6 +291,13 @@ def runs(ci: Path) -> list[tuple[Path, dict[str, Any], datetime]]:
     return out
 
 
+def _quiet_s(ci: Path, sha: str, now: datetime) -> float:
+    """Seconds since anything of *sha* moved, its tree's own checkout included."""
+    tree = ci / 'runs' / sha / 'tree'
+    worked = worked_s_ago(ci, sha, now)
+    return min(worked, idle_for(tree, now).total_seconds()) if tree.is_dir() else worked
+
+
 def in_flight(
     ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], occupied: Iterable[str] | None,
     held: Iterable[str] = (),
@@ -304,7 +311,8 @@ def in_flight(
     so one without it is finished, verdict or none: measured 2026-12-22, 49 such trees were kept for ``abandon`` and
     filled an account to 88 % of its files. One whose round (``current``) left the queue ungathered past ``min_age``
     was superseded or released too: with the queue read (*occupied* not ``None``), such a run is active only within
-    :data:`~dev_lab.dev.retentionqueue.SETTLE_S` of the last work in it (integrator D291).
+    :data:`~dev_lab.dev.retentionqueue.SETTLE_S` of the last work in it (integrator D291). So is one prepared and
+    never submitted that no run file names: 18 of 96 held a full account's files on 2027-01-01, 5 had a job.
     """
     young = timedelta(seconds=policy.min_age)
     states = runs(ci)
@@ -316,8 +324,9 @@ def in_flight(
     waiting = {path.name for path, state, when in states
                if 'record' not in state and not state.get('current') and now - when < abandon}  # fmt: skip
     if occupied is not None:
-        ended = {path.name for path, state, _ in states if state.get('current')} & shas
-        shas -= {sha for sha in ended if worked_s_ago(ci, sha, now) >= SETTLE_S}
+        named = set(held) | set(live)
+        ended = {path.name for path, state, _ in states if state.get('current') or path.name not in named} & shas
+        shas -= {sha for sha in ended if _quiet_s(ci, sha, now) >= SETTLE_S}
     return (shas - recorded) | (waiting & set(held)) | set(live) | set(occupied or ())
 
 
@@ -403,7 +412,7 @@ def cluster_plan(
             tree,
             'tree-not-in-flight',
             keep=kept_streams(ci, tree.parent.name, unrecorded.get(tree.parent.name)),
-            idle_hours=RECHECK_HOURS if tree.parent.name in finished else policy.min_age / _HOUR,
+            idle_hours=RECHECK_HOURS if tree.parent.name in finished else SETTLE_S / _HOUR,
         )
         for tree in _trees(ci)
         if tree.parent.name not in kept and (occupied is not None or tree.parent.name in finished)
