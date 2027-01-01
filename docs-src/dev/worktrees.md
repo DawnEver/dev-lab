@@ -59,6 +59,11 @@ each removal deletes a tree's `.venv` (~12.8k files, ~12 s measured 2026-11-17),
 trees outran an agent's 50-minute shell. The exact
 criteria are in [auto mode runs the doors](auto-doors.md).
 
+A file whose one copy lies in a tree keeps that tree. A repository that has such files (an imported original a lock
+names and nobody has sent) declares the command that lists them, `[tool.dev_lab.worktrees] sole_holding = { ask = [...],
+names = "..." }`: `--remove` and the sweep run it in the tree, and keep the tree while a line of its answer carries
+*names* or while it does not answer. The line shown carries the file's own door (`dev_lab.dev.soleholding`).
+
 The machine reclaims ON A CLOCK too: every `Stop` of every family session
 (`dev_lab.dev.machinehooks`) detaches `python -m dev_lab.dev.machinereclaim`, at most once per 6 h unless a
 volume is under its `[storage]` floor. One pass walks every `[repos]` checkout -- merged, clean, idle lanes lose their
