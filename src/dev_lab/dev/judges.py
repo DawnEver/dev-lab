@@ -19,11 +19,11 @@ from typing import Final
 from lab_commons.log import emit
 
 from dev_lab.dev.branchlocal import integration_ref
-from dev_lab.dev.changeselect import changed_paths
+from dev_lab.dev.changeselect import changed_paths, work_since
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.rangebase import NoMergeBaseError, range_base
 
-__all__ = ['JUDGES', 'judged_by', 'judging', 'widened']
+__all__ = ['JUDGES', 'change_of', 'judged_by', 'judging', 'widened']
 
 #: ``pr/<task>/<feature>``: a branch with at least this many slashes names its task.
 _TASK_DEPTH: Final = 2
@@ -61,6 +61,17 @@ def _base(root: Path) -> str | None:
     refs = (f'refs/remotes/origin/pr/{task}/integration' if task else None, integration_ref(root))
     ref = next((ref for ref in refs if ref and git_out(root, 'rev-parse', '--verify', '--quiet', ref)), None)
     return range_base(root, ref, 'HEAD') if ref else None
+
+
+def change_of(root: Path) -> tuple[str, tuple[str, ...]] | None:
+    """``(its base, the repo-relative paths)`` of the branch's change, uncommitted work included; ``None``: no base."""
+    try:
+        base = _base(root)
+        if base is None:
+            return None
+        return base, tuple(work_since(root, base))
+    except ValueError, NoMergeBaseError:
+        return None
 
 
 def judging(root: Path, asked: tuple[str, ...]) -> tuple[str, ...]:

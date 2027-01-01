@@ -30,7 +30,7 @@ import io
 import shutil
 import sys
 import sysconfig
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import IO, Final
 
@@ -168,9 +168,9 @@ def _files(root: Path) -> tuple[str, ...]:
     return tuple(path for path in done.stdout.split('\0') if path and (root / path).is_file())
 
 
-def check(root: Path, *, handle: IO[str], write: bool = False) -> int:
-    """Run typos over *root*'s checked files, its findings into *handle*; ``CLEAN``, ``FOUND`` or ``ERRORED``."""
-    files = _files(root)
+def check(root: Path, *, handle: IO[str], write: bool = False, paths: Sequence[str] = ()) -> int:
+    """Run typos over *root*'s checked files (those of *paths*, when given); ``CLEAN``, ``FOUND`` or ``ERRORED``."""
+    files = tuple(path for path in _files(root) if not paths or path in paths)
     upstream = published(root)
     local = _local_blobs(root, (path for path in files if path in upstream))
     return check_files(root, checked(files, upstream=upstream, local=local), handle=handle, write=write)
@@ -217,8 +217,9 @@ def main(argv: list[str] | None = None) -> int:
     """Check the tree at the working directory; ``--write`` fixes the unambiguous findings first."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.spelling', description=__doc__.splitlines()[0])
     parser.add_argument('--write', action='store_true', help='fix every unambiguous finding in place')
+    parser.add_argument('paths', nargs='*', help='only these tracked files, relative to the checkout (default: all)')
     parsed = parser.parse_args(argv)
-    return check(Path.cwd(), handle=sys.stdout, write=parsed.write)
+    return check(Path.cwd(), handle=sys.stdout, write=parsed.write, paths=parsed.paths)
 
 
 if __name__ == '__main__':

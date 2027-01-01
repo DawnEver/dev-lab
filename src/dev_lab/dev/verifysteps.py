@@ -44,6 +44,7 @@ from dev_lab.dev._verify_coverage import (
     land_coverage,
 )
 from dev_lab.dev._verify_native import native_selection, native_steps
+from dev_lab.dev._verify_scope import scoped_steps
 from dev_lab.dev.codeplace import scratch_placement
 from dev_lab.dev.datedlog import own_log
 from dev_lab.dev.envseat import EnvironmentSeat
@@ -429,7 +430,7 @@ def run_verify(
         with seat.held(), path.open('w', encoding='utf-8') as handle:
             if hooks:
                 reports.append(read_hooks(root, handle=handle))
-            for name, arguments in LINT_STEPS:
+            for name, arguments in scoped_steps(root, LINT_STEPS, pytest_args):
                 reports.append(
                     _READERS.get(name, read_lint)(
                         name, _tee([sys.executable, '-m', *lint_arguments(root, arguments)], cwd=root, handle=handle)

@@ -139,7 +139,7 @@ def test_a_flat_record_is_refused_as_unkeyed_with_its_door(tmp_path: Path) -> No
     text = out.getvalue()
     assert 'platform -> { owner -> count' in text
     assert 'nest it under the platform it was measured on: linux = { alpha = 1 }' in text
-    assert typecheck._DETAILS in text
+    assert typecheck.DETAILS in text
 
 
 def test_a_repo_without_the_base_is_not_judged_and_says_so(tmp_path: Path) -> None:

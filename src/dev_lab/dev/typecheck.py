@@ -59,12 +59,13 @@ from dev_lab.dev._typecheck_room import free_memory, platform_workers, room
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from dev_lab.dev._ownerdag_tree import PythonTree
 
 __all__ = [
     'CLEAN',
+    'DETAILS',
     'ERRORED',
     'FOUND',
     'INSTALL_DOOR',
@@ -75,6 +76,7 @@ __all__ = [
     'counts',
     'crash_diagnosis',
     'main',
+    'measure',
     'owner',
     'platform_key',
     'problems',
@@ -95,7 +97,7 @@ _RECORD_DOOR: Final = 'record it once with `python -m dev_lab.dev.typecheck --re
 #: ``sys.platform`` -> the record's key and pyright's ``--pythonplatform`` value.
 _PLATFORMS: Final = {'linux': ('linux', 'Linux'), 'win32': ('windows', 'Windows'), 'darwin': ('darwin', 'Darwin')}
 _KEYS: Final = dict(_PLATFORMS.values())
-_DETAILS: Final = 'details: docs-src/dev/refusals.md#types-ratchet (dev-lab)'
+DETAILS: Final = 'details: docs-src/dev/refusals.md#types-ratchet (dev-lab)'
 
 
 def command() -> tuple[str, ...] | None:
@@ -178,7 +180,7 @@ def _recorded(root: Path, key: str) -> tuple[bool, dict[str, dict[str, int]]]:
     if not shaped:
         msg = (
             f'[tool.dev_lab.typecheck.errors] must map platform -> {{ owner -> count >= 0 }} '
-            f'(platforms {sorted(_KEYS)}), not {errors!r} -- {_shape_door(cast("object", errors), key)}\n{_DETAILS}'
+            f'(platforms {sorted(_KEYS)}), not {errors!r} -- {_shape_door(cast("object", errors), key)}\n{DETAILS}'
         )
         raise ValueError(msg)
     records = {str(k): {str(o): int(c) for o, c in r.items()} for k, r in errors.items()}
@@ -214,7 +216,7 @@ def crash_diagnosis(returncode: int, stderr: str, stdout: str) -> str:
     """Pyright's own first error lines, the cause named from them and its door. Pure over its arguments."""
     said = [line for line in (stderr.splitlines() + stdout.splitlines()) if line.strip()][:_CRASH_LINES]
     lowered = '\n'.join(said).lower()
-    cause, remedy = 'an unclassified crash', f'run `python -m pyright` in the checkout and read its error; {_DETAILS}'
+    cause, remedy = 'an unclassified crash', f'run `python -m pyright` in the checkout and read its error; {DETAILS}'
     for words, named, door in _CRASH_CAUSES:
         if any(word in lowered for word in words):
             cause, remedy = named, door
@@ -226,10 +228,11 @@ def crash_diagnosis(returncode: int, stderr: str, stdout: str) -> str:
     )
 
 
-def _measure(root: Path, pyright: tuple[str, ...], key: str) -> dict[str, object]:
-    argv = [*pyright, '--outputjson', '--pythonplatform', _KEYS[key], '--pythonpath', sys.executable]
+def measure(root: Path, pyright: tuple[str, ...], key: str, *, paths: Sequence[str] = ()) -> dict[str, object]:
+    """Pyright's JSON report on *root* for platform *key*: the whole tree, or *paths* alone."""
+    argv = [*pyright, '--outputjson', '--pythonplatform', _KEYS[key], '--pythonpath', sys.executable, *paths]
     try:
-        with room(root, key, BOUND_S):
+        with room(root, key, BOUND_S, files=len(paths)):
             done = _door.run(
                 argv,
                 cwd=root,
@@ -242,14 +245,14 @@ def _measure(root: Path, pyright: tuple[str, ...], key: str) -> dict[str, object
             )
     except Refused as full:
         msg = (
-            f'{RULE_ID}: the {key} types were not judged, the box had no room: {full}\nDoor: run it again; {_DETAILS}\n'
+            f'{RULE_ID}: the {key} types were not judged, the box had no room: {full}\nDoor: run it again; {DETAILS}\n'
         )
         raise PyrightCrashedError(msg) from None
     except subprocess.TimeoutExpired:
         msg = (
             f'{RULE_ID}: pyright did not finish within {BOUND_S} s for {key} (one run takes ~4 min): the host stalled\n'
             f'Door: rerun `python -m dev_lab.dev.typecheck --platform {key}` alone; still stalled, report the host; '
-            f'{_DETAILS}\n'
+            f'{DETAILS}\n'
         )
         raise PyrightCrashedError(msg) from None
     if done.returncode >= ERRORED:
@@ -288,7 +291,7 @@ def _measured(root: Path, handle: IO[str], key: str) -> tuple[dict[str, int], di
         handle.write(f'pyright is not installed in {sys.prefix}: {INSTALL_DOOR}\n')
         return ERRORED
     try:
-        report = _measure(root, pyright, key)
+        report = measure(root, pyright, key)
     except PyrightCrashedError as exc:
         handle.write(str(exc))
         return ERRORED
@@ -328,7 +331,7 @@ def check(
     if key not in records:
         handle.write(
             f'{RULE_ID}: [tool.dev_lab.typecheck.errors] has no {key} record ({sum(measured.values())} type error(s) '
-            f'measured) -- {_RECORD_DOOR.format(flag=flag)}\n{_DETAILS}\n'
+            f'measured) -- {_RECORD_DOOR.format(flag=flag)}\n{DETAILS}\n'
         )
         return FOUND
     recorded = records[key]
@@ -343,7 +346,7 @@ def check(
         )
         return FOUND if risen else CLEAN
     found = problems(measured, recorded)
-    lines = [f'{RULE_ID}: {len(found)} {key} refusal(s)', *found, f'door: {_DOOR}', _DETAILS] if found else []
+    lines = [f'{RULE_ID}: {len(found)} {key} refusal(s)', *found, f'door: {_DOOR}', DETAILS] if found else []
     # A pass is not spelled `<RULE>: ...`, the shape of a refusal: the wall recorder would log it as a doorless wall.
     below = slack(measured, recorded)
     held = (

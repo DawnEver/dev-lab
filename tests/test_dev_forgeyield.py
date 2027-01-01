@@ -90,11 +90,12 @@ def _run(ref: str, sha: str, *, phase: str = forgerunstate.SUBMITTED, jobs: tupl
 
 
 def _preempt(
-    runs: list[Run], cluster: _Cluster, client: _Client, said: list[str], alarms: list[Alarm]
-) -> forgeyield.Preempted:
+    runs: list[Run], cluster: _Cluster, client: _Client, said: list[str], alarms: list[Alarm],
+    *, first: tuple[str, ...] = (),
+) -> forgeyield.Preempted:  # fmt: skip
     return forgeyield.preempt(
         runs, integration=INTEGRATION, trunk=TRUNK, cluster=cast('forgerunstate.Cluster', cluster),
-        client=cast('Client', client), lease=HOURS6, say=said.append, alarm=alarms.append,
+        client=cast('Client', client), lease=HOURS6, say=said.append, alarm=alarms.append, first=first,
     )  # fmt: skip
 
 
@@ -122,6 +123,43 @@ def test_a_queued_integration_run_holds_pr_claims_and_withdraws_their_unstarted_
     assert 'b' * 40 not in held, 'the released run is dropped'
     assert held['c' * 40].yielded_to == 'a' * 40, 'the started run is kept, draining'
     assert cluster.cut == [], 'a started task within its deadline is never cancelled'
+
+
+def test_what_the_user_put_first_makes_a_queued_head_give_its_cores_back() -> None:
+    """Live 2027-01-01: a batch put first waited over two hours behind 30 queued tasks of a lower head.
+
+    PLANTED CONTROLS: without the label nothing yields, and integration and trunk keep their jobs beside it.
+    """
+    batch, lower, trunk = _run('pr/i/integration', 'a' * 40), _run('pr/x', 'b' * 40), _run(TRUNK, 'd' * 40)
+    line = _run(INTEGRATION, 'e' * 40)
+    cluster, client, said, alarms = _Cluster(), _Client(), [], []
+    cluster.started['e' * 40] = [Started('9_0', 900.0, 3600.0)]
+    runs = [lower, batch, line, trunk]
+    done = _preempt(runs, cluster, client, said, alarms)
+    assert (done.holds, cluster.withdrawn) == (None, [])
+    done = _preempt(runs, cluster, client, said, alarms, first=('pr/i/integration',))
+    assert cluster.withdrawn == ['b' * 40]
+    assert [one.sha for one in done.runs] == ['a' * 40, 'e' * 40, 'd' * 40]
+    assert done.holds is not None
+    assert 'a' * 12 in done.holds(_candidate('pr/z'))
+    assert done.holds(_candidate('pr/i/integration')) == done.holds(_candidate(INTEGRATION)) == ''
+
+
+def test_the_refs_the_user_put_first_are_read_from_the_open_pulls(monkeypatch: pytest.MonkeyPatch) -> None:
+    pulls = [
+        SimpleNamespace(head='pr/a', labels=('kind:bug', forgeyield.USER_LABEL)),
+        SimpleNamespace(head='pr/b', labels=()),
+    ]
+    monkeypatch.setattr(forgeyield, 'pr_list', lambda _client, *, state: pulls if state == 'open' else [])
+    said: list[str] = []
+    assert forgeyield.user_refs(cast('Client', _Client()), said.append) == ('pr/a',)
+
+    def silent(_client: Client, *, state: str) -> list[object]:
+        raise OSError(state)
+
+    monkeypatch.setattr(forgeyield, 'pr_list', silent)
+    assert forgeyield.user_refs(cast('Client', _Client()), said.append) == (), 'a tick goes on without the forge'
+    assert len(said) == 1
 
 
 def test_a_seat_held_to_a_branch_makes_it_yield_to_no_integration_run() -> None:
