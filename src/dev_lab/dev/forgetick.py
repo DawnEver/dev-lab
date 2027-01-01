@@ -324,7 +324,7 @@ def tick(
     (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first. *only*, a PR number, narrows the
     pass to the requests its head carries (D124(1): a research seat's one on-demand pass, ``forge request --run``).
     *say* hears each line the moment the tick adds it; *unsubmitted_held* names the unsubmitted runs *running* holds.
-    *cores_held* is the cluster standing's concurrent-core line (:func:`dev_lab.dev.forgeslurm.cores_held`), said
+    *cores_held* is the cluster standing's concurrent-core line (:func:`dev_lab.dev.hpcusage.cores_held`), said
     on a ``cpu`` refusal; ``''`` on a box. *request_cap* is the seat grant's request cap and its source
     (:attr:`lab_commons.hpc.grants.Grant.request_cores`), what its running requests may hold together.
     """

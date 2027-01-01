@@ -18,8 +18,8 @@ from lab_commons.compute.model import Candidate, Resources, Supply
 from lab_commons.hpc.grants import Grant
 from lab_commons.hpc.slurm import Held, Quota, Snapshot
 
-from dev_lab.dev.forgeslurm import cores_held
 from dev_lab.dev.forgetake import ClaimPass
+from dev_lab.dev.hpcusage import cores_held
 
 NOW = datetime(2026, 12, 4, tzinfo=UTC)
 WANTED = Candidate('r', 'main', 'a' * 40, 'base', 'part', NOW, 'slurm:u')

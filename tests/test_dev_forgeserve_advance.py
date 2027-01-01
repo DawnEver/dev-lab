@@ -14,8 +14,10 @@ from typing import Any, cast
 
 import pytest
 from lab_commons.config import CONFIG_ENV
+from lab_commons.hpc.plan import Unplaceable
+from lab_commons.hpc.run import NoRoom
 
-from dev_lab.dev import _forgeserve_advance, forgerun, forgerunstate
+from dev_lab.dev import _forgeserve_advance, forgerun, forgerunstate, hpcusage
 
 SHA = 'c' * 40
 
@@ -44,3 +46,34 @@ def test_a_run_that_cannot_advance_keeps_its_mtime(monkeypatch: pytest.MonkeyPat
 
 def test_planted_control_an_advanced_run_is_marked_reached(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert _advance(monkeypatch, tmp_path, lambda _root, run, **_k: run) > 1.0
+
+
+_LISTED = """run-aaaaaaaaaaaa-base|PENDING|4
+run-aaaaaaaaaaaa-base|PENDING|4
+run-bbbbbbbbbbbb-cargo|RUNNING|2
+run-aaaaaaaaaaaa-base|RUNNING|1
+"""
+
+
+def test_the_runs_holding_the_cores_are_named_the_most_first() -> None:
+    held = 'run-aaaaaaaaaaaa-base 1 running + 8 queued, run-bbbbbbbbbbbb-cargo 2 running + 0 queued'
+    assert hpcusage.held_by(_LISTED) == held
+    assert not hpcusage.held_by('\nslurm: a line of another shape\n')
+
+
+@pytest.mark.parametrize('full', [NoRoom('headroom 0 CPU'), Unplaceable('headroom 0 CPU')])
+def test_a_wait_for_cores_says_who_holds_them(full: Exception) -> None:
+    """2027-01-01: a batch waited an hour on cores the queued tasks of other heads held, and no line said whose.
+
+    PLANTED CONTROLS: another cause asks Slurm nothing, and a Slurm that does not answer leaves the wait as it was.
+    """
+    slurm = cast(Any, SimpleNamespace(holders=lambda: hpcusage.held_by(_LISTED)))
+    said = _forgeserve_advance._why_it_waits(full, slurm)
+    assert said.startswith('headroom 0 CPU; the cores are held by: run-aaaaaaaaaaaa-base 1 running + 8 queued')
+    assert _forgeserve_advance._why_it_waits(ValueError('no node'), cast(Any, object())) == 'no node'
+
+    def silent() -> str:
+        msg = 'squeue timed out'
+        raise RuntimeError(msg)
+
+    assert _forgeserve_advance._why_it_waits(full, cast(Any, SimpleNamespace(holders=silent))) == 'headroom 0 CPU'

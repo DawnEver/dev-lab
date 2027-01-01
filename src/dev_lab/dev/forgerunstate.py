@@ -106,7 +106,7 @@ class Standing:
 
     *ceiling_gb* is the most memory one task may ask of any grant (:func:`lab_commons.hpc.plan.grantable_gb`;
     ``None``: no ceiling), the bound a cluster part's demand is held to. *cores_held* names each grant's
-    concurrent-core ceiling against what its pending and running tasks hold (:func:`dev_lab.dev.forgeslurm.cores_held`;
+    concurrent-core ceiling against what its pending and running tasks hold (:func:`dev_lab.dev.hpcusage.cores_held`;
     ``''``: no ceiling), what a ``cpu`` refusal says. *request_cap* is the seat grant's request cap and its source
     (:attr:`lab_commons.hpc.grants.Grant.request_cores`), what its running test requests may hold together.
     """
@@ -201,6 +201,9 @@ class Cluster(Protocol):
 
     def strays(self, held: Callable[[], set[str]]) -> list[str]:
         """Cancel every forge job (``run-<sha12>...``) whose name *held* does not return; the ids cancelled."""
+
+    def holders(self) -> str:
+        """Which runs hold this account's cores, running and queued apart; ``''`` when none does."""
 
     def stalled(self) -> list[Stalled]:
         """Cancel every RUNNING forge task of this account past its stall bound, whatever its run; those cancelled."""
