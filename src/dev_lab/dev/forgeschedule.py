@@ -101,6 +101,7 @@ from dev_lab.dev._forgeschedule_requests import request_candidates
 from dev_lab.dev._forgeschedule_since import waiting_since, walks
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.fetchedrefs import commit_times, landed_refs, origin_tips, ref_usage
+from dev_lab.dev.forgeabsorbed import unabsorbed
 from dev_lab.dev.forgealarm import STARVED, Alarm
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND
 from dev_lab.dev.forgeorigin import head_login, origin_hosts
@@ -311,15 +312,16 @@ def served_refs(
         [(policy.integration, integration, INTEGRATION, (), 0, '')] if integration else []
     )
     # A draft is served as any PR (D395 overrides D53 for queuing): it gets a verdict, never readiness.
-    for pull in optional('open pull requests', lambda: pr_list(client), say):
+    pulls = optional('open pull requests', lambda: pr_list(client), say)
+    for pull in pulls:
         sha = tips.get(pull.head, pull.head_sha)
         into = pull.base == policy.integration and pull.head != policy.integration and sha
         if into and landing(root, pull.head, schedule, policy):  # D558: a per-feature PR head lands nothing
             refs.append((pull.head, sha, PR, pull.labels, pull.number, pull.author))
     served = {ref for ref, *_ in refs}
-    for branch, sha in sorted(tips.items()):  # D558: a task's integration branch is its PR head, PR opened or not
-        if taskhead.task_of(branch) is not None and branch not in served:
-            refs.append((branch, sha, PR, (), 0, ''))
+    # D558: a task's integration branch is its PR head, PR opened or not
+    alone = unabsorbed(root, tips, served, pulls, policy.integration)
+    refs += [(branch, sha, PR, (), 0, '') for branch, sha in alone]
     served = {ref for ref, *_ in refs}
     trains = train_refs(root)
     for branch, sha in sorted(tips.items()):

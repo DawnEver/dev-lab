@@ -2121,7 +2121,7 @@ def test_a_request_run_whose_head_moved_landed_or_is_gone_releases_its_seat_sayi
     monkeypatch.setattr(forgesupersede, 'data_only', lambda _root, _a, _b: False)
     monkeypatch.setattr(forgesupersede, 'coalesced', lambda _root, _ref: False)  # a request never needs coalescing
     run = _request_run(home)
-    tip = forgesupersede.superseding_tip(home, run)
+    tip = forgesupersede.superseding_tip(home, run, cast('Any', None), lambda _line: None)
     if not superseded:
         assert tip == ''
         return
