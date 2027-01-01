@@ -334,6 +334,22 @@ def test_a_background_run_of_a_live_session_is_kept_though_its_shell_is_dead(tmp
     assert _owned(census, tmp_path, {48996: 5}) == []
 
 
+def test_a_script_is_kept_when_only_the_program_under_it_names_its_live_session(tmp_path: Path) -> None:
+    """2027-01-01: Git Bash shows a reader no variable it was given; four live proof runs were stopped for it.
+
+    PLANTED CONTROLS: a tree in which no process names one, and one whose named session is gone, are reaped.
+    """
+    session = _p(5, 2, _CLAUDE, age=90000.0, exe=_CLAUDE)
+    script = [
+        _p(100, 999, 'bash.exe D:/w/scratch/go.sh Proof.lean', age=1500.0),
+        _p(101, 100, 'bash.exe D:/w/scratch/go.sh Proof.lean', age=1499.0),
+        _p(102, 101, 'lean.exe Proof.lean', age=1499.0),
+    ]
+    assert _owned([session, *script], tmp_path, {102: 5}) == []
+    assert _owned([session, *script], tmp_path, {}) == [100]
+    assert _owned(script, tmp_path, {102: 5}) == [100]
+
+
 def test_a_session_whose_client_updated_itself_still_owns_its_runs(tmp_path: Path) -> None:
     """Measured 2026-12-22: the running client's file is renamed by its update, and its runs lost their owner."""
     session = _p(5, 2, 'C:/bin/claude.EXE --continue', age=90000.0, exe='C:/bin/claude.exe.old.1797507001516.6392')
