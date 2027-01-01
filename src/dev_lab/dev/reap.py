@@ -241,19 +241,25 @@ def _inside_bound(table: Mapping[int, Process], one: Process) -> float | None:
 
 
 def _session_lives(table: Mapping[int, Process], one: Process, owner: Callable[[int], int | None]) -> int | None:
-    """The live agent session *one*'s environment names as its owner (:mod:`dev_lab.dev.sessionowner`); else ``None``.
+    """The live agent session the environment of *one*, or of a process under it, names as its owner; else ``None``.
 
     A harness backgrounds a run under a per-call shell that exits by design, so a live session's background run
     always has a dead parent (2026-12-05: four integrator landings, ``timeout 1500 python -m dev_lab.dev.forge pr
     breakglass``, were reaped as family-module orphans). While the session it names lives -- this reaper's or any
     other -- the tree is no one's leak, whatever its parent chain or budget says.
+
+    The whole tree is asked (:mod:`dev_lab.dev.sessionowner`): Git Bash shows an outside reader none of the variables
+    it was given, and the native program it runs shows them all (MEASURED 2027-01-01: 5 against 131; four proof runs
+    of a live session were stopped that day under their ``bash <tree>/scratch/go.sh``).
     """
-    pid = owner(one.pid)
-    session = table.get(pid) if pid is not None else None
-    if session is None or not _is_session(session):
-        return None
-    recycled = session.age_s is not None and one.age_s is not None and session.age_s < one.age_s
-    return None if recycled else session.pid
+    for pid in (one.pid, *sorted(_subtree(table, one.pid) - {one.pid})):
+        named = owner(pid)
+        session = table.get(named) if named is not None else None
+        if session is None or not _is_session(session):
+            continue
+        if session.age_s is None or one.age_s is None or session.age_s >= one.age_s:  # else the pid was recycled
+            return session.pid
+    return None
 
 
 def _orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Signature]) -> Finding | None:
