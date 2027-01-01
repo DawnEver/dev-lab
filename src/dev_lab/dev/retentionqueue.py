@@ -8,8 +8,11 @@ queue that cannot be read proves nothing: :func:`slurm_occupied` answers ``None`
 finished run's tree, and :data:`UNREAD_QUEUE` is the line it says, naming the cause and the door.
 
 A RUN FILE (``forge-runs/``) IS LIVE ONLY WHILE THE QUEUE PROVES IT (:func:`live_run_files`): a job it names is
-queued or running, or it is younger than the bound (a claim before its submit, a prep that just ended and waits for
-the next tick to plan its round -- measured 2026-12-01). Anything else is
+queued or running; or it names none yet and is younger than the bound (a claim before its submit); or its jobs have
+left the queue and its run was worked in within :data:`SETTLE_S` (a prep that just ended and waits for the next tick
+to plan its round -- measured 2026-12-01). The file's own age says nothing once it names jobs: every tick writes it
+again, so on 2027-01-01 five runs whose jobs had been gone for hours read 0 h old, held a third of a full account,
+and the full account would not take the tasks that would have ended them (integrator D291). Anything else is
 STALE -- its jobs ended and no tick will settle it (a retired repo's, measured 2026-12-01 on a verification account:
 150 h old, 32 jobs gone, holding a 926 k-file run "in flight") -- so it keeps nothing and goes itself.
 """
@@ -26,7 +29,16 @@ from typing import Any, Final
 import lab_commons.launch as _door
 from lab_commons.hpc.slurm import WORKDIRS_COMMAND, parse_workdirs
 
-__all__ = ['QUEUED_IDS_COMMAND', 'UNREAD_QUEUE', 'live_run_files', 'occupied_shas', 'queued_ids', 'slurm_occupied']
+from dev_lab.dev._retention_paths import entries, run_tree
+
+__all__ = [
+    'QUEUED_IDS_COMMAND', 'SETTLE_S', 'UNREAD_QUEUE', 'live_run_files', 'occupied_shas', 'queued_ids',
+    'slurm_occupied', 'worked_s_ago',
+]  # fmt: skip
+
+#: How long a run whose jobs have all left the queue still counts as in flight, in seconds since it was last worked
+#: in: the ticks that gather it or plan its next round come within this.
+SETTLE_S: Final = 3600.0
 
 #: This account's queued and running job ids (an array task prints ``<job>_<task>``).
 QUEUED_IDS_COMMAND: Final = ('squeue', '--me', '-h', '-t', 'PENDING,RUNNING', '-o', '%i')
@@ -67,10 +79,21 @@ def queued_ids(run: Callable[..., Any] = _door.run) -> set[str] | None:
     )
 
 
-def live_run_files(store: Path, *, queued: set[str] | None, now: datetime, bound: float) -> tuple[set[str], list[Path]]:
+def worked_s_ago(root: Path, sha: str, now: datetime) -> float:
+    """Seconds since anything worked in ``<root>/runs/<sha>``: a part's directory, its entries, the tree's streams."""
+    lab = run_tree(root, sha) / '.lab-ci'
+    parts = [one for one in entries(root / 'runs' / sha) if one.is_dir() and one.name != 'tree']
+    places = [*parts, *(each for part in parts for each in entries(part)), lab, *(entries(lab) if lab.is_dir() else ())]
+    return min((now.timestamp() - one.stat().st_mtime for one in places if one.exists()), default=float('inf'))
+
+
+def live_run_files(
+    store: Path, *, queued: set[str] | None, now: datetime, bound: float, root: Path
+) -> tuple[set[str], list[Path]]:
     """``(live shas, stale files)`` of the run files in *store* (module docstring); an unread queue keeps all live.
 
-    A file that cannot be read is live by its sha in the name when it has one: an unprovable run is in flight.
+    *root* is the account's root, whose ``runs/<sha>`` says when a run was last worked in. A file that
+    cannot be read is live by its sha in the name when it has one: an unprovable run is in flight.
     """
     live: set[str] = set()
     stale: list[Path] = []
@@ -80,8 +103,8 @@ def live_run_files(store: Path, *, queued: set[str] | None, now: datetime, bound
             sha, jobs = str(raw['sha']), {str(j) for j in raw.get('job_ids') or ()}
         except OSError, ValueError, KeyError, TypeError, AttributeError:
             continue
-        young = now.timestamp() - path.stat().st_mtime < bound
-        if queued is None or jobs & queued or young:
+        fresh = worked_s_ago(root, sha, now) < SETTLE_S if jobs else now.timestamp() - path.stat().st_mtime < bound
+        if queued is None or jobs & queued or fresh:
             live.add(sha)
         else:
             stale.append(path)

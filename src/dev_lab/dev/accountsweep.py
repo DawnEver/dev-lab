@@ -4,11 +4,12 @@ A DEADLOCK, measured 2026-11-22: an account at its FILE quota (2,019,981 of 2,02
 ("unable to create temporary file: Disk quota exceeded"), so ``hpcaccount retention`` ran the kit's OLD retention
 there -- no rule for what filled it -- and freed ten files. The cleanup must not depend on the account's kit.
 
-So the workstation STREAMS THIS FILE to the account's interpreter on stdin (``python - <spec>``,
+So the workstation STREAMS THIS PROGRAM to the account's interpreter on stdin (``python - <spec>``,
 :func:`dev_lab.dev.hpcaccount.storage.streamed_rules_command`): the rules are always the caller's version and NOTHING IS
 WRITTEN on the account -- no temp file, no checkout, no import of the kit. It therefore imports nothing but the
-standard library and holds NO LIST of its own: what an old copy is, and the names of the environment pointer,
-arrive in the spec from their one source (:mod:`dev_lab.dev.oldcopies`, :mod:`dev_lab.dev.venvpointer`).
+standard library and its own half, :mod:`dev_lab.dev._accountruns`, streamed with it, and holds NO LIST of its own:
+what an old copy is, and the names of the environment pointer, arrive in the spec from their one source
+(:mod:`dev_lab.dev.oldcopies`, :mod:`dev_lab.dev.venvpointer`).
 
 THE RULES THAT RUN IN THIS MODE -- the ones that matter on a full account:
 
@@ -76,8 +77,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
+from dev_lab.dev._accountruns import finished_runs, held_for_kit, real_path, tree_caches
+
 __all__ = [
-    'DOOMED', 'EVENT', 'LEFT_BEHIND', 'SWEPT', 'UV_TMP', 'VENV', 'candidates', 'crontab', 'finished_runs', 'main',
+    'DOOMED', 'EVENT', 'LEFT_BEHIND', 'SWEPT', 'UV_TMP', 'VENV', 'candidates', 'crontab', 'main',
     'owner', 'processes', 'queue', 'referenced', 'sweep',
 ]  # fmt: skip
 
@@ -91,10 +94,6 @@ DOOMED = '.retention-doomed'
 #: Beside a run's parts: its finished tree's build caches are gone; the cache rule does not walk it again.
 SWEPT = '.retention-caches-swept'
 _OWNER = stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC
-
-
-def _real(path: object) -> str:
-    return os.path.realpath(str(path))
 
 
 def _holds(holder: str, path: str) -> bool:
@@ -151,59 +150,10 @@ def queue() -> str | None:
     return None if done.returncode else done.stdout or ''
 
 
-def _mtime(path: Path) -> float:
-    try:
-        return path.lstat().st_mtime
-    except OSError:
-        return time.time()  # unreadable reads as just touched: kept
-
-
-def _parts_recorded(run: Path, record: str) -> bool:
-    """Whether *run* holds parts and every part's ``state.json`` names *record* (unreadable: not recorded)."""
-    parts = [p for p in run.iterdir() if p.is_dir() and p.name != 'tree']  # the markers are files
-    for part in parts:
-        try:
-            state = json.loads((part / 'state.json').read_text(encoding='utf-8'))
-        except OSError, ValueError:
-            return False
-        if not isinstance(state, dict) or record not in state:
-            return False
-    return bool(parts)
-
-
-def finished_runs(root: Path, record: str, jobs: str | None) -> list[tuple[Path, float]]:
-    """Each ``(tree, seconds idle)`` of a FINISHED run under *root* no job of *jobs* names (``None``: none is)."""
-    runs = root / 'runs'
-    if jobs is None or not runs.is_dir():
-        return []
-    found = []
-    for run in sorted(runs.iterdir()):
-        tree = run / 'tree'
-        if not tree.is_dir() or run.name in jobs or not _parts_recorded(run, record):
-            continue
-        lab = tree / '.lab-ci'
-        touched = [tree, *run.glob('*/state.json'), *([lab, *lab.iterdir()] if lab.is_dir() else [])]
-        found.append((tree, time.time() - max(_mtime(one) for one in touched)))
-    return found
-
-
-def _tree_caches(tree: Path, spec: dict[str, Any]) -> list[Path]:
-    """What a finished *tree*'s jobs built: the spec's caches, its ``__pycache__``s, its non-current venvs."""
-    found = [tree / one for one in spec['tree_caches'] if (tree / one).is_dir()]
-    skip = {'.git', spec['envs'], *(Path(one).name for one in spec['tree_caches'])}
-    for here, dirs, _ in os.walk(tree):
-        if spec['pycache'] in dirs:
-            found.append(Path(here, spec['pycache']))
-        dirs[:] = [d for d in dirs if d != spec['pycache'] and d not in skip]
-    envs, current = tree / spec['envs'], _real(tree / spec['pointer'])
-    found += [env for env in sorted(envs.iterdir()) if env.is_dir() and _real(env) != current] if envs.is_dir() else []
-    return found
-
-
 def _named(path: Path, home: Path, cron: str) -> bool:
     spelled = [path.as_posix()]
-    if _holds(_real(home), _real(path)) and path != home:
-        rest = Path(_real(path)).relative_to(_real(home)).as_posix()
+    if _holds(real_path(home), real_path(path)) and path != home:
+        rest = Path(real_path(path)).relative_to(real_path(home)).as_posix()
         spelled += [f'~/{rest}', f'$HOME/{rest}', f'${{HOME}}/{rest}']
     named = re.compile('|'.join(f'{re.escape(one)}(?![\\w.-])' for one in spelled))
     return any(named.search(line) for line in cron.splitlines() if not line.lstrip().startswith('#'))
@@ -211,16 +161,18 @@ def _named(path: Path, home: Path, cron: str) -> bool:
 
 def referenced(path: Path, *, home: Path, root: Path, cron: str | None, live: list[dict[str, Any]] | None) -> str:
     """Why *path* is still referenced (``''``: nothing references it)."""
-    here = _real(path)
-    if _holds(here, _real(root)):
+    here = real_path(path)
+    if _holds(here, real_path(root)):
         return 'it holds the declared root: the account still lives in it'
-    if any(_holds(here, _real(one)) for one in (sys.executable, sys.prefix, Path.cwd())):
+    if any(_holds(here, real_path(one)) for one in (sys.executable, sys.prefix, Path.cwd())):
         return 'this retention runs from it'
     if cron is None or live is None:
         return f'the {"crontab" if cron is None else "process table"} cannot be read, so nothing is known not to use it'
     if _named(path, home, cron):
         return 'a crontab line still names it'
-    using = [one for one in live if any(_holds(here, _real(word)) for word in (one['exe'], one['cwd'], *one['argv']))]
+    using = [
+        one for one in live if any(_holds(here, real_path(word)) for word in (one['exe'], one['cwd'], *one['argv']))
+    ]
     return 'a live process still uses it: ' + ', '.join(f'pid {one["pid"]}' for one in using) if using else ''
 
 
@@ -242,11 +194,11 @@ def candidates(
     old += [repo / spec['retired_pointer'] for repo in sorted((root / 'repos').glob('*'))]
     found = [(path, LEFT_BEHIND, '') for path in old]
     for envs in sorted((root / 'repos').glob(f'*/{spec["envs"]}')):
-        current = _real(envs.parent / spec['pointer'])
+        current = real_path(envs.parent / spec['pointer'])
         found += [
             (env, VENV, _building(env, cast('str', spec['building']), cast('float', spec['build_wall_s'])))
             for env in sorted(envs.iterdir())
-            if env.is_dir() and _real(env) != current
+            if env.is_dir() and real_path(env) != current
         ]
     building = live is None or queue() != '' or any(Path(one['exe']).name == 'uv' for one in live)
     busy = 'a uv process or a job of the account runs (or one was unread): a build may use it' if building else ''
@@ -267,12 +219,12 @@ def _finished(spec: dict[str, Any], root: Path, rule: str) -> list[tuple[Path, s
     for tree, idle in finished_runs(root, spec['record'], queue()):
         run = tree.parent
         if idle >= window or (run / DOOMED).exists():
-            found.append((tree, rule, ''))
+            found.append((tree, rule, held_for_kit(tree, tree)))
         elif not (run / SWEPT).exists():
-            caches = _tree_caches(tree, spec)
+            caches = tree_caches(tree, spec)
             if not caches and spec.get('apply'):
                 (run / SWEPT).touch()
-            found += [(cache, spec['cache_rule'], '') for cache in caches]
+            found += [(cache, spec['cache_rule'], held_for_kit(cache, tree)) for cache in caches]
     return found
 
 

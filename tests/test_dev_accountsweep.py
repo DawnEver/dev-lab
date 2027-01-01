@@ -20,9 +20,10 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import accountsweep
+from dev_lab.dev import _accountruns, accountsweep
 from dev_lab.dev.hpcaccount.fleet import Target
-from dev_lab.dev.hpcaccount.storage import SWEEP_SOURCE, sweep_spec
+from dev_lab.dev.hpcaccount.storage import sweep_spec
+from dev_lab.dev.hpcaccount.sweepsource import SWEEP_SOURCE
 
 
 def _link(link: Path, target: Path) -> None:
@@ -64,11 +65,14 @@ def _sweep(
 
 
 def test_the_streamed_file_imports_the_standard_library_alone() -> None:
-    tree = ast.parse(SWEEP_SOURCE)
-    imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)} | {
-        name.name for node in ast.walk(tree) if isinstance(node, ast.Import) for name in node.names
+    half = _accountruns.__name__
+    files = [str(one.__file__) for one in (accountsweep, _accountruns)]
+    sources = (SWEEP_SOURCE, *(Path(one).read_text(encoding='utf-8') for one in files))
+    nodes = [node for source in sources for node in ast.walk(ast.parse(source))]
+    imported = {node.module for node in nodes if isinstance(node, ast.ImportFrom)} | {
+        name.name for node in nodes if isinstance(node, ast.Import) for name in node.names
     }
-    assert {str(name).split('.')[0] for name in imported} <= sys.stdlib_module_names | {'__future__'}
+    assert {str(name).split('.')[0] for name in imported - {half}} <= sys.stdlib_module_names | {'__future__'}
 
 
 def test_an_interpreter_that_cannot_import_the_kit_still_runs_the_callers_rules(tmp_path: Path) -> None:

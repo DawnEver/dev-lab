@@ -11,7 +11,7 @@ derived from what each is FOR, not from what happens to name it:
   round in flight (``.lab-ci/<tag>.jsonl``, one file) are read after its jobs end: the carry takes a SUPERSEDED
   run's finished shards from them (:func:`lab_commons.hpc.records.held_cells`). So a tree is kept exactly
   while its sha is IN FLIGHT, by any repo's run -- ``tree-not-in-flight`` otherwise, once its parts finished --
-  or, when a recorded part of it concluded FAIL, for ``failed_keep`` (ruled 30 days) to diagnose, its state with
+  or, when a recorded part of it concluded FAIL, for ``failed_keep`` (ruled 3 days) to diagnose, its state with
   it (:mod:`dev_lab.dev.retentionfailed`). A file is the binding resource, so within that window only the newest
   ``runs_keep`` failed runs of each part keep a live tree; an older one is PACKED into one ``runs/<sha>/tree.tar``
   without its build caches (``tree-packed``, never while in flight) and the tar goes with the window
@@ -65,17 +65,18 @@ goes as ``collect-over-budget`` once older than ``min_age``.
 
 BYTES BIND TOO (user order 2026-12-05: an account at 1001/1000 GB, a pass that deleted 0 paths). A tree KEPT although
 its run finished -- cited by its FAIL within ``failed_keep`` -- loses its build caches (``rust/target``,
-``.lab-native``, every ``__pycache__``), ``build-cache-finished``, and a PACKED one the tool caches an
-older kit packed with it, ``pack-slimmed``; a finished tree past its window already goes whole
-(``tree-not-in-flight``: its result is RECORDED, the ``record`` of every part's state, before the rule may judge it).
+``.lab-native``, every ``__pycache__``), ``build-cache-finished``, and a PACKED one what an
+older kit packed with it that a job makes again (:data:`~dev_lab.dev._retention_paths.REMADE`), ``pack-slimmed``; a
+finished tree past its window already goes whole (``tree-not-in-flight``: its result is RECORDED, the ``record`` of
+every part's state, before the rule may judge it).
 The served checkouts' superseded venvs (``<root>/repos/<repo>/.venvs/<name>`` the ``.venv`` pointer does not name) go
 every pass, ``venv-not-current``, except in a checkout holding a commit on no remote: that one is salvaged, never
 deleted (:mod:`dev_lab.dev._retention_trees`).
 
 THE OTHER RULES. ``run-not-a-carry-source``: a recorded run of THIS serve's repo no origin branch tip
 carries from (:func:`carry_sources`, the carry's own selection) -- its state goes; the kept sources are
-the :attr:`Plan.harder` runs, removed oldest first only under quota pressure. ``run-abandoned``: no record,
-not in flight, untouched ``abandon`` (a state is a few files, and the carry reads it).
+the :attr:`Plan.harder` runs, removed oldest first only past ``target``, after the trees and packs of failed runs.
+``run-abandoned``: no record, not in flight, untouched ``abandon`` (a state is a few files, and the carry reads it).
 ``pack-not-in-flight``, ``slurm-out-finished``, ``log-over-size`` (rotated), and on a workstation
 ``forge-tree-stale``: a ``.claude/worktrees/forge-*``
 its producer (:mod:`dev_lab.dev.shatree`) failed to remove -- the same rule, since a producer's tree is
@@ -117,18 +118,18 @@ from pathlib import Path
 from typing import Any, Final
 
 from lab_commons.hpc.home import QUOTA
-from lab_commons.hpc.layout import ROOT
-from lab_commons.hpc.records import stream_sources
 from lab_commons.hpc.retired import refuse_retired_keys
 
 from dev_lab.dev._retention_builds import needed_builds, undecided, unreferenced_builds
 from dev_lab.dev._retention_home import home_rules, registry_rule, toolchains, uv_cache_bound, uv_prunes
-from dev_lab.dev._retention_paths import Doomed, age, entries, fat, run_tree
+from dev_lab.dev._retention_paths import Doomed, age, entries, fat, idle_for
+from dev_lab.dev._retention_streams import kept_streams, retired_kept_streams
 from dev_lab.dev._retention_trees import byte_rules
+from dev_lab.dev._retention_vendor import HELD, PACKED
 from dev_lab.dev.familymanifest import family_rows, remote_key
 from dev_lab.dev.forgecarry import read_by_each
 from dev_lab.dev.retentionfailed import failed_shas
-from dev_lab.dev.retentionqueue import UNREAD_QUEUE
+from dev_lab.dev.retentionqueue import SETTLE_S, UNREAD_QUEUE, worked_s_ago
 from dev_lab.dev.storage import worktrees_root
 from dev_lab.dev.tablequantity import quantity, values
 
@@ -178,7 +179,7 @@ PRODUCERS: Final[Mapping[str, str]] = {
 class Policy:
     """The kit defaults; the machine file's ``[retention]`` overrides any key (module docstring).
 
-    ``failed_keep`` is how long a FAILED run's tree and state stay after its last touch, to diagnose (ruled 30 days).
+    ``failed_keep`` is how long a FAILED run's tree and state stay after its last touch, to diagnose (ruled 3 days).
     ``min_age``, ``abandon``, ``failed_keep`` and ``slurm_out`` are durations and ``log_max`` a size, each declared
     with its unit
     (``min_age = "6 h"``) and held here in seconds or bytes (:mod:`dev_lab.dev.tablequantity`).
@@ -186,7 +187,7 @@ class Policy:
 
     min_age: float = quantity('duration', 6 * _HOUR, retired=('min_age_hours', 'h'))
     abandon: float = quantity('duration', 7 * _DAY, retired=('abandon_days', 'd'))
-    failed_keep: float = quantity('duration', 30 * _DAY)
+    failed_keep: float = quantity('duration', 3 * _DAY)  # integrator D292; 30 days until 2027-01-01
     log_max: float = quantity('size', 20 * _MB, retired=('log_max_mb', 'MiB'))
     slurm_out: float = quantity('duration', 7 * _DAY, retired=('slurm_out_days', 'd'))
     uv_prune: bool = True
@@ -194,9 +195,9 @@ class Policy:
     # Both lines default to lab_commons' home door (QUOTA: soft 0.80, hard 0.90), the ONE place they are set: at
     # its hard line ``run submit`` is refused (HOME-QUOTA-HARD), so a refuse line above it (0.95, until 2026-12-07)
     # let the door stop every run while retention still judged the account below its own line and never got harder.
-    pressure: float = QUOTA.soft  # the WARNING line too (dev_lab.dev.quotawatch): warned and trying harder are one fact
+    pressure: float = QUOTA.soft  # the WARNING line (dev_lab.dev.quotawatch)
     refuse: float = QUOTA.hard  # the refuse-new-work line: no deploy build, tick refresh or claim at or past it
-    target: float = 0.70
+    target: float = 0.70  # past it an account clears itself, the oldest first, down to it (integrator D292)
     collect_files: int = 16
     runs_keep: int = 2  # the newest failed runs per part whose tree stays live; older cited trees are packed
     unit_results: int = 256
@@ -220,7 +221,7 @@ def load_policy(table: Mapping[str, Any]) -> Policy:
 
 @dataclass(frozen=True)
 class Plan:
-    """What goes now, what goes only under quota pressure (oldest first), and the commands after."""
+    """What goes now, what goes only past ``target`` (oldest first), and the commands after."""
 
     doomed: tuple[Doomed, ...]
     harder: tuple[Doomed, ...] = ()
@@ -234,13 +235,9 @@ def _trees(root: Path) -> list[Path]:
     return [run / 'tree' for run in entries(root / 'runs') if (run / 'tree').is_dir()]
 
 
-#: A cited run's tree packed into one file (:class:`Doomed` ``pack``), judged with the tree, not as a part.
-PACKED: Final = 'tree.tar'
-
-
 def _parts(run: Path) -> list[Path]:
     """A sha's run state, ``runs/<sha>/<part>``: all but its tree, live or packed (the tree rule's)."""
-    return [p for p in entries(run) if p.name not in {'tree', PACKED}]
+    return [p for p in entries(run) if p.name not in {'tree', PACKED, HELD}]
 
 
 #: Said when the family's repos cannot be read: the retired-repo rule then decides nothing.
@@ -294,15 +291,10 @@ def runs(ci: Path) -> list[tuple[Path, dict[str, Any], datetime]]:
     return out
 
 
-def idle_for(tree: Path, now: datetime) -> timedelta:
-    """How long since *tree* was last touched: itself, its ``.lab-ci``, or any stream directory in it."""
-    lab = tree / '.lab-ci'
-    return min(age(path, now) for path in [tree, *([lab, *entries(lab)] if lab.is_dir() else [])])
-
-
 def in_flight(
-    ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], occupied: Iterable[str], held: Iterable[str] = ()
-) -> set[str]:
+    ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], occupied: Iterable[str] | None,
+    held: Iterable[str] = (),
+) -> set[str]:  # fmt: skip
     """THE shas in flight (module docstring): live, occupied, or active within ``min_age``.
 
     A RECORDED run (every part concluded) is in flight only while live or occupied: its jobs ended and its verdict is
@@ -311,7 +303,8 @@ def in_flight(
     (B125: it waits for room, with no job in the queue). The tick drops that file when it supersedes or releases a run,
     so one without it is finished, verdict or none: measured 2026-12-22, 49 such trees were kept for ``abandon`` and
     filled an account to 88 % of its files. One whose round (``current``) left the queue ungathered past ``min_age``
-    was superseded or released too.
+    was superseded or released too: with the queue read (*occupied* not ``None``), such a run is active only within
+    :data:`~dev_lab.dev.retentionqueue.SETTLE_S` of the last work in it (integrator D291).
     """
     young = timedelta(seconds=policy.min_age)
     states = runs(ci)
@@ -322,7 +315,10 @@ def in_flight(
     abandon = timedelta(seconds=policy.abandon)
     waiting = {path.name for path, state, when in states
                if 'record' not in state and not state.get('current') and now - when < abandon}  # fmt: skip
-    return (shas - recorded) | (waiting & set(held)) | set(live) | set(occupied)
+    if occupied is not None:
+        ended = {path.name for path, state, _ in states if state.get('current')} & shas
+        shas -= {sha for sha in ended if worked_s_ago(ci, sha, now) >= SETTLE_S}
+    return (shas - recorded) | (waiting & set(held)) | set(live) | set(occupied or ())
 
 
 def carry_sources(root: Path, shas: Iterable[str], tips: Iterable[str]) -> set[str]:
@@ -373,7 +369,7 @@ def cluster_plan(
     """
     # a run file is ``<repo hash>-<sha>-<part>-<scope>.json``
     ci, sources, files = root, set(sources), {path: path.stem.split('-')[1] for path in stale_run_files}
-    flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or (), held=files.values())
+    flying = in_flight(ci, policy, now=now, live=live, occupied=occupied, held=files.values())
     failed = failed_shas(ci, timedelta(seconds=policy.failed_keep), now=now)  # cited by its FAIL: its tree stays
     kept = flying | failed
     packed = failed - flying - _newest_per_part(ci, failed, policy.runs_keep)
@@ -406,7 +402,7 @@ def cluster_plan(
         Doomed(
             tree,
             'tree-not-in-flight',
-            keep=_kept_streams(ci, tree.parent.name, unrecorded.get(tree.parent.name)),
+            keep=kept_streams(ci, tree.parent.name, unrecorded.get(tree.parent.name)),
             idle_hours=RECHECK_HOURS if tree.parent.name in finished else policy.min_age / _HOUR,
         )
         for tree in _trees(ci)
@@ -421,7 +417,7 @@ def cluster_plan(
     doomed += [Doomed(tree, 'tree-packed', pack=True, idle_hours=RECHECK_HOURS)
                for tree in _trees(ci) if tree.parent.name in packed]  # fmt: skip
     doomed += _packs(ci, kept, flying)
-    doomed += _retired_kept_streams(ci, states)
+    doomed += retired_kept_streams(ci, states)
     if occupied is not None:
         doomed += _dead_artifacts(ci / 'artifacts', flying)
         young = timedelta(seconds=policy.min_age)  # a submission being written is in flight
@@ -433,7 +429,7 @@ def cluster_plan(
     doomed += [Doomed(p, 'pack-not-in-flight') for p in entries(ci / 'cache' / 'packs') if p.stem not in flying]
     doomed += [*home_rules(home, ci, policy, now), *(registry_rule(home, policy, now) if idle else ())]
     pinned_out, toolchain_note = toolchains(home, ci, live=set(live), checkouts=checkouts, idle=idle)
-    hard = tuple(Doomed(part, 'quota-pressure') for _, sha in sorted(harder) for part in _parts(ci / 'runs' / sha))
+    hard = _past_target(ci, states, failed - flying - retired, harder)
     commands = [(_GIT, '--git-dir', str(c), 'worktree', 'prune') for c in entries(ci / 'cache' / 'git') if c.is_dir()]
     going = {d.path for d in doomed}
     doomed += [Doomed(run, 'run-emptied', if_empty=True) for run in entries(ci / 'runs')
@@ -461,22 +457,17 @@ def _dead_artifacts(store: Path, flying: set[str]) -> list[Doomed]:
     return [Doomed(e, 'artifact-not-live') for e in files if e not in newest and e.name.split('.')[0] not in flying]
 
 
-def _current_tag(state: Mapping[str, Any] | None) -> str:
-    return str(((state or {}).get('current') or {}).get('tag', ''))
-
-
-def _kept_streams(ci: Path, sha: str, state: Mapping[str, Any] | None) -> tuple[tuple[Path, Path], ...]:
-    """Each round in flight's stream of an unrecorded run, a slow one beside its repeat (``lagging``) too.
-
-    Every one goes into the one file :func:`lab_commons.hpc.records.stream_sources` keeps.
-    """
-    lagging = [str(one['tag']) for one in (state or {}).get('lagging', ())]
-    found: list[tuple[Path, Path]] = []
-    for tag in (*lagging, _current_tag(state)):
-        if tag:
-            live, kept = (ci / source.split(f'{ROOT}/', 1)[1] for source in stream_sources(sha, tag))
-            found.append((live, kept))
-    return tuple(found)
+def _past_target(
+    ci: Path, states: list[tuple[Path, dict[str, Any], datetime]], failed: Collection[str],
+    harder: list[tuple[datetime, str]],
+) -> tuple[Doomed, ...]:  # fmt: skip
+    """What goes only past ``target``: the trees and packs of *failed* runs, then *harder*'s states, oldest first."""
+    ended = sorted((when, path) for path, _, when in states if path.name in failed)
+    return (
+        *(Doomed(one, 'quota-pressure', idle_hours=RECHECK_HOURS)
+          for _, run in ended for one in (run / 'tree', run / PACKED)),
+        *(Doomed(part, 'quota-pressure') for _, sha in sorted(harder) for part in _parts(ci / 'runs' / sha)),
+    )  # fmt: skip
 
 
 def _packs(ci: Path, kept: Collection[str], flying: Collection[str]) -> list[Doomed]:
@@ -487,24 +478,6 @@ def _packs(ci: Path, kept: Collection[str], flying: Collection[str]) -> list[Doo
         *(Doomed(pack, 'pack-slimmed', slim=True) for pack in sorted(slim, key=lambda one: -one.stat().st_size)),
         *(Doomed(pack, 'tree-not-in-flight') for pack in packs if pack.parent.name not in kept),
     ]
-
-
-def _retired_kept_streams(ci: Path, states: list[tuple[Path, dict[str, Any], datetime]]) -> list[Doomed]:
-    """Each run kept in the retired ``streams/<tag>.txt`` shape, its current round upgraded into one file.
-
-    Upgraded only while the run is unrecorded and its tree is gone -- the one case a reader opens it; a tree
-    still present streams the round itself and is kept from (:func:`_kept_streams`) when it goes.
-    """
-    doomed = []
-    for path, state, _ in states:
-        old = path / 'streams'
-        if not old.is_dir():
-            continue
-        tag = _current_tag(state)
-        live = not run_tree(ci, path.name).exists() and 'record' not in state and tag
-        keep = ((old / f'{tag}.txt', _kept_streams(ci, path.name, state)[0][1]),) if live else ()
-        doomed.append(Doomed(old, 'streams-upgraded', keep=keep))
-    return doomed
 
 
 def _kept_note(

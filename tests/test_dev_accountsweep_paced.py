@@ -98,7 +98,7 @@ def test_a_finished_tree_whose_caches_are_gone_is_marked_and_not_walked_again(
     _run(root, 'd' * 40, files=3, old=False)  # within its window: only its caches would go, and it has none
     _sweep(root, [], delete_files=0, batch_files=0, batch_pause_s=0)
     walked: list[Path] = []
-    real = accountsweep._tree_caches
-    monkeypatch.setattr(accountsweep, '_tree_caches', lambda tree, spec: walked.append(tree) or real(tree, spec))
+    real = accountsweep.tree_caches
+    monkeypatch.setattr(accountsweep, 'tree_caches', lambda tree, spec: walked.append(tree) or real(tree, spec))
     _sweep(root, [], delete_files=0, batch_files=0, batch_pause_s=0)
     assert walked == []

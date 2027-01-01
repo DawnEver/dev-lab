@@ -45,7 +45,7 @@ __all__ = ['STREAM_SOURCE', 'TIMEOUT', 'Refused', 'archive_clean', 'locked_sha25
 
 #: Seconds the account half may run: hashing a directory of hundreds of GB takes a while.
 TIMEOUT: Final = 4 * 3600.0
-#: The account half, streamed whole (as :data:`dev_lab.dev.hpcaccount.storage.SWEEP_SOURCE`).
+#: The account half, streamed whole (as :data:`dev_lab.dev.hpcaccount.sweepsource.SWEEP_SOURCE`).
 STREAM_SOURCE: Final = Path(archivestream.__file__).read_text(encoding='utf-8')
 
 

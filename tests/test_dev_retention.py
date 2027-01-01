@@ -225,6 +225,23 @@ def test_in_flight_is_live_occupied_ungathered_or_being_built(home: Path) -> Non
     assert flying == {'x9', 'a2', 'building'}, 'f1 is past abandon: only its live run file keeps it'
 
 
+def test_a_run_whose_jobs_left_the_queue_is_in_flight_only_while_it_was_just_worked_in(home: Path) -> None:
+    """Integrator D291: a run with a round submitted and no job left keeps nothing for ``min_age``.
+
+    PLANTED CONTROL: with the queue unread nothing is proven, so it stays.
+    """
+    _run(home, 'gone', 'e5', YOUNG, done=False)
+    state = home / 'lab' / 'runs' / 'gone' / 'base' / 'state.json'
+    data = json.loads(state.read_text(encoding='utf-8'))
+    for worked, flies in ((NOW - timedelta(minutes=20), True), (NOW - timedelta(hours=2), False)):
+        state.write_text(json.dumps({**data, 'current': 'r0'}), encoding='utf-8')
+        for one in (state, state.parent, home / 'lab' / 'runs' / 'gone' / 'tree' / '.lab-ci'):
+            if one.exists():
+                _touch(one, worked)
+        assert ('gone' in in_flight(home / 'lab', POLICY, now=NOW, live=(), occupied=())) is flies
+        assert 'gone' in in_flight(home / 'lab', POLICY, now=NOW, live=(), occupied=None)
+
+
 def test_an_env_is_kept_for_a_proven_run_or_a_served_repos_current_build_only(home: Path) -> None:
     """A recorded run's env goes, newest or not: only the current build and a PROVEN in-flight run keep one."""
     for sha, env in (('a3', 'e8'), ('a5', 'e9')):
@@ -684,17 +701,17 @@ def _failed_run(home: Path, sha: str, when: datetime) -> None:
 
 
 def test_a_failed_runs_tree_and_state_stay_for_the_ruled_window_then_go(tmp_path: Path) -> None:
-    """A passed run's tree goes once its part finished; a FAILED one's stays ``failed_keep`` (30 days) to diagnose."""
-    _failed_run(tmp_path, 'bad', NOW - timedelta(days=10))
+    """A passed run's tree goes once its part finished; a FAILED one's stays ``failed_keep`` (3 days) to diagnose."""
+    _failed_run(tmp_path, 'bad', NOW - timedelta(days=2))
     _run(tmp_path, 'good', 'e1', NOW - timedelta(days=10))
-    _failed_run(tmp_path, 'stale', NOW - timedelta(days=31))
+    _failed_run(tmp_path, 'stale', NOW - timedelta(days=4))
     plan = cluster_plan(tmp_path, Policy(), root=tmp_path / 'lab', now=NOW, live=(), repo='r', sources=())
     gone = {d.path.relative_to(tmp_path / 'lab').as_posix(): d.rule for d in plan.doomed}
     assert 'runs/bad/tree' not in gone, 'a failed tree is kept within the window'
     assert 'runs/bad/base' not in gone, 'its record too: it is what says the tree failed'
     assert gone['runs/good/tree'] == 'tree-not-in-flight', 'PLANTED CONTROL: a passed, finished tree goes'
     assert gone['runs/stale/tree'] == 'tree-not-in-flight', 'past the window a failed tree goes too'
-    assert Policy().failed_keep == 30 * 86400.0
+    assert Policy().failed_keep == 3 * 86400.0
 
 
 def test_a_files_refusal_names_who_holds_the_accounts_files(tmp_path: Path) -> None:
