@@ -233,6 +233,8 @@ WHAT IS HERE, one module per shared body:
   ``Cargo.toml`` git dependency is one commit; opted into by a repo that builds one both ways.
 * :mod:`dev_lab.dev.famtests.nativekey` -- THE KEY COUNTS WHAT THE STAMP COUNTS: the cluster's key of a native names
   every input its build identity reads outside the cargo workspace; opted into by a repo with a stamped native.
+* :mod:`dev_lab.dev.famtests.treesteps` -- THE TREE STEPS AS TESTS: lint, format, spelling and types of the whole
+  tree; opted into by a repo whose tests a cluster runs, where no ``verify`` stands beside them.
 * :mod:`dev_lab.dev.famtests.branchset` -- ONE-BRANCH-PER-SESSION, the declaration only: a repo declares the
   one PR flow. The LIVE branch set is the forge's ``session-branch`` status (:mod:`dev_lab.dev.forgeheadgate`),
   never a test.

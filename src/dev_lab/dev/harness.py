@@ -48,6 +48,7 @@ __all__ = [
     'child_env',
     'context',
     'enter_project',
+    'in_slurm_job',
     'item_ids',
     'shard',
 ]
@@ -117,6 +118,11 @@ def cargo_jobs(env: Mapping[str, str] | None = None) -> int | None:
 def shard(env: Mapping[str, str] | None = None) -> str:
     """The ``<i>/<N>`` shard *env* (default: this process's) names, ``''`` outside a sharded part."""
     return (os.environ if env is None else env).get(SHARD_ENV, '')
+
+
+def in_slurm_job(env: Mapping[str, str] | None = None) -> bool:
+    """Whether *env* (default: this process's) is a Slurm job's, whose scheduler holds it to what it asked for."""
+    return bool((os.environ if env is None else env).get('SLURM_JOB_ID'))
 
 
 def item_ids(env: Mapping[str, str] | None = None) -> frozenset[str] | None:
