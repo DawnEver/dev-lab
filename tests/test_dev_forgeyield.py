@@ -126,7 +126,7 @@ def test_a_queued_integration_run_holds_pr_claims_and_withdraws_their_unstarted_
 
 
 def test_what_the_user_put_first_makes_a_queued_head_give_its_cores_back() -> None:
-    """Live 2027-01-01: a batch labelled first waited over two hours behind 30 queued tasks of a lower head.
+    """Live 2027-01-01: a batch put first waited over two hours behind 30 queued tasks of a lower head.
 
     PLANTED CONTROLS: without the label nothing yields, and integration and trunk keep their jobs beside it.
     """
@@ -151,7 +151,15 @@ def test_the_refs_the_user_put_first_are_read_from_the_open_pulls(monkeypatch: p
         SimpleNamespace(head='pr/b', labels=()),
     ]
     monkeypatch.setattr(forgeyield, 'pr_list', lambda _client, *, state: pulls if state == 'open' else [])
-    assert forgeyield.user_refs(cast('Client', _Client())) == ('pr/a',)
+    said: list[str] = []
+    assert forgeyield.user_refs(cast('Client', _Client()), said.append) == ('pr/a',)
+
+    def silent(_client: Client, *, state: str) -> list[object]:
+        raise OSError(state)
+
+    monkeypatch.setattr(forgeyield, 'pr_list', silent)
+    assert forgeyield.user_refs(cast('Client', _Client()), said.append) == (), 'a tick goes on without the forge'
+    assert len(said) == 1
 
 
 def test_a_seat_held_to_a_branch_makes_it_yield_to_no_integration_run() -> None:

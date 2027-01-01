@@ -59,6 +59,7 @@ from lab_commons.hpc.run import RETRIES
 
 from dev_lab.dev import forgerunpost
 from dev_lab.dev.forgealarm import RUN, Alarm
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgerunstate import CLAIMED_PHASE, SUBMITTED, Cluster, Run, drop
 from dev_lab.dev.forgesubmit import TO_SUBMIT
@@ -95,9 +96,16 @@ class Preempted:
     holds: Callable[[Candidate], str] | None = None
 
 
-def user_refs(client: Client) -> tuple[str, ...]:
-    """The head branches of the open pull requests the user put first (:data:`USER_LABEL`)."""
-    return tuple(pull.head for pull in pr_list(client, state='open') if USER_LABEL in pull.labels)
+def user_refs(client: Client, say: Callable[[str], None]) -> tuple[str, ...]:
+    """The head branches of the open pull requests the user put first (:data:`USER_LABEL`).
+
+    A forge that does not answer prefers none of them this tick, said once: integration keeps its precedence.
+    """
+    try:
+        return tuple(pull.head for pull in pr_list(client, state='open') if USER_LABEL in pull.labels)
+    except (OSError, ForgeCallFailed) as why:
+        say(f'[serve] which heads the user put first could not be read, none is preferred this tick: {why}')
+        return ()
 
 
 def waiting(run: Run, cluster: Cluster, preferred: str) -> bool:
@@ -200,7 +208,7 @@ def seat_yields(
     try:
         done = preempt(
             runs, integration=policy.integration, trunk=policy.trunk, cluster=cluster, client=client(root), lease=lease,
-            say=say, alarm=alarm, outside=outside, first=user_refs(client(root)) if len(runs) > 1 else (),
+            say=say, alarm=alarm, outside=outside, first=user_refs(client(root), say) if len(runs) > 1 else (),
         )  # fmt: skip
     except (RuntimeError, ValueError) as why:  # lab-commons' RetiredState is a ValueError, a missing state the other
         repo = runs[0].repo_url
