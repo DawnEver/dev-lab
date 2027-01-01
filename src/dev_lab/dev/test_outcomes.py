@@ -160,9 +160,10 @@ def record_red_steps(directory: Path, names: Iterable[str], log: Path) -> None:
     A part is posted from the cells alone, so a red step beside pytest (a lint, the types ratchet) was a failed run
     whose part said success, and its change landed (measured 2026-12-25). Like ``::family::<RULE>`` the id names no
     file, so no shard is dealt it and the part of a sharded run holds it from the shard that ran the step.
+    A run without pytest has no stage yet and gets its first here: a record beside the stages is a file the declared
+    layout refuses, so the next verify refused the last one's own output (2027-01-01).
     """
-    stage = directory / 'parallel'
-    recorder = CellRecorder((stage if stage.is_dir() else directory) / f'{_STEM}-steps.jsonl')
+    recorder = CellRecorder(directory / 'parallel' / f'{_STEM}-steps.jsonl')
     for name in names:
         why = f'the verify step {name!r} failed: its output is in the verify log of this run, {log.name}'
         recorder.record(f'::verify::{name}', TestCell(Cell(Status.REJECTED, reason=Reason('assertion', why))))
