@@ -68,7 +68,15 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import prcatchup
-from dev_lab.dev._forgeland_checks import Checked, DeadlineSpent, landing_reds, reds_added, run_checks, rust_touched
+from dev_lab.dev._forgeland_checks import (
+    Checked,
+    DeadlineSpent,
+    landing_reds,
+    reds_added,
+    run_checks,
+    rust_touched,
+    typed_at,
+)
 from dev_lab.dev.datedlog import output_dir
 from dev_lab.dev.family import declared_in
 from dev_lab.dev.forge import fetch_origin
@@ -78,6 +86,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgelanding import breakglass_landing, landing_walls
 from dev_lab.dev.forgemergeready import NotMerged, ready
+from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.judgefindings import file_landed, file_recent
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError, fold
 from dev_lab.dev.privatemarkers import added_lines
@@ -567,6 +576,10 @@ def real_doors(root: Path, client: Client, *, wave: bool, reason: str) -> Doors:
             return 2
         return 0
 
+    def check(at: Path, sha: str, paths: tuple[str, ...], until: float, sink: str | None) -> Checked:
+        typed = typed_at(at, sha, lambda one: status_list(client, one))
+        return run_checks(at, sha, rust=rust_touched(paths), until=until, now=time.monotonic, scratch=sink, typed=typed)
+
     def walls(at: Path, forge: Client, pull: PullRequest) -> Sequence[Wall]:
         return breakglass_landing(at, forge, pull) if wave else landing_walls(at, forge, pull, breakglass=False)
 
@@ -577,9 +590,7 @@ def real_doors(root: Path, client: Client, *, wave: bool, reason: str) -> Doors:
         diff=_diff,
         touched=lambda at, pull: touched(at, f'refs/remotes/origin/{pull.base}', pull.head_sha),
         walls=walls,
-        check=lambda at, sha, paths, until, sink: run_checks(
-            at, sha, rust=rust_touched(paths), until=until, now=time.monotonic, scratch=sink
-        ),
+        check=check,
         merge=merge,
         tip=lambda at, branch: rev(at, f'refs/remotes/origin/{branch}') or '',
         fold=fold,
