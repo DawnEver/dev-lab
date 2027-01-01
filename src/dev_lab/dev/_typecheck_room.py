@@ -7,6 +7,7 @@ now holds what it takes, and queues behind other heavy work like every run on th
 
 from __future__ import annotations
 
+import os
 import sys
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
@@ -64,7 +65,7 @@ def room(root: Path, key: str, wall_s: int, *, files: int = 0) -> Iterator[None]
         Refused: no room came within the wait, naming what is lacking and who holds it.
 
     """
-    if sys.platform in UNENFORCED_PLATFORMS:
+    if sys.platform in UNENFORCED_PLATFORMS or os.environ.get('SLURM_JOB_ID'):  # a job is held to what it asked
         yield
         return
     what = f'pyright:{root.name}:{key}'

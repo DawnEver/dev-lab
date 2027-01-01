@@ -79,6 +79,8 @@ PROVENANCE: Final[dict[str, tuple[str, ...]]] = {
     # the uv.lock / Cargo rev agreement, lifted from one consumer's sibling-address test (2026-11-25).
     # a schema table moved the stamp of a cluster native and not its key, so no run was possible (2026-12-30).
     'nativekey': ('original',),
+    # the steps verify runs beside pytest, for a repo whose rounds run test ids alone (2027-01-01).
+    'treesteps': ('original',),
     'cratepin': ('supersedes', 'tests/architecture/declarations/test_every_in_house_sibling_has_one_address.py'),
     # SUPERSEDES consumer-b's `scripts/durations.py`, which is the LEDGER half and nothing else -- the
     # verdict taken on it stays in that repo's `test_slow_is_discovered_by_the_wall.py`, which is
