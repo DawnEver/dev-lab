@@ -85,12 +85,14 @@ from dev_lab.dev.unproduced import unproduced_waived
 
 __all__ = [
     'CONTEXT',
+    'MERGED',
     'Child',
     'Feedback',
     'Ticked',
     'alarms',
     'feedback',
     'main',
+    'publish',
     'retarget_note',
     'settle',
     'tick',
@@ -100,7 +102,7 @@ __all__ = [
 CONTEXT: Final = 'integration'
 
 #: The summary of a PR the forge merged this tick.
-_MERGED: Final = 'merged by the forge'
+MERGED: Final = 'merged by the forge'
 
 
 @dataclass(frozen=True)
@@ -232,7 +234,8 @@ def _lanes(root: Path, policy: Policy, schedule: Schedule) -> list[tuple[str, st
     return found
 
 
-def _publish(child: Child, said: Feedback) -> str:
+def publish(child: Child, said: Feedback) -> str:
+    """Say *said* on *child*: its pull request's one integration comment, else a status on its head."""
     if child.pr is not None:
         action, _ = comment_upsert(child.client, child.pr, kind=Marker.INTEGRATION, text=said.text)
         return f'comment {action}'
@@ -265,7 +268,7 @@ def settle(root: Path, child: Child, policy: Policy, said: Feedback) -> Feedback
         try:
             line, summary = (
                 land(root, child.client, pull, found.message, f'landed into `{policy.integration}`'),
-                _MERGED,
+                MERGED,
             )
         except NotMerged as refused:
             line, summary = str(refused), f'{said.summary}; NOT merged'
@@ -322,7 +325,7 @@ def tick(
         one = settle(root, child, policy, feedback(root, child, policy))
         if (
             now is not None and policy.pr_merges_since and child.pr is not None and child.pr not in drafts
-            and one.summary != _MERGED and one.state != 'success'
+            and one.summary != MERGED and one.state != 'success'
         ):  # fmt: skip
             others = [pull for pull in pulls if pull.number != child.pr]
             line = forgeautosync.step(
@@ -335,7 +338,7 @@ def tick(
             one = dataclasses.replace(one, text=_noticed(root, child, policy, one, number=child.pr, now=now))
         said.append((child, one))
         where = f'#{child.pr}' if child.pr is not None else child.head[:12]
-        lines.append(f'{child.branch} {where}: {one.summary} -- {_publish(child, one)}')
+        lines.append(f'{child.branch} {where}: {one.summary} -- {publish(child, one)}')
     if host and head_gates:
         lines += forgeheadgate.judge_heads(
             root,
@@ -365,7 +368,7 @@ def _noticed(root: Path, child: Child, policy: Policy, said: Feedback, *, number
         block = forgenotice.update(
             block, pr=number, branch=child.branch, head=child.head, found=found,
             sessions=sorted(sessions(root, f'{TRACKING}{policy.integration}', child.head)),
-            green=said.summary == _MERGED or said.state == 'success' or result is Conclusion.PASS, now=now,
+            green=said.summary == MERGED or said.state == 'success' or result is Conclusion.PASS, now=now,
         )  # fmt: skip
     rendered = forgenotice.render(block)
     return f'{said.text}\n{rendered}' if rendered else said.text

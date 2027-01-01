@@ -178,6 +178,7 @@ class _Trees:
 def _nothing_put_first(monkeypatch: pytest.MonkeyPatch) -> None:
     """No open pull request of these planted forges carries the user's label (:mod:`test_dev_forgeyield` has those)."""
     monkeypatch.setattr(forgeyield, 'user_refs', lambda *_: ())
+    monkeypatch.setattr(forgeserve, 'land_first', lambda *_a, **_k: [])  # tests/test_dev_forgelandfirst.py
 
 
 @pytest.fixture(autouse=True)
