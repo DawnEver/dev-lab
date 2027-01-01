@@ -52,6 +52,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import devdeclared, oldcopies, quotawatch
 from dev_lab.dev._retention_paths import Doomed, cached_bytes, remove
+from dev_lab.dev._retention_vendor import vendor_computed
 from dev_lab.dev.diskusage import Usage, files_first, measure, pressure_text, read_usage
 from dev_lab.dev.familyroot import main_checkout
 from dev_lab.dev.forgedemand import seat_builds
@@ -118,6 +119,8 @@ def _guarded_remove(doomed: Doomed, *, dry_run: bool, say: Callable[[str], None]
             say(json.dumps({'event': EVENT, 'path': str(doomed.path), 'rule': doomed.rule, 'kept': kept}))
             return None
         size, files = measure(doomed.path)
+        if vendor := vendor_computed(doomed.path):
+            say(json.dumps({'event': EVENT, 'path': str(doomed.path), 'rule': doomed.rule, 'held_apart': vendor}))
         if not dry_run:
             try:
                 remove(doomed)
@@ -149,7 +152,7 @@ def apply(
     run: Callable[..., Any] = _door.run,
     spent: Callable[[], bool] = lambda: False,
 ) -> Freed:
-    """Delete *plan*'s paths -- then its harder ones while *usage* is over ``pressure`` -- one JSON line each.
+    """Delete *plan*'s paths -- then its harder ones, oldest first, while *usage* is over ``target``: one line each.
 
     Once *spent* answers true it stops between paths and between commands: the next pass plans the rest again.
     """
@@ -172,7 +175,7 @@ def apply(
 
     for doomed in _until(spent, plan.doomed):
         one(doomed)
-    if usage is not None and usage.fraction(*freed) >= policy.pressure:
+    if usage is not None and usage.fraction(*freed) > policy.target:
         files_bind = usage.binding(*freed) == 'files'  # then the sha holding most files first
         for doomed in _until(spent, files_first(plan.harder, lambda d: d.path.parent) if files_bind else plan.harder):
             if usage.fraction(*freed) <= policy.target:

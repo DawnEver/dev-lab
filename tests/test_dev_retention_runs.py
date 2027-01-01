@@ -71,9 +71,9 @@ def test_runs_keep_is_declared_once_in_the_policy() -> None:
 
 
 def test_a_cited_run_beyond_the_newest_per_part_is_packed_into_one_tar(tmp_path: Path) -> None:
-    _run(tmp_path, 'new', NOW - timedelta(days=2), failed=True)
-    _run(tmp_path, 'old', NOW - timedelta(days=5), failed=True)
-    _run(tmp_path, 'pass', NOW - timedelta(days=5))  # PLANTED CONTROL: an uncited finished tree is deleted
+    _run(tmp_path, 'new', NOW - timedelta(hours=40), failed=True)
+    _run(tmp_path, 'old', NOW - timedelta(hours=60), failed=True)
+    _run(tmp_path, 'pass', NOW - timedelta(hours=60))  # PLANTED CONTROL: an uncited finished tree is deleted
     rules = _rules(_plan(tmp_path, POLICY), tmp_path)
     assert 'runs/new/tree' not in rules, 'the newest cited run of its part keeps its live tree'
     assert rules['runs/old/tree'] == 'tree-packed', 'an older cited run is packed, not kept as many files'
@@ -82,17 +82,17 @@ def test_a_cited_run_beyond_the_newest_per_part_is_packed_into_one_tar(tmp_path:
 
 
 def test_the_newest_are_counted_per_part(tmp_path: Path) -> None:
-    _run(tmp_path, 'x', NOW - timedelta(days=2), failed=True, part='base')
-    _run(tmp_path, 'y', NOW - timedelta(days=5), failed=True, part='gpu')
+    _run(tmp_path, 'x', NOW - timedelta(hours=40), failed=True, part='base')
+    _run(tmp_path, 'y', NOW - timedelta(hours=60), failed=True, part='gpu')
     rules = _rules(_plan(tmp_path, POLICY), tmp_path)
     assert 'runs/x/tree' not in rules, 'each part keeps its own newest'
     assert 'runs/y/tree' not in rules, 'each part keeps its own newest'
 
 
 def test_an_in_flight_run_is_spared_by_every_runs_rule(tmp_path: Path) -> None:
-    _run(tmp_path, 'new', NOW - timedelta(days=2), failed=True)
-    _run(tmp_path, 'live', NOW - timedelta(days=5), failed=True)  # a live run file (submission intent) names it
-    _run(tmp_path, 'queued', NOW - timedelta(days=6), failed=True)  # a queued Slurm job works in its tree
+    _run(tmp_path, 'new', NOW - timedelta(hours=40), failed=True)
+    _run(tmp_path, 'live', NOW - timedelta(hours=60), failed=True)  # a live run file (submission intent) names it
+    _run(tmp_path, 'queued', NOW - timedelta(hours=66), failed=True)  # a queued Slurm job works in its tree
     _run(tmp_path, 'stale', NOW - timedelta(days=40), done=False)  # uncited, old: deleted
     _run(tmp_path, 'held', NOW - timedelta(days=40), done=False)  # uncited, old, but its job is queued
     rules = _rules(_plan(tmp_path, POLICY, live=frozenset({'live'}), occupied=frozenset({'queued', 'held'})), tmp_path)
@@ -103,8 +103,8 @@ def test_an_in_flight_run_is_spared_by_every_runs_rule(tmp_path: Path) -> None:
 
 
 def test_apply_packs_the_tree_into_one_file_and_deletes_the_uncited(tmp_path: Path) -> None:
-    _run(tmp_path, 'new', NOW - timedelta(days=2), failed=True)
-    old = _run(tmp_path, 'old', NOW - timedelta(days=5), failed=True)
+    _run(tmp_path, 'new', NOW - timedelta(hours=40), failed=True)
+    old = _run(tmp_path, 'old', NOW - timedelta(hours=60), failed=True)
     stale = _run(tmp_path, 'stale', NOW - timedelta(days=40), done=False)
     plan = _plan(tmp_path, POLICY)
     said: list[str] = []
@@ -119,11 +119,12 @@ def test_apply_packs_the_tree_into_one_file_and_deletes_the_uncited(tmp_path: Pa
     assert done.by_rule['tree-packed'][2] == 5 - 1, 'its 5 inodes (3 files, 2 dirs) less the one tar'
 
 
-def test_a_packed_tree_leaves_out_the_caches_and_keeps_what_diagnoses(tmp_path: Path) -> None:
+def test_a_packed_tree_leaves_out_what_is_made_again_and_keeps_what_diagnoses(tmp_path: Path) -> None:
     """PLANTED CONTROL: a directory named cache elsewhere, and the logs beside the caches, are packed."""
     tree = tmp_path / 'runs' / 'old' / 'tree'
     kept = ('output/logs/a.log', 'output/store/x/record.json', 'src/cache/b.py', 'nested/output/cache/c')
-    for name in ('output/cache/cargo/debug/big.rlib', 'output/cache/ruff/x', *kept):
+    gone = ('output/cache/cargo/debug/big.rlib', 'output/cache/ruff/x', 'output/store/x/field.npz', 'rust/target/a.o')
+    for name in (*gone, *kept):
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(name, encoding='utf-8')
     remove(Doomed(tree, 'tree-packed', pack=True))
@@ -140,22 +141,29 @@ def test_a_pack_written_with_its_caches_loses_them_alone(tmp_path: Path, monkeyp
     """
     monkeypatch.setattr(_retention_paths, 'SLIM_FROM', 1024)
     for sha in ('new', 'old', 'live'):
-        run = _run(tmp_path, sha, NOW - timedelta(days=5), failed=True)
+        run = _run(tmp_path, sha, NOW - timedelta(hours=60), failed=True)
         remove_tree(run / 'tree')
         with tarfile.open(run / 'tree.tar', 'w') as tar:
-            for name, size in (('output/cache/cargo/big.rlib', 9000), ('output/logs/a.log', 30), ('output/cached', 7)):
+            members = (
+                ('output/cache/big.rlib', 5000),
+                ('output/store/a/field.npz', 4000),
+                ('output/store/a/record.json', 9),
+            )
+            for name, size in (*members, ('output/logs/a.log', 30), ('output/cached', 7)):
                 one = tarfile.TarInfo(f'tree/{name}')
                 one.size = size
                 tar.addfile(one, io.BytesIO(b'x' * size))
     pack = tmp_path / 'lab' / 'runs' / 'old' / 'tree.tar'
     plan = _plan(tmp_path, POLICY, live=frozenset({'live'}))
     apply(plan, POLICY, usage=None, dry_run=True, say=lambda _line: None)
+    pack.with_name('.retention-slimmed').touch()  # an older kit left the caches out of it, not the results
     before = pack.stat().st_size
     assert before > 9000
     done = apply(plan, POLICY, usage=None, dry_run=False, say=lambda _line: None)
     assert done.by_rule['pack-slimmed'] == (2, 18000, 0)
     with tarfile.open(pack) as tar:
-        assert {one.name: one.size for one in tar} == {'tree/output/logs/a.log': 30, 'tree/output/cached': 7}
+        left = {'tree/output/logs/a.log': 30, 'tree/output/cached': 7, 'tree/output/store/a/record.json': 9}
+        assert {one.name: one.size for one in tar} == left
         log = tar.extractfile('tree/output/logs/a.log')
         assert log is not None
         assert log.read() == b'x' * 30
@@ -172,8 +180,8 @@ def test_a_packed_tree_goes_with_its_run_once_no_longer_cited(tmp_path: Path) ->
 
 
 def test_the_counts_are_reported_before_and_after(tmp_path: Path) -> None:
-    _run(tmp_path, 'new', NOW - timedelta(days=2), failed=True)
-    _run(tmp_path, 'old', NOW - timedelta(days=5), failed=True)
+    _run(tmp_path, 'new', NOW - timedelta(hours=40), failed=True)
+    _run(tmp_path, 'old', NOW - timedelta(hours=60), failed=True)
     plan = _plan(tmp_path, POLICY)
     done = apply(plan, POLICY, usage=None, dry_run=True, say=lambda _: None)
     usage = Usage(used=10, limit=1000, files=1_900_000, files_limit=2_000_000)
@@ -293,3 +301,19 @@ def test_a_superseded_run_that_never_got_a_round_loses_its_tree_past_min_age(tmp
     assert rules['runs/dropped/tree'] == 'tree-not-in-flight'
     assert 'runs/dropped/base' not in rules, 'its small state stays until abandon'
     assert not any(path.startswith('runs/fresh/') for path in rules)
+
+
+def test_past_70_percent_the_oldest_failed_run_goes_first_and_only_until_it_is_under(tmp_path: Path) -> None:
+    """Integrator D292. PLANTED CONTROLS: at 70 % nothing goes, and a run still queued never does."""
+    for sha, hours in (('old', 60), ('new', 40), ('live', 66)):
+        run = _run(tmp_path, sha, NOW - timedelta(hours=hours), failed=True)
+        remove(Doomed(run / 'tree', 'tree-packed', pack=True))
+    plan = cluster_plan(
+        tmp_path, Policy(uv_prune=False), root=tmp_path / 'lab', now=NOW, live={'live'}, repo='r', sources=()
+    )
+    packs = {sha: tmp_path / 'lab' / 'runs' / sha / 'tree.tar' for sha in ('old', 'new', 'live')}
+    assert [one.path for one in plan.harder if one.path in packs.values()] == [packs['old'], packs['new']]
+    size = packs['old'].stat().st_size
+    for used, left in ((70 * size, {'old', 'new', 'live'}), (71 * size, {'new', 'live'})):
+        apply(plan, Policy(), usage=Usage(used, 100 * size, None, None), dry_run=False, say=lambda _line: None)
+        assert {sha for sha, pack in packs.items() if pack.is_file()} == left

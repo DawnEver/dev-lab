@@ -83,7 +83,6 @@ DEBT: dict[str, int] = {
     # green; the split task (backlog source D170) removes each row as its module comes back under the band.
     'src/dev_lab/dev/_branch_sweep.py': 314,  # D170 (1): to be split
     'src/dev_lab/dev/_rule_rows.py': 343,  # D170 (1): to be split
-    'src/dev_lab/dev/accountsweep.py': 314,  # D170 (1): to be split
     'src/dev_lab/dev/branchdelete.py': 319,  # D170 (1): to be split
     'src/dev_lab/dev/branchprune.py': 326,  # D170 (1): to be split
     'src/dev_lab/dev/branchset.py': 334,  # D170 (1): to be split

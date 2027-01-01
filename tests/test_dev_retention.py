@@ -701,17 +701,17 @@ def _failed_run(home: Path, sha: str, when: datetime) -> None:
 
 
 def test_a_failed_runs_tree_and_state_stay_for_the_ruled_window_then_go(tmp_path: Path) -> None:
-    """A passed run's tree goes once its part finished; a FAILED one's stays ``failed_keep`` (30 days) to diagnose."""
-    _failed_run(tmp_path, 'bad', NOW - timedelta(days=10))
+    """A passed run's tree goes once its part finished; a FAILED one's stays ``failed_keep`` (3 days) to diagnose."""
+    _failed_run(tmp_path, 'bad', NOW - timedelta(days=2))
     _run(tmp_path, 'good', 'e1', NOW - timedelta(days=10))
-    _failed_run(tmp_path, 'stale', NOW - timedelta(days=31))
+    _failed_run(tmp_path, 'stale', NOW - timedelta(days=4))
     plan = cluster_plan(tmp_path, Policy(), root=tmp_path / 'lab', now=NOW, live=(), repo='r', sources=())
     gone = {d.path.relative_to(tmp_path / 'lab').as_posix(): d.rule for d in plan.doomed}
     assert 'runs/bad/tree' not in gone, 'a failed tree is kept within the window'
     assert 'runs/bad/base' not in gone, 'its record too: it is what says the tree failed'
     assert gone['runs/good/tree'] == 'tree-not-in-flight', 'PLANTED CONTROL: a passed, finished tree goes'
     assert gone['runs/stale/tree'] == 'tree-not-in-flight', 'past the window a failed tree goes too'
-    assert Policy().failed_keep == 30 * 86400.0
+    assert Policy().failed_keep == 3 * 86400.0
 
 
 def test_a_files_refusal_names_who_holds_the_accounts_files(tmp_path: Path) -> None:

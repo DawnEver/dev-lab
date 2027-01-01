@@ -5,11 +5,13 @@ from __future__ import annotations
 import tarfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 from lab_commons.hpc.records import kept_text
 
+from dev_lab.dev._accountruns import STORE, VENDOR_RECORD
+from dev_lab.dev._retention_vendor import HELD, hold
 from dev_lab.dev.diskusage import remove_tree
 
 __all__ = ['SLIM_FROM', 'Doomed', 'age', 'cached_bytes', 'entries', 'fat', 'idle_for', 'remove', 'run_tree']
@@ -58,6 +60,8 @@ def remove(doomed: Doomed) -> None:
         if text:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding='utf-8')
+    if not doomed.rotate and not doomed.if_empty:
+        hold(doomed.path)  # what a vendor program computed is put aside before anything of its run goes
     if doomed.slim:
         _slim(doomed.path)
         return
@@ -66,62 +70,83 @@ def remove(doomed: Doomed) -> None:
     if doomed.rotate:
         doomed.path.replace(doomed.path.with_name(doomed.path.name + '.1'))
     elif doomed.path.is_dir() and not doomed.path.is_symlink():
-        remove_tree(doomed.path)
+        _remove_directory(doomed.path)
     else:
         doomed.path.unlink(missing_ok=True)
 
 
-#: Where every tool and build cache of a checkout lives (user ruling 2026-11-24), below its root.
-CACHES: Final = 'output/cache'
+def _remove_directory(path: Path) -> None:
+    """*path* gone whole -- or, a run that holds results put aside, everything of it but those."""
+    if not (path / HELD).is_file():
+        remove_tree(path)
+        return
+    for one in entries(path):
+        if one.is_dir() and not one.is_symlink():
+            remove_tree(one)
+        elif one.name != HELD:
+            one.unlink()
+
+
+#: What a job makes again and no verdict reads, below a run tree's root: every tool and build cache (user ruling
+#: 2026-11-24), the two builds, and the results of the store (user order 2026-12-05). The logs stay, and
+#: of each result its record: what was computed, from what, how it ended.
+REMADE: Final = ('output/cache', STORE, 'rust/target', '.lab-native')
 
 
 def _pack(tree: Path) -> None:
     """*tree* as ONE ``<tree>.tar`` beside it, written whole before it is renamed into place (then *tree* goes).
 
-    Without its :data:`CACHES`: a build makes them again and nobody diagnoses a failure from them. Measured 2026-12-24
-    on a verification account, they were 16.7 GB of one 21 GB tree whose logs are 0.1 GB; packed for 30 days, such
-    trees filled the account's byte quota while its files stood at half of theirs.
+    Without what is :data:`REMADE`: nobody diagnoses a failure from it. Measured 2026-12-24 on a verification account,
+    the caches were 16.7 GB of one 21 GB tree whose logs are 0.1 GB; on 2027-01-01 one tree's store was 12.7 GB beside
+    0.9 GB of logs, and tars packed without their caches still took up to 49 GB each on a full account. Packed for 30
+    days, such trees fill the byte quota while the files stand at half of theirs.
     """
     part = tree.with_name(f'{tree.name}.tar.part')
     with tarfile.open(part, 'w') as tar:
-        tar.add(tree, arcname=tree.name, filter=lambda one: None if _is_cache(one.name) else one)
+        tar.add(tree, arcname=tree.name, filter=lambda one: None if _is_remade(one) else one)
     part.replace(tree.with_name(f'{tree.name}.tar'))
 
 
 #: A packed tree from this many bytes on is looked into for caches (:func:`fat`); a lean one is mostly far below it.
 SLIM_FROM: Final = 1024**3
-#: Beside a packed tree still that large without its caches: it is not looked into again.
+#: Beside a packed tree still that large without them: it names what was left out, and while that is all of
+#: :data:`REMADE` the tar is not looked into again.
 _SLIMMED: Final = '.retention-slimmed'
 
 
-def _is_cache(name: str) -> bool:
-    """Whether the archive member *name* (``<tree>/...``) is of the tree's :data:`CACHES`."""
-    inside = name.partition('/')[2]
-    return inside == CACHES or inside.startswith(f'{CACHES}/')
+def _is_remade(member: tarfile.TarInfo) -> bool:
+    """Whether the archive *member* (``<tree>/...``) is of what is :data:`REMADE`; no directory of the store is."""
+    inside = member.name.partition('/')[2]
+    if inside == STORE or inside.startswith(f'{STORE}/'):
+        return not member.isdir() and PurePosixPath(inside).name != VENDOR_RECORD
+    return any(inside == one or inside.startswith(f'{one}/') for one in REMADE)
 
 
 def fat(pack: Path) -> bool:
-    """Whether the packed tree *pack* is large enough to hold caches and was not slimmed yet.
+    """Whether the packed tree *pack* is large enough to hold what is :data:`REMADE` and was not slimmed of it yet.
 
     Packs written before 2026-12-24 took the caches in: measured 2026-12-25, 434 of them held 726 GiB of a 1000 GB
     quota, and the account took no new work.
     """
-    return pack.is_file() and pack.stat().st_size >= SLIM_FROM and not pack.with_name(_SLIMMED).exists()
+    if not pack.is_file() or pack.stat().st_size < SLIM_FROM:
+        return False
+    marker = pack.with_name(_SLIMMED)
+    return not marker.is_file() or marker.read_text(encoding='utf-8').split() != list(REMADE)
 
 
 def cached_bytes(pack: Path) -> int:
-    """The bytes the packed tree *pack* spends on its caches, read from the member headers alone."""
+    """The bytes the packed tree *pack* spends on what is :data:`REMADE`, read from the member headers alone."""
     with tarfile.open(pack) as tar:
-        return sum(one.size for one in tar if _is_cache(one.name))
+        return sum(one.size for one in tar if _is_remade(one))
 
 
 def _slim(pack: Path) -> None:
-    """*pack* without its caches, every other member as it was; written whole before it takes the old one's place."""
+    """*pack* without what is :data:`REMADE`, the other members as they were; whole before it takes the place."""
     part = pack.with_name(f'{pack.name}.part')
     with tarfile.open(pack) as old, tarfile.open(part, 'w') as new:
         for one in old:
-            if not _is_cache(one.name):
+            if not _is_remade(one):
                 new.addfile(one, old.extractfile(one) if one.isreg() else None)
     part.replace(pack)
     if pack.stat().st_size >= SLIM_FROM:
-        pack.with_name(_SLIMMED).touch()
+        pack.with_name(_SLIMMED).write_text('\n'.join(REMADE), encoding='utf-8')

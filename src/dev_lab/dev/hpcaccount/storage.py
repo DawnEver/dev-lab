@@ -62,7 +62,7 @@ from lab_commons.hpc.grants import Grant
 from lab_commons.hpc.layout import ROOT_VAR
 from lab_commons.log import emit
 
-from dev_lab.dev import accountsweep, quotawatch
+from dev_lab.dev import quotawatch
 from dev_lab.dev._retention_trees import CACHE_RULE, PYCACHE, TREE_CACHES
 from dev_lab.dev.diskusage import MMLSQUOTA, parse_mmlsquota, parse_quota
 from dev_lab.dev.forgealarm import STORAGE, Alarm, sound
@@ -70,6 +70,7 @@ from dev_lab.dev.hpcaccount.cronline import MARK
 from dev_lab.dev.hpcaccount.division import division_of, reached_machine
 from dev_lab.dev.hpcaccount.fleet import Target, declared_target, in_checkout, repo_dir
 from dev_lab.dev.hpcaccount.spec import KIT
+from dev_lab.dev.hpcaccount.sweepsource import SWEEP_SOURCE
 from dev_lab.dev.hpcaccount.transport import grant_runner, host_runner
 from dev_lab.dev.oldcopies import STRAYS_IN_HOME, STRAYS_IN_ROOT
 from dev_lab.dev.retentionrust import RULE_REGISTRY
@@ -81,7 +82,6 @@ __all__ = [
     'CENSUS_BYTES',
     'CENSUS_DEEP',
     'QUOTA',
-    'SWEEP_SOURCE',
     'census_rows',
     'quota_lines',
     'retention_command',
@@ -296,10 +296,6 @@ def streamed_rules_command(target: Target, *, apply: bool, full: bool = False) -
         f'a python >= {major}.{minor} on this account: the streamed rules cannot run"; exit 2; }}; '
         f'"$py" - {shlex.quote(json.dumps(sweep_spec(target, apply=apply, full=full)))}'
     )
-
-
-#: The source the streamed rules are: this workstation's own :mod:`dev_lab.dev.accountsweep`, whole.
-SWEEP_SOURCE: Final = Path(accountsweep.__file__).read_text(encoding='utf-8')
 
 
 def on_host(grant: Grant, host: str, timeout: float = TIMEOUT) -> Runner:

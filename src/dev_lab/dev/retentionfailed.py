@@ -1,4 +1,4 @@
-"""WHICH FAILED RUNS KEEP THEIR TREE -- the ``failed_keep`` window of retention (ruled 30 days, v1 #1 61252).
+"""WHICH FAILED RUNS KEEP THEIR TREE -- the ``failed_keep`` window of retention (3 days, integrator D292).
 
 A passed run's tree goes once its parts finished (:mod:`dev_lab.dev.retentionplan`, ``tree-not-in-flight``); a run
 whose recorded part concluded FAIL keeps its tree and its state -- the state is what says it failed -- for the window
