@@ -149,6 +149,7 @@ from dev_lab.dev.forgedemand import part_demand
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehosts import RETIRE, card_host, card_owners, read_cards, recording, serving_cards
 from dev_lab.dev.forgeintent import reattach
+from dev_lab.dev.forgelandfirst import land_first
 from dev_lab.dev.forgememo import remembering
 from dev_lab.dev.forgeoutbox import PostFailed, flush, unprompted_client
 from dev_lab.dev.forgepoller import POLL_LEASE_TICKS, polls
@@ -268,24 +269,22 @@ def serve(
     table, capable, priority, serves, verify, role = declaration(repo, seat, table, withhold=withheld)  # refused: named
     readable(root, client, host=card_host(machine, seat), seat=seat, serves=serves, say=say)  # told on its heads
     tools = {name: one.row() for name, one in inventory(capable, present(root)).items()}
+    name, beat_s = card_host(machine, seat), schedule_tick(table)
+    fetched = locked_fetch(fetch)  # the tick and every producer fetch into one repository
+    poll_s = timedelta(seconds=POLL_LEASE_TICKS * beat_s)
+    land_first(root, client(root), host=name, ttl=poll_s, fetch=fetched, say=say)
     phase('guarding the quota (retention when near it)')
-    guard_quota(
-        root, repo, rested(root, retain, clock=clock), seat=seat, who=card_host(machine, seat), say=say, alarm=alarm
-    )
+    guard_quota(root, repo, rested(root, retain, clock=clock), seat=seat, who=name, say=say, alarm=alarm)
     phase('reading the cluster standing')
     slurm, standing, why = _standing(cluster, repo, seat, alarm)
     runs, yields = seat_yields(
         root, runs, slurm, client=client, lease=lease, say=say, alarm=alarm,
         outside=outside_claims(lambda: client(root), seat.account if seat else '', repo),
     )  # fmt: skip
-    name = card_host(machine, seat)
     phase('reading host cards and reattaching')
     cards, unbound = serving_cards(root, read_cards(client(root)))  # a seat the family binds no role to never serves
     for card in unbound:
         say(f'[serve] {card.host} is bound to no role of this repo: its card is not read -- {RETIRE} {card.host}')
-    every = lease.total_seconds() / 3 if renew_s is None else renew_s
-    beat_s = schedule_tick(table)
-    fetched = locked_fetch(fetch)  # the tick and every producer fetch into one repository
     for line in reattach(root, client(root), lease=lease, say=say):  # runs a dead serve left journaled
         say(line)
     host_rounds = Rounds(
@@ -310,8 +309,8 @@ def serve(
             'requests': bound.card() if seat is not None and (bound := bound_of(section(SERVE_TABLE))) else {},
         },
         produce=functools.partial(
-            produce, root, client=client, spawn=spawn, clock=clock, say=say, lease=lease, renew_s=every,
-            fetch=fetched, beat_s=beat_s,
+            produce, root, client=client, spawn=spawn, clock=clock, say=say, lease=lease,
+            renew_s=lease.total_seconds() / 3 if renew_s is None else renew_s, fetch=fetched, beat_s=beat_s,
         ),
         room=(lambda _held: None) if seat is not None else boxed, cards=cards,
     )  # fmt: skip
@@ -335,7 +334,7 @@ def serve(
         alarm(Alarm(IDLE, repo, f'{name} is idle with work pending', ticked.idle()))
     card(claimed)
     phase('the poller sweep')
-    if polls(client(root), name, timedelta(seconds=POLL_LEASE_TICKS * beat_s), say):
+    if polls(client(root), name, poll_s, say):
         repo_wide(root, repo, remembering(client), name, cards, clock=clock, say=say, alarm=alarm)
     every_host(root, repo, client(root), say=say, alarm=alarm, host=name)  # never only on the poller
     broken = tuple(
