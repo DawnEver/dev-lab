@@ -1,7 +1,7 @@
 """SSHHOLD WIRE: the client's half of the holder's protocol -- one JSON request on 127.0.0.1, and the marker frame.
 
 Split out of :mod:`dev_lab.dev.sshhold` (the session's policy and CLI); the holder (:mod:`dev_lab.dev._sshholder`)
-writes :func:`frame` and reads :func:`split_marker`, the client sends :func:`request` behind the session's token.
+writes :func:`frame` and reads :func:`marker`, the client sends :func:`request` behind the session's token.
 """
 
 from __future__ import annotations
@@ -17,9 +17,22 @@ from typing import Any, Final
 
 from dev_lab.dev.sshholdstate import Session, forget, read_session, state_path
 
-__all__ = ['HoldRefused', 'PendingCode', 'frame', 'held', 'live', 'ping', 'request', 'resolved', 'split_marker']
+__all__ = [
+    'MARKER_MAX',
+    'HoldRefused',
+    'PendingCode',
+    'frame',
+    'held',
+    'live',
+    'marker',
+    'ping',
+    'request',
+    'resolved',
+]
 
 CONNECT_S: Final = 5.0
+#: The most bytes a marker line takes: it is looked for in this much of a reply's end.
+MARKER_MAX: Final = 200
 #: How many 0.1 s ticks :func:`held` waits for an ending holder to remove its own state file.
 _GONE_TICKS: Final = 30
 
@@ -93,10 +106,10 @@ def frame(command: str, nonce: str) -> str:
     return f'( {command}\n) </dev/null 2>&1; printf \'\\n__SSHHOLD_{nonce}_%s\\n\' "$?"\n'
 
 
-def split_marker(text: str, nonce: str) -> tuple[str, int] | None:
-    """``(output, status)`` once *text* ends on *nonce*'s marker line; ``None`` while it has not."""
-    found = re.search(rf'\n__SSHHOLD_{re.escape(nonce)}_(\d+)\r?\n\Z', text)
-    return None if found is None else (text[: found.start()], int(found.group(1)))
+def marker(end: bytes, nonce: str) -> tuple[int, int] | None:
+    """``(where the output ends, status)`` once *end*, a reply's last bytes, closes on *nonce*'s marker line."""
+    found = re.search(rb'\n__SSHHOLD_%b_(\d+)\r?\n\Z' % re.escape(nonce.encode('ascii')), end)
+    return None if found is None else (found.start(), int(found.group(1)))
 
 
 def request(session: Session, payload: dict[str, Any], timeout_s: float) -> dict[str, Any]:

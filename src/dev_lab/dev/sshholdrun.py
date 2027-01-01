@@ -17,11 +17,11 @@ from urllib.parse import urlsplit
 from dev_lab.dev.ask import AskRefused
 from dev_lab.dev.forgetoken import checked
 from dev_lab.dev.sshholdstate import audit, forget
-from dev_lab.dev.sshholdwire import HoldRefused, live, request
+from dev_lab.dev.sshholdwire import HoldRefused, live, ping, request
 
 __all__ = ['DEFAULT_TIMEOUT_S', 'credential_script', 'run_command', 'stdin_script', 'store_credential']
 
-#: One command's bound; past it the session closes, since a half-read stream cannot be trusted.
+#: One command's bound; past it the command is refused and the session stays (:mod:`dev_lab.dev._sshholder`).
 DEFAULT_TIMEOUT_S: Final = 600.0
 #: The remote status of a credential refused for want of a git credential helper.
 _NO_HELPER: Final = 3
@@ -33,6 +33,9 @@ def _exchange(dest: str, command: str, timeout_s: float) -> dict[str, Any]:
     try:
         reply = request(session, {'verb': 'run', 'command': command, 'timeout_s': timeout_s}, timeout_s + 30)
     except OSError as exc:
+        if isinstance(exc, TimeoutError) and ping(session):  # it serves somebody else's command: never forget it
+            msg = f'{dest}: no reply within {timeout_s:g} s, the held session is busy with another command; ask again'
+            raise HoldRefused(msg) from exc
         forget(dest)
         msg = f'the holder of {dest} is gone ({exc}); open a new session'
         raise HoldRefused(msg) from exc
