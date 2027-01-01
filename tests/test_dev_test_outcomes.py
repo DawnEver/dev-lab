@@ -24,6 +24,7 @@ from dev_lab.dev.test_outcomes import (
     RetiredOutcomes,
     outcomes_dir,
     read_cells,
+    record_red_steps,
     recorded_diagnostics,
     recorded_failures,
 )
@@ -358,3 +359,14 @@ def test_a_real_worker_death_is_a_cell_and_the_session_still_ends_on_its_own(tmp
     assert _words(out) == {'test_d.py::test_dies': 'error', 'test_d.py::test_lives': 'ok'}
     assert cells['test_d.py::test_dies'].cell.reason.kind == DEAD_WORKER_KIND
     assert flaky == frozenset()
+
+
+def test_a_red_step_of_a_run_without_pytest_is_recorded_in_a_stage(tmp_path: Path) -> None:
+    """2027-01-01: it stood beside the stages, where the layout admits no file, and the next verify refused it."""
+    directory = tmp_path / 'verify-1.outcomes'
+    record_red_steps(directory, ['typos'], tmp_path / 'verify-1.log')
+    written = [one.relative_to(directory).as_posix() for one in directory.rglob('*') if one.is_file()]
+    assert written == ['parallel/cells-steps.jsonl']
+    assert set(read_cells(directory)[0]) == {'::verify::typos'}
+    record_red_steps(tmp_path / 'green.outcomes', [], tmp_path / 'green.log')
+    assert not (tmp_path / 'green.outcomes').exists(), 'PLANTED CONTROL: no red step writes nothing'
