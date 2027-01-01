@@ -332,7 +332,7 @@ def test_the_artifact_build_leaves_one_file_and_copies_from_the_one_uv_cache() -
         assert gone not in script, gone
     assert 'for p in src cases;' in script, 'the source roots and the declared paths, nothing else'
     assert 'PYTHONPATH="$ART/tree/src${PYTHONPATH' in script
-    assert 'tar -czf "$A.part" -C "$S/pack" . && mv "$A.part" "$A"' in script, 'one file, atomically'
+    assert 'mv -n "$P" "$A"' in script, 'one file, atomically, and never over one that stands'
     native = artifact_script(RunSpec(sha=SHA, repo_url='u', builds=replace(BUILDS, native_key='n9', native_build='b')))
     assert f'{NATIVE}/n9' in native, 'a native build stays keyed'
     assert '$ART/native' in native, 'and is packed'
