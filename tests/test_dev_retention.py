@@ -242,6 +242,39 @@ def test_a_run_whose_jobs_left_the_queue_is_in_flight_only_while_it_was_just_wor
         assert 'gone' in in_flight(home / 'lab', POLICY, now=NOW, live=(), occupied=None)
 
 
+def _last_touched(run: Path, when: datetime) -> None:
+    for one in (*run.rglob('*'), run / 'base'):
+        _touch(one, when)
+
+
+def test_a_run_prepared_and_never_submitted_is_in_flight_only_while_a_run_file_names_it(home: Path) -> None:
+    """2027-01-01: 18 of an account's 96 runs had a tree, no round and no run file, and stayed for ``min_age``.
+
+    PLANTED CONTROLS: a run file naming it, the work of the last hour, and a queue nobody read each keep it.
+    """
+    lab = home / 'lab'
+    _run(home, 'gone', 'e5', YOUNG, done=False)
+    _last_touched(lab / 'runs' / 'gone', NOW - timedelta(hours=2))
+    assert 'gone' not in in_flight(lab, POLICY, now=NOW, live=(), occupied=())
+    assert 'gone' in in_flight(lab, POLICY, now=NOW, live=(), occupied=(), held=('gone',))
+    assert 'gone' in in_flight(lab, POLICY, now=NOW, live=(), occupied=None)
+    _touch(lab / 'runs' / 'gone' / 'tree', NOW - timedelta(minutes=20))
+    assert 'gone' in in_flight(lab, POLICY, now=NOW, live=(), occupied=()), 'its tree is being checked out'
+
+
+def test_a_tree_the_plan_gave_up_is_not_kept_by_the_removal(home: Path) -> None:
+    """The plan let a settled run go after an hour and the removal asked for six: the tree stayed, each pass."""
+    run = home / 'lab' / 'runs' / 'gone'
+    now = datetime.now(UTC)
+    _run(home, 'gone', 'e5', YOUNG, done=False)
+    _last_touched(run, now - timedelta(hours=2))
+    plan = cluster_plan(home, POLICY, root=home / 'lab', now=now, live={'f1'}, repo='r', sources=SOURCES)
+    mine = Plan(tuple(d for d in plan.doomed if d.path == run / 'tree'))
+    assert mine.doomed
+    apply(mine, POLICY, usage=None, dry_run=False, say=lambda _: None, run=_no_run)
+    assert not (run / 'tree').exists()
+
+
 def test_an_env_is_kept_for_a_proven_run_or_a_served_repos_current_build_only(home: Path) -> None:
     """A recorded run's env goes, newest or not: only the current build and a PROVEN in-flight run keep one."""
     for sha, env in (('a3', 'e8'), ('a5', 'e9')):
