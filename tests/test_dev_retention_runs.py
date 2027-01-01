@@ -119,12 +119,11 @@ def test_apply_packs_the_tree_into_one_file_and_deletes_the_uncited(tmp_path: Pa
     assert done.by_rule['tree-packed'][2] == 5 - 1, 'its 5 inodes (3 files, 2 dirs) less the one tar'
 
 
-def test_a_packed_tree_leaves_out_what_is_made_again_and_keeps_what_diagnoses(tmp_path: Path) -> None:
+def test_a_packed_tree_leaves_out_the_caches_and_keeps_what_diagnoses(tmp_path: Path) -> None:
     """PLANTED CONTROL: a directory named cache elsewhere, and the logs beside the caches, are packed."""
     tree = tmp_path / 'runs' / 'old' / 'tree'
     kept = ('output/logs/a.log', 'output/store/x/record.json', 'src/cache/b.py', 'nested/output/cache/c')
-    gone = ('output/cache/cargo/debug/big.rlib', 'output/cache/ruff/x', 'output/store/x/field.npz', 'rust/target/a.o')
-    for name in (*gone, *kept):
+    for name in ('output/cache/cargo/debug/big.rlib', 'output/cache/ruff/x', *kept):
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(name, encoding='utf-8')
     remove(Doomed(tree, 'tree-packed', pack=True))
@@ -144,26 +143,19 @@ def test_a_pack_written_with_its_caches_loses_them_alone(tmp_path: Path, monkeyp
         run = _run(tmp_path, sha, NOW - timedelta(days=5), failed=True)
         remove_tree(run / 'tree')
         with tarfile.open(run / 'tree.tar', 'w') as tar:
-            members = (
-                ('output/cache/big.rlib', 5000),
-                ('output/store/a/field.npz', 4000),
-                ('output/store/a/record.json', 9),
-            )
-            for name, size in (*members, ('output/logs/a.log', 30), ('output/cached', 7)):
+            for name, size in (('output/cache/cargo/big.rlib', 9000), ('output/logs/a.log', 30), ('output/cached', 7)):
                 one = tarfile.TarInfo(f'tree/{name}')
                 one.size = size
                 tar.addfile(one, io.BytesIO(b'x' * size))
     pack = tmp_path / 'lab' / 'runs' / 'old' / 'tree.tar'
     plan = _plan(tmp_path, POLICY, live=frozenset({'live'}))
     apply(plan, POLICY, usage=None, dry_run=True, say=lambda _line: None)
-    pack.with_name('.retention-slimmed').touch()  # an older kit left the caches out of it, not the results
     before = pack.stat().st_size
     assert before > 9000
     done = apply(plan, POLICY, usage=None, dry_run=False, say=lambda _line: None)
     assert done.by_rule['pack-slimmed'] == (2, 18000, 0)
     with tarfile.open(pack) as tar:
-        left = {'tree/output/logs/a.log': 30, 'tree/output/cached': 7, 'tree/output/store/a/record.json': 9}
-        assert {one.name: one.size for one in tar} == left
+        assert {one.name: one.size for one in tar} == {'tree/output/logs/a.log': 30, 'tree/output/cached': 7}
         log = tar.extractfile('tree/output/logs/a.log')
         assert log is not None
         assert log.read() == b'x' * 30

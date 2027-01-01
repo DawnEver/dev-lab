@@ -65,10 +65,9 @@ goes as ``collect-over-budget`` once older than ``min_age``.
 
 BYTES BIND TOO (user order 2026-12-05: an account at 1001/1000 GB, a pass that deleted 0 paths). A tree KEPT although
 its run finished -- cited by its FAIL within ``failed_keep`` -- loses its build caches (``rust/target``,
-``.lab-native``, every ``__pycache__``), ``build-cache-finished``, and a PACKED one what an
-older kit packed with it that a job makes again (:data:`~dev_lab.dev._retention_paths.REMADE`), ``pack-slimmed``; a
-finished tree past its window already goes whole (``tree-not-in-flight``: its result is RECORDED, the ``record`` of
-every part's state, before the rule may judge it).
+``.lab-native``, every ``__pycache__``), ``build-cache-finished``, and a PACKED one the tool caches an
+older kit packed with it, ``pack-slimmed``; a finished tree past its window already goes whole
+(``tree-not-in-flight``: its result is RECORDED, the ``record`` of every part's state, before the rule may judge it).
 The served checkouts' superseded venvs (``<root>/repos/<repo>/.venvs/<name>`` the ``.venv`` pointer does not name) go
 every pass, ``venv-not-current``, except in a checkout holding a commit on no remote: that one is salvaged, never
 deleted (:mod:`dev_lab.dev._retention_trees`).
