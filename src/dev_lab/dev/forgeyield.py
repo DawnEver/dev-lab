@@ -1,4 +1,4 @@
-"""INTEGRATION PREEMPTS PR RUNS ON ITS SEAT: a queued integration run is never starved by the seat's own PR heads.
+"""THE PREFERRED RUN PREEMPTS THE OTHERS ON ITS SEAT: the user's, then integration's, is not starved by PR heads.
 
 User ruling 2026-12-02 (dev-lab #1305, "P1"). Measured: an integration run's 11 base shards were submitted and
 none started in 2.5 h, because the same account kept claiming and advancing PR-head runs whose Slurm jobs filled
@@ -31,6 +31,12 @@ its pending tasks withdrawn, its started ones drained, and the bound runs again 
 each hold-lift cycle lasts at least the bound, and in it integration had the allocation first). A yielded claim is
 released :data:`~dev_lab.dev.producer.REQUEUES`: open again by itself, on any seat whose hold does not stand.
 
+WHAT THE USER PUT FIRST IS PREFERRED BEFORE INTEGRATION (:data:`USER_LABEL` on a pull request). Its rank was read at
+CLAIM time alone: on 2027-01-01 a batch the user had put first was claimed, prepared, and submitted nothing for over
+two hours, since the 90 cores its account may hold were promised to 30 queued tasks of a head of lower rank. So a run
+of such a ref that waits makes every other ref yield exactly as an integration run does, integration and trunk
+excepted: those keep their own jobs.
+
 A SEAT HELD TO NAMED BRANCHES GIVES INTEGRATION NO PRECEDENCE THERE (the allocation record's ``claims``, user ruling
 2026-12-23): an integration run outside them neither holds nor withdraws anything. It keeps its own jobs. Measured
 2026-12-27: a run of a trunk two landings old made the one branch its account was claimed for yield, twice in a day.
@@ -42,7 +48,7 @@ run itself is never withdrawn. A run already yielding keeps draining whatever in
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -53,6 +59,7 @@ from lab_commons.hpc.run import RETRIES
 
 from dev_lab.dev import forgerunpost
 from dev_lab.dev.forgealarm import RUN, Alarm
+from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgerunstate import CLAIMED_PHASE, SUBMITTED, Cluster, Run, drop
 from dev_lab.dev.forgesubmit import TO_SUBMIT
 from dev_lab.dev.forgesupersede import overdue
@@ -62,7 +69,10 @@ from dev_lab.dev.platformparts import run_tag
 from dev_lab.dev.producer import REQUEUES, Owner, owned
 from dev_lab.supervise.notice import Context
 
-__all__ = ['QUEUED_ALARM_AFTER', 'YIELDS_TO', 'Preempted', 'occupying', 'preempt', 'seat_yields', 'waiting']
+__all__ = [
+    'QUEUED_ALARM_AFTER', 'USER_LABEL', 'YIELDS_TO', 'Preempted', 'occupying', 'preempt', 'seat_yields', 'user_refs',
+    'waiting',
+]  # fmt: skip
 
 #: How long an integration run's tasks may stay queued on its seat before the wait alarms, and how long after the
 #: last task of this seat's other refs left the allocation the hold lasts. WHY 30 min: once this seat stops claiming
@@ -70,9 +80,11 @@ __all__ = ['QUEUED_ALARM_AFTER', 'YIELDS_TO', 'Preempted', 'occupying', 'preempt
 #: cut to well under that; Slurm schedules freed cores within minutes, so a wait past it with none of this seat's
 #: tasks ahead means something else holds the allocation.
 QUEUED_ALARM_AFTER: Final = timedelta(minutes=30)
-#: The phrase every line and progress of a yielding run carries: ``yields to the integration run <sha12>``; its
+#: The phrase every line and progress of a yielding run carries: ``yields to the preferred run <sha12>``; its
 #: release says :data:`~dev_lab.dev.producer.REQUEUES` instead.
-YIELDS_TO: Final = 'yields to the integration run'
+YIELDS_TO: Final = 'yields to the preferred run'
+#: The label by which the user puts a pull request first (:mod:`dev_lab.dev.forgeschedule`, its ``boosts``).
+USER_LABEL: Final = 'priority:user'
 
 
 @dataclass(frozen=True)
@@ -83,14 +95,19 @@ class Preempted:
     holds: Callable[[Candidate], str] | None = None
 
 
-def waiting(run: Run, cluster: Cluster, integration: str) -> bool:
-    """Whether *run* is an integration run none of whose tasks has started: its jobs queue, or it has none yet.
+def user_refs(client: Client) -> tuple[str, ...]:
+    """The head branches of the open pull requests the user put first (:data:`USER_LABEL`)."""
+    return tuple(pull.head for pull in pr_list(client, state='open') if USER_LABEL in pull.labels)
+
+
+def waiting(run: Run, cluster: Cluster, preferred: str) -> bool:
+    """Whether *run* is a run of *preferred* none of whose tasks has started: its jobs queue, or it has none yet.
 
     A run still unsubmitted at the tick after its claim found no room. Measured 2026-12-25: a trunk run could not
     submit its first job at two ticks, because one PR run's shards filled the account's cores; only a run with jobs
     in the queue made them yield.
     """
-    if run.ref != integration:
+    if run.ref != preferred:
         return False
     if not run.job_ids:
         return run.phase in TO_SUBMIT
@@ -102,11 +119,11 @@ def _now(run: Run, cluster: Cluster) -> float:
     return cluster.started_tasks(run).now if run.job_ids else time.time()
 
 
-def occupying(runs: Sequence[Run], cluster: Cluster, *, integration: str, trunk: str) -> list[Run]:
+def occupying(runs: Sequence[Run], cluster: Cluster, *, spared: Collection[str]) -> list[Run]:
     """The seat's runs of other refs whose tasks hold the allocation now: one whose tasks ended holds nothing."""
     return [
         run for run in runs
-        if run.ref not in {integration, trunk}
+        if run.ref not in spared
         and run.job_ids and cluster.started_tasks(run).tasks
     ]  # fmt: skip
 
@@ -122,15 +139,20 @@ def preempt(
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
     outside: Callable[[str], str] = lambda _ref: '',
+    first: Sequence[str] = (),
 ) -> Preempted:
     """The module docstring's tick over this seat's *runs* of one repo; the runs left for the advance.
 
+    *first* are the refs the user put first, preferred before *integration* and, like it and *trunk*, never yielding.
     *outside* says why a ref is none of those the seat is held to (:func:`~dev_lab.dev.forgeaffinity.outside_claims`).
 
-    A yielding run is never advanced: a gather would submit its withdrawn tasks again, ahead of integration.
+    A yielding run is never advanced: a gather would submit its withdrawn tasks again, ahead of the preferred one.
     """
-    found = next((run for run in runs if waiting(run, cluster, integration) and not outside(run.ref)), None)
-    ahead = occupying(runs, cluster, integration=integration, trunk=trunk) if found else []
+    preferred, spared = (*first, integration), {*first, integration, trunk}
+    found = next(
+        (run for ref in preferred for run in runs if waiting(run, cluster, ref) and not outside(run.ref)), None
+    )
+    ahead = occupying(runs, cluster, spared=spared) if found else []
     queued = _cleared(found, ahead, cluster) if found else None
     runs = [queued if run is found and queued else run for run in runs]
     holding = queued is not None and (bool(ahead) or not _lifted(queued, cluster))
@@ -139,9 +161,9 @@ def preempt(
         if run.yielded_to:
             left = _drain(run, holding=holding, cluster=cluster, client=client, lease=lease, say=say)
             kept += [left] if left and not left.yielded_to else []
-        elif holding and queued and run.ref not in {integration, trunk} and _gives_back(run, cluster):
+        elif holding and queued and run.ref not in spared and _gives_back(run, cluster):
             _yield(run, queued, cluster=cluster, client=client, lease=lease, say=say)
-        elif run.ref == integration:
+        elif run.ref in preferred:
             kept.append(_clocked(run, queued, cluster=cluster, ahead=ahead, alarm=alarm))
         else:
             kept.append(run)
@@ -150,7 +172,7 @@ def preempt(
     why = f'{YIELDS_TO} {queued.sha[:12]}: its tasks are queued on this seat'
 
     def holds(one: Candidate) -> str:
-        return '' if one.ref in {integration, trunk} else why
+        return '' if one.ref in spared else why
 
     return Preempted(tuple(kept), holds)
 
@@ -178,7 +200,7 @@ def seat_yields(
     try:
         done = preempt(
             runs, integration=policy.integration, trunk=policy.trunk, cluster=cluster, client=client(root), lease=lease,
-            say=say, alarm=alarm, outside=outside,
+            say=say, alarm=alarm, outside=outside, first=user_refs(client(root)) if len(runs) > 1 else (),
         )  # fmt: skip
     except (RuntimeError, ValueError) as why:  # lab-commons' RetiredState is a ValueError, a missing state the other
         repo = runs[0].repo_url
@@ -211,7 +233,7 @@ def _reason(sha: str) -> str:
     minutes = int(QUEUED_ALARM_AFTER.total_seconds() // 60)
     return owned(
         Owner.SCHEDULING,
-        f'{REQUEUES} integration {sha[:12]} starts or {minutes} min pass with no task of this seat ahead',
+        f'{REQUEUES} the preferred {sha[:12]} starts or {minutes} min pass with no task of this seat ahead',
     )
 
 
@@ -250,7 +272,7 @@ def _drain(
     if 0 < len(cluster.rounds(run)) <= RETRIES:
         if holding:
             return forgerunpost.report(client, run, f'{YIELDS_TO} {run.yielded_to[:12]}: answers kept', lease, say)
-        say(f'{tag}: yielded to the integration run {run.yielded_to[:12]} -- goes on with what is left')
+        say(f'{tag}: yielded to the preferred run {run.yielded_to[:12]} -- goes on with what is left')
         return forgerunpost.step(run, yielded_to='', superseded_at=0.0)
     say(f'{tag}: {YIELDS_TO} {run.yielded_to[:12]} -- drained, released retryable')
     forgerunpost.release(client, run, _reason(run.yielded_to), say)
@@ -261,7 +283,7 @@ def _drain(
 def _clocked(
     run: Run, queued: Run | None, *, cluster: Cluster, ahead: Sequence[Run], alarm: Callable[[Alarm], object]
 ) -> Run:
-    """*run* (an integration run) with when its wait began; one alarm once *queued* waits past the bound."""
+    """*run* (of a preferred ref) with when its wait began; one alarm once *queued* waits past the bound."""
     if run is not queued:
         return forgerunpost.step(run, queued_at=0.0, clear_at=0.0) if run.queued_at or run.clear_at else run
     now = _now(run, cluster)
@@ -282,11 +304,12 @@ def _clocked(
             f'{int(QUEUED_ALARM_AFTER.total_seconds() // 60)} min; runs of other refs ahead of it on this seat: '
             + (named or outside)
         )
-        subject = f'the integration run of {run.sha[:12]} is starved on its seat'
+        subject = f'the preferred run of {run.sha[:12]} is starved on its seat'
         alarm(Alarm(RUN, run.repo_url, subject, body, about=f'queued {run.sha[:12]}', context=Context(sha=run.sha)))
     return run
 
 
 # ORIGINAL: 2026-12-02, dev-lab #1305 P1, a queued integration run preempts its seat's PR runs
 # REFINED: 2026-12-15, the hold lasts only while this seat's own PR tasks occupy, plus the bound
+# REFINED: 2027-01-01, what the user put first is preferred before integration (B464)
 __provenance__ = ('original',)
