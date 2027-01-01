@@ -427,8 +427,11 @@ def target_refusal(root: Path, target: Path) -> str | None:
         return None
     return (
         f'REFUSED: the native build in {target} is not the tree`s at {root}: {"; ".join(lines)}. A run would judge a '
-        'binary of other inputs. Door: its build directory is keyed by the native inputs, so remove it to have the '
-        'next run rebuild and stamp it (python -m dev_lab.dev.buildidentity --stamp-target <dir> after the build).'
+        'binary of other inputs. Absent or unstamped: the build or its stamp failed, read its log. Stamped for other '
+        'inputs: another commit with the same key built it, so that key leaves out a file. Door: name that '
+        'file in [tool.lab_commons.hpc] native = { inputs = [...] }, '
+        'and this commit builds in a directory of its own; dev_lab.dev.famtests.nativekey.uncounted(root) lists what '
+        'is missing. Never remove the directory: the runs of the other commit read it.'
     )
 
 
