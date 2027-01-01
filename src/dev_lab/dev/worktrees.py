@@ -3,11 +3,11 @@
 User rulings 2026-10-04 (AUTO-MODE-RUNS-THE-DOORS): local cleanup is a checked door an agent may run
 unattended and nothing here pushes or touches origin. D31 (2026-11-17): the work is what git
 tracks plus every untracked, not-ignored file; only what git IGNORES goes with the tree. User ruling
-2026-11-12: reclaiming useless trees is a REQUIRED part of the workflow, so a reclaimable tree's run outputs
-move home, verified, before it goes.
+2026-11-12: reclaiming useless trees is a REQUIRED part of the workflow, so a reclaimable tree goes
+whole, its ``output/`` with it: nothing moves home (NO-BACKUP-COPIES, user 2026-11-23); copy out what must stay first.
 ``--remove NAME`` (:func:`dev_lab.dev._worktree_remove.remove`) is the ONE door for removing a named tree on a
 branch or DETACHED (wall 2026-11-17: ``branchset --discard`` takes a branch): it removes a tree
-holding nothing unlanded, its outputs moved home first, and refuses one holding work with that work's doors.
+holding nothing unlanded, its ``output/`` with it, and refuses one holding work with that work's doors.
 D31 (user, 2026-11-17) retired ``--archive``, which saved a tree's work aside:
 a worktree's work is MERGED or the tree CLEANED, never parked.
 ``--fold NAME [--record]`` (:mod:`dev_lab.dev._worktree_fold`) folds a side tree's uncommitted tracked work into
@@ -27,14 +27,14 @@ commit no ref holds, a lock or a live process may go with it.
 
 THE INCIDENT IT ENCODES (a consumer, 2026-10-04): a cleanup loop ran ``mkdir -p "$D" && mv output "$D"``
 and then ``; git worktree remove --force``. The archive helper failed, ``mv`` never ran, and the ``;``
-let the removal delete five worktrees' ignored ``output/``. So:
+let the removal delete five worktrees' ignored ``output/``. Moving outputs home was retired since (NO-BACKUP-COPIES);
+what stands of the incident is that one door decides and deletes, never a shell chain:
 
 * a worktree is a LEASE on a branch for one task, and the decision is ONE function,
   :func:`dev_lab.dev.reclaim.reclaimable`: a linked tree goes only when it is unlocked, holds nothing unlanded
   (:func:`dev_lab.dev.reclaim.unlanded_work`), its content is LANDED on the trunk or a declared session
-  (``git cherry``, or a squash merge whose origin ref is gone) and no process occupies it. Its run outputs are
-  moved home and VERIFIED first -- chained, never after a ``;`` -- then it is deleted and pruned; its branch then goes
-  through ``branchset --apply``.
+  (``git cherry``, or a squash merge whose origin ref is gone) and no process occupies it. It is
+  deleted with its ``output/`` and pruned; its branch then goes through ``branchset --apply``.
 * a directory under ``.claude/worktrees/`` that git does not register: judged the same way, then deleted.
 * every main-checkout session start, and every merge, checkout and push in any tree, runs it in the background
   (:mod:`dev_lab.dev.reclaimrun`), logged.
@@ -207,7 +207,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     parser.add_argument(
         '--prune',
         action='store_true',
-        help='reclaim landed, unoccupied worktrees with no tracked change, run outputs moved home; never origin',
+        help='reclaim landed, unoccupied worktrees with no tracked change, each WITH its output/; never origin',
     )
     parser.add_argument(
         '--limit',
@@ -222,7 +222,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         action='append',
         default=[],
         metavar='NAME',
-        help='remove worktree NAME (branch or detached) holding nothing unlanded, its outputs moved home first',
+        help='remove worktree NAME (branch or detached) holding nothing unlanded, WITH its output/: nothing moves home',
     )
     parser.add_argument(
         '--approved',

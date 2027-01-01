@@ -6,10 +6,8 @@ worktree, so a finished tree pinned its branch forever. First principles: a leas
 is landed (or its PR closed and its origin ref deleted after a squash merge) AND it holds nothing unlanded: no
 TRACKED change and no UNTRACKED, NOT-IGNORED file (D31, user 2026-11-17: a worktree's work is MERGED or the tree
 is CLEANED, never parked -- what ``.gitignore`` names is regenerable and goes with the tree; anything else
-untracked keeps it, listed with its doors). Run outputs move home first: user ruling
-2026-11-12 (replacing 11-09's keep-as-writer-defect) makes reclaiming useless trees a REQUIRED part of the
-workflow, so every reclaimable tree's outputs are moved into the main checkout, VERIFIED, and only then is it
-deleted; a move that fails keeps the tree and names the failure.
+untracked keeps it, listed with its doors). Run outputs go WITH the tree (NO-BACKUP-COPIES, user 2026-11-23: moving
+them home was a backup); reclaiming useless trees is a REQUIRED part of the workflow (user 2026-11-12).
 :func:`reclaimable` is that one decision, built on :mod:`dev_lab.dev.checkout`'s readings (content
 by ``git cherry``, never ancestry; ``None`` when git cannot answer); :func:`reclaim` acts on it. The doors are
 ``python -m dev_lab.dev.worktrees --prune`` and ``python -m dev_lab.dev.branchset --apply``, which reclaims
@@ -112,7 +110,7 @@ def declared_generated(main: Path) -> tuple[str, ...]:
 def blockers(tree: Path, generated: tuple[str, ...] = ()) -> tuple[str, ...] | None:
     """Every TRACKED path really changed in *tree* against HEAD, staged or not (untracked work: :func:`untracked_work`).
 
-    What git IGNORES (``.venv``, caches, builds) goes with the tree, its run outputs moved home first
+    What git IGNORES (``.venv``, caches, builds) goes with the tree, its run outputs too
     (:func:`reclaim`); untracked, not-ignored files are work and keep it (D31, 2026-11-17).
     Ruling 2026-10-27: a change that is only CR/LF at line ends (``--ignore-cr-at-eol``: line-ending churn of a
     checkout) or only to a path matching a *generated* glob is not work either, nor a submodule the tree never
