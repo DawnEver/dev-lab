@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -10,8 +11,9 @@ import time
 from typing import TYPE_CHECKING
 
 import pytest
+from lab_commons.census import Process
 
-from dev_lab.dev import pushnow
+from dev_lab.dev import liverun, pushnow
 
 _GIT = shutil.which('git') or 'git'
 
@@ -76,11 +78,15 @@ def test_an_integration_branch_waits_until_its_head_stands_still_and_holds_no_tr
     first = _commit(repo, 'pr/t/integration')
     said, beat = tmp_path / 'said', tmp_path / 'beat'
     push = [sys.executable, '-c', f'import time; open({str(said)!r}, "w").write(str(time.time()))']
-    argv = [_GIT, 'refs/heads/pr/t/integration', '4', '0.5', str(beat), str(repo), *push]
-    waiter = subprocess.Popen([str(pushnow._base_python()), '-I', '-c', pushnow._WAITER, *argv], cwd=repo)
+    order = {
+        'git': _GIT, 'repository': str(repo / '.git'), 'ref': 'refs/heads/pr/t/integration', 'settled': 4,
+        'look': 0.5, 'beat': str(beat), 'root': str(repo), 'push': push,
+    }  # fmt: skip
+    argv = [str(pushnow._base_python()), '-I', '-c', pushnow._WAITER, '--order', json.dumps(order)]
+    waiter = subprocess.Popen(argv, cwd=tmp_path)
     while not beat.exists():
         time.sleep(0.05)
-    second = subprocess.run([str(pushnow._base_python()), '-I', '-c', pushnow._WAITER, *argv], cwd=repo, check=False)
+    second = subprocess.run(argv, cwd=tmp_path, check=False)
     assert (second.returncode, said.exists()) == (0, False), 'a second waiter leaves at once and pushes nothing'
     moved = time.time()
     assert _commit(repo, 'pr/t/integration') != first
@@ -134,7 +140,11 @@ def test_a_commit_starts_one_push_and_a_pushed_branch_none(repo: Path, monkeypat
     _commit(repo, 'pr/t/integration')
     assert pushnow.start(repo) == 'pr/t/integration'
     [(where, argv, python)] = started
-    assert where.is_relative_to(repo / '.git'), 'the wait stands in no worktree'
     assert python is not None
-    assert not python.is_relative_to(sys.prefix), 'nor on its environment'
-    assert argv[-3:] == ['dev_lab.dev.pushnow', 'run', 'pr/t/integration']
+    assert not python.is_relative_to(sys.prefix), 'the wait stands on no environment of a checkout'
+    assert json.loads(argv[-1])['push'][-3:] == ['dev_lab.dev.pushnow', 'run', 'pr/t/integration']
+    command = subprocess.list2cmdline([str(python), *argv])
+    waiting = Process(7, 1, str(python), command, 60.0, str(where))
+    assert not liverun.reads_tree(waiting, repo), 'the wait is no run of the tree: a merge goes on beside it'
+    held = Process(7, 1, str(python), f'{command} {repo.as_posix()}', 60.0, str(where))
+    assert liverun.reads_tree(held, repo), 'PLANTED CONTROL: the worktree among its words, as until 2027-01-01'

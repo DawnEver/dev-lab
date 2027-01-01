@@ -46,16 +46,20 @@ __all__ = ['SETTLED_S', 'Unpublished', 'main', 'pushable', 'refused', 'run', 'st
 SETTLED_S: Final = 600.0
 #: How often a waiting push looks at the head again.
 _LOOK_S: Final = 20.0
-#: The wait of an integration branch, told by ``argv``: git, the ref, the settled and look seconds, its own beat file,
-#: then the push to run. ONE per branch: a second one leaves while the beat of the first is fresh.
+#: The wait of an integration branch, told by ONE option, ``--order <json>``: git, the repository, the ref, the settled
+#: and look seconds, its own beat file, the worktree and the push to run in it. It stands outside every checkout and no
+#: operand of it is a path, so it is no run of the tree (TREE-HAS-A-LIVE-RUN): with its directory under ``.git`` and the
+#: worktree among its words it refused every merge and pick for ten minutes after a commit (2027-01-01). ONE per
+#: branch: a second one leaves while the beat of the first is fresh.
 _WAITER: Final = """
-import os, subprocess, sys, time
-git, ref, settled, look, beat, *push = sys.argv[1:]
-settled, look = float(settled), float(look)
+import json, os, subprocess, sys, time
+told = json.loads(sys.argv[2])
+settled, look, beat = told["settled"], told["look"], told["beat"]
 if os.path.exists(beat) and time.time() - os.path.getmtime(beat) < 3 * look:
     sys.exit()
 def tip():
-    return subprocess.run([git, "rev-parse", ref], capture_output=True, text=True).stdout.strip()
+    argv = [told["git"], "--git-dir", told["repository"], "rev-parse", told["ref"]]
+    return subprocess.run(argv, capture_output=True, text=True).stdout.strip()
 last, since = tip(), time.monotonic()
 while time.monotonic() - since < settled:
     open(beat, "w").close()
@@ -63,7 +67,7 @@ while time.monotonic() - since < settled:
     if (now := tip()) != last:
         last, since = now, time.monotonic()
 os.remove(beat)
-subprocess.run(push[1:], cwd=push[0])
+subprocess.run(told["push"], cwd=told["root"])
 """
 #: The bound of one push, its hooks and retries included.
 _PUSH_S: Final = 1800.0
@@ -124,8 +128,12 @@ def start(root: Path) -> str:
     home = _record(root, branch).parent
     home.mkdir(parents=True, exist_ok=True)
     beat = _record(root, branch).with_suffix('.wait')
-    told = [GIT, f'refs/heads/{branch}', f'{SETTLED_S:g}', f'{_LOOK_S:g}', str(beat), str(root), sys.executable, *argv]
-    backgroundrun.detach_argv(home, ['-I', '-c', _WAITER, *told], python=_base_python())
+    order = {
+        'git': GIT, 'repository': str(home.parent), 'ref': f'refs/heads/{branch}', 'settled': SETTLED_S,
+        'look': _LOOK_S, 'beat': str(beat), 'root': str(root), 'push': [sys.executable, *argv],
+    }  # fmt: skip
+    python = _base_python()
+    backgroundrun.detach_argv(python.parent, ['-I', '-c', _WAITER, '--order', json.dumps(order)], python=python)
     return branch
 
 
