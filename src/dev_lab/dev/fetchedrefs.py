@@ -16,7 +16,16 @@ import lab_commons.launch as _door
 
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 
-__all__ = ['commit_times', 'first_parents', 'landed_refs', 'origin_tips', 'ref_usage', 'tip_of']
+__all__ = [
+    'commit_times',
+    'containing',
+    'first_parents',
+    'landed_refs',
+    'origin_tips',
+    'reached',
+    'ref_usage',
+    'tip_of',
+]
 
 #: Where ``git fetch`` keeps origin's branches.
 _TRACKING: Final = 'refs/remotes/origin/'
@@ -55,8 +64,20 @@ def commit_times(root: Path, shas: Iterable[str]) -> dict[str, datetime]:
 
 def landed_refs(root: Path, integration: str) -> frozenset[str]:
     """Every origin branch whose tip is on origin's *integration*, that branch itself left out; one git read."""
-    listed = _git(root, 'for-each-ref', f'--merged={_TRACKING}{integration}', '--format=%(refname)', _TRACKING)
-    return frozenset(one.removeprefix(_TRACKING) for one in listed.splitlines()) - {integration}
+    return reached(root, f'{_TRACKING}{integration}') - {integration}
+
+
+def reached(root: Path, *commits: str) -> frozenset[str]:
+    """Every origin branch whose tip the history of any of *commits* holds; one git read, none for no commit."""
+    asked = [f'--merged={one}' for one in commits]
+    listed = _git(root, 'for-each-ref', *asked, '--format=%(refname)', _TRACKING) if asked else ''
+    return frozenset(one.removeprefix(_TRACKING) for one in listed.splitlines())
+
+
+def containing(root: Path, sha: str) -> frozenset[str]:
+    """Every origin branch whose history holds commit *sha*, those standing on it too; one git read."""
+    listed = _git(root, 'for-each-ref', f'--contains={sha}', '--format=%(refname)', _TRACKING)
+    return frozenset(one.removeprefix(_TRACKING) for one in listed.splitlines())
 
 
 def first_parents(root: Path, tip: str, count: int, *, not_on: str = '') -> list[str]:

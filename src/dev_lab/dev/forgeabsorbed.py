@@ -1,10 +1,12 @@
-"""A TASK HEAD INSIDE ANOTHER HEAD OF ITS TASK: its run is the other's to make, once it has no request of its own.
+"""A TASK HEAD INSIDE AN OPEN ONE: its run is the open head's to make, once it has no request of its own.
 
-A batch of a task is folded into the next by merging it there and closing its pull request; its branch stands until
-the next one lands. Measured 2027-01-01: the run of such a closed batch went on holding cores on two accounts, and the
-batch that held its every commit waited behind it for the same parts, because supersession asked only whether the
-run's OWN branch had moved. A head with an open pull request is never absorbed: the next batch may be pushed upon it
-while it is tested.
+A batch is folded into the next by merging it there and closing its pull request, and a task's head into a batch; the
+branch stands until that batch lands. Measured 2027-01-01: the run of such a closed batch went on holding cores on two
+accounts, and the batch that held its every commit waited behind it for the same parts; two heads of other tasks inside
+that batch held twelve tasks more. Supersession had asked only whether the run's OWN branch had moved.
+
+A head with an open pull request is never absorbed: the next batch may be pushed upon it while it is tested, and a task
+that merges a batch into its own branch never takes the batch's place.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from dev_lab.dev import taskhead
-from dev_lab.dev.forgecarry import contained
+from dev_lab.dev.fetchedrefs import containing, reached
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping
@@ -32,35 +34,33 @@ def absorbed_by(
     pulls: Callable[[], Iterable[PullRequest]],
     integration: str,
 ) -> str:
-    """The tip of the open head of *ref*'s task that contains *sha*; ``''`` when none does or *ref* has its own request.
+    """The tip of an open task head that contains *sha*; ``''`` when none does or *ref* has its own request.
 
-    *tips* is origin's branches; *pulls* (the open pull requests) is asked only once a head of the task contains *sha*.
+    *tips* is origin's branches; *pulls* (the open pull requests) is asked only once a task head contains *sha*.
     """
-    task = taskhead.task_of(ref)
-    if task is None:
+    if taskhead.task_of(ref) is None:
         return ''
     over = {
-        head: tip
-        for head, tip in tips.items()
-        if head != ref and tip != sha and taskhead.task_of(head) == task and contained(root, sha, tip)
+        head: tips[head]
+        for head in containing(root, sha) & tips.keys()
+        if tips[head] != sha and taskhead.task_of(head) is not None
     }
-    opened = taskhead.open_heads(pulls(), integration, task) if over else []
+    opened = taskhead.open_heads(pulls(), integration) if over else []
     return '' if ref in opened else next((over[head] for head in opened if head in over), '')
 
 
 def unabsorbed(
     root: Path, tips: Mapping[str, str], served: Collection[str], pulls: Iterable[PullRequest], integration: str
 ) -> list[tuple[str, str]]:
-    """``(branch, tip)`` of every task head of *tips* outside *served* that no open head of its task contains."""
-    opened = tuple(pulls)
+    """``(branch, tip)`` of every task head of *tips* outside *served* that no open one contains."""
+    over = {tips[head] for head in taskhead.open_heads(pulls, integration) if head in tips}
+    inside = reached(root, *sorted(over))
     return [
         (branch, sha)
         for branch, sha in sorted(tips.items())
-        if branch not in served
-        and taskhead.task_of(branch) is not None
-        and not absorbed_by(root, branch, sha, tips=tips, pulls=lambda: opened, integration=integration)
+        if branch not in served and taskhead.task_of(branch) is not None and (branch not in inside or sha in over)
     ]
 
 
-# ORIGINAL: 2027-01-01, a folded batch of a task gives its cores to the one that holds it
+# ORIGINAL: 2027-01-01, a folded head gives its cores to the open one that holds it
 __provenance__ = ('original',)

@@ -1,4 +1,4 @@
-"""A batch folded into the next gives its cores up once its request is closed, and never before."""
+"""A head taken into an open one gives its cores up once its own request is closed, and never before."""
 
 from __future__ import annotations
 
@@ -41,10 +41,10 @@ def batches(tmp_path: Path) -> tuple[Path, str, str]:
         ((NEW,), True),
         ((NEW, OLD), False),  # its own request is open: the next batch may be pushed upon it while it is tested
         ((), False),  # the one that holds it asks for nothing
-        ((OTHER,), False),  # another task's head never takes it
+        ((OTHER,), True),  # a batch of another task holds it: the verdict is the batch's
     ],
 )
-def test_a_head_is_absorbed_by_an_open_head_of_its_task_alone(
+def test_a_head_is_absorbed_by_an_open_head_that_contains_it(
     batches: tuple[Path, str, str], opened: tuple[str, ...], *, absorbed: bool
 ) -> None:
     repo, first, second = batches

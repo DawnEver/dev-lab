@@ -98,8 +98,8 @@ def superseding_tip(root: Path, run: Run, client: Client, say: Callable[[str], N
     (the user, 2026-12-07: useless HPC work is cleaned up by the mechanism, never by a hand cancel).
     A STARTED run of the INTEGRATION branch (a job submitted) is never superseded (D111): it is the only verdict
     ``integrate promote`` can read, and the branch moves faster than one run finishes.
-    A run of a task head another OPEN head of its task contains is superseded by that one
-    (:func:`~dev_lab.dev.forgeabsorbed.absorbed_by`): a batch folded into the next, its own pull request closed.
+    A run of a task head with no request of its own that an OPEN one contains is superseded by that one
+    (:func:`~dev_lab.dev.forgeabsorbed.absorbed_by`): a batch folded into the next, a head taken into a batch.
     A REQUEST'S run (module docstring) is superseded when landed, gone, or moved to a tip it does not carry to;
     never for the landing rule, nor held to its ref being coalesced.
     """
@@ -125,7 +125,7 @@ def _moved(root: Path, run: Run) -> str:
 
 
 def _absorbed(root: Path, run: Run, client: Client, integration: str, say: Callable[[str], None]) -> str:
-    """The open head of *run*'s task that contains its sha and that its result does not carry to; else ``''``."""
+    """The open head that contains *run*'s sha and that its result does not carry to; else ``''``."""
     tip = absorbed_by(
         root,
         run.ref,
