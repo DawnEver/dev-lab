@@ -136,3 +136,16 @@ def test_the_row_prefilters_every_judged_verb_and_names_its_judge() -> None:
         assert denies((row,), command) == mainstays.RULE_ID, command
     for command in ('git status', 'git fetch origin', 'git switch-branch'):
         assert denies((row,), command) is None, command
+
+
+def test_a_main_checkout_off_its_integration_is_told_the_way_back(repo: Path) -> None:
+    """Live 2027-01-01: a checkout left on another branch was refused ``checkout -b <integration>`` and no more.
+
+    PLANTED CONTROL: on its integration branch the refusal names no way back; the named way is itself admitted.
+    """
+    command = 'git checkout -b integrate/main --track origin/integrate/main'
+    assert 'the way back' not in (mainstays.payload_refusal(_payload(command, repo)) or 'the way back')
+    _git(repo, 'switch', '-q', 'other')
+    said = mainstays.payload_refusal(_payload(command, repo)) or ''
+    assert 'It stands on other now; the way back is git switch integrate/main' in said
+    assert mainstays.payload_refusal(_payload('git switch integrate/main', repo)) is None
