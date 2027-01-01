@@ -266,6 +266,7 @@ are too unqualified to survive being flattened into a namespace this wide.
   (D178) and each OS's shard count (D179), declared data a repo overrides in ``[tool.dev_lab.parts]``.
 * :mod:`dev_lab.dev.partshards` -- a part split across runners: each shard's slice and record, and the one part
   their union composes to (a missing or uncovered shard is never a PASS).
+* :mod:`dev_lab.dev.promotiontests` -- the slow tests only a promotion of the trunk asks for (PROPOSED).
 * :mod:`dev_lab.dev.nightlyred` -- a full run's red row opened as one ``kind:defect`` FIX issue and an alarm.
 * :mod:`dev_lab.dev.hostedparts` -- ``[tool.dev_lab.parts] hosted``: the parts run in a hosted job of their own,
   read and refused by shape.
@@ -699,6 +700,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.machinehooks` -- the session checks run from the machine's dev-lab environment, not a checkout's.
 * :mod:`dev_lab.dev.ephemeralbox` -- an ephemeral box ([dev] persist) rebuilds what a reboot lost at session start.
 * :mod:`dev_lab.dev.sessioncheck` -- session start: the main checkout on its integration branch, the env fitting.
+* :mod:`dev_lab.dev.pushnow` -- a commit on ``pr/<task>/...`` is pushed by the machine; the branches on no remote.
 * :mod:`dev_lab.dev.sessionlanes` -- session stop: the lanes it touched left uncommitted or unpushed.
 * :mod:`dev_lab.dev.taskjournal` -- TASK.md fields, journal and citation grammars, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.

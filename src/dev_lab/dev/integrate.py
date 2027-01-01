@@ -58,7 +58,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import metrics
+from dev_lab.dev import metrics, promotiontests
 from dev_lab.dev._forgebackends import GITHUB, actions_token, backend_for
 from dev_lab.dev._frozen_forum import BATCH_DOOR, by_level
 from dev_lab.dev.forge import fetch_origin
@@ -170,8 +170,12 @@ def _held(root: Path, trunk: str | None, found: str) -> tuple[str, ...]:
     return ()
 
 
-def decide(root: Path, client: Client, policy: Policy, sha: str) -> Promotion:
-    """Whether origin's trunk may fast-forward to *sha*; pure of any write. Reads origin's integration branch."""
+def decide(root: Path, client: Client, policy: Policy, sha: str, *, ask: bool = False) -> Promotion:
+    """Whether origin's trunk may fast-forward to *sha*. Reads origin's integration branch.
+
+    Pure of any write, save that with *ask* the slow tests only a promotion runs are asked for once all else admits
+    it (:mod:`dev_lab.dev.promotiontests`).
+    """
     found = rev(root, sha)
     trunk = _trunk(root, policy)
     published = rev(root, f'origin/{policy.integration}')
@@ -188,10 +192,13 @@ def decide(root: Path, client: Client, policy: Policy, sha: str) -> Promotion:
     if verdict.result is not Conclusion.PASS:
         why = f'the parts of {found[:12]} stand {verdict.result.name}'
         return Promotion('refused', found, (why, *verdict.problems, EMERGENCY.replace('<sha>', found)))
+    slow = promotiontests.held(root, client, found, ask=ask)
     return Promotion(
-        'promote',
+        'refused' if slow else 'promote',
         found,
-        (
+        (slow,)
+        if slow
+        else (
             *(f'tests/{part}: off the gate, no Actions job produces it' for part in sorted(verdict.off)),
             *_told(by_level(root, trunk, found)[1]),
         ),
@@ -240,7 +247,7 @@ def promote(
     if (stop := paused(client)) is not None:  # D132: the landing pause moves no trunk
         raise IntegrateRefused(refusal(stop))
     policy = _policy(root, sha)
-    found = (newest if walk else decide)(root, client, policy, sha)
+    found = newest(root, client, policy, sha) if walk else decide(root, client, policy, sha, ask=True)
     if found.action == 'promote':
         if not publishes_trunk(client, env):
             return Promotion('promotable', found.sha, found.reasons, found.passed_over)
@@ -281,7 +288,8 @@ def _breakglass(
 ) -> int:
     """``promote <sha> --breakglass --reason R``: ONE sha and a reason, else refused; the wave's server moves it.
 
-    It waives the parts, never a frozen change the user must confirm (D213): :func:`unconfirmed` is asked first.
+    It waives the parts, never a frozen change the user must confirm (D213): :func:`unconfirmed` is asked first. The
+    slow tests only a promotion runs need an answer, red or green (:mod:`dev_lab.dev.promotiontests`).
     """
     if args.newest or not args.reason.strip():
         emit('[integrate] REFUSED: --breakglass promotes ONE named <sha> and needs --reason "<why>"', err=True)
@@ -289,6 +297,8 @@ def _breakglass(
     try:
         fetch(root)
         held = unconfirmed(root, args.sha)
+        if not held and (slow := promotiontests.held(root, client_for, args.sha, answered=True, ask=True)):
+            held = (slow,)
     except IntegrateRefused as refused:
         held = (str(refused),)
     if held:

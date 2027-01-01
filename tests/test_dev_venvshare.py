@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import venv
 from collections.abc import Callable
@@ -97,6 +98,17 @@ def test_a_bootstrap_borrows_and_publishes_instead_of_building(tmp_path: Path, m
     assert published is not None
     assert (published / venvpointer.BORROWED).is_file()
     assert venvfollow.stale(here) is None
+
+
+def test_the_main_checkout_builds_its_own_and_never_borrows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    here = tmp_path / 'main'
+    here.mkdir()
+    subprocess.run([shutil.which('git') or 'git', 'init', '-q', str(here)], check=True)
+    asked: list[object] = []
+    monkeypatch.setattr(venvfollow, 'env_key', lambda _checkout: KEY)
+    monkeypatch.setattr(venvshare, 'donor', lambda *a, **_k: asked.append(a))
+    assert _dep_bootstrap.borrow(here, run=lambda *_a, **_k: None, census=list) is None
+    assert asked == []
 
 
 def test_no_donor_means_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

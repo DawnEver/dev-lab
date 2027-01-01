@@ -73,6 +73,7 @@ from dev_lab.dev.forgeoom import learn_floors, oom_floors, task_files, task_item
 from dev_lab.dev.forgerecords import read_allocation
 from dev_lab.dev.forgerunstate import Cluster, Draining, Killed, Run, Stalled, Standing, Started, Unrecorded
 from dev_lab.dev.forgescope import awaiting_of, scoped_files
+from dev_lab.dev.forgeseatrequest import selected_of
 from dev_lab.dev.forgestuck import parse_duration, remote_path
 from dev_lab.dev.hpcaccount.prep import proven
 from dev_lab.dev.partrows import needs_of_row
@@ -139,10 +140,12 @@ class SlurmCluster:
 
     def submit(self, run: Run) -> list[str]:
         """Fetch, build, collect, plan and submit round 0 (:func:`lab_commons.hpc.run.submit_run`)."""
+        collect, mark = selected_of(run.collect)
         spec = RunSpec(
             sha=run.sha,
             repo_url=run.repo_url,
-            collect=run.collect,
+            collect=collect,
+            select=mark,
             vocabulary=vocabulary_at(self.root, run.sha),
             part=run.platform,
             pack_from=self.root,

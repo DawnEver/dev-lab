@@ -17,12 +17,14 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ['SEAT_LABEL', 'TASK_LABEL', 'Asked', 'parse_line', 'request_line']
+__all__ = ['MARK_LABEL', 'SEAT_LABEL', 'TASK_LABEL', 'Asked', 'parse_line', 'request_line']
 
 #: The label a request pinned to a research seat's account carries on its job (``seat`` in its line).
 SEAT_LABEL: Final = 'seat:'
 #: The label a pinned request's task rides on its job (``task`` in its line).
 TASK_LABEL: Final = 'task:'
+#: The label the marker a test request selects by rides on its job (``mark`` in its line).
+MARK_LABEL: Final = 'mark:'
 #: The asker line's head and its field separator (:func:`request_line`).
 _ASKED_BY: Final = 'asked by '
 _FIELDS: Final = '; '
@@ -40,12 +42,13 @@ class Asked:
     seat: str = ''
     task: str = ''
     host: str = ''
+    mark: str = ''
 
     @property
     def labels(self) -> tuple[str, ...]:
-        """The labels a pinned request rides on: its seat and its task (``forge request --seat``)."""
-        seat = (f'{SEAT_LABEL}{self.seat}',) if self.seat else ()
-        return seat + ((f'{TASK_LABEL}{self.task}',) if self.task else ())
+        """The labels a request rides on: its seat and task (``forge request --seat``), and the marker it selects by."""
+        named = ((SEAT_LABEL, self.seat), (TASK_LABEL, self.task), (MARK_LABEL, self.mark))
+        return tuple(f'{label}{value}' for label, value in named if value)
 
 
 def request_line(
@@ -56,15 +59,17 @@ def request_line(
     seat: str = '',
     task: str = '',
     host: str = '',
+    mark: str = '',
 ) -> str:
     """The asker line a request status carries: ``asked by <user>; paths a,b; until <iso>; seat <s>; task <t>``.
 
     Each field but the asker is absent when empty; ``host <card>`` pins it to one host card, vouched by the forge
     login that posted it (:func:`dev_lab.dev.forgeorigin.vouched`). A path holding ``,`` or ``;`` cannot be said in
-    it, nor a seat, task or host holding a space or ``;``: refused.
+    it, nor a seat, task, host or mark holding a space or ``;``: refused. *mark* is the ONE pytest marker a test
+    request runs of its files.
     """
-    if bad := [one for one in (seat, task, host) if set(one) & {' ', ';'}]:
-        msg = f'a request seat, task or host may not hold a space or ";": {bad}'
+    if bad := [one for one in (seat, task, host, mark) if set(one) & {' ', ';'}]:
+        msg = f'a request seat, task, host or mark may not hold a space or ";": {bad}'
         raise ValueError(msg)
     if bad := [path for path in paths if _NOT_IN_LINE & set(path) or not path]:
         msg = f'a request path may not be empty nor hold "," or ";": {bad}'
@@ -75,6 +80,7 @@ def request_line(
     fields += [f'seat {seat}'] if seat else []
     fields += [f'task {task}'] if task else []
     fields += [f'host {host}'] if host else []
+    fields += [f'mark {mark}'] if mark else []
     return _FIELDS.join(fields)
 
 
@@ -86,7 +92,7 @@ def parse_line(text: str) -> Asked | None:
     found: dict[str, str] = {}
     for field in rest:
         key, _, value = field.partition(' ')
-        if key not in {'paths', 'until', 'seat', 'task', 'host'} or not value or key in found:
+        if key not in {'paths', 'until', 'seat', 'task', 'host', 'mark'} or not value or key in found:
             return None
         found[key] = value
     asker = head.removeprefix(_ASKED_BY)
@@ -99,8 +105,10 @@ def parse_line(text: str) -> Asked | None:
         if deadline.tzinfo is None:
             return None
     paths = tuple(found['paths'].split(',')) if 'paths' in found else ()
-    seat, task, host = (found.get(key, '') for key in ('seat', 'task', 'host'))
-    return Asked('' if asker == '-' else asker, paths, deadline, seat, task, host)
+    seat, task, host, mark = (found.get(key, '') for key in ('seat', 'task', 'host', 'mark'))
+    if mark and not mark.isidentifier():  # one marker's name, never an expression: the line carries no option
+        return None
+    return Asked('' if asker == '-' else asker, paths, deadline, seat, task, host, mark)
 
 
 # the asker line, split from forgerequest at the module-size band (2026-12-21)

@@ -84,6 +84,7 @@ def test_the_main_checkout_refuses_each_leaving_or_committing_verb(repo: Path, c
     assert '.claude/worktrees/' in said
     assert 'git pull --ff-only' in said
     assert 'refusals.md#main-checkout-stays-on-integration' in said
+    assert '\nDoor: work in a task worktree: git worktree add -b ' in said
 
 
 @pytest.mark.parametrize('command', _ADMITTED)

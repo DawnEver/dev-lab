@@ -201,7 +201,12 @@ def test_a_tree_mid_git_operation_is_reported_never_stopped(tmp_path: Path) -> N
         assert killed == [], marker
         assert 'NOT STOPPED' in found[0].line()
         target.rmdir() if target.is_dir() else target.unlink()
-    for git in ('git push origin pr/a/b', 'C:/Git/cmd/git.exe -C /d/r rebase origin/x', 'git-remote-https origin u'):
+    for git in (
+        'git push origin pr/a/b',
+        'C:/Git/cmd/git.exe -C /d/r rebase origin/x',
+        '"C:/Program Files/Git/cmd/git.EXE" -C D:/r merge --ff-only --quiet 5e1dad0c',
+        'git-remote-https origin u',
+    ):
         found = reap.find([root, _p(132, 130, git)], me=1, transcripts=tmp_path, now=time.time())
         assert found[0].kept, git
     found = reap.find([root, _p(133, 130, 'git status --porcelain', cwd=str(checkout))], me=1, transcripts=tmp_path,
@@ -215,6 +220,16 @@ def test_a_reclaim_run_is_live_work_up_to_its_lock_staleness(tmp_path: Path) -> 
     assert _find([run], tmp_path) == []
     stale = _p(71, 999, run.command_line, age=7 * 3600.0)
     assert _find([stale], tmp_path) == [71], 'PLANTED CONTROL: past its lock staleness it is a leak'
+
+
+@pytest.mark.parametrize('verb', ['venvfollow --root D:/repo', 'dep --bootstrap D:/repo --no-native'])
+def test_a_follow_of_the_main_checkout_is_live_work_until_its_ceiling(tmp_path: Path, verb: str) -> None:
+    """2026-12-31: stopped at 600 s inside its fast-forward, it left 1029 changed files in the shared checkout."""
+    run = f'{_OLD_VENV} -m dev_lab.dev.{verb}'
+    assert _find([_p(72, 999, run, age=3600.0)], tmp_path) == []
+    past = _p(73, 999, run, age=reap_rows.DETACHED_VERB_S + 1)
+    assert _find([past], tmp_path) == [73], 'PLANTED CONTROL: past its ceiling it is a leak'
+    assert not reap.family_orphan({73: past}, past), 'the live-run guard still protects its tree'
 
 
 def test_a_tree_holding_a_box_claim_is_never_stopped_as_an_orphan(tmp_path: Path) -> None:

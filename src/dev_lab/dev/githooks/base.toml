@@ -334,6 +334,14 @@ id = "stray-files"
 run = ["python", "-m", "dev_lab.dev.strays", "check"]
 always_run = true
 
+# EVERY COMMIT IS PUSHED (user ruling 2026-12-31: a commit on no remote is a defect): one detached push of the
+# committed branch pr/<task>/... (dev_lab.dev.pushnow), so the commit waits for nothing; a refused push is said at the
+# stop with its door.
+[[post-commit]]
+id = "push-now"
+run = ["python", "-m", "dev_lab.dev.pushnow", "commit"]
+always_run = true
+
 # A PRESSED HOST TELLS ITS AGENTS (ruling D54): this host's disk/memory/CPU alarms, the agent hook's own lines
 # (dev_lab.dev.hostalarm check; silent when the host is not pressed, exit 0; `advisory`, so its lines are shown) --
 # a secondary channel to the hook.

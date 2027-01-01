@@ -26,6 +26,15 @@ def test_task_of_reads_every_task_integration_branch(branch: str, task: str | No
     assert taskhead.task_of(branch) == task
 
 
+@pytest.mark.parametrize(
+    ('branch', 'task'),
+    [('pr/t/feature', 't'), ('pr/a-b/c-1', 'a-b'), ('pr/t/integration', None), ('pr/t/integration-2', None),
+     ('pr/t', None), ('pr/t/a/b', None), ('pr/38/x', None), ('lane/t/x', None), ('pr/relock', None)],
+)  # fmt: skip
+def test_a_side_branch_is_a_tasks_work_beside_its_integration_branch(branch: str, task: str | None) -> None:
+    assert taskhead.side_task(branch) == task
+
+
 def test_the_one_open_integration_n_pr_is_the_head() -> None:
     pulls = [_pull('pr/t/integration', 'closed', 1), _pull('pr/t/integration-2', number=2), _pull('pr/u/integration')]
     assert taskhead.integration_head('t', pulls, _BASE, lambda _h: True) == 'pr/t/integration-2'

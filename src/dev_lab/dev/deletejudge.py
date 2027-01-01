@@ -256,6 +256,10 @@ def discarded(root: Path, sha: str, holder: str) -> tuple[str, tuple[str, ...]] 
     return (merge, files) if files else None
 
 
+#: How many paths one git call is handed: Windows' command line takes 32767 characters.
+_PATHS_A_CALL: Final = 100
+
+
 def _superseded(root: Path, line: str, paths: Sequence[str], branch: Mapping[str, str]) -> frozenset[str]:
     """The *paths* whose *branch* entry is a historical version on *line*: SUPERSEDED, NOT LOST.
 
@@ -267,11 +271,15 @@ def _superseded(root: Path, line: str, paths: Sequence[str], branch: Mapping[str
     wanted = {path: entry.split()[1] for path, entry in branch.items() if path in paths}
     if not wanted:
         return frozenset()
-    raw = git_out(root, 'log', '-m', '--raw', '--no-abbrev', '--no-renames', '--format=', line, '--', *wanted)
-    if raw is None:
-        return frozenset()
+    names, said = sorted(wanted), list[str]()
+    for at in range(0, len(names), _PATHS_A_CALL):
+        some = names[at : at + _PATHS_A_CALL]
+        raw = git_out(root, 'log', '-m', '--raw', '--no-abbrev', '--no-renames', '--format=', line, '--', *some)
+        if raw is None:
+            return frozenset()
+        said += raw.splitlines()
     seen: set[tuple[str, str]] = set()
-    for record in raw.splitlines():
+    for record in said:
         if not record.startswith(':') or '	' not in record:
             continue
         meta, path = record.split('	', 1)
@@ -353,13 +361,18 @@ def unlanded(
 
 
 def _entries(root: Path, rev: str, paths: Sequence[str]) -> dict[str, str] | None:
-    """``{path: 'mode blob'}`` for *paths* in *rev*'s tree (absent ones omitted); ``None`` when git could not answer."""
-    listed = git_out(root, 'ls-tree', '-z', '--full-tree', rev, '--', *paths)
+    """``{path: 'mode blob'}`` for *paths* in *rev*'s tree (absent ones omitted); ``None`` when git could not answer.
+
+    The whole tree is listed and *paths* picked from it: handed to git by name, the 1539 files of one milestone passed
+    the command line Windows takes, no tree was read, and a landed branch was refused as discarded (2026-12-31).
+    """
+    listed = git_out(root, 'ls-tree', '-r', '-z', '--full-tree', rev)
     if listed is None:
         return None
-    found: dict[str, str] = {}
+    wanted, found = set(paths), dict[str, str]()
     for record in filter(None, listed.split('\0')):
         meta, path = record.split('\t', 1)
         mode, _, blob = meta.split()
-        found[path] = f'{mode} {blob}'
+        if path in wanted:
+            found[path] = f'{mode} {blob}'
     return found

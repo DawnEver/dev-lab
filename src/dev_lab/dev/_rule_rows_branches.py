@@ -261,21 +261,32 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         (
             'A push that creates or updates `refs/heads/<X>` on origin is refused at pre-push unless the branch '
             'set its pushed tip declares admits `<X>` (the trunk, a `sessions` branch, or a branch in an '
-            '`ephemeral` namespace, default `pr/*`, whose `*` crosses `/`): a session publishes its work ONLY on its '
-            'task`s one `pr/<task>/integration` (PUSHED-HEAD-CARRIES-ITS-TASK, D558, D103), and its fan-out `lane/` '
-            '`feat/` `fix/` branches stay local, folded into it. '
+            '`ephemeral` namespace, default `pr/*`, whose `*` crosses `/`): a session proposes its work ONLY on its '
+            'task`s one `pr/<task>/integration` (PUSHED-HEAD-CARRIES-ITS-TASK, D558, D103), keeps unfinished work on '
+            '`pr/<task>/<name>` (EVERY-COMMIT-IS-PUSHED), and its `lane/` `feat/` `fix/` branches stay local, folded. '
             'Deletions and tags are not judged, so an '
             'existing undeclared origin branch takes no new push and is deleted by a human.'
         ),
         ('tests/test_dev_sessionbranch.py',),
     ),
     (
+        'EVERY-COMMIT-IS-PUSHED',
+        (
+            # Why: user ruling 2026-12-31 (integrator): a commit on no remote is a defect.
+            'The machine pushes every commit on `pr/<task>/...` in the background (`dev_lab.dev.pushnow`): a side '
+            'branch at once, an integration branch once its head has stood still for ten minutes. A refused push is '
+            'said at the stop with its door, beside the count of local branches no remote holds.'
+        ),
+        ('tests/test_dev_pushnow.py',),
+    ),
+    (
         'PUSHED-HEAD-CARRIES-ITS-TASK',
         (
-            'Branch names follow the task and only its ONE branch is pushed (user rulings D25, D103; D558): an agent '
+            'Branch names follow the task (D25, D103, D558): an agent '
             'session creates or updates a head in the task namespace (`[tool.dev_lab.branchset] task_heads`, default '
-            '`pr/<task>/integration`) only as `<task>/integration` (or `-<n>` after a closed PR) of a task open in the '
-            'machine`s ledger. A `pr/<task>/<feature>`, `pr/<feature>`, bare `pr/<task>`, `pr/<number>` or `train/*` '
+            '`pr/<task>/integration`) only as `<task>/integration` (or `-<n>` after a closed PR), or as a side branch '
+            '`<task>/<name>` that is no pull request`s head, of a task open in the machine`s ledger. '
+            'A `pr/<feature>`, bare `pr/<task>`, `pr/<number>` or `train/*` '
             'head is refused at pre-push (`session-branch`) citing D103 with the door: merge it into '
             '`pr/<task>/integration` and push that; so is, naming the door, a head of a task not open in the ledger. '
             'Not judged: a human push, the forge, a machine branch (`MACHINE_BRANCHES`, the rolling `pr/relock`).'

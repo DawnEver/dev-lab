@@ -26,7 +26,8 @@ and the census of ``.venvs/<name>`` cannot see it -- and never while it is being
 marker). A held environment is kept WHOLE under its own name, never half removed (measured 2026-12-04). While the
 published environment holds no interpreter (:func:`interpreterless`) nothing is reclaimed: its siblings are the
 interpreters left to rebuild it from. An environment another worktree's overlay borrows
-(:func:`dev_lab.dev.venvshare.borrowers`) is lent, never reclaimed. ``dep`` runs the reclaim after each publish;
+(:func:`dev_lab.dev.venvshare.borrowers`) is lent, never reclaimed; nor is the last one holding the tree's native while
+the current one lacks it (:func:`native_spare`). ``dep`` runs the reclaim after each publish;
 :mod:`dev_lab.dev.reclaimrun` runs
 it with its worktree pass.
 
@@ -51,6 +52,7 @@ from typing import Final
 from lab_commons.census import processes
 from lab_commons.log import emit
 
+from dev_lab.dev import buildidentity
 from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.diskusage import held_file, remove_tree
 from dev_lab.dev.liverun import Census, occupants, removal_holders
@@ -302,6 +304,22 @@ def is_own(env: Path, *, executable: str | None = None) -> bool:
     return bool(executable or sys.executable) and at.resolve().is_relative_to(env.resolve())
 
 
+def native_spare(root: Path, live: Path | None) -> Path | None:
+    """The newest other environment holding a declared native *live* lacks; ``None`` when *live* holds each.
+
+    A bootstrap publishes the packages first and builds the native after, and that build may wait hours for memory:
+    the reclaim between the two took the one environment a test could still run from (2026-12-31).
+    """
+    if live is None:
+        return None
+    carried = buildidentity.installed(live)
+    others = (env for env in venv_home(root).iterdir() if env.is_dir() and env.name != live.name and not building(env))
+    holding = [env for env in others if set(buildidentity.installed(env)) - set(carried)]
+    lacked = set(buildidentity.declared(root)) - set(carried) if holding else set()
+    fit = [env for env in holding if lacked & set(buildidentity.installed(env))]
+    return max(fit, key=lambda env: env.name.rpartition('-')[2], default=None)
+
+
 def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     lines = [line] if (line := migrate(root, census=census)) else []
     home, live = venv_home(root), named(root)
@@ -316,6 +334,7 @@ def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     key = lock_digest(root)
     spare = next((env for env in reversed(envs) if plain and env.name.startswith(f'{key}-')), None)
     checkouts = tuple(path for path, _ in worktrees(root) or ()) or (root,)
+    native = native_spare(root, live)
     for env in envs:
         if (live is not None and env.name == live.name) or building(env):
             continue
@@ -327,6 +346,9 @@ def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
                 f'kept     {env}  (newest build of the current env key {key}; {root / POINTER} is a plain '
                 f'directory, so publish this build: dep --bootstrap {root})'
             )
+            continue
+        if env == native:
+            lines.append(f'kept     {env}  (it holds the native {live} still lacks; reclaimed once that one is built)')
             continue
         if is_own(env):
             lines.append(f'kept     {env}  (this process runs from it; the next reclaim takes it)')

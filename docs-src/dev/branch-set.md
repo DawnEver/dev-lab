@@ -88,6 +88,11 @@ SESSION-HISTORY-ONLY-GROWS alone, and tags are not branches, so an existing unde
 push and is deleted by a human. The machine pushers all land: relock (`pr/relock`), forge autosync (`pr/*`
 heads only), and the declared trunk and integration branch.
 
+Unfinished work of a task lives on origin too, on its side branch `pr/<task>/<name>`: no pull request, no round.
+The machine pushes every commit on `pr/<task>/...` by itself (`dev_lab.dev.pushnow`, `EVERY-COMMIT-IS-PUSHED`);
+`python -m dev_lab.dev.pushnow list` names every local branch whose commits no remote holds. Once a side branch has
+joined `pr/<task>/integration` and landed, `branchprune` deletes it; one left idle is alarmed with its age.
+
 The forge judges the same set after the push: every open PR head into integration carries a `branchset` status
 (`dev_lab.dev.forgeheadgate`), `failure` when its branch is not admitted by the set its own commit declares, and
 the pruner below alarms or deletes an undeclared origin branch.

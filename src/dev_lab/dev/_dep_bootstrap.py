@@ -35,6 +35,7 @@ from dev_lab.dev import (
 from dev_lab.dev._dep_aftersync import after_sync
 from dev_lab.dev._dep_network import CHILD_WALL_S, failure_line, run_change
 from dev_lab.dev._dep_publish import publish_built
+from dev_lab.dev.checkoutfollow import primary
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import POINTER
 
@@ -98,9 +99,13 @@ def borrow(
 
     Runs inside the bootstrap's :func:`~dev_lab.dev.venvcurrent.exclusive_build`. A borrow that fails to lay is
     dropped and named, and the bootstrap builds as before: borrowing only ever saves a build.
+
+    THE MAIN CHECKOUT NEVER BORROWS (2026-12-31): the hooks of every session on the host run from its environment, so
+    it may not hang on a lane that ends; and an overlay holds no package file of its own, so a process already
+    running through ``.venv`` lost ``dev_lab/dev/native_session.json`` the moment the pointer moved to one.
     """
     key = venvfollow.env_key(root)
-    if (found := venvshare.donor(root, key, stamp=venvfollow.ENV_STAMP)) is None:
+    if primary(Path(root)) or (found := venvshare.donor(root, key, stamp=venvfollow.ENV_STAMP)) is None:
         return None
     donor_root, env = found
     prefix = venvcurrent.fresh(root)
