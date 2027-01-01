@@ -17,6 +17,7 @@ from lab_commons.compute.model import INTEGRATION, PR
 
 from dev_lab.dev import forgeschedule
 from dev_lab.dev._forge_records import PullRequest
+from dev_lab.dev.fetchedrefs import landed_refs
 from dev_lab.dev.forgeschedule import coalesced, load_schedule, served_refs
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
@@ -171,3 +172,15 @@ def test_the_rolling_relock_pr_is_served_and_its_branch_alone_is_not(tmp_path, m
     relock = PullRequest(387, RELOCK_TITLE, 'open', '', 'u', 'bot', RELOCK_BRANCH, _INTEGRATION, tip)
     served = {ref: kind for ref, _sha, kind, *_ in _served(repo, monkeypatch, (relock,))}
     assert served[RELOCK_BRANCH] == PR
+
+
+def test_a_branch_is_landed_once_its_tip_is_on_the_integration_branch_by_any_parent(tmp_path) -> None:
+    """2027-01-01: heads merged days before still took cores. PLANTED CONTROL: one commit more and it is open."""
+    repo = _repo(tmp_path)
+    side, _merge = _break_glass_merge(repo, 'pr/a/integration', '2026-11-30T12:00:00+00:00')
+    _publish(repo)
+    more = _commit(repo, 'more', '2026-11-30T13:00:00+00:00')
+    _git(repo, 'update-ref', 'refs/remotes/origin/pr/a/integration', side)
+    _git(repo, 'update-ref', 'refs/remotes/origin/pr/b/integration', more)
+    assert landed_refs(repo, _INTEGRATION) == {'pr/a/integration'}
+    assert landed_refs(repo, 'no/such') == frozenset()
