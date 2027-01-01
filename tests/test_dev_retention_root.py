@@ -10,6 +10,7 @@ call plans and exits 0.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -43,3 +44,26 @@ def test_the_declared_root_is_planned(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setenv(ROOT_VAR, tmp_path.as_posix())
     assert retention.main(['--cluster']) == 0
     assert not any('refused' in line for line in said)
+
+
+def test_the_ticks_pass_and_the_door_read_the_run_files_of_the_account(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Both entry points with the real reading: a run file whose jobs left the queue is handed on as stale.
+
+    Live 2027-01-01: every test replaced this reading, so a caller that passed it too few arguments went unseen.
+    """
+    store, asked = tmp_path / 'forge-runs', []
+    store.mkdir()
+    stale = store / f'0a8e97f67747-{"a" * 40}-base-full.json'
+    stale.write_text(json.dumps({'sha': 'a' * 40, 'job_ids': ['7']}), encoding='utf-8')
+    monkeypatch.setattr(retention, 'section', lambda _name: {})
+    monkeypatch.setattr(retention, 'run_files', lambda: store)
+    monkeypatch.setattr(retention, 'queued_ids', set)
+    monkeypatch.setattr(retention, 'read_usage', lambda *_a, **_k: None)
+    monkeypatch.setattr(retention, '_plan_for', lambda *_a, **given: asked.append(given['live']) or Plan(()))
+    monkeypatch.setattr(retention, 'emit', lambda *_a, **_k: None)
+    monkeypatch.setenv(ROOT_VAR, tmp_path.as_posix())
+    assert retention.main(['--cluster']) == 0
+    assert retention.serve_pass(tmp_path, cluster=True, home=tmp_path, lock=tmp_path / 'lock', table={}) is not None
+    assert asked == [(set(), [stale])] * 2

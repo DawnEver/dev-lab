@@ -18,7 +18,8 @@ __all__ = ['current_tag', 'kept_streams', 'retired_kept_streams']
 
 
 def current_tag(state: Mapping[str, Any] | None) -> str:
-    return str(((state or {}).get('current') or {}).get('tag', ''))
+    current: Mapping[str, Any] = (state or {}).get('current') or {}
+    return str(current.get('tag', ''))
 
 
 def kept_streams(ci: Path, sha: str, state: Mapping[str, Any] | None) -> tuple[tuple[Path, Path], ...]:
@@ -41,7 +42,7 @@ def retired_kept_streams(ci: Path, states: list[tuple[Path, dict[str, Any], date
     Upgraded only while the run is unrecorded and its tree is gone -- the one case a reader opens it; a tree
     still present streams the round itself and is kept from (:func:`kept_streams`) when it goes.
     """
-    doomed = []
+    doomed: list[Doomed] = []
     for path, state, _ in states:
         old = path / 'streams'
         if not old.is_dir():

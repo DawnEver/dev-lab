@@ -10,9 +10,10 @@ it removes it.
 from __future__ import annotations
 
 import json
+import os
 import tarfile
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from dev_lab.dev._accountruns import STORE, VENDOR_RECORD, vendor_results
 
@@ -41,7 +42,7 @@ def _stores(run: Path, path: Path) -> Iterator[Path]:
 
 def _packed_results(pack: Path) -> list[str]:
     """The directory, inside the tar, of each result a vendor program computed."""
-    found = []
+    found: list[str] = []
     with tarfile.open(pack) as tar:
         for one in tar:
             inside = PurePosixPath(one.name)
@@ -49,11 +50,11 @@ def _packed_results(pack: Path) -> list[str]:
                 continue
             stream = tar.extractfile(one)
             try:
-                record = json.loads(stream.read()) if stream is not None else None
-            except ValueError:
+                record: dict[str, Any] = json.loads(stream.read()) if stream is not None else {}
+                if record.get('program'):
+                    found.append(str(inside.parent))
+            except ValueError, AttributeError:  # no record
                 continue
-            if isinstance(record, dict) and record.get('program'):
-                found.append(str(inside.parent))
     return found
 
 
@@ -98,14 +99,17 @@ def hold(path: Path) -> int:
     fresh = [name for name in names if f'{name}/{VENDOR_RECORD}' not in have]
     if not fresh:
         return 0
-    with tarfile.open(part, 'w') as new:
-        if have:
-            _copy(target, new, lambda _one: True)
-        for name in fresh:
-            if (run / name).is_dir():
-                new.add(run / name, arcname=name)
-        for pack in _packs(run, path):
-            _copy(pack, new, lambda one: _result_of(one) in fresh and not (run / one.name).exists())
+    with part.open('wb') as raw:
+        with tarfile.open(fileobj=raw, mode='w') as new:
+            if have:
+                _copy(target, new, lambda _one: True)
+            for name in fresh:
+                if (run / name).is_dir():
+                    new.add(run / name, arcname=name)
+            for pack in _packs(run, path):
+                _copy(pack, new, lambda one: _result_of(one) in fresh and not (run / one.name).exists())
+        raw.flush()
+        os.fsync(raw.fileno())  # on disk before anything it was copied from goes
     part.replace(target)
     return len(fresh)
 

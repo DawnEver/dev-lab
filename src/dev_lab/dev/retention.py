@@ -336,7 +336,7 @@ def serve_pass(
     lock: Path | None = None,
     table: Mapping[str, Any] | None = None,
     usage: Callable[[], Usage | None] | None = None,
-    live: Callable[[datetime, Policy], tuple[set[str], list[Path]]] = _run_files,
+    live: Callable[[datetime, Policy, Path], tuple[set[str], list[Path]]] = _run_files,
     say: Callable[[str], None] = emit,
     run: Callable[..., Any] = _door.run,
     now: datetime | None = None,
@@ -364,7 +364,7 @@ def serve_pass(
         if not mine:
             return None
         plan = (planner or _plan_for)(
-            root, policy, cluster=cluster, home=home, account=account, now=now, live=live(now, policy)
+            root, policy, cluster=cluster, home=home, account=account, now=now, live=live(now, policy, account)
         )
         for note in plan.notes:
             say(f'[retention] {note}')

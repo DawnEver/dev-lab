@@ -4,7 +4,9 @@ A tool checkout moved only when a session STARTED in it (:mod:`dev_lab.dev.venvf
 start in the repositories they work on, so its dev-lab stood still, its hearer with it: on 2026-12-31 four of five
 machines heard mail 35 s to 52 s late, a day after the bell that rings in under 1 s had landed. Two halves:
 
-* :func:`tick` -- every :data:`EVERY_S` the hearer detaches the ordinary follow on its tool checkout: fetch,
+* :func:`tick` -- every :data:`EVERY_S` the hearer detaches the ordinary follow on its tool checkout and on the
+  hosts-config clone this machine reads its family and clusters from (:func:`dev_lab.dev.hostclass.hosts_clone`: on
+  2027-01-01 two machines submitted to a cluster with a setup nine commits old, since no session starts there): fetch,
   fast-forward when lossless, then the venv. What the follow leaves alone (a dirty checkout, a live run) stays so.
 * :func:`moved` -- the kit is editable, so a moved checkout is new code under an old process: the hearer yields when
   the package's tree is not the one it started on, and its successor starts (:func:`.forgefeedstatus.succeeded`).
@@ -18,6 +20,7 @@ from typing import Final
 from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.forgefeedstatus import NoStableInterpreter, stable_python
+from dev_lab.dev.hostclass import hosts_clone
 from dev_lab.dev.venvfollow import stale
 
 __all__ = ['EVERY_S', 'Follow']
@@ -44,7 +47,7 @@ class Follow:
         self._last = time.monotonic()  # it was just started from what is current here: the first look is a period away
 
     def tick(self) -> bool:
-        """Detach the follow of the tool checkout when it is due; whether one was started."""
+        """Detach the follow of the tool checkout and of the hosts-config clone when due; whether one was started."""
         if time.monotonic() - self._last < EVERY_S:
             return False
         self._last = time.monotonic()
@@ -52,7 +55,9 @@ class Follow:
             tool, python = stable_python()
         except NoStableInterpreter:
             return False
-        detach_argv(tool, ['-m', 'dev_lab.dev.venvfollow', '--root', str(tool)], python=python)
+        clone = hosts_clone()
+        for root in (tool, *([clone] if clone is not None and clone.is_dir() else [])):
+            detach_argv(tool, ['-m', 'dev_lab.dev.venvfollow', '--root', str(root)], python=python)
         return True
 
     def moved(self) -> str:

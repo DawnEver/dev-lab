@@ -66,7 +66,8 @@ def _sweep(
 
 def test_the_streamed_file_imports_the_standard_library_alone() -> None:
     half = _accountruns.__name__
-    sources = (SWEEP_SOURCE, *(Path(one.__file__).read_text(encoding='utf-8') for one in (accountsweep, _accountruns)))
+    files = [str(one.__file__) for one in (accountsweep, _accountruns)]
+    sources = (SWEEP_SOURCE, *(Path(one).read_text(encoding='utf-8') for one in files))
     nodes = [node for source in sources for node in ast.walk(ast.parse(source))]
     imported = {node.module for node in nodes if isinstance(node, ast.ImportFrom)} | {
         name.name for node in nodes if isinstance(node, ast.Import) for name in node.names

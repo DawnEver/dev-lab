@@ -52,7 +52,7 @@ def finished_runs(root: Path, record: str, jobs: str | None) -> list[tuple[Path,
     runs = root / 'runs'
     if jobs is None or not runs.is_dir():
         return []
-    found = []
+    found: list[tuple[Path, float]] = []
     for run in sorted(runs.iterdir()):
         tree = run / 'tree'
         if not tree.is_dir() or run.name in jobs or not _parts_recorded(run, record):
@@ -80,14 +80,14 @@ def tree_caches(tree: Path, spec: dict[str, Any]) -> list[Path]:
 
 def vendor_results(store: Path) -> list[Path]:
     """Each result in *store* whose record names the vendor program that computed it."""
-    found = []
+    found: list[Path] = []
     for record in sorted(store.glob(f'*/*/{VENDOR_RECORD}')):
         try:
-            read = json.loads(record.read_text(encoding='utf-8'))
-        except OSError, ValueError:
+            read: dict[str, Any] = json.loads(record.read_text(encoding='utf-8'))
+            if read.get('program'):
+                found.append(record.parent)
+        except OSError, ValueError, AttributeError:  # unreadable, or no record
             continue
-        if isinstance(read, dict) and read.get('program'):
-            found.append(record.parent)
     return found
 
 
