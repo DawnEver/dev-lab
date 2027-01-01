@@ -543,6 +543,31 @@ def test_a_session_venv_without_the_kit_is_no_refusal(tmp_path: Path) -> None:
     assert agenthooks.decide(f'git -C {tree.as_posix()} merge origin/integrate/main', rules, cwd=session) is None
 
 
+@pytest.mark.parametrize(
+    ('probe', 'refused'),
+    [
+        ('raise SystemExit(1)', False),
+        ('raise MemoryError', False),
+        ('print("TREE-HAS-A-LIVE-RUN: planted"); raise SystemExit(1)', True),
+    ],
+)
+def test_a_probe_the_box_starved_refuses_nothing(tmp_path: Path, probe: str, *, refused: bool) -> None:
+    """2027-01-01: on a box out of memory the probe died without a word, and an ordinary merge was refused (D286).
+
+    PLANTED CONTROL: the same probe that answers with a run refuses.
+    """
+    session = _session_whose_interpreter_cannot_answer(tmp_path / 'session')
+    shutil.rmtree(session / '.venv')
+    subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(session / '.venv')], check=True, timeout=120)
+    (site,) = [one for one in (session / '.venv').rglob('site-packages') if one.parent.name != 'lib64']
+    (site / 'dev_lab' / 'dev').mkdir(parents=True)
+    (site / 'dev_lab' / 'dev' / 'liverun.py').write_text(f'{probe}\n', encoding='utf-8')
+    tree = _checkout(tmp_path / 'tree')
+    rules = session / '.claude' / 'hooks' / 'deny-rules.json'
+    said = agenthooks.decide(f'git -C {tree.as_posix()} merge origin/integrate/main', rules, cwd=session)
+    assert said == ('TREE-HAS-A-LIVE-RUN: planted' if refused else None)
+
+
 def test_a_command_the_row_does_not_match_never_asks_the_probe(tmp_path: Path) -> None:
     """PLANTED CONTROL for the test above: the same broken probe, a read-only command, nothing refused."""
     session = _session_whose_interpreter_cannot_answer(tmp_path / 'session')
