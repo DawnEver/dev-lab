@@ -33,11 +33,14 @@ from pathlib import Path
 from typing import Final
 
 from dev_lab.dev import forgerunpost
-from dev_lab.dev.fetchedrefs import tip_of
+from dev_lab.dev._forgeschedule_issues import optional
+from dev_lab.dev.fetchedrefs import origin_tips, tip_of
+from dev_lab.dev.forgeabsorbed import absorbed_by
 from dev_lab.dev.forgealarm import RUN, Alarm
 from dev_lab.dev.forgecarry import contained, data_only, equivalent
 from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT, Claim
 from dev_lab.dev.forgecoalesce import DRAINING, PUBLISHING, earlier_tips
+from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgerequest import CONTEXT_PREFIX
 from dev_lab.dev.forgerunstate import Cluster, Draining, Run, drop
 from dev_lab.dev.forgeschedule import coalesced, landing, load_schedule
@@ -81,7 +84,7 @@ def _request_reason(tip: str, why: str) -> str:
     return owned(Owner.SCHEDULING, f'{REFUSED_AT_COMMIT} {SUPERSEDED_BY} {tip[:12]} -- {_ASK_AGAIN}; {why}')
 
 
-def superseding_tip(root: Path, run: Run) -> str:
+def superseding_tip(root: Path, run: Run, client: Client, say: Callable[[str], None]) -> str:
     """The newer tip that supersedes *run*; ``''`` when none (still the tip, another class, or it carries).
 
     A DOCS-ONLY tip never supersedes (DOCS-ONLY-CARRIES, :func:`dev_lab.dev.forgecarry.docs_only`): no test's
@@ -95,6 +98,8 @@ def superseding_tip(root: Path, run: Run) -> str:
     (the user, 2026-12-07: useless HPC work is cleaned up by the mechanism, never by a hand cancel).
     A STARTED run of the INTEGRATION branch (a job submitted) is never superseded (D111): it is the only verdict
     ``integrate promote`` can read, and the branch moves faster than one run finishes.
+    A run of a task head another OPEN head of its task contains is superseded by that one
+    (:func:`~dev_lab.dev.forgeabsorbed.absorbed_by`): a batch folded into the next, its own pull request closed.
     A REQUEST'S run (module docstring) is superseded when landed, gone, or moved to a tip it does not carry to;
     never for the landing rule, nor held to its ref being coalesced.
     """
@@ -107,9 +112,9 @@ def superseding_tip(root: Path, run: Run) -> str:
         return _moved(root, run)
     if not landing(root, run.ref, load_schedule(root), load_policy(root)):
         return NOT_LANDING
-    if run.job_ids and run.ref == integration:
+    if (run.job_ids and run.ref == integration) or not coalesced(root, run.ref):
         return ''
-    return _moved(root, run) if coalesced(root, run.ref) else ''
+    return _moved(root, run) or _absorbed(root, run, client, integration, say)
 
 
 def _moved(root: Path, run: Run) -> str:
@@ -117,6 +122,19 @@ def _moved(root: Path, run: Run) -> str:
     tip = tip_of(root, run.ref)
     moved = tip and tip != run.sha
     return tip if moved and not (equivalent(root, run.sha, tip) or data_only(root, run.sha, tip)) else ''
+
+
+def _absorbed(root: Path, run: Run, client: Client, integration: str, say: Callable[[str], None]) -> str:
+    """The open head of *run*'s task that contains its sha and that its result does not carry to; else ``''``."""
+    tip = absorbed_by(
+        root,
+        run.ref,
+        run.sha,
+        tips=origin_tips(root),
+        pulls=lambda: optional('open pull requests', lambda: pr_list(client), say),
+        integration=integration,
+    )
+    return '' if not tip or equivalent(root, run.sha, tip) else tip
 
 
 def _integration(root: Path) -> str:

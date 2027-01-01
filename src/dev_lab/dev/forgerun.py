@@ -194,7 +194,7 @@ def advance(
         return _not_advanced(held, run, cluster=cluster, say=say, tag=tag)
     try:  # a build that submitted nothing, like an inconclusive record, ran no test: released, never red
         if run.phase in {CLAIMED_PHASE, SUBMITTING}:
-            if tip := superseding_tip(root, run):  # its ref moved on: no submit, the tip takes the slot
+            if tip := superseding_tip(root, run, client, say):  # its ref moved on: no submit, the tip takes the slot
                 return supersede(client, run, tip, cluster=cluster, lease=lease, say=say, alarm=alarm, tag=tag)
             run = _based(root, client, run, say=say, tag=tag)
             submitted = _submit(run, client=client, lease=lease, cluster=cluster, say=say, alarm=alarm, tag=tag)
@@ -264,7 +264,9 @@ def _gather(
     if not ids and not cluster.orphans(run):  # no state and no job of this part: it never ran
         _settle(root, run, client=client, why='no job of this part was ever submitted', say=say, alarm=alarm, ran=False)
         return None
-    if tip := superseding_tip(root, run):  # its pending tasks go, its started ones drain (ruling 2026-10-22)
+    if tip := superseding_tip(
+        root, run, client, say
+    ):  # its pending tasks go, its started ones drain (ruling 2026-10-22)
         return supersede(client, run, tip, cluster=cluster, lease=lease, say=say, alarm=alarm, tag=tag)
     try:
         record = cluster.gather(run)
