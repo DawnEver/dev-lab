@@ -18,6 +18,13 @@ and holds nothing; a finding new to the tree -- in a check the base passes, or n
 new tip by the same rule against the tip it merged onto (the base the pre-merge check compared against): only a
 finding the landing ADDED means it broke integration; a carried one is said, one line, and the pass goes on.
 
+THE SERVER'S TYPE CHECK IS TAKEN, NOT REPEATED (toolchain D316). The ``verify`` a forge Actions run makes checks the
+types of the tree beside its tests, and a type red is a red of its base part (``::verify::pyright``). So when a commit
+of the VERY tree checked here -- the commit itself, or a parent of it -- stands PASS at scope full in a base part that
+forge Actions ran there, :func:`typed_at` names it and the step :data:`TYPES` is left out, said in one line. A carried
+part, a part of less than the full scope, one a serve host produced (it runs the tests alone) and a tree that differs
+by one byte all leave the step in. Every other check runs as before.
+
 THE BASE IS MEASURED WITH THE MERGE TREE'S INSTRUMENT: only the code differs. The configuration a check reads from its
 tree -- the scratch sink the ruff steps exclude -- is the merge tree's (:attr:`Checked.scratch`), applied to the
 base's root, so a PR that migrates that configuration is judged against a base the old reader cannot read. A base whose
@@ -31,24 +38,33 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
+from lab_commons.hpc.shell import FULL
 from lab_commons.log import emit
+from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import cargoargv, cargostep
 from dev_lab.dev.codeplace import scratch_placement
 from dev_lab.dev.failprint import new_subjects, subjects_of
 from dev_lab.dev.harness import child_env
+from dev_lab.dev.partdoor import by_ci, tests_kind
+from dev_lab.dev.platformparts import BASE, part_context, parts_of
 from dev_lab.dev.throwawaytree import detached_worktree
+from dev_lab.dev.trialmerge import same_tree
 from dev_lab.dev.typedrefusal import TypedRefusal
 from dev_lab.dev.verifysteps import LINT_STEPS, lint_arguments
 
+if TYPE_CHECKING:
+    from dev_lab.dev.forgestatus import CommitStatus
+
 __all__ = [
     'OWNER_DAG',
+    'TYPES',
     'Checked',
     'DeadlineSpent',
     'commands',
@@ -57,10 +73,13 @@ __all__ = [
     'reds_added',
     'run_checks',
     'rust_touched',
+    'typed_at',
 ]
 
 #: The OWNER-DAG check's name, as an outcome names it.
 OWNER_DAG: Final = 'ownerdag'
+#: The type check among :data:`~dev_lab.dev.verifysteps.LINT_STEPS`: the one step that needs gigabytes of the box.
+TYPES: Final = 'pyright'
 _TAIL: Final = 160
 #: How many findings of one check a said red names before ``+N more``.
 _SHOWN: Final = 3
@@ -122,6 +141,17 @@ def rust_touched(paths: Iterable[str]) -> bool:
     return any(path.endswith('.rs') or PurePosixPath(path).name == 'Cargo.toml' for path in paths)
 
 
+def typed_at(root: Path, sha: str, statuses: Callable[[str], Sequence[CommitStatus]]) -> str:
+    """The commit of *sha*'s very tree whose types forge Actions checked (module docstring); ``''`` when none."""
+    for one in same_tree(root, sha):
+        if not by_ci(root, one, tests_kind(root))(part_context(BASE)):
+            continue
+        part = parts_of(statuses(one))[0].get(BASE)
+        if part and part.result is Conclusion.PASS and part.scope == FULL and not part.carried:
+            return one
+    return ''
+
+
 def commands(tree: Path, *, rust: bool, scratch: str | None = None) -> list[tuple[str, list[str]]]:
     """``(name, argv)`` of every check of *tree*, in order; ``cargo check`` per workspace only when *rust*.
 
@@ -155,17 +185,23 @@ def _output(done: subprocess.CompletedProcess[str], tree: Path) -> str:
 
 
 def run_checks(
-    root: Path, sha: str, *, rust: bool, until: float, now: Callable[[], float], scratch: str | None = None
-) -> Checked:
+    root: Path, sha: str, *, rust: bool, until: float, now: Callable[[], float], scratch: str | None = None,
+    typed: str = '',
+) -> Checked:  # fmt: skip
     """Every :func:`commands` check of commit *sha* of *root*, each within what is left before *until* (on *now*).
 
     *scratch* given (another run's :attr:`Checked.scratch`) is the configuration used instead of *sha*'s placement;
-    the one used is recorded. RAISES :class:`DeadlineSpent` naming the check the deadline ran out in.
+    the one used is recorded. *typed* (:func:`typed_at`) names where its types were checked: not again.
+    RAISES :class:`DeadlineSpent` naming the check the deadline ran out in.
     """
     failed: dict[str, frozenset[str]] = {}
+    if typed:
+        emit(f'[land] {TYPES} of {sha[:12]}: taken from the full base part of {typed[:12]}, the same tree', flush=True)
     with detached_worktree(root, sha) as tree:
         scratch = scratch_placement(tree).scratch if scratch is None else scratch
         for name, argv in commands(tree, rust=rust, scratch=scratch):
+            if typed and name == TYPES:
+                continue
             if (left := until - now()) <= 0:
                 msg = f'before the check `{name}` of {sha[:12]}'
                 raise DeadlineSpent(msg)

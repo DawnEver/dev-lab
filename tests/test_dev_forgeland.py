@@ -8,6 +8,7 @@ breaks integration.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import shutil
@@ -23,17 +24,20 @@ from _forge_state import StateForge
 from dev_lab.dev import _forgeland_checks, forgecli, forgedeadline, forgeland
 from dev_lab.dev._forgeland_checks import (
     OWNER_DAG,
+    TYPES,
     Checked,
     DeadlineSpent,
     commands,
     findings,
     run_checks,
     rust_touched,
+    typed_at,
 )
 from dev_lab.dev.codeplace import PlacementNotDeclared
 from dev_lab.dev.forgegates import Wall
 from dev_lab.dev.forgehold import hold
 from dev_lab.dev.forgeland import Doors, land, main
+from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgework import PullRequest
 from dev_lab.dev.prcatchup import CatchUp
 from dev_lab.dev.privatemarkers import added_lines
@@ -288,6 +292,80 @@ def test_the_check_set_is_verify_static_judges_and_cargo_only_for_rust(tmp_path:
     assert rust_touched(['rust/Cargo.toml'])
     assert rust_touched(['a/b.rs'])
     assert not rust_touched(['a.py'])
+
+
+def _git(at: Path, *argv: str) -> str:
+    git = shutil.which('git') or 'git'
+    who = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false']
+    done = subprocess.run([git, *who, *argv], cwd=at, capture_output=True, text=True, encoding='utf-8', check=True)
+    return done.stdout.strip()
+
+
+@pytest.fixture
+def merged(tmp_path: Path) -> dict[str, str]:
+    """A trunk, a head over it, the merge of both (the head's very tree), and a commit that changes one file more."""
+    _git(tmp_path, 'init', '-q', '-b', 'main')
+    shas: dict[str, str] = {}
+    for name in ('trunk', 'head'):
+        (tmp_path / 'a.py').write_text(f'x = {name!r}\n', encoding='utf-8')
+        _git(tmp_path, 'add', 'a.py')
+        _git(tmp_path, 'commit', '-q', '-m', name)
+        shas[name] = _git(tmp_path, 'rev-parse', 'HEAD')
+    tree = _git(tmp_path, 'rev-parse', 'HEAD^{tree}')
+    parents = ('-p', shas['trunk'], '-p', shas['head'])
+    shas['merge'] = _git(tmp_path, 'commit-tree', tree, *parents, '-m', 'merge')
+    other = _git(tmp_path, 'rev-parse', f'{shas["trunk"]}^{{tree}}')
+    shas['other'] = _git(tmp_path, 'commit-tree', other, *parents, '-m', 'another tree')
+    return shas
+
+
+_FULL = 'scope=full ran=3 hands=- env=aaaaaaaa policy=bbbbbbbb'
+
+
+def test_the_servers_type_check_is_taken_only_of_the_very_tree_it_checked(
+    tmp_path: Path, merged: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Toolchain D316: the one step that needs gigabytes of the box ran on the server already, over the same tree."""
+
+    def taken(at: str, state: str = 'success', said: str = _FULL, kind: str = 'ci') -> str:
+        monkeypatch.setattr(_forgeland_checks, 'tests_kind', lambda _root: kind)
+        held = {merged['head']: [CommitStatus('tests/base', state, said, '')]}
+        return typed_at(tmp_path, merged[at], lambda sha: held.get(sha, []))
+
+    assert taken('head') == merged['head']
+    assert taken('merge') == merged['head'], 'the merge the forge makes of a head that holds the trunk'
+    for left in (
+        taken('other'),  # another tree: not what the server checked
+        taken('merge', 'failure', f'{_FULL} failing=1: ::verify::pyright'),
+        taken('merge', said=_FULL.replace('full', 'incremental')),
+        taken('merge', said=f'{_FULL} carried from {"c" * 12}: docs-only'),
+        taken('merge', kind='hpc'),  # a serve host runs the tests alone, never the type check
+        taken('merge', 'pending', 'claim machine=m'),
+    ):
+        assert not left, 'PLANTED CONTROL: the step runs on the box as before'
+
+
+def test_a_tree_typed_on_the_server_runs_every_check_but_the_types(
+    tmp_path: Path, merged: dict[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ran: list[str] = []
+
+    def one(name: str) -> tuple[str, list[str]]:
+        return name, [name]
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        ran.append(argv[0])
+        return subprocess.CompletedProcess(argv, 0, '', '')
+
+    monkeypatch.setattr(_forgeland_checks, 'commands', lambda *_a, **_k: [one('ruff'), one(TYPES), one('typos')])
+    monkeypatch.setattr(_forgeland_checks, '_door', SimpleNamespace(run=run))
+    monkeypatch.setattr(_forgeland_checks, 'detached_worktree', lambda *_: contextlib.nullcontext(tmp_path))
+    for typed in ('', merged['head']):
+        ran.clear()
+        assert run_checks(tmp_path, merged['merge'], rust=False, until=9e9, now=lambda: 0.0, scratch='s',
+                          typed=typed).green  # fmt: skip
+        assert ran == (['ruff', 'typos'] if typed else ['ruff', TYPES, 'typos'])
+    assert f'pyright of {merged["merge"][:12]}: taken from' in capsys.readouterr().out
 
 
 # JUDGED BY WHAT IT ADDS (user ruling D13): a red the trunk already carries skips no PR; it is said as carried, and only
