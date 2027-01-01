@@ -21,11 +21,14 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-__all__ = ['MEMORY_GB', 'free_memory', 'platform_workers', 'room']
+__all__ = ['FILES_PER_GB', 'MEMORY_GB', 'free_memory', 'memory_of', 'platform_workers', 'room']
 
 #: Memory one pyright run is given (MEASURED: three on 7 GB each passed 1200 s; three on 16 GB ~3 min; 3.7 to 3.8 GB
 #: each on the largest consumer).
 MEMORY_GB: Final = 4
+#: How many files one GB of a run over named files is counted for. MEASURED 2027-01-01: 11 files of one repository took
+#: 0.38 GB and 5 s, 4 of the largest consumer 0.46 GB and 7 s; the rest is room for what they import.
+FILES_PER_GB: Final = 50
 
 
 def free_memory() -> int | None:
@@ -43,9 +46,16 @@ def platform_workers(memory: int | None, platforms: int) -> int:
     return 1 if memory is None else max(1, min(platforms, memory // (MEMORY_GB * GB)))
 
 
+def memory_of(files: int) -> int:
+    """The memory in GB one run over *files* named files claims, never more than a whole tree's; 0 files: the tree."""
+    return min(MEMORY_GB, 1 + files // FILES_PER_GB) if files else MEMORY_GB
+
+
 @contextmanager
-def room(root: Path, key: str, wall_s: int) -> Iterator[None]:
-    """Hold one pyright run's core and memory on the box while the body runs, waiting at most ``WAIT_S`` for room.
+def room(root: Path, key: str, wall_s: int, *, files: int = 0) -> Iterator[None]:
+    """Hold one pyright run's core and memory (:func:`memory_of` its *files*) while the body runs.
+
+    It waits at most ``WAIT_S`` for room.
 
     A run inside a claim is held by that claim. A platform without an enforcer, and a box smaller than one run, run
     unclaimed, as they did: the types are still judged there.
@@ -58,7 +68,7 @@ def room(root: Path, key: str, wall_s: int) -> Iterator[None]:
         yield
         return
     what = f'pyright:{root.name}:{key}'
-    claim = hold({'cpu': 1, 'mem_gb': MEMORY_GB}, wall_s, what, WAIT_S, key=f'pyright:{root}:{key}')
+    claim = hold({'cpu': 1, 'mem_gb': memory_of(files)}, wall_s, what, WAIT_S, key=f'pyright:{root}:{key}')
     try:
         claim.__enter__()
     except Refused as refused:

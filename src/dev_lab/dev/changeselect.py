@@ -15,11 +15,13 @@ uncommitted edit and a new test file are selected; the changed paths come from `
 from __future__ import annotations
 
 import shutil
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev.codeplace import scratch_placement
 from dev_lab.dev.footprint import Footprints
 from dev_lab.dev.irschema import changed_reach
 from dev_lab.dev.producer import ProducerExit
@@ -27,7 +29,7 @@ from dev_lab.dev.producer import ProducerExit
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['changed_paths', 'changed_selection', 'select']
+__all__ = ['changed_paths', 'changed_selection', 'select', 'work_since']
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 120
@@ -70,6 +72,18 @@ def changed_paths(root: Path, range_spec: str) -> list[str]:
         )
         names.update(filter(None, extra.stdout.split('\0')))
     return sorted(names)
+
+
+def work_since(root: Path, base: str) -> list[str]:
+    """What the branch's work changed since *base*, uncommitted and untracked files included, the scratch sink left out.
+
+    Raises:
+        ValueError: git refuses *base*.
+
+    """
+    sink = PurePosixPath(scratch_placement(root).scratch)
+    changed = {*changed_paths(root, ''), *changed_paths(root, base)}
+    return sorted(path for path in changed if not PurePosixPath(path).is_relative_to(sink))
 
 
 def changed_selection(root: Path, range_spec: str) -> tuple[str, ...] | int:

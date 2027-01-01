@@ -765,6 +765,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.depcites` -- OWNER-DAG over ``dependencies.toml`` itself: a name a row's reason cites has a row
   granting it.
 * :mod:`dev_lab.dev.typecheck` -- TYPES-RATCHET: pyright's error counts per owner, a ratchet that only falls.
+* :mod:`dev_lab.dev.typechanged` -- the type errors on the lines a change wrote: a targeted verify's pyright step.
 * :mod:`dev_lab.dev.cargolints` -- RUST-LINTS: every Rust workspace holds the family ``[workspace.lints]`` base and
   every member inherits it.
 * :mod:`dev_lab.dev.sectionrender` -- renders a family section base into a TOML file, other keys left alone.
