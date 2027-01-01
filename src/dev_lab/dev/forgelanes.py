@@ -21,6 +21,7 @@ from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
+from dev_lab.dev.taskhead import side_task
 from dev_lab.dev.trialmerge import rev
 
 if TYPE_CHECKING:
@@ -96,8 +97,14 @@ def open_lanes(
     A lane is an origin branch in a declared ephemeral namespace (``[tool.dev_lab.branchset] ephemeral``) holding
     content integration lacks (:func:`dev_lab.dev.branchdelete.landed`), with no open PR (*open_heads*). THE relock
     branch opens its own (:func:`dev_lab.dev.relock.carry`), and a lane whose PR was closed UNMERGED is its
-    owner's "do not land": never reopened, only said. The title is the head's newest subject; the PR arms no
-    auto-merge on any forge (:data:`LANE_NOT_ARMED`, B58), as ``forge pr create`` without ``--auto-merge``.
+    owner's "do not land": never reopened, only said.
+
+    Where a task lands by its integration branch alone (``pr_heads = "integration"``), a task's SIDE branch
+    (:func:`dev_lab.dev.taskhead.side_task`) is unfinished work kept on origin and gets none (2026-12-31; live
+    2027-01-01: two were opened for it).
+
+    The title is the head's newest subject; the PR arms no auto-merge on any forge (:data:`LANE_NOT_ARMED`,
+    B58), as ``forge pr create`` without ``--auto-merge``.
     """
     try:
         declared = declared_branchset(root)
@@ -106,6 +113,8 @@ def open_lanes(
     lanes = []
     for branch, sha in tracked(root):
         if branch in open_heads or branch == RELOCK_BRANCH or not declared.is_ephemeral(branch):
+            continue
+        if policy.pr_heads == 'integration' and side_task(branch) is not None:
             continue
         if landed(root, policy, f'{TRACKING}{branch}').lost:
             lanes.append((branch, sha))

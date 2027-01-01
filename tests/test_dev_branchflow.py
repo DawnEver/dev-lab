@@ -365,6 +365,7 @@ def test_only_a_pushed_unlanded_lane_without_a_pr_gets_one(server, tmp_path: Pat
     advance(work, 'pr/open', 'o.txt', 'o\n')
     advance(work, 'pr/refused', 'r.txt', 'r\n')
     advance(work, 'feat/mine', 'm.txt', 'm\n')
+    advance(work, 'pr/task/unfinished', 'u.txt', 'u\n')  # a side branch: kept on origin, proposed by nobody
     advance(work, 'pr/relock', 'k.txt', 'k\n')  # THE rolling relock opens its own PR (dev_lab.dev.relock)
     run_git(work, 'fetch', '-q', 'origin')
     declared = (work / 'pyproject.toml').read_text(encoding='utf-8')
@@ -377,7 +378,7 @@ def test_only_a_pushed_unlanded_lane_without_a_pr_gets_one(server, tmp_path: Pat
     creates = [r['body'] for r in Recorder.received if (r['method'], r['path']) == ('POST', f'{api}/pulls')]
     assert [(c['head'], c['base'], c['title']) for c in creates] == [
         ('pr/new', 'integrate/main', 'feat(n): the newest subject')
-    ], 'landed, open-PR, owner-closed, relock and non-ephemeral lanes get none; a MERGED closed PR blocks nothing'
+    ], 'landed, open-PR, owner-closed, side, relock and non-ephemeral ones get none; a MERGED closed PR blocks nothing'
     assert 'Opened by the forge' in creates[0]['body']
     assert [(branch, pr) for branch, _sha, pr in opened] == [('pr/new', 9)]
     assert OWNER_CLOSED.format(branch='pr/refused', number=7) in lines
