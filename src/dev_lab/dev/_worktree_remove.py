@@ -156,7 +156,8 @@ def remove(
     entry and the reason that failed -- or unless *approved* carries the user's words (issue dev-lab#1123: a
     DETACHED tree has no branch for ``branchset --discard``), echoed into the line as that door's record is.
     Then the same all-or-nothing delete ``branchset --discard`` uses (:func:`dev_lab.dev.reclaim.removed_approved`),
-    whose own refusals stand: a live session, outputs that cannot move home. A branch stays for ``branchset --apply``.
+    whose own refusals stand: a live session, a lent environment. Its ``output/`` goes with it.
+    A branch stays for ``branchset --apply``.
     The session that MADE the tree (its :data:`~dev_lab.dev.sessionworktrees.SESSION_MARK`) skips the quiet wait
     (#2001: its own baseline tree blocked verify for an hour); every other session, and an unmarked tree, waits.
     """
@@ -178,5 +179,6 @@ def remove(
             return False, f'refused  {name}: {_marked_by(refused, marked)}'
     if why := removed_approved(main, tree, quiet_s=wait_s):
         return False, f'refused  {name}: {_marked_by(why, marked)}'
-    kept = f'{proven or "it held nothing unlanded"}; a branch it held stays for branchset --apply'
+    went = proven or 'it held nothing unlanded'
+    kept = f'{went}; its output/ went with it; a branch it held stays for branchset --apply'
     return True, f'discarded {tree} -- approved: "{words}"' if words else f'removed  {tree}  ({kept})'

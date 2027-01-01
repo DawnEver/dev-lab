@@ -82,6 +82,15 @@ def test_the_remove_door_passes_the_deny_engine(work: Path, rules: Path) -> None
     assert agenthooks.decide(command, rules) is None, command
 
 
+def test_the_help_promises_no_outputs_moved_home(capsys: pytest.CaptureFixture[str]) -> None:
+    """A reader who trusted "outputs moved home first" lost four trees' records (a consumer, 2027-01-01)."""
+    with pytest.raises(SystemExit):
+        main(['--help'])
+    told = ' '.join(capsys.readouterr().out.split())
+    assert 'moved home' not in told
+    assert 'WITH its output/: nothing moves home' in told
+
+
 def test_the_raw_git_removal_stays_refused_and_its_refusal_names_the_door(work: Path, rules: Path) -> None:
     """PLANTED CONTROL: the door is not an opening in the row -- the raw removal is still RECURSIVE-DELETE."""
     reason = agenthooks.decide(f'git worktree remove --force {_tree(work, "loose").as_posix()}', rules)
@@ -99,6 +108,7 @@ def test_a_clean_detached_tree_is_removed_with_its_outputs(work: Path) -> None:
     ok, line = remove(work, 'loose', census=_idle, quiet_s=0)
     assert ok, line
     assert line.startswith('removed'), line
+    assert 'its output/ went with it' in line, line
     assert not tree.exists()
     assert not (work / 'output' / 'logs' / 'run.txt').exists(), 'outputs never move home'
     assert tree.as_posix() not in _registered(work).replace('\\', '/')

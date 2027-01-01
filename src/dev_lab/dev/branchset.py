@@ -379,8 +379,8 @@ def apply_local(
     a tree is committed or cleared first) are never touched -- so every RECLAIMABLE worktree goes FIRST
     (:func:`dev_lab.dev.reclaim.reclaim`: clean, landed on a holder, unlocked, unoccupied), which is what
     frees its branch for the delete below; every kept tree is listed with its reason. *limit* bounds the trees
-    removed per run and *quiet_s* how long a tree's index must be still; a tree's run outputs move home, verified,
-    before it goes (:func:`dev_lab.dev.reclaim.reclaim`). LAST, TWO-FATES (:func:`dev_lab.dev.branchfate.settle`,
+    removed per run and *quiet_s* how long a tree's index must be still; a tree's run outputs go with it
+    (:func:`dev_lab.dev.reclaim.reclaim`). LAST, TWO-FATES (:func:`dev_lab.dev.branchfate.settle`,
     ruling 2026-11-15): every local branch and tree still standing is kept for a named live owner, cleaned when
     merged and holding nothing unlanded, or listed with its doors (D31: never parked). *say* hears every line the
     moment it is decided (every wall teaches: a run over hundreds of trees is never silent), and the last line counts
