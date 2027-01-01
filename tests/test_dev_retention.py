@@ -225,6 +225,23 @@ def test_in_flight_is_live_occupied_ungathered_or_being_built(home: Path) -> Non
     assert flying == {'x9', 'a2', 'building'}, 'f1 is past abandon: only its live run file keeps it'
 
 
+def test_a_run_whose_jobs_left_the_queue_is_in_flight_only_while_it_was_just_worked_in(home: Path) -> None:
+    """Integrator D291: a run with a round submitted and no job left keeps nothing for ``min_age``.
+
+    PLANTED CONTROL: with the queue unread nothing is proven, so it stays.
+    """
+    _run(home, 'gone', 'e5', YOUNG, done=False)
+    state = home / 'lab' / 'runs' / 'gone' / 'base' / 'state.json'
+    data = json.loads(state.read_text(encoding='utf-8'))
+    for worked, flies in ((NOW - timedelta(minutes=20), True), (NOW - timedelta(hours=2), False)):
+        state.write_text(json.dumps({**data, 'current': 'r0'}), encoding='utf-8')
+        for one in (state, state.parent, home / 'lab' / 'runs' / 'gone' / 'tree' / '.lab-ci'):
+            if one.exists():
+                _touch(one, worked)
+        assert ('gone' in in_flight(home / 'lab', POLICY, now=NOW, live=(), occupied=())) is flies
+        assert 'gone' in in_flight(home / 'lab', POLICY, now=NOW, live=(), occupied=None)
+
+
 def test_an_env_is_kept_for_a_proven_run_or_a_served_repos_current_build_only(home: Path) -> None:
     """A recorded run's env goes, newest or not: only the current build and a PROVEN in-flight run keep one."""
     for sha, env in (('a3', 'e8'), ('a5', 'e9')):

@@ -206,9 +206,9 @@ def summary(done: Freed, usage: Usage | None, *, applied: bool, policy: Policy |
     return lines + [f'[retention] {line}' for line in after]
 
 
-def _run_files(now: datetime, policy: Policy) -> tuple[set[str], list[Path]]:
+def _run_files(now: datetime, policy: Policy, account: Path) -> tuple[set[str], list[Path]]:
     """The live shas and the stale files of ``forge-runs/``, proven by the queue (:func:`live_run_files`)."""
-    return live_run_files(run_files(), queued=queued_ids(), now=now, bound=policy.min_age)
+    return live_run_files(run_files(), queued=queued_ids(), now=now, bound=policy.min_age, root=account)
 
 
 def _origin_tips(root: Path) -> list[str]:
@@ -400,7 +400,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit(f'[retention] refused: {str(undeclared).partition(" -- ")[0]} -- {ROOT_DOOR}')
         return 2
     plan = _plan_for(
-        Path.cwd(), policy, cluster=args.cluster, home=home, account=account, now=now, live=_run_files(now, policy)
+        Path.cwd(), policy, cluster=args.cluster, home=home, account=account, now=now,
+        live=_run_files(now, policy, account),
     )  # fmt: skip
     for note in plan.notes:
         emit(f'[retention] {note}')

@@ -12,7 +12,7 @@ from lab_commons.hpc.records import kept_text
 
 from dev_lab.dev.diskusage import remove_tree
 
-__all__ = ['SLIM_FROM', 'Doomed', 'age', 'cached_bytes', 'entries', 'fat', 'remove', 'run_tree']
+__all__ = ['SLIM_FROM', 'Doomed', 'age', 'cached_bytes', 'entries', 'fat', 'idle_for', 'remove', 'run_tree']
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,12 @@ def entries(directory: Path) -> list[Path]:
 def run_tree(root: Path, sha: str) -> Path:
     """A sha's test run tree, ``<root>/runs/<sha>/tree`` (:func:`lab_commons.hpc.layout.run_tree`)."""
     return root / 'runs' / sha / 'tree'
+
+
+def idle_for(tree: Path, now: datetime) -> timedelta:
+    """How long since *tree* was last touched: itself, its ``.lab-ci``, or any stream directory in it."""
+    lab = tree / '.lab-ci'
+    return min(age(path, now) for path in [tree, *([lab, *entries(lab)] if lab.is_dir() else [])])
 
 
 def remove(doomed: Doomed) -> None:

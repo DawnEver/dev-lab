@@ -124,12 +124,12 @@ from lab_commons.hpc.retired import refuse_retired_keys
 
 from dev_lab.dev._retention_builds import needed_builds, undecided, unreferenced_builds
 from dev_lab.dev._retention_home import home_rules, registry_rule, toolchains, uv_cache_bound, uv_prunes
-from dev_lab.dev._retention_paths import Doomed, age, entries, fat, run_tree
+from dev_lab.dev._retention_paths import Doomed, age, entries, fat, idle_for, run_tree
 from dev_lab.dev._retention_trees import byte_rules
 from dev_lab.dev.familymanifest import family_rows, remote_key
 from dev_lab.dev.forgecarry import read_by_each
 from dev_lab.dev.retentionfailed import failed_shas
-from dev_lab.dev.retentionqueue import UNREAD_QUEUE
+from dev_lab.dev.retentionqueue import SETTLE_S, UNREAD_QUEUE, worked_s_ago
 from dev_lab.dev.storage import worktrees_root
 from dev_lab.dev.tablequantity import quantity, values
 
@@ -295,15 +295,10 @@ def runs(ci: Path) -> list[tuple[Path, dict[str, Any], datetime]]:
     return out
 
 
-def idle_for(tree: Path, now: datetime) -> timedelta:
-    """How long since *tree* was last touched: itself, its ``.lab-ci``, or any stream directory in it."""
-    lab = tree / '.lab-ci'
-    return min(age(path, now) for path in [tree, *([lab, *entries(lab)] if lab.is_dir() else [])])
-
-
 def in_flight(
-    ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], occupied: Iterable[str], held: Iterable[str] = ()
-) -> set[str]:
+    ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], occupied: Iterable[str] | None,
+    held: Iterable[str] = (),
+) -> set[str]:  # fmt: skip
     """THE shas in flight (module docstring): live, occupied, or active within ``min_age``.
 
     A RECORDED run (every part concluded) is in flight only while live or occupied: its jobs ended and its verdict is
@@ -312,7 +307,8 @@ def in_flight(
     (B125: it waits for room, with no job in the queue). The tick drops that file when it supersedes or releases a run,
     so one without it is finished, verdict or none: measured 2026-12-22, 49 such trees were kept for ``abandon`` and
     filled an account to 88 % of its files. One whose round (``current``) left the queue ungathered past ``min_age``
-    was superseded or released too.
+    was superseded or released too: with the queue read (*occupied* not ``None``), such a run is active only within
+    :data:`~dev_lab.dev.retentionqueue.SETTLE_S` of the last work in it (integrator D291).
     """
     young = timedelta(seconds=policy.min_age)
     states = runs(ci)
@@ -323,7 +319,10 @@ def in_flight(
     abandon = timedelta(seconds=policy.abandon)
     waiting = {path.name for path, state, when in states
                if 'record' not in state and not state.get('current') and now - when < abandon}  # fmt: skip
-    return (shas - recorded) | (waiting & set(held)) | set(live) | set(occupied)
+    if occupied is not None:
+        ended = {path.name for path, state, _ in states if state.get('current')} & shas
+        shas -= {sha for sha in ended if worked_s_ago(ci, sha, now) >= SETTLE_S}
+    return (shas - recorded) | (waiting & set(held)) | set(live) | set(occupied or ())
 
 
 def carry_sources(root: Path, shas: Iterable[str], tips: Iterable[str]) -> set[str]:
@@ -374,7 +373,7 @@ def cluster_plan(
     """
     # a run file is ``<repo hash>-<sha>-<part>-<scope>.json``
     ci, sources, files = root, set(sources), {path: path.stem.split('-')[1] for path in stale_run_files}
-    flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or (), held=files.values())
+    flying = in_flight(ci, policy, now=now, live=live, occupied=occupied, held=files.values())
     failed = failed_shas(ci, timedelta(seconds=policy.failed_keep), now=now)  # cited by its FAIL: its tree stays
     kept = flying | failed
     packed = failed - flying - _newest_per_part(ci, failed, policy.runs_keep)
