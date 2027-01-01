@@ -44,6 +44,7 @@ __all__ = [
     'present',
     'reach',
     'rev',
+    'same_tree',
     'shares_unmerged',
     'touched',
     'trial',
@@ -89,6 +90,17 @@ def rev(root: Path, ref: str, *, timeout_s: float = _GIT_TIMEOUT_S) -> str | Non
     """The commit *ref* names in *root*, or ``None`` when it names none."""
     done = _git(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}', timeout_s=timeout_s)
     return done.stdout.strip() if done.returncode == 0 else None
+
+
+def same_tree(root: Path, sha: str) -> tuple[str, ...]:
+    """Commit *sha*, then each parent of it that holds the very tree *sha* holds."""
+    done = _git(root, 'rev-parse', f'{sha}^{{commit}}', f'{sha}^@')
+    if done.returncode != 0:
+        msg = f'cannot read commit {sha} in {root}: {done.stderr.strip()}'
+        raise ValueError(msg)
+    found = done.stdout.split()
+    trees = _git(root, 'rev-parse', *(f'{one}^{{tree}}' for one in found)).stdout.split()
+    return tuple(one for one, tree in zip(found, trees, strict=True) if tree == trees[0])
 
 
 def trial(root: Path, base: str, head: str) -> Trial:
