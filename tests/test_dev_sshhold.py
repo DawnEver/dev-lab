@@ -28,6 +28,12 @@ FAKE = (sys.executable, str(Path(__file__).with_name('_sshhold_fake.py')))
 CODE = '481516'
 
 
+def _split(text: str, nonce: str) -> tuple[str, int] | None:
+    """``(output, status)`` of a whole reply, as the holder reads it."""
+    done = sshholdwire.marker(text.encode('utf-8'), nonce)
+    return None if done is None else (text.encode('utf-8')[: done[0]].decode('utf-8'), done[1])
+
+
 def test_a_frame_runs_the_command_merged_and_ends_on_the_marker_with_its_status() -> None:
     framed = sshholdwire.frame('echo hi', 'abc')
     assert framed.startswith('( echo hi\n) </dev/null 2>&1')
@@ -36,9 +42,9 @@ def test_a_frame_runs_the_command_merged_and_ends_on_the_marker_with_its_status(
 
 
 def test_the_marker_splits_the_output_from_the_status() -> None:
-    assert sshholdwire.split_marker('one\ntwo\n\n__SSHHOLD_n1_7\n', 'n1') == ('one\ntwo\n', 7)
-    assert sshholdwire.split_marker('one\ntwo\n', 'n1') is None
-    assert sshholdwire.split_marker('x\n__SSHHOLD_other_0\n', 'n1') is None
+    assert _split('one\ntwo\n\n__SSHHOLD_n1_7\n', 'n1') == ('one\ntwo\n', 7)
+    assert _split('one\ntwo\n', 'n1') is None
+    assert _split('x\n__SSHHOLD_other_0\n', 'n1') is None
 
 
 def test_hours_above_the_ceiling_are_refused_never_clamped() -> None:
@@ -324,11 +330,11 @@ def test_a_command_that_reads_stdin_never_swallows_the_next_frame() -> None:
     stream = sshholdwire.frame('cat', 'one') + sshholdwire.frame('echo second', 'two')
     done = subprocess.run([bash, '--noprofile', '--norc', '-s'], input=stream, capture_output=True, text=True,
                           encoding='utf-8', timeout=30, check=False)  # fmt: skip
-    assert sshholdwire.split_marker(done.stdout.split('__SSHHOLD_one_0\n', 1)[1], 'two') == ('second\n', 0)
+    assert _split(done.stdout.split('__SSHHOLD_one_0\n', 1)[1], 'two') == ('second\n', 0)
     fed = sshholdrun.stdin_script('cat', b'data-line\n', '__END_X')
     piped = subprocess.run([bash, '--noprofile', '--norc', '-s'], input=sshholdwire.frame(fed, 'three'),
                            capture_output=True, text=True, encoding='utf-8', timeout=30, check=False)  # fmt: skip
-    assert sshholdwire.split_marker(piped.stdout, 'three') == ('data-line\n', 0)
+    assert _split(piped.stdout, 'three') == ('data-line\n', 0)
 
 
 def test_a_compound_command_reads_all_of_its_stdin_through_the_held_shell() -> None:
@@ -345,7 +351,7 @@ def test_a_compound_command_reads_all_of_its_stdin_through_the_held_shell() -> N
         framed = sshholdwire.frame(sshholdrun.stdin_script(command, data, '__END_Y'), 'n')
         done = subprocess.run([bash, '--noprofile', '--norc', '-s'], input=framed, capture_output=True, text=True,
                               encoding='utf-8', timeout=30, check=False)  # fmt: skip
-        return sshholdwire.split_marker(done.stdout, 'n')
+        return _split(done.stdout, 'n')
 
     assert held('umask 077 && IFS= read -r line && printf "%s\n" "$line"', b'secret-line\n') == ('secret-line\n', 0)
     assert held('cat', b'one\n') == ('one\n', 0)
@@ -400,7 +406,7 @@ def test_a_frame_leaves_no_state_in_the_held_shell_for_the_next_one() -> None:
                           encoding='utf-8', timeout=30, check=False)  # fmt: skip
     first, rest = done.stdout.split('__SSHHOLD_a_0\n', 1)
     assert first.strip() == 'in:leaked'
-    assert sshholdwire.split_marker(rest, 'b') == ('after:clean\n', 0)
+    assert _split(rest, 'b') == ('after:clean\n', 0)
 
 
 @pytest.mark.parametrize(

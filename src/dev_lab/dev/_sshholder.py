@@ -7,7 +7,12 @@ spawns, so ssh starts the moment the code lands, with nothing left to import; th
 spawn ride the final word as ``code_to_spawn_s``. It hands the code to the ssh child ALONE, through ``SSH_ASKPASS``
 (a helper that prints an environment variable -- the helper file carries no secret), proves the login with one
 framed probe, then says one JSON word (``{"ok": true}`` or ``{"error": ...}``) and serves until ``close``, its
-ceiling, a configured idle limit, a command timeout, or the ssh child's end.
+ceiling, a configured idle limit, or the ssh child's end.
+
+ONE COMMAND NEVER ENDS EVERYBODY'S LOGIN. A command past its bound is answered as timed out and the login stays: the
+next command first reads on to the late one's marker and throws its output away. Only a marker that has not come
+:data:`_LATE_S` after the bound ends the session, since where the next reply starts is then unknown. On 2027-01-01 one
+large results file, read in time that grew with the square of its size, took a day's login from every session twice.
 """
 
 from __future__ import annotations
@@ -35,6 +40,9 @@ from dev_lab.dev.harness import child_env
 _ANSWER_ENV: Final = 'SSHHOLD_ANSWER'
 _PROBE_S: Final = 120.0
 _TICK_S: Final = 1.0
+#: How long past its bound a command may still run before the stream counts as lost. Every caller bounds its command on
+#: the far side too, so this is the time its remaining output takes to arrive.
+_LATE_S: Final = 1800.0
 
 
 def askpass_helper() -> Path:
@@ -60,11 +68,11 @@ def askpass_env() -> dict[str, str]:
 
 
 def ssh_argv(ssh: list[str], dest: str) -> list[str]:
-    """The one held connection: no tty, keepalives, ONE answer tried, a bare bash, on PATH's ssh.
+    """The one held connection: no tty, keepalives, compressed (a results file is numbers as text), ONE answer tried.
 
-    The ssh word is resolved by :func:`.sshholdwire.resolved`.
+    It runs a bare bash, on PATH's ssh: the word is resolved by :func:`.sshholdwire.resolved`.
     """
-    keep = ['-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=4', '-o', 'NumberOfPasswordPrompts=1']
+    keep = ['-C', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=4', '-o', 'NumberOfPasswordPrompts=1']
     return sshholdwire.resolved([*ssh, '-T', *keep, dest, 'bash', '--noprofile', '--norc', '-s'])
 
 
@@ -77,6 +85,7 @@ class Holder:
         self.child = _door.popen(argv, stdin=pipe, stdout=pipe, stderr=pipe, env=env)
         self.chunks: queue.Queue[bytes | None] = queue.Queue()
         self.errors: list[bytes] = []
+        self.late: tuple[str, float] | None = None  # a timed-out command's nonce, and when its marker is given up
         threading.Thread(target=self._pump, daemon=True).start()
         threading.Thread(target=lambda: self.errors.extend(self.child.stderr), daemon=True).start()
 
@@ -86,14 +95,36 @@ class Holder:
         self.chunks.put(None)
 
     def exchange(self, command: str, timeout_s: float) -> dict[str, Any]:
-        """Run *command*: ``{'output', 'status'}``, or ``{'error', 'fatal': True}`` once the stream is lost."""
+        """Run *command*: ``{'output', 'status'}``, or ``{'error'}`` -- with ``'fatal': True`` once the stream is lost.
+
+        ``'timed_out': True`` says the command (or the wait for an earlier late one) passed *timeout_s*; the session
+        goes on.
+        """
+        deadline = time.monotonic() + timeout_s
+        if self.late is not None and (blocked := self._pass_late(deadline)) is not None:
+            return blocked
         nonce = secrets.token_hex(8)
         try:
             self.child.stdin.write(sshholdwire.frame(command, nonce).encode('utf-8'))
             self.child.stdin.flush()
         except OSError:
             return self._ended()
-        deadline, got = time.monotonic() + timeout_s, b''
+        done = self._read(nonce, time.monotonic() + timeout_s)
+        if isinstance(done, dict):
+            return done
+        if done is not None:
+            return {'output': done[0].decode('utf-8', 'replace'), 'status': done[1]}
+        self.late = (nonce, time.monotonic() + _LATE_S)
+        why = f'no reply within {timeout_s:g} s; the session stays open and the rest of this reply is thrown away'
+        return {'error': why, 'timed_out': True}
+
+    def _read(self, nonce: str, deadline: float, *, keep: bool = True) -> tuple[bytes, int] | dict[str, Any] | None:
+        """``(output, status)`` once *nonce*'s marker came, the ended word, or ``None`` at *deadline*.
+
+        The marker is looked for in the last bytes alone, so the time grows with the reply and not with its square;
+        *keep* false drops what lies before them as it comes.
+        """
+        got = bytearray()
         while (left := deadline - time.monotonic()) > 0:
             try:
                 chunk = self.chunks.get(timeout=left)
@@ -102,10 +133,30 @@ class Holder:
             if chunk is None:
                 return self._ended()
             got += chunk
-            if (done := sshholdwire.split_marker(got.decode('utf-8', 'replace'), nonce)) is not None:
-                return {'output': done[0], 'status': done[1]}
-        why = f'no reply within {timeout_s:g} s; the session is closed (a half-read stream cannot be trusted)'
-        return {'error': why, 'fatal': True}
+            tail = max(0, len(got) - sshholdwire.MARKER_MAX)
+            if (done := sshholdwire.marker(bytes(got[tail:]), nonce)) is not None:
+                return bytes(got[: tail + done[0]]), done[1]
+            if not keep:
+                del got[:tail]
+        return None
+
+    def _pass_late(self, deadline: float) -> dict[str, Any] | None:
+        """Read on to the late command's marker; the reply that refuses the next command when it has not come."""
+        nonce, given_up = self.late or ('', 0.0)
+        done = self._read(nonce, min(deadline, given_up), keep=False)
+        if isinstance(done, dict):
+            return done
+        if done is not None:
+            self.late = None
+            return None
+        if time.monotonic() >= given_up:
+            why = (
+                f'an earlier command gave no end {_LATE_S:g} s past its own bound; the session is closed (where the '
+                'next reply starts is unknown)'
+            )
+            return {'error': why, 'fatal': True}
+        why = 'an earlier command passed its bound and still sends; nothing was run, ask again'
+        return {'error': why, 'timed_out': True}
 
     def _ended(self) -> dict[str, Any]:
         with contextlib.suppress(subprocess.TimeoutExpired):
