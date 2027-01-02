@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import typing
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from dev_lab.dev import forgelandfirst
+from dev_lab.dev import forgeintegration, forgelandfirst
 from dev_lab.dev.forgeintegration import MERGED
 from dev_lab.dev.forgelandfirst import land_first
 from dev_lab.dev.forgeyield import USER_LABEL
@@ -104,4 +105,25 @@ def test_a_forge_that_fails_leaves_the_landing_to_the_sweep(monkeypatch: pytest.
 
     monkeypatch.setattr(forgelandfirst, 'settle', refused)
     assert turn.run() == []
-    assert 'the sweep asks again: unreachable' in turn.said[-1]
+    assert [line for line in turn.said if 'the sweep asks again: unreachable' in line] == turn.said[-2:]
+
+
+def test_one_request_that_fails_stops_no_other(monkeypatch: pytest.MonkeyPatch) -> None:
+    turn = _Turn(monkeypatch, [_pull(3), _pull(4)])
+    settle = forgelandfirst.settle
+
+    def refused(root: Path, child: SimpleNamespace, *rest: object) -> object:
+        if child.pr == 3:
+            cause = 'no commit sha'
+            raise ValueError(cause)
+        return settle(root, child, *rest)
+
+    monkeypatch.setattr(forgelandfirst, 'settle', refused)
+    assert turn.run() == [4]
+    assert '#3 was not landed first' in turn.said[0]
+
+
+def test_the_head_it_judges_is_the_sweeps_own_reading() -> None:
+    """2027-01-02: it read each head by a namesake that returns nothing, so no turn ever landed first; fakes hid it."""
+    assert forgelandfirst.fetch_pull is forgeintegration.fetch_pull
+    assert typing.get_type_hints(forgelandfirst.fetch_pull)['return'] is str

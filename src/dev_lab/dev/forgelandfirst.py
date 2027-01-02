@@ -17,10 +17,9 @@ from datetime import timedelta
 from pathlib import Path
 
 from dev_lab.dev import ciworkflows
-from dev_lab.dev.forgeadmission import fetch_pull
 from dev_lab.dev.forgebatch import current
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgeintegration import MERGED, Child, feedback, publish, settle
+from dev_lab.dev.forgeintegration import MERGED, Child, feedback, fetch_pull, publish, settle
 from dev_lab.dev.forgepoller import polls
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgesecurity import step as security_step
@@ -44,7 +43,7 @@ def land_first(
 ) -> list[int]:
     """Merge every pull request whose decision stands, where this *host* polls and merges; their numbers.
 
-    A forge, fetch or git failure is said and leaves the merge to the sweep.
+    A forge, fetch or git failure is said and leaves that merge to the sweep.
     """
     phase('landing what is ready')
     landed: list[int] = []
@@ -61,11 +60,14 @@ def land_first(
         for pull in sorted(ready, key=lambda one: (USER_LABEL not in one.labels, one.head != batch, one.number)):
             if not light:
                 security_step(root, built, say=say, only=pull.number)
-            child = Child(pull.head, fetch_pull(root, 'origin', pull.number), built, pull.number)
-            said = settle(root, child, policy, feedback(root, child, policy))
-            if said.summary == MERGED:
-                landed.append(pull.number)
-                say(f'[serve] landed first: #{pull.number} -- {publish(child, said)}')
+            try:  # one that fails keeps none of the others from landing
+                child = Child(pull.head, fetch_pull(root, 'origin', pull.number), built, pull.number)
+                said = settle(root, child, policy, feedback(root, child, policy))
+                if said.summary == MERGED:
+                    landed.append(pull.number)
+                    say(f'[serve] landed first: #{pull.number} -- {publish(child, said)}')
+            except (ForgeCallFailed, OSError, ValueError) as failed:
+                say(f'[serve] #{pull.number} was not landed first, the sweep asks again: {failed}')
     except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
         say(f'[serve] what is ready was not landed first, the sweep asks again: {failed}')
     return landed
