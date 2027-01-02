@@ -207,3 +207,18 @@ def test_the_write_door_outside_a_git_checkout_is_refused_naming_its_door(
     _workspace(tmp_path)
     assert rustfmtcheck.write(tmp_path, 'rust/Cargo.toml') == 1
     assert 'from the root of its git checkout' in capsys.readouterr().out
+
+
+def test_a_call_that_names_no_file_judges_the_whole_checkout_and_says_how_many(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """2027-01-02: it judged nothing and ended clean without a word, beside two misformatted files."""
+    _workspace(tmp_path)
+    subprocess.run([_GIT, 'init', '-q', str(tmp_path)], check=True)
+    _stub_rustfmt(monkeypatch, [])
+    monkeypatch.chdir(tmp_path)
+    assert rustfmtcheck.main([]) == 0
+    assert '1 .rs file(s) judged, clean' in capsys.readouterr().out
+    (tmp_path / _LIB[0]).write_text('pub fn a( ) {}\n', encoding='utf-8')
+    assert rustfmtcheck.main([]) == 1
+    assert 'rustfmtcheck --write rust/Cargo.toml' in capsys.readouterr().out

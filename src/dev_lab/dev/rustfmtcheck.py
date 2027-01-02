@@ -34,7 +34,7 @@ from typing import Any, Final, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-__all__ = ['COMMAND_LINE_BUDGET', 'RULE_ID', 'batches', 'check', 'main', 'write']
+__all__ = ['COMMAND_LINE_BUDGET', 'RULE_ID', 'batches', 'check', 'check_all', 'main', 'write']
 
 RULE_ID: Final = 'CARGO-FMT'
 _CONFIG_NAMES: Final = ('rustfmt.toml', '.rustfmt.toml')
@@ -247,6 +247,30 @@ def _tree_files(root: Path, tree: Path) -> list[Path] | None:
     return files
 
 
+def check_all(root: Path) -> int:
+    """Judge every ``.rs`` file git lists in the checkout at *root*, and say how many; ``0`` clean, ``1`` refused.
+
+    What a person who names no file means. It judged nothing and ended clean in silence (2027-01-02: two misformatted
+    files went on to the forge).
+    """
+    listed: subprocess.CompletedProcess[str] = _door.run(
+        ['git', '-c', 'core.quotepath=off', 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
+         '--', '*.rs'],
+        cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False,
+    )  # fmt: skip
+    if listed.returncode != 0:
+        emit(
+            f'{listed.stderr}{RULE_ID}: git cannot list the .rs files of {root}, so none was judged.\n'
+            'Door: run it from a git checkout, or name the files: python -m dev_lab.dev.rustfmtcheck <file.rs> ...'
+        )
+        return 1
+    files = sorted(set(filter(None, listed.stdout.split('\0'))))
+    code = check(root, files)
+    if not code:
+        emit(f'{RULE_ID}: {len(files)} .rs file(s) judged, clean')
+    return code
+
+
 def write(root: Path, manifest: str) -> int:
     """Format every ``.rs`` file of the Cargo tree *manifest* heads, as the check judges it; ``0`` done, ``1`` not."""
     top = root.resolve()
@@ -269,7 +293,7 @@ def write(root: Path, manifest: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Judge the paths given (a hook's selected paths), or ``--write <Cargo.toml>`` its tree, from the working dir."""
+    """Judge the paths given (a hook's selected paths), none: the whole checkout; ``--write <Cargo.toml>``: its tree."""
     args = list(sys.argv[1:] if argv is None else argv)
     match args:
         case ['--write', manifest]:
@@ -280,6 +304,8 @@ def main(argv: list[str] | None = None) -> int:
                 'Door: python -m dev_lab.dev.rustfmtcheck --write <Cargo.toml>'
             )
             return 1
+        case []:
+            return check_all(Path.cwd())
         case _:
             return check(Path.cwd(), args)
 

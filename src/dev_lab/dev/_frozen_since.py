@@ -46,6 +46,17 @@ class GitFailed(RuntimeError):
     """A git read of the judgment exited nonzero: the message holds the command, the checkout and git's own words."""
 
 
+#: The exits of a process ended from outside, as a shell and Python spell them: SIGKILL and SIGTERM.
+_ENDED: Final = frozenset({137, 143, -9, -15})
+
+
+def unsaid(returncode: int) -> str:
+    """Why git exited *returncode* without a word: ended from outside, by the bound around the call, or unknown."""
+    if returncode in _ENDED:
+        return f'exit {returncode}: ended from outside (the time bound around this command, or a stop), not by git'
+    return f'exit {returncode}, no word from git'
+
+
 def git(root: Path, *args: str) -> bytes:
     try:
         done = run(['git', *args], cwd=root, capture_output=True, check=False, timeout=GIT_TIMEOUT_S)
@@ -53,7 +64,7 @@ def git(root: Path, *args: str) -> bytes:
         msg = f'`git {" ".join(args)}` timed out after {GIT_TIMEOUT_S} s in {root}'
         raise GitTimedOut(msg) from expired
     if done.returncode != 0:
-        said = done.stderr.decode('utf-8', 'replace').strip() or f'exit {done.returncode}, no word from git'
+        said = done.stderr.decode('utf-8', 'replace').strip() or unsaid(done.returncode)
         msg = f'`git {" ".join(args)}` failed in {root}: {said}'
         raise GitFailed(msg)
     return done.stdout
