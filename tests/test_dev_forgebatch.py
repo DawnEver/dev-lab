@@ -40,3 +40,16 @@ def test_one_batch_at_a_time_the_oldest_and_a_bare_branch_is_none() -> None:
     assert _order(second, bare, old, first) == [first.ref, old.ref, bare.ref, second.ref]
     assert forgebatch.current([(8, second.ref), (7, first.ref), (0, bare.ref), (3, old.ref)]) == first.ref
     assert forgebatch.current([(0, bare.ref), (3, old.ref), (4, 'pr/integrator/after-97')]) == ''
+
+
+def test_an_overdue_request_goes_before_the_pull_requests_a_young_one_after_every_part() -> None:
+    """2027-01-02: on a full seat some part always waits, so a request of five files was never taken."""
+    trunk, old = _cand('integrate/main', 'integration'), _cand('pr/old/integration', 'pr', 3, waited_h=9)
+    batch, lane = _cand('pr/integrator/integration-97', 'pr', 7), _cand('lane/x', 'branch')
+    late, young = _cand('request/late', 'request', waited_h=1.1), _cand('request/young', 'request', waited_h=0.5)
+    asked = _cand('pr/asked/integration', 'pr', 5, labels=('priority:user',))
+    given = forgebatch.rank([old, late, young, lane, batch, asked, trunk], {'o/r': FAMILY}, NOW, cost_h={'o/r': 1.0})
+    order = [one.candidate.ref for one in forgebatch.seat_order(given, NOW)]
+    assert order == [asked.ref, trunk.ref, batch.ref, late.ref, old.ref, lane.ref, young.ref]
+    alone = forgebatch.rank([old, late], {'o/r': FAMILY}, NOW, cost_h={'o/r': 1.0})
+    assert [one.candidate.ref for one in forgebatch.seat_order(alone, NOW)] == [late.ref, old.ref]

@@ -19,7 +19,8 @@ How many cores every running request may hold together is the seat grant's REQUE
 requests allowed outside CI", while CI parts read the account's ``cores``; one cap on cores in use, which
 subsumes a count of requests, user ruling 2026-12-03). A request over the bound, one whose cpu would lift the cores
 the seat's running requests hold past the cap (the refusal names its source), or one met while a part of the
-pass waits for room on the seat, waits named (:func:`seat_refusal`). A request also waits while a run of its own
+pass waits for room on the seat, waits named (:func:`seat_refusal`) -- until it is overdue
+(:data:`dev_lab.dev.forgebatch.REQUEST_WAITS`). A request also waits while a run of its own
 commit holds the seat: both would share the commit's cluster run tree.
 ``forge try`` reads the same bound off the seat's card (:meth:`RequestBound.card`).
 """
@@ -35,6 +36,7 @@ from typing import Any, Final, cast
 from lab_commons.box import GB
 from lab_commons.compute.probe import OS_NAMES
 from lab_commons.hpc.allocation import assignment
+from lab_commons.hpc.allocation import parse as parse_allocation
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev.forgerequest import CASE, TESTS, Declared
@@ -213,6 +215,12 @@ def _research_refusal(account: str, pin: str, *, task: str, record: str | None, 
     return f'{NO_HOST}: {why}' if why else ''
 
 
+def _held_by(record: str | None, task: str) -> list[str]:
+    """The research accounts *record* assigns to *task* (its bare slug or exact id), sorted."""
+    accounts = parse_allocation(record).accounts if record is not None else {}
+    return sorted(one for one, tasks in accounts.items() if {task, task.split('@', 1)[0]} & tasks)
+
+
 def assignment_refusal(record: str | None, account: str, task: str, *, now: datetime) -> str:
     """Why the allocation record does not assign research *account* to *task* at *now* (``''``: it does).
 
@@ -225,7 +233,9 @@ def assignment_refusal(record: str | None, account: str, task: str, *, now: date
     except (ValueError, KeyError) as unread:
         return f'research seat {account} cannot read the allocation record ({unread}); {ASSIGN_DOOR}'
     if why:
-        return f'research seat {account} is {why} in the allocation record; {ASSIGN_DOOR}'
+        held = _held_by(record, task)  # a grant's name (ada-alice) is no account's: the record knows the login
+        own = f'task {task} holds {", ".join(held)} there: name one of these, or ' if held else ''
+        return f'research seat {account} is {why} in the allocation record; {own}{ASSIGN_DOOR}'
     if task in assigned or task.split('@', 1)[0] in assigned:
         return ''
     return f'research seat {account} is assigned to task(s) {", ".join(sorted(assigned))}, not {task}; {ASSIGN_DOOR}'
