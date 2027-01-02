@@ -62,6 +62,7 @@ def test_the_pass_runs_the_accounts_own_tick_for_one_request(monkeypatch: pytest
     assert host == 'login1'
     assert 'dev_lab.dev.hpcaccount tick alpha --request 7' in command
     assert said == ['claimed request/7']
+    assert '2>&1' in command, 'why a tick releases a repo is on its stderr (2027-01-02: an exit 2 with no reason)'
     assert runrequest.run_pass('rsa1', 'a;rm', 7, connect=lambda _g: lambda _c, _s: '', pin=pin, say=said.append) == 2
     assert len(ran) == 1
 

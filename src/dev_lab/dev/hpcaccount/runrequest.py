@@ -60,7 +60,9 @@ def run_pass(
         if isinstance(target, str):
             say(target)
             return 2
-        out = pin(grant, target.host)(in_checkout(target, pass_command(repo, number)) + '; echo "rc=$?"', None)
+        # a tick says why it releases a repo on stderr: without it the session read a clean tick and "exit 2"
+        said = f'{{ {in_checkout(target, pass_command(repo, number))}; }} 2>&1'
+        out = pin(grant, target.host)(f'{said}; echo "rc=$?"', None)
     except (PermissionError, LookupError, RuntimeError, OSError, ValueError) as refused:
         say(f'--run: {user}: refused -- {refused}')
         return 2
