@@ -16,9 +16,9 @@ from __future__ import annotations
 import re
 import time
 import tomllib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, cast
 
 from dev_lab.dev import taskhead
 from dev_lab.dev._task_io import GIT
@@ -100,11 +100,12 @@ def untouched(root: Path) -> frozenset[str]:
     """The tasks *root* keeps every sweep and policy away from: ``[tool.dev_lab.branchset] untouched_tasks``."""
     text, origin = manifest_text(root)
     table = declared_table(tomllib.loads(text), 'branchset')
-    named = table.get('untouched_tasks', []) if isinstance(table, dict) else []
+    rows: Mapping[str, Any] = cast('Mapping[str, Any]', table) if isinstance(table, dict) else {}
+    named: Any = rows.get('untouched_tasks', [])
     if not isinstance(named, list) or not all(isinstance(task, str) and task for task in named):
         msg = f'[tool.dev_lab.branchset] untouched_tasks in {origin} is {named!r}; it must be a list of task names'
         raise ValueError(msg)
-    return frozenset(named)
+    return frozenset(cast('list[str]', named))
 
 
 def kept(root: Path, names: Iterable[str]) -> frozenset[str]:
