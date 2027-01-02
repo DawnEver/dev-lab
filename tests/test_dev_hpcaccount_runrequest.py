@@ -23,6 +23,11 @@ from dev_lab.dev.hpcaccount.fleet import Target
 NOW = datetime(2026, 12, 4, 12, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def every_account_may_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(runrequest.assigned_refusal.__kwdefaults__, 'reads_only', lambda _account: '')
+
+
 def _record(accounts: dict[str, str], hours: float = 1.0) -> str:
     return render(
         Allocation(NOW + timedelta(hours=hours), {}, accounts={a: frozenset({t}) for a, t in accounts.items()})
@@ -45,6 +50,14 @@ def test_run_is_refused_unless_the_record_assigns_the_seat_to_the_task() -> None
         assert why in got
         assert ASSIGN_DOOR in got
     assert runrequest.assigned_refusal(record, 'rsa1', 'toolchain@abc123', now=NOW) == '', 'bare slug matches'
+
+
+def test_an_account_that_may_only_read_is_refused_before_anything_is_filed() -> None:
+    """2027-01-02: a seat filed a request and ran two passes on an account whose credential can post no claim."""
+    record = _record({'rsa1': 'toolchain'})
+    why = runrequest.assigned_refusal(record, 'rsa1', 'toolchain', now=NOW, reads_only=lambda _account: 'research')
+    assert 'rsa1 is a research account' in why
+    assert 'without --seat and --run' in why
 
 
 def test_the_pass_runs_the_accounts_own_tick_for_one_request(monkeypatch: pytest.MonkeyPatch) -> None:

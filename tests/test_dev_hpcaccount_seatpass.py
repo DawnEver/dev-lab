@@ -15,7 +15,7 @@ from lab_commons.hpc.allocation import Allocation, render
 
 from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR
 from dev_lab.dev.hpcaccount import main as hpcaccount_main
-from dev_lab.dev.hpcaccount import seatpass
+from dev_lab.dev.hpcaccount import runrequest, seatpass
 from dev_lab.dev.hpcaccount.session import INTEGRATOR
 
 NOW = datetime(2026, 12, 5, 12, tzinfo=UTC)
@@ -41,6 +41,7 @@ def _pass(
 def test_each_named_pr_gets_one_pass_when_the_record_assigns_the_seat(monkeypatch: pytest.MonkeyPatch) -> None:
     record = render(Allocation(NOW + timedelta(hours=1), {}, accounts={'rsa1': frozenset({'tc'})}))
     argv = ['--account', 'rsa1', '--repo', 'alpha', '--request', '7', '--request', '9']
+    monkeypatch.setitem(runrequest.assigned_refusal.__kwdefaults__, 'reads_only', lambda _account: '')
     code, ran = _pass(monkeypatch, argv, roles=frozenset(), record=record)
     assert ran == [('rsa1', 'alpha', 7), ('rsa1', 'alpha', 9)]
     assert code == 2, 'a failed pass is the exit'
