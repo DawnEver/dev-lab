@@ -57,13 +57,14 @@ def head_refusal(
         return _other_open(root, head, task, pulls)
     if task is not None:
         return (
-            f'[forge] pr REFUSED -- {head}: {task!r} is no open task of the ledger, so it opens no PR '
-            f'(pr_heads = "integration", PRS-TARGET-INTEGRATION). Door: open the task first '
+            f'[forge] PRS-TARGET-INTEGRATION: pr REFUSED -- {head}: {task!r} is no open task of the '
+            f'ledger, so it opens no PR (pr_heads = "integration"). Door: open the task first '
             f"(python -m dev_lab.dev.task start {task}) or merge this work into an open task's pr/<task>/integration"
         )
     return (
-        f'[forge] pr REFUSED -- {head} is not a task integration head: this repo opens ONE PR per task, from '
-        f'{target} (pr_heads = "integration", PRS-TARGET-INTEGRATION). Door: merge this branch into {target} and '
+        f'[forge] PRS-TARGET-INTEGRATION: pr REFUSED -- {head} is not a task integration head: '
+        f'this repo opens ONE PR per task, from {target} (pr_heads = "integration"). '
+        f'Door: merge this branch into {target} and '
         f"open/update that task's one PR -- in its worktree (git switch {target} elsewhere): "
         f'git merge {head}; python -m dev_lab.dev.netverb -- git push origin {target}; then '
         f'python -m dev_lab.dev.forge pr create --head {target} (or pr ready on its PR) if it has none yet'
@@ -78,8 +79,9 @@ def _other_open(root: Path, head: str, task: str, pulls: Callable[[], Sequence[P
     if not others:
         return ''
     return (
-        f'[forge] pr REFUSED -- {head}: task {task} already has its one open integration PR from '
-        f'{", ".join(others)} (D558, PRS-TARGET-INTEGRATION)\nDoor: where {others[0]} is checked out, '
+        f'[forge] PRS-TARGET-INTEGRATION: pr REFUSED -- {head}: task {task} already has its '
+        f'one open integration PR from {", ".join(others)} (D558)\n'
+        f'Door: where {others[0]} is checked out, '
         f'git merge {head}; python -m dev_lab.dev.netverb -- git push origin {others[0]}; its PR carries the work'
     )
 

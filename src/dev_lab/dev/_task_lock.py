@@ -17,6 +17,7 @@ host. The holder deletes the record on release.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
 import json
@@ -24,6 +25,7 @@ import os
 import socket
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -33,7 +35,19 @@ from lab_commons.log import emit
 from dev_lab.dev.native_session import current
 from dev_lab.supervise.reading import psutil_module
 
-__all__ = ['VERB_MAX', 'Holder', 'ahead', 'describe', 'enqueue', 'gone', 'holder_path', 'read', 'record', 'release']
+__all__ = [
+    'VERB_MAX',
+    'Holder',
+    'ahead',
+    'describe',
+    'enqueue',
+    'gone',
+    'holder_path',
+    'read',
+    'record',
+    'release',
+    'unlink',
+]
 
 #: How much of a holder's command line its record keeps.
 VERB_MAX: Final = 200
@@ -111,8 +125,30 @@ def gone(holder: Holder) -> str | None:
     return None
 
 
+#: How long a small file another process has open is asked for again before its removal is refused, in seconds.
+UNLINK_S: Final = 3.0
+
+
+def unlink(path: Path, *, sleep: Callable[[float], None] = time.sleep) -> None:
+    """Remove *path* if it is there, asking again for :data:`UNLINK_S`: Windows refuses it while any reader has it open.
+
+    Measured 2027-01-02: the ledger's publisher ended on such a reader and its push waited for the next write.
+    """
+    until = time.monotonic() + UNLINK_S
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+        except PermissionError:
+            if time.monotonic() >= until:
+                raise
+            sleep(0.05)
+        else:
+            return
+
+
 def _reap(lock: Path, holder: Holder, why: str) -> None:
-    holder_path(lock).unlink(missing_ok=True)
+    with contextlib.suppress(PermissionError):
+        unlink(holder_path(lock))
     emit(f'[task] reaped the stale ledger lock record of {holder.said()} -- its holder is {why}', err=True)
 
 
@@ -125,9 +161,10 @@ def record(lock: Path) -> None:
 
 
 def release(lock: Path) -> None:
-    """Remove this process's record of holding *lock*."""
+    """Remove this process's record of holding *lock*; one that stays open elsewhere is left for the next to reap."""
     if (mine := read(lock)) is not None and mine.pid == os.getpid():
-        holder_path(lock).unlink(missing_ok=True)
+        with contextlib.suppress(PermissionError):  # the OS lock is what frees the ledger, never this record
+            unlink(holder_path(lock))
 
 
 def describe(lock: Path) -> tuple[str, str]:

@@ -11,7 +11,7 @@ from typing import cast
 
 import pytest
 
-from dev_lab.dev import _dep_bootstrap, buildidentity, nativelane, nativeprebuilt
+from dev_lab.dev import _dep_bootstrap, buildidentity, lockpins, nativelane, nativeprebuilt
 from dev_lab.dev.liverun import Census
 
 _WIN = frozenset({'win_amd64'})
@@ -159,9 +159,23 @@ def test_a_no_build_seat_without_a_wheel_names_the_door_and_never_builds(tmp_pat
     assert 'tests/rust' in out + err
 
 
-def test_a_native_capable_seat_without_a_wheel_builds_as_before(tmp_path: Path, monkeypatch) -> None:
+def test_a_native_capable_seat_without_a_wheel_builds_and_names_the_identity(tmp_path, monkeypatch, capsys) -> None:
     calls = _phases(tmp_path, wheels=None, opted_out=False, monkeypatch=monkeypatch)
     assert calls == [({'native': 'moved'}, ('--reinstall-package=native',), None)]
+    assert 'native@moved' in ''.join(capsys.readouterr())
+
+
+def test_an_identity_counted_by_another_dev_lab_than_the_lock_says_so(tmp_path: Path, monkeypatch) -> None:
+    """2027-01-02: an older dev-lab counted another identity, and built for 50 minutes what the forge held."""
+    lock = '[[package]]\nname = "dev-lab"\nsource = { git = "https://f/o/dev-lab.git#%s" }\n'
+    (tmp_path / 'uv.lock').write_text(lock % ('b' * 40), encoding='utf-8')
+    here = lambda commit: lambda: (lockpins.Installed('dev-lab', commit * 40),)  # noqa: E731
+    monkeypatch.setattr(lockpins, 'installed_git', here('a'))
+    said = nativeprebuilt.unheld(tmp_path, {'native': 'moved'})
+    assert 'dev-lab aaaaaaaaaaaa' in said
+    assert 'locks bbbbbbbbbbbb' in said
+    monkeypatch.setattr(lockpins, 'installed_git', here('b'))
+    assert 'locks' not in nativeprebuilt.unheld(tmp_path, {'native': 'moved'}), 'PLANTED CONTROL: the same tool'
 
 
 def _publishing(root: Path, *, held: tuple[str, ...]) -> tuple[int, list[list[str]], list[Path]]:

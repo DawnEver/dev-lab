@@ -52,7 +52,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_numbers
+from dev_lab.dev import _task_lock, _task_numbers
 from dev_lab.dev._task_io import GIT, NON_INTERACTIVE, TaskRefused, git, locked, refuse_if_dry
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.taskjournal import LINE, QUESTION, scan
@@ -153,7 +153,7 @@ def drain(root: Path) -> str | None:
             if not mine:
                 return None  # joined: the running publisher re-reads the mark after it releases
             while _pending(root).exists():
-                _pending(root).unlink(missing_ok=True)  # every commit before this instant leaves in this push
+                _task_lock.unlink(_pending(root))  # every commit before this instant leaves in this push
                 try:
                     said = publish(root)
                 except TaskRefused as refused:  # its short re-lock for the merge waited out
@@ -162,7 +162,7 @@ def drain(root: Path) -> str | None:
                     _failed(root).write_text(said, encoding='utf-8')
                     emit(said, err=True)
                     return said  # never spun: the next write, or the door, retries
-                _failed(root).unlink(missing_ok=True)
+                _task_lock.unlink(_failed(root))
     return said
 
 
@@ -511,10 +511,10 @@ def main(argv: list[str] | None = None) -> int:
     root = ledger()
     try:
         with _joined(root):  # a running background publish finishes first: never two pushes of one clone at once
-            _pending(root).unlink(missing_ok=True)
+            _task_lock.unlink(_pending(root))
             said = publish(root)  # it takes the ledger lock only for its local merge
         if not said:
-            _failed(root).unlink(missing_ok=True)
+            _task_lock.unlink(_failed(root))
     except TaskRefused as refused:
         said = str(refused)
     if said:

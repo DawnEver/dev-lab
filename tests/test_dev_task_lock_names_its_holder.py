@@ -164,3 +164,32 @@ def test_a_queued_waiter_past_its_bound_names_holder_pid_verb_hold_time_and_its_
 def test_the_bound_is_minutes_not_thirty_seconds() -> None:
     """v1 2026-12-07: writers refused at 30 s while a publish held the lock; a hold is now a local commit."""
     assert _task_io.LOCK_WAIT_S >= 120
+
+
+@pytest.mark.parametrize('refusals', [2, None])
+def test_the_removal_of_a_file_another_process_reads_asks_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, refusals: int | None
+) -> None:
+    """2027-01-02, Windows: a reader had the record open, and the ledger's publisher ended on it.
+
+    PLANTED CONTROL: one that stays open is refused, never waited on for ever.
+    """
+    held = tmp_path / 'held'
+    held.write_text('x', encoding='utf-8')
+    real, asked = Path.unlink, []
+
+    def unlink(path: Path, **how: bool) -> None:
+        asked.append(path)
+        if refusals is None or len(asked) <= refusals:
+            raise PermissionError(13, 'in use', str(path))
+        real(path, **how)
+
+    monkeypatch.setattr(Path, 'unlink', unlink)
+    monkeypatch.setattr(_task_lock, 'UNLINK_S', 30.0 if refusals else 0.0)
+    if refusals is None:
+        with pytest.raises(PermissionError):
+            _task_lock.unlink(held, sleep=lambda _s: None)
+        return
+    _task_lock.unlink(held, sleep=lambda _s: None)
+    assert not held.exists()
+    assert len(asked) == refusals + 1
