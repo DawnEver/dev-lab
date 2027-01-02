@@ -34,7 +34,7 @@ from __future__ import annotations
 import functools
 import json
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -60,7 +60,7 @@ from lab_commons.hpc.records import held_cells, run_shas
 from lab_commons.hpc.run import _STARTED as STARTED  # the one spelling of a started task's squeue states
 from lab_commons.hpc.run import NoRoom, cancel_run, job_name, load_state, submit_run, withdraw_pending
 from lab_commons.hpc.shell import RunSpec
-from lab_commons.hpc.slurm import FORGE_SESSION, Snapshot
+from lab_commons.hpc.slurm import FORGE_SESSION
 from lab_commons.hpc.watch import PENDING, settle
 from lab_commons.resources import Engine
 
@@ -298,6 +298,10 @@ class SlurmCluster:
             scancel(shell, stray)
         return stray
 
+    def holders(self) -> str:
+        """Which runs hold this account's cores (:func:`dev_lab.dev.hpcusage.held_by`)."""
+        return hpcusage.held_by(self.connect(self.machine.grants[0])(hpcusage.QUEUE, None))
+
     def stalled(self) -> list[Stalled]:
         """Cancel every RUNNING forge task past its stall bound (:func:`~dev_lab.dev.slurmstall.stalled_tasks`).
 
@@ -386,7 +390,7 @@ class SlurmCluster:
         }
         day = hpcusage.parse(shell(hpcusage.COMMAND, None))  # the ONE sacct read: the budget's and the card's
         return Standing(
-            supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed), cores_held(probed),
+            supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed), hpcusage.cores_held(probed),
             request_cap=(grants[0].request_cores, grants[0].request_cores_source),
         )  # fmt: skip
 
@@ -394,21 +398,6 @@ class SlurmCluster:
     def scope(self) -> str:
         """What this account's supply is named: ``slurm:<user>``."""
         return f'slurm:{self.machine.grants[0].user}'
-
-
-def cores_held(probed: Sequence[tuple[Grant, Snapshot]]) -> str:
-    """Each ceilinged grant's concurrent-core use, as a ``cpu`` refusal names it; ``''`` when no grant has a ceiling.
-
-    The use is every core the caller's pending and running tasks hold on the account (the standing's ``squeue``),
-    the figure admission judges against :attr:`~lab_commons.hpc.grants.Grant.concurrent_cores` (U-HPC-CONCURRENT).
-    """
-    said = [
-        f'{grant.user}/{grant.slurm_account} holds {sum(one.cpus for one in snapshot.usage.values()):g} '
-        f'of {grant.concurrent_cores} from {grant.concurrent_cores_source}'
-        for grant, snapshot in probed
-        if grant.concurrent_cores is not None
-    ]
-    return f'concurrent_cores: {", ".join(said)} (pending + running)' if said else ''
 
 
 def entry_of(part: str, request: str = '') -> dict[str, str]:

@@ -170,7 +170,7 @@ class ClaimPass:
     #: only for a ``files`` refusal: ``lacking files`` alone read as a silent stall (v1 #1 61252).
     files_held: Callable[[], str] = lambda: ''
     #: Each grant's concurrent-core ceiling against its pending and running cores
-    #: (:func:`dev_lab.dev.forgeslurm.cores_held`), said with its door on a cluster ``cpu`` refusal (U-HPC-CONCURRENT).
+    #: (:func:`dev_lab.dev.hpcusage.cores_held`), said with its door on a cluster ``cpu`` refusal (U-HPC-CONCURRENT).
     cores_held: str = ''
     #: The unsubmitted runs admission charges (:mod:`.forgerounds`), said on a ``files``/``submits`` refusal.
     unsubmitted_held: str = ''

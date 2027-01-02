@@ -36,6 +36,7 @@ from typing import Any, Final
 from lab_commons.hpc.budget import ledger_command, spent_and_committed
 from lab_commons.hpc.cluster import Runner, runner_for
 from lab_commons.hpc.grants import Grant, load_grants
+from lab_commons.hpc.slurm import Snapshot
 from lab_commons.log import emit
 
 from dev_lab.dev.diskusage import Usage, parse_mmlsquota, parse_quota
@@ -45,12 +46,15 @@ from dev_lab.dev.slurmkilled import size_mb
 __all__ = [
     'COMMAND',
     'FIELDS',
+    'QUEUE',
     'QUOTA_COMMAND',
     'REPORT_SCHEMA',
     'STATES',
     'Day',
     'Job',
+    'cores_held',
     'declared',
+    'held_by',
     'main',
     'parse',
     'quota_use',
@@ -299,6 +303,41 @@ def report(grants: Sequence[Grant], *, today: date, connect: Callable[[Grant], R
 def declared() -> Sequence[Grant]:
     """The declared ``[[hpc.grant]]`` tables of this machine."""
     return load_grants().grants
+
+
+def cores_held(probed: Sequence[tuple[Grant, Snapshot]]) -> str:
+    """Each ceilinged grant's concurrent-core use, as a ``cpu`` refusal names it; ``''`` when no grant has a ceiling.
+
+    The use is every core the caller's pending and running tasks hold on the account (the standing's ``squeue``),
+    the figure admission judges against :attr:`~lab_commons.hpc.grants.Grant.concurrent_cores` (U-HPC-CONCURRENT).
+    """
+    said = [
+        f'{grant.user}/{grant.slurm_account} holds {sum(one.cpus for one in snapshot.usage.values()):g} '
+        f'of {grant.concurrent_cores} from {grant.concurrent_cores_source}'
+        for grant, snapshot in probed
+        if grant.concurrent_cores is not None
+    ]
+    return f'concurrent_cores: {", ".join(said)} (pending + running)' if said else ''
+
+
+#: Every task of this account with its job's name, state and cores, one line each (:func:`held_by`).
+QUEUE: Final = "squeue -h -r --me -o '%j|%T|%C'"
+
+
+def held_by(listed: str) -> str:
+    """``run-<sha12>-base 30 running + 40 queued, ...`` of a ``%j|%T|%C`` listing, one line per task; ``''`` of none.
+
+    A wait named the cores held and never by whom (2027-01-01): a batch waited an hour for cores that the queued
+    tasks of other heads held, and no line said so.
+    """
+    cores: dict[str, list[int]] = {}
+    for line in listed.splitlines():
+        name, _, rest = line.partition('|')
+        state, _, cpus = rest.partition('|')
+        if cpus.strip().isdigit():
+            cores.setdefault(name, [0, 0])[state == 'PENDING'] += int(cpus)
+    most = sorted(cores.items(), key=lambda one: (-sum(one[1]), one[0]))
+    return ', '.join(f'{name} {running} running + {queued} queued' for name, (running, queued) in most)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -10,6 +10,8 @@ from datetime import timedelta
 from pathlib import Path
 
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.plan import Unplaceable
+from lab_commons.hpc.run import NoRoom
 
 from dev_lab.dev import forgerun, forgerunstate, forgesubmit
 from dev_lab.dev.forgealarm import (
@@ -21,6 +23,17 @@ from dev_lab.dev.forgework import Client
 from dev_lab.dev.platformparts import run_tag
 from dev_lab.dev.tickholder import phase
 from dev_lab.supervise.notice import Context
+
+
+def _why_it_waits(stuck: Exception, slurm: forgerunstate.Cluster) -> str:
+    """*stuck* in words; a wait for cores also names the runs holding them, when Slurm answers."""
+    if not isinstance(stuck, (NoRoom, Unplaceable)):
+        return str(stuck)
+    try:
+        held = slurm.holders()
+    except RuntimeError, OSError, ValueError:
+        held = ''  # the wait itself is known; only its holders are not
+    return f'{stuck}; the cores are held by: {held}' if held else str(stuck)
 
 
 def advance_runs(
@@ -87,16 +100,17 @@ def advance_runs(
                 root, run, client=built, me=me, lease=lease, cluster=slurm, say=say, alarm=alarm,
             )  # fmt: skip
         except (RuntimeError, OSError, ValueError) as stuck:  # Slurm or the build refused: the run waits
+            said = _why_it_waits(stuck, slurm)
             alarm(
                 Alarm(
                     RUN,
                     run.repo_url,
                     f'the cluster run of {run.sha[:12]} cannot advance',
-                    str(stuck),
+                    said,
                     context=Context(sha=run.sha),
                 )
             )
-            say(f'{run_tag(run.platform, run.sha)}: cannot advance: {stuck}')
+            say(f'{run_tag(run.platform, run.sha)}: cannot advance: {said}')
             left.append(run.sha)  # waits UNTOUCHED: its file's age stays the age of its last real step
             continue
         if after is not None:
