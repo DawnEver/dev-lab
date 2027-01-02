@@ -56,7 +56,7 @@ from dev_lab.dev.forgethreads import declared_seconds, feed_dir, read_json
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.prlanded import serve_close_landed
 from dev_lab.dev.roles import PRUNE, Roles, Unbound, performs, roles_at
-from dev_lab.dev.sidebranch import sweep_lanes
+from dev_lab.dev.sidebranch import kept, sweep_lanes
 from dev_lab.dev.taskindex import serve_render
 
 if TYPE_CHECKING:
@@ -142,7 +142,8 @@ def derive(
     if listed is None:
         msg = f'git could not list the origin refs of {root}; no branch policy was judged'
         raise OSError(msg)
-    keep = branchset.declared | {policy.integration, policy.trunk, 'HEAD'}
+    alone = kept(root, (line.split('\t')[0].removeprefix(ORIGIN) for line in listed.splitlines()))
+    keep = branchset.declared | alone | {policy.integration, policy.trunk, 'HEAD'}
     holders = _holders(root, policy)
     rows: list[PolicyRow] = []
     for line in listed.splitlines():

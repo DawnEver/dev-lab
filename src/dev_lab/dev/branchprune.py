@@ -73,6 +73,7 @@ from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.native_session import current
 from dev_lab.dev.retired import family
+from dev_lab.dev.sidebranch import kept
 from dev_lab.dev.taskhead import outlives_landing
 
 if TYPE_CHECKING:
@@ -181,7 +182,8 @@ def survey(
     if listed is None:
         msg = f'git could not list the origin refs of {root}; nothing was judged'
         raise OSError(msg)
-    keep = branchset.declared | {policy.integration, policy.trunk, 'HEAD'}
+    alone = kept(root, (line.split('\t')[0].removeprefix(ORIGIN) for line in listed.splitlines()))
+    keep = branchset.declared | alone | {policy.integration, policy.trunk, 'HEAD'}
     heads = frozenset(open_heads)
     holders = _holders(root, policy)
     ancestors = ancestry(root, holders, ORIGIN)

@@ -449,3 +449,13 @@ def test_a_second_memory_kill_is_refused_naming_the_cap(
     assert cargobox.main(['--', 'cargo', 'clippy', '-p', 'native']) != 0
     assert len(seen) == 2
     assert 'the box killed cargo at its declared memory claim' in capsys.readouterr().err
+
+
+def test_the_hosts_declared_compile_jobs_hold_where_the_caller_says_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2027-01-02: a host ruled to one compile job ran a ``cargo check`` at two, for only its builds read the rule."""
+    monkeypatch.setattr(cargobox, 'native_build_env', lambda: {'CARGO_BUILD_JOBS': '1'})
+    assert cargobox.asked_jobs(['check'], {}) == 1
+    assert cargobox.asked_jobs(['check', '-j', '3'], {}) == 3, 'PLANTED CONTROL: the caller says it'
+    assert cargobox.asked_jobs(['check'], {'CARGO_BUILD_JOBS': '2'}) == 2
+    monkeypatch.setattr(cargobox, 'native_build_env', dict)
+    assert cargobox.asked_jobs(['check'], {}) is None

@@ -29,6 +29,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             run_git(root, 'switch', '-q', '-c', branch)
         run_git(root, 'commit', '-q', '--allow-empty', '-m', branch)
         run_git(root, 'push', '-q', 'origin', branch)
+    (root / 'pyproject.toml').write_text("[tool.dev_lab.branchset]\ntrunk = 'main'\n", encoding='utf-8')
     monkeypatch.setattr(sidebranch, 'load_policy', lambda _root: Policy(integration='integrate/main', trunk='main'))
     return root
 

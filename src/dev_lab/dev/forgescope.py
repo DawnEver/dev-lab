@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.compute.model import INTEGRATION, REQUEST
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
+from dev_lab.dev import cargostep
 from dev_lab.dev.forgecarry import reached_tests
 from dev_lab.dev.increment import affected
 from dev_lab.dev.lanepolicy import load_policy
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgerunstate import Run
 
-__all__ = ['AWAITING', 'FULL_SUITE_LABEL', 'ReachedFiles', 'awaiting_of', 'scope_of', 'scoped_files']
+__all__ = ['AWAITING', 'FULL_SUITE_LABEL', 'ReachedFiles', 'awaiting_of', 'longest_of', 'scope_of', 'scoped_files']
 
 #: The label that asks a PR head for the FULL suite instead of what its diff reaches (:func:`scope_of`).
 FULL_SUITE_LABEL: Final = 'forge:full'
@@ -42,6 +43,18 @@ def awaiting_of(run: Run) -> tuple[tuple[str, float], ...]:
     alone. The markers are the tested repo's and the times the run's own: no list of ids is kept.
     """
     return AWAITING if run.scope == INCREMENTAL else ()
+
+
+def longest_of(run: Run) -> int | None:
+    """The most seconds one test of *run* may take (``RunSpec.longest_s``): 15 minutes on a PR head, else no bound here.
+
+    The bound of the tests a promotion waits for is every other test's too. Without the marker six tests climbed from
+    2700 s to two hours, for each kill doubles what a test is priced at (2027-01-02, integrator D281). A crate of the
+    cargo part is a build with its tests, not one test: its own wall stands.
+    """
+    if run.scope != INCREMENTAL or run.platform == cargostep.PART:
+        return None
+    return int(max(seconds for _marker, seconds in AWAITING))
 
 
 def scope_of(kind: str, labels: Sequence[str]) -> str:

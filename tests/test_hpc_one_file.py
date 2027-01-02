@@ -219,13 +219,13 @@ def test_a_run_an_earlier_worker_wrote_still_gathers() -> None:
     old = NL.join(
         json.dumps({'shard': shard, 'results': [{'index': shard, 'ok': True, 'value': shard * 10}]}) for shard in (0, 1)
     )
-    login = Login({RESULTS: EARLIER + old + NL, 'find ': '57\n', '-d ': ''})
+    login = Login({'find ': '57\n', RESULTS: EARLIER + old + NL, '-d ': ''})
     assert gather(login, '~/p/.lab-hpc/sweep-t0') == {
         0: [_ok(0, 0)],
         1: [_ok(1, 10)],
     }
-    assert files_of(Login({'find ': '57\nearlier\n'}), '~/r') == (57, True, ())
-    assert files_of(Login({'find ': '3\n'}), '~/r') == (3, False, ())
+    assert files_of(Login({'find ': '57\nearlier\n'}), '~/r') == (57, True, (), 0)
+    assert files_of(Login({'find ': '3\nbytes:1200\n'}), '~/r') == (3, False, (), 1200)
 
 
 # -- phase 6: the file budget is data, judged at gather ---------------------------------------------------
@@ -247,7 +247,8 @@ RECORD = {
 
 
 def _gathered(files: str, *, budget: int = Policy().file_budget) -> object:
-    login = Login({RESULTS: _lines(_item(0, 0, 'v'), _close(0)) + EARLIER, 'find ': files})
+    # the count of a run's files also names its results, so it is answered first
+    login = Login({'find ': files, RESULTS: _lines(_item(0, 0, 'v'), _close(0)) + EARLIER})
     return gather_job(RECORD, Machine(session=None, grants=(NEAR,)), lambda _g: login, budget=budget)
 
 

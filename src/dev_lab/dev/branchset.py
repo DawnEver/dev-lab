@@ -88,7 +88,8 @@ __all__ = [
 ]
 
 TABLE = '[tool.dev_lab.branchset]'
-_KEYS = frozenset({'trunk', 'sessions', 'ephemeral', 'prune_merged', 'max_idle', 'max_ahead', 'task_heads'})
+_BOUNDS = ('prune_merged', 'max_idle', 'max_ahead')
+_KEYS = frozenset({'trunk', 'sessions', 'ephemeral', *_BOUNDS, 'task_heads', 'untouched_tasks'})
 #: RETIRED-NAMES-REGISTERED: a key this module renamed, refused by name with its replacement (D46, 2026-11-19).
 _RENAMED: Final = {'grace_hours': 'renamed max_idle (one idle bound for prune and STALE, D46)'}
 #: Unit-suffixed keys retired by the 2026-11-25 ruling (a value carries its unit), refused with their new line.

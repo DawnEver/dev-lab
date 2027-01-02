@@ -15,6 +15,7 @@ ephemeral = ['pr/*']           # default []: glob namespaces of short-lived PR h
 prune_merged = true            # default false: the prune role's executor deletes merged idle origin branches
 max_idle = "24 h"              # default "24 h": idle time before a branch is pruned (merged) or STALE (unmerged)
 max_ahead = 10                 # default unjudged: unlanded commits a branch may hold
+untouched_tasks = []           # tasks whose branches no sweep deletes and no policy judges, landed or not
 ```
 
 `grace_hours` is retired: renamed `max_idle`, refused by name; so is `max_idle_hours` (a value carries its unit), refused with its replacement line.

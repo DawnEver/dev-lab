@@ -15,18 +15,21 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable
+import tomllib
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, cast
 
 from dev_lab.dev import taskhead
 from dev_lab.dev._task_io import GIT
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, Verdict, landed
+from dev_lab.dev.family import declared_table
+from dev_lab.dev.familymanifest import manifest_text
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.pushnow import LANES
 
-__all__ = ['LIFE_S', 'joined', 'refusal', 'sweep_lanes']
+__all__ = ['LIFE_S', 'joined', 'kept', 'refusal', 'sweep_lanes', 'untouched']
 
 #: How long a side branch may stand on origin before a push to it is refused.
 LIFE_S: Final = 48 * 3600.0
@@ -93,6 +96,24 @@ def _push_delete(root: Path, ref: str, sha: str) -> str:
     return '' if report.ok else report.remedy
 
 
+def untouched(root: Path) -> frozenset[str]:
+    """The tasks *root* keeps every sweep and policy away from: ``[tool.dev_lab.branchset] untouched_tasks``."""
+    text, origin = manifest_text(root)
+    table = declared_table(tomllib.loads(text), 'branchset')
+    rows: Mapping[str, Any] = cast('Mapping[str, Any]', table) if isinstance(table, dict) else {}
+    named: Any = rows.get('untouched_tasks', [])
+    if not isinstance(named, list) or not all(isinstance(task, str) and task for task in named):
+        msg = f'[tool.dev_lab.branchset] untouched_tasks in {origin} is {named!r}; it must be a list of task names'
+        raise ValueError(msg)
+    return frozenset(cast('list[str]', named))
+
+
+def kept(root: Path, names: Iterable[str]) -> frozenset[str]:
+    """The branches among *names* of an untouched task, landed or not: a campaign the user keeps as it is."""
+    ours = tuple(f'pr/{task}/' for task in untouched(root))
+    return frozenset(name for name in names if name.startswith(ours))
+
+
 def sweep_lanes(
     root: Path, *, say: Callable[[str], None], push: Callable[[Path, str, str], str] = _push_delete
 ) -> list[str]:
@@ -103,11 +124,12 @@ def sweep_lanes(
     """
     policy = load_policy(root)
     gone: list[str] = []
+    alone = untouched(root)
     for line in (git_out(root, 'ls-remote', 'origin', f'{LANES}*') or '').splitlines():
         sha, _, ref = line.partition('\t')
         task = ref.removeprefix(LANES).partition('/')[0]
         homes = (taskhead.default_head(task), policy.integration, policy.trunk)
-        if not any(_holds(root, f'{ORIGIN}{home}', sha) for home in homes):
+        if task in alone or not any(_holds(root, f'{ORIGIN}{home}', sha) for home in homes):
             continue
         why = push(root, ref, sha)
         say(f'lane {ref}: {f"the delete failed: {why}" if why else "its commits have joined; deleted"}')

@@ -129,9 +129,12 @@ def apply(root: Path) -> tuple[list[str], list[str]]:
     current = frozen.parse(held) if held is not None else None
     unreceipted = frozen.consent_problems(frozen.repo_name(root), current, frozen.parse(text), placed)
     if unreceipted and not on_task_branch(root):
-        elsewhere = 'or apply it on its task`s branch, pr/<task>/<name>: the user then confirms it at the promotion'
+        elsewhere = (
+            f'asked because {root.as_posix()} is on no task`s branch: on pr/<task>/<name> it is written without a '
+            'receipt, and the user confirms it at the promotion (git switch it there; a merge under way ends first)'
+        )
         part = f'drafted: {names} -- withdraw one with {door} if it is not part of this receipt'
-        return [*unreceipted, part, elsewhere], []
+        return [elsewhere, *unreceipted, part], []
     for path, data in sorted(draft['files'].items()):
         target = root / path
         if data is None:

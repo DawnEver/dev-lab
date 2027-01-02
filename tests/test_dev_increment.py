@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,7 +11,7 @@ from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import increment
 from dev_lab.dev.forgerunstate import Run
-from dev_lab.dev.forgescope import AWAITING, awaiting_of, scoped_files
+from dev_lab.dev.forgescope import AWAITING, awaiting_of, longest_of, scoped_files
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.partfacts import Part, parsed
 
@@ -87,6 +88,9 @@ def test_only_a_pr_heads_run_sets_the_long_tests_aside() -> None:
 
     assert awaiting_of(run('incremental')) == AWAITING
     assert awaiting_of(run('full')) == (), 'what a promotion reads, a full request and the full label run them'
+    assert longest_of(run('incremental')) == 900, 'no test of a PR head runs longer than the ones it leaves out'
+    assert longest_of(run('full')) is None, 'PLANTED CONTROL: a full run keeps the declared ceiling'
+    assert longest_of(dataclasses.replace(run('incremental'), platform='cargo')) is None, 'a crate is no one test'
 
 
 def test_a_part_with_tests_left_awaiting_never_stands_for_a_promotion() -> None:
