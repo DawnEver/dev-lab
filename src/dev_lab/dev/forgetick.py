@@ -72,7 +72,6 @@ from lab_commons.compute.model import (
     Ranked,
     Supply,
     expected_cost,
-    rank,
 )
 from lab_commons.compute.priority import PRIORITY_TABLE, Priority
 from lab_commons.compute.serves import SERVE_TABLE, Serves
@@ -93,6 +92,7 @@ from dev_lab.dev.forge import (
     forge_transport,
 )
 from dev_lab.dev.forgeaffinity import context_of, covers, declared, deferral, holds, opened, opted_in
+from dev_lab.dev.forgebatch import rank
 from dev_lab.dev.forgeclaim import (
     DEFAULT_LEASE,
     Claim,

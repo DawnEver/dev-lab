@@ -387,6 +387,10 @@ newest commit lacks, or a request status on a served head.
   wall-hours on a box; unmeasured work costs `prior_cost`.
 - **Priority is a forge label** on the PR or issue: `priority:user` adds the declared boost, `priority:<n>`
   adds `n`.
+- **The current merge batch goes first.** The integrator's own pull request is the integration branch's next tip
+  (`dev_lab.dev.forgebatch`; the oldest where two are open): it is claimed before every other PR, and while it waits
+  for cores on a seat
+  the other branches give back their tasks that have not started. No label is put on it; `priority:user` goes first.
 - **Budgets.** A cluster charges each run's core-hours to its ref; a ref at its class's `daily_budget` (core time)
   is not claimed. A box meters no core-hours.
 - **Admission** decides FIT; rank only decides ORDER ([admission](#admission)).
