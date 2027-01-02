@@ -56,6 +56,7 @@ from dev_lab.dev.forgethreads import declared_seconds, feed_dir, read_json
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.prlanded import serve_close_landed
 from dev_lab.dev.roles import PRUNE, Roles, Unbound, performs, roles_at
+from dev_lab.dev.sidebranch import sweep_lanes
 from dev_lab.dev.taskindex import serve_render
 
 if TYPE_CHECKING:
@@ -197,6 +198,7 @@ def prune_duty(
     """
     serve_close_landed(root, client, say=say, alarm=alarm)
     serve_sweep(root, client, say=say, alarm=alarm)
+    sweep_lanes(root, say=say)
     serve_prune(root, client, now=now, say=say, alarm=alarm)
     serve_records_prune(root, client, now=now, say=say, alarm=alarm)
     serve_render(root, client, now=now, say=say, alarm=alarm)

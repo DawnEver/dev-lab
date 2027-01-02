@@ -88,7 +88,14 @@ SESSION-HISTORY-ONLY-GROWS alone, and tags are not branches, so an existing unde
 push and is deleted by a human. The machine pushers all land: relock (`pr/relock`), forge autosync (`pr/*`
 heads only), and the declared trunk and integration branch.
 
-Unfinished work of a task lives on origin too, on its side branch `pr/<task>/<name>`: no pull request, no round.
+Unfinished work of a task lives on origin too: its local side branch `pr/<task>/<name>` is kept there as
+`refs/lanes/<task>/<name>`, which is no branch -- no pull request, no round, nothing in the branch list. Another
+clone reads it with `git fetch origin refs/lanes/<task>/<name>`.
+
+One side branch a task may be pushed by hand as a branch, `pr/<task>/<topic>` (`dev_lab.dev.sidebranch`): named for its
+topic (no number, no batch, no stage), one at a time, for 48 hours, proposed by no pull request. The push hook refuses
+the rest with the door that folds it. The sweep deletes a side branch, and a lane, once `pr/<task>/integration` holds
+its every commit.
 The machine pushes every commit on `pr/<task>/...` by itself (`dev_lab.dev.pushnow`, `EVERY-COMMIT-IS-PUSHED`);
 `python -m dev_lab.dev.pushnow list` names every local branch whose commits no remote holds. Once a side branch has
 joined `pr/<task>/integration` and landed, `branchprune` deletes it; one left idle is alarmed with its age.

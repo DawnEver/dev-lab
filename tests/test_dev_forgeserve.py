@@ -39,6 +39,7 @@ from dev_lab.dev import (
     forgeaffinity,
     forgeclaim,
     forgehosts,
+    forgekeep,
     forgepoller,
     forgeproduce,
     forgerounds,
@@ -2003,8 +2004,8 @@ def test_a_cluster_serve_names_every_sub_phase_in_its_tick_holder_record(monkeyp
     Every step the serve takes is named (:func:`dev_lab.dev.tickholder.phase`), so the wall names the one that ran long.
     """
     named: list[str] = []
-    monkeypatch.setattr(forgeserve, 'phase', named.append)
-    monkeypatch.setattr(forgerounds, 'phase', named.append)
+    for one in (forgeserve, forgerounds, forgekeep):
+        monkeypatch.setattr(one, 'phase', named.append)
     monkeypatch.setattr(forgerun, 'advance', lambda _root, run, **_k: run)
     cluster_claim = dataclasses.replace(ME, hpc='ada/alice')
     work = Work(

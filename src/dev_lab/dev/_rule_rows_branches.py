@@ -274,8 +274,9 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         (
             # Why: user ruling 2026-12-31 (integrator): a commit on no remote is a defect.
             'The machine pushes every commit on `pr/<task>/...` in the background (`dev_lab.dev.pushnow`): a side '
-            'branch at once, an integration branch once its head has stood still for ten minutes. A refused push is '
-            'said at the stop with its door, beside the count of local branches no remote holds.'
+            'branch at once, kept on origin as `refs/lanes/<task>/<name>` and never as a branch, an integration '
+            'branch once its head has stood still for ten minutes. A refused push is said at the stop with its door, '
+            'beside the count of local branches no remote holds.'
         ),
         ('tests/test_dev_pushnow.py',),
     ),

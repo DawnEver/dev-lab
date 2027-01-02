@@ -43,9 +43,10 @@ from lab_commons.compute.durable import durable_write
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, nativelock
+from dev_lab.dev import buildidentity, lockpins, nativelock
 from dev_lab.dev._dep_network import CHILD_WALL_S, run_change
 from dev_lab.dev.harness import child_env
+from dev_lab.dev.venvpath import current_os_name, remedy_interpreter
 from dev_lab.dev.venvpointer import HOME
 
 __all__ = [
@@ -264,6 +265,25 @@ def absent(root: Path, natives: dict[str, str]) -> str:
         'tests/rust (the forge publishes the wheel once that part passes at an integration tip), or ask the CC '
         '(D632) to publish it; then rerun dep --sync.'
     )
+
+
+def unheld(root: Path, natives: dict[str, str]) -> str:
+    """The line before a build from source with the switch on: the identity no wheel bears, and who counted it.
+
+    Another dev-lab may count one tree's identity otherwise. Measured 2027-01-02: a lane bootstrapped by the main
+    checkout's older one built for fifty minutes, three times, a native the forge held under the lane's own count.
+    """
+    keys = ', '.join(f'{name}@{identity}' for name, identity in sorted(natives.items()))
+    said = f'[dep] {ABSENT}: the forge holds no wheel of {keys}; it is built from source here.'
+    other = [(one, pin) for one, pin in lockpins.mismatches(
+        lockpins.installed_git(), lockpins.locked_git(root / 'uv.lock')) if one.name == 'dev-lab']  # fmt: skip
+    for one, pin in other:
+        own = remedy_interpreter(root, os_name=current_os_name())
+        said += (
+            f' This dep is dev-lab {one.commit[:12]} and {root.as_posix()} locks {pin[:12]}, which may count another '
+            f'identity: to look for its wheel, stop this and run {own} -m dev_lab.dev.dep --bootstrap {root.as_posix()}'
+        )
+    return said
 
 
 def _dirty(root: Path, source: Path) -> bool:

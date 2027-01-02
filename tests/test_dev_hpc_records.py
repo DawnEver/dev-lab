@@ -98,7 +98,7 @@ class FakeRunCluster:
     def __call__(self, command: str, stdin: str | None = None) -> str:  # noqa: C901, PLR0911, PLR0912 -- one answer per verb
         self.calls.append((command, stdin))
         if command.endswith('state.json') and 'cat >' in command:
-            self.state = self.states[command.rsplit('cat > ', maxsplit=1)[-1]] = stdin or ''
+            self.state = self.states[command.rsplit(maxsplit=1)[-1]] = stdin or ''
             return ''
         if 'squeue -h -r -j' in command:
             if isinstance(self.queue, Exception):

@@ -220,8 +220,8 @@ def in_phases(
     prebuilt = nativeprebuilt.enabled(root) and (bool(rebuilt) or nativeprebuilt.fetched(live))
     if prebuilt and (wheels := nativeprebuilt.resolved(root, natives)) is not None:
         return sync(natives, nativelane.python_only(root, natives), census=census, wheels=wheels)
-    if prebuilt and nativelane.opted_out(root):
-        emit(nativeprebuilt.absent(root, natives))
+    if prebuilt:
+        emit((nativeprebuilt.absent if nativelane.opted_out(root) else nativeprebuilt.unheld)(root, natives))
     # A source-only lane never asks the box, first bootstrap or not: measured on a consumer 2026-12-03, a lane
     # whose env already existed took the one-sync path, rebuilt its natives and waited on the 8 GB claim.
     # A light host (hostclass) likewise never asks the box: a 4-core seat met the 8 GB claim mid-way (2026-12-06).
