@@ -5,15 +5,17 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import _ir_fixture_repo
 import lab_commons.launch as _door
 import pytest
 
-from dev_lab.dev import forgeintegration, forgemergeready
+from dev_lab.dev import forgeintegration, forgemergeready, stampedland
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgemergeready import NotMerged
 from dev_lab.dev.forgework import PullRequest
+from dev_lab.dev.netverb import Report
 from dev_lab.ops import breakglassforge
 from dev_lab.ops.breakglassforge import ClientForge, merge_at
 
@@ -136,3 +138,20 @@ def test_break_glass_at_landing_stamps_a_schema_change_and_only_that(
     assert _git(origin, 'rev-parse', BRANCH) == tip
     assert _git(origin, 'show', f'{tip}:ir/VERSION') == version
     assert ('IR-Schema-Version: 0.1.1 (MINOR)' in _git(origin, 'log', '-1', '--format=%B', tip)) is schema
+
+
+@pytest.mark.parametrize(('allowed', 'closed'), [(True, False), (False, True)])
+def test_a_pushed_landing_the_forge_will_not_mark_merged_closes_its_request(
+    monkeypatch: pytest.MonkeyPatch, *, allowed: bool, closed: bool
+) -> None:
+    """2027-01-02: a batch was on the trunk, its page stood open and the comment said NOT merged."""
+    said: list[str] = []
+
+    def call(_verb: str, _path: str, _body: object) -> None:
+        if not allowed:
+            raise ForgeCallFailed(Report(('POST', 'merge'), (), 1))
+
+    client = SimpleNamespace(call=call, repo='/r', pr_view=lambda _number: SimpleNamespace(state='open'))
+    monkeypatch.setattr(stampedland, 'pr_close', lambda _client, number, why: said.append(f'{number} {why}'))
+    stampedland._record_merged(cast('Any', client), 7, 'c' * 40, 'integrate/main')
+    assert [line.startswith(f'7 landed on integrate/main as {"c" * 40}') for line in said] == [True] * closed

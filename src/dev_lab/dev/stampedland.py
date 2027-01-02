@@ -29,6 +29,8 @@ import lab_commons.launch as _door
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import sessionprs
+from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgepr import pr_close
 from dev_lab.dev.forgework import GITHUB
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.irstamp import Stamp, declared_major, stamp, stamped_message, stamped_tree
@@ -155,10 +157,22 @@ def land_pull(client: Client, url: str, header: str, number: int, *, head: str, 
     if landed is None or landed.stamp is None:
         return ''
     if client.backend is not GITHUB:  # GitHub marks it merged itself once the head is in the base
-        client.call('POST', f'{client.repo}/pulls/{number}/merge',
-                    {'Do': 'manually-merged', 'MergeCommitID': landed.commit})  # fmt: skip
+        _record_merged(client, number, landed.commit, base)
     sessionprs.ended(client.forge, number)
     return f'landed as {landed.commit[:12]} with {landed.stamp.trailer}'
+
+
+def _record_merged(client: Client, number: int, commit: str, base: str) -> None:
+    """Have the forge show PR *number* merged by *commit*; where it allows no such mark, close it naming *commit*.
+
+    The merge is pushed: *base* holds it, whatever the page says. A repository that does not allow the mark answered
+    400, and a landed batch stood open and was said "NOT merged" (2027-01-02).
+    """
+    try:
+        client.call('POST', f'{client.repo}/pulls/{number}/merge', {'Do': 'manually-merged', 'MergeCommitID': commit})
+    except ForgeCallFailed as refused:
+        if client.pr_view(number).state == 'open':
+            pr_close(client, number, f'landed on {base} as {commit}; the forge did not mark it merged: {refused}')
 
 
 # ORIGINAL: 2026-12-13, D220/D221: the landing that writes the derived IR version into its merge commit
