@@ -7,7 +7,9 @@ oldest five weeks old, ten of them the cure of tests still red. A reminder had l
 (:func:`dev_lab.dev.backgroundrun.detach_argv`); it never delays the commit. ``run`` is that push: it holds the branch's
 lock, pushes the branch as itself through :mod:`dev_lab.dev.netverb` with every hook, and starts over while the branch
 moved meanwhile, so the newest tip wins and a commit made during a push needs no push of its own. A SIDE branch
-(:func:`dev_lab.dev.taskhead.side_task`) goes at once. An INTEGRATION branch waits until its head has stood still for
+(:func:`dev_lab.dev.taskhead.side_task`) goes at once, TO NO BRANCH: origin keeps it as ``refs/lanes/<task>/<name>``
+(:func:`place`), for a task has one branch there (user ruling 2027-01-02: pushed under its own name, every lane came
+back as a branch after each cleaning). An INTEGRATION branch waits until its head has stood still for
 :data:`SETTLED_S`: its push starts a round, and one round per settled head is what a cluster can carry.
 
 THE WAIT HOLDS NOTHING (:data:`_WAITER`): the first version waited in the worktree, on its interpreter, and so refused
@@ -40,7 +42,7 @@ from dev_lab.dev import backgroundrun, taskhead
 from dev_lab.dev._task_io import GIT
 from dev_lab.dev.checkout import git_answer
 
-__all__ = ['SETTLED_S', 'Unpublished', 'main', 'pushable', 'refused', 'run', 'start', 'unpublished']
+__all__ = ['SETTLED_S', 'Unpublished', 'main', 'place', 'pushable', 'refused', 'run', 'start', 'unpublished']
 
 #: How long an integration branch's head stands still before it is pushed: its push starts a round.
 SETTLED_S: Final = 600.0
@@ -112,6 +114,14 @@ def pushable(root: Path) -> str:
     return branch
 
 
+def place(branch: str) -> tuple[str, str]:
+    """Where origin keeps *branch* and the local ref that says so: a side branch is a lane there, never a branch."""
+    if taskhead.side_task(branch) is None:
+        return f'refs/heads/{branch}', f'refs/remotes/origin/{branch}'
+    lane = branch.removeprefix('pr/')
+    return f'refs/lanes/{lane}', f'refs/remotes/lanes/{lane}'
+
+
 def _record(root: Path, branch: str) -> Path:
     return backgroundrun.common_dir(root) / _HOME / f'{branch.replace("/", "~")}.json'
 
@@ -144,15 +154,15 @@ def _base_python() -> Path:
 
 
 def _pushed(root: Path, branch: str) -> bool:
-    return _git(root, 'rev-parse', branch) == _git(root, 'rev-parse', '--quiet', '--verify', _origin(branch))
-
-
-def _origin(branch: str) -> str:
-    return f'refs/remotes/origin/{branch}'
+    """Whether origin holds *branch*'s tip: an integration branch under its name, a side branch in anything there."""
+    if taskhead.side_task(branch) is not None:
+        return not _git(root, 'rev-list', '-1', f'refs/heads/{branch}', '--not', '--remotes')
+    return _git(root, 'rev-parse', branch) == _git(root, 'rev-parse', '--quiet', '--verify', place(branch)[1])
 
 
 def _push(root: Path, branch: str) -> tuple[int, str]:
-    argv = [sys.executable, '-m', 'dev_lab.dev.netverb', '--', 'git', 'push', 'origin', branch]
+    argv = [sys.executable, '-m', 'dev_lab.dev.netverb', '--', 'git', 'push', 'origin',
+            f'refs/heads/{branch}:{place(branch)[0]}']  # fmt: skip
     done = _door.run(argv, cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False,
                      timeout=_PUSH_S)  # fmt: skip
     return done.returncode, f'{done.stdout}\n{done.stderr}'.strip()
@@ -182,6 +192,7 @@ def run(
                 kept = {'branch': branch, 'sha': tip, 'said': said[-_KEPT:]}
                 record.write_text(json.dumps(kept), encoding='utf-8')
                 return 1
+            _git(root, 'update-ref', place(branch)[1], tip)  # git tracks no ref outside the branches by itself
             pushed = tip
         record.unlink(missing_ok=True)
     return 0
@@ -203,7 +214,7 @@ def refused(root: Path) -> list[str]:
             continue
         said.append(
             f'EVERY-COMMIT-IS-PUSHED: the push of {branch} was refused: {" | ".join(words.split(chr(10))[-6:])}\n'
-            f'Door: do what it names, then python -m dev_lab.dev.netverb -- git push origin {branch}'
+            f'Door: do what it names, then python -m dev_lab.dev.pushnow run {branch}'
         )
     return said
 

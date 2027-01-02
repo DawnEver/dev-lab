@@ -48,7 +48,8 @@ def _commit(repo: Path, branch: str) -> str:
 
 
 def _really(root: Path, branch: str) -> tuple[int, str]:
-    done = subprocess.run([_GIT, '-C', str(root), 'push', 'origin', branch], capture_output=True, text=True,
+    to = f'refs/heads/{branch}:{pushnow.place(branch)[0]}'
+    done = subprocess.run([_GIT, '-C', str(root), 'push', 'origin', to], capture_output=True, text=True,
                           encoding='utf-8', check=False)  # fmt: skip
     return done.returncode, done.stderr
 
@@ -66,7 +67,10 @@ def test_a_side_branch_is_pushed_at_once_with_the_commit_made_meanwhile(repo: Pa
 
     assert pushnow.run(repo, 'pr/t/work', push=push) == 0
     assert len(pushes) == 2
-    assert _git(repo, 'rev-parse', 'refs/remotes/origin/pr/t/work') == _git(repo, 'rev-parse', 'pr/t/work')
+    tip = _git(repo, 'rev-parse', 'pr/t/work')
+    assert _git(repo, 'ls-remote', 'origin', 'refs/lanes/t/work').split() == [tip, 'refs/lanes/t/work']
+    assert not _git(repo, 'ls-remote', '--heads', 'origin', 'pr/t/work'), 'a task has one branch on origin'
+    assert _git(repo, 'rev-parse', 'refs/remotes/lanes/t/work') == tip
     assert pushnow.unpublished(repo) == []
 
 
@@ -100,8 +104,8 @@ def test_a_refused_push_is_said_until_origin_holds_the_branch(repo: Path) -> Non
     assert pushnow.run(repo, 'pr/t/work', push=lambda *_a: (1, 'REFUSED: a wall\nDoor: do this')) == 1
     [said] = pushnow.refused(repo)
     assert 'REFUSED: a wall' in said
-    assert 'Door: do what it names, then python -m dev_lab.dev.netverb -- git push origin pr/t/work' in said
-    _really(repo, 'pr/t/work')
+    assert 'Door: do what it names, then python -m dev_lab.dev.pushnow run pr/t/work' in said
+    assert pushnow.run(repo, 'pr/t/work', push=_really) == 0
     assert pushnow.refused(repo) == []
 
 
@@ -135,7 +139,7 @@ def test_a_commit_starts_one_push_and_a_pushed_branch_none(repo: Path, monkeypat
     _commit(repo, 'pr/t/work')
     assert pushnow.start(repo) == 'pr/t/work'
     assert started.pop() == (repo, ['-m', 'dev_lab.dev.pushnow', 'run', 'pr/t/work'], None)
-    _really(repo, 'pr/t/work')
+    assert pushnow.run(repo, 'pr/t/work', push=_really) == 0
     assert (pushnow.start(repo), started) == ('', [])
     _commit(repo, 'pr/t/integration')
     assert pushnow.start(repo) == 'pr/t/integration'
