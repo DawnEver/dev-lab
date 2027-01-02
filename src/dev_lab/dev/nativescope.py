@@ -14,7 +14,9 @@ name (``import_module``, a subprocess) keeps the refusal. A READ BY PATH does no
 ``verify --native-free`` (PROPOSED, a seat's wall 2026-12-11: after a crate move every verify was refused until a
 native rebuild that itself waited on a frozen grant) is the declared door meanwhile: :func:`native_free` narrows the
 selection -- the whole suite when none is named -- to the tests whose closure reaches no stale or pending native, each
-other one ``--ignore``-d by name; those stay refused. Every refusal here names it (:data:`DOOR`).
+other one ``--ignore``-d by name; those stay refused. Every refusal here names it (:data:`DOOR`), except the one
+it led to: a selection it left nothing of says which import reaches the native (:data:`NONE_FREE`), or the way on was
+the command just refused (2027-01-02, two seats, one guard each).
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from importlib import metadata
 
-__all__ = ['DOOR', 'NATIVE_FREE', 'gate', 'import_names', 'native_free', 'refusal']
+__all__ = ['DOOR', 'NATIVE_FREE', 'NONE_FREE', 'gate', 'import_names', 'native_free', 'refusal']
 
 #: The verify flag running only the tests no stale or pending native reaches (PROPOSED).
 NATIVE_FREE: Final = '--native-free'
@@ -42,6 +44,13 @@ NATIVE_FREE: Final = '--native-free'
 DOOR: Final = (
     f'Meanwhile: python -m dev_lab.dev.verify {NATIVE_FREE} [-- <paths>] runs only the selected tests (the whole '
     'suite when none is named) whose imports reach no stale or pending native; the native-needing ones stay refused.'
+)
+
+#: Said instead of :data:`DOOR` when :data:`NATIVE_FREE` left no selected test.
+NONE_FREE: Final = (
+    f'{NATIVE_FREE} leaves none of the selected tests: each one reaches the native, as named above. Door: cut that '
+    'import (one inside a fixture counts only for the tests that request it), or read the test from the forge part '
+    'of the pushed head.'
 )
 
 
@@ -149,12 +158,11 @@ def refusal(
         tests = _tests(footprints, root, arguments)
     except OSError, ValueError:
         return why, None
-    tests = [test for test in tests or () if test not in _ignored(arguments)]
-    if not tests:
-        return why, None
-    details = [detail for said in _reaching(footprints, tests, names).values() for detail in said]
-    if details:
-        return '\n'.join([why, *(f'Native scope: {detail}' for detail in details)]), None
+    left = [test for test in tests or () if test not in _ignored(arguments)]
+    details = [detail for said in _reaching(footprints, left or tests or (), names).values() for detail in said]
+    if details or not left:
+        closing = [NONE_FREE] if details and not left else []
+        return '\n'.join([why, *(f'Native scope: {detail}' for detail in details), *closing]), None
     shown = ', '.join(sorted(names))
     return (
         None,
@@ -167,4 +175,4 @@ def gate(root: Path, arguments: tuple[str, ...], *, targeted: bool) -> str | Non
     why, note = refusal(root, arguments, targeted=targeted)
     if note:
         emit(note)
-    return why and f'{why}\n{DOOR}'
+    return why and (why if why.endswith(NONE_FREE) else f'{why}\n{DOOR}')

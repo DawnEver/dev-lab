@@ -581,3 +581,21 @@ def test_native_free_ignores_each_test_reaching_the_native_and_the_refusal_names
     assert why is not None
     assert nativescope.native_free(root, ('tests/test_native.py',), distributions=dists)[-1].startswith('--ignore=')
     assert nativescope.NATIVE_FREE in nativescope.DOOR
+
+
+def test_a_selection_native_free_leaves_nothing_of_is_told_which_import_reaches_the_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2027-01-02: ``verify --native-free -- <one guard>`` was refused with itself named as the way on."""
+    root, dists = _scoped(tmp_path)
+    narrowed = nativescope.native_free(root, ('tests/test_native.py',), distributions=dists)
+    why, _note = nativescope.refusal(root, narrowed, targeted=True, distributions=dists)
+    assert why is not None
+    assert 'lib/fast.py imports native at module level' in why
+    monkeypatch.setattr(nativescope, 'refusal', lambda *_a, **_k: (why, None))
+    said = nativescope.gate(root, narrowed, targeted=True)
+    assert said is not None
+    assert said.endswith(nativescope.NONE_FREE)
+    assert nativescope.DOOR not in said
+    monkeypatch.setattr(nativescope, 'refusal', lambda *_a, **_k: ('stale', None))
+    assert nativescope.gate(root, (), targeted=False) == f'stale\n{nativescope.DOOR}', 'PLANTED CONTROL'
