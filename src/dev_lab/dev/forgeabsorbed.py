@@ -7,6 +7,10 @@ that batch held twelve tasks more. Supersession had asked only whether the run's
 
 A head with an open pull request is never absorbed: the next batch may be pushed upon it while it is tested, and a task
 that merges a batch into its own branch never takes the batch's place.
+
+A NUMBERED HEAD LIVES BY ITS PULL REQUEST (:func:`retired`). ``pr/<task>/integration`` is its task's for good and is
+tested with no request open; ``integration-<n>`` is made for one request, so once that is closed nothing of it can
+land. Measured 2027-01-02: two such requests were closed and their claims went on holding an account's queue.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import PullRequest
 
-__all__ = ['absorbed_by', 'unabsorbed']
+__all__ = ['absorbed_by', 'retired', 'unabsorbed']
 
 
 def absorbed_by(
@@ -49,16 +53,26 @@ def absorbed_by(
     return '' if ref in opened else next((over[head] for head in opened if head in over), '')
 
 
+def retired(ref: str, pulls: Callable[[], Iterable[PullRequest]], integration: str) -> bool:
+    """Whether *ref* is a numbered task head none of the open *pulls* (asked only for one) lands."""
+    numbered = taskhead.task_of(ref) is not None and not taskhead.outlives_landing(ref)
+    return numbered and ref not in taskhead.open_heads(pulls(), integration)
+
+
 def unabsorbed(
     root: Path, tips: Mapping[str, str], served: Collection[str], pulls: Iterable[PullRequest], integration: str
 ) -> list[tuple[str, str]]:
-    """``(branch, tip)`` of every task head of *tips* outside *served* that no open one contains."""
+    """``(branch, tip)`` of every task head of *tips* outside *served* that is not retired and no open one contains."""
+    pulls = tuple(pulls)
     over = {tips[head] for head in taskhead.open_heads(pulls, integration) if head in tips}
     inside = reached(root, *sorted(over))
     return [
         (branch, sha)
         for branch, sha in sorted(tips.items())
-        if branch not in served and taskhead.task_of(branch) is not None and (branch not in inside or sha in over)
+        if branch not in served
+        and taskhead.task_of(branch) is not None
+        and (branch not in inside or sha in over)
+        and not retired(branch, lambda: pulls, integration)
     ]
 
 

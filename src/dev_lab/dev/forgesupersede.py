@@ -35,11 +35,12 @@ from typing import Final
 from dev_lab.dev import forgerunpost
 from dev_lab.dev._forgeschedule_issues import optional
 from dev_lab.dev.fetchedrefs import origin_tips, tip_of
-from dev_lab.dev.forgeabsorbed import absorbed_by
+from dev_lab.dev.forgeabsorbed import absorbed_by, retired
 from dev_lab.dev.forgealarm import RUN, Alarm
 from dev_lab.dev.forgecarry import contained, data_only, equivalent
 from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT, Claim
 from dev_lab.dev.forgecoalesce import DRAINING, PUBLISHING, earlier_tips
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgerequest import CONTEXT_PREFIX
 from dev_lab.dev.forgerunstate import Cluster, Draining, Run, drop
@@ -96,6 +97,7 @@ def superseding_tip(root: Path, run: Run, client: Client, say: Callable[[str], N
     head carries the run (:func:`_ref_gone`). :data:`NOT_LANDING` when its ref is no landing candidate under
     D558 (a per-feature ref, :func:`~dev_lab.dev.forgeschedule.landing`): every job is cancelled, the claim released
     (the user, 2026-12-07: useless HPC work is cleaned up by the mechanism, never by a hand cancel).
+    A numbered head whose pull request is closed lands nothing either (:func:`~dev_lab.dev.forgeabsorbed.retired`).
     A STARTED run of the INTEGRATION branch (a job submitted) is never superseded (D111): it is the only verdict
     ``integrate promote`` can read, and the branch moves faster than one run finishes.
     A run of a task head with no request of its own that an OPEN one contains is superseded by that one
@@ -114,7 +116,8 @@ def superseding_tip(root: Path, run: Run, client: Client, say: Callable[[str], N
         return NOT_LANDING
     if (run.job_ids and run.ref == integration) or not coalesced(root, run.ref):
         return ''
-    return _moved(root, run) or _absorbed(root, run, client, integration, say)
+    newer = _moved(root, run) or _absorbed(root, run, client, integration, say)
+    return newer or (NOT_LANDING if _retired(run, client, integration, say) else '')
 
 
 def _moved(root: Path, run: Run) -> str:
@@ -122,6 +125,15 @@ def _moved(root: Path, run: Run) -> str:
     tip = tip_of(root, run.ref)
     moved = tip and tip != run.sha
     return tip if moved and not (equivalent(root, run.sha, tip) or data_only(root, run.sha, tip)) else ''
+
+
+def _retired(run: Run, client: Client, integration: str, say: Callable[[str], None]) -> bool:
+    """Whether *run*'s ref is a numbered head with no open request; a listing that failed retires nothing."""
+    try:
+        return retired(run.ref, lambda: pr_list(client), integration)
+    except ForgeCallFailed as failed:
+        say(f'{run.ref}: kept, its pull request is unread: {failed}')
+        return False
 
 
 def _absorbed(root: Path, run: Run, client: Client, integration: str, say: Callable[[str], None]) -> str:
@@ -229,7 +241,8 @@ def supersede(
         _cancel_orphan(client, run, cluster=cluster, say=say, alarm=alarm, tag=tag, reason=reason)
         return None
     if tip == NOT_LANDING:  # nothing it verifies can land: every job goes, started ones too
-        reason = owned(Owner.SCHEDULING, f'released: {run.ref} is not a landing candidate (D558)')
+        why = 'is not a landing candidate (D558), or its pull request is closed'
+        reason = owned(Owner.SCHEDULING, f'released: {run.ref} {why}')
         _cancel_orphan(client, run, cluster=cluster, say=say, alarm=alarm, tag=tag, reason=reason)
         return None
     started, cut = cluster.withdraw(run), []
