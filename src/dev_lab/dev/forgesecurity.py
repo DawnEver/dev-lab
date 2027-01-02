@@ -320,8 +320,11 @@ def step(
     *,
     say: Callable[[str], None],
     judged: Callable[[Path, str, Declaration], Judgment] = _judge_head,
+    only: int | None = None,
 ) -> None:
     """Post ``tests/security`` on every unjudged open PR head into integration and on the integration head.
+
+    *only* narrows it to the head of that one PR (:mod:`dev_lab.dev.forgelandfirst`).
 
     A failure to read the forge or the declaration is said, never raised: the next tick tries afresh.
     """
@@ -332,9 +335,10 @@ def step(
         heads: list[tuple[int | None, str]] = [
             (pull.number, pull.head_sha)
             for pull in pr_list(client)
-            if pull.base == into and not pull.draft and pull.head_sha
+            if pull.base == into and not pull.draft and pull.head_sha and only in {None, pull.number}
         ]
-        heads.append((None, _git(root, 'rev-parse', base).decode().strip()))
+        if only is None:
+            heads.append((None, _git(root, 'rev-parse', base).decode().strip()))
         for number, head in heads:
             under, judging = _under(root, head, declaration, judged)
             if (line := judge_one(root, client, number, head, under, judged=judging)) is not None:

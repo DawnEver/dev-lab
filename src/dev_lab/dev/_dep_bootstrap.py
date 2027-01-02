@@ -49,6 +49,7 @@ __all__ = [
     'floor_after',
     'hooks_wired',
     'in_phases',
+    'overlay_natives',
     'own_entry_points',
     'prerequisites',
     'settle',
@@ -129,6 +130,45 @@ def borrow(
         emit(refused)
         return 1
     return after_sync(root, str(venvfollow.venv_python(root)), run=run)
+
+
+def overlay_natives(
+    root: Path,
+    natives: dict[str, str],
+    build: Callable[[Path], int],
+    run: Callable[..., Any],
+    environment: dict[str, str],
+) -> Callable[[Path], int] | None:
+    """What puts *root*'s *natives* into a borrowed overlay at a prefix: *build*, or a prebuilt fetch; ``None``: none.
+
+    A source-only lane or a held native build never asks the box for the native price: it fetches, as the unborrowed
+    path does. It had borrowed an environment and heard neither a wheel nor ``NATIVE-PREBUILT-ABSENT`` (2027-01-02).
+    Without a wheel the overlay stands, and empty *natives* (``--no-native``) ask for none.
+    """
+    if not natives:
+        return None
+    if nativelane.asks_native(root, natives):
+        return build
+    if not nativeprebuilt.enabled(root):
+        return None
+
+    def fetch(prefix: Path) -> int:
+        if (wheels := nativeprebuilt.resolved(root, natives)) is None:
+            emit(nativeprebuilt.absent(root, natives))
+            return 0
+        python, uv = str(prefix.joinpath(*VENV_LAYOUTS[os.name][1:])), shutil.which('uv') or 'uv'
+        return nativeprebuilt.installing(
+            buildidentity.stamped(lambda: 0, prefix, natives),
+            root=root,
+            wheels=wheels,
+            uv=uv,
+            python=python,
+            prefix=prefix,
+            run=run,
+            env=environment,
+        )()
+
+    return fetch
 
 
 def own_entry_points(
