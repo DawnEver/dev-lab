@@ -118,8 +118,11 @@ def test_the_census_names_every_branch_no_remote_holds_worktree_or_not(repo: Pat
 
 def test_what_the_machine_does_not_push(repo: Path) -> None:
     assert pushnow.pushable(repo) == '', 'a trunk'
+    _commit(repo, 'feat/x')
+    assert pushnow.pushable(repo) == '', 'a branch that names no task'
     _commit(repo, 'lane/t/x')
-    assert pushnow.pushable(repo) == '', 'a local lane'
+    assert pushnow.pushable(repo) == 'lane/t/x'
+    assert pushnow.place('lane/t/x')[0] == pushnow.place('pr/t/x')[0] == 'refs/lanes/t/x', 'kept, never as a branch'
     _commit(repo, 'pr/t/work')
     assert pushnow.pushable(repo) == 'pr/t/work', 'planted control'
     (repo / '.git' / 'MERGE_HEAD').write_text('0' * 40, encoding='utf-8')

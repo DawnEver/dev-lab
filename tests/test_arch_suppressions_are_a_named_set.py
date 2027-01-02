@@ -2075,6 +2075,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'light (HOOK-UNDER-FIVE-SECONDS)'
     ),
     (
+        'src/dev_lab/dev/sidebranch.py',
+        'PLC0415',
+        'from dev_lab.dev.netverb import run_network_verb',
+    ): 'the push hook reads this module and only asks; the sweep alone pushes (HOOK-UNDER-FIVE-SECONDS)',
+    (
         'src/dev_lab/dev/taskpublish.py',
         'PLC0415',
         'from dev_lab.dev.netverb import run_network_verb',
