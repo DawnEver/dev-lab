@@ -18,8 +18,10 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
 
-def _pull(number: int, *labels: str, draft: bool = False, base: str = 'integrate/main') -> SimpleNamespace:
-    return SimpleNamespace(number=number, labels=labels, draft=draft, base=base, head=f'pr/{number}')
+def _pull(
+    number: int, *labels: str, draft: bool = False, base: str = 'integrate/main', head: str = ''
+) -> SimpleNamespace:
+    return SimpleNamespace(number=number, labels=labels, draft=draft, base=base, head=head or f'pr/{number}')
 
 
 class _Turn:
@@ -41,6 +43,15 @@ class _Turn:
         monkeypatch.setattr(forgelandfirst, 'feedback', lambda *_a: SimpleNamespace(summary='clean'))
         monkeypatch.setattr(forgelandfirst, 'settle', self._settle)
         monkeypatch.setattr(forgelandfirst, 'publish', lambda *_a: 'comment updated')
+        self.light = False
+        self.secured: list[int] = []
+        monkeypatch.setattr(forgelandfirst.ciworkflows, 'light_gates', lambda _root: self.light)
+        monkeypatch.setattr(forgelandfirst, 'security_step', self._secure)
+
+    def _secure(self, _root: Path, _client: object, *, say: object, only: int) -> None:
+        assert callable(say)
+        assert f'#{only}' not in self.did, 'judged before its landing is asked'
+        self.secured.append(only)
 
     def _settle(self, _root: Path, child: SimpleNamespace, _policy: object, said: SimpleNamespace) -> SimpleNamespace:
         self.did.append(f'#{child.pr}')
@@ -59,6 +70,19 @@ def test_the_users_own_lands_before_the_others_and_a_waiting_one_is_left(monkeyp
     assert turn.run() == [9, 4]
     assert turn.did == ['elect', 'fetch', '#9', '#3', '#4']
     assert [line for line in turn.said if '#3' in line] == [], 'the sweep says what a waiting one lacks'
+
+
+def test_the_batch_lands_before_the_others_and_each_is_judged_for_security_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2027-01-02: a ready batch waited two turns of 40 minutes: its security check was made at a turn's end."""
+    turn = _Turn(monkeypatch, [_pull(3), _pull(7, head='pr/integrator/integration-97'), _pull(9, USER_LABEL)])
+    assert turn.run() == [9, 7, 3]
+    assert turn.secured == [9, 7, 3]
+    turn.secured.clear()
+    turn.light, turn.did = True, []
+    turn.run()
+    assert turn.secured == [], 'PLANTED CONTROL: a light runner makes the check, not this turn'
 
 
 def test_no_draft_no_other_base_and_no_host_that_does_not_poll(monkeypatch: pytest.MonkeyPatch) -> None:

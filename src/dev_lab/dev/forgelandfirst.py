@@ -3,7 +3,10 @@
 The merge was the last step of a turn, behind the claims, every run of the seat and the retention. On 2027-01-01 a
 batch the user had put first stood ready for 65 minutes: two turns of the server, both long. Now the elected poller
 (:mod:`dev_lab.dev.forgepoller`) asks the one merge decision of each open pull request that is no draft before it
-reads the quota, those under :data:`~dev_lab.dev.forgeyield.USER_LABEL` before the others. The sweep at the end of the
+reads the quota, those under :data:`~dev_lab.dev.forgeyield.USER_LABEL` before the others, then the current merge batch
+(:mod:`dev_lab.dev.forgebatch`). The one condition a turn makes itself, ``tests/security``, is made here for each of
+them: at the end of the turn it came after this pass, so a batch marked ready waited two whole turns for its landing
+(70 minutes and counting, 2027-01-02). The sweep at the end of the
 turn still asks it of every branch, so nothing waits for a label.
 """
 
@@ -13,11 +16,14 @@ from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
+from dev_lab.dev import ciworkflows
 from dev_lab.dev.forgeadmission import fetch_pull
+from dev_lab.dev.forgebatch import current
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeintegration import MERGED, Child, feedback, publish, settle
 from dev_lab.dev.forgepoller import polls
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
+from dev_lab.dev.forgesecurity import step as security_step
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.forgeyield import USER_LABEL
 from dev_lab.dev.lanepolicy import load_policy
@@ -50,7 +56,11 @@ def land_first(
         if not ready or not polls(built, host, ttl, say):
             return landed
         fetch(root)
-        for pull in sorted(ready, key=lambda one: (USER_LABEL not in one.labels, one.number)):
+        batch = current((pull.number, pull.head) for pull in ready)
+        light = ciworkflows.light_gates(root)
+        for pull in sorted(ready, key=lambda one: (USER_LABEL not in one.labels, one.head != batch, one.number)):
+            if not light:
+                security_step(root, built, say=say, only=pull.number)
             child = Child(pull.head, fetch_pull(root, 'origin', pull.number), built, pull.number)
             said = settle(root, child, policy, feedback(root, child, policy))
             if said.summary == MERGED:
