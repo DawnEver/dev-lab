@@ -128,7 +128,7 @@ from lab_commons.config import section
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.log import emit
 
-from dev_lab.dev import forgerunstate, forgesubmit, gpuneeds, retention
+from dev_lab.dev import forgekeep, forgerunstate, forgesubmit, gpuneeds, retention
 from dev_lab.dev._forgebackends import FORGE_SERVE, NotWired, require_producer
 from dev_lab.dev._forgeserve_advance import advance_runs
 from dev_lab.dev._forgeserve_tidy import rested, tidy_when_due
@@ -150,9 +150,8 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehosts import RETIRE, card_host, card_owners, read_cards, recording, serving_cards
 from dev_lab.dev.forgeintent import reattach
 from dev_lab.dev.forgelandfirst import land_first
-from dev_lab.dev.forgememo import remembering
 from dev_lab.dev.forgeoutbox import PostFailed, flush, unprompted_client
-from dev_lab.dev.forgepoller import POLL_LEASE_TICKS, polls
+from dev_lab.dev.forgepoller import POLL_LEASE_TICKS
 from dev_lab.dev.forgeproduce import Produced, produce
 from dev_lab.dev.forgerounds import Rounds, box_now, locked_fetch, reserve, supply_now
 from dev_lab.dev.forgeschedule import host_weights
@@ -162,12 +161,10 @@ from dev_lab.dev.forgeservesteps import (
     cancel_stalled,
     cancel_strays,
     demote_unreachable,
-    every_host,
     exit_on_sigterm,
     guard_quota,
     host_failure,
     pressed,
-    repo_wide,
 )
 from dev_lab.dev.forgeserveunread import readable
 from dev_lab.dev.forgeslurm import slurm_cluster, standing_of
@@ -238,6 +235,7 @@ def serve(
     reserving: Callable[..., int | str] = reserve,
     boxed: Callable[[Sequence[Holding]], Box | None] = box_now,
     submit: Callable[[forgerunstate.Run], str] | None = None,
+    beside: Callable[[], str] | None = None,
     only: int = 0,
 ) -> ServeReport:
     """The module docstring's sequence. *table* is the machine file's ``[schedule]`` (weights, tick).
@@ -250,7 +248,8 @@ def serve(
     (:func:`~dev_lab.dev.forgerounds.reserve`; none on a cluster seat), *boxed* this box as a round's pass sees
     it (:func:`~dev_lab.dev.forgerounds.box_now`; none on a cluster seat) -- each a seam a test fakes. *submit*
     starts a run still to submit in its own process (:func:`dev_lab.dev.forgesubmit.detach`, the cron tick's);
-    ``None`` submits inline (the detached ``--submit`` process itself).
+    ``None`` submits inline (the detached ``--submit`` process itself). *beside* starts the landing, the tidy and the
+    sweep in a process of their own (:func:`dev_lab.dev.forgekeep.start`, the cron tick's); ``None`` runs them here.
     """
     repo = origin_url(root)
     raised: list[Alarm] = []  # every alarm this tick, for its host card
@@ -272,7 +271,7 @@ def serve(
     name, beat_s = card_host(machine, seat), schedule_tick(table)
     fetched = locked_fetch(fetch)  # the tick and every producer fetch into one repository
     poll_s = timedelta(seconds=POLL_LEASE_TICKS * beat_s)
-    land_first(root, client(root), host=name, ttl=poll_s, fetch=fetched, say=say)
+    say(beside()) if beside else land_first(root, client(root), host=name, ttl=poll_s, fetch=fetched, say=say)
     phase('guarding the quota (retention when near it)')
     guard_quota(root, repo, rested(root, retain, clock=clock), seat=seat, who=name, say=say, alarm=alarm)
     phase('reading the cluster standing')
@@ -327,16 +326,15 @@ def serve(
             alarm=alarm, beat=lambda: card(claimed), submit=submit,
             spent=lambda: clock() >= runs_from + timedelta(seconds=beat_s),
         )  # fmt: skip
-        tidy_when_due(root, client, repo, retain, seat=seat, who=name, clock=clock, say=say, alarm=alarm)
+        if beside is None:
+            tidy_when_due(root, client, repo, retain, seat=seat, who=name, clock=clock, say=say, alarm=alarm)
         phase('reading host pressure')
         pressed(root, repo, who=name, say=say, alarm=alarm)
     if ticked.pending and not claimed and not left:
         alarm(Alarm(IDLE, repo, f'{name} is idle with work pending', ticked.idle()))
     card(claimed)
-    phase('the poller sweep')
-    if polls(client(root), name, poll_s, say):
-        repo_wide(root, repo, remembering(client), name, cards, clock=clock, say=say, alarm=alarm)
-    every_host(root, repo, client(root), say=say, alarm=alarm, host=name)  # never only on the poller
+    if beside is None:
+        forgekeep.sweep(root, client, repo, cards, host=name, ttl=poll_s, clock=clock, say=say, alarm=alarm)
     broken = tuple(
         f'{p.platform} {p.sha[:12]}: the producer refused its argv: {" ".join(p.argv)}'
         for p in produced
@@ -392,6 +390,7 @@ def main(
             lease=timedelta(hours=args.lease_hours),
             say=lambda line: emit(line, err=args.json, flush=True),
             submit=functools.partial(forgesubmit.detach, root),
+            beside=functools.partial(forgekeep.start, root) if seat is not None and not args.only_request else None,
             only=args.only_request,
         )
     except NoCredential as missing:

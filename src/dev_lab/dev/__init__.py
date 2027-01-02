@@ -589,6 +589,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgelanes` -- the origin branches tracked, a PR head fetched, the PR a pushed lane lands by.
 * :mod:`dev_lab.dev.forgeabsorbed` -- a task head inside an open one leaves its run to that one.
 * :mod:`dev_lab.dev.forgebatch` -- the integrator's current merge batch goes before the heads it folds.
+* :mod:`dev_lab.dev.forgekeep` -- a cluster serve's landing, tidy and sweep in a process beside its turn.
 * :mod:`dev_lab.dev.forgelandfirst` -- a serve turn merges the decided pull requests before anything long.
 * :mod:`dev_lab.dev.forgemerge` -- the merge decision: may a reviewed, clean PR merge into integration now.
 * :mod:`dev_lab.dev.failprint` -- a failure fingerprint: a test id plus the subjects its failure names.

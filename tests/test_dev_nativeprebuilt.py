@@ -169,12 +169,15 @@ def test_an_identity_counted_by_another_dev_lab_than_the_lock_says_so(tmp_path: 
     """2027-01-02: an older dev-lab counted another identity, and built for 50 minutes what the forge held."""
     lock = '[[package]]\nname = "dev-lab"\nsource = { git = "https://f/o/dev-lab.git#%s" }\n'
     (tmp_path / 'uv.lock').write_text(lock % ('b' * 40), encoding='utf-8')
-    here = lambda commit: lambda: (lockpins.Installed('dev-lab', commit * 40),)  # noqa: E731
-    monkeypatch.setattr(lockpins, 'installed_git', here('a'))
+
+    def here(commit: str) -> None:
+        monkeypatch.setattr(lockpins, 'installed_git', lambda: (lockpins.Installed('dev-lab', commit * 40),))
+
+    here('a')
     said = nativeprebuilt.unheld(tmp_path, {'native': 'moved'})
     assert 'dev-lab aaaaaaaaaaaa' in said
     assert 'locks bbbbbbbbbbbb' in said
-    monkeypatch.setattr(lockpins, 'installed_git', here('b'))
+    here('b')
     assert 'locks' not in nativeprebuilt.unheld(tmp_path, {'native': 'moved'}), 'PLANTED CONTROL: the same tool'
 
 
