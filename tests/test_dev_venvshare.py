@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dev_lab.dev import _dep_bootstrap, venvcurrent, venvfollow, venvpointer, venvprune, venvshare
+from dev_lab.dev import _dep_bootstrap, nativeprebuilt, venvcurrent, venvfollow, venvpointer, venvprune, venvshare
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 
 KEY = 'k' * 64
@@ -184,6 +184,38 @@ def test_a_failed_native_build_drops_the_overlay_and_builds_as_before(
     )
     assert code is None
     assert venvpointer.named(here) is None
+
+
+def test_a_lane_that_builds_no_native_fetches_it_into_the_overlay_or_hears_that_none_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """2027-01-02: a source-only lane borrowed an environment, and heard neither a wheel nor that there is none."""
+    monkeypatch.setattr(nativeprebuilt, 'enabled', lambda _root: False)
+    monkeypatch.setattr(_dep_bootstrap.nativelane, 'asks_native', lambda *_a: False)
+
+    def chosen(*names: str) -> Callable[[Path], int] | None:
+        return _dep_bootstrap.overlay_natives(tmp_path, dict.fromkeys(names, 'id1'), build, print, {})
+
+    def build(_prefix: Path) -> int:
+        pytest.fail('a lane that builds no native built one')
+
+    assert chosen('nat') is None, 'PLANTED CONTROL: the switch is off'
+    monkeypatch.setattr(nativeprebuilt, 'enabled', lambda _root: True)
+    fetch = chosen('nat')
+    assert fetch is not None
+    assert chosen() is None
+    monkeypatch.setattr(nativeprebuilt, 'resolved', lambda *_a: None)
+    assert fetch(tmp_path / 'env') == 0, 'the Python overlay stands without it'
+    said = capsys.readouterr()
+    assert 'NATIVE-PREBUILT-ABSENT' in said.out + said.err
+    wheel, steps = tmp_path / 'nat.whl', []
+    monkeypatch.setattr(nativeprebuilt, 'resolved', lambda *_a: {'nat': wheel})
+    monkeypatch.setattr(_dep_bootstrap.buildidentity, 'stamped', lambda _then, *_a: lambda: steps.append('stamp') or 0)
+    monkeypatch.setattr(nativeprebuilt, 'installing', lambda then, **kw: lambda: steps.append(kw['wheels']) or then())
+    assert fetch(tmp_path / 'env') == 0
+    assert steps == [{'nat': wheel}, 'stamp']
+    monkeypatch.setattr(_dep_bootstrap.nativelane, 'asks_native', lambda *_a: True)
+    assert chosen('nat') is build, 'PLANTED CONTROL: a lane that builds its native builds it'
 
 
 def test_the_native_build_installs_only_the_natives_editable_from_this_source(

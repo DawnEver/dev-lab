@@ -99,7 +99,6 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         depneeds,
         devdeclared,
         diskfull,
-        nativelane,
         nativeprebuilt,
         venvcurrent,
         venvpointer,
@@ -391,6 +390,8 @@ def _run(
         emit(f'REFUSED: {why}')
         return 1
     natives = buildidentity.declared(root)
+    wanted = {} if args.no_native else natives
+    build = _native_build(root, natives, environment=environment, run=run, census=census)
     # A key another worktree already built is borrowed, not rebuilt (venvshare); natives build from this source
     # into the overlay (D142).
     if (
@@ -401,9 +402,7 @@ def _run(
                 root,
                 run=run,
                 census=census,
-                natives=_native_build(root, natives, environment=environment, run=run, census=census)
-                if nativelane.asks_native(root, natives) and not args.no_native
-                else None,  # a source-only lane or a held native build never asks the box for the native price
+                natives=_dep_bootstrap.overlay_natives(root, wanted, build, run, environment),
                 environment=environment,
             )
         )
