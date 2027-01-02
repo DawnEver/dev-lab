@@ -327,3 +327,26 @@ def test_a_bootstrap_that_outruns_its_wall_fails_with_one_line_naming_the_step(
     said = capsys.readouterr().err
     assert f'outran its {venvfollow.BOOTSTRAP_TIMEOUT_S}s wall' in said
     assert 'Door:' in said
+
+
+def test_a_follow_leaves_the_native_while_the_box_works_for_another_and_builds_it_later(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """2027-01-02: a follow nobody asked for compiled a whole native; a seat's own, at its last crate, waited."""
+    root, _older, _current = _published(tmp_path)
+    monkeypatch.setattr(venvfollow.buildidentity, 'declared', lambda _r: {'r_native': 'x'})
+    monkeypatch.setattr(venvfollow.nativelane, 'asks_native', lambda _r, natives: bool(natives))
+    ran: list[list[str]] = []
+    monkeypatch.setattr(venvfollow._door, 'run', lambda argv, **_: ran.append(argv) or SimpleNamespace(returncode=0))
+    claims = [SimpleNamespace(mem_bytes=5 << 30, what='cargo build', pid=7)]
+    monkeypatch.setattr(venvfollow.native_deferred, '__kwdefaults__', {'claims': lambda: claims})
+    assert venvfollow.follow(root, busy=lambda _r: '') == venvfollow.BOOTSTRAPPED
+    assert ran[-1][-1] == '--no-native'
+    monkeypatch.setattr(venvfollow.checkoutfollow, 'primary', lambda _r: True)
+    assert venvfollow.follow(root, busy=lambda _r: '') == venvfollow.CURRENT, 'the box is still at work'
+    claims[0].mem_bytes = 1 << 30
+    assert venvfollow.native_due(root)
+    assert venvfollow.follow(root, busy=lambda _r: '') == venvfollow.BOOTSTRAPPED
+    assert ran[-1][-1] == str(root), 'PLANTED CONTROL: a light claim beside it holds no build back'
+    monkeypatch.setattr(venvfollow.checkoutfollow, 'primary', lambda _r: False)
+    assert not venvfollow.native_due(root), 'a lane stays as its seat made it'
