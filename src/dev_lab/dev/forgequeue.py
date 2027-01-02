@@ -34,13 +34,13 @@ from typing import Any
 
 from lab_commons.box import Capacity
 from lab_commons.compute.learned import learned
-from lab_commons.compute.model import INTEGRATION, REQUEST, Candidate, Ranked, Schedule, expected_cost, rank
+from lab_commons.compute.model import INTEGRATION, REQUEST, Candidate, Ranked, Schedule, expected_cost
 from lab_commons.compute.serves import Serves
 from lab_commons.config import section
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.log import emit
 
-from dev_lab.dev import taskhead, taskindex
+from dev_lab.dev import forgebatch, taskhead, taskindex
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_matching, forge_transport
@@ -280,7 +280,7 @@ def forge_queue(
         except subprocess.TimeoutExpired as late:
             return _timed_out(late)
 
-    order = rank(waiting, {repo: schedule}, now, cost_h={repo: cost}, weights=weights)
+    order = forgebatch.rank(waiting, {repo: schedule}, now, cost_h={repo: cost}, weights=weights)
     progress.start('judge')
     with tips_held():  # a sha has one row per part: its first-parent history is read once for all of them
         _prefetch_within(root, _tip_asks(waiting, schedule, policy.integration), until - clock())

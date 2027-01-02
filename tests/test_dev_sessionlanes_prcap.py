@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import machinehooks, machinereclaim, sessionlanes
+from dev_lab.dev import machinehooks, machinereclaim, reap, sessionlanes
 
 
 def test_more_than_the_cap_says_one_warn_line_naming_the_count_and_the_cap() -> None:
@@ -54,6 +54,7 @@ def test_over_the_cap_the_stop_hook_only_warns_and_exits_zero(tmp_path: Path, mo
     monkeypatch.setattr(sessionlanes, 'leftovers', lambda *_a, **_k: [])
     started: list[bool] = []
     monkeypatch.setattr(machinereclaim, 'detach', lambda: started.append(True) or '')
+    monkeypatch.setattr(reap, 'lines', lambda _cwd, **_k: iter(()))  # never the real machine
     out = io.StringIO()
     payload = json.dumps({'cwd': str(tmp_path)})
     code = machinehooks.main(['run', 'Stop'], stdin=io.StringIO(payload), out=out)

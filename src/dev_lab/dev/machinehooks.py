@@ -7,9 +7,12 @@ checkout's dispatcher runs ``python -m dev_lab.dev.machinehooks <event>`` (detac
 ``[repos] dev-lab`` (:func:`dev_lab.dev.forgefeedstatus.stable_python`), and relays what it says. So a check added
 here reaches every session whose checkout carries this one row, however old the rest of its kit.
 
-The checks (:func:`run`): ``SessionStart`` -- :mod:`dev_lab.dev.sessioncheck`; ``Stop`` --
-:mod:`dev_lab.dev.sessionlanes`, then the machine's reclaim CLOCK (:func:`dev_lab.dev.machinereclaim.detach`: a
-bounded background pass over every ``[repos]`` checkout, at most once per interval; user ruling 2026-12-07).
+The checks (:func:`run`): both events -- the process REAPER (:mod:`dev_lab.dev.reap`, D496), which judges every
+session's processes and so must be the machine's one kit: measured 2027-01-02, a lane's three-week-old reaper stopped
+live runs the current one spares. A kit that is not the machine's only reports. ``SessionStart`` --
+:mod:`dev_lab.dev.sessioncheck`; ``Stop`` -- :mod:`dev_lab.dev.sessionlanes`, then the machine's reclaim CLOCK
+(:func:`dev_lab.dev.machinereclaim.detach`: a bounded background pass over every ``[repos]`` checkout, at most once per
+interval; user ruling 2026-12-07).
 Without a stable environment the checks run in-process and say why. A stable
 environment that cannot run them (a stale kit: measured, an old ``lab-commons`` failing an import) is said by name --
 its last error line and the door that refreshes the kit (``KIT-IMPORTS-OR-SAYS-SO``) -- then the checks run here.
@@ -38,9 +41,15 @@ EVENTS: Final = ('SessionStart', 'Stop')
 _RUN_S: Final = 60
 
 
-def run(event: str, payload: Mapping[str, object], *, out: TextIO) -> None:
-    """Say every line of *event*'s machine checks for *payload* on *out*, one per line."""
+def run(event: str, payload: Mapping[str, object], *, out: TextIO, machine_kit: bool = True) -> None:
+    """Say every line of *event*'s machine checks for *payload* on *out*, one per line.
+
+    *machine_kit* off: this interpreter is a checkout's, standing in for the machine's, so the reaper stops nothing.
+    """
+    from dev_lab.dev import reap  # noqa: PLC0415 -- run-time only: the trampoline itself stays light
+
     cwd = Path(str(payload.get('cwd') or Path.cwd()))
+    out.writelines(line + '\n' for line in reap.lines(cwd, apply=machine_kit))
     if event == 'SessionStart':
         from dev_lab.dev import sessioncheck  # noqa: PLC0415 -- each event loads only its own checks
 
@@ -118,7 +127,8 @@ def main(
         python = '' if local else stable()
     except LookupError as missing:
         sink.write(f'{missing}\n')  # said, then the checks run here: a session is never left without them
-        python = ''
+        run(event, payload, out=sink, machine_kit=False)
+        return 0
     if not python or Path(python).resolve() == Path(sys.executable).resolve():
         run(event, payload, out=sink)
         return 0
@@ -126,7 +136,7 @@ def main(
         sink.write(spawn([python, '-m', 'dev_lab.dev.machinehooks', 'run', event], json.dumps(payload)))
     except (OSError, subprocess.SubprocessError) as failed:
         sink.write(_failed(python, failed) + '\n')
-        run(event, payload, out=sink)
+        run(event, payload, out=sink, machine_kit=False)
     return 0
 
 

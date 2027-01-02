@@ -296,7 +296,8 @@ SERVICE_WIRE: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev
 #: the venv follower, the forge-token notice, the classifier render, the PR watcher, the hard rules for a harness
 #: that does not load them itself (inline: they must be in the first context) and the retired-rem notice
 #: (REM-RETIRED: a repo's leftovers, a machine's install). One row per event is the machine's own
-#: (:mod:`dev_lab.dev.machinehooks`): its checks run from the machine's dev-lab environment, not this checkout's kit.
+#: (:mod:`dev_lab.dev.machinehooks`): its checks, the process reaper (D496) among them, run from the machine's dev-lab
+#: environment, not this checkout's kit.
 #: HOOKS-LIVE-OR-LOUD (:mod:`dev_lab.dev.hookslive`): the session start writes its heartbeat and its banner, and the
 #: prompt guard blocks once the first prompt of a session whose start never ran -- both inline guards: the banner must
 #: be in the first context, and a heartbeat written later would race the prompt that reads it.
@@ -325,11 +326,9 @@ WIRING: Final = (
     Wire(('Stop',), 'dev_lab.dev.taskbacklog', ('stop',), may_block=True),
     Wire(_STOPS, 'dev_lab.dev.walls', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.shellreaper', ('--hook',), detached=True),
-    Wire(('Stop',), 'dev_lab.dev.reap', ('--apply',), detached=True),  # D496: past-bound leaks stop at every stop
     Wire(('Stop',), 'dev_lab.dev.taskremind', ('stop',), detached=True),
     Wire(('Stop',), 'dev_lab.dev.machinehooks', ('Stop',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.hookslive', ('session-start',), may_block=True),
-    Wire(('SessionStart',), 'dev_lab.dev.reap', ('--apply',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.reclaimrun', ('--session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.devhost', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.venvfollow', ('--session-start',), detached=True),

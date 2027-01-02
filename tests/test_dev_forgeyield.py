@@ -91,11 +91,12 @@ def _run(ref: str, sha: str, *, phase: str = forgerunstate.SUBMITTED, jobs: tupl
 
 def _preempt(
     runs: list[Run], cluster: _Cluster, client: _Client, said: list[str], alarms: list[Alarm],
-    *, first: tuple[str, ...] = (),
+    *, first: tuple[str, ...] = (), batch: str = '',
 ) -> forgeyield.Preempted:  # fmt: skip
     return forgeyield.preempt(
         runs, integration=INTEGRATION, trunk=TRUNK, cluster=cast('forgerunstate.Cluster', cluster),
         client=cast('Client', client), lease=HOURS6, say=said.append, alarm=alarms.append, first=first,
+        batch=batch,
     )  # fmt: skip
 
 
@@ -145,20 +146,38 @@ def test_what_the_user_put_first_makes_a_queued_head_give_its_cores_back() -> No
     assert done.holds(_candidate('pr/i/integration')) == done.holds(_candidate(INTEGRATION)) == ''
 
 
-def test_the_refs_the_user_put_first_are_read_from_the_open_pulls(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_waiting_merge_batch_makes_the_others_yield_and_goes_behind_what_the_user_put_first() -> None:
+    """User ruling 2027-01-02. PLANTED CONTROL: a batch beside a waiting user's head is neither served nor robbed."""
+    batch, lower = _run('pr/integrator/integration-97', 'a' * 40), _run('pr/x', 'b' * 40)
+    cluster, client, said, alarms = _Cluster(), _Client(), [], []
+    done = _preempt([lower, batch], cluster, client, said, alarms, batch=batch.ref)
+    assert (cluster.withdrawn, [one.sha for one in done.runs]) == (['b' * 40], ['a' * 40])
+    assert done.holds is not None
+    assert done.holds(_candidate(INTEGRATION)) == '' != done.holds(_candidate('pr/z'))
+    asked = _run('pr/y', 'c' * 40)
+    done = _preempt([batch, asked], cluster, client, said, alarms, first=(asked.ref,), batch=batch.ref)
+    assert cluster.withdrawn == ['b' * 40]
+    assert done.holds is not None
+    assert 'c' * 12 in done.holds(_candidate('pr/z'))
+
+
+def test_the_refs_put_first_are_read_from_the_open_pulls(monkeypatch: pytest.MonkeyPatch) -> None:
     pulls = [
-        SimpleNamespace(head='pr/a', labels=('kind:bug', forgeyield.USER_LABEL)),
-        SimpleNamespace(head='pr/b', labels=()),
+        SimpleNamespace(number=1, head='pr/a', labels=('kind:bug', forgeyield.USER_LABEL)),
+        SimpleNamespace(number=2, head='pr/b', labels=()),
+        SimpleNamespace(number=9, head='pr/integrator/integration-98', labels=()),
+        SimpleNamespace(number=8, head='pr/integrator/integration-97', labels=()),
+        SimpleNamespace(number=3, head='pr/geometry/integration', labels=()),
     ]
     monkeypatch.setattr(forgeyield, 'pr_list', lambda _client, *, state: pulls if state == 'open' else [])
     said: list[str] = []
-    assert forgeyield.user_refs(cast('Client', _Client()), said.append) == ('pr/a',)
+    assert forgeyield.put_first(cast('Client', _Client()), said.append) == (('pr/a',), 'pr/integrator/integration-97')
 
     def silent(_client: Client, *, state: str) -> list[object]:
         raise OSError(state)
 
     monkeypatch.setattr(forgeyield, 'pr_list', silent)
-    assert forgeyield.user_refs(cast('Client', _Client()), said.append) == (), 'a tick goes on without the forge'
+    assert forgeyield.put_first(cast('Client', _Client()), said.append) == ((), ''), 'a tick goes on without the forge'
     assert len(said) == 1
 
 

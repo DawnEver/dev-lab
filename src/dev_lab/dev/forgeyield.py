@@ -37,6 +37,9 @@ two hours, since the 90 cores its account may hold were promised to 30 queued ta
 of such a ref that waits makes every other ref yield exactly as an integration run does, integration and trunk
 excepted: those keep their own jobs.
 
+THE CURRENT MERGE BATCH HAS INTEGRATION'S PRECEDENCE (:mod:`dev_lab.dev.forgebatch`, user ruling 2027-01-02): while it
+waits other refs yield as they do for integration, and it never yields itself. What the user put first goes before both.
+
 A SEAT HELD TO NAMED BRANCHES GIVES INTEGRATION NO PRECEDENCE THERE (the allocation record's ``claims``, user ruling
 2026-12-23): an integration run outside them neither holds nor withdraws anything. It keeps its own jobs. Measured
 2026-12-27: a run of a trunk two landings old made the one branch its account was claimed for yield, twice in a day.
@@ -59,6 +62,7 @@ from lab_commons.hpc.run import RETRIES
 
 from dev_lab.dev import forgerunpost
 from dev_lab.dev.forgealarm import RUN, Alarm
+from dev_lab.dev.forgebatch import current
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgerunstate import CLAIMED_PHASE, SUBMITTED, Cluster, Run, drop
@@ -71,7 +75,7 @@ from dev_lab.dev.producer import REQUEUES, Owner, owned
 from dev_lab.supervise.notice import Context
 
 __all__ = [
-    'QUEUED_ALARM_AFTER', 'USER_LABEL', 'YIELDS_TO', 'Preempted', 'occupying', 'preempt', 'seat_yields', 'user_refs',
+    'QUEUED_ALARM_AFTER', 'USER_LABEL', 'YIELDS_TO', 'Preempted', 'occupying', 'preempt', 'put_first', 'seat_yields',
     'waiting',
 ]  # fmt: skip
 
@@ -96,16 +100,18 @@ class Preempted:
     holds: Callable[[Candidate], str] | None = None
 
 
-def user_refs(client: Client, say: Callable[[str], None]) -> tuple[str, ...]:
-    """The head branches of the open pull requests the user put first (:data:`USER_LABEL`).
+def put_first(client: Client, say: Callable[[str], None]) -> tuple[tuple[str, ...], str]:
+    """The heads of the open pull requests the user put first (:data:`USER_LABEL`), and the current batch.
 
     A forge that does not answer prefers none of them this tick, said once: integration keeps its precedence.
     """
     try:
-        return tuple(pull.head for pull in pr_list(client, state='open') if USER_LABEL in pull.labels)
+        pulls = pr_list(client, state='open')
     except (OSError, ForgeCallFailed) as why:
-        say(f'[serve] which heads the user put first could not be read, none is preferred this tick: {why}')
-        return ()
+        say(f'[serve] which heads go first could not be read, none is preferred this tick: {why}')
+        return (), ''
+    users = tuple(pull.head for pull in pulls if USER_LABEL in pull.labels)
+    return users, current((pull.number, pull.head) for pull in pulls)
 
 
 def waiting(run: Run, cluster: Cluster, preferred: str) -> bool:
@@ -148,15 +154,17 @@ def preempt(
     alarm: Callable[[Alarm], object],
     outside: Callable[[str], str] = lambda _ref: '',
     first: Sequence[str] = (),
+    batch: str = '',
 ) -> Preempted:
     """The module docstring's tick over this seat's *runs* of one repo; the runs left for the advance.
 
-    *first* are the refs the user put first, preferred before *integration* and, like it and *trunk*, never yielding.
+    *first* are the refs the user put first, preferred before *integration*; *batch* the current merge batch, preferred
+    as it is (:func:`put_first`). None of them yields, nor do *integration* and *trunk*.
     *outside* says why a ref is none of those the seat is held to (:func:`~dev_lab.dev.forgeaffinity.outside_claims`).
 
     A yielding run is never advanced: a gather would submit its withdrawn tasks again, ahead of the preferred one.
     """
-    preferred, spared = (*first, integration), {*first, integration, trunk}
+    preferred, spared = (*first, integration, batch), {*first, integration, trunk, batch}
     found = next(
         (run for ref in preferred for run in runs if waiting(run, cluster, ref) and not outside(run.ref)), None
     )
@@ -206,9 +214,10 @@ def seat_yields(
         return list(runs), None
     policy = load_policy(root)
     try:
+        users, batch = put_first(client(root), say) if len(runs) > 1 else ((), '')
         done = preempt(
             runs, integration=policy.integration, trunk=policy.trunk, cluster=cluster, client=client(root), lease=lease,
-            say=say, alarm=alarm, outside=outside, first=user_refs(client(root), say) if len(runs) > 1 else (),
+            say=say, alarm=alarm, outside=outside, first=users, batch=batch,
         )  # fmt: skip
     except (RuntimeError, ValueError) as why:  # lab-commons' RetiredState is a ValueError, a missing state the other
         repo = runs[0].repo_url
@@ -320,4 +329,5 @@ def _clocked(
 # ORIGINAL: 2026-12-02, dev-lab #1305 P1, a queued integration run preempts its seat's PR runs
 # REFINED: 2026-12-15, the hold lasts only while this seat's own PR tasks occupy, plus the bound
 # REFINED: 2027-01-01, what the user put first is preferred before integration (B464)
+# REFINED: 2027-01-02, the current merge batch is preferred as integration is (toolchain D320)
 __provenance__ = ('original',)
