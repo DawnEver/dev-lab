@@ -15,14 +15,30 @@ import sys
 from io import StringIO
 from typing import TYPE_CHECKING
 
-from dev_lab.dev import machinehooks, sessioncheck, sessionlanes
+import pytest
+
+from dev_lab.dev import machinehooks, reap, sessioncheck, sessionlanes
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
-    import pytest
-
 _GIT = shutil.which('git') or 'git'
+
+
+@pytest.fixture(autouse=True)
+def reaped(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Whether each run of the machine checks let the reaper stop anything: this suite never reaps the real machine."""
+    asked: list[bool] = []
+
+    def lines(_cwd: Path, *, apply: bool) -> Iterator[str]:
+        asked.append(apply)
+        return iter(['reap: said'])
+
+    monkeypatch.setattr(reap, 'lines', lines)
+    return asked
+
+
 _DECLARED = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
 
 
@@ -139,7 +155,7 @@ def test_stop_reads_untouched_stamps_without_git(tmp_path: Path, monkeypatch: py
     assert any(first.as_posix() in line and 'lane owner only' in line for line in shared)
 
 
-def test_trampoline_runs_the_machine_checks_in_the_stable_interpreter(tmp_path: Path) -> None:
+def test_trampoline_runs_the_machine_checks_in_the_stable_interpreter(tmp_path: Path, reaped: list[bool]) -> None:
     root = _repo(tmp_path)
     _git(root, 'checkout', '-q', '-b', 'pr/x/y')
     seen: list[list[str]] = []
@@ -157,6 +173,7 @@ def test_trampoline_runs_the_machine_checks_in_the_stable_interpreter(tmp_path: 
     assert code == 0
     assert seen == [['/stable/python', '-m', 'dev_lab.dev.machinehooks', 'run', 'SessionStart']]
     assert 'on pr/x/y' in out.getvalue()
+    assert (reaped, 'reap: said' in out.getvalue()) == ([True], True)
 
 
 def test_trampoline_runs_in_process_when_no_stable_interpreter(tmp_path: Path) -> None:
@@ -212,7 +229,7 @@ def test_a_clean_kit_past_the_bound_is_followed(tmp_path: Path) -> None:
     assert followed == [kit]
 
 
-def test_a_kit_that_cannot_run_the_checks_is_named_with_its_door(tmp_path: Path) -> None:
+def test_a_kit_that_cannot_run_the_checks_is_named_with_its_door(tmp_path: Path, reaped: list[bool]) -> None:
     root = _repo(tmp_path)
 
     def spawn(argv: list[str], _payload: str) -> str:
@@ -228,6 +245,19 @@ def test_a_kit_that_cannot_run_the_checks_is_named_with_its_door(tmp_path: Path)
     assert "No module named 'lab_commons.quantity'" in said
     assert 'refresh the kit' in said
     assert 'checking here' in said
+    assert reaped == [False], "a checkout's kit stops no process of another session"
+
+
+def test_a_machine_with_no_kit_of_its_own_reaps_nothing(tmp_path: Path, reaped: list[bool]) -> None:
+    def stable() -> str:
+        msg = 'no [repos] dev-lab'
+        raise LookupError(msg)
+
+    out = StringIO()
+    machinehooks.main(['SessionStart'], stdin=StringIO(json.dumps({'cwd': str(_repo(tmp_path))})), out=out,
+                      stable=stable)  # fmt: skip
+    assert reaped == [False]
+    assert 'no [repos] dev-lab' in out.getvalue()
 
 
 def test_the_leftover_census_runs_only_read_only_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

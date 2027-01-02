@@ -27,7 +27,8 @@ the checkout half-done.
 
 The launch door (:mod:`lab_commons.launch`) makes a new leak rare; the reaper makes an old one, and what a POSIX
 ``SIGKILL`` leaves, visible. USER RULING D496: it runs WITH ``--apply`` automatically -- at session start and at
-session stop (the ``SessionStart`` and ``Stop`` hooks, :data:`dev_lab.dev.agent_wiring.WIRING`) and on every tick of
+session stop (the machine's own hook row, :mod:`dev_lab.dev.machinehooks`: ONE kit judges the machine, for a lane's
+older one stopped other sessions' live runs by rules long mended, 2027-01-02) and on every tick of
 the machine hearer (:func:`sweep`, :mod:`dev_lab.dev.forgefeed`) -- and reports every stop it makes; it is also the
 remedy every ``stoprun`` refusal names. It stops ONLY what is past its bound or truly orphaned (D496): a harness
 background task whose parent shell exits by design is LIVE while its age is inside its own bound, read from the
@@ -45,7 +46,7 @@ import os
 import re
 import sqlite3
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
@@ -67,7 +68,7 @@ from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
     'BOUND_GRACE_S', 'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'git_busy',
-    'long_lived', 'main', 'nothing_line',
+    'lines', 'long_lived', 'main', 'nothing_line',
     'reap', 'sweep',
     'transcript_age',
 ]  # fmt: skip
@@ -439,30 +440,32 @@ def sweep(*, kill: Callable[[int], frozenset[int]] = kill_process_tree) -> list[
     return reap(found[0] if found else (), kill=kill)
 
 
+def lines(cwd: Path, *, apply: bool) -> Iterator[str]:
+    """Every finding, then with *apply* what was stopped, and the locks and worktrees of *cwd*'s checkout."""
+    found = _found()
+    if found is None:
+        return
+    findings, scanned = found
+    if not findings:
+        yield nothing_line(scanned)
+    yield from (hit.line() for hit in findings)
+    chosen = findings if apply else []
+    yield from reap(chosen)
+    if apply:
+        yield from (f'reap: {line}' for line in indexlock.clear(cwd))
+    if held := sessionworktrees.stop_line(cwd):
+        yield f'reap: {held}'
+    if kept := len(findings) - len(chosen):
+        yield f'reap: {kept} listed and left running -- {DOOR}'
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m dev_lab.dev.reap [--apply]``; exit 0 (a report is never a failure)."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.reap', description=(__doc__ or '').splitlines()[0])
     parser.add_argument('--apply', action='store_true', help='stop every listed root past its bound, and its tree')
     args = parser.parse_args(argv)
-    found = _found()
-    if found is None:
-        return 0
-    findings, scanned = found
-    if not findings:
-        emit(nothing_line(scanned))
-    for hit in findings:
-        emit(hit.line())
-    chosen = findings if args.apply else []
-    for line in reap(chosen):
+    for line in lines(Path.cwd(), apply=args.apply):
         emit(line)
-    if args.apply:
-        for line in indexlock.clear(Path.cwd()):
-            emit(f'reap: {line}')
-    if held := sessionworktrees.stop_line(Path.cwd()):
-        emit(f'reap: {held}')
-    kept = len(findings) - len(chosen)
-    if kept:
-        emit(f'reap: {kept} listed and left running -- {DOOR}')
     return 0
 
 

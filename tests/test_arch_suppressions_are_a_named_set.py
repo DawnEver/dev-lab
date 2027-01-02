@@ -1226,6 +1226,11 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/machinehooks.py',
         'PLC0415',
+        'from dev_lab.dev import reap',
+    ): 'same trampoline: the process census and the box ledger load where the checks run, not in the relay',
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
         'from dev_lab.dev import sessioncheck',
     ): 'same trampoline: Stop never pays the SessionStart checks (repomaint, the venv and dep imports: seconds cold)',
     (
