@@ -5,20 +5,23 @@ Called by :func:`dev_lab.dev.forgeserve.serve` every tick and by ``forge serve -
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
+from typing import Final
 
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.hpc.plan import Unplaceable
 from lab_commons.hpc.run import NoRoom
 
-from dev_lab.dev import forgerun, forgerunstate, forgesubmit
+from dev_lab.dev import forgerun, forgerunpost, forgerunstate, forgesubmit
 from dev_lab.dev.forgealarm import (
     RUN,
     Alarm,
 )
 from dev_lab.dev.forgeclaim import Claim, forge_now
+from dev_lab.dev.forgeserveunread import RETRYABLE
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.platformparts import run_tag
 from dev_lab.dev.tickholder import phase
@@ -34,6 +37,28 @@ def _why_it_waits(stuck: Exception, slurm: forgerunstate.Cluster) -> str:
     except RuntimeError, OSError, ValueError:
         held = ''  # the wait itself is known; only its holders are not
     return f'{stuck}; the cores are held by: {held}' if held else str(stuck)
+
+
+#: How long a run whose cluster state can not be parsed is asked again before it is given up, in seconds.
+UNREADABLE_S: Final = 6 * 3600.0
+
+
+def _given_up(
+    run: forgerunstate.Run, why: Exception, *, client: Client, say: Callable[[str], None],
+    alarm: Callable[[Alarm], object],
+) -> bool:  # fmt: skip
+    """Release *run* as lost when no tick could parse its cluster state for :data:`UNREADABLE_S`; whether it was.
+
+    A state cut short stays so. Measured 2027-01-02: two states cut by a full disk, every job long ended, kept their
+    claims for 31 h, 355 000 files of the account and the heads waiting behind them.
+    """
+    if not isinstance(why, json.JSONDecodeError) or forgerunstate.untouched_s(run) < UNREADABLE_S:
+        return False
+    subject = f'the cluster run of {run.sha[:12]} is given up'
+    alarm(Alarm(RUN, run.repo_url, subject, f'its state can not be read: {why}', context=Context(sha=run.sha)))
+    forgerunpost.release(client, run, f'{RETRYABLE} -- its state on the cluster is cut; claimable again', say)
+    forgerunstate.drop(run)
+    return True
 
 
 def advance_runs(
@@ -100,6 +125,8 @@ def advance_runs(
                 root, run, client=built, me=me, lease=lease, cluster=slurm, say=say, alarm=alarm,
             )  # fmt: skip
         except (RuntimeError, OSError, ValueError) as stuck:  # Slurm or the build refused: the run waits
+            if _given_up(run, stuck, client=built, say=say, alarm=alarm):
+                continue
             said = _why_it_waits(stuck, slurm)
             alarm(
                 Alarm(

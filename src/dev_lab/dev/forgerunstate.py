@@ -353,6 +353,12 @@ def touch(run: Run) -> None:
     os.utime(path, ns=(stamp, stamp))
 
 
+def untouched_s(run: Run) -> float:
+    """The seconds since a tick last took *run* further (:func:`touch`); ``0`` when its file is gone."""
+    path = _path(run)
+    return max(0.0, time.time() - path.stat().st_mtime) if path.is_file() else 0.0
+
+
 def drop(run: Run) -> None:
     """Release *run*: its file goes; nothing about it is kept here."""
     _path(run).unlink(missing_ok=True)
