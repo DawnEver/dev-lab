@@ -98,6 +98,20 @@ def test_landed_branches_are_deleted_and_every_other_branch_survives(tmp_path: P
     assert len(alarms) == 1
 
 
+def test_no_branch_of_an_untouched_task_goes_though_integration_holds_it(tmp_path: Path) -> None:
+    """A campaign the user keeps as it is: 2027-01-02, some 85 branches of one task, and nobody touches them."""
+    work = _repo(tmp_path)
+    for branch in ('pr/campaign/kept', 'pr/other/kept'):
+        run_git(work, 'push', '-q', '--no-verify', 'origin', f'origin/integrate/main:refs/heads/{branch}')
+    manifest = work / 'pyproject.toml'
+    text = manifest.read_text(encoding='utf-8')
+    row = "[tool.dev_lab.branchset]\nuntouched_tasks = ['campaign']"
+    manifest.write_text(text.replace('[tool.dev_lab.branchset]', row, 1), encoding='utf-8')
+    _sweep(work, StateForge())
+    assert _on_origin(work, 'pr/campaign/kept')
+    assert not _on_origin(work, 'pr/other/kept'), 'PLANTED CONTROL: the same branch of another task goes'
+
+
 def test_an_ancestor_landed_open_pr_is_closed_and_its_head_deleted(tmp_path: Path) -> None:
     work = _repo(tmp_path)
     head = advance(work, 'integrate/main', 'a.txt', 'a\n')

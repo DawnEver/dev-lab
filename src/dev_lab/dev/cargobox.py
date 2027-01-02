@@ -24,6 +24,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, cargoincremental, gitdirs, harness, heavybox, storage
+from dev_lab.dev.devdeclared import native_build_env
 from dev_lab.dev.platformparts import origin_url
 
 __all__ = [
@@ -45,9 +46,11 @@ _USAGE = 'usage: python -m dev_lab.dev.cargobox -- cargo <command> [args...]'
 
 
 def asked_jobs(args: Sequence[str], env: Mapping[str, str] | None = None) -> int | None:
-    """The caller's own job count: its ``-j``/``--jobs`` before cargo's ``--``, else ``CARGO_BUILD_JOBS``; ``None``.
+    """The jobs asked for: the caller's ``-j``/``--jobs`` before cargo's ``--``, its ``CARGO_BUILD_JOBS``, the host's.
 
-    Cargo reads both, the flag first; the claim scales with either (:func:`scaled`), so a smaller count asks less.
+    Cargo reads the first two, the flag first; the claim scales with any (:func:`scaled`), so a smaller count asks
+    less. The host's is the ``CARGO_BUILD_JOBS`` of its declared ``native_build_env``: a host ruled to one compile job
+    is ruled so for a ``cargo check`` too (2027-01-02: it ran at two). ``None``: nobody says.
     """
     for at, one in enumerate(args):
         if one == '--':
@@ -58,7 +61,7 @@ def asked_jobs(args: Sequence[str], env: Mapping[str, str] | None = None) -> int
             return int(one[7:])
         if one.startswith('-j') and one[2:].isdigit():
             return int(one[2:])
-    return harness.cargo_jobs(env)
+    return harness.cargo_jobs(env) or harness.cargo_jobs(native_build_env())
 
 
 def unjobbed(args: Sequence[str]) -> list[str]:

@@ -43,7 +43,7 @@ from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.issuecomments import comments_since
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.prlanded import close_pr
-from dev_lab.dev.sidebranch import joined
+from dev_lab.dev.sidebranch import joined, kept
 from dev_lab.dev.taskhead import outlives_landing
 from dev_lab.dev.taskledger import INTEGRATION_FEATURE, PREFIX, slug_on
 
@@ -153,7 +153,7 @@ def sweep(
         counts[kind] = counts.get(kind, 0) + 1
 
     deferred: list[str] = []
-    for name in _from_cursor(root, origin_branches(root)):
+    for name in _from_cursor(root, sorted(set(names := origin_branches(root)) - kept(root, names))):
         if name in keep or outlives_landing(name):  # a task head outlives its landing (D103/D558)
             continue
         judged = superseded(root, name, closed.superseded, opened) or joined(root, name)
