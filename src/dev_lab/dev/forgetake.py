@@ -54,6 +54,7 @@ from lab_commons.hpc.needsets import declared_at
 from lab_commons.resources import admits
 
 from dev_lab.dev.forgeaffinity import DEFERRED
+from dev_lab.dev.forgebatch import overdue
 from dev_lab.dev.forgecarry import docs_only, part_standing
 from dev_lab.dev.forgeclaim import (
     CLAIMABLE,
@@ -366,14 +367,13 @@ class ClaimPass:
 
         Ruling 2026-12-03; *declared* defaults to the request's declaration read now.
         """
-        account = self.serve.hpc.rpartition('/')[2]
-        pin = pinned_seat(wanted.labels)
-        task = pinned_task(wanted.labels)
+        account, pin, task = self.serve.hpc.rpartition('/')[2], pinned_seat(wanted.labels), pinned_task(wanted.labels)
         if why := role_refusal(self.seat_role, account, pin, task=task, record=self.allocation, now=self.now):
             return why
         return seat_refusal(
             self.request_bound, declared or self._declared(wanted), sha=wanted.sha, runs=self.seat_runs,
-            parts_waiting=self.parts_waiting, held_cores=self.request_cores, cap=self.request_cap,
+            held_cores=self.request_cores, cap=self.request_cap,
+            parts_waiting='' if overdue(wanted, self.now) else self.parts_waiting,
         )  # fmt: skip
 
     def _blocked(self, wanted: Candidate) -> tuple[str, frozenset[str]]:

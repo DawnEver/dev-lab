@@ -92,7 +92,7 @@ from dev_lab.dev.forge import (
     forge_transport,
 )
 from dev_lab.dev.forgeaffinity import context_of, covers, declared, deferral, holds, opened, opted_in
-from dev_lab.dev.forgebatch import rank
+from dev_lab.dev.forgebatch import rank, seat_order
 from dev_lab.dev.forgeclaim import (
     DEFAULT_LEASE,
     Claim,
@@ -197,11 +197,6 @@ def tip_first(ranked: Sequence[Ranked], integration: str) -> tuple[Ranked, ...]:
     host-priority ones included; boost and host priority still order everything after it.
     """
     return tuple(sorted(ranked, key=lambda one: one.candidate.ref != integration))
-
-
-def _parts_first(ranked: Sequence[Ranked], *, seat: bool) -> list[Ranked]:
-    """PARTS KEEP THE SEAT: on a cluster seat every request is considered after every part (forgeseatrequest)."""
-    return sorted(ranked, key=lambda one: one.candidate.kind == REQUEST) if seat else list(ranked)
 
 
 def only_request(number: int, found: Sequence[Candidate]) -> list[Candidate]:
@@ -386,10 +381,9 @@ def tick(
     ranked = rank(found, {repo: schedule}, now, cost_h={repo: cost}, weights=weights,
         priority=lambda one: favored(one) or covers(mine, context_of(one)),
     )  # fmt: skip
+    ranked = seat_order(ranked, now) if serve.hpc else ranked
     # INTEGRATION PREEMPTS PR RUNS ON ITS SEAT (dev_lab.dev.forgeyield): what *yields* holds waits, named
-    ranked = opened(
-        tip_first(_parts_first(ranked, seat=bool(serve.hpc)), policy.integration), yields or (lambda _one: ''), lines
-    )
+    ranked = opened(tip_first(ranked, policy.integration), yields or (lambda _one: ''), lines)
     if serve.hpc:  # A RETURNING VERIFY SEAT OPENS STEP BY STEP, THEN HPC ACCOUNT AFFINITY: a workstation is never gated
         if mine and seat is not None:  # the narrowing is of verify accounts; a research seat runs its assigned pins
             ranked = opened(ranked, holds(record, seat.account, repo, now), lines)

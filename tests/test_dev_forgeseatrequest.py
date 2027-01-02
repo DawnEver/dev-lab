@@ -22,7 +22,7 @@ from dev_lab.dev.forgeclaim import Serving
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgerequest import TESTS, Declared
 from dev_lab.dev.forgerequestline import SEAT_LABEL, TASK_LABEL, parse_line, request_line
-from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR, RequestBound, bound_of, seat_collect
+from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR, RequestBound, assignment_refusal, bound_of, seat_collect
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgetry import room
 from dev_lab.dev.roles import HPC, Executor, Roles
@@ -84,6 +84,8 @@ def test_part_work_keeps_priority_on_the_seat() -> None:
     why = taken._seat_refusal(REQ)
     assert PART.key in why
     assert 'parts keep priority' in why
+    taken.now = NOW + timedelta(minutes=61)
+    assert taken._seat_refusal(REQ) == '', 'a request that waited an hour is served: some part always waits'
 
 
 def _pinned(seat: str, task: str = 'toolchain') -> Candidate:
@@ -211,3 +213,12 @@ def test_try_judges_a_cluster_card_by_its_request_bound() -> None:
     fits, why = room(cards[:1], _declared(mem_gb=32.0), NOW, roles=_VERIFICATION_TESTS)
     assert fits == []
     assert 'mem 32 GiB > 16 GiB' in why[0]
+
+
+def test_a_grants_name_is_refused_naming_the_account_the_task_holds() -> None:
+    """2027-01-02: a seat asked for ``ada-alice``, its TASK.md's grant name, and was told only "unassigned"."""
+    record = _record({'alice': 'motor', 'bob': 'other'})
+    said = assignment_refusal(record, 'ada-alice', 'motor@home', now=NOW)
+    assert 'task motor@home holds alice there: name one of these' in said
+    assert 'holds' not in assignment_refusal(record, 'ada-alice', 'third', now=NOW)
+    assert 'holds' not in assignment_refusal(None, 'alice', 'motor', now=NOW)
