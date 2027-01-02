@@ -43,6 +43,7 @@ from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.issuecomments import comments_since
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.prlanded import close_pr
+from dev_lab.dev.sidebranch import joined
 from dev_lab.dev.taskhead import outlives_landing
 from dev_lab.dev.taskledger import INTEGRATION_FEATURE, PREFIX, slug_on
 
@@ -155,7 +156,8 @@ def sweep(
     for name in _from_cursor(root, origin_branches(root)):
         if name in keep or outlives_landing(name):  # a task head outlives its landing (D103/D558)
             continue
-        kind, line, found = superseded(root, name, closed.superseded, opened) or judge.verdict(name)
+        judged = superseded(root, name, closed.superseded, opened) or joined(root, name)
+        kind, line, found = judged or judge.verdict(name)
         if found is None:
             deferred += [name] if kind == 'deferred' else []
             say(line)
@@ -238,9 +240,7 @@ class Judge:
     def _held(self, name: str) -> str:
         """The tip of origin's *name* when integration or the trunk holds it (an ancestor), else ``''``."""
         ref = f'{ORIGIN}{name}'
-        if self.tips is None or not self.tips.held_ref(ref):
-            return ''
-        return self.tips.commits.get(ref, '')
+        return self.tips.commits.get(ref, '') if self.tips is not None and self.tips.held_ref(ref) else ''
 
     def _note(self, name: str, refused: int) -> int | None:
         """The MERGED PR *name*'s closed PR says it was folded into (its body, else a comment); ``None``: none."""

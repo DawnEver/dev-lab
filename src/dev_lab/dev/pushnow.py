@@ -42,7 +42,7 @@ from dev_lab.dev import backgroundrun, taskhead
 from dev_lab.dev._task_io import GIT
 from dev_lab.dev.checkout import git_answer
 
-__all__ = ['SETTLED_S', 'Unpublished', 'main', 'place', 'pushable', 'refused', 'run', 'start', 'unpublished']
+__all__ = ['LANES', 'SETTLED_S', 'Unpublished', 'main', 'place', 'pushable', 'refused', 'run', 'start', 'unpublished']
 
 #: How long an integration branch's head stands still before it is pushed: its push starts a round.
 SETTLED_S: Final = 600.0
@@ -77,6 +77,8 @@ _PUSH_S: Final = 1800.0
 _HOME: Final = 'dev-lab-pushnow'
 #: What says a merge, rebase or pick is under way in a worktree.
 _UNFINISHED: Final = ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')
+#: Where origin keeps the side branches: refs in no branch list.
+LANES: Final = 'refs/lanes/'
 _REFS: Final = '%(refname:short) %(objectname) %(committerdate:unix)'
 _KEPT: Final = 700
 
@@ -119,7 +121,7 @@ def place(branch: str) -> tuple[str, str]:
     if taskhead.side_task(branch) is None:
         return f'refs/heads/{branch}', f'refs/remotes/origin/{branch}'
     lane = branch.removeprefix('pr/')
-    return f'refs/lanes/{lane}', f'refs/remotes/lanes/{lane}'
+    return f'{LANES}{lane}', f'refs/remotes/lanes/{lane}'
 
 
 def _record(root: Path, branch: str) -> Path:

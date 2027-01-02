@@ -86,7 +86,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import forgerepo, metrics, taskhead
+from dev_lab.dev import forgerepo, metrics, sidebranch, taskhead
 from dev_lab.dev._sessionbranch_task import MACHINE_BRANCHES, P7, off_task
 from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, KitOlderThanCheckout, branchset_at
@@ -289,14 +289,15 @@ def _fold_target(*branches: str) -> str:
     return taskhead.default_head(next(filter(None, map(slug_on, branches)), None) or _bound_slug() or '<task>')
 
 
-def _undeclared(declared: BranchSet, policy: Policy | None, branch: str, *, proposed: bool) -> list[str]:
+def _undeclared(root: Path, declared: BranchSet, policy: Policy | None, branch: str, *, proposed: bool) -> list[str]:
     """P6 for a create or update of *branch*: refused unless the branch set (narrowed by ``pr_heads``) admits it.
 
-    A task's side branch is admitted, unless it is *proposed*: the head of a pull request.
+    A task's side branch is admitted as :mod:`dev_lab.dev.sidebranch` rules, and never *proposed*: the head of a pull
+    request.
     """
     if declared.admits(branch) and policy is not None and policy.pr_heads == 'integration':
         if not proposed and taskhead.side_task(branch) is not None:
-            return []
+            return [f'{P6}: {why}' for why in sidebranch.refusal(root, branch)]
         return _not_integration_head(declared, policy, branch)
     if declared.admits(branch):
         return []
@@ -449,7 +450,7 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None, *, pr
             found.append(_unreadable(at, label, fields[2], 'integrator', exc))
             policy = None
         if not _zero(fields[1]):
-            found += _undeclared(declared, policy, fields[2][len(_HEADS) :], proposed=proposed)
+            found += _undeclared(root, declared, policy, fields[2][len(_HEADS) :], proposed=proposed)
             found += off_task(root, declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
         if fields[2] in {f'{_HEADS}{name}' for name in declared.sessions | {declared.trunk}}:
             if (judged := _trusted(root, policy, fields[3])) is not None:
