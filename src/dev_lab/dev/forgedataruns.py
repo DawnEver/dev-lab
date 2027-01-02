@@ -10,6 +10,12 @@ checkout with the consumer's own interpreter (:func:`dev_lab.dev.venvpath.checko
 copy back to the pin with no override. The tracked tree and the pin are never touched -- the head reaches the
 run only through :data:`dev_lab.dev.datadeps.OVERRIDE`.
 
+A CLUSTER SEAT RUNS NOTHING FOR A DATA HEAD (:func:`read_step`). Its checkout's environment leaves the project out --
+the package and its native are built in each run's own tree -- so the direct round there ended "not importable" at every
+head (2027-01-01), and it would have run on a login node. A data head judged by its consumer IS a consumer commit whose
+pin names that head: once a branch of the consumer holds one and its base part is recorded, the cells of the row's
+``tests`` in that record are the verdict. Until then nothing is posted and the tick says what is missing.
+
 THE RESULT GOES THROUGH THE OUTBOX (:mod:`dev_lab.dev.forgeoutbox`), like every test part, as a
 ``tests/consumer:<member>`` status addressed to the DATA repo (:attr:`~dev_lab.dev.forgeoutbox.Post.repo`);
 the serve's own flush delivers it. A head whose context the data repo already holds is not run again. Only verify's
@@ -26,14 +32,19 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons import launch
 from lab_commons.home import repos
+from lab_commons.hpc.needsets import BASE
 from lab_commons.log import emit
 
 from dev_lab.dev import dataconsumers, datadeps
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm
+from dev_lab.dev.forgecarry import SETTLED
+from dev_lab.dev.forgeclaim import this_seat
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeoutbox import Post, enqueue, unprompted_client
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
+from dev_lab.dev.forgerecordfailures import cells_at
 from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.venvpath import checkout_interpreter, current_os_name
@@ -41,9 +52,11 @@ from dev_lab.dev.venvpath import checkout_interpreter, current_os_name
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
+    from lab_commons.hpc.testcells import TestCell
+
     from dev_lab.dev._forge_records import PullRequest
 
-__all__ = ['RUN_TIMEOUT_S', 'serve_step', 'step']
+__all__ = ['RUN_TIMEOUT_S', 'adopters', 'read_step', 'serve_step', 'step']
 
 _SYNC: Final = ('-m', 'dev_lab.dev.datadeps', 'sync')
 #: A line naming a rule that refused (``DECLARED-LAYOUT: ...``), or verify's own verdict on why nothing ran.
@@ -87,6 +100,62 @@ def step(
                 say(f'[serve] {run.context} on {url} #{pull.number} {pull.head_sha[:12]}: {state}')
 
 
+def adopters(root: Path, head: str) -> list[str]:
+    """The fetched branch tips of *root* whose ``pyproject.toml`` names *head*, the newest commit first."""
+    tips = sorted(set(_git(root, 'for-each-ref', '--format=%(objectname)', 'refs/remotes/origin').split()))
+    found = _git(root, 'grep', '-l', '-F', head, *tips, '--', 'pyproject.toml').splitlines() if tips else []
+    shas = [line.partition(':')[0] for line in found]
+    return _git(root, 'rev-list', '--no-walk', *shas).split() if shas else []
+
+
+def _git(root: Path, *args: str) -> str:
+    done = launch.run(['git', '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
+                      errors='replace', check=False, env=unlocated())  # fmt: skip
+    return done.stdout  # grep's exit 1 is "no match", and a git that cannot answer finds no adopter
+
+
+def _under(node: str, tests: Sequence[str]) -> bool:
+    return not tests or any(node == one or node.startswith((f'{one.rstrip("/")}/', f'{one}::')) for one in tests)
+
+
+def read_step(
+    root: Path,
+    member: str,
+    *,
+    pulls: Callable[[str], Sequence[PullRequest]],
+    decided: Callable[[str, str], Collection[str]],
+    adopted: Callable[[str], Sequence[str]],
+    cells: Callable[[str], Mapping[str, TestCell] | None],
+    say: Callable[[str], None],
+) -> None:
+    """Queue the verdict *root*'s own records hold on every open data PR it consumes; run nothing.
+
+    *adopted* names the consumer commits whose pin is a data head, *cells* the base cells recorded at one of them
+    (``None``: no final record). *decided* holds only RESULTS here: an ``error`` is no verdict, and is replaced.
+    """
+    context = f'{dataconsumers.CONTEXT}{member}'
+    for dep in datadeps.declared(root, overridden=False):
+        for pull in pulls(dep.url):
+            if not pull.head_sha or pull.draft or context in decided(dep.url, pull.head_sha):
+                continue
+            said, judged = f'no branch of {member} pins it yet', None
+            for sha in adopted(pull.head_sha):
+                held = {node: cell for node, cell in (cells(sha) or {}).items() if _under(node, dep.tests)}
+                if held and all(cell.status.decided for cell in held.values()):
+                    judged = sha, held
+                    break
+                said = f'{member} {sha[:12]} pins it, and its base record does not answer every test of the row yet'
+            if judged is None:
+                say(f'[serve] {context} on {dep.url} #{pull.number} {pull.head_sha[:12]}: waits -- {said}')
+                continue
+            sha, held = judged
+            red = sorted(node for node, cell in held.items() if cell.red)
+            state = 'failure' if red else 'success'
+            text = f'{member} {sha[:12]} pins it: {len(held)} tests, {len(red)} red{f", {red[0]}" if red else ""}'
+            enqueue(root, Post(pull.head_sha, context, state, text, repo=dep.url))
+            say(f'[serve] {context} on {dep.url} #{pull.number} {pull.head_sha[:12]}: {state}')
+
+
 #: The longest one consumer run may take inside a serve tick.
 RUN_TIMEOUT_S: Final = 3600
 
@@ -113,7 +182,7 @@ def _execute(argv: list[str], cwd: Path, env: Mapping[str, str]) -> tuple[int, s
 
 
 def serve_step(root: Path, *, say: Callable[[str], None], alarm: Callable[[Alarm], object]) -> None:
-    """:func:`step` with the real forge, the outbox and this checkout's own interpreter; failure-contained."""
+    """:func:`step`, or a cluster seat's :func:`read_step`, with the real forge and outbox; failure-contained."""
     os_name = current_os_name()
 
     def pulls(url: str) -> Sequence[PullRequest]:
@@ -122,7 +191,16 @@ def serve_step(root: Path, *, say: Callable[[str], None], alarm: Callable[[Alarm
     def decided(url: str, sha: str) -> Collection[str]:
         return {one.context for one in status_list(unprompted_client(root, url=url), sha)}
 
+    def results(url: str, sha: str) -> Collection[str]:
+        return {one.context for one in status_list(unprompted_client(root, url=url), sha) if one.state in SETTLED}
+
     try:
+        if this_seat() is not None:
+            read_step(
+                root, _member(root), pulls=pulls, decided=results, adopted=lambda head: adopters(root, head),
+                cells=lambda sha: cells_at(unprompted_client(root), sha, BASE), say=say,
+            )  # fmt: skip
+            return
         step(
             root, _member(root), pulls=pulls, decided=decided, execute=_execute,
             interpreter=lambda here: checkout_interpreter(here, os_name=os_name), say=say,

@@ -36,9 +36,11 @@ from dev_lab.dev.partfacts import red_ids
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from lab_commons.hpc.testcells import TestCell
+
     from dev_lab.dev.forgework import Client
 
-__all__ = ['failures', 'main', 'record_of']
+__all__ = ['cells_at', 'failures', 'main', 'record_of']
 
 _LIST_DOOR = '`python -m dev_lab.dev.forge records list`'
 
@@ -66,6 +68,12 @@ def record_of(client: Client, sha: str, part: str) -> Attachment | None:
 
 def _body(client: Client, item: Attachment) -> dict[str, Any]:
     return json.loads(gzip.decompress(client.download(item.url)).decode('utf-8'))
+
+
+def cells_at(client: Client, sha: str, part: str) -> dict[str, TestCell] | None:
+    """Every cell of *part*'s newest final record at *sha*; ``None`` when none is held."""
+    item = record_of(client, sha, part)
+    return None if item is None else cells_of(_body(client, item))
 
 
 def _excerpt(node: str, word: str, why: str) -> str:

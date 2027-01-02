@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from lab_commons.hpc.testcells import TestCell
+from lab_commons.outcomes import Cell, Reason, Status
 
 from dev_lab.dev import datadeps, forgedataruns, forgeoutbox
 from dev_lab.dev._forge_records import PullRequest
@@ -144,3 +146,61 @@ def test_a_refusal_is_no_verdict_and_every_red_status_says_why(
     _step(root, _Calls(code=code, output=output))
     (post,) = forgeoutbox.queued(root)
     assert (post.state, names in post.description) == (state, True)
+
+
+ADOPTER = 'd' * 40
+OLDER = 'e' * 40
+
+
+def _cells(**words: Status) -> dict[str, TestCell]:
+    return {
+        f'tests/test_{name}.py::test_it': TestCell(
+            Cell(word, reason=None if word is Status.OK else Reason('test', 'why'))
+        )
+        for name, word in words.items()
+    }
+
+
+def _read(
+    root: Path, records: dict[str, dict[str, TestCell]], decided: frozenset[str] = frozenset()
+) -> tuple[list[str], tuple[forgeoutbox.Post, ...]]:
+    said: list[str] = []
+    forgedataruns.read_step(
+        root, 'app', pulls=lambda _url: (_pull(),), decided=lambda _url, _sha: decided,
+        adopted=lambda head: list(records) if head == HEAD else [], cells=lambda sha: records[sha] or None,
+        say=said.append,
+    )  # fmt: skip
+    return said, forgeoutbox.queued(root)
+
+
+def test_a_cluster_seat_reads_the_verdict_from_the_consumer_commit_that_pins_the_head(tmp_path: Path) -> None:
+    """Only the row's tests judge the data: another test red in that record is the consumer's own matter."""
+    root = _consumer(tmp_path)
+    _said, (post,) = _read(root, {ADOPTER: _cells(recipes=Status.OK, other=Status.REJECTED)})
+    assert (post.sha, post.context, post.state, post.repo) == (HEAD, 'tests/consumer:app', 'success', URL)
+    _said, (post,) = _read(root, {ADOPTER: _cells(recipes=Status.REJECTED, other=Status.OK)})
+    assert (post.state, 'tests/test_recipes.py::test_it' in post.description) == ('failure', True)
+
+
+def test_a_record_that_does_not_answer_the_rows_tests_is_no_verdict(tmp_path: Path) -> None:
+    """PLANTED CONTROL: an older commit with a whole record still gives one; a settled head is left alone."""
+    root = _consumer(tmp_path)
+    for short in ({}, _cells(other=Status.OK), _cells(recipes=Status.TIMEOUT)):
+        said, posts = _read(root, {ADOPTER: short})
+        assert posts == ()
+        assert 'waits -- app dddddddddddd pins it' in said[0]
+    said, posts = _read(root, {})
+    assert (posts, 'no branch of app pins it yet' in said[0]) == ((), True)
+    assert _read(root, {ADOPTER: _cells(recipes=Status.OK)}, frozenset({'tests/consumer:app'})) == ([], ())
+    _said, (post,) = _read(root, {ADOPTER: {}, OLDER: _cells(recipes=Status.OK)})
+    assert OLDER[:12] in post.description
+
+
+def test_the_commits_that_pin_a_head_are_found_on_the_fetched_branches(tmp_path: Path) -> None:
+    root = _consumer(tmp_path, PYPROJECT.replace(PIN, HEAD))
+    tip = subprocess.run([_GIT, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                         encoding='utf-8', check=True).stdout.strip()  # fmt: skip
+    assert forgedataruns.adopters(root, HEAD) == []  # no branch of origin holds it
+    subprocess.run([_GIT, '-C', str(root), 'update-ref', 'refs/remotes/origin/pr/x/integration', tip], check=True)
+    assert forgedataruns.adopters(root, HEAD) == [tip]
+    assert forgedataruns.adopters(root, PIN) == []
