@@ -37,6 +37,11 @@ file's notice is devhost's own once-per-session row (``devhost session-start``),
 :func:`follow` skips while a run lives in the checkout or executes from its venv (TREE-HAS-A-LIVE-RUN,
 :mod:`dev_lab.dev.liverun`): a stamp-less venv is retried by the next session start or checkout.
 
+A FOLLOW NEVER COMPETES FOR THE BOX (:func:`native_deferred`): nobody waits for its native build, so while any other
+work holds a build's memory it syncs the Python packages alone and says so. Measured 2027-01-02: a follow nobody had
+asked for compiled a whole native and a seat's own, at its last crate, waited behind it. A main checkout left without
+its native is due again, so the next session start builds it once the box is free.
+
 ``python -m dev_lab.dev.venvfollow [--root R] [--background | --checkout | --session-start]``; always exits 0.
 """
 
@@ -54,11 +59,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
 import lab_commons.launch as _door
+from lab_commons.box import GB, holdings
 from lab_commons.census import processes
 from lab_commons.log import emit
 
 from dev_lab.dev import (
+    buildidentity,
     checkoutfollow,
+    heavybox,
     hook_install,
     kitretired,
     liverun,
@@ -77,8 +85,9 @@ from dev_lab.dev.venvpointer import HOME as VENV_HOME
 from dev_lab.dev.venvpointer import current, current_interpreter
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Sequence
 
+    from lab_commons.box import Holding
     from lab_commons.census import Process
 
 __all__ = [
@@ -100,6 +109,8 @@ __all__ = [
     'follow',
     'kit_lag',
     'main',
+    'native_deferred',
+    'native_due',
     'scratch',
     'stale',
     'stamp',
@@ -206,9 +217,34 @@ def missing_python(checkout: Path) -> str:
     return ''
 
 
+def native_deferred(checkout: Path, *, claims: Callable[[], Sequence[Holding]] = holdings) -> str:
+    """The line saying *checkout*'s native build waits for a free box; ``''``: it declares none, or the box is free."""
+    if not nativelane.asks_native(checkout, buildidentity.declared(checkout)):
+        return ''
+    other = next((one for one in claims() if one.mem_bytes >= heavybox.BUILD_MEM_GB * GB), None)
+    if other is None:
+        return ''
+    return (
+        f'[venvfollow] {checkout}: the Python packages follow the lock now; the native build waits, the box is at work '
+        f'for {other.what} (pid {other.pid}). Needed before that: {nativelane.bootstrap_line(checkout)}'
+    )
+
+
+def native_due(checkout: Path) -> bool:
+    """Whether a MAIN checkout's current env lacks a native it builds: a follow that deferred it left it so.
+
+    A lane is left as its seat made it: ``dep --no-native`` is that seat's choice.
+    """
+    gone = nativelane.missing(checkout, current(checkout))
+    return bool(gone) and nativelane.asks_native(checkout, gone) and checkoutfollow.primary(checkout)
+
+
 def _bootstrap(checkout: Path) -> int:
     """``dep --bootstrap`` IN *checkout* (it moves a primary checkout only from itself), from the current env."""
     argv = [current_interpreter(), '-m', 'dev_lab.dev.dep', '--bootstrap', str(checkout)]
+    if why := native_deferred(checkout):
+        emit(why)
+        argv.append('--no-native')
     try:
         return _door.run(argv, cwd=checkout, check=False, timeout=BOOTSTRAP_TIMEOUT_S).returncode
     except subprocess.TimeoutExpired:
@@ -239,7 +275,9 @@ def follow(
     """Re-bootstrap *checkout*'s venv when :func:`stale`, unless a run lives there or no interpreter fits it."""
     key = stale(checkout)
     if key is None:
-        return CURRENT
+        if not native_due(checkout) or native_deferred(checkout):
+            return CURRENT
+        key = env_key(checkout)
     if runs := busy(checkout):
         return f'{SKIPPED} ({runs})'
     if wall := missing(checkout):
@@ -351,6 +389,7 @@ def due(checkout: Path) -> bool:
     """*checkout*'s venv is stale or holds the retired pointer, it is behind, a hook is off, or a retired kit file."""
     return (
         stale(checkout) is not None
+        or native_due(checkout)
         or venvcurrent.pending_migration(checkout)
         or checkoutfollow.behind(checkout)
         or hook_install.unwired(checkout)

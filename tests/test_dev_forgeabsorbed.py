@@ -12,6 +12,8 @@ from dev_lab.dev import forgerunstate, forgesupersede
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.fetchedrefs import origin_tips
 from dev_lab.dev.forgeabsorbed import absorbed_by
+from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.netverb import Report
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -67,8 +69,9 @@ def test_the_forge_is_asked_only_once_git_found_a_head_that_contains_it(batches:
 
 
 def test_an_absorbed_head_is_no_candidate(batches: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch) -> None:
-    repo, _first, second = batches
-    assert OLD in {ref for ref, *_ in _served(repo, monkeypatch)}, 'PLANTED CONTROL: with no request, each is served'
+    repo, first, second = batches
+    opened = (_pull(1, OLD, first), _pull(2, NEW, second))
+    assert OLD in {ref for ref, *_ in _served(repo, monkeypatch, opened)}, 'PLANTED CONTROL: its own request is open'
     assert OLD not in {ref for ref, *_ in _served(repo, monkeypatch, (_pull(2, NEW, second),))}
 
 
@@ -84,3 +87,26 @@ def test_the_run_of_an_absorbed_head_is_superseded(
     for pulls, tip in (((_pull(2, NEW, second),), second), ((_pull(1, OLD, first), _pull(2, NEW, second)), '')):
         monkeypatch.setattr(forgesupersede, 'pr_list', lambda _client, pulls=pulls: pulls)
         assert forgesupersede.superseding_tip(repo, run, client, lambda _line: None) == tip
+
+
+def test_a_numbered_head_lives_by_its_request_and_the_tasks_own_branch_does_not(
+    batches: tuple[Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2027-01-02: two numbered heads' requests were closed and their claims went on holding an account's queue."""
+    repo, _first, second = batches
+    assert {ref for ref, *_ in _served(repo, monkeypatch)} & {OLD, NEW, OTHER} == {OTHER}
+    monkeypatch.setattr(forgesupersede, 'coalesced', lambda *_a: True)
+    client = cast('Any', None)
+
+    def tip(ref: str) -> str:
+        run = forgerunstate.Run('https://f/o/r.git', second, ref, 'base', str(tmp_path / 'out'), HERE.description())
+        return forgesupersede.superseding_tip(repo, run, client, lambda _line: None)
+
+    monkeypatch.setattr(forgesupersede, 'pr_list', lambda _client: ())
+    assert (tip(NEW), tip(OTHER)) == (forgesupersede.NOT_LANDING, '')
+
+    def unread(_client: object) -> list[PullRequest]:
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (), 1))
+
+    monkeypatch.setattr(forgesupersede, 'pr_list', unread)
+    assert tip(NEW) == '', 'a listing that failed cancels nothing'
